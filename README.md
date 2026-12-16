@@ -153,6 +153,7 @@ crates/milkybar-core/src/
   attack.rs                      goals and attack search
 crates/milkybar-cli/             the `milkybar` binary
 examples/                        protocols, good and bad
+scripts/check-examples.sh         the example suite that CI runs
 design/                          analyzer design and audit records
 ADJUDICATION_LOG.md              independent review history
 SPEC.md                          language specification
@@ -164,6 +165,31 @@ The analyzer was built against an adversarial review gate: a design review and
 repeated implementation audits by an independent reviewer, each finding fixed
 with a regression test. The history is in `ADJUDICATION_LOG.md` and `design/`.
 The attack engine goes through the same gate before it is trusted.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
+
+| Job | What it enforces | Blocking |
+|---|---|---|
+| `rustfmt` | `cargo fmt --all -- --check` | no, the tree is not formatted yet |
+| `clippy` | `cargo clippy --all-targets -- -D warnings` | no, 28 warnings remain |
+| `build, test, examples` | `cargo build`/`cargo test --release --locked`, `shellcheck`, the example suite | yes |
+
+The two advisory jobs turn blocking as soon as their backlog is cleared: drop
+`continue-on-error` from the job.
+
+`scripts/check-examples.sh` builds nothing; it runs the release binary over
+`examples/`, so it expects `cargo build --release` first. It asserts that
+`check` rejects every `bad_*` protocol and accepts the rest, that `run` succeeds
+on the good ones, and that `attack` reports exactly the verdicts recorded in
+`examples/goals/expected.txt`. A changed verdict is not automatically a
+regression — the engine may legitimately turn `HOLDS` into `ATTACK` — so read
+the diff and, if the new verdicts are intended, record them:
+
+```
+UPDATE_GOLDEN=1 scripts/check-examples.sh
+```
 
 ## Roadmap
 
