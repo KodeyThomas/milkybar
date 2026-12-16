@@ -1,17 +1,19 @@
 // Ground truth (derived by hand):
-//   Weak Fiat-Shamir omission: the challenge c = Hscalar("weak-fs", R) hashes only the
-//   commitment R and omits the statement X. Verifier checks s*G == R + c*X.
-//   secrecy Prover.x: HOLDS. A single response s = k + c*x has a fresh nonce k and x is
-//     not determined; c is public/recomputable.
-//   soundness Verifier accepts => knows Prover.x: ATTACK / BROKEN. For arbitrary R and s,
-//     anyone computes c = H(R) and sets X' = (s*G - R)/c; the verifier accepts (R, s) for
-//     statement X' although the forger never knew the discrete log x' of X'.
-//   Milkybar limit: its soundness checker only rewinds the given (honest, x-holding)
-//     Prover code with a programmed oracle challenge and tries to extract x from two
-//     transcripts; it does not model an attacker choosing X' after R, and the omission of
-//     X from the hash is not checked statically. Expected engine verdict for soundness is
-//     HOLDS, a mismatch documented in RESULTS.md.
-// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS (but ground truth ATTACK).
+//   Weak Fiat-Shamir omission: the verifier receives the statement X from the transcript
+//   (Prover sends X, R, s) and computes c = Hscalar("weak-fs", R), which omits X.
+//   secrecy Prover.x: HOLDS. A single response s = k + c*x with fresh nonce k masks x;
+//     c is public/recomputable and X = x*G is only a DLP image.
+//   soundness Verifier accepts => knows Prover.x: ATTACK / BROKEN. An attacker with no
+//     witness chooses arbitrary R (a point) and s (a scalar), computes c = H(R), sets
+//     X' = (s*G - R)/c, and sends (X', R, s). The verifier accepts a proof for the
+//     attacker-selected statement X' although the attacker knows neither dlog X' nor
+//     Prover.x. (If c hashed X, X' would have to satisfy c = H(X', R), blocking this.)
+//   Milkybar limit: the soundness checker only rewinds the given honest Prover role with
+//     a programmed oracle and extracts x from two honest transcripts; it does not model
+//     a forger choosing X' after hashing R, so the expected engine verdict is HOLDS
+//     (mismatch with ground truth ATTACK; classified (a) in RESULTS.md).
+// Expected milkybar on current main: check accepts; secrecy HOLDS, soundness HOLDS
+//   (ground truth ATTACK).
 protocol WeakFiatShamir {
     group G = Ristretto255;
 
@@ -20,9 +22,7 @@ protocol WeakFiatShamir {
         public X = x * G;
     }
 
-    role Verifier {
-        knows Prover.X;
-    }
+    role Verifier {}
 
     step prove {
         Prover {
@@ -31,7 +31,7 @@ protocol WeakFiatShamir {
             let c = hash_scalar("weak-fs", R);
             let s = k + c * x;
         }
-        Prover -> Verifier: R, s;
+        Prover -> Verifier: X, R, s;
     }
 
     verify Verifier {

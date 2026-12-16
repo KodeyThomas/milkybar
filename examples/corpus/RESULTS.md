@@ -5,28 +5,35 @@ Engine: current `main` at `80f20b6a9` (`cargo build --release --locked`), binary
 `milkybar check` and `milkybar attack` (default budget 20000). Every attack search below
 is exhaustive within its printed bounds (largest: 8000 configurations for
 `reflection_symmetric.mb`). I also ran `milkybar run` on the 20 protocols that check
-accepts; all 20 exited 0.
+accepts; all 20 exited 0. After an adversarial review of the first draft, ground truth
+for three agreement goals (`blinding_inv`, `commit_reveal`, `elgamal_exchange`) and the
+`weak_fiat_shamir` fixture were corrected (see "Review corrections" at the end); the
+table and mismatch list below are the final post-correction results.
 
-Ground truth for each protocol was derived by hand before looking at the verdicts and is
-recorded in the header of each `.mb` file and in `expected-ground-truth.txt`. The advisory
-script `scripts/check-corpus.sh` prints the mismatches against that file.
+Ground truth for each protocol was derived by hand and is recorded in the header of each
+`.mb` file and in `expected-ground-truth.txt`. The advisory script
+`scripts/check-corpus.sh` prints the mismatches against that file.
 
 Verdict shorthand in the table: `H` = HOLDS, `A` = ATTACK; `check a/r` = analyzer
-accept/reject (exit 0 / exit 1). Every goal is listed in the file order.
+accept/reject (exit 0 / exit 1). Every goal is listed in file order.
 
 ## Summary of mismatches (false-HOLDS first)
 
-Engine returned HOLDS on three goals whose hand-derived ground truth is ATTACK. There are
-**no engine false ATTACKs** and **no cases where ground truth was wrong** in the final
-corpus.
+Engine returned HOLDS on six goals whose hand-derived ground truth is ATTACK. There are
+**no engine false ATTACKs** and **no remaining wrong ground truth**. Four mismatches are
+class (a) engine false HOLDS (weak Fiat-Shamir omission, and three coordinated active
+attacks the per-slot substitution search misses); two are class (c) known modeling limits
+(OR disjunction and reflection).
 
 ### 1. `weak_fiat_shamir.mb` — soundness — **(a) engine false HOLDS (worst)**
 
-`weak_fiat_shamir.mb` hashes only the commitment: `c = hash_scalar("weak-fs", R)` omits the
-statement `X`, and verifies `s*G == R + c*X`. It is a standard weak Fiat-Shamir omission:
-for any `R` and `s`, a forger computes `c = H(R)` and then sets
-`X' = (s*G - R) * inv(c)`; the verifier accepts `(R, s)` for `X'` without knowing the
-discrete log of `X'`. Therefore `soundness Verifier accepts => knows Prover.x` is false.
+`weak_fiat_shamir.mb` has the verifier accept the statement `X` from the transcript
+(`Prover -> Verifier: X, R, s`) and computes the challenge `c = hash_scalar("weak-fs", R)`,
+omitting `X`; it verifies `s*G == R + c*X`. This is a weak Fiat-Shamir omission: an attacker
+with no witness picks arbitrary `R` (point) and `s` (scalar), computes `c = H(R)`, sets
+`X' = (s*G - R)/c`, and sends `(X', R, s)`. The verifier accepts a proof for the
+attacker-selected statement `X'` without the attacker knowing `dlog(X')` or `Prover.x`.
+(With `c = H(X, R)`, `X'` would have to satisfy the fixed-point relation `c = H(X', R)`.)
 
 The engine reports:
 
@@ -38,18 +45,76 @@ line 42: soundness Verifier accepts => knows Prover.x  HOLDS
 Its soundness procedure rewinds the protocol's given `Prover` role with the same nonces,
 programs the random oracle to return a fresh challenge in the second transcript, and
 extracts `x` from `s1 - s2 = (c1 - c2)*x`; that succeeds for the honest prover code and
-never searches for a forger that chooses the statement after querying `H(R)`. The static
-analyzer also accepts the omission (v1 static rules do not mention Fiat-Shamir domain
-separation). README lines 96–97 describe the rewind-only soundness method, but the stated
-goal is false and the omission is not listed under Limits as out of scope, so this is
-classified as an engine false HOLDS.
+never searches for a forger choosing `X'` after hashing `R`. The static analyzer also
+accepts the omission (v1 static rules do not check Fiat-Shamir domain separation). README
+lines 96–97 describe the rewind-only soundness method, but the stated goal is false and
+weak-FS omission is not listed under Limits as out of scope, so this is classified as an
+engine false HOLDS.
 
 **Minimal reproducer:** `examples/corpus/weak_fiat_shamir.mb`.
 `target/release/milkybar attack examples/corpus/weak_fiat_shamir.mb` (default options).
-Reducing it further: keep `Prover`/`Verifier` with `c = hash_scalar("fs", R)` and the same
-verifier equation; the soundness goal still reports HOLDS.
 
-### 2. `or_proof.mb` — single-secret soundness — **(c) known modeling limit**
+### 2. `elgamal_exchange.mb` — agreement — **(a) engine false HOLDS (worst)**
+
+`elgamal_exchange.mb` sends `C1 = r*G`, `C2 = M + r*B`, and Bob accepts after asserting
+`C2 - b*C1 == M`, where `B = b*G` is public. ElGamal ciphertexts are rerandomizable: an
+active attacker replaces the delivered `C1` with `C1 + G` and `C2` with `C2 + B`. Bob then
+computes `(C2 + B) - b*(C1 + G) = C2 - b*C1 + B - b*G = M` and accepts, but his `C1` and
+`C2` differ from Alice's session values, so `agreement Bob accepts with Alice on
+{M, C1, C2}` fails. Both replacements are group combinations of values the attacker has
+seen (`G` and public `B`), exactly the kind of span value README lines 93–95 say the
+agreement attacker may deliver, but `attack.rs` only tries independent per-slot `Opt`
+choices and never the coordinated pair `(C1 + G, C2 + B)`. The engine reports:
+
+```
+line 56: agreement Bob accepts with Alice on {M, C1, C2}  HOLDS
+```
+
+**Minimal reproducer:** `examples/corpus/elgamal_exchange.mb`; the coordinated tamper
+`C1 -> C1 + G, C2 -> C2 + B` is the whole attack.
+
+### 3. `commit_reveal.mb` — agreement — **(a) engine false HOLDS (worst)**
+
+`commit_reveal.mb` has Bob accept a commitment and its opening solely from the active
+network: `commitment = H("commit-corpus", choice, blind)`, then opening `(choice, blind)`,
+with Bob asserting `H(choice, blind) == commitment`. Bob has no trusted copy of the
+commitment. An active attacker chooses its own scalars `u, v`, replaces the commitment
+with `H("commit-corpus", u, v)`, and replaces the opening with `(u, v)`; Bob's assertion
+passes with the attacker's values, none of which match Alice's session, so
+`agreement Bob accepts with Alice on {commitment, choice, blind}` fails. Hash binding only
+stops a committer from equivocating after committing; it does not authenticate an
+attacker-replaceable commitment. The engine's per-slot bytes strategy can choose only
+random bytes, not `H(u, v)` for attacker-chosen `u, v`, so it never makes Bob accept with
+substituted values. The engine reports:
+
+```
+line 40: agreement Bob accepts with Alice on {commitment, choice, blind}  HOLDS
+```
+
+**Minimal reproducer:** `examples/corpus/commit_reveal.mb`; substitution
+`(H(u,v), u, v)` for any scalars `u, v` is the whole attack.
+
+### 4. `blinding_inv.mb` — agreement — **(a) engine false HOLDS (worst)**
+
+`blinding_inv.mb`: Alice sends `blinded = r*M` (a point `P`), Bob echoes it, and Alice
+accepts if `inv(r)*echoed == M`. An active attacker saves Alice's outgoing `P = r*M`,
+delivers `P + G` to Bob, and replaces Bob's returned echo with the saved `P`. Bob's
+`blinded` and `echoed` are both `P + G`, while Alice computes `inv(r)*P = M` and accepts;
+the agreement tuple `{M, blinded, echoed}` in Alice's accepting session differs from Bob's
+session, so `agreement Alice accepts with Bob on {M, blinded, echoed}` fails even with both
+honest roles running in the single configured session. Tampering each direction in
+isolation fails Alice's assert, but the composed substitution does not. The saved `P` is a
+value the attacker has already seen (in span), yet the engine has no option to replace the
+echo with an earlier-step wire value (same-session cross-slot reflection), so it reports:
+
+```
+line 52: agreement Alice accepts with Bob on {M, blinded, echoed}  HOLDS
+```
+
+**Minimal reproducer:** `examples/corpus/blinding_inv.mb`; deliver `P + G` to Bob and `P`
+back to Alice.
+
+### 5. `or_proof.mb` — single-secret soundness — **(c) known modeling limit**
 
 Ground truth: OR-proof soundness is disjunctive — `Verifier accepts => knows Other.x0 OR
 knows Prover.x1` (for `X0 = x0*G`, `X1 = x1*G`). The single-secret goal
@@ -70,13 +135,13 @@ class (c) reflects that this follows from the documented single-prover extractio
 **Minimal reproducer:** `examples/corpus/or_proof.mb` (`sessions=1`, 4^5 = 1024 configs,
 exhaustive). Secrecy of `x1` and `x0` correctly HOLDS.
 
-### 3. `reflection_symmetric.mb` — agreement — **(c) known limit (session/attacker model)**
+### 6. `reflection_symmetric.mb` — agreement — **(c) known limit (session/attacker model)**
 
-Ground truth: the shared-key tag `H("auth", cA, K)` is symmetric — it binds neither sender
-nor direction, and in this protocol Bob's response is `rB = H("auth", cA, K_b)` while Alice's
-verification response is the same value `rA = H("auth", cA, K_a)`. A reflection attacker
-interacting with Bob as Alice can send challenge `cA`, receive Bob's own
-`rB = H("auth", cA, K)`, and return `rB` as `rA`; `verify Bob` tests
+`reflection_symmetric.mb` derives a shared key `K` from static-static DH and uses the tag
+`H("auth", cA, K)` with no sender, role, or direction binding. Bob's response to `cA` is
+`rB = H("auth", cA, K_b)` and Alice's response is the same value `rA = H("auth", cA, K_a)`.
+A reflection attacker interacting with Bob as Alice can send challenge `cA`, receive Bob's
+own `rB = H("auth", cA, K)`, and return `rB` as `rA`; `verify Bob` tests
 `rA == H("auth", cA, K_b)` and accepts without Alice participating and without knowing `K`.
 So `agreement Bob accepts with Alice on {cA, rA}` fails in a Dolev-Yao attacker model with
 attacker-initiated sessions (and the symmetry lets Bob serve as a reflection oracle across
@@ -106,13 +171,13 @@ attacker acting as Alice, which the engine's goal/session model cannot express.
 
 | File | Ground truth | Engine verdict | Match? |
 |---|---|---|---|
-| `blinding_inv.mb` | check a; secrecy Alice.m H; secrecy Alice.r H; agreement {M, blinded, echoed} H | check a; all H | yes |
+| `blinding_inv.mb` | check a; secrecy m H; secrecy r H; agreement {M,blinded,echoed} **A** | check a; secrecy H, H; agreement **H** | **NO (a)** |
 | `chaum_pedersen.mb` | check a; secrecy Prover.x H; soundness H; agreement {X,Y,R1,R2,c,s} A | check a; secrecy H; soundness H; agreement A | yes |
-| `commit_reveal.mb` | check a; secrecy Alice.choice A; secrecy Alice.blind A; agreement {commitment, choice, blind} H | check a; both secrecy A; agreement H | yes |
+| `commit_reveal.mb` | check a; secrecy choice A; secrecy blind A; agreement {commitment,choice,blind} **A** | check a; both secrecy A; agreement **H** | **NO (a)** |
 | `dh_mac_hash.mb` | check a; secrecy a,b,K_a,K_b,S_a,S_b H; agreement Alice{Bob} H; agreement Bob{Alice} H | check a; all 6 secrecy H; both agreement H | yes |
 | `dh_static_key.mb` | check a; secrecy a,b,shared_a H; secrecy shared_a forward A | check a; H, H, H, forward A | yes |
 | `dh_unauth.mb` | check a; secrecy Alice.a H; secrecy Bob.b H; secrecy Alice.shared_a A | check a; H, H, A | yes |
-| `elgamal_exchange.mb` | check a; secrecy m,r,b H; agreement {M,C1,C2} H | check a; all H | yes |
+| `elgamal_exchange.mb` | check a; secrecy m,r,b H; agreement {M,C1,C2} **A** | check a; all secrecy H; agreement **H** | **NO (a)** |
 | `nonce_bias_two_equations.mb` | check r; secrecy Prover.x A | check r (2 errors incl. cascade); secrecy A | yes |
 | `nonce_reuse.mb` | check r; secrecy Prover.x A | check r (2 errors incl. cascade); secrecy A | yes |
 | `okamoto.mb` | check a; secrecy x H; secrecy y H; soundness H; agreement {X,R,c,s1,s2} A | check a; H, H, soundness H, agreement A | yes |
@@ -159,3 +224,25 @@ Notes on the table:
   verdicts still match ground truth.) This aligns with README Limits line 112 ("One group
   (Ristretto255)"); it is an instantiation limitation rather than a false verdict on the
   stated goals.
+
+## Review corrections (Round 1)
+
+The first draft of this corpus marked the agreements of `elgamal_exchange.mb`,
+`commit_reveal.mb`, and `blinding_inv.mb` as HOLDS (matching the engine), and had
+`weak_fiat_shamir.mb` with a trusted `knows Prover.X` that an attacker could not replace.
+Adversarial review showed:
+
+- ElGamal ciphertext rerandomization `(C1+G, C2+B)` preserves Bob's decrypted `M` while
+  changing the agreement transcript;
+- commit-reveal without a trusted commitment lets an attacker substitute `(H(u,v), u, v)`;
+- the blinding protocol falls to a composed cross-wire substitution (deliver `P+G` to Bob,
+  return saved `P` to Alice);
+- weak Fiat-Shamir omission needs an attacker-selectable statement for its forgery to
+  target this fixture.
+
+Those were genuine ground-truth defects (old expectations would be class (d)), now fixed:
+the three agreement expectations and fixture headers are ATTACK, `weak_fiat_shamir.mb` now
+sends `X` from `Prover` to `Verifier` so the omitted-`X` forgery applies, and the table and
+mismatch list above reflect the corrected results. Re-running the engine after these
+corrections gave the same verdicts (HOLDS on all four goals), turning the three agreement
+cases into class (a) engine false HOLDS mismatches rather than matches.

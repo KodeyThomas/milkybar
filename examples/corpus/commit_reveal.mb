@@ -3,11 +3,13 @@
 //   where choice is secret and blind is a fresh nonce; opening reveals both.
 //   secrecy Alice.choice / Alice.blind: ATTACK. The opening explicitly reveals choice and
 //     blind, so the adversary trivially derives both.
-//   agreement Bob accepts with Alice on {commitment, choice, blind}: HOLDS. Bob recomputes
-//     H("commit-corpus", choice, blind) and compares with the commitment; any tamper breaks
-//     the hash equality, so accepted values match Alice's honest session.
-// Expected milkybar: check accepts (one redundant-reveal warning); secrecy ATTACK,
-//   secrecy ATTACK, agreement HOLDS.
+//   agreement Bob accepts with Alice on {commitment, choice, blind}: ATTACK. Bob has no
+//     trusted copy of the commitment: an active attacker picks scalars u, v, replaces the
+//     commitment with H("commit-corpus", u, v), and replaces the opening with u, v. Bob's
+//     hash assertion passes with the attacker's values, none of which match Alice's session.
+// Expected milkybar on current main: check accepts (one redundant-reveal warning);
+//   secrecy ATTACK, secrecy ATTACK, agreement HOLDS (engine cannot synthesize the
+//   attacker's replacement commitment hash; ground truth ATTACK, mismatch in RESULTS.md).
 protocol CommitReveal {
     role Alice {
         secret choice = random(Scalar);

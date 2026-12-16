@@ -5,12 +5,15 @@
 //   secrecy Alice.m / Alice.r: HOLDS. The wire only carries points r*M; inv(r) is never
 //     sent separately, and the scalar r (and m) cannot be recovered from generic-group
 //     points; the assert only checks the equality.
-//   agreement Alice accepts with Bob on {M, blinded, echoed}: HOLDS. Tampering blinded or
-//     echoed changes inv(r)*echoed away from M, so Alice rejects; the only accepted
-//     values are the untampered echo matching Bob's session.
+//   agreement Alice accepts with Bob on {M, blinded, echoed}: ATTACK. An active attacker
+//     saves Alice's outgoing P = r*M, delivers P + G to Bob, and replaces Bob's returned
+//     echo with the saved P. Alice computes inv(r)*P = M and accepts, while Bob's blinded
+//     and echoed values are both P + G; the tuple differs from Bob's session.
 // Note: r is `let r = random(Scalar)` because the analyzer accepts `nonce` only in
 //   additive affine masks / generator products; the attack engine treats it as fresh.
-// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, agreement HOLDS.
+// Expected milkybar on current main: check accepts; secrecy HOLDS, secrecy HOLDS,
+//   agreement HOLDS (engine misses cross-wire substitution of the saved P; ground truth
+//   ATTACK, mismatch in RESULTS.md).
 protocol BlindingInv {
     group G = Ristretto255;
 

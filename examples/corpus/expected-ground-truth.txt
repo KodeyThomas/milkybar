@@ -8,7 +8,7 @@
 blinding_inv.mb | check | accept
 blinding_inv.mb | attack | secrecy Alice.m | HOLDS
 blinding_inv.mb | attack | secrecy Alice.r | HOLDS
-blinding_inv.mb | attack | agreement Alice accepts with Bob on {M, blinded, echoed} | HOLDS
+blinding_inv.mb | attack | agreement Alice accepts with Bob on {M, blinded, echoed} | ATTACK
 
 chaum_pedersen.mb | check | accept
 chaum_pedersen.mb | attack | secrecy Prover.x | HOLDS
@@ -18,7 +18,7 @@ chaum_pedersen.mb | attack | agreement Verifier accepts with Prover on {X, Y, R1
 commit_reveal.mb | check | accept
 commit_reveal.mb | attack | secrecy Alice.choice | ATTACK
 commit_reveal.mb | attack | secrecy Alice.blind | ATTACK
-commit_reveal.mb | attack | agreement Bob accepts with Alice on {commitment, choice, blind} | HOLDS
+commit_reveal.mb | attack | agreement Bob accepts with Alice on {commitment, choice, blind} | ATTACK
 
 dh_mac_hash.mb | check | accept
 dh_mac_hash.mb | attack | secrecy Alice.a | HOLDS
@@ -45,7 +45,7 @@ elgamal_exchange.mb | check | accept
 elgamal_exchange.mb | attack | secrecy Alice.m | HOLDS
 elgamal_exchange.mb | attack | secrecy Alice.r | HOLDS
 elgamal_exchange.mb | attack | secrecy Bob.b | HOLDS
-elgamal_exchange.mb | attack | agreement Bob accepts with Alice on {M, C1, C2} | HOLDS
+elgamal_exchange.mb | attack | agreement Bob accepts with Alice on {M, C1, C2} | ATTACK
 
 nonce_bias_two_equations.mb | check | reject
 nonce_bias_two_equations.mb | attack | secrecy Prover.x | ATTACK
