@@ -152,12 +152,18 @@ For}` under `FnBody`.
   operands, union of `residue_nonce_deps`, `has_secret_term` if any. A `secret`
   cannot be declassified by `& 0xFF`, `~`, a rotate or a xor. The only
   declassification points remain a modelled one-way symbol and `reveal`.
-- **A secret may not be a loop bound, an array index, or a shift amount.** Each is
-  an implicit declassification (out-of-range index or `>64` shift leaks bits) and
-  puts the analysis where it cannot justify itself. Error, with the fix named. This
-  is also what makes a runtime-evaluated loop bound sound: `nblocks = (len(msg)+136)/136`
-  is `Public` because `len()` is (§2.1), so the iteration *count* is a public value
-  and a variable-length absorption cannot become a covert channel.
+- **No secret may determine a shape.** A secret is forbidden as a loop bound, an
+  array subscript, a shift amount, and — same rule, written once — as any argument
+  that determines a result's **length or index**: `repeat`'s count, `slice`'s
+  bounds, `byte_at`'s index. Each is an implicit declassification, and worse, it
+  defeats the rule that makes length public: `len(repeat(bytes("a"), s))` would be
+  `Public` and equal to the secret `s`. Error, with the fix named. The resulting
+  labels: `repeat(b, n)` has base `join(base(b), base(n))` with `n` required
+  `Public`; `slice(b, i, j)` has base `base(b)` with public bounds; `len(x)` is
+  `Public` **because** everything that could make a length secret is rejected. This
+  is also what makes a runtime-evaluated loop bound sound: `nblocks =
+  (len(msg)+136)/136` is `Public`, so the iteration count cannot become a covert
+  channel.
 - **A nonce read inside a loop body is a nonce used more than once** ⇒ error, by
   the existing rule replayed per iteration. Loops are otherwise analysed by
   iterate-to-fixpoint over the body (finite lattice, monotone joins, reached in
@@ -317,7 +323,9 @@ Declaration checks, all errors:
 3. A decreasing measure: `(symbol nodes, term size)` strictly decreases. Cheap and
    conservative — it is *not* general termination, and the doc says so.
 4. All symbols in an equation belong to the same primitive.
-5. **Confluence**: compute critical pairs up to `MAX_CRITICAL_PAIR_SIZE = 64` and
+5. A left-hand-side head arity of at most `MAX_SYNTH_ARITY = 4` (§5.4), so the
+   destructor closure can always apply every declared rule.
+6. **Confluence**: compute critical pairs up to `MAX_CRITICAL_PAIR_SIZE = 64` and
    require a common reduct. Hitting the bound *rejects* ("could not establish
    confluence within 64 nodes"); it never accepts silently. The engine likewise
    refuses to normalise a term above `MAX_NORMALISE_NODES = 256` and reports
@@ -410,10 +418,15 @@ extend existing code, one is new:
    with no equation adds nothing the deps rule does not already give), and each
    argument tuple drawn from the current knowledge (arguments restricted to
    derivable singles — no products, no two-sided search), compute the normal form
-   and add it to the knowledge, repeating to fixpoint. This is the same shape as the existing deps rule, made total over
-   destructors. Its cost is `symbols × |knowledge|^arity × rules`, which is why it
-   is budgeted: `MAX_SYNTH_ARITY = 4`, `MAX_SYNTH_TERMS = 20_000`. A goal whose
-   closure was cut is `UNKNOWN` naming the budget — never `HOLDS`.
+   and add it to the knowledge, repeating to fixpoint: the deps rule, made total
+   over destructors. Its cost is `rules × |knowledge|^arity`, which is why it is
+   budgeted at `MAX_SYNTH_ARITY = 4` and `MAX_SYNTH_TERMS = 20_000`. An equation
+   whose left-hand side exceeds `MAX_SYNTH_ARITY` is **rejected at declaration**
+   (§5.1), never skipped, and the arity cap is *also* on the `UNKNOWN` list in case
+   a future import widens it. A cut closure is `UNKNOWN` naming the budget — never
+   `HOLDS`. The arity cap is the highest-risk budget in this design, because a
+   silently skipped destructor is exactly the false-HOLDS bug class the tier exists
+   to avoid.
 4. **`invertible_with`.** When an atom of a symbol declaring it becomes known, arg
    `i`'s term is added to the knowledge (`Know::add`, `attack.rs:397`) and the
    closure reruns. The only rule that reveals an input the attacker did not already
@@ -542,12 +555,18 @@ rejects the very example it is meant to protect: in
 nonce in hand, which is exactly what a cipher should do. So exposure is defined
 relative to the other arguments of the rule's left-hand side:
 
-- For a rule whose left-hand side is `g(t₁ … tₙ) → r`: if a variable `v` occurs in
-  `r` and `v` appears as the **whole** of some argument `tⱼ`, the equation says
-  `g`'s output determines that argument, and `g` cannot be `one_way` in position
-  `j`. This is the `tag(k, m) = m` case and it is an error.
-- If `v` occurs only *inside* some `tⱼ`, the recovery is conditional on the rest of
-  `tⱼ`, and no contradiction is claimed. This is the AEAD case and it is allowed.
+- If a variable `v` occurs in `r` and appears as the **whole** of some argument
+  `tⱼ` of the left-hand side's head `g`, the equation says `g`'s output determines
+  that argument, so `g` cannot be `one_way` in position `j`. This is the
+  `tag(k, m) = m` case and it is an error.
+- If `v` occurs only *inside* `tⱼ`, recovery needs the other arguments of `g` as
+  well — but only if `g` *has* others. A **single-argument** destructor therefore
+  exposes whatever it wraps, unconditionally: `unseal(seal(m)) = m` with
+  `one_way(seal)` is an error, because it hands out a keyless inverse of `seal`.
+  The check must look through the inner symbol's position, not just the outer head.
+  A destructor with two or more arguments is conditional recovery:
+  `open(k,n,seal(k,n,m)) = m` is allowed, and the auxiliary inputs it depends on
+  are recorded on the assumption line.
 - `invertible_with(i)` with no `f`-headed left-hand side anywhere is *unjustified*:
   warn and record it as an unchecked assumption (still allowed — some inverses are
   assumptions, e.g. `inv`).
@@ -608,9 +627,14 @@ fn keccak256(msg: Bytes) -> Bytes
              == from_hex("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"); }
     test { assert keccak256(bytes("abc"))
              == from_hex("4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"); }
-    // multi-block: three rate blocks, exercises the loop bound and the pad edge.
-    // The expected constant is in the file; it is not reproduced here.
-    test { assert keccak256(repeat(bytes("a"), 200)) == from_hex("…"); }
+    // rate = 136. length 135 pads inside one block (0x81 at byte 135); length 136
+    // pads into a second block (0x01 at the end of block 1, 0x80 in block 2), so
+    // these two are the pad edges and the second is the only one that exercises
+    // the loop bound at all. Digests from an independent implementation.
+    test { assert keccak256(repeat(bytes("a"), 135))
+             == from_hex("34367dc248bbd832f4e3e69dfaac2f92638bd0bbd18f2912ba4ef454919cf446"); }
+    test { assert keccak256(repeat(bytes("a"), 136))
+             == from_hex("a6c4d403279fe3e0af03729caada8374b5ca54d8065329a3ebcaeb4b60aa386e"); }
 
     let mut st: u64[25] = zeros();
     absorb(st, pad01(msg));                 // rate 136, pad10*1 with 0x01
@@ -680,9 +704,11 @@ protocol SchnorrFSKeccak
 (assuming keccak256 is one_way)`, after running both vectors.
 
 Two notes. The soundness verdict exists only because `program_oracle` now keys on
-the model rather than the name (§3.2): the rewind programs `keccak256` and the
-extractor recovers `x` from the two transcripts, exactly as for `hash_scalar`
-today. And if the user writes `frame("schnorr-fs", R)` (omitting `X`), the tool
+the **challenge term** rather than a builtin's name (§3.2): the rewind programs the
+outermost `Scalar` atom, which here is `try_reduce(keccak256(frame(...)))` — not the
+`Bytes`-valued `keccak256` call, and not the `try_reduce` name either — and the
+extractor recovers `x` from the two transcripts, exactly as it does for
+`hash_scalar` today. And if the user writes `frame("schnorr-fs", R)` (omitting `X`), the tool
 still says HOLDS — weak Fiat-Shamir needs the attacker to *choose* `X`, which this
 engine cannot express. That is a real limit for the README, not a bug report.
 
@@ -712,7 +738,18 @@ line 6: error: `mac` declares `unforgeable(key = 1)` but argument 1 is `Client.k
         which is `public` at every call site: anyone can compute this value
 ```
 
-The second is worth dwelling on: `milkybar attack` on that protocol reports HOLDS,
+and the case that a head-only check misses:
+
+```
+primitive Silent { symbol seal(m: Bytes) -> Bytes;  symbol unseal(c: Bytes) -> Bytes;
+                   property one_way(seal);
+                   equation unseal(seal(m)) = m; }
+$ milkybar check examples/bad_primitive2.mb
+line 3: error: `unseal` has one argument and reads inside `seal`, so `m` is recoverable
+        from `seal(m)` alone; this is a keyless inverse of a symbol declared `one_way`
+```
+
+The `BadMacChannel` one is worth dwelling on: `milkybar attack` on that protocol reports HOLDS,
 because an abstract primitive has no concrete semantics and the attacker cannot be
 shown to compute the MAC. That gap is exactly why L2 is an **error** and why
 `check` — not `attack` — is the gate for declared properties.
@@ -740,8 +777,9 @@ on challenge terms per §3.2, including the composed `try_reduce ∘ oracle` cha
 bound check).
 Tests: `u64` wrap vs Rust reference; rotate bounds; index bounds; a secret loop
 bound is rejected and a public one is accepted; label propagation through every new
-op; nonce-in-loop error; Keccak single- and **multi-block** vectors through the
-interpreter (the multi-block one is the only test that exercises the loop bound);
+op; nonce-in-loop error; Keccak vectors through the interpreter for lengths 0, 3, 135 and
+**136** (136 is the only case that needs a second block, hence the only test of the
+loop bound) and the two published digests;
 a `xor`-bodied bare `fn` is transparent, not one-way; the FS extractor still
 recovers `x` when the challenge is `try_reduce(keccak256(...))` (this is the test
 that catches the Bytes-oracle programming gap).
@@ -869,3 +907,14 @@ via bare-argument occurrence, which is what keeps both the `tag(k,m) = m` reject
 vector-gated substitution to a declared `builtin` implementation, because
 substitution *can* change findings — asserts and agreement are evaluated on concrete
 values (§9.1).
+
+Round 2 (three medium, two low, all accepted): the exposure check now treats a
+single-argument destructor as unconditional, so `unseal(seal(m)) = m` is rejected
+while multi-argument keyed decryption remains allowed (§7.3, §8.3); the
+secret-as-shape rule covers every builtin argument that determines a length or an
+index, and `repeat`/`slice` labels are stated, because `len(repeat(bytes("a"), s))`
+was a public value equal to a secret (§2.2); `MAX_SYNTH_ARITY` is a declaration
+error *and* a disclosed budget rather than a silent skip (§5.1, §5.4); the Keccak
+gate uses lengths 135 and 136 with digests from an independent implementation,
+since 200 bytes is two blocks and not a pad edge (§8.1); and §8.2 names the
+`try_reduce` term as the programmed atom, matching §3.2.
