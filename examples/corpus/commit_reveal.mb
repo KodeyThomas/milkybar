@@ -1,0 +1,39 @@
+// Ground truth (derived by hand):
+//   Commit-reveal with salted hash: commitment = H("commit-corpus", choice, blind),
+//   where choice is secret and blind is a fresh nonce; opening reveals both.
+//   secrecy Alice.choice / Alice.blind: ATTACK. The opening explicitly reveals choice and
+//     blind, so the adversary trivially derives both.
+//   agreement Bob accepts with Alice on {commitment, choice, blind}: HOLDS. Bob recomputes
+//     H("commit-corpus", choice, blind) and compares with the commitment; any tamper breaks
+//     the hash equality, so accepted values match Alice's honest session.
+// Expected milkybar: check accepts (one redundant-reveal warning); secrecy ATTACK,
+//   secrecy ATTACK, agreement HOLDS.
+protocol CommitReveal {
+    role Alice {
+        secret choice = random(Scalar);
+        nonce blind = random(Scalar);
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice {
+            let commitment = hash("commit-corpus", choice, blind);
+        }
+        reveal Alice -> Bob: commitment;
+    }
+
+    step open {
+        reveal Alice -> Bob: choice, blind;
+    }
+
+    verify Bob {
+        assert hash("commit-corpus", choice, blind) == commitment;
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.choice;
+    goal secrecy Alice.blind;
+    goal agreement Bob accepts with Alice on { commitment, choice, blind };
+}

@@ -1,0 +1,72 @@
+// Ground truth (derived by hand):
+//   Symmetric challenge-response built on a shared key K derived from static-static DH
+//   (K_a = Hscalar("sym-key", a*B) = K_b = Hscalar("sym-key", b*A)). Bob authenticates
+//   Alice by checking rA == H("auth", cA, K_b); the tag function is symmetric (no role,
+//   sender, or direction binding) and Alice's own response rA is the same value as Bob's
+//   response rB = H("auth", cA, K_b).
+//   secrecy Alice.a / Bob.b / Alice.K_a: HOLDS; static secrets and shared key stay
+//     unrecoverable from points and hashes.
+//   agreement Bob accepts with Alice on {cA, rA}: ground truth ATTACK. In a Dolev-Yao
+//     attacker model an attacker can run a session with Bob as Alice: send challenge cA,
+//     receive Bob's own rB = H("auth", cA, K), and reflect rB back as rA; Bob accepts
+//     without Alice participating and without knowing K. The symmetric tag fails to bind
+//     sender/role. (Across sessions=2, the same symmetry lets Bob act as a reflection
+//     oracle if sessions can be interleaved.)
+//   Milkybar limit: every session runs all honest roles sequentially and the per-wire
+//     attacker options are honest/replay/chosen/offset/zero; the attacker cannot take
+//     over Alice's role or reflect a cross-wire value, so the expected engine verdict is
+//     HOLDS (mismatch classified as documented modeling limit in RESULTS.md).
+// Expected milkybar: check accepts (2 warnings); secrecy HOLDS (x3), agreement HOLDS.
+protocol ReflectionSymmetric {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+        knows Alice.A;
+    }
+
+    step key {
+        Alice { let K_a = hash_scalar("sym-key", a * B); }
+        Bob { let K_b = hash_scalar("sym-key", b * A); }
+    }
+
+    step challenge {
+        Alice { let cA = random(Scalar); }
+        Alice -> Bob: cA;
+    }
+
+    step respond {
+        Bob { let rB = hash("auth", cA, K_b); }
+        reveal Bob -> Alice: rB;
+    }
+
+    step confirm {
+        Alice {
+            assert rB == hash("auth", cA, K_a);
+            let rA = hash("auth", cA, K_a);
+        }
+        reveal Alice -> Bob: rA;
+    }
+
+    verify Alice {
+        assert rB == hash("auth", cA, K_a);
+    }
+
+    verify Bob {
+        assert rA == hash("auth", cA, K_b);
+    }
+
+    threat { sessions Alice = 2, Bob = 2; network active; }
+
+    goal secrecy Alice.a;
+    goal secrecy Bob.b;
+    goal secrecy Alice.K_a;
+    goal agreement Bob accepts with Alice on { cA, rA };
+}

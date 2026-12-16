@@ -1,0 +1,43 @@
+// Ground truth (derived by hand):
+//   Weak Fiat-Shamir omission: the challenge c = Hscalar("weak-fs", R) hashes only the
+//   commitment R and omits the statement X. Verifier checks s*G == R + c*X.
+//   secrecy Prover.x: HOLDS. A single response s = k + c*x has a fresh nonce k and x is
+//     not determined; c is public/recomputable.
+//   soundness Verifier accepts => knows Prover.x: ATTACK / BROKEN. For arbitrary R and s,
+//     anyone computes c = H(R) and sets X' = (s*G - R)/c; the verifier accepts (R, s) for
+//     statement X' although the forger never knew the discrete log x' of X'.
+//   Milkybar limit: its soundness checker only rewinds the given (honest, x-holding)
+//     Prover code with a programmed oracle challenge and tries to extract x from two
+//     transcripts; it does not model an attacker choosing X' after R, and the omission of
+//     X from the hash is not checked statically. Expected engine verdict for soundness is
+//     HOLDS, a mismatch documented in RESULTS.md.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS (but ground truth ATTACK).
+protocol WeakFiatShamir {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("weak-fs", R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("weak-fs", R) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}

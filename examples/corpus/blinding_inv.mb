@@ -1,0 +1,50 @@
+// Ground truth (derived by hand):
+//   Blinding/unblinding step: Alice has M = m*G and picks a random blinding scalar r;
+//   sends blinded = r*M to Bob. Bob echoes it back; Alice unblinds with inv(r):
+//   U = inv(r) * blinded = inv(r) * r * M = M, and asserts U == M.
+//   secrecy Alice.m / Alice.r: HOLDS. The wire only carries points r*M; inv(r) is never
+//     sent separately, and the scalar r (and m) cannot be recovered from generic-group
+//     points; the assert only checks the equality.
+//   agreement Alice accepts with Bob on {M, blinded, echoed}: HOLDS. Tampering blinded or
+//     echoed changes inv(r)*echoed away from M, so Alice rejects; the only accepted
+//     values are the untampered echo matching Bob's session.
+// Note: r is `let r = random(Scalar)` because the analyzer accepts `nonce` only in
+//   additive affine masks / generator products; the attack engine treats it as fresh.
+// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, agreement HOLDS.
+protocol BlindingInv {
+    group G = Ristretto255;
+
+    role Alice {
+        secret m = random(Scalar);
+        public M = m * G;
+        let r = random(Scalar);
+    }
+
+    role Bob {
+        knows Alice.M;
+    }
+
+    step blind {
+        Alice { let blinded = r * M; }
+        Alice -> Bob: blinded;
+    }
+
+    step echo {
+        Bob { let echoed = blinded; }
+        Bob -> Alice: echoed;
+    }
+
+    step unblind {
+        Alice { let U = inv(r) * echoed; }
+    }
+
+    verify Alice {
+        assert U == M;
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.m;
+    goal secrecy Alice.r;
+    goal agreement Alice accepts with Bob on { M, blinded, echoed };
+}
