@@ -775,6 +775,8 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
         generators: BTreeSet::new(),
         label: "probe".to_string(),
         program_oracle: false,
+        markers: BTreeSet::new(),
+        marker_deps: BTreeSet::new(),
     };
     let xval = Scalar::from(9u64);
     let x = scalar_atom(&mut ctx.atoms, "x", xval, false);
@@ -964,16 +966,13 @@ fn every_derivation_confirms_against_the_concrete_values() {
     assert!(derivations > 20, "the generator must produce derivations to confirm (got {derivations})");
 }
 
-/// Known limitation, not a linear-algebra mistake: `Know::rebuild` only forms
-/// pairwise products of single rows when at most `MAX_SINGLES_FOR_PRODUCTS` (14)
-/// of them exist. Past that, a target that is only reachable as a product of two
-/// observed values is reported as not derivable, i.e. a false HOLDS.
+/// The product closure is bounded by a product budget rather than by a count of
+/// single rows, so a target that is only reachable as a product of two observed
+/// values stays derivable in a long transcript.
 ///
-/// Minimal repro: two observed masked products u = a*x and v = b*x, plus twelve
-/// unrelated observations, makes `a*b*x^2` underivable. With eleven or fewer
-/// unrelated observations the same target is derivable.
+/// Two observed masked products u = a*x and v = b*x, plus twelve unrelated
+/// observations: `a*b*x^2` must be derivable.
 #[test]
-#[ignore = "bug: the product closure stops at 14 single rows, so quadratic derivations are missed in larger systems (false HOLDS risk)"]
 fn quadratic_derivations_survive_a_long_transcript() {
     let mut rng = SeededRng::new(0xD3_D10);
     let mut atoms = Vec::new();

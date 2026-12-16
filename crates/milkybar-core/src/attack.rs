@@ -496,9 +496,39 @@ struct Know<'a> {
     pt_inputs: (Vec<(String, Poly, Scalar)>, usize, Vec<(String, Poly, RistrettoPoint)>, bool),
     sc_vals: Vec<Scalar>,
     names: Vec<String>,
+    /// The pairwise-product closure was cut by a budget, so `derivable` can
+    /// answer "no" for a target that really is derivable.
+    truncated: bool,
 }
 
-const MAX_SINGLES_FOR_PRODUCTS: usize = 14;
+/// Bounds on the pairwise-product closure of the attacker's scalar knowledge.
+/// Reaching either one means the span is incomplete, so the caller must not
+/// report `HOLDS` on the strength of a failed derivation check.
+const MAX_PRODUCT_SINGLES: usize = 96;
+const MAX_PRODUCT_TERMS: usize = 400_000;
+
+/// Form the products `b_i * b_j` of the scalar basis until they get too
+/// expensive. Returns true when the closure was cut short.
+fn push_products(sc: &mut Vec<(String, Poly, Scalar)>, singles: usize, track: bool) -> bool {
+    let mut budget = MAX_PRODUCT_TERMS;
+    if singles > MAX_PRODUCT_SINGLES {
+        return true;
+    }
+    for i in 1..singles {
+        for j in i..singles {
+            let cost = sc[i].1.0.len().max(1) * sc[j].1.0.len().max(1);
+            if cost > budget {
+                return true;
+            }
+            budget -= cost;
+            let p = sc[i].1.mul(&sc[j].1);
+            let v = sc[i].2 * sc[j].2;
+            let n = if track { format!("({})*({})", sc[i].0, sc[j].0) } else { String::new() };
+            sc.push((n, p, v));
+        }
+    }
+    false
+}
 
 impl<'a> Know<'a> {
     fn new(atoms: &'a [Atom]) -> Self {
@@ -516,6 +546,7 @@ impl<'a> Know<'a> {
             pt_inputs: (Vec::new(), 0, Vec::new(), false),
             sc_vals: Vec::new(),
             names: Vec::new(),
+            truncated: false,
         }
     }
 
@@ -567,16 +598,7 @@ impl<'a> Know<'a> {
             }
         }
         let singles = sc.len();
-        if singles <= MAX_SINGLES_FOR_PRODUCTS {
-            for i in 1..singles {
-                for j in i..singles {
-                    let p = sc[i].1.mul(&sc[j].1);
-                    let v = sc[i].2 * sc[j].2;
-                    let n = if track { format!("({})*({})", sc[i].0, sc[j].0) } else { String::new() };
-                    sc.push((n, p, v));
-                }
-            }
-        }
+        self.truncated = push_products(&mut sc, singles, track);
         let mut reduced_pts = Vec::new();
         for (n, p, v) in &self.points {
             let r = self.reduce(p);
@@ -1377,6 +1399,10 @@ const MAX_DERIV_VARS: usize = 512;
 const MAX_DERIV_ROWS: usize = 4096;
 const MAX_DERIV_SEEDS: usize = 12;
 
+fn product_bounds() -> String {
+    format!("{MAX_PRODUCT_SINGLES} basis rows, {MAX_PRODUCT_TERMS} product terms")
+}
+
 fn poly_has_marker(p: &Poly, markers: &BTreeSet<usize>) -> bool {
     p.0.keys().any(|m| m.0.iter().any(|(a, _)| markers.contains(a)))
 }
@@ -1389,7 +1415,9 @@ fn item_label(var: &str, session: usize, target: usize) -> String {
     }
 }
 
-fn build_basis(items: &[SolverItem], limit: usize, point: bool) -> Vec<Bench> {
+/// The span available to one unknown, subject to the same product budget as the
+/// knowledge closure. Returns the basis and whether it was cut short.
+fn build_basis(items: &[SolverItem], limit: usize, point: bool) -> (Vec<Bench>, bool) {
     let scalars: Vec<usize> =
         (0..items.len()).filter(|i| !items[*i].is_point && items[*i].avail <= limit).collect();
     let points: Vec<usize> = (0..items.len()).filter(|i| items[*i].is_point && items[*i].avail <= limit).collect();
@@ -1399,8 +1427,14 @@ fn build_basis(items: &[SolverItem], limit: usize, point: bool) -> Vec<Bench> {
         for &p in &points {
             b.push(Bench { atom: DAtom::Item(items[p].path.clone()), poly: items[p].poly.clone() });
         }
+        let mut budget = MAX_PRODUCT_TERMS;
         for &s in &scalars {
             for &p in &points {
+                let cost = items[s].poly.0.len().max(1) * items[p].poly.0.len().max(1);
+                if cost > budget {
+                    return (b, true);
+                }
+                budget -= cost;
                 b.push(Bench {
                     atom: DAtom::Prod(items[s].path.clone(), items[p].path.clone()),
                     poly: items[s].poly.mul(&items[p].poly),
@@ -1412,19 +1446,26 @@ fn build_basis(items: &[SolverItem], limit: usize, point: bool) -> Vec<Bench> {
         for &s in &scalars {
             b.push(Bench { atom: DAtom::Item(items[s].path.clone()), poly: items[s].poly.clone() });
         }
-        if scalars.len() <= MAX_SINGLES_FOR_PRODUCTS {
-            for x in 0..scalars.len() {
-                for y in x..scalars.len() {
-                    let (s, t) = (scalars[x], scalars[y]);
-                    b.push(Bench {
-                        atom: DAtom::Prod(items[s].path.clone(), items[t].path.clone()),
-                        poly: items[s].poly.mul(&items[t].poly),
-                    });
+        if scalars.len() > MAX_PRODUCT_SINGLES {
+            return (b, true);
+        }
+        let mut budget = MAX_PRODUCT_TERMS;
+        for x in 0..scalars.len() {
+            for y in x..scalars.len() {
+                let (s, t) = (scalars[x], scalars[y]);
+                let cost = items[s].poly.0.len().max(1) * items[t].poly.0.len().max(1);
+                if cost > budget {
+                    return (b, true);
                 }
+                budget -= cost;
+                b.push(Bench {
+                    atom: DAtom::Prod(items[s].path.clone(), items[t].path.clone()),
+                    poly: items[s].poly.mul(&items[t].poly),
+                });
             }
         }
     }
-    b
+    (b, false)
 }
 
 /// Search for a choice of the messages into `verifier` that makes every assert
@@ -1466,6 +1507,7 @@ fn find_derivation<R: RngCore + CryptoRng>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn derive_inner<R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &mut R,
@@ -1506,7 +1548,9 @@ fn derive_inner<R: RngCore + CryptoRng>(
                 *out_of_scope = true;
                 return None;
             }
-            if !marks.is_empty() && m.0.iter().any(|(a, _)| probe.ctx.marker_deps.contains(a)) {
+            // An atom computed from a delivered value (a hash of it, its
+            // inverse) is a function of the unknown, not a constant.
+            if m.0.iter().any(|(a, _)| probe.ctx.marker_deps.contains(a)) {
                 *out_of_scope = true;
                 return None;
             }
@@ -1604,7 +1648,10 @@ fn derive_inner<R: RngCore + CryptoRng>(
 
     let mut basis: Vec<Vec<Bench>> = Vec::new();
     for &(k, is_point) in &trace.slots {
-        let b = build_basis(&items, k, is_point);
+        let (b, cut) = build_basis(&items, k, is_point);
+        if cut {
+            *truncated = true;
+        }
         if b.len() > MAX_DERIV_BASIS {
             *truncated = true;
             return None;
@@ -1919,22 +1966,25 @@ fn check_secrecy<R: RngCore + CryptoRng>(
     spec: &KnowledgeSpec<'_>,
     owner: &str,
     var: &str,
-) -> Option<Verdict> {
+) -> (Option<Verdict>, bool) {
     let mut know = build_knowledge(run, publics, spec);
     for (name, t) in targets(run, owner, var) {
         if know.derivable(&t.sym) {
             let (how, confirmed) = know.explain(&t).unwrap_or(("derivable".into(), true));
-            return Some(Verdict::Attack {
-                summary: format!(
-                    "adversary derives {name}: {how}{}",
-                    if confirmed { " (confirmed against concrete values)" } else { " (CONCRETE CHECK FAILED)" }
-                ),
-                trace: trace_of(run),
-                derivation: Vec::new(),
-            });
+            return (
+                Some(Verdict::Attack {
+                    summary: format!(
+                        "adversary derives {name}: {how}{}",
+                        if confirmed { " (confirmed against concrete values)" } else { " (CONCRETE CHECK FAILED)" }
+                    ),
+                    trace: trace_of(run),
+                    derivation: Vec::new(),
+                }),
+                know.truncated,
+            );
         }
     }
-    None
+    (None, know.truncated)
 }
 
 fn check_agreement<R: RngCore + CryptoRng>(
@@ -2139,6 +2189,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     }
 
     let mut explored = 0usize;
+    let mut product_cut = false;
     for idx in 0..configs {
         if results.iter().zip(&proto.goals).all(|(r, g)| {
             r.is_some() || matches!(g.kind, GoalKind::Soundness { .. })
@@ -2171,7 +2222,11 @@ pub fn attack<R: RngCore + CryptoRng>(
             let found = match &g.kind {
                 GoalKind::Secrecy { owner, var, forward } => {
                     let spec = KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
-                    check_secrecy(&run, &publics, &spec, &owner.name, &var.name)
+                    let (found, cut) = check_secrecy(&run, &publics, &spec, &owner.name, &var.name);
+                    if cut {
+                        product_cut = true;
+                    }
+                    found
                 }
                 GoalKind::Agreement { verifier, peer, vars, injective } => {
                     let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
@@ -2234,7 +2289,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             results[i] = Some(match results[i].take() {
                 Some(Verdict::Attack { summary: old, trace: old_trace, .. }) => Verdict::Attack {
                     summary: format!(
-                        "{old}; a derivation search independently confirmed an equivalent forgery: {}",
+                        "{old}; a derivation search independently confirmed a forgery for the same goal: {}",
                         text.join(", ")
                     ),
                     trace: old_trace,
@@ -2269,6 +2324,9 @@ pub fn attack<R: RngCore + CryptoRng>(
         let target = run.longterm.get(&owner.name).and_then(|e| e.get(&var.name)).cloned()
             .or_else(|| run.envs[0].get(&owner.name).and_then(|e| e.get(&var.name)).cloned());
         let Some(target) = target else { continue };
+        if know.truncated {
+            product_cut = true;
+        }
         results[i] = Some(if know.derivable(&target.sym) {
             let (how, ok) = know.explain(&target).unwrap_or(("derivable".into(), true));
             Verdict::Holds(format!(
@@ -2276,6 +2334,11 @@ pub fn attack<R: RngCore + CryptoRng>(
                 owner.name,
                 var.name,
                 if ok { " (confirmed against concrete values)" } else { " (CONCRETE CHECK FAILED)" }
+            ))
+        } else if know.truncated {
+            Verdict::Unknown(format!(
+                "undecided: the extractor's check needs the scalar product closure, which hit its budget ({})",
+                product_bounds()
             ))
         } else {
             Verdict::Attack {
@@ -2289,6 +2352,12 @@ pub fn attack<R: RngCore + CryptoRng>(
         });
     }
 
+    if product_cut {
+        notes.push(format!(
+            "the attacker's scalar product closure hit its budget ({}); a goal that needed a product beyond it is reported UNKNOWN rather than HOLDS",
+            product_bounds()
+        ));
+    }
     let bounds = format!(
         "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}, plus a derivation search over linear acceptance conditions for messages in the span of attacker knowledge{}",
         settings.sessions,
@@ -2312,7 +2381,12 @@ pub fn attack<R: RngCore + CryptoRng>(
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
-                if !cut_by_budget.is_empty() {
+                if product_cut {
+                    Verdict::Unknown(format!(
+                        "no attack found, but the scalar product closure hit its budget ({}): {bounds}",
+                        product_bounds()
+                    ))
+                } else if !cut_by_budget.is_empty() {
                     Verdict::Unknown(format!(
                         "no attack found, but the search was cut short by a budget: {bounds}"
                     ))
@@ -2440,6 +2514,128 @@ mod tests {
         let src = "protocol T { role A { let m = random(Scalar); } role B {} step s { A -> B: m; } goal agreement B accepts with A on { m }; }";
         let proto = crate::parser::parse_str(src).unwrap();
         assert!(attack(&proto, &AttackOptions::default(), &mut OsRng).is_err());
+    }
+
+    #[test]
+    fn schnorr_agreement_attack_names_a_derivation() {
+        let r = run_example("schnorr");
+        let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else { panic!("expected attack") };
+        let joined = derivation.join(", ");
+        assert!(joined.contains("R' = R"), "the report must name how R was built: {joined}");
+        assert!(joined.contains("s' = s"), "the report must name how s was built: {joined}");
+    }
+
+    /// The verifier checks `s * G == R + 5 * X` while the prover answers with
+    /// `s = k + 3 * x`, so no menu option (honest, replay, fresh, offset,
+    /// identity) makes it accept. The only way in is a commitment of the
+    /// attacker's own making: `R' = R - 2 * X`.
+    #[test]
+    fn a_commitment_outside_the_menu_is_derived() {
+        let src = r#"protocol Forge {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let s = k + 3 * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + 5 * X; }
+            goal agreement Verifier accepts with Prover on { R, s };
+        }"#;
+        let proto = crate::parser::parse_str(src).expect("parse");
+        let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+        let Verdict::Attack { derivation, trace, .. } = verdict(&r, "agreement") else {
+            panic!("expected the derivation search to forge an acceptance")
+        };
+        let joined = derivation.join(", ");
+        assert!(joined.contains("X"), "the forgery must use the public key: {joined}");
+        assert!(joined.contains("R' = R"), "the forged commitment must be named: {joined}");
+        assert!(
+            trace.iter().any(|l| l.contains("DERIVED")),
+            "the trace must show the derived delivery: {trace:?}"
+        );
+    }
+
+    /// A hash of a delivered value is outside the linear model, so the search
+    /// must decline rather than guess: no attack is invented for Fiat-Shamir.
+    #[test]
+    fn nonlinear_acceptance_gets_no_invented_derivation() {
+        let src = r#"protocol FSHash {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("fs", X, R);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("fs", X, R) * X; }
+            goal agreement Verifier accepts with Prover on { X, R, s };
+        }"#;
+        let proto = crate::parser::parse_str(src).expect("parse");
+        let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+        assert!(!r.has_attack(), "a hashed transcript must not yield a forged acceptance");
+        assert!(
+            r.notes.iter().any(|n| n.contains("not linear in the delivered values")),
+            "the report must say the derivation search did not apply: {:?}",
+            r.notes
+        );
+    }
+
+    /// A product closure that was cut short must never leave a goal at HOLDS.
+    #[test]
+    fn a_cut_product_closure_downgrades_holds_to_unknown() {
+        let mut src = String::from(
+            "protocol Wide { group G = Ristretto255;\
+             role A { secret x = random(Scalar); nonce k = random(Scalar); }\
+             role B {} step send { A {",
+        );
+        let n = MAX_PRODUCT_SINGLES + 1;
+        for i in 0..n {
+            src.push_str(&format!("let m{i} = k + {}; ", i + 1));
+        }
+        src.push_str("} A -> B: ");
+        let names: Vec<String> = (0..n).map(|i| format!("m{i}")).collect();
+        src.push_str(&names.join(", "));
+        src.push_str("; } threat { network passive; } goal secrecy A.x; }");
+        let proto = crate::parser::parse_str(&src).expect("parse");
+        let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+        assert!(r.exhaustive);
+        assert!(
+            matches!(r.results[0].verdict, Verdict::Unknown(_)),
+            "a cut product closure must not report HOLDS"
+        );
+        assert!(
+            r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+            "the report must name the cap: {:?}",
+            r.notes
+        );
+    }
+
+    #[test]
+    fn the_product_closure_reports_when_it_is_cut() {
+        let mut sc = vec![("1".to_string(), Poly::constant(Scalar::ONE), Scalar::ONE)];
+        for i in 0..MAX_PRODUCT_SINGLES - 1 {
+            sc.push((format!("s{i}"), Poly::atom(i + 1), Scalar::ONE));
+        }
+        let singles = sc.len();
+        assert!(!push_products(&mut sc, singles, false), "a small closure is complete");
+        assert!(sc.len() > singles, "and it does add products");
+
+        let mut sc = vec![("1".to_string(), Poly::constant(Scalar::ONE), Scalar::ONE)];
+        for i in 0..=MAX_PRODUCT_SINGLES {
+            sc.push((format!("s{i}"), Poly::atom(i + 1), Scalar::ONE));
+        }
+        let singles = sc.len();
+        assert!(push_products(&mut sc, singles, false), "an oversized closure must say so");
     }
 
     #[test]
