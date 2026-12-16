@@ -1,0 +1,564 @@
+use std::collections::{BTreeMap, HashMap};
+
+use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
+use curve25519_dalek::ristretto::RistrettoPoint;
+use curve25519_dalek::scalar::Scalar;
+use rand_core::{CryptoRng, RngCore};
+pub use rand_core::OsRng;
+use sha2::{Digest, Sha256};
+
+use crate::ast::*;
+use crate::span::{Diagnostic, Span};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Value {
+    Scalar(Scalar),
+    Point(RistrettoPoint),
+    Bytes(Vec<u8>),
+    Bool(bool),
+    Str(String),
+}
+
+impl Value {
+    pub fn type_name(&self) -> &'static str {
+        match self {
+            Value::Scalar(_) => "Scalar",
+            Value::Point(_) => "Point",
+            Value::Bytes(_) => "Bytes",
+            Value::Bool(_) => "Bool",
+            Value::Str(_) => "String",
+        }
+    }
+
+    pub fn display(&self) -> String {
+        match self {
+            Value::Scalar(s) => format!("Scalar({})", hex(s.as_bytes())),
+            Value::Point(p) => format!("Point({})", hex(p.compress().as_bytes())),
+            Value::Bytes(b) => format!("Bytes({})", hex(b)),
+            Value::Bool(b) => b.to_string(),
+            Value::Str(s) => format!("{s:?}"),
+        }
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        match self {
+            Value::Scalar(s) => s.as_bytes().to_vec(),
+            Value::Point(p) => p.compress().as_bytes().to_vec(),
+            Value::Bytes(b) => b.clone(),
+            Value::Bool(b) => vec![*b as u8],
+            Value::Str(s) => s.as_bytes().to_vec(),
+        }
+    }
+
+    fn type_tag(&self) -> u8 {
+        match self {
+            Value::Scalar(_) => 1,
+            Value::Point(_) => 2,
+            Value::Bytes(_) => 3,
+            Value::Bool(_) => 4,
+            Value::Str(_) => 5,
+        }
+    }
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fault {
+    /// Corrupt the delivered copy of every message carrying this variable.
+    Tamper(String),
+    /// Drop every message carrying this variable.
+    Drop(String),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunOptions {
+    pub faults: Vec<Fault>,
+}
+
+#[derive(Debug, Clone)]
+pub struct WireMessage {
+    pub step: String,
+    pub from: String,
+    pub to: String,
+    pub var: String,
+    pub revealed: bool,
+    pub sent: Value,
+    pub delivered: Option<Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct CheckResult {
+    pub scope: String,
+    pub span: Span,
+    pub passed: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RunReport {
+    pub wire: Vec<WireMessage>,
+    pub checks: Vec<CheckResult>,
+    pub roles: BTreeMap<String, BTreeMap<String, Value>>,
+}
+
+impl RunReport {
+    pub fn all_passed(&self) -> bool {
+        self.checks.iter().all(|c| c.passed)
+    }
+}
+
+enum EvalError {
+    Unbound(String, Span),
+    Fatal(Diagnostic),
+}
+
+type EvalResult<T> = Result<T, EvalError>;
+
+fn fatal<T>(msg: impl Into<String>, span: Span) -> EvalResult<T> {
+    Err(EvalError::Fatal(Diagnostic::error(msg, span)))
+}
+
+type Env = HashMap<String, Value>;
+
+struct Runtime<'a, R: RngCore + CryptoRng> {
+    rng: &'a mut R,
+    generators: HashMap<String, Value>,
+    envs: BTreeMap<String, Env>,
+}
+
+pub fn run<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    options: &RunOptions,
+    rng: &mut R,
+) -> Result<RunReport, Diagnostic> {
+    let mut rt = Runtime {
+        rng,
+        generators: HashMap::new(),
+        envs: BTreeMap::new(),
+    };
+    let mut report = RunReport::default();
+
+    for g in &proto.groups {
+        if g.curve.name != "Ristretto255" {
+            return Err(Diagnostic::error(
+                format!("unsupported group `{}`; only Ristretto255 is supported", g.curve.name),
+                g.curve.span,
+            ));
+        }
+        rt.generators
+            .insert(g.generator.name.clone(), Value::Point(RISTRETTO_BASEPOINT_POINT));
+    }
+    for r in &proto.roles {
+        rt.envs.insert(r.name.name.clone(), Env::new());
+    }
+
+    rt.init_roles(proto).map_err(unwrap_fatal)?;
+
+    for step in &proto.steps {
+        for item in &step.items {
+            match item {
+                StepItem::RoleBlock(rb) => {
+                    for stmt in &rb.stmts {
+                        match stmt {
+                            LocalStmt::Binding(b) => {
+                                rt.bind(&rb.role.name, b).map_err(unwrap_fatal)?
+                            }
+                            LocalStmt::Assert(a) => {
+                                let passed = rt
+                                    .eval_assert(Some(&rb.role.name), &a.expr)
+                                    .map_err(unwrap_fatal)?;
+                                report.checks.push(CheckResult {
+                                    scope: format!("{}::{}", step.name.name, rb.role.name),
+                                    span: a.span,
+                                    passed,
+                                });
+                            }
+                        }
+                    }
+                }
+                StepItem::Send(s) => rt.send(&step.name.name, s, options, &mut report)?,
+            }
+        }
+    }
+
+    for v in &proto.verifies {
+        let scope = v.role.as_ref().map(|r| r.name.clone());
+        for a in &v.asserts {
+            let passed = rt.eval_assert(scope.as_deref(), &a.expr).map_err(unwrap_fatal)?;
+            report.checks.push(CheckResult {
+                scope: scope.clone().map_or("verify".to_string(), |r| format!("verify {r}")),
+                span: a.span,
+                passed,
+            });
+        }
+    }
+
+    for (role, env) in rt.envs {
+        report.roles.insert(role, env.into_iter().collect());
+    }
+    Ok(report)
+}
+
+fn unwrap_fatal(e: EvalError) -> Diagnostic {
+    match e {
+        EvalError::Fatal(d) => d,
+        EvalError::Unbound(name, span) => {
+            Diagnostic::error(format!("`{name}` is not available at runtime (was a message dropped?)"), span)
+        }
+    }
+}
+
+impl<R: RngCore + CryptoRng> Runtime<'_, R> {
+    fn init_roles(&mut self, proto: &Protocol) -> EvalResult<()> {
+        let mut pending: Vec<(&str, &RoleItem)> = proto
+            .roles
+            .iter()
+            .flat_map(|r| r.items.iter().map(move |i| (r.name.name.as_str(), i)))
+            .collect();
+        while !pending.is_empty() {
+            let before = pending.len();
+            let mut next = Vec::new();
+            let mut blocked: Vec<String> = Vec::new();
+            for (role, item) in pending {
+                // preserve per-role declaration order: once an item blocks, later ones in that role wait
+                if blocked.iter().any(|b| b == role) {
+                    next.push((role, item));
+                    continue;
+                }
+                let res = match item {
+                    RoleItem::Knows(k) => self.import(role, k),
+                    RoleItem::Binding(b) => self.bind(role, b),
+                };
+                match res {
+                    Ok(()) => {}
+                    Err(EvalError::Unbound(..)) => {
+                        blocked.push(role.to_string());
+                        next.push((role, item));
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            if next.len() == before {
+                let (_, item) = next[0];
+                let span = match item {
+                    RoleItem::Knows(k) => k.span,
+                    RoleItem::Binding(b) => b.span,
+                };
+                return fatal("circular or unresolved role-level dependency", span);
+            }
+            pending = next;
+        }
+        Ok(())
+    }
+
+    fn import(&mut self, role: &str, k: &KnowsStmt) -> EvalResult<()> {
+        let v = self
+            .envs
+            .get(&k.owner.name)
+            .and_then(|e| e.get(&k.var.name))
+            .cloned()
+            .ok_or_else(|| EvalError::Unbound(format!("{}.{}", k.owner.name, k.var.name), k.span))?;
+        self.envs.get_mut(role).unwrap().insert(k.var.name.clone(), v);
+        Ok(())
+    }
+
+    fn bind(&mut self, role: &str, b: &BindingStmt) -> EvalResult<()> {
+        let v = self.eval(Some(role), &b.value)?;
+        if let Some(ty) = &b.ty {
+            if ty.name != v.type_name() {
+                return fatal(
+                    format!("`{}` declared {} but evaluated to {}", b.name.name, ty.name, v.type_name()),
+                    b.span,
+                );
+            }
+        }
+        self.envs.get_mut(role).unwrap().insert(b.name.name.clone(), v);
+        Ok(())
+    }
+
+    fn send(
+        &mut self,
+        step: &str,
+        s: &SendStmt,
+        options: &RunOptions,
+        report: &mut RunReport,
+    ) -> Result<(), Diagnostic> {
+        for var in &s.vars {
+            let sent = self
+                .envs
+                .get(&s.from.name)
+                .and_then(|e| e.get(&var.name))
+                .cloned()
+                .ok_or_else(|| {
+                    Diagnostic::error(
+                        format!("`{}` is not available to `{}` at send time", var.name, s.from.name),
+                        var.span,
+                    )
+                })?;
+            let dropped = options.faults.contains(&Fault::Drop(var.name.clone()));
+            let tampered = options.faults.contains(&Fault::Tamper(var.name.clone()));
+            let delivered = if dropped {
+                None
+            } else if tampered {
+                Some(self.corrupt(&sent))
+            } else {
+                Some(sent.clone())
+            };
+            if let Some(d) = &delivered {
+                if let Some(env) = self.envs.get_mut(&s.to.name) {
+                    env.insert(var.name.clone(), d.clone());
+                }
+            }
+            report.wire.push(WireMessage {
+                step: step.to_string(),
+                from: s.from.name.clone(),
+                to: s.to.name.clone(),
+                var: var.name.clone(),
+                revealed: s.is_reveal,
+                sent,
+                delivered,
+            });
+        }
+        Ok(())
+    }
+
+    fn corrupt(&mut self, v: &Value) -> Value {
+        match v {
+            Value::Scalar(s) => Value::Scalar(s + Scalar::ONE),
+            Value::Point(p) => Value::Point(p + RISTRETTO_BASEPOINT_POINT),
+            Value::Bytes(b) => {
+                let mut b = b.clone();
+                if b.is_empty() {
+                    b.push(1);
+                } else {
+                    b[0] ^= 1;
+                }
+                Value::Bytes(b)
+            }
+            Value::Bool(b) => Value::Bool(!b),
+            Value::Str(s) => Value::Str(format!("{s}!")),
+        }
+    }
+
+    fn eval_assert(&mut self, role: Option<&str>, e: &Expr) -> EvalResult<bool> {
+        match self.eval(role, e)? {
+            Value::Bool(b) => Ok(b),
+            other => fatal(format!("assert expects Bool, found {}", other.type_name()), e.span),
+        }
+    }
+
+    fn lookup(&self, role: Option<&str>, name: &str) -> Option<Value> {
+        role.and_then(|r| self.envs.get(r))
+            .and_then(|e| e.get(name))
+            .or_else(|| self.generators.get(name))
+            .cloned()
+    }
+
+    fn eval(&mut self, role: Option<&str>, e: &Expr) -> EvalResult<Value> {
+        match &e.kind {
+            ExprKind::Ident(n) => self
+                .lookup(role, n)
+                .ok_or_else(|| EvalError::Unbound(n.clone(), e.span)),
+            ExprKind::Qualified { role: r, var } => self
+                .envs
+                .get(&r.name)
+                .and_then(|env| env.get(&var.name))
+                .cloned()
+                .ok_or_else(|| EvalError::Unbound(format!("{}.{}", r.name, var.name), e.span)),
+            ExprKind::Int(n) => Ok(Value::Scalar(Scalar::from(*n))),
+            ExprKind::String(s) => Ok(Value::Str(s.clone())),
+            ExprKind::Bool(b) => Ok(Value::Bool(*b)),
+            ExprKind::Unary { expr, .. } => match self.eval(role, expr)? {
+                Value::Scalar(s) => Ok(Value::Scalar(-s)),
+                Value::Point(p) => Ok(Value::Point(-p)),
+                v => fatal(format!("cannot negate {}", v.type_name()), e.span),
+            },
+            ExprKind::Binary { op, left, right } => {
+                let l = self.eval(role, left)?;
+                let r = self.eval(role, right)?;
+                binary(*op, l, r, e.span)
+            }
+            ExprKind::Call { callee, args } => self.call(role, callee, args, e.span),
+        }
+    }
+
+    fn call(&mut self, role: Option<&str>, callee: &Ident, args: &[Expr], span: Span) -> EvalResult<Value> {
+        match callee.name.as_str() {
+            "random" => match args {
+                [Expr { kind: ExprKind::Ident(t), .. }] if t == "Scalar" => {
+                    Ok(Value::Scalar(Scalar::random(self.rng)))
+                }
+                [Expr { kind: ExprKind::Ident(t), .. }] if t == "Bytes" => {
+                    let mut b = vec![0u8; 32];
+                    self.rng.fill_bytes(&mut b);
+                    Ok(Value::Bytes(b))
+                }
+                _ => fatal("random expects `Scalar` or `Bytes`", span),
+            },
+            "inv" => match args {
+                [a] => match self.eval(role, a)? {
+                    Value::Scalar(s) if s != Scalar::ZERO => Ok(Value::Scalar(s.invert())),
+                    Value::Scalar(_) => fatal("inverse of zero", span),
+                    v => fatal(format!("inv expects Scalar, found {}", v.type_name()), span),
+                },
+                _ => fatal("inv expects one argument", span),
+            },
+            "hash" | "hash_scalar" => {
+                let vals = args
+                    .iter()
+                    .map(|a| self.eval(role, a))
+                    .collect::<EvalResult<Vec<_>>>()?;
+                let Some((Value::Str(tag), payload)) = vals.split_first() else {
+                    return fatal(format!("{} expects a string tag first", callee.name), span);
+                };
+                Ok(hash_values(callee.name == "hash_scalar", tag, payload))
+            }
+            other => fatal(format!("unknown function `{other}`"), span),
+        }
+    }
+}
+
+pub(crate) fn apply_binary(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Value, Diagnostic> {
+    binary(op, l, r, span).map_err(unwrap_fatal)
+}
+
+pub(crate) fn hash_values(to_scalar: bool, tag: &str, payload: &[Value]) -> Value {
+    let digest = |counter: u8| {
+        let mut h = Sha256::new();
+        h.update(b"milkybar-v1");
+        h.update([counter]);
+        h.update((tag.len() as u32).to_le_bytes());
+        h.update(tag.as_bytes());
+        for v in payload {
+            let enc = v.encode();
+            h.update([v.type_tag()]);
+            h.update((enc.len() as u32).to_le_bytes());
+            h.update(&enc);
+        }
+        h.finalize()
+    };
+    if !to_scalar {
+        Value::Bytes(digest(0).to_vec())
+    } else {
+        let mut wide = [0u8; 64];
+        wide[..32].copy_from_slice(&digest(1));
+        wide[32..].copy_from_slice(&digest(2));
+        Value::Scalar(Scalar::from_bytes_mod_order_wide(&wide))
+    }
+}
+
+fn binary(op: BinaryOp, l: Value, r: Value, span: Span) -> EvalResult<Value> {
+    use Value::*;
+    let v = match (op, l, r) {
+        (BinaryOp::Add, Scalar(a), Scalar(b)) => Scalar(a + b),
+        (BinaryOp::Sub, Scalar(a), Scalar(b)) => Scalar(a - b),
+        (BinaryOp::Mul, Scalar(a), Scalar(b)) => Scalar(a * b),
+        (BinaryOp::Add, Point(a), Point(b)) => Point(a + b),
+        (BinaryOp::Sub, Point(a), Point(b)) => Point(a - b),
+        (BinaryOp::Mul, Scalar(a), Point(b)) | (BinaryOp::Mul, Point(b), Scalar(a)) => Point(a * b),
+        (BinaryOp::Eq, a, b) if a.type_name() == b.type_name() => Bool(a == b),
+        (BinaryOp::Neq, a, b) if a.type_name() == b.type_name() => Bool(a != b),
+        (op, a, b) => {
+            return fatal(
+                format!("cannot apply {op:?} to {} and {}", a.type_name(), b.type_name()),
+                span,
+            );
+        }
+    };
+    Ok(v)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser::parse_str;
+    use rand_core::OsRng;
+
+    fn exec(src: &str, faults: Vec<Fault>) -> Result<RunReport, Diagnostic> {
+        let ast = parse_str(src).expect("parse");
+        run(&ast, &RunOptions { faults }, &mut OsRng)
+    }
+
+    fn example(name: &str) -> String {
+        let p = format!("{}/../../examples/{name}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(p).unwrap()
+    }
+
+    #[test]
+    fn schnorr_verifies() {
+        let r = exec(&example("schnorr.mb"), vec![]).unwrap();
+        assert_eq!(r.checks.len(), 1);
+        assert!(r.all_passed());
+        assert_eq!(r.wire.len(), 3);
+    }
+
+    #[test]
+    fn schnorr_tampered_response_fails() {
+        let r = exec(&example("schnorr.mb"), vec![Fault::Tamper("s".into())]).unwrap();
+        assert!(!r.all_passed());
+    }
+
+    #[test]
+    fn schnorr_tampered_commit_fails() {
+        let r = exec(&example("schnorr.mb"), vec![Fault::Tamper("R".into())]).unwrap();
+        assert!(!r.all_passed());
+    }
+
+    #[test]
+    fn schnorr_dropped_message_errors() {
+        assert!(exec(&example("schnorr.mb"), vec![Fault::Drop("s".into())]).is_err());
+    }
+
+    #[test]
+    fn commit_reveal_verifies() {
+        assert!(exec(&example("commit_reveal.mb"), vec![]).unwrap().all_passed());
+    }
+
+    #[test]
+    fn commit_reveal_tampered_opening_fails() {
+        let r = exec(&example("commit_reveal.mb"), vec![Fault::Tamper("choice".into())]).unwrap();
+        assert!(!r.all_passed());
+    }
+
+    #[test]
+    fn diffie_hellman_agrees() {
+        let r = exec(&example("diffie_hellman.mb"), vec![]).unwrap();
+        assert!(r.all_passed());
+        assert_eq!(r.checks.len(), 1);
+    }
+
+    #[test]
+    fn diffie_hellman_mitm_disagrees() {
+        let r = exec(&example("diffie_hellman.mb"), vec![Fault::Tamper("B".into())]).unwrap();
+        assert!(!r.all_passed());
+    }
+
+    #[test]
+    fn hash_is_domain_separated() {
+        let src = r#"protocol T { role A { let x = hash("a", "bc"); let y = hash("ab", "c"); } verify A { assert x != y; } }"#;
+        assert!(exec(src, vec![]).unwrap().all_passed());
+    }
+
+    #[test]
+    fn int_literals_are_scalars() {
+        let src = r#"protocol T { group G = Ristretto255; role A { let p = 2 * G; let q = G + G; } verify A { assert p == q; } }"#;
+        assert!(exec(src, vec![]).unwrap().all_passed());
+    }
+
+    #[test]
+    fn inverse_cancels() {
+        let src = r#"protocol T { role A { secret a = random(Scalar); let one = a * inv(a); } verify A { assert one == 1; } }"#;
+        assert!(exec(src, vec![]).unwrap().all_passed());
+    }
+
+    #[test]
+    fn knows_resolved_independent_of_role_order() {
+        let src = r#"protocol T { group G = Ristretto255;
+            role V { knows P.X; let Y = X; }
+            role P { secret x = random(Scalar); public X = x * G; }
+            verify V { assert Y == X; } }"#;
+        assert!(exec(src, vec![]).unwrap().all_passed());
+    }
+}

@@ -1,0 +1,26 @@
+// Hash-based Commit-Reveal with explicit `reveal`
+protocol CommitReveal {
+    role Alice {
+        secret choice = random(Scalar);
+        nonce blind = random(Scalar);
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice {
+            let commitment = hash("commit-v1", choice, blind);
+        }
+        Alice -> Bob: commitment;
+    }
+
+    step open {
+        reveal Alice -> Bob: choice, blind;
+    }
+
+    verify Bob {
+        assert hash("commit-v1", choice, blind) == commitment;
+    }
+
+    goal secrecy Alice.choice;
+}

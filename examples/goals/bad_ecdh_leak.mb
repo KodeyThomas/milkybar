@@ -1,0 +1,29 @@
+// Intentionally buggy: sends the DH shared secret point WITHOUT reveal
+protocol BadEcdhLeak {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+    }
+
+    step exchange {
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step leak {
+        Alice {
+            let shared = a * B;
+        }
+        Alice -> Bob: shared;
+    }
+
+    goal secrecy Alice.a;
+    goal secrecy Alice.shared;
+}

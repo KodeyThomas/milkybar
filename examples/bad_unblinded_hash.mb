@@ -1,0 +1,17 @@
+// Intentionally buggy: sends an unblinded deterministic hash of a secret without reveal
+protocol BadUnblindedHash {
+    group G = Ristretto255;
+
+    role Alice {
+        secret choice = random(Scalar);
+    }
+
+    role Bob {}
+
+    step commit {
+        Alice {
+            let commitment = hash("commit-v1", choice);
+        }
+        Alice -> Bob: commitment;
+    }
+}

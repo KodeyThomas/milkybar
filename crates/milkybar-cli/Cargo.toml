@@ -1,0 +1,12 @@
+[package]
+name = "milkybar-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "milkybar"
+path = "src/main.rs"
+
+[dependencies]
+milkybar-core = { path = "../milkybar-core" }

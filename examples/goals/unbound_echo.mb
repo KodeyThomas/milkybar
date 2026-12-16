@@ -1,0 +1,18 @@
+// The verifier accepts any message, so nothing ties its view to the sender's.
+protocol Echo {
+    role Alice {
+        let m = random(Scalar);
+    }
+
+    role Bob {}
+
+    step send {
+        Alice -> Bob: m;
+    }
+
+    verify Bob {
+        assert m == m;
+    }
+
+    goal agreement Bob accepts with Alice on { m };
+}

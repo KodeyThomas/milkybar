@@ -1,0 +1,849 @@
+use crate::ast::*;
+use crate::lexer::lex;
+use crate::span::{Diagnostic, Span};
+use crate::token::{Token, TokenKind};
+
+/// Convenience entrypoint: lex + parse Milkybar source into a `Protocol` AST.
+pub fn parse_str(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
+    let tokens = lex(source)?;
+    parse(&tokens).map_err(|diag| vec![diag])
+}
+
+/// Parse a token slice (ending with `TokenKind::Eof`) into a `Protocol`.
+pub fn parse(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
+    let mut parser = Parser::new(tokens);
+    let protocol = parser.parse_protocol()?;
+    parser.expect(&TokenKind::Eof)?;
+    Ok(protocol)
+}
+
+struct Parser<'tok> {
+    tokens: &'tok [Token],
+    pos: usize,
+}
+
+impl<'tok> Parser<'tok> {
+    fn new(tokens: &'tok [Token]) -> Self {
+        Self { tokens, pos: 0 }
+    }
+
+    // -------------------------------------------------------------------------
+    // Cursor helpers
+    // -------------------------------------------------------------------------
+
+    fn peek(&self) -> &Token {
+        self.tokens
+            .get(self.pos)
+            .unwrap_or_else(|| self.tokens.last().expect("token stream must end with Eof"))
+    }
+
+    fn peek_kind(&self) -> &TokenKind {
+        &self.peek().kind
+    }
+
+    fn peek_at(&self, offset: usize) -> &Token {
+        self.tokens
+            .get(self.pos + offset)
+            .unwrap_or_else(|| self.tokens.last().expect("token stream must end with Eof"))
+    }
+
+    fn advance(&mut self) -> &Token {
+        let tok = self.peek();
+        if !matches!(tok.kind, TokenKind::Eof) {
+            self.pos += 1;
+        }
+        &self.tokens[self.pos.saturating_sub(1).min(self.tokens.len() - 1)]
+    }
+
+    fn check(&self, expected: &TokenKind) -> bool {
+        self.peek_kind() == expected
+    }
+
+    fn match_kind(&mut self, expected: &TokenKind) -> Option<Span> {
+        if self.check(expected) {
+            Some(self.advance().span)
+        } else {
+            None
+        }
+    }
+
+    fn expect(&mut self, expected: &TokenKind) -> Result<Span, Diagnostic> {
+        if self.check(expected) {
+            Ok(self.advance().span)
+        } else {
+            let found = self.peek();
+            Err(Diagnostic::error(
+                format!("expected `{expected:?}`, found `{:?}`", found.kind),
+                found.span,
+            ))
+        }
+    }
+
+    fn expect_ident(&mut self) -> Result<Ident, Diagnostic> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::Ident(name) => {
+                self.advance();
+                Ok(Ident {
+                    name,
+                    span: tok.span,
+                })
+            }
+            other => Err(Diagnostic::error(
+                format!("expected identifier, found `{other:?}`"),
+                tok.span,
+            )),
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Top-level protocol items
+    // -------------------------------------------------------------------------
+
+    fn parse_protocol(&mut self) -> Result<Protocol, Diagnostic> {
+        let start = self.expect(&TokenKind::Protocol)?;
+        let name = self.expect_ident()?;
+        self.expect(&TokenKind::LBrace)?;
+
+        let mut groups = Vec::new();
+        let mut roles = Vec::new();
+        let mut steps = Vec::new();
+        let mut verifies = Vec::new();
+        let mut threat = None;
+        let mut goals = Vec::new();
+
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            match self.peek_kind() {
+                TokenKind::Group => groups.push(self.parse_group_decl()?),
+                TokenKind::Role => roles.push(self.parse_role_decl()?),
+                TokenKind::Step => steps.push(self.parse_step_decl()?),
+                TokenKind::Verify => verifies.push(self.parse_verify_decl()?),
+                TokenKind::Ident(w) if w == "threat" => {
+                    let t = self.parse_threat_decl()?;
+                    if threat.is_some() {
+                        return Err(Diagnostic::error("duplicate `threat` block", t.span));
+                    }
+                    threat = Some(t);
+                }
+                TokenKind::Ident(w) if w == "goal" => goals.push(self.parse_goal_decl()?),
+                other => {
+                    return Err(Diagnostic::error(
+                        format!(
+                            "unexpected token `{other:?}` inside protocol `{}`",
+                            name.name
+                        ),
+                        self.peek().span,
+                    )
+                    .with_help("expected `group`, `role`, `step`, `verify`, `threat`, or `goal`"));
+                }
+            }
+        }
+
+        let end = self.expect(&TokenKind::RBrace)?;
+        Ok(Protocol {
+            name,
+            groups,
+            roles,
+            steps,
+            verifies,
+            threat,
+            goals,
+            span: start.merge(end),
+        })
+    }
+
+
+    fn expect_word(&mut self, word: &str) -> Result<Span, Diagnostic> {
+        match self.peek_kind() {
+            TokenKind::Ident(w) if w == word => Ok(self.advance().span),
+            _ => Err(Diagnostic::error(
+                format!("expected `{word}`"),
+                self.peek().span,
+            )),
+        }
+    }
+
+    fn check_word(&self, word: &str) -> bool {
+        matches!(self.peek_kind(), TokenKind::Ident(w) if w == word)
+    }
+
+    fn parse_qualified(&mut self) -> Result<(Ident, Ident), Diagnostic> {
+        let owner = self.expect_ident()?;
+        self.expect(&TokenKind::Dot)?;
+        let var = self.expect_ident()?;
+        Ok((owner, var))
+    }
+
+    fn parse_threat_decl(&mut self) -> Result<ThreatDecl, Diagnostic> {
+        let start = self.expect_word("threat")?;
+        self.expect(&TokenKind::LBrace)?;
+        let mut sessions = Vec::new();
+        let mut passive = false;
+        let mut corrupt = Vec::new();
+        let mut leaks = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            let kw = self.expect_ident()?;
+            match kw.name.as_str() {
+                "sessions" => loop {
+                    let role = self.expect_ident()?;
+                    self.expect(&TokenKind::Eq)?;
+                    let n = match self.peek_kind().clone() {
+                        TokenKind::Int(n) if n >= 1 && n <= 8 => {
+                            self.advance();
+                            n as u32
+                        }
+                        _ => {
+                            return Err(Diagnostic::error(
+                                "session count must be an integer between 1 and 8",
+                                self.peek().span,
+                            ));
+                        }
+                    };
+                    sessions.push((role, n));
+                    if self.match_kind(&TokenKind::Comma).is_none() {
+                        break;
+                    }
+                },
+                "network" => {
+                    let mode = self.expect_ident()?;
+                    match mode.name.as_str() {
+                        "active" => passive = false,
+                        "passive" => passive = true,
+                        _ => {
+                            return Err(Diagnostic::error(
+                                "network mode must be `active` or `passive`",
+                                mode.span,
+                            ));
+                        }
+                    }
+                }
+                "corrupt" => loop {
+                    corrupt.push(self.expect_ident()?);
+                    if self.match_kind(&TokenKind::Comma).is_none() {
+                        break;
+                    }
+                },
+                "leak" => {
+                    let (owner, var) = self.parse_qualified()?;
+                    let mut after_step = None;
+                    let mut end = var.span;
+                    if self.check_word("after") {
+                        self.advance();
+                        self.expect(&TokenKind::Step)?;
+                        let st = self.expect_ident()?;
+                        end = st.span;
+                        after_step = Some(st);
+                    }
+                    leaks.push(LeakDecl {
+                        span: kw.span.merge(end),
+                        owner,
+                        var,
+                        after_step,
+                    });
+                }
+                other => {
+                    return Err(Diagnostic::error(
+                        format!("unknown threat setting `{other}`"),
+                        kw.span,
+                    )
+                    .with_help("expected `sessions`, `network`, `corrupt`, or `leak`"));
+                }
+            }
+            self.expect(&TokenKind::Semi)?;
+        }
+        let end = self.expect(&TokenKind::RBrace)?;
+        Ok(ThreatDecl {
+            sessions,
+            passive,
+            corrupt,
+            leaks,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_goal_decl(&mut self) -> Result<GoalDecl, Diagnostic> {
+        let start = self.expect_word("goal")?;
+        let kind_tok = self.expect_ident()?;
+        let kind = match kind_tok.name.as_str() {
+            "secrecy" => {
+                let (owner, var) = self.parse_qualified()?;
+                let forward = if self.check_word("forward") {
+                    self.advance();
+                    true
+                } else {
+                    false
+                };
+                GoalKind::Secrecy { owner, var, forward }
+            }
+            "agreement" => {
+                let verifier = self.expect_ident()?;
+                self.expect_word("accepts")?;
+                self.expect_word("with")?;
+                let peer = self.expect_ident()?;
+                self.expect_word("on")?;
+                self.expect(&TokenKind::LBrace)?;
+                let mut vars = vec![self.expect_ident()?];
+                while self.match_kind(&TokenKind::Comma).is_some() {
+                    vars.push(self.expect_ident()?);
+                }
+                self.expect(&TokenKind::RBrace)?;
+                let injective = if self.check_word("non_injective") {
+                    self.advance();
+                    false
+                } else {
+                    true
+                };
+                GoalKind::Agreement { verifier, peer, vars, injective }
+            }
+            "soundness" => {
+                let verifier = self.expect_ident()?;
+                self.expect_word("accepts")?;
+                self.expect(&TokenKind::FatArrow)?;
+                self.expect(&TokenKind::Knows)?;
+                let (owner, var) = self.parse_qualified()?;
+                GoalKind::Soundness { verifier, owner, var }
+            }
+            "zero_knowledge" => {
+                let (owner, var) = self.parse_qualified()?;
+                GoalKind::ZeroKnowledge { owner, var }
+            }
+            "never" => {
+                self.expect(&TokenKind::LBrace)?;
+                let expr = self.parse_expr()?;
+                self.expect(&TokenKind::RBrace)?;
+                GoalKind::Never { expr }
+            }
+            other => {
+                return Err(Diagnostic::error(format!("unknown goal `{other}`"), kind_tok.span)
+                    .with_help(
+                        "expected `secrecy`, `agreement`, `soundness`, `zero_knowledge`, or `never`",
+                    ));
+            }
+        };
+        let end = self.expect(&TokenKind::Semi)?;
+        Ok(GoalDecl {
+            kind,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_group_decl(&mut self) -> Result<GroupDecl, Diagnostic> {
+        let start = self.expect(&TokenKind::Group)?;
+        let generator = self.expect_ident()?;
+        self.expect(&TokenKind::Eq)?;
+        let curve = self.expect_ident()?;
+        let end = self.expect(&TokenKind::Semi)?;
+        Ok(GroupDecl {
+            generator,
+            curve,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_role_decl(&mut self) -> Result<RoleDecl, Diagnostic> {
+        let start = self.expect(&TokenKind::Role)?;
+        let name = self.expect_ident()?;
+        self.expect(&TokenKind::LBrace)?;
+
+        let mut items = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            match self.peek_kind() {
+                TokenKind::Knows => items.push(RoleItem::Knows(self.parse_knows_stmt()?)),
+                TokenKind::Secret | TokenKind::Public | TokenKind::Nonce | TokenKind::Let => {
+                    items.push(RoleItem::Binding(self.parse_binding_stmt()?));
+                }
+                other => {
+                    return Err(Diagnostic::error(
+                        format!("unexpected token `{other:?}` inside role `{}`", name.name),
+                        self.peek().span,
+                    )
+                    .with_help("expected `knows`, `secret`, `public`, `nonce`, or `let`"));
+                }
+            }
+        }
+
+        let end = self.expect(&TokenKind::RBrace)?;
+        Ok(RoleDecl {
+            name,
+            items,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_knows_stmt(&mut self) -> Result<KnowsStmt, Diagnostic> {
+        let start = self.expect(&TokenKind::Knows)?;
+        let owner = self.expect_ident()?;
+        self.expect(&TokenKind::Dot)?;
+        let var = self.expect_ident()?;
+        let end = self.expect(&TokenKind::Semi)?;
+        Ok(KnowsStmt {
+            owner,
+            var,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_binding_stmt(&mut self) -> Result<BindingStmt, Diagnostic> {
+        let tok = self.peek().clone();
+        let kind = match tok.kind {
+            TokenKind::Secret => BindingKind::Secret,
+            TokenKind::Public => BindingKind::Public,
+            TokenKind::Nonce => BindingKind::Nonce,
+            TokenKind::Let => BindingKind::Let,
+            other => {
+                return Err(Diagnostic::error(
+                    format!("expected binding keyword, found `{other:?}`"),
+                    tok.span,
+                ));
+            }
+        };
+        let start = self.advance().span;
+        let name = self.expect_ident()?;
+
+        let ty = if self.match_kind(&TokenKind::Colon).is_some() {
+            Some(self.expect_ident()?)
+        } else {
+            None
+        };
+
+        self.expect(&TokenKind::Eq)?;
+        let value = self.parse_expr()?;
+        let end = self.expect(&TokenKind::Semi)?;
+
+        Ok(BindingStmt {
+            kind,
+            name,
+            ty,
+            value,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_step_decl(&mut self) -> Result<StepDecl, Diagnostic> {
+        let start = self.expect(&TokenKind::Step)?;
+        let name = self.expect_ident()?;
+        self.expect(&TokenKind::LBrace)?;
+
+        let mut items = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            match self.peek_kind() {
+                TokenKind::Reveal => items.push(StepItem::Send(self.parse_send_stmt()?)),
+                TokenKind::Ident(_) => match self.peek_at(1).kind {
+                    TokenKind::LBrace => items.push(StepItem::RoleBlock(self.parse_role_block()?)),
+                    TokenKind::Arrow => items.push(StepItem::Send(self.parse_send_stmt()?)),
+                    _ => {
+                        let next = self.peek_at(1);
+                        return Err(Diagnostic::error(
+                            format!(
+                                "expected `{{` for role block or `->` for message send, found `{:?}`",
+                                next.kind
+                            ),
+                            next.span,
+                        ));
+                    }
+                },
+                other => {
+                    return Err(Diagnostic::error(
+                        format!("unexpected token `{other:?}` inside step `{}`", name.name),
+                        self.peek().span,
+                    )
+                    .with_help("expected a role block (`Role { ... }`) or send (`A -> B: x;`)"));
+                }
+            }
+        }
+
+        let end = self.expect(&TokenKind::RBrace)?;
+        Ok(StepDecl {
+            name,
+            items,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_role_block(&mut self) -> Result<RoleBlock, Diagnostic> {
+        let role = self.expect_ident()?;
+        self.expect(&TokenKind::LBrace)?;
+
+        let mut stmts = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            match self.peek_kind() {
+                TokenKind::Secret | TokenKind::Public | TokenKind::Nonce | TokenKind::Let => {
+                    stmts.push(LocalStmt::Binding(self.parse_binding_stmt()?));
+                }
+                TokenKind::Assert => {
+                    stmts.push(LocalStmt::Assert(self.parse_assert_stmt()?));
+                }
+                other => {
+                    return Err(Diagnostic::error(
+                        format!(
+                            "unexpected token `{other:?}` inside role block `{}`",
+                            role.name
+                        ),
+                        self.peek().span,
+                    )
+                    .with_help("expected a binding (`let`/`nonce`/`secret`/`public`) or `assert`"));
+                }
+            }
+        }
+
+        let end = self.expect(&TokenKind::RBrace)?;
+        let span = role.span.merge(end);
+        Ok(RoleBlock { role, stmts, span })
+    }
+
+    fn parse_send_stmt(&mut self) -> Result<SendStmt, Diagnostic> {
+        let reveal_span = self.match_kind(&TokenKind::Reveal);
+        let from = self.expect_ident()?;
+        self.expect(&TokenKind::Arrow)?;
+        let to = self.expect_ident()?;
+        self.expect(&TokenKind::Colon)?;
+
+        let mut vars = vec![self.expect_ident()?];
+        while self.match_kind(&TokenKind::Comma).is_some() {
+            vars.push(self.expect_ident()?);
+        }
+
+        let end = self.expect(&TokenKind::Semi)?;
+        let start = reveal_span.unwrap_or(from.span);
+
+        Ok(SendStmt {
+            is_reveal: reveal_span.is_some(),
+            from,
+            to,
+            vars,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_verify_decl(&mut self) -> Result<VerifyDecl, Diagnostic> {
+        let start = self.expect(&TokenKind::Verify)?;
+        let role = if matches!(self.peek_kind(), TokenKind::Ident(_)) {
+            Some(self.expect_ident()?)
+        } else {
+            None
+        };
+
+        self.expect(&TokenKind::LBrace)?;
+        let mut asserts = Vec::new();
+        while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
+            asserts.push(self.parse_assert_stmt()?);
+        }
+        let end = self.expect(&TokenKind::RBrace)?;
+
+        Ok(VerifyDecl {
+            role,
+            asserts,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_assert_stmt(&mut self) -> Result<AssertStmt, Diagnostic> {
+        let start = self.expect(&TokenKind::Assert)?;
+        let expr = self.parse_expr()?;
+        let end = self.expect(&TokenKind::Semi)?;
+        Ok(AssertStmt {
+            expr,
+            span: start.merge(end),
+        })
+    }
+
+    // -------------------------------------------------------------------------
+    // Expressions (precedence: equality < additive < multiplicative < unary < primary)
+    // -------------------------------------------------------------------------
+
+    fn parse_expr(&mut self) -> Result<Expr, Diagnostic> {
+        self.parse_equality()
+    }
+
+    fn parse_equality(&mut self) -> Result<Expr, Diagnostic> {
+        let mut left = self.parse_additive()?;
+        loop {
+            let op = match self.peek_kind() {
+                TokenKind::EqEq => BinaryOp::Eq,
+                TokenKind::BangEq => BinaryOp::Neq,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_additive()?;
+            let span = left.span.merge(right.span);
+            left = Expr {
+                kind: ExprKind::Binary {
+                    op,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                span,
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_additive(&mut self) -> Result<Expr, Diagnostic> {
+        let mut left = self.parse_multiplicative()?;
+        loop {
+            let op = match self.peek_kind() {
+                TokenKind::Plus => BinaryOp::Add,
+                TokenKind::Minus => BinaryOp::Sub,
+                _ => break,
+            };
+            self.advance();
+            let right = self.parse_multiplicative()?;
+            let span = left.span.merge(right.span);
+            left = Expr {
+                kind: ExprKind::Binary {
+                    op,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                span,
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_multiplicative(&mut self) -> Result<Expr, Diagnostic> {
+        let mut left = self.parse_unary()?;
+        while self.match_kind(&TokenKind::Star).is_some() {
+            let right = self.parse_unary()?;
+            let span = left.span.merge(right.span);
+            left = Expr {
+                kind: ExprKind::Binary {
+                    op: BinaryOp::Mul,
+                    left: Box::new(left),
+                    right: Box::new(right),
+                },
+                span,
+            };
+        }
+        Ok(left)
+    }
+
+    fn parse_unary(&mut self) -> Result<Expr, Diagnostic> {
+        if let Some(minus_span) = self.match_kind(&TokenKind::Minus) {
+            let expr = self.parse_unary()?;
+            let span = minus_span.merge(expr.span);
+            return Ok(Expr {
+                kind: ExprKind::Unary {
+                    op: UnaryOp::Neg,
+                    expr: Box::new(expr),
+                },
+                span,
+            });
+        }
+        self.parse_primary()
+    }
+
+    fn parse_primary(&mut self) -> Result<Expr, Diagnostic> {
+        let tok = self.peek().clone();
+        match tok.kind {
+            TokenKind::Ident(name) => {
+                self.advance();
+                let ident = Ident {
+                    name: name.clone(),
+                    span: tok.span,
+                };
+
+                if self.match_kind(&TokenKind::LParen).is_some() {
+                    let mut args = Vec::new();
+                    if !self.check(&TokenKind::RParen) {
+                        args.push(self.parse_expr()?);
+                        while self.match_kind(&TokenKind::Comma).is_some() {
+                            if self.check(&TokenKind::RParen) {
+                                break;
+                            }
+                            args.push(self.parse_expr()?);
+                        }
+                    }
+                    let end = self.expect(&TokenKind::RParen)?;
+                    Ok(Expr {
+                        kind: ExprKind::Call {
+                            callee: ident,
+                            args,
+                        },
+                        span: tok.span.merge(end),
+                    })
+                } else if self.match_kind(&TokenKind::Dot).is_some() {
+                    let var = self.expect_ident()?;
+                    let span = ident.span.merge(var.span);
+                    Ok(Expr {
+                        kind: ExprKind::Qualified { role: ident, var },
+                        span,
+                    })
+                } else {
+                    Ok(Expr {
+                        kind: ExprKind::Ident(name),
+                        span: tok.span,
+                    })
+                }
+            }
+            TokenKind::Int(v) => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Int(v),
+                    span: tok.span,
+                })
+            }
+            TokenKind::String(s) => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::String(s),
+                    span: tok.span,
+                })
+            }
+            TokenKind::True => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Bool(true),
+                    span: tok.span,
+                })
+            }
+            TokenKind::False => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Bool(false),
+                    span: tok.span,
+                })
+            }
+            TokenKind::LParen => {
+                self.advance();
+                let mut inner = self.parse_expr()?;
+                let end = self.expect(&TokenKind::RParen)?;
+                inner.span = tok.span.merge(end);
+                Ok(inner)
+            }
+            other => Err(Diagnostic::error(
+                format!("expected expression, found `{other:?}`"),
+                tok.span,
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_schnorr_example() {
+        let src = include_str!("../../../examples/schnorr.mb");
+        let proto = parse_str(src).expect("schnorr.mb should parse cleanly");
+        assert_eq!(proto.name.name, "Schnorr");
+        assert_eq!(proto.groups.len(), 1);
+        assert_eq!(proto.groups[0].generator.name, "G");
+        assert_eq!(proto.groups[0].curve.name, "Ristretto255");
+        assert_eq!(proto.roles.len(), 2);
+        assert_eq!(proto.steps.len(), 3);
+        assert_eq!(proto.verifies.len(), 1);
+        assert_eq!(proto.verifies[0].role.as_ref().unwrap().name, "Verifier");
+    }
+
+    #[test]
+    fn parses_diffie_hellman_example() {
+        let src = include_str!("../../../examples/diffie_hellman.mb");
+        let proto = parse_str(src).expect("diffie_hellman.mb should parse cleanly");
+        assert_eq!(proto.name.name, "DiffieHellman");
+        assert_eq!(proto.roles.len(), 2);
+        assert_eq!(proto.steps.len(), 2);
+        assert_eq!(proto.verifies.len(), 1);
+        assert!(proto.verifies[0].role.is_none());
+    }
+
+    #[test]
+    fn parses_commit_reveal_example() {
+        let src = include_str!("../../../examples/commit_reveal.mb");
+        let proto = parse_str(src).expect("commit_reveal.mb should parse cleanly");
+        assert_eq!(proto.name.name, "CommitReveal");
+        let open_step = &proto.steps[1];
+        match &open_step.items[0] {
+            StepItem::Send(send) => {
+                assert!(send.is_reveal);
+                assert_eq!(send.from.name, "Alice");
+                assert_eq!(send.to.name, "Bob");
+                assert_eq!(send.vars.len(), 2);
+            }
+            other => panic!("expected reveal send, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn respects_operator_precedence() {
+        // `s * G == R + c * X` must parse as `(s * G) == (R + (c * X))`
+        let src = r#"
+            protocol Prec {
+                verify {
+                    assert s * G == R + c * X;
+                }
+            }
+        "#;
+        let proto = parse_str(src).expect("precedence test should parse");
+        let expr = &proto.verifies[0].asserts[0].expr;
+        match &expr.kind {
+            ExprKind::Binary {
+                op: BinaryOp::Eq,
+                left,
+                right,
+            } => {
+                assert!(matches!(
+                    left.kind,
+                    ExprKind::Binary {
+                        op: BinaryOp::Mul,
+                        ..
+                    }
+                ));
+                match &right.kind {
+                    ExprKind::Binary {
+                        op: BinaryOp::Add,
+                        right: rhs_mul,
+                        ..
+                    } => {
+                        assert!(matches!(
+                            rhs_mul.kind,
+                            ExprKind::Binary {
+                                op: BinaryOp::Mul,
+                                ..
+                            }
+                        ));
+                    }
+                    other => panic!("expected R + (c * X), got {other:?}"),
+                }
+            }
+            other => panic!("expected top-level `==`, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn parses_unary_negation_and_parens() {
+        let src = r#"
+            protocol Unary {
+                verify {
+                    assert -(a + b) == -a - b;
+                }
+            }
+        "#;
+        let proto = parse_str(src).expect("unary test should parse");
+        assert_eq!(proto.verifies[0].asserts.len(), 1);
+    }
+
+    #[test]
+    fn parses_all_negative_examples() {
+        // Negative security examples should still be syntactically valid!
+        parse_str(include_str!("../../../examples/bad_secret_leak.mb"))
+            .expect("bad_secret_leak.mb should parse");
+        parse_str(include_str!("../../../examples/bad_nonce_reuse.mb"))
+            .expect("bad_nonce_reuse.mb should parse");
+    }
+
+    #[test]
+    fn reports_helpful_syntax_error() {
+        let src = r#"
+            protocol Broken {
+                step s {
+                    Alice == Bob;
+                }
+            }
+        "#;
+        let errs = parse_str(src).unwrap_err();
+        assert_eq!(errs.len(), 1);
+        assert!(errs[0].message.contains("role block"));
+    }
+}

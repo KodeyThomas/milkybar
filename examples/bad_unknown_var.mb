@@ -1,0 +1,17 @@
+// Intentionally buggy: references an unknown identifier
+protocol BadUnknownVar {
+    group G = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+    }
+
+    role Bob {}
+
+    step boom {
+        Alice {
+            let y = nope * G;
+        }
+        Alice -> Bob: y;
+    }
+}

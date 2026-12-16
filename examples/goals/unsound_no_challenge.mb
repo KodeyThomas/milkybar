@@ -1,0 +1,28 @@
+// Broken "proof": there is no challenge, so a transcript proves nothing about knowledge of x.
+protocol NoChallenge {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let s = k + 7 * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + 7 * X;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

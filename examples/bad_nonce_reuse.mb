@@ -1,0 +1,39 @@
+// Intentionally buggy: reuses `nonce k` across two challenges (enables key recovery!)
+protocol BadNonceReuse {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step round_one {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Verifier {
+            let c1 = random(Scalar);
+            let c2 = random(Scalar);
+        }
+        Prover -> Verifier: R;
+        Verifier -> Prover: c1, c2;
+    }
+
+    step respond_twice {
+        Prover {
+            let s1 = k + c1 * x;
+            let s2 = k + c2 * x;
+        }
+        Prover -> Verifier: s1, s2;
+    }
+
+    verify Verifier {
+        assert s1 * G == R + c1 * X;
+        assert s2 * G == R + c2 * X;
+    }
+}

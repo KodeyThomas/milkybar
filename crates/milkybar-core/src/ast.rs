@@ -1,0 +1,189 @@
+use crate::span::Span;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ident {
+    pub name: String,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Protocol {
+    pub name: Ident,
+    pub groups: Vec<GroupDecl>,
+    pub roles: Vec<RoleDecl>,
+    pub steps: Vec<StepDecl>,
+    pub verifies: Vec<VerifyDecl>,
+    pub threat: Option<ThreatDecl>,
+    pub goals: Vec<GoalDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupDecl {
+    pub generator: Ident,
+    pub curve: Ident,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleDecl {
+    pub name: Ident,
+    pub items: Vec<RoleItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RoleItem {
+    Knows(KnowsStmt),
+    Binding(BindingStmt),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KnowsStmt {
+    pub owner: Ident,
+    pub var: Ident,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingKind {
+    Secret,
+    Public,
+    Nonce,
+    Let,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BindingStmt {
+    pub kind: BindingKind,
+    pub name: Ident,
+    pub ty: Option<Ident>,
+    pub value: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StepDecl {
+    pub name: Ident,
+    pub items: Vec<StepItem>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StepItem {
+    RoleBlock(RoleBlock),
+    Send(SendStmt),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoleBlock {
+    pub role: Ident,
+    pub stmts: Vec<LocalStmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalStmt {
+    Binding(BindingStmt),
+    Assert(AssertStmt),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendStmt {
+    pub is_reveal: bool,
+    pub from: Ident,
+    pub to: Ident,
+    pub vars: Vec<Ident>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyDecl {
+    /// `Some(role)` for a local role verification, `None` for a global protocol invariant.
+    pub role: Option<Ident>,
+    pub asserts: Vec<AssertStmt>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AssertStmt {
+    pub expr: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expr {
+    pub kind: ExprKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExprKind {
+    Ident(String),
+    Qualified {
+        role: Ident,
+        var: Ident,
+    },
+    Int(u64),
+    String(String),
+    Bool(bool),
+    Unary {
+        op: UnaryOp,
+        expr: Box<Expr>,
+    },
+    Binary {
+        op: BinaryOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
+    Call {
+        callee: Ident,
+        args: Vec<Expr>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnaryOp {
+    Neg,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinaryOp {
+    Add,
+    Sub,
+    Mul,
+    Eq,
+    Neq,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ThreatDecl {
+    pub sessions: Vec<(Ident, u32)>,
+    pub passive: bool,
+    pub corrupt: Vec<Ident>,
+    pub leaks: Vec<LeakDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeakDecl {
+    pub owner: Ident,
+    pub var: Ident,
+    pub after_step: Option<Ident>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GoalDecl {
+    pub kind: GoalKind,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GoalKind {
+    Secrecy { owner: Ident, var: Ident, forward: bool },
+    Agreement { verifier: Ident, peer: Ident, vars: Vec<Ident>, injective: bool },
+    Soundness { verifier: Ident, owner: Ident, var: Ident },
+    ZeroKnowledge { owner: Ident, var: Ident },
+    Never { expr: Expr },
+}

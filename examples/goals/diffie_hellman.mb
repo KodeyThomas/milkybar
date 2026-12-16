@@ -1,0 +1,40 @@
+// Ephemeral Diffie-Hellman Key Exchange
+protocol DiffieHellman {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+    }
+
+    step exchange {
+        Alice {
+            let A = a * G;
+        }
+        Bob {
+            let B = b * G;
+        }
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step derive {
+        Alice {
+            let shared_a = hash("dh-session-v1", a * B);
+        }
+        Bob {
+            let shared_b = hash("dh-session-v1", b * A);
+        }
+    }
+
+    // Global protocol invariant (checked by the simulator across roles)
+    verify {
+        assert Alice.shared_a == Bob.shared_b;
+    }
+
+    goal secrecy Alice.shared_a;
+    goal secrecy Alice.shared_a forward;
+}
