@@ -2,6 +2,8 @@
 
 Write a cryptographic protocol down. Milkybar runs it, then attacks it.
 
+[![CI](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml/badge.svg)](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml)
+
 ```
 $ milkybar attack examples/goals/bad_nonce_reuse.mb
 protocol BadNonceReuse
@@ -142,29 +144,13 @@ more primitives (signatures, encryption).
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on every push to `main` and every pull request:
-
-| Job | What it enforces | Blocking |
-|---|---|---|
-| `rustfmt` | `cargo fmt --all -- --check` | no, the tree is not formatted yet |
-| `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` | no, 28 warnings remain |
-| `build, test, examples` | `cargo build`/`cargo test --release --locked`, `shellcheck`, the example suite | yes |
-
-The two advisory jobs leave the run green and mark the failing step with a
-warning; they turn blocking as soon as their backlog is cleared: drop
-`continue-on-error` from the job.
-
-`scripts/check-examples.sh` builds nothing; it runs the release binary over
-`examples/`, so it expects `cargo build --release` first. It asserts that
-`check` rejects every `bad_*` protocol and accepts the rest, that `run` succeeds
-on the good ones, and that `attack` reports exactly the verdicts recorded in
-`examples/goals/expected.txt`. A changed verdict is not automatically a
-regression — the engine may legitimately turn `HOLDS` into `ATTACK` — so read
-the diff and, if the new verdicts are intended, record them:
-
-```
-UPDATE_GOLDEN=1 scripts/check-examples.sh
-```
+`.github/workflows/ci.yml` builds and tests in release mode with `--locked`, then
+runs `scripts/check-examples.sh`: `check` must reject every `bad_*` protocol and
+accept the rest, `run` must succeed on the good ones, and `attack` must report
+the verdicts recorded in `examples/goals/expected.txt`. `rustfmt` and `clippy`
+run alongside it as advisory warnings until the tree is formatted and
+warning-free. If a verdict change is intended, record it with
+`UPDATE_GOLDEN=1 scripts/check-examples.sh`.
 
 ## License
 
