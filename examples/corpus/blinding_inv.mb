@@ -1,7 +1,7 @@
 // Ground truth (derived by hand):
 //   Blinding/unblinding step: Alice has M = m*G and picks a random blinding scalar r;
 //   sends blinded = r*M to Bob. Bob echoes it back; Alice unblinds with inv(r):
-//   U = inv(r) * blinded = inv(r) * r * M = M, and asserts U == M.
+//   U = inv(r) * echoed = inv(r) * r * M = M, and asserts U == M.
 //   secrecy Alice.m / Alice.r: HOLDS. The wire only carries points r*M; inv(r) is never
 //     sent separately, and the scalar r (and m) cannot be recovered from generic-group
 //     points; the assert only checks the equality.

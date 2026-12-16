@@ -10,13 +10,29 @@
 //     attacker model an attacker can run a session with Bob as Alice: send challenge cA,
 //     receive Bob's own rB = H("auth", cA, K), and reflect rB back as rA; Bob accepts
 //     without Alice participating and without knowing K. The symmetric tag fails to bind
-//     sender/role. (Across sessions=2, the same symmetry lets Bob act as a reflection
-//     oracle if sessions can be interleaved.)
-//   Milkybar limit: every session runs all honest roles sequentially and the per-wire
-//     attacker options are honest/replay/chosen/offset/zero; the attacker cannot take
-//     over Alice's role or reflect a cross-wire value, so the expected engine verdict is
-//     HOLDS (mismatch classified as documented modeling limit in RESULTS.md).
-// Expected milkybar: check accepts (2 warnings); secrecy HOLDS (x3), agreement HOLDS.
+//     sender/role.
+//   Milkybar engine verdict is HOLDS, classified (a) engine false HOLDS (worst), for two
+//     independent reasons that stay inside the declared sessions=2 active model:
+//     (1) Sequential injective-agreement replay: session 0 runs honestly and Bob accepts
+//     {cA_0, rA_0}. In session 1 Alice draws fresh cA_1, the attacker replays cA_0 to Bob
+//     (Opt::Replay(0)); Bob replies rB_1 = rB_0, Alice's assert fails so Alice aborts, and
+//     the attacker replays rA_0 (Opt::Replay(0)) to Bob, who accepts {cA_0, rA_0} a second
+//     time although only Alice session 0 ran with those values, violating injective
+//     agreement. The configuration [Honest,Honest,Honest,Replay(0),Honest,Replay(0)] is
+//     in the enumerated 8000, but attack.rs simulate() checks
+//     `if aborted.contains(&sd.from.name) { continue; }` BEFORE applying delivery, so it
+//     drops the replayed rA_0 delivery because nominal sender Alice aborted: an engine
+//     bug in attack.rs, not a model limit (agy verified in a temp copy that allowing
+//     delivery reports ATTACK).
+//     (2) Single-session cross-slot reflection (same gap as blinding_inv.mb): deliver
+//     cA' != cA (e.g. 0 or cA + 1) to Bob; Bob outputs rB = H("auth", cA', K_b); Alice
+//     aborts because her own cA differs, and the attacker reflects Bob's already-sent rB
+//     into the Alice->Bob rA slot; verify Bob passes on {cA', rB} while Alice held cA != cA'.
+//     The engine's per-wire options cannot copy a cross-wire observed value into rA, and
+//     the abort check at attack.rs:811 also skips delivering rA once nominal sender Alice
+//     aborts.
+// Expected milkybar on current main: check accepts (2 warnings); secrecy HOLDS (x3),
+//   agreement HOLDS (mismatch with ground truth ATTACK, classified (a) in RESULTS.md).
 protocol ReflectionSymmetric {
     group G = Ristretto255;
 

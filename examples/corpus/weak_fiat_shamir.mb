@@ -4,10 +4,12 @@
 //   secrecy Prover.x: HOLDS. A single response s = k + c*x with fresh nonce k masks x;
 //     c is public/recomputable and X = x*G is only a DLP image.
 //   soundness Verifier accepts => knows Prover.x: ATTACK / BROKEN. An attacker with no
-//     witness chooses arbitrary R (a point) and s (a scalar), computes c = H(R), sets
-//     X' = (s*G - R)/c, and sends (X', R, s). The verifier accepts a proof for the
-//     attacker-selected statement X' although the attacker knows neither dlog X' nor
-//     Prover.x. (If c hashed X, X' would have to satisfy c = H(X', R), blocking this.)
+//     witness chooses R of unknown discrete log (e.g. R = Prover.X or an obliviously
+//     sampled point), picks scalar s, computes c = H(R), sets X' = (s*G - R)/c, and sends
+//     (X', R, s). The verifier accepts a proof for the attacker-selected statement X'
+//     whose dlog (and Prover.x) the attacker does not know. (If R = r*G for known r the
+//     attacker does know dlog X' = (s - r)/c but still not Prover.x; if c hashed X, X'
+//     would have to satisfy c = H(X', R), blocking the forgery.)
 //   Milkybar limit: the soundness checker only rewinds the given honest Prover role with
 //     a programmed oracle and extracts x from two honest transcripts; it does not model
 //     a forger choosing X' after hashing R, so the expected engine verdict is HOLDS

@@ -5,7 +5,7 @@
 //   tag_a = H("mac-a", EA, EB, K); Bob checks it, then tag_b = H("mac-b", EA, EB, tag_a, K);
 //   Alice checks it. Any substitution/tamper of EA, EB, tag_a, tag_b fails an assert
 //   before the session key S = Hscalar("session-key", ea*EB, K) is accepted/derived.
-//   secrecy of a, b, K_a, S_a: HOLDS. The attacker sees points and hashes involving K,
+//   secrecy of a, b, K_a, K_b, S_a, S_b: HOLDS. The attacker sees points and hashes involving K,
 //     which is not derivable from A, B without solving DH/DLP; no key scalar is on the wire.
 //   agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}: HOLDS; Bob's earlier
 //     check prevents tag_a tamper and tag_b binds tag_a, so accepted values match Bob's.

@@ -1,7 +1,8 @@
 # Differential corpus results
 
-Engine: current `main` at `80f20b6a9` (`cargo build --release --locked`), binary
-`target/release/milkybar`. All 22 protocols in this directory were run with
+Engine: `main` baseline `80f20b6a9` (`cargo build --release --locked`), binary
+`target/release/milkybar` (the corpus branch changes only examples/docs, no Rust
+sources). All 22 protocols in this directory were run with
 `milkybar check` and `milkybar attack` (default budget 20000). Every attack search below
 is exhaustive within its printed bounds (largest: 8000 configurations for
 `reflection_symmetric.mb`). I also ran `milkybar run` on the 20 protocols that check
@@ -20,10 +21,11 @@ accept/reject (exit 0 / exit 1). Every goal is listed in file order.
 ## Summary of mismatches (false-HOLDS first)
 
 Engine returned HOLDS on six goals whose hand-derived ground truth is ATTACK. There are
-**no engine false ATTACKs** and **no remaining wrong ground truth**. Four mismatches are
-class (a) engine false HOLDS (weak Fiat-Shamir omission, and three coordinated active
-attacks the per-slot substitution search misses); two are class (c) known modeling limits
-(OR disjunction and reflection).
+**no engine false ATTACKs** and **no remaining wrong ground truth**. Five mismatches are
+class (a) engine false HOLDS (weak Fiat-Shamir omission, three coordinated active attacks
+the per-slot substitution search misses, and the reflection protocol whose sequential
+replay is dropped by an `attack.rs` abort-before-delivery bug plus a single-session
+cross-slot reflection gap); one is a class (c) known modeling limit (OR disjunction).
 
 ### 1. `weak_fiat_shamir.mb` — soundness — **(a) engine false HOLDS (worst)**
 
@@ -61,7 +63,9 @@ engine false HOLDS.
 active attacker replaces the delivered `C1` with `C1 + G` and `C2` with `C2 + B`. Bob then
 computes `(C2 + B) - b*(C1 + G) = C2 - b*C1 + B - b*G = M` and accepts, but his `C1` and
 `C2` differ from Alice's session values, so `agreement Bob accepts with Alice on
-{M, C1, C2}` fails. Both replacements are group combinations of values the attacker has
+{M, C1, C2}` fails. Since `M` is public, the simpler substitution `(C1' = 0, C2' = M)`
+also decrypts to `M` and breaks agreement when both wires are delivered. The rerandomization
+replacements are group combinations of values the attacker has
 seen (`G` and public `B`), exactly the kind of span value README lines 93–95 say the
 agreement attacker may deliver, but `attack.rs` only tries independent per-slot `Opt`
 choices and never the coordinated pair `(C1 + G, C2 + B)`. The engine reports:
@@ -135,7 +139,7 @@ class (c) reflects that this follows from the documented single-prover extractio
 **Minimal reproducer:** `examples/corpus/or_proof.mb` (`sessions=1`, 4^5 = 1024 configs,
 exhaustive). Secrecy of `x1` and `x0` correctly HOLDS.
 
-### 6. `reflection_symmetric.mb` — agreement — **(c) known limit (session/attacker model)**
+### 6. `reflection_symmetric.mb` — agreement — **(a) engine false HOLDS (worst)**
 
 `reflection_symmetric.mb` derives a shared key `K` from static-static DH and uses the tag
 `H("auth", cA, K)` with no sender, role, or direction binding. Bob's response to `cA` is
@@ -143,29 +147,48 @@ exhaustive). Secrecy of `x1` and `x0` correctly HOLDS.
 A reflection attacker interacting with Bob as Alice can send challenge `cA`, receive Bob's
 own `rB = H("auth", cA, K)`, and return `rB` as `rA`; `verify Bob` tests
 `rA == H("auth", cA, K_b)` and accepts without Alice participating and without knowing `K`.
-So `agreement Bob accepts with Alice on {cA, rA}` fails in a Dolev-Yao attacker model with
-attacker-initiated sessions (and the symmetry lets Bob serve as a reflection oracle across
-two interleaved sessions).
-
-The engine reports all secrecy goals and agreement HOLDS after exhaustive enumeration of
-2 sessions / 3 slots / 8000 configurations:
+So `agreement Bob accepts with Alice on {cA, rA}` fails. The engine reports all secrecy
+goals and agreement HOLDS after exhaustive enumeration of 2 sessions / 3 slots / 8000
+configurations:
 
 ```
 line 71: agreement Bob accepts with Alice on {cA, rA}  HOLDS
 ```
 
-Milkybar always runs both honest roles in each sequential session and only offers per-wire
-honest/replay/chosen/offset/zero choices, so it cannot run a Bob-only session or copy Bob's
-`rB` into the Alice->Bob `rA` slot. Classified (c), citing README Limits line 110
-(`Sessions run one after another. Interleaving inside a session is not modelled.`) and
-README lines 93–95 (attacker choices: replay, tamper, send zero, or a value in the span
-that makes asserts hold; per-slot options do not include reflecting the peer's message).
-Caveat for rigor: in the engine's run where honest Alice also executes, Alice's `rA` equals
-`rB`, so the values in the transcript coincide; the break is authentication against an
-attacker acting as Alice, which the engine's goal/session model cannot express.
+This is class **(a) engine false HOLDS**, not a class (c) model limit, for two independent
+reasons that stay inside the declared `sessions = 2` active network model:
+
+1. **Sequential replay plus an `attack.rs` abort-before-delivery bug.** No interleaving or
+   Bob-only session is needed. Session 0 runs honestly; Bob session 0 accepts
+   `{cA_0, rA_0}`. In session 1, Alice draws fresh `cA_1 != cA_0`; the attacker replays
+   `cA_0` (`Opt::Replay(0)`) to Bob on the `cA` wire, so Bob replies `rB_1 = rB_0`.
+   Alice's `assert rB == hash("auth", cA_1, K_a)` fails and Alice aborts. The attacker
+   replays `rA_0` (`Opt::Replay(0)`) to Bob on the `rA` wire; `verify Bob` sees
+   `{cA_0, rA_0}` and accepts a second time although only Alice session 0 ever ran with
+   those values, violating the default injective agreement. The configuration
+   `[Honest, Honest, Honest, Replay(0), Honest, Replay(0)]` is among the 8000 enumerated
+   configurations, but `crates/milkybar-core/src/attack.rs` around lines 811–813 executes
+   `if aborted.contains(&sd.from.name) { continue; }` **before** `apply_opt`/delivery, so it
+   drops the replayed `rA_0` delivery because the nominal sender Alice aborted. The
+   independent agy review verified in a temporary build copy that allowing the replay
+   delivery immediately makes `milkybar attack` report ATTACK on this exact trace. This is
+   an engine bug in `attack.rs` (the corpus task forbids editing `attack.rs`), not a model
+   limit.
+2. **Single-session cross-slot reflection (same gap as `blinding_inv.mb`).** In one
+   sequential session with both honest roles present, the attacker delivers `cA' != cA`
+   (e.g. `0` or `cA + 1`) to Bob; Bob outputs `rB = H("auth", cA', K_b)`; Alice aborts
+   because her own `cA` differs. The attacker reflects Bob's already-sent `rB` into the
+   Alice->Bob `rA` slot, and `verify Bob` passes on `{cA', rB}` while Alice held
+   `cA != cA'`. The engine's per-wire options cannot copy a cross-wire observed value into
+   `rA` (the same class of missed span/cross-slot substitution as `blinding_inv.mb`), and
+   the abort check at `attack.rs:811` also skips delivering `rA` once nominal sender Alice
+   aborts. This path uses no interleaving and no Bob-only session; the earlier claim that
+   Alice's `rA` must equal `rB` in the engine's run is false whenever the `cA` delivered
+   to Bob differs from Alice's `cA`.
 
 **Minimal reproducer:** `examples/corpus/reflection_symmetric.mb` with
-`sessions Alice = 2, Bob = 2`; manual reflection trace is the three-line exchange above.
+`sessions Alice = 2, Bob = 2`; the sequential replay config above is the direct engine
+trigger once delivery is not skipped for an aborted nominal sender.
 
 ## Full results table
 
@@ -184,7 +207,7 @@ attacker acting as Alice, which the engine's goal/session model cannot express.
 | `or_proof.mb` | check a; secrecy Prover.x1 H; secrecy Other.x0 H; soundness **A** | check a; both secrecy H; soundness **H** | **NO (c)** |
 | `pedersen_hiding.mb` | check a; secrecy x H; secrecy r H | check a; both H | yes |
 | `pedersen_opening.mb` | check a; secrecy x A; secrecy r A; agreement {C,x,r} H | check a; A, A, agreement H | yes |
-| `reflection_symmetric.mb` | check a; secrecy a,b,K_a H; agreement {cA,rA} **A** | check a; all secrecy H; agreement **H** | **NO (c)** |
+| `reflection_symmetric.mb` | check a; secrecy a,b,K_a H; agreement {cA,rA} **A** | check a; all secrecy H; agreement **H** | **NO (a)** |
 | `replay_fiat_shamir.mb` | check a; secrecy Prover.x H; soundness H; agreement {X,R,s} A | check a; H, H, A | yes |
 | `schnorr_fiat_shamir.mb` | check a; secrecy Prover.x H; soundness H | check a; H, H | yes |
 | `schnorr_interactive.mb` | check a; secrecy Prover.x H; soundness H; agreement {X,R,c,s} A | check a; H, H, A | yes |
@@ -211,19 +234,20 @@ Notes on the table:
 
 ## Other engine limitations observed (not check/attack verdict mismatches)
 
-- **Multiple group generators alias the same basepoint.** Declaring
+- **Multiple group generators alias the same basepoint (engine bug).** Declaring
   `group G = Ristretto255; group H = Ristretto255;` is accepted statically and gives
-  separate symbolic generator flags, but `runtime.rs` inserts
-  `RISTRETTO_BASEPOINT_POINT` for every generator and `attack.rs` (`Ctx::eval`) evaluates
-  any generator identifier to the same constant `1 * basepoint`. Concrete evidence:
+  separate symbolic generator flags, but `runtime.rs` inserts `RISTRETTO_BASEPOINT_POINT`
+  for every generator and `attack.rs` (`Ctx::eval`) evaluates any generator identifier to
+  the same constant `1 * basepoint`. Concrete evidence:
   `target/release/milkybar run examples/corpus/chaum_pedersen.mb` prints identical point
-  bytes for `R1` and `R2`. This affects the Pedersen/Okamoto/Chaum-Pedersen instantiation:
-  for a Pedersen commitment `C = x*G + r*H`, the alternate opening `(x+1, r-1)` would also
-  pass the runtime equation when `H == G`, whereas with independent generators it must
-  fail. (`pedersen_opening.mb` tests the single honest opening, so its check/attack
-  verdicts still match ground truth.) This aligns with README Limits line 112 ("One group
-  (Ristretto255)"); it is an instantiation limitation rather than a false verdict on the
-  stated goals.
+  bytes for `R1` and `R2`. Pedersen, Okamoto, and Chaum-Pedersen all legitimately live in
+  one group (Ristretto255) with two independent generators `G, H`; collapsing them to
+  `G == H == basepoint` is not the README "One group (Ristretto255)" limit, it is an
+  engine bug. For `pedersen_opening.mb`'s `C = x*G + r*H`, the alternate opening
+  `(x+1, r-1)` satisfies `C` whenever `H == G` (and would pass its assert), whereas with
+  independent generators it must fail. `pedersen_opening.mb` only tests the single honest
+  opening, so its stated check/attack goal verdicts still match ground truth; the engine's
+  binding check itself is unsound in this instantiation.
 
 ## Review corrections (Round 1)
 
@@ -246,3 +270,14 @@ sends `X` from `Prover` to `Verifier` so the omitted-`X` forgery applies, and th
 mismatch list above reflect the corrected results. Re-running the engine after these
 corrections gave the same verdicts (HOLDS on all four goals), turning the three agreement
 cases into class (a) engine false HOLDS mismatches rather than matches.
+
+An independent agy review of head `e615437` then rejected the classification of
+`reflection_symmetric.mb` as (c) and identified the sequential-replay `attack.rs:811`
+abort-before-delivery bug plus the single-session cross-slot reflection path; that mismatch
+is reclassified to (a) in this revision, with both paths documented above. The same review's
+advisories were folded in here: removed the contradictory leftover sentence from
+`elgamal_exchange.mb` and noted the simpler `(C1'=0, C2'=M)` substitution; clarified in
+`weak_fiat_shamir.mb` that the unknown-`dlog(X')` forgery uses `R` of unknown discrete log
+(e.g. `R = Prover.X`); reframed generator aliasing as an engine bug rather than a one-group
+limit; fixed the minor header nits (`blinding_inv.mb` uses `inv(r) * echoed`, and
+`dh_mac_hash.mb` lists all six secrecy targets).

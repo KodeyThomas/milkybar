@@ -3,11 +3,13 @@
 //   C1 = r*G, C2 = M + r*B; Bob decrypts M_dec = C2 - b*C1 = M and checks it.
 //   secrecy Alice.m / Alice.r / Bob.b: HOLDS. The wire carries only C1 = r*G and
 //     C2 = (m + r*b)*G; without discrete log no scalar m, r or b is recoverable in the
-//     generic-group model, and Bob's check prevents accepting a tampered ciphertext.
+//     generic-group model.
 //   agreement Bob accepts with Alice on {M, C1, C2}: ATTACK. ElGamal ciphertexts are
 //     rerandomizable: an active attacker replaces C1 with C1 + G and C2 with C2 + B
 //     (using public B); Bob computes (C2 + B) - b*(C1 + G) = M and accepts, but his
 //     C1, C2 differ from Alice's session values, so no Alice session ran with that tuple.
+//     Since M is public, the even simpler substitution (C1' = 0, C2' = M) also decrypts
+//     to M and breaks agreement when the attacker can deliver both wires.
 // Note: r is declared `let r = random(Scalar)` rather than `nonce` because the v1
 //   analyzer only accepts `nonce` in additive affine masks or generator products; the
 //   randomness semantics in the attack engine are identical.
