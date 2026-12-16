@@ -1413,36 +1413,35 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Recursively collect the binding ids of the concrete `secret` declarations
-    /// that feed any secret-tainted subexpression of `expr`. Aliases and derived
-    /// bindings are traced back to their underlying `secret` bindings.
+    /// Recursively collect the binding ids referenced anywhere in `expr` whose
+    /// stored flow has genuine secret content. Identity aliases (`let y = x`)
+    /// are normalized to the binding they alias, so hashing an alias tracks the
+    /// underlying secret; derived bindings (`let z = x + y`) remain their own
+    /// committed binding.
     fn collect_secret_binding_ids(
         &self,
         expr: &Expr,
         role_idx: usize,
         out: &mut Vec<usize>,
     ) {
-        let mut visited = BTreeSet::new();
-        self.collect_secret_binding_ids_inner(expr, role_idx, out, &mut visited);
-    }
-
-    fn collect_secret_binding_ids_inner(
-        &self,
-        expr: &Expr,
-        role_idx: usize,
-        out: &mut Vec<usize>,
-        visited: &mut BTreeSet<usize>,
-    ) {
         match &expr.kind {
             ExprKind::Ident(name) => {
                 if let Some(&binding_id) = self.roles[role_idx].scope.get(name) {
-                    self.collect_secret_origin_ids(binding_id, out, visited);
+                    let root = self.identity_alias_root(binding_id);
+                    let has_secret = self.bindings[root]
+                        .flow
+                        .as_ref()
+                        .map(|f| f.has_secret_term)
+                        .unwrap_or(false);
+                    if has_secret && !out.contains(&root) {
+                        out.push(root);
+                    }
                 }
             }
             ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => {}
             ExprKind::Qualified { .. } => {}
             ExprKind::Unary { expr, .. } => {
-                self.collect_secret_binding_ids_inner(expr, role_idx, out, visited);
+                self.collect_secret_binding_ids(expr, role_idx, out);
             }
             ExprKind::Binary {
                 op: crate::ast::BinaryOp::Mul,
@@ -1456,58 +1455,49 @@ impl<'a> Ctx<'a> {
                 let left_is_gen = self.expr_has_generator_flow(left, role_idx);
                 let right_is_gen = self.expr_has_generator_flow(right, role_idx);
                 if !left_is_gen && !right_is_gen {
-                    self.collect_secret_binding_ids_inner(left, role_idx, out, visited);
-                    self.collect_secret_binding_ids_inner(right, role_idx, out, visited);
+                    self.collect_secret_binding_ids(left, role_idx, out);
+                    self.collect_secret_binding_ids(right, role_idx, out);
                 }
             }
             ExprKind::Binary { left, right, .. } => {
-                self.collect_secret_binding_ids_inner(left, role_idx, out, visited);
-                self.collect_secret_binding_ids_inner(right, role_idx, out, visited);
+                self.collect_secret_binding_ids(left, role_idx, out);
+                self.collect_secret_binding_ids(right, role_idx, out);
             }
             ExprKind::Call { args, .. } => {
                 for arg in args {
-                    self.collect_secret_binding_ids_inner(arg, role_idx, out, visited);
+                    self.collect_secret_binding_ids(arg, role_idx, out);
                 }
             }
         }
     }
 
-    /// Follow a secret-tainted binding back to its underlying `secret` declaration(s).
-    fn collect_secret_origin_ids(
-        &self,
-        binding_id: usize,
-        out: &mut Vec<usize>,
-        visited: &mut BTreeSet<usize>,
-    ) {
-        if !visited.insert(binding_id) {
-            return;
-        }
-        let binding = &self.bindings[binding_id];
-        let has_secret = binding
-            .flow
-            .as_ref()
-            .map(|f| f.has_secret_term)
-            .unwrap_or(false);
-        if !has_secret {
-            return;
-        }
-        if binding.kind == BindingKind::Secret {
-            if !out.contains(&binding_id) {
-                out.push(binding_id);
+    /// Follow identity aliases (`let y = x`, where the entire RHS is another
+    /// binding name) to the binding whose value they alias. Revealing an alias
+    /// reveals the aliased value; revealing an arbitrary derived expression such
+    /// as `z = x + y` does not reveal its inputs.
+    fn identity_alias_root(&self, binding_id: usize) -> usize {
+        let mut current = binding_id;
+        let mut seen = BTreeSet::new();
+        while seen.insert(current) {
+            let binding = &self.bindings[current];
+            if binding.kind != BindingKind::Let {
+                break;
             }
-            return;
-        }
-        match &binding.source {
-            Some(source) => {
-                let role_idx = binding.role;
-                self.collect_secret_binding_ids_inner(&source.value, role_idx, out, visited);
+            let Some(source) = &binding.source else {
+                break;
+            };
+            let ExprKind::Ident(name) = &source.value.kind else {
+                break;
+            };
+            let Some(&target) = self.roles[binding.role].scope.get(name) else {
+                break;
+            };
+            if target == current {
+                break;
             }
-            None => {
-                if !out.contains(&binding_id) {
-                    out.push(binding_id);
-                }
-            }
+            current = target;
         }
+        current
     }
 
     /// `Flow::generator` is only ever carried by an identifier resolving to the
@@ -1536,13 +1526,9 @@ impl<'a> Ctx<'a> {
     }
 
     fn mark_revealed(&mut self, binding_id: usize) {
+        let root = self.identity_alias_root(binding_id);
         self.revealed_secrets.insert(binding_id);
-        let mut origins = Vec::new();
-        let mut visited = BTreeSet::new();
-        self.collect_secret_origin_ids(binding_id, &mut origins, &mut visited);
-        for id in origins {
-            self.revealed_secrets.insert(id);
-        }
+        self.revealed_secrets.insert(root);
     }
 
     // Builtin calls ---------------------------------------------------------
@@ -3682,6 +3668,45 @@ mod tests {
                     && d.message.contains("blinded alongside secrets")
             }),
             "advisory 4 guard: revealing x but not y must still warn about unrevealed y: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn advisory4_derived_reveal_does_not_mark_inputs_revealed() {
+        let src = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    secret y = random(Scalar);
+    nonce blind = random(Scalar);
+  }
+  role Bob {}
+  step commit {
+    Alice {
+      let z = x + y;
+      let c = hash("t", x, blind);
+    }
+    Alice -> Bob: c;
+  }
+  step open {
+    reveal Alice -> Bob: z, blind;
+  }
+}"#;
+        let diags = analyze(&parse_str(src).unwrap());
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "advisory 4: protocol should have no errors: {errors:?}"
+        );
+        assert!(
+            diags.iter().any(|d| {
+                d.severity == Severity::Warning
+                    && d.message.contains("blinded alongside secrets")
+            }),
+            "advisory 4: revealing derived z = x + y must not mark independent secret x (in the opened commitment) as revealed: {diags:?}"
         );
     }
 
