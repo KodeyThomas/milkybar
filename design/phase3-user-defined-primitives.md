@@ -1,177 +1,178 @@
 # Phase 3 — User-defined primitives, and an implementation language to define them in
 
-Status: DRAFT, for adjudication. No implementation code is proposed here.
+Status: DRAFT for adjudication (revised after the round-4 independent review).
+No implementation code is proposed here.
 Baseline read for this document: `main` at `4fb5065` — `runtime.rs`, `attack.rs`,
-`analyzer.rs`, `parser.rs`, `ast.rs`, `lexer.rs`, `token.rs`.
+`analyzer.rs`, `parser.rs`, `ast.rs`, `lexer.rs`, `token.rs`, CLI `main.rs`.
 
-## 0. The problem, stated against the current code
+**Guiding rule of the revision**: a smaller design that is airtight beats a larger
+one that is not. Where a feature could not be given a stated deduction rule or a
+checked invariant, it is cut or confined to a tier the tool does not have to reason
+about.
 
-Every builtin is hard-coded in three unrelated places, so there is nowhere to put
-a fifth one:
+## 0. The problem, and the four tiers
+
+Every builtin is hard-coded in three unrelated places, so there is nowhere to put a
+fifth one:
 
 | builtin | concrete | symbolic | static flow |
 |---|---|---|---|
-| `random` | `runtime.rs:388` | `attack.rs:213` → `fresh_scalar` | `analyzer.rs:908` |
-| `inv` | `runtime.rs:399` | `attack.rs:226` → `intern` | `analyzer.rs:1416` |
+| `random` | `runtime.rs:389` | `attack.rs:213` → `fresh_scalar` | `analyzer.rs:908` |
+| `inv` | `runtime.rs:400` | `attack.rs:226` → `intern` | `analyzer.rs:1416` |
 | `hash`, `hash_scalar` | `runtime.rs:427` `hash_values` | `attack.rs:237` → `intern` | `analyzer.rs:1479`, `:2358` |
-| the dispatch table | `other =>` arms | `other =>` arms | `RESERVED_NAMES`, `analyzer.rs:27` |
+| dispatch | `other =>` arms | `other =>` arms | `RESERVED_NAMES`, `analyzer.rs:27` |
 
 `ast::ExprKind::Call { callee, args }` is already open: any identifier parses as a
-call today. The front end is not the blocker; the blocker is that each consumer
-has its own private notion of what a primitive is.
+call. The blocker is that each consumer has its own private notion of a primitive.
 
-**The idea**: a primitive is a named spec — (a) a typed signature, (b) optionally
-a concrete implementation, (c) a symbolic model — declared once, read by all three
-consumers through one adapter each. No engine's semantics change; a primitive is a
-new row in a table each engine already consults.
+**The idea**: a primitive is one named spec read by all three consumers. There are
+three user-visible forms of function and one abstract form:
 
-| tier | concrete impl | symbolic model | `run` | `check` | `attack` |
+| form | body | where it can be called | `run` | `check` | `attack` |
 |---|---|---|---|---|---|
-| `fn` (bare) | Milkybar expression | none — expanded away | yes | yes (expanded) | yes (expanded) |
-| `fn` + `model` | Milkybar statements (§2) | declared (§3) | yes | yes | impl for values, model for symbols |
-| `primitive` | none | equations + properties (§5) | **refuses** | yes | yes (deps + equations) |
-| `native` | Rust | Rust | yes | yes | yes |
+| `fn` (bare) | one expression | any expression | expanded (macro) | expanded | expanded |
+| helper `fn` | statements, no `model` | only inside interpreted bodies | interpreter | type-checked at definition | interpreter only |
+| `fn … model` | statements | any expression | interpreter | **model** decides flow | impl for values, **model** for symbols |
+| `primitive` | none (`symbol`+`equation`+`property`) | any expression | **refuses** | properties decide flow | symbolic: no concrete `val` |
+| `native` | Rust | any expression | Rust | Rust | Rust |
 
-Users get `fn` and `primitive`; the maintainers ship `hash`, `hash_scalar` and
-`inv` as `native` (§6); the Keccak-256 library is a `fn` + `model` (§2, §8).
+The maintainers ship `hash`, `hash_scalar` and `inv` as `native` (§6). The Keccak
+library is a `fn … model` (§2, §8).
+
+Three properties hold for every stage and are repeated as its gate (§9): a stage is
+not shipped unless **`check` passes on every example**, **`milkybar attack` refuses
+to print `HOLDS` when `check` reported an error**, and **any construct outside the
+stage's sound fragment yields an error or `UNKNOWN`, never `HOLDS`**.
 
 ---
 
-## 1. Tier A: `fn` — a macro over expressions
+## 1. Tier A: `fn` — call-by-value macro
 
 ```
 fn tag_mac(key: Bytes, msg: Bytes) -> Bytes { hash("tagmac/v1", key, msg) }
 ```
 
-New top-level item, accepted inside `protocol { … }` and at file top level in a
-library file: `fn IDENT "(" IDENT ":" ty, … ")" "->" ty ("model" clause)? body`.
+New top-level `fn` item; a bare `fn` body is a single expression in the *existing
+protocol expression grammar* (operators on `Scalar`/`Point`/`Bytes`/`Bool`, existing
+builtins, calls to other declared functions). **No bit ops, arrays, `u8`/`u64` or
+loops in a bare body** — those exist only in interpreted bodies (§2), and a bare
+`fn` that wants them is an error telling the author to declare a `model`.
 
-**Semantics: hygienic substitution on the AST before any analysis.** The three
-consumers never see a bare `fn`; they see the expansion. Why not a call node:
+**Semantics: hygienic, call-by-value expansion before analysis.** A call
+`f(a1,…,ak)` expands to an internal AST node
 
-- The analyzer gets it for free *and* correctly. A nonce passed as an argument
-  stays the same `Ident`, hence the same binding, hence the same `NonceId`, affine
-  coefficient, `residue_nonce_deps` and state machine. There is no new node for a
-  nonce or secret to hide in, so there is no new way to launder one.
-- `runtime` and `attack` get it for free for the same reason, and the "bare
-  `random` only as the direct RHS of a binding" rule keeps working unchanged:
-  `secret x = blind()` with `blind = random(Scalar)` expands to exactly
-  `secret x = random(Scalar)`.
+```
+ExprKind::Let { name: "$0", value: a1, body: Let { "$1" := a2, … body[f.p_i := "$i"] } }
+```
 
-Restrictions:
+where each `$i` is a fresh name the lexer cannot produce. `ExprKind::Let` is an
+internal expression (no surface syntax); its evaluation is: evaluate `value` once,
+bind `name`, evaluate `body`. Consequences, each checked by a test:
 
-1. **Loop-free.** Bare bodies are expressions; statements and loops belong to the
-   model tier (§2) and are not expandable.
-2. **No recursion**, direct or mutual: the call graph over bare `fn`s must be a
-   DAG, checked at definition, error naming the cycle.
-3. **No capture.** A body may reference only its parameters, in-scope generator
-   idents, other `fn`s/`primitive`s and builtins. Any other free identifier is an
-   error at the definition, not the call. This is what makes `fn` a macro rather
-   than a closure, and it is what later makes "the implementation reads nothing
-   ambient" (§3.4) true by construction.
-4. **Monomorphic, fully annotated.** No overloading or type variables; arity and
-   argument types checked per call site against the existing `Ty` lattice.
-5. **Expansion budget.** `MAX_EXPAND_NODES = 8192`, `MAX_EXPAND_DEPTH = 32`; over
-   either is an error printing the size, never a hang.
-6. Parameters may not shadow reserved names, roles, steps or generators; `fn`
-   names join `RESERVED_NAMES` dynamically.
+- **Each argument is evaluated exactly once**, even if the parameter occurs many
+  times. `zero_trick(c) { c - c }` called on a hash call evaluates the hash once.
+  This closes the duplication half of review B1; §3.2 closes the other half
+  (programmed-oracle memoisation) independently, because today's protocol language
+  can already write two identical `hash_scalar(...)` calls in one expression.
+- **Argument order is left to right**, and an unused parameter is still evaluated
+  (so an argument that is unbound or is `random(...)` keeps its existing error).
+- **Nonce identity is preserved**: `$i` is bound to the argument's `Flow` by the
+  analyzer's existing expression-let handling, so a nonce passed in is the same
+  `NonceId`, affine coefficient and state, and the "bare `random` only as the
+  direct RHS of a binding" rule works on the expansion unchanged
+  (`secret x = blind()` expands to `let $0 = random(Scalar)`).
+- **No capture**: parameter names cannot be referenced from outside; the body may
+  reference only its parameters, generators in scope, declared functions/primitives
+  and builtins. Any other free identifier is an error at the definition.
+- **`random()` in a body** is evaluated at the call site (once), not at definition.
 
-Lint: a `hash` tag literal inside a bare `fn` not namespaced by the fn name is
-warned — two schemes reusing `"mac"` silently share a domain.
+Restrictions: call graph over bare `fn`s acyclic (error naming the cycle);
+monomorphic with all parameter and return types annotated; **arity and argument
+types are checked by the analyzer on the expanded node** (there is no pre-analysis
+type check — bindings may be unannotated, so types are only known after analysis);
+the node budget `MAX_EXPAND_NODES = 8192` is checked **incrementally as expansion
+proceeds** (depth cap `MAX_EXPAND_DEPTH = 32`), so a doubling body cannot reach
+2^32 nodes before the check fires; parameters may not shadow reserved names, roles,
+steps or generators.
 
-Cost: ~300 lines — parser/`ast`/`lexer` plus a new `expand.rs`. The differential
-test that pins it: `analyze(expand(AST))` must equal `analyze(parse(hand-expanded
-source))` diagnostics, byte for byte, and likewise for `run` and `attack`.
+Lint: a `hash` tag literal in a bare body not prefixed by the function name warns.
+
+The differential test: `analyze(expand(AST))` equals `analyze(parse(hand-expanded
+let-expression source))` diagnostics byte for byte, and likewise for `run`/`attack`.
 
 ---
 
-## 2. Tier A′: bits and bytes — the sublanguage Keccak needs
+## 2. Interpreted bodies and the bits-and-bytes sublanguage
 
-The motivating case is **Keccak-256 written in Milkybar**, then used as the hash in
-a Fiat-Shamir protocol. Milkybar has no fixed-width words, no xor, no arrays, no
-loops. Additions below are justified one-for-one by Keccak-f[1600]:
+Keccak-256 needs fixed-width words, xor/and/not, rotate, arrays, a counted loop and
+byte access. Those are added **only** to interpreted bodies, i.e. the bodies of
+helper fns and modelled fns. They never appear in a role, step, or verify
+expression. This is the central confinement of the design: **the labelled language
+gains no new operators at all**, so the analyzer's label algebra, nonce state
+machine and affine arithmetic are untouched, and there is no such thing as a
+labelled bit operation to reason about.
 
-| Keccak step | needs |
-|---|---|
-| θ (column parity) | `xor` of five `u64`, `rotl(x, 1)` |
-| ρ, π (lane/bit permutation) | `u64` array, constant indices, `rotl(x, k)` |
-| χ | `xor`, `and`, `not` |
-| ι | 64-bit hex constants |
-| sponge absorb/squeeze | `u64` ↔ 8 LE bytes, `len`, byte indexing, `concat` |
-| pad10\*1 (`0x01` … `0x80`) | byte write into a lane, masking |
-| round counter | `for r in 0..24` |
-
-### 2.1 The sublanguage
+### 2.1 The sublanguage (interpreted bodies only)
 
 ```
-ty       := "u8" | "u32" | "u64" | ty "[" INT "]"            // fixed-size array
-literal  := ("0x" HEX+ | DIGIT+) ("u8"|"u32"|"u64")?          // optional suffix
-fn_block := "{" local* expr "}"                              // only with `model`
-local    := "let" "mut"? IDENT ":" ty "=" expr ";" | lvalue "=" expr ";"
-          | "for" IDENT "in" expr ".." expr block          // bounds Public (§2.2)
-arith    := expr "^" expr | expr "&" expr | "~" expr
-builtin  := rotl|rotr|shl|shr (u64,u32)->u64 | len(Bytes)->Scalar
-          | byte_at(Bytes,Scalar)->u8 | slice(Bytes,u64,u64)->Bytes
-          | concat | repeat(Bytes,Scalar)->Bytes | from_hex(String)->Bytes
-          | bytes(String)->Bytes | to_u64_le | from_u64_le
-          | frame(tag: String, args...)->Bytes
+fn_decl  := "fn" IDENT "(" params? ")" "->" ty ("model" model_list)? (expr | "{" stmt* expr "}")
+ty       := "u8" | "u32" | "u64" | ty "[" INT "]" | "Bytes" | "Bool" | "Scalar" | "Point"
+literal  := ("0x" HEX+ | DIGIT+) ("u8"|"u32"|"u64")?  "[" expr ";" INT "]"
+stmt     := "let" "mut"? IDENT ":" ty "=" expr ";" | lvalue "=" expr ";"
+          | "for" IDENT "in" expr ".." expr block | "if" expr block ("else" block)?
+          | "test" block
+ops      := "+ - * / %" on same-width ints; "==" "!=" "<" "<=" ">" ">=" -> Bool;
+            "^ & |" and prefix "~"; "as" widening / "trunc_u8(u64)->u8"
+builtins := rotl|rotr|shl|shr (u64, u64)->u64 | len(Bytes)->u64
+          | byte_at(Bytes, u64)->u8 | set_byte(Bytes, u64, u8)->Bytes
+          | slice(Bytes, u64, u64)->Bytes | concat | repeat(Bytes, u64)->Bytes
+          | from_hex(String)->Bytes | bytes(String)->Bytes
+          | to_u64_le(Bytes)->u64 | from_u64_le(u64)->Bytes
+          | frame(args...)->Bytes
 ```
 
-Decisions:
+- All integer arithmetic is mod 2^n (`wrapping_*`), defined, never UB, never a
+  panic; division by a zero literal is a compile error, by a zero value is a stuck
+  evaluation (§5.4(e)). No implicit widening.
+- `for i in 0..N` has runtime bounds; `i` is `u64`. There is no `while`, `break`,
+  `return` or recursion outside the call graph, so every body terminates unless the
+  interpretation budget `MAX_INTERP_OPS = 50_000_000` is hit, which is reported as
+  an error naming the budget.
+- Arrays are by value and fixed length; an out-of-range constant index is a compile
+  error, a dynamic out-of-range index a stuck evaluation.
+- **`frame(args...)`** is a new explicit encoding: for each argument in order, one
+  type-tag byte (the same tags `Value::type_tag` uses), an 8-byte LE byte-length,
+  then the bytes (`runtime.rs:427`'s internal prefix `b"milkybar-v1"`, counter and
+  4-byte tag length are **not** part of `frame`; the variadic builtin `hash` keeps
+  its own private encoding and is not desugared through `frame`). This removes the
+  `concat(R,s)` / `concat(Rs,"")` ambiguity without changing any existing digest.
+- `Bytes` is immutable; there is no mutable buffer type. `set_byte`, `concat` and
+  `repeat` return new values; `repeat(b, n)` builds padding (cost charged to the
+  interpreter budget).
 
-- **`^ & ~` are operators; rotate and shift are builtins.** `^`/`&` bind looser
-  than `+`/`-` and tighter than `==`; `~` is prefix like `-`. Rotate amounts must
-  be bounded (0 < k < 64), and a builtin checks that with a good span.
-- **All arithmetic is mod 2^n and defined** (`wrapping_add`), never UB and never a
-  panic. No implicit widening; `u8 as u64` widens, `trunc8(u64)->u8` narrows.
-- **Arrays by value, fixed length, `Scalar` index.** A constant index is folded; an
-  out-of-range constant index is a compile error.
-- **`for i in 0..N`, where `N` is a literal or an expression whose flow base is
-  `Public`.** A *secret* bound is impossible (§2.2), so the iteration count is
-  public by construction and no search is needed to bound it. The body is
-  interpreted at runtime as a counted loop (Keccak's block count is
-  `(len(msg) + 1 + 135) / 136`, which is exactly this case); no `while`, `break`,
-  `continue` or early return. Static analysis treats the loop by label fixpoint
-  rather than by unrolling, so the iteration count does not affect analysis cost.
-- **Mutation only inside `fn` bodies.** Roles and steps keep the declarative
-  `let`-once grammar.
-- **`frame(tag, args...)`** is the framing `runtime::hash_values` already does
-  (`runtime.rs:427`: tag, then per-argument type tag, length, bytes). Exporting it
-  removes the real hazard in hand-rolled transcripts — `concat(R,s)` and
-  `concat(Rs,"")` are the same bytes.
+**Macro vs helper vs modelled.** A `fn` with a `model` clause is modelled
+(callable from every expression). A `fn` without `model` whose body is a
+single expression using none of the body-only constructs is the bare macro of §1
+(callable from every expression). Any other body — statements, `let mut`, `for`,
+`if`, arrays, `u64`/bit ops, or a body-only builtin — makes it a **helper**:
+interpreted, callable only from other interpreted bodies, and rejected if it is
+named in a role, step or verify expression.
 
-Grammar fit: statements enter in exactly one production, the `model`-bearing `fn`
-body. Roles and steps are untouched; the parser's item loop gains one arm, `let`
-reuses `LocalStmt`, and only assignment and `for` are new. AST gains `Ty::U8/U32/
-U64/Array`, `ExprKind::{BitXor, BitAnd, BitNot, Index}` and `Stmt::{Let, Assign,
-For}` under `FnBody`.
+**Type checking, not label analysis, is what interpreted bodies get.** Since a
+modelled fn body is only ever executed concretely, its internals never enter the
+static label analysis of a role: a call `keccak256(e)` inside a role is one `Call`
+expression whose `Flow` is computed from the declared model and the flow of `e`
+(§5.3's rule for hiding symbols, reused for modelled fns). Consequently the
+question "do secret labels flow through bit ops?" has the deliberate answer **there
+are no bit ops in labelled expressions**: labels stop at the model boundary, the
+only points of declassification remain a declared model and `reveal`, and the model
+is printed as an assumption on every verdict (§7.2). What is enforced about the
+body instead: types at definition, purity (below), and the declared output width.
 
-### 2.2 Static analysis of the new types
-
-- **Labels flow transparently through every bit operation**: `join_base` over all
-  operands, union of `residue_nonce_deps`, `has_secret_term` if any. A `secret`
-  cannot be declassified by `& 0xFF`, `~`, a rotate or a xor. The only
-  declassification points remain a modelled one-way symbol and `reveal`.
-- **No secret may determine a shape.** A secret is forbidden as a loop bound, an
-  array subscript, a shift amount, and — same rule, written once — as any argument
-  that determines a result's **length or index**: `repeat`'s count, `slice`'s
-  bounds, `byte_at`'s index. Each is an implicit declassification, and worse, it
-  defeats the rule that makes length public: `len(repeat(bytes("a"), s))` would be
-  `Public` and equal to the secret `s`. Error, with the fix named. The resulting
-  labels: `repeat(b, n)` has base `join(base(b), base(n))` with `n` required
-  `Public`; `slice(b, i, j)` has base `base(b)` with public bounds; `len(x)` is
-  `Public` **because** everything that could make a length secret is rejected. This
-  is also what makes a runtime-evaluated loop bound sound: `nblocks =
-  (len(msg)+136)/136` is `Public`, so the iteration count cannot become a covert
-  channel.
-- **A nonce read inside a loop body is a nonce used more than once** ⇒ error, by
-  the existing rule replayed per iteration. Loops are otherwise analysed by
-  iterate-to-fixpoint over the body (finite lattice, monotone joins, reached in
-  ≤ #bindings × 2 passes and computed, not assumed).
-- **Lengths are public.** `len(b)` is always `Public`; padding leaks plaintext
-  length. Real and unavoidable for any padded scheme, documented, not modelled.
-- **Determinism.** A `model`-bearing body may not call `random`, directly or
-  through a bare `fn`: its `val` must be a function of its arguments.
+**Purity.** An interpreted body may not call `random` (directly or via a bare fn)
+and may not read any identifier other than its parameters and other declared
+functions. Hence it is a deterministic function of its arguments, and "evaluated
+twice" checks are unnecessary.
 
 ---
 
@@ -179,125 +180,150 @@ For}` under `FnBody`.
 
 ```
 fn keccak256(msg: Bytes) -> Bytes
-    model random_oracle(output_bits = 256), collision_resistant
+    model random_oracle(output_bits = 256), collision_resistant(output_bits = 256),
+          output_bytes = 32
 {
-    let mut st: u64[25] = zeros();
-    absorb(st, pad01(msg));
-    for r in 0..24 { st = round(st, r); }
+    test { assert keccak256(bytes("")) ==
+                 from_hex("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"); }
+    test { assert keccak256(bytes("abc")) ==
+                 from_hex("4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"); }
+    test { assert keccak256(repeat(bytes("a"), 135)) ==
+                 from_hex("34367dc248bbd832f4e3e69dfaac2f92638bd0bbd18f2912ba4ef454919cf446"); }
+    test { assert keccak256(repeat(bytes("a"), 136)) ==
+                 from_hex("a6c4d403279fe3e0af03729caada8374b5ca54d8065329a3ebcaeb4b60aa386e"); }
+    let st = keccak_bytes(msg);
     squeeze(st)
 }
 ```
 
-`model` takes a **closed set**: `random_oracle`, `one_way`,
-`collision_resistant(output_bits = n)`, `prf(key = i)`, `inverting`.
+The `model` clause is a **closed set**: `random_oracle(output_bits = n)`,
+`one_way`, `collision_resistant(output_bits = n)`, `output_bytes = n`. Semantics:
+`random_oracle(output_bits = n)` implies `one_way` and `collision_resistant(n)`;
+`output_bytes` declares the exact output length of a `Bytes` return and is
+**mandatory** for one. There is no `inverting` or `prf` in `model`; those belong to
+`primitive` properties (§5.2). Toned down from the earlier draft: `output_bits` is
+checked statically (`≤ 8·output_bytes` for `Bytes`, `≤ 252` for `Scalar`; `n < 128`
+is an error, `n < 256` a warning) and is not silently inferred from `output_bytes`.
 
-### 3.1 Why the body is never unfolded symbolically
+### 3.1 The body is never unfolded symbolically
 
-Two reasons, the second decisive:
-
-1. **Cost.** 24 rounds × 25 lanes × ~6 word-ops ≈ 3–4 × 10³ operations per call,
-   per concrete evaluation, and the engine evaluates concretely once per
-   configuration (`AttackOptions.budget = 20000`, `attack.rs:977`).
+1. **Cost**: 24 rounds × 25 lanes × ~6 word-ops per call, per concrete evaluation,
+   and the engine evaluates once per configuration (`AttackOptions.budget = 20000`,
+   `attack.rs:977`).
 2. **The symbolic domain cannot represent it.** `Sym` is `Scalar(Poly) |
    Point(Poly) | Bytes(usize) | Bool | Str` (`attack.rs:87`) with `Poly` a
-   polynomial over the scalar field. No bitvectors, no 64-bit words, no `and`. A
-   symbolic Keccak execution is not slow, it is inexpressible.
+   polynomial over the scalar field: no bitvectors, no words, no `and`. Symbolic
+   Keccak is inexpressible, not slow.
 
-So: **the implementation is only ever executed concretely; the symbolic meaning of
-a modelled fn is exactly its declared model.** This is not an optimisation and it
-is printed on every report (§7.2).
+So the symbolic meaning of a modelled fn is exactly its `model` clause; the body
+only computes concrete values. This is printed on every report.
 
-### 3.2 The adapter is the one `hash` already uses
+### 3.2 The adapter, programming, and why memoisation is mandatory
 
-```
-let val = interpret(body, args)                 // new interpreter, §9 S2
-let sym = intern(model.dedup_key, arg_syms)     // attack.rs:196, unchanged
-```
+At a call to a modelled fn: `val = interpret(body, args)` and
+`sym = intern(fn_id, arg_syms)` (`attack.rs:196`, unchanged; a `Scalar` return
+becomes `Sym::Scalar(Poly::atom(id))` as `hash_scalar` does at `attack.rs:253`).
+`intern` returns the same atom for the same argument symbols — "a deterministic
+function of its arguments".
 
-`intern` already returns the same atom for the same `(tag, argument symbols)` —
-precisely "a deterministic function of its arguments", which is both what
-`random_oracle` claims and what the attacker model needs. A `Scalar`-valued model
-becomes `Sym::Scalar(Poly::atom(id))` exactly as `hash_scalar` does at
-`attack.rs:253`. The whole symbolic change for this tier is: dispatch on the spec
-instead of the name.
+**Oracle programming is moved to the oracle call and memoised.** Today
+`program_oracle` (`attack.rs:248-250`) returns `fresh_scalar(...)` on *every*
+`hash_scalar` evaluation in a rewound session; two evaluations on identical input
+therefore yield two different challenges, which is not a function and directly
+enables the review's `zero_trick` false soundness `HOLDS` (two `hash_scalar` calls
+in one expression become `c1 - c2 ≠ 0`, from which the extractor "recovers" `x`).
+The new rule:
 
-One consequence must be scheduled, and the naive version of it is wrong: it is not
-enough to program calls whose own model is `random_oracle` with a `Scalar` output.
-A challenge is usually *composed* — `try_reduce(keccak256(frame(...)))` is a
-`Bytes`-valued oracle followed by a conversion — and the current
-`program_oracle` (`attack.rs:248`) keys on `name == "hash_scalar"`, which no
-composition satisfies. The rewind would then produce the same challenge twice,
-`s₁ - s₂ = (c₁ - c₂)·x = 0`, and `soundness` would report a false ATTACK.
+- In a rewound session, a call whose spec is `random_oracle` is served from
+  `programmed: HashMap<(fn_id, Vec<Sym>), Dual>`, created on first use as a fresh
+  attacker atom of the return sort with a fresh concrete random value (a random
+  `Scalar`, or `output_bytes` random bytes, or a random point scalar multiple).
+  Repeated queries with the same input symbols return the *same* dual.
+- Because programming happens at the random-oracle call, it composes: a Bytes-valued
+  oracle under `try_reduce` yields a fresh scalar in the rewound session with no
+  syntactic "challenge term" predicate, and so does any deterministic expression of
+  programmed results. There is no predicate to get wrong.
 
-So the predicate must be defined on **challenge terms**, not on calls: a term is a
-programmable challenge iff its outermost atom is `Scalar`-valued and the chain
-beneath it is a random-oracle result followed by zero or more
-uniformity-preserving conversions (§4: only `try_reduce` and `encode` qualify, and
-`try_reduce` of a ≥ 256-bit oracle output is a random oracle up to a 2^-124 bias).
-`program_oracle` then applies to that outermost atom, which subsumes today's
-`hash_scalar` case exactly.
+### 3.3 What is checked about implementation versus model
 
-### 3.3 Checked vs not
+These are concrete checks run during `check` (vectors) and during every `run`/`attack`
+evaluation of the modelled fn (the model-violation table is per invocation):
 
-| claim | check | on failure |
+| check | rule | on failure |
 |---|---|---|
-| the impl computes the stated function | **test vectors, mandatory** (§7.4) | error at `check` |
-| the impl is deterministic | evaluated twice per run, compared | error |
-| the impl reads only its parameters | lexical, plus "parameter never used" lint | error / warning |
-| `collision_resistant` with `output_bits < 128` | static | error |
-| output is fresh per distinct input | `intern` canonicality, structural | — |
-| "24 rounds is enough"; "the sponge is collision-resistant"; "one-way because the capacity is secret" | **not checkable** | printed as an assumption |
+| test vectors, **non-vacuous** | every `test` assert is `lhs == rhs` where `rhs` is a constant expression (literals, `from_hex`, `bytes`, `concat`) with no call to this fn, `lhs` calls this fn, the assert evaluates true; at least one `test` assert per modelled fn; `assert true` or a self-comparison is rejected | error at `check` |
+| declared output length | concrete `val` of a `Bytes` return has exactly `output_bytes` bytes at every call | error (aborts the command) |
+| determinism | follows from purity; plus `intern` dedup by symbols | — |
+| collision observed | within an invocation, if two distinct concrete argument byte-strings map to the same concrete output for a `collision_resistant(n)`/`random_oracle(n)` fn | error: "implementation falsifies its declared collision resistance" |
+| output width | static `output_bits` bounds (§3); `n < 128` error, `n < 256` warning | error/warning |
+| reads only parameters | lexical free-identifier check, "parameter never used" lint | error/warning |
 
-That last row is the honest boundary. A model is a claim about an adversary's
-runtime. The design does not check it; it makes it impossible to forget: the
-declaration has a span, it is printed on every verdict that used it, and
-`--strict` refuses to conclude anything on top of a user-declared model (§7.2).
+The collision table is cheap and doubles as the memo table keyed by argument bytes;
+it catches a buggy implementation that ignores an input on any pair of calls the
+command actually makes. It is a spot check, not a proof. The security claim itself
+("24 rounds is enough", "the sponge is collision-resistant") is **not checkable**
+and is carried as a printed assumption.
 
 ---
 
-## 4. Moving between `Bytes`, `Scalar` and `Point`
+## 4. `Bytes`, `Scalar`, `Point`: conversions and reversible constructors
 
-| conversion | encoding | symbolic model |
-|---|---|---|
-| `from_hex`, `bytes(String)` | literal | constant atom, no deps (public) |
-| `encode(s: Scalar) -> Bytes` | 32 bytes LE | atom `E(s)`, deps `{s}`, not one-way |
-| `compress(p: Point) -> Bytes` | 32 bytes compressed Ristretto | atom `C(p)`, deps `{p}`, not one-way |
-| `try_reduce(b: Bytes) -> Scalar` | LE integer mod ℓ (`from_bytes_mod_order_wide` for 64 bytes, exactly `hash_values`' tail) | atom `R(b)`, deps `{b}`, not one-way |
-| `frame(tag, args...)` | `hash_values`' framing, no hashing | structural: argument symbols become the payload |
-| `to_u64_le` / `from_u64_le` | 8 bytes LE | atom with deps |
+A conversion is a builtin with an explicit symbolic mode. There are two modes, and
+the design's rule is: **if a constructor's inverse is computable, the attack engine
+must have the inverse deduction rule; if it is not computable, its output is an
+atom that reveals nothing of its inputs.**
 
-Three limits, because this is where naive conversions go wrong:
+| conversion / constructor | in roles? | encoding | symbolic rule |
+|---|---|---|---|
+| `frame(args...)` | yes | type tag, 8-byte LE length, bytes per arg | **reversible**: knowing the output reveals every argument |
+| `encode(s: Scalar) -> Bytes` | yes | 32 bytes LE | **reversible**: reveals `s` |
+| `compress(p: Point) -> Bytes` | yes | 32 bytes compressed Ristretto | **reversible**: reveals `p` (compression is injective) |
+| `try_reduce(b: Bytes) -> Scalar` | yes | LE integer mod ℓ, 32 ≤ len ≤ 64 (wider uses `from_bytes_mod_order_wide`; shorter is LE zero-padded) | **forward only**: knowing `b` yields the scalar; the scalar reveals nothing about `b` |
+| `from_hex(String)`, `bytes(String)` | yes | literal | public constant atom, no deps |
+| `to_u64_le` / `from_u64_le`, `slice`, `repeat`, `byte_at`, `set_byte`, `len`, `concat`, int ops | interpreted bodies only | — | see §2/§3: a body's result is `val`; only a modelled fn crosses the boundary |
+| any modelled `fn` | yes | body | per its `model` (§3) |
 
-- `try_reduce` is uniform over `Scalar` only to within 2^-124 for ≥ 256-bit input.
-  Require ≥ 32 bytes (error below), warn below 48, and lint that the argument is
-  rooted in `frame(...)` whose leading component is a one-way symbol. Uniformity
-  is also what licenses §3.2: `try_reduce` of a ≥ 256-bit random-oracle output
-  **is** a random oracle into `Scalar`, so the composition is programmable; applied
-  to anything else it is only a representation change and is not programmable.
-- **No `Scalar -> Point`, no `decompress`.** Both need a coin toss or a failure
-  branch the language cannot express, and a silently-failing `try` is a runtime
-  soundness hole.
-- `compress` is **not** one-way: Ristretto compression is injective on points, so
-  it is a representation change. It keeps `deps(p)` and `base(p)`. Only a modelled
-  hash makes a point representation opaque.
+The reversible constructors are the reason review B2 found a hole: the earlier draft
+gave `frame`/`encode`/`compress` forward `deps` only, so `reveal`ing
+`frame("open", choice, r)` left `choice` unrecovered and `secrecy Alice.choice`
+printed a false `HOLDS`. The fix is a stated deduction rule, not a special case:
+**a reversible atom is "unpacked" in `Know`'s closure — when the atom is known,
+every one of its dependency terms is added to the knowledge** (a scalar dep's
+polynomial joins the scalar span, a point dep the point span, a bytes dep becomes
+known). Because the reverse direction needs the dependency's concrete value for
+the "confirmed against concrete values" line, `Atom.deps` stores `(Sym,
+Option<Value>)` pairs. This is one builtin-level rule (`reversible: all args`)
+that covers variadic `frame` and `concat`, which a per-index `invertible_with`
+could not. For a user `primitive`, `invertible_with(sym, arg = i)` is the
+single-position version of the same rule (§5.4).
+
+Limits:
+
+- `try_reduce` requires 32 ≤ length ≤ 64 (error otherwise). For a ≥ 256-bit input
+  the reduction is within 2^-124 of uniform over `Scalar`; that bias is documented
+  and is what lets a 32-byte `keccak256` digest serve as a challenge. No "warn
+  below 48 bytes" (it would warn on every correct 32-byte digest). Lint: the
+  argument should be rooted in `frame(...)` or in a modelled `one_way` fn; the
+  reverse wording in the earlier draft ("frame whose leading component is
+  one-way") is withdrawn.
+- **No `Scalar -> Point`, no `decompress`**: both need a coin toss or a failure
+  branch, and a silently failing `try` is a runtime soundness hole.
+- `compress` and `encode` are **not** declared one-way; in the analyzer they are
+  transparent constructors (§5.3), so `base`/nonce residue pass through unchanged.
+  Only a modelled `one_way` hash makes a representation opaque.
 
 ---
 
-## 5. Tier B: `primitive` — symbols with equations and declared properties
-
-For schemes whose algebra Milkybar lacks: a new MAC, VRF, AEAD, accumulator, a
-pairing-flavoured scheme, a toy primitive for a paper.
+## 5. Tier B: `primitive` — abstract symbols with equations and properties
 
 ```
 primitive Aead {
     symbol seal(key: Bytes, nonce: Bytes, msg: Bytes) -> Bytes;
     symbol open(key: Bytes, nonce: Bytes, ct: Bytes) -> Bytes;
-
     equation open(k, n, seal(k, n, m)) = m;
-
     property one_way(seal);
-    property unforgeable(seal, key = 1);
     property keyed_prf(seal, key = 1);
+    property unforgeable(seal, key = 1);
 }
 ```
 
@@ -307,351 +333,382 @@ primitive_item := "symbol" IDENT "(" IDENT ":" ty, … ")" "->" ty ";"
                 | "property" name "(" IDENT ("," role "=" INT)* ")" ";"
 ```
 
-A `primitive` has no body and no `model`: symbol + equation + property is its
-entire symbolic meaning, and it has no implementation at all (§5.6). Property
-names are a **closed set**; an unknown name lists the set and errors. Deliberate:
-an uninterpreted property would be silently ignored or approximated, and a user
-would believe a claim was enforced.
+A `primitive` has no body and no `model`: symbols, equations and properties are its
+entire meaning, and it has no implementation (§5.6). Property names are a closed
+set: `one_way(sym)`, `collision_resistant(sym, output_bits = n)`,
+`keyed_prf(sym, key = i)`, `unforgeable(sym, key = i)`, `invertible_with(sym,
+arg = i)`. Unknown names error with the list. `homomorphic` and any property not in
+this set are rejected; they are not parsed and ignored.
 
-### 5.1 Equations
+### 5.1 Equations: termination and confluence
 
-Oriented rewrite rules, left to right, consumed only by the attack engine (§5.4).
-Declaration checks, all errors:
+Equations are oriented term rewrite rules `l → r` over the primitive's symbols and
+variables. Terms are built only from declared symbols and variables: no field `+`,
+`*`, `1`, no builtins. (This is why `inv` no longer appears as an equation, §6.)
+Declaration checks, each an error:
 
-1. `vars(rhs) ⊆ vars(lhs)`, and `lhs` is not a single variable.
-2. `lhs` is not a proper subterm of `rhs` (self-embedding).
-3. A decreasing measure: `(symbol nodes, term size)` strictly decreases. Cheap and
-   conservative — it is *not* general termination, and the doc says so.
-4. All symbols in an equation belong to the same primitive.
-5. A left-hand-side head arity of at most `MAX_SYNTH_ARITY = 4` (§5.4), so the
-   destructor closure can always apply every declared rule.
-6. **Confluence**: compute critical pairs up to `MAX_CRITICAL_PAIR_SIZE = 64` and
-   require a common reduct. Hitting the bound *rejects* ("could not establish
-   confluence within 64 nodes"); it never accepts silently. The engine likewise
-   refuses to normalise a term above `MAX_NORMALISE_NODES = 256` and reports
-   `UNKNOWN` for the affected goal — the disclosure discipline `attack.rs` already
-   uses for budgets.
+1. `vars(r) ⊆ vars(l)`; `l` is not a variable; the head of `l` is a symbol of the
+   same primitive; all symbols in `l`/`r` belong to this primitive. No symbol has
+   more than `MAX_RULES = 32` rules in one primitive (total ≤ 64 symbols, rules).
+2. **Substitution-stable termination measure.** For every variable `x`:
+   `occ_l(x) ≥ occ_r(x)` (no duplication on the right), and `|l| > |r|` (total
+   symbol+variable nodes). Proof obligation discharged by the check: for any
+   instance `σ`, `μ(t) = |t| + Σ_x occ_t(x)(|σx| − 1)` satisfies
+   `μ(lσ) − μ(rσ) = (|l| − |r|) + Σ_x (occ_l(x) − occ_r(x))(|σx| − 1) > 0`, so
+   every rewrite step strictly decreases `μ`: **termination is proven for all
+   substitutions**. The earlier `(symbol nodes, term size)` lexicographic measure
+   was not substitution-stable (the `p(q(r(x))) = dup(x,x)` cycle passed it).
+   This is a syntactic sufficient condition, not full termination; rules outside
+   it are rejected, not assumed.
+3. **Left-hand-side shape.** The head `f` of `l` is the rule's only destructor
+   position; there is at least one argument `t_j` of `f` that is a non-variable
+   term and contains every variable of `l` (an **anchor**). This is what makes
+   synthesis a pattern match rather than an enumeration (§5.4).
+4. **Confluence.** Compute critical pairs (overlaps of `l` instances up to
+   `MAX_CRITICAL_PAIR_SIZE = 64` nodes; 0 pairs if disjoint heads) and require each
+   pair to have a common reduct by normalisation. Termination + joinable critical
+   pairs gives confluence by Newman's lemma. Hitting the bound *rejects* ("could not
+   establish confluence within 64 nodes"); a rule set needing > 8 pairs warns.
+   Normalisation is additionally capped by `MAX_REWRITE_STEPS = 1024` and
+   `MAX_NORMALISE_NODES = 256`; the proven termination makes the step cap
+   unreachable for accepted rules, and a cut is reported as `UNKNOWN`, never `HOLDS`.
 
-Orientation is what makes rules sound for a deterministic primitive: `l → r` is
-applied only to a term the attacker already holds, and it states that two
-syntactic forms denote the same value. It never lets the attacker *produce* `l`
-from `r`.
+### 5.2 Properties: what each one means for `check` and `attack`
 
-### 5.2 Properties → rules, and which consumer reads them
-
-Consumers: (A) the analyzer's flow rule, (D) the attack engine's deduction, (L)
-the linter. **Default with no property is the fully transparent symbol** — nothing
-hidden, everything derivable from arguments, every argument carried to the output.
-Hiding is opt-in and auditable.
+Properties are claims about one symbol. Consumers: (A) the analyzer's flow rule,
+(D) the attacker deduction, (L) lints. **Default with no property is a transparent
+constructor**: all arguments visible, output reveals them in the attacker model
+(deps forward, no inverse), analyzer flow is the conservative join of §5.3.
 
 | property | (A) analyzer flow | (D) attacker deduction | (L) lint |
 |---|---|---|---|
-| *(none)* | transparent: base = join of args, nonce deps carried, `has_unblinded_secret_hash` set | recomputable iff all args derivable (existing `deps` rule) | `undeclared-symbol` warning |
-| `one_way(f)` | hidden: base `Public`, legal mask, unblinded flag cleared | **no new rule** — `intern` already keeps it opaque | — |
-| `collision_resistant(f, n)` | as `one_way` | none; records that `intern`'s injectivity on argument tuples is an assumed axiom | `n < 128` error; `n < 256` warning |
-| `keyed_prf(f, key = i)` | as `one_way`; arg `i` must be high-entropy | none beyond the deps rule, which explicitly includes `i` | key arg `Public`/literal at **all** call sites ⇒ error; at some ⇒ warning |
-| `unforgeable(f, key = i)` | as `one_way` | none | same key lint; `Bool` output ⇒ error |
-| `invertible_with(f, arg = i)` | **output leaks arg `i`**: base = join(base(arg i)), `i`'s nonce deps carried | **new rule**: when an `f`-atom is known, arg `i`'s term becomes known | with `one_way`/`collision_resistant` ⇒ error (contradiction); on a `Bytes` arg ⇒ warning |
-| `homomorphic(f, op)` | transparent, plus a warning when two outputs of the same symbol are both sent | **not implemented this phase** (§5.5) | error naming the `*G` workaround |
+| *(none)* | transparent join: base = join of args, nonce deps become residue, no affine | deps forward; *and* a symbol with no properties is a constructor: derivable from derivable args | `undeclared-symbol` warning if no equation either |
+| `one_way(s)` | hiding (below) | none beyond deps; output stays opaque | — |
+| `collision_resistant(s, n)` | **transparent** (collision resistance implies nothing about hiding: identity is injective) | none; records injectivity-on-args as an assumed axiom | `n < 128` error; `n < 256` warning |
+| `keyed_prf(s, key = i)` | hiding; arg `i` is a key position | as `one_way` | L2: key arg `Public` or literal at **any** call site ⇒ **error** |
+| `unforgeable(s, key = i)` | hiding; arg `i` is a key position | as `one_way` | L2 as above; `Bool` return ⇒ error |
+| `invertible_with(s, arg = i)` | **reveals** arg `i` (transparent join; carries arg `i`'s flow and all args') | **new rule**: a known atom of `s` makes argument `i`'s term known | with `one_way`/`collision_resistant`/`keyed_prf`/`unforgeable` on the same symbol ⇒ error (contradiction) |
 
-Two rows need defending, because a skeptic will notice them.
+`random_oracle` is a **model** annotation on a modelled `fn` (§3) and on a
+`native` spec (§6), not a property of an abstract symbol: it is the statement that
+the concrete values are the oracle's answers, which a symbol with no implementation
+cannot make. Its flow effect is `one_way`'s.
 
-**`one_way` and `unforgeable` add no deduction rule, and cannot.** The relation is
-"compute what you can from what you have"; an opaque atom with declared
-dependencies already over-approximates it, and `one_way` only *removes* a power
-(inversion) that the model never granted. So these properties are load-bearing
-for `check` and for the report, not for the search. `one_way` changes what
-`check` accepts and what the verdict admits; it changes nothing about which
-attacks `attack` finds. `invertible_with` is the only property that changes the
-search, which is exactly why it is the one with a contradiction error attached.
+Why `one_way` adds no deduction rule: the attacker relation is "compute from what
+you have", an opaque atom with declared deps already over-approximates it, and
+`one_way` only removes a power (inversion) the model never granted. So `one_way`
+changes what `check` accepts and what a report admits, not which attacks are found.
+`invertible_with` is the only property that adds deduction power, and it is the one
+with the contradiction error attached.
 
-**`keyed_prf(key = i)` is not redundant**: it names the argument whose secrecy is
-the entire assumption, which is what the linter needs to reject `mac(k, m)` with a
-public `k` (§7.3 L2) and what the report prints. At the deduction level it equals
-`one_way`; the difference is which claim is being made and checked.
+### 5.3 Analyzer integration: hiding vs transparent, no self-blinding
 
-### 5.3 The analyzer: `flow_apply`
+A call to a modelled fn or abstract symbol is handled by the existing `flow_call`
+dispatch, consulting the spec. There are exactly two flow rules:
 
-`flow_hash` already encodes mask semantics for `hash`; a primitive generalises it
-via a per-symbol **visibility vector** `vis : arg → Hides | Reveals`, default
-`Reveals`; `one_way`/`keyed_prf`/`unforgeable` set `Hides` on every argument;
-`invertible_with(i)` forces `Reveals` on `i` (and is an error combined with the
-others). `flow_apply(sig, args)` mirrors `flow_hash` with two generalisations the
-current code lacks:
+**Transparent** (no properties, `collision_resistant` alone, `invertible_with`):
+`base = join_base` of args; `affine` cleared; every nonce of every arg moves to
+`residue_nonce_deps`; `has_secret_term`/`has_unblinded_secret_hash` = any arg's;
+`ty` = declared return. This can only lose protection relative to its arguments,
+never gain it, and it is also the rule for `encode`/`compress`/`try_reduce`/the
+protocol-level builtins.
 
-- **The blinder need not be a nonce.** Today masking requires a *direct nonce
-  binding* (`analyzer.rs:1543-1563`); for `mac(k, m)` the blinder is the secret key
-  `k`. So a direct binding whose flow base is `Nonce` **or** `Secret`, in a `Hides`
-  position, acts as the blinder. A `Nonce` blinder keeps the existing state machine
-  (consumed, `HashBlinded`, no reuse — nonce reuse through a primitive is the same
-  bug as through `hash`). A `Secret` blinder gets only
-  `hash_committed_secrets` bookkeeping, so `reveal`ing the key is not mistaken for
-  declassifying the MAC.
-- The output type is the symbol's declared return type; a `Bool` return (`verify`)
-  is labelled by `join_base` like any `Bool` (B-8), so sending a verifier's answer
-  leaks a bit and is rejected by the existing rule.
+**Hiding** (`one_way`, `random_oracle`, `keyed_prf`, `unforgeable`): mirrors
+`flow_hash` (`analyzer.rs:1479`) and keeps its invariants:
 
-With no blinder in a `Hides` position the flow falls to the "unblinded" branch
-exactly as `hash` does: base `Secret`, `has_unblinded_secret_hash = true`, which
-the send rule already turns into an error. That is the SAFE default: a symbol
-nobody declared one-way is a channel.
+- If every argument has base `Public` and no nonce deps / secret term, the output
+  is `Public` (a hash of public values is public, as today).
+- Otherwise the result is a **maskable** flow with `base = Secret` — never
+  `Public` (returning `Public` would hit Branch 1 `is_public()` at
+  `analyzer.rs:1740` and bypass nonce consumption; that was review B3).
+- **Blinders**: (i) a `Nonce`-kind direct binding in any hidden argument position,
+  found through transparent `frame(...)` wrappers, is a nonce blinder and yields
+  `hash_blinding`; or (ii) a direct binding with `BindingKind::Secret` (and
+  `derived_from_random`) in a declared **key position** (`key = i` of
+  `keyed_prf`/`unforgeable`) is a key blinder and yields `key_blinding`. A `Secret`
+  in a non-key position — including its own presence in `hash("c", choice)` — is
+  **never** a blinder: that is the `bad_unblinded_hash.mb` error and the
+  self-blinding bug of review B3. A key blinder does not mask its own argument;
+  it masks the other arguments of the call.
+- **Nonce blinders** follow the existing `NonceState` machine: Branch 3 requires
+  them `Unused`, errors on reuse, and moves them to `HashBlinded` with
+  `hash_committed_secrets` collected as today.
+- **Key blinders** get an analogous new per-binding state: `Fresh → Committed` when
+  sent in a key-masked call. `reveal` of a `Committed` secret binding is an error
+  ("revealing `k` after it keyed `mac(k,m)` de-blinds the message"), whereas a
+  `Fresh` secret may be revealed (its secret state is tracked independently of
+  `hash_committed_secrets`, which only carries nonce-committed secrets).
+- **No blinder at all** ⇒ the unblinded branch, exactly as `hash` today: base
+  `Secret`, `has_unblinded_secret_hash = true`, and the send rule errors. Hiding
+  is opt-in and a hiding call without a fresh blinder is a leak, not a mask.
+- A `Bool` return (`verify`) is labelled by `join_base` like any `Bool` (rule B-8),
+  so sending a verifier's answer leaks a bit and is rejected by the existing rule.
 
-### 5.4 The attack engine
+### 5.4 Attack engine: deps, normalisation, anchored synthesis, `val: Option<Value>`
 
-`val` is unavailable, so the symbolic side is the whole story. Four rules — three
-extend existing code, one is new:
+The engine is extended at five precisely named points.
 
-1. **Dependencies.** `Ctx::call` interns an atom whose `deps` are the argument
-   symbols (`attack.rs:196`); `close_until` marks it known once every dep is
-   derivable (`attack.rs:533-543`). Unchanged.
-2. **Normalisation.** Before interning, argument symbols and the resulting atom are
-   normalised by the primitive's oriented rules, so `open(k,n,seal(k,n,m))`
-   normalises to `m` when the protocol itself *calls* `open`.
-3. **Constructive destructor closure (new, and the point of the tier).**
-   Normalisation alone is not enough, because the attacker may have to call a
-   destructor the protocol never calls: with `seal(k,n,m)`, `k` and `n` on the
-   wire and no `open` anywhere in the protocol, `close_until` only visits atoms
-   that were interned during simulation (`attack.rs:533` iterates `self.atoms`),
-   so nothing ever *constructs* `open(k,n,seal(k,n,m))` and `secrecy m` reports a
-   false HOLDS. The closure therefore gains a synthesis step: for each equation
-   whose left-hand side is `f`-headed (only those can be destructors — a symbol
-   with no equation adds nothing the deps rule does not already give), and each
-   argument tuple drawn from the current knowledge (arguments restricted to
-   derivable singles — no products, no two-sided search), compute the normal form
-   and add it to the knowledge, repeating to fixpoint: the deps rule, made total
-   over destructors. Its cost is `rules × |knowledge|^arity`, which is why it is
-   budgeted at `MAX_SYNTH_ARITY = 4` and `MAX_SYNTH_TERMS = 20_000`. An equation
-   whose left-hand side exceeds `MAX_SYNTH_ARITY` is **rejected at declaration**
-   (§5.1), never skipped, and the arity cap is *also* on the `UNKNOWN` list in case
-   a future import widens it. A cut closure is `UNKNOWN` naming the budget — never
-   `HOLDS`. The arity cap is the highest-risk budget in this design, because a
-   silently skipped destructor is exactly the false-HOLDS bug class the tier exists
-   to avoid.
-4. **`invertible_with`.** When an atom of a symbol declaring it becomes known, arg
-   `i`'s term is added to the knowledge (`Know::add`, `attack.rs:397`) and the
-   closure reruns. The only rule that reveals an input the attacker did not already
-   have. In practice it is subsumed by rule 3 for symbols that also have an
-   inverse equation, and is the honest way to declare an inverse that has none
-   (e.g. `inv`).
+**(a) Forward deps** (`attack.rs:196`, `:533-543`): unchanged; a known atom
+becomes known once every dep is derivable.
 
-Budgets: `MAX_NORMALISE_NODES`, `MAX_SYNTH_TERMS` and the per-round atom cap; any
-of them biting yields `UNKNOWN` for the affected goal, never `HOLDS` — the rule
-MILK-2 established for the product closure, applied here too.
+**(b) Normalisation and constructor construction.** Terms are the symbolic
+normal forms used by `intern`; every symbol application the attacker can build from
+derivable arguments is derivable (deps forward), and reversible constructors (§4)
+plus `invertible_with(i)` unpack their arguments `(i)` from a known atom. Rules are
+applied to normal forms so `open(k,n,seal(k,n,m))` normalises to `m`.
 
-### 5.5 Not expressible (rejected with that message)
+**(c) Anchored destructor synthesis** (replaces the earlier tuple enumeration,
+which both missed constructor subterms and linear-combination keys and could hang
+without a budget cut). For each equation with LHS `f(t1..tn) → r` and each anchor
+`t_j` (§5.1 rule 3): for each known term `T` whose head is the anchor's head,
+match the anchor against `T` (non-linear variables require syntactically equal
+subterms). A successful match binds every variable of `l`; instantiate the arguments
+of `f`. If every instantiated argument `σ(t_i)` is **derivable** (known term, span,
+constructor of derivable args, reversible unpack, `invertible_with`), then `σ(r)`
+is added to the knowledge. Justification: the attacker can apply a public `f` to
+derivable arguments; the anchor match finds the relevant tuple without enumerating
+`|knowledge|^arity` tuples. This handles both review counterexamples: `SplitKey`
+(`combine(k1,k2)` is derivable from `k1,k2`, matching `seal(k1,k2,m)` binds the
+variables whose instances are derivable) and the linear-combination key
+(matching `seal(k, m)` against `seal(k1+k2, m)` gives `σ(k) = k1+k2`, derivable
+via the span — no combination is enumerated). Cost is `rules × known terms ×
+pattern size`; `MAX_SYNTH_MATCHES = 50_000` counts **match attempts**, and a cut is
+`UNKNOWN`, never `HOLDS`. Equations without a suitable anchor are rejected at
+declaration (§5.1 rule 3), not silently unused.
 
-- **Commutativity / associativity.** `h(a,b) = h(b,a)` does not terminate as an
-  oriented rule and is canonicalisation, not rewriting. Rejected: fix the argument
-  order in `frame(...)`.
-- **Bilinear/pairing relations**, multi-group or multi-prime-order models. The
-  engine is one group with one order.
-- **Side conditions**, non-syntactic matching, and any rule the attacker must
-  *solve*; only `invertible_with` reveals an argument, and only wholesale.
-- **`homomorphic`** for user primitives: it needs a second formal level (`Poly`
-  coefficients over a formal symbol instead of over the field) so `f(a+b)` and
-  `f(a)+f(b)` unify. The engine has exactly one such level — the point machinery
-  (`Poly * G`, `attack.rs:471-490`), which is why Diffie-Hellman malleability *is*
-  found. The workaround is writing the scheme over `*G` as a `fn`.
-- **Inequalities, distinctness hypotheses, negative properties.**
+**(d) `val: Option<Value>` and the symbolic-only mode.** An abstract `primitive`
+has no implementation, so its atoms and anything computed from them have no
+concrete value: `Dual.val` and `Atom.val` become `Option<Value>` (concrete for
+everything today; `None` only for terms depending on an abstract symbol). All five
+sites that currently pattern-match on `val` are given an explicit rule, with no
+catch-all fallback:
+
+| site (`attack.rs`) | with `val = Some(v)` | with `val = None` (abstract) |
+|---|---|---|
+| `Know::reduce` `:423` | substitute known scalar atom by its value | do not substitute; add the atom's polynomial to the scalar span as a generator, so derivability stays exact over the free field |
+| `apply_opt` `:894-934` | unchanged | dispatch on the **sort** of `Sym`, produce fresh attacker atoms of the same sort with `val = None` (Chosen/Offset), zero/identity/empty-bytes (Identity); an unsupported sort is stuck, never `honest.clone()` |
+| asserts `:795`, `:853` | `Some(true)` accepts, `Some(false)` rejects | three-valued: equality of normal forms → `Some(true)` if identical, undecided `None` if distinct; acceptance `None` makes the session "acceptance unknown" |
+| `check_agreement` `:1141` | compare `a.val == b.val` | identical normal forms compare equal; otherwise undecided → `UNKNOWN` |
+| `explain_inner` `:562-596` | linear span + concrete confirmation | symbolic derivation under the declared equations, reported "symbolically derived; no concrete model, not confirmed on concrete values" |
+
+Disclosure rule: a goal may be reported `HOLDS` only when no session it depends on
+had unknown acceptance, no compared pair was undecided, and no synthesis budget was
+cut. Otherwise it is `UNKNOWN` with the reason named. An `ATTACK` needs only a
+positive symbolic witness and is labelled symbolic when abstract terms are involved.
+
+**(e) Stuck evaluation is local.** A runtime partiality failure inside a role
+(`byte_at` out of range, `try_reduce` wrong length, division by zero, a receive of
+`Opt::Identity`'s zero-length `Bytes` where a 32-byte value was expected —
+`attack.rs:931` delivers `Vec::new()`) currently returns `Ev::Fatal` and aborts the
+whole attack run (`attack.rs:1352`). It becomes `Ev::Stuck`: that role's session is
+aborted and the affected goals are `UNKNOWN` unless an attack is positively
+witnessed. This is what makes active-attacker options safe on interpreted bodies.
+
+### 5.5 Not expressible (rejected with a message naming the workaround)
+
+- Commutativity/associativity; AC rewriting modulo the field (`x * inv(x) = 1`);
+  any equation mentioning `+`, `*`, `1` or a builtin — rules are first-order term
+  rules over primitive symbols only.
+- Bilinear/pairing relations, multi-group or multi-prime-order models.
+- Side conditions, non-syntactic matching, guessing/inversion not declared by
+  `invertible_with`.
+- `homomorphic` (needs a second formal level in `Poly`; write the scheme over `*G`
+  as a `fn`).
+- Inequalities, distinctness hypotheses, negative properties.
 
 ### 5.6 Runtime: an abstract primitive refuses to run
 
-```
-error: `seal` is a primitive with no concrete implementation (Milkybar can reason about it
-       but not execute it): `milkybar check` and `milkybar attack` still work; to execute,
-       define it as `fn` or use a `native` implementation
-```
-
-Rejected alternative: a synthesised reference model (random bytes, identity). It
-would print authoritative-looking wire values for a function nobody implemented,
-and `run` is the one command whose output looks like ground truth. `check` and
-`attack` both work on abstract primitives, which is the actual use case.
+`milkybar run` on a protocol calling a `symbol` of a `primitive` exits with an
+error naming the symbol and suggesting `fn` or `native`. A synthesised reference
+model is rejected: it would print authoritative wire values for a function nobody
+implemented. `check` and `attack` work on abstract primitives; that is the use case.
 
 ---
 
 ## 6. Tier C: `native`, and re-expressing `hash`, `hash_scalar`, `inv`
 
-One entry per primitive in a new `crates/milkybar-core/src/prim.rs`:
-
-```
-struct PrimSpec { name, params: Vec<(name, Ty)>, ret: Ty,
-                  impl_: Option<fn(&[Value]) -> Result<Value, EvalError>>,
-                  sym:   Option<fn(&mut SymCtx, &[Sym]) -> Sym>,
-                  props: Vec<Property>, equations: Vec<Rule> }
-```
+A `native` primitive is an entry in a new `prim.rs` with both a concrete
+implementation and a Rust symbolic adapter (`sym` hook). Only the stdlib gets a
+hook; user code has `fn` and `primitive`.
 
 ```
 native primitive Hash {
-    symbol hash(tag: Str, payload: Bytes) -> Bytes;      // variadic form desugars to frame()
-    property one_way(hash);
+    symbol hash(tag: String, payload: Bytes) -> Bytes;   // variadic native arity,
+    property one_way(hash);                              // own private encoding
     property collision_resistant(hash, output_bits = 256);
 }
-native primitive HashScalar { symbol hash_scalar(tag: Str, payload: Bytes) -> Scalar;
-                              property one_way(hash_scalar); }
-native primitive Inv {
-    symbol inv(x: Scalar) -> Scalar;
-    equation inv(inv(x)) = x;
-    equation x * inv(x) = 1;
-    property invertible_with(inv, arg = 1);
-}
+native primitive HashScalar {
+    symbol hash_scalar(tag: String, payload: Bytes) -> Scalar;
+    property one_way(hash_scalar);
+    model random_oracle(output_bits = 252);              // needed for FS rewinding;
+}                                                        // a native has an oracle impl
 ```
 
-What the `Inv` row buys: `inv` is opaque today, so `a * inv(a) = 1` is invisible to
-the engine (README limit). With a degree-decreasing rule and `invertible_with(1)`,
-the engine can cancel inverses *and* recognise that seeing `inv(a)` yields `a`. A
-capability change — and that is the test of whether the mechanism is real: **a
-re-expression that loses or gains a finding is a design bug to be adjudicated, not
-papered over.**
+(A `native` spec, being a real oracle implementation, carries `model`
+annotations as well as properties; an abstract `primitive` carries properties
+only.)
 
-Gate: a differential test that the re-expressed stdlib yields identical `check`
-diagnostics on every file in `examples/`, identical verdicts and summaries on every
-`examples/goals/` file, and identical `run` output. Only then is the hard-coded
-dispatch deleted. `hash_values` stays as the implementation of `Hash`: it is the
-one thing that must not be duplicated, because `attack.rs` computes concrete values
-through it and the two must agree.
+- The variadic builtins keep `hash_values`' exact encoding and their internal
+  desugaring is not exposed as `frame`; the S5 differential test compares concrete
+  outputs and `check` diagnostics on every `examples/` file.
+- **`inv` stays a native with a hand-written symbolic hook and no term equations.**
+  The earlier draft's `equation x * inv(x) = 1` was not a term rule (§5.1 requires
+  symbols and variables only), had an unjoinable critical pair without
+  commutativity of `*` (which §5.5 rejects), and could not match expanded `Poly`
+  forms without AC rewriting. Its cancellation behaviour is outside this phase;
+  that limitation is already in the README. A future native hook could attach an
+  inverse tag to scalars without going through the user equation fragment.
+- The differential gate: identical `check` diagnostics, identical `attack` verdicts
+  and summaries, identical `run` output on every example before the hard-coded
+  dispatch is deleted. `hash_values` stays as the single concrete implementation,
+  since `attack.rs` computes concrete values through it and the two must agree.
 
 ---
 
-## 7. Soundness: a user declaration can be wrong, and that must never be silent
-
-The failure mode: `property one_way(mac)` is a claim the tool cannot disprove. If
-it is false, `check` accepts a leak and `attack` reports HOLDS for a broken
-protocol, with no trace of why. This is the soundness-direction analogue of the
-budget bugs the analyzer gate has already rejected twice.
+## 7. Soundness: a declaration can be wrong, and that must never be silent
 
 ### 7.1 Conservative defaults
 
-Undeclared symbol ⇒ fully transparent. No implementation ⇒ `run` refuses. A
-modelled `fn` with no test vectors ⇒ rejected at `check`. A `model` on a
-non-deterministic body ⇒ rejected. Equations ⇒ rejected unless they pass §5.1;
-nothing is "assumed confluent".
+Undeclared symbol ⇒ transparent (no hiding). Modelled fn returning `Bytes` without
+`output_bytes` ⇒ rejected. Modelled fn without test vectors ⇒ rejected at `check`.
+`primitive` symbols in `milkybar run` ⇒ refused. Equations ⇒ rejected unless they
+pass §5.1. A goal depending on an undecided abstract check ⇒ `UNKNOWN`.
 
-### 7.2 The assumption is printed on every verdict it touched
+### 7.2 Assumptions printed on every verdict, and `--strict`
 
-`AttackReport` (`attack.rs:958`) gains `assumptions: Vec<Assumption { what, site:
-Span, kind: Declared|Builtin }>`; `GoalResult` gains `assumes: Vec<usize>`.
+`AttackReport` gains `assumptions: Vec<Assumption { what, String, site: Span, kind:
+Declared|Builtin }>` and `GoalResult` an `assumes` list. The CLI prints, for every
+invocation that concludes anything:
 
 ```
-protocol FsSchnorr
-  assumes keccak256: random_oracle(output_bits = 256), collision_resistant  (lib/keccak.mb:41)
-  assumes Mac.mac: unforgeable(key = 1)                                    (lib/mac.mb:12)
+  assumes keccak256: random_oracle(output_bits = 256), collision_resistant(256), output_bytes = 32
+                     (examples/lib/keccak.mb:2; 4 test vectors passed)
+  assumes Mac.mac: unforgeable(key = 1)                                     (lib/mac.mb:12)
   line 24: secrecy Prover.x  HOLDS (assuming keccak256, Mac.mac)
-      no attack found within bounds: ...
 ```
 
-`check` prints the equivalent: `ok: passes static analysis (assuming Mac.mac is
-one_way with a hidden key)`. Rules: a verdict that used a user property and omits
-it is a **bug**, and there is a test for exactly that (§9); `--strict` downgrades
-any verdict resting on a `Declared` assumption to `UNKNOWN` with the list;
-`Builtin` assumptions (`hash` is a random oracle) are always printed and cannot be
-suppressed.
+A verdict that used a user declaration and omits it from its list is a **bug**, with
+a test. `check` prints the equivalent closing line. `--strict` downgrades every
+verdict resting on a `Declared` assumption to `UNKNOWN` with the list; `Builtin`
+assumptions are always printed and cannot be suppressed.
 
-### 7.3 Equation ↔ visibility cross-check (the one strong static check)
+### 7.3 The equation ↔ visibility cross-check
 
-An equation and a property describe the same symbol from two sides, so they can be
-checked against each other. The check must be on **unconditional** exposure, or it
-rejects the very example it is meant to protect: in
-`open(k,n,seal(k,n,m)) = m` the message *is* recoverable, but only with the key and
-nonce in hand, which is exactly what a cipher should do. So exposure is defined
-relative to the other arguments of the rule's left-hand side:
+An equation states a law; a property states what an attacker cannot do. They can
+contradict each other, and the check is on **unconditional exposure**, defined
+syntactically with the hiding positions of §5.2.
 
-- If a variable `v` occurs in `r` and appears as the **whole** of some argument
-  `tⱼ` of the left-hand side's head `g`, the equation says `g`'s output determines
-  that argument, so `g` cannot be `one_way` in position `j`. This is the
-  `tag(k, m) = m` case and it is an error.
-- If `v` occurs only *inside* `tⱼ`, recovery needs the other arguments of `g` as
-  well — but only if `g` *has* others. A **single-argument** destructor therefore
-  exposes whatever it wraps, unconditionally: `unseal(seal(m)) = m` with
-  `one_way(seal)` is an error, because it hands out a keyless inverse of `seal`.
-  The check must look through the inner symbol's position, not just the outer head.
-  A destructor with two or more arguments is conditional recovery:
-  `open(k,n,seal(k,n,m)) = m` is allowed, and the auxiliary inputs it depends on
-  are recorded on the assumption line.
-- `invertible_with(i)` with no `f`-headed left-hand side anywhere is *unjustified*:
-  warn and record it as an unchecked assumption (still allowed — some inverses are
-  assumptions, e.g. `inv`).
-- Every symbol in an equation must be declared in the same primitive.
+For an equation `g(t1,…,tn) → r`, a hidden argument position of a symbol `s` is:
+every position of `s` if `s` has `one_way`/`keyed_prf`/`unforgeable`; none
+otherwise. For each variable `v` in `r`:
 
-This catches the canonical mistake (§8.3) with no search. Lints:
+- `v` must occur in `l`. Let `J = {j : v occurs in t_j}` (with `t_j = v` allowed).
+- If `n = 1` (a unary destructor) the exposure is **unconditional**: error if `g`
+  hides. (`unseal(seal(m)) = m`, `peek(commit(r,m)) = m`.)
+- Otherwise, for every `j ∈ J` and every other argument `t_i` (`i ≠ j`), `t_i` must
+  be **protected by `t_j`**: `vars(t_i)` is non-empty and every variable of `t_i`
+  occurs in `t_j` only inside hidden positions of a symbol in `t_j`. If any
+  co-argument is unprotected, error.
+  - `tag(k,m) = m`: co-argument `k` has variables not occurring in `t_2 = m` ⇒
+    unprotected ⇒ **error**.
+  - `open(k, n, seal(k,n,m)) = m`: co-arguments `k` and `n` occur in `t_3` only as
+    hidden arguments of `seal` ⇒ protected ⇒ allowed (conditional; synthesis fires
+    only when `k` and `n` are derivable).
+  - `recover(pk, sign(sk,m)) = m`: `pk` does not occur in `t_2` ⇒ unprotected ⇒
+    **error**.
+  - `unseal(pair(seal(m), 0)) = m`: `g` is unary ⇒ error (a transparent wrapper
+    does not launder a unary destructor).
+
+This is conservative; a rule the check rejects can be re-expressed with the key or
+nonce as an explicit extra argument of the destructor, which is the shape the
+synthesis rule wants anyway.
+
+### 7.4 Lints (L1–L9), with L2 an error at every call site
 
 | id | condition | severity |
 |---|---|---|
-| L1 | `invertible_with(i)` with `one_way`/`collision_resistant`/`keyed_prf` on one symbol | error |
-| L2 | a `keyed_prf`/`unforgeable` key arg is `Public` or a literal at **every** call site | error ("anyone can compute this value") |
-| L2b | …at *some* call site | warning with the site |
-| L3 | `collision_resistant` with `output_bits < 128` | error |
-| L4 | `unforgeable` on a `Bool`-valued symbol | error |
-| L5 | a symbol with no properties | warning |
-| L6 | a `one_way` `Bool`/`Point` result used directly as a peer-role assert operand | warning (1-bit channel) |
-| L7 | a tag literal not namespaced by its fn name; a `try_reduce` not rooted in `frame(...)` | warning |
+| L1 | `invertible_with` with a hiding property on the same symbol | error |
+| L2 | a `keyed_prf`/`unforgeable` key argument is `Public` (base `Public`, no nonce deps) or a literal at **any** call site | error |
+| L3 | `collision_resistant`/`random_oracle` with `output_bits < 128` (error) or `< 256` (warn); `output_bits > 8·output_bytes` or `> 252` for `Scalar` | error/warning |
+| L4 | `unforgeable` on a `Bool`-returning symbol | error |
+| L5 | a symbol with no properties and no equation | warning |
+| L6 | a `one_way` `Bool` used directly as a peer-role assert operand | warning |
+| L7 | a tag literal not namespaced by its fn name; a `try_reduce` argument not rooted in `frame(...)` or a modelled one-way fn | warning |
 | L8 | an equation set needing > 8 critical pairs | warning |
-| L9 | a `fn` expanding past 50% of the node budget at some call site | warning |
+| L9 | a bare `fn` expanding past 50% of the node budget at a call site; a modelled fn with fewer than two vectors of distinct input lengths (Bytes parameter) | warning |
 
-L2 is the lint the brief names ("an unforgeable primitive with a publicly
-derivable key") and it is an **error**: the claim and the code contradict each
-other outright.
-
-### 7.4 Shipping a primitive with its own checks
-
-- `fn … model … { test { assert keccak256(bytes("")) == from_hex("c5d2…"); } }` —
-  **at least one vector mandatory** for a modelled `fn`, run by `check` (bodies are
-  pure, so no threat model is needed). A model with no vectors is an unfalsifiable
-  claim and is rejected.
-- For a `native` primitive with both impl and equations, `check` samples 100 random
-  argument tuples per equation and asserts both sides agree concretely. Abstract
-  primitives cannot be checked this way — stated, not glossed.
-- `milkybar verify-primitives <file.mb>` runs only these checks (vectors,
-  determinism, equations, lints) so a library can be validated in CI.
-- Normaliser self-consistency: both sides of every equation must normalise
-  identically, and normalisation must be idempotent. Free, in `check`.
+L2 is the review's "unforgeable primitive with a publicly derivable key": it was a
+warning in the earlier draft, which let one benign call (`mac(secret_k, msg)`)
+alongside one bad call (`mac(public_key, msg)`) pass both `check` and `attack`.
+Passing a public value as a declared secret key is a contradiction at that call
+site, so it is an error, and `milkybar attack` is gated on `check` (§9) so no
+`HOLDS` can be printed over it.
 
 ### 7.5 Residual risk, admitted
 
-An equation or property can still be semantically wrong while passing every check —
+An equation or property can be semantically wrong while passing every check —
 `verify(sk*G, m, sign(sk,m)) = true` is consistent with a `sign` that leaks `sk`.
-Nothing here detects that. The mitigation is not technical: printed assumptions,
-`--strict`, and an adversarial gate on the primitive library itself, which is why
-primitive files get the same adjudication as the analyzer.
+Vectors and concrete checks catch implementation bugs (wrong length, ignored input
+on observed pairs, a constant function on the vectors); they cannot establish a
+computational claim. The mitigation is procedural: printed assumptions, `--strict`,
+and the independent gate on the primitive library itself.
 
 ---
 
 ## 8. Worked example, end to end
 
-### 8.1 `examples/lib/keccak.mb` (abridged; the real file is ~110 lines)
+### 8.1 `examples/lib/keccak.mb` (abridged; full file ~140 lines, S6 delivers `use`)
+
+The body language is concrete and interpreted. Helper fns are helpers (no model),
+called only from the modelled `keccak256`; all statements are theirs, not the
+protocol's.
 
 ```
 fn keccak256(msg: Bytes) -> Bytes
-    model random_oracle(output_bits = 256), collision_resistant
+    model random_oracle(output_bits = 256), collision_resistant(output_bits = 256),
+          output_bytes = 32
 {
-    test { assert keccak256(bytes(""))
-             == from_hex("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"); }
-    test { assert keccak256(bytes("abc"))
-             == from_hex("4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"); }
-    // rate = 136. length 135 pads inside one block (0x81 at byte 135); length 136
-    // pads into a second block (0x01 at the end of block 1, 0x80 in block 2), so
-    // these two are the pad edges and the second is the only one that exercises
-    // the loop bound at all. Digests from an independent implementation.
-    test { assert keccak256(repeat(bytes("a"), 135))
-             == from_hex("34367dc248bbd832f4e3e69dfaac2f92638bd0bbd18f2912ba4ef454919cf446"); }
-    test { assert keccak256(repeat(bytes("a"), 136))
-             == from_hex("a6c4d403279fe3e0af03729caada8374b5ca54d8065329a3ebcaeb4b60aa386e"); }
-
-    let mut st: u64[25] = zeros();
-    absorb(st, pad01(msg));                 // rate 136, pad10*1 with 0x01
-    for r in 0..24 { st = round(st, r); }
-    squeeze(st)                             // first 32 bytes of the state
+    test { assert keccak256(bytes("")) == from_hex("c5d246…a470"); }
+    test { assert keccak256(bytes("abc")) == from_hex("4e0365…c45"); }
+    test { assert keccak256(repeat(bytes("a"), 135)) == from_hex("34367d…f446"); }
+    test { assert keccak256(repeat(bytes("a"), 136)) == from_hex("a6c4d4…386e"); }
+    let st = absorb_all(zeros25(), msg);
+    squeeze32(st)
 }
 
-// θ: five column parities c0..c4, then d0..d4, each a xor of two rotates.
-// ρ, π: a[25] permuted with a per-lane rotate constant (a table, written out).
-// χ: per row, b ^ (~c & d).  ι: lane 0 xored with round_constant(r).
-fn round(a: u64[25], r: Scalar) -> u64[25] { … }
+fn zeros25() -> u64[25] { [0u64; 25] }
+
+fn absorb_all(st: u64[25], msg: Bytes) -> u64[25] {
+    let n = (len(msg) + 1u64) % 136u64;
+    let pad_len = (136u64 - n) % 136u64;
+    let padded = concat(concat(msg, bytes("\x01")), repeat(bytes("\x00"), pad_len));
+    let padded = set_byte(padded, len(padded) - 1u64, byte_at(padded, len(padded) - 1u64) ^ 0x80u8);
+    let mut s = st;
+    for off in 0u64..(len(padded) / 136u64) {
+        let blk = slice(padded, off * 136u64, off * 136u64 + 136u64);
+        for i in 0u64..17u64 { s = xor_lane(s, i, to_u64_le(slice(blk, i * 8u64, i * 8u64 + 8u64))); }
+        s = keccak_f(s);
+    }
+    s
+}
+
+fn keccak_f(st: u64[25]) -> u64[25] {
+    let mut a = st;
+    for r in 0u64..24u64 {
+        a = theta(a);
+        a = rho_pi(a);
+        a = chi(a);
+        a = iota(a, r);
+    }
+    a
+}
 ```
 
-Its suite: the two vectors, determinism (two evaluations agree), and `output_bits =
-256 ≥ 128`. Everything else about Keccak — that 24 rounds defeats a distinguisher,
-that the sponge is collision-resistant at 256 bits — is a printed assumption, not a
-verified claim.
+(The 136-byte vector is the one that exercises the loop bound: a 136-byte message
+fills block 1, `0x01` is byte 0 of block 2 and `0x80` byte 135 of block 2.) The
+digests were computed by an independent Keccak-256 implementation of the spec that
+reproduces both published vectors. Its suite: the four vectors, `output_bytes = 32`
+checked at every call, collision observations checked per invocation.
 
 ### 8.2 `examples/goals/schnorr_fs_keccak.mb`
 
@@ -668,14 +725,14 @@ protocol SchnorrFSKeccak {
         Prover {
             nonce k = random(Scalar);
             let R = k * G;
-            let c = try_reduce(keccak256(frame("schnorr-fs", X, R)));
+            let c = try_reduce(keccak256(frame(X, R)));
             let s = k + c * x;
         }
         Prover -> Verifier: R, s;
     }
 
     verify Verifier {
-        assert s * G == R + try_reduce(keccak256(frame("schnorr-fs", X, R))) * X;
+        assert s * G == R + try_reduce(keccak256(frame(X, R))) * X;
     }
 
     threat { sessions Prover = 2, Verifier = 2; network active; }
@@ -685,236 +742,252 @@ protocol SchnorrFSKeccak {
 }
 ```
 
-Expected output — today's `schnorr_fiat_shamir.mb` shape plus the assumption line
-that is the whole point:
+Expected output:
 
 ```
 $ milkybar attack examples/goals/schnorr_fs_keccak.mb
 protocol SchnorrFSKeccak
-  assumes keccak256: random_oracle(output_bits = 256), collision_resistant   (lib/keccak.mb:1)
+  assumes keccak256: random_oracle(output_bits = 256), collision_resistant(256), output_bytes = 32
+                     (lib/keccak.mb:1; 4 test vectors passed)
   line 25: secrecy Prover.x  HOLDS (assuming keccak256)
-      no attack found within bounds: 2 session(s), active network, 5 input strategies/slot,
-      625 configuration(s) (exhaustive)
+      no attack found within bounds: 2 session(s), active network, … configuration(s) (exhaustive)
   line 26: soundness Verifier accepts => knows Prover.x  HOLDS (assuming keccak256)
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+      rewinding extractor recovers Prover.x: … (confirmed against concrete values)
   line 27: agreement Verifier accepts with Prover on { X, R, s }  HOLDS (assuming keccak256)
 ```
 
-`milkybar check` on the same file: `ok: SchnorrFSKeccak passes static analysis
-(assuming keccak256 is one_way)`, after running both vectors.
-
-Two notes. The soundness verdict exists only because `program_oracle` now keys on
-the **challenge term** rather than a builtin's name (§3.2): the rewind programs the
-outermost `Scalar` atom, which here is `try_reduce(keccak256(frame(...)))` — not the
-`Bytes`-valued `keccak256` call, and not the `try_reduce` name either — and the
-extractor recovers `x` from the two transcripts, exactly as it does for
-`hash_scalar` today. And if the user writes `frame("schnorr-fs", R)` (omitting `X`), the tool
-still says HOLDS — weak Fiat-Shamir needs the attacker to *choose* `X`, which this
-engine cannot express. That is a real limit for the README, not a bug report.
+The soundness verdict relies on §3.2: in the rewound session the `keccak256` call
+is programmed (memoised by argument symbols), so `try_reduce(…(X,R))` is a fresh
+challenge distinct from session 0's and the extractor recovers `x`. If the user
+writes `frame(R)` without `X`, the tool still says HOLDS — weak Fiat-Shamir needs
+the attacker to *choose* `X`, which this engine cannot express; a documented limit.
 
 ### 8.3 Broken declarations the tool must catch
 
 ```
-primitive Seq {
-    symbol tag(key: Bytes, msg: Bytes) -> Bytes;
-    property one_way(tag);
-    equation tag(k, m) = m;          // the output IS the message
-}
-$ milkybar check examples/bad_primitive.mb
-line 4: error: equation `tag(k, m) = m` exposes `m`, but `one_way(tag)` declares that
-        `tag` hides it; one of the two declarations is false
-```
+primitive Seq { symbol tag(k: Bytes, m: Bytes) -> Bytes; property one_way(tag);
+                equation tag(k, m) = m; }
+$ milkybar check
+error: equation `tag(k, m) = m` exposes `m` with no protecting co-argument, but
+       `one_way(tag)` declares it hidden; one of the two is false
 
-```
-protocol BadMacChannel {                        // L2, the brief's exact case
-    group G = Ristretto255;
-    role Client { public key = random(Bytes); nonce n = random(Bytes); }
-    role Server { knows Client.key; }
-    step m { Client { let a = mac(key, n); } Client -> Server: a; }
-    …
-}
-$ milkybar check examples/bad_mac_key.mb
-line 6: error: `mac` declares `unforgeable(key = 1)` but argument 1 is `Client.key`,
-        which is `public` at every call site: anyone can compute this value
-```
+primitive Silent { symbol seal(m: Bytes) -> Bytes; symbol unseal(c: Bytes) -> Bytes;
+                   property one_way(seal); equation unseal(seal(m)) = m; }
+error: `unseal` is a unary destructor, so `m` is recoverable from `seal(m)` alone:
+       a keyless inverse of a symbol declared `one_way`
 
-and the case that a head-only check misses:
+protocol BadMacChannel { …; step m { Client { let a = mac(key, n); } Client -> Server: a; } … }
+error: `mac` declares `unforgeable(key = 2)` but argument 2 is `Client.key`, which is
+       `public` at this call site: it cannot be a secret key
+milkybar check → exit 1; milkybar attack → refuses to print verdicts over a failed check
 
+primitive Loop { symbol p(x: Bytes)->Bytes; symbol q(x: Bytes)->Bytes;
+                 symbol r(x: Bytes)->Bytes; symbol dup(x: Bytes, y: Bytes)->Bytes;
+                 equation p(q(r(x))) = dup(x, x);
+                 equation dup(u(v(w(x))), y) = p(q(r(y))); }
+error: equation duplicates `x` on the right-hand side (occ_l(x) = 1 < occ_r(x) = 2);
+       rewriting need not terminate
 ```
-primitive Silent { symbol seal(m: Bytes) -> Bytes;  symbol unseal(c: Bytes) -> Bytes;
-                   property one_way(seal);
-                   equation unseal(seal(m)) = m; }
-$ milkybar check examples/bad_primitive2.mb
-line 3: error: `unseal` has one argument and reads inside `seal`, so `m` is recoverable
-        from `seal(m)` alone; this is a keyless inverse of a symbol declared `one_way`
-```
-
-The `BadMacChannel` one is worth dwelling on: `milkybar attack` on that protocol reports HOLDS,
-because an abstract primitive has no concrete semantics and the attacker cannot be
-shown to compute the MAC. That gap is exactly why L2 is an **error** and why
-`check` — not `attack` — is the gate for declared properties.
 
 ---
 
 ## 9. Staging
 
-Each stage ends green and passes an independent-reviewer gate (fresh-context
-adjudicator, read-only charter, verdict written to `ADJUDICATION_LOG.md`).
+Every stage ends with the full test suite green and an independent-reviewer gate
+(fresh-context adjudicator, read-only charter, verdict in `ADJUDICATION_LOG.md`).
+**Stage gate (applies to all):** `check` passes on every example; `milkybar attack`
+runs the analyzer first and refuses to print verdicts (exit nonzero) when `check`
+reported an error; no out-of-fragment construct produces `HOLDS` — it produces an
+error or `UNKNOWN` naming the reason; every budget that can bite converts `HOLDS`
+to `UNKNOWN`.
 
-**S1 — `fn` macro tier.** ~400 lines, no consumer changes. Files: `token.rs`,
-`ast.rs`, `lexer.rs`, `parser.rs` (+`parse_fn_decl`), new `expand.rs`, `lib.rs`
-(pass order), `analyzer.rs` (dynamic `RESERVED_NAMES`). Tests: expansion equals
-hand-written bodies; DAG check; hygiene; arity/type at call site; budget error;
-nonce identity inside a `fn`; `random`-in-fn keeps the direct-RHS rule.
+**S1 — call-by-value `fn` macro, and oracle programming memoisation.**
+~400 lines. `token.rs`/`ast.rs`/`lexer.rs`/`parser.rs` (`fn`), new `expand.rs`,
+internal `ExprKind::Let` handled in `runtime.rs`/`attack.rs`/`analyzer.rs`,
+programming memo in `attack.rs`. Bare bodies restricted to the existing expression
+grammar; node budget checked incrementally. CLI: `attack` gated on analyzer errors.
+Tests: expansion equals hand-written let source; `zero_trick(hash_scalar(...))` does
+**not** yield a false soundness `HOLDS`; duplicate `hash_scalar` calls in one
+expression in a rewound session return the same challenge; unused parameter still
+evaluated; DAG/hygiene/arity checks.
 
-**S2 — bits and bytes, `model`, registry, conversions, FS programming.** ~1200
-lines. Files: `token.rs` (types, `^ & ~`, `mut`, `for`, `test`, `model`, `use`, hex),
-`ast.rs`, `parser.rs` (`fn_block`, arrays, indexing, `for`), new `interp.rs`, new
-`prim.rs` (`PrimSpec`, `Model`, `Registry`), `runtime.rs` (registry dispatch,
-`frame`, conversions), `attack.rs` (`Ctx::call` by spec; `program_oracle` keyed
-on challenge terms per §3.2, including the composed `try_reduce ∘ oracle` chain),
-`analyzer.rs` (bit-op flows, loop fixpoint, secret-as-index/bound errors, Public
-bound check).
-Tests: `u64` wrap vs Rust reference; rotate bounds; index bounds; a secret loop
-bound is rejected and a public one is accepted; label propagation through every new
-op; nonce-in-loop error; Keccak vectors through the interpreter for lengths 0, 3, 135 and
-**136** (136 is the only case that needs a second block, hence the only test of the
-loop bound) and the two published digests;
-a `xor`-bodied bare `fn` is transparent, not one-way; the FS extractor still
-recovers `x` when the challenge is `try_reduce(keccak256(...))` (this is the test
-that catches the Bytes-oracle programming gap).
+**S2 — interpreted bodies, model clause, conversions, reversible deduction.**
+~1400 lines (the Keccak stage is sound end to end or not shipped).
+`token.rs`/`ast.rs`/`parser.rs` (integers, arrays, `for`/`if`/`let mut`,
+model/test clauses), new `interp.rs`, new `prim.rs` (`Spec`, `Model`, `Registry`),
+`runtime.rs` (registry dispatch, `frame`/`encode`/`compress`/`try_reduce`),
+`attack.rs` (`Ctx::call` by spec, reversible-unpack rule, programmed oracle by
+spec, collision/width tables), `analyzer.rs` (hiding/transparent call rules,
+`key_blinding`, `SecretState::Committed`, nonce blinder through `frame`),
+assumption list + `--strict`, `--` example library (single file; `use` is S6).
+Tests: 135/136 multi-block vectors; `frame` leak ATTACK (`reveal opening` →
+`secrecy choice` ATTACK, the B2 case); model checks (wrong `output_bytes`
+error; collision error; vacuous test rejected; `assert true` rejected); FS
+extractor recovers `x` under programmed Bytes oracle; `bad_unblinded_hash.mb`
+still errors (no self-blinding); a nonce consumed inside `frame(...)` is consumed;
+a modelled fn with no `output_bytes` is rejected.
 
-**S3 — `primitive` (abstract), transparent-only.** ~350 lines. Parse
-`symbol`/`property` (equations stored, unused); `flow_apply`; `run` refuses;
-`undeclared-symbol` warning; assumption printing and `--strict`. Gate: nothing
-passing `check` sends a secret-derived value through an undeclared symbol.
+**S3 — abstract `primitive`s without equations.**
+~500 lines. Parse `symbol`/`property`; **`equation` is a parse error naming S4**
+(never parsed-and-ignored). `Dual.val: Option<Value>`, symbolic-only mode at all
+five sites, stuck-is-local, lints L1–L6, `run` refuses, assumption lines for
+properties. Gate: every abstract goal whose acceptance/agreement is undecided is
+`UNKNOWN`; no secret-derived value passes `check` through an undeclared/hiding
+symbol without a blinder; `BadMacChannel` L2 error at the call site.
 
-**S4 — equations, normalisation, constructive destructor closure,
-`invertible_with`.** ~550 lines in `attack.rs`. Gate: all existing example verdicts
-unchanged, plus three protocols — (a) `unmask(mask(k,r), r)` with `r` public, where
-the protocol *calls* `unmask`, flipping HOLDS to ATTACK by normalisation; (b) a
-protocol that sends `seal(k,n,m)`, `k`, `n` and never calls `open`, flipping HOLDS
-to ATTACK only via the synthesis step (§5.4 rule 3) — normalisation alone must fail
-this test, and the failure is the reason the rule exists; (c) a cut-synthesis run
-reporting `UNKNOWN`, never HOLDS.
+**S4 — equations: termination, confluence, normalisation, anchored synthesis,
+exposure check.**
+~600 lines in `parser.rs`/`prim.rs`/`attack.rs`/`analyzer.rs`. Tests: the `Loop`
+cycle rejected; `SplitKey` and linear-combination-key protocols flip `HOLDS` →
+`ATTACK` only via synthesis; AEAD with `k,n` public on the wire derives `m`,
+without them does not; `unseal` unary rejected; `recover(pk, sign(sk,m))`
+rejected; `tag(k,m)=m` rejected; synthesis match budget cut → `UNKNOWN`.
 
-**S5 — `native` stdlib, re-expression of `hash`/`hash_scalar`/`inv`.** ~300 lines.
-The §6 differential suite is the gate; the hard-coded dispatch is deleted only
-after it passes. `Inv`'s new rules change what the engine sees; every finding
-change is adjudicated individually.
+**S5 — `native` stdlib re-expression.**
+~300 lines in `prim.rs`/`runtime.rs`/`attack.rs`. `Hash`, `HashScalar`
+(`random_oracle` model), `Inv` with a Rust hook and no equation. Gate: the §6 differential
+suite passes on every example before hard-coded dispatch is removed.
 
-**S6 — library files (`use`), then `homomorphic`.** ~250 lines. Path resolution
-relative to the importing file, no cycles, no remote fetch, unqualified imports
-with collision errors.
+**S6 — library files (`use`).**
+~200 lines. Path resolution relative to the importing file, no cycles, no remote
+fetch, interning collisions rejected, and the content hash (first 8 hex of SHA-256)
+printed on every `assumes` line for a library-defined declaration.
 
 ### 9.1 Performance
 
-Keccak-256 of a one-block message is ~3–4 × 10³ `u64` ops. A tree-walking
-interpreter with a `HashMap` environment costs ~20–40 µs per call; with
-slot-indexed frames ~3–8 µs. The attack engine evaluates concretely once per
-configuration and session, so one hash per session costs ≈ 20 000 × 2 × 30 µs ≈
-1.2 s worst case. Two mitigations, neither symbolic:
+Keccak-256 of a short input is ~3–4 × 10³ `u64` ops: ~20–40 µs per call in a
+tree-walking interpreter, ~3–8 µs with slot-indexed frames. The engine evaluates
+concretely once per configuration and session; memoising by (fn id, argument bytes)
+is sound by purity and has a high hit rate because configurations change only
+network choices. A user who wants native speed declares it:
 
-1. **Memoise by (fn id, argument bytes).** Determinism is enforced (§2.2), so the
-   memo is sound, and the hit rate across configurations is high because most
-   configurations change only network choices.
-2. **A `builtin` implementation, declared, never substituted.** Substituting a
-   native implementation for a Milkybar body on the strength of matching test
-   vectors would be unsound, and the earlier draft of this paragraph was wrong to
-   claim it could only change the wall clock: `attack.rs::simulate` evaluates the
-   verifier's asserts on the **concrete** `Dual::val`, and `check_agreement`
-   compares concrete values, so a different implementation can change acceptance
-   and therefore findings. Vectors are a spot check, not proof. Instead a
-   declaration may say that no body exists in the file:
+```
+fn keccak256(msg: Bytes) -> Bytes builtin "keccak256@milkybar-1"
+    model random_oracle(output_bits = 256), collision_resistant(output_bits = 256),
+          output_bytes = 32
+```
 
-   ```
-   fn keccak256(msg: Bytes) -> Bytes builtin "keccak256@milkybar-1"
-       model random_oracle(output_bits = 256), collision_resistant
-   ```
+**No automatic substitution of a native implementation for a body by test-vector
+match** (the earlier draft's fast path was wrong: `attack.rs::simulate` evaluates
+asserts on the concrete `val` and `check_agreement` compares concrete values, so a
+different implementation can change acceptance and findings, not only the clock). A
+`builtin` declaration is explicit, runs no Milkybar body, prints
+`note: executing the shipped builtin "keccak256@milkybar-1"; no Milkybar body was
+executed`, and records it on the assumption line. `MAX_INTERP_OPS` bounds a run.
 
-   which is honest about what runs: `run` and `attack` print
-   `note: keccak256 is the shipped builtin "keccak256@milkybar-1"; no Milkybar body
-   was executed`, and the assumption line records it. A user who wants the speed
-   and trusts the shipped implementation says so explicitly; nothing is swapped
-   behind a body's back.
+### 9.2 Adversary checklist for the reviewer of each stage
 
-Disclosure: exceeding `MAX_INTERP_OPS = 50_000_000` reports the budget rather than
-hanging.
+1. Duplicate an oracle call (via a macro, a binding, or two calls in one
+   expression) in a rewound session; require no false soundness `HOLDS`.
+2. Launder a secret through every new construct without `reveal`; require a `check`
+   error at each (bit ops only exist in interpreted bodies; conversions are
+   transparent; hiding calls need a nonce or key blinder that is not the secret).
+3. Self-blind a secret (`hash("c", choice)`, `keccak256(encode(choice))`); require
+   the unblinded-secret-hash error.
+4. Reuse a nonce conditionally: as key blinder, through `frame`, or in a repeated
+   bind; require the existing state-machine error.
+5. Reveal a key that keyed a MAC/commitment; require error (`Committed`).
+6. For every equation: try nested constructors, a derivable linear-combination key,
+   an out-of-fragment composition, and an equation that cycles or has an unjoinable
+   critical pair; require synthesis/ATTACK or a declaration error, never `HOLDS`
+   or a hang.
+7. For every conversion, `reveal` its output and require `secrecy` on the input to
+   be ATTACK for reversible ones and HOLDS only where forward-only is sound.
+8. Attack a modelled fn's implementation: wrong output length, ignores an input on
+   a pair the run evaluates, vacuous vector, `assert true`; require an error, and a
+   test-vector file that falsely validates must fail.
+9. Assert `s*G == R` in a protocol whose challenge is out of fragment or whose
+   acceptance is undecided; require `UNKNOWN`, not `HOLDS` or a fabricated ATTACK.
+10. Feed `Opt::Identity`'s empty `Bytes` into every new byte builtin; require the
+    role to abort as `Stuck`/`UNKNOWN`, never the whole run to die or HOLDS.
 
 ---
 
 ## 10. Non-goals
 
-- No types beyond `u8/u32/u64` and fixed arrays; no floats, `i128`, generics,
-  traits or user-defined sorts.
-- No dynamic control flow: no `while`, no data-dependent bounds, no recursion, no
-  early return; no mutation outside `fn` bodies.
-- No new curve, second group, pairings or bilinear maps.
-- No user Rust at runtime: `native` is stdlib-only.
-- No computational-security reasoning: no security-level estimates, no "24 rounds
-  is enough", no guessing model. Every computational claim is a printed assumption.
-- No unification-based equations, commutativity or side conditions (§5.5).
-- No length hiding: padding leaks length, `len()` is always public.
-- No attacker that can derive a term it cannot compute — that is a guessing model,
-  and it is out.
+- Bit ops, arrays, `u8`/`u64`, loops outside interpreted bodies; any new operator in
+  a role/step/verify expression.
+- Floats, `i128`, generics, traits, user-defined sorts, mutable references, `while`,
+  recursion outside a checked call graph, data-dependent loop bounds (loops are
+  bounded by `MAX_INTERP_OPS`).
+- A new curve, second group, pairings, bilinear maps.
+- User Rust at runtime: `native` and `builtin` are stdlib-only.
+- Computational-security reasoning: no security-level estimates, no guessing model,
+  no unbounded/unification/AC equations, no side conditions.
+- `homomorphic` and field-level (`+`, `*`, `inv`) equations.
+- Length hiding: padding leaks length; `len` is not available in role expressions at
+  all and a modelled `Bytes`-returning fn has a fixed declared `output_bytes`.
 
 ---
 
 ## 11. Open questions for the owner (5, each with a recommendation)
 
-1. **Should `one_way` be the default for a primitive symbol?** Default-transparent
-   is safer (a missing declaration cannot hide a leak) but noisier. *Recommend
-   keeping transparent-by-default*; ergonomics can later be bought with a
-   `primitive … { default one_way; }` header, but a leaky default cannot be undone
-   by a flag.
+1. **Should `one_way` be the default for an abstract symbol?** Default-transparent
+   is safer but noisier. *Recommend transparent-by-default*, as designed; a
+   `default one_way` header can be added later if libraries complain.
 
 2. **Should a verdict resting on a user declaration still read `HOLDS`?** Options:
-   `HOLDS (assuming keccak256)`; a distinct `HOLDS*`; or `UNKNOWN` for any
-   user-written declaration. *Recommend the first plus `--strict` for the third*,
-   with `--strict` in CI on the stdlib alone.
+   `HOLDS (assuming keccak256)` with the `assumes` line; a distinct `HOLDS*`; or
+   `UNKNOWN` for any user declaration. *Recommend the first plus `--strict` for the
+   third*, with `--strict` in CI on the stdlib.
 
-3. **Does an abstract `primitive` make `run` refuse, or should the tool synthesise
-   a reference implementation?** *Recommend refusing*: synthesised output for a
-   function that does not exist is worse than an error, and `run` is the one
-   command whose output looks like ground truth.
+3. **Does an abstract `primitive` make `run` refuse?** *Recommend refusing*; a
+   synthesised reference implementation prints authoritative output for a function
+   that does not exist.
 
-4. **Is an unqualified `use "lib/keccak.mb"` acceptable, or must imports be
-   pinned?** A swapped-out library keeps the same `model` line, so every report
-   would look identical. *Recommend `use` plus printing the library's content hash
-   (first 8 hex of SHA-256) on every `assumes` line*, so a result names the exact
-   revision; full pinning is a later decision.
+4. **Is an unqualified `use "lib/keccak.mb"` acceptable without pinning?** A
+   swapped library keeps the same `model` line. *Recommend `use` plus the content
+   hash printed on every `assumes` line*; full pinning is a later decision.
 
-5. **How much of `homomorphic` do we need before the first external user?** It is
-   the one property the engine cannot express. *Recommend shipping without it*,
-   documenting `*G` + `fn` as the workaround, and scheduling the second formal
-   level only when a real scheme demands it — the two-level `Poly` is a genuine
-   change and should not ride on this phase.
+5. **Is excluding `homomorphic` and field equations from phase 3 acceptable?** The
+   engine has one formal level (`Poly * G`); a second level changes `Poly` itself.
+   *Recommend yes: ship without them*, with the `*G` + `fn` workaround documented,
+   and reconsider only when a real scheme demands it.
 
 ---
 
-## 12. Revision note
+## 12. Fixed by review round 4
 
-Round-1 review (five findings, all accepted) changed: loop bounds from literal-only
-to Public-valued, because variable-length absorption cannot be a fixed unroll (§2.1;
-multi-block vector added to the gate); challenge programming from "the call's model
-is a Scalar oracle" to a predicate on challenge *terms*, because
-`try_reduce(keccak256(...))` is a composition (§3.2, §4); the deduction rule set
-from "normalisation" to "normalisation plus a bounded constructive destructor
-closure", because the attacker may have to call a destructor the protocol never
-calls (§5.4 rule 3); the equation/visibility cross-check to unconditional exposure
-via bare-argument occurrence, which is what keeps both the `tag(k,m) = m` rejection
-*and* the AEAD decryption equation (§7.3); and the native fast path from
-vector-gated substitution to a declared `builtin` implementation, because
-substitution *can* change findings — asserts and agreement are evaluated on concrete
-values (§9.1).
+Independent review of `7906d96` returned REJECT with B1–B9 and advisories. Every
+finding was checked against the baseline code and the document; all are accepted.
+(Items already remediated in `59b21d9` — unary destructors, the secret-shape rule,
+the 135/136 vectors, the `try_reduce` note — are carried forward; the design now
+makes several of them structural rather than textual, noted below.)
 
-Round 2 (three medium, two low, all accepted): the exposure check now treats a
-single-argument destructor as unconditional, so `unseal(seal(m)) = m` is rejected
-while multi-argument keyed decryption remains allowed (§7.3, §8.3); the
-secret-as-shape rule covers every builtin argument that determines a length or an
-index, and `repeat`/`slice` labels are stated, because `len(repeat(bytes("a"), s))`
-was a public value equal to a secret (§2.2); `MAX_SYNTH_ARITY` is a declaration
-error *and* a disclosed budget rather than a silent skip (§5.1, §5.4); the Keccak
-gate uses lengths 135 and 136 with digests from an independent implementation,
-since 200 bytes is two blocks and not a pad edge (§8.1); and §8.2 names the
-`try_reduce` term as the programmed atom, matching §3.2.
+| finding | verdict | what changed |
+|---|---|---|
+| **B1** call-by-name + non-memoised `program_oracle` → false soundness HOLDS | confirmed (`attack.rs:248-250` returns a fresh scalar every evaluation) | §1: expansion is hygienic **call-by-value** via an internal `ExprKind::Let`; every argument is evaluated once. §3.2: programming moved to the random-oracle call and **memoised by (fn_id, argument symbols)** for both `Scalar` and `Bytes` returns, so an oracle is a function even when programmed. §9 S1 gate adds the `zero_trick` and duplicate-query tests. |
+| **B2** conversions/bit ops lack inverse deduction rules → false secrecy HOLDS | confirmed (`deps` is forward only; `Sym` has no words) | §4: every constructor is either **reversible** (unpack rule in `Know`: knowing the atom reveals all deps; `Atom.deps` carries `(Sym, Option<Value>)`) or forward-only (`try_reduce`), stated per builtin; §5.4(b). Bit ops are **confined to interpreted bodies** (§2), so no symbolic word fragment is needed; a `xor`-bodied bare `fn` is a declaration error. S2 gate has the `frame` reveal → ATTACK test. |
+| **B3** `flow_apply` breaks masking/nonce-blinding/secret-committed invariants | confirmed (`is_public` precedes Branch 3; `hash_committed_secrets` only checked on nonce reveal) | §5.3: hiding output is `base = Secret` (never `Public`); only a **key-position** direct `Secret` binding (`key = i`, `derived_from_random`) is a key blinder and it never masks its own argument; `Secret` in a non-key position is never a blinder (`bad_unblinded_hash.mb` stays an error); nonce blinders found through `frame`; key blinders get `SecretState::Committed` and `reveal` of a committed key errors. |
+| **B4** abstract primitives omit `val`; five `Value`-sites fail silently | confirmed (`reduce`, `apply_opt`, two assert sites, `check_agreement`, `explain_inner`) | §5.4(d): `val: Option<Value>` with an explicit rule at each of the five sites, no catch-all fallback; three-valued asserts; `UNKNOWN` when acceptance/agreement is undecided; symbolic-only explanation wording. S3 gate lists each site. |
+| **B5** destructor closure misses constructor subterms and linear-combination keys | confirmed | §5.4(c): replaced tuple enumeration by **anchored pattern-matching synthesis**: match the LHS anchor against known terms, bind all variables, require every instantiated argument derivable (span, constructor, reversible, `invertible_with`). Handles `SplitKey` and `seal(k1+k2, m)` without enumerating combinations; `MAX_SYNTH_MATCHES` counts match attempts and cuts to `UNKNOWN`. §5.1(3) requires an anchor at declaration. |
+| **B6** termination measure not substitution-stable; exposure check gaps; `Inv` violates §5.1/§5.5 | confirmed (`p(q(r(x)))=dup(x,x)` cycles; unary `peek`; `x*inv(x)=1` not a term rule) | §5.1(2): substitution-stable measure (`occ_l ≥ occ_r`, `|l| > |r|`) with the proof that `μ(lσ) > μ(rσ)`; `MAX_REWRITE_STEPS`. §7.3: unary destructor is unconditional; co-arguments must be **protected** (their variables occur in the matched term only in hidden positions), catching `tag(k,m)`, `recover(pk,sign(...))`, `peek(commit(...))`, `unseal(pair(seal(m),0))` while allowing AEAD. §6: `Inv` keeps a native symbolic hook and has no user equation, resolving the contradiction. |
+| **B7** `repeat`/`slice` + always-public `len()` declassify secrets | confirmed on the reviewed revision; fixed in `59b21d9` at the textual level | Now structural: **`len`, `repeat`, `slice`, `byte_at`, `set_byte`, loops and `u64` exist only in interpreted bodies**, none of which is label-analysed or reachable from a role expression; role expressions gain no shape builtin; a modelled `Bytes`-returning fn declares mandatory `output_bytes`, concretely checked at every call, so `len` of a modelled result is a static constant. |
+| **B8** S2/S3 ship unsound intermediate states; `attack` not gated on `check`; L2b allows mixed call sites | confirmed (`main.rs:204-241` continues past static errors; S3 parsed-ignored equations) | §9: S2 includes assumption printing, `--strict`, reversible deduction and programming; S3 **rejects `equation` at parse** (never parsed-and-ignored) and implements the full symbolic-only mode; every stage gate requires `attack` to refuse verdicts when `check` failed and out-of-fragment constructs to be `UNKNOWN`; §7.4 L2 is an **error at any call site**, closing the benign-call bypass. |
+| **B9** implementation-vs-model divergence undetected | confirmed (no length/collision check; `assert true` vector passes) | §3.3: concrete checks at every call — exact `output_bytes`, observed-collision table for `collision_resistant`/`random_oracle` (error), deterministic by purity; **non-vacuous vectors** required (constant side, no fn call, fn called on the tested side, at least one); `output_bits` static bounds on both `collision_resistant` and `random_oracle`. Residual risk stated in §7.5. |
+
+**Advisories** (all accepted): corrected `runtime.rs` line references in §0
+(`389`/`400`); `frame` redefined as a new explicit encoding distinct from
+`hash_values`' prefix/counter/tag-length encoding, and variadic `hash` no longer
+described as desugared through `frame` (§2.1, §6); `LocalStmt` reuse claim removed —
+interpreted bodies get their own `FnBody`/`Stmt` AST (§2.1); the claim that attack
+already tracks truncation `UNKNOWN` removed — this baseline has no such mechanism,
+so S2/S4 must add the budget-to-`UNKNOWN` plumbing from scratch (§9 gates);
+type-checking-before-analysis and dropping unused parameters removed (§1); expansion
+budget checked incrementally (§1); sublanguage completed for Keccak (integer `/`,
+`%`, `|`, comparisons, `if`, array repeat literals, `len -> u64`, `set_byte`,
+`repeat`, usize/u64 indexing) and helper fns formalised as a separate interpreted
+form with by-value arrays (§2.1, §8.1); `model` closed set cleaned up (`inverting`
+and `prf` removed; `output_bytes` added and mandatory; `random_oracle` defined;
+`HashScalar` declares `random_oracle`; `String` spelling), `try_reduce` bias/lint
+wording fixed, `frame` unwrapped for nonce blinders (§3, §4, §5.3, §6); `Opt::Identity`
+empty-`Bytes` aborts only the role via `Ev::Stuck` (§5.4(e)); no loop-fixpoint
+claim for interpreted bodies (they are unlabelled); `Know` mutability and
+arity-cap-as-declaration-error now moot/already covered; "evaluated twice"
+determinism check removed (purity); `use` is S6 only (§9).
+
+**Round-3 deferred items** folded in: synthesis budget counts match attempts
+(`MAX_SYNTH_MATCHES`) not added terms (§5.4(c)); co-argument protection by secrecy
+position (§7.3); §8.1 comment corrected (136-byte pad starts block 2); `len` no
+longer exists in role expressions and `output_bytes` closes the native/primitive
+length avenue (§2, §3).
