@@ -1572,3 +1572,4 @@ mod tests {
         assert_eq!(p.goals.len(), 3);
     }
 }
+#[cfg(test)] #[path = "attack_linalg_tests.rs"] mod linalg_tests;
