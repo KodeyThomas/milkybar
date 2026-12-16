@@ -21,30 +21,30 @@ jobs:
   fmt:
     name: rustfmt
     runs-on: ubuntu-latest
-    # Advisory: `cargo fmt --all` would rewrite ~1300 lines across
-    # crates/milkybar-core today. Drop continue-on-error in the pull request
-    # that reformats the tree.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      # Advisory: `cargo fmt --all` would rewrite ~1300 lines across
+      # crates/milkybar-core today. Drop continue-on-error in the pull request
+      # that reformats the tree.
       - run: cargo fmt --all -- --check
+        continue-on-error: true
 
   clippy:
     name: clippy
     runs-on: ubuntu-latest
-    # Advisory: 28 warnings in milkybar-core today (17 collapsible `if`s).
-    # Drop continue-on-error once they are cleared.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
+      # Advisory: 28 warnings in milkybar-core today (17 collapsible `if`s).
+      # Drop continue-on-error once they are cleared.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        continue-on-error: true
 
   test:
     name: build, test, examples
