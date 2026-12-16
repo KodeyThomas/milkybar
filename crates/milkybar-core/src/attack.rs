@@ -200,9 +200,13 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     (BinaryOp::Add, Sym::Point(a), Sym::Point(b)) => Sym::Point(a.add(b)),
                     (BinaryOp::Sub, Sym::Scalar(a), Sym::Scalar(b)) => Sym::Scalar(a.sub(b)),
                     (BinaryOp::Sub, Sym::Point(a), Sym::Point(b)) => Sym::Point(a.sub(b)),
-                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => Sym::Scalar(a.mul(b)),
+                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => Sym::Scalar(
+                        poly_mul_bounded(a, b).ok_or_else(|| Ev::Fatal("symbolic expression exceeded the product budget".into()))?,
+                    ),
                     (BinaryOp::Mul, Sym::Scalar(a), Sym::Point(b))
-                    | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => Sym::Point(a.mul(b)),
+                    | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => Sym::Point(
+                        poly_mul_bounded(a, b).ok_or_else(|| Ev::Fatal("symbolic expression exceeded the product budget".into()))?,
+                    ),
                     (BinaryOp::Eq | BinaryOp::Neq, _, _) => Sym::Bool,
                     _ => return Err(Ev::Fatal("ill-typed expression".into())),
                 };
@@ -352,9 +356,13 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     (BinaryOp::Add, Sym::Point(a), Sym::Point(b)) => Ok(Sym::Point(a.add(b))),
                     (BinaryOp::Sub, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(a.sub(b))),
                     (BinaryOp::Sub, Sym::Point(a), Sym::Point(b)) => Ok(Sym::Point(a.sub(b))),
-                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(a.mul(b))),
+                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(
+                        poly_mul_bounded(a, b).ok_or_else(|| Ev::Fatal("symbolic expression exceeded the product budget".into()))?,
+                    )),
                     (BinaryOp::Mul, Sym::Scalar(a), Sym::Point(b))
-                    | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => Ok(Sym::Point(a.mul(b))),
+                    | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => Ok(Sym::Point(
+                        poly_mul_bounded(a, b).ok_or_else(|| Ev::Fatal("symbolic expression exceeded the product budget".into()))?,
+                    )),
                     (BinaryOp::Eq | BinaryOp::Neq, _, _) => Ok(Sym::Bool),
                     _ => Err(Ev::Fatal("ill-typed expression".into())),
                 }
@@ -856,6 +864,13 @@ struct RunData<'a, R: RngCore + CryptoRng> {
     ctx: Ctx<'a, R>,
     longterm: BTreeMap<String, Env>,
     envs: Vec<BTreeMap<String, Env>>,
+    /// Role-level bindings whose final declaration is `public` (by identity:
+    /// role, variable). A later `secret`/`let` binding with the same name
+    /// removes the earlier public declaration.
+    role_publics: BTreeMap<String, BTreeSet<String>>,
+    /// Public bindings visible in each session's environment, tracking
+    /// shadowing by step-level bindings and later deliveries.
+    session_publics: Vec<BTreeMap<String, BTreeSet<String>>>,
     wires: Vec<Wire>,
     accepted: Vec<BTreeSet<String>>,
     solve: Option<SolveTrace>,
@@ -946,6 +961,20 @@ fn simulate<'a, R: RngCore + CryptoRng>(
     };
     let mut longterm: BTreeMap<String, Env> =
         proto.roles.iter().map(|r| (r.name.name.clone(), Env::new())).collect();
+    let mut role_publics: BTreeMap<String, BTreeSet<String>> =
+        proto.roles.iter().map(|r| (r.name.name.clone(), BTreeSet::new())).collect();
+    for r in &proto.roles {
+        let Some(set) = role_publics.get_mut(&r.name.name) else { continue };
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it {
+                if b.kind == BindingKind::Public {
+                    set.insert(b.name.name.clone());
+                } else {
+                    set.remove(&b.name.name);
+                }
+            }
+        }
+    }
 
     let mut pending: Vec<(&str, &RoleItem)> = proto
         .roles
@@ -995,6 +1024,7 @@ fn simulate<'a, R: RngCore + CryptoRng>(
 
     let nslots = send_slots(proto).len();
     let mut envs: Vec<BTreeMap<String, Env>> = Vec::new();
+    let mut session_publics: Vec<BTreeMap<String, BTreeSet<String>>> = Vec::new();
     let mut wires: Vec<Wire> = Vec::new();
     let mut accepted: Vec<BTreeSet<String>> = Vec::new();
     let mut random_cache: HashMap<(String, String), Dual> = HashMap::new();
@@ -1005,6 +1035,7 @@ fn simulate<'a, R: RngCore + CryptoRng>(
 
     for s in 0..sessions {
         let mut senv = longterm.clone();
+        let mut spub = role_publics.clone();
         let mut aborted: BTreeSet<String> = BTreeSet::new();
         let mut slot = 0usize;
         for step in &proto.steps {
@@ -1012,6 +1043,9 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                 match item {
                     StepItem::RoleBlock(rb) => {
                         let role = rb.role.name.clone();
+                        if !senv.contains_key(&role) {
+                            return Err(format!("unknown role `{role}` in step `{}`", step.name.name));
+                        }
                         if aborted.contains(&role) {
                             continue;
                         }
@@ -1023,6 +1057,13 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                     if rewinding && s > 0 && is_random_call(&b.value) {
                                         if let Some(d) = random_cache.get(&cache_key) {
                                             senv.get_mut(&role).unwrap().insert(b.name.name.clone(), d.clone());
+                                            if let Some(set) = spub.get_mut(&role) {
+                                                if b.kind == BindingKind::Public {
+                                                    set.insert(b.name.name.clone());
+                                                } else {
+                                                    set.remove(&b.name.name);
+                                                }
+                                            }
                                             continue;
                                         }
                                     }
@@ -1036,6 +1077,13 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                                 random_cache.insert(cache_key, d.clone());
                                             }
                                             senv.get_mut(&role).unwrap().insert(b.name.name.clone(), d);
+                                            if let Some(set) = spub.get_mut(&role) {
+                                                if b.kind == BindingKind::Public {
+                                                    set.insert(b.name.name.clone());
+                                                } else {
+                                                    set.remove(&b.name.name);
+                                                }
+                                            }
                                         }
                                         Err(Ev::Unbound) => {
                                             aborted.insert(role.clone());
@@ -1062,6 +1110,12 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                         }
                     }
                     StepItem::Send(sd) => {
+                        if !senv.contains_key(&sd.from.name) {
+                            return Err(format!("unknown role `{}` in step `{}`", sd.from.name, step.name.name));
+                        }
+                        if !senv.contains_key(&sd.to.name) {
+                            return Err(format!("unknown role `{}` in step `{}`", sd.to.name, step.name.name));
+                        }
                         for var in &sd.vars {
                             let k = s * nslots + slot;
                             slot += 1;
@@ -1106,6 +1160,9 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                             };
                             if !aborted.contains(&sd.to.name) {
                                 senv.get_mut(&sd.to.name).unwrap().insert(var.name.clone(), delivered.clone());
+                                if let Some(set) = spub.get_mut(&sd.to.name) {
+                                    set.remove(&var.name);
+                                }
                             }
                             wires.push(Wire {
                                 session: s,
@@ -1130,6 +1187,9 @@ fn simulate<'a, R: RngCore + CryptoRng>(
         let mut failed: BTreeSet<&str> = BTreeSet::new();
         for v in &proto.verifies {
             let Some(role) = &v.role else { continue };
+            if !senv.contains_key(&role.name) {
+                return Err(format!("unknown role `{}` in `verify` block", role.name));
+            }
             roles_with_verify.insert(role.name.as_str());
             if aborted.contains(&role.name) {
                 failed.insert(role.name.as_str());
@@ -1152,6 +1212,9 @@ fn simulate<'a, R: RngCore + CryptoRng>(
         }
 
         if let Some(plan) = markers.filter(|p| p.session == s) {
+            if !senv.contains_key(&plan.role) {
+                return Err(format!("unknown role `{}` in marker plan", plan.role));
+            }
             let mut asserts = Vec::new();
             let mut algebraic = true;
             for v in &proto.verifies {
@@ -1181,9 +1244,10 @@ fn simulate<'a, R: RngCore + CryptoRng>(
 
         accepted.push(acc);
         envs.push(senv);
+        session_publics.push(spub);
     }
 
-    Ok(RunData { ctx, longterm, envs, wires, accepted, solve })
+    Ok(RunData { ctx, longterm, envs, role_publics, session_publics, wires, accepted, solve })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1259,7 +1323,7 @@ fn apply_opt<R: RngCore + CryptoRng>(
 // or an identity. This stage instead solves the verifier's acceptance condition
 // for the delivered values.
 //
-// The fragment it searches, and the only fragment it claims to be complete for:
+// The syntactic whitelist below only decides whether the solver is applicable:
 //
 //   * every scalar or point message in one session may be replaced by any
 //     element of the span of what the attacker has seen when it sends that
@@ -1272,10 +1336,13 @@ fn apply_opt<R: RngCore + CryptoRng>(
 //   * messages in other sessions, `Bytes` messages and anything the span budget
 //     cuts off are outside it.
 //
-// The result is three-valued. `Found` carries a derivation that was replayed
-// against the concrete Ristretto255 values and confirmed. `Exhausted` means the
-// fragment above was searched completely. Anything else is `Incomplete` with the
-// reason, and only `Exhausted` may ever contribute to a `HOLDS`.
+// The search is a best-effort ATTACK FINDER, never evidence of absence: a
+// `Found` outcome carries a derivation replayed against the concrete
+// Ristretto255 values and confirmed on the target session. When nothing is
+// found the menu's verdict stands (apart from the existing budget-cut/product
+// cap downgrades); the search never contributes to a `HOLDS` and its bounds
+// phrase is explicitly `plus a best-effort (non-exhaustive) derivation search
+// for linear acceptance conditions`.
 // ---------------------------------------------------------------------------
 
 /// Where a term of a derivation comes from: a value that exists in any run of
@@ -1356,8 +1423,8 @@ fn positive_small_int(s: &Scalar) -> Option<u128> {
 }
 
 /// The scalar as a signed integer when it is exactly one that fits in i128.
-/// Field elements are residues; anything larger is rendered as a hex constant
-/// rather than approximated.
+/// Field elements are residues; anything larger falls back to an exact decimal
+/// rendering rather than being approximated.
 fn scalar_small_int(s: &Scalar) -> Option<i128> {
     if *s == Scalar::ZERO {
         return Some(0);
@@ -1377,8 +1444,8 @@ fn scalar_small_int(s: &Scalar) -> Option<i128> {
 }
 
 /// Write a coefficient as an exact rational `p/q` when it is one with a
-/// denominator up to 1024; otherwise the caller renders the exact field
-/// element in hex. Never lossy.
+/// denominator up to 1024; otherwise the caller renders the exact decimal
+/// field element. Never lossy.
 fn ratio_coef(c: &Scalar) -> Option<(i128, i128)> {
     if *c == Scalar::ZERO {
         return Some((0, 1));
@@ -1428,8 +1495,8 @@ fn scalar_literal(c: &Scalar) -> String {
 }
 
 /// `R' = R + 1*G`, `s' = s + 1`, ... — the attacker's receipt. Every
-/// coefficient is exact: small rationals print as `p/q`, everything else as an
-/// exact hex field element.
+/// coefficient is exact: small rationals print as `p/q`, everything else as
+/// the exact decimal field element.
 fn render_deriv(var: &str, terms: &[DerivTerm], names: &[(ItemPath, String)]) -> String {
     let mut out = String::new();
     for (i, t) in terms.iter().enumerate() {
@@ -1592,24 +1659,45 @@ const MAX_DERIV_REPLAYS: usize = 8;
 const MAX_DERIV_ELIM_OPS: usize = 50_000_000;
 const MAX_DERIV_WIRES: usize = 4096;
 
-/// How far the derivation search got for one goal.
+/// How far the best-effort derivation attack finder got for one goal.
 #[derive(Clone, Debug)]
 enum DerivState {
     NotRun,
     /// The syntactic whitelist refused the protocol, with the reason. The
-    /// derivation search never ran and cannot support a `HOLDS`.
+    /// search did not run; this is an applicability note, never a HOLDS claim.
     NotApplicable(String),
     Found,
-    Exhausted,
-    Incomplete(String),
+    /// The search ran over its candidate span and found no confirmed attack.
+    /// Not evidence that none exists.
+    Tried,
+    /// A search budget stopped the best-effort solver early. The existing
+    /// conservative HOLDS->UNKNOWN downgrade for budget cuts is preserved.
+    BudgetCut(String),
+    /// The solver stopped for a non-budget reason (for example a message that
+    /// would need bilinear scaling); recorded as a note only.
+    Stopped(String),
 }
 
-/// What the derivation search concluded for one goal.
+/// What the best-effort derivation search found for one goal.
 #[derive(Clone, Debug)]
 enum DerivOutcome {
+    /// A concretely replayed and confirmed attack on the target session.
     Found(Vec<(usize, Opt)>, Vec<String>),
-    Exhausted,
-    Incomplete(String),
+    /// The candidate space was tried and nothing was confirmed. This is never
+    /// treated as proof that no attack exists.
+    NoAttack,
+    /// A budget cut the attacker's span, the system, or the replay list.
+    BudgetCut(String),
+    /// The search could not model something; note only, never a HOLDS claim.
+    Stopped(String),
+}
+
+fn no_attack_outcome(restricted: Option<(String, bool)>) -> DerivOutcome {
+    match restricted {
+        Some((why, true)) => DerivOutcome::BudgetCut(why),
+        Some((why, false)) => DerivOutcome::Stopped(why),
+        None => DerivOutcome::NoAttack,
+    }
 }
 
 /// Field coefficients come out of elimination arbitrarily; rescale a solution so
@@ -2048,10 +2136,12 @@ fn expr_degree_raw(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u3
     match &e.kind {
         ExprKind::Int(_) => 0,
         ExprKind::Ident(n) => {
-            if gens.contains(n) {
+            if let Some(d) = degs.get(n) {
+                (*d).min(3)
+            } else if gens.contains(n) {
                 0
             } else {
-                degs.get(n).copied().unwrap_or(1).min(3)
+                1
             }
         }
         ExprKind::Unary { expr, .. } => expr_degree_raw(expr, gens, degs),
@@ -2082,7 +2172,13 @@ fn check_expr(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u32>) -
     match &e.kind {
         ExprKind::Int(_) => Ok(0),
         ExprKind::Ident(n) => {
-            let d = if gens.contains(n) { 0 } else { degs.get(n).copied().unwrap_or(1) };
+            let d = if let Some(d) = degs.get(n) {
+                *d
+            } else if gens.contains(n) {
+                0
+            } else {
+                1
+            };
             if d > 2 {
                 Err("a term has degree above 2".into())
             } else {
@@ -2190,6 +2286,38 @@ fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
                             return Err("a step-level public binding is present".into());
                         }
                         _ => {}
+                    }
+                }
+            }
+        }
+    }
+
+    // Generator names are resolved by identity: a binding named like a group
+    // generator would shadow it during concrete evaluation but not in the
+    // syntactic degree pass, so the whole protocol is out of fragment.
+    for r in &proto.roles {
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it {
+                if gens.contains(&b.name.name) {
+                    return Err(format!(
+                        "a binding named `{}` in role `{}` shadows the generator",
+                        b.name.name, r.name.name
+                    ));
+                }
+            }
+        }
+    }
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::RoleBlock(rb) = it {
+                for s in &rb.stmts {
+                    if let LocalStmt::Binding(b) = s {
+                        if gens.contains(&b.name.name) {
+                            return Err(format!(
+                                "a binding named `{}` in step `{}` shadows the generator",
+                                b.name.name, st.name.name
+                            ));
+                        }
                     }
                 }
             }
@@ -2308,7 +2436,6 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &mut R,
     sessions: usize,
-    publics: &BTreeSet<(String, String)>,
     spec: &KnowledgeSpec<'_>,
     verifier: &str,
     peer: &str,
@@ -2320,33 +2447,44 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     let honest_config: Vec<Opt> = (0..sessions * send_slots(proto).len()).map(|_| Opt::Honest).collect();
     let probe = match simulate(proto, rng, sessions, &honest_config, None, Some(&plan)) {
         Ok(r) => r,
-        Err(_) => return DerivOutcome::Incomplete("the session could not be replayed".into()),
+        Err(_) => return DerivOutcome::Stopped("the session could not be replayed".into()),
     };
     let Some(trace) = probe.solve.as_ref() else {
-        return DerivOutcome::Incomplete("the acceptance condition could not be read".into());
+        return DerivOutcome::Stopped("the acceptance condition could not be read".into());
     };
     if probe.wires.len() > MAX_DERIV_WIRES || trace.asserts.len() > MAX_DERIV_WIRES {
-        return DerivOutcome::Incomplete("the session has more wires or asserts than the search budget".into());
+        return DerivOutcome::BudgetCut("the session has more wires or asserts than the search budget".into());
     }
     if !trace.algebraic {
-        return DerivOutcome::Incomplete(
+        return DerivOutcome::Stopped(
             "an assert in `verify { .. }` is not an equality of scalars or points".into(),
         );
     }
     if trace.asserts.is_empty() {
-        return DerivOutcome::Incomplete("the verifier has no `verify` assert to solve".into());
+        return DerivOutcome::Stopped("the verifier has no `verify` assert to solve".into());
     }
     if trace.slots.is_empty() {
-        return DerivOutcome::Incomplete("the verifier has no message to rewrite".into());
+        return DerivOutcome::Stopped("the verifier has no message to rewrite".into());
     }
     if trace.step_asserts {
-        return DerivOutcome::Incomplete(
+        return DerivOutcome::Stopped(
             "a role asserts inside a step, so acceptance is not only `verify { .. }`".into(),
         );
     }
 
     // Values the attacker has from the threat model and from the wire.
-    let mut restricted: Option<String> = None;
+    // (reason, is_budget_cut)
+    let mut restricted: Option<(String, bool)> = None;
+    let set_non_budget = |slot: &mut Option<(String, bool)>, why: &str| {
+        if slot.is_none() {
+            *slot = Some((why.to_string(), false));
+        }
+    };
+    let set_budget = |slot: &mut Option<(String, bool)>, why: &str| {
+        if slot.is_none() {
+            *slot = Some((why.to_string(), true));
+        }
+    };
     let mut items: Vec<SolverItem> = Vec::new();
     for w in &probe.wires {
         let (poly, is_point) = match &w.sent.sym {
@@ -2366,24 +2504,12 @@ fn derive_for_session<R: RngCore + CryptoRng>(
             avail: w.slot_index,
         });
     }
-    let role_publics: BTreeSet<(String, String)> = proto
-        .roles
-        .iter()
-        .flat_map(|r| {
-            r.items.iter().filter_map(move |it| match it {
-                RoleItem::Binding(b) if b.kind == BindingKind::Public => {
-                    Some((r.name.name.clone(), b.name.name.clone()))
-                }
-                _ => None,
-            })
-        })
-        .collect();
-    let _ = publics;
     for (role, env) in &probe.longterm {
         for (n, d) in env {
             let corrupt = spec.corrupt.contains(role);
             let leaked = spec.leaks.iter().any(|(r, v)| r == role && v == n);
-            if !(role_publics.contains(&(role.clone(), n.clone())) || corrupt || leaked || spec.forward) {
+            let public = probe.role_publics.get(role).is_some_and(|s| s.contains(n));
+            if !(public || corrupt || leaked || spec.forward) {
                 continue;
             }
             let (poly, is_point) = match &d.sym {
@@ -2404,11 +2530,10 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         let known = probe.longterm.get(role).is_some_and(|e| e.contains_key(var));
         let in_session = probe.envs.iter().any(|e| e.get(role).is_some_and(|env| env.contains_key(var)));
         if !known && in_session {
-            restricted.get_or_insert_with(|| {
-                format!(
-                    "the leak of `{role}.{var}` is bound inside a session, which the search does not model"
-                )
-            });
+            let why = format!(
+                "the leak of `{role}.{var}` is bound inside a session, which the search does not model"
+            );
+            set_non_budget(&mut restricted, &why);
         }
     }
     if proto
@@ -2416,9 +2541,10 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         .as_ref()
         .is_some_and(|t| t.leaks.iter().any(|l| l.after_step.is_some()))
     {
-        restricted.get_or_insert_with(|| {
-            "a leak happens after a named step, which the search does not model in time".into()
-        });
+        set_non_budget(
+            &mut restricted,
+            "a leak happens after a named step, which the search does not model in time",
+        );
     }
     for (role, env) in &probe.longterm {
         if spec.corrupt.contains(role) {
@@ -2428,9 +2554,8 @@ fn derive_for_session<R: RngCore + CryptoRng>(
                 })
             });
             if extra {
-                restricted.get_or_insert_with(|| {
-                    format!("the corrupted role `{role}` holds a session-local value, which the search does not model")
-                });
+                let why = format!("the corrupted role `{role}` holds a session-local value, which the search does not model");
+                set_non_budget(&mut restricted, &why);
             }
         }
     }
@@ -2442,9 +2567,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
             _ => false,
         })
     }) {
-        restricted.get_or_insert_with(|| {
-            "a step-level `public` binding is not in the attacker's basis".into()
-        });
+        set_non_budget(&mut restricted, "a step-level `public` binding is not in the attacker's basis");
     }
 
     // `Bytes` messages cannot be rewritten algebraically. They only matter if the
@@ -2456,19 +2579,19 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         .collect();
     let closure = atom_closure(&probe.ctx.atoms, assert_atoms);
     if trace.bytes_atoms.iter().any(|a| closure.contains(a)) {
-        return DerivOutcome::Incomplete("a Bytes message reaches the acceptance condition".into());
+        return DerivOutcome::Stopped("a Bytes message reaches the acceptance condition".into());
     }
     if trace.asserts.iter().any(|p| poly_has(p, &probe.ctx.marker_deps))
         || trace.slots.iter().any(|sl| poly_has(&sl.sent, &probe.ctx.marker_deps))
     {
-        return DerivOutcome::Incomplete(
+        return DerivOutcome::Stopped(
             "the acceptance condition hashes or inverts a delivered value".into(),
         );
     }
     if trace.asserts.iter().any(|p| !marker_linear_poly(p, &probe.ctx.markers))
         || trace.slots.iter().any(|sl| !marker_linear_poly(&sl.sent, &probe.ctx.markers))
     {
-        return DerivOutcome::Incomplete("the protocol multiplies delivered values".into());
+        return DerivOutcome::Stopped("the protocol multiplies delivered values".into());
     }
 
     // Substitute each delivered value by the honest message plus a perturbation,
@@ -2481,7 +2604,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         let h = match subst_poly(&slot.sent, &subst) {
             Some(h) => h,
             None => {
-                return DerivOutcome::Incomplete("expanding delivered values exceeded a budget".into());
+                return DerivOutcome::BudgetCut("expanding delivered values exceeded a budget".into());
             }
         };
         let d = delta_base + u;
@@ -2495,7 +2618,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         match subst_poly(p, &subst) {
             Some(q) => asserts.push(q),
             None => {
-                return DerivOutcome::Incomplete("expanding delivered values exceeded a budget".into());
+                return DerivOutcome::BudgetCut("expanding delivered values exceeded a budget".into());
             }
         }
     }
@@ -2503,13 +2626,13 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         match subst_poly(&item.poly, &subst) {
             Some(q) => item.poly = q,
             None => {
-                return DerivOutcome::Incomplete("expanding delivered values exceeded a budget".into());
+                return DerivOutcome::BudgetCut("expanding delivered values exceeded a budget".into());
             }
         }
     }
 
     if asserts.iter().any(|p| poly_has(p, &probe.ctx.marker_deps)) {
-        return DerivOutcome::Incomplete(
+        return DerivOutcome::Stopped(
             "the acceptance condition hashes or inverts a delivered value".into(),
         );
     }
@@ -2517,12 +2640,12 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         for m in p.0.keys() {
             let ms: Vec<u32> = m.0.iter().filter(|(a, _)| free_atoms.contains(a)).map(|(_, e)| *e).collect();
             if ms.len() > 1 || ms.first().is_some_and(|e| *e > 1) {
-                return DerivOutcome::Incomplete(
+                return DerivOutcome::Stopped(
                     "the acceptance condition multiplies two delivered values".into(),
                 );
             }
             if m.0.iter().any(|(a, _)| subst.contains_key(a) || probe.ctx.markers.contains(a)) {
-                return DerivOutcome::Incomplete(
+                return DerivOutcome::Stopped(
                     "the acceptance condition hashes or inverts a delivered value".into(),
                 );
             }
@@ -2561,21 +2684,20 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     let mut basis: Vec<Vec<Bench>> = Vec::new();
     for (u, slot) in trace.slots.iter().enumerate() {
         let base_poly = if poly_has(&honest[u], &free_atoms) {
-            restricted.get_or_insert_with(|| {
-                "a message in this session is computed from an earlier delivered value, so it cannot be scaled freely"
-                    .into()
-            });
+            set_non_budget(
+                &mut restricted,
+                "a message in this session is computed from an earlier delivered value, so it cannot be scaled freely",
+            );
             None
         } else {
             Some(honest[u].clone())
         };
         let (b, cut, too_big) = build_basis(&items, slot.slot, slot.is_point, base_poly, &free_atoms);
         if cut {
-            restricted
-                .get_or_insert_with(|| "the attacker's span for a message was cut by a budget".into());
+            set_budget(&mut restricted, "the attacker's span for a message was cut by a budget");
         }
         if too_big || b.len() > MAX_DERIV_BASIS {
-            return DerivOutcome::Incomplete("the attacker's span for a message is too large".into());
+            return DerivOutcome::BudgetCut("the attacker's span for a message is too large".into());
         }
         basis.push(b);
     }
@@ -2591,7 +2713,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         var_ids.push(ids);
     }
     if nvars > MAX_DERIV_VARS {
-        return DerivOutcome::Incomplete("the attacker's span for this session is too large".into());
+        return DerivOutcome::BudgetCut("the attacker's span for this session is too large".into());
     }
 
     let mut mono_ids: HashMap<(usize, Mono), usize> = HashMap::new();
@@ -2609,7 +2731,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
             }
             for b in &basis[u] {
                 let Some(prod) = poly_mul_bounded(&b.poly, &coef[ai][u]) else {
-                    return DerivOutcome::Incomplete(
+                    return DerivOutcome::BudgetCut(
                         "the acceptance condition is too large to solve".into(),
                     );
                 };
@@ -2620,7 +2742,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
                     }
                 }
                 if dim > MAX_DERIV_ROWS {
-                    return DerivOutcome::Incomplete("the acceptance condition is too large to solve".into());
+                    return DerivOutcome::BudgetCut("the acceptance condition is too large to solve".into());
                 }
             }
         }
@@ -2630,7 +2752,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         .saturating_mul(nvars)
         .saturating_mul(dim);
     if est_ops > MAX_DERIV_ELIM_OPS || nvars.saturating_mul(dim) > 2_000_000 {
-        return DerivOutcome::Incomplete("the linear system exceeds the elimination budget".into());
+        return DerivOutcome::BudgetCut("the linear system exceeds the elimination budget".into());
     }
     let mut columns: Vec<Vec<Scalar>> = vec![vec![Scalar::ZERO; dim]; nvars];
     for ai in 0..asserts.len() {
@@ -2640,7 +2762,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
             }
             for (j, b) in basis[u].iter().enumerate() {
                 let Some(prod) = poly_mul_bounded(&b.poly, &coef[ai][u]) else {
-                    return DerivOutcome::Incomplete(
+                    return DerivOutcome::BudgetCut(
                         "the acceptance condition is too large to solve".into(),
                     );
                 };
@@ -2674,17 +2796,13 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     let inhomogeneous = target_vec.iter().any(|x| *x != Scalar::ZERO);
     let particular = if inhomogeneous { ech.solve(target_vec) } else { Some(vec![Scalar::ZERO; nvars]) };
     let Some(particular) = particular else {
-        // No choice in the fragment makes the asserts hold at all.
-        return match restricted {
-            Some(why) => DerivOutcome::Incomplete(why),
-            None => DerivOutcome::Exhausted,
-        };
+        // No choice in the candidate space makes the asserts hold.
+        return no_attack_outcome(restricted);
     };
 
-    // Which delivered slots actually move a value in the goal's `on { .. }`
-    // set on either side? Use the symbolic polynomials in the probe run (where
-    // each delivery is its own marker), so this is identity-based, not a name
-    // match across slots or roles.
+    // Which delivered slots move a value in the goal's `on { .. }` set on
+    // either side? Used only to rank candidates (never to discard a valid
+    // inhomogeneous solution).
     let mut on_markers: BTreeSet<usize> = BTreeSet::new();
     for role in [verifier, peer] {
         let Some(env) = probe.envs.get(target).and_then(|e| e.get(role)) else { continue };
@@ -2703,13 +2821,6 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     let on_unknowns: Vec<usize> = (0..ucount)
         .filter(|u| on_markers.contains(&trace.slots[*u].marker))
         .collect();
-    if on_unknowns.is_empty() {
-        return match restricted {
-            Some(why) => DerivOutcome::Incomplete(why),
-            None => DerivOutcome::Exhausted,
-        };
-    }
-
     let delta_poly = |sol: &[Scalar], u: usize| -> Poly {
         let mut p = Poly::default();
         for (j, b) in basis[u].iter().enumerate() {
@@ -2721,46 +2832,116 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         p
     };
 
-    let mut candidates: Vec<Vec<Scalar>> = Vec::new();
+    let mut raw_candidates: Vec<Vec<Scalar>> = Vec::new();
+    let max_raw_candidates = MAX_DERIV_VARS.saturating_mul(8);
+    fn add_candidate(raw: &mut Vec<Vec<Scalar>>, max: usize, c: Vec<Scalar>) -> bool {
+        if raw.len() >= max {
+            return false;
+        }
+        if raw.iter().any(|x| x == &c) {
+            return true;
+        }
+        raw.push(c);
+        true
+    }
+    fn add_scaled(
+        raw: &mut Vec<Vec<Scalar>>,
+        max: usize,
+        base: &[Scalar],
+        dir: &[Scalar],
+        k: Scalar,
+    ) -> bool {
+        let mut c = base.to_vec();
+        for (i, x) in dir.iter().enumerate() {
+            if *x != Scalar::ZERO {
+                c[i] += *x * k;
+            }
+        }
+        add_candidate(raw, max, c)
+    }
+    let mut particular_idx: Option<usize> = None;
     if inhomogeneous {
-        candidates.push(particular.clone());
-    }
-    for n in &null {
-        let mut c = if inhomogeneous { particular.clone() } else { vec![Scalar::ZERO; nvars] };
-        for (i, x) in n.iter().enumerate() {
-            c[i] += x;
+        particular_idx = Some(raw_candidates.len());
+        add_candidate(&mut raw_candidates, max_raw_candidates, particular.clone());
+        'outer: for n in &null {
+            for k in [Scalar::ONE, Scalar::from(2u64), -Scalar::ONE, Scalar::from(3u64)] {
+                if !add_scaled(&mut raw_candidates, max_raw_candidates, &particular, n, k) {
+                    break 'outer;
+                }
+            }
         }
-        candidates.push(c);
-    }
-
-    let mut viable: Vec<(usize, Vec<Scalar>)> = Vec::new();
-    for c in candidates {
-        let c = if inhomogeneous { c } else { prettify(&c) };
-        let touches = on_unknowns.iter().any(|u| !delta_poly(&c, *u).0.is_empty());
-        if !touches {
-            continue;
+        if null.len() <= 8 {
+            'outer: for i in 0..null.len() {
+                for j in (i + 1)..null.len() {
+                    let mut c = particular.clone();
+                    for (t, x) in null[i].iter().enumerate() {
+                        c[t] += *x;
+                    }
+                    for (t, x) in null[j].iter().enumerate() {
+                        c[t] += *x;
+                    }
+                    if !add_candidate(&mut raw_candidates, max_raw_candidates, c) {
+                        break 'outer;
+                    }
+                }
+            }
         }
-        let cost = c.iter().filter(|x| **x != Scalar::ZERO).count();
-        viable.push((cost, c));
-        if viable.len() >= MAX_DERIV_REPLAYS.saturating_mul(4) {
-            restricted.get_or_insert_with(|| "more candidate derivations than the replay budget".into());
-            break;
+    } else {
+        let zero = vec![Scalar::ZERO; nvars];
+        'outer: for n in &null {
+            for k in [Scalar::ONE, Scalar::from(2u64), -Scalar::ONE, Scalar::from(3u64)] {
+                if !add_scaled(&mut raw_candidates, max_raw_candidates, &zero, n, k) {
+                    break 'outer;
+                }
+            }
+            if !add_candidate(&mut raw_candidates, max_raw_candidates, prettify(n)) {
+                break 'outer;
+            }
+        }
+        if null.len() <= 8 {
+            'outer: for i in 0..null.len() {
+                for j in (i + 1)..null.len() {
+                    let mut c = vec![Scalar::ZERO; nvars];
+                    for (t, x) in null[i].iter().enumerate() {
+                        c[t] += *x;
+                    }
+                    for (t, x) in null[j].iter().enumerate() {
+                        c[t] += *x;
+                    }
+                    if !add_candidate(&mut raw_candidates, max_raw_candidates, c) {
+                        break 'outer;
+                    }
+                }
+            }
         }
     }
-    viable.sort_by_key(|(cost, _)| *cost);
-    if viable.is_empty() {
-        return match restricted {
-            Some(why) => DerivOutcome::Incomplete(why),
-            None => DerivOutcome::Exhausted,
-        };
-    }
+    let mut viable: Vec<(u8, usize, Vec<Scalar>)> = raw_candidates
+        .into_iter()
+        .enumerate()
+        .map(|(idx, c)| {
+            let cost = c.iter().filter(|x| **x != Scalar::ZERO).count();
+            let priority = if Some(idx) == particular_idx {
+                0
+            } else if on_unknowns.iter().any(|u| !delta_poly(&c, *u).0.is_empty()) {
+                1
+            } else {
+                2
+            };
+            (priority, cost, c)
+        })
+        .collect();
+    viable.sort_by_key(|(priority, cost, _)| (*priority, *cost));
     if viable.len() > MAX_DERIV_REPLAYS {
-        restricted.get_or_insert_with(|| "more candidate derivations than the replay budget".into());
+        set_budget(&mut restricted, "more candidate derivations than the replay budget");
+        viable.truncate(MAX_DERIV_REPLAYS);
     }
-    viable.truncate(MAX_DERIV_REPLAYS);
+    if viable.is_empty() {
+        return no_attack_outcome(restricted);
+    }
 
     let names: Vec<(ItemPath, String)> = items.iter().map(|i| (i.path.clone(), i.name.clone())).collect();
-    for (_, sol) in viable {
+    let mut concrete_failures = 0usize;
+    for (_, _, sol) in viable {
         let mut config = honest_config.clone();
         let mut changed: Vec<(usize, Opt)> = Vec::new();
         let mut text = Vec::new();
@@ -2806,39 +2987,61 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         let run = match simulate(proto, rng, sessions, &config, None, None) {
             Ok(r) => r,
             Err(_) => {
-                return DerivOutcome::Incomplete("a derived delivery could not be replayed".into());
-            }
-        };
-        if !run.accepted.get(target).is_some_and(|a| a.contains(verifier)) {
-            if restricted.is_some() {
+                concrete_failures += 1;
                 continue;
             }
-            return DerivOutcome::Incomplete(
-                "a derived delivery did not pass the concrete check".into(),
-            );
-        }
-        if run.accepted.get(target).is_some_and(|a| a.contains(verifier))
-            && agreement_violated(&run, verifier, peer, on, injective)
-        {
+        };
+        // Confirm on the TARGET session only: the derived run must accept and
+        // the target session itself must violate agreement.
+        if agreement_violated_target(&run, verifier, peer, on, injective, target) {
             return DerivOutcome::Found(changed, text);
         }
+        concrete_failures += 1;
     }
-    match restricted {
-        Some(why) => DerivOutcome::Incomplete(why),
-        None => DerivOutcome::Exhausted,
+    if restricted.is_some() {
+        return no_attack_outcome(restricted);
+    }
+    if concrete_failures > 0 {
+        DerivOutcome::Stopped("no derived candidate passed the concrete target check".into())
+    } else {
+        DerivOutcome::NoAttack
     }
 }
 
-/// Does the run break agreement for this goal? Uses the same matching
-/// definition as the menu check, including injectivity.
-fn agreement_violated<R: RngCore + CryptoRng>(
+fn injective_matching(adj: &[Vec<usize>], sess: usize) -> bool {
+    fn aug(a: usize, adj: &[Vec<usize>], seen: &mut Vec<bool>, owner_of: &mut Vec<Option<usize>>) -> bool {
+        for &p in &adj[a] {
+            if seen[p] {
+                continue;
+            }
+            seen[p] = true;
+            if owner_of[p].is_none() || aug(owner_of[p].unwrap(), adj, seen, owner_of) {
+                owner_of[p] = Some(a);
+                return true;
+            }
+        }
+        false
+    }
+    let mut owner_of: Vec<Option<usize>> = vec![None; sess];
+    (0..adj.len()).all(|a| aug(a, adj, &mut vec![false; sess], &mut owner_of))
+}
+
+/// Does accepting session `target` itself violate agreement? For non-injective
+/// agreement it must have no matching peer session. For injective agreement it
+/// must either have no match or be part of an injectivity conflict: removing
+/// it makes the remaining accepting sessions injectively matchable.
+fn agreement_violated_target<R: RngCore + CryptoRng>(
     run: &RunData<'_, R>,
     verifier: &str,
     peer: &str,
     vars: &[String],
     injective: bool,
+    target: usize,
 ) -> bool {
     let sess = run.envs.len();
+    if target >= sess || !run.accepted[target].contains(verifier) {
+        return false;
+    }
     let accepting: Vec<usize> = (0..sess).filter(|s| run.accepted[*s].contains(verifier)).collect();
     let matches = |v: usize, p: usize| -> bool {
         vars.iter().all(|n| match (run.envs[v][verifier].get(n), run.envs[p][peer].get(n)) {
@@ -2850,25 +3053,33 @@ fn agreement_violated<R: RngCore + CryptoRng>(
         .iter()
         .map(|v| (0..sess).filter(|p| matches(*v, *p)).collect())
         .collect();
-    if injective {
-        fn aug(a: usize, adj: &[Vec<usize>], seen: &mut Vec<bool>, owner_of: &mut Vec<Option<usize>>) -> bool {
-            for &p in &adj[a] {
-                if seen[p] {
-                    continue;
-                }
-                seen[p] = true;
-                if owner_of[p].is_none() || aug(owner_of[p].unwrap(), adj, seen, owner_of) {
-                    owner_of[p] = Some(a);
-                    return true;
-                }
-            }
-            false
-        }
-        let mut owner_of: Vec<Option<usize>> = vec![None; sess];
-        (0..accepting.len()).any(|a| !aug(a, &adj, &mut vec![false; sess], &mut owner_of))
-    } else {
-        adj.iter().any(|a| a.is_empty())
+    let Some(pos) = accepting.iter().position(|v| *v == target) else {
+        return false;
+    };
+    if !injective {
+        return adj[pos].is_empty();
     }
+    if adj[pos].is_empty() {
+        return true;
+    }
+    // Sessions with no matching peer are violated on their own; do not let
+    // them taint a repaired target session. Check injectivity among the
+    // matchable accepting sessions only.
+    let matchable: Vec<usize> = (0..adj.len()).filter(|i| !adj[*i].is_empty()).collect();
+    let Some(mpos) = matchable.iter().position(|i| *i == pos) else {
+        return false;
+    };
+    let sub: Vec<Vec<usize>> = matchable.iter().map(|i| adj[*i].clone()).collect();
+    if injective_matching(&sub, sess) {
+        return false;
+    }
+    let remaining: Vec<Vec<usize>> = sub
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != mpos)
+        .map(|(_, a)| a.clone())
+        .collect();
+    !injective_matching(&remaining, sess)
 }
 
 // ---------------------------------------------------------------------------
@@ -2937,33 +3148,6 @@ fn describe(g: &GoalDecl) -> String {
     }
 }
 
-fn public_names(proto: &Protocol) -> BTreeSet<(String, String)> {
-    let mut s = BTreeSet::new();
-    for r in &proto.roles {
-        for it in &r.items {
-            if let RoleItem::Binding(b) = it {
-                if b.kind == BindingKind::Public {
-                    s.insert((r.name.name.clone(), b.name.name.clone()));
-                }
-            }
-        }
-    }
-    for st in &proto.steps {
-        for it in &st.items {
-            if let StepItem::RoleBlock(rb) = it {
-                for stmt in &rb.stmts {
-                    if let LocalStmt::Binding(b) = stmt {
-                        if b.kind == BindingKind::Public {
-                            s.insert((rb.role.name.clone(), b.name.name.clone()));
-                        }
-                    }
-                }
-            }
-        }
-    }
-    s
-}
-
 struct KnowledgeSpec<'p> {
     corrupt: &'p BTreeSet<String>,
     leaks: &'p [(String, String)],
@@ -2972,7 +3156,6 @@ struct KnowledgeSpec<'p> {
 
 fn build_knowledge<'a, R: RngCore + CryptoRng>(
     run: &'a RunData<'_, R>,
-    publics: &BTreeSet<(String, String)>,
     spec: &KnowledgeSpec<'_>,
 ) -> Know<'a> {
     let mut k = Know::new(&run.ctx.atoms);
@@ -2982,7 +3165,8 @@ fn build_knowledge<'a, R: RngCore + CryptoRng>(
     }
     for (role, env) in &run.longterm {
         for (n, d) in env {
-            if publics.contains(&(role.clone(), n.clone()))
+            let public = run.role_publics.get(role).is_some_and(|s| s.contains(n));
+            if public
                 || spec.corrupt.contains(role)
                 || spec.forward
                 || spec.leaks.iter().any(|(r, v)| r == role && v == n)
@@ -2994,7 +3178,12 @@ fn build_knowledge<'a, R: RngCore + CryptoRng>(
     for (s, senv) in run.envs.iter().enumerate() {
         for (role, env) in senv {
             for (n, d) in env {
-                if publics.contains(&(role.clone(), n.clone()))
+                let public = run
+                    .session_publics
+                    .get(s)
+                    .and_then(|m| m.get(role))
+                    .is_some_and(|set| set.contains(n));
+                if public
                     || spec.corrupt.contains(role)
                     || spec.leaks.iter().any(|(r, v)| r == role && v == n)
                 {
@@ -3042,12 +3231,11 @@ fn targets<R: RngCore + CryptoRng>(run: &RunData<'_, R>, owner: &str, var: &str)
 
 fn check_secrecy<R: RngCore + CryptoRng>(
     run: &RunData<'_, R>,
-    publics: &BTreeSet<(String, String)>,
     spec: &KnowledgeSpec<'_>,
     owner: &str,
     var: &str,
 ) -> (Option<Verdict>, bool) {
-    let mut know = build_knowledge(run, publics, spec);
+    let mut know = build_knowledge(run, spec);
     for (name, t) in targets(run, owner, var) {
         if know.derivable(&t.sym) {
             match know.explain(&t) {
@@ -3151,6 +3339,33 @@ fn role_exists(proto: &Protocol, id: &Ident) -> Result<(), Diagnostic> {
     }
 }
 
+fn shadowed_generator_binding(proto: &Protocol) -> Option<&BindingStmt> {
+    let gens: BTreeSet<&str> = proto.groups.iter().map(|g| g.generator.name.as_str()).collect();
+    for r in &proto.roles {
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it {
+                if gens.contains(b.name.name.as_str()) {
+                    return Some(b);
+                }
+            }
+        }
+    }
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::RoleBlock(rb) = it {
+                for s in &rb.stmts {
+                    if let LocalStmt::Binding(b) = s {
+                        if gens.contains(b.name.name.as_str()) {
+                            return Some(b);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 pub fn attack<R: RngCore + CryptoRng>(
     proto: &Protocol,
     options: &AttackOptions,
@@ -3200,7 +3415,33 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
-    let publics = public_names(proto);
+    // Resolve every role reference and reject generator shadowing before any
+    // symbolic simulation can index a missing role or expand a shadowed
+    // generator into an unbounded polynomial.
+    for r in &proto.roles {
+        for it in &r.items {
+            match it {
+                RoleItem::Knows(k) => role_exists(proto, &k.owner)?,
+                RoleItem::Binding(_) => {}
+            }
+        }
+    }
+    for st in &proto.steps {
+        for it in &st.items {
+            match it {
+                StepItem::RoleBlock(rb) => role_exists(proto, &rb.role)?,
+                StepItem::Send(sd) => {
+                    role_exists(proto, &sd.from)?;
+                    role_exists(proto, &sd.to)?;
+                }
+            }
+        }
+    }
+    for v in &proto.verifies {
+        if let Some(r) = &v.role {
+            role_exists(proto, r)?;
+        }
+    }
     let slots = send_slots(proto);
     let nslots = slots.len();
     let total_slots = nslots * settings.sessions;
@@ -3223,8 +3464,17 @@ pub fn attack<R: RngCore + CryptoRng>(
 
     // validate goal variables against an honest baseline run
     {
-        let base = simulate(proto, rng, settings.sessions, &[], None, None)
-            .map_err(|m| Diagnostic::error(m, proto.span))?;
+        let base = match simulate(proto, rng, settings.sessions, &[], None, None) {
+            Ok(run) => run,
+            Err(m) => {
+                let msg = if let Some(b) = shadowed_generator_binding(proto) {
+                    format!("binding `{}` shadows the generator `{}` ({m})", b.name.name, b.name.name)
+                } else {
+                    m
+                };
+                return Err(Diagnostic::error(msg, proto.span));
+            }
+        };
         for g in &proto.goals {
             match &g.kind {
                 GoalKind::Secrecy { owner, var, .. } | GoalKind::ZeroKnowledge { owner, var } => {
@@ -3284,7 +3534,7 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
-    let mut explored = 0usize;
+    let mut menu_explored = 0usize;
     let mut product_cut = false;
     for idx in 0..configs {
         if results.iter().zip(&proto.goals).all(|(r, g)| {
@@ -3310,7 +3560,7 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
         let run = simulate(proto, rng, settings.sessions, &config, None, None)
             .map_err(|m| Diagnostic::error(m, proto.span))?;
-        explored += 1;
+        menu_explored += 1;
         for (i, g) in proto.goals.iter().enumerate() {
             if results[i].is_some() {
                 continue;
@@ -3318,7 +3568,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             let found = match &g.kind {
                 GoalKind::Secrecy { owner, var, forward } => {
                     let spec = KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
-                    let (found, cut) = check_secrecy(&run, &publics, &spec, &owner.name, &var.name);
+                    let (found, cut) = check_secrecy(&run, &spec, &owner.name, &var.name);
                     if cut {
                         product_cut = true;
                     }
@@ -3367,7 +3617,6 @@ pub fn attack<R: RngCore + CryptoRng>(
                         let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
                             continue;
                         };
-                        explored += 1;
                         secrecy_extra += 1;
                         for (i, g) in proto.goals.iter().enumerate() {
                             if results[i].is_some() {
@@ -3376,17 +3625,22 @@ pub fn attack<R: RngCore + CryptoRng>(
                             let GoalKind::Secrecy { owner, var, forward } = &g.kind else { continue };
                             let spec =
                                 KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
-                            let (found, cut) = check_secrecy(&run, &publics, &spec, &owner.name, &var.name);
+                            let (found, cut) = check_secrecy(&run, &spec, &owner.name, &var.name);
                             if cut {
                                 product_cut = true;
                             }
-                            if let Some(Verdict::Attack { summary, trace, .. }) = found {
-                                let how = d.describe();
-                                results[i] = Some(Verdict::Attack {
-                                    summary: format!("{summary}; attacker delivered {how}"),
-                                    trace,
-                                    derivation: vec![how],
-                                });
+                            if let Some(found) = found {
+                                match found {
+                                    Verdict::Attack { summary, trace, .. } => {
+                                        let how = d.describe();
+                                        results[i] = Some(Verdict::Attack {
+                                            summary: format!("{summary}; attacker delivered {how}"),
+                                            trace,
+                                            derivation: vec![how],
+                                        });
+                                    }
+                                    other => results[i] = Some(other),
+                                }
                             }
                         }
                     }
@@ -3395,11 +3649,12 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
-    // Derivation-based attacker: for each agreement goal, solve the verifier's
-    // acceptance condition for messages drawn from the span of what the attacker
-    // knows, then replay the solution concretely. A derivation is only reported
-    // once the replayed run accepts and disagrees. The outcome is three-valued:
-    // only a complete (`Exhausted`) search may contribute to a `HOLDS`.
+    // Best-effort derivation-based attack finder: for each agreement goal, try
+    // to solve the verifier's acceptance condition for messages drawn from the
+    // span of what the attacker knows, then replay each candidate concretely.
+    // A derivation is only ever reported once the replayed TARGET session
+    // accepts and violates agreement; a miss is never evidence of absence and
+    // never turns the menu's search into a completeness claim.
     let mut deriv_state: Vec<DerivState> = vec![DerivState::NotRun; proto.goals.len()];
     for (i, g) in proto.goals.iter().enumerate() {
         let GoalKind::Agreement { verifier, peer, vars, injective } = &g.kind else { continue };
@@ -3412,10 +3667,10 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
         let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
         let spec = KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: false };
-        let mut state = DerivState::Exhausted;
+        let mut state = DerivState::Tried;
         for target in 0..settings.sessions {
             match derive_for_session(
-                proto, rng, settings.sessions, &publics, &spec, &verifier.name, &peer.name, &names, *injective,
+                proto, rng, settings.sessions, &spec, &verifier.name, &peer.name, &names, *injective,
                 target,
             ) {
                 DerivOutcome::Found(deliveries, text) => {
@@ -3426,17 +3681,23 @@ pub fn attack<R: RngCore + CryptoRng>(
                         }
                     }
                     let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
-                        state = DerivState::Incomplete("a derived delivery could not be replayed".into());
+                        if matches!(state, DerivState::Tried) {
+                            state = DerivState::Stopped(
+                                "a derived delivery could not be replayed on the final run".into(),
+                            );
+                        }
                         continue;
                     };
-                    explored += 1;
-                    // Confirm on the target session itself: it must accept, and
-                    // its values must match no peer session.
-                    let accepted = run.accepted.get(target).is_some_and(|a| a.contains(&verifier.name));
-                    if !accepted || !agreement_violated(&run, &verifier.name, &peer.name, &names, *injective) {
-                        state = DerivState::Incomplete(
-                            "a derived delivery accepted but no longer disagreed".into(),
-                        );
+                    // Confirm on the TARGET session itself: it must accept and
+                    // the target session must violate agreement.
+                    if !agreement_violated_target(
+                        &run, &verifier.name, &peer.name, &names, *injective, target,
+                    ) {
+                        if matches!(state, DerivState::Tried) {
+                            state = DerivState::Stopped(
+                                "a derived delivery accepted but no longer violated agreement on the target session".into(),
+                            );
+                        }
                         continue;
                     }
                     let detail: Vec<String> = names
@@ -3449,11 +3710,23 @@ pub fn attack<R: RngCore + CryptoRng>(
                             format!("{n} = {d}")
                         })
                         .collect();
+                    let peer_matches = (0..settings.sessions).any(|p| {
+                        names.iter().all(|n| {
+                            match (
+                                run.envs[target][&verifier.name].get(n),
+                                run.envs[p][&peer.name].get(n),
+                            ) {
+                                (Some(a), Some(b)) => a.val == b.val,
+                                _ => false,
+                            }
+                        })
+                    });
                     let summary = format!(
-                        "{} (session {}) accepted with {{{}}} but no {} session ran with those values",
+                        "{} (session {}) accepted with {{{}}} but {}{} session ran with those values",
                         verifier.name,
                         target,
                         detail.join(", "),
+                        if *injective && peer_matches { "no distinct " } else { "no " },
                         peer.name
                     );
                     let trace = trace_of(&run);
@@ -3471,10 +3744,15 @@ pub fn attack<R: RngCore + CryptoRng>(
                     state = DerivState::Found;
                     break;
                 }
-                DerivOutcome::Exhausted => {}
-                DerivOutcome::Incomplete(why) => {
-                    if !matches!(state, DerivState::Incomplete(_)) {
-                        state = DerivState::Incomplete(why);
+                DerivOutcome::NoAttack => {}
+                DerivOutcome::BudgetCut(why) => {
+                    if !matches!(state, DerivState::Found | DerivState::BudgetCut(_)) {
+                        state = DerivState::BudgetCut(why);
+                    }
+                }
+                DerivOutcome::Stopped(why) => {
+                    if matches!(state, DerivState::Tried) {
+                        state = DerivState::Stopped(why);
                     }
                 }
             }
@@ -3501,7 +3779,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             continue;
         }
         let spec = KnowledgeSpec { corrupt: &no_corrupt, leaks: &[], forward: false };
-        let mut know = build_knowledge(&run, &publics, &spec);
+        let mut know = build_knowledge(&run, &spec);
         let target = run.longterm.get(&owner.name).and_then(|e| e.get(&var.name)).cloned()
             .or_else(|| run.envs[0].get(&owner.name).and_then(|e| e.get(&var.name)).cloned());
         let Some(target) = target else {
@@ -3557,15 +3835,24 @@ pub fn attack<R: RngCore + CryptoRng>(
         settings.sessions,
         if settings.passive { "passive" } else { "active" },
         if settings.passive { 1 } else { 4 + settings.sessions.saturating_sub(1) },
-        explored,
+        menu_explored,
         if exhaustive { "(exhaustive)" } else { "(random sample)" }
     );
-    for ((g, st), r) in proto.goals.iter().zip(&deriv_state).zip(&results) {
-        if let (DerivState::Incomplete(why), None) = (st, r) {
-            notes.push(format!("the derivation search for `{}` was incomplete: {why}", describe(g)));
-        }
-        if let (DerivState::NotApplicable(why), None) = (st, r) {
-            notes.push(format!("derivation search not applied for `{}`: {why}", describe(g)));
+    for (g, st) in proto.goals.iter().zip(&deriv_state) {
+        match st {
+            DerivState::BudgetCut(why) => notes.push(format!(
+                "the best-effort derivation search for `{}` hit a budget: {why}",
+                describe(g)
+            )),
+            DerivState::Stopped(why) => notes.push(format!(
+                "the best-effort derivation search for `{}` stopped early: {why}",
+                describe(g)
+            )),
+            DerivState::NotApplicable(why) => notes.push(format!(
+                "derivation search not applied for `{}`: {why}",
+                describe(g)
+            )),
+            _ => {}
         }
     }
     let results = proto
@@ -3578,20 +3865,15 @@ pub fn attack<R: RngCore + CryptoRng>(
             span: g.span,
             verdict: r.unwrap_or_else(|| {
                 let methods_secrecy = matches!(g.kind, GoalKind::Secrecy { .. }) && secrecy_extra > 0;
-                if let DerivState::NotApplicable(why) = st {
-                    return Verdict::Unknown(format!(
-                        "no attack found; derivation search not applied: {why}; bounded menu search: {menu_bounds}"
-                    ));
-                }
                 if product_cut {
                     return Verdict::Unknown(format!(
                         "no attack found, but the scalar product closure hit its budget ({}): {menu_bounds}",
                         product_bounds()
                     ));
                 }
-                if let DerivState::Incomplete(why) = st {
+                if let DerivState::BudgetCut(why) = st {
                     return Verdict::Unknown(format!(
-                        "no attack found, but the derivation search was incomplete ({why}): {menu_bounds}"
+                        "no attack found, but the best-effort derivation search hit a budget ({why}): {menu_bounds}"
                     ));
                 }
                 if !exhaustive {
@@ -3605,9 +3887,9 @@ pub fn attack<R: RngCore + CryptoRng>(
                         ", plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)",
                     );
                 }
-                if matches!(st, DerivState::Exhausted) {
+                if matches!(st, DerivState::Tried | DerivState::Stopped(_) | DerivState::Found) {
                     bounds.push_str(
-                        ", plus a derivation search over the span of attacker knowledge that was complete for its whitelisted fragment (single verifier, verify-only equalities, degree <= 2 polynomials over Scalar/Point, no hash/inv/Bytes/Str/Bool, no corrupt/leak/passive, one session rewritten at a time)",
+                        ", plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions",
                     );
                 }
                 Verdict::Holds(format!("no attack found within bounds: {bounds}"))
@@ -3617,7 +3899,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     if proto.goals.is_empty() {
         notes.push("no goals declared; add `goal ...;` lines to check something".into());
     }
-    Ok(AttackReport { results, configs: explored, exhaustive, sessions: settings.sessions, notes })
+    Ok(AttackReport { results, configs: menu_explored, exhaustive, sessions: settings.sessions, notes })
 }
 
 
@@ -3842,10 +4124,11 @@ mod tests {
             r.notes
         );
         match verdict(&r, "agreement") {
-            Verdict::Unknown(msg) => {
-                assert!(msg.contains("derivation search not applied"), "{msg}")
+            Verdict::Holds(msg) => {
+                assert!(!msg.contains("complete for its whitelisted fragment"), "{msg}");
+                assert!(!msg.contains("plus a best-effort"), "the search did not run: {msg}");
             }
-            other => panic!("a hashed transcript is out of fragment: {other:?}"),
+            other => panic!("out-of-fragment note keeps the menu HOLDS verdict: {other:?}"),
         }
     }
 
