@@ -653,6 +653,10 @@ impl<'a> Ctx<'a> {
             self.check_knows(role_idx, &knows);
         }
 
+        // Phase 1b ordering: role-level bindings may only reference same-role
+        // bindings / knows imports declared earlier (matches runtime resolution).
+        self.check_role_level_ordering();
+
         // Phase 1c: force all role-level + knows bindings to completion BEFORE
         // steps execute — role-level bindings must only see role-level + knows
         // bindings (NEVER step-local or received bindings).
@@ -671,6 +675,86 @@ impl<'a> Ctx<'a> {
         let ids: Vec<usize> = self.bindings.iter().filter(|b| b.flow.is_none()).map(|b| b.id).collect();
         for id in ids {
             self.ensure_flow(id);
+        }
+    }
+
+    /// Role-level bindings may only reference same-role role-level bindings or
+    /// `knows` imports declared earlier in that role's item list. This matches the
+    /// runtime's per-role declaration order: lazy skeleton registration in Phase
+    /// 1a would otherwise accept same-role forward references that `milkybar run`
+    /// rejects with "circular or unresolved role-level dependency".
+    fn check_role_level_ordering(&mut self) {
+        let mut errors: Vec<(String, Span)> = Vec::new();
+        for role_idx in 0..self.roles.len() {
+            let role_name = self.roles[role_idx].name.clone();
+            let Some(role) = self
+                .proto
+                .roles
+                .iter()
+                .find(|r| r.name.name == role_name)
+            else {
+                continue;
+            };
+            let mut decl_index: HashMap<String, usize> = HashMap::new();
+            for (idx, item) in role.items.iter().enumerate() {
+                match item {
+                    ast::RoleItem::Binding(b) => {
+                        if let Some(&id) = self.roles[role_idx].scope.get(&b.name.name) {
+                            let binding = &self.bindings[id];
+                            if binding.role == role_idx
+                                && binding.synthetic == SyntheticTag::Normal
+                                && binding.span == b.span
+                            {
+                                decl_index.insert(b.name.name.clone(), idx);
+                            }
+                        }
+                    }
+                    ast::RoleItem::Knows(k) => {
+                        if let Some(&id) = self.roles[role_idx].scope.get(&k.var.name) {
+                            let binding = &self.bindings[id];
+                            if binding.role == role_idx
+                                && matches!(binding.synthetic, SyntheticTag::Knows { .. })
+                                && binding.span == k.var.span
+                            {
+                                decl_index.insert(k.var.name.clone(), idx);
+                            }
+                        }
+                    }
+                }
+            }
+            for (idx, item) in role.items.iter().enumerate() {
+                let ast::RoleItem::Binding(b) = item else {
+                    continue;
+                };
+                let Some(&id) = self.roles[role_idx].scope.get(&b.name.name) else {
+                    continue;
+                };
+                let binding = &self.bindings[id];
+                if binding.role != role_idx
+                    || binding.synthetic != SyntheticTag::Normal
+                    || binding.span != b.span
+                {
+                    continue;
+                }
+                let mut idents = Vec::new();
+                collect_expr_idents(&b.value, &mut idents);
+                for (ident_name, ident_span) in idents {
+                    if let Some(&decl_idx) = decl_index.get(&ident_name) {
+                        if decl_idx > idx {
+                            errors.push((
+                                format!(
+                                    "forward reference: role-level binding `{}` uses `{ident_name}` before it is declared in role `{role_name}`; bindings and `knows` imports must be declared before use",
+                                    b.name.name
+                                ),
+                                ident_span,
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        for (message, span) in errors {
+            self.error(message, span);
         }
     }
 
@@ -975,8 +1059,7 @@ impl<'a> Ctx<'a> {
     fn is_bare_random_call(&self, value: &Expr) -> bool {
         matches!(
             &value.kind,
-            ExprKind::Call { callee, args }
-                if callee.name == "random" && args.len() == 1
+            ExprKind::Call { callee, .. } if callee.name == "random"
         )
     }
 
@@ -1330,29 +1413,36 @@ impl<'a> Ctx<'a> {
         }
     }
 
-    /// Recursively collect the binding ids of bindings referenced anywhere in `expr`
-    /// whose stored flow has genuine secret content.
+    /// Recursively collect the binding ids of the concrete `secret` declarations
+    /// that feed any secret-tainted subexpression of `expr`. Aliases and derived
+    /// bindings are traced back to their underlying `secret` bindings.
     fn collect_secret_binding_ids(
-        &mut self,
+        &self,
         expr: &Expr,
         role_idx: usize,
         out: &mut Vec<usize>,
     ) {
+        let mut visited = BTreeSet::new();
+        self.collect_secret_binding_ids_inner(expr, role_idx, out, &mut visited);
+    }
+
+    fn collect_secret_binding_ids_inner(
+        &self,
+        expr: &Expr,
+        role_idx: usize,
+        out: &mut Vec<usize>,
+        visited: &mut BTreeSet<usize>,
+    ) {
         match &expr.kind {
             ExprKind::Ident(name) => {
                 if let Some(&binding_id) = self.roles[role_idx].scope.get(name) {
-                    let binding = &self.bindings[binding_id];
-                    if binding.flow.as_ref().map(|f| f.has_secret_term).unwrap_or(false) {
-                        if !out.contains(&binding_id) {
-                            out.push(binding_id);
-                        }
-                    }
+                    self.collect_secret_origin_ids(binding_id, out, visited);
                 }
             }
             ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => {}
             ExprKind::Qualified { .. } => {}
             ExprKind::Unary { expr, .. } => {
-                self.collect_secret_binding_ids(expr, role_idx, out);
+                self.collect_secret_binding_ids_inner(expr, role_idx, out, visited);
             }
             ExprKind::Binary {
                 op: crate::ast::BinaryOp::Mul,
@@ -1360,25 +1450,98 @@ impl<'a> Ctx<'a> {
                 right,
             } => {
                 // DLog carve-out (`x * G` / `G * x`): the result is Public — secrets
-                // nested inside it are NOT committed by this hash (NEW-2)
-                let left_is_gen = matches!(&left.kind, ExprKind::Ident(n)
-                    if self.group_generator_by_name.contains_key(n));
-                let right_is_gen = matches!(&right.kind, ExprKind::Ident(n)
-                    if self.group_generator_by_name.contains_key(n));
+                // nested inside it are NOT committed by this hash (NEW-2). Detect the
+                // carve-out via the operand's evaluated flow.generator rather than its
+                // identifier name so generator aliases are handled too.
+                let left_is_gen = self.expr_has_generator_flow(left, role_idx);
+                let right_is_gen = self.expr_has_generator_flow(right, role_idx);
                 if !left_is_gen && !right_is_gen {
-                    self.collect_secret_binding_ids(left, role_idx, out);
-                    self.collect_secret_binding_ids(right, role_idx, out);
+                    self.collect_secret_binding_ids_inner(left, role_idx, out, visited);
+                    self.collect_secret_binding_ids_inner(right, role_idx, out, visited);
                 }
             }
             ExprKind::Binary { left, right, .. } => {
-                self.collect_secret_binding_ids(left, role_idx, out);
-                self.collect_secret_binding_ids(right, role_idx, out);
+                self.collect_secret_binding_ids_inner(left, role_idx, out, visited);
+                self.collect_secret_binding_ids_inner(right, role_idx, out, visited);
             }
             ExprKind::Call { args, .. } => {
                 for arg in args {
-                    self.collect_secret_binding_ids(arg, role_idx, out);
+                    self.collect_secret_binding_ids_inner(arg, role_idx, out, visited);
                 }
             }
+        }
+    }
+
+    /// Follow a secret-tainted binding back to its underlying `secret` declaration(s).
+    fn collect_secret_origin_ids(
+        &self,
+        binding_id: usize,
+        out: &mut Vec<usize>,
+        visited: &mut BTreeSet<usize>,
+    ) {
+        if !visited.insert(binding_id) {
+            return;
+        }
+        let binding = &self.bindings[binding_id];
+        let has_secret = binding
+            .flow
+            .as_ref()
+            .map(|f| f.has_secret_term)
+            .unwrap_or(false);
+        if !has_secret {
+            return;
+        }
+        if binding.kind == BindingKind::Secret {
+            if !out.contains(&binding_id) {
+                out.push(binding_id);
+            }
+            return;
+        }
+        match &binding.source {
+            Some(source) => {
+                let role_idx = binding.role;
+                self.collect_secret_binding_ids_inner(&source.value, role_idx, out, visited);
+            }
+            None => {
+                if !out.contains(&binding_id) {
+                    out.push(binding_id);
+                }
+            }
+        }
+    }
+
+    /// `Flow::generator` is only ever carried by an identifier resolving to the
+    /// generator symbol (and `let`/`public` aliases of it); operators and calls
+    /// clear the flag, so checking the resolved identifier's flow mirrors
+    /// `flow.generator.is_some()` for an operand expression.
+    fn expr_has_generator_flow(&self, expr: &Expr, role_idx: usize) -> bool {
+        let ExprKind::Ident(name) = &expr.kind else {
+            return false;
+        };
+        if let Some(&gen_binding) = self.group_generator_by_name.get(name) {
+            return self.bindings[gen_binding]
+                .flow
+                .as_ref()
+                .map(|f| f.generator.is_some())
+                .unwrap_or(false);
+        }
+        match self.roles[role_idx].scope.get(name) {
+            Some(&binding_id) => self.bindings[binding_id]
+                .flow
+                .as_ref()
+                .map(|f| f.generator.is_some())
+                .unwrap_or(false),
+            None => false,
+        }
+    }
+
+    fn mark_revealed(&mut self, binding_id: usize) {
+        self.revealed_secrets.insert(binding_id);
+        let mut origins = Vec::new();
+        let mut visited = BTreeSet::new();
+        self.collect_secret_origin_ids(binding_id, &mut origins, &mut visited);
+        for id in origins {
+            self.revealed_secrets.insert(id);
         }
     }
 
@@ -1651,8 +1814,60 @@ impl<'a> Ctx<'a> {
         }
 
         for v in &s.vars {
+            let sender_binding_id = self.roles[sender_idx].scope.get(&v.name).copied();
+            let receiver_had_binding = self.roles[receiver_idx].scope.contains_key(&v.name);
             self.process_send_var(sender_idx, receiver_idx, s, v);
+            if !receiver_had_binding
+                && !self.roles[receiver_idx].scope.contains_key(&v.name)
+            {
+                // The send failed before registering the receiver binding; register a
+                // poison entry so downstream uses do not cascade `unknown identifier`.
+                self.poison_receiver_binding(
+                    sender_idx,
+                    receiver_idx,
+                    sender_binding_id,
+                    &v.name,
+                    v.span,
+                );
+            }
         }
+    }
+
+    fn poison_receiver_binding(
+        &mut self,
+        sender_idx: usize,
+        receiver_idx: usize,
+        sender_binding_id: Option<usize>,
+        var_name: &str,
+        span: Span,
+    ) {
+        if self.group_generator_by_name.contains_key(var_name)
+            || self.roles[receiver_idx].scope.contains_key(var_name)
+        {
+            return;
+        }
+        let synthetic = match sender_binding_id {
+            Some(source_binding) => SyntheticTag::Received {
+                sender_role: sender_idx,
+                source_binding,
+            },
+            None => SyntheticTag::Normal,
+        };
+        let id = self.bindings.len();
+        self.bindings.push(Binding {
+            id,
+            name: var_name.to_string(),
+            role: receiver_idx,
+            kind: BindingKind::Let,
+            synthetic,
+            flow: Some(Flow::poison()),
+            derived_from_random: false,
+            span,
+            source: None,
+        });
+        self.roles[receiver_idx]
+            .scope
+            .insert(var_name.to_string(), id);
     }
 
     fn process_send_var(
@@ -1693,11 +1908,16 @@ impl<'a> Ctx<'a> {
         // Idempotent re-send
         if self.sent.contains(&(binding_id, receiver_idx)) {
             let prior_reveal = self.send_reveals.get(&(binding_id, receiver_idx)).copied();
-            // Only enforce reveal-mode match when the binding requires reveal (Secret/Nonce)
-            let requires_reveal = self.bindings[binding_id]
-                .flow
+            let flow = self.bindings[binding_id].flow.clone();
+            // Only enforce reveal-mode match when the binding requires reveal
+            // (unmasked Secret/Nonce); masked and Public flows may flip mode.
+            let requires_reveal = flow
                 .as_ref()
-                .map(|f| f.base == BaseLabel::Secret || f.base == BaseLabel::Nonce)
+                .map(|f| {
+                    (f.base == BaseLabel::Secret || f.base == BaseLabel::Nonce)
+                        && f.is_affine_masked().is_none()
+                        && f.is_hash_masked().is_none()
+                })
                 .unwrap_or(false);
             if requires_reveal && prior_reveal.is_some() && prior_reveal != Some(is_reveal) {
                 self.error(
@@ -1708,6 +1928,14 @@ impl<'a> Ctx<'a> {
                     ),
                     v.span,
                 );
+            }
+            if !requires_reveal && is_reveal {
+                let msg = if flow.as_ref().map(|f| f.is_public()).unwrap_or(false) {
+                    "redundant `reveal` of a public value (nothing to reveal)"
+                } else {
+                    "redundant `reveal` of a masked value"
+                };
+                self.warning(msg, v.span);
             }
             return;
         }
@@ -1886,7 +2114,7 @@ impl<'a> Ctx<'a> {
             match self.nonces[nonce_id].clone() {
                 NonceState::Unused => {
                     self.nonces[nonce_id] = NonceState::Revealed;
-                    self.revealed_secrets.insert(binding_id);
+                    self.mark_revealed(binding_id);
                 }
                 NonceState::HashBlinded {
                     commitment_binding,
@@ -1935,7 +2163,7 @@ impl<'a> Ctx<'a> {
                         committed_secrets.clone(),
                     ));
                     self.nonces[nonce_id] = NonceState::Revealed;
-                    self.revealed_secrets.insert(binding_id);
+                    self.mark_revealed(binding_id);
                 }
                 NonceState::LinearlyConsumed { .. } => {
                     self.error(
@@ -1948,7 +2176,7 @@ impl<'a> Ctx<'a> {
                 }
                 NonceState::Revealed => {
                     // idempotent reveal
-                    self.revealed_secrets.insert(binding_id);
+                    self.mark_revealed(binding_id);
                 }
             }
         }
@@ -2050,7 +2278,7 @@ impl<'a> Ctx<'a> {
                 self.nonces[nonce_id] = NonceState::Revealed;
             }
 
-            self.revealed_secrets.insert(binding_id);
+            self.mark_revealed(binding_id);
         }
         else if flow.base == BaseLabel::Error {
             // Poison — already reported
@@ -2079,7 +2307,7 @@ impl<'a> Ctx<'a> {
                     _ => {}
                 }
             }
-            self.revealed_secrets.insert(binding_id);
+            self.mark_revealed(binding_id);
         }
 
         // Register the receiver binding — only on success
@@ -2140,9 +2368,10 @@ impl<'a> Ctx<'a> {
         }
         // Assertions never transmit — suppress the low-entropy DLog advisory inside
         // asserts (NEW-6 / attempt-3 polish)
+        let prev_dlog_warnings_disabled = self.dlog_warnings_disabled;
         self.dlog_warnings_disabled = true;
         let mut flow = self.expr_flow(&assert_stmt.expr, role_idx);
-        self.dlog_warnings_disabled = false;
+        self.dlog_warnings_disabled = prev_dlog_warnings_disabled;
         if self.is_poison(&flow) {
             return;
         }
@@ -2436,6 +2665,7 @@ impl<'a> Ctx<'a> {
     // Verify blocks ----------------------------------------------------------
 
     fn process_verifies(&mut self) {
+        let prev_dlog_warnings_disabled = self.dlog_warnings_disabled;
         self.dlog_warnings_disabled = true;
         let verifies = self.proto.verifies.clone();
         for verify in &verifies {
@@ -2467,7 +2697,7 @@ impl<'a> Ctx<'a> {
                 _ => {} // role unknown — error already emitted
             }
         }
-        self.dlog_warnings_disabled = false;
+        self.dlog_warnings_disabled = prev_dlog_warnings_disabled;
     }
 
     // Diagnostics finish -----------------------------------------------------
@@ -2521,6 +2751,26 @@ fn op_symbol(op: BinaryOp) -> &'static str {
     }
 }
 
+fn collect_expr_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {
+    match &expr.kind {
+        ExprKind::Ident(name) => out.push((name.clone(), expr.span)),
+        ExprKind::Qualified { .. }
+        | ExprKind::Int(_)
+        | ExprKind::String(_)
+        | ExprKind::Bool(_) => {}
+        ExprKind::Unary { expr, .. } => collect_expr_idents(expr, out),
+        ExprKind::Binary { left, right, .. } => {
+            collect_expr_idents(left, out);
+            collect_expr_idents(right, out);
+        }
+        ExprKind::Call { args, .. } => {
+            for arg in args {
+                collect_expr_idents(arg, out);
+            }
+        }
+    }
+}
+
 fn negate_affine(
     affine: &BTreeMap<NonceId, i64>,
     _residue: &BTreeSet<NonceId>,
@@ -2551,11 +2801,6 @@ mod tests {
         let source = std::fs::read_to_string(&path).unwrap();
         let ast = parse_str(&source).unwrap();
         analyze(&ast)
-    }
-
-    fn example_passes(file: &str) -> Vec<String> {
-        let diags = diags_for(file);
-        diags.into_iter().map(|d| d.message).collect()
     }
 
     fn expect_no_errors(file: &str) {
@@ -2913,5 +3158,596 @@ mod tests {
             errors.is_empty(),
             "NEW-5: role-level binding referencing knows import should pass: {errors:?}"
         );
+    }
+
+    #[test]
+    fn advisory1_masked_resend_with_flipped_reveal_mode_is_allowed_and_warns() {
+        let affine_a = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    nonce k = random(Scalar);
+    let m = k + x;
+  }
+  role Bob {}
+  step run {
+    Alice -> Bob: m;
+    reveal Alice -> Bob: m;
+  }
+}"#;
+        let affine_b = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    nonce k = random(Scalar);
+    let m = k + x;
+  }
+  role Bob {}
+  step run {
+    reveal Alice -> Bob: m;
+    Alice -> Bob: m;
+  }
+}"#;
+        let hash_a = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    nonce blind = random(Scalar);
+    let c = hash("t", x, blind);
+  }
+  role Bob {}
+  step run {
+    Alice -> Bob: c;
+    reveal Alice -> Bob: c;
+  }
+}"#;
+        let hash_b = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    nonce blind = random(Scalar);
+    let c = hash("t", x, blind);
+  }
+  role Bob {}
+  step run {
+    reveal Alice -> Bob: c;
+    Alice -> Bob: c;
+  }
+}"#;
+        for (label, src) in [
+            ("affine non-reveal then reveal", affine_a),
+            ("affine reveal then non-reveal", affine_b),
+            ("hash non-reveal then reveal", hash_a),
+            ("hash reveal then non-reveal", hash_b),
+        ] {
+            let diags = analyze(&parse_str(src).unwrap());
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "advisory 1 ({label}): masked re-send must not error: {errors:?}"
+            );
+            assert!(
+                diags.iter().any(|d| {
+                    d.severity == Severity::Warning
+                        && d.message.contains("redundant `reveal` of a masked value")
+                }),
+                "advisory 1 ({label}): expected a redundant masked-reveal warning: {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn advisory1_public_resend_with_reveal_warns_redundant() {
+        let src = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    public X = x * G;
+  }
+  role Bob {}
+  step run {
+    Alice -> Bob: X;
+    reveal Alice -> Bob: X;
+  }
+}"#;
+        let diags = analyze(&parse_str(src).unwrap());
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "advisory 1: Public re-send must not error: {errors:?}"
+        );
+        assert!(
+            diags.iter().any(|d| {
+                d.severity == Severity::Warning
+                    && d.message.contains("redundant `reveal` of a public value")
+            }),
+            "advisory 1: Public re-send with reveal must emit the redundant-reveal warning: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn advisory2_local_verify_preserves_dlog_warning_suppression() {
+        let src = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    public X = x * G;
+  }
+  role Bob {
+    knows Alice.X;
+  }
+  verify Bob {
+    assert X == X;
+  }
+  verify {
+    assert (Alice.x + 1) * G == Alice.X + G;
+  }
+}"#;
+        let diags = analyze(&parse_str(src).unwrap());
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "advisory 2: protocol should have no errors: {errors:?}"
+        );
+        let warnings: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Warning)
+            .collect();
+        assert!(
+            warnings.is_empty(),
+            "advisory 2: local verify must not re-enable DLog warnings for later global verify: {warnings:?}"
+        );
+    }
+
+    #[test]
+    fn advisory3_same_role_forward_references_are_rejected() {
+        let src = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    public X = x * G;
+    secret x = random(Scalar);
+  }
+  role Bob {}
+}"#;
+        let diags = analyze(&parse_str(src).unwrap());
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(
+            errors.iter().any(|d| {
+                d.message.contains("forward reference")
+                    && d.message.contains("before it is declared")
+            }),
+            "advisory 3: forward role-level binding reference must error clearly: {errors:?}"
+        );
+
+        let knows_src = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret a = random(Scalar);
+    public A = a * G;
+  }
+  role Bob {
+    let shared = b * A;
+    knows Alice.A;
+    secret b = random(Scalar);
+  }
+  role Charlie {}
+}"#;
+        let knows_diags = analyze(&parse_str(knows_src).unwrap());
+        let knows_errors: Vec<_> = knows_diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(
+            knows_errors.iter().any(|d| {
+                d.message.contains("forward reference")
+                    && d.message.contains("before it is declared")
+            }),
+            "advisory 3: forward reference to a knows import declared later must error clearly: {knows_errors:?}"
+        );
+    }
+
+    #[test]
+    fn advisory4_alias_committed_secret_tracks_underlying_secret() {
+        let reveal_x = r#"protocol T {
+  role Alice {
+    secret x = random(Scalar);
+    nonce blind = random(Scalar);
+  }
+  role Bob {}
+  step commit {
+    Alice {
+      let y = x;
+      let c = hash("t", y, blind);
+    }
+    Alice -> Bob: c;
+  }
+  step open {
+    reveal Alice -> Bob: x, blind;
+  }
+}"#;
+        let reveal_y = r#"protocol T {
+  role Alice {
+    secret x = random(Scalar);
+    nonce blind = random(Scalar);
+  }
+  role Bob {}
+  step commit {
+    Alice {
+      let y = x;
+      let c = hash("t", y, blind);
+    }
+    Alice -> Bob: c;
+  }
+  step open {
+    reveal Alice -> Bob: y, blind;
+  }
+}"#;
+        for (label, src) in [("reveal x", reveal_x), ("reveal y", reveal_y)] {
+            let diags = analyze(&parse_str(src).unwrap());
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "advisory 4 ({label}): alias commit-reveal should have no errors: {errors:?}"
+            );
+            let warnings: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Warning)
+                .collect();
+            assert!(
+                warnings.is_empty(),
+                "advisory 4 ({label}): revealing the underlying secret (or its alias) must clear the unrevealed-secret warning: {warnings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn advisory4_generator_alias_uses_flow_generator_for_dlog_skip() {
+        for decl in ["public myG = G;", "let myG = G;"] {
+            let src = format!(
+                r#"protocol T {{
+  group G = Ristretto255;
+  role Alice {{
+    secret x = random(Scalar);
+    {decl}
+    secret y = random(Scalar);
+    nonce blind = random(Scalar);
+  }}
+  role Bob {{}}
+  step commit {{
+    Alice {{
+      let c = hash("t", x * myG, y, blind);
+    }}
+    Alice -> Bob: c;
+  }}
+  step open {{
+    reveal Alice -> Bob: y, blind;
+  }}
+}}"#
+            );
+            let diags = analyze(&parse_str(&src).unwrap());
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "advisory 4 ({decl}): protocol should have no errors: {errors:?}"
+            );
+            let warnings: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Warning)
+                .collect();
+            assert!(
+                warnings.is_empty(),
+                "advisory 4 ({decl}): x * myG is a DLog carve-out via an alias, so x is not a committed secret: {warnings:?}"
+            );
+        }
+
+        let negated = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    let ng = -G;
+    secret y = random(Scalar);
+    nonce blind = random(Scalar);
+  }
+  role Bob {}
+  step commit {
+    Alice {
+      let c = hash("t", x * ng, y, blind);
+    }
+    Alice -> Bob: c;
+  }
+  step open {
+    reveal Alice -> Bob: y, blind;
+  }
+}"#;
+        let diags = analyze(&parse_str(negated).unwrap());
+        assert!(
+            diags.iter().any(|d| {
+                d.severity == Severity::Warning
+                    && d.message.contains("blinded alongside secrets")
+            }),
+            "advisory 4: negated generator is not a generator, so x must still be tracked as a committed secret: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn advisory5_random_wrong_arity_reports_arity_error() {
+        for (label, decl) in [
+            ("zero args secret", "secret x = random();"),
+            ("two args let", "let x = random(Scalar, Scalar);"),
+            ("zero args public", "public p = random();"),
+        ] {
+            let src = format!(
+                r#"protocol T {{
+  group G = Ristretto255;
+  role Alice {{
+    {decl}
+  }}
+  role Bob {{}}
+}}"#
+            );
+            let diags = analyze(&parse_str(&src).unwrap());
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(
+                errors.iter().any(|d| {
+                    d.message
+                        .contains("random() takes exactly one argument")
+                }),
+                "advisory 5 ({label}): wrong-arity direct random must report an arity error: {errors:?}"
+            );
+            assert!(
+                !errors
+                    .iter()
+                    .any(|d| d.message.contains("only allowed as the direct RHS")),
+                "advisory 5 ({label}): wrong-arity direct random must not fall through to a placement error: {errors:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn advisory5_failed_send_poisons_receiver_so_verify_has_no_unknown_cascade() {
+        let nonce_reuse = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+  }
+  role Bob {}
+  step boom {
+    Alice {
+      nonce k = random(Scalar);
+      let m1 = k + x;
+      let m2 = k + 2 * x;
+    }
+    Alice -> Bob: m1, m2;
+  }
+  verify Bob {
+    assert m2 == m2;
+  }
+}"#;
+        let secret_reveal = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+  }
+  role Bob {}
+  step boom {
+    Alice -> Bob: x;
+  }
+  verify Bob {
+    assert x == x;
+  }
+}"#;
+        for (label, src, needle, missing) in [
+            (
+                "nonce reuse",
+                nonce_reuse,
+                "already linearly consumed",
+                "m2",
+            ),
+            ("missing reveal", secret_reveal, "cannot be sent without `reveal`", "x"),
+        ] {
+            let diags = analyze(&parse_str(src).unwrap());
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(
+                errors.iter().any(|d| d.message.contains(needle)),
+                "advisory 5 ({label}): expected the original send error: {errors:?}"
+            );
+            assert!(
+                !errors.iter().any(|d| {
+                    d.message
+                        .contains(&format!("unknown identifier `{missing}`"))
+                }),
+                "advisory 5 ({label}): failed send must poison the receiver binding and avoid an unknown-identifier cascade: {errors:?}"
+            );
+        }
+
+        for file in ["bad_nonce_reuse.mb", "goals/bad_nonce_reuse.mb"] {
+            let diags = diags_for(file);
+            assert!(
+                !diags
+                    .iter()
+                    .any(|d| d.message.contains("unknown identifier `s2`")),
+                "advisory 5: {file} must not cascade an unknown identifier for s2: {diags:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn advisory1_secret_resend_still_requires_matching_reveal_mode_and_nonce_stays_consumed() {
+        let secret_src = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+  }
+  role Bob {}
+  step run {
+    reveal Alice -> Bob: x;
+    Alice -> Bob: x;
+  }
+}"#;
+        let diags = analyze(&parse_str(secret_src).unwrap());
+        assert!(
+            diags.iter().any(|d| {
+                d.severity == Severity::Error
+                    && d.message.contains("must use the same reveal mode")
+            }),
+            "advisory 1 guard: unmasked Secret re-sends must still require a matching reveal mode: {diags:?}"
+        );
+
+        let masked_src = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    nonce k = random(Scalar);
+    let m = k + x;
+  }
+  role Bob {}
+  step run {
+    Alice -> Bob: m;
+    reveal Alice -> Bob: m;
+  }
+  step reuse {
+    Alice {
+      let m2 = k + 2 * x;
+    }
+    Alice -> Bob: m2;
+  }
+}"#;
+        let diags = analyze(&parse_str(masked_src).unwrap());
+        assert!(
+            diags.iter().any(|d| {
+                d.severity == Severity::Error
+                    && d.message.contains("already linearly consumed")
+            }),
+            "advisory 1 guard: allowing a masked idempotent re-send must not release the consumed nonce: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn advisory4_partial_reveal_of_derived_commitment_still_warns() {
+        let src = r#"protocol T {
+  group G = Ristretto255;
+  role Alice {
+    secret x = random(Scalar);
+    secret y = random(Scalar);
+    nonce blind = random(Scalar);
+  }
+  role Bob {}
+  step commit {
+    Alice {
+      let z = x + y;
+      let c = hash("t", z, blind);
+    }
+    Alice -> Bob: c;
+  }
+  step open {
+    reveal Alice -> Bob: x, blind;
+  }
+}"#;
+        let diags = analyze(&parse_str(src).unwrap());
+        let errors: Vec<_> = diags
+            .iter()
+            .filter(|d| d.severity == Severity::Error)
+            .collect();
+        assert!(
+            errors.is_empty(),
+            "advisory 4 guard: protocol should have no errors: {errors:?}"
+        );
+        assert!(
+            diags.iter().any(|d| {
+                d.severity == Severity::Warning
+                    && d.message.contains("blinded alongside secrets")
+            }),
+            "advisory 4 guard: revealing x but not y must still warn about unrevealed y: {diags:?}"
+        );
+    }
+
+    #[test]
+    fn every_bad_example_is_still_rejected() {
+        let examples_dir = format!("{}/../../examples", env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        for dir in [examples_dir.clone(), format!("{examples_dir}/goals")] {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if name.starts_with("bad_") && name.ends_with(".mb") {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        assert!(
+            !files.is_empty(),
+            "expected to find bad_*.mb examples under {examples_dir}"
+        );
+        for path in files {
+            let source = std::fs::read_to_string(&path).unwrap();
+            let ast = parse_str(&source)
+                .unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
+            let diags = analyze(&ast);
+            assert!(
+                diags.iter().any(|d| d.severity == Severity::Error),
+                "bad_* example {} must still be rejected: {diags:?}",
+                path.display()
+            );
+        }
+    }
+
+    #[test]
+    fn all_good_examples_have_no_errors() {
+        let examples_dir = format!("{}/../../examples", env!("CARGO_MANIFEST_DIR"));
+        let mut files = Vec::new();
+        for dir in [examples_dir.clone(), format!("{examples_dir}/goals")] {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().into_owned();
+                if name.ends_with(".mb") && !name.starts_with("bad_") {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        assert!(
+            !files.is_empty(),
+            "expected to find good examples under {examples_dir}"
+        );
+        for path in files {
+            let source = std::fs::read_to_string(&path).unwrap();
+            let ast = parse_str(&source)
+                .unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
+            let diags = analyze(&ast);
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(
+                errors.is_empty(),
+                "good example {} must have no errors: {errors:?}",
+                path.display()
+            );
+        }
     }
 }
