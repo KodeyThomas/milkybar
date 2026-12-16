@@ -1,45 +1,37 @@
 # Milkybar
 
-**A language for writing down cryptographic protocols, then attacking them.**
-
-You write a protocol once. Milkybar checks it for design mistakes, runs it over
-real Ristretto255 and SHA-256, and then plays an active network attacker against
-it to see which security goals survive.
+Write a cryptographic protocol down. Milkybar runs it, then attacks it.
 
 ```
-$ milkybar attack examples/goals/schnorr.mb
-protocol Schnorr
-  line 42: secrecy Prover.x                          HOLDS
-  line 43: soundness Verifier accepts => knows Prover.x   HOLDS
-  line 44: agreement Verifier accepts with Prover on {X, R, c, s}   ATTACK
-      Verifier accepted with {...} but no Prover session ran with those values
-        session 0 [commit]  Prover -> Verifier: R  <TAMPERED (+1 / +G)>
-        session 0 [respond] Prover -> Verifier: s  <TAMPERED (+1 / +G)>
-        ...
+$ milkybar attack examples/goals/bad_nonce_reuse.mb
+protocol BadNonceReuse
+  line 40: secrecy Prover.x  ATTACK
+      adversary derives Prover.x: linear combination of {s1, s2}
+      (confirmed against concrete values)
 ```
 
-> **Status: early research tool.** A result of `HOLDS` means *no attack found
-> within the printed bounds*. It is not a security proof. See
-> [What it does not do](#what-it-does-not-do).
+That protocol is a Schnorr proof where the prover answers two challenges with
+the same nonce. Milkybar finds that an eavesdropper can solve for the secret key
+from the two responses, then checks the answer against the real Ristretto255
+values before it reports it.
 
-## Why
+## What you get
 
-Most protocol failures are not broken primitives. They are reused nonces,
-challenges that are not bound to the statement, values that were never
-authenticated, or a secret that leaks through arithmetic nobody checked.
-Whiteboard sketches hide these, and full verification tools are heavy to set up.
-Milkybar sits in between: a small DSL where security intent is part of the
-syntax, with an attacker that searches for what you missed.
+Three commands over the same `.mb` file:
 
-## Three layers
-
-| Layer | Command | What it does |
-|---|---|---|
-| **Static analysis** | `milkybar check` | Types, role knowledge, secret confidentiality, affine nonce hygiene, cancellation detection |
-| **Execution** | `milkybar run` | Plays every role over real Ristretto255 + SHA-256; fault injection (`--tamper`, `--drop`) |
-| **Attack search** | `milkybar attack` | Active multi-session attacker; checks declared goals; reports concrete attacks |
+- **`milkybar check`** reads the protocol and flags design mistakes before
+  anything runs: a secret sent in the clear, a nonce used twice, masks that cancel,
+  a role using a value it never received.
+- **`milkybar run`** plays every role over real Ristretto255 and SHA-256. You can
+  corrupt or drop a message (`--tamper s`, `--drop s`) to see which checks fail.
+- **`milkybar attack`** puts an active attacker on the network, runs several
+  sessions, and tests the goals you declared. When it breaks one, it prints the
+  attack as a transcript.
 
 ## The language
+
+A protocol names its roles, the steps they take, and what each value is allowed
+to do. Here is Schnorr's proof of knowledge, with the goals it must meet:
 
 ```
 protocol Schnorr {
@@ -65,115 +57,86 @@ protocol Schnorr {
 }
 ```
 
-Security intent is first-class syntax:
+- `secret`, `nonce`, `public`, `let` say what a value is for. `knows Role.Var` is
+  something a role was given in advance. `reveal A -> B: v` is an intentional
+  opening.
+- A role **accepts** when every assert in its `verify` block holds.
+- `threat` sets the attacker: number of sessions, active or passive network,
+  which roles are corrupted, which secrets leak.
+- `goal` says what must be true. Today: `secrecy`, `agreement` and `soundness`
+  are checked. `zero_knowledge` and `never { ... }` parse but are not checked yet.
 
-- `secret`, `nonce`, `public`, `let`: what a value is allowed to do
-- `knows Role.Var`: a pre-shared trust assumption
-- `reveal A -> B: v`: an intentional opening
-- `verify Role { assert ... }`: the role's acceptance condition
-- `threat { ... }`: sessions, network mode, corrupted roles, leaked secrets
-- `goal ...`: what the protocol must guarantee
+The grammar is in [SPEC.md](SPEC.md).
 
-Full grammar: [SPEC.md](SPEC.md).
+## What it has found
 
-## Goals
+Run these from the repo root. The first three come from examples in `examples/goals/`.
 
-| Goal | Meaning | Status |
-|---|---|---|
-| `secrecy R.v [forward]` | The attacker cannot derive `v` | Implemented |
-| `agreement V accepts with P on {..} [non_injective]` | Accepting implies a matching peer session | Implemented |
-| `soundness V accepts => knows P.x` | A rewinding extractor recovers `x` | Implemented |
-| `zero_knowledge R.v` | The transcript is simulatable without `v` | Parses, not checked |
-| `never { expr }` | A trace predicate must never hold | Parses, not checked |
+| Protocol | Finding |
+|---|---|
+| `bad_nonce_reuse.mb` | Reusing a nonce across two responses leaks the secret key |
+| `bad_mask_cancel.mb` | Two masks built from one nonce cancel and leak the key |
+| `diffie_hellman.mb` | Unauthenticated Diffie-Hellman falls to an attacker who picks their own public value |
+| `schnorr.mb` | Secrecy and soundness hold. The transcript is malleable: `(R, s)` can become `(R+G, s+1)` and still verify |
+| `unsound_no_challenge.mb` | A "proof" with no challenge has no extractor, so it proves nothing about knowing `x` |
 
-## How the attacker works
+## How it works
 
-Every run is executed twice at once: **symbolically** and **concretely**.
+Each run happens twice at once. **Symbolically**, scalars are polynomials in the
+random values and points are polynomials times `G`. **Concretely**, the same run
+uses real curve points.
 
-- Scalars are polynomials over random atoms. Points are polynomials times `G`.
-  Hashes and inverses are opaque atoms.
-- The attacker controls the network. For each message it can deliver honestly,
-  replay from another session, substitute a value it chose, tamper, or send a
-  zero/identity.
-- **Secrecy** is a linear-algebra question: is the target in the span of
-  everything the attacker has seen?
-- **Every finding is confirmed against the concrete values.** The derivation is
-  applied to the real Ristretto255 scalars and compared with the real secret.
-  The report says so.
-- **Soundness** rewinds the prover (same nonces, new challenge) and tries to
-  extract the witness. For Fiat-Shamir the hash oracle is programmed.
+- *Secrecy* asks whether the target is a linear combination of what the attacker
+  has seen. If it is, the same combination is applied to the real values.
+- *Agreement* looks for a verifier that accepted something no peer session ran.
+  The attacker may replay, tamper, send zero, or deliver any value in the span of
+  what it has seen that makes the verifier's asserts hold.
+- *Soundness* reruns the prover with the same nonces and a new challenge, then
+  tries to extract the witness. Fiat-Shamir hashes are programmed as a random oracle.
 
-## Quick start
+An attack is only reported after it is confirmed on the concrete run.
+
+## Limits
+
+Read these before you trust a result.
+
+- **`HOLDS` is not a proof.** It means no attack was found within the bounds
+  printed under it: sessions, attacker strategies, configurations tried. If a
+  search budget cuts the work short, the result is `UNKNOWN`, never `HOLDS`.
+- The model is a generic group plus a random oracle. It cannot find attacks that
+  break SHA-256 or discrete log.
+- Sessions run one after another. Interleaving inside a session is not modelled.
+- `inv` and hashes are opaque, so identities like `a * inv(a) = 1` are not seen.
+- One group (Ristretto255). No signatures, encryption, MACs or pairings.
+
+## Build
 
 ```
 cargo build --release
-target/release/milkybar check  examples/schnorr.mb
-target/release/milkybar run    examples/schnorr.mb --trace
-target/release/milkybar run    examples/schnorr.mb --tamper s
 target/release/milkybar attack examples/goals/schnorr.mb
 ```
 
-Run the tests with `cargo test` (the attack tests are slow in debug builds;
-use `cargo test --release`).
-
-## Examples
-
-| File | Shows |
-|---|---|
-| `examples/schnorr.mb`, `commit_reveal.mb`, `diffie_hellman.mb` | Correct protocols |
-| `examples/bad_*.mb` | Mistakes the static analyzer rejects |
-| `examples/goals/schnorr.mb` | Secrecy and soundness hold; transcript is malleable |
-| `examples/goals/schnorr_fiat_shamir.mb` | Non-interactive Schnorr |
-| `examples/goals/bad_nonce_reuse.mb` | Nonce reuse leaks the key, found by attack |
-| `examples/goals/bad_mask_cancel.mb` | Cancelling masks leak the key |
-| `examples/goals/diffie_hellman.mb` | Unauthenticated DH falls to an active attacker |
-| `examples/goals/unsound_no_challenge.mb` | A "proof" with no challenge has no extractor |
-
-## What it does not do
-
-- **It does not prove security.** `HOLDS` is bounded: N sessions, a fixed menu
-  of attacker input strategies, and a printed configuration count. Above the
-  search budget it samples and reports `UNKNOWN`.
-- The symbolic model is generic-group plus random-oracle. It cannot find attacks
-  that break SHA-256 or discrete log.
-- `inv` and hashes are opaque, so algebraic identities such as `a * inv(a) = 1`
-  are invisible to the symbolic side.
-- Sessions run in sequence. Interleaving inside a session is not modelled yet.
-- `zero_knowledge` and `never` are parsed but not checked.
-- The only group is Ristretto255, and there are no signatures, encryption, MACs
-  or pairings yet.
+`cargo test --release` runs the test suite. Use release: the attack tests take
+about a minute in a debug build.
 
 ## Layout
 
 ```
 crates/milkybar-core/src/
-  lexer.rs parser.rs ast.rs      front end
-  analyzer.rs                    static analysis (Phase 1)
-  runtime.rs                     execution (Phase 2)
-  attack.rs                      goals and attack search
-crates/milkybar-cli/             the `milkybar` binary
-examples/                        protocols, good and bad
-design/                          analyzer design and audit records
-ADJUDICATION_LOG.md              independent review history
-SPEC.md                          language specification
+  lexer.rs  parser.rs  ast.rs   front end
+  analyzer.rs                   `check`
+  runtime.rs                    `run`
+  attack.rs                     `attack`
+crates/milkybar-cli/            the `milkybar` binary
+examples/                       protocols; examples/goals/ carry goals and threats
+design/, ADJUDICATION_LOG.md    design notes and review records for the analyzer
 ```
 
-## Process
+## Status
 
-The analyzer was built against an adversarial review gate: a design review and
-repeated implementation audits by an independent reviewer, each finding fixed
-with a regression test. The history is in `ADJUDICATION_LOG.md` and `design/`.
-The attack engine goes through the same gate before it is trusted.
+Early research tool. The static analyzer went through an adversarial review
+gate, recorded in `ADJUDICATION_LOG.md`; the attack engine is being put through
+the same one. Next: `zero_knowledge` checking, interleaving inside a session,
+more primitives (signatures, encryption).
 
-## Roadmap
-
-1. Arbitrary attacker terms (any derivable value, not a fixed menu)
-2. Interleaving within sessions
-3. `zero_knowledge` simulator and `never` predicates
-4. Exploit replay against the runtime
-5. Signatures, encryption, MACs; parameterised roles
-6. Cross-checks against ProVerif / Tamarin
-
-## License
-
-MIT
+MIT licensed.
