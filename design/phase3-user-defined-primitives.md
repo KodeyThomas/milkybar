@@ -108,12 +108,13 @@ ty       := "u8" | "u32" | "u64" | ty "[" INT "]"            // fixed-size array
 literal  := ("0x" HEX+ | DIGIT+) ("u8"|"u32"|"u64")?          // optional suffix
 fn_block := "{" local* expr "}"                              // only with `model`
 local    := "let" "mut"? IDENT ":" ty "=" expr ";" | lvalue "=" expr ";"
-          | "for" IDENT "in" INT ".." INT block
+          | "for" IDENT "in" expr ".." expr block          // bounds Public (§2.2)
 arith    := expr "^" expr | expr "&" expr | "~" expr
 builtin  := rotl|rotr|shl|shr (u64,u32)->u64 | len(Bytes)->Scalar
           | byte_at(Bytes,Scalar)->u8 | slice(Bytes,u64,u64)->Bytes
-          | concat | from_hex(String)->Bytes | bytes(String)->Bytes
-          | to_u64_le | from_u64_le | frame(tag: String, args...)->Bytes
+          | concat | repeat(Bytes,Scalar)->Bytes | from_hex(String)->Bytes
+          | bytes(String)->Bytes | to_u64_le | from_u64_le
+          | frame(tag: String, args...)->Bytes
 ```
 
 Decisions:
@@ -125,10 +126,13 @@ Decisions:
   panic. No implicit widening; `u8 as u64` widens, `trunc8(u64)->u8` narrows.
 - **Arrays by value, fixed length, `Scalar` index.** A constant index is folded; an
   out-of-range constant index is a compile error.
-- **`for i in 0..N`, literal bounds only.** Interpreted as a counted loop. No
-  `while`/`break`/`continue`/early return, no data-dependent bounds: loop
-  termination is syntactic, and both the label fixpoint and the interpreter stay
-  trivial.
+- **`for i in 0..N`, where `N` is a literal or an expression whose flow base is
+  `Public`.** A *secret* bound is impossible (§2.2), so the iteration count is
+  public by construction and no search is needed to bound it. The body is
+  interpreted at runtime as a counted loop (Keccak's block count is
+  `(len(msg) + 1 + 135) / 136`, which is exactly this case); no `while`, `break`,
+  `continue` or early return. Static analysis treats the loop by label fixpoint
+  rather than by unrolling, so the iteration count does not affect analysis cost.
 - **Mutation only inside `fn` bodies.** Roles and steps keep the declarative
   `let`-once grammar.
 - **`frame(tag, args...)`** is the framing `runtime::hash_values` already does
@@ -150,7 +154,10 @@ For}` under `FnBody`.
   declassification points remain a modelled one-way symbol and `reveal`.
 - **A secret may not be a loop bound, an array index, or a shift amount.** Each is
   an implicit declassification (out-of-range index or `>64` shift leaks bits) and
-  puts the analysis where it cannot justify itself. Error, with the fix named.
+  puts the analysis where it cannot justify itself. Error, with the fix named. This
+  is also what makes a runtime-evaluated loop bound sound: `nblocks = (len(msg)+136)/136`
+  is `Public` because `len()` is (§2.1), so the iteration *count* is a public value
+  and a variable-length absorption cannot become a covert channel.
 - **A nonce read inside a loop body is a nonce used more than once** ⇒ error, by
   the existing rule replayed per iteration. Loops are otherwise analysed by
   iterate-to-fixpoint over the body (finite lattice, monotone joins, reached in
@@ -208,10 +215,21 @@ becomes `Sym::Scalar(Poly::atom(id))` exactly as `hash_scalar` does at
 `attack.rs:253`. The whole symbolic change for this tier is: dispatch on the spec
 instead of the name.
 
-One consequence must be scheduled: `program_oracle` (`attack.rs:248`) must stop
-testing `name == "hash_scalar"` and test *the call's model is `random_oracle` with
-a `Scalar` output* — otherwise Fiat-Shamir over a user hash has no extractor and
-`soundness` reports a false ATTACK (§8).
+One consequence must be scheduled, and the naive version of it is wrong: it is not
+enough to program calls whose own model is `random_oracle` with a `Scalar` output.
+A challenge is usually *composed* — `try_reduce(keccak256(frame(...)))` is a
+`Bytes`-valued oracle followed by a conversion — and the current
+`program_oracle` (`attack.rs:248`) keys on `name == "hash_scalar"`, which no
+composition satisfies. The rewind would then produce the same challenge twice,
+`s₁ - s₂ = (c₁ - c₂)·x = 0`, and `soundness` would report a false ATTACK.
+
+So the predicate must be defined on **challenge terms**, not on calls: a term is a
+programmable challenge iff its outermost atom is `Scalar`-valued and the chain
+beneath it is a random-oracle result followed by zero or more
+uniformity-preserving conversions (§4: only `try_reduce` and `encode` qualify, and
+`try_reduce` of a ≥ 256-bit oracle output is a random oracle up to a 2^-124 bias).
+`program_oracle` then applies to that outermost atom, which subsumes today's
+`hash_scalar` case exactly.
 
 ### 3.3 Checked vs not
 
@@ -246,7 +264,10 @@ Three limits, because this is where naive conversions go wrong:
 
 - `try_reduce` is uniform over `Scalar` only to within 2^-124 for ≥ 256-bit input.
   Require ≥ 32 bytes (error below), warn below 48, and lint that the argument is
-  rooted in `frame(...)` whose leading component is a one-way symbol.
+  rooted in `frame(...)` whose leading component is a one-way symbol. Uniformity
+  is also what licenses §3.2: `try_reduce` of a ≥ 256-bit random-oracle output
+  **is** a random oracle into `Scalar`, so the composition is programmable; applied
+  to anything else it is only a representation change and is not programmable.
 - **No `Scalar -> Point`, no `decompress`.** Both need a coin toss or a failure
   branch the language cannot express, and a silently-failing `try` is a runtime
   soundness hole.
@@ -369,24 +390,39 @@ nobody declared one-way is a channel.
 
 ### 5.4 The attack engine
 
-`val` is unavailable, so the symbolic side is the whole story. Three rules, all in
-existing code:
+`val` is unavailable, so the symbolic side is the whole story. Four rules — three
+extend existing code, one is new:
 
 1. **Dependencies.** `Ctx::call` interns an atom whose `deps` are the argument
    symbols (`attack.rs:196`); `close_until` marks it known once every dep is
    derivable (`attack.rs:533-543`). Unchanged.
 2. **Normalisation.** Before interning, argument symbols and the resulting atom are
-   normalised by the primitive's oriented rules. `open(k,n,seal(k,n,m))` then
-   normalises to `m` itself, so "send `seal(k,n,m)`, send `k`, send `n`, goal
-   `secrecy m`" correctly reports an ATTACK instead of a false HOLDS. **This is
-   where equations protect soundness in the reporting direction**, and it is why
-   they are worth the complexity.
-3. **`invertible_with`.** When an atom of a symbol declaring it becomes known, arg
+   normalised by the primitive's oriented rules, so `open(k,n,seal(k,n,m))`
+   normalises to `m` when the protocol itself *calls* `open`.
+3. **Constructive destructor closure (new, and the point of the tier).**
+   Normalisation alone is not enough, because the attacker may have to call a
+   destructor the protocol never calls: with `seal(k,n,m)`, `k` and `n` on the
+   wire and no `open` anywhere in the protocol, `close_until` only visits atoms
+   that were interned during simulation (`attack.rs:533` iterates `self.atoms`),
+   so nothing ever *constructs* `open(k,n,seal(k,n,m))` and `secrecy m` reports a
+   false HOLDS. The closure therefore gains a synthesis step: for each equation
+   whose left-hand side is `f`-headed (only those can be destructors — a symbol
+   with no equation adds nothing the deps rule does not already give), and each
+   argument tuple drawn from the current knowledge (arguments restricted to
+   derivable singles — no products, no two-sided search), compute the normal form
+   and add it to the knowledge, repeating to fixpoint. This is the same shape as the existing deps rule, made total over
+   destructors. Its cost is `symbols × |knowledge|^arity × rules`, which is why it
+   is budgeted: `MAX_SYNTH_ARITY = 4`, `MAX_SYNTH_TERMS = 20_000`. A goal whose
+   closure was cut is `UNKNOWN` naming the budget — never `HOLDS`.
+4. **`invertible_with`.** When an atom of a symbol declaring it becomes known, arg
    `i`'s term is added to the knowledge (`Know::add`, `attack.rs:397`) and the
-   closure reruns. The only rule that reveals an input the attacker did not have.
+   closure reruns. The only rule that reveals an input the attacker did not already
+   have. In practice it is subsumed by rule 3 for symbols that also have an
+   inverse equation, and is the honest way to declare an inverse that has none
+   (e.g. `inv`).
 
-Budgets: `MAX_NORMALISE_NODES` and a cap on atoms re-checked per closure round;
-either biting yields `UNKNOWN` for the affected goal, never `HOLDS` — the rule
+Budgets: `MAX_NORMALISE_NODES`, `MAX_SYNTH_TERMS` and the per-round atom cap; any
+of them biting yields `UNKNOWN` for the affected goal, never `HOLDS` — the rule
 MILK-2 established for the product closure, applied here too.
 
 ### 5.5 Not expressible (rejected with that message)
@@ -500,14 +536,21 @@ suppressed.
 ### 7.3 Equation ↔ visibility cross-check (the one strong static check)
 
 An equation and a property describe the same symbol from two sides, so they can be
-checked against each other:
+checked against each other. The check must be on **unconditional** exposure, or it
+rejects the very example it is meant to protect: in
+`open(k,n,seal(k,n,m)) = m` the message *is* recoverable, but only with the key and
+nonce in hand, which is exactly what a cipher should do. So exposure is defined
+relative to the other arguments of the rule's left-hand side:
 
-- If `f` is `one_way` for argument `i`, no equation may have a right-hand side
-  mentioning the variable bound to `i` — otherwise the equation says the output
-  determines `i`, and the property is false.
-- If `f` is `invertible_with(i)` and no equation has an `f`-headed left-hand side,
-  the property is *unjustified*: warn and record it as an unchecked assumption
-  (still allowed — some inverses are assumptions, e.g. `inv`).
+- For a rule whose left-hand side is `g(t₁ … tₙ) → r`: if a variable `v` occurs in
+  `r` and `v` appears as the **whole** of some argument `tⱼ`, the equation says
+  `g`'s output determines that argument, and `g` cannot be `one_way` in position
+  `j`. This is the `tag(k, m) = m` case and it is an error.
+- If `v` occurs only *inside* some `tⱼ`, the recovery is conditional on the rest of
+  `tⱼ`, and no contradiction is claimed. This is the AEAD case and it is allowed.
+- `invertible_with(i)` with no `f`-headed left-hand side anywhere is *unjustified*:
+  warn and record it as an unchecked assumption (still allowed — some inverses are
+  assumptions, e.g. `inv`).
 - Every symbol in an equation must be declared in the same primitive.
 
 This catches the canonical mistake (§8.3) with no search. Lints:
@@ -565,6 +608,9 @@ fn keccak256(msg: Bytes) -> Bytes
              == from_hex("c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"); }
     test { assert keccak256(bytes("abc"))
              == from_hex("4e03657aea45a94fc7d47ba826c8d667c0d1e6e33a64a036ec44f58fa12d6c45"); }
+    // multi-block: three rate blocks, exercises the loop bound and the pad edge.
+    // The expected constant is in the file; it is not reproduced here.
+    test { assert keccak256(repeat(bytes("a"), 200)) == from_hex("…"); }
 
     let mut st: u64[25] = zeros();
     absorb(st, pad01(msg));                 // rate 136, pad10*1 with 0x01
@@ -688,21 +734,31 @@ nonce identity inside a `fn`; `random`-in-fn keeps the direct-RHS rule.
 lines. Files: `token.rs` (types, `^ & ~`, `mut`, `for`, `test`, `model`, `use`, hex),
 `ast.rs`, `parser.rs` (`fn_block`, arrays, indexing, `for`), new `interp.rs`, new
 `prim.rs` (`PrimSpec`, `Model`, `Registry`), `runtime.rs` (registry dispatch,
-`frame`, conversions), `attack.rs` (`Ctx::call` by spec; `program_oracle` by
-model), `analyzer.rs` (bit-op flows, loop fixpoint, secret-as-index/bound errors).
-Tests: `u64` wrap vs Rust reference; rotate bounds; index bounds; label
-propagation through every new op; nonce-in-loop error; Keccak vectors through the
-interpreter; a `xor`-bodied bare `fn` is transparent, not one-way.
+`frame`, conversions), `attack.rs` (`Ctx::call` by spec; `program_oracle` keyed
+on challenge terms per §3.2, including the composed `try_reduce ∘ oracle` chain),
+`analyzer.rs` (bit-op flows, loop fixpoint, secret-as-index/bound errors, Public
+bound check).
+Tests: `u64` wrap vs Rust reference; rotate bounds; index bounds; a secret loop
+bound is rejected and a public one is accepted; label propagation through every new
+op; nonce-in-loop error; Keccak single- and **multi-block** vectors through the
+interpreter (the multi-block one is the only test that exercises the loop bound);
+a `xor`-bodied bare `fn` is transparent, not one-way; the FS extractor still
+recovers `x` when the challenge is `try_reduce(keccak256(...))` (this is the test
+that catches the Bytes-oracle programming gap).
 
 **S3 — `primitive` (abstract), transparent-only.** ~350 lines. Parse
 `symbol`/`property` (equations stored, unused); `flow_apply`; `run` refuses;
 `undeclared-symbol` warning; assumption printing and `--strict`. Gate: nothing
 passing `check` sends a secret-derived value through an undeclared symbol.
 
-**S4 — equations, normalisation, `invertible_with`.** ~450 lines in `attack.rs`.
-Gate: all existing example verdicts unchanged, plus a protocol where an equation is
-*required* to find the leak (`unmask(mask(k,r), r)` with `r` public) flipping from
-HOLDS to ATTACK.
+**S4 — equations, normalisation, constructive destructor closure,
+`invertible_with`.** ~550 lines in `attack.rs`. Gate: all existing example verdicts
+unchanged, plus three protocols — (a) `unmask(mask(k,r), r)` with `r` public, where
+the protocol *calls* `unmask`, flipping HOLDS to ATTACK by normalisation; (b) a
+protocol that sends `seal(k,n,m)`, `k`, `n` and never calls `open`, flipping HOLDS
+to ATTACK only via the synthesis step (§5.4 rule 3) — normalisation alone must fail
+this test, and the failure is the reason the rule exists; (c) a cut-synthesis run
+reporting `UNKNOWN`, never HOLDS.
 
 **S5 — `native` stdlib, re-expression of `hash`/`hash_scalar`/`inv`.** ~300 lines.
 The §6 differential suite is the gate; the hard-coded dispatch is deleted only
@@ -724,11 +780,25 @@ configuration and session, so one hash per session costs ≈ 20 000 × 2 × 30 �
 1. **Memoise by (fn id, argument bytes).** Determinism is enforced (§2.2), so the
    memo is sound, and the hit rate across configurations is high because most
    configurations change only network choices.
-2. **A native fast path for a named, vector-verified `fn`.** If name, arity and
-   test-vector *outputs* match a shipped implementation, the runtime may substitute
-   it, printing `note: executing keccak256 with the native implementation (test
-   vectors match)`. Because the model is separate, this cannot change a verdict —
-   only the wall clock. That is exactly why the separation is worth having.
+2. **A `builtin` implementation, declared, never substituted.** Substituting a
+   native implementation for a Milkybar body on the strength of matching test
+   vectors would be unsound, and the earlier draft of this paragraph was wrong to
+   claim it could only change the wall clock: `attack.rs::simulate` evaluates the
+   verifier's asserts on the **concrete** `Dual::val`, and `check_agreement`
+   compares concrete values, so a different implementation can change acceptance
+   and therefore findings. Vectors are a spot check, not proof. Instead a
+   declaration may say that no body exists in the file:
+
+   ```
+   fn keccak256(msg: Bytes) -> Bytes builtin "keccak256@milkybar-1"
+       model random_oracle(output_bits = 256), collision_resistant
+   ```
+
+   which is honest about what runs: `run` and `attack` print
+   `note: keccak256 is the shipped builtin "keccak256@milkybar-1"; no Milkybar body
+   was executed`, and the assumption line records it. A user who wants the speed
+   and trusts the shipped implementation says so explicitly; nothing is swapped
+   behind a body's back.
 
 Disclosure: exceeding `MAX_INTERP_OPS = 50_000_000` reports the budget rather than
 hanging.
@@ -781,3 +851,21 @@ hanging.
    documenting `*G` + `fn` as the workaround, and scheduling the second formal
    level only when a real scheme demands it — the two-level `Poly` is a genuine
    change and should not ride on this phase.
+
+---
+
+## 12. Revision note
+
+Round-1 review (five findings, all accepted) changed: loop bounds from literal-only
+to Public-valued, because variable-length absorption cannot be a fixed unroll (§2.1;
+multi-block vector added to the gate); challenge programming from "the call's model
+is a Scalar oracle" to a predicate on challenge *terms*, because
+`try_reduce(keccak256(...))` is a composition (§3.2, §4); the deduction rule set
+from "normalisation" to "normalisation plus a bounded constructive destructor
+closure", because the attacker may have to call a destructor the protocol never
+calls (§5.4 rule 3); the equation/visibility cross-check to unconditional exposure
+via bare-argument occurrence, which is what keeps both the `tag(k,m) = m` rejection
+*and* the AEAD decryption equation (§7.3); and the native fast path from
+vector-gated substitution to a declared `builtin` implementation, because
+substitution *can* change findings — asserts and agreement are evaluated on concrete
+values (§9.1).
