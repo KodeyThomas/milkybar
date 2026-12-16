@@ -70,7 +70,7 @@ The grammar is in [SPEC.md](SPEC.md).
 
 ## What it has found
 
-Run these from the repo root. The first three come from examples in `examples/goals/`.
+Every file below is in `examples/goals/`; run them with `milkybar attack`.
 
 | Protocol | Finding |
 |---|---|
