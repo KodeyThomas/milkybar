@@ -129,11 +129,11 @@ fn b3b_a_dependent_basis_row_does_not_mask_the_forgery() {
     assert!(is_attack(only(&r)), "expected the forgery on R and s: {:?}", only(&r));
 }
 
-/// B4: a protocol whose expressions exceed the fragment's degree bound is
-/// refused by the whitelist, and a budget cut inside an in-fragment protocol
-/// also yields UNKNOWN, never HOLDS.
+/// B4: a protocol whose expressions exceed the fragment's degree bound is an
+/// out-of-fragment note; a derivation budget cut inside an in-fragment
+/// protocol is also a note, leaving the menu's HOLDS intact.
 #[test]
-fn b4_a_budget_cut_span_never_reports_holds() {
+fn b4_out_of_fragment_and_budget_cuts_keep_menu_verdict() {
     let r = attack_report(
         r#"protocol TruncatedBasis {
             group G = Ristretto255;
@@ -181,15 +181,15 @@ fn b4_a_budget_cut_span_never_reports_holds() {
          verify Verifier { assert m == p0; } goal agreement Verifier accepts with Prover on { m }; }",
     );
     let r = attack_report(&src);
-    match only(&r) {
-        Verdict::Unknown(msg) => {
-            assert!(
-                msg.contains("too large") || msg.contains("budget") || msg.contains("incomplete"),
-                "a budget-cut in-fragment search must say so: {msg}"
-            );
-        }
-        other => panic!("a budget cut must not become HOLDS: {other:?}"),
+    assert!(is_holds(only(&r)), "BigBasis keeps main's HOLDS verdict: {:?}", only(&r));
+    if let Verdict::Holds(msg) = only(&r) {
+        assert!(msg.contains("plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions"), "{msg}");
     }
+    assert!(
+        r.notes.iter().any(|n| n.contains("hit a budget") && (n.contains("too large") || n.contains("budget"))),
+        "a budget-cut in-fragment search must say so in a note: {:?}",
+        r.notes
+    );
 }
 
 /// B5: a passive network cannot be tampered with, so no derivation is applied.
@@ -292,7 +292,7 @@ fn b8a_unused_bytes_is_out_of_fragment() {
 }
 
 /// B8b: any `Bytes` message anywhere in the protocol puts it out of fragment
-/// by the whitelist; the search says it did not apply, never HOLDS.
+/// by the whitelist; the search is not applied and the note says so.
 #[test]
 fn b8b_a_reachable_bytes_message_is_out_of_fragment() {
     let r = attack_report(
@@ -633,7 +633,7 @@ fn assert_fragment_ok(src: &str, verifier: &str) {
 
 /// R2-B1: a nested hash of a delivered value used to bypass marker_deps and
 /// yield a false HOLDS. The whitelist refuses hashes anywhere, so the search is
-/// not applied and the goal is UNKNOWN.
+/// not applied and a note says why.
 #[test]
 fn r2_b1_nested_hash_is_out_of_fragment() {
     let r = attack_report(
@@ -1464,6 +1464,349 @@ fn r3_degree3_through_knows_is_out_of_fragment() {
     assert_out_of_fragment(&r, &["degree above 2"]);
     assert!(is_holds(only(&r)), "{:?}", only(&r));
     assert_no_complete_claim(&r);
+}
+
+
+
+// ---------------------------------------------------------------------------
+// Round-4 review regressions (R4-B1..R4-B3 + aborted-sender delivery)
+// ---------------------------------------------------------------------------
+
+/// R4-B1: target-session injective confirmation must reject an uncontested
+/// session when others conflict, and accept targets that are part of the
+/// conflict (including a 2-session [[0],[0]] replay).
+#[test]
+fn r4_b1_injective_target_confirmation_branches() {
+    let src = r#"protocol InjectiveFalseConfirm3Sess {
+        group G = Ristretto255;
+        role Prover {}
+        role Verifier {}
+        step s1 { Verifier { let c = 0; } Verifier -> Prover: c; }
+        step s2 { Prover { let tag = c; let m = c; } Prover -> Verifier: m; }
+        step s3 { Verifier { let tag = 1 - m; } }
+        verify Verifier { assert 1 == 1; }
+        threat { sessions Prover = 3, Verifier = 3; }
+        goal agreement Verifier accepts with Prover on { tag };
+    }"#;
+    let proto = crate::parser::parse_str(src).expect("parse");
+    let mut rng = OsRng;
+    let nslots = send_slots(&proto).len();
+    let mut config = vec![Opt::Honest; nslots * 3];
+    let d1 = Deriv {
+        point: false,
+        terms: vec![
+            DerivTerm { atom: DAtom::Base, coef: Scalar::ONE },
+            DerivTerm { atom: DAtom::One, coef: Scalar::ONE },
+        ],
+        text: "c' = c + 1".into(),
+    };
+    config[0] = Opt::Derived(d1);
+    let run = simulate(&proto, &mut rng, 3, &config, None, None).expect("run");
+    for s in 0..3 {
+        assert!(run.accepted[s].contains("Verifier"), "session {s} accepts");
+    }
+    let vars = vec!["tag".to_string()];
+    // adj = [[1,2],[0],[0]]: target 0 has uncontested matches, not a violator.
+    assert!(
+        !agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 0),
+        "session 0 matches Prover(1,2) and is not part of the injectivity conflict"
+    );
+    assert!(agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 1));
+    assert!(agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 2));
+
+    let r = attack_report(src);
+    assert!(is_attack(only(&r)));
+    if let Verdict::Attack { derivation, .. } = only(&r) {
+        assert!(
+            !derivation.iter().any(|d| d == "c' = c + 1"),
+            "c' = c + 1 is not a target-confirmed forgery on session 0: {derivation:?}"
+        );
+    }
+
+    // Direct injective-conflict branch: two verifier sessions both matching
+    // only Prover(0) => [[0],[0]]. Removing either leaves [[0]] with the same
+    // maximum matching size, so both targets are part of the conflict.
+    let conflict_src = r#"protocol InjectiveConflictDirect {
+        group G = Ristretto255;
+        role Prover { secret x = random(Scalar); public X = x * G; }
+        role Verifier { knows Prover.X; }
+        step s1 { Prover { let tag = random(Scalar); } Prover -> Verifier: tag; }
+        verify Verifier { assert 1 == 1; }
+        threat { sessions Prover = 2, Verifier = 2; }
+        goal agreement Verifier accepts with Prover on { tag };
+    }"#;
+    let proto = crate::parser::parse_str(conflict_src).expect("parse");
+    let mut run = simulate(&proto, &mut rng, 2, &[], None, None).expect("run");
+    let p0_tag = run.envs[0]["Prover"]["tag"].clone();
+    for s in 0..2 {
+        assert!(run.accepted[s].contains("Verifier"));
+        run.envs[s].get_mut("Verifier").expect("verifier env").insert("tag".into(), p0_tag.clone());
+    }
+    assert!(agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 0));
+    assert!(agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 1));
+}
+
+/// R4-B2: a `knows` import that overwrites an earlier role-level `public`
+/// binding must clear the public bit; otherwise another role's secret leaks.
+#[test]
+fn r4_b2_knows_shadowing_does_not_leak_secrets() {
+    let src = r#"protocol KnowsShadowsPublicValidCheck {
+        group G = Ristretto255;
+        role Prover { secret x = random(Scalar); public X = x * G; }
+        role Helper {
+            public x = random(Scalar);
+            knows Prover.x;
+        }
+        role Verifier { knows Prover.X; }
+        step s1 { Prover { let m = random(Scalar); } Prover -> Verifier: m; }
+        verify Verifier { assert m * G == X; }
+        goal agreement Verifier accepts with Prover on { m };
+    }"#;
+    let proto = crate::parser::parse_str(src).expect("parse");
+    let mut rng = OsRng;
+    let run = simulate(&proto, &mut rng, 1, &[], None, None).expect("run");
+    assert!(
+        !run.role_publics.get("Helper").is_some_and(|s| s.contains("x")),
+        "knows must clear the earlier public binding: {:?}",
+        run.role_publics
+    );
+    assert!(
+        !run.session_publics[0].get("Helper").is_some_and(|s| s.contains("x")),
+        "session public set must clear knows shadow too: {:?}",
+        run.session_publics
+    );
+    let r = attack_report(src);
+    assert!(!r.has_attack(), "the knows-shadowed public must not leak Prover.x: {:?}", only(&r));
+    assert!(is_holds(only(&r)));
+
+    let r = attack_report(
+        r#"protocol KnowsShadowsPublicSecrecy {
+            group G = Ristretto255;
+            role Alice { secret x = random(Scalar); public X = x * G; }
+            role Bob {
+                public x = random(Scalar);
+                knows Alice.x;
+            }
+            step s1 { Alice { let y = random(Scalar); } Alice -> Bob: y; }
+            goal secrecy Alice.x;
+        }"#,
+    );
+    assert!(!r.has_attack(), "Bob.x must not leak Alice.x into secrecy knowledge: {:?}", only(&r));
+    assert!(is_holds(only(&r)));
+}
+
+/// R4-B3: a best-effort derivation budget cut is a note, never a weaker
+/// verdict than the exhaustive menu's HOLDS; replay and basis caps and the
+/// non-budget/budget priority are all covered.
+#[test]
+fn r4_b3_budget_cuts_are_notes_and_do_not_weaken_main() {
+    let r = attack_report(
+        r#"protocol ReplayBudgetWeakerThanMain {
+            group G = Ristretto255;
+            role Prover { public p = random(Scalar); }
+            role Verifier { knows Prover.p; }
+            step s1 { Prover { let a = random(Scalar); } Prover -> Verifier: a; }
+            verify Verifier { assert a == a; }
+            goal agreement Verifier accepts with Prover on { p };
+        }"#,
+    );
+    assert!(is_holds(only(&r)), "ReplayBudget must match main's HOLDS: {:?}", only(&r));
+    if let Verdict::Holds(msg) = only(&r) {
+        assert!(msg.contains("plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions"), "{msg}");
+    }
+    assert!(
+        r.notes.iter().any(|n| n.contains("hit a budget") && n.contains("replay budget")),
+        "replay budget cut must be a note: {:?}",
+        r.notes
+    );
+
+    let r = attack_report(
+        r#"protocol PointBasisBudgetWeakerThanMain {
+            group G = Ristretto255;
+            role Params {
+                public p0 = random(Scalar); public p1 = random(Scalar);
+                public p2 = random(Scalar); public p3 = random(Scalar);
+                public p4 = random(Scalar);
+                public Q0 = random(Scalar) * G; public Q1 = random(Scalar) * G;
+                public Q2 = random(Scalar) * G; public Q3 = random(Scalar) * G;
+                public Q4 = random(Scalar) * G; public Q5 = random(Scalar) * G;
+            }
+            role Prover { knows Params.Q0; }
+            role Verifier { knows Params.Q0; }
+            step s1 { Prover { let m = Q0; } Prover -> Verifier: m; }
+            verify Verifier { assert m == Q0; }
+            goal agreement Verifier accepts with Prover on { m };
+        }"#,
+    );
+    assert!(is_holds(only(&r)), "PointBasis must match main's HOLDS: {:?}", only(&r));
+    assert!(
+        r.notes.iter().any(|n| n.contains("hit a budget") && n.contains("too large")),
+        "point span budget cut must be a note: {:?}",
+        r.notes
+    );
+
+    let r = attack_report(
+        r#"protocol BudgetCutSwallowedByNonBudget {
+            group G = Ristretto255;
+            role Params { public p0 = random(Scalar); public p1 = random(Scalar); public p2 = random(Scalar); }
+            role Prover { secret x = random(Scalar); knows Params.p0; }
+            role Verifier { knows Prover.x; knows Params.p0; }
+            step chall { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+            step resp  { Prover { let e0 = random(Scalar); let s = c * x; } Prover -> Verifier: s, e0; }
+            verify Verifier { assert s == c * x; }
+            goal agreement Verifier accepts with Prover on { c, s };
+        }"#,
+    );
+    assert!(is_holds(only(&r)), "menu verdict stands after budget cut: {:?}", only(&r));
+    assert!(
+        r.notes.iter().any(|n| n.contains("hit a budget") && n.contains("replay budget")),
+        "a budget cut after a non-budget restriction must not be swallowed: {:?}",
+        r.notes
+    );
+}
+
+/// Engine bug: when the nominal sender aborted, honest delivery is skipped but
+/// attacker deliveries (here a cross-session replay) must still reach the
+/// recipient. reflection_symmetric.mb (sessions=2) becomes an ATTACK.
+#[test]
+fn r4_aborted_sender_still_delivers_attacker_values() {
+    let src = r#"// Ground truth (derived by hand):
+//   Symmetric challenge-response built on a shared key K derived from static-static DH
+//   (K_a = Hscalar("sym-key", a*B) = K_b = Hscalar("sym-key", b*A)). Bob authenticates
+//   Alice by checking rA == H("auth", cA, K_b); the tag function is symmetric (no role,
+//   sender, or direction binding) and Alice's own response rA is the same value as Bob's
+//   response rB = H("auth", cA, K_b).
+//   secrecy Alice.a / Bob.b / Alice.K_a: HOLDS; static secrets and shared key stay
+//     unrecoverable from points and hashes.
+//   agreement Bob accepts with Alice on {cA, rA}: ground truth ATTACK. In a Dolev-Yao
+//     attacker model an attacker can run a session with Bob as Alice: send challenge cA,
+//     receive Bob's own rB = H("auth", cA, K), and reflect rB back as rA; Bob accepts
+//     without Alice participating and without knowing K. The symmetric tag fails to bind
+//     sender/role.
+//   Milkybar engine verdict is HOLDS, classified (a) engine false HOLDS (worst), for two
+//     independent reasons that stay inside the declared sessions=2 active model:
+//     (1) Sequential injective-agreement replay: session 0 runs honestly and Bob accepts
+//     {cA_0, rA_0}. In session 1 Alice draws fresh cA_1, the attacker replays cA_0 to Bob
+//     (Opt::Replay(0)); Bob replies rB_1 = rB_0, Alice's assert fails so Alice aborts, and
+//     the attacker replays rA_0 (Opt::Replay(0)) to Bob, who accepts {cA_0, rA_0} a second
+//     time although only Alice session 0 ran with those values, violating injective
+//     agreement. The configuration [Honest,Honest,Honest,Replay(0),Honest,Replay(0)] is
+//     in the enumerated 8000, but attack.rs simulate() checks
+//     `if aborted.contains(&sd.from.name) { continue; }` BEFORE applying delivery, so it
+//     drops the replayed rA_0 delivery because nominal sender Alice aborted: an engine
+//     bug in attack.rs, not a model limit (agy verified in a temp copy that allowing
+//     delivery reports ATTACK).
+//     (2) Single-session cross-slot reflection (same gap as blinding_inv.mb): deliver
+//     cA' != cA (e.g. 0 or cA + 1) to Bob; Bob outputs rB = H("auth", cA', K_b); Alice
+//     aborts because her own cA differs, and the attacker reflects Bob's already-sent rB
+//     into the Alice->Bob rA slot; verify Bob passes on {cA', rB} while Alice held cA != cA'.
+//     The engine's per-wire options cannot copy a cross-wire observed value into rA, and
+//     the abort check at attack.rs:811 also skips delivering rA once nominal sender Alice
+//     aborts.
+// Expected milkybar on current main: check accepts (2 warnings); secrecy HOLDS (x3),
+//   agreement HOLDS (mismatch with ground truth ATTACK, classified (a) in RESULTS.md).
+protocol ReflectionSymmetric {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+        knows Alice.A;
+    }
+
+    step key {
+        Alice { let K_a = hash_scalar("sym-key", a * B); }
+        Bob { let K_b = hash_scalar("sym-key", b * A); }
+    }
+
+    step challenge {
+        Alice { let cA = random(Scalar); }
+        Alice -> Bob: cA;
+    }
+
+    step respond {
+        Bob { let rB = hash("auth", cA, K_b); }
+        reveal Bob -> Alice: rB;
+    }
+
+    step confirm {
+        Alice {
+            assert rB == hash("auth", cA, K_a);
+            let rA = hash("auth", cA, K_a);
+        }
+        reveal Alice -> Bob: rA;
+    }
+
+    verify Alice {
+        assert rB == hash("auth", cA, K_a);
+    }
+
+    verify Bob {
+        assert rA == hash("auth", cA, K_b);
+    }
+
+    threat { sessions Alice = 2, Bob = 2; network active; }
+
+    goal secrecy Alice.a;
+    goal secrecy Bob.b;
+    goal secrecy Alice.K_a;
+    goal agreement Bob accepts with Alice on { cA, rA };
+}
+"#;
+    let r = attack_report(src);
+    assert_eq!(r.sessions, 2);
+    let goal = r.results.iter().find(|res| res.goal.starts_with("agreement Bob")).expect("agreement goal");
+    assert!(
+        matches!(goal.verdict, Verdict::Attack { .. }),
+        "reflection_symmetric must report ATTACK once aborted-sender deliveries work: {:?}",
+        goal.verdict
+    );
+}
+
+/// Advisory: 28 squarings of a known wire scalar must not hang `Know::reduce`.
+#[test]
+fn r4_advisory_reduce_uses_binary_exponentiation() {
+    let mut src = String::from(
+        "protocol KnowReduceSquaringHang28 { group G = Ristretto255; role Prover {} role Verifier {} \
+         step s1 { Prover { let a = random(Scalar); } Prover -> Verifier: a; } \
+         step s2 { Verifier {",
+    );
+    let mut prev = String::from("a");
+    for i in 1..=28 {
+        src.push_str(&format!(" let a{i} = {prev} * {prev};"));
+        prev = format!("a{i}");
+    }
+    src.push_str(
+        " } } verify Verifier { assert a28 == a28; } goal secrecy Verifier.a28; }",
+    );
+    let start = std::time::Instant::now();
+    let _ = attack_report(&src);
+    assert!(start.elapsed().as_secs() < 2, "Know::reduce must use fast exponentiation");
+}
+
+/// Advisory: receipts name the declared generator, not a hardcoded `G`.
+#[test]
+fn r4_advisory_receipt_uses_declared_generator_name() {
+    let r = attack_report(
+        r#"protocol NonGGroupWithGenInDeriv {
+            group H = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * H; }
+            role Verifier { knows Prover.X; }
+            step s1 { Prover { let R = random(Scalar) * H; } Prover -> Verifier: R; }
+            verify Verifier { assert R == X + H; }
+            goal agreement Verifier accepts with Prover on { R };
+        }"#,
+    );
+    let Verdict::Attack { derivation, .. } = only(&r) else { panic!("expected attack: {:?}", only(&r)) };
+    let joined = derivation.join(", ");
+    assert!(joined.contains('H'), "the declared generator H must be named: {joined}");
+    assert!(!joined.contains('G'), "no hardcoded G: {joined}");
 }
 
 /// Sanity: a protocol that satisfies the whitelist is accepted by it.
