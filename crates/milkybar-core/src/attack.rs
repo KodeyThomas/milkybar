@@ -81,6 +81,10 @@ impl Poly {
         }
         r
     }
+
+    fn scale(&self, k: &Scalar) -> Poly {
+        Poly(self.0.iter().map(|(m, c)| (m.clone(), c * k)).collect())
+    }
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -119,6 +123,13 @@ struct Ctx<'a, R: RngCore + CryptoRng> {
     generators: BTreeSet<String>,
     label: String,
     program_oracle: bool,
+    /// Atoms standing for a delivered value the derivation search is solving
+    /// for. They mark the unknowns in the verifier's acceptance condition.
+    markers: BTreeSet<usize>,
+    /// Opaque atoms (hashes, inverses) whose inputs involve a marker. An
+    /// acceptance condition that mixes these with markers is not linear in the
+    /// attacker's choices, so the search refuses to treat it as solvable.
+    marker_deps: BTreeSet<usize>,
 }
 
 impl<R: RngCore + CryptoRng> Ctx<'_, R> {
@@ -252,6 +263,120 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                 let id = self.intern(to_scalar, tag, syms, val.clone());
                 let sym = if to_scalar { Sym::Scalar(Poly::atom(id)) } else { Sym::Bytes(id) };
                 Ok(Dual { sym, val })
+            }
+            other => Err(Ev::Fatal(format!("unknown function `{other}`"))),
+        }
+    }
+
+    /// A delivered value the derivation search is free to choose.
+    fn marker(&mut self, point: bool, slot: usize) -> (Dual, usize) {
+        let s = Scalar::random(self.rng);
+        let id = self.new_atom(format!("derived#{slot}"), Value::Scalar(s), false);
+        self.markers.insert(id);
+        let dual = if point {
+            Dual { sym: Sym::Point(Poly::atom(id)), val: Value::Point(s * RISTRETTO_BASEPOINT_POINT) }
+        } else {
+            Dual { sym: Sym::Scalar(Poly::atom(id)), val: Value::Scalar(s) }
+        };
+        (dual, id)
+    }
+
+    fn sym_has_marker(&self, s: &Sym) -> bool {
+        match s {
+            Sym::Scalar(p) | Sym::Point(p) => p.0.keys().any(|m| {
+                m.0.iter().any(|(a, _)| self.markers.contains(a) || self.marker_deps.contains(a))
+            }),
+            _ => false,
+        }
+    }
+
+    fn intern_sym(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>) -> usize {
+        let dependent = syms.iter().any(|s| self.sym_has_marker(s));
+        let placeholder = if to_scalar { Value::Scalar(Scalar::ZERO) } else { Value::Bytes(Vec::new()) };
+        let id = self.intern(to_scalar, tag, syms, placeholder);
+        if dependent {
+            self.marker_deps.insert(id);
+        }
+        id
+    }
+
+    /// Symbolic-only evaluation: the same algebra as `eval`, but it never needs
+    /// concrete values, so unknown delivered values can flow through it.
+    fn eval_sym(&mut self, env: &Env, e: &Expr) -> Result<Sym, Ev> {
+        match &e.kind {
+            ExprKind::Ident(n) => {
+                if let Some(d) = env.get(n) {
+                    Ok(d.sym.clone())
+                } else if self.generators.contains(n) {
+                    Ok(Sym::Point(Poly::constant(Scalar::ONE)))
+                } else {
+                    Err(Ev::Unbound)
+                }
+            }
+            ExprKind::Qualified { .. } => Err(Ev::Fatal("qualified reference in local scope".into())),
+            ExprKind::Int(n) => Ok(Sym::Scalar(Poly::constant(Scalar::from(*n)))),
+            ExprKind::String(s) => Ok(Sym::Str(s.clone())),
+            ExprKind::Bool(_) => Ok(Sym::Bool),
+            ExprKind::Unary { expr, .. } => match self.eval_sym(env, expr)? {
+                Sym::Scalar(p) => Ok(Sym::Scalar(p.neg())),
+                Sym::Point(p) => Ok(Sym::Point(p.neg())),
+                _ => Err(Ev::Fatal("cannot negate".into())),
+            },
+            ExprKind::Binary { op, left, right } => {
+                let l = self.eval_sym(env, left)?;
+                let r = self.eval_sym(env, right)?;
+                match (op, &l, &r) {
+                    (BinaryOp::Add, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(a.add(b))),
+                    (BinaryOp::Add, Sym::Point(a), Sym::Point(b)) => Ok(Sym::Point(a.add(b))),
+                    (BinaryOp::Sub, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(a.sub(b))),
+                    (BinaryOp::Sub, Sym::Point(a), Sym::Point(b)) => Ok(Sym::Point(a.sub(b))),
+                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(a.mul(b))),
+                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Point(b))
+                    | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => Ok(Sym::Point(a.mul(b))),
+                    (BinaryOp::Eq | BinaryOp::Neq, _, _) => Ok(Sym::Bool),
+                    _ => Err(Ev::Fatal("ill-typed expression".into())),
+                }
+            }
+            ExprKind::Call { callee, args } => self.call_sym(env, callee, args),
+        }
+    }
+
+    fn call_sym(&mut self, env: &Env, callee: &Ident, args: &[Expr]) -> Result<Sym, Ev> {
+        match callee.name.as_str() {
+            "random" => match args {
+                [Expr { kind: ExprKind::Ident(t), .. }] if t == "Scalar" => {
+                    let label = self.label.clone();
+                    Ok(self.fresh_scalar(label, false).sym)
+                }
+                [Expr { kind: ExprKind::Ident(t), .. }] if t == "Bytes" => {
+                    let mut b = vec![0u8; 32];
+                    self.rng.fill_bytes(&mut b);
+                    let label = self.label.clone();
+                    Ok(self.fresh_bytes(label, false, b).sym)
+                }
+                _ => Err(Ev::Fatal("random expects Scalar or Bytes".into())),
+            },
+            "inv" => match self.eval_sym(env, &args[0])? {
+                Sym::Scalar(p) => {
+                    let id = self.intern_sym(true, "\0inv", vec![Sym::Scalar(p)]);
+                    Ok(Sym::Scalar(Poly::atom(id)))
+                }
+                _ => Err(Ev::Fatal("inv of a non-scalar".into())),
+            },
+            name @ ("hash" | "hash_scalar") => {
+                let Some(first) = args.first() else {
+                    return Err(Ev::Fatal("hash expects a string tag".into()));
+                };
+                let Sym::Str(tag) = self.eval_sym(env, first)? else {
+                    return Err(Ev::Fatal("hash expects a string tag".into()));
+                };
+                let mut syms = Vec::new();
+                for a in &args[1..] {
+                    syms.push(self.eval_sym(env, a)?);
+                }
+                let to_scalar = name == "hash_scalar";
+                let id = self.intern_sym(to_scalar, &tag, syms);
+                Ok(if to_scalar { Sym::Scalar(Poly::atom(id)) } else { Sym::Bytes(id) })
             }
             other => Err(Ev::Fatal(format!("unknown function `{other}`"))),
         }
@@ -602,13 +727,122 @@ impl<'a> Know<'a> {
 // Multi-session simulation with an active attacker on the network
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+// ---------------------------------------------------------------------------
+// The attacker's derivations: a delivered value is described as a combination
+// of things it has already seen, so it can be replayed in a later run and
+// printed for a human reader.
+// ---------------------------------------------------------------------------
+
+/// Where a term of a derivation comes from. Both variants resolve to a value
+/// that exists in any run of the same protocol at the same point.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ItemPath {
+    Wire { session: usize, step: String, from: String, var: String, sent: bool },
+    Public { role: String, var: String },
+}
+
+#[derive(Clone, Debug)]
+enum DAtom {
+    /// The scalar or point constant 1 / G.
+    One,
+    Gen,
+    /// The honest value of the message being rewritten (what the sender put on
+    /// the wire before the attacker touched it).
+    Base,
+    Item(ItemPath),
+    /// Product of two seen scalars, or a seen scalar times a seen point.
+    Prod(ItemPath, ItemPath),
+}
+
+#[derive(Clone, Debug)]
+struct DerivTerm {
+    atom: DAtom,
+    coef: Scalar,
+}
+
+#[derive(Clone, Debug)]
+struct Deriv {
+    point: bool,
+    terms: Vec<DerivTerm>,
+    /// The derivation rendered as `R' = R + 1*G` when it was found.
+    text: String,
+}
+
+fn small_coef(s: &Scalar) -> Option<i64> {
+    for i in 0..=32u64 {
+        let v = Scalar::from(i);
+        if v == *s {
+            return Some(i as i64);
+        }
+        if -v == *s {
+            return Some(-(i as i64));
+        }
+    }
+    None
+}
+
+impl DAtom {
+    fn name(&self, items: &[(ItemPath, String)], base: &str) -> String {
+        match self {
+            DAtom::One => "1".into(),
+            DAtom::Gen => "G".into(),
+            DAtom::Base => base.to_string(),
+            DAtom::Item(p) => items.iter().find(|(q, _)| q == p).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into()),
+            DAtom::Prod(a, b) => {
+                let na = items.iter().find(|(q, _)| q == a).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into());
+                let nb = items.iter().find(|(q, _)| q == b).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into());
+                format!("{na}*{nb}")
+            }
+        }
+    }
+}
+
+/// `R' = R + 1*G`, `s' = s + 1`, ... — the attacker's receipt. Coefficients the
+/// search produced are printed as small integers where they are ones, and as a
+/// raw scalar otherwise.
+fn render_deriv(var: &str, terms: &[DerivTerm], items: &[(ItemPath, String)]) -> String {
+    let base = var;
+    let mut out = String::new();
+    for (i, t) in terms.iter().enumerate() {
+        let base = t.atom.name(items, base);
+        let small = small_coef(&t.coef);
+        let (sign, body) = match (small, &t.atom) {
+            (Some(n), _) if n < 0 => ("-", match -n {
+                1 => base,
+                m => format!("{m}*{base}"),
+            }),
+            (Some(m), DAtom::One) => ("+", m.to_string()),
+            (Some(1), _) => ("+", base),
+            (Some(m), _) => ("+", format!("{m}*{base}")),
+            (None, _) => ("+", format!("({:?})*{base}", t.coef)),
+        };
+        if i == 0 {
+            if sign == "-" {
+                out.push('-');
+            }
+            out.push_str(&body);
+        } else {
+            out.push_str(if sign == "-" { " - " } else { " + " });
+            out.push_str(&body);
+        }
+    }
+    format!("{var}' = {out}")
+}
+
+impl Deriv {
+    fn describe(&self) -> String {
+        self.text.clone()
+    }
+}
+
+#[derive(Clone, Debug)]
 enum Opt {
     Honest,
     Replay(usize),
     Chosen,
     Offset,
     Identity,
+    Derived(Deriv),
 }
 
 impl Opt {
@@ -619,12 +853,14 @@ impl Opt {
             Opt::Chosen => "ATTACKER-CHOSEN value".into(),
             Opt::Offset => "TAMPERED (+1 / +G)".into(),
             Opt::Identity => "ATTACKER-CHOSEN zero/identity".into(),
+            Opt::Derived(d) => format!("DERIVED {}", d.describe()),
         }
     }
 }
 
 struct Wire {
     session: usize,
+    slot_index: usize,
     step: String,
     from: String,
     to: String,
@@ -648,6 +884,7 @@ struct RunData<'a, R: RngCore + CryptoRng> {
     envs: Vec<BTreeMap<String, Env>>,
     wires: Vec<Wire>,
     accepted: Vec<BTreeSet<String>>,
+    solve: Option<SolveTrace>,
 }
 
 fn is_random_call(e: &Expr) -> bool {
@@ -680,12 +917,31 @@ fn options_for(session: usize, passive: bool) -> Vec<Opt> {
     o
 }
 
+/// Requests that the deliveries into one role's session be replaced by unknowns,
+/// so the verifier's acceptance condition can be solved for them.
+struct MarkerPlan {
+    session: usize,
+    to: String,
+}
+
+/// What a marker run leaves behind: the acceptance condition as polynomials in
+/// the unknowns (`asserts`), typed per delivery slot.
+struct SolveTrace {
+    asserts: Vec<Poly>,
+    algebraic: bool,
+    /// (global slot index, is-point) for each unknown, in delivery order.
+    slots: Vec<(usize, bool)>,
+    /// Marker atom standing for each unknown, in the same order.
+    markers: Vec<usize>,
+}
+
 fn simulate<'a, R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &'a mut R,
     sessions: usize,
     config: &[Opt],
     rewind: Option<&str>,
+    markers: Option<&MarkerPlan>,
 ) -> Result<RunData<'a, R>, String> {
     let mut ctx = Ctx {
         rng,
@@ -693,6 +949,8 @@ fn simulate<'a, R: RngCore + CryptoRng>(
         generators: proto.groups.iter().map(|g| g.generator.name.clone()).collect(),
         label: String::new(),
         program_oracle: false,
+        markers: BTreeSet::new(),
+        marker_deps: BTreeSet::new(),
     };
     let mut longterm: BTreeMap<String, Env> =
         proto.roles.iter().map(|r| (r.name.name.clone(), Env::new())).collect();
@@ -748,6 +1006,9 @@ fn simulate<'a, R: RngCore + CryptoRng>(
     let mut wires: Vec<Wire> = Vec::new();
     let mut accepted: Vec<BTreeSet<String>> = Vec::new();
     let mut random_cache: HashMap<(String, String), Dual> = HashMap::new();
+    let mut marked_slots: Vec<(usize, bool)> = Vec::new();
+    let mut marked_atoms: Vec<usize> = Vec::new();
+    let mut solve: Option<SolveTrace> = None;
 
     for s in 0..sessions {
         let mut senv = longterm.clone();
@@ -815,15 +1076,26 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                             else {
                                 continue;
                             };
-                            let opt = config.get(k).copied().unwrap_or(Opt::Honest);
-                            let delivered = apply_opt(
-                                &mut ctx, opt, &sent, &wires, s, &step.name.name, &sd.from.name, &sd.to.name, &var.name,
-                            );
+                            let opt = config.get(k).cloned().unwrap_or(Opt::Honest);
+                            let marked = markers.is_some_and(|m| m.session == s && m.to == sd.to.name);
+                            let delivered = if marked {
+                                let point = matches!(sent.val, Value::Point(_));
+                                let (d, atom) = ctx.marker(point, k);
+                                marked_slots.push((k, point));
+                                marked_atoms.push(atom);
+                                d
+                            } else {
+                                apply_opt(
+                                    &mut ctx, &opt, &sent, &wires, s, &step.name.name, &sd.from.name, &sd.to.name,
+                                    &var.name, &longterm, &senv,
+                                )
+                            };
                             if !aborted.contains(&sd.to.name) {
                                 senv.get_mut(&sd.to.name).unwrap().insert(var.name.clone(), delivered.clone());
                             }
                             wires.push(Wire {
                                 session: s,
+                                slot_index: k,
                                 step: step.name.name.clone(),
                                 from: sd.from.name.clone(),
                                 to: sd.to.name.clone(),
@@ -864,17 +1136,47 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                 acc.insert(r.to_string());
             }
         }
+
+        if let Some(plan) = markers {
+            if plan.session == s {
+                let mut asserts = Vec::new();
+                let mut algebraic = true;
+                for v in &proto.verifies {
+                    if v.role.as_ref().map(|r| r.name.as_str()) != Some(plan.to.as_str()) {
+                        continue;
+                    }
+                    for a in &v.asserts {
+                        let ExprKind::Binary { op: BinaryOp::Eq, left, right } = &a.expr.kind else {
+                            algebraic = false;
+                            continue;
+                        };
+                        match (ctx.eval_sym(&senv[&plan.to], left), ctx.eval_sym(&senv[&plan.to], right)) {
+                            (Ok(Sym::Scalar(l)), Ok(Sym::Scalar(r))) => asserts.push(l.sub(&r)),
+                            (Ok(Sym::Point(l)), Ok(Sym::Point(r))) => asserts.push(l.sub(&r)),
+                            _ => algebraic = false,
+                        }
+                    }
+                }
+                solve = Some(SolveTrace {
+                    asserts,
+                    algebraic,
+                    slots: marked_slots.clone(),
+                    markers: marked_atoms.clone(),
+                });
+            }
+        }
+
         accepted.push(acc);
         envs.push(senv);
     }
 
-    Ok(RunData { ctx, longterm, envs, wires, accepted })
+    Ok(RunData { ctx, longterm, envs, wires, accepted, solve })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn apply_opt<R: RngCore + CryptoRng>(
     ctx: &mut Ctx<'_, R>,
-    opt: Opt,
+    opt: &Opt,
     honest: &Dual,
     wires: &[Wire],
     session: usize,
@@ -882,15 +1184,20 @@ fn apply_opt<R: RngCore + CryptoRng>(
     from: &str,
     to: &str,
     var: &str,
+    longterm: &BTreeMap<String, Env>,
+    senv: &BTreeMap<String, Env>,
 ) -> Dual {
     let label = format!("attacker@{step}.{var}#{session}");
     match opt {
         Opt::Honest => honest.clone(),
         Opt::Replay(j) => wires
             .iter()
-            .find(|w| w.session == j && w.step == step && w.from == from && w.to == to && w.var == var)
+            .find(|w| w.session == *j && w.step == step && w.from == from && w.to == to && w.var == var)
             .map(|w| w.sent.clone())
             .unwrap_or_else(|| honest.clone()),
+        Opt::Derived(d) => {
+            resolve_deriv(d, honest, wires, longterm, senv).unwrap_or_else(|| honest.clone())
+        }
         Opt::Chosen => match &honest.val {
             Value::Scalar(_) => ctx.fresh_scalar(label, true),
             Value::Point(_) => {
@@ -935,13 +1242,516 @@ fn apply_opt<R: RngCore + CryptoRng>(
 }
 
 // ---------------------------------------------------------------------------
+// Derivation-based attacker
+//
+// The menu above offers an honest value, a replay, a fresh value, a +1 offset
+// or an identity. This stage instead solves the verifier's acceptance condition
+// for the delivered values. For every message into the verifier, the delivery
+// may be any element of the span of what the attacker knows at that moment:
+// scalars from linear combinations of seen scalars, 1 and pairwise products;
+// points from group combinations of G, seen points and seen-scalar multiples of
+// seen points. A candidate is only reported after it is replayed against the
+// concrete Ristretto255 values and the verifier accepts.
+// ---------------------------------------------------------------------------
+
+fn resolve_path(
+    path: &ItemPath,
+    wires: &[Wire],
+    longterm: &BTreeMap<String, Env>,
+    senv: &BTreeMap<String, Env>,
+) -> Option<Dual> {
+    match path {
+        ItemPath::Wire { session, step, from, var, sent } => wires
+            .iter()
+            .rev()
+            .find(|w| w.session == *session && w.step == *step && w.from == *from && w.var == *var)
+            .map(|w| if *sent { w.sent.clone() } else { w.delivered.clone() }),
+        ItemPath::Public { role, var } => senv
+            .get(role)
+            .and_then(|e| e.get(var))
+            .or_else(|| longterm.get(role).and_then(|e| e.get(var)))
+            .cloned(),
+    }
+}
+
+fn scale_dual(d: &Dual, coef: &Scalar) -> Option<Dual> {
+    match (&d.sym, &d.val) {
+        (Sym::Scalar(p), Value::Scalar(s)) => {
+            Some(Dual { sym: Sym::Scalar(p.scale(coef)), val: Value::Scalar(coef * s) })
+        }
+        (Sym::Point(p), Value::Point(q)) => {
+            Some(Dual { sym: Sym::Point(p.scale(coef)), val: Value::Point(coef * q) })
+        }
+        _ => None,
+    }
+}
+
+fn add_duals(a: Dual, b: Dual) -> Option<Dual> {
+    match (&a.sym, &b.sym, &a.val, &b.val) {
+        (Sym::Scalar(x), Sym::Scalar(y), Value::Scalar(p), Value::Scalar(q)) => {
+            Some(Dual { sym: Sym::Scalar(x.add(y)), val: Value::Scalar(p + q) })
+        }
+        (Sym::Point(x), Sym::Point(y), Value::Point(p), Value::Point(q)) => {
+            Some(Dual { sym: Sym::Point(x.add(y)), val: Value::Point(p + q) })
+        }
+        _ => None,
+    }
+}
+
+fn atom_dual(
+    atom: &DAtom,
+    base: &Dual,
+    wires: &[Wire],
+    longterm: &BTreeMap<String, Env>,
+    senv: &BTreeMap<String, Env>,
+) -> Option<Dual> {
+    match atom {
+        DAtom::Base => Some(base.clone()),
+        DAtom::One => Some(Dual {
+            sym: Sym::Scalar(Poly::constant(Scalar::ONE)),
+            val: Value::Scalar(Scalar::ONE),
+        }),
+        DAtom::Gen => Some(Dual {
+            sym: Sym::Point(Poly::constant(Scalar::ONE)),
+            val: Value::Point(RISTRETTO_BASEPOINT_POINT),
+        }),
+        DAtom::Item(p) => resolve_path(p, wires, longterm, senv),
+        DAtom::Prod(a, b) => {
+            let x = resolve_path(a, wires, longterm, senv)?;
+            let y = resolve_path(b, wires, longterm, senv)?;
+            match (&x.sym, &y.sym, &x.val, &y.val) {
+                (Sym::Scalar(p), Sym::Scalar(q), Value::Scalar(u), Value::Scalar(v)) => {
+                    Some(Dual { sym: Sym::Scalar(p.mul(q)), val: Value::Scalar(u * v) })
+                }
+                (Sym::Scalar(p), Sym::Point(q), Value::Scalar(u), Value::Point(v)) => {
+                    Some(Dual { sym: Sym::Point(p.mul(q)), val: Value::Point(u * v) })
+                }
+                (Sym::Point(p), Sym::Scalar(q), Value::Point(v), Value::Scalar(u)) => {
+                    Some(Dual { sym: Sym::Point(p.mul(q)), val: Value::Point(u * v) })
+                }
+                _ => None,
+            }
+        }
+    }
+}
+
+/// Rebuild a derived delivery from the values a run has produced so far.
+fn resolve_deriv(
+    d: &Deriv,
+    base: &Dual,
+    wires: &[Wire],
+    longterm: &BTreeMap<String, Env>,
+    senv: &BTreeMap<String, Env>,
+) -> Option<Dual> {
+    let mut acc: Option<Dual> = None;
+    for t in &d.terms {
+        let scaled = scale_dual(&atom_dual(&t.atom, base, wires, longterm, senv)?, &t.coef)?;
+        acc = Some(match acc {
+            None => scaled,
+            Some(a) => add_duals(a, scaled)?,
+        });
+    }
+    let acc = acc?;
+    let typed = matches!((&acc.sym, d.point), (Sym::Scalar(_), false) | (Sym::Point(_), true));
+    typed.then_some(acc)
+}
+
+/// One value the attacker could quote by name in a derivation.
+struct SolverItem {
+    path: ItemPath,
+    name: String,
+    is_point: bool,
+    poly: Poly,
+    /// Slot index at which the attacker learns this value.
+    avail: usize,
+}
+
+/// One element of a span the attacker can use as a basis vector.
+struct Bench {
+    atom: DAtom,
+    poly: Poly,
+}
+
+const MAX_DERIV_BASIS: usize = 96;
+const MAX_DERIV_VARS: usize = 512;
+const MAX_DERIV_ROWS: usize = 4096;
+const MAX_DERIV_SEEDS: usize = 12;
+
+fn poly_has_marker(p: &Poly, markers: &BTreeSet<usize>) -> bool {
+    p.0.keys().any(|m| m.0.iter().any(|(a, _)| markers.contains(a)))
+}
+
+fn item_label(var: &str, session: usize, target: usize) -> String {
+    if session == target {
+        var.to_string()
+    } else {
+        format!("{var}#{session}")
+    }
+}
+
+fn build_basis(items: &[SolverItem], limit: usize, point: bool) -> Vec<Bench> {
+    let scalars: Vec<usize> =
+        (0..items.len()).filter(|i| !items[*i].is_point && items[*i].avail <= limit).collect();
+    let points: Vec<usize> = (0..items.len()).filter(|i| items[*i].is_point && items[*i].avail <= limit).collect();
+    let mut b = Vec::new();
+    if point {
+        b.push(Bench { atom: DAtom::Gen, poly: Poly::constant(Scalar::ONE) });
+        for &p in &points {
+            b.push(Bench { atom: DAtom::Item(items[p].path.clone()), poly: items[p].poly.clone() });
+        }
+        for &s in &scalars {
+            for &p in &points {
+                b.push(Bench {
+                    atom: DAtom::Prod(items[s].path.clone(), items[p].path.clone()),
+                    poly: items[s].poly.mul(&items[p].poly),
+                });
+            }
+        }
+    } else {
+        b.push(Bench { atom: DAtom::One, poly: Poly::constant(Scalar::ONE) });
+        for &s in &scalars {
+            b.push(Bench { atom: DAtom::Item(items[s].path.clone()), poly: items[s].poly.clone() });
+        }
+        if scalars.len() <= MAX_SINGLES_FOR_PRODUCTS {
+            for x in 0..scalars.len() {
+                for y in x..scalars.len() {
+                    let (s, t) = (scalars[x], scalars[y]);
+                    b.push(Bench {
+                        atom: DAtom::Prod(items[s].path.clone(), items[t].path.clone()),
+                        poly: items[s].poly.mul(&items[t].poly),
+                    });
+                }
+            }
+        }
+    }
+    b
+}
+
+/// Search for a choice of the messages into `verifier` that makes every assert
+/// in its `verify` block hold identically, drawing each delivery from the span
+/// of what the attacker knows when it sends that message.
+///
+/// Returns the deliveries to substitute (slot index -> option) and a
+/// human-readable derivation per delivered value. Every returned derivation is
+/// purely symbolic; the caller must replay it concretely and is responsible for
+/// confirming it before reporting anything.
+/// Outcome of one attempt at solving a verifier's acceptance condition.
+enum DerivAttempt {
+    /// A span-valued choice of deliveries that makes the asserts hold.
+    Found(Vec<(usize, Opt)>, Vec<String>),
+    /// The span was searched and holds no such choice.
+    Nothing,
+    /// Out of scope: the acceptance condition is not linear in the delivered
+    /// values (a hash of one, a product of two), or the run offers nothing to
+    /// rewrite.
+    Inapplicable,
+    /// A budget stopped the search before it finished.
+    Truncated,
+}
+
+fn find_derivation<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    rng: &mut R,
+    sessions: usize,
+    publics: &BTreeSet<(String, String)>,
+    verifier: &str,
+    target: usize,
+) -> DerivAttempt {
+    let (mut cut, mut out_of_scope) = (false, false);
+    match derive_inner(proto, rng, sessions, publics, verifier, target, &mut cut, &mut out_of_scope) {
+        Some((deliveries, text)) => DerivAttempt::Found(deliveries, text),
+        None if cut => DerivAttempt::Truncated,
+        None if out_of_scope => DerivAttempt::Inapplicable,
+        None => DerivAttempt::Nothing,
+    }
+}
+
+fn derive_inner<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    rng: &mut R,
+    sessions: usize,
+    publics: &BTreeSet<(String, String)>,
+    verifier: &str,
+    target: usize,
+    truncated: &mut bool,
+    out_of_scope: &mut bool,
+) -> Option<(Vec<(usize, Opt)>, Vec<String>)> {
+    let plan = MarkerPlan { session: target, to: verifier.to_string() };
+    let honest_config: Vec<Opt> = (0..sessions * send_slots(proto).len()).map(|_| Opt::Honest).collect();
+    let probe = match simulate(proto, rng, sessions, &honest_config, None, Some(&plan)) {
+        Ok(r) => r,
+        Err(_) => {
+            *out_of_scope = true;
+            return None;
+        }
+    };
+    let Some(trace) = probe.solve.as_ref() else {
+        *out_of_scope = true;
+        return None;
+    };
+    if !trace.algebraic || trace.asserts.is_empty() || trace.slots.is_empty() {
+        *out_of_scope = true;
+        return None;
+    }
+    let marker_of: BTreeMap<usize, usize> =
+        trace.markers.iter().enumerate().map(|(u, a)| (*a, u)).collect();
+
+    // The search is linear in the unknowns. Anything else (a product of two
+    // unknowns, or a hash of one) is outside it, and we say so instead of
+    // guessing.
+    for p in &trace.asserts {
+        for m in p.0.keys() {
+            let marks: Vec<&(usize, u32)> = m.0.iter().filter(|(a, _)| marker_of.contains_key(a)).collect();
+            if marks.len() > 1 || marks.first().is_some_and(|(_, e)| *e > 1) {
+                *out_of_scope = true;
+                return None;
+            }
+            if !marks.is_empty() && m.0.iter().any(|(a, _)| probe.ctx.marker_deps.contains(a)) {
+                *out_of_scope = true;
+                return None;
+            }
+        }
+    }
+
+    let mut items: Vec<SolverItem> = Vec::new();
+    for w in &probe.wires {
+        let (poly, is_point) = match &w.sent.sym {
+            Sym::Scalar(p) => (p.clone(), false),
+            Sym::Point(p) => (p.clone(), true),
+            _ => continue,
+        };
+        if poly_has_marker(&poly, &probe.ctx.markers) {
+            continue;
+        }
+        items.push(SolverItem {
+            path: ItemPath::Wire {
+                session: w.session,
+                step: w.step.clone(),
+                from: w.from.clone(),
+                var: w.var.clone(),
+                sent: true,
+            },
+            name: item_label(&w.var, w.session, target),
+            is_point,
+            poly,
+            avail: w.slot_index,
+        });
+    }
+    for (role, env) in &probe.longterm {
+        for (n, d) in env {
+            if !publics.contains(&(role.clone(), n.clone())) {
+                continue;
+            }
+            let (poly, is_point) = match &d.sym {
+                Sym::Scalar(p) => (p.clone(), false),
+                Sym::Point(p) => (p.clone(), true),
+                _ => continue,
+            };
+            if poly_has_marker(&poly, &probe.ctx.markers) || items.iter().any(|i| i.name == *n) {
+                continue;
+            }
+            items.push(SolverItem {
+                path: ItemPath::Public { role: role.clone(), var: n.clone() },
+                name: n.clone(),
+                is_point,
+                poly,
+                avail: 0,
+            });
+        }
+    }
+
+    // Split every assert into the part that does not involve a delivered value
+    // and the coefficient of each delivered value.
+    let ucount = trace.slots.len();
+    let mut coef: Vec<Vec<Poly>> = vec![vec![Poly::default(); ucount]; trace.asserts.len()];
+    for (ai, p) in trace.asserts.iter().enumerate() {
+        for (m, c) in &p.0 {
+            let mut marker = None;
+            let mut rest: Vec<(usize, u32)> = Vec::new();
+            for (a, e) in &m.0 {
+                match marker_of.get(a) {
+                    Some(u) => marker = Some((*u, *e)),
+                    None => rest.push((*a, *e)),
+                }
+            }
+            if let Some((u, e)) = marker {
+                coef[ai][u].add_term(Mono(rest), *c * Scalar::from(e));
+            }
+        }
+    }
+    // Constant part of each assert, with the honest deliveries substituted.
+    let mut constant: Vec<Poly> = vec![Poly::default(); trace.asserts.len()];
+    for (ai, p) in trace.asserts.iter().enumerate() {
+        for (m, c) in &p.0 {
+            if !m.0.iter().any(|(a, _)| marker_of.contains_key(a)) {
+                constant[ai].add_term(Mono(m.0.clone()), *c);
+            }
+        }
+    }
+    for u in 0..ucount {
+        let (k, _) = trace.slots[u];
+        let sent = probe.wires.iter().find(|w| w.session == target && w.slot_index == k)?.sent.clone();
+        let (Sym::Scalar(sp) | Sym::Point(sp)) = &sent.sym else {
+            *out_of_scope = true;
+            return None;
+        };
+        for ai in 0..trace.asserts.len() {
+            if !coef[ai][u].0.is_empty() {
+                constant[ai] = constant[ai].add(&sp.mul(&coef[ai][u]));
+            }
+        }
+    }
+
+    let mut basis: Vec<Vec<Bench>> = Vec::new();
+    for &(k, is_point) in &trace.slots {
+        let b = build_basis(&items, k, is_point);
+        if b.len() > MAX_DERIV_BASIS {
+            *truncated = true;
+            return None;
+        }
+        basis.push(b);
+    }
+
+    let mut var_ids: Vec<Vec<usize>> = Vec::new();
+    let mut nvars = 0usize;
+    for b in &basis {
+        let mut row = Vec::new();
+        for _ in b {
+            row.push(nvars);
+            nvars += 1;
+        }
+        var_ids.push(row);
+    }
+    if nvars > MAX_DERIV_VARS {
+        *truncated = true;
+        return None;
+    }
+
+    let mut mono_ids: HashMap<(usize, Mono), usize> = HashMap::new();
+    let register = |key: (usize, Mono), map: &mut HashMap<(usize, Mono), usize>| {
+        let n = map.len();
+        map.entry(key).or_insert(n);
+    };
+    for ai in 0..trace.asserts.len() {
+        for m in constant[ai].0.keys() {
+            register((ai, m.clone()), &mut mono_ids);
+        }
+        for u in 0..ucount {
+            if coef[ai][u].0.is_empty() {
+                continue;
+            }
+            for b in &basis[u] {
+                for m in b.poly.mul(&coef[ai][u]).0.keys() {
+                    register((ai, m.clone()), &mut mono_ids);
+                }
+            }
+        }
+    }
+    let dim = mono_ids.len();
+    if dim > MAX_DERIV_ROWS {
+        *truncated = true;
+        return None;
+    }
+
+    let mut columns: Vec<Vec<Scalar>> = vec![vec![Scalar::ZERO; dim]; nvars];
+    for ai in 0..trace.asserts.len() {
+        for u in 0..ucount {
+            if coef[ai][u].0.is_empty() {
+                continue;
+            }
+            for (j, b) in basis[u].iter().enumerate() {
+                let prod = b.poly.mul(&coef[ai][u]);
+                let col = &mut columns[var_ids[u][j]];
+                for (m, c) in &prod.0 {
+                    col[mono_ids[&(ai, m.clone())]] += c;
+                }
+            }
+        }
+    }
+    let mut target_vec = vec![Scalar::ZERO; dim];
+    for ai in 0..trace.asserts.len() {
+        for (m, c) in &constant[ai].0 {
+            target_vec[mono_ids[&(ai, m.clone())]] -= c;
+        }
+    }
+
+    let mut solutions: Vec<Vec<Scalar>> = Vec::new();
+    if target_vec.iter().any(|x| *x != Scalar::ZERO) {
+        // The honest deliveries do not satisfy the asserts: solve outright.
+        let mut ech = Echelon::new(nvars, true);
+        for (v, col) in columns.iter().enumerate() {
+            ech.insert(col.clone(), v);
+        }
+        if let Some(sol) = ech.solve(target_vec.clone()) {
+            solutions.push(sol);
+        }
+    } else {
+        // Honest deliveries already satisfy the asserts: look for a non-zero
+        // perturbation of them by pinning one span element to 1 at a time.
+        let mut seeds: Vec<usize> = (0..nvars).collect();
+        seeds.sort_by_key(|v| columns[*v].iter().filter(|x| **x != Scalar::ZERO).count());
+        for seed in seeds.into_iter().take(MAX_DERIV_SEEDS) {
+            let mut ech = Echelon::new(nvars, true);
+            for (v, col) in columns.iter().enumerate() {
+                if v != seed {
+                    ech.insert(col.clone(), v);
+                }
+            }
+            let t: Vec<Scalar> = columns[seed].iter().map(|x| -*x).collect();
+            if let Some(mut sol) = ech.solve(t) {
+                sol[seed] = Scalar::ONE;
+                if !sol.iter().all(|x| *x == Scalar::ZERO) {
+                    solutions.push(sol);
+                }
+            }
+        }
+    }
+
+    let name_table: Vec<(ItemPath, String)> = items.iter().map(|i| (i.path.clone(), i.name.clone())).collect();
+    for sol in solutions {
+        let mut deliveries: Vec<(usize, Opt)> = Vec::new();
+        let mut text: Vec<String> = Vec::new();
+        for u in 0..ucount {
+            let mut terms = Vec::new();
+            for (j, b) in basis[u].iter().enumerate() {
+                let a = sol[var_ids[u][j]];
+                if a != Scalar::ZERO {
+                    terms.push(DerivTerm { atom: b.atom.clone(), coef: a });
+                }
+            }
+            if terms.is_empty() {
+                continue;
+            }
+            let (k, is_point) = trace.slots[u];
+            let Some(w) = probe.wires.iter().find(|w| w.session == target && w.slot_index == k) else {
+                *out_of_scope = true;
+                return None;
+            };
+            let mut all = vec![DerivTerm { atom: DAtom::Base, coef: Scalar::ONE }];
+            all.extend(terms);
+            let names = name_table.clone();
+            let rendered = render_deriv(&w.var, &all, &names);
+            text.push(rendered.clone());
+            deliveries.push((
+                k,
+                Opt::Derived(Deriv { point: is_point, terms: all, text: rendered }),
+            ));
+        }
+        if !deliveries.is_empty() {
+            return Some((deliveries, text));
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------
 // Goals
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
 pub enum Verdict {
     Holds(String),
-    Attack { summary: String, trace: Vec<String> },
+    Attack { summary: String, trace: Vec<String>, derivation: Vec<String> },
     Unknown(String),
     Unsupported(String),
     Vacuous(String),
@@ -1120,6 +1930,7 @@ fn check_secrecy<R: RngCore + CryptoRng>(
                     if confirmed { " (confirmed against concrete values)" } else { " (CONCRETE CHECK FAILED)" }
                 ),
                 trace: trace_of(run),
+                derivation: Vec::new(),
             });
         }
     }
@@ -1182,6 +1993,7 @@ fn check_agreement<R: RngCore + CryptoRng>(
             if injective && !adj[bad].is_empty() { "no distinct " } else { "no " }
         ),
         trace: trace_of(run),
+        derivation: Vec::new(),
     })
 }
 
@@ -1265,7 +2077,8 @@ pub fn attack<R: RngCore + CryptoRng>(
 
     // validate goal variables against an honest baseline run
     {
-        let base = simulate(proto, rng, settings.sessions, &[], None).map_err(|m| Diagnostic::error(m, proto.span))?;
+        let base = simulate(proto, rng, settings.sessions, &[], None, None)
+            .map_err(|m| Diagnostic::error(m, proto.span))?;
         for g in &proto.goals {
             match &g.kind {
                 GoalKind::Secrecy { owner, var, .. } | GoalKind::ZeroKnowledge { owner, var } => {
@@ -1338,17 +2151,17 @@ pub fn attack<R: RngCore + CryptoRng>(
                 let mut n = idx;
                 for k in 0..total_slots {
                     let opts = options_for(k / nslots.max(1), settings.passive);
-                    config[k] = opts[n % opts.len()];
+                    config[k] = opts[n % opts.len()].clone();
                     n /= opts.len();
                 }
             } else {
                 for k in 0..total_slots {
                     let opts = options_for(k / nslots.max(1), settings.passive);
-                    config[k] = opts[(rng.next_u64() as usize) % opts.len()];
+                    config[k] = opts[(rng.next_u64() as usize) % opts.len()].clone();
                 }
             }
         }
-        let run = simulate(proto, rng, settings.sessions, &config, None)
+        let run = simulate(proto, rng, settings.sessions, &config, None, None)
             .map_err(|m| Diagnostic::error(m, proto.span))?;
         explored += 1;
         for (i, g) in proto.goals.iter().enumerate() {
@@ -1372,6 +2185,67 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
+    // Derivation-based attacker: for each agreement goal, solve the verifier's
+    // acceptance condition for messages drawn from the span of what the attacker
+    // knows, then replay the solution concretely. A derivation is only reported
+    // once the replayed run actually accepts and disagrees.
+    let mut cut_by_budget: Vec<String> = Vec::new();
+    let mut out_of_scope: Vec<String> = Vec::new();
+    for (i, g) in proto.goals.iter().enumerate() {
+        let GoalKind::Agreement { verifier, peer, vars, injective } = &g.kind else { continue };
+        if matches!(results[i], Some(Verdict::Vacuous(_)) | Some(Verdict::Unsupported(_))) {
+            continue;
+        }
+        let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
+        for target in 0..settings.sessions {
+            let (deliveries, text) =
+                match find_derivation(proto, rng, settings.sessions, &publics, &verifier.name, target) {
+                    DerivAttempt::Found(d, t) => (d, t),
+                    DerivAttempt::Truncated => {
+                        cut_by_budget
+                            .push(format!("the derivation search for `{}` was cut by a budget", describe(g)));
+                        continue;
+                    }
+                    DerivAttempt::Inapplicable => {
+                        let note = format!(
+                            "the derivation search for `{}` does not apply: its acceptance condition is not linear in the delivered values",
+                            describe(g)
+                        );
+                        if !out_of_scope.contains(&note) {
+                            out_of_scope.push(note);
+                        }
+                        continue;
+                    }
+                    DerivAttempt::Nothing => continue,
+                };
+            let mut config = vec![Opt::Honest; total_slots];
+            for (k, opt) in deliveries {
+                if k < config.len() {
+                    config[k] = opt;
+                }
+            }
+            let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else { continue };
+            explored += 1;
+            let Some(Verdict::Attack { summary, trace, .. }) =
+                check_agreement(&run, &verifier.name, &peer.name, &names, *injective)
+            else {
+                continue;
+            };
+            results[i] = Some(match results[i].take() {
+                Some(Verdict::Attack { summary: old, trace: old_trace, .. }) => Verdict::Attack {
+                    summary: format!(
+                        "{old}; a derivation search independently confirmed an equivalent forgery: {}",
+                        text.join(", ")
+                    ),
+                    trace: old_trace,
+                    derivation: text,
+                },
+                _ => Verdict::Attack { summary, trace, derivation: text },
+            });
+            break;
+        }
+    }
+
     for (i, g) in proto.goals.iter().enumerate() {
         let GoalKind::Soundness { verifier, owner, var } = &g.kind else { continue };
         if settings.corrupt.contains(&verifier.name) {
@@ -1381,7 +2255,7 @@ pub fn attack<R: RngCore + CryptoRng>(
         let config: Vec<Opt> = (0..2 * nslots)
             .map(|k| if k >= nslots && slots[k - nslots].1 == owner.name { Opt::Chosen } else { Opt::Honest })
             .collect();
-        let run = simulate(proto, rng, 2, &config, Some(&owner.name))
+        let run = simulate(proto, rng, 2, &config, Some(&owner.name), None)
             .map_err(|m| Diagnostic::error(m, proto.span))?;
         if !run.accepted[0].contains(&verifier.name) {
             results[i] = Some(Verdict::Unknown(format!(
@@ -1410,18 +2284,26 @@ pub fn attack<R: RngCore + CryptoRng>(
                     owner.name, owner.name, var.name
                 ),
                 trace: trace_of(&run),
+                derivation: Vec::new(),
             }
         });
     }
 
     let bounds = format!(
-        "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}",
+        "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}, plus a derivation search over linear acceptance conditions for messages in the span of attacker knowledge{}",
         settings.sessions,
         if settings.passive { "passive" } else { "active" },
         if settings.passive { 1 } else { 4 + settings.sessions.saturating_sub(1) },
         explored,
-        if exhaustive { "(exhaustive)" } else { "(random sample)" }
+        if exhaustive { "(exhaustive)" } else { "(random sample)" },
+        if cut_by_budget.is_empty() { "" } else { " (cut short by a budget)" }
     );
+    for n in &cut_by_budget {
+        notes.push(n.clone());
+    }
+    for n in &out_of_scope {
+        notes.push(n.clone());
+    }
     let results = proto
         .goals
         .iter()
@@ -1430,7 +2312,11 @@ pub fn attack<R: RngCore + CryptoRng>(
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
-                if exhaustive {
+                if !cut_by_budget.is_empty() {
+                    Verdict::Unknown(format!(
+                        "no attack found, but the search was cut short by a budget: {bounds}"
+                    ))
+                } else if exhaustive {
                     Verdict::Holds(format!("no attack found within bounds: {bounds}"))
                 } else {
                     Verdict::Unknown(format!("no attack found, but the search was sampled: {bounds}"))
