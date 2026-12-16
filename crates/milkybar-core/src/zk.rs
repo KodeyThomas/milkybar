@@ -924,7 +924,11 @@ fn recognize(proto: &Protocol, goal: &GoalDecl) -> Result<Core, Stop> {
         .roles
         .iter()
         .find(|r| r.name.name != prover)
-        .expect("two roles checked above");
+        .ok_or_else(|| {
+            Stop::app(
+                "v1 zero-knowledge checking requires two distinct role names (prover and verifier)",
+            )
+        })?;
     let verifier = verifier_role.name.name.clone();
 
     if proto.groups.len() != 1 {
@@ -2574,6 +2578,23 @@ mod tests {
             }
             other => panic!("expected NotSimulatable, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn duplicate_role_names_do_not_panic() {
+        let src = r#"
+            protocol DuplicateRoles {
+                group G = Ristretto255;
+                role P {
+                    secret w = random(Scalar);
+                    public Pub = w * G;
+                }
+                role P {}
+                goal zero_knowledge P.w;
+            }
+        "#;
+        let proto = parse_proto(src);
+        assert!(matches!(check(&proto), ZkVerdict::NotApplicable { .. }));
     }
 
     #[test]
