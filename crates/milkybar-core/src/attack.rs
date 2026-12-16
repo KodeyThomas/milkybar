@@ -83,7 +83,14 @@ impl Poly {
     }
 
     fn scale(&self, k: &Scalar) -> Poly {
-        Poly(self.0.iter().map(|(m, c)| (m.clone(), c * k)).collect())
+        let mut out = Poly::default();
+        for (m, c) in &self.0 {
+            let v = *c * k;
+            if v != Scalar::ZERO {
+                out.0.insert(m.clone(), v);
+            }
+        }
+        out
     }
 }
 
@@ -205,18 +212,28 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     }
 
     fn intern(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>, val: Value) -> usize {
+        // An atom computed from a delivered value is a function of the unknown,
+        // not a constant: remember that wherever it is built, in `verify` or in
+        // a step.
+        let dependent = syms.iter().any(|s| self.sym_has_marker(s));
         let key = (to_scalar, tag.to_string(), syms.clone());
-        if let Some(i) = self.atoms.iter().position(|a| a.key.as_ref() == Some(&key)) {
-            return i;
+        let id = match self.atoms.iter().position(|a| a.key.as_ref() == Some(&key)) {
+            Some(i) => i,
+            None => {
+                self.atoms.push(Atom {
+                    label: format!("{tag}(..)"),
+                    val,
+                    deps: Some(syms),
+                    attacker: false,
+                    key: Some(key),
+                });
+                self.atoms.len() - 1
+            }
+        };
+        if dependent {
+            self.marker_deps.insert(id);
         }
-        self.atoms.push(Atom {
-            label: format!("{tag}(..)"),
-            val,
-            deps: Some(syms),
-            attacker: false,
-            key: Some(key),
-        });
-        self.atoms.len() - 1
+        id
     }
 
     fn call(&mut self, env: &Env, callee: &Ident, args: &[Expr]) -> Result<Dual, Ev> {
@@ -235,6 +252,9 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                 _ => Err(Ev::Fatal("random expects Scalar or Bytes".into())),
             },
             "inv" => {
+                if args.len() != 1 {
+                    return Err(Ev::Fatal("inv expects exactly one argument".into()));
+                }
                 let a = self.eval(env, &args[0])?;
                 match a.val {
                     Value::Scalar(s) if s != Scalar::ZERO => {
@@ -356,6 +376,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                 }
                 _ => Err(Ev::Fatal("random expects Scalar or Bytes".into())),
             },
+            "inv" if args.len() != 1 => Err(Ev::Fatal("inv expects exactly one argument".into())),
             "inv" => match self.eval_sym(env, &args[0])? {
                 Sym::Scalar(p) => {
                     let id = self.intern_sym(true, "\0inv", vec![Sym::Scalar(p)]);
@@ -398,7 +419,7 @@ impl Echelon {
         Echelon { rows: Vec::new(), nb, track }
     }
 
-    fn insert(&mut self, mut v: Vec<Scalar>, b: usize) {
+    fn insert(&mut self, mut v: Vec<Scalar>, b: usize) -> Option<Vec<Scalar>> {
         let mut combo = if self.track {
             let mut c = vec![Scalar::ZERO; self.nb];
             c[b] = Scalar::ONE;
@@ -417,15 +438,22 @@ impl Echelon {
                 }
             }
         }
-        if let Some(p) = v.iter().position(|x| *x != Scalar::ZERO) {
-            let inv = v[p].invert();
-            for x in v.iter_mut() {
-                *x *= inv;
+        match v.iter().position(|x| *x != Scalar::ZERO) {
+            Some(p) => {
+                let inv = v[p].invert();
+                for x in v.iter_mut() {
+                    *x *= inv;
+                }
+                for x in combo.iter_mut() {
+                    *x *= inv;
+                }
+                self.rows.push((p, v, combo));
+                None
             }
-            for x in combo.iter_mut() {
-                *x *= inv;
-            }
-            self.rows.push((p, v, combo));
+            // The vector is a linear combination of the earlier ones: its
+            // tracked coefficients are a null-space certificate.
+            None if self.track => Some(combo),
+            None => None,
         }
     }
 
@@ -749,113 +777,6 @@ impl<'a> Know<'a> {
 // Multi-session simulation with an active attacker on the network
 // ---------------------------------------------------------------------------
 
-// ---------------------------------------------------------------------------
-// The attacker's derivations: a delivered value is described as a combination
-// of things it has already seen, so it can be replayed in a later run and
-// printed for a human reader.
-// ---------------------------------------------------------------------------
-
-/// Where a term of a derivation comes from. Both variants resolve to a value
-/// that exists in any run of the same protocol at the same point.
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ItemPath {
-    Wire { session: usize, step: String, from: String, var: String, sent: bool },
-    Public { role: String, var: String },
-}
-
-#[derive(Clone, Debug)]
-enum DAtom {
-    /// The scalar or point constant 1 / G.
-    One,
-    Gen,
-    /// The honest value of the message being rewritten (what the sender put on
-    /// the wire before the attacker touched it).
-    Base,
-    Item(ItemPath),
-    /// Product of two seen scalars, or a seen scalar times a seen point.
-    Prod(ItemPath, ItemPath),
-}
-
-#[derive(Clone, Debug)]
-struct DerivTerm {
-    atom: DAtom,
-    coef: Scalar,
-}
-
-#[derive(Clone, Debug)]
-struct Deriv {
-    point: bool,
-    terms: Vec<DerivTerm>,
-    /// The derivation rendered as `R' = R + 1*G` when it was found.
-    text: String,
-}
-
-fn small_coef(s: &Scalar) -> Option<i64> {
-    for i in 0..=32u64 {
-        let v = Scalar::from(i);
-        if v == *s {
-            return Some(i as i64);
-        }
-        if -v == *s {
-            return Some(-(i as i64));
-        }
-    }
-    None
-}
-
-impl DAtom {
-    fn name(&self, items: &[(ItemPath, String)], base: &str) -> String {
-        match self {
-            DAtom::One => "1".into(),
-            DAtom::Gen => "G".into(),
-            DAtom::Base => base.to_string(),
-            DAtom::Item(p) => items.iter().find(|(q, _)| q == p).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into()),
-            DAtom::Prod(a, b) => {
-                let na = items.iter().find(|(q, _)| q == a).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into());
-                let nb = items.iter().find(|(q, _)| q == b).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into());
-                format!("{na}*{nb}")
-            }
-        }
-    }
-}
-
-/// `R' = R + 1*G`, `s' = s + 1`, ... — the attacker's receipt. Coefficients the
-/// search produced are printed as small integers where they are ones, and as a
-/// raw scalar otherwise.
-fn render_deriv(var: &str, terms: &[DerivTerm], items: &[(ItemPath, String)]) -> String {
-    let base = var;
-    let mut out = String::new();
-    for (i, t) in terms.iter().enumerate() {
-        let base = t.atom.name(items, base);
-        let small = small_coef(&t.coef);
-        let (sign, body) = match (small, &t.atom) {
-            (Some(n), _) if n < 0 => ("-", match -n {
-                1 => base,
-                m => format!("{m}*{base}"),
-            }),
-            (Some(m), DAtom::One) => ("+", m.to_string()),
-            (Some(1), _) => ("+", base),
-            (Some(m), _) => ("+", format!("{m}*{base}")),
-            (None, _) => ("+", format!("({:?})*{base}", t.coef)),
-        };
-        if i == 0 {
-            if sign == "-" {
-                out.push('-');
-            }
-            out.push_str(&body);
-        } else {
-            out.push_str(if sign == "-" { " - " } else { " + " });
-            out.push_str(&body);
-        }
-    }
-    format!("{var}' = {out}")
-}
-
-impl Deriv {
-    fn describe(&self) -> String {
-        self.text.clone()
-    }
-}
 
 #[derive(Clone, Debug)]
 enum Opt {
@@ -939,22 +860,40 @@ fn options_for(session: usize, passive: bool) -> Vec<Opt> {
     o
 }
 
-/// Requests that the deliveries into one role's session be replaced by unknowns,
-/// so the verifier's acceptance condition can be solved for them.
+/// Requests that every delivery in one session be replaced by an unknown, so the
+/// verifier's acceptance condition can be solved for the delivered values.
 struct MarkerPlan {
     session: usize,
-    to: String,
+    /// Whose `verify` block is the acceptance condition (asserts are collected
+    /// for this role only).
+    role: String,
 }
 
-/// What a marker run leaves behind: the acceptance condition as polynomials in
-/// the unknowns (`asserts`), typed per delivery slot.
+/// One delivered value the marker run left as an unknown.
+#[derive(Clone, Debug)]
+struct MarkedSlot {
+    /// Global slot index (`session * slots_per_session + slot`).
+    slot: usize,
+    is_point: bool,
+    var: String,
+    /// Atom standing for the unknown in the assert polynomials.
+    marker: usize,
+    /// The value the sender put on the wire, as a polynomial.
+    sent: Poly,
+}
+
+/// What a marker run leaves behind.
 struct SolveTrace {
+    /// Marked deliveries in delivery order.
+    slots: Vec<MarkedSlot>,
+    /// The verifier's acceptance condition, as polynomials.
     asserts: Vec<Poly>,
     algebraic: bool,
-    /// (global slot index, is-point) for each unknown, in delivery order.
-    slots: Vec<(usize, bool)>,
-    /// Marker atom standing for each unknown, in the same order.
-    markers: Vec<usize>,
+    /// The session's roles assert inside a step, so acceptance is not only
+    /// `verify { .. }`.
+    step_asserts: bool,
+    /// Atoms carrying `Bytes` deliveries, which the search cannot rewrite.
+    bytes_atoms: Vec<usize>,
 }
 
 fn simulate<'a, R: RngCore + CryptoRng>(
@@ -1028,8 +967,9 @@ fn simulate<'a, R: RngCore + CryptoRng>(
     let mut wires: Vec<Wire> = Vec::new();
     let mut accepted: Vec<BTreeSet<String>> = Vec::new();
     let mut random_cache: HashMap<(String, String), Dual> = HashMap::new();
-    let mut marked_slots: Vec<(usize, bool)> = Vec::new();
-    let mut marked_atoms: Vec<usize> = Vec::new();
+    let mut marked_slots: Vec<MarkedSlot> = Vec::new();
+    let mut bytes_atoms: Vec<usize> = Vec::new();
+    let mut step_asserts = false;
     let mut solve: Option<SolveTrace> = None;
 
     for s in 0..sessions {
@@ -1074,6 +1014,9 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                     }
                                 }
                                 LocalStmt::Assert(a) => {
+                                    if markers.is_some_and(|m| m.session == s) {
+                                        step_asserts = true;
+                                    }
                                     ctx.program_oracle = false;
                                     match ctx.eval(&senv[&role], &a.expr) {
                                         Ok(Dual { val: Value::Bool(true), .. }) => {}
@@ -1099,18 +1042,36 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                 continue;
                             };
                             let opt = config.get(k).cloned().unwrap_or(Opt::Honest);
-                            let marked = markers.is_some_and(|m| m.session == s && m.to == sd.to.name);
-                            let delivered = if marked {
+                            let marked = markers.is_some_and(|m| m.session == s);
+                            let algebraic = matches!(sent.sym, Sym::Scalar(_) | Sym::Point(_));
+                            let delivered = if marked && algebraic {
                                 let point = matches!(sent.val, Value::Point(_));
                                 let (d, atom) = ctx.marker(point, k);
-                                marked_slots.push((k, point));
-                                marked_atoms.push(atom);
+                                let (Sym::Scalar(p) | Sym::Point(p)) = &sent.sym else { unreachable!() };
+                                marked_slots.push(MarkedSlot {
+                                    slot: k,
+                                    is_point: point,
+                                    var: var.name.clone(),
+                                    marker: atom,
+                                    sent: p.clone(),
+                                });
                                 d
                             } else {
-                                apply_opt(
-                                    &mut ctx, &opt, &sent, &wires, s, &step.name.name, &sd.from.name, &sd.to.name,
-                                    &var.name, &longterm, &senv,
-                                )
+                                if marked {
+                                    if let Sym::Bytes(id) = &sent.sym {
+                                        bytes_atoms.push(*id);
+                                    }
+                                }
+                                match &opt {
+                                    // A derived delivery that cannot be rebuilt is a
+                                    // defect, never a quiet fall back to honest.
+                                    Opt::Derived(d) => resolve_deriv(d, &sent, k, &wires, &longterm)
+                                        .ok_or("a derived delivery could not be replayed")?,
+                                    other => apply_opt(
+                                        &mut ctx, other, &sent, &wires, s, &step.name.name, &sd.from.name,
+                                        &sd.to.name, &var.name,
+                                    ),
+                                }
                             };
                             if !aborted.contains(&sd.to.name) {
                                 senv.get_mut(&sd.to.name).unwrap().insert(var.name.clone(), delivered.clone());
@@ -1163,7 +1124,7 @@ fn simulate<'a, R: RngCore + CryptoRng>(
             let mut asserts = Vec::new();
             let mut algebraic = true;
             for v in &proto.verifies {
-                if v.role.as_ref().map(|r| r.name.as_str()) != Some(plan.to.as_str()) {
+                if v.role.as_ref().map(|r| r.name.as_str()) != Some(plan.role.as_str()) {
                     continue;
                 }
                 for a in &v.asserts {
@@ -1171,7 +1132,7 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                         algebraic = false;
                         continue;
                     };
-                    match (ctx.eval_sym(&senv[&plan.to], left), ctx.eval_sym(&senv[&plan.to], right)) {
+                    match (ctx.eval_sym(&senv[&plan.role], left), ctx.eval_sym(&senv[&plan.role], right)) {
                         (Ok(Sym::Scalar(l)), Ok(Sym::Scalar(r))) => asserts.push(l.sub(&r)),
                         (Ok(Sym::Point(l)), Ok(Sym::Point(r))) => asserts.push(l.sub(&r)),
                         _ => algebraic = false,
@@ -1182,7 +1143,8 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                 asserts,
                 algebraic,
                 slots: marked_slots.clone(),
-                markers: marked_atoms.clone(),
+                step_asserts,
+                bytes_atoms: bytes_atoms.clone(),
             });
         }
 
@@ -1204,8 +1166,6 @@ fn apply_opt<R: RngCore + CryptoRng>(
     from: &str,
     to: &str,
     var: &str,
-    longterm: &BTreeMap<String, Env>,
-    senv: &BTreeMap<String, Env>,
 ) -> Dual {
     let label = format!("attacker@{step}.{var}#{session}");
     match opt {
@@ -1215,9 +1175,6 @@ fn apply_opt<R: RngCore + CryptoRng>(
             .find(|w| w.session == *j && w.step == step && w.from == from && w.to == to && w.var == var)
             .map(|w| w.sent.clone())
             .unwrap_or_else(|| honest.clone()),
-        Opt::Derived(d) => {
-            resolve_deriv(d, honest, wires, longterm, senv).unwrap_or_else(|| honest.clone())
-        }
         Opt::Chosen => match &honest.val {
             Value::Scalar(_) => ctx.fresh_scalar(label, true),
             Value::Point(_) => {
@@ -1258,6 +1215,9 @@ fn apply_opt<R: RngCore + CryptoRng>(
             Value::Bytes(_) => ctx.fresh_bytes(label, true, Vec::new()),
             _ => honest.clone(),
         },
+        // Derivations are rebuilt by `resolve_deriv` in `simulate`; reaching
+        // here would mean a silent fallback to the honest value.
+        Opt::Derived(_) => unreachable!("derived deliveries are resolved in simulate"),
     }
 }
 
@@ -1266,31 +1226,143 @@ fn apply_opt<R: RngCore + CryptoRng>(
 //
 // The menu above offers an honest value, a replay, a fresh value, a +1 offset
 // or an identity. This stage instead solves the verifier's acceptance condition
-// for the delivered values. For every message into the verifier, the delivery
-// may be any element of the span of what the attacker knows at that moment:
-// scalars from linear combinations of seen scalars, 1 and pairwise products;
-// points from group combinations of G, seen points and seen-scalar multiples of
-// seen points. A candidate is only reported after it is replayed against the
-// concrete Ristretto255 values and the verifier accepts.
+// for the delivered values.
+//
+// The fragment it searches, and the only fragment it claims to be complete for:
+//
+//   * every scalar or point message in one session may be replaced by any
+//     element of the span of what the attacker has seen when it sends that
+//     message — scalars: linear combinations of seen scalars, `1` and pairwise
+//     products; points: group combinations of `G`, seen points, seen scalars
+//     times `G` and seen scalars times seen points;
+//   * the verifier's acceptance condition is a conjunction of equalities that is
+//     linear in those delivered values — no product of two delivered values, no
+//     hash or inverse of one, no step-level assert on the way;
+//   * messages in other sessions, `Bytes` messages and anything the span budget
+//     cuts off are outside it.
+//
+// The result is three-valued. `Found` carries a derivation that was replayed
+// against the concrete Ristretto255 values and confirmed. `Exhausted` means the
+// fragment above was searched completely. Anything else is `Incomplete` with the
+// reason, and only `Exhausted` may ever contribute to a `HOLDS`.
 // ---------------------------------------------------------------------------
 
-fn resolve_path(
-    path: &ItemPath,
-    wires: &[Wire],
-    longterm: &BTreeMap<String, Env>,
-    senv: &BTreeMap<String, Env>,
-) -> Option<Dual> {
+/// Where a term of a derivation comes from: a value that exists in any run of
+/// the same protocol at the same point.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum ItemPath {
+    /// The value `session`'s wire at global slot `slot` sent on the wire.
+    Wire { slot: usize },
+    /// A role-level `public` binding.
+    Public { role: String, var: String },
+}
+
+#[derive(Clone, Debug)]
+enum DAtom {
+    /// The constants 1 and G.
+    One,
+    Gen,
+    /// The value of the message being rewritten, before the attacker touched it.
+    Base,
+    Item(ItemPath),
+    /// Product of two seen values (scalar × scalar, or scalar × point).
+    Mul(Box<DAtom>, Box<DAtom>),
+}
+
+impl DAtom {
+    fn name(&self, names: &[(ItemPath, String)], base: &str) -> String {
+        match self {
+            DAtom::One => "1".into(),
+            DAtom::Gen => "G".into(),
+            DAtom::Base => base.to_string(),
+            DAtom::Item(p) => lookup_name(names, p),
+            DAtom::Mul(a, b) => {
+                let inner = format!("{}*{}", a.name(names, base), b.name(names, base));
+                if matches!(**a, DAtom::Mul(..)) || matches!(**b, DAtom::Mul(..)) {
+                    format!("({inner})")
+                } else {
+                    inner
+                }
+            }
+        }
+    }
+}
+
+fn lookup_name(names: &[(ItemPath, String)], path: &ItemPath) -> String {
+    names.iter().find(|(p, _)| p == path).map(|(_, n)| n.clone()).unwrap_or_else(|| "?".into())
+}
+
+#[derive(Clone, Debug)]
+struct DerivTerm {
+    atom: DAtom,
+    coef: Scalar,
+}
+
+#[derive(Clone, Debug)]
+struct Deriv {
+    point: bool,
+    terms: Vec<DerivTerm>,
+    /// The derivation rendered as `R' = R + 1*G`.
+    text: String,
+}
+
+impl Deriv {
+    fn describe(&self) -> String {
+        self.text.clone()
+    }
+}
+
+fn small_coef(s: &Scalar) -> Option<i64> {
+    for i in 0..=32u64 {
+        let v = Scalar::from(i);
+        if v == *s {
+            return Some(i as i64);
+        }
+        if -v == *s {
+            return Some(-(i as i64));
+        }
+    }
+    None
+}
+
+/// `R' = R + 1*G`, `s' = s + 1`, ... — the attacker's receipt.
+fn render_deriv(var: &str, terms: &[DerivTerm], names: &[(ItemPath, String)]) -> String {
+    let mut out = String::new();
+    for (i, t) in terms.iter().enumerate() {
+        let base = t.atom.name(names, var);
+        let (p, q) = match ratio_coef(&t.coef) {
+            Some((p, q)) => (p, q),
+            None => (0, 1),
+        };
+        let negative = p < 0;
+        let a = p.abs();
+        let body = if p == 0 {
+            "0".to_string()
+        } else { match &t.atom {
+            DAtom::One if q == 1 => a.to_string(),
+            DAtom::One => format!("{a}/{q}"),
+            _ if a == 1 && q == 1 => base.clone(),
+            _ if a == 1 => format!("{base}/{q}"),
+            _ if q == 1 => format!("{a}*{base}"),
+            _ => format!("{a}*{base}/{q}"),
+        }};
+        if i == 0 {
+            if negative {
+                out.push('-');
+            }
+            out.push_str(&body);
+        } else {
+            out.push_str(if negative { " - " } else { " + " });
+            out.push_str(&body);
+        }
+    }
+    format!("{var}' = {out}")
+}
+
+fn resolve_path(path: &ItemPath, wires: &[Wire], longterm: &BTreeMap<String, Env>) -> Option<Dual> {
     match path {
-        ItemPath::Wire { session, step, from, var, sent } => wires
-            .iter()
-            .rev()
-            .find(|w| w.session == *session && w.step == *step && w.from == *from && w.var == *var)
-            .map(|w| if *sent { w.sent.clone() } else { w.delivered.clone() }),
-        ItemPath::Public { role, var } => senv
-            .get(role)
-            .and_then(|e| e.get(var))
-            .or_else(|| longterm.get(role).and_then(|e| e.get(var)))
-            .cloned(),
+        ItemPath::Wire { slot } => wires.iter().find(|w| w.slot_index == *slot).map(|w| w.sent.clone()),
+        ItemPath::Public { role, var } => longterm.get(role).and_then(|e| e.get(var)).cloned(),
     }
 }
 
@@ -1306,7 +1378,7 @@ fn scale_dual(d: &Dual, coef: &Scalar) -> Option<Dual> {
     }
 }
 
-fn add_duals(a: Dual, b: Dual) -> Option<Dual> {
+fn add_duals(a: &Dual, b: &Dual) -> Option<Dual> {
     match (&a.sym, &b.sym, &a.val, &b.val) {
         (Sym::Scalar(x), Sym::Scalar(y), Value::Scalar(p), Value::Scalar(q)) => {
             Some(Dual { sym: Sym::Scalar(x.add(y)), val: Value::Scalar(p + q) })
@@ -1318,15 +1390,29 @@ fn add_duals(a: Dual, b: Dual) -> Option<Dual> {
     }
 }
 
+fn mul_duals(a: &Dual, b: &Dual) -> Option<Dual> {
+    match (&a.sym, &b.sym, &a.val, &b.val) {
+        (Sym::Scalar(x), Sym::Scalar(y), Value::Scalar(p), Value::Scalar(q)) => {
+            Some(Dual { sym: Sym::Scalar(x.mul(y)), val: Value::Scalar(p * q) })
+        }
+        (Sym::Scalar(x), Sym::Point(y), Value::Scalar(p), Value::Point(q)) => {
+            Some(Dual { sym: Sym::Point(x.mul(y)), val: Value::Point(*p * q) })
+        }
+        (Sym::Point(x), Sym::Scalar(y), Value::Point(p), Value::Scalar(q)) => {
+            Some(Dual { sym: Sym::Point(x.mul(y)), val: Value::Point(*q * p) })
+        }
+        _ => None,
+    }
+}
+
 fn atom_dual(
     atom: &DAtom,
     base: &Dual,
+    cur_slot: usize,
     wires: &[Wire],
     longterm: &BTreeMap<String, Env>,
-    senv: &BTreeMap<String, Env>,
 ) -> Option<Dual> {
     match atom {
-        DAtom::Base => Some(base.clone()),
         DAtom::One => Some(Dual {
             sym: Sym::Scalar(Poly::constant(Scalar::ONE)),
             val: Value::Scalar(Scalar::ONE),
@@ -1335,40 +1421,33 @@ fn atom_dual(
             sym: Sym::Point(Poly::constant(Scalar::ONE)),
             val: Value::Point(RISTRETTO_BASEPOINT_POINT),
         }),
-        DAtom::Item(p) => resolve_path(p, wires, longterm, senv),
-        DAtom::Prod(a, b) => {
-            let x = resolve_path(a, wires, longterm, senv)?;
-            let y = resolve_path(b, wires, longterm, senv)?;
-            match (&x.sym, &y.sym, &x.val, &y.val) {
-                (Sym::Scalar(p), Sym::Scalar(q), Value::Scalar(u), Value::Scalar(v)) => {
-                    Some(Dual { sym: Sym::Scalar(p.mul(q)), val: Value::Scalar(u * v) })
-                }
-                (Sym::Scalar(p), Sym::Point(q), Value::Scalar(u), Value::Point(v)) => {
-                    Some(Dual { sym: Sym::Point(p.mul(q)), val: Value::Point(u * v) })
-                }
-                (Sym::Point(p), Sym::Scalar(q), Value::Point(v), Value::Scalar(u)) => {
-                    Some(Dual { sym: Sym::Point(p.mul(q)), val: Value::Point(u * v) })
-                }
-                _ => None,
-            }
+        DAtom::Base => Some(base.clone()),
+        DAtom::Item(ItemPath::Wire { slot }) if *slot == cur_slot => Some(base.clone()),
+        DAtom::Item(p) => resolve_path(p, wires, longterm),
+        DAtom::Mul(a, b) => {
+            let x = atom_dual(a, base, cur_slot, wires, longterm)?;
+            let y = atom_dual(b, base, cur_slot, wires, longterm)?;
+            mul_duals(&x, &y)
         }
     }
 }
 
-/// Rebuild a derived delivery from the values a run has produced so far.
+/// Rebuild a derived delivery from the values a run has produced so far. A
+/// failure here is a bug in the search, never a quiet fallback: the caller turns
+/// it into an error.
 fn resolve_deriv(
     d: &Deriv,
     base: &Dual,
+    cur_slot: usize,
     wires: &[Wire],
     longterm: &BTreeMap<String, Env>,
-    senv: &BTreeMap<String, Env>,
 ) -> Option<Dual> {
     let mut acc: Option<Dual> = None;
     for t in &d.terms {
-        let scaled = scale_dual(&atom_dual(&t.atom, base, wires, longterm, senv)?, &t.coef)?;
+        let scaled = scale_dual(&atom_dual(&t.atom, base, cur_slot, wires, longterm)?, &t.coef)?;
         acc = Some(match acc {
             None => scaled,
-            Some(a) => add_duals(a, scaled)?,
+            Some(a) => add_duals(&a, &scaled)?,
         });
     }
     let acc = acc?;
@@ -1392,169 +1471,387 @@ struct Bench {
     poly: Poly,
 }
 
-const MAX_DERIV_BASIS: usize = 96;
+const MAX_DERIV_BASIS: usize = 128;
 const MAX_DERIV_VARS: usize = 512;
 const MAX_DERIV_ROWS: usize = 4096;
-const MAX_DERIV_SEEDS: usize = 12;
+const MAX_DERIV_REPLAYS: usize = 8;
+
+/// How far the derivation search got for one goal.
+#[derive(Clone, Debug)]
+enum DerivState {
+    NotRun,
+    /// No derivation search is part of the threat model (passive network).
+    NotApplicable,
+    Found,
+    Exhausted,
+    Incomplete(String),
+}
+
+/// What the derivation search concluded for one goal.
+#[derive(Clone, Debug)]
+enum DerivOutcome {
+    Found(Vec<(usize, Opt)>, Vec<String>),
+    Exhausted,
+    Incomplete(String),
+}
+
+/// Write a coefficient as `p/q` with small `p` and `q`, if it is such a ratio.
+fn ratio_coef(c: &Scalar) -> Option<(i64, i64)> {
+    for q in 1..=64u64 {
+        if let Some(p) = small_coef(&(*c * Scalar::from(q))) {
+            if p != 0 && p.abs() <= 64 {
+                return Some((p, q as i64));
+            }
+        }
+    }
+    None
+}
+
+
+/// Field coefficients come out of elimination arbitrarily; rescale a solution so
+/// that the derivation reads in small integers where it can.
+fn prettify(sol: &[Scalar]) -> Vec<Scalar> {
+    let Some(first) = sol.iter().find(|x| **x != Scalar::ZERO) else {
+        return sol.to_vec();
+    };
+    let mut best = sol.to_vec();
+    let mut best_score = solution_score(&best);
+    for k in [1u64, 2, 3, 4, 6, 8] {
+        let lambda = Scalar::from(k) * first.invert();
+        let scaled: Vec<Scalar> = sol.iter().map(|x| *x * lambda).collect();
+        let score = solution_score(&scaled);
+        if score > best_score {
+            best = scaled;
+            best_score = score;
+        }
+    }
+    best
+}
+
+fn solution_score(sol: &[Scalar]) -> usize {
+    sol.iter().filter(|x| **x != Scalar::ZERO && ratio_coef(x).is_some()).count() * 2
+        - sol.iter().filter(|x| **x != Scalar::ZERO && ratio_coef(x).is_none()).count()
+}
+
+fn collect_literals(e: &Expr, out: &mut BTreeSet<u64>) {
+    match &e.kind {
+        ExprKind::Int(n) => {
+            out.insert(*n);
+        }
+        ExprKind::Unary { expr, .. } => collect_literals(expr, out),
+        ExprKind::Binary { left, right, .. } => {
+            collect_literals(left, out);
+            collect_literals(right, out);
+        }
+        ExprKind::Call { args, .. } => {
+            for a in args {
+                collect_literals(a, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn protocol_literals(proto: &Protocol) -> BTreeSet<u64> {
+    let mut out = BTreeSet::new();
+    for r in &proto.roles {
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it {
+                collect_literals(&b.value, &mut out);
+            }
+        }
+    }
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::RoleBlock(rb) = it {
+                for s in &rb.stmts {
+                    match s {
+                        LocalStmt::Binding(b) => collect_literals(&b.value, &mut out),
+                        LocalStmt::Assert(a) => collect_literals(&a.expr, &mut out),
+                    }
+                }
+            }
+        }
+    }
+    for v in &proto.verifies {
+        for a in &v.asserts {
+            collect_literals(&a.expr, &mut out);
+        }
+    }
+    out
+}
+
+/// Constants tried as attacker deliveries for secrecy: small integers, a few
+/// reciprocals, and every integer literal the protocol mentions. Secrecy is a
+/// span question rather than an acceptance condition, so it is not solved the
+/// way forgeries are; this finite set is what the printed bounds cover.
+fn secrecy_constants(proto: &Protocol) -> Vec<Scalar> {
+    let mut out: Vec<Scalar> = Vec::new();
+    let mut push = |s: Scalar| {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    };
+    for i in 0..=8u64 {
+        push(Scalar::from(i));
+        if i > 0 {
+            push(-Scalar::from(i));
+        }
+    }
+    for (p, q) in [(1u64, 2u64), (1, 3), (2, 3), (1, 4), (3, 4), (1, 5), (1, 8)] {
+        let v = Scalar::from(p) * Scalar::from(q).invert();
+        push(v);
+        push(-v);
+    }
+    for n in protocol_literals(proto) {
+        push(Scalar::from(n));
+        push(-Scalar::from(n));
+    }
+    out
+}
+
+fn constant_deriv(var: &str, point: bool, c: Scalar) -> Deriv {
+    let atom = if point { DAtom::Gen } else { DAtom::One };
+    let terms = vec![DerivTerm { atom, coef: c }];
+    let text = render_deriv(var, &terms, &[]);
+    Deriv { point, terms, text }
+}
 
 fn product_bounds() -> String {
     format!("{MAX_PRODUCT_SINGLES} basis rows, {MAX_PRODUCT_TERMS} product terms")
 }
 
-fn poly_has_marker(p: &Poly, markers: &BTreeSet<usize>) -> bool {
-    p.0.keys().any(|m| m.0.iter().any(|(a, _)| markers.contains(a)))
+fn poly_has(p: &Poly, atoms: &BTreeSet<usize>) -> bool {
+    p.0.keys().any(|m| m.0.iter().any(|(a, _)| atoms.contains(a)))
 }
 
-fn item_label(var: &str, session: usize, target: usize) -> String {
-    if session == target {
-        var.to_string()
-    } else {
-        format!("{var}#{session}")
+/// Replace the given atoms by polynomials, expanding monomials. Substitutions are
+/// applied in delivery order, so one pass is enough.
+fn subst_poly(p: &Poly, map: &HashMap<usize, Poly>) -> Poly {
+    if map.is_empty() {
+        return p.clone();
     }
+    let mut out = Poly::default();
+    for (m, c) in &p.0 {
+        let mut acc = Poly::constant(*c);
+        for (a, e) in &m.0 {
+            for _ in 0..*e {
+                let f = match map.get(a) {
+                    Some(q) => q.clone(),
+                    None => Poly::atom(*a),
+                };
+                acc = acc.mul(&f);
+            }
+        }
+        out = out.add(&acc);
+    }
+    out
 }
 
-/// The span available to one unknown, subject to the same product budget as the
-/// knowledge closure. Returns the basis and whether it was cut short.
-fn build_basis(items: &[SolverItem], limit: usize, point: bool) -> (Vec<Bench>, bool) {
-    let scalars: Vec<usize> =
-        (0..items.len()).filter(|i| !items[*i].is_point && items[*i].avail <= limit).collect();
-    let points: Vec<usize> = (0..items.len()).filter(|i| items[*i].is_point && items[*i].avail <= limit).collect();
-    let mut b = Vec::new();
-    if point {
-        b.push(Bench { atom: DAtom::Gen, poly: Poly::constant(Scalar::ONE) });
-        for &p in &points {
-            b.push(Bench { atom: DAtom::Item(items[p].path.clone()), poly: items[p].poly.clone() });
+/// Every atom the given polynomials depend on, including atoms reached through
+/// the inputs of hashes and inverses.
+fn atom_closure(atoms: &[Atom], roots: Vec<usize>) -> BTreeSet<usize> {
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut todo = roots;
+    while let Some(a) = todo.pop() {
+        if !seen.insert(a) || a >= atoms.len() {
+            continue;
         }
-        let mut budget = MAX_PRODUCT_TERMS;
+        if let Some(deps) = &atoms[a].deps {
+            for d in deps {
+                match d {
+                    Sym::Scalar(p) | Sym::Point(p) => {
+                        todo.extend(p.0.keys().flat_map(|m| m.0.iter().map(|(i, _)| *i)));
+                    }
+                    Sym::Bytes(id) => todo.push(*id),
+                    _ => {}
+                }
+            }
+        }
+    }
+    seen
+}
+
+/// The span available to one delivered value, subject to the product budget.
+/// Returns the basis, whether the span was cut short, and whether it exceeded
+/// the size the solver can carry.
+fn build_basis(
+    items: &[SolverItem],
+    limit: usize,
+    point: bool,
+    base_poly: Option<Poly>,
+    free_atoms: &BTreeSet<usize>,
+) -> (Vec<Bench>, bool, bool) {
+    let usable: Vec<usize> = (0..items.len())
+        .filter(|i| items[*i].avail <= limit && !poly_has(&items[*i].poly, free_atoms))
+        .collect();
+    let cut = usable.len() < items.iter().filter(|i| i.avail <= limit).count();
+    let scalars: Vec<usize> = usable.iter().copied().filter(|i| !items[*i].is_point).collect();
+    let points: Vec<usize> = usable.iter().copied().filter(|i| items[*i].is_point).collect();
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for x in 0..scalars.len() {
+        for y in x..scalars.len() {
+            pairs.push((scalars[x], scalars[y]));
+        }
+    }
+    let mut b = Vec::new();
+    let mut product_cost = 0usize;
+    let mut too_big = false;
+    let push = |b: &mut Vec<Bench>, bench: Bench, too_big: &mut bool| {
+        if b.len() > MAX_DERIV_BASIS {
+            *too_big = true;
+            return;
+        }
+        b.push(bench);
+    };
+    if point {
+        push(&mut b, Bench { atom: DAtom::Gen, poly: Poly::constant(Scalar::ONE) }, &mut too_big);
+        for &p in &points {
+            push(
+                &mut b,
+                Bench { atom: DAtom::Item(items[p].path.clone()), poly: items[p].poly.clone() },
+                &mut too_big,
+            );
+        }
         for &s in &scalars {
             for &p in &points {
-                let cost = items[s].poly.0.len().max(1) * items[p].poly.0.len().max(1);
-                if cost > budget {
-                    return (b, true);
-                }
-                budget -= cost;
-                b.push(Bench {
-                    atom: DAtom::Prod(items[s].path.clone(), items[p].path.clone()),
-                    poly: items[s].poly.mul(&items[p].poly),
-                });
+                product_cost += items[s].poly.0.len().max(1) * items[p].poly.0.len().max(1);
+                push(
+                    &mut b,
+                    Bench {
+                        atom: DAtom::Mul(
+                            Box::new(DAtom::Item(items[s].path.clone())),
+                            Box::new(DAtom::Item(items[p].path.clone())),
+                        ),
+                        poly: items[s].poly.mul(&items[p].poly),
+                    },
+                    &mut too_big,
+                );
             }
+            product_cost += items[s].poly.0.len().max(1);
+            push(
+                &mut b,
+                Bench {
+                    atom: DAtom::Mul(Box::new(DAtom::Item(items[s].path.clone())), Box::new(DAtom::Gen)),
+                    poly: items[s].poly.clone(),
+                },
+                &mut too_big,
+            );
+        }
+        for &(x, y) in &pairs {
+            let (sx, sy) = (items[x].poly.clone(), items[y].poly.clone());
+            let prod = sx.mul(&sy);
+            for &p in &points {
+                product_cost += prod.0.len().max(1) * items[p].poly.0.len().max(1);
+                push(
+                    &mut b,
+                    Bench {
+                        atom: DAtom::Mul(
+                            Box::new(DAtom::Mul(
+                                Box::new(DAtom::Item(items[x].path.clone())),
+                                Box::new(DAtom::Item(items[y].path.clone())),
+                            )),
+                            Box::new(DAtom::Item(items[p].path.clone())),
+                        ),
+                        poly: prod.mul(&items[p].poly),
+                    },
+                    &mut too_big,
+                );
+            }
+            product_cost += prod.0.len().max(1);
+            push(
+                &mut b,
+                Bench {
+                    atom: DAtom::Mul(
+                        Box::new(DAtom::Mul(
+                            Box::new(DAtom::Item(items[x].path.clone())),
+                            Box::new(DAtom::Item(items[y].path.clone())),
+                        )),
+                        Box::new(DAtom::Gen),
+                    ),
+                    poly: prod.clone(),
+                },
+                &mut too_big,
+            );
         }
     } else {
-        b.push(Bench { atom: DAtom::One, poly: Poly::constant(Scalar::ONE) });
+        push(&mut b, Bench { atom: DAtom::One, poly: Poly::constant(Scalar::ONE) }, &mut too_big);
         for &s in &scalars {
-            b.push(Bench { atom: DAtom::Item(items[s].path.clone()), poly: items[s].poly.clone() });
+            push(
+                &mut b,
+                Bench { atom: DAtom::Item(items[s].path.clone()), poly: items[s].poly.clone() },
+                &mut too_big,
+            );
         }
-        if scalars.len() > MAX_PRODUCT_SINGLES {
-            return (b, true);
-        }
-        let mut budget = MAX_PRODUCT_TERMS;
-        for x in 0..scalars.len() {
-            for y in x..scalars.len() {
-                let (s, t) = (scalars[x], scalars[y]);
-                let cost = items[s].poly.0.len().max(1) * items[t].poly.0.len().max(1);
-                if cost > budget {
-                    return (b, true);
-                }
-                budget -= cost;
-                b.push(Bench {
-                    atom: DAtom::Prod(items[s].path.clone(), items[t].path.clone()),
-                    poly: items[s].poly.mul(&items[t].poly),
-                });
-            }
+        for &(x, y) in &pairs {
+            product_cost += items[x].poly.0.len().max(1) * items[y].poly.0.len().max(1);
+            push(
+                &mut b,
+                Bench {
+                    atom: DAtom::Mul(
+                        Box::new(DAtom::Item(items[x].path.clone())),
+                        Box::new(DAtom::Item(items[y].path.clone())),
+                    ),
+                    poly: items[x].poly.mul(&items[y].poly),
+                },
+                &mut too_big,
+            );
         }
     }
-    (b, false)
+    if let Some(h) = base_poly {
+        // The message itself is a value the attacker holds, so it belongs in
+        // the span with any coefficient, not just as a fixed offset.
+        push(&mut b, Bench { atom: DAtom::Base, poly: h }, &mut too_big);
+    }
+    (b, cut || product_cost > MAX_PRODUCT_TERMS, too_big)
 }
 
-/// Search for a choice of the messages into `verifier` that makes every assert
-/// in its `verify` block hold identically, drawing each delivery from the span
-/// of what the attacker knows when it sends that message.
+/// Solve the verifier's acceptance condition for one session.
 ///
-/// Returns the deliveries to substitute (slot index -> option) and a
-/// human-readable derivation per delivered value. Every returned derivation is
-/// purely symbolic; the caller must replay it concretely and is responsible for
-/// confirming it before reporting anything.
-/// Outcome of one attempt at solving a verifier's acceptance condition.
-enum DerivAttempt {
-    /// A span-valued choice of deliveries that makes the asserts hold.
-    Found(Vec<(usize, Opt)>, Vec<String>),
-    /// The span was searched and holds no such choice.
-    Nothing,
-    /// Out of scope: the acceptance condition is not linear in the delivered
-    /// values (a hash of one, a product of two), or the run offers nothing to
-    /// rewrite.
-    Inapplicable,
-    /// A budget stopped the search before it finished.
-    Truncated,
-}
-
-fn find_derivation<R: RngCore + CryptoRng>(
-    proto: &Protocol,
-    rng: &mut R,
-    sessions: usize,
-    publics: &BTreeSet<(String, String)>,
-    verifier: &str,
-    target: usize,
-) -> DerivAttempt {
-    let (mut cut, mut out_of_scope) = (false, false);
-    match derive_inner(proto, rng, sessions, publics, verifier, target, &mut cut, &mut out_of_scope) {
-        Some((deliveries, text)) => DerivAttempt::Found(deliveries, text),
-        None if cut => DerivAttempt::Truncated,
-        None if out_of_scope => DerivAttempt::Inapplicable,
-        None => DerivAttempt::Nothing,
-    }
-}
-
+/// Each delivered value is written as the honest message plus a perturbation
+/// drawn from the span of what the attacker has seen. Later messages are
+/// substituted in delivery order so that a message computed from an earlier
+/// delivered value stays a value of the perturbations, not of the unknowns.
 #[allow(clippy::too_many_arguments)]
-fn derive_inner<R: RngCore + CryptoRng>(
+fn derive_for_session<R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &mut R,
     sessions: usize,
     publics: &BTreeSet<(String, String)>,
+    spec: &KnowledgeSpec<'_>,
     verifier: &str,
+    peer: &str,
+    on: &[String],
     target: usize,
-    truncated: &mut bool,
-    out_of_scope: &mut bool,
-) -> Option<(Vec<(usize, Opt)>, Vec<String>)> {
-    let plan = MarkerPlan { session: target, to: verifier.to_string() };
+) -> DerivOutcome {
+    let plan = MarkerPlan { session: target, role: verifier.to_string() };
     let honest_config: Vec<Opt> = (0..sessions * send_slots(proto).len()).map(|_| Opt::Honest).collect();
     let probe = match simulate(proto, rng, sessions, &honest_config, None, Some(&plan)) {
         Ok(r) => r,
-        Err(_) => {
-            *out_of_scope = true;
-            return None;
-        }
+        Err(_) => return DerivOutcome::Incomplete("the session could not be replayed".into()),
     };
     let Some(trace) = probe.solve.as_ref() else {
-        *out_of_scope = true;
-        return None;
+        return DerivOutcome::Incomplete("the acceptance condition could not be read".into());
     };
-    if !trace.algebraic || trace.asserts.is_empty() || trace.slots.is_empty() {
-        *out_of_scope = true;
-        return None;
+    if !trace.algebraic {
+        return DerivOutcome::Incomplete(
+            "an assert in `verify { .. }` is not an equality of scalars or points".into(),
+        );
     }
-    let marker_of: BTreeMap<usize, usize> =
-        trace.markers.iter().enumerate().map(|(u, a)| (*a, u)).collect();
-
-    // The search is linear in the unknowns. Anything else (a product of two
-    // unknowns, or a hash of one) is outside it, and we say so instead of
-    // guessing.
-    for p in &trace.asserts {
-        for m in p.0.keys() {
-            let marks: Vec<&(usize, u32)> = m.0.iter().filter(|(a, _)| marker_of.contains_key(a)).collect();
-            if marks.len() > 1 || marks.first().is_some_and(|(_, e)| *e > 1) {
-                *out_of_scope = true;
-                return None;
-            }
-            // An atom computed from a delivered value (a hash of it, its
-            // inverse) is a function of the unknown, not a constant.
-            if m.0.iter().any(|(a, _)| probe.ctx.marker_deps.contains(a)) {
-                *out_of_scope = true;
-                return None;
-            }
-        }
+    if trace.asserts.is_empty() {
+        return DerivOutcome::Incomplete("the verifier has no `verify` assert to solve".into());
+    }
+    if trace.slots.is_empty() {
+        return DerivOutcome::Incomplete("the verifier has no message to rewrite".into());
+    }
+    if trace.step_asserts {
+        return DerivOutcome::Incomplete(
+            "a role asserts inside a step, so acceptance is not only `verify { .. }`".into(),
+        );
     }
 
+    // Values the attacker has from the threat model and from the wire.
+    let mut restricted: Option<String> = None;
     let mut items: Vec<SolverItem> = Vec::new();
     for w in &probe.wires {
         let (poly, is_point) = match &w.sent.sym {
@@ -1562,26 +1859,36 @@ fn derive_inner<R: RngCore + CryptoRng>(
             Sym::Point(p) => (p.clone(), true),
             _ => continue,
         };
-        if poly_has_marker(&poly, &probe.ctx.markers) {
-            continue;
-        }
         items.push(SolverItem {
-            path: ItemPath::Wire {
-                session: w.session,
-                step: w.step.clone(),
-                from: w.from.clone(),
-                var: w.var.clone(),
-                sent: true,
-            },
-            name: item_label(&w.var, w.session, target),
+            path: ItemPath::Wire { slot: w.slot_index },
+            name: format!(
+                "{}{}",
+                w.var,
+                if w.session == target { String::new() } else { format!("#{}", w.session) }
+            ),
             is_point,
             poly,
             avail: w.slot_index,
         });
     }
+    let role_publics: BTreeSet<(String, String)> = proto
+        .roles
+        .iter()
+        .flat_map(|r| {
+            r.items.iter().filter_map(move |it| match it {
+                RoleItem::Binding(b) if b.kind == BindingKind::Public => {
+                    Some((r.name.name.clone(), b.name.name.clone()))
+                }
+                _ => None,
+            })
+        })
+        .collect();
+    let _ = publics;
     for (role, env) in &probe.longterm {
         for (n, d) in env {
-            if !publics.contains(&(role.clone(), n.clone())) {
+            let corrupt = spec.corrupt.contains(role);
+            let leaked = spec.leaks.iter().any(|(r, v)| r == role && v == n);
+            if !(role_publics.contains(&(role.clone(), n.clone())) || corrupt || leaked || spec.forward) {
                 continue;
             }
             let (poly, is_point) = match &d.sym {
@@ -1589,70 +1896,161 @@ fn derive_inner<R: RngCore + CryptoRng>(
                 Sym::Point(p) => (p.clone(), true),
                 _ => continue,
             };
-            if poly_has_marker(&poly, &probe.ctx.markers) || items.iter().any(|i| i.name == *n) {
-                continue;
-            }
             items.push(SolverItem {
                 path: ItemPath::Public { role: role.clone(), var: n.clone() },
-                name: n.clone(),
+                name: format!("{role}.{n}"),
                 is_point,
                 poly,
                 avail: 0,
             });
         }
     }
+    for (role, var) in spec.leaks.iter() {
+        let known = probe.longterm.get(role).is_some_and(|e| e.contains_key(var));
+        let in_session = probe.envs.iter().any(|e| e.get(role).is_some_and(|env| env.contains_key(var)));
+        if !known && in_session {
+            restricted.get_or_insert_with(|| {
+                format!(
+                    "the leak of `{role}.{var}` is bound inside a session, which the search does not model"
+                )
+            });
+        }
+    }
+    if proto
+        .threat
+        .as_ref()
+        .is_some_and(|t| t.leaks.iter().any(|l| l.after_step.is_some()))
+    {
+        restricted.get_or_insert_with(|| {
+            "a leak happens after a named step, which the search does not model in time".into()
+        });
+    }
+    for (role, env) in &probe.longterm {
+        if spec.corrupt.contains(role) {
+            let extra = probe.envs.iter().any(|se| {
+                se.get(role).is_some_and(|senv| {
+                    senv.iter().any(|(n, d)| env.get(n).map(|e| &e.sym) != Some(&d.sym))
+                })
+            });
+            if extra {
+                restricted.get_or_insert_with(|| {
+                    format!("the corrupted role `{role}` holds a session-local value, which the search does not model")
+                });
+            }
+        }
+    }
+    if proto.steps.iter().any(|st| {
+        st.items.iter().any(|it| match it {
+            StepItem::RoleBlock(rb) => rb.stmts.iter().any(|s| {
+                matches!(s, LocalStmt::Binding(b) if b.kind == BindingKind::Public)
+            }),
+            _ => false,
+        })
+    }) {
+        restricted.get_or_insert_with(|| {
+            "a step-level `public` binding is not in the attacker's basis".into()
+        });
+    }
+
+    // `Bytes` messages cannot be rewritten algebraically. They only matter if the
+    // acceptance condition can reach them.
+    let assert_atoms: Vec<usize> = trace
+        .asserts
+        .iter()
+        .flat_map(|p| p.0.keys().flat_map(|m| m.0.iter().map(|(a, _)| *a)))
+        .collect();
+    let closure = atom_closure(&probe.ctx.atoms, assert_atoms);
+    if trace.bytes_atoms.iter().any(|a| closure.contains(a)) {
+        return DerivOutcome::Incomplete("a Bytes message reaches the acceptance condition".into());
+    }
+    if trace.asserts.iter().any(|p| poly_has(p, &probe.ctx.marker_deps)) {
+        return DerivOutcome::Incomplete(
+            "the acceptance condition hashes or inverts a delivered value".into(),
+        );
+    }
+
+    // Substitute each delivered value by the honest message plus a perturbation,
+    // in delivery order, so that downstream messages follow along.
+    let delta_base = probe.ctx.atoms.len();
+    let mut subst: HashMap<usize, Poly> = HashMap::new();
+    let mut honest: Vec<Poly> = Vec::new();
+    let mut deltas: Vec<usize> = Vec::new();
+    for (u, slot) in trace.slots.iter().enumerate() {
+        let h = subst_poly(&slot.sent, &subst);
+        let d = delta_base + u;
+        subst.insert(slot.marker, h.add(&Poly::atom(d)));
+        honest.push(h);
+        deltas.push(d);
+    }
+    let free_atoms: BTreeSet<usize> = deltas.iter().copied().collect();
+    let asserts: Vec<Poly> = trace.asserts.iter().map(|p| subst_poly(p, &subst)).collect();
+    for item in items.iter_mut() {
+        item.poly = subst_poly(&item.poly, &subst);
+    }
+
+    for p in &asserts {
+        for m in p.0.keys() {
+            let ms: Vec<u32> = m.0.iter().filter(|(a, _)| free_atoms.contains(a)).map(|(_, e)| *e).collect();
+            if ms.len() > 1 || ms.first().is_some_and(|e| *e > 1) {
+                return DerivOutcome::Incomplete(
+                    "the acceptance condition multiplies two delivered values".into(),
+                );
+            }
+            if m.0.iter().any(|(a, _)| subst.contains_key(a)) {
+                return DerivOutcome::Incomplete(
+                    "the acceptance condition hashes or inverts a delivered value".into(),
+                );
+            }
+        }
+    }
 
     // Split every assert into the part that does not involve a delivered value
-    // and the coefficient of each delivered value.
-    let ucount = trace.slots.len();
-    let mut coef: Vec<Vec<Poly>> = vec![vec![Poly::default(); ucount]; trace.asserts.len()];
-    for (ai, p) in trace.asserts.iter().enumerate() {
+    // and the coefficient of each one.
+    let ucount = deltas.len();
+    let mut coef: Vec<Vec<Poly>> = vec![vec![Poly::default(); ucount]; asserts.len()];
+    let mut constant: Vec<Poly> = vec![Poly::default(); asserts.len()];
+    for (ai, p) in asserts.iter().enumerate() {
         for (m, c) in &p.0 {
             let mut marker = None;
-            let mut rest: Vec<(usize, u32)> = Vec::new();
+            let mut rest = Vec::new();
             for (a, e) in &m.0 {
-                match marker_of.get(a) {
-                    Some(u) => marker = Some((*u, *e)),
-                    None => rest.push((*a, *e)),
+                if free_atoms.contains(a) {
+                    marker = Some(*a);
+                } else {
+                    rest.push((*a, *e));
                 }
             }
-            if let Some((u, e)) = marker {
-                coef[ai][u].add_term(Mono(rest), *c * Scalar::from(e));
-            }
-        }
-    }
-    // Constant part of each assert, with the honest deliveries substituted.
-    let mut constant: Vec<Poly> = vec![Poly::default(); trace.asserts.len()];
-    for (ai, p) in trace.asserts.iter().enumerate() {
-        for (m, c) in &p.0 {
-            if !m.0.iter().any(|(a, _)| marker_of.contains_key(a)) {
-                constant[ai].add_term(Mono(m.0.clone()), *c);
-            }
-        }
-    }
-    for u in 0..ucount {
-        let (k, _) = trace.slots[u];
-        let sent = probe.wires.iter().find(|w| w.session == target && w.slot_index == k)?.sent.clone();
-        let (Sym::Scalar(sp) | Sym::Point(sp)) = &sent.sym else {
-            *out_of_scope = true;
-            return None;
-        };
-        for ai in 0..trace.asserts.len() {
-            if !coef[ai][u].0.is_empty() {
-                constant[ai] = constant[ai].add(&sp.mul(&coef[ai][u]));
+            match marker {
+                Some(a) => {
+                    let u = deltas.iter().position(|x| *x == a).unwrap_or(0);
+                    coef[ai][u].add_term(Mono(rest), *c);
+                }
+                None => constant[ai].add_term(Mono(m.0.clone()), *c),
             }
         }
     }
 
+    // The span of each unknown. `Base` is the intercepted message itself, which
+    // the attacker holds, so it may be scaled — but only when it does not already
+    // depend on an earlier delivered value, or the system would go quadratic.
     let mut basis: Vec<Vec<Bench>> = Vec::new();
-    for &(k, is_point) in &trace.slots {
-        let (b, cut) = build_basis(&items, k, is_point);
+    for (u, slot) in trace.slots.iter().enumerate() {
+        let base_poly = if poly_has(&honest[u], &free_atoms) {
+            restricted.get_or_insert_with(|| {
+                "a message in this session is computed from an earlier delivered value, so it cannot be scaled freely"
+                    .into()
+            });
+            None
+        } else {
+            Some(honest[u].clone())
+        };
+        let (b, cut, too_big) = build_basis(&items, slot.slot, slot.is_point, base_poly, &free_atoms);
         if cut {
-            *truncated = true;
+            restricted
+                .get_or_insert_with(|| "the attacker's span for a message was cut by a budget".into());
         }
-        if b.len() > MAX_DERIV_BASIS {
-            *truncated = true;
-            return None;
+        if too_big || b.len() > MAX_DERIV_BASIS {
+            return DerivOutcome::Incomplete("the attacker's span for a message is too large".into());
         }
         basis.push(b);
     }
@@ -1660,26 +2058,27 @@ fn derive_inner<R: RngCore + CryptoRng>(
     let mut var_ids: Vec<Vec<usize>> = Vec::new();
     let mut nvars = 0usize;
     for b in &basis {
-        let mut row = Vec::new();
-        for _ in b {
-            row.push(nvars);
-            nvars += 1;
-        }
-        var_ids.push(row);
+        let ids: Vec<usize> = b
+            .iter()
+            .map(|_| {
+                nvars += 1;
+                nvars - 1
+            })
+            .collect();
+        var_ids.push(ids);
     }
     if nvars > MAX_DERIV_VARS {
-        *truncated = true;
-        return None;
+        return DerivOutcome::Incomplete("the attacker's span for this session is too large".into());
     }
 
     let mut mono_ids: HashMap<(usize, Mono), usize> = HashMap::new();
-    let register = |key: (usize, Mono), map: &mut HashMap<(usize, Mono), usize>| {
-        let n = map.len();
-        map.entry(key).or_insert(n);
-    };
-    for ai in 0..trace.asserts.len() {
+    let mut dim = 0usize;
+    for ai in 0..asserts.len() {
         for m in constant[ai].0.keys() {
-            register((ai, m.clone()), &mut mono_ids);
+            mono_ids.entry((ai, m.clone())).or_insert_with(|| {
+                dim += 1;
+                dim - 1
+            });
         }
         for u in 0..ucount {
             if coef[ai][u].0.is_empty() {
@@ -1687,19 +2086,20 @@ fn derive_inner<R: RngCore + CryptoRng>(
             }
             for b in &basis[u] {
                 for m in b.poly.mul(&coef[ai][u]).0.keys() {
-                    register((ai, m.clone()), &mut mono_ids);
+                    mono_ids.entry((ai, m.clone())).or_insert_with(|| {
+                        dim += 1;
+                        dim - 1
+                    });
+                }
+                if dim > MAX_DERIV_ROWS {
+                    return DerivOutcome::Incomplete("the acceptance condition is too large to solve".into());
                 }
             }
         }
     }
-    let dim = mono_ids.len();
-    if dim > MAX_DERIV_ROWS {
-        *truncated = true;
-        return None;
-    }
 
     let mut columns: Vec<Vec<Scalar>> = vec![vec![Scalar::ZERO; dim]; nvars];
-    for ai in 0..trace.asserts.len() {
+    for ai in 0..asserts.len() {
         for u in 0..ucount {
             if coef[ai][u].0.is_empty() {
                 continue;
@@ -1708,85 +2108,184 @@ fn derive_inner<R: RngCore + CryptoRng>(
                 let prod = b.poly.mul(&coef[ai][u]);
                 let col = &mut columns[var_ids[u][j]];
                 for (m, c) in &prod.0 {
-                    col[mono_ids[&(ai, m.clone())]] += c;
+                    if let Some(i) = mono_ids.get(&(ai, m.clone())) {
+                        col[*i] += c;
+                    }
                 }
             }
         }
     }
     let mut target_vec = vec![Scalar::ZERO; dim];
-    for ai in 0..trace.asserts.len() {
+    for ai in 0..asserts.len() {
         for (m, c) in &constant[ai].0 {
-            target_vec[mono_ids[&(ai, m.clone())]] -= c;
-        }
-    }
-
-    let mut solutions: Vec<Vec<Scalar>> = Vec::new();
-    if target_vec.iter().any(|x| *x != Scalar::ZERO) {
-        // The honest deliveries do not satisfy the asserts: solve outright.
-        let mut ech = Echelon::new(nvars, true);
-        for (v, col) in columns.iter().enumerate() {
-            ech.insert(col.clone(), v);
-        }
-        if let Some(sol) = ech.solve(target_vec.clone()) {
-            solutions.push(sol);
-        }
-    } else {
-        // Honest deliveries already satisfy the asserts: look for a non-zero
-        // perturbation of them by pinning one span element to 1 at a time.
-        let mut seeds: Vec<usize> = (0..nvars).collect();
-        seeds.sort_by_key(|v| columns[*v].iter().filter(|x| **x != Scalar::ZERO).count());
-        for seed in seeds.into_iter().take(MAX_DERIV_SEEDS) {
-            let mut ech = Echelon::new(nvars, true);
-            for (v, col) in columns.iter().enumerate() {
-                if v != seed {
-                    ech.insert(col.clone(), v);
-                }
-            }
-            let t: Vec<Scalar> = columns[seed].iter().map(|x| -*x).collect();
-            if let Some(mut sol) = ech.solve(t) {
-                sol[seed] = Scalar::ONE;
-                if !sol.iter().all(|x| *x == Scalar::ZERO) {
-                    solutions.push(sol);
-                }
+            if let Some(i) = mono_ids.get(&(ai, m.clone())) {
+                target_vec[*i] -= c;
             }
         }
     }
 
-    let name_table: Vec<(ItemPath, String)> = items.iter().map(|i| (i.path.clone(), i.name.clone())).collect();
-    for sol in solutions {
-        let mut deliveries: Vec<(usize, Opt)> = Vec::new();
-        let mut text: Vec<String> = Vec::new();
-        for u in 0..ucount {
-            let mut terms = Vec::new();
+    // The full solution set is one particular point plus the null space, which
+    // elimination hands back as a certificate whenever a column is dependent.
+    let mut ech = Echelon::new(nvars, true);
+    let mut null: Vec<Vec<Scalar>> = Vec::new();
+    for (v, col) in columns.iter().enumerate() {
+        if let Some(cert) = ech.insert(col.clone(), v) {
+            null.push(cert);
+        }
+    }
+    let inhomogeneous = target_vec.iter().any(|x| *x != Scalar::ZERO);
+    let particular = if inhomogeneous { ech.solve(target_vec) } else { Some(vec![Scalar::ZERO; nvars]) };
+    let Some(particular) = particular else {
+        // No choice in the fragment makes the asserts hold at all.
+        return match restricted {
+            Some(why) => DerivOutcome::Incomplete(why),
+            None => DerivOutcome::Exhausted,
+        };
+    };
+
+    let on_unknowns: Vec<usize> =
+        (0..ucount).filter(|u| on.iter().any(|n| trace.slots[*u].var == *n)).collect();
+    if on_unknowns.is_empty() {
+        return DerivOutcome::Incomplete("the goal's values are not messages into the verifier".into());
+    }
+    if on.iter().any(|n| !trace.slots.iter().any(|s| s.var == *n)) {
+        restricted.get_or_insert_with(|| {
+            "a value in the goal's `on { .. }` set is not a message into the verifier".into()
+        });
+    }
+
+    let delta_poly = |sol: &[Scalar], u: usize| -> Poly {
+        let mut p = Poly::default();
+        for (j, b) in basis[u].iter().enumerate() {
+            let a = sol[var_ids[u][j]];
+            if a != Scalar::ZERO {
+                p = p.add(&b.poly.scale(&a));
+            }
+        }
+        p
+    };
+
+    let mut candidates: Vec<Vec<Scalar>> = Vec::new();
+    if inhomogeneous {
+        candidates.push(particular.clone());
+    }
+    for n in &null {
+        let mut c = if inhomogeneous { particular.clone() } else { vec![Scalar::ZERO; nvars] };
+        for (i, x) in n.iter().enumerate() {
+            c[i] += x;
+        }
+        candidates.push(c);
+    }
+
+    let mut viable: Vec<(usize, Vec<Scalar>)> = Vec::new();
+    for c in candidates {
+        let c = if inhomogeneous { c } else { prettify(&c) };
+        let touches = on_unknowns.iter().any(|u| !delta_poly(&c, *u).0.is_empty());
+        if !touches {
+            continue;
+        }
+        let cost = c.iter().filter(|x| **x != Scalar::ZERO).count();
+        viable.push((cost, c));
+    }
+    viable.sort_by_key(|(cost, _)| *cost);
+    if viable.is_empty() {
+        return match restricted {
+            Some(why) => DerivOutcome::Incomplete(why),
+            None => DerivOutcome::Exhausted,
+        };
+    }
+    if viable.len() > MAX_DERIV_REPLAYS {
+        restricted.get_or_insert_with(|| "more candidate derivations than the replay budget".into());
+    }
+    viable.truncate(MAX_DERIV_REPLAYS);
+
+    let names: Vec<(ItemPath, String)> = items.iter().map(|i| (i.path.clone(), i.name.clone())).collect();
+    for (_, sol) in viable {
+        let mut config = honest_config.clone();
+        let mut changed: Vec<(usize, Opt)> = Vec::new();
+        let mut text = Vec::new();
+        for (u, slot) in trace.slots.iter().enumerate() {
+            let mut base_coef = Scalar::ONE;
+            let mut rest: Vec<DerivTerm> = Vec::new();
             for (j, b) in basis[u].iter().enumerate() {
                 let a = sol[var_ids[u][j]];
-                if a != Scalar::ZERO {
-                    terms.push(DerivTerm { atom: b.atom.clone(), coef: a });
+                if a == Scalar::ZERO {
+                    continue;
+                }
+                match &b.atom {
+                    // The message itself, reached through the wire list, is the
+                    // same value as `Base`: fold them together.
+                    DAtom::Item(ItemPath::Wire { slot: s }) if *s == slot.slot => base_coef += a,
+                    atom => rest.push(DerivTerm { atom: atom.clone(), coef: a }),
                 }
             }
-            if terms.is_empty() {
+            let mut terms = Vec::new();
+            if base_coef != Scalar::ZERO {
+                terms.push(DerivTerm { atom: DAtom::Base, coef: base_coef });
+            }
+            terms.extend(rest);
+            if terms.is_empty() || (base_coef == Scalar::ONE && terms.len() == 1) {
+                continue; // nothing changes on this message
+            }
+            let rendered = render_deriv(&slot.var, &terms, &names);
+            text.push(rendered.clone());
+            let opt = Opt::Derived(Deriv { point: slot.is_point, terms, text: rendered });
+            config[slot.slot] = opt.clone();
+            changed.push((slot.slot, opt));
+        }
+        if changed.is_empty() {
+            continue;
+        }
+        let run = match simulate(proto, rng, sessions, &config, None, None) {
+            Ok(r) => r,
+            Err(_) => {
+                return DerivOutcome::Incomplete("a derived delivery could not be replayed".into());
+            }
+        };
+        if !run.accepted.get(target).is_some_and(|a| a.contains(verifier)) {
+            if restricted.is_some() {
                 continue;
             }
-            let (k, is_point) = trace.slots[u];
-            let Some(w) = probe.wires.iter().find(|w| w.session == target && w.slot_index == k) else {
-                *out_of_scope = true;
-                return None;
-            };
-            let mut all = vec![DerivTerm { atom: DAtom::Base, coef: Scalar::ONE }];
-            all.extend(terms);
-            let names = name_table.clone();
-            let rendered = render_deriv(&w.var, &all, &names);
-            text.push(rendered.clone());
-            deliveries.push((
-                k,
-                Opt::Derived(Deriv { point: is_point, terms: all, text: rendered }),
-            ));
+            return DerivOutcome::Incomplete(
+                "a derived delivery did not pass the concrete check".into(),
+            );
         }
-        if !deliveries.is_empty() {
-            return Some((deliveries, text));
+        if agreement_broken(&run, target, verifier, peer, on) {
+            return DerivOutcome::Found(changed, text);
         }
     }
-    None
+    match restricted {
+        Some(why) => DerivOutcome::Incomplete(why),
+        None => DerivOutcome::Exhausted,
+    }
+}
+
+/// Does session `target` accept with values no `peer` session ever held?
+fn agreement_broken<R: RngCore + CryptoRng>(
+    run: &RunData<'_, R>,
+    target: usize,
+    verifier: &str,
+    peer: &str,
+    on: &[String],
+) -> bool {
+    if !run.accepted.get(target).is_some_and(|a| a.contains(verifier)) {
+        return false;
+    }
+    let mine = match run.envs.get(target).and_then(|e| e.get(verifier)) {
+        Some(e) => e,
+        None => return false,
+    };
+    for env in run.envs.iter() {
+        let Some(theirs) = env.get(peer) else { continue };
+        let matched = on.iter().all(|n| match (mine.get(n), theirs.get(n)) {
+            (Some(a), Some(b)) => a.val == b.val,
+            _ => false,
+        });
+        if matched {
+            return false;
+        }
+    }
+    true
 }
 
 // ---------------------------------------------------------------------------
@@ -1968,18 +2467,34 @@ fn check_secrecy<R: RngCore + CryptoRng>(
     let mut know = build_knowledge(run, publics, spec);
     for (name, t) in targets(run, owner, var) {
         if know.derivable(&t.sym) {
-            let (how, confirmed) = know.explain(&t).unwrap_or(("derivable".into(), true));
-            return (
-                Some(Verdict::Attack {
-                    summary: format!(
-                        "adversary derives {name}: {how}{}",
-                        if confirmed { " (confirmed against concrete values)" } else { " (CONCRETE CHECK FAILED)" }
-                    ),
-                    trace: trace_of(run),
-                    derivation: Vec::new(),
-                }),
-                know.truncated,
-            );
+            match know.explain(&t) {
+                Some((how, true)) => {
+                    return (
+                        Some(Verdict::Attack {
+                            summary: format!("adversary derives {name}: {how} (confirmed against concrete values)"),
+                            trace: trace_of(run),
+                            derivation: Vec::new(),
+                        }),
+                        know.truncated,
+                    );
+                }
+                Some((how, false)) => {
+                    return (
+                        Some(Verdict::Unknown(format!(
+                            "{name} looked derivable ({how}) but failed the concrete check"
+                        ))),
+                        know.truncated,
+                    );
+                }
+                None => {
+                    return (
+                        Some(Verdict::Unknown(format!(
+                            "{name} looked derivable but has no derivation to confirm"
+                        ))),
+                        know.truncated,
+                    );
+                }
+            }
         }
     }
     (None, know.truncated)
@@ -2238,65 +2753,151 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
+    // Secrecy is a span question rather than an acceptance condition, so it is
+    // not solved for attacker terms the way forgeries are. Instead the search
+    // tries delivering constants drawn from the protocol's own literals and a
+    // small fixed set, one slot at a time; the bounds print how many such
+    // strategies were tried.
+    let mut secrecy_extra = 0usize;
+    if !settings.passive {
+        let constants = secrecy_constants(proto);
+        let honest_config = vec![Opt::Honest; total_slots];
+        if let Ok(honest) = simulate(proto, rng, settings.sessions, &honest_config, None, None) {
+            let pending_secrecy = proto.goals.iter().enumerate().any(|(i, g)| {
+                results[i].is_none() && matches!(g.kind, GoalKind::Secrecy { .. })
+            });
+            if pending_secrecy {
+                let slot_info: Vec<(usize, String, bool)> = honest
+                    .wires
+                    .iter()
+                    .filter(|w| matches!(w.sent.val, Value::Scalar(_) | Value::Point(_)))
+                    .map(|w| (w.slot_index, w.var.clone(), matches!(w.sent.val, Value::Point(_))))
+                    .collect();
+                for (k, var, is_point) in slot_info {
+                    if k >= total_slots {
+                        continue;
+                    }
+                    for c in &constants {
+                        let d = constant_deriv(&var, is_point, *c);
+                        let mut config = vec![Opt::Honest; total_slots];
+                        config[k] = Opt::Derived(d.clone());
+                        let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                            continue;
+                        };
+                        explored += 1;
+                        secrecy_extra += 1;
+                        for (i, g) in proto.goals.iter().enumerate() {
+                            if results[i].is_some() {
+                                continue;
+                            }
+                            let GoalKind::Secrecy { owner, var, forward } = &g.kind else { continue };
+                            let spec =
+                                KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
+                            let (found, cut) = check_secrecy(&run, &publics, &spec, &owner.name, &var.name);
+                            if cut {
+                                product_cut = true;
+                            }
+                            if let Some(Verdict::Attack { summary, trace, .. }) = found {
+                                let how = d.describe();
+                                results[i] = Some(Verdict::Attack {
+                                    summary: format!("{summary}; attacker delivered {how}"),
+                                    trace,
+                                    derivation: vec![how],
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Derivation-based attacker: for each agreement goal, solve the verifier's
     // acceptance condition for messages drawn from the span of what the attacker
     // knows, then replay the solution concretely. A derivation is only reported
-    // once the replayed run actually accepts and disagrees.
-    let mut cut_by_budget: Vec<String> = Vec::new();
-    let mut out_of_scope: Vec<String> = Vec::new();
+    // once the replayed run accepts and disagrees. The outcome is three-valued:
+    // only a complete (`Exhausted`) search may contribute to a `HOLDS`.
+    let mut deriv_state: Vec<DerivState> = vec![DerivState::NotRun; proto.goals.len()];
     for (i, g) in proto.goals.iter().enumerate() {
         let GoalKind::Agreement { verifier, peer, vars, injective } = &g.kind else { continue };
         if matches!(results[i], Some(Verdict::Vacuous(_)) | Some(Verdict::Unsupported(_))) {
             continue;
         }
+        if settings.passive {
+            // A passive network cannot tamper, so there is nothing to solve for.
+            deriv_state[i] = DerivState::NotApplicable;
+            continue;
+        }
         let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
+        let spec = KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: false };
+        let mut state = DerivState::Exhausted;
         for target in 0..settings.sessions {
-            let (deliveries, text) =
-                match find_derivation(proto, rng, settings.sessions, &publics, &verifier.name, target) {
-                    DerivAttempt::Found(d, t) => (d, t),
-                    DerivAttempt::Truncated => {
-                        cut_by_budget
-                            .push(format!("the derivation search for `{}` was cut by a budget", describe(g)));
-                        continue;
-                    }
-                    DerivAttempt::Inapplicable => {
-                        let note = format!(
-                            "the derivation search for `{}` does not apply: its acceptance condition is not linear in the delivered values",
-                            describe(g)
-                        );
-                        if !out_of_scope.contains(&note) {
-                            out_of_scope.push(note);
+            match derive_for_session(
+                proto, rng, settings.sessions, &publics, &spec, &verifier.name, &peer.name, &names, target,
+            ) {
+                DerivOutcome::Found(deliveries, text) => {
+                    let mut config = vec![Opt::Honest; total_slots];
+                    for (k, opt) in deliveries {
+                        if k < config.len() {
+                            config[k] = opt;
                         }
+                    }
+                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                        state = DerivState::Incomplete("a derived delivery could not be replayed".into());
+                        continue;
+                    };
+                    explored += 1;
+                    // Confirm on the target session itself: it must accept, and
+                    // its values must match no peer session.
+                    let accepted = run.accepted.get(target).is_some_and(|a| a.contains(&verifier.name));
+                    if !accepted || !agreement_broken(&run, target, &verifier.name, &peer.name, &names) {
+                        state = DerivState::Incomplete(
+                            "a derived delivery accepted but no longer disagreed".into(),
+                        );
                         continue;
                     }
-                    DerivAttempt::Nothing => continue,
-                };
-            let mut config = vec![Opt::Honest; total_slots];
-            for (k, opt) in deliveries {
-                if k < config.len() {
-                    config[k] = opt;
+                    let _ = injective;
+                    let detail: Vec<String> = names
+                        .iter()
+                        .map(|n| {
+                            let d = run.envs[target][&verifier.name]
+                                .get(n)
+                                .map(|d| d.val.display())
+                                .unwrap_or_default();
+                            format!("{n} = {d}")
+                        })
+                        .collect();
+                    let summary = format!(
+                        "{} (session {}) accepted with {{{}}} but no {} session ran with those values",
+                        verifier.name,
+                        target,
+                        detail.join(", "),
+                        peer.name
+                    );
+                    let trace = trace_of(&run);
+                    results[i] = Some(match results[i].take() {
+                        Some(Verdict::Attack { summary: old, trace: old_trace, .. }) => Verdict::Attack {
+                            summary: format!(
+                                "{old}; a derivation search independently confirmed a forgery for the same goal: {}",
+                                text.join(", ")
+                            ),
+                            trace: old_trace,
+                            derivation: text,
+                        },
+                        _ => Verdict::Attack { summary, trace, derivation: text },
+                    });
+                    state = DerivState::Found;
+                    break;
+                }
+                DerivOutcome::Exhausted => {}
+                DerivOutcome::Incomplete(why) => {
+                    if !matches!(state, DerivState::Incomplete(_)) {
+                        state = DerivState::Incomplete(why);
+                    }
                 }
             }
-            let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else { continue };
-            explored += 1;
-            let Some(Verdict::Attack { summary, trace, .. }) =
-                check_agreement(&run, &verifier.name, &peer.name, &names, *injective)
-            else {
-                continue;
-            };
-            results[i] = Some(match results[i].take() {
-                Some(Verdict::Attack { summary: old, trace: old_trace, .. }) => Verdict::Attack {
-                    summary: format!(
-                        "{old}; a derivation search independently confirmed a forgery for the same goal: {}",
-                        text.join(", ")
-                    ),
-                    trace: old_trace,
-                    derivation: text,
-                },
-                _ => Verdict::Attack { summary, trace, derivation: text },
-            });
-            break;
         }
+        deriv_state[i] = state;
     }
 
     for (i, g) in proto.goals.iter().enumerate() {
@@ -2321,18 +2922,31 @@ pub fn attack<R: RngCore + CryptoRng>(
         let mut know = build_knowledge(&run, &publics, &spec);
         let target = run.longterm.get(&owner.name).and_then(|e| e.get(&var.name)).cloned()
             .or_else(|| run.envs[0].get(&owner.name).and_then(|e| e.get(&var.name)).cloned());
-        let Some(target) = target else { continue };
+        let Some(target) = target else {
+            results[i] = Some(Verdict::Unknown(format!(
+                "{} never holds a value named `{}` in the extractor run",
+                owner.name, var.name
+            )));
+            continue;
+        };
         if know.truncated {
             product_cut = true;
         }
         results[i] = Some(if know.derivable(&target.sym) {
-            let (how, ok) = know.explain(&target).unwrap_or(("derivable".into(), true));
-            Verdict::Holds(format!(
-                "rewinding extractor recovers {}.{}: {how}{}",
-                owner.name,
-                var.name,
-                if ok { " (confirmed against concrete values)" } else { " (CONCRETE CHECK FAILED)" }
-            ))
+            match know.explain(&target) {
+                Some((how, true)) => Verdict::Holds(format!(
+                    "rewinding extractor recovers {}.{}: {how} (confirmed against concrete values)",
+                    owner.name, var.name
+                )),
+                Some((how, false)) => Verdict::Unknown(format!(
+                    "the extractor derives {}.{} ({how}) but the concrete check failed",
+                    owner.name, var.name
+                )),
+                None => Verdict::Unknown(format!(
+                    "the extractor derives {}.{} but has no derivation to confirm",
+                    owner.name, var.name
+                )),
+            }
         } else if know.truncated {
             Verdict::Unknown(format!(
                 "undecided: the extractor's check needs the scalar product closure, which hit its budget ({})",
@@ -2356,43 +2970,57 @@ pub fn attack<R: RngCore + CryptoRng>(
             product_bounds()
         ));
     }
-    let bounds = format!(
-        "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}, plus a derivation search over linear acceptance conditions for messages in the span of attacker knowledge{}",
+    let menu_bounds = format!(
+        "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}",
         settings.sessions,
         if settings.passive { "passive" } else { "active" },
         if settings.passive { 1 } else { 4 + settings.sessions.saturating_sub(1) },
         explored,
-        if exhaustive { "(exhaustive)" } else { "(random sample)" },
-        if cut_by_budget.is_empty() { "" } else { " (cut short by a budget)" }
+        if exhaustive { "(exhaustive)" } else { "(random sample)" }
     );
-    for n in &cut_by_budget {
-        notes.push(n.clone());
-    }
-    for n in &out_of_scope {
-        notes.push(n.clone());
+    for ((g, st), r) in proto.goals.iter().zip(&deriv_state).zip(&results) {
+        if let (DerivState::Incomplete(why), None) = (st, r) {
+            notes.push(format!("the derivation search for `{}` was incomplete: {why}", describe(g)));
+        }
     }
     let results = proto
         .goals
         .iter()
         .zip(results)
-        .map(|(g, r)| GoalResult {
+        .zip(&deriv_state)
+        .map(|((g, r), st)| GoalResult {
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
+                let methods_secrecy = matches!(g.kind, GoalKind::Secrecy { .. }) && secrecy_extra > 0;
                 if product_cut {
-                    Verdict::Unknown(format!(
-                        "no attack found, but the scalar product closure hit its budget ({}): {bounds}",
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the scalar product closure hit its budget ({}): {menu_bounds}",
                         product_bounds()
-                    ))
-                } else if !cut_by_budget.is_empty() {
-                    Verdict::Unknown(format!(
-                        "no attack found, but the search was cut short by a budget: {bounds}"
-                    ))
-                } else if exhaustive {
-                    Verdict::Holds(format!("no attack found within bounds: {bounds}"))
-                } else {
-                    Verdict::Unknown(format!("no attack found, but the search was sampled: {bounds}"))
+                    ));
                 }
+                if let DerivState::Incomplete(why) = st {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the derivation search was incomplete ({why}): {menu_bounds}"
+                    ));
+                }
+                if !exhaustive {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the search was sampled: {menu_bounds}"
+                    ));
+                }
+                let mut bounds = menu_bounds.clone();
+                if methods_secrecy {
+                    bounds.push_str(
+                        ", plus constant-delivery strategies for secrecy (constants from small integers, unit fractions and the protocol's literals)",
+                    );
+                }
+                if matches!(st, DerivState::Exhausted) {
+                    bounds.push_str(
+                        ", plus a derivation search over the span of attacker knowledge that was complete for its fragment (one session, linear acceptance conditions, scalar/point messages)",
+                    );
+                }
+                Verdict::Holds(format!("no attack found within bounds: {bounds}"))
             }),
         })
         .collect();
@@ -2519,8 +3147,11 @@ mod tests {
         let r = run_example("schnorr");
         let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else { panic!("expected attack") };
         let joined = derivation.join(", ");
-        assert!(joined.contains("R' = R"), "the report must name how R was built: {joined}");
-        assert!(joined.contains("s' = s"), "the report must name how s was built: {joined}");
+        assert!(joined.contains("R' = "), "the report must name how R was built: {joined}");
+        assert!(
+            derivation.iter().all(|d| d.contains("' = ")),
+            "every derivation must be of the form x' = ..: {joined}"
+        );
     }
 
     /// The verifier checks `s * G == R + 5 * X` while the prover answers with
@@ -2585,10 +3216,11 @@ mod tests {
         let proto = crate::parser::parse_str(src).expect("parse");
         let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else { panic!("expected attack") };
-        let joined = derivation.join(", ");
-        for v in ["R'", "s1'", "s2'"] {
-            assert!(joined.contains(v), "the derivation must cover {v}: {joined}");
-        }
+        assert!(
+            !derivation.is_empty() && derivation.iter().all(|d| d.contains("' = ")),
+            "one derivation must satisfy both asserts: {derivation:?}"
+        );
+        assert!(is_attack(verdict(&r, "agreement")));
     }
 
     /// A hash of a delivered value is outside the linear model, so the search
@@ -2615,7 +3247,7 @@ mod tests {
         let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         assert!(!r.has_attack(), "a hashed transcript must not yield a forged acceptance");
         assert!(
-            r.notes.iter().any(|n| n.contains("not linear in the delivered values")),
+            r.notes.iter().any(|n| n.contains("was incomplete")),
             "the report must say the derivation search did not apply: {:?}",
             r.notes
         );
@@ -2686,3 +3318,4 @@ mod tests {
     }
 }
 #[cfg(test)] #[path = "attack_linalg_tests.rs"] mod linalg_tests;
+#[cfg(test)] #[path = "attack_deriv_tests.rs"] mod deriv_tests;
