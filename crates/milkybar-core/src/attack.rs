@@ -2558,6 +2558,39 @@ mod tests {
         );
     }
 
+    /// Several asserts at once: the derivation has to satisfy them jointly, not
+    /// one at a time.
+    #[test]
+    fn derivations_satisfy_several_asserts_together() {
+        let src = r#"protocol TwoRounds {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step round {
+                Prover { nonce k = random(Scalar); let R = k * G; }
+                Verifier { let c1 = random(Scalar); let c2 = random(Scalar); }
+                Prover -> Verifier: R;
+                Verifier -> Prover: c1, c2;
+            }
+            step respond {
+                Prover { let s1 = k + c1 * x; let s2 = k + c2 * x; }
+                Prover -> Verifier: s1, s2;
+            }
+            verify Verifier {
+                assert s1 * G == R + c1 * X;
+                assert s2 * G == R + c2 * X;
+            }
+            goal agreement Verifier accepts with Prover on { R, s1, s2 };
+        }"#;
+        let proto = crate::parser::parse_str(src).expect("parse");
+        let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+        let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else { panic!("expected attack") };
+        let joined = derivation.join(", ");
+        for v in ["R'", "s1'", "s2'"] {
+            assert!(joined.contains(v), "the derivation must cover {v}: {joined}");
+        }
+    }
+
     /// A hash of a delivered value is outside the linear model, so the search
     /// must decline rather than guess: no attack is invented for Fiat-Shamir.
     #[test]
