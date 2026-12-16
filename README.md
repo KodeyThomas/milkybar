@@ -150,7 +150,8 @@ more primitives (signatures, encryption).
 | `clippy` | `cargo clippy --workspace --all-targets -- -D warnings` | no, 28 warnings remain |
 | `build, test, examples` | `cargo build`/`cargo test --release --locked`, `shellcheck`, the example suite | yes |
 
-The two advisory jobs turn blocking as soon as their backlog is cleared: drop
+The two advisory jobs leave the run green and mark the failing step with a
+warning; they turn blocking as soon as their backlog is cleared: drop
 `continue-on-error` from the job.
 
 `scripts/check-examples.sh` builds nothing; it runs the release binary over
