@@ -1159,33 +1159,31 @@ fn simulate<'a, R: RngCore + CryptoRng>(
             }
         }
 
-        if let Some(plan) = markers {
-            if plan.session == s {
-                let mut asserts = Vec::new();
-                let mut algebraic = true;
-                for v in &proto.verifies {
-                    if v.role.as_ref().map(|r| r.name.as_str()) != Some(plan.to.as_str()) {
+        if let Some(plan) = markers.filter(|p| p.session == s) {
+            let mut asserts = Vec::new();
+            let mut algebraic = true;
+            for v in &proto.verifies {
+                if v.role.as_ref().map(|r| r.name.as_str()) != Some(plan.to.as_str()) {
+                    continue;
+                }
+                for a in &v.asserts {
+                    let ExprKind::Binary { op: BinaryOp::Eq, left, right } = &a.expr.kind else {
+                        algebraic = false;
                         continue;
-                    }
-                    for a in &v.asserts {
-                        let ExprKind::Binary { op: BinaryOp::Eq, left, right } = &a.expr.kind else {
-                            algebraic = false;
-                            continue;
-                        };
-                        match (ctx.eval_sym(&senv[&plan.to], left), ctx.eval_sym(&senv[&plan.to], right)) {
-                            (Ok(Sym::Scalar(l)), Ok(Sym::Scalar(r))) => asserts.push(l.sub(&r)),
-                            (Ok(Sym::Point(l)), Ok(Sym::Point(r))) => asserts.push(l.sub(&r)),
-                            _ => algebraic = false,
-                        }
+                    };
+                    match (ctx.eval_sym(&senv[&plan.to], left), ctx.eval_sym(&senv[&plan.to], right)) {
+                        (Ok(Sym::Scalar(l)), Ok(Sym::Scalar(r))) => asserts.push(l.sub(&r)),
+                        (Ok(Sym::Point(l)), Ok(Sym::Point(r))) => asserts.push(l.sub(&r)),
+                        _ => algebraic = false,
                     }
                 }
-                solve = Some(SolveTrace {
-                    asserts,
-                    algebraic,
-                    slots: marked_slots.clone(),
-                    markers: marked_atoms.clone(),
-                });
             }
+            solve = Some(SolveTrace {
+                asserts,
+                algebraic,
+                slots: marked_slots.clone(),
+                markers: marked_atoms.clone(),
+            });
         }
 
         accepted.push(acc);
