@@ -153,7 +153,7 @@ crates/milkybar-core/src/
   attack.rs                      goals and attack search
 crates/milkybar-cli/             the `milkybar` binary
 examples/                        protocols, good and bad
-design/                          analyzer design and audit records
+design/                          analyzer design, audit records, spec conformance
 ADJUDICATION_LOG.md              independent review history
 SPEC.md                          language specification
 ```
