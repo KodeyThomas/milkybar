@@ -3029,6 +3029,45 @@ fn kod36_distinct_generators_are_not_aliased() {
     );
 }
 
+/// The per-slot menu cannot deliver a value captured on one wire onto a
+/// different wire, so a blinding round trip where the attacker saves Alice's
+/// `blinded` and reflects it back in place of Bob's echo reported a false
+/// agreement HOLDS. The reflection pass must find the substitution.
+#[test]
+fn kod37_reflected_blinding_is_not_an_agreement() {
+    let src = include_str!("../../../examples/corpus/blinding_inv.mb");
+    let r = attack_report(src);
+    let agreement = r
+        .results
+        .iter()
+        .find(|x| x.goal.starts_with("agreement"))
+        .expect("goal");
+    assert!(
+        is_attack(&agreement.verdict),
+        "replacing Bob's echo with the saved `blinded` must be an agreement attack: {:?}",
+        agreement.verdict
+    );
+}
+
+/// A confirmation tag echoed back under a different, attacker-chosen challenge
+/// needs the reflection and the challenge tamper at once; with one option per
+/// slot the engine reported HOLDS for a goal whose ground truth is ATTACK.
+#[test]
+fn kod37_reflected_tag_under_a_chosen_challenge_is_not_an_agreement() {
+    let src = include_str!("../../../examples/corpus/reflection_tag_confirmation.mb");
+    let r = attack_report(src);
+    let agreement = r
+        .results
+        .iter()
+        .find(|x| x.goal.starts_with("agreement"))
+        .expect("goal");
+    assert!(
+        is_attack(&agreement.verdict),
+        "reflecting the tag onto another challenge must be an agreement attack: {:?}",
+        agreement.verdict
+    );
+}
+
 /// A two-generator mask `x + Hscalar(x*(G-H))` keeps `x`: with `G == H` the mask
 /// collapsed to a public constant and the engine reported a false ATTACK.
 #[test]

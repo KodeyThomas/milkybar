@@ -36,9 +36,11 @@ were **10** in the 44-protocol corpus: 6 from round 1 and 4 new in round 2 (all 
 P0s class (b) engine bugs). **Three are now fixed** by the KOD-33 soundness gate
 (`weak_fiat_shamir.mb`, `weak_fs_constant_challenge.mb`,
 `weak_fs_challenge_before_commit.mb` now report soundness `ATTACK`), and two more were
-fixed earlier by A1 (`elgamal_exchange.mb`, `reflection_symmetric.mb`). **5 P0 false
-HOLDS remain** (`blinding_inv`, `commit_reveal`, `or_proof` soundness,
-`reflection_tag_confirmation`, `key_confusion_unknown_key_share`).
+fixed earlier by A1 (`elgamal_exchange.mb`, `reflection_symmetric.mb`). **Two more are
+fixed** by the KOD-37 cross-wire reflection pass (`blinding_inv.mb` and
+`reflection_tag_confirmation.mb` now report agreement `ATTACK`). **3 P0 false HOLDS
+remain** (`commit_reveal` and `key_confusion_unknown_key_share` agreement, both blocked
+on attacker hash synthesis; `or_proof` soundness).
 
 Round 2 (new):
 
@@ -75,7 +77,7 @@ Round 2 (new):
    ~810-813), which skips delivering `tA` once nominal sender Alice aborts. Same
    engine-bug family round 1 adjudicated for `blinding_inv.mb` and
    `reflection_symmetric.mb`. Class **(b) engine bug** (the Bob-only-session path is
-   additional, not required).
+   additional, not required). **[FIXED by KOD-37: now `ATTACK`.]**
 4. **`key_confusion_unknown_key_share.mb` — agreement Bob accepts with Alice on
    {A, B, tA} — HOLDS, ground truth ATTACK.** Bob receives Alice's public point `A` on
    the wire; an attacker replaces it with its own chosen `A' = z*G`, computes
@@ -95,7 +97,7 @@ Round 1 (already documented below, listed here so all P0s are at the top):
 7. `commit_reveal.mb` — agreement `{commitment, choice, blind}` — HOLDS (attacker cannot
    place `H(u,v)` on the commitment slot with per-slot options).
 8. `blinding_inv.mb` — agreement `{M, blinded, echoed}` — HOLDS (cross-wire saved-value
-   substitution not representable per slot).
+   substitution not representable per slot). **[FIXED by KOD-37: now `ATTACK`.]**
 9. `reflection_symmetric.mb` — agreement `{cA, rA}` — HOLDS (sequential replay delivery
    skipped when nominal sender aborts; plus cross-slot reflection gap). **[FIXED by A1:
    now `ATTACK`.]**
@@ -151,7 +153,8 @@ soundness P0s are fixed.
 6. **`reflection_tag_confirmation.mb` — agreement — HOLDS vs ATTACK — P0, class (b).**
    See top P0 entry #3 (single-session cross-slot reflection of Bob's `tB` onto the
    `tA` slot; same cross-slot-delivery / aborted-sender-drop engine gap as round-1
-   `blinding_inv.mb` and `reflection_symmetric.mb`).
+   `blinding_inv.mb` and `reflection_symmetric.mb`). **[FIXED by KOD-37: now
+   `ATTACK`.]**
 7. **`key_confusion_unknown_key_share.mb` — agreement — HOLDS vs ATTACK — P0, class
    (b).** See top P0 entry #4. Secrecy `Bob.K_b` is correctly ATTACK; agreement is the
    false HOLDS.

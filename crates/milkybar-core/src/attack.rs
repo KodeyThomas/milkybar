@@ -5503,6 +5503,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     // one other slot. The pass is exhaustive over that space and is counted
     // separately in the bounds note.
     let mut reflect_pairs = 0usize;
+    let mut reflect_configs = 0usize;
     let mut reflect_pairs_cut = false;
     let pending_agreement = |results: &[Option<Verdict>]| {
         proto
@@ -5514,11 +5515,12 @@ pub fn attack<R: RngCore + CryptoRng>(
     if !settings.passive && pending_agreement(&results) {
         'pairs: for target in 0..total_slots {
             for source in 0..target {
+                reflect_pairs += 1;
                 for modifier in 0..=total_slots {
                     if !pending_agreement(&results) {
                         break 'pairs;
                     }
-                    if reflect_pairs >= MAX_REFLECT_PAIRS {
+                    if reflect_configs >= MAX_REFLECT_PAIRS {
                         reflect_pairs_cut = true;
                         break 'pairs;
                     }
@@ -5539,11 +5541,11 @@ pub fn attack<R: RngCore + CryptoRng>(
                         if !pending_agreement(&results) {
                             break 'pairs;
                         }
-                        if reflect_pairs >= MAX_REFLECT_PAIRS {
+                        if reflect_configs >= MAX_REFLECT_PAIRS {
                             reflect_pairs_cut = true;
                             break 'pairs;
                         }
-                        reflect_pairs += 1;
+                        reflect_configs += 1;
                         let mut config = vec![Opt::Honest; total_slots];
                         config[target] = Opt::Reflect(source);
                         if let Some(slot) = extra {
@@ -5970,6 +5972,12 @@ pub fn attack<R: RngCore + CryptoRng>(
                 describe(&proto.goals[i])
             ));
         }
+    }
+    if reflect_pairs_cut {
+        notes.push(format!(
+            "the cross-wire reflection pass hit its cap ({} configurations); unresolved agreement goals are reported UNKNOWN rather than HOLDS",
+            MAX_REFLECT_PAIRS
+        ));
     }
     if secrecy_extra_cap_hit {
         notes.push(format!(

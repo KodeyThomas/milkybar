@@ -59,11 +59,11 @@ protocol ElGamalExchange {
 ```text expected command="attack examples/docs/elgamal_exchange.mb" exit="1"
 protocol ElGamalExchange
   line 41: secrecy Alice.m  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus 1 cross-wire reflection(s), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 42: secrecy Alice.r  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus 1 cross-wire reflection(s), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 43: secrecy Bob.b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus 1 cross-wire reflection(s), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 44: agreement Bob accepts with Alice on {M, C1, C2}  ATTACK
       Bob (session 0) accepted with {M = Point(<hex>), C1 = Point(<hex>), C2 = Point(<hex>)} but no Alice session ran with those values
         attacker derivation: C1' = C1 + G
@@ -168,7 +168,7 @@ protocol PedersenOpening
         session 0 [open] Alice -> Bob: x (reveal)  <honest>
         session 0 [open] Alice -> Bob: r (reveal)  <honest>
   line 30: agreement Bob accepts with Alice on {C, x, r}  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus 1 cross-wire reflection(s)
 ```
 
 The agreement `HOLDS` verdict is bounded by the same generator-aliasing and option-set limits: because `G` and `H` alias the same basepoint in concrete runs, the alternative opening `(x+1, r-1)` would also satisfy `C == x*G + r*H`. The engine can change both `x` and `r` in one configuration, but scalar `Offset` only adds `+1` (there is no `-1` offset), `Identity` sends `0`, and `Chosen` picks independent fresh scalars, so `(x+1, r-1)` is never formed. Treat the agreement result as "no break found within 1 session, active network, 16 exhaustive configurations", not as a proof of binding.
