@@ -101,6 +101,17 @@
       "linear_issue": "KOD-23",
       "pr": 16,
       "date": "2026-12-17"
+    },
+    {
+      "file": "design/precompile-candidates.md",
+      "number": 10,
+      "title": "Precompile candidate study (measured, S2b_opt, gas on)",
+      "short_title": "Precompile candidate study",
+      "status": "merged",
+      "owner_thread": "MILK-15",
+      "linear_issue": "KOD-51",
+      "pr": 24,
+      "date": "2026-12-17"
     }
   ]
 }

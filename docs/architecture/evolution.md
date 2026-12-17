@@ -6,7 +6,7 @@ The language grows in stages L0 to L6. Each stage is tagged built, in progress, 
 flowchart LR
   L0["L0 protocol DSL<br/>built"] --> L1["L1 fn macros<br/>built"]
   L1 --> L2["L2 implementation subset<br/>and typed IR<br/>in progress, not on main"]
-  L2 --> GATE{"R1 gate<br/>in progress:<br/>stay stack, reviewed precompiles"}
+  L2 --> GATE{"R1 gate<br/>in progress:<br/>Keccak bar open"}
   GATE --> L3["L3 compiled VM<br/>spec merged<br/>implementation design"]
   L3 --> L4["L4 libraries<br/>design: Keccak,<br/>secp256k1, Ed25519"]
   L4 --> L5["L5 evaluations<br/>and models<br/>design"]
@@ -18,7 +18,7 @@ flowchart LR
 | L0 Protocol DSL | built | R0 | Yes | `docs/language.md`, analyzer, runtime, attack engine, A1 attacker terms |
 | L1 `fn` macros | built | R0 | Yes | PR #11, Stage S1, RFC-0005 and RFC-0006 |
 | L2 Implementation subset and typed IR | in progress | R2 | No | KOD-47 front end (MILK-32), KOD-48 vectors (MILK-33) |
-| R1 gate | in progress | R1 | Measurements only | `design/compile-vs-interpret-analysis.md`, PR #20 (merged), MILK-15 precompile candidate study (`design/precompile-candidates.md`, not on `main`) |
+| R1 gate | in progress | R1 | Measurements only | `design/compile-vs-interpret-analysis.md` (PR #20 merged), `design/precompile-candidates.md` (PR #24 merged), RFC-0008 and RFC-0010 |
 | L3 Compiled VM | design | R2 | Spec only | PR #13, RFC-0007, `vm-isa-1` |
 | L4 User libraries | design | R3 | No | Keccak in R2, Keccak + secp256k1 + Ed25519 in R3 |
 | L5 Evaluations and models | design | R2 to R4 | No | North-star sections 2 and 4 |
@@ -48,7 +48,9 @@ The R1 exit bar is 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular m
 
 The merged spike in `design/compile-vs-interpret-analysis.md` measured the naive pure-bytecode stack prototype at 927 Keccak-f/s and 19.9k modmul/s. The follow-up fair comparison, merged in PR #20, measured 1,338 Keccak-f/s for an optimized stack VM and 1,586/s for a 256-bit register VM, with 32.4k and 38.8k modmul/s. The register VM's roughly 1.2× edge does not close a 13× to 37× gap to the R1 bar.
 
-The owner decided the path on 2026-12-17: stay on the optimized stack VM, and pursue reviewed precompiles one at a time, ideally very low-level primitives. MILK-15's candidate study in `design/precompile-candidates.md` is in progress and is not on `main`; no candidate is approved or implemented. `vm-isa-1` remains the stack-machine specification with zero precompiles; a register machine, precompile or other machine-model change needs an owner-approved ISA update before ISA freeze. Every precompile goes through the adversarial proposal template, one pull request each, with independent review and evidence that it preserves outputs and out-of-gas behaviour on its domain.
+The owner decided the path on 2026-12-17: stay on the optimized stack VM, and pursue reviewed precompiles one at a time, ideally very low-level primitives. The candidate study merged in PR #24 and is on `main` as `design/precompile-candidates.md`. It shows the modmul bar reached by exposing the existing wide `MULMOD` opcode with gas repricing, at 1.03M modmuls/s, and the Keccak-f bar not reached by any low-level candidate: the best low-level combination measures 33.2k permutations/s, 1.5× short of 5×10^4. Only an algorithm-sized `KECCAK_F1600` evidence precompile clears the bar, at 854k/s, and it is study-only. No candidate is approved or implemented, and the follow-up decision between lane-vector optimisation, a reviewed Keccak-f precompile and a target revision is open.
+
+`vm-isa-1` remains the stack-machine specification with zero precompiles; a register machine, precompile or other machine-model change needs an owner-approved ISA update before ISA freeze. Every precompile goes through the adversarial proposal template, one pull request each, with independent review and evidence that it preserves outputs and out-of-gas behaviour on its domain.
 
 ## L3: compiled VM, design
 
