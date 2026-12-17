@@ -37,8 +37,10 @@ P0s class (b) engine bugs). **Three are now fixed** by the KOD-33 soundness gate
 (`weak_fiat_shamir.mb`, `weak_fs_constant_challenge.mb`,
 `weak_fs_challenge_before_commit.mb` now report soundness `ATTACK`), and two more were
 fixed earlier by A1 (`elgamal_exchange.mb`, `reflection_symmetric.mb`). **5 P0 false
-HOLDS remain** (`blinding_inv`, `commit_reveal`, `or_proof` soundness,
-`reflection_tag_confirmation`, `key_confusion_unknown_key_share`).
+HOLDS remain** (`commit_reveal`, `or_proof` soundness,
+`reflection_tag_confirmation`, `key_confusion_unknown_key_share`); `blinding_inv`
+agreement now reports `UNKNOWN` and is recorded as a known engine gap against its
+`ATTACK` ground truth.
 
 Round 3 additions (fixtures `prod3_leak.mb` and `ratio_composite_divisor.mb`, found
 reviewing the default-deny design — KOD-52). Both are ground truth `ATTACK` and both
@@ -112,7 +114,10 @@ Round 1 (already documented below, listed here so all P0s are at the top):
 7. `commit_reveal.mb` — agreement `{commitment, choice, blind}` — HOLDS (attacker cannot
    place `H(u,v)` on the commitment slot with per-slot options).
 8. `blinding_inv.mb` — agreement `{M, blinded, echoed}` — HOLDS (cross-wire saved-value
-   substitution not representable per slot).
+   substitution not representable per slot). **Known engine gap: the agreement coverage
+   gate now reports `UNKNOWN` (the tuple holds a plain copy of a received wire the
+   delivery menu cannot move), while the ground truth stays `ATTACK`. Recorded as a
+   mismatch against ground truth, not as a change in what the protocol guarantees.**
 9. `reflection_symmetric.mb` — agreement `{cA, rA}` — HOLDS (sequential replay delivery
    skipped when nominal sender aborts; plus cross-slot reflection gap). **[FIXED by A1:
    now `ATTACK`.]**

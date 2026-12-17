@@ -3167,6 +3167,38 @@ fn kod36_two_generator_dleq_stays_malleable() {
     );
 }
 
+/// `echoed` is a plain copy of a received wire, so an agreement tuple holding it is
+/// outside what the delivery menu covers. The gate must say `UNKNOWN`, not `HOLDS`.
+#[test]
+fn blinding_reflection_coverage_is_not_holds() {
+    let src = include_str!("../../../examples/corpus/blinding_inv.mb");
+    let r = attack_report(src);
+    let agreement = r
+        .results
+        .iter()
+        .find(|x| x.goal.starts_with("agreement"))
+        .expect("goal");
+    assert!(
+        matches!(agreement.verdict, Verdict::Unknown(_)),
+        "an uncovered reflection must not be reported as HOLDS: {:?}",
+        agreement.verdict
+    );
+}
+
+/// A protocol with no plain wire copy keeps its agreement verdict untouched.
+#[test]
+fn agreement_without_a_wire_copy_is_unchanged() {
+    let src = include_str!("../../../examples/corpus/dh_mac_hash.mb");
+    let r = attack_report(src);
+    assert!(
+        r.results
+            .iter()
+            .filter(|x| x.goal.starts_with("agreement"))
+            .all(|x| is_holds(&x.verdict)),
+        "the gate must not fire on a protocol with no echoed wire"
+    );
+}
+
 /// A degree-2 observed scalar row puts the goal outside the affine fragment even
 /// when the target's own degree is 1, so the span cannot be called complete.
 #[test]

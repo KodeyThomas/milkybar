@@ -4470,6 +4470,53 @@ fn targets<R: RngCore + CryptoRng>(
 ///   pairwise products cannot reach (`prod3_leak`);
 /// * a row is a product of the target and another row, so the attacker would
 ///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
+/// The delivery menu copies a value only on its own slot (`Replay`) or replaces it
+/// outright (`Chosen`, `Offset`, `Identity`), so an agreement goal whose tuple holds
+/// a plain copy of a received wire is outside what the search covers: the attacker
+/// would have to move that value onto a different wire. This is a verdict-boundary
+/// predicate — it names missing coverage, it does not search for anything.
+fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
+    let GoalKind::Agreement { vars, .. } = goal else {
+        return None;
+    };
+    let tuple: BTreeSet<&str> = vars.iter().map(|v| v.name.as_str()).collect();
+    for step in &proto.steps {
+        for item in &step.items {
+            let StepItem::RoleBlock(rb) = item else {
+                continue;
+            };
+            for stmt in &rb.stmts {
+                let LocalStmt::Binding(b) = stmt else {
+                    continue;
+                };
+                let ExprKind::Ident(src) = &b.value.kind else {
+                    continue;
+                };
+                if !tuple.contains(b.name.name.as_str()) {
+                    continue;
+                }
+                let received_from_peer = proto.steps.iter().any(|st| {
+                    st.items.iter().any(|it| match it {
+                        StepItem::Send(send) => {
+                            send.to.name == rb.role.name
+                                && send.from.name != rb.role.name
+                                && send.vars.iter().any(|v| v.name == *src)
+                        }
+                        _ => false,
+                    })
+                });
+                if received_from_peer {
+                    return Some(format!(
+                        "`{}` is a plain copy of the received wire value `{}`, and delivering a captured value on a different wire is not part of the modelled menu",
+                        b.name.name, src
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
     let t = know.reduce(target);
     let degree =
@@ -5933,6 +5980,11 @@ pub fn attack<R: RngCore + CryptoRng>(
     let mut menu_explored = 0usize;
     let mut product_cut = vec![false; proto.goals.len()];
     let mut fragment_cut: Vec<Option<String>> = vec![None; proto.goals.len()];
+    let coverage_gap: Vec<Option<String>> = proto
+        .goals
+        .iter()
+        .map(|g| agreement_coverage_gap(proto, &g.kind))
+        .collect();
     for idx in 0..configs {
         if results
             .iter()
@@ -6440,7 +6492,8 @@ pub fn attack<R: RngCore + CryptoRng>(
         .zip(&deriv_state)
         .zip(&product_cut)
         .zip(&fragment_cut)
-        .map(|((((g, r), st), cut), fragment)| GoalResult {
+        .zip(&coverage_gap)
+        .map(|(((((g, r), st), cut), fragment), coverage)| GoalResult {
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
@@ -6454,6 +6507,11 @@ pub fn attack<R: RngCore + CryptoRng>(
                 if let Some(why) = fragment {
                     return Verdict::Unknown(format!(
                         "no attack found, but the affine closure cannot be shown complete for this goal: {why}: {menu_bounds}"
+                    ));
+                }
+                if let Some(why) = &coverage {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
                     ));
                 }
                 if secrecy_extra_cap_hit && matches!(g.kind, GoalKind::Secrecy { .. }) {
