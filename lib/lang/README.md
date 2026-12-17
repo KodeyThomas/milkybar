@@ -10,12 +10,15 @@ team `ShortMsgKAT_256`, and the XKCP Keccak-f[1600] examples. With `--tier-a`,
 the harness also runs the nine declared tier A law suites from
 `design/conformance-tiers.md` §2 (hash determinism, group commutativity and
 associativity, scalar composition `a(bP) = (ab)P` for both curves, `(a+b)B` for
-Ed25519, and Ed25519 torsion/cofactor probes), with every expected value
+Ed25519, and Ed25519 torsion/cofactor checks), with every expected value
 computed by an independent Python oracle from the fixed seed
 `milkybar-tier-a-laws-v1`. The curve and signature public suites, the signature
 generated suites, and signature tier A obligations are not run. That check is
 **partial coverage** of `design/conformance-tiers.md`; `tier_b` stays
-incomplete even when `tier_a=complete`. What is and is not covered is listed in
+incomplete in all cases. Current `ed25519.mb` accepts full-curve canonical
+points by documented policy, so the tier A torsion/cofactor rejection
+obligation fails and `--tier-a` currently reports `tier_a=incomplete` rather
+than `complete`. What is and is not covered is listed in
 `design/lang-library-costs.md` §2.1.
 
 These files are libraries, not protocol files and not examples. The subset has
@@ -31,8 +34,10 @@ the top of its own program; the conformance runner does exactly that.
 Every file also has self-tests that run standalone, so
 `milkybar lang run lib/lang/secp256k1.mb` is a quick smoke test. The vector
 run is `scripts/check-lang-libs.sh`; it is the whole of the checking done here,
-not a tier A+B gate. With `--tier-a` its record can show `tier_a=complete`
-because every declared law obligation executed; `tier_b` stays incomplete.
+not a tier A+B gate. With `--tier-a` its record shows `tier_a=complete` only
+when every declared law obligation passes all materialized tests with 0
+mismatches, 0 aborts and 0 skipped; the current Ed25519 torsion rejection
+failure keeps it at `tier_a=incomplete`, and `tier_b` stays incomplete.
 
 ## Interface
 
@@ -134,7 +139,7 @@ signature verification, which is not implemented here.
 ```sh
 scripts/check-lang-libs.sh                 # self-tests + four generated suites (~4 s)
 scripts/check-lang-libs.sh --public        # also every pinned public hash vector (~24 s)
-scripts/check-lang-libs.sh --tier-a        # also the nine declared tier A law suites (opt-in)
+scripts/check-lang-libs.sh --tier-a        # also the nine declared tier A law suites (opt-in; currently fails torsion rejection)
 scripts/check-lang-libs.sh --tier-a --negative  # tier A negative control (assertion mismatch)
 scripts/check-lang-libs.sh --public --negative  # public hash negative control
 scripts/gen-lang-vectors.py                # only regenerate target/lang-vectors/*.mb
@@ -236,18 +241,19 @@ count), skipped (with full declared count) or aborted (with count) distinctly.
 | `tier_a_ed_associativity` | 2 | sampled `eadd(eadd(P, Q), R) = eadd(P, eadd(Q, R))` |
 | `tier_a_ed_scalar_composition` | 1 | sampled `a(bP) = (ab)P`; `smul(a, b)` matches the scalar product |
 | `tier_a_ed_scalar_add` | 2 | sampled `(a+b)B = aB + bB` for `sadd(a, b)`, including a case where `a + b >= L` |
-| `tier_a_ed_torsion_cofactor` | 5 | `h = 8`, `gcd(L, 8) = 1`; pure torsion candidates of order 2, 4 and 8 decode canonically, have order dividing 8, and `q*decode(b)` is the nonzero torsion component; a prime-order decode has `q*decode(b) = identity`; a mixed `P+T` decode has `q*decode(b)` equal to its nonzero torsion component |
+| `tier_a_ed_torsion_cofactor` | 5 | `h = 8`, `gcd(L, 8) = 1`; pure torsion candidates of order 2, 4 and 8 and a mixed `P+T` point must be rejected by `decode` (`d.ok == false`); a prime-order decode is accepted and has `q*decode(b) = identity`; `(L & 7) == 5` checks `L mod 8` and therefore `gcd(8, L mod 8) = 1` |
 
-The Ed25519 torsion suite follows the library's declared full-curve decode
-policy: `ed25519.mb` accepts small-order and mixed-order canonical encodings
-and leaves subgroup rejection to signature verification, which is not
-implemented here. The suite therefore records the order and `q*decode(b)`
-algebra for those accepted inputs and does **not** assert that `decode`
-rejects them. A `prime_order_group` model needs non-subgroup rejection (or
-explicit subgroup checking) at the verification layer; that obligation is
-still open and is not covered by `tier_a=complete`. Ed25519's `gcd(q, h)` is
-checked in the generator and visible in the suite policy string as
-`gcd(q,h)=gcd(L,8)=1`.
+The Ed25519 torsion suite enforces the Section 2 A.1.3 requirement that
+canonical decode reject subgroup/torsion candidates when cofactor `h > 1`;
+the generator independently checks `gcd(L, 8) = 1` before emitting. Current
+`ed25519.mb` accepts small-order and mixed-order canonical encodings by
+documented design and defers subgroup rejection to signature verification,
+which is not implemented. Four of the five torsion tests therefore fail their
+rejection assertions (`mismatched=4`, `executed=1` prime-order test), so
+`--tier-a` reports `tier_a=incomplete tier_a_status=failed`, obligations 8/9,
+and exits 1; `tier_a=complete` is not reported until the library implements
+the rejection policy. The suite keeps the rejection requirement rather than
+weakening it to acceptance.
 
 The generated suites fit the interpreter's defaults (the heaviest is 7.45M fuel
 and 53 MiB of charged allocation against the default 10M / 64 MiB), but the
@@ -261,14 +267,16 @@ with `LANG_LIBS_FUEL`, `LANG_LIBS_MEM` and `LANG_LIBS_PUBLIC_MEM`.
 No signature schemes (ECDSA, BIP-340, Ed25519 sign/verify), so the
 `secp256k1_sign.vec` and `ed25519_sign.vec` suites and the Wycheproof,
 BIP-340 and RFC 8032 public suites are not run. No signature tier A
-obligations are run. `tier_a=complete` covers the declared hash and group law
-obligations above only; it does not include subgroup rejection at Ed25519
-decode (see the torsion policy above) or any signature-library obligation.
-There is no manifest re-verification beyond the per-file pins the generator
-checks. No SHA-2, no SHAKE beyond 512 bytes per call, no field inversion by
-Fermat outside the exponentiation loop, no constant-time claim of any kind:
-the double-and-add loops and the Montgomery limb code are ordinary
-variable-time code, and nothing in this directory is side-channel hardened.
+obligations are run. The tier A law suites include the Ed25519
+subgroup-rejection check, which currently fails against the library's
+full-curve decode policy; `tier_a=complete` is therefore not reported today
+and, once the policy is changed, would cover only the declared hash and group
+law obligations above, not any signature-library obligation. There is no
+manifest re-verification beyond the per-file pins the generator checks. No
+SHA-2, no SHAKE beyond 512 bytes per call, no field inversion by Fermat
+outside the exponentiation loop, no constant-time claim of any kind: the
+double-and-add loops and the Montgomery limb code are ordinary variable-time
+code, and nothing in this directory is side-channel hardened.
 
 Costs and the language gaps hit while writing this code are in
 [`design/lang-library-costs.md`](../../design/lang-library-costs.md).

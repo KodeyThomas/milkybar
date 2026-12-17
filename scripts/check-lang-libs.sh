@@ -163,7 +163,7 @@ tier_a_policy() {
     case "$1" in
         tier_a_hash_determinism) echo "repeated-calls-exact-expected;len=0,1,135,136,137,271,272,273;perm-edge-states" ;;
         tier_a_secp_*) echo "SEC1-canonical-strict-decode;canonical-scalar" ;;
-        tier_a_ed_torsion_cofactor) echo "full-curve-decode;gcd(q,h)=gcd(L,8)=1;h=8;q*decode-probe" ;;
+        tier_a_ed_torsion_cofactor) echo "require-subgroup-rejection;gcd(q,h)=gcd(L,8)=1;h=8;q*decode=identity" ;;
         tier_a_ed_*) echo "RFC8032-canonical-full-curve-decode;canonical-scalar" ;;
         *) echo "none" ;;
     esac

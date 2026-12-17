@@ -10,11 +10,11 @@ Everything here is evidence over the four generated differential suites in
 the opt-in pinned public hash suites (`--public`), and single-operation probes
 on one machine. That is **partial coverage of
 [`conformance-tiers.md`](conformance-tiers.md)**: `tier_b` is incomplete even
-when both opt-ins run, and `tier_a=complete` covers only the declared hash and
-group law obligations because signature schemes and Ed25519 subgroup rejection
-at decode are not implemented. §2.1 states exactly what is missing. Nothing
-here proves a library body, and no number here is a bound on a compiled
-backend.
+when both opt-ins run, and `tier_a` currently remains incomplete because the
+Ed25519 torsion/cofactor rejection obligation fails against the library's
+declared full-curve decode policy; signature schemes are not implemented.
+§2.1 states exactly what is missing. Nothing here proves a library body, and
+no number here is a bound on a compiled backend.
 
 ## 1. What was built
 
@@ -50,23 +50,28 @@ Run on 2026-12-17 with `target/release/milkybar` (Apple M5 Pro, arm64, macOS
 concurrently). The runner prints the manifest hash
 (`569ab91f5849b8b553a722c4e58570973bcab662b4eaf2ae49760cc5b0b7ca56`), a
 library content hash, and an explicit coverage label (`coverage=partial
-tier_a=incomplete tier_b=incomplete` by default; `--tier-a` can make
-`tier_a=complete` while `tier_b` stays `incomplete`), so a default result
-record cannot be mistaken for the tier A+B record of §4.1.
+tier_a=incomplete tier_b=incomplete` by default; `--tier-a` makes the tier A
+counts visible and prints `tier_a=complete` only if all nine law obligations
+pass, while `tier_b` stays `incomplete`), so a default result record cannot be
+mistaken for the tier A+B record of §4.1.
 
 Non-vacuity was checked by flipping one expected value in each suite
 (`LANG_LIBS_TAMPER=<suite>#<index>`): the run reports exactly that vector as
 failed and exits 1. A library that always returned "invalid" fails the positive
 vectors; one that ignored canonicality fails the `ERR` vectors.
 
-The opt-in tier A run (`--tier-a`) on the same interpreter executed all nine
-declared law suites, 29 tests, with 0 mismatches, 0 aborts and 0 skipped in
-about 8.9 s wall clock, and printed `tier_a=complete tier_b=incomplete`. A
-tampered tier A vector (`tier_a_hash_determinism#0`) gave `obligations=8/9`,
-`tier_a=incomplete tier_a_status=failed`, exit 1; `--tier-a --negative`
-selected `tier_a_hash_determinism#0` by default and reported
-`negative-control=detected` with one named assertion mismatch and 11 of 12
-vectors passing.
+The opt-in tier A run (`--tier-a`) on the same interpreter materialized all
+nine declared law suites, 29 tests, in about 8.6 s wall clock: 25 tests passed
+(`executed=25`), 0 aborted, 0 skipped, and 4 assertion mismatches, all in
+`tier_a_ed_torsion_cofactor` (order-2/order-4/order-8 pure torsion and mixed
+`P+T` encodings are accepted by the current full-curve decode policy instead
+of rejected), so it printed `tier_a=incomplete tier_b=incomplete
+tier_a_status=failed tier_a_obligations=8/9` and exited 1. The prime-order
+`q*decode(b)=identity` and `gcd(L,8)=1` checks in that suite passed. The
+tamper check and `--tier-a --negative` still require an assertion mismatch
+(the hash negative control reports one named mismatch and 11 of 12 vectors
+passing, with the overall run also exiting 1 while the torsion obligation
+fails).
 
 ### 2.1 What this run covers, and what it does not
 
@@ -103,31 +108,33 @@ above, every vector in them, and the libraries' own self-tests. Within those:
   SHAKE256 calls on boundary lengths and repeated Keccak-f on edge states with
   exact independent expected values), commutativity, associativity and
   `a(bP) = (ab)P` for secp256k1 and Ed25519, `(a+b)B` for Ed25519 including a
-  sum `>= L`, and `tier_a_ed_torsion_cofactor` (5 tests; `gcd(L, 8) = 1`,
-  order 2/4/8 torsion candidates, prime-order `q*decode(b) = identity`, and
-  `q*decode(b)` equal to the nonzero torsion component for mixed `P+T`). The
-  expected values come from an independent Python oracle in
-  `scripts/gen-lang-vectors.py` (hashlib, pure-Python Keccak-f[1600],
-  secp256k1 and Ed25519 arithmetic) with the recorded fixed seed
-  `milkybar-tier-a-laws-v1`; the library under test is not consulted. The
-  record is `tier_a=complete` only when all nine obligations executed every
-  materialized test with 0 mismatches, 0 aborts and 0 skipped; without the
-  flag it is `tier_a=incomplete tier_a_status=skipped`; `tier_b` stays
-  `incomplete`.
+  sum `>= L`, and `tier_a_ed_torsion_cofactor` (5 tests; `gcd(L, 8) = 1` and
+  `(L & 7) = 5`, order 2/4/8 torsion candidates and mixed `P+T` rejected by
+  `decode`, and prime-order `q*decode(b) = identity`). The expected values
+  come from an independent Python oracle in `scripts/gen-lang-vectors.py`
+  (hashlib, pure-Python Keccak-f[1600], secp256k1 and Ed25519 arithmetic) with
+  the recorded fixed seed `milkybar-tier-a-laws-v1`; the library under test is
+  not consulted. The record is `tier_a=complete` only when all nine
+  obligations pass every materialized test with 0 mismatches, 0 aborts and 0
+  skipped; without the flag it is `tier_a=incomplete tier_a_status=skipped`;
+  `tier_b` stays `incomplete`. With the current Ed25519 decode policy the
+  torsion rejection assertions fail (4 mismatches), so `--tier-a` reports
+  `tier_a=incomplete tier_a_status=failed` and exits 1.
 - `--negative` (also with a `tier_a_...` target via `LANG_LIBS_NEGATIVE`)
   requires exactly one named vector to fail an assertion, every other declared
   vector to pass, no trap or resource abort anywhere in the suite, and a
   non-zero exit. A resource abort on the selected vector is reported as not
   detected, not as a detection.
 
-**Not covered — tier A obligations:**
+**Not covered / failing — tier A obligations:**
 
-- Ed25519 subgroup rejection at decode: the library accepts small-order and
-  mixed-order canonical encodings by declared policy and leaves subgroup
-  rejection to signature verification, which is not implemented. The torsion
-  suite checks candidate orders and `q*decode(b)` under that full-curve policy;
-  it does not assert non-subgroup rejection. A `prime_order_group` model needs
-  that rejection (or explicit subgroup checking) at the verification layer.
+- Ed25519 subgroup rejection at decode is a declared tier A obligation and
+  currently fails: the library accepts small-order and mixed-order canonical
+  encodings by documented design and leaves subgroup rejection to signature
+  verification, which is not implemented. The torsion suite asserts rejection
+  per Section 2 A.1.3; changing the library policy needs a library/owner
+  decision. A `prime_order_group` model needs that rejection (or explicit
+  subgroup checking) at the verification layer.
 - Signature library obligations (public-key derivation, deterministic or
   seeded-randomized signatures, tamper corpus, domain separation): no
   signature scheme is implemented here.

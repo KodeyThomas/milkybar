@@ -821,65 +821,27 @@ def tier_a_ed_scalar_add_tests(tamper):
 def tier_a_ed_torsion_tests(tamper):
     t2, t4, t8 = ed_torsion_points()
     tests = []
-    # Pure torsion candidates: decode accepts full-curve points by declared
-    # policy; the order and q*decode(b) probes record the subgroup algebra.
-    for idx, (label, tpt, order) in enumerate([("order-2", t2, 2), ("order-4", t4, 4), ("order-8", t8, 8)]):
+    # Subgroup/torsion criterion (conformance-tiers.md Section 2 A.1.3 and
+    # North Star Section 2.1): with cofactor h = 8, canonical decode must
+    # reject pure torsion candidates whose order divides h and mixed P+T
+    # candidates. The current ed25519.mb accepts full-curve canonical points
+    # by documented policy, so these assertions are expected to fail until
+    # that policy is changed; they must not be softened to acceptance.
+    for idx, (label, tpt) in enumerate([
+        ("order-2", t2), ("order-4", t4), ("order-8", t8),
+    ]):
+        if tamper == idx:
+            raise GenError("--tamper needs a non-rejection vector")
         enc = ed_enc(tpt)
-        want_rt = flip(enc) if tamper == idx else enc
-        q_t = ed_mul(ED_L, tpt)
-        q_enc = ed_enc(q_t)
-        if q_t == ED_ID:
-            raise GenError("tier-a oracle: q*torsion unexpectedly identity")
         body = [
             "let d = decode(%s);" % bytes_lit(enc),
-            "assert(d.ok);",
-            "assert(eq32(encode(d.p), %s));" % bytes_lit(want_rt),
-            "assert(epoint_eq(d.p, identity()) == false);",
+            "assert(d.ok == false);",
         ]
-        if order == 2:
-            body += [
-                "let d2 = eadd(d.p, d.p);",
-                "assert(epoint_eq(d2, identity()));",
-            ]
-        elif order == 4:
-            body += [
-                "let d2 = eadd(d.p, d.p);",
-                "assert(epoint_eq(d2, identity()) == false);",
-                "let d4 = eadd(d2, d2);",
-                "assert(epoint_eq(d4, identity()));",
-            ]
-        else:
-            body += [
-                "let d2 = eadd(d.p, d.p);",
-                "let d4 = eadd(d2, d2);",
-                "assert(epoint_eq(d4, identity()) == false);",
-                "let d8 = eadd(d4, d4);",
-                "assert(epoint_eq(d8, identity()));",
-            ]
-        body += [
-            "let qT = emul(%s, d.p);" % u256_lit(ED_L),
-            "assert(eq32(encode(qT), %s));" % bytes_lit(q_enc),
-            "assert(eq32(encode(qT), %s) == false);" % bytes_lit(TIER_A_ED_ID_ENC),
-        ]
-        tests.append(("pure torsion %s: order divides h=8, q*T=%s" % (label, "nonidentity"), body))
+        tests.append(("pure torsion %s rejected by decode" % label, body))
 
-    # Prime-order point: q*decode(b) == identity for an accepted decode.
-    k = seeded_scalar("ed-torsion-prime-k", ED_L)
-    p = ed_mul(k, ED_B)
-    enc_p = ed_enc(p)
-    want_rt = flip(enc_p) if tamper == 3 else enc_p
-    body = [
-        "let d = decode(%s);" % bytes_lit(enc_p),
-        "assert(d.ok);",
-        "assert(eq32(encode(d.p), %s));" % bytes_lit(want_rt),
-        "let qP = emul(%s, d.p);" % u256_lit(ED_L),
-        "assert(eq32(encode(qP), %s));" % bytes_lit(TIER_A_ED_ID_ENC),
-    ]
-    tests.append(("prime-order decode: q*decode(b)=identity", body))
-
-    # Mixed point P+T: decode accepts it (declared full-curve policy) and
-    # q*decode(b) is the nonzero torsion component. Subgroup rejection is a
-    # verification policy obligation, which this library does not implement.
+    # Mixed point P+T with P in the prime-order subgroup.
+    if tamper == 3:
+        raise GenError("--tamper needs a non-rejection vector")
     k2 = seeded_scalar("ed-torsion-mixed-k", ED_L)
     p2 = ed_mul(k2, ED_B)
     mixed = ed_add(p2, t8)
@@ -888,21 +850,28 @@ def tier_a_ed_torsion_tests(tamper):
         p2 = ed_mul(k2, ED_B)
         mixed = ed_add(p2, t8)
     enc_m = ed_enc(mixed)
-    q_m = ed_mul(ED_L, mixed)
-    q_enc = ed_enc(q_m)
-    if q_m == ED_ID:
-        raise GenError("tier-a oracle: q*(P+T) unexpectedly identity")
-    want_rt = flip(enc_m) if tamper == 4 else enc_m
     body = [
         "let d = decode(%s);" % bytes_lit(enc_m),
+        "assert(d.ok == false);",
+    ]
+    tests.append(("mixed P+T rejected by decode", body))
+
+    # Prime-order point: q*decode(b) == identity for an accepted decode.
+    # L & 7 == 5 is L mod 8, and gcd(8, 5) = 1, i.e. gcd(q, h) = 1 for h = 8;
+    # the generator also asserts math.gcd(L, 8) == 1 independently.
+    k = seeded_scalar("ed-torsion-prime-k", ED_L)
+    p = ed_mul(k, ED_B)
+    enc_p = ed_enc(p)
+    want_rt = flip(enc_p) if tamper == 4 else enc_p
+    body = [
+        "assert((L & 7u256) == 5u256);",
+        "let d = decode(%s);" % bytes_lit(enc_p),
         "assert(d.ok);",
         "assert(eq32(encode(d.p), %s));" % bytes_lit(want_rt),
-        "assert(eq32(encode(d.p), %s) == false);" % bytes_lit(TIER_A_ED_ID_ENC),
-        "let qM = emul(%s, d.p);" % u256_lit(ED_L),
-        "assert(eq32(encode(qM), %s));" % bytes_lit(q_enc),
-        "assert(eq32(encode(qM), %s) == false);" % bytes_lit(TIER_A_ED_ID_ENC),
+        "let qP = emul(%s, d.p);" % u256_lit(ED_L),
+        "assert(eq32(encode(qP), %s));" % bytes_lit(TIER_A_ED_ID_ENC),
     ]
-    tests.append(("mixed P+T: q*decode(b)=nonzero torsion component", body))
+    tests.append(("gcd(q,h)=1 and prime-order decode: q*decode(b)=identity", body))
     return tests
 
 
@@ -935,7 +904,7 @@ TIER_A_SUITES = {
         "ed25519.mb", 2, "RFC8032-canonical-full-curve-decode;canonical-scalar", tier_a_ed_scalar_add_tests,
     ),
     "tier_a_ed_torsion_cofactor": (
-        "ed25519.mb", 5, "full-curve-decode;gcd(q,h)=gcd(L,8)=1;h=8;q*decode-probe",
+        "ed25519.mb", 5, "require-subgroup-rejection;gcd(q,h)=gcd(L,8)=1;h=8;q*decode=identity",
         tier_a_ed_torsion_tests,
     ),
 }

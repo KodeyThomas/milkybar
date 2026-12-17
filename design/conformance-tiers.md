@@ -10,7 +10,10 @@ independent reference oracle and records `tier=B`; the tier A obligations
 run — see the tier scope note below. The language-library harness
 `scripts/check-lang-libs.sh --tier-a` is one adapter harness: it runs the
 declared tier A law suites for `lib/lang/` against an independent Python oracle
-and keeps `tier_b=incomplete`. It does not add a security claim or a proof:
+and keeps `tier_b=incomplete`; the current Ed25519 full-curve decode policy
+makes its torsion rejection obligation fail, so that harness reports
+`tier_a=incomplete` rather than `complete`. It does not add a security claim
+or a proof:
 passing vectors and sampled obligations is evidence about the tested inputs
 only (North Star §1.4/§3.2).
 
@@ -52,16 +55,18 @@ and `model_hash=unavailable`. The language-library harness
 `scripts/check-lang-libs.sh` is an adapter for `lib/lang/`: with `--tier-a` it
 runs nine declared tier A law suites (hash determinism, group
 commutativity/associativity, scalar composition `a(bP)=(ab)P` for both curves,
-`(a+b)B` for Ed25519, Ed25519 torsion/cofactor probes) generated from an
-independent Python oracle, reports executed, skipped and aborted distinctly,
-and prints `tier_a=complete` only when every declared obligation executed
-every materialized test with 0 mismatches, 0 aborts and 0 skipped. Without the
-flag it prints `tier_a=incomplete` with the skipped counts; `tier_b` stays
-`incomplete` in both cases, and Ed25519's declared full-curve decode policy
-means the torsion suite probes `q*decode(b)` without asserting subgroup
-rejection. A library adapter may print `tier=A+B` only when its own tier A
-obligations ran and passed in the same result. Neither tier is a proof
-(Section 5).
+`(a+b)B` for Ed25519, Ed25519 torsion/cofactor checks including the Section 2
+A.1.3 rejection requirement for pure torsion and mixed `P+T` encodings)
+generated from an independent Python oracle, reports executed, skipped and
+aborted distinctly, and prints `tier_a=complete` only when every declared
+obligation passed every materialized test with 0 mismatches, 0 aborts and 0
+skipped. Without the flag it prints `tier_a=incomplete` with the skipped
+counts; `tier_b` stays `incomplete` in both cases. With the current
+`ed25519.mb` full-curve decode policy the torsion rejection assertions fail
+(4 mismatches), so `--tier-a` currently prints `tier_a=incomplete
+tier_a_status=failed` and exits 1; changing that policy is a library decision.
+A library adapter may print `tier=A+B` only when its own tier A obligations
+ran and passed in the same result. Neither tier is a proof (Section 5).
 
 ## 1. Terms and outcome rules
 
