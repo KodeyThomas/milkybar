@@ -269,7 +269,7 @@ concrete bodies (`keygen`/`sign`/`verify`) run for `run`, tests, obligations, ce
 signature S {
   model unforgeable(security = euf_cma, state = stateless, // euf_cma | suf_cma; stateless | stateful
                     deterministic = false, pk_bytes = 32, sig_bytes = 7856,
-                    domain_separation_tag = "...", lifetime = optional(u64),
+                    domain_separation_tag = "...", lifetime = optional(u64), alternate_encodings = [...],
                     hash_assumptions = [keccak256_model, shake256_model]);
   fn keygen(rng: Rng) -> (pk: Bytes, sk: Bytes);
   fn sign(sk: Bytes, msg: Bytes, rng: Rng) -> Bytes; // or explicit state in/out
@@ -278,33 +278,33 @@ signature S {
   vectors "...";
 }
 ```
-The abstract engine gives the attacker exactly these closed rules (not a generic opaque `deps` atom, which would let knowing a message imply knowing a
-signature or leak a key):
-1. **Honest terms:** honest signer has `sk` secret, `pk` public; `sign(sk,m,ctx)` creates signature term `Sig(sk,m,ctx,session/provenance)`. Observing it
-   reveals neither `sk` nor signatures on other messages/contexts; a **verify oracle** callable by the attacker on any `(pk,msg,sig)` accepts a valid
-   signature from the honest signer for that key, message, and domain context (or an attacker-produced one) and rejects mismatched terms; on that `(m,ctx)`,
-   `euf_cma` allows non-unique valid bytes while `suf_cma` requires the honest bytes to be unique.
+The abstract engine gives the attacker exactly these closed rules (not a generic opaque `deps` atom that would imply a signature from its message or leak a
+key):
+1. **Honest terms:** honest signer has `sk` secret, `pk` public; `sign(sk,m,ctx)` yields `Sig(sk,m,ctx,session/provenance)`, revealing neither `sk` nor
+   signatures on other messages/contexts. A **verify oracle** on any `(pk,msg,sig)` accepts a valid honest-signer signature for the same key/message/context
+   (or attacker-produced) and rejects mismatches; on that `(m,ctx)`, `euf_cma` allows non-unique valid bytes while `suf_cma` requires unique honest bytes.
 2. **Signing oracle:** attacker may obtain honest signatures on chosen messages up to threat/session/query bounds, receiving signatures that can be
    replayed or sent on the wire; using a signature on another message/context/role/key triggers an explicit reuse check, not assumed success.
-3. **Forgery rule:** the attacker cannot derive a valid signature for an unsigned `(key,message,context)` unless `sk` leaks/is corrupted or a signing oracle
-   exposes that `(m,ctx)`; signatures do not compose on new messages, and hash properties do not imply forgery rules unless declared. EUF-CMA permits a
-   different valid signature on an already-signed `(m,ctx)` (e.g., ECDSA `(r,q-s)`), so `euf_cma` allows same-message alternative encodings and verify
-   acceptance, while `suf_cma` adds byte uniqueness/no distinct derivable signature. Symbolic verification of an unsigned-message term rejects; undecided
-   evaluation is `UNKNOWN`, not accept.
-4. **Attacker keys:** attacker may generate its own keypair under the declared scheme and sign arbitrary messages with it. Thus a public-key wire slot may
-   be replaced by a valid attacker public key (attacker knows its sk) — the engine finds rogue-key/key-substitution/accept-any-key protocol bugs without
-   ever forging the honest key.
-5. **State:** `stateless` permits re-signing identical messages/contexts; bounded `lifetime=N` (e.g., leanSPHINCS caps) turns usage beyond N per key into
-   model violation/UNKNOWN. `stateful` requires explicit/linear state (or protocol-visible state): one-time state/leaf/counter is consumed once;
-   reuse/rollback is flagged as model violation/attack. Hidden internal mutable state is forbidden in library signatures; generic detection of internal OTS
-   reuse is not claimed without explicit state/hooks.
-6. **Domain separation:** `ctx`/tag is part of the signed term and must be an explicit argument or declared framing; signatures for `ctx1` do not verify
+3. **Forgery rule:** attacker cannot derive a valid signature for an unsigned `(key,message,context)` unless `sk` leaks/is corrupted or a signing oracle
+   exposes that `(m,ctx)`; signatures do not compose on new messages and hash properties imply no forgery rules unless declared. Symbolic verification of
+   unsigned-message terms rejects; undecided evaluation is `UNKNOWN`, not accept. EUF-CMA asserts neither byte uniqueness nor non-malleability on
+   already-signed messages (rule 4).
+4. **Same-message re-encoding/malleability (`euf_cma`):** from an observed `Sig(sk,m,ctx,p)` the attacker derives `AltSig(sk,m,ctx,p')` for each alternative
+   form in the model's closed `alternate_encodings` list (e.g., ECDSA `(r,s)->(r,q-s)`); absent `suf_cma`/`unique_signatures`, at least one symbolic `AltSig`
+   witness is admitted. `AltSig` verifies for the same `(pk,m,ctx)` but is a distinct wire byte string, so signature-byte goals see it; concrete search
+   instantiates it from declared transforms/tamper corpus or reports `UNKNOWN`, never `HOLDS`. Under `suf_cma`/`unique_signatures` no `AltSig` is derivable
+   and such terms reject; obligation (8) tests transforms.
+5. **Attacker keys:** attacker may generate its own keypair and sign arbitrary messages under it; a public-key wire slot may be replaced by a valid attacker
+   public key (attacker knows its sk), finding rogue-key/accept-any-key bugs without forging the honest key.
+6. **State:** `stateless` permits re-signing identical messages/contexts; bounded `lifetime=N` (leanSPHINCS caps) makes usage beyond N a model
+   violation/UNKNOWN. `stateful` requires explicit/linear state: one-time state/leaf/counter is consumed once; reuse/rollback is a model violation/attack.
+   Hidden mutable state is forbidden in library signatures; generic internal-OTS-reuse detection is not claimed without explicit state/hooks.
+7. **Domain separation:** `ctx`/tag is part of the signed term and must be an explicit argument or declared framing; signatures for `ctx1` do not verify
    under `ctx2`. Concrete obligations sign under context A and require rejection under B/message/key/role variants; protocol-level reuse of one context for
    two purposes remains a provenance question the search checks. Missing tags/body bugs fail obligation or leave reuse attacks visible.
-7. **Hash dependence:** scheme declarations reference assumed hash models (e.g., Keccak/SHAKE `random_oracle(output_bits=...)`,
-   `collision_resistant(output_bits=...)`); those assumptions print with the signature assumption. Declared level (`euf_cma`/`suf_cma`), state, lengths,
-   domain tag, lifetime, and hash models print on assumption lines. The reduction from hashes to EUF-CMA/SUF-CMA is the **user's claim**, not checked or
-   proved by Milkybar.
+8. **Hash dependence:** scheme declarations reference assumed hash models (e.g., Keccak/SHAKE `random_oracle(output_bits=...)`,
+   `collision_resistant(output_bits=...)`), printed with the signature assumption along with declared level (`euf_cma`/`suf_cma`), state, lengths, domain tag,
+   lifetime, and hash models. The reduction from hashes to EUF-CMA/SUF-CMA is the **user's claim**, not checked or proved by Milkybar.
 
 **Why the engine does not symbolically unfold hypertrees:** `Sym` has only linear scalar polynomials, points-times-G, and opaque Bytes/Bool/Str
 (`attack.rs:87-93`), with no bitvectors/words; user byte-level code is never symbolically executed. Hypertree structure (WOTS/FORS/heights/ADRS) is
@@ -319,22 +319,20 @@ with declared seeded randomness (randomized path); (2) sign-then-verify succeeds
 within gas; (3) declared determinism holds (same seed/inputs equal outputs) or randomized signing consumes only the provided stream; (4) tamper-rejection
 corpus: bit-flipped/truncated/extended/zero/max signatures, wrong message/context/key/length all observe `false`/declared rejection, and verifier never
 accepts another message; (5) public-key/signature/secret-key length checks enforced and wrong lengths rejected; (6) cross-context/cross-key rejection when
-a domain tag is declared; (7) stateful consumption/rollback tests (same serialized state signed twice) and obligations; (8) `suf_cma` requires rejecting
-malleability/alternate encodings of valid signatures (`(r,q-s)` styles, re-encodings); `euf_cma` allows alternatives and feeds agreement attacks. All runs are
-under gas; failures/gas exhaustion block `HOLDS` and appear on the assumption line. Passing tests does not prove EUF-CMA/SUF-CMA, non-malleability, absence of
-backdoors, hash security, parameter soundness, or body/model agreement.
+a domain tag is declared; (7) stateful consumption/rollback tests (same serialized state signed twice) and obligations; (8) `suf_cma`/`unique_signatures`
+requires rejecting declared malleability/alternate encodings (`alternate_encodings` transforms); `euf_cma` admits them via rule 4. All runs are under gas;
+failures/gas exhaustion block `HOLDS` and appear on the assumption line. Tests never prove EUF-CMA/SUF-CMA, non-malleability, absence of backdoors, hash
+security, parameter soundness, or body/model agreement.
 
 ### 3.3 Attacks in scope vs out of scope
 
-**In scope (protocol/implementation, abstract + concrete):** signature replay/reuse across sessions, roles, messages, keys, contexts; missing/partial
-domain separation (including one key for two purposes); stateful state/leaf/nonce reuse and rollback when state is explicit; malformed-signature
-verification bypass (mutation/fuzz executing `verify`, wrong lengths, non-canonical encodings, malformed public keys); rogue-key/public-key
-substitution/identity key; malleability affecting agreement (same-message alternatives under `euf_cma`); protocol misuse of a signing oracle (signing attacker
-challenges/cross-context authentication)
-and accidental key/state leakage; bounded lifetime exhaustion past a declared cap; deterministic/hedged randomness misuse in the protocol. **Out of
-scope:** breaking the declared hash/permutation (random-oracle/collision-resistance assumptions are axioms); cryptanalysis of WOTS/FORS/hypertrees or a
-scheme's proof; side channels/timing/fault attacks as guarantees (fault harnesses in §4 are empirical, not proofs); quantum attacks; proving user model
-declarations true; deriving security from a body; unbounded exhaustive malformed-input verification.
+**In scope (abstract + concrete):** signature replay/reuse across sessions, roles, messages, keys, contexts; missing domain separation (one key for two
+purposes); stateful state/leaf/nonce reuse/rollback when state is explicit; malformed-signature bypass (mutation/fuzz executing `verify`, wrong lengths,
+non-canonical encodings, malformed public keys); rogue-key/public-key substitution/identity key; malleability affecting agreement (same-message `AltSig` under
+`euf_cma`); signing-oracle misuse (attacker-chosen challenges/cross-context authentication) and accidental key/state leakage; lifetime exhaustion past a
+declared cap; deterministic/hedged randomness misuse. **Out of scope:** breaking the declared hash/permutation (random-oracle/collision-resistance are
+axioms); cryptanalysis of WOTS/FORS/hypertrees or a scheme's proof; side-channel/timing/fault guarantees (fault harnesses in §4 are empirical); quantum
+attacks; proving model declarations true; deriving security from a body; unbounded exhaustive malformed-input verification.
 
 ## 4. Evaluations as programs
 
@@ -493,11 +491,13 @@ obligation/vectors ignored or wrong curve/parameters.
 
 **M10 — User-declared signature model and abstract attack rules (size M/L).** Deliverable: closed `signature` model state machine/declaration
 (`euf_cma`/`suf_cma`, stateless/stateful, deterministic, lengths, context tag, optional lifetime, hash assumptions), abstract rules (honest terms/provenance,
-signing oracle, no forgery, attacker keys, reuse checks, state linearity, domain), obligation/tamper/length/roundtrip/determinism runner, assumption printing,
+signing oracle, no forgery, same-message AltSig, attacker keys, reuse checks, state linearity, domain), obligation/tamper/length/roundtrip/determinism runner,
+assumption printing,
 `--strict`; validated on a tiny user-written signature fixture and generic protocol tests. No scheme-specific stdlib code. Obligations: rules not derivable
 from opaque-deps atoms; undecided → UNKNOWN; observing a signature never leaks key; attacker keys don't forge honest signatures; state reuse/lifetime caps
 enforced on declared state; tests gate. **Review attacks:** (1) signature term lets attacker derive sk or new sigs; (2) deps-style forward rule makes
-signature from message alone; (3) replay across message/context/key/role unmodeled; (4) signing oracle unlimited/out-of-bounds or query replay mis-scoped;
+signature from message alone; (3) replay/AltSig malleability across message/context/key/role unmodeled; (4) signing oracle unlimited/out-of-bounds or query
+replay mis-scoped;
 (5) stateful state reuse/rollback hidden or double-consumed; (6) attacker key substitution treated as honest; (7) domain tag omitted/ignored or
 cross-context test vacuous; (8) malformed-sig bypass confirmation accepts without concrete verify replay; (9) determinism/length test skipped or randomized
 sign uses ambient randomness; (10) HOLDS printed without assumption/hash/KAT count.
