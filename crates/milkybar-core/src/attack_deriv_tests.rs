@@ -824,11 +824,10 @@ fn r2_b2_prover_side_hash_or_inv_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["inv"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    match only(&r) {
+        Verdict::Unknown(why) => assert!(why.contains("computable from the wire"), "{why}"),
+        other => panic!("a wire-computable inverse must be UNKNOWN: {other:?}"),
+    }
 }
 
 /// R2-B3: `on` matching by bare variable name across slots/roles hid real
@@ -1794,8 +1793,8 @@ fn r4_b1_injective_target_confirmation_branches() {
     };
     config[0] = Opt::Derived(d1);
     let run = simulate(&proto, &mut rng, 3, &config, None, None).expect("run");
-    for s in 0..3 {
-        assert!(run.accepted[s].contains("Verifier"), "session {s} accepts");
+    for (s, accepted) in run.accepted.iter().enumerate() {
+        assert!(accepted.contains("Verifier"), "session {s} accepts");
     }
     let vars = vec!["tag".to_string()];
     // adj = [[1,2],[0],[0]]: target 0 has uncontested matches, not a violator.
@@ -3269,6 +3268,50 @@ fn supported_agreement_holds_are_unchanged() {
             agreements.iter().map(|x| &x.verdict).collect::<Vec<_>>()
         );
     }
+}
+
+/// The inverse branch returns `UNKNOWN` for a wire-delivered tuple `inv` over
+/// attacker-computable values (`ProverInvHidesForgery`), but an inverse of a
+/// role secret is not wire-computable and keeps its menu `HOLDS`.
+#[test]
+fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
+    let r = attack_report(
+        r#"protocol ProverInvHidesForgery {
+            group G = Ristretto255;
+            role Verifier {}
+            role Prover {}
+            step s1 { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+            step s2 {
+                Prover { let ic = inv(c + 1); let d = random(Scalar); let e = 2 * d + 1; }
+                Prover -> Verifier: ic, d, e;
+            }
+            verify Verifier { assert ic == inv(c + 1); assert e == 2 * d + 1; }
+            goal agreement Verifier accepts with Prover on { c, ic, d, e };
+        }"#,
+    );
+    match only(&r) {
+        Verdict::Unknown(why) => assert!(
+            why.contains("wire-delivered `inv`") && why.contains("computable from the wire"),
+            "{why}"
+        ),
+        other => panic!("a wire-computable inverse must be UNKNOWN: {other:?}"),
+    }
+
+    let r = attack_report(
+        r#"protocol SecretInvAgreement {
+            group G = Ristretto255;
+            role Alice { secret x = random(Scalar); public X = x * G; }
+            role Bob { knows Alice.X; }
+            step show { Alice { let ix = inv(x); } Alice -> Bob: ix; }
+            verify Bob { assert ix * X == G; }
+            goal agreement Bob accepts with Alice on { X, ix };
+        }"#,
+    );
+    assert!(
+        is_holds(only(&r)),
+        "an inverse of a role secret is not wire-computable: {:?}",
+        only(&r)
+    );
 }
 
 /// The reflection branch fires only for tags from distinct roles whose payloads
