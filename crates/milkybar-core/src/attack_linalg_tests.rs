@@ -775,7 +775,6 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
         generators: BTreeSet::new(),
         label: "probe".to_string(),
         program_oracle: false,
-        budget: WorkBudget::unlimited(),
         markers: BTreeSet::new(),
         marker_deps: BTreeSet::new(),
     };
@@ -1012,16 +1011,22 @@ fn quadratic_derivations_survive_a_long_transcript() {
 fn r8_b1_point_span_is_cell_capped_before_dense_allocation() {
     let mut rng = SeededRng::new(0xD3_D80);
     let mut atoms = Vec::new();
-    let scalars: Vec<usize> = (0..14)
-        .map(|i| scalar_atom(&mut atoms, &format!("s{i}"), rng.scalar(), false))
+    let scalars: Vec<(usize, usize)> = (0..14)
+        .map(|i| {
+            (
+                scalar_atom(&mut atoms, &format!("s{i}a"), rng.scalar(), false),
+                scalar_atom(&mut atoms, &format!("s{i}b"), rng.scalar(), false),
+            )
+        })
         .collect();
     let points: Vec<usize> = (0..80)
         .map(|i| scalar_atom(&mut atoms, &format!("p{i}"), rng.scalar(), false))
         .collect();
     let hidden = scalar_atom(&mut atoms, "hidden", rng.scalar(), false);
     let mut know = Know::new_with_budget(&atoms, WorkBudget::unlimited());
-    for (i, id) in scalars.iter().enumerate() {
-        know.add(&format!("m{i}"), &scalar_dual(&atoms, Poly::atom(*id)));
+    for (i, (a, b)) in scalars.iter().enumerate() {
+        let p = Poly::atom(*a).add(&Poly::atom(*b));
+        know.add(&format!("m{i}"), &scalar_dual(&atoms, p));
     }
     for (i, id) in points.iter().enumerate() {
         know.add(&format!("P{i}"), &point_dual(&atoms, Poly::atom(*id)));

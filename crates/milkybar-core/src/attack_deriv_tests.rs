@@ -2319,3 +2319,90 @@ fn r8_b1_active_disjoint_point_wires_are_bounded() {
     );
     assert!(elapsed.as_secs() < 3, "active disjoint closure must be bounded: elapsed {elapsed:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Round-9 review regressions (R9-B1 per-goal budgets, R9-B2 column row cap)
+// ---------------------------------------------------------------------------
+
+/// R9-B1: at three sessions, earlier secrecy/agreement work must not starve the
+/// soundness extractor, which should still find its concrete recovery and HOLDS.
+#[test]
+fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
+    let cases: [(&str, &str, &str); 3] = [
+        (
+            "schnorr_interactive",
+            include_str!("../../../examples/corpus/schnorr_interactive.mb"),
+            "sessions Prover = 1, Verifier = 1;",
+        ),
+        (
+            "replay_fiat_shamir",
+            include_str!("../../../examples/corpus/replay_fiat_shamir.mb"),
+            "sessions Prover = 2, Verifier = 2;",
+        ),
+        (
+            "chaum_pedersen",
+            include_str!("../../../examples/corpus/chaum_pedersen.mb"),
+            "sessions Prover = 1, Verifier = 1;",
+        ),
+    ];
+    for (name, source, old_threat) in cases {
+        let src = source.replace(old_threat, "sessions Prover = 3, Verifier = 3;");
+        let proto = crate::parser::parse_str(&src).expect("parse");
+        let start = std::time::Instant::now();
+        let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+        let elapsed = start.elapsed();
+        let soundness: Vec<_> =
+            r.results.iter().filter(|res| res.goal.starts_with("soundness ")).collect();
+        assert!(!soundness.is_empty(), "{name}: expected a soundness goal");
+        for res in soundness {
+            assert!(
+                is_holds(&res.verdict),
+                "{name}: soundness must not be starved by sibling goals: {:?}",
+                res.verdict
+            );
+        }
+        assert!(
+            elapsed.as_secs() < 20,
+            "{name}: 3-session multi-goal run must stay bounded: elapsed {elapsed:?}"
+        );
+    }
+}
+
+/// R9-B2: the row cap in `Space::build_bounded` must use the real column count
+/// rather than the total number of nonzeros, so Dense13x8 and Dense13x13 stay
+/// within the cell limit and report the same HOLDS as main.
+#[test]
+fn r9_b2_dense13_row_cap_uses_real_columns() {
+    for cols in [8usize, 13] {
+        let mut src = String::from(
+            "protocol Dense13 { group G = Ristretto255; role Alice { secret x = random(Scalar);",
+        );
+        for i in 0..13 {
+            src.push_str(&format!(" let r{i} = random(Scalar);"));
+        }
+        for i in 0..13 {
+            let terms: Vec<String> =
+                (0..cols).map(|j| format!("{} * r{}", j + 1, (i + j) % 13)).collect();
+            src.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
+        }
+        src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
+        let proto = crate::parser::parse_str(&src).expect("parse");
+        let start = std::time::Instant::now();
+        let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+        let elapsed = start.elapsed();
+        assert!(
+            is_holds(only(&r)),
+            "Dense13x{cols} must not be truncated by a nonzero-based row cap: {:?}",
+            only(&r)
+        );
+        assert!(
+            !r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+            "Dense13x{cols} within MAX_KNOW_CELLS must have no cut note: {:?}",
+            r.notes
+        );
+        assert!(
+            elapsed.as_secs() < 3,
+            "Dense13x{cols} must finish quickly: elapsed {elapsed:?}"
+        );
+    }
+}

@@ -127,9 +127,10 @@ enum Ev {
 
 type Env = HashMap<String, Dual>;
 
-/// One work budget shared by every simulation and knowledge closure in a single
-/// `attack` call. Work is charged for allocations, pivot scans, eliminations
-/// and row normalisation so a protocol cannot multiply per-configuration work.
+/// Work budget for one goal's knowledge closures and derivation search.
+/// `attack` gives every active goal a fresh slice of `MAX_ATTACK_WORK`, so one
+/// goal cannot starve another while the total work stays bounded. Work is
+/// charged for allocations, pivot scans, eliminations and row normalisation.
 #[derive(Clone)]
 struct WorkBudget {
     remaining: Rc<Cell<usize>>,
@@ -171,7 +172,6 @@ struct Ctx<'a, R: RngCore + CryptoRng> {
     generators: BTreeSet<String>,
     label: String,
     program_oracle: bool,
-    budget: WorkBudget,
     /// Atoms standing for a delivered value the derivation search is solving
     /// for. They mark the unknowns in the verifier's acceptance condition.
     markers: BTreeSet<usize>,
@@ -594,22 +594,30 @@ impl Space {
             return (Space { echelon: Echelon::new_with_budget(0, track, budget), monos: HashMap::new() }, false);
         }
         let rows = polys.len();
-        let terms = polys.iter().map(|p| p.0.len()).fold(0usize, usize::saturating_add);
-        let max_rows = (MAX_KNOW_CELLS / terms.max(1)).max(1);
-        let keep = rows.min(max_rows);
-        let truncated_rows = keep < rows;
-        let kept = &polys[..keep];
-        let kept_terms = kept.iter().map(|p| p.0.len()).fold(0usize, usize::saturating_add);
-        if !budget.charge(kept_terms) {
-            return empty(true);
-        }
         let mut monos: HashMap<Mono, usize> = HashMap::new();
-        for p in kept {
+        let mut keep = 0usize;
+        let mut truncated_rows = false;
+        for p in polys {
+            let new_monos = p.0.keys().filter(|m| !monos.contains_key(*m)).count();
+            let projected_cols = monos.len().saturating_add(new_monos);
+            if keep
+                .saturating_add(1)
+                .saturating_mul(projected_cols)
+                > MAX_KNOW_CELLS
+            {
+                truncated_rows = true;
+                break;
+            }
+            if !budget.charge(p.0.len().saturating_add(new_monos)) {
+                return empty(true);
+            }
             for m in p.0.keys() {
                 let n = monos.len();
                 monos.entry(m.clone()).or_insert(n);
             }
+            keep += 1;
         }
+        let kept = &polys[..keep];
         let cells = keep.saturating_mul(monos.len());
         if cells > MAX_KNOW_CELLS || !budget.charge(cells) {
             return empty(true);
@@ -625,7 +633,7 @@ impl Space {
             }
             echelon.insert(v, i);
         }
-        let truncated = truncated_rows || echelon.truncated;
+        let truncated = truncated_rows || echelon.truncated || keep < rows;
         (Space { echelon, monos }, truncated)
     }
 
@@ -1309,7 +1317,6 @@ fn derived_terms_allowed(proto: &Protocol) -> bool {
     proto.groups.len() <= 1
 }
 
-#[cfg(test)]
 fn simulate<'a, R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &'a mut R,
@@ -1318,33 +1325,12 @@ fn simulate<'a, R: RngCore + CryptoRng>(
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
 ) -> Result<RunData<'a, R>, String> {
-    simulate_with_budget(
-        proto,
-        rng,
-        sessions,
-        config,
-        rewind,
-        markers,
-        WorkBudget::unlimited(),
-    )
-}
-
-fn simulate_with_budget<'a, R: RngCore + CryptoRng>(
-    proto: &Protocol,
-    rng: &'a mut R,
-    sessions: usize,
-    config: &[Opt],
-    rewind: Option<&str>,
-    markers: Option<&MarkerPlan>,
-    budget: WorkBudget,
-) -> Result<RunData<'a, R>, String> {
     let mut ctx = Ctx {
         rng,
         atoms: Vec::new(),
         generators: proto.groups.iter().map(|g| g.generator.name.clone()).collect(),
         label: String::new(),
         program_oracle: false,
-        budget,
         markers: BTreeSet::new(),
         marker_deps: BTreeSet::new(),
     };
@@ -2254,7 +2240,7 @@ fn constant_deriv(var: &str, point: bool, c: Scalar, gen_name: &str) -> Deriv {
 
 fn product_bounds() -> String {
     format!(
-        "{MAX_PRODUCT_SINGLES} observed scalar rows, {MAX_PRODUCT_TERMS} product terms, {MAX_KNOW_CELLS} matrix cells, {MAX_ATTACK_WORK} shared work units"
+        "{MAX_PRODUCT_SINGLES} observed scalar rows, {MAX_PRODUCT_TERMS} product terms, {MAX_KNOW_CELLS} matrix cells, {MAX_ATTACK_WORK} work units per attack call shared across active goals"
     )
 }
 
@@ -2924,6 +2910,9 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     target: usize,
     budget: WorkBudget,
 ) -> DerivOutcome {
+    if budget.exhausted() {
+        return DerivOutcome::BudgetCut("the goal's work budget was exhausted".into());
+    }
     if !derived_terms_allowed(proto) {
         return DerivOutcome::Stopped(
             "derived terms are disabled for protocols with multiple generators".into(),
@@ -2931,14 +2920,13 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     }
     let plan = MarkerPlan { session: target, role: verifier.to_string() };
     let honest_config: Vec<Opt> = (0..sessions * send_slots(proto).len()).map(|_| Opt::Honest).collect();
-    let probe = match simulate_with_budget(
+    let probe = match simulate(
         proto,
         rng,
         sessions,
         &honest_config,
         None,
         Some(&plan),
-        budget.clone(),
     ) {
         Ok(r) => r,
         Err(_) => return DerivOutcome::Stopped("the session could not be replayed".into()),
@@ -3190,9 +3178,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         let (b, dependency_cut, budget_cut, too_big) =
             build_basis(&items, slot.slot, slot.is_point, base_poly, &free_atoms, &budget);
         if budget.exhausted() {
-            return DerivOutcome::BudgetCut(
-                "the shared work budget was exhausted building the attacker's span".into(),
-            );
+            return DerivOutcome::BudgetCut("the goal's work budget was exhausted while building the attacker's span".into());
         }
         if dependency_cut {
             set_non_budget(
@@ -3262,7 +3248,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         return DerivOutcome::BudgetCut("the linear system exceeds the elimination budget".into());
     }
     if !budget.charge(nvars.saturating_mul(dim)) {
-        return DerivOutcome::BudgetCut("the shared work budget was exhausted solving the system".into());
+        return DerivOutcome::BudgetCut("the goal's work budget was exhausted solving the system".into());
     }
     let mut columns: Vec<Vec<Scalar>> = vec![vec![Scalar::ZERO; dim]; nvars];
     for ai in 0..asserts.len() {
@@ -3304,12 +3290,12 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         }
     }
     if ech.truncated {
-        return DerivOutcome::BudgetCut("the linear system exceeds the shared work budget".into());
+        return DerivOutcome::BudgetCut("the linear system exceeds the goal's work budget".into());
     }
     let inhomogeneous = target_vec.iter().any(|x| *x != Scalar::ZERO);
     let particular = if inhomogeneous { ech.solve(target_vec) } else { Some(vec![Scalar::ZERO; nvars]) };
     if particular.is_none() && budget.exhausted() {
-        return DerivOutcome::BudgetCut("the shared work budget was exhausted solving the system".into());
+        return DerivOutcome::BudgetCut("the goal's work budget was exhausted solving the system".into());
     }
     let Some(particular) = particular else {
         // No choice in the candidate space makes the asserts hold.
@@ -3501,14 +3487,13 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         if changed.is_empty() {
             continue;
         }
-        let run = match simulate_with_budget(
+        let run = match simulate(
             proto,
             rng,
             sessions,
             &config,
             None,
             None,
-            budget.clone(),
         ) {
             Ok(r) => r,
             Err(_) => {
@@ -3691,11 +3676,20 @@ struct KnowledgeSpec<'p> {
     forward: bool,
 }
 
+#[cfg(test)]
 fn build_knowledge<'a, R: RngCore + CryptoRng>(
     run: &'a RunData<'_, R>,
     spec: &KnowledgeSpec<'_>,
 ) -> Know<'a> {
-    let mut k = Know::new_with_budget(&run.ctx.atoms, run.ctx.budget.clone());
+    build_knowledge_with_budget(run, spec, WorkBudget::unlimited())
+}
+
+fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng>(
+    run: &'a RunData<'_, R>,
+    spec: &KnowledgeSpec<'_>,
+    budget: WorkBudget,
+) -> Know<'a> {
+    let mut k = Know::new_with_budget(&run.ctx.atoms, budget);
     for w in &run.wires {
         k.add(&w.var, &w.sent);
         k.add(&w.var, &w.delivered);
@@ -3781,8 +3775,12 @@ fn check_secrecy<R: RngCore + CryptoRng>(
     spec: &KnowledgeSpec<'_>,
     owner: &str,
     var: &str,
+    budget: WorkBudget,
 ) -> (Option<Verdict>, bool) {
-    let mut know = build_knowledge(run, spec);
+    if budget.exhausted() {
+        return (None, true);
+    }
+    let mut know = build_knowledge_with_budget(run, spec, budget);
     for (name, t) in targets(run, owner, var) {
         if know.derivable(&t.sym) {
             match know.explain(&t) {
@@ -3918,7 +3916,6 @@ pub fn attack<R: RngCore + CryptoRng>(
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
-    let work = WorkBudget::new(MAX_ATTACK_WORK);
     let mut settings = Settings { sessions: 1, passive: false, corrupt: BTreeSet::new(), leaks: Vec::new() };
     if let Some(t) = &proto.threat {
         for (r, n) in &t.sessions {
@@ -4013,14 +4010,13 @@ pub fn attack<R: RngCore + CryptoRng>(
 
     // validate goal variables against an honest baseline run
     {
-        let base = match simulate_with_budget(
+        let base = match simulate(
             proto,
             rng,
             settings.sessions,
             &[],
             None,
             None,
-            work.clone(),
         ) {
             Ok(run) => run,
             Err(m) => {
@@ -4091,11 +4087,20 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
+    let active_goal_count = results.iter().filter(|r| r.is_none()).count().max(1);
+    let per_goal_work = MAX_ATTACK_WORK / active_goal_count;
+    let goal_work: Vec<WorkBudget> =
+        (0..proto.goals.len()).map(|_| WorkBudget::new(per_goal_work)).collect();
+
     let mut menu_explored = 0usize;
     let mut product_cut = vec![false; proto.goals.len()];
     for idx in 0..configs {
-        if results.iter().zip(&proto.goals).all(|(r, g)| {
-            r.is_some() || matches!(g.kind, GoalKind::Soundness { .. })
+        if results.iter().enumerate().zip(&proto.goals).all(|((i, r), g)| {
+            r.is_some()
+                || matches!(g.kind, GoalKind::Soundness { .. })
+                || (matches!(g.kind, GoalKind::Secrecy { .. })
+                    && product_cut[i]
+                    && goal_work[i].exhausted())
         }) {
             break;
         }
@@ -4115,14 +4120,13 @@ pub fn attack<R: RngCore + CryptoRng>(
                 }
             }
         }
-        let run = simulate_with_budget(
+        let run = simulate(
             proto,
             rng,
             settings.sessions,
             &config,
             None,
             None,
-            work.clone(),
         )
             .map_err(|m| Diagnostic::error(m, proto.span))?;
         menu_explored += 1;
@@ -4132,8 +4136,13 @@ pub fn attack<R: RngCore + CryptoRng>(
             }
             let found = match &g.kind {
                 GoalKind::Secrecy { owner, var, forward } => {
+                    if goal_work[i].exhausted() {
+                        product_cut[i] = true;
+                        continue;
+                    }
                     let spec = KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
-                    let (found, cut) = check_secrecy(&run, &spec, &owner.name, &var.name);
+                    let (found, cut) =
+                        check_secrecy(&run, &spec, &owner.name, &var.name, goal_work[i].clone());
                     if cut {
                         product_cut[i] = true;
                     }
@@ -4160,23 +4169,22 @@ pub fn attack<R: RngCore + CryptoRng>(
     let mut secrecy_extra_cap_hit = false;
     let secrecy_cap = options.budget.min(MAX_SECRECY_EXTRA);
     let pending_secrecy = |results: &[Option<Verdict>]| {
-        proto
-            .goals
-            .iter()
-            .enumerate()
-            .any(|(i, g)| results[i].is_none() && matches!(g.kind, GoalKind::Secrecy { .. }))
+        proto.goals.iter().enumerate().any(|(i, g)| {
+            results[i].is_none()
+                && matches!(g.kind, GoalKind::Secrecy { .. })
+                && !goal_work[i].exhausted()
+        })
     };
     if !settings.passive && derived_terms_allowed(proto) && pending_secrecy(&results) {
         let constants = secrecy_constants(proto);
         let honest_config = vec![Opt::Honest; total_slots];
-        if let Ok(honest) = simulate_with_budget(
+        if let Ok(honest) = simulate(
             proto,
             rng,
             settings.sessions,
             &honest_config,
             None,
             None,
-            work.clone(),
         ) {
             let slot_info: Vec<(usize, String, bool)> = honest
                 .wires
@@ -4201,14 +4209,13 @@ pub fn attack<R: RngCore + CryptoRng>(
                     let d = constant_deriv(&var, is_point, *c, &gen_name);
                     let mut config = vec![Opt::Honest; total_slots];
                     config[k] = Opt::Derived(d.clone());
-                    let Ok(run) = simulate_with_budget(
+                    let Ok(run) = simulate(
                         proto,
                         rng,
                         settings.sessions,
                         &config,
                         None,
                         None,
-                        work.clone(),
                     ) else {
                         continue;
                     };
@@ -4218,9 +4225,14 @@ pub fn attack<R: RngCore + CryptoRng>(
                             continue;
                         }
                         let GoalKind::Secrecy { owner, var, forward } = &g.kind else { continue };
+                        if goal_work[i].exhausted() {
+                            product_cut[i] = true;
+                            continue;
+                        }
                         let spec =
                             KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
-                        let (found, cut) = check_secrecy(&run, &spec, &owner.name, &var.name);
+                        let (found, cut) =
+                            check_secrecy(&run, &spec, &owner.name, &var.name, goal_work[i].clone());
                         if cut {
                             product_cut[i] = true;
                         }
@@ -4265,7 +4277,7 @@ pub fn attack<R: RngCore + CryptoRng>(
         for target in 0..settings.sessions {
             match derive_for_session(
                 proto, rng, settings.sessions, &spec, &verifier.name, &peer.name, &names, *injective,
-                target, work.clone(),
+                target, goal_work[i].clone(),
             ) {
                 DerivOutcome::Found(deliveries, text) => {
                     let mut config = vec![Opt::Honest; total_slots];
@@ -4274,14 +4286,13 @@ pub fn attack<R: RngCore + CryptoRng>(
                             config[k] = opt;
                         }
                     }
-                    let Ok(run) = simulate_with_budget(
+                    let Ok(run) = simulate(
                         proto,
                         rng,
                         settings.sessions,
                         &config,
                         None,
                         None,
-                        work.clone(),
                     ) else {
                         if matches!(state, DerivState::Tried) {
                             state = DerivState::Stopped(
@@ -4371,14 +4382,13 @@ pub fn attack<R: RngCore + CryptoRng>(
         let config: Vec<Opt> = (0..2 * nslots)
             .map(|k| if k >= nslots && slots[k - nslots].1 == owner.name { Opt::Chosen } else { Opt::Honest })
             .collect();
-        let run = simulate_with_budget(
+        let run = simulate(
             proto,
             rng,
             2,
             &config,
             Some(&owner.name),
             None,
-            work.clone(),
         )
         .map_err(|m| Diagnostic::error(m, proto.span))?;
         if !run.accepted[0].contains(&verifier.name) {
@@ -4389,7 +4399,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             continue;
         }
         let spec = KnowledgeSpec { corrupt: &no_corrupt, leaks: &[], forward: false };
-        let mut know = build_knowledge(&run, &spec);
+        let mut know = build_knowledge_with_budget(&run, &spec, goal_work[i].clone());
         let target = run.longterm.get(&owner.name).and_then(|e| e.get(&var.name)).cloned()
             .or_else(|| run.envs[0].get(&owner.name).and_then(|e| e.get(&var.name)).cloned());
         let Some(target) = target else {
