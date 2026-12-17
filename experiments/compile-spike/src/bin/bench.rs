@@ -373,10 +373,10 @@ fn run_bench(out_dir: &Path, fast: bool) -> Result<(), String> {
     let w2 = load_suite(include_str!("../../programs/w2.mbt"))?;
     let w3 = load_suite(include_str!("../../programs/w3.mbt"))?;
 
-    let pm1 = limbs32_from_be_hex(concat!("ffffffffffffffff", "ffffffffffffffff", "ffffffffffffffff", "fffffffefffffc2e"));
-    let gx = limbs32_from_be_hex(concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"));
-    let gy = limbs32_from_be_hex(concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8"));
-    let k = limbs32_from_be_hex(concat!("0000000000000000", "0000000000000000", "0000000000000000", "00000000deadbeef"));
+    let pm1 = limbs32_from_be_hex(concat!("ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "fffe", "ffff", "fc2e"));
+    let gx = limbs32_from_be_hex(concat!("79be", "667e", "f9dc", "bbac", "55a0", "6295", "ce87", "0b07", "029b", "fcdb", "2dce", "28d9", "59f2", "815b", "16f8", "1798"));
+    let gy = limbs32_from_be_hex(concat!("483a", "da77", "26a3", "c465", "5da4", "fbfc", "0e11", "08a8", "fd17", "b448", "a685", "5419", "9c47", "d08f", "fb10", "d4b8"));
+    let k = limbs32_from_be_hex(concat!("0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "dead", "beef"));
 
     let mut timings: Vec<TimingRow> = Vec::new();
     let mut counters: Vec<CounterRow> = Vec::new();
