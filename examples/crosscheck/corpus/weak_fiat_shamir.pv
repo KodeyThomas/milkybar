@@ -1,0 +1,45 @@
+(* Cross-check of examples/corpus/weak_fiat_shamir.mb in ProVerif 2.05.
+   One-generator group; weak Fiat-Shamir challenge c=hs(R) omits X and X is taken
+   from the transcript. Secrecy is faithful. Soundness is the non-injective
+   acceptance-authentication proxy; the attacker can forge an accepting
+   transcript for arbitrary X',R',s' without any matching honest Prover run. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+fun hs_weak(point): scalar.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b)).
+
+free ch:channel.
+
+event ProverRun(point, point, scalar).
+event VerifierAccept(point, point, scalar).
+
+query secret x.
+query Xq:point, Rq:point, sq:scalar;
+  event(VerifierAccept(Xq, Rq, sq)) ==> event(ProverRun(Xq, Rq, sq)).
+
+process
+  new x:scalar;
+  let X = p_scale(x, gen) in
+  (
+    new k:scalar;
+    let R = p_scale(k, gen) in
+    let c = hs_weak(R) in
+    let s = s_add(k, s_mul(c, x)) in
+    event ProverRun(X, R, s);
+    out(ch, (X, R, s))
+  |
+    in(ch, (Xv:point, Rv:point, sv:scalar));
+    if p_scale(sv, gen) = p_add(Rv, p_scale(hs_weak(Rv), Xv)) then
+      event VerifierAccept(Xv, Rv, sv)
+    else
+      0
+  )

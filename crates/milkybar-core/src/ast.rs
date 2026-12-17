@@ -10,11 +10,37 @@ pub struct Ident {
 pub struct Protocol {
     pub name: Ident,
     pub groups: Vec<GroupDecl>,
+    pub fns: Vec<FnDecl>,
     pub roles: Vec<RoleDecl>,
     pub steps: Vec<StepDecl>,
     pub verifies: Vec<VerifyDecl>,
     pub threat: Option<ThreatDecl>,
     pub goals: Vec<GoalDecl>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FnDecl {
+    pub name: Ident,
+    pub params: Vec<FnParam>,
+    pub ret_ty: Ident,
+    pub lets: Vec<FnLetStmt>,
+    pub body: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FnParam {
+    pub name: Ident,
+    pub ty: Ident,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FnLetStmt {
+    pub name: Ident,
+    pub ty: Option<Ident>,
+    pub value: Expr,
     pub span: Span,
 }
 

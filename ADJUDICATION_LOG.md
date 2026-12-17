@@ -85,5 +85,18 @@ Fixed: Branch-4 residual-nonce check + flow_hash direct-nonce args no longer sil
 Advisories addressed: NEW-2 (recursive committed_secrets), NEW-3 (generator=None on BindingKind::Secret + UnaryOp::Neg), NEW-4 (reveal-mode match only for Secret/Nonce), NEW-5 (lazy flow computation), NEW-6 (fallback reveal nonce-dep check; DLog warning suppressed in verify context; HashBlinded via Secret reveal transitions to Revealed; binding-name diagnostics).
 Regression tests added: new1_hash_with_linearly_consumed_direct_nonce_errors, new1_hash_with_residual_nonce_reveal_errors, new2_recursive_committed_secrets_warnings, new4_public_resend_different_reveal_mode_allowed, new5_role_level_binding_references_knows_import (30 analyzer tests pass).
 
-## Gate 1 — post-implementation audit — 2026-12-16 — PENDING (attempt 3)
-Adjudicator: fresh agy context (same charter).
+## Gate 1 — post-implementation audit — 2026-12-16 — VERDICT: APPROVE (attempt 3)
+Adjudicator: fresh agy context (Google Antigravity CLI 1.5.32, `--effort high --mode plan --disable-slash-commands --dangerously-skip-permissions`, prompt attached as `-p='...'`, read-only charter enforced in prompt).
+Full review saved at `design/gate1-implementation-attempt3-approval-2026-12-16.txt` (24,684 bytes, verbatim).
+
+Verified CLOSED by construction and by executed reproducers: all IMP-1..IMP-7 (attempt 1) and NEW-1 (attempt 2) — including every send/reveal ordering of both attempt-2 counterexamples (1A, 1B) and both Branch 4 and Branch 5 reveal paths. Advisories ADV-1..ADV-6 addressed; NEW-2, NEW-3, NEW-5 fixed; NEW-4 partially fixed for Public, NEW-6 mostly fixed.
+Attack-class matrix (a)–(n): 14/14 PASS. 30/30 analyzer tests pass; `schnorr.mb`, `commit_reveal.mb`, `diffie_hellman.mb` accepted and all six `bad_*.mb` rejected as intended. No BLOCKING findings.
+
+Non-blocking advisories noted for later cleanup (no soundness impact):
+ 1. `requires_reveal` also matches Affine-/Hash-Masked flows, so `Alice -> Bob: m; reveal Alice -> Bob: m;` still errors (ADV-5/NEW-4 tail); Public re-send with flipped reveal mode returns early without the redundant-reveal warning.
+ 2. `check_local_assert` resets `dlog_warnings_disabled = false` instead of restoring the previous value, so a global `verify` after a local `verify Role` re-emits the A-2 DLog warning.
+ 3. Lazy Phase 1a/1c accepts same-role forward references (`public X = x * G;` before `secret x = ...`) that `milkybar run` rejects — check/run discrepancy, not a soundness hole.
+ 4. `collect_secret_binding_ids` records aliases (`let y = x`) rather than the underlying secret, and keys the DLog skip by identifier name rather than `flow.generator`, giving occasional spurious warnings.
+ 5. Polish: dead test helper `example_passes`; `random()` arity falls through to a placement error instead of an arity error; failed `SendStmt` leaves no poisoned receiver binding, so `verify` can cascade `unknown identifier`.
+
+Gate 1 post-implementation audit: PASSED (attempt 3). Phase 1 analyzer is approved; Gate 2 (runtime) can proceed.

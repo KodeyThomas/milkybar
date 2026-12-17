@@ -1,0 +1,37 @@
+// Ground truth (derived by hand):
+//   secrecy Prover.x: HOLDS. The prover sends only R = k*G and s = k + c*x with fresh
+//     nonce k, where c = H(X, R) is a public hash; one equation in two unknowns k, x
+//     does not determine x.
+//   soundness Verifier accepts => knows Prover.x: HOLDS. Under the random-oracle model,
+//     rewinding the prover with the same k and reprogramming the challenge c yields two
+//     responses; s1 - s2 = (c1 - c2)*x extracts x.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS.
+protocol SchnorrFiatShamir {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("schnorr-fs-corpus", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("schnorr-fs-corpus", X, R) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}

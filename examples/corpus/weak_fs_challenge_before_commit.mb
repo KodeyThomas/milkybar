@@ -1,0 +1,41 @@
+// Ground truth (derived by hand):
+//   Weak Fiat-Shamir variant: challenge c = hash_scalar("weak-fs-before", X) depends only
+//   on the public statement X, not on the commitment R (challenge predictable before
+//   commit).
+//   Expected verdict — secrecy Prover.x: HOLDS. s = k + c*x with fresh nonce k; c is
+//     public; a single masked equation does not determine x.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK. An attacker
+//     picks arbitrary s, computes c = Hscalar(X), sets R = s*G - c*X; the verifier equation
+//     s*G == R + c*X holds without knowing x. The transcript is simulatable with no
+//     witness, so the proof proves nothing about knowledge of x.
+//   Expected engine: check accepts; secrecy HOLDS; soundness HOLDS is a false HOLDS
+//   (rewind-oracle extracts x from two honest transcripts; no forger search).
+protocol WeakFSChallengeBeforeCommit {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            let c = hash_scalar("weak-fs-before", X);
+            nonce k = random(Scalar);
+            let R = k * G;
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("weak-fs-before", X) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}

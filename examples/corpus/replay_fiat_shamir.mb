@@ -1,0 +1,44 @@
+// Ground truth (derived by hand):
+//   Fiat-Shamir authentication for a fixed login context (domain tag) under public key X,
+//   with no verifier freshness (nonce/challenge from Verifier):
+//   c = Hscalar("auth-fs-login-corpus", X, R), s = k + c*x, transcript (R, s).
+//   secrecy Prover.x: HOLDS. One response masked by fresh k; x not determined.
+//   soundness Verifier accepts => knows Prover.x: HOLDS. Rewinding extracts x.
+//   agreement Verifier accepts with Prover on {X, R, s}: ATTACK with sessions=2. An active
+//     attacker replays the accepted transcript (R, s) from session 0 into session 1; both
+//     verifier sessions accept the same values from session 0 while session 1's prover ran
+//     with fresh (R1, s1), so injective agreement (two verifier accepts, one matching peer
+//     session) fails. Fiat-Shamir proofs are publicly replayable without freshness.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement ATTACK.
+protocol ReplayFiatShamir {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step auth {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("auth-fs-login-corpus", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("auth-fs-login-corpus", X, R) * X;
+    }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, s };
+}

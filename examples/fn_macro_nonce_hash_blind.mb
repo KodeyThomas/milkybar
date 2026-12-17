@@ -1,0 +1,20 @@
+// Expected: ACCEPTED (B1/advisory 5: a nonce passed through a `fn` into
+// `hash(...)` is still recognized as the direct nonce blinder).
+protocol FnMacroNonceHashBlind {
+    fn commit_msg(m: Scalar, r: Scalar) -> Bytes {
+        hash("c", m, r)
+    }
+
+    role Alice {
+        secret choice = random(Scalar);
+        nonce r = random(Scalar);
+    }
+    role Bob {}
+
+    step publish {
+        Alice {
+            let c = commit_msg(choice, r);
+        }
+        Alice -> Bob: c;
+    }
+}

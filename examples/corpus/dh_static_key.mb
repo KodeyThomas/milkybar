@@ -1,0 +1,41 @@
+// Ground truth (derived by hand):
+//   Static-static Diffie-Hellman with both public keys pre-distributed through `knows`
+//   (A = a*G known to Bob, B = b*G known to Alice), no wire substitution is possible:
+//   shared_a = H("static-dh", a*B), shared_b = H("static-dh", b*A).
+//   secrecy Alice.a / Bob.b / Alice.shared_a: HOLDS under an active network because the
+//     long-term public keys are fixed inputs, not attacker-replaceable wire values, and
+//     neither a, b, nor the point a*b*G is derivable from the public transcript.
+//   secrecy Alice.shared_a forward: ATTACK. If long-term secrets leak (forward variant
+//     adds all role secrets to attacker knowledge), a and b are known and a*B = a*b*G is
+//     derivable, so the old session key is recomputable: no forward secrecy.
+// Expected milkybar: check accepts; secrecy HOLDS, secrecy HOLDS, secrecy HOLDS,
+//   secrecy forward ATTACK.
+protocol DHStaticKey {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+        knows Alice.A;
+    }
+
+    step derive {
+        Alice { let shared_a = hash("static-dh", a * B); }
+        Bob { let shared_b = hash("static-dh", b * A); }
+    }
+
+    verify {
+        assert Alice.shared_a == Bob.shared_b;
+    }
+
+    goal secrecy Alice.a;
+    goal secrecy Bob.b;
+    goal secrecy Alice.shared_a;
+    goal secrecy Alice.shared_a forward;
+}

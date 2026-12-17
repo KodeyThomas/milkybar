@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Milkybar">
+  <rect x="4" y="4" width="56" height="56" rx="14" fill="#9a5b13"/>
+  <rect x="12" y="18" width="40" height="28" rx="6" fill="#fffdf8"/>
+  <path d="M25 18v28M39 18v28M12 32h40" stroke="#9a5b13" stroke-width="3" stroke-linecap="round"/>
+</svg>

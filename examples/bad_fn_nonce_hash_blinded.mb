@@ -1,0 +1,31 @@
+// Expected: REJECTED by static analyzer after expansion (B1: nonce blinded
+// through a `fn` inside `hash(...)` must still reject later linear use).
+protocol BadFnNonceHashBlinded {
+    group G = Ristretto255;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        secret dummy = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = random(Scalar);
+            let c = hash("t", id(k1), dummy, blind);
+        }
+        Alice -> Bob: c;
+    }
+
+    step s2 {
+        Alice {
+            let sig = k1 + x;
+        }
+        Alice -> Bob: sig;
+    }
+}

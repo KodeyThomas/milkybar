@@ -1,0 +1,61 @@
+// Ground truth (derived by hand):
+//   Standard 1-out-of-2 OR proof for statements X0 = x0*G, X1 = x1*G. Prover knows x1 and
+//   simulates branch 0 with random (c0, s0): R0 = s0*G - c0*X0; R1 = k*G;
+//   c = Hscalar("or-hvzk", X0, X1, R0, R1); c1 = c - c0; s1 = k + c1*x1.
+//   Expected verdict — secrecy Prover.x1: HOLDS. The real response is masked by fresh k;
+//     c and c0 are public.
+//   Expected verdict — secrecy Other.x0: HOLDS. x0 appears only in public X0; branch 0 is
+//     simulated with random c0, s0.
+//   Zero knowledge: the proof is honest-verifier zero knowledge / simulatable without a
+//     witness; Milkybar's zero_knowledge and never goals parse but are not implemented
+//     (Verdict::Unsupported). These constructs are INEXPRESSIBLE in the current checker:
+//     expected engine output UNSUPPORTED is not a wrong security verdict.
+//   OR soundness is disjunctive (Verifier accepts => knows x0 OR knows x1). Milkybar's
+//     goal grammar has no disjunction and its soundness checker only rewinds the given
+//     Prover role, so a single-secret soundness goal would be a category error and is
+//     intentionally not asserted here.
+// Expected engine: check accepts; secrecy HOLDS (x2); zero_knowledge UNSUPPORTED;
+//   never UNSUPPORTED (both inexpressible/unsupported, not mismatches).
+protocol ORProofHVZK {
+    group G = Ristretto255;
+
+    role Other {
+        secret x0 = random(Scalar);
+        public X0 = x0 * G;
+    }
+
+    role Prover {
+        secret x1 = random(Scalar);
+        public X1 = x1 * G;
+        knows Other.X0;
+    }
+
+    role Verifier {
+        knows Other.X0;
+        knows Prover.X1;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R1 = k * G;
+            let c0 = random(Scalar);
+            let s0 = random(Scalar);
+            let R0 = s0 * G - c0 * X0;
+            let c = hash_scalar("or-hvzk", X0, X1, R0, R1);
+            let c1 = c - c0;
+            let s1 = k + c1 * x1;
+        }
+        Prover -> Verifier: R0, R1, c0, s0, s1;
+    }
+
+    verify Verifier {
+        assert s0 * G == R0 + c0 * X0;
+        assert s1 * G == R1 + (hash_scalar("or-hvzk", X0, X1, R0, R1) - c0) * X1;
+    }
+
+    goal secrecy Prover.x1;
+    goal secrecy Other.x0;
+    goal zero_knowledge Prover.x1;
+    goal never { false };
+}
