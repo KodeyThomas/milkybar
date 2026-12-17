@@ -2,8 +2,8 @@
 
 | | |
 |---|---|
-| Spec version | `fsc-1.0.0` |
-| Baseline | `main` at `17c1a76395c36e3caa73b568c9049bd5ed30c808` |
+| Spec version | `fsc-1.1.0` |
+| Baseline | `main` at `3f9f2cb553953b1723a27059fdef9fe3b9620030` |
 | Status | Normative description of the fragment implemented on the baseline. Not a mechanized proof, audit or completeness claim. |
 | Rule registry | [`rules.json`](rules.json) |
 | Consistency check | `python3 formal/check-rules.py` |
@@ -16,7 +16,7 @@ reviewed against a named rule instead of against prose scattered across `SPEC.md
 `docs/` and code comments.
 
 It is deliberately smaller than the implementation. The boundary is stated in
-§7 and the known gaps are listed in §9. A rule marked `covered` has a code anchor
+§7 and the known gaps are listed in §12. A rule marked `covered` has a code anchor
 and at least one cited test. A rule marked `traced` has a code anchor but no
 dedicated test on the baseline; it is still normative, but its test coverage is
 a recorded gap. A rule marked `boundary` names something this document does not
@@ -33,14 +33,20 @@ The covered fragment is a protocol that parses, passes `milkybar check` with no
 static errors, and is evaluated by `milkybar run` or `milkybar attack` on the
 baseline. It includes:
 
-- the surface grammar of `protocol`, `group`, `role`, `step`, `verify`, `threat`
-  and `goal` declarations, excluding `fn` declarations;
+- the surface grammar of `protocol`, `group`, `role`, `step`, `verify`, `threat`,
+  `goal` and `fn` declarations, with protocol-scoped `fn` macros validated and
+  expanded before analysis (§10);
 - static name resolution, expression typing, binding labels, the `public`
   strictness rule, the reveal discipline and the nonce lifecycle;
 - the concrete runtime state, role-level initialization, step transitions, send
   transitions, fault injection, verification and the observation report;
 - the obligation carried by each of the five verdicts and the attack command's
-  exit status.
+  exit status;
+- the separate `milkybar-vm` `vm-isa-1` verifier and execution contract,
+  including `REVERT` versus `TRAP` and resource exhaustion mapping to `UNKNOWN`
+  (§9), and the `milkybar-lower` scalar and local-array lowering contract (§11).
+  Neither the VM nor the lowering crate is wired into the attack verdict path on
+  the baseline.
 
 ### 1.2 Non-claims
 
@@ -94,11 +100,12 @@ D  ::= "group" Ident "=" Ident ";"
      | "verify" Ident? "{" A* "}"
      | "threat" "{" H* "}"
      | "goal" K ";"
-     | "fn" ...        (excluded: BND-06)
+     | "fn" ...        (FSC-FN-01)
 ```
 
-`fn` declarations parse and are removed by expansion before checking. They are
-not part of this specification's fragment.
+`fn` declarations parse and are removed by expansion before checking. Section 10
+formalizes declaration validation and call-by-value expansion; the preservation
+proof remains out of scope (BND-06).
 
 **Code.** `crates/milkybar-core/src/parser.rs::parse_protocol`,
 `::parse_threat_decl`.
@@ -796,27 +803,43 @@ baseline; see gap G-10.
 `Holds` carries only this claim: no attack was found by the procedures that ran,
 within the printed bounds. Its side conditions depend on the goal kind:
 
-- **`secrecy`:** the strategy menu was exhaustive, no product-closure cut and no
-  secrecy constant-delivery cap cut applies to the goal, the closure is
-  complete, and no target was derived.
-- **`agreement`:** the strategy menu was exhaustive and every examined
-  configuration found no violation under FSC-VER-04. A cut in the best-effort
-  derivation search is a note only and does not block `Holds`.
-- **`soundness`:** the soundness gate passed and the extractor derived the
-  witness with concrete confirmation. Soundness uses its own two-session rewind
-  check, so menu sampling, the session count and the menu budget do not enter
-  this condition.
+- **`secrecy`:** the strategy menu was exhaustive, no scalar product-closure
+  cut and no secrecy constant-delivery cap cut applies to the goal, the affine
+  closure can be shown complete for the goal (no fragment gap: target degree is
+  at most 2 in attacker-unknown values, every observed scalar row reduces to
+  degree at most 1, and no row is the target times another observed row), the
+  closure is complete, and no target was derived.
+- **`agreement`:** the strategy menu was exhaustive, the agreement coverage
+  predicate finds no gap (no agreement tuple variable is a plain binding copy of
+  a received wire that the delivery menu cannot move to another wire), and every
+  examined configuration found no violation under FSC-VER-04. A cut in the
+  best-effort derivation search is a note only and does not block `Holds`.
+- **`soundness`:** the soundness gate passed, the two-session facts hold (both
+  the honest first session and the attacker-programmed second session are
+  accepted by the verifier; when the response names a nonce binding both
+  sessions hold equal nonce values; the challenge is a named binding with
+  different values in the two sessions), and the extractor derived the witness
+  with concrete confirmation. Soundness uses its own two-session rewind check,
+  so menu sampling, the session count and the menu budget do not enter this
+  condition.
 
 `Holds` does **not** assert the absence of all attacks. A strategy outside the
 menu, or a derivation-search miss, can leave `Holds` standing. This is the
 existing limit recorded in `SPEC.md` §Limits and is not a defect this document
 introduces.
 
-**Code.** `attack.rs::attack`, `::analyze_soundness`.
+**Code.** `attack.rs::attack`, `::analyze_soundness`, `::fragment_gap`,
+`::agreement_coverage_gap`, `::two_session_facts`.
 **Tests.** `attack::tests::schnorr_secrecy_and_soundness_hold`,
 `attack::tests::a_cut_product_closure_downgrades_holds_to_unknown`,
 `attack_deriv_tests::b4_out_of_fragment_and_budget_cuts_keep_menu_verdict`,
-`attack_deriv_tests::kod33_bound_challenge_still_holds`.
+`attack_deriv_tests::r9_b1_multi_goal_sessions_do_not_starve_soundness`,
+`attack_deriv_tests::kod52_product_row_outside_the_fragment_is_unknown`,
+`attack_deriv_tests::kod52_product_target_outside_the_fragment_is_unknown`,
+`attack_deriv_tests::kod52_quotient_target_outside_the_fragment_is_unknown`,
+`attack_deriv_tests::kod52_affine_secrecy_still_holds`,
+`attack_deriv_tests::blinding_reflection_coverage_is_not_holds`,
+`attack_deriv_tests::agreement_without_a_wire_copy_is_unchanged`.
 
 ### FSC-VER-03. Attack for secrecy
 
@@ -879,29 +902,36 @@ that forged transcript and its confirmation. If no forger succeeds, the verdict
 is `Unknown`. A gate failure never yields `Holds`.
 
 **(B) Gate pass.** When the gate is `Pass`, `Attack` asserts that the rewind
-extractor found no derivation of the witness:
+extractor found no derivation of the witness, after checking the facts the
+printed summary claims:
 
-1. the first session is accepted by `V`;
-2. the run has two sessions that share `P`'s `random(...)` draws, and every
-   delivery to `P` in the second session is attacker-chosen;
-3. `w` is not derivable from the two sessions' values;
-4. the extractor's closure is complete, so the non-derivability is not a budget
+1. the honest first session is accepted by `V`;
+2. the attacker-programmed second session is also accepted by `V`;
+3. the response binding referencing the witness is identifiable; if it names a
+   nonce binding, both sessions hold equal values for that nonce; and the
+   challenge must be a named binding whose values differ between the two
+   sessions;
+4. `w` is not derivable from the two sessions;
+5. the extractor's closure is complete, so non-derivability is not a budget
    artifact.
 
-On path B the code does not check that the second session is accepted by `V`,
-and it does not check that the attacker-chosen challenge differs from the first.
-The printed summary's "two accepting transcripts that ... differ in its
-challenge" is stronger than the checked condition; see gap G-8. If the closure is
-truncated, or the honest run is not accepted, the verdict is `Unknown`, never
-`Attack`.
+If any of 1-3 cannot be established, or the closure is truncated, or the honest
+run is not accepted, the verdict is `Unknown`, never `Attack`. When the response
+names no nonce binding the nonce equality check is skipped; a challenge that is
+not a named binding fails closed. On path B the summary's "two accepting
+transcripts that ... differ in its challenge" is checked for the conditions in
+1-3; the previous G-8 gap is resolved on the baseline (retained in §12 for
+traceability).
 
 **Code.** `attack.rs::attack`, `::analyze_soundness`, `::forge_soundness`,
-`::SoundnessGate`.
+`::two_session_facts`, `::SoundnessGate`.
 **Tests.** `attack_deriv_tests::kod33_vacuous_verify_is_attack`,
 `attack_deriv_tests::kod33_wrapped_challenge_is_read_as_a_weak_challenge`,
-`attack_deriv_tests::kod33_bound_challenge_still_holds`,
+`attack_deriv_tests::kod33_bound_challenge_fails_closed`,
+`attack_deriv_tests::kod33_interactive_challenge_fails_closed`,
 `attack::tests::proof_without_challenge_is_not_sound`,
-`attack::tests::schnorr_secrecy_and_soundness_hold`.
+`attack::tests::schnorr_secrecy_and_soundness_hold`,
+`attack_deriv_tests::r9_b1_multi_goal_sessions_do_not_starve_soundness`.
 
 ### FSC-VER-06. Unknown
 
@@ -912,27 +942,44 @@ For menu-decided goals (`secrecy`, `agreement`):
 1. the strategy menu was sampled because the configuration product exceeded the
    budget;
 2. for `secrecy`, the product closure or secrecy constant-delivery pass for the
-   goal was cut, or symbolic derivability was not confirmed against concrete
-   values, or no derivation was available.
+   goal was cut, the affine closure cannot be shown complete for the goal
+   (target degree at least 3 in attacker-unknown values, an observed scalar row
+   above degree 1, or a row equal to the target times another observed row), or
+   symbolic derivability was not confirmed against concrete values, or no
+   derivation was available;
+3. for `agreement`, the agreement coverage predicate finds a tuple variable that
+   is a plain binding copy of a received wire the delivery menu cannot move to
+   another wire, and no concrete attack was found.
 
 For `soundness` (which does not use the menu):
 
-3. the soundness gate declined and no forger confirmed an attack;
-4. the honest first session was not accepted, there was no extractor target, the
+4. the soundness gate declined and no forger confirmed an attack;
+5. the honest first session was not accepted, the attacker-programmed second
+   session was not accepted, the response names no challenge binding to
+   compare, a named response nonce differs between sessions, the challenge is
+   not a named binding or repeats between sessions, there was no extractor target, the
    extractor closure was truncated, or symbolic derivability failed concrete
    confirmation or had no derivation to confirm.
 
-`Unknown` is never treated as `Holds` by the command. The product-closure cut is
-tracked per goal. The secrecy constant-delivery pass has a single shared cap
+`Unknown` is never treated as `Holds` by the command. The product-closure and
+affine-fragment cuts are tracked per goal, and the agreement coverage gap is
+computed per agreement goal. The secrecy constant-delivery pass has a single shared cap
 (`min(--budget, 512)` deliveries), so hitting it can leave several unresolved
 secrecy goals `Unknown` together; that is a shared resource, not a per-goal
 independence claim. Soundness is unaffected by the menu budget, the configured
 session count and the network mode.
 
-**Code.** `attack.rs::attack`.
+**Code.** `attack.rs::attack`, `::fragment_gap`, `::agreement_coverage_gap`,
+`::two_session_facts`.
 **Tests.** `attack_deriv_tests::b12_verifier_feedback_never_reports_holds`,
 `attack::tests::a_cut_product_closure_downgrades_holds_to_unknown`,
-`attack_deriv_tests::r4_b3_budget_cuts_are_notes_and_do_not_weaken_main`.
+`attack_deriv_tests::r4_b3_budget_cuts_are_notes_and_do_not_weaken_main`,
+`attack_deriv_tests::kod52_product_row_outside_the_fragment_is_unknown`,
+`attack_deriv_tests::kod52_product_target_outside_the_fragment_is_unknown`,
+`attack_deriv_tests::kod52_quotient_target_outside_the_fragment_is_unknown`,
+`attack_deriv_tests::blinding_reflection_coverage_is_not_holds`,
+`attack_deriv_tests::r9_b1_multi_goal_sessions_do_not_starve_soundness`,
+`attack::tests::fiat_shamir_extractor_needs_programmed_oracle`.
 
 ### FSC-VER-07. Unsupported and Vacuous
 
@@ -1023,11 +1070,12 @@ not gaps in the implementation; they are limits on what this document claims.
 |---|---|---|
 | FSC-BND-01 | Symbolic value representation, scalar product closure, strategy menu, derivation search, soundness gate and forger, work accounting and closure caps. This document states verdict obligations only. | `SPEC.md` §Attack Semantics and §Closure caps; `attack.rs::in_fragment`, `::MAX_ATTACK_WORK`, `::SoundnessGate` |
 | FSC-BND-02 | Cryptographic assumptions: discrete-log hardness, hash behaviour, Ristretto255, SHA-256/SHA-512 and OS randomness, including the hash-to-group derivation of later generators. No hardness or random-oracle result is proved here. | `SPEC.md` §Values and Primitives; `runtime.rs::hash_values`, `::generator_point` |
-| FSC-BND-03 | Gas, traps, memory/stack profiles and the `vm-isa-1` machine. The VM is a separate reference implementation, not wired into the verdict path. | `design/vm-isa-spec.md`; `milkybar-vm/src/profile.rs::Profile`, `outcome.rs::Outcome` |
+| FSC-BND-03 | Per-opcode arithmetic and bit-level semantics, instruction encodings, the full numeric gas table, certificate replay, paged admission, operational aborts and ISA evolution. FSC-VM-01..10 cover the implemented verifier, execution, outcome, gas-formula and profile rules; the VM is not wired into the verdict path. | `design/vm-isa-spec.md`; `milkybar-vm/src/profile.rs::Profile`, `outcome.rs::Outcome` |
 | FSC-BND-04 | Benchmarks, corpus acceptance, ProVerif cross-checks and conformance vectors. These are empirical results about particular runs, not semantic rules. | `design/conformance-tiers.md`, `conformance/README.md`, `scripts/check-conformance.sh` |
 | FSC-BND-05 | The zero-knowledge checker. `Simulatable` is a finite shape/replay/statistical check, not a proof. It is not reachable from the CLI on the baseline; `zero_knowledge` goals are `Unsupported`. | `zk.rs::check_zero_knowledge`, `::ZkVerdict`; `SPEC.md` |
-| FSC-BND-06 | `fn` macro expansion: substitution, hygiene, capture avoidance, recursion rejection and expansion bounds. This specification starts from the expanded AST. | `expand.rs::expand`; `SPEC.md` §Protocol-Scoped fn Macros |
-| FSC-BND-07 | Diagnostic messages, note text, printed verdict wording, and the VM instruction set, gas schedule and artifact format. None is changed by this document. | `span.rs::Diagnostic`; `design/vm-isa-spec.md` |
+| FSC-BND-06 | A preservation proof for `fn` expansion: FSC-FN-01..08 describe the implemented validation, hygiene, call-by-value expansion and cited analyzer/attack interactions, but this document does not prove that expansion preserves all labels, nonce states or attack semantics. | `expand.rs::expand`; `design/phase3-s1-fn-macro.md` |
+| FSC-BND-07 | Diagnostic messages, note text, printed verdict wording, and the VM instruction set, gas schedule values and artifact format. None is changed by this document. | `span.rs::Diagnostic`; `design/vm-isa-spec.md` |
+| FSC-BND-08 | Lowering outside the scalar and local-array slice: aggregate ABIs, `bytes`, structs, slices, arrays of aggregates, test drivers, manifests or CLI surface, a compiled cost model, the Keccak path and a proof of compiled/interpreter equivalence beyond the cited differential tests. Compiled gas and memory are not a semantic oracle. | `crates/milkybar-lower/README.md`; `design/lang-subset.md` |
 
 ## 8. Upkeep contract
 
@@ -1069,7 +1117,7 @@ Rule IDs are `FSC-<FAMILY>-<NN>`. They are stable across versions. A retired rul
 stays in the registry with `"status": "retired"` and `"retired_in": "<version>"`
 so that old review comments and PR references still resolve. Retired IDs are
 never reused. The baseline for this document is
-`17c1a76395c36e3caa73b568c9049bd5ed30c808`.
+`3f9f2cb553953b1723a27059fdef9fe3b9620030`.
 
 ### 8.3 Deferred gaps
 
@@ -1088,7 +1136,7 @@ to `deferred_gaps`:
 The gap is part of the registry, not a comment in the PR. It must be closed or
 carried forward by the next PR that touches the rule. The checker accepts an
 entry only when the rule exists and the fields are non-empty. This document does
-not ship any deferred gap at `fsc-1.0.0`.
+not ship any deferred gap at `fsc-1.1.0`.
 
 ### 8.4 Consistency check
 
@@ -1104,8 +1152,9 @@ The check is local and has no network access. It verifies:
   document appears in the registry;
 - every `covered` and `traced` rule has at least one code anchor, and every
   `covered` rule has at least one test anchor;
-- every cited path exists; every code symbol and unit-test name is present in the
-  cited file;
+- every cited path exists; every code symbol and test name is present in the
+  cited file (`unit` for tests inside `src/`, `integration` for files under
+  `tests/`, `script` for shell checks);
 - every `deferred_gaps` entry names an existing rule and has non-empty fields;
 - no rule is marked `retired` while still normative in this document.
 
@@ -1114,28 +1163,591 @@ semantics of the engine. It is not wired into CI: adding it to a workflow is a
 CI change owned elsewhere. The check is useful as a pre-review step and can be
 run by any reviewer with Python 3.
 
-## 9. Coverage, gaps, and next formalizations
 
-Status counts on the baseline are 40 `covered`, 4 `traced`, and 7 `boundary`
-rules out of 51. `covered` means at least one cited test exercises the rule; it
-does not mean every branch has a negative test.
+## 9. VM core: `vm-isa-1` verifier and execution
 
-### 9.1 Recorded gaps
+The `milkybar-vm` crate is the reference implementation of `vm-isa-1`. On the
+baseline it is a standalone crate: it is not wired into the analyzer, runtime
+or attack engine, so the rules below are the crate's contract and the ISA
+specification's obligations, not a claim about existing attack verdicts.
+`design/vm-isa-spec.md` remains normative for the per-opcode table, instruction
+encodings and the full numeric gas schedule; the rules here cover the
+implemented verifier, execution, outcome mapping, gas formulas and resource
+limits.
+
+Notation for this section: `pc` is the bytecode program counter; a frame holds a
+private operand stack of 32-byte words, private linear memory and a private
+return-data buffer; `L` is total live memory across all live frames. A trap is
+sticky if it aborts the whole invocation and never returns to a caller.
+
+### FSC-VM-01. Verifier inputs, container format and function table
+
+`verify(bytes, profile, top_entry)` is the only constructor of
+`VerifiedArtifact`. It rejects malformed input before any instruction executes.
+The container must be 24 to `MAX_ARTIFACT_BYTES` bytes long with exact length
+`24 + 16*func_count + code_len`, magic `MBVM`, `isa_version = 1`, flags zero,
+`gas_schedule_id = 1`, reserved header zero, `code_len` in
+`1..=MAX_CODE_BYTES` and `func_count` in `1..=MAX_FUNC_COUNT`. Each function
+table entry has reserved field zero, `entry_pc < code_len`, function 0 at
+`entry_pc = 0`, strictly increasing `entry_pc` values, `entry_pc` on an
+instruction boundary, and `nargs`, `nrets` and `declared_max_stack` no greater
+than the profile's `stack_words_per_frame`. When `top_entry` is supplied it must
+be in range and declare `nrets = 0`.
+
+**Code.** `crates/milkybar-vm/src/verifier.rs::verify`, `::RejectReason`,
+`::VerifiedArtifact`.
+**Tests.** `verifier::rejects_header_lies`,
+`verifier::rejects_function_table_lies`,
+`verifier::rejects_top_level_entry_that_returns_values`.
+
+### FSC-VM-02. Verifier code decode, control flow and stack-height analysis
+
+The verifier decodes linearly using exact instruction lengths, rejects truncated
+instructions and unassigned or reserved opcodes (including `0x5A`), and requires
+every `JUMP`/`JUMPI` target to be an instruction boundary in the same function
+region whose opcode is `JUMPDEST`. A function region's last instruction must be
+terminal or an unconditional `JUMP`, and control flow may not fall through the
+region. Per-function dataflow starts at height `nargs`; every instruction
+boundary must be reachable; joins must agree on height; minimum stack height is
+checked; `CALL` requires an in-range function index and has effect
+`-nargs + nrets + 1`; `RET` requires exact height `nrets`; heights must stay
+within the profile stack limit; and `declared_max_stack` must equal the computed
+maximum. A rejected artifact never executes.
+
+**Code.** `verifier.rs::verify`, `::stack_after`,
+`crates/milkybar-vm/src/opcode.rs::insn_len`, `::is_terminal`.
+**Tests.** `verifier::accepts_valid_artifacts_including_reassigned_slots`,
+`verifier::rejects_truncated_and_invalid_opcodes`,
+`verifier::rejects_jump_violations`, `verifier::rejects_unreachable_code`,
+`verifier::rejects_stack_protocol_violations`.
+
+### FSC-VM-03. Verified-only execution, host preconditions and admission
+
+Execution is available only through a `VerifiedArtifact`. `execute` returns a
+`HostError` without running an instruction when the entry is out of range, the
+argument count differs from `nargs`, the profile stack limit is below the
+artifact's verified stack requirement, the profile gas schedule id differs from
+the artifact's, or the profile is invalid. `execute_admitted` first performs the
+in-memory admission check: `memory_bytes + HOST_OVERHEAD_BYTES +
+MAX_ARTIFACT_BYTES` must fit the available bytes, else it refuses before
+execution with `HostError::Admission`. The ISA specification maps that
+pre-execution refusal to an operational `UNKNOWN`, not a semantic `Outcome`. If
+the initial frame's live memory already exceeds `memory_bytes`, `execute`
+returns `Trap(MemoryLimit)` at `pc = entry_pc` with `gas_used = 0`.
+
+**Code.** `crates/milkybar-vm/src/vm.rs::execute`, `::execute_admitted`,
+`::HostError`, `crates/milkybar-vm/src/profile.rs::admit`.
+**Tests.** `profiles::execution_under_a_smaller_stack_profile_is_refused`,
+`profiles::gas_schedule_mismatch_is_refused`,
+`profiles::admission_refuses_before_execution_as_memory_unavailable`,
+`profiles::admission_refusal_never_starts_execution`.
+
+### FSC-VM-04. Outcome taxonomy and verdict-class mapping
+
+Every top-level invocation ends in exactly one `Outcome`:
+
+```
+Success { output, gas_used }     -- STOP, RETURN, or top-level RET
+Revert  { output, gas_used }     -- an executing top-level REVERT
+Trap    { kind, pc, gas_used }   -- sticky structural or resource failure
+OutOfGas { gas_used }            -- sticky gas exhaustion
+```
+
+`Outcome::class()` maps `Success` to `Accept`, `Revert` to `NormalRejection`,
+and `Trap` and `OutOfGas` to `Unknown`. A top-level `REVERT` is therefore a
+decidable non-accept, not `UNKNOWN`; it is never synthesized from a sticky
+failure. `TrapKind::is_exhaustion` is true only for `StackOverflow`,
+`CallDepth` and `MemoryLimit`; `Outcome::is_exhaustion` is also true for
+`OutOfGas`. Any trap or gas exhaustion aborts the whole invocation with no
+catch, stipend, status word or caller continuation, and can never be reported as
+an accept or converted to a normal rejection. The VM crate is not wired into
+`milkybar attack` on the baseline (BND-03, G-11).
+
+**Code.** `crates/milkybar-vm/src/outcome.rs::Outcome`, `::OutcomeClass`,
+`::TrapKind`, `::is_exhaustion`.
+**Tests.** `gas::trap_and_exhaustion_classes`,
+`limits::every_limit_outcome_maps_to_unknown`,
+`calls::top_level_revert_is_a_decidable_non_accept`,
+`calls::nested_revert_returns_status_zero_placeholders_and_returndata`.
+
+### FSC-VM-05. Instruction step order, trap gas and out-of-gas accounting
+
+Each step reads the instruction at the current `pc`; an invalid or truncated
+opcode traps `InvalidOpcode`. A defensive minimum-stack-height check runs before
+gas is charged and traps `StackUnderflow` with the previous gas total. Base gas
+is charged next; an insufficient balance returns `OutOfGas` with `gas_used =
+gas_limit`. Structural and limit preconditions run before dynamic gas, then
+dynamic gas is charged and state is committed. A trap records the `pc` and the
+gas used so far (including the base charge when the trap occurs after it).
+`Success` and `Revert` report `gas_limit - remaining`; neither failures nor
+reverts refund gas.
+
+**Code.** `crates/milkybar-vm/src/vm.rs::step`, `::charge`, `::trap_out`,
+`::oog`, `::gas_used`.
+**Tests.** `gas::base_gas_is_charged_before_a_limit_trap`,
+`gas::revert_is_not_refunded`, `gas::out_of_gas_at_exact_boundary`,
+`gas::out_of_gas_at_the_dynamic_gas_boundary`,
+`invariants::nested_revert_traps_at_step_two_with_base_gas_only`,
+`invariants::returndatacopy_reports_source_bounds_before_destination_memory`.
+
+### FSC-VM-06. Calls, returns, REVERT and sticky-failure propagation
+
+Each frame owns a private operand stack and private linear memory; frames share
+no memory. `CALL` passes the top `nargs` words in order as the callee stack,
+clears the caller's return-data buffer and pushes a new frame. A nested `RET`
+destroys the callee frame, pushes its `nrets` return words followed by status
+word `1`, and clears caller return data. A nested `REVERT` destroys the callee
+frame, pushes `nrets` zero placeholders and status word `0`, and installs the
+rejection bytes as the caller's return data so the caller continues. A top-level
+`RET` or `STOP`/`RETURN` is `Success`; a top-level `REVERT` is `Revert` with its
+bytes. `TRAP` produces `Trap(User(reason))`. Any sticky `Trap` or `OutOfGas`
+inside a callee aborts the whole invocation: no status word, return data or
+caller continuation is produced. A `REVERT` whose output copy would exceed a
+stack or memory limit traps `MemoryLimit` instead of returning a normal
+rejection.
+
+**Code.** `vm.rs::step`, `::Frame`, `::frame_total`.
+**Tests.** `calls::success_return_sets_status_one_and_clears_returndata`,
+`calls::call_clears_stale_returndata`,
+`calls::sticky_trap_in_a_callee_aborts_the_whole_invocation`,
+`calls::gas_exhaustion_in_a_callee_never_returns_to_the_caller`,
+`calls::callee_cannot_read_the_callers_memory`,
+`calls::stop_inside_a_callee_ends_the_invocation_successfully`,
+`calls::arguments_are_passed_in_order`,
+`limits::nested_revert_output_over_the_cap_traps_instead_of_rejecting`,
+`invariants::nested_revert_still_installs_returndata_when_it_fits`.
+
+### FSC-VM-07. Gas schedule and dynamic formulas
+
+The gas schedule is id 1 with the fixed base costs in `opcode::base_gas`.
+The dynamic formulas are:
+
+```
+EXP                     total 10 + 50 * ceil(bit_length(exp) / 8)
+                        (base 10 plus 50 per exponent byte)
+memory expansion        C_mem(w) = 3*w + floor(w*w/512),  w = ceil(bytes / 32)
+                        incremental cost = C_mem(new_w) - C_mem(old_w)
+copy                     3 * ceil(len / 32)
+```
+
+Zero-length memory and copy operations ignore offsets and charge no expansion or
+copy gas. Gas is host-visible only: no opcode reads gas, and `0x5A` is rejected
+by the verifier. The schedule constants are unmeasured defaults carried from
+`design/vm-isa-spec.md`; changing any value requires a new schedule id.
+
+**Code.** `crates/milkybar-vm/src/gas.rs::c_mem`, `::memexp`, `::copy_gas`,
+`::exp_gas`, `crates/milkybar-vm/src/opcode.rs::base_gas`.
+**Tests.** `gas::per_instruction_gas`,
+`gas::memory_expansion_formula_and_incremental_charge`,
+`gas::memory_expansion_quadratic_term`,
+`gas::exp_gas_scales_with_exponent_bytes`, `gas::copy_gas_rounds_up_by_word`,
+`gas::zero_length_carve_outs_ignore_offsets`.
+
+### FSC-VM-08. Resource profiles, validation and hard ceilings
+
+A `Profile` records `name`, `base_profile`, `stack_words_per_frame`,
+`call_depth`, `memory_bytes`, `gas_limit`, `gas_schedule_id`,
+`hard_cap_override` and `overridden_caps`. The default and researcher presets use
+the specification's unmeasured defaults; `custom` overrides fields on a base.
+Validation rejects zero limits, an unknown gas schedule, and `gas_limit` above
+`2^63 - 1`; it rejects stack, call-depth or memory values above their hard
+ceilings unless `allow_over_hard_cap` was requested, in which case the override
+and affected caps are recorded. The gas ceiling is never overridable. The
+profile record is the canonical recorded string with effective values and
+overrides.
+
+**Code.** `crates/milkybar-vm/src/profile.rs::Profile`, `::validate`, `::custom`,
+`::record`.
+**Tests.** `profiles::default_profile_matches_the_spec`,
+`profiles::researcher_profile_matches_the_spec`,
+`profiles::custom_overrides_are_recorded_against_their_base`,
+`profiles::hard_ceilings_refuse_without_the_recorded_override`,
+`profiles::hard_ceiling_override_is_recorded`,
+`profiles::gas_ceiling_is_never_overridable`,
+`profiles::zero_limits_are_refused`.
+
+### FSC-VM-09. Runtime stack, memory and call-depth limits
+
+The runtime enforces the profile's per-frame stack limit, call depth (the
+top-level frame counts as frame 1) and total live memory across frames:
+
+```
+L = sum over live frames of
+      FRAME_OVERHEAD_BYTES + 32 * stack_height + linear_memory_bytes
+      + returndata_bytes
+```
+
+Push, call, return, memory growth, output copies and return-data copies check
+exact `offset + len` without 256-bit wrap and the combined post-operation live
+memory before committing growth. A would-be stack overflow, over-depth call or
+memory overflow traps `StackOverflow`, `CallDepth` or `MemoryLimit` at the
+current `pc` with the gas already charged; it never partially grows memory and
+never becomes `REVERT`. Zero-length operations do not touch the memory limit.
+
+**Code.** `crates/milkybar-vm/src/vm.rs::ensure_push`, `::end_offset`,
+`::plan_mem`, `::live_mem`, `::size_u64`.
+**Tests.** `limits::total_live_memory_limit_across_frames`,
+`limits::call_depth_limit`, `limits::call_depth_of_one_forbids_any_call`,
+`limits::linear_memory_limit`,
+`limits::returning_an_output_larger_than_the_memory_cap`,
+`limits::memory_limit_counts_the_destination_of_a_copy`,
+`limits::zero_length_operations_do_not_touch_the_memory_limit`,
+`invariants::call_checks_post_return_live_memory_not_only_the_current_state`.
+
+### FSC-VM-10. Deterministic execution and defensive runtime traps
+
+For fixed artifact bytes, entry, arguments, profile and gas schedule, execution
+is deterministic in outcome, output bytes, gas used and trap kind/`pc`. The VM
+has no ambient IO, host randomness or program-visible gas; memory is big-endian,
+word-addressed and zero-initialized per frame; arguments pass in order. The
+runtime also traps defensively on conditions the verifier should have rejected,
+including stack overflow, invalid jump, invalid opcode, invalid call target and
+wrong-height `RET`.
+
+**Code.** `crates/milkybar-vm/src/vm.rs::execute`, `::step`, `::Machine`,
+`crates/milkybar-vm/src/verifier.rs::verify`.
+**Tests.** `differential::randomized_programs_agree_with_the_reference_interpreter`,
+`differential::reference_interpreter_matches_hand_written_edges`,
+`differential::per_opcode_gas_matches_the_reference_interpreter`,
+`opcodes::arithmetic_bit_and_comparison_vectors`,
+`vm::tests::defensive_stack_overflow`,
+`vm::tests::defensive_call_target_and_return`,
+`vm::tests::defensive_invalid_opcode_and_jump`.
+
+## 10. `fn` macro expansion
+
+Protocol-scoped `fn` declarations are validated and expanded at the end of
+`parser::parse` / `parser::parse_str`, before the analyzer, runtime and attack
+engine. After a successful expansion `Protocol.fns` is empty and no call
+expression names a `fn`. The rules describe the implemented algorithm and its
+cited tests; a general preservation proof is not claimed (BND-06).
+
+### FSC-FN-01. Fn declaration syntax and expansion pipeline
+
+A protocol may contain protocol-level items of the form:
+
+```
+fn NAME ( param ("," param)* ","? )? "->" Type "{" let* expr "}"
+param ::= Ident ":" Type
+let   ::= "let" Ident (":" Type)? "=" Expr ";"
+Type  ::= "Scalar" | "Point" | "Bytes" | "Bool"
+```
+
+Only `let` statements may precede the final result expression, which has no
+trailing semicolon. `secret`, `public`, `nonce`, `reveal` and `assert` inside a
+`fn` body are parse errors. `parse` and `parse_str` run expansion before
+returning; an expansion error is returned as diagnostics and no partially
+expanded protocol escapes.
+
+**Code.** `crates/milkybar-core/src/parser.rs::parse_str`, `::parse_fn_decl`,
+`crates/milkybar-core/src/expand.rs::expand`.
+**Tests.** `expand::tests::expands_basic_fn_with_lets_nested_calls_and_clears_fns`,
+`expand::tests::parser_parse_entrypoint_also_expands`,
+`expand::tests::rejects_forbidden_body_constructs`.
+
+### FSC-FN-02. Fn and local name uniqueness and shadowing
+
+Every `fn` name must be non-reserved, unique, and distinct from every declared
+group generator, role and step. Parameter and local `let` names inside a `fn`
+must be non-reserved, distinct from each other without shadowing, and must not
+equal a generator or `fn` name. Protocol role bindings, `knows` targets and step
+role-block bindings must not shadow a `fn` name.
+
+**Code.** `expand.rs::expand`, `::check_no_fn_shadowing_in_protocol`.
+**Tests.** `expand::tests::rejects_fn_shadowing_and_name_collisions`.
+
+### FSC-FN-03. Fn body scope, purity and callee restrictions
+
+Inside a `fn` body, bare identifiers resolve only to parameters, earlier local
+`let`s or declared generators; free identifiers and qualified `Role.var`
+references are errors. String literals are allowed only as the non-empty tag of
+`hash`. The only callable names are declared `fn`s, `inv` and `hash`:
+`random` and `hash_scalar` are rejected at declaration, `inv` requires one
+`Scalar` argument and rejects a literal zero, `hash` requires a non-empty string
+literal tag and at least one `Scalar`, `Point` or `Bytes` payload, and calls to
+declared `fn`s must match arity and parameter types. Every declared `fn` body is
+validated, including uncalled ones.
+
+**Code.** `expand.rs::check_fn_body`, `::check_fn_expr`, `::is_zero_literal`.
+**Tests.** `expand::tests::rejects_forbidden_body_constructs`,
+`expand::tests::type_mismatch_does_not_cascade_into_fn_body`.
+
+### FSC-FN-04. Fn body static typing
+
+`fn` body expressions use only `Scalar`, `Point`, `Bytes` and `Bool`. Integer
+literals are `Scalar`; booleans are `Bool`; unary minus requires `Scalar` or
+`Point`; `+`/`-` require both `Scalar` or both `Point`; `*` accepts
+`Scalar*Scalar`, `Scalar*Point` or `Point*Scalar`; `==`/`!=` require matching
+types and yield `Bool`. A local annotation must match the inferred type, the
+final expression must match the declared return type, and a failed annotation or
+expression poisons its value so downstream uses do not emit spurious cascading
+errors. An error in any declared `fn` rejects expansion even if the `fn` is
+never called.
+
+**Code.** `expand.rs::check_fn_body`, `::check_fn_expr`.
+**Tests.** `expand::tests::rejects_forbidden_body_constructs`,
+`expand::tests::type_mismatch_does_not_cascade_into_fn_body`.
+
+### FSC-FN-05. Acyclic call graph and expansion bounds
+
+The call graph over declaration bodies, local `let`s and call arguments must be
+acyclic; direct or mutual recursion is rejected with a diagnostic naming the
+cycle. Expansion enforces `MAX_EXPAND_DEPTH = 32` on call nesting and
+`MAX_EXPAND_NODES = 8192` on cumulative emitted AST nodes and hoisted bindings
+across the protocol. Both bounds are checked incrementally during expansion so
+a doubling chain fails without exponential work.
+
+**Code.** `expand.rs::check_acyclic`, `::collect_fn_callees`, `::bump_nodes`.
+**Tests.** `expand::tests::rejects_recursion_direct_and_mutual`,
+`expand::tests::enforces_node_and_depth_expansion_bounds`.
+
+### FSC-FN-06. Call-by-value hygienic expansion
+
+For a call `f(a0, ..., an-1)`:
+
+1. expand the arguments left to right (innermost first);
+2. bind each parameter to a fresh protocol-wide `$fn_N` `let` carrying the
+   parameter type annotation and the argument's span;
+3. expand the body's `let` bindings in order, renaming parameters and earlier
+   locals to their fresh names and emitting fresh `let`s with the original
+   annotations;
+4. expand the result expression and bind it to a fresh `let` with the declared
+   return type.
+
+All hoisted `let`s are inserted immediately before the enclosing role-level
+binding, step binding or step assert, and the call expression is replaced by the
+result identifier. Every argument is evaluated exactly once, including unused
+parameters. Because `$` cannot occur in source identifiers, fresh names cannot
+collide with or capture source names; body spans are preserved.
+
+**Code.** `expand.rs::expand_expr`, `::fresh_name`, `::expand_protocol`.
+**Tests.** `expand::tests::call_by_value_evaluates_argument_once_and_blocks_oracle_duplication`,
+`expand::tests::hygiene_prevents_caller_collision_and_capture`,
+`expand::tests::unused_parameter_is_still_evaluated_and_type_checked`.
+
+### FSC-FN-07. Call-site positions, arity and forbidden arguments
+
+A `fn` call is accepted only inside a role-level binding, a step role-block
+binding or a step `assert`. Calls in `verify` blocks and `goal never`
+expressions are rejected with a help hint to bind the result in a step block
+first. A call with the wrong argument count is rejected at the call span. Bare
+`random` anywhere inside a `fn` argument is rejected, including in nested
+arguments. `hash_scalar` inside a `fn` argument of a step `assert` is rejected
+because hoisting would change oracle programming; it remains allowed in a
+binding argument and is evaluated once.
+
+**Code.** `expand.rs::check_forbidden_in_fn_arg`, `::reject_fn_calls_in`,
+`::expand_expr`.
+**Tests.** `expand::tests::rejects_random_in_fn_arg_and_hash_scalar_in_assert_fn_arg`,
+`expand::tests::rejects_fn_in_verify_and_goal_never`.
+
+### FSC-FN-08. Expansion interaction with analyzer labels and attack semantics
+
+Expansion emits only `BindingKind::Let` bindings and runs before analysis, so
+labels and nonce flows carry through: a secret cannot be laundered to `public`
+through a `fn`, nonce aliases remain affine and direct-nonce tracked, and hash
+blinding through a `fn` resolves to the originating nonce binding. The analyzer
+looks through `$fn_*` bindings for alias roots, literal `inv(0)`,
+assert warning suppression and committed-secret roots. Expanded protocols match
+their hand-expanded forms in the cited diagnostics and attack verdicts. This
+records the implemented interactions and tests, not a general preservation proof
+(BND-06).
+
+**Code.** `expand.rs::expand`,
+`crates/milkybar-core/src/analyzer.rs::is_expansion_binding`,
+`::expansion_alias_root`, `::is_zero_literal_through_expansion`,
+`::collect_secret_binding_ids`.
+**Tests.** `expand::tests::labels_no_secret_laundering_and_nonce_hygiene_preserved`,
+`expand::tests::nonce_through_fn_into_hash_rejected_as_nonce_reuse_like_hand_expansion`,
+`expand::tests::inv_zero_through_fn_param_rejected_like_hand_expansion`,
+`expand::tests::fn_calls_inside_assert_match_hand_expansion_diagnostics`,
+`expand::tests::hash_committed_secret_roots_match_hand_expansion`,
+`expand::tests::named_macro_results_match_hand_expansion_in_commit_tracking`,
+`expand::tests::schnorr_with_fn_holds_in_attack_engine`.
+
+## 11. Lowering contract: scalar and local-array slice
+
+`milkybar-lower` connects the VM-independent typed IR of `milkybar-lang` to
+the reference `vm-isa-1` VM. On the baseline it covers the scalar and
+fixed-size scalar-array slice only; it is not wired into the CLI or attack
+verdict path (BND-08). The rules below describe the merged lowering contract
+and its differential tests against the reference interpreter. The interpreter
+remains the semantic oracle; compiled gas and memory are deterministic but are
+not claimed to equal interpreted accounting.
+
+### FSC-LOW-01. Supported slice and reachable-graph validation
+
+`lower_program(program, entry, profile)` resolves `entry`, traverses only the
+transitive call graph, and validates every reachable function and statement
+before emission. All unsupported reachable constructs are reported with a
+source span; unused functions and `test` blocks are ignored. The slice accepts
+scalar parameters and results of `u8..u256` or `bool` (a result may be `()`),
+direct calls, scalar locals, assignment, `return`, `assert`, `if`/`else`,
+nested blocks, bounded `for` loops, fixed-size arrays of scalars as locals or
+temporaries (literals, repeats, whole-array copies, indexed reads and writes,
+`len`), scalar constants and unsigned integer operators, casts and comparisons.
+It rejects aggregate parameters or results, `bytes`, structs, slices, aggregate
+constants, nested aggregate arrays, unit-valued calls outside statement or
+unit-return positions, unknown entries/functions/constants and frame layouts
+above `MAX_LAYOUT_WORDS`.
+
+**Code.** `crates/milkybar-lower/src/lib.rs::lower_program`,
+`crates/milkybar-lower/src/validate.rs::reachable_functions`, `::check_expr`,
+`::check_stmt`.
+**Tests.** `rejections::unreachable_function_and_test_block_are_ignored`,
+`rejections::missing_entry_is_rejected`,
+`rejections::array_parameter_is_rejected`,
+`rejections::aggregate_equality_is_rejected`,
+`rejections::unit_call_in_operand_position_is_rejected_before_emission`,
+`rejections::layout_overflow_is_rejected_without_panicking`.
+
+### FSC-LOW-02. Width-typed scalar operations, masking, casts and ordering
+
+All scalars lower to 256-bit VM words. Every narrower unsigned result is masked
+with `PUSH` + `AND` to its width; `u256` needs no mask. Casts mask to the target
+width. Division and remainder use the VM's total `DIV`/`MOD` semantics with no
+emitted zero-divisor branch. Comparisons use unsigned `LT`/`GT`/`EQ` on masked
+values. `&&` and `||` lower with `JUMPI` so the right operand is not evaluated
+when the result is decided. Operands, call arguments, array literal elements
+and repeat elements are evaluated left to right, and a repeat element is
+evaluated once.
+
+**Code.** `crates/milkybar-lower/src/emit.rs::eval_binary`, `::mask`,
+`::eval_expr`, `::lower_call`.
+**Tests.** `differential::mix_u64_differential`,
+`differential::narrow_u8_differential`, `differential::divmix_u32_differential`,
+`differential::cast_and_u128_differential`,
+`differential::comparison_and_mutable_local_differential`,
+`differential::bool_short_circuit_and_not_differential`,
+`differential::calls_and_argument_order_differential`,
+`differential::u256_differential`,
+`arrays::evaluation_order_and_repeat_once_differential`.
+
+### FSC-LOW-03. Assert lowers to tagged REVERT and rejection propagation
+
+A source `assert` evaluates its condition and on false executes `REVERT` with a
+32-byte big-endian rejection tag, never `TRAP`. Tags start at 1 and are assigned
+deterministically per source assert site; `Lowered::rejection_tags` records the
+tag, function name and span, and `rejection_tag` decodes the returned word. A
+`REVERT` from a callee is re-emitted byte-for-byte unchanged by its caller using
+`RETURNDATASIZE`, `RETURNDATACOPY` and `REVERT`. Sticky traps are never
+converted into rejections.
+
+**Code.** `emit.rs::lower_stmt`, `::lower_call`, `::revert_with_returndata`,
+`crates/milkybar-lower/src/lib.rs::rejection_tag`.
+**Tests.** `differential::assert_tags_and_propagation_differential`,
+`artifact::assert_tags_have_source_map_entries`.
+
+### FSC-LOW-04. Scalar-array layout, value semantics and bounds traps
+
+A fixed-size scalar array local or temporary reserves `N` consecutive 32-byte
+words in its frame layout, one word per scalar element; `alloc_words` rejects a
+layout above `MAX_LAYOUT_WORDS` with `LayoutTooLarge` before any artifact is
+returned. Array literals evaluate their elements left
+to right and store them; repeats evaluate the element once, including length
+zero, and fill the remaining words with a runtime loop so emitted code does not
+grow with `N`. Whole-array reads, assignments and copies copy words rather than
+aliasing, and an array-valued expression's base address never crosses a call or
+return boundary. An indexed read or write compares the index against the static
+length with unsigned `LT` before any memory access; out of bounds executes
+`TRAP` with reason `TRAP_INDEX_OUT_OF_BOUNDS` (`2`), which is sticky and never a
+`REVERT`, mapped to the index-expression span. `len` evaluates its target and
+returns the static word count.
+
+**Code.** `emit.rs::alloc_words`, `::bounds_check_read`, `::bounds_check_write`,
+`::copy_words`, `crates/milkybar-lower/src/lib.rs::TRAP_INDEX_OUT_OF_BOUNDS`.
+**Tests.** `arrays::construction_read_and_len_differential`,
+`arrays::copy_and_value_semantics_differential`,
+`arrays::bounds_traps_map_to_the_source_site`,
+`arrays::len_of_array_expressions_differential`,
+`arrays::literal_index_shadowing_and_loop_local_differential`,
+`arrays::arrays_in_callees_and_nested_loops_differential`,
+`artifact::array_bounds_trap_resolves_to_the_index_span`.
+
+### FSC-LOW-05. Structured control flow and bounded loops
+
+`if`/`else` and nested blocks lower to static labels and `JUMPI` inside the
+function region, tracking diverging branches so no path falls off the function.
+A bounded `for` loop evaluates its start and end expressions once into frame
+slots, checks `counter < bound` with unsigned `LT` to exit to a done label,
+declares the loop variable in the body scope, preserves block scoping inside the
+body, and increments the counter with width masking after a falling-through
+body; a diverging body skips the increment. Functions end at an epilogue `RET`,
+and a non-unit function with no reachable return is an internal lowering error.
+
+**Code.** `emit.rs::lower_if`, `::lower_for`, `::lower_function`.
+**Tests.** `differential::bounded_loop_differential`,
+`differential::control_flow_shapes_differential`,
+`differential::unit_call_positions_are_preserved`,
+`differential::unit_entry_differential`.
+
+### FSC-LOW-06. Entry wrapper, function table and verified artifact output
+
+The VM function table lists reachable source functions in source order followed
+by one synthetic wrapper at `Lowered::entry` with `nrets = 0`;
+`Lowered::source_entry` is the selected source function's VM index. The wrapper
+takes the entry parameters, `CALL`s the source entry, re-emits a callee
+`REVERT` unchanged through its return data, and on success returns the single
+scalar result as one 32-byte big-endian word via `MSTORE`/`RETURN`, or `STOP`
+for a unit entry. Lowering builds through the VM assembler and `verify` with
+`top_entry = Some(wrapper)`; the exact verified container bytes are exposed in
+`Lowered::bytes`. A profile too small for the generated stack fails
+verification and is returned as a `LowerError`.
+
+**Code.** `emit.rs::lower_wrapper`, `::lower`,
+`crates/milkybar-lower/src/lib.rs::Lowered`, `::LoweredFunction`.
+**Tests.** `artifact::wrapper_is_the_zero_result_entry`,
+`artifact::functions_cover_the_vm_table_in_order`,
+`artifact::exposed_bytes_are_the_verified_artifact`,
+`rejections::a_profile_below_the_generated_stack_fails_verification`.
+
+### FSC-LOW-07. Deterministic emission and source map
+
+For the same IR, entry and profile, lowering produces identical bytes, artifact
+hash, rejection tags and source map. `Lowered::source_map` records function and
+statement starts, call and repeat sites, and every bounds `TRAP` pc as
+`(function, pc, span)`, sorted by function
+and `pc` and checked to lie inside the corresponding VM function region; its
+function index indexes `Lowered::functions`. `span_at(pc)` resolves to the
+recorded or nearest preceding entry in the same function, so a bounds trap
+resolves exactly to its index span. `Lowered::rejection_tags` maps unique tags to
+function names and spans in deterministic assignment order.
+
+**Code.** `emit.rs::record`, `crates/milkybar-lower/src/lib.rs::span_at`,
+`::SourcePos`, `::RejectTag`.
+**Tests.** `artifact::lowering_is_deterministic`,
+`artifact::array_lowering_is_deterministic`,
+`artifact::source_map_entries_are_sorted_and_inside_their_regions`,
+`artifact::array_bounds_trap_resolves_to_the_index_span`.
+
+## 12. Coverage, gaps, and next formalizations
+
+Status counts on the baseline are 65 `covered`, 4 `traced`, and 8 `boundary`
+rules out of 77. `covered` means at least one cited test exercises the rule; it
+does not mean every branch has a negative test. New in `fsc-1.1.0` are the VM,
+FN and LOW families and the revised verdict rules for the fail-closed changes
+landed after the previous baseline: the affine-closure fragment check, the
+agreement coverage check and the strict two-session soundness check.
+
+### 12.1 Recorded gaps
 
 | ID | Gap | Consequence | Next step |
 |---|---|---|---|
 | G-1 | The `Flow` algebra (affine map, residue set, hash-blinding set, secret-term flag) is cited but not derived rule by rule. The consumer predicates in FSC-SEC-03/04 are formalized; the transfer functions in `flow_binary`, `flow_hash` and `compute_binding_flow` are not. | A reviewer cannot check nonce-dependency completeness from this document alone. | Formalize `Flow` as a labeled algebra with a rule per operator and per binding kind; add negative tests for cancellation and residual cases. |
 | G-2 | The engine's symbolic closure and search are unformalized (BND-01). | The verdict obligations are claims about the engine's outputs, not theorems about a model. | Define an abstract knowledge closure and menu relation, then prove FSC-VER-02..06 relative to it. |
-| G-3 | The VM is outside the fragment (BND-03). | No small-step semantics for `vm-isa-1` here; `design/vm-isa-spec.md` is the normative text. | Formalize the VM separately, with gas and trap rules, and link the two documents. |
+| G-3 | FSC-VM-01..10 now cover the implemented `vm-isa-1` verifier, execution, outcomes, gas formulas and profiles, but the per-opcode semantics table, full numeric gas constants, certificate replay, paged admission and operational aborts remain in `design/vm-isa-spec.md` (BND-03), and no mechanized small-step semantics is given. | Reviewers can check verifier/execution invariants against §9, but opcode-by-opcode behaviour and certificate replay still require the ISA document. | Formalize opcode semantics and certificate replay only if a consumer depends on them; link versions explicitly. |
 | G-4 | The zero-knowledge checker is outside the fragment (BND-05). | `Simulatable` remains a bounded empirical check, not a verdict with a formal obligation here. | Define the sigma-protocol shape and simulator obligations, then connect or reject the CLI path explicitly. |
-| G-5 | `fn` macro expansion is outside the fragment (BND-06). | Rules for hygienic substitution and expansion bounds are absent. | Add a separate expansion calculus and a preservation argument for the expanded AST. |
+| G-5 | FSC-FN-01..08 describe the implemented `fn` validation, hygienic call-by-value expansion and cited analyzer/attack interactions, but there is no preservation proof for all programs (BND-06). | Expansion behaviour is checkable against rules and tests, not proved equivalent to hand expansion for every analyzer and attack judgment. | State and prove a preservation argument for labels, nonce states and attack semantics in a separate formalization. |
 | G-6 | Several negative paths have no dedicated test: reserved names (FSC-WF-01), send endpoint restrictions (FSC-WF-04), knows restrictions (FSC-WF-06), nonce direct randomness (FSC-TYP-06). | The rules are code-traced, not test-traced on the baseline. | Add focused analyzer tests; each test becomes a registry anchor without a spec version bump if the rule statement is unchanged. |
 | G-7 | No mechanization. | The rules are pen-and-paper. | Encode CM and the verdict obligations in a proof assistant or a property-based executable model. |
-| G-8 | On the gate-pass soundness path, the `Attack` check verifies the first session's acceptance but not the second session's acceptance, and it does not check that its attacker-chosen challenge differs from the first (FSC-VER-05). | The printed summary claims two accepting transcripts with different challenges; the checked condition is weaker. Collision probability is about `1/|F|`, but the claim should not be read as checked. | Decide whether to check both sessions and challenge distinctness, or weaken the printed summary in a separate owner-approved change. This document does not change either. |
+| G-8 | Resolved on the baseline (retained for traceability). The strict soundness check now verifies both sessions are accepted, a named response nonce is shared, and a named challenge differs (FSC-VER-05). The nonce equality check is skipped when no response nonce binding is identifiable, and an unnamed challenge fails closed to `Unknown`. | The gate-pass soundness summary is now backed by `two_session_facts`; existing gate-pass examples report `Unknown` rather than `Holds` because their second session is not accepted. | No action for the original gap. Add a positive gate-pass two-session test if the soundness `Holds` branch is intended to be exercised (G-13). |
 | G-9 | `threat { leak R.v after step S; }` parses the step qualifier but the attack engine exposes `v` from the start. The qualifier has no temporal effect (FSC-VER-09). | A leak is stronger than the source text suggests; a goal can be `Attack` earlier than the written timing intends. | Enforce the timing or reject/validate the qualifier in a separate change; this document records the current behavior only. |
 | G-10 | The false-step-assert exclusion in FSC-VER-01 has no dedicated acceptance test on the baseline; the cited tests cover abort handling and step asserts as an out-of-fragment construct. | That subcase of FSC-VER-01 is code-traced, not test-traced. | Add a test with a false step assert and a passing `verify` block, expecting the role not to accept. |
+| G-11 | The VM crate is not wired into the attack/verdict path on the baseline; FSC-VM-04's `REVERT`/`TRAP`/exhaustion mapping is a crate contract tested through `Outcome::class` and limits tests, not an observed attack verdict. | The VM verdict mapping is not exercised end to end through the engine. | Add an integration surface only when a verdict consumer uses VM outcomes; keep the crate contract as the specification until then. |
+| G-12 | The lowering slice has no manifest or CLI surface and is not wired into the verdict path; its correctness evidence is the cited differential tests over the scalar and local-array slice, not a proof or a complete language corpus. | Compiled execution can be checked on the cited slice only; aggregate ABI, compiled cost model and Keccak path remain unformalized (BND-08). | Add manifest/CLI and broader differential coverage in separate changes before claiming compiled-language equivalence. |
+| G-13 | After the strict soundness check, no cited test exercises the positive gate-pass soundness `Holds` branch: existing gate-pass examples assert `Unknown` because the attacker-programmed second session is not accepted. | FSC-VER-02's soundness `Holds` side is code-traced by `r9_b1_multi_goal_sessions_do_not_starve_soundness` and the fail-closed tests, not by a positive `Holds` test. | Add a constructive two-session accepted witness test that reaches `Holds` when the extractor recovers the witness. |
 
-### 9.2 Rule families to formalize next
+### 12.2 Rule families to formalize next
 
 In dependency order:
 
@@ -1144,15 +1756,18 @@ In dependency order:
    at its consumer side.
 2. **Attacker knowledge closure and configuration menu (G-2).** Needed before the
    verdict obligations can become theorems rather than checks on engine output.
-3. **VM core semantics (G-3).** Separate from this document; useful only once a
-   consumer depends on VM outcomes.
-4. **`fn` expansion (G-5).** Needed before the covered fragment can include any
-   protocol that uses helper macros.
-5. **Zero-knowledge checker (G-4).** Lowest priority for the core because it is
+3. **Zero-knowledge checker (G-4).** Lowest priority for the core because it is
    not on the CLI path.
-6. **Threat timing and soundness evidence (G-8, G-9).** Decide whether `after
+4. **Threat timing and soundness evidence (G-8, G-9).** Decide whether `after
    step` is enforced and whether soundness checks both sessions and challenge
    distinctness before its summary is treated as a checked obligation.
+5. **VM opcode table and certificate replay (G-3, G-11).** Only once a verdict or
+   harness consumer depends on VM outcomes; the merged verifier/execution core is
+   already in §9.
+6. **Lowering beyond the scalar/local-array slice (G-12, BND-08).** Aggregate
+   ABI, manifest/CLI, compiled cost model and the Keccak path are separate
+   owner-scoped steps; `fn` expansion now has a rule family in §10 and needs a
+   preservation argument rather than new syntax rules.
 
 Each of these is a proposal for future work, not a description of implemented
 behavior.

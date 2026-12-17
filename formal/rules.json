@@ -1,6 +1,6 @@
 {
-  "spec_version": "fsc-1.0.0",
-  "baseline_sha": "17c1a76395c36e3caa73b568c9049bd5ed30c808",
+  "spec_version": "fsc-1.1.0",
+  "baseline_sha": "3f9f2cb553953b1723a27059fdef9fe3b9620030",
   "families": {
     "SYN": "Surface and abstract syntax",
     "WF": "Program well-formedness and name resolution",
@@ -8,6 +8,9 @@
     "SEC": "Reveal discipline and nonce lifecycle",
     "CM": "Concrete execution machine",
     "VER": "Verdict obligations",
+    "VM": "vm-isa-1 verifier, execution, outcomes and resource bounds",
+    "FN": "Protocol-scoped fn macro validation and expansion",
+    "LOW": "Typed-IR to vm-isa-1 lowering contract",
     "BND": "Explicit boundaries and unformalized regions"
   },
   "rules": [
@@ -1085,7 +1088,7 @@
       "family": "VER",
       "title": "Holds is bounded-search evidence",
       "status": "covered",
-      "statement": "Holds asserts only that no attack was found within the printed bounds. For secrecy it requires an exhaustive menu, no product or secrecy-cap cut, a complete closure and no derived target. For agreement it requires an exhaustive menu and no violation in every examined configuration; a derivation-search cut is a note only. For soundness it requires a passing gate and a confirmed extractor derivation, and does not depend on menu sampling, session count or menu budget.",
+      "statement": "Holds asserts only that no attack was found within the printed bounds. For secrecy it requires an exhaustive menu, no scalar-product-closure cut, no affine-closure fragment gap (target degree >= 3 in unknown values, an observed scalar row above degree 1, or a ratio-composite divisor), no secrecy constant-delivery cap hit, a complete closure and no derived target. For agreement it requires an exhaustive menu, no agreement coverage gap (no agreement tuple variable is a plain binding copy of a received wire that the delivery menu cannot move to another wire), and no violation in every examined configuration; a derivation-search cut is a note only. For soundness it requires a passing gate, the two-session facts (both honest and attacker-programmed sessions are accepted by the verifier; when the response names a nonce binding both sessions share it; the challenge is a named binding with different values in the two sessions), and a confirmed extractor derivation. Soundness does not depend on menu sampling, session count or menu budget.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
@@ -1094,6 +1097,18 @@
         {
           "file": "crates/milkybar-core/src/attack.rs",
           "symbol": "analyze_soundness"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "fragment_gap"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "agreement_coverage_gap"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "two_session_facts"
         }
       ],
       "tests": [
@@ -1115,7 +1130,37 @@
         {
           "kind": "unit",
           "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
-          "name": "kod33_bound_challenge_still_holds"
+          "name": "kod52_product_row_outside_the_fragment_is_unknown"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod52_product_target_outside_the_fragment_is_unknown"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod52_quotient_target_outside_the_fragment_is_unknown"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod52_affine_secrecy_still_holds"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "blinding_reflection_coverage_is_not_holds"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "agreement_without_a_wire_copy_is_unchanged"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r9_b1_multi_goal_sessions_do_not_starve_soundness"
         }
       ]
     },
@@ -1192,7 +1237,7 @@
       "family": "VER",
       "title": "Attack for soundness",
       "status": "covered",
-      "statement": "A soundness Attack comes from one of two paths. On a soundness-gate failure, a concrete forged accepting transcript must be confirmed, otherwise the goal is Unknown. On a gate pass, the extractor run must find no derivation of the witness while two sessions share the prover's random draws with attacker-chosen deliveries in the second and the closure is complete; the second session's acceptance and challenge distinctness are not checked.",
+      "statement": "The soundness path first classifies the proof structure with a gate: SoundnessGate = Pass | VacuousVerify | ChallengeNotBoundToCommitment | CommitmentUnknown | StatementNotBound | ChallengeUnreadable | ConstantChallenge. Attack is produced by one of two paths. (A) Gate failure: when the gate is not Pass, the engine attempts to forge a concrete accepting transcript that does not need the witness; Attack requires that forged transcript and its confirmation. If no forger succeeds, the verdict is Unknown. A gate failure never yields Holds. (B) Gate pass: Attack asserts that the rewind extractor found no derivation of the witness, after checking the facts the summary claims. Requirements: (1) the honest first session is accepted by V; (2) the attacker-programmed second session is also accepted by V (two_session_facts); (3) the response binding referencing the witness is identifiable, and if it names a nonce binding both sessions hold equal nonce values, while the challenge must be a named binding with different values in the two sessions; (4) w is not derivable from the two sessions; (5) the extractor closure is complete. If any of (1)-(3) cannot be established, or the closure is truncated, or the run is not accepted, the verdict is Unknown, never Attack. When the response names no nonce binding the nonce equality check is skipped; a challenge that is not a named binding fails closed.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
@@ -1208,6 +1253,10 @@
         },
         {
           "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "two_session_facts"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
           "symbol": "SoundnessGate"
         }
       ],
@@ -1220,7 +1269,17 @@
         {
           "kind": "unit",
           "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
-          "name": "kod33_bound_challenge_still_holds"
+          "name": "kod33_wrapped_challenge_is_read_as_a_weak_challenge"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod33_bound_challenge_fails_closed"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod33_interactive_challenge_fails_closed"
         },
         {
           "kind": "unit",
@@ -1235,7 +1294,7 @@
         {
           "kind": "unit",
           "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
-          "name": "kod33_wrapped_challenge_is_read_as_a_weak_challenge"
+          "name": "r9_b1_multi_goal_sessions_do_not_starve_soundness"
         }
       ]
     },
@@ -1244,11 +1303,23 @@
       "family": "VER",
       "title": "Unknown",
       "status": "covered",
-      "statement": "Unknown covers every undecided outcome. For secrecy it covers a sampled menu, a product or secrecy-cap cut, a failed concrete confirmation or no derivation. For agreement it covers a sampled menu. For soundness it covers a gate decline with no confirmed forger, no accepting honest session, no extractor target, a truncated extractor closure, or a failed concrete confirmation with no derivation to confirm. Unknown is never treated as Holds.",
+      "statement": "Unknown is required when any of the following holds. For menu-decided goals (secrecy, agreement): (1) the strategy menu was sampled because the configuration product exceeded the budget; (2) for secrecy, the scalar product closure or secrecy constant-delivery pass for the goal was cut, the affine closure cannot be shown complete for the goal (target degree >= 3 in attacker-unknown values, an observed scalar row above degree 1, or a ratio-composite divisor), symbolic derivability was not confirmed against concrete values, or no derivation was available; (3) for agreement, the agreement coverage predicate finds a tuple variable that is a plain binding copy of a received wire the delivery menu cannot move to another wire, and no concrete attack was found. For soundness (which does not use the menu): (4) the soundness gate declined and no forger confirmed an attack; (5) the honest first session was not accepted, the attacker-programmed second session was not accepted, the response names no challenge binding to compare, a named response nonce differs between sessions, the challenge is not a named binding or repeats between sessions, there was no extractor target, the extractor closure was truncated, or symbolic derivability failed concrete confirmation or had no derivation to confirm. Unknown is never treated as Holds by the command. The product-closure and affine-fragment cuts are tracked per goal, and the agreement coverage gap is computed per agreement goal. The secrecy constant-delivery pass has a single shared cap (min(--budget, 512) deliveries), so hitting it can leave several unresolved secrecy goals Unknown together; that is a shared resource, not a per-goal independence claim. Soundness is unaffected by the menu budget, the configured session count and the network mode.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
           "symbol": "attack"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "fragment_gap"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "agreement_coverage_gap"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "two_session_facts"
         }
       ],
       "tests": [
@@ -1266,6 +1337,36 @@
           "kind": "unit",
           "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
           "name": "r4_b3_budget_cuts_are_notes_and_do_not_weaken_main"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod52_product_row_outside_the_fragment_is_unknown"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod52_product_target_outside_the_fragment_is_unknown"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod52_quotient_target_outside_the_fragment_is_unknown"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "blinding_reflection_coverage_is_not_holds"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r9_b1_multi_goal_sessions_do_not_starve_soundness"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "fiat_shamir_extractor_needs_programmed_oracle"
         }
       ]
     },
@@ -1362,6 +1463,1320 @@
       ]
     },
     {
+      "id": "FSC-VM-01",
+      "family": "VM",
+      "title": "Verifier inputs, container format and function table",
+      "status": "covered",
+      "statement": "verify(bytes, profile, top_entry) is the only constructor of VerifiedArtifact and must reject malformed input before execution. It requires an artifact of 24..=MAX_ARTIFACT_BYTES bytes whose exact length is 24 + 16*func_count + code_len, magic MBVM, isa_version 1, flags 0, gas_schedule_id 1, reserved header 0, code_len in 1..=MAX_CODE_BYTES and func_count in 1..=MAX_FUNC_COUNT. Each function entry has reserved field 0, entry_pc within code, function 0 at pc 0, strictly increasing entry_pc values, entry_pc on an instruction boundary, and nargs, nrets and declared_max_stack no larger than the profile's stack_words_per_frame. When top_entry is supplied it must be in range and declare nrets == 0.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/verifier.rs",
+          "symbol": "verify"
+        },
+        {
+          "file": "crates/milkybar-vm/src/verifier.rs",
+          "symbol": "RejectReason"
+        },
+        {
+          "file": "crates/milkybar-vm/src/verifier.rs",
+          "symbol": "VerifiedArtifact"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/verifier.rs",
+          "name": "rejects_header_lies"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/verifier.rs",
+          "name": "rejects_function_table_lies"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/verifier.rs",
+          "name": "rejects_top_level_entry_that_returns_values"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-02",
+      "family": "VM",
+      "title": "Verifier code decode, control flow and stack-height analysis",
+      "status": "covered",
+      "statement": "The verifier decodes linearly with exact instruction lengths, rejects unassigned or reserved opcodes and truncated instructions, and requires every JUMP/JUMPI target to be an instruction boundary in the same function region whose opcode is JUMPDEST. Every function region ends in a terminal instruction or an unconditional JUMP. Per-function dataflow starts at height nargs, requires equal heights at every join, checks minimum stack height, CALL index and its -nargs+nrets+1 effect, exact nrets at RET, rejects unreachable instruction boundaries, and requires declared_max_stack to equal the computed maximum within the profile stack limit. A rejected artifact never executes.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/verifier.rs",
+          "symbol": "verify"
+        },
+        {
+          "file": "crates/milkybar-vm/src/verifier.rs",
+          "symbol": "stack_after"
+        },
+        {
+          "file": "crates/milkybar-vm/src/opcode.rs",
+          "symbol": "insn_len"
+        },
+        {
+          "file": "crates/milkybar-vm/src/opcode.rs",
+          "symbol": "is_terminal"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/verifier.rs",
+          "name": "accepts_valid_artifacts_including_reassigned_slots"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/verifier.rs",
+          "name": "rejects_truncated_and_invalid_opcodes"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/verifier.rs",
+          "name": "rejects_jump_violations"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/verifier.rs",
+          "name": "rejects_unreachable_code"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/verifier.rs",
+          "name": "rejects_stack_protocol_violations"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-03",
+      "family": "VM",
+      "title": "Verified-only execution, host preconditions and admission",
+      "status": "covered",
+      "statement": "Execution is available only through VerifiedArtifact::execute or execute_admitted. execute refuses out-of-range entries, wrong argument counts, a profile stack smaller than the verified stack limit, a mismatched gas schedule id, or an invalid profile, returning HostError without running an instruction. execute_admitted first checks in-memory admission: required memory_bytes + HOST_OVERHEAD_BYTES + MAX_ARTIFACT_BYTES must fit available bytes, otherwise it refuses before execution with HostError::Admission, which the ISA specification maps to an operational UNKNOWN rather than a semantic Outcome. If the initial live frame already exceeds memory_bytes, execute returns Trap(MemoryLimit) at gas_used 0.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "execute"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "execute_admitted"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "HostError"
+        },
+        {
+          "file": "crates/milkybar-vm/src/profile.rs",
+          "symbol": "admit"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "execution_under_a_smaller_stack_profile_is_refused"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "gas_schedule_mismatch_is_refused"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "admission_refuses_before_execution_as_memory_unavailable"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "admission_refusal_never_starts_execution"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-04",
+      "family": "VM",
+      "title": "Outcome taxonomy and verdict-class mapping",
+      "status": "covered",
+      "statement": "A top-level invocation ends in exactly one Outcome: Success (STOP, RETURN or top-level RET), Revert (an executing top-level REVERT), Trap { kind, pc } (sticky structural or resource failure) or OutOfGas. Outcome::class maps Success to Accept, Revert to NormalRejection, and Trap and OutOfGas to Unknown. REVERT is a decidable non-accept, not UNKNOWN; Trap and OutOfGas are sticky execution-wide failures that can never be converted to a normal rejection or an accept. TrapKind::is_exhaustion is true only for StackOverflow, CallDepth and MemoryLimit; Outcome::is_exhaustion also includes OutOfGas. On the baseline the VM is not wired into the attack engine, so this is the VM crate contract and the ISA specification's verdict mapping, not a claim about existing attack verdicts.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/outcome.rs",
+          "symbol": "Outcome"
+        },
+        {
+          "file": "crates/milkybar-vm/src/outcome.rs",
+          "symbol": "OutcomeClass"
+        },
+        {
+          "file": "crates/milkybar-vm/src/outcome.rs",
+          "symbol": "TrapKind"
+        },
+        {
+          "file": "crates/milkybar-vm/src/outcome.rs",
+          "symbol": "is_exhaustion"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "trap_and_exhaustion_classes"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "every_limit_outcome_maps_to_unknown"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "top_level_revert_is_a_decidable_non_accept"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "nested_revert_returns_status_zero_placeholders_and_returndata"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-05",
+      "family": "VM",
+      "title": "Instruction step order, trap gas and out-of-gas accounting",
+      "status": "covered",
+      "statement": "Each step reads the current pc, rejects an invalid opcode or truncated instruction with Trap(InvalidOpcode), checks the defensive minimum stack height before charging gas, charges base gas, applies structural and memory preconditions, charges dynamic gas, then commits state. A trap records the pc and gas_used accumulated so far (including base gas when the trap occurs after that charge); an insufficient gas balance returns OutOfGas with gas_used equal to the whole gas_limit. Success and Revert report gas_limit minus remaining gas, and failed or reverted invocations never refund gas.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "step"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "charge"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "trap_out"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "oog"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "gas_used"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "base_gas_is_charged_before_a_limit_trap"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "revert_is_not_refunded"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "out_of_gas_at_exact_boundary"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "out_of_gas_at_the_dynamic_gas_boundary"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/invariants.rs",
+          "name": "nested_revert_traps_at_step_two_with_base_gas_only"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/invariants.rs",
+          "name": "returndatacopy_reports_source_bounds_before_destination_memory"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-06",
+      "family": "VM",
+      "title": "Calls, returns, REVERT and sticky-failure propagation",
+      "status": "covered",
+      "statement": "Each frame owns a private operand stack, private linear memory and private returndata buffer. CALL passes arguments in order, clears the caller's returndata, and creates a callee frame; a nested RET destroys the callee, pushes its return words and status 1, and clears caller returndata; a nested REVERT destroys the callee, pushes nrets zero placeholders and status 0, and installs its rejection bytes as caller returndata so the caller continues. A top-level RET is Success, a top-level REVERT is Revert with its bytes, and STOP/RETURN are Success. TRAP yields Trap(User(reason)). Any sticky Trap or OutOfGas in a callee aborts the whole invocation with no status word, returndata or caller continuation. A REVERT whose output copy would exceed a stack or memory limit traps MemoryLimit instead of returning a normal rejection.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "step"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "Frame"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "frame_total"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "success_return_sets_status_one_and_clears_returndata"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "call_clears_stale_returndata"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "sticky_trap_in_a_callee_aborts_the_whole_invocation"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "gas_exhaustion_in_a_callee_never_returns_to_the_caller"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "callee_cannot_read_the_callers_memory"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "stop_inside_a_callee_ends_the_invocation_successfully"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/calls.rs",
+          "name": "arguments_are_passed_in_order"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "nested_revert_output_over_the_cap_traps_instead_of_rejecting"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/invariants.rs",
+          "name": "nested_revert_still_installs_returndata_when_it_fits"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-07",
+      "family": "VM",
+      "title": "Gas schedule and dynamic formulas",
+      "status": "covered",
+      "statement": "The gas schedule is id 1 with fixed base costs per opcode. Total EXP cost is 10 + 50*ceil(bit_length(exp)/8) (base 10 plus dynamic 50 per exponent byte), C_mem(w) = 3*w + floor(w*w/512) over word count w = ceil(bytes/32) with incremental memory expansion charging only growth, and 3*ceil(len/32) for copies. Zero-length memory and copy operations ignore offsets and charge no expansion or copy gas. Gas is host-visible only: no opcode reads or exposes gas, and 0x5A is rejected by the verifier. The numeric constants are unmeasured defaults carried from the ISA spec; changing one requires a new schedule id.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/gas.rs",
+          "symbol": "c_mem"
+        },
+        {
+          "file": "crates/milkybar-vm/src/gas.rs",
+          "symbol": "memexp"
+        },
+        {
+          "file": "crates/milkybar-vm/src/gas.rs",
+          "symbol": "copy_gas"
+        },
+        {
+          "file": "crates/milkybar-vm/src/gas.rs",
+          "symbol": "exp_gas"
+        },
+        {
+          "file": "crates/milkybar-vm/src/opcode.rs",
+          "symbol": "base_gas"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "per_instruction_gas"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "memory_expansion_formula_and_incremental_charge"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "memory_expansion_quadratic_term"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "exp_gas_scales_with_exponent_bytes"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "copy_gas_rounds_up_by_word"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/gas.rs",
+          "name": "zero_length_carve_outs_ignore_offsets"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-08",
+      "family": "VM",
+      "title": "Resource profiles, validation and hard ceilings",
+      "status": "covered",
+      "statement": "A Profile carries stack_words_per_frame, call_depth, memory_bytes, gas_limit, gas_schedule_id, name, base profile and any recorded overrides. The default and researcher presets use the spec's unmeasured limits; custom profiles override fields on a base. Validation rejects a zero limit, an unknown gas schedule and gas_limit above 2^63-1, and rejects stack_words_per_frame, call_depth or memory_bytes above their hard ceilings unless an explicit allow_over_hard_cap override was requested and recorded in hard_cap_override and overridden_caps. The gas ceiling is never overridable. The profile record records the effective values and overrides.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/profile.rs",
+          "symbol": "Profile"
+        },
+        {
+          "file": "crates/milkybar-vm/src/profile.rs",
+          "symbol": "validate"
+        },
+        {
+          "file": "crates/milkybar-vm/src/profile.rs",
+          "symbol": "custom"
+        },
+        {
+          "file": "crates/milkybar-vm/src/profile.rs",
+          "symbol": "record"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "default_profile_matches_the_spec"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "researcher_profile_matches_the_spec"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "custom_overrides_are_recorded_against_their_base"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "hard_ceilings_refuse_without_the_recorded_override"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "hard_ceiling_override_is_recorded"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "gas_ceiling_is_never_overridable"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/profiles.rs",
+          "name": "zero_limits_are_refused"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-09",
+      "family": "VM",
+      "title": "Runtime stack, memory and call-depth limits",
+      "status": "covered",
+      "statement": "The runtime enforces the profile's per-frame stack limit and call depth (top-level counts as frame 1) and total live memory across frames, where each frame accounts for FRAME_OVERHEAD_BYTES + 32*stack_height + linear_memory_bytes + returndata_bytes. Push, call, return, memory growth, output and returndata copies check exact end offsets without 256-bit wrap and check combined post-operation live memory before committing. A would-be overflow traps StackOverflow, CallDepth or MemoryLimit with the pc and gas charged so far; it never partially grows memory and never becomes Revert. Zero-length memory and copy operations do not touch the memory limit.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "ensure_push"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "end_offset"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "plan_mem"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "live_mem"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "size_u64"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "total_live_memory_limit_across_frames"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "call_depth_limit"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "call_depth_of_one_forbids_any_call"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "linear_memory_limit"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "returning_an_output_larger_than_the_memory_cap"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "memory_limit_counts_the_destination_of_a_copy"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/limits.rs",
+          "name": "zero_length_operations_do_not_touch_the_memory_limit"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/invariants.rs",
+          "name": "call_checks_post_return_live_memory_not_only_the_current_state"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-VM-10",
+      "family": "VM",
+      "title": "Deterministic execution and defensive runtime traps",
+      "status": "covered",
+      "statement": "For fixed artifact bytes, entry, arguments, profile and gas schedule, execution is deterministic in outcome, output bytes, gas used and trap kind/pc; the VM has no ambient IO, host randomness or program-visible gas, memory is big-endian word-addressed and zero-initialized per frame, and arguments pass in order. The runtime still defensively traps unverified conditions that the verifier should reject, including stack overflow, invalid jump, invalid opcode, invalid call target and wrong-height RET.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "execute"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "step"
+        },
+        {
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "symbol": "Machine"
+        },
+        {
+          "file": "crates/milkybar-vm/src/verifier.rs",
+          "symbol": "verify"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/differential.rs",
+          "name": "randomized_programs_agree_with_the_reference_interpreter"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/differential.rs",
+          "name": "reference_interpreter_matches_hand_written_edges"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/differential.rs",
+          "name": "per_opcode_gas_matches_the_reference_interpreter"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-vm/tests/opcodes.rs",
+          "name": "arithmetic_bit_and_comparison_vectors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "name": "defensive_stack_overflow"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "name": "defensive_call_target_and_return"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-vm/src/vm.rs",
+          "name": "defensive_invalid_opcode_and_jump"
+        }
+      ],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-FN-01",
+      "family": "FN",
+      "title": "Fn declaration syntax and expansion pipeline",
+      "status": "covered",
+      "statement": "A protocol may declare protocol-scoped `fn NAME (param: Type, ...) -> Type { let* expr }` items. Only let bindings are accepted in a fn body; secret, public, nonce, reveal and assert tokens are parse errors, and the body must end with a result expression without a trailing semicolon. Parsing runs expansion before analyzer, runtime or attack. On success Proto.fns is empty and no call expression names a fn; on failure parse returns diagnostics and no partially expanded protocol escapes.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_str"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_fn_decl"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "expand"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "expands_basic_fn_with_lets_nested_calls_and_clears_fns"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "parser_parse_entrypoint_also_expands"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "rejects_forbidden_body_constructs"
+        }
+      ],
+      "docs": [
+        "design/phase3-s1-fn-macro.md"
+      ]
+    },
+    {
+      "id": "FSC-FN-02",
+      "family": "FN",
+      "title": "Fn and local name uniqueness and shadowing",
+      "status": "covered",
+      "statement": "Every fn name must be non-reserved, unique, and distinct from every group generator, role and step name. Parameter and local let names inside a fn must be non-reserved, distinct from each other without shadowing, and must not equal a generator or fn name. Protocol role bindings, knows targets and step role-block bindings must not shadow a fn name.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "expand"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "check_no_fn_shadowing_in_protocol"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "rejects_fn_shadowing_and_name_collisions"
+        }
+      ],
+      "docs": [
+        "design/phase3-s1-fn-macro.md"
+      ]
+    },
+    {
+      "id": "FSC-FN-03",
+      "family": "FN",
+      "title": "Fn body scope, purity and callee restrictions",
+      "status": "covered",
+      "statement": "Inside a fn body, bare names resolve only to parameters, earlier local lets or declared generators; free identifiers and qualified Role.var references are errors. String literals are allowed only as the non-empty tag of hash. The only allowed callees are declared fns, inv and hash: random and hash_scalar are rejected at declaration, inv requires one Scalar argument and rejects a literal zero, hash requires a non-empty string literal tag and at least one Scalar, Point or Bytes payload, and fn calls must match arity and types. Fn bodies are validated even when uncalled.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "check_fn_body"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "check_fn_expr"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "is_zero_literal"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "rejects_forbidden_body_constructs"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "type_mismatch_does_not_cascade_into_fn_body"
+        }
+      ],
+      "docs": [
+        "design/phase3-s1-fn-macro.md"
+      ]
+    },
+    {
+      "id": "FSC-FN-04",
+      "family": "FN",
+      "title": "Fn body static typing",
+      "status": "covered",
+      "statement": "Fn body expressions use only Scalar, Point, Bytes and Bool. Integer literals are Scalar and booleans Bool; unary minus requires Scalar or Point; + and - require both Scalar or both Point; * accepts Scalar*Scalar, Scalar*Point or Point*Scalar; == and != require matching types and yield Bool. Local annotations must match the inferred type, the final expression must match the declared return type, and a failed annotation or expression poisons its result without cascading spurious errors. Errors in any declared fn reject expansion even if the fn is never called.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "check_fn_body"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "check_fn_expr"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "rejects_forbidden_body_constructs"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "type_mismatch_does_not_cascade_into_fn_body"
+        }
+      ],
+      "docs": [
+        "design/phase3-s1-fn-macro.md"
+      ]
+    },
+    {
+      "id": "FSC-FN-05",
+      "family": "FN",
+      "title": "Acyclic call graph and expansion bounds",
+      "status": "covered",
+      "statement": "The fn call graph over declarations, local lets, results and call arguments must be acyclic; direct or mutual recursion is rejected naming the cycle. Expansion enforces MAX_EXPAND_DEPTH = 32 for call nesting and MAX_EXPAND_NODES = 8192 cumulative emitted AST nodes and hoisted bindings across the protocol, checked incrementally so a doubling chain fails without exponential work.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "check_acyclic"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "collect_fn_callees"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "bump_nodes"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "rejects_recursion_direct_and_mutual"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "enforces_node_and_depth_expansion_bounds"
+        }
+      ],
+      "docs": [
+        "design/phase3-s1-fn-macro.md"
+      ]
+    },
+    {
+      "id": "FSC-FN-06",
+      "family": "FN",
+      "title": "Call-by-value hygienic expansion",
+      "status": "covered",
+      "statement": "For a call f(a0, ..., an-1), arguments expand and evaluate once in left-to-right order, including unused parameters. Each parameter binds to a fresh protocol-wide $fn_N let with the parameter type annotation; body lets expand in order to fresh lets; the result expression binds to a fresh let with the declared return type; the call is replaced by that result identifier. All hoisted lets are inserted immediately before the enclosing role-level or step binding or step assert. Fresh $ names cannot be written in source, so expansion neither captures nor is captured; parameter annotation errors point at the argument span and body spans are preserved.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "expand_expr"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "fresh_name"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "expand_protocol"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "call_by_value_evaluates_argument_once_and_blocks_oracle_duplication"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "hygiene_prevents_caller_collision_and_capture"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "unused_parameter_is_still_evaluated_and_type_checked"
+        }
+      ],
+      "docs": [
+        "design/phase3-s1-fn-macro.md"
+      ]
+    },
+    {
+      "id": "FSC-FN-07",
+      "family": "FN",
+      "title": "Call-site positions, arity and forbidden arguments",
+      "status": "covered",
+      "statement": "Fn calls are accepted only inside role-level bindings, step role-block bindings and step asserts. Calls in verify blocks or goal never expressions are rejected with a help hint to bind the result in a step block first. A call with the wrong argument count is rejected at the call span. Bare random anywhere inside a fn argument is rejected, including nested arguments; hash_scalar inside a fn argument of a step assert is rejected because hoisting would change oracle programming, while hash_scalar in a binding argument is allowed and evaluated once.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "check_forbidden_in_fn_arg"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "reject_fn_calls_in"
+        },
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "expand_expr"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "rejects_random_in_fn_arg_and_hash_scalar_in_assert_fn_arg"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "rejects_fn_in_verify_and_goal_never"
+        }
+      ],
+      "docs": [
+        "design/phase3-s1-fn-macro.md"
+      ]
+    },
+    {
+      "id": "FSC-FN-08",
+      "family": "FN",
+      "title": "Expansion interaction with analyzer labels and attack semantics",
+      "status": "covered",
+      "statement": "Because expansion emits BindingKind::Let only and runs before analysis, labels and nonce flows carry through unchanged: a secret cannot be laundered to public through a fn, nonce aliases remain affine/direct-nonce tracked, and hash blinding through a fn uses the originating nonce binding. The analyzer looks through $fn_* expansion bindings for alias roots, literal inv(0), assert warning suppression and committed-secret roots; expanded protocols match their hand-expanded forms in cited diagnostics and attack verdicts. This is a description of the implemented interactions and cited tests, not a preservation proof (BND-06).",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "expand"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "is_expansion_binding"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "expansion_alias_root"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "is_zero_literal_through_expansion"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "collect_secret_binding_ids"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "labels_no_secret_laundering_and_nonce_hygiene_preserved"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "nonce_through_fn_into_hash_rejected_as_nonce_reuse_like_hand_expansion"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "inv_zero_through_fn_param_rejected_like_hand_expansion"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "fn_calls_inside_assert_match_hand_expansion_diagnostics"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "hash_committed_secret_roots_match_hand_expansion"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "named_macro_results_match_hand_expansion_in_commit_tracking"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "schnorr_with_fn_holds_in_attack_engine"
+        }
+      ],
+      "docs": [
+        "design/phase3-s1-fn-macro.md"
+      ]
+    },
+    {
+      "id": "FSC-LOW-01",
+      "family": "LOW",
+      "title": "Supported slice and reachable-graph validation",
+      "status": "covered",
+      "statement": "lower_program(program, entry, profile) resolves entry, walks only the transitive call graph and reports every unsupported reachable construct with a source span before emitting bytecode; unused functions and test blocks are ignored. The slice accepts scalar parameters and results of u8..u256 or bool (result may be ()), direct calls, scalar locals, assignment, return, assert, if/else, blocks, bounded for loops, fixed-size arrays of scalars with literals, repeats, whole-array copies, indexed reads/writes and len, scalar constants and unsigned integer operators/casts/comparisons. It rejects aggregate parameters/results, bytes, structs, slices, aggregate constants, nested aggregate arrays, unit-valued calls outside statement or unit-return positions, unknown entries/functions/constants and layouts above MAX_LAYOUT_WORDS.",
+      "code": [
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "lower_program"
+        },
+        {
+          "file": "crates/milkybar-lower/src/validate.rs",
+          "symbol": "reachable_functions"
+        },
+        {
+          "file": "crates/milkybar-lower/src/validate.rs",
+          "symbol": "check_expr"
+        },
+        {
+          "file": "crates/milkybar-lower/src/validate.rs",
+          "symbol": "check_stmt"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "unreachable_function_and_test_block_are_ignored"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "missing_entry_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "array_parameter_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "aggregate_equality_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "unit_call_in_operand_position_is_rejected_before_emission"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "layout_overflow_is_rejected_without_panicking"
+        }
+      ],
+      "docs": [
+        "crates/milkybar-lower/README.md",
+        "design/lang-subset.md"
+      ]
+    },
+    {
+      "id": "FSC-LOW-02",
+      "family": "LOW",
+      "title": "Width-typed scalar operations, masking, casts and ordering",
+      "status": "covered",
+      "statement": "All scalars are 256-bit VM words; every narrower unsigned result is masked to its width with PUSH + AND while u256 is unmasked. Casts mask to the target width. Division and remainder use the VM's total DIV/MOD semantics with no emitted zero-divisor branch. Comparisons use unsigned LT/GT/EQ on masked values. && and || lower with JUMPI to short-circuit the right operand. Operands, call arguments, array literal elements and repeat elements are evaluated left-to-right, with a repeat element evaluated once, matching the interpreter.",
+      "code": [
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "eval_binary"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "mask"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "eval_expr"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "lower_call"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "mix_u64_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "narrow_u8_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "divmix_u32_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "cast_and_u128_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "comparison_and_mutable_local_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "bool_short_circuit_and_not_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "calls_and_argument_order_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "u256_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/arrays.rs",
+          "name": "evaluation_order_and_repeat_once_differential"
+        }
+      ],
+      "docs": [
+        "crates/milkybar-lower/README.md",
+        "design/lang-subset.md"
+      ]
+    },
+    {
+      "id": "FSC-LOW-03",
+      "family": "LOW",
+      "title": "Assert lowers to tagged REVERT and rejection propagation",
+      "status": "covered",
+      "statement": "A source assert evaluates its condition and on false executes REVERT with a 32-byte big-endian rejection tag, never TRAP. Tags start at 1 and are assigned deterministically per source assert site, recorded in Lowered::rejection_tags with the function name and span, and decoded by rejection_tag. A callee REVERT is re-raised byte-for-byte unchanged by its caller through RETURNDATASIZE, RETURNDATACOPY and REVERT; sticky traps are never converted.",
+      "code": [
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "lower_stmt"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "lower_call"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "revert_with_returndata"
+        },
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "rejection_tag"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "assert_tags_and_propagation_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "assert_tags_have_source_map_entries"
+        }
+      ],
+      "docs": [
+        "crates/milkybar-lower/README.md",
+        "design/lang-subset.md"
+      ]
+    },
+    {
+      "id": "FSC-LOW-04",
+      "family": "LOW",
+      "title": "Scalar-array layout, value semantics and bounds traps",
+      "status": "covered",
+      "statement": "A fixed-size scalar array local or temporary reserves N consecutive 32-byte words in its frame layout, one word per scalar element; allocation rejects a layout above MAX_LAYOUT_WORDS with LayoutTooLarge before any artifact is returned. Array literals evaluate elements left to right and store them; repeats evaluate the element once (including length 0) and fill the remaining words with a runtime loop so code size does not grow with N; whole-array reads, assignments and returns copy words rather than aliasing. Indexed reads/writes compare the index with the static length using unsigned LT before memory access; out-of-bounds executes TRAP with reason TRAP_INDEX_OUT_OF_BOUNDS (2), which is sticky and never a REVERT, at the index-expression span. len evaluates its target and returns the static word count.",
+      "code": [
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "alloc_words"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "bounds_check_read"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "bounds_check_write"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "copy_words"
+        },
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "TRAP_INDEX_OUT_OF_BOUNDS"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/arrays.rs",
+          "name": "construction_read_and_len_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/arrays.rs",
+          "name": "copy_and_value_semantics_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/arrays.rs",
+          "name": "bounds_traps_map_to_the_source_site"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/arrays.rs",
+          "name": "len_of_array_expressions_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/arrays.rs",
+          "name": "literal_index_shadowing_and_loop_local_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/arrays.rs",
+          "name": "arrays_in_callees_and_nested_loops_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "array_bounds_trap_resolves_to_the_index_span"
+        }
+      ],
+      "docs": [
+        "crates/milkybar-lower/README.md",
+        "design/lang-subset.md"
+      ]
+    },
+    {
+      "id": "FSC-LOW-05",
+      "family": "LOW",
+      "title": "Structured control flow and bounded loops",
+      "status": "covered",
+      "statement": "if/else and nested blocks lower to static labels and JUMPI inside the function region, with diverging branches tracked so no path falls off the function. A bounded for loop evaluates its start and end expressions once into frame slots, checks counter < bound with unsigned LT and exits to a done label, declares the loop variable in the body scope, keeps the body's block scoping, increments with masking at the loop type after a falling-through body, and skips the increment when the body diverges. The function epilogue returns via RET and a non-unit function with no reachable return is an internal lowering error.",
+      "code": [
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "lower_if"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "lower_for"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "lower_function"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "bounded_loop_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "control_flow_shapes_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "unit_call_positions_are_preserved"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "unit_entry_differential"
+        }
+      ],
+      "docs": [
+        "crates/milkybar-lower/README.md",
+        "design/lang-subset.md"
+      ]
+    },
+    {
+      "id": "FSC-LOW-06",
+      "family": "LOW",
+      "title": "Entry wrapper, function table and verified artifact output",
+      "status": "covered",
+      "statement": "The VM table lists reachable source functions in source order followed by one synthetic wrapper at Lowered::entry with nrets == 0; source_entry is the selected source function's VM index. The wrapper takes the entry parameters, CALLs the source entry, re-emits a callee REVERT unchanged through its returndata, and on success returns the single scalar result as one 32-byte big-endian word via MSTORE/RETURN or STOP for unit. Lowering builds through the VM assembler and verify with top_entry = Some(wrapper), returning the exact verified artifact bytes in Lowered::bytes; a profile too small for the generated stack fails verification and is returned as a LowerError.",
+      "code": [
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "lower_wrapper"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "lower"
+        },
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "Lowered"
+        },
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "LoweredFunction"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "wrapper_is_the_zero_result_entry"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "functions_cover_the_vm_table_in_order"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "exposed_bytes_are_the_verified_artifact"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "a_profile_below_the_generated_stack_fails_verification"
+        }
+      ],
+      "docs": [
+        "crates/milkybar-lower/README.md",
+        "design/lang-subset.md"
+      ]
+    },
+    {
+      "id": "FSC-LOW-07",
+      "family": "LOW",
+      "title": "Deterministic emission and source map",
+      "status": "covered",
+      "statement": "For the same IR, entry and profile, lowering produces identical bytes, artifact hash, rejection tags and source map. Lowered::source_map records function and statement starts, call and repeat sites, and every bounds TRAP pc as (function, pc, span), sorted by function and pc and checked to lie inside the corresponding VM function region; its function index indexes Lowered::functions. span_at(pc) resolves a pc to the recorded or nearest preceding entry in the same function, so a bounds trap resolves exactly to its index span. Lowered::rejection_tags maps unique tags to function names and spans in deterministic assignment order.",
+      "code": [
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "record"
+        },
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "span_at"
+        },
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "SourcePos"
+        },
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "RejectTag"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "lowering_is_deterministic"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "array_lowering_is_deterministic"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "source_map_entries_are_sorted_and_inside_their_regions"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/artifact.rs",
+          "name": "array_bounds_trap_resolves_to_the_index_span"
+        }
+      ],
+      "docs": [
+        "crates/milkybar-lower/README.md",
+        "design/lang-subset.md"
+      ]
+    },
+    {
       "id": "FSC-BND-01",
       "family": "BND",
       "title": "Symbolic closure and attack search",
@@ -1422,9 +2837,9 @@
     {
       "id": "FSC-BND-03",
       "family": "BND",
-      "title": "Resource exhaustion and VM limits",
+      "title": "Opcode table, gas constants and ISA evolution",
       "status": "boundary",
-      "statement": "This specification does not formalize gas, traps, memory or stack profiles, or the vm-isa-1 execution machine. The VM is a separate reference implementation and its normative text is design/vm-isa-spec.md; it is not wired into the attack or verdict path.",
+      "statement": "The per-opcode arithmetic and bit-level semantics, instruction encodings, full numeric gas table and any future ISA revision remain normative in design/vm-isa-spec.md and are not reproduced rule by rule here; FSC-VM-01..10 cover the implemented verifier, execution, outcome, gas-formula and profile rules. Certificate replay, paged admission and operational aborts are outside this fragment. On the baseline the VM is not wired into the attack or verdict path, so the VM outcome-class mapping is a crate contract and not a claim about existing attack verdicts.",
       "code": [
         {
           "file": "crates/milkybar-vm/src/profile.rs",
@@ -1478,9 +2893,9 @@
     {
       "id": "FSC-BND-06",
       "family": "BND",
-      "title": "fn macro expansion",
+      "title": "fn expansion preservation proof",
       "status": "boundary",
-      "statement": "Protocol-scoped fn macros are expanded by a pre-pass before checking or execution. This specification starts from the expanded AST and does not formalize substitution, hygiene, capture avoidance, recursion rejection or expansion bounds.",
+      "statement": "FSC-FN-01..08 describe the implemented syntax, validation, hygiene, call-by-value expansion and cited interactions of protocol-scoped fn macros. This document does not prove that expansion preserves analyzer labels, nonce states or attack semantics for all programs, and does not formalize parser internals beyond the accepted grammar and rejected body constructs.",
       "code": [
         {
           "file": "crates/milkybar-core/src/expand.rs",
@@ -1497,7 +2912,7 @@
       "family": "BND",
       "title": "Diagnostic prose, printed wording and ISA",
       "status": "boundary",
-      "statement": "Diagnostic messages, note text and printed verdict wording are implementation output, not semantics. The vm-isa-1 instruction set, gas schedule and artifact format are owned by design/vm-isa-spec.md. No rule here changes either.",
+      "statement": "Diagnostic messages, note text and printed verdict wording are implementation output, not semantics. The vm-isa-1 instruction set, gas schedule values and artifact format are owned by design/vm-isa-spec.md. No rule here changes either.",
       "code": [
         {
           "file": "crates/milkybar-core/src/span.rs",
@@ -1507,6 +2922,24 @@
       "tests": [],
       "docs": [
         "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-BND-08",
+      "family": "BND",
+      "title": "Lowering outside the scalar/local-array slice",
+      "status": "boundary",
+      "statement": "FSC-LOW-01..07 cover the merged scalar and local-array lowering slice and its cited differential tests. This document does not formalize aggregate ABIs, bytes, structs, slices, arrays of aggregates, test drivers, a manifest or CLI surface, a compiled cost model, or the Keccak path; it also does not prove compiled/interpreter equivalence beyond the cited differential tests. Compiled gas and memory are deterministic but are not a replacement for the interpreter as semantic oracle.",
+      "code": [
+        {
+          "file": "crates/milkybar-lower/src/lib.rs",
+          "symbol": "Lowered"
+        }
+      ],
+      "tests": [],
+      "docs": [
+        "crates/milkybar-lower/README.md",
+        "design/lang-subset.md"
       ]
     }
   ],

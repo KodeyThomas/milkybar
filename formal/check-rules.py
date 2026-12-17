@@ -22,11 +22,11 @@ REGISTRY = os.path.join(FORMAL, "rules.json")
 
 VERSION_RE = re.compile(r"^fsc-(\d+)\.(\d+)\.(\d+)$")
 VERSION_FIND_RE = re.compile(r"fsc-\d+\.\d+\.\d+")
-ID_RE = re.compile(r"^FSC-(SYN|WF|TYP|SEC|CM|VER|BND)-(\d{2})$")
-ID_FIND_RE = re.compile(r"FSC-(?:SYN|WF|TYP|SEC|CM|VER|BND)-\d{2}")
+ID_RE = re.compile(r"^FSC-(SYN|WF|TYP|SEC|CM|VER|VM|FN|LOW|BND)-(\d{2})$")
+ID_FIND_RE = re.compile(r"FSC-(?:SYN|WF|TYP|SEC|CM|VER|VM|FN|LOW|BND)-\d{2}")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
-FAMILIES = ["SYN", "WF", "TYP", "SEC", "CM", "VER", "BND"]
+FAMILIES = ["SYN", "WF", "TYP", "SEC", "CM", "VER", "VM", "FN", "LOW", "BND"]
 STATUSES = {"covered", "traced", "boundary", "retired"}
 
 errors = []
@@ -93,7 +93,7 @@ def check_tests(rule_id, anchors):
         kind = anchor.get("kind")
         path = anchor.get("file")
         name = anchor.get("name")
-        if kind not in {"unit", "script"}:
+        if kind not in {"unit", "integration", "script"}:
             fail("%s: unknown test kind %r" % (rule_id, kind))
             continue
         check_paths([path], rule_id, "test")
