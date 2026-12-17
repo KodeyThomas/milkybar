@@ -1,0 +1,53 @@
+(* Cross-check of examples/corpus/replay_fiat_shamir.mb in ProVerif 2.05.
+   One-generator group; Fiat-Shamir authentication c=hs(X,R), s=k+c*x.
+   Unbounded replication models the declared 2 sessions. Secrecy is faithful.
+   Soundness is the non-injective acceptance-authentication proxy (replayed
+   honest transcripts are accepted). Agreement is injective agreement; replay
+   of one honest transcript into two verifier sessions breaks it. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+fun hs_auth(point, point): scalar.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b)).
+
+free ch:channel.
+
+event ProverRun(point, point, scalar).
+event VerifierAccept(point, point, scalar).
+
+query secret x.
+query Xq:point, Rq:point, sq:scalar;
+  event(VerifierAccept(Xq, Rq, sq)) ==> event(ProverRun(Xq, Rq, sq)).
+query Xq:point, Rq:point, sq:scalar;
+  inj-event(VerifierAccept(Xq, Rq, sq)) ==> inj-event(ProverRun(Xq, Rq, sq)).
+
+process
+  new x:scalar;
+  let X = p_scale(x, gen) in
+  out(ch, X);
+  (
+    ! (
+      new k:scalar;
+      let R = p_scale(k, gen) in
+      let c = hs_auth(X, R) in
+      let s = s_add(k, s_mul(c, x)) in
+      event ProverRun(X, R, s);
+      out(ch, (R, s))
+    )
+  |
+    ! (
+      in(ch, (Rv:point, sv:scalar));
+      if p_scale(sv, gen) = p_add(Rv, p_scale(hs_auth(X, Rv), X)) then
+        event VerifierAccept(X, Rv, sv)
+      else
+        0
+    )
+  )

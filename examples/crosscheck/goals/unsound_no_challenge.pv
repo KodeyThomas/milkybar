@@ -1,0 +1,44 @@
+(* Cross-check of examples/goals/unsound_no_challenge.mb in ProVerif 2.05.
+   One-generator group with p_sub and p_add cancellation. Soundness is modelled
+   by the acceptance-authentication proxy only (not knowledge extraction); the
+   attacker can forge R = s*G - 7*X with arbitrary s and no Prover run. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+fun seven(): scalar.
+fun p_sub(point, point): point.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b));
+      forall P:point, Q:point; p_add(p_sub(P,Q), Q) = P.
+
+free ch:channel.
+
+event ProverRun(point, scalar).
+event VerifierAccept(point, scalar).
+
+query Rq:point, sq:scalar;
+  event(VerifierAccept(Rq, sq)) ==> event(ProverRun(Rq, sq)).
+
+process
+  new x:scalar;
+  let X = p_scale(x, gen) in
+  out(ch, X);
+  (
+    new k:scalar;
+    let R = p_scale(k, gen) in
+    let s = s_add(k, s_mul(seven(), x)) in
+    event ProverRun(R, s);
+    out(ch, (R, s))
+  |
+    in(ch, (Rv:point, sv:scalar));
+    if p_scale(sv, gen) = p_add(Rv, p_scale(seven(), X)) then
+      event VerifierAccept(Rv, sv)
+    else 0
+  )

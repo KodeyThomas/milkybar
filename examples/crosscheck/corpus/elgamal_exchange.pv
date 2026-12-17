@@ -1,0 +1,61 @@
+(* Cross-check of examples/corpus/elgamal_exchange.mb in ProVerif 2.05.
+   One-generator algebraic group. Bob's subtraction assertion
+   C2 - b*C1 == M is written in the equivalent positive form
+   C2 == M + b*C1, which avoids scalar negation cancellation and is equivalent
+   over the group. s_mul commutativity makes the honest check hold.
+   Exposes public M,B as Milkybar public role variables.
+   Faithfulness: secrecy goals and injective agreement faithful in the model;
+   the simpler attacker ciphertext (C1'=0, C2'=M) uses the point-zero rules and
+   is a valid Dolev-Yao/group substitution. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+const pt_zero: point.
+fun p_sub(point, point): point.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a));
+      forall s:scalar; p_scale(s, pt_zero) = pt_zero.
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b));
+      forall a:scalar; p_add(pt(a), pt_zero) = pt(a);
+      forall a:scalar; p_add(pt_zero, pt(a)) = pt(a);
+      p_add(pt_zero, pt_zero) = pt_zero;
+      forall P:point, Q:point; p_add(p_sub(P,Q), Q) = P.
+
+equation forall x:scalar, y:scalar; s_mul(x,y) = s_mul(y,x).
+
+free ch:channel.
+
+event AliceRun(point, point, point).
+event BobAccept(point, point, point).
+
+query secret m.
+query secret r.
+query secret b.
+query Mq:point, C1q:point, C2q:point;
+  inj-event(BobAccept(Mq, C1q, C2q)) ==> inj-event(AliceRun(Mq, C1q, C2q)).
+
+process
+  new m:scalar;
+  new r:scalar;
+  new b:scalar;
+  let M = p_scale(m, gen) in
+  let B = p_scale(b, gen) in
+  out(ch, (M, B));
+  (
+    let C1 = p_scale(r, gen) in
+    let C2 = p_add(M, p_scale(r, B)) in
+    event AliceRun(M, C1, C2);
+    out(ch, (C1, C2))
+  |
+    in(ch, (C1v:point, C2v:point));
+    if C2v = p_add(M, p_scale(b, C1v)) then
+      event BobAccept(M, C1v, C2v)
+    else
+      0
+  )

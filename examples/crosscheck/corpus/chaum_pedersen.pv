@@ -1,0 +1,67 @@
+(* Cross-check of examples/corpus/chaum_pedersen.mb in ProVerif 2.05.
+   Algebraic-group model: two independent generators G,H represented by separate
+   opaque constructors ptG/ptH and destructor group operations.
+   Modelling gap: ProVerif cannot express associativity/distributivity of scalar
+   addition and multiplication. The malleability attack (R1+G,R2+H,s+1) needs AC;
+   the agreement query below is therefore expected to HOLDS in this weakened model
+   and is marked as a modelling gap, not as a ProVerif verdict on Milkybar.
+   Soundness is only a proxy: non-injective acceptance-authentication
+   (VerifierAccept ==> ProverRun), not knowledge extraction/rewinding. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun ptG(scalar): point.
+fun ptH(scalar): point.
+const genG: point.
+const genH: point.
+
+reduc forall s:scalar; p_scaleG(s, genG) = ptG(s);
+      forall c:scalar, a:scalar; p_scaleG(c, ptG(a)) = ptG(s_mul(c,a)).
+reduc forall s:scalar; p_scaleH(s, genH) = ptH(s);
+      forall c:scalar, a:scalar; p_scaleH(c, ptH(a)) = ptH(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_addG(ptG(a), ptG(b)) = ptG(s_add(a,b)).
+reduc forall a:scalar, b:scalar; p_addH(ptH(a), ptH(b)) = ptH(s_add(a,b)).
+
+free ch:channel.
+
+event ProverRun(point, point, point, point, scalar, scalar).
+event VerifierAccept(point, point, point, point, scalar, scalar).
+
+query secret x.
+query Xq:point, Yq:point, R1q:point, R2q:point, cq:scalar, sq:scalar;
+  event(VerifierAccept(Xq,Yq,R1q,R2q,cq,sq)) ==>
+  event(ProverRun(Xq,Yq,R1q,R2q,cq,sq)).
+query Xq:point, Yq:point, R1q:point, R2q:point, cq:scalar, sq:scalar;
+  inj-event(VerifierAccept(Xq,Yq,R1q,R2q,cq,sq)) ==>
+  inj-event(ProverRun(Xq,Yq,R1q,R2q,cq,sq)).
+
+process
+  new x:scalar;
+  let X = p_scaleG(x, genG) in
+  let Y = p_scaleH(x, genH) in
+  out(ch, (X, Y));
+  (
+    new k:scalar;
+    let R1 = p_scaleG(k, genG) in
+    let R2 = p_scaleH(k, genH) in
+    out(ch, (R1, R2));
+    in(ch, cv:scalar);
+    let s = s_add(k, s_mul(cv, x)) in
+    event ProverRun(X, Y, R1, R2, cv, s);
+    out(ch, s)
+  |
+    in(ch, (R1v:point, R2v:point));
+    new c:scalar;
+    out(ch, c);
+    in(ch, sv:scalar);
+    if p_scaleG(sv, genG) = p_addG(R1v, p_scaleG(c, X)) then
+      if p_scaleH(sv, genH) = p_addH(R2v, p_scaleH(c, Y)) then
+        event VerifierAccept(X, Y, R1v, R2v, c, sv)
+      else
+        0
+    else
+      0
+  )

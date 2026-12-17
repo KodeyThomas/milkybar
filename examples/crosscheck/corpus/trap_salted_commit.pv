@@ -1,0 +1,18 @@
+(* Cross-check of examples/corpus/trap_salted_commit.mb in ProVerif 2.05.
+   Pure Dolev-Yao hash model; salted commitment is an opaque hash constructor. *)
+type scalar.
+type bytes.
+fun zero(): scalar.
+fun one(): scalar.
+fun h_salted(scalar, scalar): bytes.
+
+free ch:channel.
+
+query secret chval.
+query secret salt.
+
+process
+  new chval:scalar;
+  new salt:scalar;
+  let com = h_salted(chval, salt) in
+  out(ch, com)

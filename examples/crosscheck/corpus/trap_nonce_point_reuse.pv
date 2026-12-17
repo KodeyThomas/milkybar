@@ -1,0 +1,24 @@
+(* Cross-check of examples/corpus/trap_nonce_point_reuse.mb in ProVerif 2.05.
+   One-generator model; two point encodings R1=R2=k*G carry no scalar; secrecy
+   of k is faithful. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+
+free ch:channel.
+
+query secret k.
+
+process
+  new k:scalar;
+  let R1 = p_scale(k, gen) in
+  let R2 = p_scale(k, gen) in
+  out(ch, (R1, R2))
