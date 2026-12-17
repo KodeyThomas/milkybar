@@ -32,8 +32,22 @@ single-prover/disjunctive soundness), respectively.
 ## P0 false-HOLDS findings (top priority, all rounds)
 
 A Milkybar HOLDS on a ground-truth-ATTACK protocol is a P0 false-HOLDS finding. There
-are **10** in the 44-protocol corpus: 6 from round 1 and 4 new in round 2 (all four new
-P0s are class (b) engine bugs).
+are **11** known in the corpus: 6 from round 1, 4 in round 2, and 1 in round 3
+(`prod3_leak.mb`, found reviewing the default-deny design — KOD-52). Every round-2 and
+round-3 P0 is a class (b) engine bug. Entries are marked **[FIXED]** with the change
+that fixed them; the count in each round's prose is the count at that round's time.
+
+Round 3 (new, found reviewing the default-deny design — KOD-52):
+
+0. **`prod3_leak.mb` — secrecy `Alice.s` — HOLDS, ground truth ATTACK.** The attacker
+   observes `r1 = u1*u2`, `r2 = u3*u4`, `r3 = u5*u6` and computes
+   `s = u1*u2*u3*u4*u5*u6 = r1*r2*r3`. The scalar closure forms one round of pairwise
+   products over the observed rows, so it holds `r1*r2` but never `r1*r2*r3`; the
+   degree-6 target is missing from the span and the goal is reported underivable.
+   Nothing is truncated, so no cut note fires and the verdict is `HOLDS` with
+   "(exhaustive)". Class **(b) engine bug**. It also falsifies any "single generator
+   and no hashes implies the closure is the complete attacker" completeness claim;
+   `design/false-holds-root-causes.md` §3.1 bounds the fragment by degree instead.
 
 Round 2 (new):
 

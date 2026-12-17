@@ -1,0 +1,42 @@
+// Ground truth (derived by hand):
+//   Six secret scalars u1..u6; three revealed pairwise products
+//   r1 = u1*u2, r2 = u3*u4, r3 = u5*u6; the secret is their total product
+//   s = u1*u2*u3*u4*u5*u6.
+//   Expected verdict — secrecy Alice.s: ATTACK. The attacker observes r1, r2, r3 and
+//     multiplies them: s = r1*r2*r3. This is a single-generator protocol with no hash,
+//     inverse or Bytes value anywhere, so nothing masks the product.
+//   Engine behaviour on main: HOLDS ("no attack found within bounds", exhaustive, no
+//     cut note). The attacker's scalar closure forms one round of pairwise products
+//     over the observed rows, so it contains r1*r2 (degree 4 in u1..u4) but never
+//     r1*r2*r3 (degree 6), and s's degree-6 monomial is missing from the span. The
+//     goal is therefore declared underivable while a three-multiplication derivation
+//     exists.
+//   Classification: class (b) engine bug — a P0 false HOLDS found while reviewing the
+//     default-deny design (KOD-52). It also falsifies a "single generator + no hash =>
+//     the closure is the complete attacker" completeness claim; the secrecy fragment
+//     must bound the degree instead (see design/false-holds-root-causes.md §3.1).
+// Expected milkybar on current main: check accepts; secrecy HOLDS (ground truth ATTACK).
+protocol Prod3Leak {
+    group G = Ristretto255;
+
+    role Alice {
+        secret u1 = random(Scalar);
+        secret u2 = random(Scalar);
+        secret u3 = random(Scalar);
+        secret u4 = random(Scalar);
+        secret u5 = random(Scalar);
+        secret u6 = random(Scalar);
+        secret s = u1 * u2 * u3 * u4 * u5 * u6;
+        let r1 = u1 * u2;
+        let r2 = u3 * u4;
+        let r3 = u5 * u6;
+    }
+
+    role Bob {}
+
+    step leak {
+        reveal Alice -> Bob: r1, r2, r3;
+    }
+
+    goal secrecy Alice.s;
+}

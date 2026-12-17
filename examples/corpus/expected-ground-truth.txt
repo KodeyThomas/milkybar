@@ -237,3 +237,11 @@ blind_otp_secure.mb | check | accept
 blind_otp_secure.mb | run | pass
 blind_otp_secure.mb | attack | secrecy Alice.x | HOLDS
 blind_otp_secure.mb | attack | secrecy Alice.r | HOLDS
+
+# --- Round 3 (KOD-52, found reviewing the default-deny design) ---
+# Ground truth class (b) engine bug: the attacker's scalar closure never composes
+# three observed rows, so a degree-6 product target stays "underivable".
+
+prod3_leak.mb | check | accept
+prod3_leak.mb | run | pass
+prod3_leak.mb | attack | secrecy Alice.s | ATTACK
