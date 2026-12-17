@@ -237,14 +237,14 @@ protocol NoChallenge {
 ```text expected command="attack examples/goals/unsound_no_challenge.mb" exit="1"
 protocol NoChallenge
   line 27: soundness Verifier accepts => knows Prover.x  ATTACK
-      no extractor: two accepting transcripts that share Prover's nonces but differ in its challenge do not determine Prover.x
-        session 0 [prove] Prover -> Verifier: R  <honest>
-        session 0 [prove] Prover -> Verifier: s  <honest>
-        session 1 [prove] Prover -> Verifier: R  <honest>
-        session 1 [prove] Prover -> Verifier: s  <honest>
+      the challenge is known before the commitment, so a forger makes Verifier accept without knowing Prover.x (confirmed against concrete values)
+        attacker derivation: s' = 0
+        attacker derivation: R' = -7*X
+        session 0 [prove] Prover -> Verifier: R  <DERIVED R' = -7*X>
+        session 0 [prove] Prover -> Verifier: s  <ATTACKER-CHOSEN zero/identity>
 ```
 
-Why: rewinding the prover with the same nonce and trying to change the challenge produces no new equation, because there is no challenge or hash call to reprogram. The two accepting transcripts do not determine `x`, so no extractor exists (`no extractor: two accepting transcripts that share Prover's nonces but differ in its challenge do not determine Prover.x`). The trace lists both sessions honestly — same `R` and `s` — showing that repetition alone gives the attacker no new linear equation.
+Why: the response is `s = k + 7*x`, so the challenge is the constant `7` — known before the commitment is sent. A forger answers with `s' = 0` and `R' = -7*X`, and the verifier's own equation `s*G == R + 7*X` holds without any witness. The gate reads the constant challenge and declines to run the extractor, because a constant challenge is not a challenge at all.
 
 ## Disjunctive soundness stays a stated limit
 

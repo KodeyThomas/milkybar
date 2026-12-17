@@ -245,3 +245,12 @@ blind_otp_secure.mb | attack | secrecy Alice.r | HOLDS
 
 fs_challenge_binds_decoy.mb | check | accept
 fs_challenge_binds_decoy.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_wrapped_challenge.mb | check | accept
+weak_fs_wrapped_challenge.mb | run | pass
+weak_fs_wrapped_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_alias_challenge.mb | check | accept
+weak_fs_alias_challenge.mb | run | pass
+weak_fs_alias_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+vacuous_verify_tautology.mb | check | accept
+vacuous_verify_tautology.mb | run | pass
+vacuous_verify_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
