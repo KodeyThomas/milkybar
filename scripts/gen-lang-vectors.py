@@ -822,11 +822,10 @@ def tier_a_ed_torsion_tests(tamper):
     t2, t4, t8 = ed_torsion_points()
     tests = []
     # Subgroup/torsion criterion (conformance-tiers.md Section 2 A.1.3 and
-    # North Star Section 2.1): with cofactor h = 8, canonical decode must
-    # reject pure torsion candidates whose order divides h and mixed P+T
-    # candidates. The current ed25519.mb accepts full-curve canonical points
-    # by documented policy, so these assertions are expected to fail until
-    # that policy is changed; they must not be softened to acceptance.
+    # North Star Section 2.1): with cofactor h = 8, strict canonical decode
+    # (`decode_strict` in ed25519.mb) must reject pure torsion candidates whose
+    # order divides h and mixed P+T candidates. The arithmetic `decode` keeps
+    # accepting full-curve canonical points for the existing vector suite.
     for idx, (label, tpt) in enumerate([
         ("order-2", t2), ("order-4", t4), ("order-8", t8),
     ]):
@@ -834,10 +833,10 @@ def tier_a_ed_torsion_tests(tamper):
             raise GenError("--tamper needs a non-rejection vector")
         enc = ed_enc(tpt)
         body = [
-            "let d = decode(%s);" % bytes_lit(enc),
+            "let d = decode_strict(%s);" % bytes_lit(enc),
             "assert(d.ok == false);",
         ]
-        tests.append(("pure torsion %s rejected by decode" % label, body))
+        tests.append(("pure torsion %s rejected by decode_strict" % label, body))
 
     # Mixed point P+T with P in the prime-order subgroup.
     if tamper == 3:
@@ -851,10 +850,10 @@ def tier_a_ed_torsion_tests(tamper):
         mixed = ed_add(p2, t8)
     enc_m = ed_enc(mixed)
     body = [
-        "let d = decode(%s);" % bytes_lit(enc_m),
+        "let d = decode_strict(%s);" % bytes_lit(enc_m),
         "assert(d.ok == false);",
     ]
-    tests.append(("mixed P+T rejected by decode", body))
+    tests.append(("mixed P+T rejected by decode_strict", body))
 
     # Prime-order point: q*decode(b) == identity for an accepted decode.
     # L & 7 == 5 is L mod 8, and gcd(8, 5) = 1, i.e. gcd(q, h) = 1 for h = 8;
@@ -865,13 +864,13 @@ def tier_a_ed_torsion_tests(tamper):
     want_rt = flip(enc_p) if tamper == 4 else enc_p
     body = [
         "assert((L & 7u256) == 5u256);",
-        "let d = decode(%s);" % bytes_lit(enc_p),
+        "let d = decode_strict(%s);" % bytes_lit(enc_p),
         "assert(d.ok);",
         "assert(eq32(encode(d.p), %s));" % bytes_lit(want_rt),
         "let qP = emul(%s, d.p);" % u256_lit(ED_L),
         "assert(eq32(encode(qP), %s));" % bytes_lit(TIER_A_ED_ID_ENC),
     ]
-    tests.append(("gcd(q,h)=1 and prime-order decode: q*decode(b)=identity", body))
+    tests.append(("gcd(q,h)=1 and prime-order decode_strict: q*decode(b)=identity", body))
     return tests
 
 

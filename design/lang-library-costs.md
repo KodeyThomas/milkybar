@@ -10,11 +10,12 @@ Everything here is evidence over the four generated differential suites in
 the opt-in pinned public hash suites (`--public`), and single-operation probes
 on one machine. That is **partial coverage of
 [`conformance-tiers.md`](conformance-tiers.md)**: `tier_b` is incomplete even
-when both opt-ins run, and `tier_a` currently remains incomplete because the
-Ed25519 torsion/cofactor rejection obligation fails against the library's
-declared full-curve decode policy; signature schemes are not implemented.
-§2.1 states exactly what is missing. Nothing here proves a library body, and
-no number here is a bound on a compiled backend.
+when both opt-ins run; `tier_a` can be complete with `--tier-a` because
+`ed25519.mb` provides the strict `decode_strict` entry used by the torsion
+obligation while arithmetic `decode` keeps its full-curve policy; signature
+schemes are not implemented. §2.1 states exactly what is missing. Nothing
+here proves a library body, and no number here is a bound on a compiled
+backend.
 
 ## 1. What was built
 
@@ -46,7 +47,7 @@ Run on 2026-12-17 with `target/release/milkybar` (Apple M5 Pro, arm64, macOS
 | `secp256k1_arith` | 115 | 115 passed, 0 failed | 33,246,949 | `7ff3c4cc41fc` |
 | `ed25519_arith` | 109 | 109 passed, 0 failed | 87,092,056 | `2c279748696a` |
 
-496 vectors, 0 mismatches, 0 aborted, wall clock about 4.5 s (suites run
+496 vectors, 0 mismatches, 0 aborted, wall clock about 4.6 s (suites run
 concurrently). The runner prints the manifest hash
 (`569ab91f5849b8b553a722c4e58570973bcab662b4eaf2ae49760cc5b0b7ca56`), a
 library content hash, and an explicit coverage label (`coverage=partial
@@ -61,17 +62,16 @@ failed and exits 1. A library that always returned "invalid" fails the positive
 vectors; one that ignored canonicality fails the `ERR` vectors.
 
 The opt-in tier A run (`--tier-a`) on the same interpreter materialized all
-nine declared law suites, 29 tests, in about 8.6 s wall clock: 25 tests passed
-(`executed=25`), 0 aborted, 0 skipped, and 4 assertion mismatches, all in
-`tier_a_ed_torsion_cofactor` (order-2/order-4/order-8 pure torsion and mixed
-`P+T` encodings are accepted by the current full-curve decode policy instead
-of rejected), so it printed `tier_a=incomplete tier_b=incomplete
-tier_a_status=failed tier_a_obligations=8/9` and exited 1. The prime-order
-`q*decode(b)=identity` and `gcd(L,8)=1` checks in that suite passed. The
-tamper check and `--tier-a --negative` still require an assertion mismatch
-(the hash negative control reports one named mismatch and 11 of 12 vectors
-passing, with the overall run also exiting 1 while the torsion obligation
-fails).
+nine declared law suites, 29 tests, in about 9.1 s wall clock: 29 tests
+passed (`executed=29`), 0 mismatches, 0 aborted, 0 skipped, with
+`obligations=9/9`, and printed `tier_a=complete tier_b=incomplete`. The
+torsion/cofactor suite runs against `decode_strict`, which rejects identity,
+pure torsion and mixed-order canonical encodings, while the arithmetic
+`decode` keeps its full-curve policy for the existing vectors. The tamper
+check still requires an assertion mismatch, and `--tier-a --negative` on the
+same interpreter reported `negative-control=detected` with one named
+assertion mismatch, 11 of 12 vectors passing, 0 aborted and exit 0 in about
+9.9 s.
 
 ### 2.1 What this run covers, and what it does not
 
@@ -110,31 +110,30 @@ above, every vector in them, and the libraries' own self-tests. Within those:
   `a(bP) = (ab)P` for secp256k1 and Ed25519, `(a+b)B` for Ed25519 including a
   sum `>= L`, and `tier_a_ed_torsion_cofactor` (5 tests; `gcd(L, 8) = 1` and
   `(L & 7) = 5`, order 2/4/8 torsion candidates and mixed `P+T` rejected by
-  `decode`, and prime-order `q*decode(b) = identity`). The expected values
+  `decode_strict`, and prime-order `q*decode(b) = identity`). The expected
+  values
   come from an independent Python oracle in `scripts/gen-lang-vectors.py`
   (hashlib, pure-Python Keccak-f[1600], secp256k1 and Ed25519 arithmetic) with
   the recorded fixed seed `milkybar-tier-a-laws-v1`; the library under test is
   not consulted. The record is `tier_a=complete` only when all nine
   obligations pass every materialized test with 0 mismatches, 0 aborts and 0
   skipped; without the flag it is `tier_a=incomplete tier_a_status=skipped`;
-  `tier_b` stays `incomplete`. With the current Ed25519 decode policy the
-  torsion rejection assertions fail (4 mismatches), so `--tier-a` reports
-  `tier_a=incomplete tier_a_status=failed` and exits 1.
+  `tier_b` stays `incomplete`. `ed25519.mb` exposes `decode_strict` (rejects
+  identity, small-order and mixed-order canonical encodings) alongside the
+  full-curve arithmetic `decode` used by the existing vector suite.
 - `--negative` (also with a `tier_a_...` target via `LANG_LIBS_NEGATIVE`)
   requires exactly one named vector to fail an assertion, every other declared
   vector to pass, no trap or resource abort anywhere in the suite, and a
   non-zero exit. A resource abort on the selected vector is reported as not
   detected, not as a detection.
 
-**Not covered / failing — tier A obligations:**
+**Not covered — tier A obligations:**
 
-- Ed25519 subgroup rejection at decode is a declared tier A obligation and
-  currently fails: the library accepts small-order and mixed-order canonical
-  encodings by documented design and leaves subgroup rejection to signature
-  verification, which is not implemented. The torsion suite asserts rejection
-  per Section 2 A.1.3; changing the library policy needs a library/owner
-  decision. A `prime_order_group` model needs that rejection (or explicit
-  subgroup checking) at the verification layer.
+- Ed25519 arithmetic `decode` intentionally accepts small-order and
+  mixed-order canonical points; the Section 2 A.1.3 rejection obligation is
+  enforced by the separate `decode_strict` entry and exercised by the tier A
+  torsion tests. A consumer taking public keys or verification inputs must use
+  `decode_strict`.
 - Signature library obligations (public-key derivation, deterministic or
   seeded-randomized signatures, tamper corpus, domain separation): no
   signature scheme is implemented here.

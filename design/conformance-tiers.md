@@ -10,10 +10,10 @@ independent reference oracle and records `tier=B`; the tier A obligations
 run — see the tier scope note below. The language-library harness
 `scripts/check-lang-libs.sh --tier-a` is one adapter harness: it runs the
 declared tier A law suites for `lib/lang/` against an independent Python oracle
-and keeps `tier_b=incomplete`; the current Ed25519 full-curve decode policy
-makes its torsion rejection obligation fail, so that harness reports
-`tier_a=incomplete` rather than `complete`. It does not add a security claim
-or a proof:
+and keeps `tier_b=incomplete`; the Ed25519 torsion obligation uses the strict
+`decode_strict` entry (the arithmetic `decode` keeps its full-curve policy for
+the existing vectors), so the harness can report `tier_a=complete` alongside
+`tier_b=incomplete`. It does not add a security claim or a proof:
 passing vectors and sampled obligations is evidence about the tested inputs
 only (North Star §1.4/§3.2).
 
@@ -61,10 +61,10 @@ generated from an independent Python oracle, reports executed, skipped and
 aborted distinctly, and prints `tier_a=complete` only when every declared
 obligation passed every materialized test with 0 mismatches, 0 aborts and 0
 skipped. Without the flag it prints `tier_a=incomplete` with the skipped
-counts; `tier_b` stays `incomplete` in both cases. With the current
-`ed25519.mb` full-curve decode policy the torsion rejection assertions fail
-(4 mismatches), so `--tier-a` currently prints `tier_a=incomplete
-tier_a_status=failed` and exits 1; changing that policy is a library decision.
+counts; `tier_b` stays `incomplete` in both cases. `ed25519.mb` provides
+`decode_strict`, which rejects identity, small-order and mixed-order canonical
+encodings per Section 2 A.1.3; the tier A torsion tests call it while the
+arithmetic `decode` keeps its full-curve behaviour for the existing vectors.
 A library adapter may print `tier=A+B` only when its own tier A obligations
 ran and passed in the same result. Neither tier is a proof (Section 5).
 
