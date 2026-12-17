@@ -16,8 +16,11 @@ its printed reason, and the diff against the earlier `3f9f2cb5` run). R0 is
 accepted on the bounded corpus, with advisories: at `fbf78a33` the corpus has
 15 conservative `UNKNOWN`/mismatch rows, 0 P0 false `HOLDS` and 0 false
 `ATTACK`s. That is evidence over the recorded 57-file corpus only; open
-advisories are listed in the result block, including `ProverInvHidesForgery`
-still reporting `HOLDS` outside the corpus. The earlier `3f9f2cb5` baseline was
+advisories are listed in the result block (#36 held, KOD-39/40/41 backlog, ZK
+not wired into `attack`). Outside the corpus, `ProverInvHidesForgery` reported
+menu `HOLDS` with an out-of-fragment `inv` note at `fbf78a33` and reports
+`UNKNOWN` as of #60 (`9c4c3405`) under the agreement hash-tag and inverse
+coverage gate. The earlier `3f9f2cb5` baseline was
 not accepted and had 3 P0 false `HOLDS`; the agreement hash-tag coverage gate
 closed those three rows to `UNKNOWN` with ground truth unchanged. The round
 sections after the result block are historical records at their stated
@@ -43,13 +46,18 @@ exits 1 on the 15 recorded mismatches.
 
 Open advisories:
 
-- `ProverInvHidesForgery` in `crates/milkybar-core/src/attack_deriv_tests.rs`
-  still reports menu `HOLDS` with an out-of-fragment `inv` note (the test
-  asserts this); it is outside the 57-file corpus.
 - #36 is held and not included.
 - KOD-39, KOD-40 and KOD-41 are backlog.
 - The ZK simulator checker in `crates/milkybar-core/src/zk.rs` is not wired
   into `attack`; `goal zero_knowledge` remains `UNSUPPORTED`.
+
+Outside the 57-file corpus, the scenario `ProverInvHidesForgery` in
+`crates/milkybar-core/src/attack_deriv_tests.rs` reported menu `HOLDS` with an
+out-of-fragment `inv` note at `fbf78a33` (the test asserted that behaviour
+then). As of #60 (`9c4c3405`) on current `main` it reports `UNKNOWN` under the
+agreement hash-tag and inverse coverage gate, because its goal tuple holds a
+wire-computable inverse the delivery menu cannot cover, and the test asserts
+that `UNKNOWN`.
 
 **Subject.** `origin/main` at `fbf78a33bc1846d17dfd814c832c893cca75692b`
 (base = head; includes #55 agreement hash-tag coverage gate, #54 docs sync,
@@ -90,10 +98,11 @@ mismatches, not an abort.
 
 **MILK-1 reported counts verified:** 15 mismatches / 0 P0 false-HOLDS / 0
 false-ATTACK (same 15 rows as the `3f9f2cb5` run; `expected-ground-truth.txt`
-unchanged). Also verified: the known advisory scenario `ProverInvHidesForgery`
-in `crates/milkybar-core/src/attack_deriv_tests.rs` still reports menu `HOLDS`
-with an out-of-fragment `inv` note (the test asserts this); it is not one of the
-57 corpus files.
+unchanged). Also verified at `fbf78a33`: the known out-of-corpus scenario
+`ProverInvHidesForgery` in `crates/milkybar-core/src/attack_deriv_tests.rs`
+reported menu `HOLDS` with an out-of-fragment `inv` note (the test asserted this
+at that head); it is not one of the 57 corpus files. As of #60 (`9c4c3405`) it
+reports `UNKNOWN` under the agreement hash-tag and inverse coverage gate.
 
 ### Diff vs the `3f9f2cb5` run
 
@@ -195,15 +204,17 @@ hand ground truth says `ATTACK`, and no false `ATTACK` appears; the three
 previously P0 agreement goals are now explicit `UNKNOWN` mismatches with named
 coverage gaps, not silent passes. It does **not** prove that no false `HOLDS`
 exists elsewhere. The corpus is a sample, the searches are bounded and many
-searches are sampled, and the known advisory `ProverInvHidesForgery` fixture
-still reports menu `HOLDS` for an out-of-fragment `inv` protocol. A green record
+searches are sampled, and at `fbf78a33` the known advisory `ProverInvHidesForgery`
+fixture reported menu `HOLDS` for an out-of-fragment `inv` protocol (as of #60,
+`9c4c3405`, it reports `UNKNOWN`). A green record
 elsewhere would still be evidence over tested inputs only, not a proof.
 
 **Coverage statement.** This is evidence over 57 corpus files, 220 corpus
 expectations, 9 goals protocols / 14 golden rows, 75 cross-check rows and 90
 SPEC checks at `fbf78a33`. It is not proof that no false `HOLDS` exists anywhere
-else; bounded search and a sampled corpus cannot show absence, and
-`ProverInvHidesForgery` still reports menu `HOLDS` outside the corpus.
+else; bounded search and a sampled corpus cannot show absence. At `fbf78a33`,
+`ProverInvHidesForgery` reported menu `HOLDS` outside the corpus; as of #60
+(`9c4c3405`) it reports `UNKNOWN`.
 
 Classification key used for round-2 mismatches (this round's brief):
 

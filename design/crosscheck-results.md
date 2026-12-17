@@ -23,9 +23,11 @@ confirmed as an attack by ProVerif 2.05; the full 57-file corpus also had
 hash-tag gaps, so `commit_reveal.mb` reports `UNKNOWN` and no false-`HOLDS` row
 appears in this manifest or the recorded corpus (15 mismatches: 0 P0
 false-`HOLDS`, 0 false-`ATTACK`); that is a bounded corpus result, not absence
-of false `HOLDS` elsewhere. Open advisories: `ProverInvHidesForgery` still
-reports menu `HOLDS` outside the corpus, #36 is held, KOD-39/40/41 are backlog,
-and the ZK simulator checker is not wired into `attack`. The other three
+of false `HOLDS` elsewhere. Open advisories: #36 is held, KOD-39/40/41 are
+backlog, and the ZK simulator checker is not wired into `attack`. Outside the
+corpus, `ProverInvHidesForgery` reported menu `HOLDS` at `fbf78a33` and reports
+`UNKNOWN` as of #60 (`9c4c3405`) under the agreement hash-tag and inverse
+coverage gate. The other three
 original rows have left the false-`HOLDS` class without becoming `ATTACK`:
 `blinding_inv.mb` agreement is `UNKNOWN` because the agreement coverage gate
 names a reflection the delivery menu cannot move a captured value onto;
@@ -371,8 +373,10 @@ knowledge soundness.
   covers the hash-tag gaps, so `commit_reveal`, `reflection_tag_confirmation`
   and `key_confusion_unknown_key_share` report `UNKNOWN`; the recorded 57-file
   corpus has 0 P0 false `HOLDS` and 15 conservative `UNKNOWN`/mismatch rows,
-  and R0 is accepted on the bounded corpus, with advisories (including
-  `ProverInvHidesForgery` still reporting `HOLDS` outside the corpus). That is
+  and R0 is accepted on the bounded corpus, with advisories (#36 held;
+  KOD-39/40/41 backlog; ZK not wired into `attack`). Outside the corpus,
+  `ProverInvHidesForgery` reported menu `HOLDS` at `fbf78a33` and reports
+  `UNKNOWN` as of #60 (`9c4c3405`). That is
   a bounded corpus result, not absence of false `HOLDS` elsewhere. Existing
   RESULTS.md/ADJUDICATION_LOG.md also record generator aliasing and the
   abort-before-delivery defect in `attack.rs`. The ProVerif models deliberately
