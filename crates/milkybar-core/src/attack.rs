@@ -4472,12 +4472,21 @@ fn hash_call_parts(e: &Expr) -> Option<(&str, &[Expr])> {
     Some((label.as_str(), &args[1..]))
 }
 
-/// Follow identifier aliases in `role` to the first `hash` tag call reached.
-fn resolve_hash_tag<'a>(
+fn is_hash_tag_call(e: &Expr) -> bool {
+    hash_call_parts(e).is_some()
+}
+
+fn is_inv_call(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { callee, .. } if callee.name == "inv")
+}
+
+/// Follow identifier aliases in `role` to the first call `is_target` accepts.
+fn resolve_call<'a>(
     proto: &'a Protocol,
     role: &str,
     expr: &'a Expr,
     visited: &mut BTreeSet<String>,
+    is_target: fn(&Expr) -> bool,
 ) -> Option<&'a Expr> {
     match &expr.kind {
         ExprKind::Ident(name) => {
@@ -4485,23 +4494,37 @@ fn resolve_hash_tag<'a>(
                 return None;
             }
             let b = role_binding(proto, role, name)?;
-            resolve_hash_tag(proto, role, &b.value, visited)
+            resolve_call(proto, role, &b.value, visited, is_target)
         }
         ExprKind::Qualified { role: r, var } => {
             if !visited.insert(format!("{}.{}", r.name, var.name)) {
                 return None;
             }
             let b = role_binding(proto, &r.name, &var.name)?;
-            resolve_hash_tag(proto, &r.name, &b.value, visited)
+            resolve_call(proto, &r.name, &b.value, visited, is_target)
         }
-        _ => {
-            if hash_call_parts(expr).is_some() {
-                Some(expr)
-            } else {
-                None
-            }
-        }
+        _ => is_target(expr).then_some(expr),
     }
+}
+
+/// Follow identifier aliases in `role` to the first `hash` tag call reached.
+fn resolve_hash_tag<'a>(
+    proto: &'a Protocol,
+    role: &str,
+    expr: &'a Expr,
+    visited: &mut BTreeSet<String>,
+) -> Option<&'a Expr> {
+    resolve_call(proto, role, expr, visited, is_hash_tag_call)
+}
+
+/// Follow identifier aliases in `role` to the first `inv` call reached.
+fn resolve_inv_call<'a>(
+    proto: &'a Protocol,
+    role: &str,
+    expr: &'a Expr,
+    visited: &mut BTreeSet<String>,
+) -> Option<&'a Expr> {
+    resolve_call(proto, role, expr, visited, is_inv_call)
 }
 
 /// Whether the payloads of two same-label tags have no distinguishing literal
@@ -4709,6 +4732,8 @@ fn expand_binding_refs(proto: &Protocol, role: &str, names: &mut BTreeSet<String
 ///   would have to move that value onto a different wire;
 /// * a wire-delivered tuple hash is computable from wire values, so the menu
 ///   cannot synthesise an attacker-chosen hash on that wire;
+/// * a wire-delivered tuple inverse is computable from wire values, so the menu
+///   cannot synthesise an attacker-chosen inverse on that wire;
 /// * two wire tags from distinct roles share a hash label and a payload with no
 ///   distinguishing literal or role qualifier, so the menu cannot copy a tag
 ///   from one role's wire onto another (reflection);
@@ -4771,6 +4796,27 @@ fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
         if expr_attacker_computable(proto, owner, hash, &wire_sent, &mut visiting) {
             return Some(format!(
                 "`{}` is a wire-delivered `{label}` hash over values computable from the wire; synthesising an attacker-chosen hash on that wire is not part of the modelled menu",
+                b.name.name
+            ));
+        }
+    }
+    for (owner, b) in &bindings {
+        if !tuple.contains(b.name.name.as_str()) || !wire_sent.contains(b.name.name.as_str()) {
+            continue;
+        }
+        let mut visited = BTreeSet::new();
+        let Some(inv) = resolve_inv_call(proto, owner, &b.value, &mut visited) else {
+            continue;
+        };
+        let ExprKind::Call { args, .. } = &inv.kind else {
+            continue;
+        };
+        if args
+            .iter()
+            .all(|a| expr_attacker_computable(proto, owner, a, &wire_sent, &mut visiting))
+        {
+            return Some(format!(
+                "`{}` is a wire-delivered `inv` over values computable from the wire; synthesising an attacker-chosen inverse on that wire is not part of the modelled menu",
                 b.name.name
             ));
         }
