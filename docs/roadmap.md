@@ -9,7 +9,7 @@ The language stages L0–L6 and their status tags are on [Staged evolution](/arc
 | Milestone | Status | Exit criteria | Main dependencies |
 |---|---|---|---|
 | R0 Honesty lockdown | In progress | Zero known false `HOLDS`; unsupported fragments return `UNKNOWN`; ProVerif cross-check runs as advisory CI; SPEC matches the code | MILK-31 engine honesty; MILK-34 ProVerif CI; corpus and SPEC reconciliation |
-| R1 Performance gate | Open decision | Pure-bytecode VM reaches at least 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular multiplications/s, or the owner chooses a different path before ISA freeze | MILK-15 fair stack-versus-register comparison |
+| R1 Performance gate | Open decision | Pure-bytecode VM reaches at least 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular multiplications/s, or the owner chooses a different path before ISA freeze | MILK-15 fair stack-versus-register comparison (PR #20 merged) |
 | R2 Vertical slice | In progress | A minimal language subset compiles through a verifier and VM to a user-written Keccak-256, one game with a replayable `ATTACK` certificate, and one model-relative protocol check | R0 and R1; MILK-32 front end; MILK-33 vectors and oracles |
 | R3 North-star primitives | Planned | Keccak, secp256k1 and Ed25519 as user libraries, with conformance tier B for curves and hashes and end-to-end evaluations | R2 vertical slice |
 | R4 Ecosystem and assurance | Planned | An outside author adds a scheme with no core changes; formal core specification; external audit | R3; outside reviewers and audit |
@@ -26,7 +26,7 @@ R0 closes when no known false `HOLDS` remains, unsupported fragments return `UNK
 
 ## R1: performance gate
 
-The R1 bar is 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular multiplications/s for pure bytecode on one core. The spike numbers on `main` are lower. The naive pure-bytecode stack prototype in `design/compile-vs-interpret-analysis.md` measured 927 Keccak-f/s and 19.9k modmul/s, about 108× and 50× below the original north-star targets. The fair comparison in PR #20 (open, not merged) measured 1,338 Keccak-f/s for an optimized stack VM and 1,586/s for a 256-bit register VM, with 32.4k and 38.8k modmul/s. Both are roughly 13× to 37× below the R1 bar.
+The R1 bar is 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular multiplications/s for pure bytecode on one core. The spike numbers on `main` are lower. The naive pure-bytecode stack prototype in `design/compile-vs-interpret-analysis.md` measured 927 Keccak-f/s and 19.9k modmul/s, about 108× and 50× below the original north-star targets. The fair comparison in PR #20, merged on `main`, re-benchmarked that baseline in the same build at 1,020 Keccak-f/s and measured 1,338 Keccak-f/s for an optimized stack VM and 1,586/s for a 256-bit register VM, with 32.4k and 38.8k modmul/s. Both are roughly 13× to 37× below the R1 bar, and 26× to 75× below the original north-star targets.
 
 The owner decision is pending. The options under discussion are two-tier execution, one-at-a-time reviewed precompiles, lowering the bar, or a VM JIT. Until that decision, `vm-isa-1` stays a stack-machine specification and any machine-model change needs an owner-approved `vm-isa-2`. The gate runs before ISA freeze.
 

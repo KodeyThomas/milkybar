@@ -18,7 +18,7 @@ flowchart LR
 | L0 Protocol DSL | built | R0 | Yes | `docs/language.md`, analyzer, runtime, attack engine, A1 attacker terms |
 | L1 `fn` macros | built | R0 | Yes | PR #11, Stage S1, RFC-0005 and RFC-0006 |
 | L2 Implementation subset and typed IR | in progress | R2 | No | KOD-47 front end (MILK-32), KOD-48 vectors (MILK-33) |
-| R1 gate | open decision | R1 | Measurements only | `design/compile-vs-interpret-analysis.md`, PR #20 (open), MILK-15 report |
+| R1 gate | open decision | R1 | Measurements only | `design/compile-vs-interpret-analysis.md`, PR #20 (merged), MILK-15 report |
 | L3 Compiled VM | design | R2 | Spec only | PR #13, RFC-0007, `vm-isa-1` |
 | L4 User libraries | design | R3 | No | Keccak in R2, Keccak + secp256k1 + Ed25519 in R3 |
 | L5 Evaluations and models | design | R2 to R4 | No | North-star sections 2 and 4 |
@@ -46,7 +46,7 @@ Vectors and independent reference oracles for Keccak, secp256k1 and Ed25519 are 
 
 The R1 exit bar is 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular multiplications/s for pure bytecode on one core. The measurements are well below that.
 
-The merged spike in `design/compile-vs-interpret-analysis.md` measured the naive pure-bytecode stack prototype at 927 Keccak-f/s and 19.9k modmul/s. The follow-up fair comparison in PR #20 (open, not merged at the time of writing) measured 1,338 Keccak-f/s for an optimized stack VM and 1,586/s for a 256-bit register VM, with 32.4k and 38.8k modmul/s. The register VM's roughly 1.2× edge does not close a 13× to 37× gap to the R1 bar.
+The merged spike in `design/compile-vs-interpret-analysis.md` measured the naive pure-bytecode stack prototype at 927 Keccak-f/s and 19.9k modmul/s. The follow-up fair comparison, merged in PR #20, measured 1,338 Keccak-f/s for an optimized stack VM and 1,586/s for a 256-bit register VM, with 32.4k and 38.8k modmul/s. The register VM's roughly 1.2× edge does not close a 13× to 37× gap to the R1 bar.
 
 The owner decision is pending. The options being discussed are two-tier execution, one-at-a-time reviewed precompiles, lowering the bar, and a VM JIT. No option has been chosen. Until then `vm-isa-1` remains a stack-machine specification; a register machine or any other machine-model change needs an owner-approved `vm-isa-2`. The gate runs before ISA freeze.
 
