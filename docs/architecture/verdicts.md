@@ -1,0 +1,58 @@
+# How verdicts stay honest
+
+A false `HOLDS` is the worst failure Milkybar can produce. The current engine on `main` still has known ones. The rule being implemented under R0 is default-deny `UNKNOWN`: report `HOLDS` only where the search is provably complete for a stated fragment, and report `UNKNOWN` everywhere else. The owner approved that rule on 2026-12-17; MILK-31 is implementing it under R0 and it is not on `main` yet. This page describes both the current behaviour and the target rules.
+
+## What main does today
+
+`milkybar attack` prints one verdict per goal. Secrecy and agreement goals use the strategy menu plus bounded best-effort passes and budgets. An exhaustive menu with no attack prints `HOLDS` within the printed bounds; a sampled menu prints `UNKNOWN`. Closure caps and per-goal work budgets can cut a goal short and make it `UNKNOWN`, never `HOLDS`. `ATTACK` must survive a concrete twin run before it is printed. Soundness is a two-session rewind check that requires only honest session 0 to be accepted; it does not check session 1 acceptance or whether the verifier constrains a cheating prover.
+
+The limits are real. `examples/corpus/RESULTS.md` records six false `HOLDS` findings from the first corpus round and four from the second, for ten known cases. `design/crosscheck-results.md` confirms five of the six round-one cases with ProVerif 2.05 and leaves the OR-proof soundness case as a ground-truth-only finding because ProVerif cannot express it. `zero_knowledge` and `never` report `UNSUPPORTED` and exit 0. Soundness reports `HOLDS` for a vacuous verifier, a constant challenge and a weak Fiat-Shamir hash. All of this is why R0 exists. The current verdict table is in [Understanding results](/results).
+
+## Default-deny UNKNOWN, decided and in progress
+
+The decision is recorded in the [Decision log](/architecture/decisions) and in [Roadmap](/roadmap). Status: decided, in progress, not on `main`.
+
+The rule is narrow. `HOLDS` is allowed only for a goal inside a stated fragment where the search is provably complete for the printed bounds and threat model. If a goal is unimplemented, outside the fragment, cut short by a budget or resource limit, or not actually checked by the engine, the answer is `UNKNOWN`. A sampled search never becomes `HOLDS`. An engine that can only run a heuristic pass cannot print `HOLDS` on the strength of that pass.
+
+MILK-31 is the sole owner of `attack.rs` and `runtime.rs` for this work. The R0 issues split the known causes: KOD-33 weak Fiat-Shamir soundness, KOD-36 generator aliasing, KOD-37 key-confusion/commit-reveal/blinding agreement, KOD-39 interleaving, cross-session nonce reuse and OR-proof soundness. Until those merge, the current bounded-search behaviour described above is what `main` does.
+
+```mermaid
+flowchart TD
+  GOAL["goal under a threat model"] --> FRAG{"supported goal in a fragment<br/>with complete search?"}
+  FRAG -->|"no"| UNK["UNKNOWN<br/>no claim"]
+  FRAG -->|"yes"| SEARCH["search the stated fragment"]
+  SEARCH -->|"counterexample found"| ATT["ATTACK<br/>confirmed counterexample<br/>and replayable certificate"]
+  SEARCH -->|"complete search, none found"| MODEL{"depends on a declared model?"}
+  SEARCH -->|"budget, cap, trap or out of gas"| UNK
+  MODEL -->|"no"| HOLD["HOLDS<br/>within stated fragment and bounds"]
+  MODEL -->|"yes"| MR["model-relative result<br/>assumptions, obligations, bounds, profile"]
+  EMP["game, fuzzer or experiment"] --> ER["EMPIRICAL<br/>estimate, interval, abort count<br/>never HOLDS"]
+```
+
+The diagram is the target rule, not a description of `main`.
+
+## Certificates for ATTACK
+
+In the target design an `ATTACK` is more than a printed trace. The VM spec defines `mb-attack-cert-v1`, a canonical certificate containing the protocol, library, compiler, VM, gas-schedule and profile hashes, the goal, threat and configuration, the delivered transcript, the witness or raw input bytes, the violated predicate and the replay procedure.
+
+A small independent checker replays the certificate. Pre-M5 replay uses the labelled AST reference with its own recorded fuel. Post-M5 replay uses the verified-bytecode VM under the recorded seed, gas schedule and profile. A certificate that exhausts gas, traps, produces different values or names the wrong profile or engine is rejected. Post-M5 certificates are never accepted from a gasless AST walker. There is no security proof certificate: `HOLDS` stays bounds-relative or model-relative. Today's output has no certificate format; this is design.
+
+## Model-relative results
+
+Once user libraries and models exist, a verdict may depend on a declared group, hash or signature model. The model is printed with the result: order, cofactor, generator and encodings for a group; oracle or collision-resistance rules for a hash; EUF-CMA, SUF-CMA or narrower signature properties with every additional property printed. The result also prints obligation and vector counts, library content hash, bounds, profile and seed.
+
+A failed concrete obligation blocks a positive result. Vetted built-in models live in the trusted core; user models are unvetted and under `--strict` need an explicit opt-in before producing a positive model-relative verdict. A protocol that uses torsion points, more than one group or semantics outside the model reports `UNKNOWN` rather than borrowing an assumption. These verdicts do not exist on `main`; today's `HOLDS` rests on the fixed Ristretto255 and SHA-256 built-ins.
+
+## Empirical results
+
+Games, fuzzers, differential tests and statistical experiments produce observations, not proofs. A game reports trial counts, abort counts, an estimate and a confidence interval with the seed, gas and profile. Exhausting gas or trapping aborts a trial. If every trial aborts the result is `UNKNOWN`; if some abort they are counted conservatively in the interval rather than dropped or counted as wins. No empirical result prints `HOLDS`, and no empirical result is a replayable proof of security.
+
+## Gas, traps and rejection
+
+Resource failure is kept separate from protocol rejection. A declared rejection, such as a failed signature decode or a false predicate, is a normal non-accept: the goal remains decidable, and `REVERT` at top level returns an ordinary rejection. Running out of gas, exceeding a stack, memory or call-depth limit, an invalid jump or an explicit trap is sticky and execution-wide. Nothing in the program can catch it and turn it into acceptance.
+
+In a goal, gas and trap failures yield `UNKNOWN`, never `HOLDS` or `ATTACK`. In certificate replay they reject the certificate because the required success cannot be reproduced. A replay under a different resource profile is rejected. The VM spec lists these outcomes and mappings in section 2.5. None of the VM resource accounting is on `main` yet; the current native runtime has no gas counter.
+
+## What would count as progress
+
+R0 closes when no known false `HOLDS` remains in the corpus and goals, every unsupported or incomplete path reports `UNKNOWN`, the ProVerif cross-check runs as advisory CI, and SPEC matches the code. The corpus and ProVerif results are useful only if failures stay visible: a mismatch is either fixed or recorded, not hidden by narrowing the test set. Independent review and green checks are required for every merge. Passing all of that still leaves `HOLDS` as bounded or model-relative evidence, not a proof.

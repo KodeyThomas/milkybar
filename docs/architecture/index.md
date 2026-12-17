@@ -1,0 +1,94 @@
+# Target architecture
+
+Most of the target architecture is design. The protocol front end, analyzer, runtime, attack engine and Stage S1 `fn` macros are built on `main`; the compiler, bytecode VM, user libraries, declared models, games and certificate replay are not. The merged records are the north-star design (`design/north-star-user-defined-curves-and-slh-dsa.md`) and the VM ISA specification (`design/vm-isa-spec.md`). Lineage and status by stage are on [Staged evolution](/architecture/evolution).
+
+```mermaid
+flowchart TB
+  subgraph AUTHOR["Author input"]
+    P["protocols and goals<br/>built today in .mb"]
+    L["user libraries<br/>curves, hashes, signatures<br/>design"]
+    E["games, experiments, adversaries<br/>design"]
+  end
+  P --> IR["canonical typed IR<br/>design"]
+  L --> IR
+  E --> IR
+  IR --> COMP["compiler + bytecode verifier<br/>design"]
+  COMP --> VM["locked-down 256-bit stack VM<br/>gas, resource profiles, no precompiles<br/>spec merged, implementation design"]
+  CONF["conformance vectors and obligations<br/>tier A now, tier B for curves and hashes"] --> MODEL["declared models<br/>assumptions and concrete obligations<br/>design"]
+  MODEL --> VERD["verdict layer and certificate checker<br/>trusted core, design"]
+  SEARCH["attack search, simulators, fuzzers<br/>untrusted search, design"] --> VERD
+  VM --> VERD
+  VERD --> OUT["model-relative verdicts<br/>ATTACK certificates, UNKNOWN"]
+```
+
+## Protocol layer
+
+The protocol layer is the part that exists. A `.mb` file declares roles, messages, secrets, nonces, `verify` blocks, a `threat` block and goals. It has no loops, conditionals, imports or user-defined types. That finiteness is deliberate: the analyzer, runtime and attack search reason about a small, total program.
+
+`check` runs local dataflow over labels, masking and nonce lifecycles. `run` executes one session over native Ristretto255 and SHA-256. `attack` searches a bounded attacker model with a symbolic twin and a concrete twin, checks secrecy, agreement and soundness goals, and reports `HOLDS`, `ATTACK`, `UNKNOWN`, `VACUOUS` or `UNSUPPORTED`. The current limits of those verdicts are on [Understanding results](/results#known-limits). `fn` helper macros expand before analysis and stay inside the expression language; they are not user code in an implementation tier.
+
+In the target design the protocol layer stays finite and analysable. It lowers to a total, host-mediated controller IR, and abstract analysis reads protocol declarations and canonical IR rather than library bodies. Concrete runs and certificates compile protocol controllers and library code to bytecode. The lower-level implementation tier is where Turing-complete code lives.
+
+## Implementation tier
+
+The implementation tier is a gas-bounded language for libraries and evaluations. It adds fixed-width integers, bytes and arrays, structs, bounded loops, functions and explicit seeded random streams. It has no ambient I/O, clock, network, threads, reflection, runtime code generation, unsafe pointers or FFI. Secret labels propagate through the type and label checker; secret values cannot become loop bounds, array indices or shift amounts without a declared rule.
+
+The tier is split across milestones. M2 is the total word and byte subset with Keccak-256 and vector blocks. M3 adds closed model declarations, assumptions and modelled hashes in attack. M4 adds the Turing-complete subset under gas. R2a is the first front-end slice: fixed-width ints, bytes, arrays, structs, bounded loops and typed IR, with no code generation yet. It is in progress as KOD-47 (MILK-32) and is not on `main`.
+
+## Compiler and bytecode verifier
+
+The target pipeline is parse and `fn` expansion, type and label checking, canonical IR, bytecode, bytecode verification, then execution under gas. The bytecode verifier checks the container format and version, allowed opcodes and immediates, validated jump destinations with no data execution, static stack height and underflow against the selected resource profile, code-size limits, call targets and manifest, and known gas schedules. Malformed bytecode is rejected before it runs.
+
+The verifier does not prove that source semantics were lowered correctly. Compiler correctness stays a printed trusted-core assumption, backed by differential tests against a simple reference interpreter under the same profile and gas schedule. Artifacts and caches record source, IR, bytecode, compiler, VM, gas-schedule and profile hashes. None of the compiler or verifier pipeline is implemented on `main`.
+
+## Locked-down VM and resource profiles
+
+`vm-isa-1` specifies a pure 256-bit stack machine with no program-addressable registers. Hidden state is limited to the program counter, stack pointer, frame pointer, call stack and gas counter. Values are 256-bit words; bytes live in per-frame, zero-initialised linear memory with no general heap. There is no ambient I/O, and program code cannot read gas or remaining budget.
+
+The spec has 110 opcode slots: 109 valid opcodes and one reserved slot (`0x5A`, `GAS`, rejected by the verifier). Basic arithmetic includes 256-bit modular and wide arithmetic as ordinary opcodes. There is no curve opcode, no hash opcode and no precompile. Gas follows schedule `mb-vm-gas-v1`. Named profiles bound operand stack, call depth, total live memory and gas: the `default` profile is 1,024 words per frame, 256 frames, 64 MiB live memory and a default gas limit of 10^10; `researcher` allows 65,536 words per frame, 2,048 frames and 4 GiB with host gas. Hard ceilings are 2^20 words per frame, 2^16 frames, 4 GiB live memory and 2^63−1 gas, with a recorded override for exceeding them. Admission checks memory before starting; optional `--paged` mode fails as `UNKNOWN` rather than relying on the OS.
+
+Every top-level invocation ends as `Success`, `Revert`, `Trap` or `OutOfGas`. A top-level `REVERT` is an ordinary declared non-accept and keeps a goal decidable. `OutOfGas` and every `Trap` kind are sticky execution-wide failures: no call stipend, catch or revert path can convert them into acceptance or a normal rejection. They map to `UNKNOWN` in a goal and reject a replay that required success. A different resource profile is not comparable; certificate replay under a mismatched profile is rejected.
+
+The VM spec is merged as `bcc157c2`; no VM implementation is on `main`.
+
+## Trusted core and everything else
+
+The north-star keeps a small trusted core. It owns the written VM semantics, bytecode verifier, gas accounting and profile ceilings, verdict reporting, certificate checking, the label and capability checker, closed model rules, and the library/vector loader with content hashes. Legacy `curve25519-dalek` and `sha2` are trusted host dependencies only in the pre-M5 AST reference path. They are not VM opcodes, not precompiles, and not reachable from compiled post-M5 bytecode.
+
+Compilers, attack search, simulators, fuzzers, statistics, cost counters and user libraries sit outside that core as untrusted search or author code. They can find a candidate `ATTACK`, evaluate a game or produce a test report. They cannot mint `HOLDS`. Any future native accelerator or precompile joins the trusted core only through its own reviewed proposal, with measured pure-bytecode baseline, exact domain and trap behaviour, bit-exact differential tests, gas derivation, manifest versioning and an independent adversarial review. The initial design has zero precompiles.
+
+## Certificates
+
+`ATTACK` becomes trustworthy through a replayable certificate checked independently of the search that found it. The VM spec defines `mb-attack-cert-v1` in section 9. A certificate records the protocol, library, compiler, VM, gas-schedule and profile identity, the threat and configuration, the delivered transcript, the violated assertion or acceptance predicate, the witness or raw input bytes, and a replay procedure.
+
+Replay runs under the normative engine for that artifact. Pre-M5 it is the labelled AST reference with its own recorded fuel; post-M5 it is the verified-bytecode VM under the recorded seed, gas schedule and profile. A certificate whose replay exhausts gas, traps, differs, or uses the wrong profile or engine is rejected. Post-M5 certificates are never accepted from a gasless AST walker. Certificates cover counterexamples (`ATTACK`), not universal security; there is no `HOLDS` proof certificate. Today `milkybar attack` prints a human-readable trace, not a certificate.
+
+## Model declarations
+
+User libraries need declared semantics before the symbolic engine can reason about them. The target declares closed models for groups, hashes and signatures. A `prime_order_group` declaration states the order, cofactor, generator and encodings; a hash model states `random_oracle` or `collision_resistant` rules; a signature model states EUF-CMA or SUF-CMA and the narrower properties a protocol depends on, with those properties printed and never inferred from test vectors.
+
+The model is part of the result. Every verdict that relies on one prints the assumptions, obligation and KAT counts, library content hash, bounds, profile and seed, and is labelled model-relative. Concrete obligations check field arithmetic, group laws, encoding and cofactor rules; failing an obligation blocks a positive verdict. Vetted built-in models live in the trusted core; user models are unvetted and under `--strict` do not produce a positive model-relative verdict without an explicit opt-in. A protocol that admits torsion points or uses more than one group needs a model that handles it, or reports `UNKNOWN`.
+
+On `main` there are no user model declarations and no model-relative verdicts. Ristretto255 and SHA-256 are fixed built-ins, described on [Execution layer](/execution-layer).
+
+## Evaluations as programs
+
+Games and experiments are library programs with a challenger, an adversary module and typed oracle handles. IND-CPA, EUF-CMA, key recovery and robustness fit this shape. Runs use deterministic per-trial seeds and explicit gas, memory and query budgets; the runtime checks capability isolation so an adversary cannot read challenger state through reflection or ambient access.
+
+Statistical output is labelled empirical, with trial and abort counts and confidence intervals. Exhausting gas or trapping aborts a trial. If every trial aborts the result is `UNKNOWN`; if some abort, they enter conservative interval bounds rather than being dropped or counted as wins. Empirical results never become `HOLDS`. Fuzzers, differential tests, fault harnesses and deterministic cost counters use the same evaluator interface. None of this exists on `main`.
+
+## Libraries
+
+Curves, hashes and signature schemes are libraries written in the implementation tier and compiled to VM bytecode. The core has no scheme-specific code. The roadmap's first targets are Keccak, secp256k1 and Ed25519: a Keccak-256 slice in R2, then all three as user libraries in R3. Public vectors and independent reference oracles are being prepared in KOD-48.
+
+Ristretto255 and SHA-256 remain native built-ins only on the pre-M5 reference path. M5 replaces `hash` and `hash_scalar` with compiled bytecode libraries and M8 replaces Ristretto255 with a compiled curve library. Both replacements must be byte-identical to the native baseline on existing examples and vectors. The native implementation stays only as a test oracle. A compiled program that uses an unported primitive gets `UNKNOWN`, never a host fallback.
+
+## Conformance tiers
+
+The owner selected tier A conformance now and tier B for curves and hashes. In the north-star terms, tier A is a minimal suite of declared vectors and behavioural checks with printed counts and content hashes, used when no public vector set exists. Tier B is the public-vector suite added when public vectors exist or are claimed. KOD-48 is collecting NIST SHA-3/Keccak known-answer tests, Wycheproof secp256k1 vectors and RFC 8032 Ed25519 vectors, with independent reference oracles for differential runs. Passing vectors is evidence for tested inputs; it does not prove the model.
+
+## Assurance
+
+Assurance comes from several independent checks, not one. The differential corpus has 44 protocols with hand-derived ground truth across two rounds. The ProVerif cross-check in `design/crosscheck-results.md` covers 75 Milkybar goals across 31 protocol files from the first round: 69 rows with faithful, faithful-destructor or soundness-proxy queries agree with ground truth, and 6 rows are modelling gaps. Six round-one false `HOLDS` findings are recorded in that report, and the second corpus round added four more. Those ten known false `HOLDS` cases are the reason R0 exists; they are listed in `examples/corpus/RESULTS.md` and tracked in [Roadmap](/roadmap).
+
+Every merge needs green checks and independent review. The ProVerif job is becoming advisory CI under R0 (KOD-49). None of this makes a `HOLDS` verdict a proof. See [How verdicts stay honest](/architecture/verdicts) for the rules the R0 work is moving to.

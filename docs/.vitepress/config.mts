@@ -1,6 +1,30 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitepress'
 import { withMermaid } from 'vitepress-plugin-mermaid'
 import milkybarGrammar from './milkybar-grammar'
+
+type RfcSidebarEntry = {
+  label: string
+  title: string
+  link: string
+}
+
+function rfcSidebarItems(): { text: string; link: string }[] {
+  const here = path.dirname(fileURLToPath(import.meta.url))
+  const metaPath = path.resolve(here, '../rfcs/.generated.json')
+  if (!fs.existsSync(metaPath)) return []
+  try {
+    const data = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as { entries?: RfcSidebarEntry[] }
+    return (data.entries ?? []).map((entry) => ({
+      text: `${entry.label} · ${entry.title}`,
+      link: entry.link,
+    }))
+  } catch {
+    return []
+  }
+}
 
 export default withMermaid(
   defineConfig({
@@ -21,6 +45,8 @@ export default withMermaid(
         { text: 'Examples', link: '/examples/' },
         { text: 'Building blocks', link: '/functions' },
         { text: 'Results', link: '/results' },
+        { text: 'Architecture', link: '/architecture/' },
+        { text: 'RFCs', link: '/rfcs/' },
         { text: 'Project', link: '/project' },
       ],
       sidebar: [
@@ -28,7 +54,18 @@ export default withMermaid(
           text: 'Start here',
           items: [
             { text: 'Introduction', link: '/' },
+            { text: 'Execution layer', link: '/execution-layer' },
             { text: 'How the language works', link: '/how-it-works' },
+            { text: 'Roadmap', link: '/roadmap' },
+          ],
+        },
+        {
+          text: 'Architecture',
+          items: [
+            { text: 'Target architecture', link: '/architecture/' },
+            { text: 'Staged evolution', link: '/architecture/evolution' },
+            { text: 'How verdicts stay honest', link: '/architecture/verdicts' },
+            { text: 'Decision log', link: '/architecture/decisions' },
           ],
         },
         {
@@ -53,6 +90,15 @@ export default withMermaid(
           ],
         },
         {
+          text: 'RFCs',
+          items: [
+            { text: 'RFC index', link: '/rfcs/' },
+            { text: 'RFC process', link: '/rfcs/process' },
+            { text: 'RFC template', link: '/rfcs/template' },
+            ...rfcSidebarItems(),
+          ],
+        },
+        {
           text: 'Project',
           items: [
             { text: 'Architecture and contributing', link: '/project' },
@@ -68,7 +114,7 @@ export default withMermaid(
         text: 'Edit this page on GitHub',
       },
       footer: {
-        message: 'MIT licensed. HOLDS is not a proof — read the printed bounds.',
+        message: 'MIT licensed. HOLDS is not a proof. Read the printed bounds.',
         copyright: 'Milkybar',
       },
       outline: { level: [2, 3], label: 'On this page' },

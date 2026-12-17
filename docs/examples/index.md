@@ -4,7 +4,7 @@ Every protocol below is a complete `.mb` file in this repository. Each example p
 
 ## What is in the repository
 
-`examples/` holds the basic protocols used by the test suite and the original tutorial files; `examples/goals/` adds `goal` declarations and (where needed) `threat` blocks; `examples/corpus/` is the full differential corpus (22 protocols with hand-derived ground truth in `RESULTS.md`); `examples/docs/` holds the subset adapted for these pages plus small goal examples, with protocol bodies unchanged from the corpus copies. The advisory `scripts/check-corpus.sh` compares the corpus with its ground truth and is not wired into CI.
+`examples/` holds the basic protocols used by the test suite and the original tutorial files; `examples/goals/` adds `goal` declarations and (where needed) `threat` blocks; `examples/corpus/` is the full differential corpus (44 protocols from two rounds with hand-derived ground truth in `RESULTS.md`); `examples/docs/` holds the subset adapted for these pages plus small goal examples, with protocol bodies unchanged from the corpus copies. The advisory `scripts/check-corpus.sh` compares the corpus with its ground truth and is not wired into CI.
 
 | Example | File | Goals and verdicts | Page |
 |---|---|---|---|

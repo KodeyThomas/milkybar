@@ -1,0 +1,106 @@
+{
+  "schema": 1,
+  "rfcs": [
+    {
+      "file": "design/phase1-analyzer-design.md",
+      "number": 1,
+      "title": "Phase 1 — Analyzer Design: Ty + SecLabel",
+      "short_title": "Phase 1 analyzer design",
+      "status": "merged",
+      "owner_thread": "initial build",
+      "linear_issue": null,
+      "pr": null,
+      "date": "2026-12-16"
+    },
+    {
+      "file": "design/phase3-user-defined-primitives.md",
+      "number": 2,
+      "title": "Phase 3 — Later stages: user-defined primitives (design sketch)",
+      "short_title": "User-defined primitives sketch",
+      "status": "superseded",
+      "owner_thread": "MILK-9",
+      "linear_issue": null,
+      "pr": 3,
+      "date": "2026-12-16",
+      "superseded_by": "design/north-star-user-defined-curves-and-slh-dsa.md"
+    },
+    {
+      "file": "design/phase3-partA-s1-call-by-value-fn.md",
+      "number": 3,
+      "title": "Part A — Stage S1: call-by-value fn expansion and sound oracle programming",
+      "short_title": "S1 call-by-value fn sketch",
+      "status": "superseded",
+      "owner_thread": "MILK-9",
+      "linear_issue": "KOD-28",
+      "pr": 3,
+      "date": "2026-12-16",
+      "superseded_by": "design/phase3-s1-fn-macro.md"
+    },
+    {
+      "file": "design/north-star-user-defined-curves-and-slh-dsa.md",
+      "number": 4,
+      "title": "North Star: User-Defined Curves, Hash-Based Signatures, and Evaluations",
+      "short_title": "North Star",
+      "status": "merged",
+      "owner_thread": "MILK-14",
+      "linear_issue": "KOD-29",
+      "pr": 8,
+      "date": "2026-12-17"
+    },
+    {
+      "file": "design/phase3-s1-fn-macro.md",
+      "number": 5,
+      "title": "Phase 3 Stage S1 — Hygienic Call-by-Value fn Macro (Simplified)",
+      "short_title": "S1 fn macros",
+      "status": "merged",
+      "owner_thread": "MILK-9",
+      "linear_issue": "KOD-28",
+      "pr": 11,
+      "date": "2026-12-17"
+    },
+    {
+      "file": "design/s1-implementation-notes.md",
+      "number": 6,
+      "title": "Stage S1 (fn Macro) — Implementation Notes",
+      "short_title": "S1 implementation notes",
+      "status": "merged",
+      "owner_thread": "MILK-9",
+      "linear_issue": "KOD-28",
+      "pr": 11,
+      "date": "2026-12-17"
+    },
+    {
+      "file": "design/vm-isa-spec.md",
+      "number": 7,
+      "title": "Milkybar VM ISA Specification (\"yellow paper\")",
+      "short_title": "VM ISA specification",
+      "status": "merged",
+      "owner_thread": "MILK-16",
+      "linear_issue": "KOD-32",
+      "pr": 13,
+      "date": "2026-12-17"
+    },
+    {
+      "file": "design/compile-vs-interpret-analysis.md",
+      "number": 8,
+      "title": "Compilation vs interpretation: measured analysis for the Milkybar implementation tier",
+      "short_title": "Compile vs interpret analysis",
+      "status": "merged",
+      "owner_thread": "MILK-15",
+      "linear_issue": "KOD-27",
+      "pr": 14,
+      "date": "2026-12-17"
+    },
+    {
+      "file": "design/crosscheck-results.md",
+      "number": 9,
+      "title": "Cross-check of Milkybar verdicts against ProVerif 2.05",
+      "short_title": "ProVerif cross-check",
+      "status": "merged",
+      "owner_thread": "MILK-17",
+      "linear_issue": "KOD-23",
+      "pr": 16,
+      "date": "2026-12-17"
+    }
+  ]
+}
