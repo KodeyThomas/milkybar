@@ -3167,6 +3167,49 @@ fn kod36_two_generator_dleq_stays_malleable() {
     );
 }
 
+/// A degree-6 product target is outside the affine fragment: the closure forms one
+/// round of pairwise products, so the goal must be `UNKNOWN`, never `HOLDS`.
+#[test]
+fn kod52_product_target_outside_the_fragment_is_unknown() {
+    let src = include_str!("../../../examples/corpus/prod3_leak.mb");
+    let r = attack_report(src);
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "a product target must not be reported as HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// A row that is the target times another observed row needs a quotient, which the
+/// closure never forms; that has to fail closed too.
+#[test]
+fn kod52_quotient_target_outside_the_fragment_is_unknown() {
+    let src = include_str!("../../../examples/corpus/ratio_composite_divisor.mb");
+    let r = attack_report(src);
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "a quotient target must not be reported as HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// The gate must not fire on the affine protocols whose secrecy really does hold.
+#[test]
+fn kod52_affine_secrecy_still_holds() {
+    let src = include_str!("../../../examples/corpus/schnorr_fiat_shamir.mb");
+    let r = attack_report(src);
+    let secrecy = r
+        .results
+        .iter()
+        .find(|x| x.goal.starts_with("secrecy"))
+        .expect("goal");
+    assert!(
+        is_holds(&secrecy.verdict),
+        "x is masked by a fresh nonce, so this stays HOLDS: {:?}",
+        secrecy.verdict
+    );
+}
+
 /// A challenge that hashes the statement and a decoy wire — but not the
 /// commitment — must not reach the extractor: the decoy is attacker-chosen, so
 /// `R = -c*X, s = 0` is accepted with no witness.
