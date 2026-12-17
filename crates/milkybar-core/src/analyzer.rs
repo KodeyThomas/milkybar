@@ -14,9 +14,7 @@
 //! logical passes (structural / type / security) are collected and reported
 //! together, with cascade suppression on poisoned expressions.
 
-use crate::ast::{
-    self, BinaryOp, BindingKind, Expr, ExprKind, Protocol, UnaryOp,
-};
+use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, Protocol, UnaryOp};
 use crate::span::{Diagnostic, Severity, Span};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -25,7 +23,15 @@ pub const CURVE_ALLOWLIST: [&str; 1] = ["Ristretto255"];
 
 /// Identifiers that may NOT be bound, declared, or shadowed by user code.
 pub const RESERVED_NAMES: [&str; 10] = [
-    "Scalar", "Point", "Bytes", "Bool", "String", "random", "hash", "hash_scalar", "inv",
+    "Scalar",
+    "Point",
+    "Bytes",
+    "Bool",
+    "String",
+    "random",
+    "hash",
+    "hash_scalar",
+    "inv",
     "Ristretto255",
 ];
 
@@ -444,7 +450,8 @@ impl<'a> Ctx<'a> {
 
             let group_id = self.groups.len();
             let generator_binding = self.alloc_global_generator(gen_name, group_id, g);
-            self.group_generator_by_name.insert(gen_name.clone(), generator_binding);
+            self.group_generator_by_name
+                .insert(gen_name.clone(), generator_binding);
             self.groups.push(Group {
                 name: gen_name.clone(),
             });
@@ -504,23 +511,14 @@ impl<'a> Ctx<'a> {
                 continue;
             }
         }
-
     }
 
     /// Checks the binding NAME only (reserved/generator-shadow/per-role uniqueness).
     /// Returns true if the name is admissible.
-    fn check_binding_name(
-        &mut self,
-        role_idx: usize,
-        stmt: &ast::BindingStmt,
-        site: &str,
-    ) -> bool {
+    fn check_binding_name(&mut self, role_idx: usize, stmt: &ast::BindingStmt, site: &str) -> bool {
         let name = stmt.name.name.as_str();
         if RESERVED_NAMES.contains(&name) {
-            self.error(
-                format!("binding name `{name}` is reserved"),
-                stmt.name.span,
-            );
+            self.error(format!("binding name `{name}` is reserved"), stmt.name.span);
             return false;
         }
         if self.group_generator_by_name.contains_key(name) {
@@ -652,12 +650,7 @@ impl<'a> Ctx<'a> {
     }
 
     /// Allocate the global generator binding (Public Point, synthetic).
-    fn alloc_global_generator(
-        &mut self,
-        name: &str,
-        group_id: usize,
-        g: &ast::GroupDecl,
-    ) -> usize {
+    fn alloc_global_generator(&mut self, name: &str, group_id: usize, g: &ast::GroupDecl) -> usize {
         let id = self.bindings.len();
         let flow = Flow {
             ty: Ty::Point,
@@ -736,7 +729,12 @@ impl<'a> Ctx<'a> {
         // Phase 1c: force all role-level + knows bindings to completion BEFORE
         // steps execute — role-level bindings must only see role-level + knows
         // bindings (NEVER step-local or received bindings).
-        let ids: Vec<usize> = self.bindings.iter().filter(|b| b.flow.is_none()).map(|b| b.id).collect();
+        let ids: Vec<usize> = self
+            .bindings
+            .iter()
+            .filter(|b| b.flow.is_none())
+            .map(|b| b.id)
+            .collect();
         for id in ids {
             self.ensure_flow(id);
         }
@@ -748,7 +746,12 @@ impl<'a> Ctx<'a> {
 
         // Final sweep: compute any remaining uncomputed flows (step-local bindings that
         // were never referenced — strict checks like public-RHS must still fire)
-        let ids: Vec<usize> = self.bindings.iter().filter(|b| b.flow.is_none()).map(|b| b.id).collect();
+        let ids: Vec<usize> = self
+            .bindings
+            .iter()
+            .filter(|b| b.flow.is_none())
+            .map(|b| b.id)
+            .collect();
         for id in ids {
             self.ensure_flow(id);
         }
@@ -763,12 +766,7 @@ impl<'a> Ctx<'a> {
         let mut errors: Vec<(String, Span)> = Vec::new();
         for role_idx in 0..self.roles.len() {
             let role_name = self.roles[role_idx].name.clone();
-            let Some(role) = self
-                .proto
-                .roles
-                .iter()
-                .find(|r| r.name.name == role_name)
-            else {
+            let Some(role) = self.proto.roles.iter().find(|r| r.name.name == role_name) else {
                 continue;
             };
             let mut decl_index: HashMap<String, usize> = HashMap::new();
@@ -901,7 +899,12 @@ impl<'a> Ctx<'a> {
 
     /// Creates the skeleton binding (name check + scope registration) without
     /// computing the flow. Flow is computed lazily on first reference via `ensure_flow`.
-    fn register_binding_skeleton(&mut self, role_idx: usize, stmt: &ast::BindingStmt, site: &str) -> Option<usize> {
+    fn register_binding_skeleton(
+        &mut self,
+        role_idx: usize,
+        stmt: &ast::BindingStmt,
+        site: &str,
+    ) -> Option<usize> {
         if !self.check_binding_name(role_idx, stmt, site) {
             return None;
         }
@@ -917,7 +920,9 @@ impl<'a> Ctx<'a> {
             span: stmt.span,
             source: Some(stmt.clone()),
         });
-        self.roles[role_idx].scope.insert(stmt.name.name.clone(), id);
+        self.roles[role_idx]
+            .scope
+            .insert(stmt.name.name.clone(), id);
         Some(id)
     }
 
@@ -948,7 +953,10 @@ impl<'a> Ctx<'a> {
             self.bindings[binding_id].flow = Some(Flow::poison());
         }
         self.in_progress.remove(&binding_id);
-        self.bindings[binding_id].flow.clone().unwrap_or_else(Flow::poison)
+        self.bindings[binding_id]
+            .flow
+            .clone()
+            .unwrap_or_else(Flow::poison)
     }
 
     /// Computes the flow of a synthetic binding (knows/received).
@@ -974,7 +982,12 @@ impl<'a> Ctx<'a> {
     /// Full binding for step-level statements — evaluates the RHS BEFORE inserting the
     /// binding into scope (so self-references report the unknown identifier, NEW-7), then
     /// inserts the (possibly poisoned) binding for later references (IMP-7).
-    fn register_binding(&mut self, role_idx: usize, stmt: &ast::BindingStmt, site: &str) -> Option<usize> {
+    fn register_binding(
+        &mut self,
+        role_idx: usize,
+        stmt: &ast::BindingStmt,
+        site: &str,
+    ) -> Option<usize> {
         if !self.check_binding_name(role_idx, stmt, site) {
             return None;
         }
@@ -991,14 +1004,21 @@ impl<'a> Ctx<'a> {
             source: Some(stmt.clone()),
         });
         self.compute_binding_flow(id, role_idx, stmt);
-        self.roles[role_idx].scope.insert(stmt.name.name.clone(), id);
+        self.roles[role_idx]
+            .scope
+            .insert(stmt.name.name.clone(), id);
         Some(id)
     }
 
     /// Computes and stores the binding's flow (general case).
     /// Full binding — skeleton + flow computation, but the caller (step loop) uses this
     /// to also register the binding for later references. Returns the binding id.
-    fn compute_binding_flow(&mut self, binding_id: usize, role_idx: usize, stmt: &ast::BindingStmt) {
+    fn compute_binding_flow(
+        &mut self,
+        binding_id: usize,
+        role_idx: usize,
+        stmt: &ast::BindingStmt,
+    ) {
         // ---- nonce: must be a direct random(...) call ----
         if stmt.kind == BindingKind::Nonce {
             self.compute_nonce_flow(binding_id, stmt);
@@ -1233,8 +1253,11 @@ impl<'a> Ctx<'a> {
             ExprKind::Binary { left, right, .. } => {
                 self.contains_random(left) || self.contains_random(right)
             }
-            ExprKind::Qualified { .. } | ExprKind::Ident(_) | ExprKind::Int(_)
-            | ExprKind::String(_) | ExprKind::Bool(_) => false,
+            ExprKind::Qualified { .. }
+            | ExprKind::Ident(_)
+            | ExprKind::Int(_)
+            | ExprKind::String(_)
+            | ExprKind::Bool(_) => false,
         }
     }
 
@@ -1269,10 +1292,7 @@ impl<'a> Ctx<'a> {
                 match self.roles[role_idx].scope.get(name) {
                     Some(&binding_id) => self.ensure_flow(binding_id),
                     None => {
-                        self.error(
-                            format!("unknown identifier `{name}`"),
-                            expr.span,
-                        );
+                        self.error(format!("unknown identifier `{name}`"), expr.span);
                         Flow::poison()
                     }
                 }
@@ -1293,34 +1313,37 @@ impl<'a> Ctx<'a> {
                     UnaryOp::Neg => {
                         if inner.ty != Ty::Scalar && inner.ty != Ty::Point {
                             self.error(
-                                format!("unary `-` requires a `Scalar` or `Point` operand, found `{}`", inner.ty.name()),
+                                format!(
+                                    "unary `-` requires a `Scalar` or `Point` operand, found `{}`",
+                                    inner.ty.name()
+                                ),
                                 expr.span,
                             );
                             return Flow::poison();
                         }
                         Flow {
-                        ty: inner.ty,
-                        base: inner.base,
-                        affine: negate_affine(&inner.affine, &inner.residue_nonce_deps),
-                        residue_nonce_deps: {
-                            let mut r = inner.residue_nonce_deps.clone();
-                            r.extend(inner.affine.keys().copied().filter(|id| {
-                                // any affine key that overflowed the negation goes to residue
-                                inner
-                                    .affine
-                                    .get(id)
-                                    .map(|c| c.checked_neg().is_none())
-                                    .unwrap_or(false)
-                            }));
-                            r
-                        },
-                        hash_blinding: BTreeSet::new(),
-                        has_secret_term: inner.has_secret_term,
-                        has_unblinded_secret_hash: inner.has_unblinded_secret_hash,
-                        generator: None, // NEW-3: never launder generator through negation
-                        hash_committed_secrets: Vec::new(),
-                        derived_from_random: inner.derived_from_random,
-                    }
+                            ty: inner.ty,
+                            base: inner.base,
+                            affine: negate_affine(&inner.affine, &inner.residue_nonce_deps),
+                            residue_nonce_deps: {
+                                let mut r = inner.residue_nonce_deps.clone();
+                                r.extend(inner.affine.keys().copied().filter(|id| {
+                                    // any affine key that overflowed the negation goes to residue
+                                    inner
+                                        .affine
+                                        .get(id)
+                                        .map(|c| c.checked_neg().is_none())
+                                        .unwrap_or(false)
+                                }));
+                                r
+                            },
+                            hash_blinding: BTreeSet::new(),
+                            has_secret_term: inner.has_secret_term,
+                            has_unblinded_secret_hash: inner.has_unblinded_secret_hash,
+                            generator: None, // NEW-3: never launder generator through negation
+                            hash_committed_secrets: Vec::new(),
+                            derived_from_random: inner.derived_from_random,
+                        }
                     }
                 }
             }
@@ -1329,9 +1352,7 @@ impl<'a> Ctx<'a> {
                 let rf = self.expr_flow(right, role_idx);
                 self.flow_binary(*op, &lf, &rf, expr)
             }
-            ExprKind::Call { callee, args } => {
-                self.flow_call(callee, args, expr, role_idx)
-            }
+            ExprKind::Call { callee, args } => self.flow_call(callee, args, expr, role_idx),
         }
     }
 
@@ -1350,7 +1371,10 @@ impl<'a> Ctx<'a> {
                     Ty::Point
                 } else if lf.ty == Ty::Bytes && rf.ty == Ty::Bytes {
                     self.error(
-                        format!("type mismatch: `{}` is not defined for Bytes", op_symbol(op)),
+                        format!(
+                            "type mismatch: `{}` is not defined for Bytes",
+                            op_symbol(op)
+                        ),
                         expr.span,
                     );
                     return Flow::poison();
@@ -1531,12 +1555,7 @@ impl<'a> Ctx<'a> {
     /// underlying secret; derived bindings (`let z = x + y`) remain their own
     /// committed binding. Expansion bindings (`$fn_N`) are transparent: record the
     /// underlying user secret bindings instead of the unnameable hygienic binding.
-    fn collect_secret_binding_ids(
-        &self,
-        expr: &Expr,
-        role_idx: usize,
-        out: &mut Vec<usize>,
-    ) {
+    fn collect_secret_binding_ids(&self, expr: &Expr, role_idx: usize, out: &mut Vec<usize>) {
         let mut seen_expansion = BTreeSet::new();
         self.collect_secret_binding_ids_inner(expr, role_idx, out, &mut seen_expansion);
     }
@@ -1731,7 +1750,10 @@ impl<'a> Ctx<'a> {
         }
         if arg_flow.ty != Ty::Scalar {
             self.error(
-                format!("`inv` expects a Scalar argument, found `{}`", arg_flow.ty.name()),
+                format!(
+                    "`inv` expects a Scalar argument, found `{}`",
+                    arg_flow.ty.name()
+                ),
                 args[0].span,
             );
             return Flow::poison();
@@ -1768,11 +1790,18 @@ impl<'a> Ctx<'a> {
         role_idx: usize,
     ) -> Flow {
         let is_scalar_hash = callee.name == "hash_scalar";
-        let ty = if is_scalar_hash { Ty::Scalar } else { Ty::Bytes };
+        let ty = if is_scalar_hash {
+            Ty::Scalar
+        } else {
+            Ty::Bytes
+        };
 
         if args.len() < 2 {
             self.error(
-                format!("`{}` expects a tag and at least one payload argument", callee.name),
+                format!(
+                    "`{}` expects a tag and at least one payload argument",
+                    callee.name
+                ),
                 expr.span,
             );
             return Flow::poison();
@@ -1860,10 +1889,8 @@ impl<'a> Ctx<'a> {
 
         let has_secret_payload = arg_flows.iter().any(|f| f.has_secret_term);
 
-        let residue: BTreeSet<NonceId> = arg_flows
-            .iter()
-            .flat_map(|f| f.all_nonce_deps())
-            .collect();
+        let residue: BTreeSet<NonceId> =
+            arg_flows.iter().flat_map(|f| f.all_nonce_deps()).collect();
 
         // Hash-Masked: direct nonce + Secret payload
         if any_direct_nonce_arg && has_secret_payload {
@@ -1888,7 +1915,11 @@ impl<'a> Ctx<'a> {
         });
         Flow {
             ty,
-            base: if has_non_public { BaseLabel::Secret } else { BaseLabel::Public },
+            base: if has_non_public {
+                BaseLabel::Secret
+            } else {
+                BaseLabel::Public
+            },
             affine: BTreeMap::new(),
             residue_nonce_deps: residue,
             hash_blinding: BTreeSet::new(),
@@ -1907,7 +1938,10 @@ impl<'a> Ctx<'a> {
         let sender_idx = match self.roles_by_name.get(s.from.name.as_str()) {
             Some(&id) => id,
             None => {
-                self.error(format!("unknown role `{}` in send", s.from.name), s.from.span);
+                self.error(
+                    format!("unknown role `{}` in send", s.from.name),
+                    s.from.span,
+                );
                 return;
             }
         };
@@ -1939,9 +1973,7 @@ impl<'a> Ctx<'a> {
             let sender_binding_id = self.roles[sender_idx].scope.get(&v.name).copied();
             let receiver_had_binding = self.roles[receiver_idx].scope.contains_key(&v.name);
             self.process_send_var(sender_idx, receiver_idx, s, v);
-            if !receiver_had_binding
-                && !self.roles[receiver_idx].scope.contains_key(&v.name)
-            {
+            if !receiver_had_binding && !self.roles[receiver_idx].scope.contains_key(&v.name) {
                 // The send failed before registering the receiver binding; register a
                 // poison entry so downstream uses do not cascade `unknown identifier`.
                 self.poison_receiver_binding(
@@ -2046,7 +2078,11 @@ impl<'a> Ctx<'a> {
                     format!(
                         "re-send of `{name}` to `{}` must use the same reveal mode (previously {})",
                         self.roles[receiver_idx].name,
-                        if prior_reveal.unwrap() { "revealed" } else { "non-reveal" }
+                        if prior_reveal.unwrap() {
+                            "revealed"
+                        } else {
+                            "non-reveal"
+                        }
                     ),
                     v.span,
                 );
@@ -2061,7 +2097,8 @@ impl<'a> Ctx<'a> {
             }
             return;
         }
-        self.send_reveals.insert((binding_id, receiver_idx), is_reveal);
+        self.send_reveals
+            .insert((binding_id, receiver_idx), is_reveal);
 
         // Receiver collision check (not idempotent)
         let existing = self.roles[receiver_idx].scope.get(&name).copied();
@@ -2112,10 +2149,7 @@ impl<'a> Ctx<'a> {
         // Branch 2: Affine-Masked
         else if let Some(nonce_id) = flow.is_affine_masked() {
             if is_reveal {
-                self.warning(
-                    "redundant `reveal` of a masked value",
-                    v.span,
-                );
+                self.warning("redundant `reveal` of a masked value", v.span);
             }
             match self.nonces[nonce_id].clone() {
                 NonceState::Unused => {
@@ -2156,10 +2190,7 @@ impl<'a> Ctx<'a> {
         // Branch 3: Hash-Masked
         else if let Some(hash_ids) = flow.is_hash_masked() {
             if is_reveal {
-                self.warning(
-                    "redundant `reveal` of a masked value",
-                    v.span,
-                );
+                self.warning("redundant `reveal` of a masked value", v.span);
             }
             // Validate all blinding nonces BEFORE mutating any state (ADV-3)
             let mut precheck_failed = false;
@@ -2227,10 +2258,7 @@ impl<'a> Ctx<'a> {
             }
             // Direct nonce send — consume state per the reveal rule
             let Some(&nonce_id) = flow.affine.keys().next() else {
-                self.error(
-                    format!("cannot classify nonce-base value `{name}`"),
-                    v.span,
-                );
+                self.error(format!("cannot classify nonce-base value `{name}`"), v.span);
                 return;
             };
             match self.nonces[nonce_id].clone() {
@@ -2401,16 +2429,12 @@ impl<'a> Ctx<'a> {
             }
 
             self.mark_revealed(binding_id);
-        }
-        else if flow.base == BaseLabel::Error {
+        } else if flow.base == BaseLabel::Error {
             // Poison — already reported
         } else {
             // Unclassified — enforce the same nonce-dep check as Branch 5 before revealing
             if !is_reveal {
-                self.error(
-                    format!("cannot send `{name}` without `reveal`"),
-                    v.span,
-                );
+                self.error(format!("cannot send `{name}` without `reveal`"), v.span);
                 return;
             }
             let all = flow.all_nonce_deps();
@@ -2468,7 +2492,9 @@ impl<'a> Ctx<'a> {
             span: self.bindings[sender_binding_id].span,
             source: None,
         });
-        self.roles[receiver_idx].scope.insert(var_name.to_string(), id);
+        self.roles[receiver_idx]
+            .scope
+            .insert(var_name.to_string(), id);
     }
 
     // Asserts ---------------------------------------------------------------
@@ -2499,7 +2525,10 @@ impl<'a> Ctx<'a> {
         }
         if flow.ty != Ty::Bool {
             self.error(
-                format!("`assert` requires a Bool expression, found `{}`", flow.ty.name()),
+                format!(
+                    "`assert` requires a Bool expression, found `{}`",
+                    flow.ty.name()
+                ),
                 assert_stmt.expr.span,
             );
         }
@@ -2520,7 +2549,10 @@ impl<'a> Ctx<'a> {
         }
         if flow.ty != Ty::Bool {
             self.error(
-                format!("`assert` requires a Bool expression, found `{}`", flow.ty.name()),
+                format!(
+                    "`assert` requires a Bool expression, found `{}`",
+                    flow.ty.name()
+                ),
                 assert_stmt.expr.span,
             );
         }
@@ -2581,33 +2613,36 @@ impl<'a> Ctx<'a> {
                     UnaryOp::Neg => {
                         if inner.ty != Ty::Scalar && inner.ty != Ty::Point {
                             self.error(
-                                format!("unary `-` requires a `Scalar` or `Point` operand, found `{}`", inner.ty.name()),
+                                format!(
+                                    "unary `-` requires a `Scalar` or `Point` operand, found `{}`",
+                                    inner.ty.name()
+                                ),
                                 expr.span,
                             );
                             return Flow::poison();
                         }
                         Flow {
-                        ty: inner.ty,
-                        base: inner.base,
-                        affine: negate_affine(&inner.affine, &inner.residue_nonce_deps),
-                        residue_nonce_deps: {
-                            let mut r = inner.residue_nonce_deps.clone();
-                            r.extend(inner.affine.keys().copied().filter(|id| {
-                                inner
-                                    .affine
-                                    .get(id)
-                                    .map(|c| c.checked_neg().is_none())
-                                    .unwrap_or(false)
-                            }));
-                            r
-                        },
-                        hash_blinding: BTreeSet::new(),
-                        has_secret_term: inner.has_secret_term,
-                        has_unblinded_secret_hash: inner.has_unblinded_secret_hash,
-                        generator: None, // NEW-3: never launder generator through negation
-                        hash_committed_secrets: Vec::new(),
-                        derived_from_random: inner.derived_from_random,
-                    }
+                            ty: inner.ty,
+                            base: inner.base,
+                            affine: negate_affine(&inner.affine, &inner.residue_nonce_deps),
+                            residue_nonce_deps: {
+                                let mut r = inner.residue_nonce_deps.clone();
+                                r.extend(inner.affine.keys().copied().filter(|id| {
+                                    inner
+                                        .affine
+                                        .get(id)
+                                        .map(|c| c.checked_neg().is_none())
+                                        .unwrap_or(false)
+                                }));
+                                r
+                            },
+                            hash_blinding: BTreeSet::new(),
+                            has_secret_term: inner.has_secret_term,
+                            has_unblinded_secret_hash: inner.has_unblinded_secret_hash,
+                            generator: None, // NEW-3: never launder generator through negation
+                            hash_committed_secrets: Vec::new(),
+                            derived_from_random: inner.derived_from_random,
+                        }
                     }
                 }
             }
@@ -2616,9 +2651,7 @@ impl<'a> Ctx<'a> {
                 let rf = self.expr_flow_global(right);
                 self.flow_binary(*op, &lf, &rf, expr)
             }
-            ExprKind::Call { callee, args } => {
-                self.flow_call_global(callee, args, expr)
-            }
+            ExprKind::Call { callee, args } => self.flow_call_global(callee, args, expr),
         }
     }
 
@@ -2679,7 +2712,10 @@ impl<'a> Ctx<'a> {
         }
         if arg_flow.ty != Ty::Scalar {
             self.error(
-                format!("`inv` expects a Scalar argument, found `{}`", arg_flow.ty.name()),
+                format!(
+                    "`inv` expects a Scalar argument, found `{}`",
+                    arg_flow.ty.name()
+                ),
                 args[0].span,
             );
             return Flow::poison();
@@ -2708,11 +2744,18 @@ impl<'a> Ctx<'a> {
 
     fn flow_hash_global(&mut self, callee: &ast::Ident, args: &[Expr], expr: &Expr) -> Flow {
         let is_scalar_hash = callee.name == "hash_scalar";
-        let ty = if is_scalar_hash { Ty::Scalar } else { Ty::Bytes };
+        let ty = if is_scalar_hash {
+            Ty::Scalar
+        } else {
+            Ty::Bytes
+        };
 
         if args.len() < 2 {
             self.error(
-                format!("`{}` expects a tag and at least one payload argument", callee.name),
+                format!(
+                    "`{}` expects a tag and at least one payload argument",
+                    callee.name
+                ),
                 expr.span,
             );
             return Flow::poison();
@@ -2756,10 +2799,8 @@ impl<'a> Ctx<'a> {
         }
 
         // Global verify has no role scope — no direct nonce bindings.
-        let residue: BTreeSet<NonceId> = arg_flows
-            .iter()
-            .flat_map(|f| f.all_nonce_deps())
-            .collect();
+        let residue: BTreeSet<NonceId> =
+            arg_flows.iter().flat_map(|f| f.all_nonce_deps()).collect();
 
         let any_secret_arg = arg_flows.iter().any(|f| f.has_secret_term);
         let has_non_public = arg_flows.iter().any(|f| {
@@ -2795,10 +2836,7 @@ impl<'a> Ctx<'a> {
                 Some(r) => match self.roles_by_name.get(r.name.as_str()) {
                     Some(&id) => Some(id),
                     None => {
-                        self.error(
-                            format!("unknown role `{}` in verify", r.name),
-                            r.span,
-                        );
+                        self.error(format!("unknown role `{}` in verify", r.name), r.span);
                         None
                     }
                 },
@@ -2860,7 +2898,6 @@ impl<'a> Ctx<'a> {
     }
 }
 
-
 /// Negate each coefficient in `affine`, dropping keys whose checked_neg fails.
 
 fn op_symbol(op: BinaryOp) -> &'static str {
@@ -2876,10 +2913,8 @@ fn op_symbol(op: BinaryOp) -> &'static str {
 fn collect_expr_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {
     match &expr.kind {
         ExprKind::Ident(name) => out.push((name.clone(), expr.span)),
-        ExprKind::Qualified { .. }
-        | ExprKind::Int(_)
-        | ExprKind::String(_)
-        | ExprKind::Bool(_) => {}
+        ExprKind::Qualified { .. } | ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => {
+        }
         ExprKind::Unary { expr, .. } => collect_expr_idents(expr, out),
         ExprKind::Binary { left, right, .. } => {
             collect_expr_idents(left, out);
@@ -3009,12 +3044,16 @@ mod tests {
             .iter()
             .filter(|d| d.severity == Severity::Warning)
             .collect();
-        assert!(errors
-            .iter()
-            .any(|d| d.message.contains("cannot be sent without `reveal`")));
-        assert!(warnings
-            .iter()
-            .any(|d| d.message.contains("dictionary/brute-force risk")));
+        assert!(
+            errors
+                .iter()
+                .any(|d| d.message.contains("cannot be sent without `reveal`"))
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|d| d.message.contains("dictionary/brute-force risk"))
+        );
     }
 
     #[test]
@@ -3043,7 +3082,9 @@ mod tests {
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
         assert!(
-            diags.iter().any(|d| d.message.contains("qualified `Role.var`")),
+            diags
+                .iter()
+                .any(|d| d.message.contains("qualified `Role.var`")),
             "qualified ref in local verify should error: {diags:?}"
         );
     }
@@ -3069,7 +3110,10 @@ mod tests {
             .filter(|d| d.severity == Severity::Error)
             .collect();
         // X is Public — sending it is fine; the qualified ref must be allowed in global verify
-        assert!(errors.is_empty(), "global verify with qualified refs should pass: {errors:?}");
+        assert!(
+            errors.is_empty(),
+            "global verify with qualified refs should pass: {errors:?}"
+        );
     }
 
     #[test]
@@ -3093,7 +3137,10 @@ mod tests {
             .into_iter()
             .filter(|d| d.severity == Severity::Error)
             .collect();
-        assert!(errors.is_empty(), "idempotent re-send should pass: {errors:?}");
+        assert!(
+            errors.is_empty(),
+            "idempotent re-send should pass: {errors:?}"
+        );
     }
 
     #[test]
@@ -3102,7 +3149,9 @@ mod tests {
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
         assert!(
-            diags.iter().any(|d| d.message.contains("already linearly consumed")),
+            diags
+                .iter()
+                .any(|d| d.message.contains("already linearly consumed")),
             "second nonce consumption via distinct binding should error: {diags:?}"
         );
     }
@@ -3113,7 +3162,9 @@ mod tests {
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
         assert!(
-            diags.iter().any(|d| d.message.contains("cannot be sent without `reveal`")),
+            diags
+                .iter()
+                .any(|d| d.message.contains("cannot be sent without `reveal`")),
             "transitive cancellation must error: {diags:?}"
         );
     }
@@ -3180,11 +3231,15 @@ mod tests {
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
         assert!(
-            diags.iter().any(|d| d.message.contains("conflicts with the inferred type")),
+            diags
+                .iter()
+                .any(|d| d.message.contains("conflicts with the inferred type")),
             "wrong annotation on secret random should error: {diags:?}"
         );
         assert!(
-            diags.iter().any(|d| d.message.contains("unknown type annotation")),
+            diags
+                .iter()
+                .any(|d| d.message.contains("unknown type annotation")),
             "String annotation should error: {diags:?}"
         );
     }
@@ -3195,7 +3250,9 @@ mod tests {
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
         assert!(
-            diags.iter().any(|d| d.message.contains("unary `-` requires")),
+            diags
+                .iter()
+                .any(|d| d.message.contains("unary `-` requires")),
             "unary minus on Bool should error: {diags:?}"
         );
     }
@@ -3207,7 +3264,9 @@ mod tests {
         let diags = analyze(&ast);
         // The poison binding y should be registered — no cascade "unknown identifier `y`"
         assert!(
-            !diags.iter().any(|d| d.message.contains("unknown identifier `y`")),
+            !diags
+                .iter()
+                .any(|d| d.message.contains("unknown identifier `y`")),
             "poison binding should not produce a cascade unknown identifier: {diags:?}"
         );
     }
@@ -3219,7 +3278,9 @@ mod tests {
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
         assert!(
-            diags.iter().any(|d| d.message.contains("already linearly consumed")),
+            diags
+                .iter()
+                .any(|d| d.message.contains("already linearly consumed")),
             "NEW-1: hash with linearly-consumed direct nonce must error: {diags:?}"
         );
     }
@@ -3231,7 +3292,9 @@ mod tests {
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
         assert!(
-            diags.iter().any(|d| d.message.contains("de-blind") || d.message.contains("already linear") || d.message.contains("de-blind")),
+            diags.iter().any(|d| d.message.contains("de-blind")
+                || d.message.contains("already linear")
+                || d.message.contains("de-blind")),
             "NEW-1: reveal of blind de-blinding commitment with unused/consumed k1 must error: {diags:?}"
         );
     }
@@ -3602,8 +3665,7 @@ mod tests {
         let diags = analyze(&parse_str(negated).unwrap());
         assert!(
             diags.iter().any(|d| {
-                d.severity == Severity::Warning
-                    && d.message.contains("blinded alongside secrets")
+                d.severity == Severity::Warning && d.message.contains("blinded alongside secrets")
             }),
             "advisory 4: negated generator is not a generator, so x must still be tracked as a committed secret: {diags:?}"
         );
@@ -3631,10 +3693,9 @@ mod tests {
                 .filter(|d| d.severity == Severity::Error)
                 .collect();
             assert!(
-                errors.iter().any(|d| {
-                    d.message
-                        .contains("random() takes exactly one argument")
-                }),
+                errors
+                    .iter()
+                    .any(|d| { d.message.contains("random() takes exactly one argument") }),
                 "advisory 5 ({label}): wrong-arity direct random must report an arity error: {errors:?}"
             );
             assert!(
@@ -3686,7 +3747,12 @@ mod tests {
                 "already linearly consumed",
                 "m2",
             ),
-            ("missing reveal", secret_reveal, "cannot be sent without `reveal`", "x"),
+            (
+                "missing reveal",
+                secret_reveal,
+                "cannot be sent without `reveal`",
+                "x",
+            ),
         ] {
             let diags = analyze(&parse_str(src).unwrap());
             let errors: Vec<_> = diags
@@ -3733,8 +3799,7 @@ mod tests {
         let diags = analyze(&parse_str(secret_src).unwrap());
         assert!(
             diags.iter().any(|d| {
-                d.severity == Severity::Error
-                    && d.message.contains("must use the same reveal mode")
+                d.severity == Severity::Error && d.message.contains("must use the same reveal mode")
             }),
             "advisory 1 guard: unmasked Secret re-sends must still require a matching reveal mode: {diags:?}"
         );
@@ -3761,8 +3826,7 @@ mod tests {
         let diags = analyze(&parse_str(masked_src).unwrap());
         assert!(
             diags.iter().any(|d| {
-                d.severity == Severity::Error
-                    && d.message.contains("already linearly consumed")
+                d.severity == Severity::Error && d.message.contains("already linearly consumed")
             }),
             "advisory 1 guard: allowing a masked idempotent re-send must not release the consumed nonce: {diags:?}"
         );
@@ -3800,8 +3864,7 @@ mod tests {
         );
         assert!(
             diags.iter().any(|d| {
-                d.severity == Severity::Warning
-                    && d.message.contains("blinded alongside secrets")
+                d.severity == Severity::Warning && d.message.contains("blinded alongside secrets")
             }),
             "advisory 4 guard: revealing x but not y must still warn about unrevealed y: {diags:?}"
         );
@@ -3839,8 +3902,7 @@ mod tests {
         );
         assert!(
             diags.iter().any(|d| {
-                d.severity == Severity::Warning
-                    && d.message.contains("blinded alongside secrets")
+                d.severity == Severity::Warning && d.message.contains("blinded alongside secrets")
             }),
             "advisory 4: revealing derived z = x + y must not mark independent secret x (in the opened commitment) as revealed: {diags:?}"
         );
@@ -3900,8 +3962,8 @@ mod tests {
         );
         for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
-            let ast = parse_str(&source)
-                .unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
+            let ast =
+                parse_str(&source).unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
             let diags = analyze(&ast);
             let errors: Vec<_> = diags
                 .iter()
