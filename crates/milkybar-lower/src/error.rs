@@ -21,6 +21,7 @@ pub enum LowerErrorKind {
     UnsupportedExpression(&'static str),
     UnsupportedPlace(&'static str),
     TooManyParameters(usize),
+    LayoutTooLarge { words: u64 },
     Verification(RejectReason),
     Internal(&'static str),
 }
@@ -46,6 +47,11 @@ impl fmt::Display for LowerErrorKind {
                 f,
                 "function has {count} parameters; vm-isa-1 allows at most {}",
                 u16::MAX
+            ),
+            LowerErrorKind::LayoutTooLarge { words } => write!(
+                f,
+                "frame layout needs {words} words; lowering supports at most {}",
+                crate::MAX_LAYOUT_WORDS
             ),
             LowerErrorKind::Verification(reason) => {
                 write!(f, "lowered artifact failed verification: {reason}")

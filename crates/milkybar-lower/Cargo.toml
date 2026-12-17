@@ -3,7 +3,7 @@ name = "milkybar-lower"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Typed-IR to vm-isa-1 bytecode lowering for the scalar control-flow slice"
+description = "Typed-IR to vm-isa-1 bytecode lowering for the scalar and local-array slice"
 
 [dependencies]
 milkybar-lang = { path = "../milkybar-lang" }

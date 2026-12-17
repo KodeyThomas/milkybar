@@ -1,10 +1,12 @@
-//! Bytecode emission for the supported scalar slice.
+//! Bytecode emission for the supported scalar and local-array slice.
 //!
 //! Locals live in per-frame linear memory at compiler-assigned 32-byte slots;
-//! the operand stack carries one word per expression result. Structured
-//! control flow is lowered with `JUMPI` and static `JUMPDEST` labels inside
-//! the function region, and every path is height-balanced so the VM verifier
-//! can prove it.
+//! the operand stack carries one word per expression result. A scalar local
+//! occupies one slot; an array local occupies `N` consecutive slots with one
+//! word per element, and an array-valued expression leaves its base byte
+//! address (a compiler-assigned offset) on the stack. Structured control flow
+//! is lowered with `JUMPI` and static `JUMPDEST` labels inside the function
+//! region, and every path is height-balanced so the VM verifier can prove it.
 
 use std::collections::HashMap;
 
@@ -17,9 +19,14 @@ use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256 as VmU256;
 
 use crate::error::{LowerError, LowerErrorKind};
-use crate::{Lowered, LoweredFunction, RejectTag, SourcePos};
+use crate::{
+    Lowered, LoweredFunction, RejectTag, SourcePos, TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN,
+};
+use crate::{is_scalar, scalar_array_words};
 
-const TRAP_MISSING_RETURN: u8 = 0x01;
+/// `DUP2` is the second `DUP1..=DUP16` slot; the opcode module names only the
+/// range endpoints.
+const DUP2: u8 = opcode::DUP1 + 1;
 
 pub(crate) fn lower(
     program: &ir::Program,
@@ -167,7 +174,7 @@ fn lower_function(
     state: &mut EmitState,
 ) -> Result<Vec<Item>, LowerError> {
     let mut emitter = FuncEmitter::new(program, functions, &func.name, func_index, state);
-    emitter.prologue(&func.params);
+    emitter.prologue(&func.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
     match flow {
@@ -283,6 +290,12 @@ struct EmitState {
     map: Vec<(usize, u32, Span)>,
 }
 
+#[derive(Clone)]
+struct Binding {
+    base: u64,
+    ty: Type,
+}
+
 struct FuncEmitter<'a> {
     program: &'a ir::Program,
     functions: &'a HashMap<String, usize>,
@@ -291,8 +304,8 @@ struct FuncEmitter<'a> {
     items: Vec<Item>,
     len: u32,
     next_label: u32,
-    scopes: Vec<HashMap<String, u32>>,
-    next_slot: u32,
+    scopes: Vec<HashMap<String, Binding>>,
+    next_slot: u64,
     epilogue: String,
     returns: u32,
     state: &'a mut EmitState,
@@ -322,18 +335,19 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    fn prologue(&mut self, params: &[(String, Type)]) {
+    fn prologue(&mut self, params: &[(String, Type)], span: Span) -> Result<(), LowerError> {
         self.push_scope();
         let mut slots = Vec::with_capacity(params.len());
-        for (name, _) in params {
-            let slot = self.alloc_slot();
-            self.declare(name, slot);
-            slots.push(slot);
+        for (name, ty) in params {
+            let base = self.alloc_words(1, span)?;
+            self.declare(name, base, ty.clone());
+            slots.push(base);
         }
-        for slot in slots.iter().rev() {
-            self.push_u64(u64::from(*slot) * 32);
+        for base in slots.iter().rev() {
+            self.push_u64(self.byte_offset(*base));
             self.op(opcode::MSTORE);
         }
+        Ok(())
     }
 
     fn lower_block(&mut self, block: &ir::Block) -> Result<Flow, LowerError> {
@@ -352,32 +366,88 @@ impl<'a> FuncEmitter<'a> {
     fn lower_stmt(&mut self, stmt: &Stmt) -> Result<Flow, LowerError> {
         self.record(stmt.span());
         match stmt {
-            Stmt::Let { name, value, .. } => {
-                self.eval_expr(value)?;
-                let slot = self.alloc_slot();
-                self.declare(name, slot);
-                self.store_slot(slot);
+            Stmt::Let {
+                name,
+                ty,
+                value,
+                span,
+                ..
+            } => {
+                if let Some(words) = scalar_array_words(ty) {
+                    self.eval_expr(value)?;
+                    let base = self.alloc_words(words, *span)?;
+                    self.declare(name, base, ty.clone());
+                    self.copy_words(base, words);
+                } else if is_scalar(ty) {
+                    self.eval_expr(value)?;
+                    let base = self.alloc_words(1, *span)?;
+                    self.declare(name, base, ty.clone());
+                    self.store_slot(base);
+                } else {
+                    return Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::Internal("unsupported local type reached emission"),
+                    });
+                }
                 Ok(Flow::Falls)
             }
-            Stmt::Assign { place, value, span } => {
-                self.eval_expr(value)?;
-                match place {
-                    Place::Local { name } => {
-                        let Some(slot) = self.lookup(name) else {
-                            return Err(LowerError {
-                                span: *span,
-                                kind: LowerErrorKind::Internal("assignment to an undeclared local"),
-                            });
-                        };
-                        self.store_slot(slot);
-                        Ok(Flow::Falls)
+            Stmt::Assign { place, value, span } => match place {
+                Place::Local { name } => {
+                    let Some(binding) = self.lookup(name) else {
+                        return Err(LowerError {
+                            span: *span,
+                            kind: LowerErrorKind::Internal("assignment to an undeclared local"),
+                        });
+                    };
+                    self.eval_expr(value)?;
+                    if let Some(words) = scalar_array_words(&binding.ty) {
+                        self.copy_words(binding.base, words);
+                    } else if is_scalar(&binding.ty) {
+                        self.store_slot(binding.base);
+                    } else {
+                        return Err(LowerError {
+                            span: *span,
+                            kind: LowerErrorKind::Internal(
+                                "unsupported local type reached emission",
+                            ),
+                        });
                     }
-                    _ => Err(LowerError {
-                        span: *span,
-                        kind: LowerErrorKind::UnsupportedPlace("non-local place"),
-                    }),
+                    Ok(Flow::Falls)
                 }
-            }
+                Place::Index { base, index } => {
+                    let Place::Local { name } = &**base else {
+                        return Err(LowerError {
+                            span: *span,
+                            kind: LowerErrorKind::UnsupportedPlace("indexed base"),
+                        });
+                    };
+                    let Some(binding) = self.lookup(name) else {
+                        return Err(LowerError {
+                            span: *span,
+                            kind: LowerErrorKind::Internal("assignment to an undeclared local"),
+                        });
+                    };
+                    let Some(len) = scalar_array_words(&binding.ty) else {
+                        return Err(LowerError {
+                            span: *span,
+                            kind: LowerErrorKind::UnsupportedPlace("indexed base"),
+                        });
+                    };
+                    self.eval_expr(value)?;
+                    self.eval_expr(index)?;
+                    self.bounds_check_write(len, index.span());
+                    self.push_u64(32);
+                    self.op(opcode::MUL);
+                    self.push_u64(self.byte_offset(binding.base));
+                    self.op(opcode::ADD);
+                    self.op(opcode::MSTORE);
+                    Ok(Flow::Falls)
+                }
+                Place::Field { .. } => Err(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedPlace("field place"),
+                }),
+            },
             Stmt::Call(expr) => {
                 self.eval_expr(expr)?;
                 if !ir::expr_type(expr).is_unit() {
@@ -395,8 +465,8 @@ impl<'a> FuncEmitter<'a> {
                 start,
                 end,
                 body,
-                ..
-            } => self.lower_for(var, ty, start, end, body),
+                span,
+            } => self.lower_for(var, ty, start, end, body, *span),
             Stmt::Return { value, .. } => {
                 if let Some(value) = value {
                     self.eval_expr(value)?;
@@ -411,7 +481,8 @@ impl<'a> FuncEmitter<'a> {
                 let after = self.fresh();
                 self.jumpi(&after);
                 // The only normal-rejection path: REVERT with a unique tag,
-                // never TRAP. The tag lives in a fresh 32-byte memory slot.
+                // never TRAP. The tag is written to memory offset 0; REVERT
+                // terminates the frame before anything reads it.
                 let tag = self.state.next_tag;
                 self.state.next_tag += 1;
                 self.state.tags.push(RejectTag {
@@ -466,14 +537,15 @@ impl<'a> FuncEmitter<'a> {
         start: &Expr,
         end: &Expr,
         body: &ir::Block,
+        span: Span,
     ) -> Result<Flow, LowerError> {
         let head = self.fresh();
         let done = self.fresh();
         self.eval_expr(start)?;
-        let counter = self.alloc_slot();
+        let counter = self.alloc_words(1, span)?;
         self.store_slot(counter);
         self.eval_expr(end)?;
-        let bound = self.alloc_slot();
+        let bound = self.alloc_words(1, span)?;
         self.store_slot(bound);
 
         self.label(&head);
@@ -485,7 +557,7 @@ impl<'a> FuncEmitter<'a> {
         self.jumpi(&done);
 
         self.push_scope();
-        self.declare(var, counter);
+        self.declare(var, counter, ty.clone());
         let flow = self.lower_block(body)?;
         self.pop_scope();
 
@@ -518,13 +590,22 @@ impl<'a> FuncEmitter<'a> {
                 Ok(())
             }
             Expr::Local { name, span, .. } => {
-                let Some(slot) = self.lookup(name) else {
+                let Some(binding) = self.lookup(name) else {
                     return Err(LowerError {
                         span: *span,
                         kind: LowerErrorKind::Internal("read of an undeclared local"),
                     });
                 };
-                self.load_slot(slot);
+                if scalar_array_words(&binding.ty).is_some() {
+                    self.push_u64(self.byte_offset(binding.base));
+                } else if is_scalar(&binding.ty) {
+                    self.load_slot(binding.base);
+                } else {
+                    return Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::Internal("unsupported local type reached emission"),
+                    });
+                }
                 Ok(())
             }
             Expr::Const { name, ty, span } => {
@@ -590,12 +671,121 @@ impl<'a> FuncEmitter<'a> {
             Expr::Bytes { span, .. } => Err(unsupported(*span, "bytes literal")),
             Expr::Unit { span } => Err(unsupported(*span, "unit literal")),
             Expr::Field { span, .. } => Err(unsupported(*span, "field access")),
-            Expr::Index { span, .. } => Err(unsupported(*span, "array or bytes index")),
-            Expr::Len { span, .. } => Err(unsupported(*span, "len")),
+            Expr::Index {
+                base,
+                index,
+                ty,
+                span,
+            } => {
+                let Some(len) = scalar_array_words(&ir::expr_type(base)) else {
+                    return Err(unsupported(*span, "array or bytes index"));
+                };
+                if !is_scalar(ty) {
+                    return Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::Internal("index result is not a scalar"),
+                    });
+                }
+                self.eval_expr(base)?;
+                self.eval_expr(index)?;
+                self.bounds_check_read(len, *span);
+                self.push_u64(32);
+                self.op(opcode::MUL);
+                self.op(opcode::ADD);
+                self.op(opcode::MLOAD);
+                Ok(())
+            }
+            Expr::Len { target, span } => {
+                let Some(len) = scalar_array_words(&ir::expr_type(target)) else {
+                    return Err(unsupported(*span, "len"));
+                };
+                self.eval_expr(target)?;
+                self.op(opcode::POP);
+                self.push_u64(len);
+                Ok(())
+            }
             Expr::Slice { span, .. } => Err(unsupported(*span, "bytes slice")),
             Expr::StructLit { span, .. } => Err(unsupported(*span, "struct literal")),
-            Expr::ArrayLit { span, .. } => Err(unsupported(*span, "array literal")),
-            Expr::ArrayRepeat { span, .. } => Err(unsupported(*span, "array repeat")),
+            Expr::ArrayLit {
+                elements,
+                elem_ty,
+                len,
+                span,
+            } => {
+                if !is_scalar(elem_ty) {
+                    return Err(unsupported(*span, "array element type"));
+                }
+                if elements.len() as u64 != *len {
+                    return Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::Internal("array literal length mismatch"),
+                    });
+                }
+                let base = self.alloc_words(*len, *span)?;
+                for (i, element) in elements.iter().enumerate() {
+                    self.eval_expr(element)?;
+                    self.push_u64(self.byte_offset(base + i as u64));
+                    self.op(opcode::MSTORE);
+                }
+                self.push_u64(self.byte_offset(base));
+                Ok(())
+            }
+            Expr::ArrayRepeat {
+                element,
+                count,
+                elem_ty,
+                span,
+            } => {
+                if !is_scalar(elem_ty) {
+                    return Err(unsupported(*span, "array element type"));
+                }
+                let base = self.alloc_words(*count, *span)?;
+                self.eval_expr(element)?;
+                if *count == 0 {
+                    self.op(opcode::POP);
+                    self.push_u64(self.byte_offset(base));
+                    return Ok(());
+                }
+                self.push_u64(self.byte_offset(base));
+                self.op(opcode::MSTORE);
+                if *count == 1 {
+                    self.push_u64(self.byte_offset(base));
+                    return Ok(());
+                }
+                // `[e; N]` evaluates `e` once and copies the value N times.
+                // Word 0 already holds it; fill 1..N with a runtime loop so
+                // the emitted code does not grow with N.
+                let counter = self.alloc_words(1, *span)?;
+                self.push_u64(1);
+                self.store_slot(counter);
+                let head = self.fresh();
+                let done = self.fresh();
+                self.label(&head);
+                // Exit when `counter >= count`.
+                self.load_slot(counter);
+                self.push_u64(*count);
+                self.op(opcode::SWAP1);
+                self.op(opcode::LT);
+                self.op(opcode::ISZERO);
+                self.jumpi(&done);
+                self.push_u64(self.byte_offset(base));
+                self.op(opcode::MLOAD);
+                self.load_slot(counter);
+                self.push_u64(32);
+                self.op(opcode::MUL);
+                self.push_u64(self.byte_offset(base));
+                self.op(opcode::ADD);
+                self.record(*span);
+                self.op(opcode::MSTORE);
+                self.load_slot(counter);
+                self.push_u64(1);
+                self.op(opcode::ADD);
+                self.store_slot(counter);
+                self.jump(&head);
+                self.label(&done);
+                self.push_u64(self.byte_offset(base));
+                Ok(())
+            }
         }
     }
 
@@ -745,32 +935,94 @@ impl<'a> FuncEmitter<'a> {
         self.scopes.pop();
     }
 
-    fn declare(&mut self, name: &str, slot: u32) {
+    fn declare(&mut self, name: &str, base: u64, ty: Type) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), slot);
+            scope.insert(name.to_string(), Binding { base, ty });
         }
     }
 
-    fn lookup(&self, name: &str) -> Option<u32> {
+    fn lookup(&self, name: &str) -> Option<Binding> {
         self.scopes
             .iter()
             .rev()
-            .find_map(|scope| scope.get(name).copied())
+            .find_map(|scope| scope.get(name).cloned())
     }
 
-    fn alloc_slot(&mut self) -> u32 {
-        let slot = self.next_slot;
-        self.next_slot += 1;
-        slot
+    /// Reserve `words` consecutive words of the frame layout and return the
+    /// base word index. Array literals, repeats and locals all reserve their
+    /// own region, so a whole-array copy never aliases its source.
+    fn alloc_words(&mut self, words: u64, span: Span) -> Result<u64, LowerError> {
+        let base = self.next_slot;
+        let Some(next) = base.checked_add(words) else {
+            return Err(LowerError {
+                span,
+                kind: LowerErrorKind::LayoutTooLarge { words: u64::MAX },
+            });
+        };
+        if next > crate::MAX_LAYOUT_WORDS {
+            return Err(LowerError {
+                span,
+                kind: LowerErrorKind::LayoutTooLarge { words: next },
+            });
+        }
+        self.next_slot = next;
+        Ok(base)
     }
 
-    fn load_slot(&mut self, slot: u32) {
-        self.push_u64(u64::from(slot) * 32);
+    /// Byte address of a reserved word. `alloc_words` keeps every index
+    /// inside `MAX_LAYOUT_WORDS`, so the multiply cannot overflow.
+    fn byte_offset(&self, word: u64) -> u64 {
+        word * 32
+    }
+
+    /// Copy `words` words into `dst_base` from the address on top of the
+    /// stack, consuming that address. `MCOPY` takes `dst` on top, `src`
+    /// next and `len` third, so the length is pushed first.
+    fn copy_words(&mut self, dst_base: u64, words: u64) {
+        self.push_u64(words * 32);
+        self.op(opcode::SWAP1);
+        self.push_u64(self.byte_offset(dst_base));
+        self.op(opcode::MCOPY);
+    }
+
+    /// Check `index < len` for a read. The stack holds `[base, index]` and
+    /// keeps both on the success path; out of bounds jumps to a sticky
+    /// `TRAP` recorded against `span`.
+    fn bounds_check_read(&mut self, len: u64, span: Span) {
+        self.op(opcode::SWAP1);
+        self.op(DUP2);
+        self.push_u64(len);
+        self.op(opcode::SWAP1);
+        self.op(opcode::LT);
+        let ok = self.fresh();
+        self.jumpi(&ok);
+        self.record(span);
+        self.trap(TRAP_INDEX_OUT_OF_BOUNDS);
+        self.label(&ok);
+        self.op(opcode::SWAP1);
+    }
+
+    /// Check `index < len` for a write. The stack holds `[value, index]` and
+    /// keeps both on the success path.
+    fn bounds_check_write(&mut self, len: u64, span: Span) {
+        self.op(opcode::DUP1);
+        self.push_u64(len);
+        self.op(opcode::SWAP1);
+        self.op(opcode::LT);
+        let ok = self.fresh();
+        self.jumpi(&ok);
+        self.record(span);
+        self.trap(TRAP_INDEX_OUT_OF_BOUNDS);
+        self.label(&ok);
+    }
+
+    fn load_slot(&mut self, base: u64) {
+        self.push_u64(self.byte_offset(base));
         self.op(opcode::MLOAD);
     }
 
-    fn store_slot(&mut self, slot: u32) {
-        self.push_u64(u64::from(slot) * 32);
+    fn store_slot(&mut self, base: u64) {
+        self.push_u64(self.byte_offset(base));
         self.op(opcode::MSTORE);
     }
 

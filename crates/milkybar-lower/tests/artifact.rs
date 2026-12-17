@@ -1,8 +1,10 @@
 //! Artifact shape, determinism and source-map checks.
 
+use milkybar_lang::Span;
 use milkybar_lang::compile;
 use milkybar_lang::ir::Program;
 use milkybar_lower::{Lowered, lower_program};
+use milkybar_vm::Outcome as VmOutcome;
 use milkybar_vm::Profile;
 use milkybar_vm::u256::U256 as VmU256;
 
@@ -160,5 +162,55 @@ fn functions_cover_the_vm_table_in_order() {
     for (index, func) in lowered.functions.iter().enumerate() {
         assert_eq!(func.vm_index, index);
         assert_eq!(func.is_wrapper, index == lowered.entry);
+    }
+}
+
+const ARRAY_SOURCE: &str = r#"
+fn lane(seed: u64) -> u64 {
+    let mut lanes = [0u64; 4];
+    for i in 0u64..4u64 {
+        lanes[i] = seed + i;
+    }
+    let copy = lanes;
+    return copy[3];
+}
+"#;
+
+#[test]
+fn array_lowering_is_deterministic() {
+    let program = compile_ok(ARRAY_SOURCE);
+    let first = lower_ok(&program, "lane");
+    let second = lower_ok(&program, "lane");
+    assert_eq!(first.bytes, second.bytes);
+    assert_eq!(
+        first.artifact.artifact_hash(),
+        second.artifact.artifact_hash()
+    );
+    assert_eq!(first.source_map, second.source_map);
+    for pos in &first.source_map {
+        let func = &first.artifact.funcs()[pos.function];
+        assert!(pos.pc >= func.entry_pc);
+        assert!(pos.pc < first.artifact.region_end(pos.function));
+    }
+}
+
+#[test]
+fn array_bounds_trap_resolves_to_the_index_span() {
+    let source = "fn f(a: u64) -> u8 { let xs = [1u8, 2u8]; return xs[a]; }";
+    let program = compile_ok(source);
+    let lowered = lower_ok(&program, "f");
+    let outcome = lowered
+        .artifact
+        .execute(lowered.entry, &[VmU256::from_u64(2)], &profile())
+        .expect("host execution");
+    match outcome {
+        VmOutcome::Trap { pc, .. } => {
+            let start = source.find("xs[a]").expect("the index expression");
+            assert_eq!(
+                lowered.span_at(pc),
+                Some(Span::new(start, start + "xs[a]".len()))
+            );
+        }
+        other => panic!("expected a bounds trap, got {other:?}"),
     }
 }
