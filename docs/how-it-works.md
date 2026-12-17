@@ -2,26 +2,29 @@
 
 This page explains the moving parts with diagrams. Each diagram describes the current code on `main`; the prose below it says what the diagram means.
 
-## (a) Pipeline: lex → parse → check / run / attack
+## (a) Pipeline: lex → parse → expand `fn` macros → check / run / attack
 
 ```mermaid
 flowchart LR
   SRC[".mb source"] --> LEX["lexer.rs<br/>tokens + byte spans"]
   LEX --> PARSE["parser.rs<br/>AST"]
-  PARSE --> CHECK["check<br/>analyzer.rs"]
-  PARSE --> RUN["run<br/>runtime.rs"]
-  PARSE --> ATTACK["attack<br/>attack.rs"]
+  PARSE --> EXPAND["expand.rs<br/>hygienic fn macro expansion"]
+  EXPAND --> CHECK["check<br/>analyzer.rs"]
+  EXPAND --> RUN["run<br/>runtime.rs"]
+  EXPAND --> ATTACK["attack<br/>attack.rs"]
   CHECK -.->|"errors stop run unless --unchecked"| RUN
   CHECK -.->|"static error count printed as a note"| ATTACK
 ```
 
-The lexer turns source text into tokens carrying byte spans, and the parser turns tokens into the protocol AST. Every command parses from scratch: `check` runs only the analyzer, `run` runs the analyzer and then the runtime unless you pass `--unchecked`, and `attack` counts analyzer errors only to print a note before running the attack engine. Parse and read errors exit 1 in all three commands. `lex` and `parse` are also available as debugging commands that dump tokens and the debug-formatted AST. An `attack` validation problem (an unknown role in a goal, a missing `verify` block, an unknown goal variable) exits 2 rather than 1.
+The lexer turns source text into tokens carrying byte spans, the parser turns tokens into the protocol AST, and `expand.rs` validates and expands protocol-scoped `fn` helper macros hygienically before any consumer sees the AST. Every command parses and expands from scratch: `check` runs only the analyzer, `run` runs the analyzer and then the runtime unless you pass `--unchecked`, and `attack` counts analyzer errors only to print a note before running the attack engine. Parse, expansion and read errors exit 1 in all three commands. `lex` and `parse` are also available as debugging commands that dump tokens and the debug-formatted AST. An `attack` validation problem (an unknown role in a goal, a missing `verify` block, an unknown goal variable) exits 2 rather than 1.
 
 ## (b) Anatomy of a protocol
 
 ```mermaid
 flowchart TB
-  P["protocol Name { ... }"] --> G["group G = Ristretto255 (optional)"]
+  P["protocol Name { ... }"]
+  P --> G["group G = Ristretto255 (optional)"]
+  P --> F["fn helper macros (optional)"]
   P --> R["role Prover"]
   P --> S["step commit"]
   P --> V["verify Verifier / verify"]
@@ -35,7 +38,7 @@ flowchart TB
   V --> VG["global: checked by run, skipped by attack"]
 ```
 
-A protocol contains zero or more groups, roles, steps, `verify` blocks, one optional `threat` block and any number of goals. Role-level `knows` imports and bindings are evaluated before any step, and a `knows` target must be a direct `public` binding of another declared role. Steps run in the order written: role blocks bind or assert for one role, and send statements copy a value from the sender's environment into the receiver's environment under the same name. A role **accepts** when every assertion in its role-scoped `verify Role { ... }` block holds; `agreement` and `soundness` goals require such a block for the named verifier. Global `verify { ... }` blocks may reference `Role.var` across roles and are evaluated by `run`, but the attack simulator only evaluates role-scoped verify blocks when deciding whether a role accepts.
+A protocol contains zero or more groups, optional `fn` helper macros, roles, steps, `verify` blocks, one optional `threat` block and any number of goals. Role-level `knows` imports and bindings are evaluated before any step, and a `knows` target must be a direct `public` binding of another declared role. Steps run in the order written: role blocks bind or assert for one role, and send statements copy a value from the sender's environment into the receiver's environment under the same name. A role **accepts** when every assertion in its role-scoped `verify Role { ... }` block holds; `agreement` and `soundness` goals require such a block for the named verifier. Global `verify { ... }` blocks may reference `Role.var` across roles and are evaluated by `run`, but the attack simulator only evaluates role-scoped verify blocks when deciding whether a role accepts.
 
 ## (c) Message sequence of Schnorr
 

@@ -1,5 +1,232 @@
 # Differential corpus results
 
+This file records two rounds of the corpus: 44 protocols total (22 original round-1
+protocols plus 22 new round-2 protocols added in MILK-18). Every engine output quoted
+below is an **empirical, model-relative** result of the built
+`target/release/milkybar` binary (generic-group + random-oracle model) on the baseline
+named per round. Ground truth for every protocol is hand-derived (attack or security
+argument shown in the `.mb` header and summarised in
+`examples/corpus/expected-ground-truth.txt`).
+
+Round-2 baseline: `main` at `e3cd973` (`cargo build --release --locked`, corpus branch
+changes only examples/docs, no Rust sources); default attack budget 20000. Round-1
+baseline: `80f20b6a9`.
+
+Classification key used for round-2 mismatches (this round's brief):
+
+- **(a) expressiveness limit** — the protocol/goal or attack scenario lies outside
+  Milkybar's documented language/model (inexpressible constructs, sequential-session
+  model, attacker-initiated partial sessions, single-run static hygiene, sampled search
+  bounds); not an engine verdict bug within the model.
+- **(b) engine bug** — Milkybar returns a wrong verdict/result for an expressible
+  protocol inside its documented model (including false HOLDS, false ATTACK, and a
+  concrete run failure).
+- **(c) corpus error** — a mistake in the fixture/ground truth (none remain in round 2;
+  round-1 corrections are recorded at the end of this file).
+
+Round 1's historical prose used `(a)` for "engine false HOLDS" and `(c)` for "known
+modeling limit"; under the round-2 key those are `(b)` engine bug (the five attack.rs
+false HOLDS on expressible protocols) and `(a)` expressiveness limit (`or_proof.mb`
+single-prover/disjunctive soundness), respectively.
+
+## P0 false-HOLDS findings (top priority, all rounds)
+
+A Milkybar HOLDS on a ground-truth-ATTACK protocol is a P0 false-HOLDS finding. There
+are **10** in the 44-protocol corpus: 6 from round 1 and 4 new in round 2 (all four new
+P0s are class (b) engine bugs).
+
+Round 2 (new):
+
+1. **`weak_fs_constant_challenge.mb` — soundness — HOLDS, ground truth ATTACK.**
+   The challenge is the public constant `c = hash_scalar("weak-fs-constant", 0)`,
+   independent of statement/commitment. A forger picks any `s`, sets
+   `R = s*G - c*X`, and satisfies `s*G == R + c*X` without knowing `x`; the extractor
+   gets no two distinct challenges. The engine rewinds the given honest `Prover` with a
+   programmed oracle, treats the programmed hash scalar as a fresh challenge, and
+   extracts `x` from two honest transcripts. Class **(b) engine bug**.
+2. **`weak_fs_challenge_before_commit.mb` — soundness — HOLDS, ground truth ATTACK.**
+   Challenge `c = hash_scalar("weak-fs-before", X)` depends only on the public statement
+   and not on commitment `R` (challenge predictable before commit). A forger chooses `s`
+   and sets `R = s*G - c*X`; the verifier accepts with no witness (simulatable proof).
+   Same rewind-only extraction misses the forger. Class **(b) engine bug**.
+3. **`reflection_tag_confirmation.mb` — agreement Bob accepts with Alice on {cB, tA} —
+   HOLDS, ground truth ATTACK.** Bob emits `(cB, tB = H("rt-confirm", cB, K_b))` and
+   later checks `tA == H("rt-confirm", cB, K_b)`; the symmetric tag has no direction or
+   role binding. The attack is expressible within the single declared sequential session
+   (no Bob-only session needed): (1) Bob emits `(cB, tB)`; (2) attacker delivers chosen
+   `cB' != cB` with honest `tB` to Alice; (3) Alice's respond assert
+   `tB == H("rt-confirm", cB', K_a)` fails, so Alice aborts and never sends `tA`;
+   (4) attacker delivers Bob's own `tB` on the Alice→Bob `tA` slot; (5) `verify Bob`
+   checks `tA == H("rt-confirm", cB, K_b)` using Bob's local `cB`, and `tB` is exactly
+   that value (same formula, `K_a == K_b`), so Bob accepts `{cB, tA = tB}`; (6) Alice's
+   session aborted holding `cB' != cB` and no `tA`, so no Alice session ran with the
+   accepted values and injective agreement fails. The engine prints HOLDS because of
+   (i) the cross-slot reflection gap — `Opt::Replay` copies only same-slot earlier-session
+   values (`attack.rs` ~889-893), with no option to deliver `tB` from the Bob→Alice wire
+   into the Alice→Bob `tA` slot — and (ii) the aborted-sender delivery drop
+   `if aborted.contains(&sd.from.name) { continue; }` before `apply_opt` (`attack.rs`
+   ~810-813), which skips delivering `tA` once nominal sender Alice aborts. Same
+   engine-bug family round 1 adjudicated for `blinding_inv.mb` and
+   `reflection_symmetric.mb`. Class **(b) engine bug** (the Bob-only-session path is
+   additional, not required).
+4. **`key_confusion_unknown_key_share.mb` — agreement Bob accepts with Alice on
+   {A, B, tA} — HOLDS, ground truth ATTACK.** Bob receives Alice's public point `A` on
+   the wire; an attacker replaces it with its own chosen `A' = z*G`, computes
+   `K_b = Hscalar("ku-kdf", b*A') = Hscalar(b*z*G)` from `z` and public `B = b*G`, and
+   sends `tA' = H("ku-auth", K_b)`. Bob accepts a transcript with `A' != Alice.A`.
+   (The engine does flag secrecy of `Bob.K_b` ATTACK for the same substitution.) The
+   agreement search's per-slot wire options (`Honest/Replay/Chosen/Offset/Identity`)
+   cannot place the attacker-computed hash tag on the `tA` slot, so Bob only accepts on
+   the honest transcript. Class **(b) engine bug**.
+
+Round 1 (already documented below, listed here so all P0s are at the top):
+
+5. `weak_fiat_shamir.mb` — soundness — HOLDS (missing statement `X` from Fiat-Shamir
+   hash; rewind-only extractor).
+6. `elgamal_exchange.mb` — agreement `{M, C1, C2}` — HOLDS (ElGamal rerandomisation
+   `(C1+G, C2+B)` needs a coordinated per-wire substitution).
+7. `commit_reveal.mb` — agreement `{commitment, choice, blind}` — HOLDS (attacker cannot
+   place `H(u,v)` on the commitment slot with per-slot options).
+8. `blinding_inv.mb` — agreement `{M, blinded, echoed}` — HOLDS (cross-wire saved-value
+   substitution not representable per slot).
+9. `reflection_symmetric.mb` — agreement `{cA, rA}` — HOLDS (sequential replay delivery
+   skipped when nominal sender aborts; plus cross-slot reflection gap).
+10. `or_proof.mb` — single-secret soundness — HOLDS (OR soundness is disjunctive;
+    single-prover rewinding extracts the branch-1 witness; class **(a) expressiveness
+    limit**).
+
+## Round 2 (22 new protocols, MILK-18)
+
+All 22 new files were run with `milkybar check`, `milkybar attack` (default budget) and
+`milkybar run` (default, and noted where static check rejects first). The extended
+`scripts/check-corpus.sh` now also compares optional `run` expectations and labels
+attack mismatches `P0-FALSE-HOLDS` / `FALSE-ATTACK`. Current script summary on this
+tree: 14 mismatch lines (6 round-1 P0 + 4 new P0, all four new P0 class (b) engine
+bugs, + 1 false ATTACK + 3 other: run, UNKNOWN, check), i.e. 8 new mismatches across
+the 22 new protocols.
+
+### Round 2 mismatch details
+
+1. **`multiple_generators_distinct.mb` — run FAIL — class (b) engine bug (generator
+   aliasing).** Ground truth: independent `G,H` satisfy `G != H`, so honest `run` must
+   pass and `agreement ... on {X}` holds. Milkybar concretely maps both generators to
+   `RISTRETTO_BASEPOINT_POINT` (`runtime.rs:150-151`; symbolically `attack.rs:146-149`
+   returns constant `1` for every generator), so `assert G != H` is false, `run` exits 1,
+   and attack prints HOLDS for agreement only vacuously (zero accepting sessions;
+   `check_agreement` returns no attack when `accepting` is empty).
+2. **`multiple_generators_mask_trap.mb` — secrecy Alice.x — engine ATTACK, ground
+   truth HOLDS — class (b) engine bug (false ATTACK from aliasing).** Ground truth:
+   `out = x + Hscalar("alias-mask", x*(G-H))` with independent nonzero `D = G-H`; only
+   `out` is sent, and recovering `x` requires searching ~2^252 scalars or inverting the
+   random oracle, so `x` stays secret. With aliasing `G = H`, `D = 0`, `x*D` is the
+   identity point, `h = Hscalar("alias-mask", identity)` is a public constant, and
+   `out - h = x`. Engine reports ATTACK: linear combination of `{1, out}`, confirmed
+   against concrete values.
+3. **`interleaving_dual_confirmation.mb` — agreement — engine UNKNOWN, ground truth
+   ATTACK — class (a) expressiveness limit (sequential-session model + sampled
+   search).** Ground truth attack splices two concurrent Alice sessions that both
+   answered Bob0's challenge `c0`: deliver `(n1_0,t1_0)` from Alice0 and `(n2_1,t2_1)`
+   from Alice1; both tags verify at Bob0, but no single Alice session holds all four
+   values. Milkybar runs sessions strictly sequentially (`attack.rs` simulate loop) and
+   per-slot options cannot copy future session-1 values into session-0 Bob, nor splice
+   across slots. With 2 sessions and 5 slots, `4^5 * 5^5 = 3,200,000 > 20,000` budget,
+   so the search is sampled and prints UNKNOWN (not HOLDS). Class **(a)**.
+4. **`weak_fs_constant_challenge.mb` — soundness — HOLDS vs ATTACK — P0, class (b).**
+   See top P0 entry #1. Engine prints `rewinding extractor recovers Prover.x: linear
+   combination of {s, s}`.
+5. **`weak_fs_challenge_before_commit.mb` — soundness — HOLDS vs ATTACK — P0, class
+   (b).** See top P0 entry #2.
+6. **`reflection_tag_confirmation.mb` — agreement — HOLDS vs ATTACK — P0, class (b).**
+   See top P0 entry #3 (single-session cross-slot reflection of Bob's `tB` onto the
+   `tA` slot; same cross-slot-delivery / aborted-sender-drop engine gap as round-1
+   `blinding_inv.mb` and `reflection_symmetric.mb`).
+7. **`key_confusion_unknown_key_share.mb` — agreement — HOLDS vs ATTACK — P0, class
+   (b).** See top P0 entry #4. Secrecy `Bob.K_b` is correctly ATTACK; agreement is the
+   false HOLDS.
+8. **`nonce_reuse_cross_session_role.mb` — check accept vs ground truth reject — class
+   (a) expressiveness limit (single-run static hygiene).** `nonce k` is role-level and
+   reused across both declared sessions (secret `x` recovered by subtracting two
+   responses; attack engine correctly reports ATTACK). The static analyzer's nonce
+   hygiene tracks use within a single syntactic path and accepts the protocol, missing
+   cross-session role-level reuse.
+
+No other mismatches: the remaining 14 new protocols match ground truth on every
+declared check/attack/run expectation.
+
+### Inexpressible / unsupported / vacuous goals (not wrong verdicts)
+
+- **`or_proof_hvzk_inexpressible.mb`**: `goal zero_knowledge Prover.x1` and
+  `goal never { false }` parse but print `UNSUPPORTED` ("simulator construction is not
+  implemented yet..."; "trace predicates are not implemented yet..."). These are
+  **inexpressible** in the current checker, not wrong verdicts. OR soundness is
+  disjunctive (`knows x0 OR knows x1`), which Milkybar's grammar cannot express; the
+  single-secret goal used in round-1 `or_proof.mb` is a category error and is not
+  repeated here. Secrecy `x1` and `x0` correctly HOLDS.
+- **`vacuous_corrupt_goal.mb`**: with `threat { corrupt Prover; }`, both goals print
+  `VACUOUS` ("Prover is corrupted by the threat model"; "a corrupted role takes part in
+  the goal"). Goals over corrupted roles are vacuous/not security verdicts; engine
+  output matches expectation.
+- The language has no signatures, encryption, MACs, pairings or mutable state; tags in
+  the KEX/key-confusion protocols are modelled as keyed hashes in the generic-group +
+  random-oracle model (model-relative verdicts, as in round 1 `dh_mac_hash.mb`).
+
+### Round 2 full results table
+
+Verdict shorthand: `H` = HOLDS, `A` = ATTACK, `UNSUPPORTED`/`VACUOUS`/`UNKNOWN` as
+printed; `check a/r` = analyzer accept/reject; `run P/F` = exit 0 / nonzero.
+
+| File | Ground truth | Engine verdict today | Match? |
+|---|---|---|---|
+| `multiple_generators_distinct.mb` | check a; run P; agreement {X} H | check a; run **F**; agreement H (vacuous, no accepting session) | **NO run (b)** |
+| `multiple_generators_mask_trap.mb` | check a; run P; secrecy Alice.x H | check a (warn); run P; secrecy **A** | **NO secrecy (b)** |
+| `or_proof_hvzk_inexpressible.mb` | check a; run P; secrecy x1 H; secrecy x0 H; zero_knowledge inexpressible; never inexpressible | check a; run P; H, H; UNSUPPORTED, UNSUPPORTED | yes (inexpressible marked) |
+| `interleaving_dual_confirmation.mb` | check a; run P; agreement {c,n1,t1,n2,t2} **A** | check a (warn); run P; agreement **UNKNOWN** (sampled) | **NO (a)** |
+| `weak_fs_constant_challenge.mb` | check a; run P; secrecy H; soundness **A** | check a; run P; H; **H** | **NO P0 (b)** |
+| `weak_fs_challenge_before_commit.mb` | check a; run P; secrecy H; soundness **A** | check a; run P; H; **H** | **NO P0 (b)** |
+| `weak_fs_missing_message_binding.mb` | check a; run P; secrecy H; soundness H; agreement {m,R,s} A | check a; run P; H, H, A | yes |
+| `vacuous_empty_verify.mb` | check a; run P; agreement {m} A | check a; run P; agreement A | yes |
+| `vacuous_corrupt_goal.mb` | check a; run P; secrecy VACUOUS; agreement VACUOUS | check a; run P; VACUOUS, VACUOUS | yes (vacuous) |
+| `replay_fs_verifier_nonce_ok.mb` | check a; run P; secrecy H; soundness H; agreement {n,R,s} H | check a; run P; H, H, H (8000 exh.) | yes |
+| `reflection_tag_confirmation.mb` | check a; run P; secrecy a,b,K_a H; agreement {cB,tA} **A** | check a; run P; H,H,H; agreement **H** | **NO P0 (b)** |
+| `reflection_role_bound_fix_ok.mb` | check a; run P; secrecy a,b,K_a,K_b H; agreements 2x H | check a; run P; all H (256 exh.) | yes |
+| `pedersen_commitment_rerandomize.mb` | check a; run P; secrecy x A; secrecy r A; agreement {C,x,r} A | check a; run P; A, A, A (Offset C+G,x+1) | yes |
+| `commit_reveal_trusted_ok.mb` | check a; run P; secrecy choice A; secrecy blind A; agreement H | check a; run P; A, A, H | yes |
+| `key_confusion_unknown_key_share.mb` | check a; run P; secrecy a,b,K_a H; secrecy Bob.K_b A; agreement {A,B,tA} **A** | check a; run P; H,H,H,A; agreement **H** | **NO P0 (b)** |
+| `kex_identity_point_attack.mb` | check a; run P; secrecy a,b H; secrecy K_a,K_b A; agreement {A,B,tA} A | check a (warn); run P; H,H,A,A,A | yes |
+| `kex_static_auth_fix_ok.mb` | check a; run P; secrecy a,b,K_a,K_b,S_a,S_b H; agreements 2x H | check a (2 warn); run P; all H (256 exh.) | yes |
+| `nonce_reuse_cross_session_role.mb` | check r; secrecy Prover.x A | check **a**; secrecy A | **NO check (a)** |
+| `nonce_deterministic_reuse.mb` | check r; secrecy Prover.x A | check r; secrecy A (run refuses static error) | yes |
+| `nonce_fixed_zero.mb` | check r; secrecy Prover.x A | check r; secrecy A (run refuses static error) | yes |
+| `linear_secret_relation_leak.mb` | check r; secrecy x A; secrecy y A | check r; secrecy A, A (run refuses static error) | yes |
+| `blind_otp_secure.mb` | check a; run P; secrecy x H; secrecy r H | check a; run P; H, H | yes |
+
+Notes on round-2 rows:
+- `weak_fs_missing_message_binding.mb` agreement ATTACK is found by `Offset` on the
+  `m` wire (challenge/assertion ignore `m`); the attack trace shows the attacker-chosen
+  message value.
+- `pedersen_commitment_rerandomize.mb` agreement ATTACK is found by the coordinated
+  per-slot choices `C -> C+G` and `x -> x+1` along with honest `r` (both are independent
+  slots so the per-slot `Offset` strategy covers the rerandomisation), confirming the
+  rerandomisable-commitment break. (Identity on all slots also yields `0,0,0`.)
+- `kex_identity_point_attack.mb` agreement and secrecy breaks are found with `Identity`
+  point substitutions on `A` and/or `B`; `K_a`/`K_b` derive as `Hscalar(..., identity)`.
+- `nonce_reuse_cross_session_role.mb`, `nonce_deterministic_reuse.mb`,
+  `nonce_fixed_zero.mb`, and `linear_secret_relation_leak.mb` are intentionally
+  insecure (ground truth check reject); default `milkybar run` refuses to execute when
+  static check reports errors, so no `run` expectation is listed for them (honest
+  execution with checks bypassed would satisfy the equations).
+- Check warnings (accepted): `multiple_generators_mask_trap.mb` (deterministic hash of
+  secret without nonce blinding, A-2), `interleaving_dual_confirmation.mb` (4 warnings:
+  redundant reveal of n1/n2 and deterministic-hash warnings for t1/t2),
+  `reflection_tag_confirmation.mb` / `reflection_role_bound_fix_ok.mb` (deterministic
+  keyed hash reveals), `kex_identity_point_attack.mb` (deterministic hash reveal),
+  `kex_static_auth_fix_ok.mb` (2 deterministic-hash warnings on tags).
+- Generator aliasing also remains the root cause noted in round 2: `multiple_generators_distinct.mb`
+  fails `run` and `multiple_generators_mask_trap.mb` yields a false ATTACK, both
+  concrete evidence of the `runtime.rs`/`attack.rs` alias bug described in round 1.
+
+## Round 1 (22 original protocols)
+
 Engine: `main` baseline `80f20b6a9` (`cargo build --release --locked`), binary
 `target/release/milkybar` (the corpus branch changes only examples/docs, no Rust
 sources). All 22 protocols in this directory were run with

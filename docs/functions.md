@@ -1,6 +1,45 @@
 # Writing helper "functions"
 
-Milkybar on `main` has no `fn` keyword, no macro system, no imports and no procedures: a `.mb` file is one flat protocol. What people reuse today are **idiom patterns** copied from protocol to protocol, plus `knows` for importing another role's public value at the role level. This page shows the four patterns used by the examples, each with the real runnable file it comes from.
+Milkybar has protocol-scoped, hygienic, call-by-value `fn` helper macros (Stage S1) for reusable pure expressions. It still has no imports, procedures or user-defined types: a `.mb` file is one flat protocol. This page documents `fn` macros and the four idiom patterns used by the examples when a protocol does not need a macro.
+
+## `fn` helper macros (Stage S1)
+
+Declare a named macro at protocol level. It takes typed value parameters (`Scalar`, `Point`, `Bytes` or `Bool`), may contain local `let` bindings, and returns one final expression. Calls expand before analysis, so labels, type checks and nonce lifecycle checks apply as if inlined:
+
+```milkybar complete
+protocol FnMacroHelpers {
+    group G = Ristretto255;
+
+    fn pubkey(s: Scalar) -> Point {
+        s * G
+    }
+
+    fn tweak(m: Scalar) -> Scalar {
+        m + 1
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        public X = pubkey(x);
+        nonce r = random(Scalar);
+        let commitment = hash("fn-demo-v1", tweak(x), r);
+    }
+
+    role Bob {
+        knows Alice.X;
+    }
+
+    step publish {
+        Alice -> Bob: commitment;
+    }
+}
+```
+
+- **Declaration and calls:** `fn name(p: Type, ...) -> Type { let ...; result_expr }`. Parameter, local and return types must be `Scalar`, `Point`, `Bytes` or `Bool`. A `fn` name must be unique and cannot share a name with a `step` (or a role, group generator, protocol binding, `knows` target, reserved word or another `fn`); parameters and locals cannot shadow a `fn`, generator or earlier parameter/local. Calls are allowed in role-level and step bindings, step `assert` expressions, and other `fn` bodies, but not in `verify` blocks or `goal never`.
+- **Pure, closed bodies:** A body may use its parameters, earlier local `let`s, group generators, other `fn`s, `hash` and `inv`. It may not use `random`, `hash_scalar`, `secret`, `public`, `nonce`, `reveal`, `assert` or qualified `Role.var` references; free identifiers cannot capture caller bindings; recursion (direct or mutual) is rejected.
+- **Call-by-value and hygiene:** Arguments evaluate once in caller order and every parameter (even an unused one) is bound and type-checked. Hoisted locals use fresh unnameable `$fn_N` names, so caller and callee names cannot collide. `random(...)` is rejected anywhere in a `fn` argument, and `hash_scalar(...)` is rejected in a `fn` argument inside a step `assert` (a `hash_scalar` argument in a binding is allowed and evaluated once).
+- **Security behavior:** Passing a `nonce` through a `fn` into `hash(...)` is still a direct nonce blinder subject to the normal reuse checks; a literal `inv(0)` passed through a parameter such as `my_inv(0)` is rejected statically. Hoisted bindings immediately around a step `assert` keep the assertion's DLog-warning suppression.
+- **Bounds and trace:** Expansion is capped at call nesting depth 32 and 8192 emitted AST nodes across a protocol. Expanded `$fn_N` bindings appear in `run --trace` output.
 
 ## Fiat-Shamir challenge
 
@@ -44,7 +83,7 @@ protocol SchnorrFS {
 ```text expected command="attack examples/goals/schnorr_fiat_shamir.mb" exit="0"
 protocol SchnorrFS
   line 28: secrecy Prover.x  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 29: soundness Verifier accepts => knows Prover.x  HOLDS
       rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
 ```
@@ -250,18 +289,20 @@ warning: sending a deterministic hash of a secret without nonce blinding — dic
 
 ```text expected command="attack examples/docs/dh_mac_hash.mb" exit="0"
 protocol DHMacHash
+  note: derivation search not applied for `agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}`: another role `Bob` has a verify block
+  note: derivation search not applied for `agreement Bob accepts with Alice on {EA, EB, tag_a}`: another role `Alice` has a verify block
   line 75: secrecy Alice.a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 76: secrecy Bob.b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 77: secrecy Alice.K_a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 78: secrecy Bob.K_b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 79: secrecy Alice.S_a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 80: secrecy Bob.S_b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 81: agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
   line 82: agreement Bob accepts with Alice on {EA, EB, tag_a}  HOLDS
@@ -269,11 +310,3 @@ protocol DHMacHash
 ```
 
 The `reveal` keyword is needed only to satisfy the static analyzer's send rule for deterministic hashes of secrets; every wire value is visible to the attacker anyway, and the tags stay unlinkable to the keys in the symbolic model because `hash`/`hash_scalar` are opaque atoms whose payloads (including `K_a`/`K_b`) are not derivable.
-
-::: warning Coming: fn macros (not on main)
-`main` has no `fn` keyword, macro or imports; a hygienic call-by-value `fn` macro is in review on another branch, not available today.
-- A definition would take typed value parameters and return one expression.
-- Calls would expand hygienically so callee-local names cannot capture caller bindings.
-- Arguments would evaluate once (call-by-value), with security labels and nonce checks applied at each call site.
-- The goal is reusable challenge, commitment and tag helpers without copy-paste.
-:::

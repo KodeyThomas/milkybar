@@ -37,7 +37,7 @@ docs/
   how-it-works.md                diagrams: pipeline, anatomy, Schnorr sequence, labels,
                                  attack engine, verdicts, commands/exit codes
   language.md                    every construct, syntax, minimal example, check/run/attack behavior
-  functions.md                   reusable idioms today + "Coming: fn macros" box (not on main)
+  functions.md                   Stage S1 fn helper macros + reusable idiom patterns
   results.md                     verdicts, bounds, attacker model, known limits
   project.md                     Rust crates, ADJUDICATION_LOG gates, contributing/tests
   examples/                      overview table of 22 runnable examples with captured outputs

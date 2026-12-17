@@ -9,8 +9,8 @@ These three examples use group arithmetic built from `Scalar`, `Point`, `*`, `+`
 ```milkybar complete
 // ElGamal-style encryption of M = m*G under Bob's public key B = b*G.
 // Adapted from examples/corpus/elgamal_exchange.mb; protocol body unchanged.
-// Engine note: agreement reads HOLDS because point Offset only adds G (not B) and
-// Chosen gives an independent fresh point, so (C1 + G, C2 + B) is never formed.
+// The derivation search finds the rerandomisation attack:
+// C1' = C1 + G and C2' = C2 + Bob.B.
 protocol ElGamalExchange {
     group G = Ristretto255;
 
@@ -54,21 +54,25 @@ protocol ElGamalExchange {
 }
 ```
 
-`check` accepts it. `attack` reports all secrecy goals `HOLDS` and — importantly — agreement `HOLDS` as well:
+`check` accepts it. `attack` reports all secrecy goals `HOLDS` and finds the agreement `ATTACK` by rerandomisation:
 
-```text expected command="attack examples/docs/elgamal_exchange.mb" exit="0"
+```text expected command="attack examples/docs/elgamal_exchange.mb" exit="1"
 protocol ElGamalExchange
   line 41: secrecy Alice.m  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 42: secrecy Alice.r  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 43: secrecy Bob.b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
-  line 44: agreement Bob accepts with Alice on {M, C1, C2}  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
+  line 44: agreement Bob accepts with Alice on {M, C1, C2}  ATTACK
+      Bob (session 0) accepted with {M = Point(<hex>), C1 = Point(<hex>), C2 = Point(<hex>)} but no Alice session ran with those values
+        attacker derivation: C1' = C1 + G
+        attacker derivation: C2' = C2 + Bob.B
+        session 0 [encrypt] Alice -> Bob: C1  <DERIVED C1' = C1 + G>
+        session 0 [encrypt] Alice -> Bob: C2  <DERIVED C2' = C2 + Bob.B>
 ```
 
-**This agreement `HOLDS` is a known engine limit, not a security guarantee.** ElGamal ciphertexts are rerandomisable: an active attacker can replace `C1` with `C1 + G` and `C2` with `C2 + B` (both group combinations of values it has seen or that are public), and Bob then computes `(C2 + B) - b*(C1 + G) = C2 - b*C1 + B - b*G = M`, so he accepts values that differ from Alice's session. The engine applies one option to every wire slot together in each run, so it can change several messages at once; the gap is the point option set. `Offset` adds only `G` (so it can form `C1 + G` but not `C2 + B`), `Identity` sends the identity point (not `M`), and `Chosen` invents an independent fresh point rather than `C2 + B` or `M`, so neither `(C1 + G, C2 + B)` nor the simpler `(C1' = 0, C2' = M)` is ever delivered. See [Known limits](/results#known-limits) and the source header.
+The agreement `ATTACK` is the textbook ElGamal rerandomisation: the derivation search rewrites `C1` as `C1 + G` and `C2` as `C2 + Bob.B`, so Bob computes `(C2 + Bob.B) - b*(C1 + G) = C2 - b*C1 + Bob.B - b*G = M` and accepts values that differ from Alice's session. The concrete run confirms the same group combination, and the trace marks both wires as `<DERIVED ...>`. The fixed per-slot menu options alone still miss this transformation (`Offset` only adds `G`, never another public point such as `B`, and `Chosen` is independent), so the best-effort derivation search is what finds it. See [Known limits](/results#known-limits).
 
 ## Pedersen hiding
 
@@ -154,6 +158,7 @@ protocol PedersenOpening {
 
 ```text expected command="attack examples/docs/pedersen_opening.mb" exit="1"
 protocol PedersenOpening
+  note: derivation search not applied for `agreement Bob accepts with Alice on {C, x, r}`: the protocol declares multiple generators (2); they are not distinguished by the single-basepoint symbolic model
   line 28: secrecy Alice.x  ATTACK
       adversary derives Alice.x: linear combination of {x} (confirmed against concrete values)
         session 0 [open] Alice -> Bob: x (reveal)  <honest>
@@ -233,12 +238,13 @@ protocol ChaumPedersen {
 
 ```text expected command="attack examples/docs/chaum_pedersen.mb" exit="1"
 protocol ChaumPedersen
+  note: derivation search not applied for `agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}`: the protocol declares multiple generators (2); they are not distinguished by the single-basepoint symbolic model
   line 51: secrecy Prover.x  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
   line 52: soundness Verifier accepts => knows Prover.x  HOLDS
       rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
   line 53: agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}  ATTACK
-      Verifier (session 0) accepted with {X = Point(2a55e3afcacb63c9141cfc609b3812781284cb443cd15f1088ab9504c21bd646), Y = Point(2a55e3afcacb63c9141cfc609b3812781284cb443cd15f1088ab9504c21bd646), R1 = Point(7e748d938d314791086718ca22e22221fabf45e30bb7219ce1ab5bccf02e4b74), R2 = Point(7e748d938d314791086718ca22e22221fabf45e30bb7219ce1ab5bccf02e4b74), c = Scalar(a453d307a86e00378d2e3b7f62c11192c65f5edb4eae6d11821c9f988b6a3605), s = Scalar(faab2294f19bb22a21001b202130b7b416f38659ec4c97686481ef0dabef3409)} but no Prover session ran with those values
+      Verifier (session 0) accepted with {X = Point(<hex>), Y = Point(<hex>), R1 = Point(<hex>), R2 = Point(<hex>), c = Scalar(<hex>), s = Scalar(<hex>)} but no Prover session ran with those values
         session 0 [commit] Prover -> Verifier: R1  <TAMPERED (+1 / +G)>
         session 0 [commit] Prover -> Verifier: R2  <TAMPERED (+1 / +G)>
         session 0 [challenge] Verifier -> Prover: c  <honest>

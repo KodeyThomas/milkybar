@@ -17,6 +17,7 @@ pub enum TokenKind {
     // Keywords
     Protocol,
     Group,
+    Fn,
     Role,
     Step,
     Verify,

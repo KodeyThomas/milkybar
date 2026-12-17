@@ -1,0 +1,23 @@
+(* Cross-check of examples/goals/unbound_echo.mb in ProVerif 2.05.
+   Pure Dolev-Yao echo: Bob accepts any received scalar; no relation to Alice's
+   message. Injective agreement fails immediately. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+
+free ch:channel.
+
+event AliceRun(scalar).
+event BobAccept(scalar).
+
+query mq:scalar; inj-event(BobAccept(mq)) ==> inj-event(AliceRun(mq)).
+
+process
+  (
+    new m:scalar;
+    event AliceRun(m);
+    out(ch, m)
+  |
+    in(ch, mv:scalar);
+    event BobAccept(mv)
+  )

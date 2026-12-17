@@ -23,7 +23,7 @@ Every protocol below is a complete `.mb` file in this repository. Each example p
 | Proof with no challenge | `examples/goals/unsound_no_challenge.mb` | soundness ATTACK | [Weak Fiat-Shamir and soundness](/examples/fiat-shamir-limits) |
 | Vacuous verifier | `examples/docs/vacuous_verify.mb` | soundness HOLDS despite `assert true` — **soundness limit** | [Weak Fiat-Shamir and soundness](/examples/fiat-shamir-limits) |
 | Constant challenge | `examples/docs/constant_challenge.mb` | secrecy HOLDS, soundness HOLDS — **soundness limit** | [Weak Fiat-Shamir and soundness](/examples/fiat-shamir-limits) |
-| ElGamal exchange | `examples/docs/elgamal_exchange.mb` | three secrecy HOLDS, agreement HOLDS — **known engine limit**, rerandomisation is missed | [ElGamal, Pedersen, DLEQ](/examples/elgamal-pedersen-dleq) |
+| ElGamal exchange | `examples/docs/elgamal_exchange.mb` | three secrecy HOLDS, agreement ATTACK — rerandomisation found by derivation search | [ElGamal, Pedersen, DLEQ](/examples/elgamal-pedersen-dleq) |
 | Pedersen hiding | `examples/docs/pedersen_hiding.mb` | secrecy x HOLDS, r HOLDS | [ElGamal, Pedersen, DLEQ](/examples/elgamal-pedersen-dleq) |
 | Pedersen opening | `examples/docs/pedersen_opening.mb` | secrecy x ATTACK, r ATTACK, agreement HOLDS | [ElGamal, Pedersen, DLEQ](/examples/elgamal-pedersen-dleq) |
 | Chaum-Pedersen DLEQ | `examples/docs/chaum_pedersen.mb` | secrecy HOLDS, soundness HOLDS, agreement ATTACK | [ElGamal, Pedersen, DLEQ](/examples/elgamal-pedersen-dleq) |
