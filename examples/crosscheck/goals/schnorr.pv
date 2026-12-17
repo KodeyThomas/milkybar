@@ -1,0 +1,61 @@
+(* Cross-check of examples/goals/schnorr.mb in ProVerif 2.05.
+   Interactive Schnorr with unbounded sessions (declared 2). Secrecy faithful;
+   soundness is acceptance-authentication proxy. Modelling gap: agreement
+   malleability (R+G,s+1) needs scalar AC; the agreement query is expected
+   HOLDS in this weakened model and is labelled gap. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+const pt_zero: point.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a));
+      forall s:scalar; p_scale(s, pt_zero) = pt_zero.
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b));
+      forall a:scalar; p_add(pt(a), pt_zero) = pt(a);
+      forall a:scalar; p_add(pt_zero, pt(a)) = pt(a);
+      p_add(pt_zero, pt_zero) = pt_zero.
+
+free ch:channel.
+
+event ProverRun(point, point, scalar, scalar).
+event VerifierAccept(point, point, scalar, scalar).
+
+query secret x.
+query Xq:point, Rq:point, cq:scalar, sq:scalar;
+  event(VerifierAccept(Xq, Rq, cq, sq)) ==>
+  event(ProverRun(Xq, Rq, cq, sq)).
+query Xq:point, Rq:point, cq:scalar, sq:scalar;
+  inj-event(VerifierAccept(Xq, Rq, cq, sq)) ==>
+  inj-event(ProverRun(Xq, Rq, cq, sq)).
+
+process
+  new x:scalar;
+  let X = p_scale(x, gen) in
+  out(ch, X);
+  (
+    ! (
+      new k:scalar;
+      let R = p_scale(k, gen) in
+      out(ch, R);
+      in(ch, cv:scalar);
+      let s = s_add(k, s_mul(cv, x)) in
+      event ProverRun(X, R, cv, s);
+      out(ch, s)
+    )
+  |
+    ! (
+      in(ch, Rv:point);
+      new c:scalar;
+      out(ch, c);
+      in(ch, sv:scalar);
+      if p_scale(sv, gen) = p_add(Rv, p_scale(c, X)) then
+        event VerifierAccept(X, Rv, c, sv)
+      else 0
+    )
+  )

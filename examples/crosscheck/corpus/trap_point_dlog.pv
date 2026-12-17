@@ -1,0 +1,22 @@
+(* Cross-check of examples/corpus/trap_point_dlog.mb in ProVerif 2.05.
+   One-generator model; X=x*G hides scalar x (DLP out of model); faithful. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+
+free ch:channel.
+
+query secret x.
+
+process
+  new x:scalar;
+  let X = p_scale(x, gen) in
+  out(ch, X)

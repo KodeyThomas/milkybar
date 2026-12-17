@@ -1,0 +1,45 @@
+(* Cross-check of examples/corpus/trap_two_fresh_nonces.mb in ProVerif 2.05.
+   One-generator group; two responses masked by independent fresh nonces.
+   Faithful for secrecy of x (no cancellation/distributivity; no attack). *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b)).
+
+free ch:channel.
+
+query secret x.
+
+process
+  new x:scalar;
+  let X = p_scale(x, gen) in
+  out(ch, X);
+  (
+    new k1:scalar;
+    new k2:scalar;
+    let R1 = p_scale(k1, gen) in
+    let R2 = p_scale(k2, gen) in
+    out(ch, (R1, R2));
+    in(ch, (c1:scalar, c2:scalar));
+    let s1 = s_add(k1, s_mul(c1, x)) in
+    let s2 = s_add(k2, s_mul(c2, x)) in
+    out(ch, (s1, s2))
+  |
+    in(ch, (R1v:point, R2v:point));
+    new c1v:scalar;
+    new c2v:scalar;
+    out(ch, (c1v, c2v));
+    in(ch, (s1v:scalar, s2v:scalar));
+    if p_scale(s1v, gen) = p_add(R1v, p_scale(c1v, X)) then
+      if p_scale(s2v, gen) = p_add(R2v, p_scale(c2v, X)) then 0
+      else 0
+    else 0
+  )

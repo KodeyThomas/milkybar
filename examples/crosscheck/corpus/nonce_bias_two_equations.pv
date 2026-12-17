@@ -1,0 +1,56 @@
+(* Cross-check of examples/corpus/nonce_bias_two_equations.mb in ProVerif 2.05.
+   MODELLING GAP: recovering x from s1=k+c1*x and s2=2k+1+c2*x needs
+   distributivity, associativity and cancellation over the field. ProVerif's
+   equational theory cannot express associativity/distributivity consistently
+   (see design/crosscheck-results.md). This file models the honest protocol
+   over the weak commutative-group fragment; the query below is expected to
+   HOLDS and is NOT a faithful ProVerif verdict on the goal. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+const pt_zero: point.
+fun p_sub(point, point): point.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a));
+      forall s:scalar; p_scale(s, pt_zero) = pt_zero.
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b));
+      forall a:scalar; p_add(pt(a), pt_zero) = pt(a);
+      forall a:scalar; p_add(pt_zero, pt(a)) = pt(a);
+      p_add(pt_zero, pt_zero) = pt_zero;
+      forall P:point, Q:point; p_add(p_sub(P,Q), Q) = P.
+fun two(): scalar.
+
+free ch:channel.
+
+query secret x.
+
+process
+  new x:scalar;
+  let X = p_scale(x, gen) in
+  out(ch, X);
+  (
+    new k:scalar;
+    let R = p_scale(k, gen) in
+    let R2 = p_scale(s_add(s_mul(two(), k), one()), gen) in
+    out(ch, (R, R2));
+    in(ch, c:scalar);
+    let s1 = s_add(k, s_mul(c, x)) in
+    let s2 = s_add(s_add(s_mul(two(), k), one()), s_mul(c, x)) in
+    out(ch, (s1, s2))
+  |
+    in(ch, (Rv:point, R2v:point));
+    new c:scalar;
+    out(ch, c);
+    in(ch, (s1v:scalar, s2v:scalar));
+    if p_scale(s1v, gen) = p_add(Rv, p_scale(c, X)) then
+      if p_scale(s2v, gen) = p_add(R2v, p_scale(c, X)) then 0
+      else 0
+    else
+      0
+  )
