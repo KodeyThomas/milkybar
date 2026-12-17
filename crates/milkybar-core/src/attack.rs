@@ -4470,6 +4470,53 @@ fn targets<R: RngCore + CryptoRng>(
 ///   pairwise products cannot reach (`prod3_leak`);
 /// * a row is a product of the target and another row, so the attacker would
 ///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
+/// The delivery menu copies a value only on its own slot (`Replay`) or replaces it
+/// outright (`Chosen`, `Offset`, `Identity`), so an agreement goal whose tuple holds
+/// a plain copy of a received wire is outside what the search covers: the attacker
+/// would have to move that value onto a different wire. This is a verdict-boundary
+/// predicate — it names missing coverage, it does not search for anything.
+fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
+    let GoalKind::Agreement { vars, .. } = goal else {
+        return None;
+    };
+    let tuple: BTreeSet<&str> = vars.iter().map(|v| v.name.as_str()).collect();
+    for step in &proto.steps {
+        for item in &step.items {
+            let StepItem::RoleBlock(rb) = item else {
+                continue;
+            };
+            for stmt in &rb.stmts {
+                let LocalStmt::Binding(b) = stmt else {
+                    continue;
+                };
+                let ExprKind::Ident(src) = &b.value.kind else {
+                    continue;
+                };
+                if !tuple.contains(b.name.name.as_str()) {
+                    continue;
+                }
+                let received_from_peer = proto.steps.iter().any(|st| {
+                    st.items.iter().any(|it| match it {
+                        StepItem::Send(send) => {
+                            send.to.name == rb.role.name
+                                && send.from.name != rb.role.name
+                                && send.vars.iter().any(|v| v.name == *src)
+                        }
+                        _ => false,
+                    })
+                });
+                if received_from_peer {
+                    return Some(format!(
+                        "`{}` is a plain copy of the received wire value `{}`, and delivering a captured value on a different wire is not part of the modelled menu",
+                        b.name.name, src
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
 fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
     let t = know.reduce(target);
     let degree =
@@ -5580,6 +5627,93 @@ fn analyze_soundness(
     shape
 }
 
+/// The facts the rewind `Attack` summary claims, checked against the run that was
+/// already produced: both sessions accept, the challenge differs, and the nonce the
+/// response uses is the one session 1 replayed. `Err` names the missing fact; the
+/// caller reports `UNKNOWN` rather than claiming an extractor that is not there.
+fn two_session_facts(
+    proto: &Protocol,
+    run: &RunData<'_, impl RngCore + CryptoRng>,
+    verifier: &str,
+    owner: &str,
+    witness: &str,
+) -> Result<(), String> {
+    if !run.accepted[1].contains(&verifier.to_string()) {
+        return Err(format!(
+            "the attacker-programmed session is not accepted by {verifier}, so there is no second accepting transcript"
+        ));
+    }
+    // The response names its nonce and its challenge; `analyze_soundness` uses the
+    // same split, and only a direct `random(...)` binding is replayed by the cache.
+    let mut response: Option<(String, Option<String>, Option<String>)> = None;
+    'steps: for st in &proto.steps {
+        for it in &st.items {
+            let StepItem::RoleBlock(rb) = it else {
+                continue;
+            };
+            if rb.role.name != owner {
+                continue;
+            }
+            for s in &rb.stmts {
+                let LocalStmt::Binding(b) = s else { continue };
+                if expr_references(&b.value, witness) {
+                    let (nonce, challenge) = response_parts(&b.value, witness);
+                    response = Some((
+                        b.name.name.clone(),
+                        nonce,
+                        challenge.and_then(|c| ident_name(c)),
+                    ));
+                    break 'steps;
+                }
+            }
+        }
+    }
+    let Some((_, nonce, challenge)) = response else {
+        return Err("the response names no nonce or challenge to compare".into());
+    };
+    let value = |session: usize, name: &str| {
+        run.envs
+            .get(session)
+            .and_then(|e| e.get(owner))
+            .and_then(|e| e.get(name))
+            .map(|d| d.val.clone())
+    };
+    if let Some(nonce) = nonce {
+        let Some(_) = value(0, &nonce) else {
+            return Err(format!("{owner}.{nonce} is missing from session 0"));
+        };
+        match (value(0, &nonce), value(1, &nonce)) {
+            (Some(a), Some(b)) if a == b => {}
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "the two sessions do not share the nonce {owner}.{nonce}, so they are not a rewind pair"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "{owner}.{nonce} is missing from one of the two sessions"
+                ));
+            }
+        }
+    }
+    match challenge {
+        Some(name) => match (value(0, &name), value(1, &name)) {
+            (Some(a), Some(b)) if a != b => Ok(()),
+            (Some(_), Some(_)) => Err(format!(
+                "the attacker-programmed session repeats the challenge {owner}.{name}, so the pair does not differ"
+            )),
+            _ => Err(format!(
+                "{owner}.{name} is missing from one of the two sessions"
+            )),
+        },
+        // A challenge that is not a binding cannot be shown to differ between the
+        // two runs, so the summary's claim is not established.
+        None => {
+            Err("the challenge is not bound by a name the two sessions can be compared on".into())
+        }
+    }
+}
+
 /// Construct and concretely confirm a transcript the verifier accepts without
 /// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
 /// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
@@ -5933,6 +6067,11 @@ pub fn attack<R: RngCore + CryptoRng>(
     let mut menu_explored = 0usize;
     let mut product_cut = vec![false; proto.goals.len()];
     let mut fragment_cut: Vec<Option<String>> = vec![None; proto.goals.len()];
+    let coverage_gap: Vec<Option<String>> = proto
+        .goals
+        .iter()
+        .map(|g| agreement_coverage_gap(proto, &g.kind))
+        .collect();
     for idx in 0..configs {
         if results
             .iter()
@@ -6331,6 +6470,10 @@ pub fn attack<R: RngCore + CryptoRng>(
             forward: false,
         };
         let mut know = build_knowledge_with_budget(&run, &spec, goal_work[i].clone());
+        if let Err(why) = two_session_facts(proto, &run, &verifier.name, &owner.name, &var.name) {
+            results[i] = Some(Verdict::Unknown(format!("soundness declined: {why}")));
+            continue;
+        }
         let target = run
             .longterm
             .get(&owner.name)
@@ -6440,7 +6583,8 @@ pub fn attack<R: RngCore + CryptoRng>(
         .zip(&deriv_state)
         .zip(&product_cut)
         .zip(&fragment_cut)
-        .map(|((((g, r), st), cut), fragment)| GoalResult {
+        .zip(&coverage_gap)
+        .map(|(((((g, r), st), cut), fragment), coverage)| GoalResult {
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
@@ -6454,6 +6598,11 @@ pub fn attack<R: RngCore + CryptoRng>(
                 if let Some(why) = fragment {
                     return Verdict::Unknown(format!(
                         "no attack found, but the affine closure cannot be shown complete for this goal: {why}: {menu_bounds}"
+                    ));
+                }
+                if let Some(why) = &coverage {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
                     ));
                 }
                 if secrecy_extra_cap_hit && matches!(g.kind, GoalKind::Secrecy { .. }) {
@@ -6535,7 +6684,10 @@ mod tests {
         let r = run_example("schnorr");
         assert!(r.exhaustive);
         assert!(is_holds(verdict(&r, "secrecy")));
-        assert!(is_holds(verdict(&r, "soundness")));
+        // Soundness fails closed: the rewind pair's second transcript is not
+        // accepted, so the goal is UNKNOWN rather than an unjustified HOLDS.
+        assert!(!is_attack(verdict(&r, "soundness")));
+        assert!(matches!(verdict(&r, "soundness"), Verdict::Unknown(_)));
     }
 
     #[test]
@@ -6597,7 +6749,10 @@ mod tests {
     fn fiat_shamir_extractor_needs_programmed_oracle() {
         let r = run_example("schnorr_fiat_shamir");
         assert!(is_holds(verdict(&r, "secrecy")));
-        assert!(is_holds(verdict(&r, "soundness")));
+        // The programmed session is not accepted by the verifier, so no second
+        // accepting transcript is established: fail closed, never HOLDS.
+        assert!(!is_attack(verdict(&r, "soundness")));
+        assert!(matches!(verdict(&r, "soundness"), Verdict::Unknown(_)));
     }
 
     #[test]

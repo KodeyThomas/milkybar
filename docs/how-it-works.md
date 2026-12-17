@@ -71,9 +71,9 @@ sequenceDiagram
 
 Schnorr is a three-move proof of knowledge: the prover commits to `R = k*G` with a fresh nonce, the verifier sends a random challenge `c`, and the prover answers `s = k + c*x`. In `milkybar run`, each arrow is a wire line with a concrete `Point(...)` or `Scalar(...)` value, and the verifier's assertion prints as `PASS` or `FAIL`.
 
-In `milkybar attack` on `examples/goals/schnorr.mb`, secrecy is `HOLDS` within the printed bounds (2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive), soundness is `HOLDS` under the separate two-session rewind check, and agreement is `ATTACK`: tampering `R` to `R + G` and `s` to `s + 1` still satisfies `s*G == R + c*X`.
+In `milkybar attack` on `examples/goals/schnorr.mb`, secrecy is `HOLDS` within the printed bounds (2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive), soundness is `UNKNOWN` under the separate two-session rewind check (the rewind model does not establish a second accepting transcript), and agreement is `ATTACK`: tampering `R` to `R + G` and `s` to `s + 1` still satisfies `s*G == R + c*X`.
 
-Soundness holds because the extractor rewinds the prover with the same nonce and a fresh attacker-chosen challenge delivered on the verifier's wire. For a Fiat-Shamir proof it reprogrammes the prover's `hash_scalar` call instead, then recovers `x` from the two responses. These are bounded or rewind-check results, not proofs; see [Understanding results](/results).
+The rewind extractor is meant to recover `x` by rewinding the prover with the same nonce and a fresh attacker-chosen challenge delivered on the verifier's wire; for a Fiat-Shamir proof it reprogrammes the prover's `hash_scalar` call instead. It reports `HOLDS` only when both sessions are accepted by the verifier, the two challenges differ, and the response's nonce is the one the second session replayed. The current rewind model does not accept its second session, so soundness is `UNKNOWN` rather than `HOLDS`. These are bounded or rewind-check results, not proofs; see [Understanding results](/results).
 
 ## (d) Security labels: secret, nonce, public, let
 
@@ -116,7 +116,7 @@ flowchart TB
   S2 --> OPT
   OPT --> CHK["Check goals per configuration<br/>secrecy: linear span + recomputable hashes<br/>agreement: accepting session matches a peer session"]
   CHK --> CONF["Explain derivation with named inputs<br/>confirm combination on concrete values"]
-  REW["Soundness separately:<br/>2 sessions, owner nonces cached,<br/>owner hash_scalar calls reprogrammed,<br/>messages to owner chosen,<br/>only honest session 0 acceptance checked"] --> EXT["Extractor: is witness derivable from the run?<br/>HOLDS if yes, ATTACK if no"]
+  REW["Soundness separately:<br/>2 sessions, owner nonces cached,<br/>owner hash_scalar calls reprogrammed,<br/>messages to owner chosen,<br/>requires both sessions accepted,<br/>challenges differ, nonce shared"] --> EXT["Extractor: is witness derivable from the run?<br/>HOLDS if all facts hold and yes,<br/>ATTACK if no, UNKNOWN otherwise"]
   CONF --> V["Verdicts per goal"]
   EXT --> V
 ```
@@ -129,7 +129,7 @@ For each configuration the active network picks one option per send slot and app
 
 Secrecy reports `ATTACK` when the target's symbolic value is in the attacker's span or recomputable set. The summary names the observed inputs and checks the same combination against concrete values (`confirmed against concrete values`, or `CONCRETE CHECK FAILED` if they disagree). Agreement checks each accepting verifier session for a peer session with equal concrete values on the goal variables, using bipartite matching by default; `non_injective` drops the distinctness requirement.
 
-Soundness runs separately, in two stages. A structural gate first requires that the verifier's `verify` block actually constrains the proof, and that a shipped `hash_scalar` challenge binds the commitment and — unless the verifier learns the statement through `knows` — the statement. When the gate fails the engine searches for a forger and reports `ATTACK` only for a concretely confirmed transcript, else `UNKNOWN`; it never reports `HOLDS` on a weak challenge or a vacuous verifier. When the gate passes, a two-session rewind runs: the owner's `random(...)` draws are cached across sessions, messages delivered to the owner are attacker-chosen, and every `hash_scalar` call in the owner's session-1 bindings is replaced by a fresh attacker-known scalar. The extractor asks whether the witness is derivable from both sessions' wires and public values, after requiring that honest session 0 is accepted. It does not model an alternative prover strategy, so soundness that needs one — an OR-proof's disjunction — is outside it; see [Known limits](/results#known-limits).
+Soundness runs separately, in two stages. A structural gate first requires that the verifier's `verify` block actually constrains the proof, and that a shipped `hash_scalar` challenge binds the commitment and — unless the verifier learns the statement through `knows` — the statement. When the gate fails the engine searches for a forger and reports `ATTACK` only for a concretely confirmed transcript, else `UNKNOWN`; it never reports `HOLDS` on a weak challenge or a vacuous verifier. When the gate passes, a two-session rewind runs: the owner's `random(...)` draws are cached across sessions, messages delivered to the owner are attacker-chosen, and every `hash_scalar` call in the owner's session-1 bindings is replaced by a fresh attacker-known scalar. Before reporting `HOLDS`, the extractor requires three facts of that run: both sessions are accepted by the verifier, the two challenges differ, and the response's nonce is the one the second session replayed. Any missing fact is `UNKNOWN`; the current rewind model does not accept its second session, so gate-pass soundness goals report `UNKNOWN` today. The extractor asks whether the witness is derivable from both sessions' wires and public values. It does not model an alternative prover strategy, so soundness that needs one — an OR-proof's disjunction — is outside it; see [Known limits](/results#known-limits).
 
 ## (f) Verdict flow: HOLDS, ATTACK, UNKNOWN, UNSUPPORTED, VACUOUS
 
@@ -145,16 +145,16 @@ flowchart TD
   FOUND -->|"yes"| ATT["ATTACK<br/>summary + trace<br/>exit 1"]
   FOUND -->|"no, exhaustive"| HOLDS["HOLDS<br/>no attack within printed bounds<br/>exit 0"]
   FOUND -->|"no, sampled"| UNK["UNKNOWN<br/>search sampled and found nothing<br/>exit 0"]
-  K2 -->|"soundness"| SND{"honest session 0 accepted<br/>by the verifier?"}
-  SND -->|"no"| UNK2["UNKNOWN<br/>nothing to extract from<br/>exit 0"]
+  K2 -->|"soundness"| SND{"both sessions accepted, challenges differ,<br/>response nonce shared by the rewind?"}
+  SND -->|"no"| UNK2["UNKNOWN<br/>rewind fact missing<br/>exit 0"]
   SND -->|"yes"| EXT{"rewind extractor derives<br/>the witness?"}
-  EXT -->|"yes"| HOLDS2["HOLDS<br/>extractor recovers witness<br/>(session 1 acceptance not checked)<br/>exit 0"]
+  EXT -->|"yes"| HOLDS2["HOLDS<br/>extractor recovers witness<br/>exit 0"]
   EXT -->|"no"| ATT2["ATTACK<br/>no extractor<br/>exit 1"]
 ```
 
-`HOLDS` means no attack was found. For secrecy and agreement, every configuration was enumerated (`exhaustive`) and none broke the goal. For soundness, honest session 0 was accepted and the rewind extractor recovered the witness; session 1 acceptance and the strength of the verifier's assertions are not checked. It does not mean the protocol is secure.
+`HOLDS` means no attack was found. For secrecy and agreement, every configuration was enumerated (`exhaustive`) and none broke the goal. For soundness, both sessions were accepted by the verifier, their challenges differ, the response's nonce is the one the second session replayed, and the rewind extractor recovered the witness; the current rewind model does not accept its second session, so gate-pass soundness goals report `UNKNOWN`. It does not mean the protocol is secure.
 
-`ATTACK` means a breaking run was found and is printed with a summary and a session-by-session trace; it exits 1. `UNKNOWN` covers a search cut short by the budget and sampled without finding an attack, a closure or work-budget cut, the secrecy constant-delivery cap, or a soundness baseline that was not accepted. It is never promoted to `HOLDS`. `VACUOUS` marks a goal involving a corrupt role (secrecy owner; agreement verifier or peer; soundness verifier). `UNSUPPORTED` marks `zero_knowledge` and `never`, which parse but are not implemented.
+`ATTACK` means a breaking run was found and is printed with a summary and a session-by-session trace; it exits 1. `UNKNOWN` covers a search cut short by the budget and sampled without finding an attack, a closure or work-budget cut, the secrecy constant-delivery cap, or a soundness rewind fact that was not established (the second session was not accepted, the challenges were not shown to differ, or the response's nonce was not shown to be the one the second session replayed). It is never promoted to `HOLDS`. `VACUOUS` marks a goal involving a corrupt role (secrecy owner; agreement verifier or peer; soundness verifier). `UNSUPPORTED` marks `zero_knowledge` and `never`, which parse but are not implemented.
 
 The configuration loop stops early once every secrecy and agreement goal has a result. Whenever a bounds note is printed, at least one such goal stayed unresolved, so the loop ran all `configs` configurations and the printed count is the smaller of the full product and the budget. `milkybar attack` exits 1 if any goal is `ATTACK` or on a parse error, 2 on validation or flag errors, and 0 otherwise, including when every goal is `HOLDS`, `UNKNOWN`, `VACUOUS` or `UNSUPPORTED`.
 

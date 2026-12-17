@@ -18,21 +18,27 @@ use milkybar_vm::opcode;
 use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256 as VmU256;
 
+use crate::abi::{
+    self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape, ceil_words,
+};
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{
-    Lowered, LoweredFunction, RejectTag, SourcePos, TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN,
+    Lowered, LoweredFunction, RejectTag, SourcePos, TRAP_ENTRY_BYTES_OVERFLOW,
+    TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN,
 };
 use crate::{is_scalar, scalar_array_words};
 
-/// `DUP2` is the second `DUP1..=DUP16` slot; the opcode module names only the
-/// range endpoints.
+/// `DUP2`/`DUP3` are the second/third `DUP1..=DUP16` slots; the opcode module
+/// names only the range endpoints.
 const DUP2: u8 = opcode::DUP1 + 1;
+const DUP3: u8 = opcode::DUP1 + 2;
 
 pub(crate) fn lower(
     program: &ir::Program,
     entry: &str,
     profile: &Profile,
     reachable: &[usize],
+    shape: &EntryShape,
 ) -> Result<Lowered, Vec<LowerError>> {
     let mut name_to_vm: HashMap<String, usize> = HashMap::with_capacity(reachable.len());
     for (vm_index, &source_index) in reachable.iter().enumerate() {
@@ -58,6 +64,9 @@ pub(crate) fn lower(
         }
     };
 
+    let entry_func = &program.funcs[source_entry_index];
+    let plan = abi::entry_plan(entry_func, shape)?;
+
     let mut state = EmitState {
         next_tag: 1,
         tags: Vec::new(),
@@ -66,9 +75,25 @@ pub(crate) fn lower(
     let mut emitted: Vec<(u16, u16, Vec<Item>)> = Vec::with_capacity(reachable.len() + 1);
     for (vm_index, &source_index) in reachable.iter().enumerate() {
         let func = &program.funcs[source_index];
-        let nargs = func.params.len() as u16;
-        let nrets = if func.ret.is_unit() { 0 } else { 1 };
-        let items = match lower_function(program, &name_to_vm, func, vm_index, &mut state) {
+        let is_entry = source_index == source_entry_index;
+        let nargs = if is_entry {
+            plan.nargs
+        } else {
+            func.params.len() as u16
+        };
+        let nrets = if is_entry {
+            plan.result.stack_words() as u16
+        } else if func.ret.is_unit() {
+            0
+        } else {
+            1
+        };
+        let items = if is_entry {
+            lower_entry_function(program, &name_to_vm, func, vm_index, &mut state, &plan)
+        } else {
+            lower_function(program, &name_to_vm, func, vm_index, &mut state)
+        };
+        let items = match items {
             Ok(items) => items,
             Err(error) => return Err(vec![error]),
         };
@@ -76,21 +101,17 @@ pub(crate) fn lower(
     }
 
     let wrapper = match lower_wrapper(
-        program,
         &name_to_vm,
-        &program.funcs[source_entry_index],
+        entry_func,
         wrapper_index,
         source_entry_vm,
         &mut state,
+        &plan.result,
     ) {
         Ok(items) => items,
         Err(error) => return Err(vec![error]),
     };
-    emitted.push((
-        program.funcs[source_entry_index].params.len() as u16,
-        0,
-        wrapper,
-    ));
+    emitted.push((plan.nargs, 0, wrapper));
 
     let mut assembler = asm::Program::new();
     for (nargs, nrets, items) in &emitted {
@@ -137,11 +158,22 @@ pub(crate) fn lower(
     let mut functions = Vec::with_capacity(reachable.len() + 1);
     for (vm_index, &source_index) in reachable.iter().enumerate() {
         let func = &program.funcs[source_index];
+        let is_entry = source_index == source_entry_index;
         functions.push(LoweredFunction {
             name: func.name.clone(),
             vm_index,
-            nargs: func.params.len() as u16,
-            nrets: if func.ret.is_unit() { 0 } else { 1 },
+            nargs: if is_entry {
+                plan.nargs
+            } else {
+                func.params.len() as u16
+            },
+            nrets: if is_entry {
+                plan.result.stack_words() as u16
+            } else if func.ret.is_unit() {
+                0
+            } else {
+                1
+            },
             span: func.span,
             is_wrapper: false,
         });
@@ -149,11 +181,19 @@ pub(crate) fn lower(
     functions.push(LoweredFunction {
         name: "<entry>".to_string(),
         vm_index: wrapper_index,
-        nargs: program.funcs[source_entry_index].params.len() as u16,
+        nargs: plan.nargs,
         nrets: 0,
-        span: program.funcs[source_entry_index].span,
+        span: entry_func.span,
         is_wrapper: true,
     });
+
+    let manifest = plan.manifest(
+        entry,
+        wrapper_index,
+        source_entry_vm,
+        state.tags.clone(),
+        artifact.artifact_hash(),
+    );
 
     Ok(Lowered {
         bytes,
@@ -163,6 +203,7 @@ pub(crate) fn lower(
         functions,
         rejection_tags: state.tags,
         source_map,
+        manifest,
     })
 }
 
@@ -197,15 +238,48 @@ fn lower_function(
     Ok(emitter.items)
 }
 
-fn lower_wrapper(
+fn lower_entry_function(
     program: &ir::Program,
+    functions: &HashMap<String, usize>,
+    func: &ir::FuncDef,
+    func_index: usize,
+    state: &mut EmitState,
+    plan: &EntryPlan,
+) -> Result<Vec<Item>, LowerError> {
+    let mut emitter = FuncEmitter::new(program, functions, &func.name, func_index, state);
+    emitter.result = Some(plan.result.clone());
+    emitter.entry_prologue(&plan.params, func.span)?;
+    emitter.record(func.span);
+    let flow = emitter.lower_block(&func.body)?;
+    match flow {
+        Flow::Falls if func.ret.is_unit() => {
+            let epilogue = emitter.epilogue.clone();
+            emitter.jump(&epilogue);
+        }
+        Flow::Falls => emitter.trap(TRAP_MISSING_RETURN),
+        Flow::Diverges => {}
+    }
+    if !func.ret.is_unit() && emitter.returns == 0 {
+        return Err(LowerError {
+            span: func.span,
+            kind: LowerErrorKind::Internal("non-unit function has no reachable return"),
+        });
+    }
+    let epilogue = emitter.epilogue.clone();
+    emitter.label(&epilogue);
+    emitter.op(opcode::RET);
+    Ok(emitter.items)
+}
+
+fn lower_wrapper(
     functions: &HashMap<String, usize>,
     entry: &ir::FuncDef,
     wrapper_index: usize,
     entry_index: usize,
     state: &mut EmitState,
+    result: &EntryResultPlan,
 ) -> Result<Vec<Item>, LowerError> {
-    let mut emitter = FuncEmitter::new(program, functions, "<entry>", wrapper_index, state);
+    let mut emitter = FuncEmitter::new_without_program(functions, "<entry>", wrapper_index, state);
     let call_index = u32::try_from(entry_index).map_err(|_| LowerError {
         span: entry.span,
         kind: LowerErrorKind::Internal("function table index exceeds u32"),
@@ -216,14 +290,39 @@ fn lower_wrapper(
     emitter.jumpi(&ok);
     emitter.revert_with_returndata();
     emitter.label(&ok);
-    if entry.ret.is_unit() {
-        emitter.op(opcode::STOP);
-    } else {
-        emitter.push_u64(0);
-        emitter.op(opcode::MSTORE);
-        emitter.push_u64(32);
-        emitter.push_u64(0);
-        emitter.op(opcode::RETURN);
+    match result {
+        EntryResultPlan::Unit => emitter.op(opcode::STOP),
+        EntryResultPlan::Scalar { .. } => {
+            emitter.push_u64(0);
+            emitter.op(opcode::MSTORE);
+            emitter.push_u64(32);
+            emitter.push_u64(0);
+            emitter.op(opcode::RETURN);
+        }
+        EntryResultPlan::FixedBytes {
+            len, packed_words, ..
+        } => {
+            for j in (0..*packed_words).rev() {
+                emitter.push_u64(j * 32);
+                emitter.op(opcode::MSTORE);
+            }
+            emitter.push_u64(*len);
+            emitter.push_u64(0);
+            emitter.op(opcode::RETURN);
+        }
+        EntryResultPlan::Bytes { capacity_words, .. } => {
+            let out_base = emitter.alloc_words(*capacity_words, entry.span)?;
+            let len_slot = emitter.alloc_words(1, entry.span)?;
+            emitter.push_u64(emitter.byte_offset(len_slot));
+            emitter.op(opcode::MSTORE);
+            for j in (0..*capacity_words).rev() {
+                emitter.push_u64(emitter.byte_offset(out_base + j));
+                emitter.op(opcode::MSTORE);
+            }
+            emitter.load_slot(len_slot);
+            emitter.push_u64(emitter.byte_offset(out_base));
+            emitter.op(opcode::RETURN);
+        }
     }
     Ok(emitter.items)
 }
@@ -297,7 +396,7 @@ struct Binding {
 }
 
 struct FuncEmitter<'a> {
-    program: &'a ir::Program,
+    program: Option<&'a ir::Program>,
     functions: &'a HashMap<String, usize>,
     func_name: String,
     func_index: usize,
@@ -308,6 +407,7 @@ struct FuncEmitter<'a> {
     next_slot: u64,
     epilogue: String,
     returns: u32,
+    result: Option<EntryResultPlan>,
     state: &'a mut EmitState,
 }
 
@@ -319,8 +419,19 @@ impl<'a> FuncEmitter<'a> {
         func_index: usize,
         state: &'a mut EmitState,
     ) -> Self {
+        let mut emitter = Self::new_without_program(functions, func_name, func_index, state);
+        emitter.program = Some(program);
+        emitter
+    }
+
+    fn new_without_program(
+        functions: &'a HashMap<String, usize>,
+        func_name: &str,
+        func_index: usize,
+        state: &'a mut EmitState,
+    ) -> Self {
         Self {
-            program,
+            program: None,
             functions,
             func_name: func_name.to_string(),
             func_index,
@@ -331,8 +442,13 @@ impl<'a> FuncEmitter<'a> {
             next_slot: 0,
             epilogue: format!(".L{func_index}_ret"),
             returns: 0,
+            result: None,
             state,
         }
+    }
+
+    fn program(&self) -> &'a ir::Program {
+        self.program.expect("program is set for source functions")
     }
 
     fn prologue(&mut self, params: &[(String, Type)], span: Span) -> Result<(), LowerError> {
@@ -348,6 +464,149 @@ impl<'a> FuncEmitter<'a> {
             self.op(opcode::MSTORE);
         }
         Ok(())
+    }
+
+    fn entry_prologue(&mut self, params: &[EntryParamPlan], span: Span) -> Result<(), LowerError> {
+        enum Store {
+            Scalar {
+                base: u64,
+            },
+            Fixed {
+                packed_base: u64,
+                elem_base: u64,
+                len: u64,
+                counter: u64,
+            },
+            Bytes {
+                header: u64,
+                capacity: u64,
+            },
+        }
+        self.push_scope();
+        let mut stores = Vec::with_capacity(params.len());
+        for param in params {
+            match &param.layout {
+                ArgLayout::Scalar { .. } => {
+                    let base = self.alloc_words(1, span)?;
+                    self.declare(&param.name, base, param.ty.clone());
+                    stores.push(Store::Scalar { base });
+                }
+                ArgLayout::FixedBytes { len, .. } => {
+                    let elem_base = self.alloc_words(*len, span)?;
+                    let packed_base = self.alloc_words(ceil_words(*len), span)?;
+                    let counter = if *len > 0 {
+                        self.alloc_words(1, span)?
+                    } else {
+                        0
+                    };
+                    self.declare(&param.name, elem_base, param.ty.clone());
+                    stores.push(Store::Fixed {
+                        packed_base,
+                        elem_base,
+                        len: *len,
+                        counter,
+                    });
+                }
+                ArgLayout::Bytes { message_words } => {
+                    let capacity = *message_words;
+                    let header = self.alloc_words(capacity.saturating_add(1), span)?;
+                    self.declare(&param.name, header, param.ty.clone());
+                    stores.push(Store::Bytes { header, capacity });
+                }
+            }
+        }
+        for store in stores.iter().rev() {
+            match store {
+                Store::Scalar { base } => {
+                    self.push_u64(self.byte_offset(*base));
+                    self.op(opcode::MSTORE);
+                }
+                Store::Fixed {
+                    packed_base,
+                    elem_base,
+                    len,
+                    counter,
+                } => {
+                    let packed_words = ceil_words(*len);
+                    for j in (0..packed_words).rev() {
+                        self.push_u64(self.byte_offset(*packed_base + j));
+                        self.op(opcode::MSTORE);
+                    }
+                    if *len > 0 {
+                        self.unpack_packed_bytes(*packed_base, *elem_base, *len, *counter);
+                    }
+                }
+                Store::Bytes { header, capacity } => {
+                    self.push_u64(self.byte_offset(*header));
+                    self.op(opcode::MSTORE);
+                    for j in (0..*capacity).rev() {
+                        self.push_u64(self.byte_offset(*header + 1 + j));
+                        self.op(opcode::MSTORE);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn unpack_packed_bytes(&mut self, packed_base: u64, elem_base: u64, len: u64, counter: u64) {
+        self.push_u64(0);
+        self.store_slot(counter);
+        let head = self.fresh();
+        let done = self.fresh();
+        self.label(&head);
+        self.load_slot(counter);
+        self.push_u64(len);
+        self.op(opcode::SWAP1);
+        self.op(opcode::LT);
+        self.op(opcode::ISZERO);
+        self.jumpi(&done);
+        self.load_slot(counter);
+        self.push_u64(self.byte_offset(packed_base));
+        self.op(opcode::ADD);
+        self.op(opcode::MLOAD8);
+        self.load_slot(counter);
+        self.push_u64(32);
+        self.op(opcode::MUL);
+        self.push_u64(self.byte_offset(elem_base));
+        self.op(opcode::ADD);
+        self.op(opcode::MSTORE);
+        self.load_slot(counter);
+        self.push_u64(1);
+        self.op(opcode::ADD);
+        self.store_slot(counter);
+        self.jump(&head);
+        self.label(&done);
+    }
+
+    fn pack_elements_to_bytes(&mut self, ptr_slot: u64, packed_base: u64, len: u64, counter: u64) {
+        self.push_u64(0);
+        self.store_slot(counter);
+        let head = self.fresh();
+        let done = self.fresh();
+        self.label(&head);
+        self.load_slot(counter);
+        self.push_u64(len);
+        self.op(opcode::SWAP1);
+        self.op(opcode::LT);
+        self.op(opcode::ISZERO);
+        self.jumpi(&done);
+        self.load_slot(ptr_slot);
+        self.load_slot(counter);
+        self.push_u64(32);
+        self.op(opcode::MUL);
+        self.op(opcode::ADD);
+        self.op(opcode::MLOAD);
+        self.load_slot(counter);
+        self.push_u64(self.byte_offset(packed_base));
+        self.op(opcode::ADD);
+        self.op(opcode::MSTORE8);
+        self.load_slot(counter);
+        self.push_u64(1);
+        self.op(opcode::ADD);
+        self.store_slot(counter);
+        self.jump(&head);
+        self.label(&done);
     }
 
     fn lower_block(&mut self, block: &ir::Block) -> Result<Flow, LowerError> {
@@ -467,9 +726,12 @@ impl<'a> FuncEmitter<'a> {
                 body,
                 span,
             } => self.lower_for(var, ty, start, end, body, *span),
-            Stmt::Return { value, .. } => {
+            Stmt::Return { value, span } => {
                 if let Some(value) = value {
                     self.eval_expr(value)?;
+                    if let Some(result) = self.result.clone() {
+                        self.encode_entry_result(&result, *span)?;
+                    }
                 }
                 let epilogue = self.epilogue.clone();
                 self.jump(&epilogue);
@@ -596,7 +858,7 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::Internal("read of an undeclared local"),
                     });
                 };
-                if scalar_array_words(&binding.ty).is_some() {
+                if binding.ty == Type::Bytes || scalar_array_words(&binding.ty).is_some() {
                     self.push_u64(self.byte_offset(binding.base));
                 } else if is_scalar(&binding.ty) {
                     self.load_slot(binding.base);
@@ -609,7 +871,7 @@ impl<'a> FuncEmitter<'a> {
                 Ok(())
             }
             Expr::Const { name, ty, span } => {
-                let Some(def) = self.program.const_by_name(name) else {
+                let Some(def) = self.program().const_by_name(name) else {
                     return Err(LowerError {
                         span: *span,
                         kind: LowerErrorKind::UnknownConstant(name.clone()),
@@ -668,7 +930,23 @@ impl<'a> FuncEmitter<'a> {
                 self.mask(ty);
                 Ok(())
             }
-            Expr::Bytes { span, .. } => Err(unsupported(*span, "bytes literal")),
+            Expr::Bytes { value, span } => {
+                let len = value.len() as u64;
+                let words = ceil_words(len);
+                let base = self.alloc_words(1 + words, *span)?;
+                self.push_u256(VmU256::from_u64(len));
+                self.push_u64(self.byte_offset(base));
+                self.op(opcode::MSTORE);
+                for (j, chunk) in value.chunks(32).enumerate() {
+                    let mut buf = [0u8; 32];
+                    buf[..chunk.len()].copy_from_slice(chunk);
+                    self.push_u256(VmU256::from_be_slice(&buf));
+                    self.push_u64(self.byte_offset(base + 1 + j as u64));
+                    self.op(opcode::MSTORE);
+                }
+                self.push_u64(self.byte_offset(base));
+                Ok(())
+            }
             Expr::Unit { span } => Err(unsupported(*span, "unit literal")),
             Expr::Field { span, .. } => Err(unsupported(*span, "field access")),
             Expr::Index {
@@ -677,32 +955,55 @@ impl<'a> FuncEmitter<'a> {
                 ty,
                 span,
             } => {
-                let Some(len) = scalar_array_words(&ir::expr_type(base)) else {
-                    return Err(unsupported(*span, "array or bytes index"));
-                };
-                if !is_scalar(ty) {
-                    return Err(LowerError {
-                        span: *span,
-                        kind: LowerErrorKind::Internal("index result is not a scalar"),
-                    });
+                let base_ty = ir::expr_type(base);
+                if let Some(len) = scalar_array_words(&base_ty) {
+                    if !is_scalar(ty) {
+                        return Err(LowerError {
+                            span: *span,
+                            kind: LowerErrorKind::Internal("index result is not a scalar"),
+                        });
+                    }
+                    self.eval_expr(base)?;
+                    self.eval_expr(index)?;
+                    self.bounds_check_read(len, *span);
+                    self.push_u64(32);
+                    self.op(opcode::MUL);
+                    self.op(opcode::ADD);
+                    self.op(opcode::MLOAD);
+                    Ok(())
+                } else if base_ty == Type::Bytes {
+                    if !is_scalar(ty) {
+                        return Err(LowerError {
+                            span: *span,
+                            kind: LowerErrorKind::Internal("index result is not a scalar"),
+                        });
+                    }
+                    self.eval_expr(base)?;
+                    self.eval_expr(index)?;
+                    self.bounds_check_bytes_read(*span);
+                    self.push_u64(32);
+                    self.op(opcode::ADD);
+                    self.op(opcode::ADD);
+                    self.op(opcode::MLOAD8);
+                    Ok(())
+                } else {
+                    Err(unsupported(*span, "array or bytes index"))
                 }
-                self.eval_expr(base)?;
-                self.eval_expr(index)?;
-                self.bounds_check_read(len, *span);
-                self.push_u64(32);
-                self.op(opcode::MUL);
-                self.op(opcode::ADD);
-                self.op(opcode::MLOAD);
-                Ok(())
             }
             Expr::Len { target, span } => {
-                let Some(len) = scalar_array_words(&ir::expr_type(target)) else {
-                    return Err(unsupported(*span, "len"));
-                };
-                self.eval_expr(target)?;
-                self.op(opcode::POP);
-                self.push_u64(len);
-                Ok(())
+                let target_ty = ir::expr_type(target);
+                if let Some(len) = scalar_array_words(&target_ty) {
+                    self.eval_expr(target)?;
+                    self.op(opcode::POP);
+                    self.push_u64(len);
+                    Ok(())
+                } else if target_ty == Type::Bytes {
+                    self.eval_expr(target)?;
+                    self.op(opcode::MLOAD);
+                    Ok(())
+                } else {
+                    Err(unsupported(*span, "len"))
+                }
             }
             Expr::Slice { span, .. } => Err(unsupported(*span, "bytes slice")),
             Expr::StructLit { span, .. } => Err(unsupported(*span, "struct literal")),
@@ -915,6 +1216,78 @@ impl<'a> FuncEmitter<'a> {
         self.op(opcode::RETURNDATASIZE);
         self.push_u64(0);
         self.op(opcode::REVERT);
+    }
+
+    fn encode_entry_result(
+        &mut self,
+        result: &EntryResultPlan,
+        span: Span,
+    ) -> Result<(), LowerError> {
+        match result {
+            EntryResultPlan::Unit | EntryResultPlan::Scalar { .. } => Ok(()),
+            EntryResultPlan::FixedBytes {
+                len, packed_words, ..
+            } => {
+                let ptr_slot = self.alloc_words(1, span)?;
+                self.push_u64(self.byte_offset(ptr_slot));
+                self.op(opcode::MSTORE);
+                let packed_base = self.alloc_words(*packed_words, span)?;
+                if *len > 0 {
+                    let counter = self.alloc_words(1, span)?;
+                    self.pack_elements_to_bytes(ptr_slot, packed_base, *len, counter);
+                }
+                for j in 0..*packed_words {
+                    self.push_u64(self.byte_offset(packed_base + j));
+                    self.op(opcode::MLOAD);
+                }
+                Ok(())
+            }
+            EntryResultPlan::Bytes { capacity_words, .. } => {
+                let ptr_slot = self.alloc_words(1, span)?;
+                self.push_u64(self.byte_offset(ptr_slot));
+                self.op(opcode::MSTORE);
+                let len_slot = self.alloc_words(1, span)?;
+                self.load_slot(ptr_slot);
+                self.op(opcode::MLOAD);
+                self.store_slot(len_slot);
+                let cap_bytes = capacity_words.saturating_mul(32);
+                self.push_u64(cap_bytes);
+                self.load_slot(len_slot);
+                self.op(opcode::GT);
+                let ok = self.fresh();
+                self.op(opcode::ISZERO);
+                self.jumpi(&ok);
+                self.record(span);
+                self.trap(TRAP_ENTRY_BYTES_OVERFLOW);
+                self.label(&ok);
+                let out_base = self.alloc_words(*capacity_words, span)?;
+                self.load_slot(len_slot);
+                self.load_slot(ptr_slot);
+                self.push_u64(32);
+                self.op(opcode::ADD);
+                self.push_u64(self.byte_offset(out_base));
+                self.op(opcode::MCOPY);
+                for j in 0..*capacity_words {
+                    self.push_u64(self.byte_offset(out_base + j));
+                    self.op(opcode::MLOAD);
+                }
+                self.load_slot(len_slot);
+                Ok(())
+            }
+        }
+    }
+
+    fn bounds_check_bytes_read(&mut self, span: Span) {
+        self.op(opcode::DUP1);
+        self.op(DUP3);
+        self.op(opcode::MLOAD);
+        self.op(opcode::SWAP1);
+        self.op(opcode::LT);
+        let ok = self.fresh();
+        self.jumpi(&ok);
+        self.record(span);
+        self.trap(TRAP_INDEX_OUT_OF_BOUNDS);
+        self.label(&ok);
     }
 
     fn mask(&mut self, ty: &Type) {

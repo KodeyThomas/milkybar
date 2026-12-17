@@ -1,0 +1,361 @@
+// ECDSA over secp256k1 with SHA-256, in the Milkybar implementation subset
+// (lang-subset-1), on top of secp256k1.mb and sha256.mb.
+//
+// Include order (no imports in the subset):
+//     secp256k1.mb  sha256.mb  ecdsa_secp256k1.mb
+//
+// Policies (matching conformance/README.md and design/conformance-tiers.md):
+//  * Public keys: SEC1 compressed 33 bytes (or uncompressed 65 bytes accepted
+//    on verify), canonical-only through secp256k1.mb's `decode`; the point at
+//    infinity is rejected.
+//  * Signing: deterministic RFC 6979 section 3.2 with HMAC-SHA-256, qlen =
+//    hlen = 256, V = 0x01^32, K = 0x00^32, x = int2octets(d),
+//    h1 = bits2octets(SHA256(msg)). One HMAC-SHA-256 output is one candidate
+//    T (T is 32 bytes). The retry loop is bounded at 256 attempts because the
+//    subset has no `while`; a retry needs a candidate outside [1, N-1] or
+//    r = 0 or s = 0, which is negligible for honest inputs, and exhausting
+//    the bound returns ok = false. Signatures are normalised to low-S
+//    (s <= N/2) and encoded as strict DER.
+//  * Verification: strict DER (short-form lengths, positive minimal
+//    integers, exact length, no trailing bytes), r and s in [1, N-1], both
+//    low-S and high-S accepted. The strict parser is implemented in-language
+//    (ecdsa_parse_der) because bytes indexing and length are available; the
+//    language gap is only construction of bytes from u8, which affects
+//    output shape (EcdsaSig carries a fixed 72-byte array plus len).
+//
+// No constant-time or security claims: the scalar loops, inversion, and DER
+// parser are ordinary variable-time code.
+
+struct EcdsaKeyRes {
+    ok: bool,
+    e: Enc,
+}
+
+// DER signature output: `len` bytes of `b` are the signature; bytes past
+// `len` are zero. Maximum DER ECDSA size is 72 bytes.
+struct EcdsaSig {
+    ok: bool,
+    len: u64,
+    b: [u8; 72],
+}
+
+struct EcdsaDer {
+    ok: bool,
+    r: u256,
+    s: u256,
+}
+
+struct EcdsaDerBuf {
+    b: [u8; 72],
+    len: u64,
+}
+
+struct EcdsaParseRes {
+    ok: bool,
+    v: u256,
+    next: u64,
+}
+
+fn ecdsa_key_bad() -> EcdsaKeyRes {
+    return EcdsaKeyRes { ok: false, e: encode(INF, true) };
+}
+
+fn ecdsa_sig_bad() -> EcdsaSig {
+    return EcdsaSig { ok: false, len: 0u64, b: [0u8; 72] };
+}
+
+fn ecdsa_public_key(sk: bytes) -> EcdsaKeyRes {
+    if len(sk) != 32u64 {
+        return ecdsa_key_bad();
+    }
+    let d = be_at(sk, 0u64);
+    if d == 0u256 || d >= N {
+        return ecdsa_key_bad();
+    }
+    let p = pmul(d, G);
+    return EcdsaKeyRes { ok: true, e: encode(p, true) };
+}
+
+// Append one DER INTEGER for a positive nonzero scalar. `len` starts at 2
+// (the SEQUENCE tag and a placeholder length byte).
+fn ecdsa_put_int(buf: EcdsaDerBuf, v: u256) -> EcdsaDerBuf {
+    let mut b = buf;
+    let mut pos = b.len;
+    if v == 0u256 {
+        b.b[pos] = 0x02u8;
+        b.b[pos + 1u64] = 0x01u8;
+        b.b[pos + 2u64] = 0x00u8;
+        b.len = pos + 3u64;
+        return b;
+    }
+    let be = to_be32(v);
+    let mut start = 31u64;
+    let mut found = false;
+    for j in 0..32u64 {
+        if !found && be[j] != 0u8 {
+            start = j;
+            found = true;
+        }
+    }
+    let n = 32u64 - start;
+    let pad = (be[start] & 0x80u8) != 0u8;
+    let mut enc_len = n;
+    if pad {
+        enc_len = enc_len + 1u64;
+    }
+    b.b[pos] = 0x02u8;
+    b.b[pos + 1u64] = enc_len as u8;
+    pos = pos + 2u64;
+    if pad {
+        b.b[pos] = 0x00u8;
+        pos = pos + 1u64;
+    }
+    for j in 0..n {
+        b.b[pos + j] = be[start + j];
+    }
+    b.len = pos + n;
+    return b;
+}
+
+fn ecdsa_der_eq(sig: EcdsaSig, want: bytes) -> bool {
+    if sig.ok == false {
+        return false;
+    }
+    if sig.len != len(want) {
+        return false;
+    }
+    let mut ok = true;
+    for i in 0..sig.len {
+        if sig.b[i] != want[i] {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
+    if len(sk) != 32u64 {
+        return ecdsa_sig_bad();
+    }
+    let d = be_at(sk, 0u64);
+    if d == 0u256 || d >= N {
+        return ecdsa_sig_bad();
+    }
+    let z = from_be32(sha256_msg(msg));
+    let mut z_mod = z;
+    if z_mod >= N {
+        z_mod = z_mod - N;
+    }
+    let x_arr = to_be32(d);
+    let h_arr = to_be32(z_mod);
+    let mut v_arr: [u8; 32] = [1u8; 32];
+    let mut k_arr: [u8; 32] = [0u8; 32];
+    k_arr = sha256_hmac32_4(k_arr, v_arr, 0x00u8, x_arr, h_arr);
+    v_arr = sha256_hmac32_1(k_arr, v_arr);
+    k_arr = sha256_hmac32_4(k_arr, v_arr, 0x01u8, x_arr, h_arr);
+    v_arr = sha256_hmac32_1(k_arr, v_arr);
+
+    let mut out = ecdsa_sig_bad();
+    let mut found = false;
+    for attempt in 0..256u64 {
+        if !found {
+            // RFC 6979 step h: T = HMAC_K(V), qlen = 256 so one block.
+            v_arr = sha256_hmac32_1(k_arr, v_arr);
+            let kk = from_be32(v_arr);
+            if kk >= 1u256 && kk < N {
+                let pt = pmul(kk, G);
+                let mut r = pt.x;
+                if r >= N {
+                    r = r - N;
+                }
+                if r != 0u256 {
+                    let kinv = sinv(kk);
+                    let rd = smul(r, d);
+                    let sum = sadd(z_mod, rd.v);
+                    let s0 = smul(kinv.v, sum.v);
+                    if s0.v != 0u256 {
+                        let mut s = s0.v;
+                        if s > N / 2u256 {
+                            s = N - s;
+                        }
+                        let mut buf = EcdsaDerBuf { b: [0u8; 72], len: 2u64 };
+                        buf.b[0] = 0x30u8;
+                        buf.b[1] = 0x00u8;
+                        buf = ecdsa_put_int(buf, r);
+                        buf = ecdsa_put_int(buf, s);
+                        buf.b[1] = (buf.len - 2u64) as u8;
+                        out = EcdsaSig { ok: true, len: buf.len, b: buf.b };
+                        found = true;
+                    }
+                }
+            }
+            if !found {
+                // K = HMAC_K(V || 0x00); V = HMAC_K(V) with the new K.
+                k_arr = sha256_hmac32_2(k_arr, v_arr, 0x00u8);
+                v_arr = sha256_hmac32_1(k_arr, v_arr);
+            }
+        }
+    }
+    return out;
+}
+
+// Strict DER positive INTEGER starting at `pos`.
+fn ecdsa_parse_int(sig: bytes, pos: u64) -> EcdsaParseRes {
+    let bad = EcdsaParseRes { ok: false, v: 0u256, next: pos };
+    let n = len(sig);
+    if pos + 2u64 > n {
+        return bad;
+    }
+    if sig[pos] != 0x02u8 {
+        return bad;
+    }
+    let lb = sig[pos + 1u64];
+    if (lb & 0x80u8) != 0u8 {
+        return bad;
+    }
+    let l = lb as u64;
+    if l == 0u64 || l > 33u64 {
+        return bad;
+    }
+    if pos + 2u64 + l > n {
+        return bad;
+    }
+    let p = pos + 2u64;
+    if (sig[p] & 0x80u8) != 0u8 {
+        return bad;
+    }
+    if sig[p] == 0u8 {
+        if l == 1u64 {
+            return EcdsaParseRes { ok: true, v: 0u256, next: p + l };
+        }
+        if (sig[p + 1u64] & 0x80u8) == 0u8 {
+            return bad;
+        }
+    }
+    let mut start = p;
+    let mut mlen = l;
+    if sig[p] == 0u8 {
+        start = p + 1u64;
+        mlen = l - 1u64;
+    }
+    if mlen > 32u64 {
+        return bad;
+    }
+    let mut v: u256 = 0u256;
+    for i in 0..mlen {
+        v = (v << 8u64) | (sig[start + i] as u256);
+    }
+    return EcdsaParseRes { ok: true, v: v, next: p + l };
+}
+
+fn ecdsa_parse_der(sig: bytes) -> EcdsaDer {
+    let bad = EcdsaDer { ok: false, r: 0u256, s: 0u256 };
+    let n = len(sig);
+    if n < 8u64 || n > 72u64 {
+        return bad;
+    }
+    if sig[0] != 0x30u8 {
+        return bad;
+    }
+    if (sig[1] & 0x80u8) != 0u8 {
+        return bad;
+    }
+    let content = sig[1] as u64;
+    if content + 2u64 != n {
+        return bad;
+    }
+    let rp = ecdsa_parse_int(sig, 2u64);
+    if rp.ok == false || rp.v == 0u256 || rp.v >= N {
+        return bad;
+    }
+    let sp = ecdsa_parse_int(sig, rp.next);
+    if sp.ok == false || sp.v == 0u256 || sp.v >= N {
+        return bad;
+    }
+    if sp.next != n {
+        return bad;
+    }
+    return EcdsaDer { ok: true, r: rp.v, s: sp.v };
+}
+
+fn ecdsa_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
+    let der = ecdsa_parse_der(sig);
+    if der.ok == false {
+        return false;
+    }
+    let key = decode(pk);
+    if key.ok == false || key.p.inf {
+        return false;
+    }
+    let z = from_be32(sha256_msg(msg));
+    let mut z_mod = z;
+    if z_mod >= N {
+        z_mod = z_mod - N;
+    }
+    let w = sinv(der.s);
+    if w.ok == false {
+        return false;
+    }
+    let u1 = smul(z_mod, w.v);
+    let u2 = smul(der.r, w.v);
+    let p1 = pmul(u1.v, G);
+    let p2 = pmul(u2.v, key.p);
+    let pt = padd(p1, p2);
+    if pt.inf {
+        return false;
+    }
+    let mut rx = pt.x;
+    if rx >= N {
+        rx = rx - N;
+    }
+    return rx == der.r;
+}
+
+// ---- self-tests (run with raised --fuel/--mem; verify needs ~2 pmul) ----------
+
+test "ecdsa: public key and deterministic low-S sign (sk=1)" {
+    let sk = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01";
+    let k = ecdsa_public_key(sk);
+    assert(k.ok);
+    assert(enc_eq(k.e, b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x98"));
+    let sig = ecdsa_sign(sk, b"");
+    assert(sig.ok);
+    assert(ecdsa_der_eq(sig, b"\x30\x44\x02\x20\x77\xc8\xd3\x36\x57\x2f\x6f\x46\x60\x55\xb5\xf7\x0f\x43\x38\x51\xf8\xf5\x35\xf6\xc4\xfc\x71\x13\x3a\x6c\xfd\x71\x07\x9d\x03\xb7\x02\x20\x0e\xd9\xf5\xeb\x8a\xa5\xb2\x66\xab\xac\x35\xd4\x16\xc3\x20\x7e\x7a\x53\x8b\xf5\xf3\x76\x49\x72\x7d\x7a\x98\x23\xb1\x06\x95\x77"));
+    let sig2 = ecdsa_sign(sk, b"");
+    assert(ecdsa_der_eq(sig2, b"\x30\x44\x02\x20\x77\xc8\xd3\x36\x57\x2f\x6f\x46\x60\x55\xb5\xf7\x0f\x43\x38\x51\xf8\xf5\x35\xf6\xc4\xfc\x71\x13\x3a\x6c\xfd\x71\x07\x9d\x03\xb7\x02\x20\x0e\xd9\xf5\xeb\x8a\xa5\xb2\x66\xab\xac\x35\xd4\x16\xc3\x20\x7e\x7a\x53\x8b\xf5\xf3\x76\x49\x72\x7d\x7a\x98\x23\xb1\x06\x95\x77"));
+    let der = ecdsa_parse_der(b"\x30\x44\x02\x20\x77\xc8\xd3\x36\x57\x2f\x6f\x46\x60\x55\xb5\xf7\x0f\x43\x38\x51\xf8\xf5\x35\xf6\xc4\xfc\x71\x13\x3a\x6c\xfd\x71\x07\x9d\x03\xb7\x02\x20\x0e\xd9\xf5\xeb\x8a\xa5\xb2\x66\xab\xac\x35\xd4\x16\xc3\x20\x7e\x7a\x53\x8b\xf5\xf3\x76\x49\x72\x7d\x7a\x98\x23\xb1\x06\x95\x77");
+    assert(der.ok);
+    assert(der.s <= N / 2u256);
+}
+
+test "ecdsa: strict DER parser accepts minimal and rejects malformed" {
+    let okd = ecdsa_parse_der(b"\x30\x06\x02\x01\x01\x02\x01\x01");
+    assert(okd.ok);
+    assert(okd.r == 1u256 && okd.s == 1u256);
+    // negative r (high bit set, no leading zero)
+    assert(ecdsa_parse_der(b"\x30\x06\x02\x01\x80\x02\x01\x01").ok == false);
+    // unnecessary leading zero
+    assert(ecdsa_parse_der(b"\x30\x07\x02\x02\x00\x01\x02\x01\x01").ok == false);
+    // long-form SEQUENCE length
+    assert(ecdsa_parse_der(b"\x30\x81\x06\x02\x01\x01\x02\x01\x01").ok == false);
+    // trailing byte
+    assert(ecdsa_parse_der(b"\x30\x06\x02\x01\x01\x02\x01\x01\x00").ok == false);
+    // r = 0 out of range
+    assert(ecdsa_parse_der(b"\x30\x06\x02\x01\x00\x02\x01\x01").ok == false);
+    // truncated integer
+    assert(ecdsa_parse_der(b"\x30\x06\x02\x02\x00\x02\x01\x01").ok == false);
+    // wrong tag
+    assert(ecdsa_parse_der(b"\x31\x06\x02\x01\x01\x02\x01\x01").ok == false);
+}
+
+test "ecdsa: verify accepts own signature and rejects tampering" {
+    let sk = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01";
+    let pk = b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x98";
+    let sig = b"\x30\x44\x02\x20\x77\xc8\xd3\x36\x57\x2f\x6f\x46\x60\x55\xb5\xf7\x0f\x43\x38\x51\xf8\xf5\x35\xf6\xc4\xfc\x71\x13\x3a\x6c\xfd\x71\x07\x9d\x03\xb7\x02\x20\x0e\xd9\xf5\xeb\x8a\xa5\xb2\x66\xab\xac\x35\xd4\x16\xc3\x20\x7e\x7a\x53\x8b\xf5\xf3\x76\x49\x72\x7d\x7a\x98\x23\xb1\x06\x95\x77";
+    assert(ecdsa_verify(pk, b"", sig));
+    assert(ecdsa_verify(pk, b"", sig[0..69u64]) == false);
+    assert(ecdsa_verify(pk, b"\x00", sig) == false);
+    let badpk = b"\x02\x79\xbe\x66\x7e\xf9\xdc\xbb\xac\x55\xa0\x62\x95\xce\x87\x0b\x07\x02\x9b\xfc\xdb\x2d\xce\x28\xd9\x59\xf2\x81\x5b\x16\xf8\x17\x99";
+    assert(ecdsa_verify(badpk, b"", sig) == false);
+    assert(ecdsa_verify(b"\x00", b"", sig) == false);
+}

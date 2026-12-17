@@ -1,8 +1,9 @@
 # milkybar-keccak-acceptance
 
 The acceptance gate for end-to-end Keccak-256: the pinned upstream
-known-answer vectors, the reference-interpreter arm that runs today, and the
-contract the future compiled arm must satisfy.
+known-answer vectors and the generated multi-block rows, the
+reference-interpreter arm that runs today, and the contract the future compiled
+arm must satisfy.
 
 It is not a protocol check and it produces no verdict. A pass says
 `lib/lang/keccak.mb` computes Keccak-256 on these inputs at the declared
@@ -19,21 +20,28 @@ cargo test -p milkybar-keccak-acceptance -- --nocapture
 |---|---|
 | `kat_has_every_message_length_once_and_well_formed_digests` | the vector file is intact: 256 cases, one per message length 0..=255 bytes, 32-byte digests |
 | `declared_profile_is_the_interpreter_default` | the declared fuel/memory/depth still equal `InterpOptions::default()`, so a silent default change fails the gate |
-| `reference_interpreter_matches_every_short_msg_kat_vector` | all 256 vectors pass with every outcome `Ok` inside the declared profile, plus the library's own 8 self-tests |
+| `reference_interpreter_matches_every_short_msg_kat_vector` | all 256 KAT vectors pass with every outcome `Ok` inside the declared profile, plus the library's own 8 self-tests |
+| `multi_block_rows_from_generated_vectors_pass` | the 8 `keccak_256` rows of `hashes.vec` above 255 bytes (256, 271, 272, 273, 511, 512, 1000, 1024) pass inside the declared profile |
 | `repeated_calls_agree_and_match_the_kat` | lengths 0, 135, 136 and 255 agree with the KAT and with a second call (hash determinism, a tier A obligation `design/lang-library-costs.md` §2.1 lists as still missing) |
 | `tampered_digest_is_reported_as_a_failure_not_a_pass` | flipping one expected digest byte makes exactly that case fail and no other |
 | `mismatch_reports_the_first_differing_byte` | the comparator names the offset it found, so a pass is not a comparison of nothing |
 
-Measured 2026-12-17 on `17c1a7639`, debug build, one machine:
+Measured 2026-12-17 on `85337501`, debug build, one machine:
 
 ```text
 keccak-256 acceptance (interpreter): 256/256 vectors, self-tests 8, fuel total 223684152
 max 1204661 at len 255, memory max 11109984 B; declared fuel 10000000 /
 memory 67108864 B / depth 256
+keccak-256 acceptance (interpreter, multi-block): 8/8 vectors, fuel total 20530435
+max 4867543 at len 1024, memory max 44989760 B; declared fuel 10000000 /
+memory 67108864 B
 ```
 
-The 256-vector run takes about 39 s in a debug build on this machine; CI runs
-the release profile. No wall-clock claim is made here.
+The 1024-byte message uses 48.7% of the declared fuel and 45.0 MB of the 64 MiB
+charged-allocation budget, so the default memory cap is the binding limit for
+multi-block inputs: a profile below about 45 MB would abort that row rather
+than pass it. The 264-case run takes about 37 s in a debug build on this
+machine; CI runs the release profile. No wall-clock claim is made here.
 
 ## Vectors
 
@@ -50,17 +58,20 @@ against an independent FIPS 202 implementation kept outside the repository: all
 message `c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470`.
 That check is evidence about the data, not a test in this crate.
 
-This suite is worth running because it is not covered anywhere else:
-`design/lang-library-costs.md` §2.1 lists the Keccak team `ShortMsgKAT_256` as
-uncovered tier B material, and the generated `hashes` suite samples 36 message
-lengths. Every length 0..255 exercises each padding position up to two blocks.
-The compiled arm must additionally run the `hashes.vec` rows above 255 bytes
-(256, 271, 272, 273, 511, 512, 1000, 1024), because the KAT stops at 255 and
-those rows are the only committed multi-block coverage.
+The suite fills a gap: `design/lang-library-costs.md` §2.1 lists the Keccak
+team `ShortMsgKAT_256` as uncovered tier B material, and the generated `hashes`
+suite samples 36 message lengths rather than all 256. Every length 0..255
+exercises each padding position up to two blocks. The eight `keccak_256` rows of
+`hashes.vec` above 255 bytes (256, 271, 272, 273, 511, 512, 1000, 1024) are the
+only committed multi-block coverage; the interpreter arm runs them here too, so
+the compiled arm inherits a tested multi-block vector set.
 
+`scripts/check-lang-libs.sh --public` also runs the public files through the
+CLI. This crate is the in-process acceptance harness with per-vector usage
+records and the compiled-arm contract, not a replacement for that script.
 Vectors are read from the committed files at test time; no copy of them and no
-second Keccak implementation lives in the harness. The Rust side is hex
-parsing, argument encoding, digest comparison and usage accounting.
+second Keccak implementation lives in the harness. The Rust side is hex parsing,
+argument encoding, digest comparison and usage accounting.
 
 ## Source under test
 
@@ -86,21 +97,30 @@ not gas. Memory is cumulative charged allocation, not a high-water mark.
 
 ## The compiled arm (not implemented)
 
-Four things are missing, and none of them belongs to this crate:
+At main `85337501`, after #41, `milkybar-lower` lowers scalars and
+fixed-size scalar arrays as locals: literals, repeats, whole-array copies,
+indexed reads and writes, `len` on arrays, and bounded-loop traversal. The
+transitive call graph of `keccak_256` (`keccak_256` → `squeeze32` → `absorb` →
+`keccak_f`, `rot`) still exceeds that slice:
 
-- `milkybar-lower` rejects what `keccak_256` needs — `bytes` parameters and
-  results, `[u8; 32]` results, indexing, `len`, slices, aggregates
-  (`crates/milkybar-lower/tests/rejections.rs`, `crates/milkybar-lower/README.md`).
-  Its supported slice is scalars and scalar locals; fixed local arrays are a
-  later step.
-- `milkybar-vm` has no manifest binding a source symbol to a function index,
-  and no CLI command lowers a source file to an artifact.
-- The VM has no aggregate argument channel. A top-level entry receives
+- **Aggregate parameters and results**, at the entry and across internal calls
+  (`keccak_f([u64; 25]) -> [u64; 25]`, `absorb(bytes, u8) -> [u64; 25]`,
+  `squeeze32([u64; 25]) -> [u8; 32]`). `milkybar-lower` rejects these with
+  `UnsupportedType` in `check_signature`.
+- **`bytes` values**: the `msg: bytes` parameter, `len(msg)` and `msg[i]`
+  indexing. Rejected as unsupported expressions.
+- **Aggregate constants**: `table RC: [u64; 24]`, `table RHO: [u32; 25]` and
+  `let rc = RC; let rho = RHO;` inside `keccak_f`.
+- **No manifest or artifact entry point**: `milkybar-vm` has no manifest
+  binding a source symbol to a function index, and no CLI command lowers a
+  source file to an artifact.
+- **No aggregate argument channel in the VM**: a top-level entry receives
   `nargs` words on its initial stack and nothing else; each frame's linear
   memory is private, zero-initialized and grown only by the frame's own
   instructions (`design/vm-isa-spec.md` §2.3, §1.4 deviation 5).
 - The lowering contract's aggregate rule ("static layout, `MCOPY` for value
-  semantics") is normative but unimplemented.
+  semantics") is normative and now implemented for array locals, not yet for
+  arguments and results.
 
 So the compiled arm's ABI is an assumption set until a lowering implements it:
 
@@ -140,8 +160,11 @@ So the compiled arm's ABI is an assumption set until a lowering implements it:
 
 When a lowering implements 1–3, the compiled arm adds: build the artifact at a
 declared profile, execute the wrapper with the encoding above, decode `RETURN`
-data as the digest, and run exactly the assertions in this crate over the same
-256 vectors plus the multi-block rows. It must also keep the tamper control
+data as the digest, and run the vectors from `load_kat` and
+`load_multi_block_keccak` through the same assertions. The loaders and
+comparators (`load_kat`, `load_multi_block_keccak`, `first_mismatch`) do not
+depend on the execution arm; only the runner changes. The compiled arm must
+also keep the tamper control
 (`tampered_digest_is_reported_as_a_failure_not_a_pass`) so the gate cannot pass
 vacuously.
 
@@ -156,9 +179,9 @@ quoted as a protocol result, and no verdict text is emitted here.
 
 ## Coverage and non-claims
 
-This is a slice of tier B over one pinned public suite for one hash function,
-run on the reference interpreter at one commit. It claims no tier A or tier B
-completion (`design/conformance-tiers.md` owns that claim), no compiled
-coverage, no gas or performance result, and nothing about a protocol. What it
-does claim is repeatable: 256 exact digests and the usage numbers above at head
-`17c1a7639`.
+This is a slice of tier B over one pinned public suite and the generated
+multi-block rows for one hash function, run on the reference interpreter at one
+commit. It claims no tier A or tier B completion
+(`design/conformance-tiers.md` owns that claim), no compiled coverage, no gas
+or performance result, and nothing about a protocol. What it does claim is
+repeatable: 264 exact digests and the usage numbers above at head `85337501`.

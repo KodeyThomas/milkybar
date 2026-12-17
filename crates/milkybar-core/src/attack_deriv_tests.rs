@@ -2772,8 +2772,10 @@ fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
             .collect();
         assert!(!soundness.is_empty(), "{name}: expected a soundness goal");
         for res in soundness {
+            // Every gate-pass soundness goal now fails closed, so the interesting
+            // fact is that it reached that check instead of a budget cut.
             assert!(
-                is_holds(&res.verdict),
+                matches!(&res.verdict, Verdict::Unknown(why) if why.contains("second accepting transcript")),
                 "{name}: soundness must not be starved by sibling goals: {:?}",
                 res.verdict
             );
@@ -2947,7 +2949,7 @@ fn kod33_vacuous_verify_is_attack() {
 /// Guard against over-blocking: a challenge that binds commitment and statement
 /// must keep its rewind-extractor HOLDS.
 #[test]
-fn kod33_bound_challenge_still_holds() {
+fn kod33_bound_challenge_fails_closed() {
     let r = attack_report(
         r#"protocol BoundFS {
             group G = Ristretto255;
@@ -2967,8 +2969,13 @@ fn kod33_bound_challenge_still_holds() {
         }"#,
     );
     assert!(
-        is_holds(only(&r)),
-        "a well-bound Fiat-Shamir challenge must keep HOLDS: {:?}",
+        !is_attack(only(&r)),
+        "a well-bound Fiat-Shamir challenge must not be called unsound: {:?}",
+        only(&r)
+    );
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "the second transcript is not established, so this is UNKNOWN, never HOLDS: {:?}",
         only(&r)
     );
 }
@@ -2976,7 +2983,7 @@ fn kod33_bound_challenge_still_holds() {
 /// Guard: an interactive challenge (`c = random(Scalar)` from the verifier) must
 /// keep its rewind-extractor HOLDS.
 #[test]
-fn kod33_interactive_challenge_still_holds() {
+fn kod33_interactive_challenge_fails_closed() {
     let r = attack_report(
         r#"protocol Interactive {
             group G = Ristretto255;
@@ -2990,8 +2997,13 @@ fn kod33_interactive_challenge_still_holds() {
         }"#,
     );
     assert!(
-        is_holds(only(&r)),
-        "an interactive challenge must keep HOLDS: {:?}",
+        !is_attack(only(&r)),
+        "an interactive challenge must not be called unsound: {:?}",
+        only(&r)
+    );
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "the second transcript is not established, so this is UNKNOWN, never HOLDS: {:?}",
         only(&r)
     );
 }
@@ -3164,6 +3176,38 @@ fn kod36_two_generator_dleq_stays_malleable() {
         is_attack(&agreement.verdict),
         "the coordinated (R1+G, R2+H, s+1) attack must still be found: {:?}",
         agreement.verdict
+    );
+}
+
+/// `echoed` is a plain copy of a received wire, so an agreement tuple holding it is
+/// outside what the delivery menu covers. The gate must say `UNKNOWN`, not `HOLDS`.
+#[test]
+fn blinding_reflection_coverage_is_not_holds() {
+    let src = include_str!("../../../examples/corpus/blinding_inv.mb");
+    let r = attack_report(src);
+    let agreement = r
+        .results
+        .iter()
+        .find(|x| x.goal.starts_with("agreement"))
+        .expect("goal");
+    assert!(
+        matches!(agreement.verdict, Verdict::Unknown(_)),
+        "an uncovered reflection must not be reported as HOLDS: {:?}",
+        agreement.verdict
+    );
+}
+
+/// A protocol with no plain wire copy keeps its agreement verdict untouched.
+#[test]
+fn agreement_without_a_wire_copy_is_unchanged() {
+    let src = include_str!("../../../examples/corpus/dh_mac_hash.mb");
+    let r = attack_report(src);
+    assert!(
+        r.results
+            .iter()
+            .filter(|x| x.goal.starts_with("agreement"))
+            .all(|x| is_holds(&x.verdict)),
+        "the gate must not fire on a protocol with no echoed wire"
     );
 }
 

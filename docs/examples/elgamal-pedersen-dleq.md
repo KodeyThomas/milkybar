@@ -81,8 +81,8 @@ The agreement `ATTACK` is the textbook ElGamal rerandomisation: the derivation s
 ```milkybar complete
 // Pedersen commitment C = x*G + r*H; both witnesses stay secret.
 // Adapted from examples/corpus/pedersen_hiding.mb; protocol body unchanged.
-// Note: Milkybar maps both declared generators G and H to the same Ristretto255
-// basepoint, so concretely H == G.
+// Note: the first declared group is the Ristretto255 basepoint and the second is an
+// independent derived point, so concretely H != G.
 protocol PedersenHiding {
     group G = Ristretto255;
     group H = Ristretto255;
@@ -114,7 +114,7 @@ protocol PedersenHiding
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 4 configuration(s) (exhaustive)
 ```
 
-`secrecy Alice.x` and `secrecy Alice.r` are `HOLDS` in the symbolic prime-order group model over one Ristretto255 basepoint; the wire only carries `C`. In concrete runs `H` is mapped to the same basepoint as `G`, so a real Pedersen binding proof over independent generators is not exercised by `run` or `attack`; hiding of the scalar witnesses is still what the secrecy check asks.
+`secrecy Alice.x` and `secrecy Alice.r` are `HOLDS`; the wire only carries `C`. `group G` is the Ristretto255 basepoint and `group H` an independent derived point, so the two-generator commitment is exercised with distinct generators in both `run` and `attack`; hiding of the scalar witnesses is what the secrecy check asks.
 
 ## Pedersen opening
 
@@ -123,8 +123,8 @@ protocol PedersenHiding
 ```milkybar complete
 // Pedersen commitment opening: Alice reveals x and r, Bob checks C == x*G + r*H.
 // Adapted from examples/corpus/pedersen_opening.mb; protocol body unchanged.
-// Note: Milkybar maps both declared generators G and H to the same Ristretto255
-// basepoint at runtime.
+// Note: the first declared group is the Ristretto255 basepoint and the second is an
+// independent derived point, so at runtime H != G.
 // Expected milkybar: check accepts; secrecy ATTACK, secrecy ATTACK, agreement HOLDS.
 protocol PedersenOpening {
     group G = Ristretto255;
@@ -171,7 +171,7 @@ protocol PedersenOpening
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
 ```
 
-The agreement `HOLDS` verdict is bounded by the same generator-aliasing and option-set limits: because `G` and `H` alias the same basepoint in concrete runs, the alternative opening `(x+1, r-1)` would also satisfy `C == x*G + r*H`. The engine can change both `x` and `r` in one configuration, but scalar `Offset` only adds `+1` (there is no `-1` offset), `Identity` sends `0`, and `Chosen` picks independent fresh scalars, so `(x+1, r-1)` is never formed. Treat the agreement result as "no break found within 1 session, active network, 16 exhaustive configurations", not as a proof of binding.
+The agreement `HOLDS` verdict is bounded by the option-set limits: the alternative opening `(x+1, r-1)` would also satisfy `C == x*G + r*H`. The engine can change both `x` and `r` in one configuration, but scalar `Offset` only adds `+1` (there is no `-1` offset), `Identity` sends `0`, and `Chosen` picks independent fresh scalars, so `(x+1, r-1)` is never formed. Treat the agreement result as "no break found within 1 session, active network, 16 exhaustive configurations", not as a proof of binding.
 
 ## Chaum-Pedersen DLEQ
 
@@ -180,9 +180,9 @@ The agreement `HOLDS` verdict is bounded by the same generator-aliasing and opti
 ```milkybar complete
 // Chaum-Pedersen DLEQ proof: proves X = x*G and Y = x*H share the same secret x.
 // Adapted from examples/corpus/chaum_pedersen.mb; protocol body unchanged.
-// Note: Milkybar maps both declared generators G and H to the same Ristretto255
-// basepoint, so concretely X == Y and R1 == R2.
-// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement ATTACK.
+// Note: the first declared group is the Ristretto255 basepoint and the second is an
+// independent derived point, so X and Y (and R1 and R2) are distinct concrete points.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness UNKNOWN, agreement ATTACK.
 protocol ChaumPedersen {
     group G = Ristretto255;
     group H = Ristretto255;
@@ -234,21 +234,21 @@ protocol ChaumPedersen {
 }
 ```
 
-`check` accepts it. `attack` reports secrecy `HOLDS` (bounded search), soundness `HOLDS` (rewind check) and agreement `ATTACK`:
+`check` accepts it. `attack` reports secrecy `HOLDS` (bounded search), soundness `UNKNOWN` (the rewind check does not establish a second accepting transcript) and agreement `ATTACK`:
 
 ```text expected command="attack examples/docs/chaum_pedersen.mb" exit="1"
 protocol ChaumPedersen
   note: derivation search not applied for `agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}`: the protocol declares multiple generators (2); they are not distinguished by the single-basepoint symbolic model
   line 51: secrecy Prover.x  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
-  line 52: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 52: soundness Verifier accepts => knows Prover.x  UNKNOWN
+      soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript
   line 53: agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}  ATTACK
-      Verifier (session 0) accepted with {X = Point(<hex>), Y = Point(<hex>), R1 = Point(<hex>), R2 = Point(<hex>), c = Scalar(<hex>), s = Scalar(<hex>)} but no Prover session ran with those values
+      Verifier (session 0) accepted with {X = Point(0e27c6ac0cc6939fba001d63fca04c1bf75aeafaa92786e302a78775bb001370), Y = Point(3eee420fa7c97a45d76b2d46f40f7498198b416454e8cacf53345d18fc16944d), R1 = Point(0eba0e35cd3029644f902aa2f50d82f9e886d6b570bcc8d2c639de85f69e5540), R2 = Point(30b073c7fa59720e10c517043e6816eb6590df726ad3d03bec566b2a8bb32319), c = Scalar(605e6fce960dfd2c8de807881b8e22f16250469648e93f4056a12beca53a720e), s = Scalar(d3e4d355038dcd68d97fd950593075e624930c5a38bc44d11a6696457499ce06)} but no Prover session ran with those values
         session 0 [commit] Prover -> Verifier: R1  <TAMPERED (+1 / +G)>
         session 0 [commit] Prover -> Verifier: R2  <TAMPERED (+1 / +G)>
         session 0 [challenge] Verifier -> Prover: c  <honest>
         session 0 [respond] Prover -> Verifier: s  <TAMPERED (+1 / +G)>
 ```
 
-The rewind extractor recovers `x` from the two responses (`linear combination of {s, s}`), so soundness `HOLDS`. Agreement fails on transcript malleability: tampering `R1` to `R1 + G`, `R2` to `R2 + H` (the engine uses `+G` for each; with aliased generators this is the same offset) and `s` to `s + 1` keeps both verification equations true, so the verifier accepts a tuple no prover session produced. The printed trace shows `X` and `Y` with the same concrete point value (as do `R1` and `R2`), illustrating the generator-aliasing limit directly.
+The rewind extractor would recover `x` from the two responses (`linear combination of {s, s}`), but the rewind model does not accept its second session, so soundness is `UNKNOWN` rather than `HOLDS`. Agreement fails on transcript malleability: tampering `R1` to `R1 + G`, `R2` to `R2 + H` (the engine adds the generator each value is expressed over) and `s` to `s + 1` keeps both verification equations true, so the verifier accepts a tuple no prover session produced.

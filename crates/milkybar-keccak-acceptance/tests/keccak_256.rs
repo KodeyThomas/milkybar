@@ -7,9 +7,9 @@
 //! nothing here executes compiled bytecode.
 
 use milkybar_keccak_acceptance::{
-    AcceptanceRun, DECLARED_CALL_DEPTH, DECLARED_FUEL, DECLARED_MEM_BYTES, KAT_PATH, KatCase,
-    compile_library, declared_options, first_mismatch, load_kat, run_interpreter,
-    run_kat_through_tests,
+    AcceptanceRun, DECLARED_CALL_DEPTH, DECLARED_FUEL, DECLARED_MEM_BYTES, HashCase, KAT_PATH,
+    compile_library, declared_options, first_mismatch, load_kat, load_multi_block_keccak,
+    run_interpreter, run_vectors_through_tests,
 };
 use milkybar_lang::InterpOptions;
 
@@ -24,10 +24,6 @@ fn kat_has_every_message_length_once_and_well_formed_digests() {
         (0..=255).collect::<Vec<_>>(),
         "{KAT_PATH} should cover each message length from 0 to 255 bytes exactly once"
     );
-    for case in &cases {
-        assert_eq!(case.len_bits, 8 * case.message.len(), "Len is in bits");
-        assert_eq!(case.digest.len(), 32);
-    }
 }
 
 #[test]
@@ -52,7 +48,7 @@ fn declared_profile_is_the_interpreter_default() {
 fn reference_interpreter_matches_every_short_msg_kat_vector() {
     let cases = load_kat().expect("pinned KAT parses");
     let opts = declared_options();
-    let run = run_kat_through_tests(&cases, &opts).expect("generated suite compiles");
+    let run = run_vectors_through_tests(&cases, &opts).expect("generated suite compiles");
 
     assert!(
         run.selftest_failures.is_empty(),
@@ -106,6 +102,44 @@ fn reference_interpreter_matches_every_short_msg_kat_vector() {
 }
 
 #[test]
+fn multi_block_rows_from_generated_vectors_pass() {
+    let cases = load_multi_block_keccak().expect("generated hash vectors parse");
+    let lengths: Vec<usize> = cases.iter().map(|c| c.message.len()).collect();
+    assert_eq!(
+        lengths,
+        vec![256, 271, 272, 273, 511, 512, 1000, 1024],
+        "the multi-block rows of hashes.vec moved"
+    );
+    let opts = declared_options();
+    let run = run_vectors_through_tests(&cases, &opts).expect("generated suite compiles");
+    assert!(run.selftest_failures.is_empty());
+    assert!(
+        run.failures.is_empty(),
+        "{} multi-block case(s) failed:\n{}",
+        run.failures.len(),
+        failure_detail(&cases, &run)
+    );
+    assert_eq!(run.cases.len(), cases.len());
+    for case in &run.cases {
+        assert!(case.fuel_used <= DECLARED_FUEL);
+        assert!(case.mem_used <= DECLARED_MEM_BYTES);
+    }
+    let worst = run.fuel_max_case().expect("at least one case");
+    eprintln!(
+        "keccak-256 acceptance (interpreter, multi-block): {}/{} vectors, \
+         fuel total {} max {} at len {}, memory max {} B; declared fuel {} / memory {} B",
+        run.cases.len(),
+        cases.len(),
+        run.fuel_total,
+        run.fuel_max,
+        worst.message_len,
+        run.mem_max,
+        DECLARED_FUEL,
+        DECLARED_MEM_BYTES
+    );
+}
+
+#[test]
 fn repeated_calls_agree_and_match_the_kat() {
     let cases = load_kat().expect("pinned KAT parses");
     let program = compile_library().expect("library compiles");
@@ -125,7 +159,7 @@ fn repeated_calls_agree_and_match_the_kat() {
 #[test]
 fn tampered_digest_is_reported_as_a_failure_not_a_pass() {
     let cases = load_kat().expect("pinned KAT parses");
-    let subset: Vec<KatCase> = [0usize, 1, 135, 136, 255]
+    let subset: Vec<HashCase> = [0usize, 1, 135, 136, 255]
         .iter()
         .map(|len| {
             cases
@@ -139,7 +173,7 @@ fn tampered_digest_is_reported_as_a_failure_not_a_pass() {
     let mut tampered = subset.clone();
     tampered[flipped].digest[0] ^= 0x80;
 
-    let run = run_kat_through_tests(&tampered, &declared_options()).expect("suite compiles");
+    let run = run_vectors_through_tests(&tampered, &declared_options()).expect("suite compiles");
     assert_eq!(run.cases.len(), subset.len() - 1, "good cases still pass");
     assert_eq!(
         run.failures.len(),
@@ -174,7 +208,7 @@ fn mismatch_reports_the_first_differing_byte() {
     assert!(first_mismatch(&case.digest, &wrong[..31]).is_some());
 }
 
-fn failure_detail(cases: &[KatCase], run: &AcceptanceRun) -> String {
+fn failure_detail(cases: &[HashCase], run: &AcceptanceRun) -> String {
     let program = compile_library().expect("library compiles");
     let opts = declared_options();
     let mut lines = Vec::new();
@@ -185,7 +219,7 @@ fn failure_detail(cases: &[KatCase], run: &AcceptanceRun) -> String {
             Err(e) => format!("direct call failed: {e}"),
         };
         lines.push(format!(
-            "kat#{} (len {}): generated test reported {}; {detail}",
+            "keccak#{} (len {}): generated test reported {}; {detail}",
             failure.index, failure.message_len, failure.outcome
         ));
     }

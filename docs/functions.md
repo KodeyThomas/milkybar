@@ -78,17 +78,17 @@ protocol SchnorrFS {
 }
 ```
 
-`check` accepts it; `attack` reports secrecy `HOLDS` within the printed 1-session, active, 16-configuration exhaustive bounds, and soundness `HOLDS` under the separate two-session rewind check (soundness verdicts do not print a bounds line):
+`check` accepts it; `attack` reports secrecy `HOLDS` within the printed 1-session, active, 16-configuration exhaustive bounds, and soundness `UNKNOWN` under the separate two-session rewind check (soundness verdicts do not print a bounds line; the rewind model does not establish a second accepting transcript):
 
 ```text expected command="attack examples/goals/schnorr_fiat_shamir.mb" exit="0"
 protocol SchnorrFS
   line 28: secrecy Prover.x  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
-  line 29: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 29: soundness Verifier accepts => knows Prover.x  UNKNOWN
+      soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript
 ```
 
-The same pattern is used for login-style replay authentication in `examples/docs/replay_fiat_shamir.mb`, where two sessions expose that a Fiat-Shamir transcript can be replayed: `agreement` is `ATTACK`. If the challenge omits the statement (`hash_scalar("weak-fs", R)`), the proof is forgeable but the rewind-only soundness checker still reports `HOLDS` — see [Weak Fiat-Shamir and soundness](/examples/fiat-shamir-limits). Omitting a domain tag separation or reusing one tag across protocols is not checked by `check`; pick a distinct string literal.
+The same pattern is used for login-style replay authentication in `examples/docs/replay_fiat_shamir.mb`, where two sessions expose that a Fiat-Shamir transcript can be replayed: `agreement` is `ATTACK`. If the challenge omits the statement (`hash_scalar("weak-fs", R)`), the proof is forgeable and the soundness gate now reports `ATTACK` (or `UNKNOWN` when no forger can be built), never `HOLDS` — see [Weak Fiat-Shamir and soundness](/examples/fiat-shamir-limits). Omitting a domain tag separation or reusing one tag across protocols is not checked by `check`; pick a distinct string literal.
 
 ## Hash-binding challenge (commit-reveal)
 
@@ -143,8 +143,8 @@ A Pedersen commitment multiplies two secrets by two generators and publishes onl
 ```milkybar complete
 // Pedersen commitment C = x*G + r*H; both witnesses stay secret.
 // Adapted from examples/corpus/pedersen_hiding.mb; protocol body unchanged.
-// Note: Milkybar maps both declared generators G and H to the same Ristretto255
-// basepoint, so concretely H == G.
+// Note: the first declared group is the Ristretto255 basepoint and the second is an
+// independent derived point, so concretely H != G.
 protocol PedersenHiding {
     group G = Ristretto255;
     group H = Ristretto255;

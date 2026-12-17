@@ -1,0 +1,315 @@
+// SHA-256 and HMAC-SHA-256 (32-byte key) in the Milkybar implementation
+// subset (lang-subset-1), used by the ECDSA and BIP-340 libraries.
+//
+// The streaming state carries `h` (eight 32-bit words), a 64-byte partial
+// block, the buffered byte count, and the total byte count for the padding
+// length field. `sha256_hmac32_*` pre-compresses the 64-byte ipad/opad block
+// and reuses the same streaming state for the inner and outer messages; the
+// key is always 32 bytes (RFC 6979 uses fixed 32-byte K/V and BIP-340 uses
+// tagged hashes over 32-byte pieces), so no key-hashing path is needed.
+//
+// Lengths are counted in bytes as u64; the bit-length multiply wraps only for
+// messages above 2^61 bytes, which the interpreter cannot hold in memory.
+
+struct Sha256State {
+    h: [u32; 8],
+    buf: [u8; 64],
+    n: u64,
+    total: u64,
+}
+
+const SHA256_IV: [u32; 8] = [
+    0x6A09E667u32, 0xBB67AE85u32, 0x3C6EF372u32, 0xA54FF53Au32,
+    0x510E527Fu32, 0x9B05688Cu32, 0x1F83D9ABu32, 0x5BE0CD19u32,
+];
+
+table SHA256_K: [u32; 64] = [
+    0x428A2F98u32, 0x71374491u32, 0xB5C0FBCFu32, 0xE9B5DBA5u32,
+    0x3956C25Bu32, 0x59F111F1u32, 0x923F82A4u32, 0xAB1C5ED5u32,
+    0xD807AA98u32, 0x12835B01u32, 0x243185BEu32, 0x550C7DC3u32,
+    0x72BE5D74u32, 0x80DEB1FEu32, 0x9BDC06A7u32, 0xC19BF174u32,
+    0xE49B69C1u32, 0xEFBE4786u32, 0x0FC19DC6u32, 0x240CA1CCu32,
+    0x2DE92C6Fu32, 0x4A7484AAu32, 0x5CB0A9DCu32, 0x76F988DAu32,
+    0x983E5152u32, 0xA831C66Du32, 0xB00327C8u32, 0xBF597FC7u32,
+    0xC6E00BF3u32, 0xD5A79147u32, 0x06CA6351u32, 0x14292967u32,
+    0x27B70A85u32, 0x2E1B2138u32, 0x4D2C6DFCu32, 0x53380D13u32,
+    0x650A7354u32, 0x766A0ABBu32, 0x81C2C92Eu32, 0x92722C85u32,
+    0xA2BFE8A1u32, 0xA81A664Bu32, 0xC24B8B70u32, 0xC76C51A3u32,
+    0xD192E819u32, 0xD6990624u32, 0xF40E3585u32, 0x106AA070u32,
+    0x19A4C116u32, 0x1E376C08u32, 0x2748774Cu32, 0x34B0BCB5u32,
+    0x391C0CB3u32, 0x4ED8AA4Au32, 0x5B9CCA4Fu32, 0x682E6FF3u32,
+    0x748F82EEu32, 0x78A5636Fu32, 0x84C87814u32, 0x8CC70208u32,
+    0x90BEFFFAu32, 0xA4506CEBu32, 0xBEF9A3F7u32, 0xC67178F2u32,
+];
+
+fn sha256_rotr(x: u32, n: u64) -> u32 {
+    if n == 0u64 {
+        return x;
+    }
+    return (x >> n) | (x << (32u64 - n));
+}
+
+fn sha256_compress_words(h: [u32; 8], w: [u32; 16]) -> [u32; 8] {
+    let mut ww: [u32; 64] = [0u32; 64];
+    for i in 0..16u64 {
+        ww[i] = w[i];
+    }
+    for i in 16..64u64 {
+        let x = ww[i - 15u64];
+        let y = ww[i - 2u64];
+        let s0 = sha256_rotr(x, 7u64) ^ sha256_rotr(x, 18u64) ^ (x >> 3u64);
+        let s1 = sha256_rotr(y, 17u64) ^ sha256_rotr(y, 19u64) ^ (y >> 10u64);
+        ww[i] = ww[i - 16u64] + s0 + ww[i - 7u64] + s1;
+    }
+    let mut a = h[0];
+    let mut b = h[1];
+    let mut c = h[2];
+    let mut d = h[3];
+    let mut e = h[4];
+    let mut f = h[5];
+    let mut g = h[6];
+    let mut hh = h[7];
+    for i in 0..64u64 {
+        let big1 = sha256_rotr(e, 6u64) ^ sha256_rotr(e, 11u64) ^ sha256_rotr(e, 25u64);
+        let ch = (e & f) ^ ((~e) & g);
+        let t1 = hh + big1 + ch + SHA256_K[i] + ww[i];
+        let big0 = sha256_rotr(a, 2u64) ^ sha256_rotr(a, 13u64) ^ sha256_rotr(a, 22u64);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let t2 = big0 + maj;
+        hh = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2;
+    }
+    return [
+        h[0] + a, h[1] + b, h[2] + c, h[3] + d,
+        h[4] + e, h[5] + f, h[6] + g, h[7] + hh,
+    ];
+}
+
+fn sha256_init() -> Sha256State {
+    return Sha256State { h: SHA256_IV, buf: [0u8; 64], n: 0u64, total: 0u64 };
+}
+
+fn sha256_feed_block(s: Sha256State) -> Sha256State {
+    let mut st = s;
+    let mut w: [u32; 16] = [0u32; 16];
+    for j in 0..16u64 {
+        let o = 4u64 * j;
+        w[j] = ((st.buf[o] as u32) << 24u64)
+            | ((st.buf[o + 1u64] as u32) << 16u64)
+            | ((st.buf[o + 2u64] as u32) << 8u64)
+            | (st.buf[o + 3u64] as u32);
+    }
+    st.h = sha256_compress_words(st.h, w);
+    st.n = 0u64;
+    return st;
+}
+
+fn sha256_update_byte(s: Sha256State, b: u8) -> Sha256State {
+    let mut st = s;
+    st.buf[st.n] = b;
+    st.n = st.n + 1u64;
+    st.total = st.total + 1u64;
+    if st.n == 64u64 {
+        st = sha256_feed_block(st);
+    }
+    return st;
+}
+
+fn sha256_update_bytes(s: Sha256State, msg: bytes) -> Sha256State {
+    let mut st = s;
+    let n = len(msg);
+    for i in 0..n {
+        st.buf[st.n] = msg[i];
+        st.n = st.n + 1u64;
+        st.total = st.total + 1u64;
+        if st.n == 64u64 {
+            st = sha256_feed_block(st);
+        }
+    }
+    return st;
+}
+
+fn sha256_update_arr32(s: Sha256State, a: [u8; 32]) -> Sha256State {
+    let mut st = s;
+    for i in 0..32u64 {
+        st.buf[st.n] = a[i];
+        st.n = st.n + 1u64;
+        st.total = st.total + 1u64;
+        if st.n == 64u64 {
+            st = sha256_feed_block(st);
+        }
+    }
+    return st;
+}
+
+fn sha256_load_tail(tail: [u8; 128], off: u64) -> [u32; 16] {
+    let mut w: [u32; 16] = [0u32; 16];
+    for j in 0..16u64 {
+        let o = off + 4u64 * j;
+        w[j] = ((tail[o] as u32) << 24u64)
+            | ((tail[o + 1u64] as u32) << 16u64)
+            | ((tail[o + 2u64] as u32) << 8u64)
+            | (tail[o + 3u64] as u32);
+    }
+    return w;
+}
+
+fn sha256_out(h: [u32; 8]) -> [u8; 32] {
+    let mut out: [u8; 32] = [0u8; 32];
+    for j in 0..8u64 {
+        let v = h[j];
+        for k in 0..4u64 {
+            out[4u64 * j + k] = ((v >> (8u64 * (3u64 - k))) & 0xFFu32) as u8;
+        }
+    }
+    return out;
+}
+
+// Finish a streaming hash: pad the buffered remainder and append the 64-bit
+// big-endian bit length. n < 64 always holds when this is called.
+fn sha256_final(s: Sha256State) -> [u8; 32] {
+    let mut tail: [u8; 128] = [0u8; 128];
+    for i in 0..s.n {
+        tail[i] = s.buf[i];
+    }
+    tail[s.n] = 0x80u8;
+    let two = s.n >= 56u64;
+    let mut base = 56u64;
+    if two {
+        base = 120u64;
+    }
+    let bitlen = s.total * 8u64;
+    for i in 0..8u64 {
+        tail[base + i] = ((bitlen >> (8u64 * (7u64 - i))) & 0xFFu64) as u8;
+    }
+    let mut h = sha256_compress_words(s.h, sha256_load_tail(tail, 0u64));
+    if two {
+        h = sha256_compress_words(h, sha256_load_tail(tail, 64u64));
+    }
+    return sha256_out(h);
+}
+
+fn sha256_msg(msg: bytes) -> [u8; 32] {
+    let mut s = sha256_init();
+    s = sha256_update_bytes(s, msg);
+    return sha256_final(s);
+}
+
+// Pre-compress the 64-byte HMAC pad block for a 32-byte key. `total` starts
+// at 64 so `sha256_final` counts the pad block in the length field.
+fn sha256_hmac_start(key: [u8; 32], pad: u8) -> Sha256State {
+    let mut w: [u32; 16] = [0u32; 16];
+    for j in 0..8u64 {
+        let o = 4u64 * j;
+        w[j] = (((key[o] ^ pad) as u32) << 24u64)
+            | (((key[o + 1u64] ^ pad) as u32) << 16u64)
+            | (((key[o + 2u64] ^ pad) as u32) << 8u64)
+            | ((key[o + 3u64] ^ pad) as u32);
+    }
+    let p = pad as u32;
+    let pw = (p << 24u64) | (p << 16u64) | (p << 8u64) | p;
+    for j in 8..16u64 {
+        w[j] = pw;
+    }
+    let h = sha256_compress_words(SHA256_IV, w);
+    return Sha256State { h: h, buf: [0u8; 64], n: 0u64, total: 64u64 };
+}
+
+// HMAC-SHA-256(key, a)
+fn sha256_hmac32_1(key: [u8; 32], a: [u8; 32]) -> [u8; 32] {
+    let mut s = sha256_hmac_start(key, 0x36u8);
+    s = sha256_update_arr32(s, a);
+    let inner = sha256_final(s);
+    let mut o = sha256_hmac_start(key, 0x5cu8);
+    o = sha256_update_arr32(o, inner);
+    return sha256_final(o);
+}
+
+// HMAC-SHA-256(key, a || sep)
+fn sha256_hmac32_2(key: [u8; 32], a: [u8; 32], sep: u8) -> [u8; 32] {
+    let mut s = sha256_hmac_start(key, 0x36u8);
+    s = sha256_update_arr32(s, a);
+    s = sha256_update_byte(s, sep);
+    let inner = sha256_final(s);
+    let mut o = sha256_hmac_start(key, 0x5cu8);
+    o = sha256_update_arr32(o, inner);
+    return sha256_final(o);
+}
+
+// HMAC-SHA-256(key, a || sep || b || c)
+fn sha256_hmac32_4(key: [u8; 32], a: [u8; 32], sep: u8, b: [u8; 32], c: [u8; 32]) -> [u8; 32] {
+    let mut s = sha256_hmac_start(key, 0x36u8);
+    s = sha256_update_arr32(s, a);
+    s = sha256_update_byte(s, sep);
+    s = sha256_update_arr32(s, b);
+    s = sha256_update_arr32(s, c);
+    let inner = sha256_final(s);
+    let mut o = sha256_hmac_start(key, 0x5cu8);
+    o = sha256_update_arr32(o, inner);
+    return sha256_final(o);
+}
+
+fn sha256_eq32(a: [u8; 32], b: bytes) -> bool {
+    if len(b) != 32u64 {
+        return false;
+    }
+    let mut ok = true;
+    for i in 0..32u64 {
+        if a[i] != b[i] {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+// ---- self-tests --------------------------------------------------------------
+
+test "sha256: FIPS 180-4 examples" {
+    assert(sha256_eq32(sha256_msg(b""), b"\xe3\xb0\xc4\x42\x98\xfc\x1c\x14\x9a\xfb\xf4\xc8\x99\x6f\xb9\x24\x27\xae\x41\xe4\x64\x9b\x93\x4c\xa4\x95\x99\x1b\x78\x52\xb8\x55"));
+    assert(sha256_eq32(sha256_msg(b"abc"), b"\xba\x78\x16\xbf\x8f\x01\xcf\xea\x41\x41\x40\xde\x5d\xae\x22\x23\xb0\x03\x61\xa3\x96\x17\x7a\x9c\xb4\x10\xff\x61\xf2\x00\x15\xad"));
+    assert(sha256_eq32(sha256_msg(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), b"\x24\x8d\x6a\x61\xd2\x06\x38\xb8\xe5\xc0\x26\x93\x0c\x3e\x60\x39\xa3\x3c\xe4\x59\x64\xff\x21\x67\xf6\xec\xed\xd4\x19\xdb\x06\xc1"));
+}
+
+test "sha256: padding boundaries" {
+    // 55 bytes stays in one block; 56 bytes needs a second.
+    assert(sha256_eq32(sha256_msg(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), b"\x9f\x43\x90\xf8\xd3\x0c\x2d\xd9\x2e\xc9\xf0\x95\xb6\x5e\x2b\x9a\xe9\xb0\xa9\x25\xa5\x25\x8e\x24\x1c\x9f\x1e\x91\x0f\x73\x43\x18"));
+    assert(sha256_eq32(sha256_msg(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), b"\xb3\x54\x39\xa4\xac\x6f\x09\x48\xb6\xd6\xf9\xe3\xc6\xaf\x0f\x5f\x59\x0c\xe2\x0f\x1b\xde\x70\x90\xef\x79\x70\x68\x6e\xc6\x73\x8a"));
+    assert(sha256_eq32(sha256_msg(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), b"\xff\xe0\x54\xfe\x7a\xe0\xcb\x6d\xc6\x5c\x3a\xf9\xb6\x1d\x52\x09\xf4\x39\x85\x1d\xb4\x3d\x0b\xa5\x99\x73\x37\xdf\x15\x46\x68\xeb"));
+}
+
+test "sha256: streaming pieces match one-shot" {
+    // "abc" fed one byte at a time through update_byte.
+    let mut s = sha256_init();
+    s = sha256_update_byte(s, 0x61u8);
+    s = sha256_update_byte(s, 0x62u8);
+    s = sha256_update_byte(s, 0x63u8);
+    assert(sha256_final(s) == sha256_msg(b"abc"));
+    // 32 bytes of 'a' through update_arr32 equals the literal message.
+    let mut t = sha256_init();
+    let a32: [u8; 32] = [0x61u8; 32];
+    t = sha256_update_arr32(t, a32);
+    assert(sha256_eq32(sha256_final(t), b"\x3b\xa3\xf5\xf4\x3b\x92\x60\x26\x83\xc1\x9a\xee\x62\xa2\x03\x42\xb0\x84\xdd\x59\x71\xdd\xd3\x38\x08\xd8\x1a\x32\x88\x79\xa5\x47"));
+    assert(sha256_final(t) == sha256_msg(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+}
+
+test "sha256: HMAC-SHA-256 32-byte key" {
+    let k0: [u8; 32] = [0u8; 32];
+    let a0: [u8; 32] = [0u8; 32];
+    assert(sha256_eq32(sha256_hmac32_1(k0, a0), b"\x33\xad\x0a\x1c\x60\x7e\xc0\x3b\x09\xe6\xcd\x98\x93\x68\x0c\xe2\x10\xad\xf3\x00\xaa\x1f\x26\x60\xe1\xb2\x2e\x10\xf1\x70\xf9\x2a"));
+    let ka: [u8; 32] = [0xAAu8; 32];
+    let dd = b"\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd\xdd";
+    let mut s = sha256_hmac_start(ka, 0x36u8);
+    s = sha256_update_bytes(s, dd);
+    let inner = sha256_final(s);
+    let mut o = sha256_hmac_start(ka, 0x5cu8);
+    o = sha256_update_arr32(o, inner);
+    assert(sha256_eq32(sha256_final(o), b"\xcd\xcb\x12\x20\xd1\xec\xcc\xea\x91\xe5\x3a\xba\x30\x92\xf9\x62\xe5\x49\xfe\x6c\xe9\xed\x7f\xdc\x43\x19\x1f\xbd\xe4\x5c\x30\xb0"));
+    // Different inputs give different digests (non-vacuity).
+    assert(sha256_msg(b"abc") != sha256_msg(b"abd"));
+}

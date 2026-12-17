@@ -1,11 +1,12 @@
 //! Acceptance harness for end-to-end Keccak-256.
 //!
 //! The vectors are the pinned upstream known-answer suite in
-//! `conformance/vectors/upstream/keccak/ShortMsgKAT_256.txt`; the source under
-//! test is `lib/lang/keccak.mb`, used verbatim. Today only the
-//! reference-interpreter arm runs. The compiled arm, the ABI assumptions it
-//! rests on and the record it must produce are specified in `README.md`; no
-//! code here claims a compiled execution path exists.
+//! `conformance/vectors/upstream/keccak/ShortMsgKAT_256.txt` and the
+//! `keccak_256` rows of `conformance/vectors/generated/hashes.vec` above the
+//! KAT's 255-byte ceiling; the source under test is `lib/lang/keccak.mb`, used
+//! verbatim. Today only the reference-interpreter arm runs. The compiled arm,
+//! the ABI assumptions it rests on and the record it must produce are specified
+//! in `README.md`; no code here claims a compiled execution path exists.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -18,6 +19,12 @@ pub const ENTRY: &str = "keccak_256";
 
 /// Upstream vector file, relative to the repository root.
 pub const KAT_PATH: &str = "conformance/vectors/upstream/keccak/ShortMsgKAT_256.txt";
+
+/// Generated hash vector file, relative to the repository root.
+pub const GENERATED_HASHES_PATH: &str = "conformance/vectors/generated/hashes.vec";
+
+/// The KAT's largest message; multi-block cases are those above it.
+pub const SHORT_MSG_KAT_MAX_BYTES: usize = 255;
 
 /// Library source under test, relative to the repository root.
 pub const LIBRARY_PATH: &str = "lib/lang/keccak.mb";
@@ -64,16 +71,16 @@ pub fn compile_library() -> Result<ir::Program, String> {
     })
 }
 
-/// One vector: `Len` is the message length in bits in the source file, which is
-/// always a whole number of bytes here.
+/// One message/digest vector. The KAT's `Len` is in bits and always a whole
+/// number of bytes here; the parser applies it to `Msg`, because the file
+/// writes `Msg = 00` for `Len = 0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct KatCase {
-    pub len_bits: usize,
+pub struct HashCase {
     pub message: Vec<u8>,
     pub digest: [u8; 32],
 }
 
-pub fn load_kat() -> Result<Vec<KatCase>, String> {
+pub fn load_kat() -> Result<Vec<HashCase>, String> {
     let path = repo_root().join(KAT_PATH);
     let text =
         std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
@@ -125,7 +132,7 @@ fn take_block(
     message: &mut Option<Vec<u8>>,
     digest: &mut Option<[u8; 32]>,
     at: &str,
-) -> Result<Option<KatCase>, String> {
+) -> Result<Option<HashCase>, String> {
     match (len_bits.take(), message.take(), digest.take()) {
         (None, None, None) => Ok(None),
         (Some(bits), Some(raw), Some(digest)) => {
@@ -139,8 +146,7 @@ fn take_block(
                     raw.len()
                 ));
             }
-            Ok(Some(KatCase {
-                len_bits: bits,
+            Ok(Some(HashCase {
                 message: raw[..len].to_vec(),
                 digest,
             }))
@@ -149,6 +155,51 @@ fn take_block(
             "{at}: incomplete block; Len, Msg and MD are all required"
         )),
     }
+}
+
+/// `keccak_256` rows of the generated hash suite longer than the KAT's
+/// 255-byte ceiling: the multi-block coverage the KAT cannot provide.
+pub fn load_multi_block_keccak() -> Result<Vec<HashCase>, String> {
+    let path = repo_root().join(GENERATED_HASHES_PATH);
+    let text =
+        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let mut cases = Vec::new();
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let at = format!("{GENERATED_HASHES_PATH}:{}", i + 1);
+        let mut cols = line.split_whitespace();
+        let op = cols.next().unwrap_or("");
+        if op != ENTRY {
+            continue;
+        }
+        let msg_token = cols
+            .next()
+            .ok_or_else(|| format!("{at}: missing message"))?;
+        let digest_token = cols.next().ok_or_else(|| format!("{at}: missing digest"))?;
+        if cols.next().is_some() {
+            return Err(format!("{at}: trailing column"));
+        }
+        let message = if msg_token == "-" {
+            Vec::new()
+        } else {
+            parse_hex(msg_token).map_err(|e| format!("{at}: {e}"))?
+        };
+        let digest_hex = parse_hex(digest_token).map_err(|e| format!("{at}: {e}"))?;
+        let digest = <[u8; 32]>::try_from(digest_hex.as_slice())
+            .map_err(|_| format!("{at}: digest is {} bytes, expected 32", digest_hex.len()))?;
+        if message.len() > SHORT_MSG_KAT_MAX_BYTES {
+            cases.push(HashCase { message, digest });
+        }
+    }
+    if cases.is_empty() {
+        return Err(format!(
+            "{GENERATED_HASHES_PATH}: no multi-block {ENTRY} rows"
+        ));
+    }
+    Ok(cases)
 }
 
 fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
@@ -201,15 +252,15 @@ impl AcceptanceRun {
 /// generated block, which is how the library's own self-tests run. A digest
 /// mismatch therefore arrives as a `Reject` for the named case; callers use
 /// [`run_interpreter`] to turn that into a byte-level diff.
-pub fn run_kat_through_tests(
-    cases: &[KatCase],
+pub fn run_vectors_through_tests(
+    cases: &[HashCase],
     opts: &InterpOptions,
 ) -> Result<AcceptanceRun, String> {
     let mut src = library_source()?;
     for (i, case) in cases.iter().enumerate() {
         write!(
             src,
-            "\ntest \"kat#{} len {}\" {{\n    assert(eq32({ENTRY}({}), {}));\n}}\n",
+            "\ntest \"keccak#{} len {}\" {{\n    assert(eq32({ENTRY}({}), {}));\n}}\n",
             i,
             case.message.len(),
             bytes_literal(&case.message),
@@ -229,7 +280,7 @@ pub fn run_kat_through_tests(
     })?;
     let mut run = AcceptanceRun::default();
     for test in milkybar_lang::run_tests(&program, opts) {
-        let Some(index) = kat_index(&test.name) else {
+        let Some(index) = case_index(&test.name) else {
             match &test.outcome {
                 Outcome::Ok { .. } => run.selftests_passed += 1,
                 other => run
@@ -346,8 +397,8 @@ pub fn bytes_literal(bytes: &[u8]) -> String {
     out
 }
 
-fn kat_index(name: &str) -> Option<usize> {
-    let rest = name.strip_prefix("kat#")?;
+fn case_index(name: &str) -> Option<usize> {
+    let rest = name.strip_prefix("keccak#")?;
     let digits = rest.split(' ').next()?;
     digits.parse().ok()
 }

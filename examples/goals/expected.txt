@@ -12,11 +12,11 @@ secrecy Alice.shared_a  ATTACK
 secrecy Alice.shared_a forward  ATTACK
 examples/goals/schnorr.mb
 secrecy Prover.x  HOLDS
-soundness Verifier accepts => knows Prover.x  HOLDS
+soundness Verifier accepts => knows Prover.x  UNKNOWN
 agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK
 examples/goals/schnorr_fiat_shamir.mb
 secrecy Prover.x  HOLDS
-soundness Verifier accepts => knows Prover.x  HOLDS
+soundness Verifier accepts => knows Prover.x  UNKNOWN
 examples/goals/unbound_echo.mb
 agreement Bob accepts with Alice on {m}  ATTACK
 examples/goals/unsound_no_challenge.mb

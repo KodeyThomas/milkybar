@@ -1,43 +1,68 @@
-# Milkybar implementation-tier libraries: Keccak, secp256k1, Ed25519
+# Milkybar implementation-tier libraries: Keccak, secp256k1, Ed25519, SHA-2 and signatures
 
 Real library code in the implementation subset (`design/lang-subset.md`,
-`lang-subset-1`), built on the two programs in `examples/lang/`, and checked
-against the generated conformance vectors under
-`conformance/vectors/generated/`. With `--public`, the Keccak library is also
-checked against every pinned public hash vector under
-`conformance/vectors/upstream/`: NIST CAVP SHA3-256 and SHAKE256, the Keccak
-team `ShortMsgKAT_256`, and the XKCP Keccak-f[1600] examples. With `--tier-a`,
-the harness also runs the nine declared tier A law suites from
-`design/conformance-tiers.md` §2 (hash determinism, group commutativity and
-associativity, scalar composition `a(bP) = (ab)P` for both curves, `(a+b)B` for
-Ed25519, and Ed25519 torsion/cofactor checks), with every expected value
-computed by an independent Python oracle from the fixed seed
-`milkybar-tier-a-laws-v1`. The curve and signature public suites, the signature
-generated suites, and signature tier A obligations are not run. That check is
-**partial coverage** of `design/conformance-tiers.md`; `tier_b` stays
-incomplete in all cases. `ed25519.mb` exposes both the arithmetic `decode`
-(full-curve canonical encodings, used by the existing vector suite) and
-`decode_strict` (identity, small-order and mixed-order encodings rejected per
-Section 2 A.1.3); with `--tier-a` all nine law obligations can pass and the
+`lang-subset-1`), built on the two programs in `examples/lang/`. The original
+three libraries are checked by `scripts/check-lang-libs.sh` against the
+generated conformance vectors under `conformance/vectors/generated/`; with
+`--public`, Keccak is also checked against the pinned public hash vectors
+(NIST CAVP SHA3-256 and SHAKE256, the Keccak team `ShortMsgKAT_256`, and the
+XKCP Keccak-f[1600] examples). With `--tier-a`, the harness also runs the nine
+declared tier A law suites from `design/conformance-tiers.md` §2 (hash
+determinism, group commutativity and associativity, scalar composition
+`a(bP) = (ab)P` for both curves, `(a+b)B` for Ed25519, and Ed25519
+torsion/cofactor checks), with every expected value computed by an independent
+Python oracle from the fixed seed `milkybar-tier-a-laws-v1`. The curve and
+signature public suites, the signature generated suites, and signature tier A
+obligations are not run. The signature libraries added on top (`sha256.mb`,
+`sha512.mb`, `ecdsa_secp256k1.mb`, `bip340.mb`, `ed25519_sig.mb`) are checked
+by `scripts/check-lang-signatures.py` against RFC 8032 section 7.1 and focused
+subsets of the pinned Wycheproof, BIP-340 and generated signature vectors.
+Those runs are **partial coverage** of `design/conformance-tiers.md`; `tier_b`
+stays incomplete in all cases, and the signature runner does not execute tier A
+law obligations. `ed25519.mb` exposes both the arithmetic `decode` (full-curve
+canonical encodings, used by the existing vector suite) and `decode_strict`
+(identity, small-order and mixed-order encodings rejected per Section 2
+A.1.3); with `--tier-a` all nine base-library law obligations can pass and the
 record prints `tier_a=complete` while `tier_b` stays `incomplete`. What is and
-is not covered is listed in `design/lang-library-costs.md` §2.1.
+is not covered is listed below and in `design/lang-library-costs.md` §2.1.
 
 These files are libraries, not protocol files and not examples. The subset has
-no modules or imports, so a consumer includes one of these files verbatim at
-the top of its own program; the conformance runner does exactly that.
+no modules or imports, so a consumer includes library files verbatim at the
+top of its own program. Names are global across included files, so
+`secp256k1.mb` and `ed25519.mb` cannot be concatenated together (they share
+`FRes`, `P`, and field helpers); a signature program includes one curve
+library and its SHA-2 file:
+
+```text
+ECDSA:    secp256k1.mb  sha256.mb  ecdsa_secp256k1.mb
+BIP-340:  secp256k1.mb  sha256.mb  bip340.mb
+Ed25519:  ed25519.mb    sha512.mb  ed25519_sig.mb
+```
 
 | File | Contents |
 |---|---|
 | `keccak.mb` | Keccak-f[1600] on a flat `[u64; 25]` state, byte-level load/store, and the sponge: `sha3_256`, `keccak_256`, `shake256` |
 | `secp256k1.mb` | field and scalar arithmetic, affine and Jacobian group arithmetic, SEC1 encode/decode with canonical-only rules |
 | `ed25519.mb` | field and scalar arithmetic, extended-coordinate Edwards arithmetic, RFC 8032 encode/decode with the strict rules, plus `decode_strict` for prime-order subgroup consumers |
+| `sha256.mb` | streaming SHA-256 and HMAC-SHA-256 with a 32-byte key (`sha256_msg`, `sha256_hmac32_1/2/4`) |
+| `sha512.mb` | streaming SHA-512 (`sha512_msg`, state update/final) |
+| `ecdsa_secp256k1.mb` | ECDSA secp256k1/SHA-256: public key, deterministic RFC 6979 low-S signing, strict DER parsing, low/high-S verification |
+| `bip340.mb` | BIP-340 Schnorr: x-only public key, sign with 32-byte aux, verify |
+| `ed25519_sig.mb` | Ed25519 RFC 8032 key/sign/verify with the strict verification policy |
 
-Every file also has self-tests that run standalone, so
-`milkybar lang run lib/lang/secp256k1.mb` is a quick smoke test. The vector
-run is `scripts/check-lang-libs.sh`; it is the whole of the checking done here,
-not a tier A+B gate. With `--tier-a` its record shows `tier_a=complete` only
-when every declared law obligation passes all materialized tests with 0
-mismatches, 0 aborts and 0 skipped; `tier_b` stays incomplete.
+Every file also has self-tests that run standalone (`milkybar lang run`), so
+`milkybar lang run lib/lang/sha256.mb` is a quick smoke test. The base curve
+self-tests fit the interpreter default budget; the tier A law suites need a
+raised budget (the runner sets it, see below), and the signature self-tests
+need raised `--fuel`/`--mem` (an ECDSA verify is two scalar multiplications and
+a strict Ed25519 verify is four `emul` calls), which the signature runner sets.
+The base vector run is `scripts/check-lang-libs.sh` (with `--tier-a` for the
+nine law suites) and the signature runner is `scripts/check-lang-signatures.py`;
+neither is a tier A+B gate. With `--tier-a` the base harness record shows
+`tier_a=complete` only when every declared law obligation passes all
+materialized tests with 0 mismatches, 0 aborts and 0 skipped; `tier_b` stays
+incomplete.
+
 
 ## Interface
 
@@ -133,7 +158,8 @@ fn emul_checked(k: u256, b: bytes) -> ERes    // canonical k < L and decodable b
 `y < P` after clearing bit 255, a recovered `x` that satisfies the curve
 equation, and a re-encoding that reproduces the input (which rejects a set
 sign bit when `x = 0`). Small-order and mixed-order canonical points are
-accepted by `decode`; the existing vector suite exercises that entry.
+accepted by `decode`; the existing vector suite exercises that entry, and
+`ed25519_sig.mb` verification applies its own subgroup check.
 
 `decode_strict` applies `decode` and then rejects the identity and any point
 outside the prime-order subgroup `<B>`: the curve group order is `8*L` with
@@ -142,6 +168,90 @@ component, and rejecting the identity as well leaves order `L`. It is the
 entry for consumers that require prime-order canonical encodings per
 `design/conformance-tiers.md` §2 A.1.3 (public keys and verification); the
 tier A torsion/cofactor tests call `decode_strict`.
+
+### sha256.mb / sha512.mb
+
+```text
+struct Sha256State { h: [u32; 8], buf: [u8; 64], n: u64, total: u64 }
+struct Sha512State { h: [u64; 8], buf: [u8; 128], n: u64, total: u64 }
+fn sha256_init/update_bytes/update_arr32/update_byte/final
+fn sha256_msg(msg: bytes) -> [u8; 32]
+fn sha256_hmac32_1(key: [u8; 32], a: [u8; 32]) -> [u8; 32]
+fn sha256_hmac32_2(key: [u8; 32], a: [u8; 32], sep: u8) -> [u8; 32]
+fn sha256_hmac32_4(key: [u8; 32], a: [u8; 32], sep: u8, b: [u8; 32], c: [u8; 32]) -> [u8; 32]
+fn sha512_init/update_bytes/update_arr32/update_byte/final
+fn sha512_msg(msg: bytes) -> [u8; 64]
+```
+
+SHA-256 and SHA-512 stream from `bytes` and also from `[u8; 32]` pieces,
+because the subset cannot convert an array to `bytes`. HMAC-SHA-256 supports
+only 32-byte keys: RFC 6979 uses fixed 32-byte `K`/`V` and BIP-340 uses tagged
+hashes over 32-byte pieces. The HMAC `*_1/2/4` helpers hash the given array
+pieces with an optional single separator byte (`sha256_hmac32_1(K, V)` is
+`HMAC_K(V)`), avoiding bytes concatenation.
+
+### ecdsa_secp256k1.mb
+
+```text
+struct EcdsaKeyRes { ok: bool, e: Enc }        // e is 33-byte compressed SEC1
+struct EcdsaSig { ok: bool, len: u64, b: [u8; 72] }
+fn ecdsa_public_key(sk: bytes) -> EcdsaKeyRes
+fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig
+fn ecdsa_verify(pk: bytes, msg: bytes, sig: bytes) -> bool
+```
+
+Deterministic nonce policy: RFC 6979 section 3.2 with HMAC-SHA-256, `qlen =
+hlen = 256`, `V = 0x01^32`, `K = 0x00^32`, `x = int2octets(d)`,
+`h1 = bits2octets(SHA256(msg))` (one subtraction modulo `N`), and one
+HMAC-SHA-256 output per `T` block. The retry loop is bounded at 256 attempts
+because the subset has no `while`; exhausting it returns `ok = false`.
+Signing normalises to low-S (`s <= N/2`) and emits strict DER.
+
+Verification policy: strict DER parsed in-language by `ecdsa_parse_der`
+(short-form lengths only, positive minimal integers, no unnecessary leading
+zero, no negative integers, exact sequence length, no trailing bytes), `r` and
+`s` in `[1, N-1]`; both low-S and high-S valid signatures are accepted.
+Public keys are canonical SEC1 compressed (33) or uncompressed (65) via
+`secp256k1.mb`'s `decode`; the point at infinity is rejected. The language has
+bytes indexing and `len`, so strict DER parsing did not need an external
+adapter; the subset gap is building output `bytes` from a `u8`, so signatures
+leave the library as `len` plus a fixed `[u8; 72]` array (`ecdsa_der_eq`
+compares against a bytes value).
+
+### bip340.mb
+
+```text
+struct Bip340Key { ok: bool, b: [u8; 32] }
+struct Bip340Sig { ok: bool, b: [u8; 64] }
+fn bip340_key(sk: bytes) -> Bip340Key
+fn bip340_sign(sk: bytes, msg: bytes, aux: bytes) -> Bip340Sig
+fn bip340_verify(pk: bytes, msg: bytes, sig: bytes) -> bool
+```
+
+BIP-340 policy: 32-byte x-only keys with even-y lift (`decode` of the
+compressed `02 || x` encoding), 64-byte `r || s` signatures, arbitrary-length
+messages, 32-byte auxiliary randomness on signing, tagged `aux`, `nonce`, and
+`challenge` hashes, `r < P`, `s < N`, rejection of infinity, odd-y `R`, and
+`R.x != r`.
+
+### ed25519_sig.mb
+
+```text
+struct Ed25519Key { ok: bool, b: [u8; 32] }
+struct Ed25519Sig { ok: bool, b: [u8; 64] }
+fn ed25519_public_key(seed: bytes) -> Ed25519Key
+fn ed25519_sign(seed: bytes, msg: bytes) -> Ed25519Sig
+fn ed25519_verify(pk: bytes, msg: bytes, sig: bytes) -> bool
+```
+
+Ed25519 policy: RFC 8032 deterministic signing (`SHA-512(seed)` clamping,
+`SHA-512(prefix || msg) mod L`, `SHA-512(R || A || msg) mod L`) and strict
+verification: canonical 32-byte point encodings for the public key and `R`
+(`ed25519.mb`'s `decode`), `S < L`, prime-order non-identity public key and
+`R` (`P != identity` and `L*P == identity`; `L` is prime and the group order
+is `8L`, so small-order and mixed-order points are rejected), and the RFC 8032
+equation `S*B == R + k*A`.
+
 
 ## Conformance run
 
@@ -277,21 +387,89 @@ that does several point operations per test, or a signature suite built on
 these libraries, does not hit a limit for the wrong reason. Override with
 `LANG_LIBS_FUEL`, `LANG_LIBS_MEM` and `LANG_LIBS_PUBLIC_MEM`.
 
+## Signature conformance run
+
+```sh
+cargo build --release --locked -p milkybar-cli
+scripts/check-lang-signatures.py                    # all focused suites (~35 s)
+scripts/check-lang-signatures.py --suite bip340_official
+```
+
+The runner checks each vector file against
+`conformance/vectors/MANIFEST.sha256`, reads the pinned file in place (no
+vector is copied), strips the base libraries' self-tests from the generated
+program (so they are not rerun per suite), appends one `test` block per vector
+and runs `target/release/milkybar lang run` with `--fuel 2000000000 --mem
+2147483648` (override with `LANG_SIG_FUEL`/`LANG_SIG_MEM`). It prints one
+summary line per suite and fails on a mismatch, trap, abort, compile error, or
+missing/extra test result. The suites are:
+
+| Suite | Tests | What it runs |
+|---|---|---|
+| `self_hashes` | 7 | `sha256.mb` + `sha512.mb` self-tests (FIPS vectors, boundaries, streaming, HMAC) |
+| `self_ecdsa` | 3 | `ecdsa_secp256k1.mb` self-tests (RFC 6979 vector, strict DER, verify) |
+| `self_bip340` | 2 | `bip340.mb` self-tests (official vector 0, bad input rejection) |
+| `self_ed25519` | 2 | `ed25519_sig.mb` self-tests (RFC 8032 TEST 1, strict rejection) |
+| `ed25519_rfc8032` | 5 | all RFC 8032 section 7.1 Ed25519 vectors: key, exact sign, strict verify |
+| `ed25519_wycheproof_subset` | 18 | selected Wycheproof Ed25519 valid/invalid/acceptable rows; acceptable rows expected rejected |
+| `ecdsa_wycheproof_subset` | 29 | selected Wycheproof ECDSA rows: valid low-S and high-S, malformed DER, out-of-range values, point duplication |
+| `bip340_official` | 19 | all 19 BIP-340 verify rows; key and sign checks for rows 0, 1, 3, 15 |
+| `generated_secp_sign_subset` | 16 | selected lines from generated `secp256k1_sign.vec`: ECDSA key/sign/verify and BIP-340 key/sign/verify |
+| `generated_ed25519_sign_subset` | 7 | selected lines from generated `ed25519_sign.vec`: Ed25519 key/sign/verify |
+
+The selected Wycheproof and generated `tcId`/line subsets are listed in
+`scripts/check-lang-signatures.py`. This is a focused subset run, not the full
+tier B suite: the remaining Wycheproof ECDSA/Ed25519 rows, BIP-340 sign rows
+2, 16, 17, 18, and the full generated signature suites are not run by this
+runner. `scripts/check-lang-libs.sh` and `scripts/gen-lang-vectors.py` are
+owned by a separate change and are not modified here; `check-lang-libs.sh`
+still runs only the three base libraries and reports `coverage=partial
+tier_a=incomplete tier_b=incomplete`.
+
+### Language-subset gaps hit by the signature libraries
+
+These add to `design/lang-library-costs.md` §5:
+
+1. **No modules/imports, global name collisions.** Signature files must be
+   concatenated in a fixed order, and need SHA-2 that `keccak.mb` does not
+   provide. `secp256k1.mb` and `ed25519.mb` cannot be combined (shared names).
+2. **No `[u8; N] -> bytes` conversion or `u8 -> bytes` construction.** DER
+   output is a fixed `[u8; 72]` array plus `len`; SHA-512 hashes 32-byte array
+   pieces through `update_arr32`; equality helpers (`ecdsa_der_eq`,
+   `ed25519_sig_eq`, `bip340_key_eq`) avoid comparing array to bytes.
+3. **No `if` expressions, `break`, or `while`.** The RFC 6979 retry loop is a
+   fixed 256-iteration `for` with a `found` flag; the mod-`L` reduction uses
+   MSB-first bit loops; no early exit from nested loops.
+4. **No 512-bit integers.** SHA-512 output is reduced modulo `L` bit by bit
+   (remainder stays below `2^253`); the clamped Ed25519 scalar is reduced by
+   at most seven subtractions (`a < 2^255 < 8L`).
+5. **Value-semantics copies of large streaming states.** Each state update or
+   finalisation copies the `[u8; 64]` / `[u8; 128]` buffer and hash words;
+   per-byte updates are kept inside the update functions to avoid paying a
+   state copy per byte. Signing/verification allocation is still tens of MB of
+   charged memory per test, hence the raised runner budget.
+6. **No generic functions.** SHA-256 streaming needs separate `update_bytes`
+   and `update_arr32`; HMAC needs 1/2/4-piece variants; SHA-256 and SHA-512
+   are separate files with duplicated round scaffolding.
+
 ## What is not here
 
-No signature schemes (ECDSA, BIP-340, Ed25519 sign/verify), so the
-`secp256k1_sign.vec` and `ed25519_sign.vec` suites and the Wycheproof,
-BIP-340 and RFC 8032 public suites are not run. No signature tier A
-obligations are run. The tier A law suites check Ed25519 subgroup rejection
-through `decode_strict`; the arithmetic `decode` intentionally accepts
-full-curve canonical points and stays covered by the existing vectors.
-`tier_a=complete` covers the declared hash and group law obligations above,
-not any signature-library obligation. There is no manifest re-verification
-beyond the per-file pins the generator checks. No SHA-2, no SHAKE beyond 512
-bytes per call, no field inversion by Fermat outside the exponentiation loop,
-no constant-time claim of any kind: the double-and-add loops and the
-Montgomery limb code are ordinary variable-time code, and nothing in this
-directory is side-channel hardened.
+The full public signature suites are not run: Wycheproof ECDSA (476 vectors),
+Wycheproof Ed25519 (210), all BIP-340 sign rows, and the complete generated
+signature suites are only sampled by `scripts/check-lang-signatures.py`. No
+signature tier A obligations are run. The base tier A law suites check hash
+determinism, curve laws, and Ed25519 subgroup rejection through `decode_strict`
+(the arithmetic `decode` intentionally accepts full-curve canonical points and
+stays covered by the existing vectors); `tier_a=complete` covers those declared
+hash and group law obligations only, not signature-library obligations. There
+is no full manifest re-verification beyond the per-file pins the runners check.
+No SHA-2 CAVP vectors, no SHA-256 HMAC keys other than 32 bytes, no SHAKE
+beyond 512 bytes per call, no Ed25519ctx/ph, no ECDH adapter here, no field
+inversion by Fermat outside the exponentiation loop, and no constant-time
+claim of any kind: the double-and-add loops, Montgomery limb code, RFC 6979
+retry loop, and DER parser are ordinary variable-time code, and nothing in
+this directory is side-channel hardened. Passing any vector here is not a
+security claim or a proof about the library bodies.
 
-Costs and the language gaps hit while writing this code are in
+Costs and the language gaps hit while writing the base libraries are in
 [`design/lang-library-costs.md`](../../design/lang-library-costs.md).
