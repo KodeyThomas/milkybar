@@ -295,11 +295,10 @@ fn b7_step_level_hash_is_seen_as_nonlinear() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash_scalar"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    match only(&r) {
+        Verdict::Unknown(why) => assert!(why.contains("computable from the wire"), "{why}"),
+        other => panic!("a wire-computable hash tag must be UNKNOWN: {other:?}"),
+    }
 }
 
 /// B8a: any `Bytes` message puts the protocol out of fragment; the search is
@@ -756,11 +755,10 @@ fn r2_b1_nested_hash_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    match only(&r) {
+        Verdict::Unknown(why) => assert!(why.contains("computable from the wire"), "{why}"),
+        other => panic!("a wire-computable hash tag must be UNKNOWN: {other:?}"),
+    }
 
     let r = attack_report(
         r#"protocol NestedHashFiatShamir {
@@ -806,11 +804,10 @@ fn r2_b2_prover_side_hash_or_inv_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    match only(&r) {
+        Verdict::Unknown(why) => assert!(why.contains("computable from the wire"), "{why}"),
+        other => panic!("a wire-computable hash tag must be UNKNOWN: {other:?}"),
+    }
 
     let r = attack_report(
         r#"protocol ProverInvHidesForgery {
@@ -3209,6 +3206,69 @@ fn agreement_without_a_wire_copy_is_unchanged() {
             .all(|x| is_holds(&x.verdict)),
         "the gate must not fire on a protocol with no echoed wire"
     );
+}
+
+/// An agreement tuple holding a hash tag over wire-delivered values is outside
+/// what the delivery menu covers: the attacker can compute the tag over its own
+/// wires (commit_reveal), reflect a tag when both directions share one label
+/// (reflection_tag_confirmation), or derive it under a public value delivered
+/// without `knows` (key_confusion_unknown_key_share). Each must be `UNKNOWN`.
+#[test]
+fn agreement_hash_tag_gaps_are_not_holds() {
+    for (src, needle) in [
+        (
+            include_str!("../../../examples/corpus/commit_reveal.mb"),
+            "commitment",
+        ),
+        (
+            include_str!("../../../examples/corpus/reflection_tag_confirmation.mb"),
+            "rt-confirm",
+        ),
+        (
+            include_str!("../../../examples/corpus/key_confusion_unknown_key_share.mb"),
+            "knows",
+        ),
+    ] {
+        let r = attack_report(src);
+        let agreement = r
+            .results
+            .iter()
+            .find(|x| x.goal.starts_with("agreement"))
+            .expect("agreement goal");
+        match &agreement.verdict {
+            Verdict::Unknown(why) => assert!(why.contains(needle), "{why}"),
+            other => panic!("a hash-tag agreement gap must not be decided: {other:?}"),
+        }
+    }
+}
+
+/// The hash-tag gate is a boundary, not a ban on tags: a pinned commitment,
+/// direction-separated MAC tags, a pinned key exchange and linear acceptance
+/// goals keep their `HOLDS`.
+#[test]
+fn supported_agreement_holds_are_unchanged() {
+    for src in [
+        include_str!("../../../examples/corpus/commit_reveal_trusted_ok.mb"),
+        include_str!("../../../examples/corpus/dh_mac_hash.mb"),
+        include_str!("../../../examples/corpus/kex_static_auth_fix_ok.mb"),
+        include_str!("../../../examples/corpus/multiple_generators_distinct.mb"),
+        include_str!("../../../examples/corpus/pedersen_opening.mb"),
+        include_str!("../../../examples/corpus/reflection_role_bound_fix_ok.mb"),
+        include_str!("../../../examples/corpus/replay_fs_verifier_nonce_ok.mb"),
+    ] {
+        let r = attack_report(src);
+        let agreements: Vec<_> = r
+            .results
+            .iter()
+            .filter(|x| x.goal.starts_with("agreement"))
+            .collect();
+        assert!(!agreements.is_empty());
+        assert!(
+            agreements.iter().all(|x| is_holds(&x.verdict)),
+            "the gate must not fire on supported agreement HOLDS: {:?}",
+            agreements.iter().map(|x| &x.verdict).collect::<Vec<_>>()
+        );
+    }
 }
 
 /// A degree-2 observed scalar row puts the goal outside the affine fragment even

@@ -4461,25 +4461,244 @@ fn targets<R: RngCore + CryptoRng>(
     out
 }
 
-/// Ask whether the affine closure can be trusted for this target. `HOLDS` is a
-/// claim that the attacker's span is complete, and the span is only complete for
-/// affine rows (`design/false-holds-root-causes.md` §3.1). Two shapes fall outside
-/// it, and both are reported rather than guessed at:
+/// The hash label and payload arguments of a `hash` or `hash_scalar` call whose
+/// first argument is a string literal.
+fn hash_call_parts(e: &Expr) -> Option<(&str, &[Expr])> {
+    let ExprKind::Call { callee, args } = &e.kind else {
+        return None;
+    };
+    if callee.name != "hash" && callee.name != "hash_scalar" {
+        return None;
+    }
+    let ExprKind::String(label) = &args.first()?.kind else {
+        return None;
+    };
+    Some((label.as_str(), &args[1..]))
+}
+
+/// Follow identifier aliases in `role` to the first `hash` tag call reached.
+fn resolve_hash_tag<'a>(
+    proto: &'a Protocol,
+    role: &str,
+    expr: &'a Expr,
+    visited: &mut BTreeSet<String>,
+) -> Option<&'a Expr> {
+    match &expr.kind {
+        ExprKind::Ident(name) => {
+            if !visited.insert(name.clone()) {
+                return None;
+            }
+            let b = role_binding(proto, role, name)?;
+            resolve_hash_tag(proto, role, &b.value, visited)
+        }
+        ExprKind::Qualified { role: r, var } => {
+            if !visited.insert(format!("{}.{}", r.name, var.name)) {
+                return None;
+            }
+            let b = role_binding(proto, &r.name, &var.name)?;
+            resolve_hash_tag(proto, &r.name, &b.value, visited)
+        }
+        _ => {
+            if hash_call_parts(expr).is_some() {
+                Some(expr)
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Every variable name that is sent on a wire, plainly or with `reveal`.
+fn wire_sent_names(proto: &Protocol) -> BTreeSet<&str> {
+    let mut out = BTreeSet::new();
+    for step in &proto.steps {
+        for item in &step.items {
+            if let StepItem::Send(send) = item {
+                for v in &send.vars {
+                    out.insert(v.name.as_str());
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The role that declares `name` as a role-level `public` binding, if any.
+fn public_decl<'a>(proto: &'a Protocol, name: &str) -> Option<(&'a str, &'a BindingStmt)> {
+    for r in &proto.roles {
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it
+                && b.kind == BindingKind::Public
+                && b.name.name == name
+            {
+                return Some((r.name.name.as_str(), b));
+            }
+        }
+    }
+    None
+}
+
+fn role_binding<'a>(proto: &'a Protocol, role: &str, name: &str) -> Option<&'a BindingStmt> {
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::RoleBlock(rb) = it
+                && rb.role.name == role
+            {
+                for s in &rb.stmts {
+                    if let LocalStmt::Binding(b) = s
+                        && b.name.name == name
+                    {
+                        return Some(b);
+                    }
+                }
+            }
+        }
+    }
+    for r in &proto.roles {
+        if r.name.name != role {
+            continue;
+        }
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it
+                && b.name.name == name
+            {
+                return Some(b);
+            }
+        }
+    }
+    None
+}
+
+fn wire_delivered_to(proto: &Protocol, role: &str, name: &str) -> bool {
+    proto.steps.iter().any(|st| {
+        st.items.iter().any(|it| match it {
+            StepItem::Send(send) => {
+                send.to.name == role
+                    && send.from.name != role
+                    && send.vars.iter().any(|v| v.name == name)
+            }
+            _ => false,
+        })
+    })
+}
+
+fn bindings_with_owner(proto: &Protocol) -> Vec<(&str, &BindingStmt)> {
+    let mut out = Vec::new();
+    for r in &proto.roles {
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it {
+                out.push((r.name.name.as_str(), b));
+            }
+        }
+    }
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::RoleBlock(rb) = it {
+                for s in &rb.stmts {
+                    if let LocalStmt::Binding(b) = s {
+                        out.push((rb.role.name.as_str(), b));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn expr_attacker_computable(
+    proto: &Protocol,
+    role: &str,
+    e: &Expr,
+    wire_sent: &BTreeSet<&str>,
+    visiting: &mut BTreeSet<String>,
+) -> bool {
+    match &e.kind {
+        ExprKind::Ident(name) => name_attacker_computable(proto, role, name, wire_sent, visiting),
+        ExprKind::Qualified { role: r, var } => {
+            name_attacker_computable(proto, &r.name, &var.name, wire_sent, visiting)
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::String(_) => true,
+        ExprKind::Unary { expr, .. } => {
+            expr_attacker_computable(proto, role, expr, wire_sent, visiting)
+        }
+        ExprKind::Binary { left, right, .. } => {
+            expr_attacker_computable(proto, role, left, wire_sent, visiting)
+                && expr_attacker_computable(proto, role, right, wire_sent, visiting)
+        }
+        ExprKind::Call { callee, args } => {
+            callee.name != "random"
+                && args
+                    .iter()
+                    .all(|a| expr_attacker_computable(proto, role, a, wire_sent, visiting))
+        }
+    }
+}
+
+fn name_attacker_computable(
+    proto: &Protocol,
+    role: &str,
+    name: &str,
+    wire_sent: &BTreeSet<&str>,
+    visiting: &mut BTreeSet<String>,
+) -> bool {
+    if wire_sent.contains(name) {
+        return true;
+    }
+    if proto.groups.iter().any(|g| g.generator.name == name) {
+        return true;
+    }
+    if !visiting.insert(name.to_string()) {
+        return false;
+    }
+    let computed = match role_binding(proto, role, name) {
+        Some(b) => match b.kind {
+            BindingKind::Public => true,
+            BindingKind::Secret | BindingKind::Nonce => false,
+            BindingKind::Let => {
+                expr_attacker_computable(proto, role, &b.value, wire_sent, visiting)
+            }
+        },
+        None => public_decl(proto, name).is_some(),
+    };
+    visiting.remove(name);
+    computed
+}
+
+fn expand_binding_refs(proto: &Protocol, role: &str, names: &mut BTreeSet<String>) {
+    loop {
+        let before = names.len();
+        let snapshot: Vec<String> = names.iter().cloned().collect();
+        for name in snapshot {
+            if let Some(b) = role_binding(proto, role, &name) {
+                expr_refs(&b.value, names);
+            }
+        }
+        if names.len() == before {
+            break;
+        }
+    }
+}
+
+/// The delivery menu copies a value only on its own slot (`Replay`) or replaces
+/// it outright (`Chosen`, `Offset`, `Identity`), so several agreement tuples sit
+/// outside what the search covers. This is a verdict-boundary predicate: it
+/// names missing coverage, it does not search for anything.
 ///
-/// * the target is a product of three or more unknown factors, which one round of
-///   pairwise products cannot reach (`prod3_leak`);
-/// * a row is a product of the target and another row, so the attacker would
-///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
-/// The delivery menu copies a value only on its own slot (`Replay`) or replaces it
-/// outright (`Chosen`, `Offset`, `Identity`), so an agreement goal whose tuple holds
-/// a plain copy of a received wire is outside what the search covers: the attacker
-/// would have to move that value onto a different wire. This is a verdict-boundary
-/// predicate — it names missing coverage, it does not search for anything.
+/// * a tuple variable is a plain copy of a received wire value, so the attacker
+///   would have to move that value onto a different wire;
+/// * a wire-delivered tuple hash is computable from wire values, so the menu
+///   cannot synthesise an attacker-chosen hash on that wire;
+/// * two wire tags share a hash label without direction separation, so the menu
+///   cannot copy a tag from one wire onto another (reflection);
+/// * the verifier's acceptance depends on a public value delivered on the wire
+///   without `knows`, so the menu cannot substitute that value and synthesise the
+///   matching tag (unknown key share).
 fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
-    let GoalKind::Agreement { vars, .. } = goal else {
+    let GoalKind::Agreement { verifier, vars, .. } = goal else {
         return None;
     };
     let tuple: BTreeSet<&str> = vars.iter().map(|v| v.name.as_str()).collect();
+    let wire_sent = wire_sent_names(proto);
     for step in &proto.steps {
         for item in &step.items {
             let StepItem::RoleBlock(rb) = item else {
@@ -4514,9 +4733,100 @@ fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
             }
         }
     }
+    let bindings = bindings_with_owner(proto);
+    let mut visiting = BTreeSet::new();
+    for (owner, b) in &bindings {
+        if !tuple.contains(b.name.name.as_str()) || !wire_sent.contains(b.name.name.as_str()) {
+            continue;
+        }
+        let mut visited = BTreeSet::new();
+        let Some(hash) = resolve_hash_tag(proto, owner, &b.value, &mut visited) else {
+            continue;
+        };
+        let Some((label, _)) = hash_call_parts(hash) else {
+            continue;
+        };
+        if expr_attacker_computable(proto, owner, hash, &wire_sent, &mut visiting) {
+            return Some(format!(
+                "`{}` is a wire-delivered `{label}` hash over values computable from the wire; synthesising an attacker-chosen hash on that wire is not part of the modelled menu",
+                b.name.name
+            ));
+        }
+    }
+    let mut tags_by_label: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    for (owner, b) in &bindings {
+        if !wire_sent.contains(b.name.name.as_str()) {
+            continue;
+        }
+        let mut visited = BTreeSet::new();
+        let Some(hash) = resolve_hash_tag(proto, owner, &b.value, &mut visited) else {
+            continue;
+        };
+        if let Some((label, _)) = hash_call_parts(hash) {
+            tags_by_label
+                .entry(label)
+                .or_default()
+                .push((*owner, b.name.name.as_str()));
+        }
+    }
+    for (label, tags) in &tags_by_label {
+        let mut distinct = tags.clone();
+        distinct.sort_unstable();
+        distinct.dedup();
+        if distinct.len() < 2 || !tags.iter().any(|(_, name)| tuple.contains(name)) {
+            continue;
+        }
+        let (first_role, first) = distinct[0];
+        let (second_role, second) = distinct[1];
+        return Some(format!(
+            "wire tags `{first}` ({first_role}) and `{second}` ({second_role}) share the hash label `{label}`; without direction separation the modelled menu cannot copy a tag from one wire onto another (reflection)"
+        ));
+    }
+    let tuple_has_tag = bindings.iter().any(|(owner, b)| {
+        if !tuple.contains(b.name.name.as_str()) {
+            return false;
+        }
+        let mut visited = BTreeSet::new();
+        resolve_hash_tag(proto, owner, &b.value, &mut visited).is_some()
+    });
+    if tuple_has_tag {
+        let mut operands: BTreeSet<String> = BTreeSet::new();
+        for v in &proto.verifies {
+            if !v.role.as_ref().is_some_and(|r| r.name == verifier.name) {
+                continue;
+            }
+            for a in &v.asserts {
+                expr_refs(&a.expr, &mut operands);
+            }
+        }
+        expand_binding_refs(proto, &verifier.name, &mut operands);
+        for name in &operands {
+            let Some((owner, _)) = public_decl(proto, name) else {
+                continue;
+            };
+            if owner != verifier.name
+                && wire_delivered_to(proto, &verifier.name, name)
+                && !verifier_trusts(proto, &verifier.name, owner, name)
+            {
+                return Some(format!(
+                    "`{}`'s acceptance depends on `{name}`, a public value received from `{owner}` on the wire without `knows`; substituting that wire value and synthesising the matching tag is not part of the modelled menu",
+                    verifier.name
+                ));
+            }
+        }
+    }
     None
 }
 
+/// Ask whether the affine closure can be trusted for this target. `HOLDS` is a
+/// claim that the attacker's span is complete, and the span is only complete for
+/// affine rows (`design/false-holds-root-causes.md` §3.1). Two shapes fall outside
+/// it, and both are reported rather than guessed at:
+///
+/// * the target is a product of three or more unknown factors, which one round of
+///   pairwise products cannot reach (`prod3_leak`);
+/// * a row is a product of the target and another row, so the attacker would
+///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
 fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
     let t = know.reduce(target);
     let degree =

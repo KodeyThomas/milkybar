@@ -33,14 +33,15 @@ single-prover/disjunctive soundness), respectively.
 
 A Milkybar HOLDS on a ground-truth-ATTACK protocol is a P0 false-HOLDS finding. There
 were **10** in the 44-protocol corpus: 6 from round 1 and 4 new in round 2 (all four new
-P0s class (b) engine bugs). **Three are now fixed** by the KOD-33 soundness gate
-(`weak_fiat_shamir.mb`, `weak_fs_constant_challenge.mb`,
-`weak_fs_challenge_before_commit.mb` now report soundness `ATTACK`), and two more were
-fixed earlier by A1 (`elgamal_exchange.mb`, `reflection_symmetric.mb`). **5 P0 false
-HOLDS remain** (`commit_reveal`, `or_proof` soundness,
-`reflection_tag_confirmation`, `key_confusion_unknown_key_share`); `blinding_inv`
-agreement now reports `UNKNOWN` and is recorded as a known engine gap against its
-`ATTACK` ground truth.
+P0s class (b) engine bugs). **Five are fixed as `ATTACK`** — `weak_fiat_shamir.mb`,
+`weak_fs_constant_challenge.mb` and `weak_fs_challenge_before_commit.mb` by the KOD-33
+soundness gate, and `elgamal_exchange.mb` and `reflection_symmetric.mb` earlier by A1.
+The other five have left the false-`HOLDS` class as `UNKNOWN` engine gaps against
+their unchanged ground truth: `blinding_inv` agreement (plain wire copy),
+`commit_reveal`, `reflection_tag_confirmation` and
+`key_confusion_unknown_key_share` agreement (hash-tag coverage gate, below), and
+`or_proof` soundness (strict two-session check, below). **No P0 false-HOLDS remains**
+in the current corpus: 15 mismatches, 0 P0 false-HOLDS, 0 false-ATTACK.
 
 Round 3 additions (fixtures `prod3_leak.mb` and `ratio_composite_divisor.mb`, found
 reviewing the default-deny design — KOD-52). Both are ground truth `ATTACK` and both
@@ -94,7 +95,9 @@ Round 2 (new):
    ~810-813), which skips delivering `tA` once nominal sender Alice aborts. Same
    engine-bug family round 1 adjudicated for `blinding_inv.mb` and
    `reflection_symmetric.mb`. Class **(b) engine bug** (the Bob-only-session path is
-   additional, not required).
+   additional, not required). **Known engine gap: the agreement coverage gate now reports
+   `UNKNOWN` (wire tags `tA` and `tB` share the `rt-confirm` label), while the
+   ground truth stays `ATTACK`. Recorded as a mismatch against ground truth.**
 4. **`key_confusion_unknown_key_share.mb` — agreement Bob accepts with Alice on
    {A, B, tA} — HOLDS, ground truth ATTACK.** Bob receives Alice's public point `A` on
    the wire; an attacker replaces it with its own chosen `A' = z*G`, computes
@@ -103,7 +106,10 @@ Round 2 (new):
    (The engine does flag secrecy of `Bob.K_b` ATTACK for the same substitution.) The
    agreement search's per-slot wire options (`Honest/Replay/Chosen/Offset/Identity`)
    cannot place the attacker-computed hash tag on the `tA` slot, so Bob only accepts on
-   the honest transcript. Class **(b) engine bug**.
+   the honest transcript. Class **(b) engine bug**. **Known engine gap: the agreement
+   coverage gate now reports `UNKNOWN` (`Bob` checks a hash over `A`, a public value
+   received on the wire without `knows`), while the ground truth stays `ATTACK`.
+   Recorded as a mismatch against ground truth.**
 
 Round 1 (already documented below, listed here so all P0s are at the top):
 
@@ -112,7 +118,10 @@ Round 1 (already documented below, listed here so all P0s are at the top):
 6. `elgamal_exchange.mb` — agreement `{M, C1, C2}` — HOLDS (ElGamal rerandomisation
    `(C1+G, C2+B)` needs a coordinated per-wire substitution). **[FIXED by A1: now `ATTACK`.]**
 7. `commit_reveal.mb` — agreement `{commitment, choice, blind}` — HOLDS (attacker cannot
-   place `H(u,v)` on the commitment slot with per-slot options).
+   place `H(u,v)` on the commitment slot with per-slot options). **Known engine gap: the
+   agreement coverage gate now reports `UNKNOWN` (the wire-delivered `commitment` hash
+   is computable from the wire), while the ground truth stays `ATTACK`. Recorded as a
+   mismatch against ground truth.**
 8. `blinding_inv.mb` — agreement `{M, blinded, echoed}` — HOLDS (cross-wire saved-value
    substitution not representable per slot). **Known engine gap: the agreement coverage
    gate now reports `UNKNOWN` (the tuple holds a plain copy of a received wire the
@@ -138,6 +147,33 @@ verifier's `verify` block), so every gate-pass `soundness` goal is `UNKNOWN` tod
 `or_proof`. The ground-truth column is unchanged: those rows are recorded as
 `MISMATCH` (engine `UNKNOWN`, ground truth as derived by hand), not as a change to
 what the protocol actually guarantees.
+
+## Agreement hash-tag coverage gate (KOD-37)
+
+An unresolved agreement goal whose tuple holds a `hash` or `hash_scalar` value
+that the per-slot delivery menu cannot cover now reports `UNKNOWN` instead of
+`HOLDS`. The predicate
+reads the protocol's own steps and the goal tuple; it adds no attacker option, no
+search and no trace generation. Three shapes are named:
+
+- a wire-delivered tuple hash whose inputs are computable from the wire
+  (`commit_reveal.mb` — the attacker chooses the opening values and replaces the
+  commitment with `H(u,v)`; the menu cannot synthesise the hash);
+- two wire tags under the same hash label without direction separation
+  (`reflection_tag_confirmation.mb` — the menu cannot copy Bob's `tB` from the
+  Bob->Alice wire onto the Alice->Bob `tA` wire);
+- a verifier's acceptance depends on a public value received on the wire without
+  `knows` (`key_confusion_unknown_key_share.mb` — the menu cannot substitute `A`
+  and synthesise the matching tag).
+
+The ground-truth column is unchanged: those three rows stay `ATTACK` in
+`expected-ground-truth.txt` and are recorded as `MISMATCH` (engine `UNKNOWN`, ground
+truth as derived by hand), not as a change to what the protocols guarantee. They
+leave the P0 false-HOLDS class; the corpus summary on the current engine is 15
+mismatches with 0 P0 false-HOLDS and 0 false-ATTACK. Supported agreement `HOLDS`
+are pinned by tests and unchanged: `commit_reveal_trusted_ok`, `dh_mac_hash`,
+`kex_static_auth_fix_ok`, `multiple_generators_distinct`, `pedersen_opening`,
+`reflection_role_bound_fix_ok` and `replay_fs_verifier_nonce_ok`.
 
 ## Round 2 (22 new protocols, MILK-18)
 
@@ -187,10 +223,12 @@ soundness P0s are fixed.
 6. **`reflection_tag_confirmation.mb` — agreement — HOLDS vs ATTACK — P0, class (b).**
    See top P0 entry #3 (single-session cross-slot reflection of Bob's `tB` onto the
    `tA` slot; same cross-slot-delivery / aborted-sender-drop engine gap as round-1
-   `blinding_inv.mb` and `reflection_symmetric.mb`).
+   `blinding_inv.mb` and `reflection_symmetric.mb`). **Engine gap: the agreement
+   coverage gate now reports `UNKNOWN`; ground truth stays `ATTACK`.**
 7. **`key_confusion_unknown_key_share.mb` — agreement — HOLDS vs ATTACK — P0, class
-   (b).** See top P0 entry #4. Secrecy `Bob.K_b` is correctly ATTACK; agreement is the
-   false HOLDS.
+   (b).** See top P0 entry #4. Secrecy `Bob.K_b` is correctly ATTACK; agreement is now
+   an `UNKNOWN` engine gap under the agreement coverage gate; ground truth stays
+   `ATTACK`.
 8. **`nonce_reuse_cross_session_role.mb` — check accept vs ground truth reject — class
    (a) expressiveness limit (single-run static hygiene).** `nonce k` is role-level and
    reused across both declared sessions (secret `x` recovered by subtracting two
@@ -235,11 +273,11 @@ printed; `check a/r` = analyzer accept/reject; `run P/F` = exit 0 / nonzero.
 | `vacuous_empty_verify.mb` | check a; run P; agreement {m} A | check a; run P; agreement A | yes |
 | `vacuous_corrupt_goal.mb` | check a; run P; secrecy VACUOUS; agreement VACUOUS | check a; run P; VACUOUS, VACUOUS | yes (vacuous) |
 | `replay_fs_verifier_nonce_ok.mb` | check a; run P; secrecy H; soundness H; agreement {n,R,s} H | check a; run P; H, H, H (8000 exh.) | yes |
-| `reflection_tag_confirmation.mb` | check a; run P; secrecy a,b,K_a H; agreement {cB,tA} **A** | check a; run P; H,H,H; agreement **H** | **NO P0 (b)** |
+| `reflection_tag_confirmation.mb` | check a; run P; secrecy a,b,K_a H; agreement {cB,tA} **A** | check a; run P; H,H,H; agreement **UNKNOWN** (gate) | **NO — engine gap (was P0), GT stays A** |
 | `reflection_role_bound_fix_ok.mb` | check a; run P; secrecy a,b,K_a,K_b H; agreements 2x H | check a; run P; all H (256 exh.) | yes |
 | `pedersen_commitment_rerandomize.mb` | check a; run P; secrecy x A; secrecy r A; agreement {C,x,r} A | check a; run P; A, A, A (Offset C+G,x+1) | yes |
 | `commit_reveal_trusted_ok.mb` | check a; run P; secrecy choice A; secrecy blind A; agreement H | check a; run P; A, A, H | yes |
-| `key_confusion_unknown_key_share.mb` | check a; run P; secrecy a,b,K_a H; secrecy Bob.K_b A; agreement {A,B,tA} **A** | check a; run P; H,H,H,A; agreement **H** | **NO P0 (b)** |
+| `key_confusion_unknown_key_share.mb` | check a; run P; secrecy a,b,K_a H; secrecy Bob.K_b A; agreement {A,B,tA} **A** | check a; run P; H,H,H,A; agreement **UNKNOWN** (gate) | **NO — engine gap (was P0), GT stays A** |
 | `kex_identity_point_attack.mb` | check a; run P; secrecy a,b H; secrecy K_a,K_b A; agreement {A,B,tA} A | check a (warn); run P; H,H,A,A,A | yes |
 | `kex_static_auth_fix_ok.mb` | check a; run P; secrecy a,b,K_a,K_b,S_a,S_b H; agreements 2x H | check a (2 warn); run P; all H (256 exh.) | yes |
 | `nonce_reuse_cross_session_role.mb` | check r; secrecy Prover.x A | check **a**; secrecy A | **NO check (a)** |
