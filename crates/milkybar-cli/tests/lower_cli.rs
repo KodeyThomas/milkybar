@@ -1,0 +1,349 @@
+//! CLI checks for `milkybar lower compile/run/run-tests`.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use milkybar_vm::Profile;
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root")
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_milkybar"))
+        .current_dir(repo_root())
+        .args(args)
+        .output()
+        .expect("run milkybar")
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn temp_path(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "milkybar-lower-cli-{}-{name}-{nanos}",
+        std::process::id()
+    ))
+}
+
+fn assert_no_verdict_words(output: &Output) {
+    let all = text(output);
+    assert!(
+        !all.contains("HOLDS"),
+        "lower CLI must not print HOLDS: {all}"
+    );
+    assert!(
+        !all.contains("ATTACK"),
+        "lower CLI must not print ATTACK: {all}"
+    );
+}
+
+#[test]
+fn run_keccak_256_empty_message_returns_expected_digest() {
+    let output = run(&[
+        "lower",
+        "run",
+        "lib/lang/keccak.mb",
+        "--entry",
+        "keccak_256",
+        "--profile",
+        "default",
+        "--bytes-arg",
+        "msg=0",
+        "--arg",
+        "0x",
+    ]);
+    let out = text(&output);
+    assert!(output.status.success(), "{out}");
+    assert!(out.contains("profile_version=1 name=default"), "{out}");
+    assert!(out.contains("outcome: RETURN"), "{out}");
+    assert!(out.contains("class: RETURN"), "{out}");
+    assert!(
+        out.contains("result: 0xc5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"),
+        "{out}"
+    );
+    assert!(out.contains("gas_used: "), "{out}");
+    assert!(out.contains("gas_limit: 10000000000"), "{out}");
+    assert_no_verdict_words(&output);
+}
+
+#[test]
+fn flat_keccak_example_runs_end_to_end() {
+    let output = run(&[
+        "lower",
+        "run",
+        "examples/lang/keccak_flat.mb",
+        "--entry",
+        "zero_state_lane",
+        "--profile",
+        "default",
+        "--arg",
+        "0",
+    ]);
+    let out = text(&output);
+    assert!(output.status.success(), "{out}");
+    // 0xF1258F7940E1DDE7
+    assert!(out.contains("result: 17376452488221285863"), "{out}");
+    assert!(out.contains("class: RETURN"), "{out}");
+    assert_no_verdict_words(&output);
+
+    let output = run(&[
+        "lower",
+        "run-tests",
+        "examples/lang/keccak_flat.mb",
+        "--profile",
+        "default",
+    ]);
+    let out = text(&output);
+    assert!(output.status.success(), "{out}");
+    assert!(out.contains("2 agree"), "{out}");
+    assert!(out.contains("2 passed"), "{out}");
+    assert!(out.contains("class RETURN"), "{out}");
+    assert!(out.contains("profile_version=1 name=default"), "{out}");
+    assert_no_verdict_words(&output);
+}
+
+#[test]
+fn revert_is_a_rejection_and_returns_nonzero() {
+    let path = temp_path("reject");
+    std::fs::write(
+        &path,
+        "fn f(x: u8) -> u8 {\n    assert(x != 0u8);\n    return x;\n}\n",
+    )
+    .expect("write source");
+    let source = path.to_str().expect("utf8 path");
+    let rejected = run(&[
+        "lower",
+        "run",
+        source,
+        "--entry",
+        "f",
+        "--profile",
+        "default",
+        "--arg",
+        "0",
+    ]);
+    let out = text(&rejected);
+    assert_eq!(rejected.status.code(), Some(1), "{out}");
+    assert!(out.contains("outcome: REVERT"), "{out}");
+    assert!(out.contains("class: REJECTION"), "{out}");
+    assert!(out.contains("assert in f at line 2"), "{out}");
+    assert_no_verdict_words(&rejected);
+
+    let accepted = run(&[
+        "lower",
+        "run",
+        source,
+        "--entry",
+        "f",
+        "--profile",
+        "default",
+        "--arg",
+        "7",
+    ]);
+    let out = text(&accepted);
+    assert!(accepted.status.success(), "{out}");
+    assert!(out.contains("result: 7"), "{out}");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn trap_and_gas_exhaustion_are_unknown() {
+    let trap = run(&[
+        "lower",
+        "run",
+        "examples/lang/keccak_flat.mb",
+        "--entry",
+        "zero_state_lane",
+        "--profile",
+        "default",
+        "--arg",
+        "25",
+    ]);
+    let out = text(&trap);
+    assert_eq!(trap.status.code(), Some(1), "{out}");
+    assert!(out.contains("outcome: TRAP User(2)"), "{out}");
+    assert!(out.contains("class: UNKNOWN"), "{out}");
+    assert_no_verdict_words(&trap);
+
+    let out_of_gas = run(&[
+        "lower",
+        "run",
+        "examples/lang/keccak_flat.mb",
+        "--entry",
+        "zero_state_lane",
+        "--profile",
+        "custom",
+        "--gas",
+        "10",
+        "--arg",
+        "0",
+    ]);
+    let out = text(&out_of_gas);
+    assert_eq!(out_of_gas.status.code(), Some(1), "{out}");
+    assert!(out.contains("name=custom"), "{out}");
+    assert!(out.contains("gas_limit=10"), "{out}");
+    assert!(out.contains("outcome: OutOfGas"), "{out}");
+    assert!(out.contains("class: UNKNOWN"), "{out}");
+    assert_no_verdict_words(&out_of_gas);
+}
+
+#[test]
+fn compile_writes_a_verified_deterministic_artifact() {
+    let path = temp_path("compile");
+    let artifact = temp_path("artifact.mbvm");
+    let source = "fn add(a: u64, b: u64) -> u64 {\n    return a + b;\n}\n";
+    std::fs::write(&path, source).expect("write source");
+    let source_path = path.to_str().expect("utf8 path");
+    let artifact_path = artifact.to_str().expect("utf8 path");
+    let output = run(&[
+        "lower",
+        "compile",
+        source_path,
+        "--entry",
+        "add",
+        "--profile",
+        "default",
+        "--out",
+        artifact_path,
+    ]);
+    let out = text(&output);
+    assert!(output.status.success(), "{out}");
+    assert!(out.contains("wrote: "), "{out}");
+    assert_no_verdict_words(&output);
+    let bytes = std::fs::read(&artifact).expect("artifact file");
+    assert_eq!(&bytes[..4], b"MBVM");
+    let verified =
+        milkybar_vm::verify(&bytes, &Profile::default_profile(), None).expect("artifact verifies");
+    let hash: String = verified
+        .artifact_hash()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert!(out.contains(&format!("sha256={hash}")), "{out}");
+
+    // The artifact is the exact lowering of the same source through the library.
+    let program = milkybar_lang::compile(source).expect("compiles");
+    let lowered = milkybar_lower::lower_program(&program, "add", &Profile::default_profile())
+        .expect("lowers");
+    assert_eq!(bytes, lowered.bytes);
+    let _ = std::fs::remove_file(&artifact);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn run_tests_reports_differential_and_fails_on_failing_test() {
+    let path = temp_path("tests");
+    let source = r#"
+        fn inc(x: u64) -> u64 { return x + 1u64; }
+        test "passes" { assert(inc(1u64) == 2u64); }
+        test "fails" { assert(inc(1u64) == 3u64); }
+    "#;
+    std::fs::write(&path, source).expect("write source");
+    let source_path = path.to_str().expect("utf8 path");
+    let output = run(&["lower", "run-tests", source_path, "--profile", "default"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("ok: passes (class RETURN;"), "{out}");
+    assert!(out.contains("FAIL fails (class REJECTION;"), "{out}");
+    assert!(
+        out.contains("2 agree, 0 disagree, 0 lowering error(s); 1 passed"),
+        "{out}"
+    );
+    assert_no_verdict_words(&output);
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn unsupported_test_is_reported_and_fails_differential() {
+    let path = temp_path("unsupported");
+    let source = r#"
+        test "concat" {
+            let mut m = b"";
+            m = m + b"a";
+            assert(len(m) == 1u64);
+        }
+    "#;
+    std::fs::write(&path, source).expect("write source");
+    let source_path = path.to_str().expect("utf8 path");
+    let output = run(&["lower", "run-tests", source_path, "--profile", "default"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("UNSUPPORTED concat"), "{out}");
+    assert!(out.contains("lowering error line"), "{out}");
+    assert!(out.contains("1 lowering error(s); 0 passed"), "{out}");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn profile_choice_is_explicit_and_printed() {
+    let missing = run(&[
+        "lower",
+        "run",
+        "examples/lang/keccak_flat.mb",
+        "--entry",
+        "zero_state_lane",
+        "--arg",
+        "0",
+    ]);
+    let out = text(&missing);
+    assert_eq!(missing.status.code(), Some(2), "{out}");
+    assert!(out.contains("--profile is required"), "{out}");
+
+    let override_default = run(&[
+        "lower",
+        "run",
+        "examples/lang/keccak_flat.mb",
+        "--entry",
+        "zero_state_lane",
+        "--profile",
+        "default",
+        "--gas",
+        "1000000",
+        "--arg",
+        "0",
+    ]);
+    assert_eq!(override_default.status.code(), Some(2));
+
+    let researcher = run(&[
+        "lower",
+        "run",
+        "examples/lang/keccak_flat.mb",
+        "--entry",
+        "zero_state_lane",
+        "--profile",
+        "researcher",
+        "--gas",
+        "10000000",
+        "--arg",
+        "0",
+    ]);
+    let out = text(&researcher);
+    assert!(researcher.status.success(), "{out}");
+    assert!(out.contains("name=researcher"), "{out}");
+    assert!(out.contains("gas_limit=10000000"), "{out}");
+    assert!(out.contains("memory_bytes=4294967296"), "{out}");
+}
+
+#[test]
+fn lang_run_interpreter_path_is_unchanged() {
+    let output = run(&["lang", "run", "examples/lang/keccak_flat.mb"]);
+    let out = text(&output);
+    assert!(output.status.success(), "{out}");
+    assert!(out.contains("ok: keccak-f[1600] zero state"), "{out}");
+    assert!(out.contains("ok: keccak-f[1600] pattern state"), "{out}");
+}

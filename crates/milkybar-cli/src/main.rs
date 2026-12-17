@@ -2,16 +2,23 @@ use std::env;
 use std::fs;
 use std::process;
 
+mod lower;
+
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]"
+            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]\n{}",
+            lower::usage()
         );
         process::exit(1);
     }
 
     let cmd = args[1].as_str();
+    if cmd == "lower" {
+        lower::lower_main(&args);
+        return;
+    }
 
     // `milkybar lang <check|run|ir> <file.mb>` drives the VM-independent
     // implementation-tier front end in `milkybar-lang`. It shares no code with

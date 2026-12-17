@@ -73,6 +73,7 @@ export default withMermaid(
           text: 'Reference',
           items: [
             { text: 'Language reference', link: '/language' },
+            { text: 'Lowering and running bytecode', link: '/lower' },
             { text: 'Reusable building blocks', link: '/functions' },
             { text: 'Understanding results', link: '/results' },
           ],

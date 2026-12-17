@@ -112,6 +112,8 @@ version = "0.1.0"
 dependencies = [
  "milkybar-core",
  "milkybar-lang",
+ "milkybar-lower",
+ "milkybar-vm",
 ]
 
 [[package]]
