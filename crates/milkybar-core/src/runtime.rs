@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashMap};
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
-use rand_core::{CryptoRng, RngCore};
 pub use rand_core::OsRng;
+use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256};
 
 use crate::ast::*;
@@ -143,12 +143,17 @@ pub fn run<R: RngCore + CryptoRng>(
     for g in &proto.groups {
         if g.curve.name != "Ristretto255" {
             return Err(Diagnostic::error(
-                format!("unsupported group `{}`; only Ristretto255 is supported", g.curve.name),
+                format!(
+                    "unsupported group `{}`; only Ristretto255 is supported",
+                    g.curve.name
+                ),
                 g.curve.span,
             ));
         }
-        rt.generators
-            .insert(g.generator.name.clone(), Value::Point(RISTRETTO_BASEPOINT_POINT));
+        rt.generators.insert(
+            g.generator.name.clone(),
+            Value::Point(RISTRETTO_BASEPOINT_POINT),
+        );
     }
     for r in &proto.roles {
         rt.envs.insert(r.name.name.clone(), Env::new());
@@ -186,9 +191,13 @@ pub fn run<R: RngCore + CryptoRng>(
     for v in &proto.verifies {
         let scope = v.role.as_ref().map(|r| r.name.clone());
         for a in &v.asserts {
-            let passed = rt.eval_assert(scope.as_deref(), &a.expr).map_err(unwrap_fatal)?;
+            let passed = rt
+                .eval_assert(scope.as_deref(), &a.expr)
+                .map_err(unwrap_fatal)?;
             report.checks.push(CheckResult {
-                scope: scope.clone().map_or("verify".to_string(), |r| format!("verify {r}")),
+                scope: scope
+                    .clone()
+                    .map_or("verify".to_string(), |r| format!("verify {r}")),
                 span: a.span,
                 passed,
             });
@@ -204,9 +213,10 @@ pub fn run<R: RngCore + CryptoRng>(
 fn unwrap_fatal(e: EvalError) -> Diagnostic {
     match e {
         EvalError::Fatal(d) => d,
-        EvalError::Unbound(name, span) => {
-            Diagnostic::error(format!("`{name}` is not available at runtime (was a message dropped?)"), span)
-        }
+        EvalError::Unbound(name, span) => Diagnostic::error(
+            format!("`{name}` is not available at runtime (was a message dropped?)"),
+            span,
+        ),
     }
 }
 
@@ -259,8 +269,13 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             .get(&k.owner.name)
             .and_then(|e| e.get(&k.var.name))
             .cloned()
-            .ok_or_else(|| EvalError::Unbound(format!("{}.{}", k.owner.name, k.var.name), k.span))?;
-        self.envs.get_mut(role).unwrap().insert(k.var.name.clone(), v);
+            .ok_or_else(|| {
+                EvalError::Unbound(format!("{}.{}", k.owner.name, k.var.name), k.span)
+            })?;
+        self.envs
+            .get_mut(role)
+            .unwrap()
+            .insert(k.var.name.clone(), v);
         Ok(())
     }
 
@@ -269,12 +284,20 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
         if let Some(ty) = &b.ty {
             if ty.name != v.type_name() {
                 return fatal(
-                    format!("`{}` declared {} but evaluated to {}", b.name.name, ty.name, v.type_name()),
+                    format!(
+                        "`{}` declared {} but evaluated to {}",
+                        b.name.name,
+                        ty.name,
+                        v.type_name()
+                    ),
                     b.span,
                 );
             }
         }
-        self.envs.get_mut(role).unwrap().insert(b.name.name.clone(), v);
+        self.envs
+            .get_mut(role)
+            .unwrap()
+            .insert(b.name.name.clone(), v);
         Ok(())
     }
 
@@ -293,7 +316,10 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 .cloned()
                 .ok_or_else(|| {
                     Diagnostic::error(
-                        format!("`{}` is not available to `{}` at send time", var.name, s.from.name),
+                        format!(
+                            "`{}` is not available to `{}` at send time",
+                            var.name, s.from.name
+                        ),
                         var.span,
                     )
                 })?;
@@ -345,7 +371,10 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
     fn eval_assert(&mut self, role: Option<&str>, e: &Expr) -> EvalResult<bool> {
         match self.eval(role, e)? {
             Value::Bool(b) => Ok(b),
-            other => fatal(format!("assert expects Bool, found {}", other.type_name()), e.span),
+            other => fatal(
+                format!("assert expects Bool, found {}", other.type_name()),
+                e.span,
+            ),
         }
     }
 
@@ -384,13 +413,27 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
         }
     }
 
-    fn call(&mut self, role: Option<&str>, callee: &Ident, args: &[Expr], span: Span) -> EvalResult<Value> {
+    fn call(
+        &mut self,
+        role: Option<&str>,
+        callee: &Ident,
+        args: &[Expr],
+        span: Span,
+    ) -> EvalResult<Value> {
         match callee.name.as_str() {
             "random" => match args {
-                [Expr { kind: ExprKind::Ident(t), .. }] if t == "Scalar" => {
-                    Ok(Value::Scalar(Scalar::random(self.rng)))
-                }
-                [Expr { kind: ExprKind::Ident(t), .. }] if t == "Bytes" => {
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if t == "Scalar" => Ok(Value::Scalar(Scalar::random(self.rng))),
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if t == "Bytes" => {
                     let mut b = vec![0u8; 32];
                     self.rng.fill_bytes(&mut b);
                     Ok(Value::Bytes(b))
@@ -420,7 +463,12 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
     }
 }
 
-pub(crate) fn apply_binary(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Value, Diagnostic> {
+pub(crate) fn apply_binary(
+    op: BinaryOp,
+    l: Value,
+    r: Value,
+    span: Span,
+) -> Result<Value, Diagnostic> {
     binary(op, l, r, span).map_err(unwrap_fatal)
 }
 
@@ -462,7 +510,11 @@ fn binary(op: BinaryOp, l: Value, r: Value, span: Span) -> EvalResult<Value> {
         (BinaryOp::Neq, a, b) if a.type_name() == b.type_name() => Bool(a != b),
         (op, a, b) => {
             return fatal(
-                format!("cannot apply {op:?} to {} and {}", a.type_name(), b.type_name()),
+                format!(
+                    "cannot apply {op:?} to {} and {}",
+                    a.type_name(),
+                    b.type_name()
+                ),
                 span,
             );
         }
@@ -513,12 +565,20 @@ mod tests {
 
     #[test]
     fn commit_reveal_verifies() {
-        assert!(exec(&example("commit_reveal.mb"), vec![]).unwrap().all_passed());
+        assert!(
+            exec(&example("commit_reveal.mb"), vec![])
+                .unwrap()
+                .all_passed()
+        );
     }
 
     #[test]
     fn commit_reveal_tampered_opening_fails() {
-        let r = exec(&example("commit_reveal.mb"), vec![Fault::Tamper("choice".into())]).unwrap();
+        let r = exec(
+            &example("commit_reveal.mb"),
+            vec![Fault::Tamper("choice".into())],
+        )
+        .unwrap();
         assert!(!r.all_passed());
     }
 
@@ -531,7 +591,11 @@ mod tests {
 
     #[test]
     fn diffie_hellman_mitm_disagrees() {
-        let r = exec(&example("diffie_hellman.mb"), vec![Fault::Tamper("B".into())]).unwrap();
+        let r = exec(
+            &example("diffie_hellman.mb"),
+            vec![Fault::Tamper("B".into())],
+        )
+        .unwrap();
         assert!(!r.all_passed());
     }
 
