@@ -783,28 +783,50 @@ fn expr_contains_random(expr: &Expr) -> bool {
     }
 }
 
-fn normalized_witness_coeff(poly: &ScalarPoly, nonce: &str, witness: &str) -> Option<ScalarPoly> {
-    let nonce_mono = vec![nonce.to_string()];
-    let a = *poly.terms.get(&nonce_mono)?;
-    if a == Scalar::ZERO {
+fn linear_nonce_witness_row(
+    poly: &ScalarPoly,
+    nonce: &str,
+    witness: &str,
+) -> Option<(ScalarPoly, ScalarPoly)> {
+    let mut a = ScalarPoly::default();
+    let mut b = ScalarPoly::default();
+    for (mono, coef) in &poly.terms {
+        let nonce_count = mono.iter().filter(|id| id.as_str() == nonce).count();
+        let witness_count = mono.iter().filter(|id| id.as_str() == witness).count();
+        match (nonce_count, witness_count) {
+            (0, 0) => {}
+            (1, 0) => {
+                let mut reduced = mono.clone();
+                let pos = reduced.iter().position(|id| id == nonce)?;
+                reduced.remove(pos);
+                a.add_term(reduced, *coef);
+            }
+            (0, 1) => {
+                let mut reduced = mono.clone();
+                let pos = reduced.iter().position(|id| id == witness)?;
+                reduced.remove(pos);
+                b.add_term(reduced, *coef);
+            }
+            _ => return None,
+        }
+    }
+    if a.terms.is_empty() || b.terms.is_empty() {
         return None;
     }
-    let inv_a = a.invert();
-    let mut out = ScalarPoly::default();
-    for (mono, coef) in &poly.terms {
-        if mono.iter().any(|id| id == nonce) {
-            if mono.as_slice() != nonce_mono.as_slice() {
-                return None;
-            }
-            continue;
-        }
-        if let Some(pos) = mono.iter().position(|id| id == witness) {
-            let mut reduced = mono.clone();
-            reduced.remove(pos);
-            out.add_term(reduced, *coef * inv_a);
-        }
-    }
-    Some(out)
+    Some((a, b))
+}
+
+fn rows_are_independent(
+    first: &(ScalarPoly, ScalarPoly),
+    second: &(ScalarPoly, ScalarPoly),
+) -> bool {
+    let Some(left) = first.0.mul(&second.1) else {
+        return false;
+    };
+    let Some(right) = second.0.mul(&first.1) else {
+        return false;
+    };
+    !left.sub(&right).terms.is_empty()
 }
 
 struct ProverScanCtx {
@@ -990,7 +1012,7 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
         let fresh_any = fresh_scalar || is_random_bytes(&nb.value);
         let mut wit_dep_any = 0usize;
         let mut wit_dep_sole = 0usize;
-        let mut normalized_rows: Vec<ScalarPoly> = Vec::new();
+        let mut witness_dep_rows: Vec<(ScalarPoly, ScalarPoly)> = Vec::new();
         let mut disclosed_nonce: Option<String> = None;
         for b in ctx.binds.iter().filter(|b| {
             b.role == ctx.prover
@@ -1023,8 +1045,8 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
                 wit_dep_any += 1;
                 if other_fresh.is_empty() {
                     wit_dep_sole += 1;
-                    if let Some(norm) = normalized_witness_coeff(&poly, &nb.name, &ctx.witness) {
-                        normalized_rows.push(norm);
+                    if let Some(row) = linear_nonce_witness_row(&poly, &nb.name, &ctx.witness) {
+                        witness_dep_rows.push(row);
                     }
                 }
             }
@@ -1072,9 +1094,12 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
                 nb.name, ctx.witness
             )));
         }
-        if normalized_rows.len() > 1 {
-            let first = &normalized_rows[0];
-            if normalized_rows[1..].iter().any(|row| row != first) {
+        if witness_dep_rows.len() > 1 {
+            let first = &witness_dep_rows[0];
+            if witness_dep_rows[1..]
+                .iter()
+                .any(|row| rows_are_independent(first, row))
+            {
                 return Err(Stop::sim(format!(
                     "nonce `{}` is reused across linearly independent observable witness-dependent bindings",
                     nb.name
@@ -4290,5 +4315,40 @@ mod tests {
             check(&parse_proto(linear_leak)),
             ZkVerdict::NotSimulatable { .. }
         ));
+    }
+
+    #[test]
+    fn round6_multiplied_nonce_reuse_leak_is_not_simulatable() {
+        let src = r#"
+            protocol MultipliedNonceReuseLeak {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let s1 = k + c * x;
+                        let s2 = c * k + 3 * x;
+                    }
+                    Prover -> Verifier: s1, s2;
+                }
+                verify Verifier {
+                    assert s1 * G == R + c * X;
+                    assert s2 * G == c * R + 3 * X;
+                }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        let proto = parse_proto(src);
+        match check(&proto) {
+            ZkVerdict::NotSimulatable { reason } => {
+                assert!(
+                    reason.contains("nonce") || reason.contains("independent"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected NotSimulatable, got {other:?}"),
+        }
     }
 }
