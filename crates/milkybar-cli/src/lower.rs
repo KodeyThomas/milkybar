@@ -13,7 +13,7 @@ use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, Type, U256};
 use milkybar_lower::{
     ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
-    LowerError, Lowered, ResultLayout, run_tests_differential,
+    LowerError, LowerErrorKind, Lowered, ResultLayout, run_tests_differential,
 };
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
@@ -281,17 +281,19 @@ fn parse_hex_bytes(raw: &str, what: &str) -> Result<Vec<u8>, String> {
         .strip_prefix("0x")
         .or_else(|| raw.strip_prefix("0X"))
         .unwrap_or(raw);
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "{what}: `{raw}` is not a hex value (expected 0x-prefixed or bare hex digits)"
+        ));
+    }
     if !digits.len().is_multiple_of(2) {
         return Err(format!("{what}: hex value has an odd number of digits"));
     }
     let mut out = Vec::with_capacity(digits.len() / 2);
     for i in (0..digits.len()).step_by(2) {
-        match u8::from_str_radix(&digits[i..i + 2], 16) {
-            Ok(byte) => out.push(byte),
-            Err(_) => {
-                return Err(format!("{what}: `{}` is not a hex byte", &digits[i..i + 2]));
-            }
-        }
+        let byte = u8::from_str_radix(&digits[i..i + 2], 16)
+            .expect("validated ASCII hex digits are two per byte");
+        out.push(byte);
     }
     Ok(out)
 }
@@ -365,9 +367,19 @@ fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
 }
 
 fn report_lower_errors(errors: &[LowerError], source: &str) -> ! {
+    let mut profile_errors = 0usize;
     for error in errors {
-        let (line, col) = error.span.line_col(source);
-        eprintln!("error: line {line}, column {col}: {error}");
+        if let LowerErrorKind::Verification(reason) = &error.kind {
+            eprintln!("error: the declared profile cannot verify the lowered artifact: {reason}");
+            profile_errors += 1;
+        } else {
+            let (line, col) = error.span.line_col(source);
+            eprintln!("error: line {line}, column {col}: {error}");
+        }
+    }
+    if profile_errors == errors.len() {
+        eprintln!("\nthe declared profile cannot verify the lowered artifact");
+        process::exit(2);
     }
     eprintln!("\n{} lowering error(s)", errors.len());
     process::exit(1);

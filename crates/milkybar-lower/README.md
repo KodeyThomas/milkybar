@@ -272,8 +272,9 @@ unit-returning entry behind the standard entry wrapper, in an augmented copy
 of the program with a synthetic function name that cannot collide with source
 identifiers. Only that block's reachable call graph is emitted, so blocks stay
 isolated and an unsupported block does not block the others.
-`run_tests_differential` runs the interpreter's `run_tests` and each compiled
-driver under the same declared VM profile, comparing outcome classes: `Ok`
+`run_tests_differential` runs the interpreter's `run_tests` under its separate
+`InterpOptions` and each compiled driver under the declared VM `Profile`,
+comparing outcome classes: `Ok`
 against `RETURN`, `Reject` against `REVERT` with the tag resolving to the same
 assert span, `IndexOutOfBounds` against `TRAP User(2)` with the same source
 span, `MemoryLimit` and `CallDepth` traps by kind, and `OutOfGas` against

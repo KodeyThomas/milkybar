@@ -347,3 +347,109 @@ fn lang_run_interpreter_path_is_unchanged() {
     assert!(out.contains("ok: keccak-f[1600] zero state"), "{out}");
     assert!(out.contains("ok: keccak-f[1600] pattern state"), "{out}");
 }
+#[test]
+fn malformed_non_ascii_hex_is_a_clean_usage_error() {
+    let bytes = run(&[
+        "lower",
+        "run",
+        "lib/lang/keccak.mb",
+        "--entry",
+        "keccak_256",
+        "--profile",
+        "default",
+        "--bytes-arg",
+        "msg=0",
+        "--arg",
+        "😀",
+    ]);
+    let out = text(&bytes);
+    assert_eq!(bytes.status.code(), Some(2), "{out}");
+    assert!(!out.contains("panicked"), "{out}");
+    assert!(out.contains("is not a hex value"), "{out}");
+
+    let path = temp_path("echo4");
+    std::fs::write(
+        &path,
+        "fn echo4(x: [u8; 4]) -> [u8; 4] {
+    return x;
+}
+",
+    )
+    .expect("write source");
+    let source_path = path.to_str().expect("utf8 path");
+    let fixed = run(&[
+        "lower",
+        "run",
+        source_path,
+        "--entry",
+        "echo4",
+        "--profile",
+        "default",
+        "--arg",
+        "a😀b",
+    ]);
+    let out = text(&fixed);
+    assert_eq!(fixed.status.code(), Some(2), "{out}");
+    assert!(!out.contains("panicked"), "{out}");
+    assert!(out.contains("is not a hex value"), "{out}");
+    let _ = std::fs::remove_file(&path);
+}
+
+#[test]
+fn profile_too_small_for_verification_is_a_usage_error_without_a_source_line() {
+    let run_output = run(&[
+        "lower",
+        "run",
+        "examples/lang/keccak_flat.mb",
+        "--entry",
+        "zero_state_lane",
+        "--profile",
+        "custom",
+        "--stack",
+        "1",
+        "--arg",
+        "0",
+    ]);
+    let out = text(&run_output);
+    assert_eq!(run_output.status.code(), Some(2), "{out}");
+    assert!(
+        out.contains("the declared profile cannot verify the lowered artifact"),
+        "{out}"
+    );
+    assert!(!out.contains("line 1, column 1"), "{out}");
+
+    let path = temp_path("small_stack");
+    let artifact = temp_path("small_stack.mbvm");
+    std::fs::write(
+        &path,
+        "fn ok() -> u64 {
+    return 1u64;
+}
+",
+    )
+    .expect("write source");
+    let source_path = path.to_str().expect("utf8 path");
+    let artifact_path = artifact.to_str().expect("utf8 path");
+    let compile_output = run(&[
+        "lower",
+        "compile",
+        source_path,
+        "--entry",
+        "ok",
+        "--profile",
+        "custom",
+        "--stack",
+        "1",
+        "--out",
+        artifact_path,
+    ]);
+    let out = text(&compile_output);
+    assert_eq!(compile_output.status.code(), Some(2), "{out}");
+    assert!(
+        out.contains("the declared profile cannot verify the lowered artifact"),
+        "{out}"
+    );
+    assert!(!out.contains("line 1, column 1"), "{out}");
+    let _ = std::fs::remove_file(&artifact);
+    let _ = std::fs::remove_file(&path);
+}

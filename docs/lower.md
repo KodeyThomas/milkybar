@@ -29,13 +29,13 @@ Every `lower` command requires `--profile` and prints the full profile record it
 - `--profile researcher` uses the reference VM's existing researcher caps (stack 65,536 words per frame, call depth 2,048, memory 4 GiB) and requires an explicit `--gas N`.
 - `--profile custom` starts from the existing default caps and overrides any of `--gas N`, `--mem N`, `--stack N` and `--depth N`; `--allow-over-hard-cap` passes through the VM's hard-cap override flag.
 
-The VM's verification and execution use the same profile. A profile too small for the generated code or for the run is reported as an execution outcome (`UNKNOWN` for exhaustion, or a usage error when verification refuses the artifact). `lower run-tests` also prints the interpreter's fuel, memory and call-depth profile; `--fuel`, `--interp-mem` and `--interp-depth` override those values, which otherwise equal the interpreter's existing defaults. Interpreter fuel and VM gas are different units and are reported separately, never compared.
+The VM's verification and execution use the same profile. A profile too small for the generated code is rejected when the artifact is verified and exits 2 with a profile-verification error and no source line. A profile that verifies but is too small for the run is reported as an execution outcome (`UNKNOWN` for exhaustion). `lower run-tests` also prints the interpreter's fuel, memory and call-depth profile; `--fuel`, `--interp-mem` and `--interp-depth` override those values, which otherwise equal the interpreter's existing defaults. Interpreter fuel and VM gas are different units and are reported separately, never compared.
 
 ## Entry arguments and `bytes` shapes
 
 Parameters are supplied in source order with one `--arg VALUE` per parameter. Integer arguments are decimal or `0x` hex and must fit the declared width; `bool` arguments are `true` or `false`; `bytes` and `[u8; N]` arguments are hex with an optional `0x` prefix.
 
-A `bytes` entry parameter has a static VM stack shape, so the artifact must be lowered for a declared message-word capacity: `--bytes-arg NAME=K` where `K = ceil(len / 32)`. A `bytes` result needs `--bytes-result K` declaring its capacity in 32-byte words. Lowering checks the supplied input against the declared shape and rejects a wrong parameter count, out-of-range scalar, wrong fixed-byte length, or mismatched message-word count. Entries without `bytes` parameters or results need no shape flags.
+A `bytes` entry parameter has a static VM stack shape, so the artifact must be lowered for a declared message-word capacity: `--bytes-arg NAME=K` where `K = ceil(len / 32)`. A `bytes` result needs `--bytes-result K` declaring its capacity in 32-byte words. The CLI and the manifest's argument encoder check the supplied input against the declared shape and reject a wrong parameter count, out-of-range scalar, wrong fixed-byte length, or mismatched message-word count. Entries without `bytes` parameters or results need no shape flags.
 
 ## Outcomes
 
@@ -43,7 +43,8 @@ The output classifies every execution into one of three classes:
 
 - `RETURN`, class `RETURN`: the entry returned normally; `result:` shows the decoded value (a scalar or bool, `0x`-hex for `bytes` and fixed byte arrays, or `()`).
 - `REVERT`, class `REJECTION`: a normal `assert` rejection. The rejection tag is mapped back to the asserting function and source line when it resolves to a lowered tag. This is a decidable non-accept, not `UNKNOWN`.
-- `TRAP` or `OutOfGas`, class `UNKNOWN`: a sticky trap or resource/gas exhaustion, with the trap kind and program counter, the source line when the source map has one, and whether the trap is an exhaustion. It is never reported as a rejection or as success.
+- `TRAP`, class `UNKNOWN`: a sticky trap, with the trap kind, program counter, the source line when the source map has one, and whether the trap is an exhaustion (`StackOverflow`, `CallDepth` or `MemoryLimit`).
+- `OutOfGas`, class `UNKNOWN`: gas exhaustion under the declared profile, with gas used and the profile gas limit; it prints no trap kind or program counter. Neither outcome is ever reported as a rejection or as success.
 
 `lower run` exits 0 only for `RETURN` and non-zero for a rejection or an `UNKNOWN` outcome. Usage errors exit 2. The output never prints a protocol verdict label.
 
