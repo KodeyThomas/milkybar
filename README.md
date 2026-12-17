@@ -124,7 +124,7 @@ Read these before you trust a result.
   verdict stands. Within it, a confirmed attack is added to the menu result; a
   derivation budget cut is recorded as a note and leaves the menu verdict
   unchanged. Secrecy still uses a fixed menu plus a bounded set of constant
-  deliveries tried one slot at a time.
+  deliveries tried one slot at a time on single-generator protocols.
 - Sessions run one after another. Interleaving inside a session is not modelled.
 - `inv` and hashes are opaque, so identities like `a * inv(a) = 1` are not seen.
 - One basepoint (Ristretto255). Protocols declaring multiple `group` generators

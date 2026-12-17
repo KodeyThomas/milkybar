@@ -975,20 +975,26 @@ fn dual_value_type(d: &Dual) -> Option<ValueType> {
     }
 }
 
-fn expr_value_type(env: &Env, gens: &BTreeSet<String>, e: &Expr) -> Option<ValueType> {
+fn expr_value_type(
+    env: &Env,
+    gens: &BTreeSet<String>,
+    locals: &HashMap<String, ValueType>,
+    e: &Expr,
+) -> Option<ValueType> {
     match &e.kind {
         ExprKind::Int(_) => Some(ValueType::Scalar),
         ExprKind::String(_) => Some(ValueType::Str),
         ExprKind::Bool(_) => Some(ValueType::Bool),
-        ExprKind::Ident(n) => env
+        ExprKind::Ident(n) => locals
             .get(n)
-            .and_then(dual_value_type)
+            .copied()
+            .or_else(|| env.get(n).and_then(dual_value_type))
             .or_else(|| gens.contains(n).then_some(ValueType::Point)),
         ExprKind::Qualified { .. } => None,
-        ExprKind::Unary { expr, .. } => expr_value_type(env, gens, expr),
+        ExprKind::Unary { expr, .. } => expr_value_type(env, gens, locals, expr),
         ExprKind::Binary { op, left, right } => {
-            let l = expr_value_type(env, gens, left)?;
-            let r = expr_value_type(env, gens, right)?;
+            let l = expr_value_type(env, gens, locals, left)?;
+            let r = expr_value_type(env, gens, locals, right)?;
             match op {
                 BinaryOp::Add | BinaryOp::Sub => (l == r).then_some(l),
                 BinaryOp::Mul => match (l, r) {
@@ -1067,13 +1073,20 @@ fn aborted_sender_template<R: RngCore + CryptoRng>(
             continue;
         }
         let mut ty: Option<ValueType> = None;
+        let mut locals: HashMap<String, ValueType> = HashMap::new();
         for it in &st.items {
             match it {
                 StepItem::RoleBlock(rb) if rb.role.name == from => {
                     for stmt in &rb.stmts {
                         if let LocalStmt::Binding(b) = stmt {
+                            let t = expr_value_type(env, &gens, &locals, &b.value);
+                            if let Some(t) = t {
+                                locals.insert(b.name.name.clone(), t);
+                            } else {
+                                locals.remove(&b.name.name);
+                            }
                             if b.name.name == var {
-                                ty = expr_value_type(env, &gens, &b.value);
+                                ty = t;
                             }
                         }
                     }
@@ -1105,7 +1118,7 @@ fn aborted_sender_template<R: RngCore + CryptoRng>(
         for it in &r.items {
             if let RoleItem::Binding(b) = it {
                 if b.name.name == var {
-                    if let Some(t) = expr_value_type(env, &gens, &b.value) {
+                    if let Some(t) = expr_value_type(env, &gens, &HashMap::new(), &b.value) {
                         return Some(placeholder_for_type(ctx, &label, t));
                     }
                 }
@@ -1113,6 +1126,12 @@ fn aborted_sender_template<R: RngCore + CryptoRng>(
         }
     }
     None
+}
+
+/// Derived attacker terms (symbolic derivations and constant deliveries) are
+/// only sound when the symbolic model can distinguish every declared generator.
+fn derived_terms_allowed(proto: &Protocol) -> bool {
+    proto.groups.len() <= 1
 }
 
 fn simulate<'a, R: RngCore + CryptoRng>(
@@ -1298,6 +1317,11 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                             let k = s * nslots + slot;
                             slot += 1;
                             let opt = config.get(k).cloned().unwrap_or(Opt::Honest);
+                            if matches!(&opt, Opt::Derived(_)) && !derived_terms_allowed(proto) {
+                                return Err(
+                                    "derived attacker terms are disabled for protocols with multiple generators".into(),
+                                );
+                            }
                             let sender_aborted = aborted.contains(&sd.from.name);
                             let bound_sent =
                                 senv.get(&sd.from.name).and_then(|e| e.get(&var.name)).cloned();
@@ -2533,9 +2557,9 @@ fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
             }
         }
     }
-    if proto.groups.len() > 1 {
+    if !derived_terms_allowed(proto) {
         return Err(format!(
-            "{} multiple generators are not distinguished by the single-basepoint symbolic model",
+            "the protocol declares multiple generators ({}); they are not distinguished by the single-basepoint symbolic model",
             proto.groups.len()
         ));
     }
@@ -2659,6 +2683,11 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     injective: bool,
     target: usize,
 ) -> DerivOutcome {
+    if !derived_terms_allowed(proto) {
+        return DerivOutcome::Stopped(
+            "derived terms are disabled for protocols with multiple generators".into(),
+        );
+    }
     let plan = MarkerPlan { session: target, role: verifier.to_string() };
     let honest_config: Vec<Opt> = (0..sessions * send_slots(proto).len()).map(|_| Opt::Honest).collect();
     let probe = match simulate(proto, rng, sessions, &honest_config, None, Some(&plan)) {
@@ -3438,7 +3467,12 @@ fn trace_of<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<String> {
         .iter()
         .map(|w| {
             let label = if w.aborted_delivery && matches!(w.opt, Opt::Offset) {
-                "ATTACKER-CHOSEN +1 / +G".to_string()
+                match &w.delivered.val {
+                    Value::Scalar(_) => "ATTACKER-CHOSEN +1".to_string(),
+                    Value::Point(_) => "ATTACKER-CHOSEN +G".to_string(),
+                    Value::Bytes(_) => "ATTACKER-CHOSEN tampered Bytes".to_string(),
+                    _ => "ATTACKER-CHOSEN value".to_string(),
+                }
             } else {
                 w.opt.label()
             };
@@ -3835,7 +3869,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     // small fixed set, one slot at a time; the bounds print how many such
     // strategies were tried.
     let mut secrecy_extra = 0usize;
-    if !settings.passive {
+    if !settings.passive && derived_terms_allowed(proto) {
         let constants = secrecy_constants(proto);
         let honest_config = vec![Opt::Honest; total_slots];
         if let Ok(honest) = simulate(proto, rng, settings.sessions, &honest_config, None, None) {
@@ -4032,9 +4066,6 @@ pub fn attack<R: RngCore + CryptoRng>(
             )));
             continue;
         };
-        if know.is_truncated() {
-            product_cut[i] = true;
-        }
         results[i] = Some(if know.derivable(&target.sym) {
             match know.explain(&target) {
                 Some((how, true)) => Verdict::Holds(format!(
@@ -4051,6 +4082,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                 )),
             }
         } else if know.is_truncated() {
+            product_cut[i] = true;
             Verdict::Unknown(format!(
                 "undecided: the extractor's check needs the scalar product closure, which hit its budget ({})",
                 product_bounds()

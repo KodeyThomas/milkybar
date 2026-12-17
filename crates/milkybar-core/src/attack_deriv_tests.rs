@@ -1981,3 +1981,87 @@ fn r5_advisory_inv_zero_on_attacker_delivery_aborts_recipient() {
     );
     assert!(is_holds(only(&r)), "inv(0) delivery must abort the verifier, not error: {:?}", only(&r));
 }
+
+// ---------------------------------------------------------------------------
+// Round-6 review regressions (R6-B1 multi-generator secrecy derivations)
+// ---------------------------------------------------------------------------
+
+/// R6-B1: the secrecy constant-delivery pass must be disabled for protocols
+/// with multiple declared groups, just like the agreement derivation search,
+/// because the symbolic model aliases all generators to one basepoint.
+#[test]
+fn r6_b1_multi_generator_secrecy_paths_are_disabled() {
+    let scalar_src = r#"protocol TwoGenSecrecyClean {
+        group G = Ristretto255;
+        group H = Ristretto255;
+        role Alice { secret a = random(Scalar); knows Bob.B; }
+        role Bob { secret b = random(Scalar); public B = b * G; }
+        step s1 { Bob { let c = random(Scalar); } Bob -> Alice: c; }
+        step s2 {
+            Alice {
+                let r = random(Scalar);
+                let key = a * B;
+                let C = key + r * (c * G - H);
+            }
+            reveal Alice -> Bob: C;
+        }
+        goal secrecy Alice.key;
+    }"#;
+    let r = attack_report(scalar_src);
+    assert!(
+        is_holds(only(&r)),
+        "multi-generator scalar secrecy must stay HOLDS, not derive c' = 1: {:?}",
+        only(&r)
+    );
+    assert!(!r.has_attack());
+
+    let point_src = r#"protocol TwoGenSecrecyPointClean {
+        group G = Ristretto255;
+        group H = Ristretto255;
+        role Alice { secret a = random(Scalar); knows Bob.B; }
+        role Bob { secret b = random(Scalar); public B = b * G; }
+        step s1 { Bob { let k = random(Scalar); let P = k * H; } Bob -> Alice: P; }
+        step s2 {
+            Alice {
+                let r = random(Scalar);
+                let key = a * B;
+                let C = key + r * (P - 2 * H);
+            }
+            reveal Alice -> Bob: C;
+        }
+        goal secrecy Alice.key;
+    }"#;
+    let r = attack_report(point_src);
+    assert!(
+        is_holds(only(&r)),
+        "multi-generator point secrecy must stay HOLDS, not derive P' = 2*G: {:?}",
+        only(&r)
+    );
+    assert!(!r.has_attack());
+}
+
+/// Advisory: an aborted sender's rebinding through a local temporary must keep
+/// the current step's type instead of falling back to a stale `env` binding.
+#[test]
+fn r6_advisory_aborted_sender_temp_rebind() {
+    let r = attack_report(
+        r#"protocol AbortedSenderTempRebind {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step s1 {
+                Prover {
+                    let m = random(Scalar);
+                    assert 0 == 1;
+                    let tmp = random(Scalar) * G;
+                    let m = tmp;
+                }
+                Prover -> Verifier: m;
+                Verifier { let n = m + G; }
+            }
+            verify Verifier { assert n == n; }
+            goal secrecy Prover.x;
+        }"#,
+    );
+    assert!(is_holds(only(&r)), "indirect rebinding must not fatal the run: {:?}", only(&r));
+}
