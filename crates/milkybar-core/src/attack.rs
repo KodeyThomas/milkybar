@@ -1,4 +1,6 @@
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::RistrettoPoint;
@@ -125,12 +127,51 @@ enum Ev {
 
 type Env = HashMap<String, Dual>;
 
+/// One work budget shared by every simulation and knowledge closure in a single
+/// `attack` call. Work is charged for allocations, pivot scans, eliminations
+/// and row normalisation so a protocol cannot multiply per-configuration work.
+#[derive(Clone)]
+struct WorkBudget {
+    remaining: Rc<Cell<usize>>,
+    unlimited: bool,
+}
+
+impl WorkBudget {
+    fn new(limit: usize) -> Self {
+        WorkBudget { remaining: Rc::new(Cell::new(limit)), unlimited: false }
+    }
+
+    #[cfg(test)]
+    fn unlimited() -> Self {
+        WorkBudget { remaining: Rc::new(Cell::new(0)), unlimited: true }
+    }
+
+    fn charge(&self, work: usize) -> bool {
+        if self.unlimited {
+            return true;
+        }
+        let left = self.remaining.get();
+        if work > left {
+            self.remaining.set(0);
+            false
+        } else {
+            self.remaining.set(left - work);
+            true
+        }
+    }
+
+    fn exhausted(&self) -> bool {
+        !self.unlimited && self.remaining.get() == 0
+    }
+}
+
 struct Ctx<'a, R: RngCore + CryptoRng> {
     rng: &'a mut R,
     atoms: Vec<Atom>,
     generators: BTreeSet<String>,
     label: String,
     program_oracle: bool,
+    budget: WorkBudget,
     /// Atoms standing for a delivered value the derivation search is solving
     /// for. They mark the unknowns in the verifier's acceptance condition.
     markers: BTreeSet<usize>,
@@ -426,21 +467,26 @@ struct Echelon {
     rows: Vec<(usize, Vec<Scalar>, Vec<Scalar>)>,
     nb: usize,
     track: bool,
-    ops_left: usize,
+    budget: WorkBudget,
     truncated: bool,
 }
 
 impl Echelon {
+    #[cfg(test)]
     fn new(nb: usize, track: bool) -> Self {
-        Echelon { rows: Vec::new(), nb, track, ops_left: usize::MAX, truncated: false }
+        Echelon { rows: Vec::new(), nb, track, budget: WorkBudget::unlimited(), truncated: false }
     }
 
-    fn new_bounded(nb: usize, track: bool, max_ops: usize) -> Self {
-        Echelon { rows: Vec::new(), nb, track, ops_left: max_ops, truncated: false }
+    fn new_with_budget(nb: usize, track: bool, budget: WorkBudget) -> Self {
+        Echelon { rows: Vec::new(), nb, track, budget, truncated: false }
     }
 
     fn insert(&mut self, mut v: Vec<Scalar>, b: usize) -> Option<Vec<Scalar>> {
         if self.truncated {
+            return None;
+        }
+        if self.track && !self.budget.charge(self.nb) {
+            self.truncated = true;
             return None;
         }
         let mut combo = if self.track {
@@ -450,19 +496,18 @@ impl Echelon {
         } else {
             Vec::new()
         };
-        let limited = self.ops_left != usize::MAX;
-        let mut ops_left = self.ops_left;
+        if !self.budget.charge(self.rows.len()) {
+            self.truncated = true;
+            return None;
+        }
+        let mut budget_ok = true;
         for (pivot, rv, rc) in &self.rows {
             let f = v[*pivot];
             if f != Scalar::ZERO {
-                if limited {
-                    let cost = v.len().saturating_add(combo.len());
-                    if cost > ops_left {
-                        self.ops_left = 0;
-                        self.truncated = true;
-                        return None;
-                    }
-                    ops_left -= cost;
+                let cost = v.len().saturating_add(combo.len());
+                if !self.budget.charge(cost) {
+                    budget_ok = false;
+                    break;
                 }
                 for i in 0..v.len() {
                     v[i] -= f * rv[i];
@@ -472,9 +517,17 @@ impl Echelon {
                 }
             }
         }
-        self.ops_left = ops_left;
+        if !budget_ok {
+            self.truncated = true;
+            return None;
+        }
         match v.iter().position(|x| *x != Scalar::ZERO) {
             Some(p) => {
+                let norm_cost = v.len().saturating_add(combo.len()).saturating_add(1);
+                if !self.budget.charge(norm_cost) {
+                    self.truncated = true;
+                    return None;
+                }
                 let inv = v[p].invert();
                 for x in v.iter_mut() {
                     *x *= inv;
@@ -493,10 +546,17 @@ impl Echelon {
     }
 
     fn solve(&self, mut t: Vec<Scalar>) -> Option<Vec<Scalar>> {
-        let mut coef = vec![Scalar::ZERO; if self.track { self.nb } else { 0 }];
+        let coef_len = if self.track { self.nb } else { 0 };
+        if !self.budget.charge(self.rows.len().saturating_add(coef_len)) {
+            return None;
+        }
+        let mut coef = vec![Scalar::ZERO; coef_len];
         for (pivot, rv, rc) in &self.rows {
             let f = t[*pivot];
             if f != Scalar::ZERO {
+                if !self.budget.charge(t.len().saturating_add(coef.len())) {
+                    return None;
+                }
                 for i in 0..t.len() {
                     t[i] -= f * rv[i];
                 }
@@ -517,19 +577,45 @@ struct Space {
 impl Space {
     #[cfg(test)]
     fn build(polys: &[Poly], track: bool) -> Space {
-        Space::build_bounded(polys, track, usize::MAX).0
+        Space::build_bounded(polys, track, WorkBudget::unlimited()).0
     }
 
-    fn build_bounded(polys: &[Poly], track: bool, max_ops: usize) -> (Space, bool) {
+    fn build_bounded(polys: &[Poly], track: bool, budget: WorkBudget) -> (Space, bool) {
+        let empty = |truncated| {
+            (
+                Space {
+                    echelon: Echelon::new_with_budget(polys.len(), track, budget.clone()),
+                    monos: HashMap::new(),
+                },
+                truncated,
+            )
+        };
+        if polys.is_empty() {
+            return (Space { echelon: Echelon::new_with_budget(0, track, budget), monos: HashMap::new() }, false);
+        }
+        let rows = polys.len();
+        let terms = polys.iter().map(|p| p.0.len()).fold(0usize, usize::saturating_add);
+        let max_rows = (MAX_KNOW_CELLS / terms.max(1)).max(1);
+        let keep = rows.min(max_rows);
+        let truncated_rows = keep < rows;
+        let kept = &polys[..keep];
+        let kept_terms = kept.iter().map(|p| p.0.len()).fold(0usize, usize::saturating_add);
+        if !budget.charge(kept_terms) {
+            return empty(true);
+        }
         let mut monos: HashMap<Mono, usize> = HashMap::new();
-        for p in polys {
+        for p in kept {
             for m in p.0.keys() {
                 let n = monos.len();
                 monos.entry(m.clone()).or_insert(n);
             }
         }
-        let mut echelon = Echelon::new_bounded(polys.len(), track, max_ops);
-        for (i, p) in polys.iter().enumerate() {
+        let cells = keep.saturating_mul(monos.len());
+        if cells > MAX_KNOW_CELLS || !budget.charge(cells) {
+            return empty(true);
+        }
+        let mut echelon = Echelon::new_with_budget(keep, track, budget);
+        for (i, p) in kept.iter().enumerate() {
             if echelon.truncated {
                 break;
             }
@@ -539,11 +625,14 @@ impl Space {
             }
             echelon.insert(v, i);
         }
-        let truncated = echelon.truncated;
+        let truncated = truncated_rows || echelon.truncated;
         (Space { echelon, monos }, truncated)
     }
 
     fn query(&self, p: &Poly) -> Option<Vec<Scalar>> {
+        if !self.echelon.budget.charge(self.monos.len()) {
+            return None;
+        }
         let mut v = vec![Scalar::ZERO; self.monos.len()];
         for (m, c) in &p.0 {
             match self.monos.get(m) {
@@ -573,30 +662,37 @@ struct Know<'a> {
     truncated: bool,
     /// Point-span construction hit its row/term budget.
     pt_truncated: std::cell::Cell<bool>,
+    budget: WorkBudget,
 }
 
 /// Bounds on the pairwise-product closure of the attacker's scalar knowledge.
 /// Reaching any one means the span is incomplete, so the caller must not
 /// report `HOLDS` on the strength of a failed derivation check.
-const MAX_PRODUCT_SINGLES: usize = 32;
+const MAX_PRODUCT_SINGLES: usize = 14;
 const MAX_PRODUCT_TERMS: usize = 400_000;
-const MAX_KNOW_ELIM_OPS: usize = 8_000_000;
+const MAX_KNOW_CELLS: usize = 500_000;
+const MAX_ATTACK_WORK: usize = 100_000_000;
 const MAX_SECRECY_EXTRA: usize = 512;
 
 /// Form the products `b_i * b_j` of the scalar basis until they get too
 /// expensive. Returns true when the closure was cut short.
-fn push_products(sc: &mut Vec<(String, Poly, Scalar)>, singles: usize, track: bool) -> bool {
-    let mut budget = MAX_PRODUCT_TERMS;
-    if singles > MAX_PRODUCT_SINGLES {
+fn push_products(
+    sc: &mut Vec<(String, Poly, Scalar)>,
+    singles: usize,
+    track: bool,
+    work: &WorkBudget,
+) -> bool {
+    let mut term_budget = MAX_PRODUCT_TERMS;
+    if singles.saturating_sub(1) > MAX_PRODUCT_SINGLES {
         return true;
     }
     for i in 1..singles {
         for j in i..singles {
             let cost = sc[i].1.0.len().max(1).saturating_mul(sc[j].1.0.len().max(1));
-            if cost > budget {
+            if cost > term_budget || !work.charge(cost) {
                 return true;
             }
-            budget -= cost;
+            term_budget -= cost;
             let p = sc[i].1.mul(&sc[j].1);
             let v = sc[i].2 * sc[j].2;
             let n = if track { format!("({})*({})", sc[i].0, sc[j].0) } else { String::new() };
@@ -607,7 +703,12 @@ fn push_products(sc: &mut Vec<(String, Poly, Scalar)>, singles: usize, track: bo
 }
 
 impl<'a> Know<'a> {
+    #[cfg(test)]
     fn new(atoms: &'a [Atom]) -> Self {
+        Self::new_with_budget(atoms, WorkBudget::unlimited())
+    }
+
+    fn new_with_budget(atoms: &'a [Atom], budget: WorkBudget) -> Self {
         let known = atoms.iter().enumerate().filter(|(_, a)| a.attacker).map(|(i, _)| i).collect();
         Know {
             atoms,
@@ -624,6 +725,7 @@ impl<'a> Know<'a> {
             names: Vec::new(),
             truncated: false,
             pt_truncated: std::cell::Cell::new(false),
+            budget,
         }
     }
 
@@ -675,6 +777,17 @@ impl<'a> Know<'a> {
     }
 
     fn rebuild(&mut self, track: bool) {
+        if self.budget.exhausted() {
+            self.truncated = true;
+            self.sc_space = Some(Space::build_bounded(&[], track, self.budget.clone()).0);
+            self.sc_vals.clear();
+            self.names.clear();
+            self.pt_space = Default::default();
+            self.pt_vals = Default::default();
+            self.pt_names = Default::default();
+            self.pt_inputs = (Vec::new(), 0, Vec::new(), track);
+            return;
+        }
         let mut sc: Vec<(String, Poly, Scalar)> = vec![("1".into(), Poly::constant(Scalar::ONE), Scalar::ONE)];
         for (n, p, v) in &self.scalars {
             let r = self.reduce(p);
@@ -683,7 +796,7 @@ impl<'a> Know<'a> {
             }
         }
         let singles = sc.len();
-        self.truncated |= push_products(&mut sc, singles, track);
+        self.truncated |= push_products(&mut sc, singles, track, &self.budget);
         let mut reduced_pts = Vec::new();
         for (n, p, v) in &self.points {
             let r = self.reduce(p);
@@ -692,7 +805,7 @@ impl<'a> Know<'a> {
             }
         }
         let polys: Vec<Poly> = sc.iter().map(|x| x.1.clone()).collect();
-        let (sc_space, space_cut) = Space::build_bounded(&polys, track, MAX_KNOW_ELIM_OPS);
+        let (sc_space, space_cut) = Space::build_bounded(&polys, track, self.budget.clone());
         self.truncated |= space_cut;
         self.sc_space = Some(sc_space);
         self.sc_vals = sc.iter().map(|x| x.2).collect();
@@ -706,44 +819,67 @@ impl<'a> Know<'a> {
     fn ensure_points(&self) -> &Space {
         const MAX_POINT_ROWS: usize = 20_000;
         self.pt_space.get_or_init(|| {
+            if self.budget.exhausted() {
+                self.pt_truncated.set(true);
+                return Space::build_bounded(&[], self.pt_inputs.3, self.budget.clone()).0;
+            }
             let (sc, singles, reduced_pts, track) = &self.pt_inputs;
             let mut pt: Vec<(String, Poly, RistrettoPoint)> =
                 vec![("G".into(), Poly::constant(Scalar::ONE), RISTRETTO_BASEPOINT_POINT)];
-            let mut budget = MAX_PRODUCT_TERMS;
+            let mut point_terms = 1usize;
+            let mut term_budget = MAX_PRODUCT_TERMS;
             let mut cut = false;
             for (n, p, v) in sc {
-                if pt.len() >= MAX_POINT_ROWS {
+                let t = p.0.len().max(1);
+                if pt.len() >= MAX_POINT_ROWS
+                    || point_terms.saturating_add(t) > MAX_KNOW_CELLS
+                    || !self.budget.charge(t)
+                {
                     cut = true;
                     break;
                 }
+                point_terms = point_terms.saturating_add(t);
                 pt.push((if *track { format!("{n}*G") } else { String::new() }, p.clone(), v * RISTRETTO_BASEPOINT_POINT));
             }
             if !cut {
                 'outer: for (pn, pp, pv) in reduced_pts {
-                    if pt.len() >= MAX_POINT_ROWS {
+                    let t = pp.0.len().max(1);
+                    if pt.len() >= MAX_POINT_ROWS
+                        || point_terms.saturating_add(t) > MAX_KNOW_CELLS
+                        || !self.budget.charge(t)
+                    {
                         cut = true;
                         break;
                     }
+                    point_terms = point_terms.saturating_add(t);
                     pt.push((pn.clone(), pp.clone(), *pv));
                     for (sn, sp, sv) in sc.iter().take(*singles).skip(1) {
                         let cost = sp.0.len().max(1).saturating_mul(pp.0.len().max(1));
-                        if cost > budget || pt.len() >= MAX_POINT_ROWS {
+                        if cost > term_budget
+                            || pt.len() >= MAX_POINT_ROWS
+                            || point_terms.saturating_add(cost) > MAX_KNOW_CELLS
+                            || !self.budget.charge(cost)
+                        {
                             cut = true;
                             break 'outer;
                         }
-                        budget -= cost;
+                        term_budget -= cost;
                         let n = if *track { format!("({sn})*({pn})") } else { String::new() };
-                        pt.push((n, sp.mul(pp), sv * pv));
+                        let poly = sp.mul(pp);
+                        point_terms = point_terms.saturating_add(poly.0.len().max(1));
+                        pt.push((n, poly, sv * pv));
                     }
                 }
             }
             if cut {
                 self.pt_truncated.set(true);
             }
-            let _ = self.pt_vals.set(pt.iter().map(|x| x.2).collect());
-            let _ = self.pt_names.set(pt.iter().map(|x| x.0.clone()).collect());
-            let polys: Vec<Poly> = pt.iter().map(|x| x.1.clone()).collect();
-            let (space, space_cut) = Space::build_bounded(&polys, *track, MAX_KNOW_ELIM_OPS);
+            let pt_vals: Vec<RistrettoPoint> = pt.iter().map(|x| x.2).collect();
+            let pt_names: Vec<String> = pt.iter().map(|x| x.0.clone()).collect();
+            let _ = self.pt_vals.set(pt_vals);
+            let _ = self.pt_names.set(pt_names);
+            let polys: Vec<Poly> = pt.into_iter().map(|(_, p, _)| p).collect();
+            let (space, space_cut) = Space::build_bounded(&polys, *track, self.budget.clone());
             if space_cut {
                 self.pt_truncated.set(true);
             }
@@ -752,7 +888,7 @@ impl<'a> Know<'a> {
     }
 
     fn is_truncated(&self) -> bool {
-        self.truncated || self.pt_truncated.get()
+        self.truncated || self.pt_truncated.get() || self.budget.exhausted()
     }
 
     fn derivable(&self, s: &Sym) -> bool {
@@ -1173,6 +1309,7 @@ fn derived_terms_allowed(proto: &Protocol) -> bool {
     proto.groups.len() <= 1
 }
 
+#[cfg(test)]
 fn simulate<'a, R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &'a mut R,
@@ -1181,12 +1318,33 @@ fn simulate<'a, R: RngCore + CryptoRng>(
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
 ) -> Result<RunData<'a, R>, String> {
+    simulate_with_budget(
+        proto,
+        rng,
+        sessions,
+        config,
+        rewind,
+        markers,
+        WorkBudget::unlimited(),
+    )
+}
+
+fn simulate_with_budget<'a, R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    rng: &'a mut R,
+    sessions: usize,
+    config: &[Opt],
+    rewind: Option<&str>,
+    markers: Option<&MarkerPlan>,
+    budget: WorkBudget,
+) -> Result<RunData<'a, R>, String> {
     let mut ctx = Ctx {
         rng,
         atoms: Vec::new(),
         generators: proto.groups.iter().map(|g| g.generator.name.clone()).collect(),
         label: String::new(),
         program_oracle: false,
+        budget,
         markers: BTreeSet::new(),
         marker_deps: BTreeSet::new(),
     };
@@ -2096,7 +2254,7 @@ fn constant_deriv(var: &str, point: bool, c: Scalar, gen_name: &str) -> Deriv {
 
 fn product_bounds() -> String {
     format!(
-        "{MAX_PRODUCT_SINGLES} basis rows, {MAX_PRODUCT_TERMS} product terms, {MAX_KNOW_ELIM_OPS} elimination operations"
+        "{MAX_PRODUCT_SINGLES} observed scalar rows, {MAX_PRODUCT_TERMS} product terms, {MAX_KNOW_CELLS} matrix cells, {MAX_ATTACK_WORK} shared work units"
     )
 }
 
@@ -2199,6 +2357,7 @@ fn build_basis(
     point: bool,
     base_poly: Option<Poly>,
     free_atoms: &BTreeSet<usize>,
+    budget: &WorkBudget,
 ) -> (Vec<Bench>, bool, bool, bool) {
     let mut total_items = 0usize;
     let mut usable: Vec<usize> = Vec::new();
@@ -2209,6 +2368,9 @@ fn build_basis(
                 usable.push(i);
             }
         }
+    }
+    if !budget.charge(usable.len()) {
+        return (Vec::new(), usable.len() != total_items, true, false);
     }
     let dependency_cut = usable.len() != total_items;
     let scalars: Vec<usize> = usable.iter().copied().filter(|i| !items[*i].is_point).collect();
@@ -2240,6 +2402,9 @@ fn build_basis(
             if b.len() >= MAX_DERIV_BASIS {
                 return (b, dependency_cut, true, true);
             }
+            if !budget.charge(items[p].poly.0.len().max(1)) {
+                return (b, dependency_cut, true, false);
+            }
             b.push(Bench { atom: DAtom::Item(items[p].path.clone()), poly: items[p].poly.clone() });
         }
         for &s in &scalars {
@@ -2249,11 +2414,17 @@ fn build_basis(
                 if product_cost > MAX_PRODUCT_TERMS {
                     return (b, dependency_cut, true, false);
                 }
+                if !budget.charge(cost) {
+                    return (b, dependency_cut, true, false);
+                }
                 let Some(poly) = poly_mul_bounded(&items[s].poly, &items[p].poly) else {
                     return (b, dependency_cut, true, true);
                 };
                 if b.len() >= MAX_DERIV_BASIS {
                     return (b, dependency_cut, true, true);
+                }
+                if !budget.charge(poly.0.len().max(1)) {
+                    return (b, dependency_cut, true, false);
                 }
                 b.push(Bench {
                     atom: DAtom::Mul(
@@ -2271,6 +2442,9 @@ fn build_basis(
             if b.len() >= MAX_DERIV_BASIS {
                 return (b, dependency_cut, true, true);
             }
+            if !budget.charge(cost) {
+                return (b, dependency_cut, true, false);
+            }
             b.push(Bench {
                 atom: DAtom::Mul(Box::new(DAtom::Item(items[s].path.clone())), Box::new(DAtom::Gen)),
                 poly: items[s].poly.clone(),
@@ -2284,15 +2458,25 @@ fn build_basis(
                 if product_cost > MAX_PRODUCT_TERMS {
                     return (b, dependency_cut, true, false);
                 }
+                if !budget.charge(cost) {
+                    return (b, dependency_cut, true, false);
+                }
                 let Some(prod) = poly_mul_bounded(&items[ix].poly, &items[iy].poly) else {
                     return (b, dependency_cut, true, true);
                 };
                 for &p in &points {
+                    let triple_cost = prod.0.len().max(1).saturating_mul(items[p].poly.0.len().max(1));
+                    if !budget.charge(triple_cost) {
+                        return (b, dependency_cut, true, false);
+                    }
                     let Some(poly) = poly_mul_bounded(&prod, &items[p].poly) else {
                         return (b, dependency_cut, true, true);
                     };
                     if b.len() >= MAX_DERIV_BASIS {
                         return (b, dependency_cut, true, true);
+                    }
+                    if !budget.charge(poly.0.len().max(1)) {
+                        return (b, dependency_cut, true, false);
                     }
                     b.push(Bench {
                         atom: DAtom::Mul(
@@ -2307,6 +2491,9 @@ fn build_basis(
                 }
                 if b.len() >= MAX_DERIV_BASIS {
                     return (b, dependency_cut, true, true);
+                }
+                if !budget.charge(prod.0.len().max(1)) {
+                    return (b, dependency_cut, true, false);
                 }
                 b.push(Bench {
                     atom: DAtom::Mul(
@@ -2333,6 +2520,9 @@ fn build_basis(
             if b.len() >= MAX_DERIV_BASIS {
                 return (b, dependency_cut, true, true);
             }
+            if !budget.charge(items[s].poly.0.len().max(1)) {
+                return (b, dependency_cut, true, false);
+            }
             b.push(Bench { atom: DAtom::Item(items[s].path.clone()), poly: items[s].poly.clone() });
         }
         for x in 0..scalars.len() {
@@ -2343,11 +2533,17 @@ fn build_basis(
                 if product_cost > MAX_PRODUCT_TERMS {
                     return (b, dependency_cut, true, false);
                 }
+                if !budget.charge(cost) {
+                    return (b, dependency_cut, true, false);
+                }
                 let Some(poly) = poly_mul_bounded(&items[ix].poly, &items[iy].poly) else {
                     return (b, dependency_cut, true, true);
                 };
                 if b.len() >= MAX_DERIV_BASIS {
                     return (b, dependency_cut, true, true);
+                }
+                if !budget.charge(poly.0.len().max(1)) {
+                    return (b, dependency_cut, true, false);
                 }
                 b.push(Bench {
                     atom: DAtom::Mul(
@@ -2362,6 +2558,9 @@ fn build_basis(
     if let Some(h) = base_poly {
         if b.len() >= MAX_DERIV_BASIS {
             return (b, dependency_cut, true, true);
+        }
+        if !budget.charge(h.0.len().max(1)) {
+            return (b, dependency_cut, true, false);
         }
         b.push(Bench { atom: DAtom::Base, poly: h });
     }
@@ -2723,6 +2922,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     on: &[String],
     injective: bool,
     target: usize,
+    budget: WorkBudget,
 ) -> DerivOutcome {
     if !derived_terms_allowed(proto) {
         return DerivOutcome::Stopped(
@@ -2731,7 +2931,15 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     }
     let plan = MarkerPlan { session: target, role: verifier.to_string() };
     let honest_config: Vec<Opt> = (0..sessions * send_slots(proto).len()).map(|_| Opt::Honest).collect();
-    let probe = match simulate(proto, rng, sessions, &honest_config, None, Some(&plan)) {
+    let probe = match simulate_with_budget(
+        proto,
+        rng,
+        sessions,
+        &honest_config,
+        None,
+        Some(&plan),
+        budget.clone(),
+    ) {
         Ok(r) => r,
         Err(_) => return DerivOutcome::Stopped("the session could not be replayed".into()),
     };
@@ -2980,7 +3188,12 @@ fn derive_for_session<R: RngCore + CryptoRng>(
             Some(honest[u].clone())
         };
         let (b, dependency_cut, budget_cut, too_big) =
-            build_basis(&items, slot.slot, slot.is_point, base_poly, &free_atoms);
+            build_basis(&items, slot.slot, slot.is_point, base_poly, &free_atoms, &budget);
+        if budget.exhausted() {
+            return DerivOutcome::BudgetCut(
+                "the shared work budget was exhausted building the attacker's span".into(),
+            );
+        }
         if dependency_cut {
             set_non_budget(
                 &mut restricted,
@@ -3048,6 +3261,9 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     if est_ops > MAX_DERIV_ELIM_OPS || nvars.saturating_mul(dim) > 2_000_000 {
         return DerivOutcome::BudgetCut("the linear system exceeds the elimination budget".into());
     }
+    if !budget.charge(nvars.saturating_mul(dim)) {
+        return DerivOutcome::BudgetCut("the shared work budget was exhausted solving the system".into());
+    }
     let mut columns: Vec<Vec<Scalar>> = vec![vec![Scalar::ZERO; dim]; nvars];
     for ai in 0..asserts.len() {
         for u in 0..ucount {
@@ -3080,15 +3296,21 @@ fn derive_for_session<R: RngCore + CryptoRng>(
 
     // The full solution set is one particular point plus the null space, which
     // elimination hands back as a certificate whenever a column is dependent.
-    let mut ech = Echelon::new(nvars, true);
+    let mut ech = Echelon::new_with_budget(nvars, true, budget.clone());
     let mut null: Vec<Vec<Scalar>> = Vec::new();
     for (v, col) in columns.iter().enumerate() {
         if let Some(cert) = ech.insert(col.clone(), v) {
             null.push(cert);
         }
     }
+    if ech.truncated {
+        return DerivOutcome::BudgetCut("the linear system exceeds the shared work budget".into());
+    }
     let inhomogeneous = target_vec.iter().any(|x| *x != Scalar::ZERO);
     let particular = if inhomogeneous { ech.solve(target_vec) } else { Some(vec![Scalar::ZERO; nvars]) };
+    if particular.is_none() && budget.exhausted() {
+        return DerivOutcome::BudgetCut("the shared work budget was exhausted solving the system".into());
+    }
     let Some(particular) = particular else {
         // No choice in the candidate space makes the asserts hold.
         return no_attack_outcome(restricted);
@@ -3279,7 +3501,15 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         if changed.is_empty() {
             continue;
         }
-        let run = match simulate(proto, rng, sessions, &config, None, None) {
+        let run = match simulate_with_budget(
+            proto,
+            rng,
+            sessions,
+            &config,
+            None,
+            None,
+            budget.clone(),
+        ) {
             Ok(r) => r,
             Err(_) => {
                 concrete_failures += 1;
@@ -3465,7 +3695,7 @@ fn build_knowledge<'a, R: RngCore + CryptoRng>(
     run: &'a RunData<'_, R>,
     spec: &KnowledgeSpec<'_>,
 ) -> Know<'a> {
-    let mut k = Know::new(&run.ctx.atoms);
+    let mut k = Know::new_with_budget(&run.ctx.atoms, run.ctx.budget.clone());
     for w in &run.wires {
         k.add(&w.var, &w.sent);
         k.add(&w.var, &w.delivered);
@@ -3688,6 +3918,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
+    let work = WorkBudget::new(MAX_ATTACK_WORK);
     let mut settings = Settings { sessions: 1, passive: false, corrupt: BTreeSet::new(), leaks: Vec::new() };
     if let Some(t) = &proto.threat {
         for (r, n) in &t.sessions {
@@ -3782,7 +4013,15 @@ pub fn attack<R: RngCore + CryptoRng>(
 
     // validate goal variables against an honest baseline run
     {
-        let base = match simulate(proto, rng, settings.sessions, &[], None, None) {
+        let base = match simulate_with_budget(
+            proto,
+            rng,
+            settings.sessions,
+            &[],
+            None,
+            None,
+            work.clone(),
+        ) {
             Ok(run) => run,
             Err(m) => {
                 let msg = if let Some(b) = shadowed_generator_binding(proto) {
@@ -3876,7 +4115,15 @@ pub fn attack<R: RngCore + CryptoRng>(
                 }
             }
         }
-        let run = simulate(proto, rng, settings.sessions, &config, None, None)
+        let run = simulate_with_budget(
+            proto,
+            rng,
+            settings.sessions,
+            &config,
+            None,
+            None,
+            work.clone(),
+        )
             .map_err(|m| Diagnostic::error(m, proto.span))?;
         menu_explored += 1;
         for (i, g) in proto.goals.iter().enumerate() {
@@ -3922,7 +4169,15 @@ pub fn attack<R: RngCore + CryptoRng>(
     if !settings.passive && derived_terms_allowed(proto) && pending_secrecy(&results) {
         let constants = secrecy_constants(proto);
         let honest_config = vec![Opt::Honest; total_slots];
-        if let Ok(honest) = simulate(proto, rng, settings.sessions, &honest_config, None, None) {
+        if let Ok(honest) = simulate_with_budget(
+            proto,
+            rng,
+            settings.sessions,
+            &honest_config,
+            None,
+            None,
+            work.clone(),
+        ) {
             let slot_info: Vec<(usize, String, bool)> = honest
                 .wires
                 .iter()
@@ -3946,7 +4201,15 @@ pub fn attack<R: RngCore + CryptoRng>(
                     let d = constant_deriv(&var, is_point, *c, &gen_name);
                     let mut config = vec![Opt::Honest; total_slots];
                     config[k] = Opt::Derived(d.clone());
-                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                    let Ok(run) = simulate_with_budget(
+                        proto,
+                        rng,
+                        settings.sessions,
+                        &config,
+                        None,
+                        None,
+                        work.clone(),
+                    ) else {
                         continue;
                     };
                     secrecy_extra += 1;
@@ -4002,7 +4265,7 @@ pub fn attack<R: RngCore + CryptoRng>(
         for target in 0..settings.sessions {
             match derive_for_session(
                 proto, rng, settings.sessions, &spec, &verifier.name, &peer.name, &names, *injective,
-                target,
+                target, work.clone(),
             ) {
                 DerivOutcome::Found(deliveries, text) => {
                     let mut config = vec![Opt::Honest; total_slots];
@@ -4011,7 +4274,15 @@ pub fn attack<R: RngCore + CryptoRng>(
                             config[k] = opt;
                         }
                     }
-                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                    let Ok(run) = simulate_with_budget(
+                        proto,
+                        rng,
+                        settings.sessions,
+                        &config,
+                        None,
+                        None,
+                        work.clone(),
+                    ) else {
                         if matches!(state, DerivState::Tried) {
                             state = DerivState::Stopped(
                                 "a derived delivery could not be replayed on the final run".into(),
@@ -4100,8 +4371,16 @@ pub fn attack<R: RngCore + CryptoRng>(
         let config: Vec<Opt> = (0..2 * nslots)
             .map(|k| if k >= nslots && slots[k - nslots].1 == owner.name { Opt::Chosen } else { Opt::Honest })
             .collect();
-        let run = simulate(proto, rng, 2, &config, Some(&owner.name), None)
-            .map_err(|m| Diagnostic::error(m, proto.span))?;
+        let run = simulate_with_budget(
+            proto,
+            rng,
+            2,
+            &config,
+            Some(&owner.name),
+            None,
+            work.clone(),
+        )
+        .map_err(|m| Diagnostic::error(m, proto.span))?;
         if !run.accepted[0].contains(&verifier.name) {
             results[i] = Some(Verdict::Unknown(format!(
                 "the honest run is not accepted by {}; nothing to extract from",
@@ -4156,7 +4435,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     for (i, cut) in product_cut.iter().enumerate() {
         if *cut {
             notes.push(format!(
-                "the attacker's scalar product closure hit its budget ({}); `{}` is reported UNKNOWN rather than HOLDS unless an attack was already confirmed",
+                "the attacker's scalar product closure hit its budget ({}); `{}` is reported UNKNOWN rather than deciding the goal while its product closure is incomplete",
                 product_bounds(),
                 describe(&proto.goals[i])
             ));
@@ -4513,7 +4792,7 @@ mod tests {
             sc.push((format!("s{i}"), Poly::atom(i + 1), Scalar::ONE));
         }
         let singles = sc.len();
-        assert!(!push_products(&mut sc, singles, false), "a small closure is complete");
+        assert!(!push_products(&mut sc, singles, false, &WorkBudget::unlimited()), "a small closure is complete");
         assert!(sc.len() > singles, "and it does add products");
 
         let mut sc = vec![("1".to_string(), Poly::constant(Scalar::ONE), Scalar::ONE)];
@@ -4521,7 +4800,7 @@ mod tests {
             sc.push((format!("s{i}"), Poly::atom(i + 1), Scalar::ONE));
         }
         let singles = sc.len();
-        assert!(push_products(&mut sc, singles, false), "an oversized closure must say so");
+        assert!(push_products(&mut sc, singles, false, &WorkBudget::unlimited()), "an oversized closure must say so");
     }
 
     #[test]

@@ -2171,3 +2171,151 @@ fn r7_b2_dense_closure_degrades_to_unknown() {
     );
     assert!(elapsed.as_secs() < 5, "dense closure must not hang: elapsed {elapsed:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Round-8 review regressions (R8-B1/R8-B2 shared work budget, matrix caps)
+// ---------------------------------------------------------------------------
+
+/// R8-B1: a disjoint dense closure and a huge matrix must be bounded by the
+/// restored row cap and pre-allocation cell cap, finishing quickly as UNKNOWN.
+#[test]
+fn r8_b1_disjoint_and_matrix_caps_are_bounded() {
+    let mut src = String::from(
+        "protocol Disjoint31x20 { group G = Ristretto255; role Alice { secret x = random(Scalar);",
+    );
+    for i in 0..620 {
+        src.push_str(&format!(" let r{i} = random(Scalar);"));
+    }
+    for i in 0..31 {
+        let terms: Vec<String> = (0..20).map(|j| format!("r{}", i * 20 + j)).collect();
+        src.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
+    }
+    src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
+    let proto = crate::parser::parse_str(&src).expect("parse");
+    let start = std::time::Instant::now();
+    let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+    let elapsed = start.elapsed();
+    assert!(r.exhaustive);
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "a capped disjoint closure must degrade to UNKNOWN, never HOLDS: {:?}",
+        only(&r)
+    );
+    assert!(
+        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        "the closure cut must be noted: {:?}",
+        r.notes
+    );
+    assert!(elapsed.as_secs() < 3, "disjoint dense closure must not hang: elapsed {elapsed:?}");
+
+    let mut polys = Vec::new();
+    let mut id = 0usize;
+    for _ in 0..200 {
+        let mut p = Poly::default();
+        for _ in 0..100 {
+            p = p.add(&Poly::atom(id));
+            id += 1;
+        }
+        polys.push(p);
+    }
+    let (space, cut) = Space::build_bounded(&polys, false, WorkBudget::unlimited());
+    assert!(cut, "a matrix above MAX_KNOW_CELLS must be truncated before allocation");
+    assert!(
+        space.echelon.rows.len().saturating_mul(space.monos.len()) <= MAX_KNOW_CELLS,
+        "bounded matrix must stay within MAX_KNOW_CELLS"
+    );
+}
+
+/// R8-B2: dense active protocols with Point wires must consume the one shared
+/// work budget and finish quickly instead of timing out per configuration.
+#[test]
+fn r8_b2_dense_active_point_closures_are_bounded() {
+    let mut src = String::from(
+        "protocol Dense31x8Pts1 { group G = Ristretto255; role Alice { secret x = random(Scalar);",
+    );
+    for i in 0..31 {
+        src.push_str(&format!(" let r{i} = random(Scalar);"));
+    }
+    for i in 0..31 {
+        let terms: Vec<String> =
+            (0..8).map(|j| format!("{} * r{}", j + 1, (i + j) % 31)).collect();
+        src.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
+    }
+    src.push_str(
+        " } role Bob {} step s1 { Alice { let a0 = random(Scalar); let P0 = a0 * G; } \
+         Alice -> Bob: P0; } threat { network active; } goal secrecy Alice.x; }",
+    );
+    let proto = crate::parser::parse_str(&src).expect("parse");
+    let start = std::time::Instant::now();
+    let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+    let elapsed = start.elapsed();
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "capped dense active closure must be UNKNOWN: {:?}",
+        only(&r)
+    );
+    assert!(elapsed.as_secs() < 3, "dense active point closure must be bounded: elapsed {elapsed:?}");
+
+    let mut multi = String::from(
+        "protocol Dense31x4Pts4 { group G = Ristretto255; role Alice { secret x = random(Scalar);",
+    );
+    for i in 0..31 {
+        multi.push_str(&format!(" let r{i} = random(Scalar);"));
+    }
+    for i in 0..31 {
+        let terms: Vec<String> =
+            (0..4).map(|j| format!("{} * r{}", j + 1, (i + j) % 31)).collect();
+        multi.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
+    }
+    multi.push_str(
+        " } role Bob {} step s1 { Alice { let a0 = random(Scalar); let P0 = a0 * G; \
+         let a1 = random(Scalar); let P1 = a1 * G; \
+         let a2 = random(Scalar); let P2 = a2 * G; \
+         let a3 = random(Scalar); let P3 = a3 * G; } \
+         Alice -> Bob: P0, P1, P2, P3; } threat { network active; } goal secrecy Alice.x; }",
+    );
+    let proto = crate::parser::parse_str(&multi).expect("parse");
+    let start = std::time::Instant::now();
+    let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+    let elapsed = start.elapsed();
+    assert!(matches!(only(&r), Verdict::Unknown(_)), "{:?}", only(&r));
+    assert!(
+        elapsed.as_secs() < 5,
+        "dense active multi-point closure must be bounded: elapsed {elapsed:?}"
+    );
+}
+
+/// R8-B1: adding a Point wire to a disjoint dense closure must not multiply the
+/// uncharged work across menu and constant-delivery configurations.
+#[test]
+fn r8_b1_active_disjoint_point_wires_are_bounded() {
+    let mut src = String::from(
+        "protocol Disjoint20x20Pts1 { group G = Ristretto255; role Alice { secret x = random(Scalar);",
+    );
+    for i in 0..400 {
+        src.push_str(&format!(" let r{i} = random(Scalar);"));
+    }
+    for i in 0..20 {
+        let terms: Vec<String> = (0..20).map(|j| format!("r{}", i * 20 + j)).collect();
+        src.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
+    }
+    src.push_str(
+        " } role Bob {} step s1 { Alice { let a0 = random(Scalar); let P0 = a0 * G; } \
+         Alice -> Bob: P0; } threat { network active; } goal secrecy Alice.x; }",
+    );
+    let proto = crate::parser::parse_str(&src).expect("parse");
+    let start = std::time::Instant::now();
+    let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+    let elapsed = start.elapsed();
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "active disjoint point closure must degrade to UNKNOWN: {:?}",
+        only(&r)
+    );
+    assert!(
+        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        "the closure cut must be noted: {:?}",
+        r.notes
+    );
+    assert!(elapsed.as_secs() < 3, "active disjoint closure must be bounded: elapsed {elapsed:?}");
+}

@@ -775,6 +775,7 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
         generators: BTreeSet::new(),
         label: "probe".to_string(),
         program_oracle: false,
+        budget: WorkBudget::unlimited(),
         markers: BTreeSet::new(),
         marker_deps: BTreeSet::new(),
     };
@@ -966,9 +967,10 @@ fn every_derivation_confirms_against_the_concrete_values() {
     assert!(derivations > 20, "the generator must produce derivations to confirm (got {derivations})");
 }
 
-/// The product closure is bounded by a product budget rather than by a count of
-/// single rows, so a target that is only reachable as a product of two observed
-/// values stays derivable in a long transcript.
+/// The product closure is bounded by a row cap (14 observed scalar rows) and a
+/// product term budget, so a target that is only reachable as a product of two
+/// observed values stays derivable in a long transcript with fourteen
+/// observations.
 ///
 /// Two observed masked products u = a*x and v = b*x, plus twelve unrelated
 /// observations: `a*b*x^2` must be derivable.
@@ -1001,4 +1003,39 @@ fn quadratic_derivations_survive_a_long_transcript() {
     know.close();
 
     assert!(know.derivable(&Sym::Scalar(target)), "a*b*x^2 is a product of two observed values");
+}
+
+/// R8-B1/R8-B2: a point closure with many points and the full fourteen-row
+/// product closure must cap its matrix dimensions before allocating, and mark
+/// the knowledge truncated rather than building a dense point matrix.
+#[test]
+fn r8_b1_point_span_is_cell_capped_before_dense_allocation() {
+    let mut rng = SeededRng::new(0xD3_D80);
+    let mut atoms = Vec::new();
+    let scalars: Vec<usize> = (0..14)
+        .map(|i| scalar_atom(&mut atoms, &format!("s{i}"), rng.scalar(), false))
+        .collect();
+    let points: Vec<usize> = (0..80)
+        .map(|i| scalar_atom(&mut atoms, &format!("p{i}"), rng.scalar(), false))
+        .collect();
+    let hidden = scalar_atom(&mut atoms, "hidden", rng.scalar(), false);
+    let mut know = Know::new_with_budget(&atoms, WorkBudget::unlimited());
+    for (i, id) in scalars.iter().enumerate() {
+        know.add(&format!("m{i}"), &scalar_dual(&atoms, Poly::atom(*id)));
+    }
+    for (i, id) in points.iter().enumerate() {
+        know.add(&format!("P{i}"), &point_dual(&atoms, Poly::atom(*id)));
+    }
+    know.close();
+    assert!(
+        !know.derivable(&Sym::Point(Poly::atom(hidden))),
+        "the hidden point is not in the observed point span"
+    );
+    assert!(know.is_truncated(), "the point matrix cap must mark the closure truncated");
+    assert!(know.pt_truncated.get(), "the point closure itself was cut");
+    let space = know.pt_space.get().expect("point space was built");
+    assert!(
+        space.echelon.rows.len().saturating_mul(space.monos.len()) <= MAX_KNOW_CELLS,
+        "the point matrix must not exceed MAX_KNOW_CELLS"
+    );
 }

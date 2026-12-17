@@ -109,9 +109,14 @@ Read these before you trust a result.
   printed under it: sessions, attacker strategies, configurations tried. Where a
   best-effort derivation search ran, the bounds add exactly `plus a best-effort
   (non-exhaustive) derivation search for linear acceptance conditions`; a miss is
-  never evidence of absence and never itself produces `HOLDS`. If a budget cuts
-  the menu search, the secrecy constant-delivery pass, or the scalar product
-  closure short for a goal, that goal is `UNKNOWN`, never `HOLDS`.
+  never evidence of absence and never itself produces `HOLDS`. One shared
+  per-attack work budget is charged for every elimination, normalisation and
+  allocation across simulations and knowledge closures, and the product closure
+  is bounded by a 14-observation row cap, a 400,000 product-term cap and a
+  500,000 matrix-cell cap (matrix dimensions are capped before allocation). If
+  the shared budget or a cap cuts the menu search, the secrecy constant-delivery
+  pass, or the scalar product closure short for a goal, that goal is `UNKNOWN`,
+  never `HOLDS`, with a note naming the bound.
 - The model is a generic group plus a random oracle. It cannot find attacks that
   break SHA-256 or discrete log.
 - The derivation search is an applicability-gated best-effort attack finder, not
