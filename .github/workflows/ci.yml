@@ -59,6 +59,17 @@ jobs:
       - run: scripts/check-examples.sh
       - run: scripts/check-lang-examples.sh
 
+  conformance:
+    name: conformance vectors and oracles
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: conformance -> target
+      - run: scripts/check-conformance.sh
+
   docs:
     name: docs site and truthfulness
     runs-on: ubuntu-latest
