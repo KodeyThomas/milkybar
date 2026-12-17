@@ -5,11 +5,12 @@ verdict, and not a VM gas schedule. It records what real library code costs on
 the reference interpreter and which parts of `lang-subset-1` made that code
 awkward to write, as input to the precompile decision.
 
-Everything here is evidence over the sampled suite in
-`conformance/vectors/` (tier A+B as defined in
-[`conformance-tiers.md`](conformance-tiers.md)) and over single-operation
-probes on one machine. Nothing here proves a library body, and no number here
-is a bound on a compiled backend.
+Everything here is evidence over the four generated differential suites in
+`conformance/vectors/generated/` and over single-operation probes on one
+machine. That is **partial coverage of
+[`conformance-tiers.md`](conformance-tiers.md)**: it is neither tier A nor
+tier B completion, and §2.1 states exactly what is missing. Nothing here
+proves a library body, and no number here is a bound on a compiled backend.
 
 ## 1. What was built
 
@@ -41,20 +42,70 @@ Run on 2026-12-17 with `target/release/milkybar` (Apple M5 Pro, arm64, macOS
 | `secp256k1_arith` | 115 | 115 passed, 0 failed | 33,246,949 | `7ff3c4cc41fc` |
 | `ed25519_arith` | 109 | 109 passed, 0 failed | 87,092,056 | `2c279748696a` |
 
-496 vectors, 0 mismatches, 0 aborted, wall clock about 12 s (suites run
+496 vectors, 0 mismatches, 0 aborted, wall clock about 4.5 s (suites run
 concurrently). The runner prints the manifest hash
-(`569ab91f5849b8b553a722c4e58570973bcab662b4eaf2ae49760cc5b0b7ca56`) and a
-library content hash for the record, per §4.1 of the tiers document.
+(`569ab91f5849b8b553a722c4e58570973bcab662b4eaf2ae49760cc5b0b7ca56`), a
+library content hash, and an explicit coverage label (`coverage=partial
+tier_a=incomplete tier_b=incomplete`), so a result record cannot be mistaken
+for the tier A+B record of §4.1.
 
 Non-vacuity was checked by flipping one expected value in each suite
 (`LANG_LIBS_TAMPER=<suite>#<index>`): the run reports exactly that vector as
 failed and exits 1. A library that always returned "invalid" fails the positive
 vectors; one that ignored canonicality fails the `ERR` vectors.
 
-Coverage of the merged vectors is complete for the four suites named above.
-The signature suites (`secp256k1_sign.vec`, `ed25519_sign.vec`) are not run:
-no signature scheme is implemented, and this slice was scoped to field and
-group arithmetic.
+### 2.1 What this run covers, and what it does not
+
+**Covered:** the four generated differential suites named above, every vector
+in them, and the libraries' own self-tests. Within those:
+
+- Keccak-f[1600] permutations on the zero, all-ones and pattern states plus 61
+  generated states; SHA3-256, Keccak-256 and SHAKE256 tested as distinct
+  domain-separated functions; message lengths that bracket the 136-byte rate
+  (0, 1, 135, 136, 137, 271, 272, 273, 511, 512, 1024) and SHAKE output lengths
+  from 0 to 512.
+- Field and scalar arithmetic at zero, one, `p-1`/`n-1`, `p`/`n` (rejected),
+  random values, and `2^64`/`2^128`/`2^192`/`2^255` limb boundaries through the
+  Montgomery differential self-tests.
+- Group operations on the generator, its multiples, the identity,
+  cancellation (`P + (-P)`), doubling and random points; generator order
+  (`n*G = identity`, `(n-1)*G = -G`, `L*B = identity`, `(L-1)*B = -B`); the
+  scalar-addition law `(a+b)G = aG + bG`; canonical scalar range; encode/decode
+  round-trips; and canonical decode rejecting wrong lengths, out-of-field and
+  off-curve coordinates, hybrid prefixes, non-canonical encodings and the
+  negative-zero encodings.
+- Non-vacuity (one tampered expected value per suite must fail), counts,
+  content hashes and the manifest hash in the printed record.
+
+**Not covered — tier A obligations:**
+
+- Hash determinism (repeated calls on the same input agree) is not a declared
+  test.
+- Group associativity and the scalar-composition law `a(bP) = (ab)P` are not
+  tested; commutativity is only exercised incidentally by the vector pairs.
+- Ed25519 torsion/subgroup obligations for cofactor `h = 8`: `gcd(q,h)` and
+  `q*decode(b)` torsion-free checks are not run. Small-order points are
+  accepted by `decode` by design, and the strict verification policy that
+  consumes them is not implemented here.
+- Recorded seeds and a per-test resource profile are not printed (the seeds
+  live in the generated files' headers; fuel is printed per suite).
+
+**Not covered — tier B:**
+
+- All pinned public suites: NIST CAVP SHA3-256 and SHAKE256 ShortMsg/LongMsg,
+  the XKCP Keccak-f[1600] examples, the Keccak team `ShortMsgKAT_256`, the
+  Wycheproof ECDSA/ECDH suites, BIP-340 and RFC 8032 §7.1, and Wycheproof
+  Ed25519.
+- The two signature generated suites (`secp256k1_sign.vec`,
+  `ed25519_sign.vec`): no signature scheme is implemented, and this slice was
+  scoped to field and group arithmetic.
+- Manifest re-verification: the runner prints the manifest hash but does not
+  re-hash every vector file; `scripts/check-conformance.sh` owns that check.
+
+Full tier B remains the project target for hashes and curves. Meeting it needs
+a signature implementation (or an explicit decision to scope signatures out)
+and adapters for the pinned public suites; this document does not attempt that
+and does not claim it.
 
 ## 3. Per-operation cost
 

@@ -2,7 +2,11 @@
 
 Real library code in the implementation subset (`design/lang-subset.md`,
 `lang-subset-1`), built on the two programs in `examples/lang/` and checked
-against the merged conformance vectors under `conformance/vectors/`.
+against the generated conformance vectors under
+`conformance/vectors/generated/`. That check is **partial coverage** of
+`design/conformance-tiers.md`: the pinned public suites, the signature suites
+and several tier A group/hash law obligations are not run. What is and is not
+covered is listed in `design/lang-library-costs.md` §2.1.
 
 These files are libraries, not protocol files and not examples. The subset has
 no modules or imports, so a consumer includes one of these files verbatim at
@@ -15,8 +19,9 @@ the top of its own program; the conformance runner does exactly that.
 | `ed25519.mb` | field and scalar arithmetic, extended-coordinate Edwards arithmetic, RFC 8032 encode/decode with the strict rules |
 
 Every file also has self-tests that run standalone, so
-`milkybar lang run lib/lang/secp256k1.mb` is a quick smoke test. The full
-conformance run is `scripts/check-lang-libs.sh`.
+`milkybar lang run lib/lang/secp256k1.mb` is a quick smoke test. The vector
+run is `scripts/check-lang-libs.sh`; it is the whole of the checking done here,
+not a tier A+B gate.
 
 ## Interface
 
@@ -129,8 +134,9 @@ asserts the library reports `ok == false`; a positive vector asserts both
 "invalid" fails as loudly as one that returns a wrong number.
 
 The runner prints per suite `vectors / passed / failed / aborted / sha256 /
-policy / fuel` and a final record line with the manifest hash and a library
-content hash. `LANG_LIBS_TAMPER=<suite>#<index>` flips one expected value and
+policy / fuel`, a final record line with the manifest hash, a library content
+hash and an explicit `coverage=partial tier_a=incomplete tier_b=incomplete`
+label, and the list of suites and obligations it did not run. `LANG_LIBS_TAMPER=<suite>#<index>` flips one expected value and
 the run must fail; that is how the harness is shown not to be vacuous.
 
 The current vectors fit the interpreter's defaults (the heaviest is 7.45M fuel

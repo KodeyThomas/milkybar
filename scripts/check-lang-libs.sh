@@ -206,7 +206,13 @@ wall=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
 manifest_sha=$(hash_file conformance/vectors/MANIFEST.sha256)
 library_sha=$(cat lib/lang/keccak.mb lib/lang/secp256k1.mb lib/lang/ed25519.mb | hash_stdin)
 echo "lang-libs: suites=${#suites[@]} vectors=$total_vectors mismatches=$mismatches aborted=$aborted"
-echo "lang-libs: record tier=A+B manifest_sha256=$manifest_sha library_hash=$library_sha vectors=$total_vectors mismatches=$mismatches aborted=$aborted"
+# Coverage label: this run exercises the four generated differential suites and
+# the libraries' self-tests only. It is not tier A or tier B completion
+# (design/conformance-tiers.md): the pinned public suites, the signature suites
+# and the tier A group/hash law obligations are not run here.
+echo "lang-libs: record coverage=partial tier_a=incomplete tier_b=incomplete suites=generated-vector-suites manifest_sha256=$manifest_sha library_hash=$library_sha vectors=$total_vectors mismatches=$mismatches aborted=$aborted"
+echo "lang-libs: not-run tier_b-public-suites=nist-cavp-sha3-256,nist-cavp-shake256,xkcp-keccak-f,keccak-shortmsgkat-256,wycheproof-ecdsa,wycheproof-ecdh,bip340,rfc8032-ed25519,wycheproof-ed25519"
+echo "lang-libs: not-run tier_b-signature-suites=secp256k1_sign,ed25519_sign tier_a-laws=hash-determinism,group-associativity,scalar-composition-a(bP)=(ab)P,ed25519-torsion-q*decode(b)-and-gcd(q,h)"
 echo "lang-libs: wall clock ${wall}s (fuel/mem budget per test: $fuel / $mem B)"
 
 if [ "$mismatches" -ne 0 ] || [ "$aborted" -ne 0 ] || [ "$tool_failures" -ne 0 ]; then

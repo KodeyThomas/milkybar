@@ -60,7 +60,7 @@ jobs:
       - run: scripts/check-lang-examples.sh
 
   lang-libs:
-    name: language libraries against conformance vectors
+    name: language libraries against generated conformance vectors
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
