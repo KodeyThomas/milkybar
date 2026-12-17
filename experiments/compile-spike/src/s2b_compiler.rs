@@ -505,12 +505,18 @@ impl<'a> Emitter<'a> {
 
     fn compile_vec_intrinsic(&mut self, fid: usize, args: &[TExpr]) -> Result<bool, String> {
         let name = self.prog.funcs[fid].name.as_str();
-        let op = match name {
-            "px_vxor" => OP_CAND_VXOR,
-            "px_vandn" => OP_CAND_VANDN,
-            "px_vrotl" => OP_CAND_VROTL,
-            "px_vperm" => OP_CAND_VPERM,
-            _ => return Ok(false),
+        // Suffixed spellings (`px_vxor_5_25_5`) let a study program declare one
+        // stub per array-shape combination while lowering to the same opcode.
+        let op = if name.starts_with("px_vxor") {
+            OP_CAND_VXOR
+        } else if name.starts_with("px_vandn") {
+            OP_CAND_VANDN
+        } else if name.starts_with("px_vrotl") {
+            OP_CAND_VROTL
+        } else if name.starts_with("px_vperm") {
+            OP_CAND_VPERM
+        } else {
+            return Ok(false);
         };
         if self.study.is_none() {
             return Err(format!("candidate intrinsic `{name}` used outside study mode"));
