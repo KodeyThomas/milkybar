@@ -281,18 +281,18 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
 
     fn bind(&mut self, role: &str, b: &BindingStmt) -> EvalResult<()> {
         let v = self.eval(Some(role), &b.value)?;
-        if let Some(ty) = &b.ty {
-            if ty.name != v.type_name() {
-                return fatal(
-                    format!(
-                        "`{}` declared {} but evaluated to {}",
-                        b.name.name,
-                        ty.name,
-                        v.type_name()
-                    ),
-                    b.span,
-                );
-            }
+        if let Some(ty) = &b.ty
+            && ty.name != v.type_name()
+        {
+            return fatal(
+                format!(
+                    "`{}` declared {} but evaluated to {}",
+                    b.name.name,
+                    ty.name,
+                    v.type_name()
+                ),
+                b.span,
+            );
         }
         self.envs
             .get_mut(role)
@@ -332,10 +332,10 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             } else {
                 Some(sent.clone())
             };
-            if let Some(d) = &delivered {
-                if let Some(env) = self.envs.get_mut(&s.to.name) {
-                    env.insert(var.name.clone(), d.clone());
-                }
+            if let Some(d) = &delivered
+                && let Some(env) = self.envs.get_mut(&s.to.name)
+            {
+                env.insert(var.name.clone(), d.clone());
             }
             report.wire.push(WireMessage {
                 step: step.to_string(),
