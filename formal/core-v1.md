@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Spec version | `fsc-1.1.0` |
-| Baseline | `main` at `3f9f2cb553953b1723a27059fdef9fe3b9620030` |
+| Baseline | `main` at `898fddb20859029d48407c6c4d8f3d2264eee59d` |
 | Status | Normative description of the fragment implemented on the baseline. Not a mechanized proof, audit or completeness claim. |
 | Rule registry | [`rules.json`](rules.json) |
 | Consistency check | `python3 formal/check-rules.py` |
@@ -44,7 +44,8 @@ baseline. It includes:
   exit status;
 - the separate `milkybar-vm` `vm-isa-1` verifier and execution contract,
   including `REVERT` versus `TRAP` and resource exhaustion mapping to `UNKNOWN`
-  (§9), and the `milkybar-lower` scalar and local-array lowering contract (§11).
+  (§9), and the `milkybar-lower` scalar, local-array and entry aggregate ABI
+  lowering contract (§11).
   Neither the VM nor the lowering crate is wired into the attack verdict path on
   the baseline.
 
@@ -1077,7 +1078,7 @@ not gaps in the implementation; they are limits on what this document claims.
 | FSC-BND-05 | The zero-knowledge checker. `Simulatable` is a finite shape/replay/statistical check, not a proof. It is not reachable from the CLI on the baseline; `zero_knowledge` goals are `Unsupported`. | `zk.rs::check_zero_knowledge`, `::ZkVerdict`; `SPEC.md` |
 | FSC-BND-06 | A preservation proof for `fn` expansion: FSC-FN-01..08 describe the implemented validation, hygiene, call-by-value expansion and cited analyzer/attack interactions, but this document does not prove that expansion preserves all labels, nonce states or attack semantics. | `expand.rs::expand`; `design/phase3-s1-fn-macro.md` |
 | FSC-BND-07 | Diagnostic messages, note text, printed verdict wording, and the VM instruction set, gas schedule values and artifact format. None is changed by this document. | `span.rs::Diagnostic`; `design/vm-isa-spec.md` |
-| FSC-BND-08 | Lowering outside the scalar and local-array slice: aggregate ABIs, `bytes`, structs, slices, arrays of aggregates, test drivers, manifests or CLI surface, a compiled cost model, the Keccak path and a proof of compiled/interpreter equivalence beyond the cited differential tests. Compiled gas and memory are not a semantic oracle. | `crates/milkybar-lower/README.md`; `design/lang-subset.md` |
+| FSC-BND-08 | Lowering outside the supported slice: aggregate parameters/results across internal calls and their value-copy calling convention, `bytes` locals/copies/slices/concatenation/equality/mutation, structs and fields, slices, arrays of aggregates, test drivers, a CLI surface, a compiled cost model, the Keccak path and a proof of compiled/interpreter equivalence beyond the cited differential tests. Compiled gas and memory are not a semantic oracle. | `crates/milkybar-lower/README.md`; `design/lang-subset.md` |
 
 ## 8. Upkeep contract
 
@@ -1119,7 +1120,7 @@ Rule IDs are `FSC-<FAMILY>-<NN>`. They are stable across versions. A retired rul
 stays in the registry with `"status": "retired"` and `"retired_in": "<version>"`
 so that old review comments and PR references still resolve. Retired IDs are
 never reused. The baseline for this document is
-`3f9f2cb553953b1723a27059fdef9fe3b9620030`.
+`898fddb20859029d48407c6c4d8f3d2264eee59d`.
 
 ### 8.3 Deferred gaps
 
@@ -1570,41 +1571,68 @@ records the implemented interactions and tests, not a general preservation proof
 `expand::tests::named_macro_results_match_hand_expansion_in_commit_tracking`,
 `expand::tests::schnorr_with_fn_holds_in_attack_engine`.
 
-## 11. Lowering contract: scalar and local-array slice
+## 11. Lowering contract: scalars, local arrays and entry aggregate ABI
 
 `milkybar-lower` connects the VM-independent typed IR of `milkybar-lang` to
-the reference `vm-isa-1` VM. On the baseline it covers the scalar and
-fixed-size scalar-array slice only; it is not wired into the CLI or attack
-verdict path (BND-08). The rules below describe the merged lowering contract
-and its differential tests against the reference interpreter. The interpreter
-remains the semantic oracle; compiled gas and memory are deterministic but are
-not claimed to equal interpreted accounting.
+the reference `vm-isa-1` VM. On the baseline it covers scalars, local scalar
+arrays, and entry `bytes`/fixed-byte-array parameters and results with a
+manifest and typed codecs. Aggregate parameters and results across internal
+calls are still rejected with spans, and the crate is not wired into the CLI or
+attack verdict path (BND-08). The rules below describe the merged lowering
+contract and its differential tests against the reference interpreter. The
+interpreter remains the semantic oracle; compiled gas and memory are
+deterministic but are not claimed to equal interpreted accounting.
 
-### FSC-LOW-01. Supported slice and reachable-graph validation
+### FSC-LOW-01. Supported slice, entry shapes and reachable-graph validation
 
-`lower_program(program, entry, profile)` resolves `entry`, traverses only the
-transitive call graph, and validates every reachable function and statement
-before emission. All unsupported reachable constructs are reported with a
-source span; unused functions and `test` blocks are ignored. The slice accepts
-scalar parameters and results of `u8..u256` or `bool` (a result may be `()`),
-direct calls, scalar locals, assignment, `return`, `assert`, `if`/`else`,
-nested blocks, bounded `for` loops, fixed-size arrays of scalars as locals or
-temporaries (literals, repeats, whole-array copies, indexed reads and writes,
-`len`), scalar constants and unsigned integer operators, casts and comparisons.
-It rejects aggregate parameters or results, `bytes`, structs, slices, aggregate
-constants, nested aggregate arrays, unit-valued calls outside statement or
-unit-return positions, unknown entries/functions/constants and frame layouts
-above `MAX_LAYOUT_WORDS`.
+`lower_program(program, entry, profile)` and
+`lower_program_with_shape(program, entry, profile, shape)` resolve `entry`,
+traverse only the transitive call graph, and validate every reachable function
+and statement before emission. All unsupported reachable constructs are
+reported with a source span; unused functions and `test` blocks are ignored.
+The slice accepts:
+
+- scalar parameters and results of `u8..u256` or `bool`, with a result also
+  allowed to be `()`;
+- direct calls between functions with scalar parameters and scalar or unit
+  results;
+- entry parameters and results of `bytes` (via `EntryShape` capacities) and
+  fixed byte arrays `[u8; N]`: a `bytes` parameter needs a declared message-word
+  capacity `k` and consumes `k + 1` entry words; a `bytes` result needs a
+  declared capacity `r`; missing capacities are `MissingEntryCapacity`, and
+  invalid or oversized shapes are `InvalidEntryShape` or `EntryWordsTooLarge`;
+- scalar locals, assignment, `return`, `assert`, `if`/`else`, nested blocks and
+  bounded `for` loops;
+- fixed-size arrays of scalars as locals or temporaries (literals, repeats,
+  whole-array copies, indexed reads and writes, `len`), plus `bytes` literals,
+  `len(bytes)` and read-only bytes indexing;
+- scalar constants, unsigned integer operators, casts, comparisons and
+  short-circuit `&&`/`||`.
+
+It rejects with spans: aggregate parameters or results on internal (non-entry)
+calls, including `bytes`, fixed arrays and structs; `bytes` locals, copies,
+writes, slices, concatenation and equality; structs and field access; aggregate
+constants; arrays of aggregates; indexed assignment through a non-local base or
+`bytes` value; unit-valued calls outside statement or unit-return positions;
+unknown entries/functions/constants; and frame layouts above `MAX_LAYOUT_WORDS`.
+`lower_program` uses an empty `EntryShape` and therefore rejects entries with
+`bytes` parameters or results as `MissingEntryCapacity`.
 
 **Code.** `crates/milkybar-lower/src/lib.rs::lower_program`,
+`::lower_program_with_shape`,
 `crates/milkybar-lower/src/validate.rs::reachable_functions`, `::check_expr`,
-`::check_stmt`.
+`::check_stmt`, `crates/milkybar-lower/src/abi.rs::entry_plan`.
 **Tests.** `rejections::unreachable_function_and_test_block_are_ignored`,
 `rejections::missing_entry_is_rejected`,
 `rejections::array_parameter_is_rejected`,
+`rejections::array_return_type_is_rejected`,
 `rejections::aggregate_equality_is_rejected`,
 `rejections::unit_call_in_operand_position_is_rejected_before_emission`,
-`rejections::layout_overflow_is_rejected_without_panicking`.
+`rejections::layout_overflow_is_rejected_without_panicking`,
+`rejections::bytes_and_len_are_rejected`,
+`rejections::bytes_return_and_slice_are_rejected`,
+`abi::bytes_index_write_is_rejected_with_a_span`,
+`abi::lowering_rejects_missing_shape_and_internal_aggregates_with_spans`.
 
 ### FSC-LOW-02. Width-typed scalar operations, masking, casts and ordering
 
@@ -1643,33 +1671,54 @@ converted into rejections.
 **Tests.** `differential::assert_tags_and_propagation_differential`,
 `artifact::assert_tags_have_source_map_entries`.
 
-### FSC-LOW-04. Scalar-array layout, value semantics and bounds traps
+### FSC-LOW-04. Array and bytes layout, value semantics and sticky trap reasons
 
 A fixed-size scalar array local or temporary reserves `N` consecutive 32-byte
 words in its frame layout, one word per scalar element; `alloc_words` rejects a
 layout above `MAX_LAYOUT_WORDS` with `LayoutTooLarge` before any artifact is
-returned. Array literals evaluate their elements left
-to right and store them; repeats evaluate the element once, including length
-zero, and fill the remaining words with a runtime loop so emitted code does not
-grow with `N`. Whole-array reads, assignments and copies copy words rather than
-aliasing. Arrays cannot be parameters or results, so an array base address is
-not passed into or returned from a callee, though it can remain on the caller's
-operand stack while an index expression is evaluated. An indexed read or write
-compares the index against the static
-length with unsigned `LT` before any memory access; out of bounds executes
-`TRAP` with reason `TRAP_INDEX_OUT_OF_BOUNDS` (`2`), which is sticky and never a
-`REVERT`, mapped to the index-expression span. `len` evaluates its target and
-returns the static word count.
+returned. Array literals evaluate their elements left to right and store them;
+repeats evaluate the element once, including length zero, and fill the
+remaining words with a runtime loop so emitted code does not grow with `N`.
+Whole-array reads, assignments and copies copy words rather than aliasing.
+Arrays cannot be parameters or results on internal calls (fixed byte arrays are
+entry-only), so an array base address is not passed into or returned from a
+callee, though it can remain on the caller's operand stack while an index
+expression is evaluated.
+
+A `bytes` value in frame memory is a length word followed by packed data bytes
+in memory order. `bytes` literals construct this layout; `len(bytes)` loads the
+length word; `b[i]` checks the index against that dynamic length and reads one
+byte with `MLOAD8`. Entry `bytes` arguments are copied into this layout by the
+entry prologue, and `bytes` remains read-only in this slice. Entry `[u8; N]`
+parameters are unpacked into element words, and `[u8; N]` results are packed by
+the source entry.
+
+Array indexed reads and writes, and `bytes` indexed reads, compare the index
+with the static or dynamic length using unsigned `LT` before any memory access. Out of bounds
+executes `TRAP` with reason `TRAP_INDEX_OUT_OF_BOUNDS` (`2`), which is sticky
+and never a `REVERT`, mapped to the index-expression span. A `bytes` entry
+result longer than `32 * capacity_words` executes sticky `TRAP` with reason
+`TRAP_ENTRY_BYTES_OVERFLOW` (`3`) before copying, never a truncation, with its
+span recorded in the source map. `len(array)` returns the static word count.
 
 **Code.** `emit.rs::alloc_words`, `::bounds_check_read`, `::bounds_check_write`,
-`::copy_words`, `crates/milkybar-lower/src/lib.rs::TRAP_INDEX_OUT_OF_BOUNDS`.
+`::bounds_check_bytes_read`, `::copy_words`, `::encode_entry_result`,
+`crates/milkybar-lower/src/lib.rs::TRAP_INDEX_OUT_OF_BOUNDS`,
+`::TRAP_ENTRY_BYTES_OVERFLOW`.
 **Tests.** `arrays::construction_read_and_len_differential`,
 `arrays::copy_and_value_semantics_differential`,
 `arrays::bounds_traps_map_to_the_source_site`,
 `arrays::len_of_array_expressions_differential`,
 `arrays::literal_index_shadowing_and_loop_local_differential`,
 `arrays::arrays_in_callees_and_nested_loops_differential`,
-`artifact::array_bounds_trap_resolves_to_the_index_span`.
+`artifact::array_bounds_trap_resolves_to_the_index_span`,
+`abi::bytes_parameter_and_fixed_byte_result_differential`,
+`abi::bytes_and_fixed_array_arguments_mix_in_parameter_order`,
+`abi::fixed_byte_arrays_as_parameters_and_results_differential`,
+`abi::bytes_results_and_literals_differential`,
+`abi::bytes_result_over_capacity_traps_and_does_not_truncate`,
+`abi::bytes_index_bounds_traps_map_to_source_site`,
+`abi::bytes_literals_support_len_and_index_differential`.
 
 ### FSC-LOW-05. Structured control flow and bounded loops
 
@@ -1688,44 +1737,78 @@ and a non-unit function with no reachable return is an internal lowering error.
 `differential::unit_call_positions_are_preserved`,
 `differential::unit_entry_differential`.
 
-### FSC-LOW-06. Entry wrapper, function table and verified artifact output
+### FSC-LOW-06. Entry wrapper, entry ABI manifest and verified artifact output
 
 The VM function table lists reachable source functions in source order followed
 by one synthetic wrapper at `Lowered::entry` with `nrets = 0`;
-`Lowered::source_entry` is the selected source function's VM index. The wrapper
-takes the entry parameters, `CALL`s the source entry, re-emits a callee
-`REVERT` unchanged through its return data, and on success returns the single
-scalar result as one 32-byte big-endian word via `MSTORE`/`RETURN`, or `STOP`
-for a unit entry. Lowering builds through the VM assembler and `verify` with
-`top_entry = Some(wrapper)`; the exact verified container bytes are exposed in
-`Lowered::bytes`. A profile too small for the generated stack fails
-verification and is returned as a `LowerError`.
+`Lowered::source_entry` is the selected source function's VM index. The
+wrapper's `nargs` equals the entry ABI's total word count. It calls the source
+entry using those initial stack words (the source entry consumes the same ABI
+words in its prologue), re-emits a callee `REVERT` unchanged through its return
+data, and on success encodes the result: `STOP` for unit; one 32-byte big-endian
+word for a scalar; packed `ceil(N/32)` words stored in memory order with
+`RETURN(0, N)` for `[u8; N]`; or `capacity_words` packed words plus a length
+word stored and returned with `RETURN(0, length)` for `bytes`.
 
-**Code.** `emit.rs::lower_wrapper`, `::lower`,
-`crates/milkybar-lower/src/lib.rs::Lowered`, `::LoweredFunction`.
-**Tests.** `artifact::wrapper_is_the_zero_result_entry`,
+`Lowered::manifest` binds `symbol`, `function_index` (the wrapper),
+`source_function`, `nargs`, `nrets` (0), per-argument `name`/`ty`/`layout` /
+`first_word`/`words`, result `ty`/`layout`/`stack_words`, `rejection_tags` and
+`artifact_hash`. `Manifest::rejection_tag` and `rejection_tag_from_output`
+resolve tags. `Manifest::encode_args` validates typed values and encodes the
+initial stack words: scalar one word; `[u8; N]` packed words zero-padded in the
+last word's low bytes; `bytes` `ceil(len/32)` message words followed by a length
+word. It rejects arity, type, range and `bytes` word-count mismatches.
+`Manifest::decode_result` checks exact unit/scalar/fixed-array output lengths,
+scalar ranges and `bytes` capacity.
+
+Because a `bytes` parameter's word count varies with input length while VM
+`nargs` is static, `EntryShape` specializes artifacts to a declared
+message-word capacity (`with_bytes_arg(name, k)`) or result capacity
+(`with_bytes_result(r)`). One artifact serves all lengths in a word-count class
+(`k = 1` serves `1..=32`; `k = 0` serves length 0), and `encode_args` rejects a
+`bytes` input whose word count does not match. This per-word-count artifact
+specialization needs no VM or ISA change. Lowering builds through the VM
+assembler and `verify` with `top_entry = Some(wrapper)`, exposing the exact
+verified bytes in `Lowered::bytes`; a profile too small for the generated stack
+fails verification and is returned as a `LowerError`.
+
+**Code.** `emit.rs::lower_wrapper`, `::lower`, `::encode_entry_result`,
+`crates/milkybar-lower/src/abi.rs::Manifest`, `::EntryShape`, `::encode_args`,
+`::decode_result`, `crates/milkybar-lower/src/lib.rs::Lowered`,
+`::lower_program_with_shape`.
+**Tests.** `abi::bytes_parameter_and_fixed_byte_result_differential`,
+`abi::bytes_and_fixed_array_arguments_mix_in_parameter_order`,
+`abi::fixed_byte_arrays_as_parameters_and_results_differential`,
+`abi::bytes_results_and_literals_differential`,
+`abi::manifest_reports_entry_layout_and_rejection_tags`,
+`abi::manifest_encode_and_decode_reject_untyped_or_misshapen_values`,
+`artifact::wrapper_is_the_zero_result_entry`,
 `artifact::functions_cover_the_vm_table_in_order`,
 `artifact::exposed_bytes_are_the_verified_artifact`,
 `rejections::a_profile_below_the_generated_stack_fails_verification`.
 
 ### FSC-LOW-07. Deterministic emission and source map
 
-For the same IR, entry and profile, lowering produces identical bytes, artifact
-hash, rejection tags and source map. `Lowered::source_map` records function and
-statement starts, call and repeat sites, and every bounds `TRAP` pc as
-`(function, pc, span)`, sorted by function
-and `pc` and checked to lie inside the corresponding VM function region; its
-function index indexes `Lowered::functions`. `span_at(pc)` resolves to the
-recorded or nearest preceding entry in the same function, so a bounds trap
-resolves exactly to its index span. `Lowered::rejection_tags` maps unique tags to
-function names and spans in deterministic assignment order.
+For the same IR, entry, profile and `EntryShape`, lowering produces identical
+bytes, artifact hash, rejection tags, source map and manifest.
+`Lowered::source_map` records function and statement starts, call and repeat
+sites, every bounds `TRAP` pc and every `TRAP_ENTRY_BYTES_OVERFLOW` site as
+`(function, pc, span)`, sorted by function and `pc` and checked to lie inside the
+corresponding VM function region; its function index indexes
+`Lowered::functions`. `span_at(pc)` resolves to the recorded or nearest
+preceding entry in the same function, so a bounds or overflow trap resolves
+exactly to its recorded span. `Lowered::rejection_tags` (mirrored in the
+manifest) maps unique tags to function names and spans in deterministic
+assignment order; `Manifest::rejection_tag` and `rejection_tag_from_output`
+decode returned words and `REVERT` outputs.
 
 **Code.** `emit.rs::record`, `crates/milkybar-lower/src/lib.rs::span_at`,
-`::SourcePos`, `::RejectTag`.
+`::SourcePos`, `::RejectTag`, `crates/milkybar-lower/src/abi.rs::rejection_tag_from_output`.
 **Tests.** `artifact::lowering_is_deterministic`,
 `artifact::array_lowering_is_deterministic`,
 `artifact::source_map_entries_are_sorted_and_inside_their_regions`,
-`artifact::array_bounds_trap_resolves_to_the_index_span`.
+`artifact::array_bounds_trap_resolves_to_the_index_span`,
+`abi::manifest_reports_entry_layout_and_rejection_tags`.
 
 ## 12. Coverage, gaps, and next formalizations
 
@@ -1751,7 +1834,7 @@ agreement coverage check and the strict two-session soundness check.
 | G-9 | `threat { leak R.v after step S; }` parses the step qualifier but the attack engine exposes `v` from the start. The qualifier has no temporal effect (FSC-VER-09). | A leak is stronger than the source text suggests; a goal can be `Attack` earlier than the written timing intends. | Enforce the timing or reject/validate the qualifier in a separate change; this document records the current behavior only. |
 | G-10 | The false-step-assert exclusion in FSC-VER-01 has no dedicated acceptance test on the baseline; the cited tests cover abort handling and step asserts as an out-of-fragment construct. | That subcase of FSC-VER-01 is code-traced, not test-traced. | Add a test with a false step assert and a passing `verify` block, expecting the role not to accept. |
 | G-11 | The VM crate is not wired into the attack/verdict path on the baseline; FSC-VM-04's `REVERT`/`TRAP`/exhaustion mapping is a crate contract tested through `Outcome::class` and limits tests, not an observed attack verdict. | The VM verdict mapping is not exercised end to end through the engine. | Add an integration surface only when a verdict consumer uses VM outcomes; keep the crate contract as the specification until then. |
-| G-12 | The lowering slice has no manifest or CLI surface and is not wired into the verdict path; its correctness evidence is the cited differential tests over the scalar and local-array slice, not a proof or a complete language corpus. | Compiled execution can be checked on the cited slice only; aggregate ABI, compiled cost model and Keccak path remain unformalized (BND-08). | Add manifest/CLI and broader differential coverage in separate changes before claiming compiled-language equivalence. |
+| G-12 | The lowering slice has an entry ABI manifest and typed codecs for `bytes`/fixed byte arrays but still has no CLI surface and is not wired into the verdict path; internal aggregate calls and `bytes` locals are rejected, and its correctness evidence is the cited differential tests, not a proof or a complete language corpus. | Compiled execution can be checked on the cited entry-ABI and scalar/array slice only; internal aggregate ABI, compiled cost model and Keccak path remain unformalized (BND-08). | Add internal aggregate ABI, bytes locals and CLI in separate changes before claiming compiled-language equivalence. |
 | G-13 | After the strict soundness check, no cited test exercises the positive gate-pass soundness `Holds` branch: existing gate-pass examples assert `Unknown` because the attacker-programmed second session is not accepted. | FSC-VER-02's soundness `Holds` side is code-traced by `r9_b1_multi_goal_sessions_do_not_starve_soundness` and the fail-closed tests, not by a positive `Holds` test. | Add a constructive two-session accepted witness test that reaches `Holds` when the extractor recovers the witness. |
 
 ### 12.2 Rule families to formalize next
@@ -1771,10 +1854,12 @@ In dependency order:
 5. **VM opcode table and certificate replay (G-3, G-11).** Only once a verdict or
    harness consumer depends on VM outcomes; the merged verifier/execution core is
    already in §9.
-6. **Lowering beyond the scalar/local-array slice (G-12, BND-08).** Aggregate
-   ABI, manifest/CLI, compiled cost model and the Keccak path are separate
-   owner-scoped steps; `fn` expansion now has a rule family in §10 and needs a
-   preservation argument rather than new syntax rules.
+6. **Lowering beyond the current slice (G-12, BND-08).** Internal aggregate
+   ABI, `bytes` locals/copies, CLI, compiled cost model and the Keccak path are
+   separate owner-scoped steps; the entry ABI manifest and per-word-count
+   `EntryShape` specialization are covered in §11, and `fn` expansion now has a
+   rule family in §10 and needs a preservation argument rather than new syntax
+   rules.
 
 Each of these is a proposal for future work, not a description of implemented
 behavior.

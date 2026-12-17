@@ -1,6 +1,6 @@
 # Formal semantic core
 
-Spec version: `fsc-1.1.0` (baseline `main` at `3f9f2cb553953b1723a27059fdef9fe3b9620030`)
+Spec version: `fsc-1.1.0` (baseline `main` at `898fddb20859029d48407c6c4d8f3d2264eee59d`)
 
 This directory holds a precise description of the Milkybar semantic core that is
 implemented on `main`, with stable rule IDs, code anchors and test anchors. It is
@@ -52,5 +52,6 @@ full contract is §8 of `core-v1.md`.
 - Not a claim about cryptographic primitives, zero-knowledge checking or
   empirical results, nor a preservation proof for `fn` expansion; those are
   boundaries in §7. The VM and lowering rules cover the merged `vm-isa-1`
-  verifier/execution contract and scalar/local-array slice only, and neither
+  verifier/execution contract and the supported lowering slice (scalars, local
+  arrays and the entry `bytes`/fixed-byte-array ABI with manifest); neither
   crate is wired into the attack verdict path.
