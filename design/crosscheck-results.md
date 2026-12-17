@@ -362,7 +362,7 @@ knowledge soundness.
   mismatches, not false `HOLDS`. On this tree the agreement coverage gate also
   covers the hash-tag gaps, so `commit_reveal`, `reflection_tag_confirmation`
   and `key_confusion_unknown_key_share` report `UNKNOWN` and 0 P0 false `HOLDS`
-  remain. Existing RESULTS.md/ADJUDICATION_LOG.md also record generator aliasing
+  remain. Existing RESULTS.md also records generator aliasing
   and the abort-before-delivery defect in `attack.rs`. The ProVerif models
   deliberately test the intended independent-generator and algebraic-group
   semantics.

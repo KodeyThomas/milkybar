@@ -18,7 +18,7 @@ Held: implementation of `analyzer.rs` and `milkybar check`.
 Next action: on user's answer, run the adjudication (exact command + prompt), record verdict here, and only then implement Phase 1.
 
 ## Gate 1 — design review attempt 2 — 2026-12-16 — VERDICT: REJECT
-Adjudicator: agy (same fresh-context charter). Full rejection (R-1..R-4) saved at `design/gate1-attempt2-rejection-2026-12-16.txt`.
+Adjudicator: agy (same fresh-context charter).
 R-1: Flow lacked residue_nonce_deps; '-' did not negate RHS affine; i8 overflow → i64 + checked ops + residue-nonce bookkeeping.
 R-2: has_secret_term contradiction → nonce decl initializes false; join_base commutative; section 4.1 dispatches on Flow (not BindingKind).
 R-3: Flow lacked hash_blinding; operators kill hash-masking; Affine-Masked vs Hash-Masked predicates; reveal of Nonce allows Unused|HashBlinded|Revealed (reject LinearlyConsumed); HashBlinded records committed_secrets.
@@ -26,7 +26,6 @@ R-4: uniqueness scope — global (group/role/step names) vs per-role binding nam
 
 ## Gate 1 — design review attempt 3 — 2026-12-16 — VERDICT: APPROVE
 Adjudicator: agy (fresh-context charter, --effort high --mode plan --dangerously-skip-permissions).
-Full approval saved at `design/gate1-approval-2026-12-16.txt`.
 All R-1..R-4 (closing all original B-1..B-12) verified CLOSED and the v3 design is sound against the adversarial battery.
 Non-blocking errata to apply during implementation:
  1. Local `verify Role { ... }` lookup = RoleScope with global-groups fallback (resolve `G` in `assert s * G == R + c * X`).
@@ -38,13 +37,12 @@ Non-blocking errata to apply during implementation:
 Gate 1 design: PASSED. Next: implement Phase 1 (analyzer.rs + milkybar check), then re-submit analyzer.rs + SPEC.md + examples for the Gate 1 post-implementation audit.
 Adjudicator: agy (Google Antigravity CLI, --effort high --mode plan --dangerously-skip-permissions, read-only charter enforced in prompt).
 
-Re-submission: rewritten `design/phase1-analyzer-design.md` (v2, 12/12 blocking findings addressed: B-1..B-12 + advisories A-1..A-6). Full original rejection saved at `design/gate1-rejection-2026-12-16.txt`.
+Re-submission: rewritten `design/phase1-analyzer-design.md` (v2, 12/12 blocking findings addressed: B-1..B-12 + advisories A-1..A-6).
 
 Status: PENDING VERDICT.
 
 ## Gate 1 — design review — 2026-12-16 — VERDICT: REJECT
 Adjudicator: agy (Google Antigravity CLI, --effort high --mode plan --dangerously-skip-permissions, read-only charter enforced in prompt).
-Full review saved at design/gate1-rejection-2026-12-16.txt (55KB).
 
 Blocking findings (must fix + regression tests, then re-submit):
 B-1 nonce RHS must be a direct random(...) call; unique NonceId per declaration.
@@ -66,7 +64,6 @@ Next: rewrite design/phase1-analyzer-design.md to incorporate all fixes, then re
 
 ## Gate 1 — post-implementation audit — 2026-12-16 — REJECT (attempt 1)
 Implementation: `crates/milkybar-core/src/analyzer.rs` + CLI `milkybar check`.
-Full rejection saved at `design/gate1-implementation-attempt1-rejection-2026-12-16.txt`.
 7 BLOCKING findings (IMP-1..IMP-7) — all addressed + regression tests added (commit 2026-12-16):
 IMP-1 secret-binding absorption dropped affine/hash_blinding → capture all_nonce_deps first.
 IMP-2 inv(k) panic — Nonce→Secret upgrade + defensive unwrap.
@@ -87,7 +84,7 @@ Regression tests added: new1_hash_with_linearly_consumed_direct_nonce_errors, ne
 
 ## Gate 1 — post-implementation audit — 2026-12-16 — VERDICT: APPROVE (attempt 3)
 Adjudicator: fresh agy context (Google Antigravity CLI 1.5.32, `--effort high --mode plan --disable-slash-commands --dangerously-skip-permissions`, prompt attached as `-p='...'`, read-only charter enforced in prompt).
-Full review saved at `design/gate1-implementation-attempt3-approval-2026-12-16.txt` (24,684 bytes, verbatim).
+Full review merged in PR #1.
 
 Verified CLOSED by construction and by executed reproducers: all IMP-1..IMP-7 (attempt 1) and NEW-1 (attempt 2) — including every send/reveal ordering of both attempt-2 counterexamples (1A, 1B) and both Branch 4 and Branch 5 reveal paths. Advisories ADV-1..ADV-6 addressed; NEW-2, NEW-3, NEW-5 fixed; NEW-4 partially fixed for Public, NEW-6 mostly fixed.
 Attack-class matrix (a)–(n): 14/14 PASS. 30/30 analyzer tests pass; `schnorr.mb`, `commit_reveal.mb`, `diffie_hellman.mb` accepted and all six `bad_*.mb` rejected as intended. No BLOCKING findings.
