@@ -27,7 +27,11 @@ This document is the companion to `design/north-star-user-defined-curves-and-slh
 | `u256` | 256-bit unsigned integer carrier used by folding and the interpreter |
 | `span`, `token`, `ast`, `types`, `value` | supporting types |
 
-The CLI exposes it as one new subcommand (`milkybar lang check|run|ir <file.mb>`). Nothing else in the CLI changed, and no `.mb` protocol file is compiled through this crate: today's protocol language (`SPEC.md`) and its pipeline (`parser` → `expand` → `analyzer`/`runtime`/`attack` in `milkybar-core`) are unaffected.
+The CLI exposes it as one new subcommand (`milkybar lang check|run|ir <file.mb>`;
+`run` also accepts `--fuel N`, `--mem N` and `--depth N` to override the
+reference profile for one invocation; library conformance runs use that for
+headroom, since a suite that does several 256-bit scalar multiplications in
+one test would otherwise meet the default budget). Nothing else in the CLI changed, and no `.mb` protocol file is compiled through this crate: today's protocol language (`SPEC.md`) and its pipeline (`parser` → `expand` → `analyzer`/`runtime`/`attack` in `milkybar-core`) are unaffected.
 
 ### 1.2 Scope of the subset
 
@@ -478,7 +482,9 @@ Passing tests are evidence about the tested inputs, not a proof:
 - `for` bounds are runtime values, so loops are structurally bounded but not statically unrolled; a future compiler may want a `for` over a constant range for full unrolling (not in this subset).
 - `bytes` has no sub-slicing views, no `u16`/`u32` endian helpers, and no conversion to/from `[u8; N]`; the Keccak/SLH-DSA-shaped libraries will need little-endian load/store helpers, which are straightforward additions in a later slice (they are *not* in this one, and nothing here pretends otherwise).
 - The pretty-printer prints resolved IR, not source; it is not guaranteed to be re-parseable as source (hex literals, resolved field indices, span comments).
-- The CLI subcommand is a thin wrapper: `check`, `ir`, `run`. There is no REPL, no package manager, no module resolution.
+- The CLI subcommand is a thin wrapper: `check`, `ir`, `run` (with optional
+  `--fuel`/`--mem`/`--depth` overrides of the reference profile). There is no
+  REPL, no package manager, no module resolution.
 
 ### 10.4 Adversarial review attacks (10)
 

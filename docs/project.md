@@ -15,10 +15,13 @@ crates/milkybar-core/src/       library crate (edition 2024)
   zk.rs                         honest-verifier simulator checker (not wired into attack yet)
   lib.rs                        module exports
 crates/milkybar-cli/src/main.rs the milkybar binary: lex, parse, check, run, attack
+crates/milkybar-lang/          implementation-tier language: lexer, parser, checker, typed IR,
+                               reference interpreter (spec: design/lang-subset.md)
 examples/                       tutorial protocols and bad_* analyzer examples
 examples/goals/                 protocols with threat/goal blocks and golden verdicts
 examples/corpus/                44-protocol differential corpus with RESULTS.md and ground truth
 examples/docs/                  protocols used by this documentation site
+examples/lang/                  implementation-tier programs (Keccak-f, 256-bit modmul)
 examples/crosscheck/            ProVerif translations of corpus and goal protocols
 conformance/                    standalone conformance floor: pinned vectors, reference oracles,
 tier A+B harness (own Cargo workspace and lockfile)
@@ -28,6 +31,11 @@ scripts/check-examples.sh       check/run/attack example suite
 scripts/check-docs.sh           docs truthfulness and RFC manifest checker
 scripts/check-conformance.sh    offline vector manifest and oracle-vs-vector checks
 scripts/fetch-conformance-vectors.sh  re-fetch pinned public vector sources
+scripts/check-lang-examples.sh  type-check and run examples/lang/*.mb
+scripts/check-lang-libs.sh      library conformance run over conformance/vectors/generated/
+scripts/gen-lang-vectors.py     generate one test per vector for the libraries
+lib/lang/                       implementation-tier libraries (Keccak sponge, secp256k1,
+                                Ed25519; costs and gaps: design/lang-library-costs.md)
 scripts/crosscheck.sh           advisory ProVerif comparison
 design/*.md                     merged design documents rendered under docs/rfcs/
 design/rfcs.json                RFC metadata manifest
