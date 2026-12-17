@@ -112,6 +112,17 @@
       "linear_issue": "KOD-51",
       "pr": 24,
       "date": "2026-12-17"
+    },
+    {
+      "file": "design/conformance-tiers.md",
+      "number": 11,
+      "title": "Conformance tiers for user libraries",
+      "short_title": "Conformance tiers",
+      "status": "merged",
+      "owner_thread": "MILK-33",
+      "linear_issue": "KOD-48",
+      "pr": 25,
+      "date": "2026-12-17"
     }
   ]
 }

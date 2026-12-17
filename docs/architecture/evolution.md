@@ -17,7 +17,7 @@ flowchart LR
 |---|---|---|---|---|
 | L0 Protocol DSL | built | R0 | Yes | `docs/language.md`, analyzer, runtime, attack engine, A1 attacker terms |
 | L1 `fn` macros | built | R0 | Yes | PR #11, Stage S1, RFC-0005 and RFC-0006 |
-| L2 Implementation subset and typed IR | in progress | R2 | No | KOD-47 front end (MILK-32), KOD-48 vectors (MILK-33) |
+| L2 Implementation subset and typed IR | in progress | R2 | No | KOD-47 front end (MILK-32); KOD-48 vectors and oracles merged (PR #25) |
 | R1 gate | in progress | R1 | Measurements only | `design/compile-vs-interpret-analysis.md` (PR #20 merged), `design/precompile-candidates.md` (PR #24 merged), RFC-0008 and RFC-0010 |
 | L3 Compiled VM | design | R2 | Spec only | PR #13, RFC-0007, `vm-isa-1` |
 | L4 User libraries | design | R3 | No | Keccak in R2, Keccak + secp256k1 + Ed25519 in R3 |
@@ -40,7 +40,7 @@ These are AST macros over the existing expression language, not functions in an 
 
 The first slice of the implementation tier is a front end for fixed-width integers, bytes, arrays, structs, bounded loops and typed IR with security labels. It does not generate code yet because the machine model is gated by R1. The work is KOD-47 under R2, with MILK-32 on the front end. It is in progress and nothing from it is on `main`.
 
-Vectors and independent reference oracles for Keccak, secp256k1 and Ed25519 are being prepared in parallel as KOD-48 (MILK-33). The plan is to prove the subset on a small vertical slice before widening the language. If the slice cannot express the target workloads without shortcuts, the subset is cut rather than patched with scheme-specific core code.
+The conformance vectors and independent reference oracles for Keccak/SHA-3/SHAKE, secp256k1 and Ed25519 merged in PR #25 as KOD-48 (MILK-33). The floor is language-independent: `conformance/` is a standalone Cargo workspace with pinned public vectors, fixed-seed generated vectors, reference oracles in dev-dependencies only, and `scripts/check-conformance.sh` in CI. It reports tier A+B across 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches. It checks candidate library implementations; it does not compile or run Milkybar code. The plan is to prove the subset on a small vertical slice before widening the language. If the slice cannot express the target workloads without shortcuts, the subset is cut rather than patched with scheme-specific core code.
 
 ## R1 gate: in progress
 
@@ -62,7 +62,7 @@ Implementation belongs to R2, after the R1 gate. Gas exhaustion and traps map to
 
 The first user libraries are Keccak-256, secp256k1 and Ed25519. R2 includes a Keccak-256 slice; R3 adds all three as user libraries with conformance evidence tier B for curves and hashes. Ristretto255 and SHA-256 are re-expressed later as compiled libraries held byte-identical to the native baseline, with the native code kept only as a test oracle.
 
-No library code, conformance harness or user-primitive syntax is on `main`. Today's `hash`, `hash_scalar` and group operations are fixed native built-ins in the pre-M5 reference path. See [Execution layer](/execution-layer) for that boundary.
+No library code or user-primitive syntax is on `main`; the conformance harness that will check those libraries is (PR #25). Today's `hash`, `hash_scalar` and group operations are fixed native built-ins in the pre-M5 reference path. See [Execution layer](/execution-layer) for that boundary.
 
 ## L5: evaluations and models, design
 

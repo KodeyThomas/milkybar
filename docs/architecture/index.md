@@ -14,7 +14,7 @@ flowchart TB
   E --> IR
   IR --> COMP["compiler + bytecode verifier<br/>design"]
   COMP --> VM["locked-down 256-bit stack VM<br/>gas, resource profiles<br/>vm-isa-1 spec merged, zero precompiles<br/>reviewed precompile path"]
-  CONF["conformance vectors and obligations<br/>tier A now, tier B for curves and hashes"] --> MODEL["declared models<br/>assumptions and concrete obligations<br/>design"]
+  CONF["conformance floor merged in PR #25<br/>tier A+B, 16 suites<br/>pinned vectors and reference oracles"] --> MODEL["declared models<br/>assumptions and concrete obligations<br/>design"]
   MODEL --> VERD["verdict layer and certificate checker<br/>trusted core, design"]
   SEARCH["attack search, simulators, fuzzers<br/>untrusted search, design"] --> VERD
   VM --> VERD
@@ -79,13 +79,13 @@ Statistical output is labelled empirical, with trial and abort counts and confid
 
 ## Libraries
 
-Curves, hashes and signature schemes are libraries written in the implementation tier and compiled to VM bytecode. The core has no scheme-specific code. The roadmap's first targets are Keccak, secp256k1 and Ed25519: a Keccak-256 slice in R2, then all three as user libraries in R3. Public vectors and independent reference oracles are being prepared in KOD-48.
+Curves, hashes and signature schemes are libraries written in the implementation tier and compiled to VM bytecode. The core has no scheme-specific code. The roadmap's first targets are Keccak, secp256k1 and Ed25519: a Keccak-256 slice in R2, then all three as user libraries in R3. Public vectors and independent reference oracles merged in PR #25 (KOD-48).
 
 Ristretto255 and SHA-256 remain native built-ins only on the pre-M5 reference path. M5 replaces `hash` and `hash_scalar` with compiled bytecode libraries and M8 replaces Ristretto255 with a compiled curve library. Both replacements must be byte-identical to the native baseline on existing examples and vectors. The native implementation stays only as a test oracle. A compiled program that uses an unported primitive gets `UNKNOWN`, never a host fallback.
 
 ## Conformance tiers
 
-The owner selected tier A conformance now and tier B for curves and hashes. In the north-star terms, tier A is a minimal suite of declared vectors and behavioural checks with printed counts and content hashes, used when no public vector set exists. Tier B is the public-vector suite added when public vectors exist or are claimed. KOD-48 is collecting NIST SHA-3/Keccak known-answer tests, Wycheproof secp256k1 vectors and RFC 8032 Ed25519 vectors, with independent reference oracles for differential runs. Passing vectors is evidence for tested inputs; it does not prove the model.
+The owner selected tier A conformance now and tier B for curves and hashes, and the floor merged in PR #25 (KOD-48). It lives in `conformance/`, a standalone Cargo workspace that does not depend on the Milkybar language or runtime. Tier A is a minimal suite of declared vectors and behavioural checks with printed counts and content hashes, used when no public vector set exists. Tier B adds pinned public suites: NIST CAVP SHA3/SHAKE, Keccak-f and Keccak-256 KATs, Wycheproof secp256k1 and Ed25519, BIP-340 and RFC 8032. The harness reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches, with independent reference oracles kept in dev-dependencies only. `scripts/check-conformance.sh` verifies the vector manifest offline and runs the checks in CI. Passing vectors is evidence for tested inputs; it does not prove the model.
 
 ## Assurance
 

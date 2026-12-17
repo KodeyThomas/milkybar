@@ -1,6 +1,6 @@
 # Project layout and contributing
 
-Milkybar is a two-crate Cargo workspace with a protocol corpus, design records, a measurement spike and this VitePress site. The language front end, analyzer, runtime and attack engine are written in Rust. The compiled VM and user libraries described in [Target architecture](/architecture/) are design work, not code in this tree.
+Milkybar is a two-crate Cargo workspace with a protocol corpus, a language-independent conformance floor, design records, a measurement spike and this VitePress site. The language front end, analyzer, runtime and attack engine are written in Rust. The compiled VM and user libraries described in [Target architecture](/architecture/) are design work, not code in this tree.
 
 ## What is in the repository
 
@@ -20,10 +20,14 @@ examples/goals/                 protocols with threat/goal blocks and golden ver
 examples/corpus/                44-protocol differential corpus with RESULTS.md and ground truth
 examples/docs/                  protocols used by this documentation site
 examples/crosscheck/            ProVerif translations of corpus and goal protocols
+conformance/                    standalone conformance floor: pinned vectors, reference oracles,
+tier A+B harness (own Cargo workspace and lockfile)
 experiments/compile-spike/      standalone stack/register VM and compiler measurement spike
 scripts/check-corpus.sh         advisory corpus-vs-ground-truth check
 scripts/check-examples.sh       check/run/attack example suite
 scripts/check-docs.sh           docs truthfulness and RFC manifest checker
+scripts/check-conformance.sh    offline vector manifest and oracle-vs-vector checks
+scripts/fetch-conformance-vectors.sh  re-fetch pinned public vector sources
 scripts/crosscheck.sh           advisory ProVerif comparison
 design/*.md                     merged design documents rendered under docs/rfcs/
 design/rfcs.json                RFC metadata manifest
@@ -34,7 +38,7 @@ docs/                           VitePress site (see docs/README.md and docs/DEPL
 SPEC.md                         v1 language specification (threat, goals, runtime, attack semantics)
 ```
 
-The library depends on `curve25519-dalek`, `sha2`, and `rand_core` with `getrandom`; the CLI depends only on `milkybar-core`. The spike under `experiments/compile-spike/` is a separate package outside the root workspace. It has its own lockfile and is not part of the shipped binary.
+The library depends on `curve25519-dalek`, `sha2`, and `rand_core` with `getrandom`; the CLI depends only on `milkybar-core`. The spike under `experiments/compile-spike/` and the conformance floor under `conformance/` are separate workspaces outside the root package graph. They have their own lockfiles and neither is part of the shipped binary.
 
 ## How the crates fit together
 
@@ -63,6 +67,7 @@ cargo build --workspace --all-targets --release --locked
 cargo test --workspace --release --locked
 scripts/check-examples.sh
 scripts/check-docs.sh
+scripts/check-conformance.sh
 shellcheck scripts/*.sh
 ```
 
@@ -72,7 +77,9 @@ Use release builds. Attack tests are much slower in a debug build.
 
 `scripts/check-docs.sh` scans `docs/**/*.md`. Every `milkybar complete` fence is run through `milkybar check`; `check-fail` blocks must fail. Every `text expected command="..." exit="N"` block is run and diffed against the page after replacing 64-character hex values with `<hex>`, and the exit code must match. The script also checks that `design/rfcs.json` lists every `design/*.md` file and every listed file exists. Run it after building `target/release/milkybar`.
 
-`.github/workflows/ci.yml` runs the release build, release tests, `shellcheck` and `scripts/check-examples.sh` in one job. A separate docs job builds the binary once, runs `npm ci` and `npm run build` in `docs/`, then runs `scripts/check-docs.sh`. `rustfmt` and `clippy` are advisory while the tree is cleaned up; R0 tracks making them blocking.
+`scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the tier A+B oracle-versus-vector checks in the separate `conformance` workspace. It reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches on `main`.
+
+`.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, `scripts/check-examples.sh` and the conformance job. A separate docs job builds the binary once, runs `npm ci` and `npm run build` in `docs/`, then runs `scripts/check-docs.sh`. `rustfmt` and `clippy` are advisory while the tree is cleaned up; R0 tracks making them blocking.
 
 ## Documentation site
 

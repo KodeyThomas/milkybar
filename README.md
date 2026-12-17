@@ -207,10 +207,15 @@ examples/                        tutorial protocols and `bad_*` analyzer example
 examples/goals/                  protocols with `threat`/`goal` blocks and expected verdicts
 examples/corpus/                 44-protocol differential corpus with RESULTS.md
 examples/docs/                   protocols used by the docs site
+conformance/                     language-independent conformance floor: pinned
+                                 vectors, reference oracles, harness tests
+                                 (standalone Cargo workspace)
 examples/crosscheck/             ProVerif translations
 experiments/compile-spike/       standalone VM/compiler measurement spike
 scripts/check-examples.sh        example suite run by CI
 scripts/check-docs.sh            docs truthfulness and RFC manifest checker
+scripts/check-conformance.sh     offline manifest + oracle-vs-vector conformance runner
+scripts/fetch-conformance-vectors.sh  re-fetch pinned public vector sources
 scripts/crosscheck.sh            advisory ProVerif comparison
 docs/                            VitePress documentation site (architecture/, rfcs/, roadmap, execution layer)
 design/*.md, design/rfcs.json    design records and RFC manifest (rendered under docs/rfcs/)
@@ -223,9 +228,9 @@ SPEC.md                          v1 language specification
 
 The Linear project Milkybar tracks R0–R4; the current status is in [docs/roadmap.md](docs/roadmap.md), stages L0–L6 in [docs/architecture/evolution.md](docs/architecture/evolution.md), and owner decisions in [docs/architecture/decisions.md](docs/architecture/decisions.md).
 
-On `main`: the protocol DSL, analyzer, runtime, attack engine with A1 attacker terms, Stage S1 `fn` macros (PR #11), the ZK simulator checker in `crates/milkybar-core/src/zk.rs` (not wired into `attack`; `goal zero_knowledge` remains `UNSUPPORTED`), the 44-protocol differential corpus, the ProVerif cross-check report, SPEC.md and the merged design documents. R0 is in progress: ten known false `HOLDS` cases are recorded in the corpus rounds; default-deny `UNKNOWN` is approved and being implemented by MILK-31, not on `main` yet; the ProVerif advisory cross-check job (`crosscheck.yml`, PR #21) and the flaky wall-clock test fix (PR #19) are on `main`.
+On `main`: the protocol DSL, analyzer, runtime, attack engine with A1 attacker terms, Stage S1 `fn` macros (PR #11), the ZK simulator checker in `crates/milkybar-core/src/zk.rs` (not wired into `attack`; `goal zero_knowledge` remains `UNSUPPORTED`), the 44-protocol differential corpus, the language-independent conformance floor (PR #25: tier A+B, 16 suites, 4,237 vectors), the ProVerif cross-check report, SPEC.md and the merged design documents. R0 is in progress: ten known false `HOLDS` cases are recorded in the corpus rounds; default-deny `UNKNOWN` is approved and being implemented by MILK-31, not on `main` yet; the ProVerif advisory cross-check job (`crosscheck.yml`, PR #21) and the flaky wall-clock test fix (PR #19) are on `main`.
 
-The R1 performance gate is in progress. Pure bytecode measured 927 Keccak-f/s on the merged naive stack spike and 1,338–1,586/s in the fair stack/register comparison (PR #20, merged), against the 5×10^4/s and 5×10^5 modmul/s bars. The merged candidate study (PR #24) reached 1.03M modmul/s by exposing the existing wide `MULMOD` opcode with gas repricing, and 33.2k Keccak-f/s for the best low-level combination, 1.5× short of the bar; only an algorithm-sized `KECCAK_F1600` evidence precompile cleared 5×10^4/s at 854k/s. The decision between lane-vector optimisation, a reviewed Keccak-f precompile and a target revision is open, and no candidate is adopted. R2 is in progress in parallel through the front end (KOD-47) and vectors/oracles (KOD-48), with nothing from the implementation tier on `main` yet. R3 covers Keccak, secp256k1 and Ed25519 user libraries; R4 covers ecosystem and assurance. The compiled VM, user libraries, model declarations, evaluations and certificates are design only. See [What it is becoming](#what-it-is-becoming) and [Target architecture](https://milkybar-docs.vercel.app/architecture/).
+The R1 performance gate is in progress. Pure bytecode measured 927 Keccak-f/s on the merged naive stack spike and 1,338–1,586/s in the fair stack/register comparison (PR #20, merged), against the 5×10^4/s and 5×10^5 modmul/s bars. The merged candidate study (PR #24) reached 1.03M modmul/s by exposing the existing wide `MULMOD` opcode with gas repricing, and 33.2k Keccak-f/s for the best low-level combination, 1.5× short of the bar; only an algorithm-sized `KECCAK_F1600` evidence precompile cleared 5×10^4/s at 854k/s. The decision between lane-vector optimisation, a reviewed Keccak-f precompile and a target revision is open, and no candidate is adopted. R2 is in progress through the front end (KOD-47), while the conformance vectors and oracles merged in PR #25 (KOD-48, tier A+B, 16 suites, 4,237 vectors, 0 mismatches); nothing from the implementation tier is on `main` yet. R3 covers Keccak, secp256k1 and Ed25519 user libraries; R4 covers ecosystem and assurance. The compiled VM, user libraries, model declarations, evaluations and certificates are design only. See [What it is becoming](#what-it-is-becoming) and [Target architecture](https://milkybar-docs.vercel.app/architecture/).
 
 ## Contributing and testing
 
@@ -236,12 +241,14 @@ cargo build --workspace --all-targets --release --locked
 cargo test --workspace --release --locked
 scripts/check-examples.sh
 scripts/check-docs.sh
+scripts/check-conformance.sh
 shellcheck scripts/*.sh
 ```
 
+- **Conformance floor.** `conformance/` holds pinned public vectors (NIST CAVP SHA3/SHAKE, Keccak-f/Keccak-256 KATs, Wycheproof secp256k1/Ed25519, BIP-340, RFC 8032) and fixed-seed generated vectors plus independent reference oracles in dev-dependencies only; see `conformance/README.md` and `design/conformance-tiers.md`. `scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the oracle-vs-vector checks (tier A now; tier B for hashes and curves).
 - **Examples suite.** `scripts/check-examples.sh` runs `check` on `examples/*.mb` and `examples/goals/*.mb` (every `bad_*` must be rejected and every other protocol accepted), `run` on every non-`bad_*` protocol, and `attack` against the golden verdict rows in `examples/goals/expected.txt`. If a verdict change is intentional, record it with `UPDATE_GOLDEN=1 scripts/check-examples.sh` and inspect the diff.
 - **Docs truthfulness.** `scripts/check-docs.sh` checks every complete protocol in `docs/**/*.md` and re-runs every captured output block, normalising 64-character hex values and checking exit codes. Build the release binary first.
-- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
+- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, the conformance floor, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
 - **Advisory ProVerif cross-check.** `.github/workflows/crosscheck.yml` is a non-required job that runs `scripts/crosscheck.sh` in strict CI mode (`CROSSCHECK_CI=1`) on pull requests touching `crates/**`, `examples/**` or `design/crosscheck*`, and nightly. It builds ProVerif 2.05 from the pinned INRIA tarball (cached), fails loudly on a new non-gap Milkybar `HOLDS` vs ProVerif `ATTACK` contradiction or any table drift against `design/crosscheck-results.md`, and never falls back to the manifest snapshot. See [design/crosscheck-results.md](design/crosscheck-results.md).
 - **Docs site.** Built with VitePress (Node 20+); see [docs/README.md](docs/README.md) and [docs/DEPLOY.md](docs/DEPLOY.md).
 

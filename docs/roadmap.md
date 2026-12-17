@@ -10,7 +10,7 @@ The language stages L0–L6 and their status tags are on [Staged evolution](/arc
 |---|---|---|---|
 | R0 Honesty lockdown | In progress | Zero known false `HOLDS`; unsupported fragments return `UNKNOWN`; ProVerif cross-check runs as advisory CI; SPEC matches the code | MILK-31 engine honesty; corpus and SPEC reconciliation. The ProVerif advisory CI job (PR #21) is on `main` |
 | R1 Performance gate | In progress | Keccak-f throughput reaches 5×10^4 permutations/s and modmul throughput reaches 5×10^5/s before ISA freeze, either from pure bytecode or from an owner-approved reviewed path that passes the adversarial template and independent review | MILK-15 fair comparison (PR #20 merged); MILK-15 precompile candidate study (PR #24 merged); owner decision on the Keccak gap |
-| R2 Vertical slice | In progress | A minimal language subset compiles through a verifier and VM to a user-written Keccak-256, one game with a replayable `ATTACK` certificate, and one model-relative protocol check | R0 and R1; MILK-32 front end; MILK-33 vectors and oracles |
+| R2 Vertical slice | In progress | A minimal language subset compiles through a verifier and VM to a user-written Keccak-256, one game with a replayable `ATTACK` certificate, and one model-relative protocol check | R0 and R1; MILK-32 front end; MILK-33 vectors and oracles (PR #25 merged) |
 | R3 North-star primitives | Planned | Keccak, secp256k1 and Ed25519 as user libraries, with conformance tier B for curves and hashes and end-to-end evaluations | R2 vertical slice |
 | R4 Ecosystem and assurance | Planned | An outside author adds a scheme with no core changes; formal core specification; external audit | R3; outside reviewers and audit |
 
@@ -38,11 +38,11 @@ The follow-up decision is open. The owner is choosing between lane-vector optimi
 
 R2 is the first end-to-end slice of the target architecture: a minimal language subset (fixed-width integers, bytes, arrays, structs, bounded loops and typed IR), a bytecode verifier and VM, a user-written Keccak-256 library, one game with a replayable `ATTACK` certificate, and one model-relative protocol check. One CLI run should emit all verdict kinds with gas and profile stamps.
 
-Nothing from R2 is on `main`. The front end is in progress as KOD-47 (MILK-32). The vector and oracle preparation is in progress as KOD-48 (MILK-33). R2 depends on R0 and R1; code generation waits for the open R1 decision and any owner-approved ISA update.
+Nothing from the implementation tier is on `main`. The front end is in progress as KOD-47 (MILK-32). The conformance vectors and reference oracles merged in PR #25 (KOD-48, MILK-33): tier A+B, 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches, run offline by `scripts/check-conformance.sh` in CI. That floor is independent of the language and runtime; it does not compile or execute a Milkybar library. R2 depends on R0 and R1; code generation waits for the open R1 decision and any owner-approved ISA update.
 
 ## R3: north-star primitives
 
-R3 brings the first user libraries: Keccak, secp256k1 and Ed25519. Conformance evidence is tier A now and tier B for curves and hashes. The owner deferred outside reviewers to R4. KOD-45 tracks the remaining north-star section 9 decisions: model-relative verdict wording and default gas and memory limits. KOD-48 prepares the public vectors and independent reference oracles.
+R3 brings the first user libraries: Keccak, secp256k1 and Ed25519. Conformance evidence is tier A now and tier B for curves and hashes. The vectors and independent reference oracles merged in PR #25 (KOD-48), so R3 libraries already have a floor to pass before they can claim conformance. The owner deferred outside reviewers to R4. KOD-45 tracks the remaining north-star section 9 decisions: model-relative verdict wording and default gas and memory limits.
 
 R3 starts after the R2 slice proves the path. Ristretto255 and SHA-256 replacements with byte-identical compiled libraries belong to M5 and M8 in the north-star plan.
 
