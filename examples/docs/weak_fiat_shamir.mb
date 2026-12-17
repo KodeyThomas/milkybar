@@ -3,7 +3,7 @@
 // compute c = H(R), and set X = (s*G - R)/c so the verifier accepts without
 // knowing dlog(X).
 // Adapted from examples/corpus/weak_fiat_shamir.mb; protocol body unchanged.
-// Known engine limit: the rewind-only soundness checker reports HOLDS here.
+// The soundness checker forges an accepting transcript: ATTACK.
 protocol WeakFiatShamir {
     group G = Ristretto255;
 

@@ -87,7 +87,11 @@ fn b2_scaling_a_delivered_message_is_found() {
             goal agreement Verifier accepts with Prover on { R, s };
         }"#,
     );
-    assert!(is_attack(only(&r)), "expected R' = 2R - G to be replayed: {:?}", only(&r));
+    assert!(
+        is_attack(only(&r)),
+        "expected R' = 2R - G to be replayed: {:?}",
+        only(&r)
+    );
 }
 
 /// B3a: a message the verifier does not constrain must not swallow the search.
@@ -106,7 +110,11 @@ fn b3a_an_unconstrained_message_does_not_mask_the_forgery() {
             goal agreement Verifier accepts with Prover on { R, s };
         }"#,
     );
-    assert!(is_attack(only(&r)), "expected the forgery on R and s: {:?}", only(&r));
+    assert!(
+        is_attack(only(&r)),
+        "expected the forgery on R and s: {:?}",
+        only(&r)
+    );
 }
 
 /// B3b: a linearly dependent basis row (`pk = X` on the wire) must not mask the
@@ -126,7 +134,11 @@ fn b3b_a_dependent_basis_row_does_not_mask_the_forgery() {
             goal agreement Verifier accepts with Prover on { R, s };
         }"#,
     );
-    assert!(is_attack(only(&r)), "expected the forgery on R and s: {:?}", only(&r));
+    assert!(
+        is_attack(only(&r)),
+        "expected the forgery on R and s: {:?}",
+        only(&r)
+    );
 }
 
 /// B4: a protocol whose expressions exceed the fragment's degree bound is an
@@ -165,13 +177,15 @@ fn b4_out_of_fragment_and_budget_cuts_keep_menu_verdict() {
         }"#,
     );
     assert_out_of_fragment(&r, &["degree above 2"]);
-    assert!(is_holds(only(&r)), "out-of-fragment keeps the menu verdict: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment keeps the menu verdict: {:?}",
+        only(&r)
+    );
 
     // An in-fragment protocol that really hits the basis budget with no forgery
     // available: more public scalars than the basis can carry.
-    let mut src = String::from(
-        "protocol BigBasis { group G = Ristretto255; role Params {",
-    );
+    let mut src = String::from("protocol BigBasis { group G = Ristretto255; role Params {");
     for i in 0..20 {
         src.push_str(&format!("public p{i} = random(Scalar); "));
     }
@@ -181,12 +195,18 @@ fn b4_out_of_fragment_and_budget_cuts_keep_menu_verdict() {
          verify Verifier { assert m == p0; } goal agreement Verifier accepts with Prover on { m }; }",
     );
     let r = attack_report(&src);
-    assert!(is_holds(only(&r)), "BigBasis keeps main's HOLDS verdict: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "BigBasis keeps main's HOLDS verdict: {:?}",
+        only(&r)
+    );
     if let Verdict::Holds(msg) = only(&r) {
         assert!(msg.contains("plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions"), "{msg}");
     }
     assert!(
-        r.notes.iter().any(|n| n.contains("hit a budget") && (n.contains("too large") || n.contains("budget"))),
+        r.notes.iter().any(
+            |n| n.contains("hit a budget") && (n.contains("too large") || n.contains("budget"))
+        ),
         "a budget-cut in-fragment search must say so in a note: {:?}",
         r.notes
     );
@@ -208,9 +228,17 @@ fn b5_passive_network_yields_no_derived_tampering() {
             goal agreement Verifier accepts with Prover on { X, R, c, s };
         }"#,
     );
-    assert!(!r.has_attack(), "a passive network must not be attacked: {:?}", only(&r));
+    assert!(
+        !r.has_attack(),
+        "a passive network must not be attacked: {:?}",
+        only(&r)
+    );
     assert_out_of_fragment(&r, &["passive"]);
-    assert!(is_holds(only(&r)), "passive menu verdict is HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "passive menu verdict is HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// B6: a derivation that the target session rejects must never be reported as
@@ -267,7 +295,11 @@ fn b7_step_level_hash_is_seen_as_nonlinear() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash_scalar"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// B8a: any `Bytes` message puts the protocol out of fragment; the search is
@@ -288,7 +320,11 @@ fn b8a_unused_bytes_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["Bytes"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// B8b: any `Bytes` message anywhere in the protocol puts it out of fragment
@@ -314,7 +350,11 @@ fn b8b_a_reachable_bytes_message_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["Bytes"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// B9: `s * G` — a seen scalar times the generator — belongs in the span.
@@ -379,9 +419,16 @@ fn b11a_corrupt_threat_model_is_out_of_fragment() {
             goal agreement Verifier accepts with Prover on { m };
         }"#,
     );
-    assert!(!r.has_attack(), "a corrupted role is not used by the derivation search");
+    assert!(
+        !r.has_attack(),
+        "a corrupted role is not used by the derivation search"
+    );
     assert_out_of_fragment(&r, &["corrupt"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// B11b: a secrecy goal must not claim a derivation search it never ran.
@@ -399,7 +446,10 @@ fn b11b_secrecy_does_not_claim_a_derivation_search() {
     );
     match only(&r) {
         Verdict::Attack { derivation, .. } => {
-            assert!(derivation.iter().any(|d| d.contains("c' = 2")), "expected c' = 2: {derivation:?}");
+            assert!(
+                derivation.iter().any(|d| d.contains("c' = 2")),
+                "expected c' = 2: {derivation:?}"
+            );
         }
         other => panic!("delivering 2 zeroes the mask, so x leaks: {other:?}"),
     }
@@ -415,7 +465,10 @@ fn b11b_secrecy_does_not_claim_a_derivation_search() {
         }"#,
     );
     if let Verdict::Holds(msg) = only(&holds) {
-        assert!(!msg.contains("derivation search"), "secrecy has no derivation search: {msg}");
+        assert!(
+            !msg.contains("derivation search"),
+            "secrecy has no derivation search: {msg}"
+        );
     }
 }
 
@@ -434,16 +487,25 @@ fn b11c_tampering_a_message_to_the_prover_is_stopped_as_a_note() {
             goal agreement Verifier accepts with Prover on { c, s };
         }"#,
     );
-    assert!(is_holds(only(&r)), "menu verdict stands when the best-effort search stops: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "menu verdict stands when the best-effort search stops: {:?}",
+        only(&r)
+    );
     if let Verdict::Holds(msg) = only(&r) {
         assert!(
             msg.contains("plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions"),
             "a ran search must use the exact best-effort phrase: {msg}"
         );
-        assert!(!msg.contains("complete for its whitelisted fragment"), "{msg}");
+        assert!(
+            !msg.contains("complete for its whitelisted fragment"),
+            "{msg}"
+        );
     }
     assert!(
-        r.notes.iter().any(|n| n.contains("computed from an earlier delivered value")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("computed from an earlier delivered value")),
         "the note must say why the search stopped: {:?}",
         r.notes
     );
@@ -465,7 +527,11 @@ fn b12_verifier_feedback_never_reports_holds() {
             goal agreement Verifier accepts with Prover on { a, s };
         }"#,
     );
-    assert!(!is_holds(only(&r)), "the s' = s + 4 forgery must not be a HOLDS: {:?}", only(&r));
+    assert!(
+        !is_holds(only(&r)),
+        "the s' = s + 4 forgery must not be a HOLDS: {:?}",
+        only(&r)
+    );
     if let Some(d) = derivation(only(&r)) {
         assert!(d.contains("' ="), "{d}");
     }
@@ -502,7 +568,11 @@ fn a_non_equality_assert_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["not an equality"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// An assert inside a step is part of acceptance and is not modelled.
@@ -523,7 +593,11 @@ fn a_step_level_assert_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["asserts inside a step"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// B13: `inv()` with no argument must not panic.
@@ -562,14 +636,20 @@ fn a_derived_delivery_never_falls_back_to_honest() {
     .expect("parse");
     let d = Deriv {
         point: true,
-        terms: vec![DerivTerm { atom: DAtom::Item(ItemPath::Wire { slot: 999 }), coef: Scalar::ONE }],
+        terms: vec![DerivTerm {
+            atom: DAtom::Item(ItemPath::Wire { slot: 999 }),
+            coef: Scalar::ONE,
+        }],
         text: "R' = (a wire that does not exist)".into(),
     };
     // Slot 999 does not exist in this protocol, so the derivation cannot resolve.
     let config = vec![Opt::Derived(d)];
     let mut rng = OsRng;
     let res = simulate(&proto, &mut rng, 1, &config, None, None);
-    assert!(res.is_err(), "an unresolvable derivation must be an error, not a quiet fallback");
+    assert!(
+        res.is_err(),
+        "an unresolvable derivation must be an error, not a quiet fallback"
+    );
 }
 
 /// The empty-config run of a protocol with a marker plan is only used by the
@@ -599,7 +679,9 @@ fn a_plain_run_has_no_markers() {
 
 fn assert_out_of_fragment(r: &AttackReport, needles: &[&str]) {
     assert!(
-        r.notes.iter().any(|n| n.contains("derivation search not applied")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("derivation search not applied")),
         "the report must say the derivation search did not apply: {:?}",
         r.notes
     );
@@ -611,24 +693,40 @@ fn assert_out_of_fragment(r: &AttackReport, needles: &[&str]) {
         );
     }
     if let Verdict::Holds(msg) = only(r) {
-        assert!(!msg.contains("complete for its whitelisted fragment"), "{msg}");
-        assert!(!msg.contains("plus a best-effort"), "a search that did not run must not claim it ran: {msg}");
+        assert!(
+            !msg.contains("complete for its whitelisted fragment"),
+            "{msg}"
+        );
+        assert!(
+            !msg.contains("plus a best-effort"),
+            "a search that did not run must not claim it ran: {msg}"
+        );
     }
 }
 
 fn assert_no_complete_claim(r: &AttackReport) {
     let dump = format!("{r:?}");
-    assert!(!dump.contains("complete for its whitelisted fragment"), "{dump}");
+    assert!(
+        !dump.contains("complete for its whitelisted fragment"),
+        "{dump}"
+    );
     for res in &r.results {
         if let Verdict::Holds(msg) = &res.verdict {
-            assert!(!msg.contains("complete for its whitelisted fragment"), "{msg}");
+            assert!(
+                !msg.contains("complete for its whitelisted fragment"),
+                "{msg}"
+            );
         }
     }
 }
 
 fn assert_fragment_ok(src: &str, verifier: &str) {
     let proto = crate::parser::parse_str(src).expect("parse");
-    assert!(in_fragment(&proto, verifier).is_ok(), "{:?}", in_fragment(&proto, verifier));
+    assert!(
+        in_fragment(&proto, verifier).is_ok(),
+        "{:?}",
+        in_fragment(&proto, verifier)
+    );
 }
 
 /// R2-B1: a nested hash of a delivered value used to bypass marker_deps and
@@ -658,7 +756,11 @@ fn r2_b1_nested_hash_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 
     let r = attack_report(
         r#"protocol NestedHashFiatShamir {
@@ -678,7 +780,11 @@ fn r2_b1_nested_hash_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// R2-B2: a sender-side hash/inv of a delivered value used to escape the
@@ -700,7 +806,11 @@ fn r2_b2_prover_side_hash_or_inv_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 
     let r = attack_report(
         r#"protocol ProverInvHidesForgery {
@@ -717,7 +827,11 @@ fn r2_b2_prover_side_hash_or_inv_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["inv"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// R2-B3: `on` matching by bare variable name across slots/roles hid real
@@ -742,7 +856,9 @@ fn r2_b3_on_vars_are_matched_by_identity_not_bare_name() {
         }"#,
     );
     match only(&r) {
-        Verdict::Attack { derivation, .. } => assert!(!derivation.is_empty(), "expected a derivation"),
+        Verdict::Attack { derivation, .. } => {
+            assert!(!derivation.is_empty(), "expected a derivation")
+        }
         other => panic!("expected the forgery to change the verifier's tag: {other:?}"),
     }
 
@@ -761,7 +877,9 @@ fn r2_b3_on_vars_are_matched_by_identity_not_bare_name() {
         }"#,
     );
     match only(&r) {
-        Verdict::Attack { derivation, .. } => assert!(!derivation.is_empty(), "expected a derivation"),
+        Verdict::Attack { derivation, .. } => {
+            assert!(!derivation.is_empty(), "expected a derivation")
+        }
         other => panic!("expected the forgery to change the overwritten tag: {other:?}"),
     }
 }
@@ -782,9 +900,17 @@ fn r2_b4_leak_after_step_is_out_of_fragment() {
             goal agreement Verifier accepts with Prover on { m };
         }"#,
     );
-    assert!(!r.has_attack(), "no derivation may use the leaked key before the leak: {:?}", only(&r));
+    assert!(
+        !r.has_attack(),
+        "no derivation may use the leaked key before the leak: {:?}",
+        only(&r)
+    );
     assert_out_of_fragment(&r, &["leak"]);
-    assert!(is_holds(only(&r)), "out-of-fragment note keeps menu HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "out-of-fragment note keeps menu HOLDS: {:?}",
+        only(&r)
+    );
 }
 
 /// R2-B5: coefficients larger than the old ratio table printed as `0`. Every
@@ -804,10 +930,18 @@ fn r2_b5_large_coefficients_render_exactly() {
             goal agreement Verifier accepts with Prover on { R, s };
         }"#,
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else { panic!("expected attack") };
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("expected attack")
+    };
     let joined = derivation.join(", ");
-    assert!(joined.contains("97"), "the real coefficient 97 must be printed: {joined}");
-    assert!(!joined.contains("+ 0"), "no coefficient may be printed as 0: {joined}");
+    assert!(
+        joined.contains("97"),
+        "the real coefficient 97 must be printed: {joined}"
+    );
+    assert!(
+        !joined.contains("+ 0"),
+        "no coefficient may be printed as 0: {joined}"
+    );
 
     let r = attack_report(
         r#"protocol LargeCoefSecrecy {
@@ -819,7 +953,9 @@ fn r2_b5_large_coefficients_render_exactly() {
             goal secrecy Alice.x;
         }"#,
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else { panic!("expected attack") };
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("expected attack")
+    };
     assert!(
         derivation.iter().any(|d| d.contains("100")),
         "the delivered constant 100 must be printed exactly: {derivation:?}"
@@ -857,7 +993,9 @@ fn r2_b6_solution_score_never_underflows() {
             goal agreement Verifier accepts with Prover on { a, b, c, d };
         }"#,
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else { panic!("expected attack") };
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("expected attack")
+    };
     assert!(
         derivation.iter().all(|d| !d.contains("+ 0")),
         "no lossy zero coefficient: {derivation:?}"
@@ -947,10 +1085,18 @@ fn r2_b8_zero_delivery_is_kept() {
             goal agreement Verifier accepts with Prover on { z, R, s };
         }"#,
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else { panic!("expected attack: {:?}", only(&r)) };
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("expected attack: {:?}", only(&r))
+    };
     let joined = derivation.join(", ");
-    assert!(joined.contains("z' = 0"), "the zero delivery must be reported: {joined}");
-    assert!(joined.contains("R' = R"), "the R forgery must be reported: {joined}");
+    assert!(
+        joined.contains("z' = 0"),
+        "the zero delivery must be reported: {joined}"
+    );
+    assert!(
+        joined.contains("R' = R"),
+        "the R forgery must be reported: {joined}"
+    );
 }
 
 /// Advisory: Str messages are refused by the whitelist, not silently ignored.
@@ -972,8 +1118,6 @@ fn str_message_is_out_of_fragment() {
     assert_out_of_fragment(&r, &["Str"]);
     assert_no_complete_claim(&r);
 }
-
-
 
 // ---------------------------------------------------------------------------
 // Round-3 review regressions (R3-B1..R3-B6 + reviewer adversarial protocols)
@@ -1001,9 +1145,16 @@ fn r3_b1_inhomogeneous_disagreement_finds_forgery() {
     let proto = crate::parser::parse_str(src).expect("parse");
     assert!(in_fragment(&proto, "Verifier").is_ok());
     let r = attack_report(src);
-    assert!(is_attack(only(&r)), "expected the inhomogeneous forgery: {:?}", only(&r));
+    assert!(
+        is_attack(only(&r)),
+        "expected the inhomogeneous forgery: {:?}",
+        only(&r)
+    );
     if let Verdict::Attack { derivation, .. } = only(&r) {
-        assert!(derivation.iter().any(|d| d.contains("R' = R")), "{derivation:?}");
+        assert!(
+            derivation.iter().any(|d| d.contains("R' = R")),
+            "{derivation:?}"
+        );
     }
     assert_no_complete_claim(&r);
 
@@ -1029,9 +1180,16 @@ fn r3_b1_inhomogeneous_disagreement_finds_forgery() {
         goal agreement Verifier accepts with Prover on { tag };
     }"#;
     let r = attack_report(src);
-    assert!(is_attack(only(&r)), "expected the inhomogeneous forgery: {:?}", only(&r));
+    assert!(
+        is_attack(only(&r)),
+        "expected the inhomogeneous forgery: {:?}",
+        only(&r)
+    );
     if let Verdict::Attack { derivation, .. } = only(&r) {
-        assert!(derivation.iter().any(|d| d.contains("R' = R")), "{derivation:?}");
+        assert!(
+            derivation.iter().any(|d| d.contains("R' = R")),
+            "{derivation:?}"
+        );
     }
     assert_no_complete_claim(&r);
 }
@@ -1055,7 +1213,11 @@ fn r3_b2_nullspace_multiples_find_forgery_and_no_complete_claim() {
     let proto = crate::parser::parse_str(src).expect("parse");
     assert!(in_fragment(&proto, "Verifier").is_ok());
     let r = attack_report(src);
-    assert!(is_attack(only(&r)), "2*n must be tried, not only n: {:?}", only(&r));
+    assert!(
+        is_attack(only(&r)),
+        "2*n must be tried, not only n: {:?}",
+        only(&r)
+    );
     if let Verdict::Attack { derivation, .. } = only(&r) {
         assert!(!derivation.is_empty(), "expected a confirmed derivation");
     }
@@ -1080,7 +1242,11 @@ fn r3_b2_nullspace_multiples_find_forgery_and_no_complete_claim() {
         goal agreement Verifier accepts with Prover on { tag };
     }"#;
     let r = attack_report(src);
-    assert!(is_attack(only(&r)), "expected the inhomogeneous forgery: {:?}", only(&r));
+    assert!(
+        is_attack(only(&r)),
+        "expected the inhomogeneous forgery: {:?}",
+        only(&r)
+    );
     if let Verdict::Attack { derivation, .. } = only(&r) {
         assert!(!derivation.is_empty(), "expected a confirmed derivation");
     }
@@ -1106,7 +1272,11 @@ fn r3_b3_generator_shadowing_is_rejected_fast() {
     assert!(why.contains("shadows the generator"), "{why}");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("menu report");
     assert_out_of_fragment(&r, &["shadows the generator"]);
-    assert!(is_holds(only(&r)), "the menu verdict stands out of fragment: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "the menu verdict stands out of fragment: {:?}",
+        only(&r)
+    );
     assert_no_complete_claim(&r);
 
     let mut dos = String::from(
@@ -1123,8 +1293,13 @@ fn r3_b3_generator_shadowing_is_rejected_fast() {
     let proto = crate::parser::parse_str(&dos).expect("parse");
     let why = in_fragment(&proto, "Verifier").expect_err("shadowing must be refused");
     assert!(why.contains("shadows the generator"), "{why}");
-    let err = attack(&proto, &AttackOptions::default(), &mut OsRng).expect_err("rejected before simulate");
-    assert!(err.message.contains("shadows the generator"), "{}", err.message);
+    let err = attack(&proto, &AttackOptions::default(), &mut OsRng)
+        .expect_err("rejected before simulate");
+    assert!(
+        err.message.contains("shadows the generator"),
+        "{}",
+        err.message
+    );
 }
 
 /// R3-B4: a derivation that repairs the target session must not be confirmed
@@ -1146,13 +1321,27 @@ fn r3_b4_confirmation_checks_only_the_target_session() {
     }"#;
     let proto = crate::parser::parse_str(src).expect("parse");
     let mut rng = OsRng;
-    let honest = simulate(&proto, &mut rng, 2, &[Opt::Honest, Opt::Honest], None, None).expect("run");
-    assert!(agreement_violated_target(&honest, "Verifier", "Prover", &["a".into()], true, 0));
+    let honest =
+        simulate(&proto, &mut rng, 2, &[Opt::Honest, Opt::Honest], None, None).expect("run");
+    assert!(agreement_violated_target(
+        &honest,
+        "Verifier",
+        "Prover",
+        &["a".into()],
+        true,
+        0
+    ));
     let d = Deriv {
         point: false,
         terms: vec![
-            DerivTerm { atom: DAtom::Base, coef: Scalar::ONE },
-            DerivTerm { atom: DAtom::One, coef: Scalar::ONE },
+            DerivTerm {
+                atom: DAtom::Base,
+                coef: Scalar::ONE,
+            },
+            DerivTerm {
+                atom: DAtom::One,
+                coef: Scalar::ONE,
+            },
         ],
         text: "m' = m + 1".into(),
     };
@@ -1186,8 +1375,14 @@ fn r3_b4_confirmation_checks_only_the_target_session() {
     let d2 = Deriv {
         point: false,
         terms: vec![
-            DerivTerm { atom: DAtom::Base, coef: Scalar::ONE },
-            DerivTerm { atom: DAtom::One, coef: Scalar::from(2u64) },
+            DerivTerm {
+                atom: DAtom::Base,
+                coef: Scalar::ONE,
+            },
+            DerivTerm {
+                atom: DAtom::One,
+                coef: Scalar::from(2u64),
+            },
         ],
         text: "m' = m + 2".into(),
     };
@@ -1200,7 +1395,14 @@ fn r3_b4_confirmation_checks_only_the_target_session() {
         None,
     )
     .expect("run");
-    assert!(agreement_violated_target(&forged, "Verifier", "Prover", &["a".into()], true, 0));
+    assert!(agreement_violated_target(
+        &forged,
+        "Verifier",
+        "Prover",
+        &["a".into()],
+        true,
+        0
+    ));
 }
 
 /// R3-B5: role-level `public` shadowed by `secret`, and step-level `public`
@@ -1221,7 +1423,11 @@ fn r3_b5_public_shadowing_does_not_leak_secrets() {
             goal agreement Verifier accepts with Prover on { m };
         }"#,
     );
-    assert!(!r.has_attack(), "the shadowed secret must not enter the basis: {:?}", only(&r));
+    assert!(
+        !r.has_attack(),
+        "the shadowed secret must not enter the basis: {:?}",
+        only(&r)
+    );
     assert!(is_holds(only(&r)));
 
     let src = r#"protocol StepPublicShadowsRoleSecret {
@@ -1232,7 +1438,11 @@ fn r3_b5_public_shadowing_does_not_leak_secrets() {
         goal secrecy Alice.x;
     }"#;
     let r = attack_report(src);
-    assert!(!r.has_attack(), "a step-level public must not expose the role secret: {:?}", only(&r));
+    assert!(
+        !r.has_attack(),
+        "a step-level public must not expose the role secret: {:?}",
+        only(&r)
+    );
     assert!(is_holds(only(&r)));
 
     // Even when the shadowing step-level public executes, the role-level
@@ -1247,9 +1457,17 @@ fn r3_b5_public_shadowing_does_not_leak_secrets() {
     let proto = crate::parser::parse_str(executed).expect("parse");
     let mut rng = OsRng;
     let run = simulate(&proto, &mut rng, 1, &[], None, None).expect("run");
-    let spec = KnowledgeSpec { corrupt: &BTreeSet::new(), leaks: &[], forward: false };
+    let spec = KnowledgeSpec {
+        corrupt: &BTreeSet::new(),
+        leaks: &[],
+        forward: false,
+    };
     let know = build_knowledge(&run, &spec);
-    let longterm_secret = run.longterm.get("Alice").and_then(|e| e.get("x")).expect("secret");
+    let longterm_secret = run
+        .longterm
+        .get("Alice")
+        .and_then(|e| e.get("x"))
+        .expect("secret");
     assert!(
         !know.derivable(&longterm_secret.sym),
         "the role-level secret must never be added to the attacker's basis"
@@ -1289,8 +1507,13 @@ fn r3_b6_unknown_role_names_return_clean_errors() {
     ];
     for src in protos {
         let proto = crate::parser::parse_str(src).expect("parse");
-        let err = attack(&proto, &AttackOptions::default(), &mut OsRng).expect_err("unknown role must error");
-        assert!(err.message.contains("unknown role `Ghost`"), "{}", err.message);
+        let err = attack(&proto, &AttackOptions::default(), &mut OsRng)
+            .expect_err("unknown role must error");
+        assert!(
+            err.message.contains("unknown role `Ghost`"),
+            "{}",
+            err.message
+        );
     }
 }
 
@@ -1318,7 +1541,10 @@ fn r3_relay_valid_agreement_works() {
     );
     assert!(is_attack(only(&r)), "{:?}", only(&r));
     if let Verdict::Attack { derivation, .. } = only(&r) {
-        assert!(derivation.iter().any(|d| d.contains("R' = R")), "{derivation:?}");
+        assert!(
+            derivation.iter().any(|d| d.contains("R' = R")),
+            "{derivation:?}"
+        );
     }
 }
 
@@ -1336,14 +1562,26 @@ fn r3_big_denominator_and_u64_max_render_exactly() {
             goal agreement Verifier accepts with Prover on { R };
         }"#,
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else { panic!("expected attack: {:?}", only(&r)) };
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("expected attack: {:?}", only(&r))
+    };
     assert!(!derivation.is_empty(), "expected derivation");
     let joined = derivation.join(", ");
     assert!(joined.contains("*Prover.X"), "{joined}");
     assert!(!joined.contains("..."), "{joined}");
-    let coef = joined.split("R' = ").nth(1).and_then(|x| x.split('*').next()).unwrap_or("");
-    assert!(coef.chars().all(|c| c.is_ascii_digit()), "exact decimal coefficient: {joined}");
-    assert!(coef.len() > 20, "large field coefficient must be printed in full: {joined}");
+    let coef = joined
+        .split("R' = ")
+        .nth(1)
+        .and_then(|x| x.split('*').next())
+        .unwrap_or("");
+    assert!(
+        coef.chars().all(|c| c.is_ascii_digit()),
+        "exact decimal coefficient: {joined}"
+    );
+    assert!(
+        coef.len() > 20,
+        "large field coefficient must be printed in full: {joined}"
+    );
 
     let r = attack_report(
         r#"protocol U64MaxLiteral {
@@ -1355,9 +1593,13 @@ fn r3_big_denominator_and_u64_max_render_exactly() {
             goal agreement Verifier accepts with Prover on { R };
         }"#,
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else { panic!("expected attack: {:?}", only(&r)) };
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("expected attack: {:?}", only(&r))
+    };
     assert!(
-        derivation.iter().any(|d| d.contains("18446744073709551615*Prover.X")),
+        derivation
+            .iter()
+            .any(|d| d.contains("18446744073709551615*Prover.X")),
         "u64::MAX literal must render exactly: {derivation:?}"
     );
 }
@@ -1382,17 +1624,43 @@ fn r3_secrecy_and_out_of_fragment_agreement() {
         }"#,
     );
     assert_eq!(r.results.len(), 2);
-    assert!(is_holds(&r.results[0].verdict), "{:?}", r.results[0].verdict);
-    assert!(is_holds(&r.results[1].verdict), "{:?}", r.results[1].verdict);
-    assert!(r.notes.iter().any(|n| n.contains("derivation search not applied") && n.contains("hash_scalar")), "{:?}", r.notes);
+    assert!(
+        is_holds(&r.results[0].verdict),
+        "{:?}",
+        r.results[0].verdict
+    );
+    assert!(
+        is_holds(&r.results[1].verdict),
+        "{:?}",
+        r.results[1].verdict
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("derivation search not applied") && n.contains("hash_scalar")),
+        "{:?}",
+        r.notes
+    );
     if let Verdict::Holds(msg) = &r.results[1].verdict {
-        assert!(msg.contains("16 configuration(s)"), "menu count must not include secrecy extras: {msg}");
+        assert!(
+            msg.contains("16 configuration(s)"),
+            "menu count must not include secrecy extras: {msg}"
+        );
         assert!(!msg.contains("78 configuration(s)"), "{msg}");
-        assert!(!msg.contains("complete for its whitelisted fragment"), "{msg}");
-        assert!(!msg.contains("plus a best-effort"), "derivation did not run: {msg}");
+        assert!(
+            !msg.contains("complete for its whitelisted fragment"),
+            "{msg}"
+        );
+        assert!(
+            !msg.contains("plus a best-effort"),
+            "derivation did not run: {msg}"
+        );
     }
     if let Verdict::Holds(msg) = &r.results[0].verdict {
-        assert!(!msg.contains("derivation search"), "secrecy has no derivation search: {msg}");
+        assert!(
+            !msg.contains("derivation search"),
+            "secrecy has no derivation search: {msg}"
+        );
     }
 }
 
@@ -1418,10 +1686,30 @@ fn r3_two_verifiers() {
         }"#,
     );
     assert_eq!(r.results.len(), 2);
-    assert!(is_holds(&r.results[0].verdict), "{:?}", r.results[0].verdict);
-    assert!(is_attack(&r.results[1].verdict), "{:?}", r.results[1].verdict);
-    assert!(r.notes.iter().any(|n| n.contains("another role `V2` has a verify block")), "{:?}", r.notes);
-    assert!(r.notes.iter().any(|n| n.contains("another role `V1` has a verify block")), "{:?}", r.notes);
+    assert!(
+        is_holds(&r.results[0].verdict),
+        "{:?}",
+        r.results[0].verdict
+    );
+    assert!(
+        is_attack(&r.results[1].verdict),
+        "{:?}",
+        r.results[1].verdict
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("another role `V2` has a verify block")),
+        "{:?}",
+        r.notes
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("another role `V1` has a verify block")),
+        "{:?}",
+        r.notes
+    );
     assert_no_complete_claim(&r);
 }
 
@@ -1441,7 +1729,10 @@ fn r3_asymmetric_sessions_advisory() {
             goal agreement Verifier accepts with Prover on { m };
         }"#,
     );
-    assert_eq!(r.sessions, 2, "pre-existing behavior: max sessions for both roles");
+    assert_eq!(
+        r.sessions, 2,
+        "pre-existing behavior: max sessions for both roles"
+    );
     assert_no_complete_claim(&r);
 }
 
@@ -1465,8 +1756,6 @@ fn r3_degree3_through_knows_is_out_of_fragment() {
     assert!(is_holds(only(&r)), "{:?}", only(&r));
     assert_no_complete_claim(&r);
 }
-
-
 
 // ---------------------------------------------------------------------------
 // Round-4 review regressions (R4-B1..R4-B3 + aborted-sender delivery)
@@ -1495,8 +1784,14 @@ fn r4_b1_injective_target_confirmation_branches() {
     let d1 = Deriv {
         point: false,
         terms: vec![
-            DerivTerm { atom: DAtom::Base, coef: Scalar::ONE },
-            DerivTerm { atom: DAtom::One, coef: Scalar::ONE },
+            DerivTerm {
+                atom: DAtom::Base,
+                coef: Scalar::ONE,
+            },
+            DerivTerm {
+                atom: DAtom::One,
+                coef: Scalar::ONE,
+            },
         ],
         text: "c' = c + 1".into(),
     };
@@ -1511,8 +1806,12 @@ fn r4_b1_injective_target_confirmation_branches() {
         !agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 0),
         "session 0 matches Prover(1,2) and is not part of the injectivity conflict"
     );
-    assert!(agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 1));
-    assert!(agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 2));
+    assert!(agreement_violated_target(
+        &run, "Verifier", "Prover", &vars, true, 1
+    ));
+    assert!(agreement_violated_target(
+        &run, "Verifier", "Prover", &vars, true, 2
+    ));
 
     let r = attack_report(src);
     assert!(is_attack(only(&r)));
@@ -1540,10 +1839,17 @@ fn r4_b1_injective_target_confirmation_branches() {
     let p0_tag = run.envs[0]["Prover"]["tag"].clone();
     for s in 0..2 {
         assert!(run.accepted[s].contains("Verifier"));
-        run.envs[s].get_mut("Verifier").expect("verifier env").insert("tag".into(), p0_tag.clone());
+        run.envs[s]
+            .get_mut("Verifier")
+            .expect("verifier env")
+            .insert("tag".into(), p0_tag.clone());
     }
-    assert!(agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 0));
-    assert!(agreement_violated_target(&run, "Verifier", "Prover", &vars, true, 1));
+    assert!(agreement_violated_target(
+        &run, "Verifier", "Prover", &vars, true, 0
+    ));
+    assert!(agreement_violated_target(
+        &run, "Verifier", "Prover", &vars, true, 1
+    ));
 }
 
 /// R4-B2: a `knows` import that overwrites an earlier role-level `public`
@@ -1566,17 +1872,25 @@ fn r4_b2_knows_shadowing_does_not_leak_secrets() {
     let mut rng = OsRng;
     let run = simulate(&proto, &mut rng, 1, &[], None, None).expect("run");
     assert!(
-        !run.role_publics.get("Helper").is_some_and(|s| s.contains("x")),
+        !run.role_publics
+            .get("Helper")
+            .is_some_and(|s| s.contains("x")),
         "knows must clear the earlier public binding: {:?}",
         run.role_publics
     );
     assert!(
-        !run.session_publics[0].get("Helper").is_some_and(|s| s.contains("x")),
+        !run.session_publics[0]
+            .get("Helper")
+            .is_some_and(|s| s.contains("x")),
         "session public set must clear knows shadow too: {:?}",
         run.session_publics
     );
     let r = attack_report(src);
-    assert!(!r.has_attack(), "the knows-shadowed public must not leak Prover.x: {:?}", only(&r));
+    assert!(
+        !r.has_attack(),
+        "the knows-shadowed public must not leak Prover.x: {:?}",
+        only(&r)
+    );
     assert!(is_holds(only(&r)));
 
     let r = attack_report(
@@ -1591,7 +1905,11 @@ fn r4_b2_knows_shadowing_does_not_leak_secrets() {
             goal secrecy Alice.x;
         }"#,
     );
-    assert!(!r.has_attack(), "Bob.x must not leak Alice.x into secrecy knowledge: {:?}", only(&r));
+    assert!(
+        !r.has_attack(),
+        "Bob.x must not leak Alice.x into secrecy knowledge: {:?}",
+        only(&r)
+    );
     assert!(is_holds(only(&r)));
 }
 
@@ -1610,12 +1928,18 @@ fn r4_b3_budget_cuts_are_notes_and_do_not_weaken_main() {
             goal agreement Verifier accepts with Prover on { p };
         }"#,
     );
-    assert!(is_holds(only(&r)), "ReplayBudget must match main's HOLDS: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "ReplayBudget must match main's HOLDS: {:?}",
+        only(&r)
+    );
     if let Verdict::Holds(msg) = only(&r) {
         assert!(msg.contains("plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions"), "{msg}");
     }
     assert!(
-        r.notes.iter().any(|n| n.contains("hit a budget") && n.contains("replay budget")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("hit a budget") && n.contains("replay budget")),
         "replay budget cut must be a note: {:?}",
         r.notes
     );
@@ -1638,9 +1962,15 @@ fn r4_b3_budget_cuts_are_notes_and_do_not_weaken_main() {
             goal agreement Verifier accepts with Prover on { m };
         }"#,
     );
-    assert!(is_holds(only(&r)), "PointBasis must match main's HOLDS: {:?}", only(&r));
     assert!(
-        r.notes.iter().any(|n| n.contains("hit a budget") && n.contains("too large")),
+        is_holds(only(&r)),
+        "PointBasis must match main's HOLDS: {:?}",
+        only(&r)
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("hit a budget") && n.contains("too large")),
         "point span budget cut must be a note: {:?}",
         r.notes
     );
@@ -1657,9 +1987,15 @@ fn r4_b3_budget_cuts_are_notes_and_do_not_weaken_main() {
             goal agreement Verifier accepts with Prover on { c, s };
         }"#,
     );
-    assert!(is_holds(only(&r)), "menu verdict stands after budget cut: {:?}", only(&r));
     assert!(
-        r.notes.iter().any(|n| n.contains("hit a budget") && n.contains("replay budget")),
+        is_holds(only(&r)),
+        "menu verdict stands after budget cut: {:?}",
+        only(&r)
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("hit a budget") && n.contains("replay budget")),
         "a budget cut after a non-budget restriction must not be swallowed: {:?}",
         r.notes
     );
@@ -1761,7 +2097,11 @@ protocol ReflectionSymmetric {
 "#;
     let r = attack_report(src);
     assert_eq!(r.sessions, 2);
-    let goal = r.results.iter().find(|res| res.goal.starts_with("agreement Bob")).expect("agreement goal");
+    let goal = r
+        .results
+        .iter()
+        .find(|res| res.goal.starts_with("agreement Bob"))
+        .expect("agreement goal");
     assert!(
         matches!(goal.verdict, Verdict::Attack { .. }),
         "reflection_symmetric must report ATTACK once aborted-sender deliveries work: {:?}",
@@ -1782,12 +2122,13 @@ fn r4_advisory_reduce_uses_binary_exponentiation() {
         src.push_str(&format!(" let a{i} = {prev} * {prev};"));
         prev = format!("a{i}");
     }
-    src.push_str(
-        " } } verify Verifier { assert a28 == a28; } goal secrecy Verifier.a28; }",
-    );
+    src.push_str(" } } verify Verifier { assert a28 == a28; } goal secrecy Verifier.a28; }");
     let start = std::time::Instant::now();
     let _ = attack_report(&src);
-    assert!(start.elapsed().as_secs() < 2, "Know::reduce must use fast exponentiation");
+    assert!(
+        start.elapsed().as_secs() < 2,
+        "Know::reduce must use fast exponentiation"
+    );
 }
 
 /// Advisory: receipts name the declared generator, not a hardcoded `G`.
@@ -1803,9 +2144,14 @@ fn r4_advisory_receipt_uses_declared_generator_name() {
             goal agreement Verifier accepts with Prover on { R };
         }"#,
     );
-    let Verdict::Attack { derivation, .. } = only(&r) else { panic!("expected attack: {:?}", only(&r)) };
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("expected attack: {:?}", only(&r))
+    };
     let joined = derivation.join(", ");
-    assert!(joined.contains('H'), "the declared generator H must be named: {joined}");
+    assert!(
+        joined.contains('H'),
+        "the declared generator H must be named: {joined}"
+    );
     assert!(!joined.contains('G'), "no hardcoded G: {joined}");
 }
 
@@ -1850,32 +2196,56 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
     assert!(why.contains("multiple generators"), "{why}");
     let r = attack_report(src);
     assert_out_of_fragment(&r, &["multiple generators"]);
-    assert!(is_holds(only(&r)), "Pedersen binding must not turn into a false ATTACK: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "Pedersen binding must not turn into a false ATTACK: {:?}",
+        only(&r)
+    );
     assert_no_complete_claim(&r);
 
     let pedersen = include_str!("../../../examples/corpus/pedersen_opening.mb");
     let r = attack_report(pedersen);
-    let agreement = r.results.iter().find(|x| x.goal.starts_with("agreement")).expect("agreement goal");
+    let agreement = r
+        .results
+        .iter()
+        .find(|x| x.goal.starts_with("agreement"))
+        .expect("agreement goal");
     assert!(
         is_holds(&agreement.verdict),
         "pedersen_opening agreement must stay HOLDS: {:?}",
         agreement.verdict
     );
     assert!(
-        r.notes.iter().any(|n| n.contains("derivation search not applied") && n.contains("multiple generators")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("derivation search not applied")
+                && n.contains("multiple generators")),
         "{:?}",
         r.notes
     );
 
     let chaum = include_str!("../../../examples/corpus/chaum_pedersen.mb");
     let r = attack_report(chaum);
-    let agreement = r.results.iter().find(|x| x.goal.starts_with("agreement")).expect("agreement goal");
+    let agreement = r
+        .results
+        .iter()
+        .find(|x| x.goal.starts_with("agreement"))
+        .expect("agreement goal");
     let Verdict::Attack { derivation, .. } = &agreement.verdict else {
-        panic!("chaum_pedersen menu attack should stand: {:?}", agreement.verdict);
+        panic!(
+            "chaum_pedersen menu attack should stand: {:?}",
+            agreement.verdict
+        );
     };
-    assert!(derivation.is_empty(), "no multi-generator derivation may be attached: {derivation:?}");
     assert!(
-        r.notes.iter().any(|n| n.contains("derivation search not applied") && n.contains("multiple generators")),
+        derivation.is_empty(),
+        "no multi-generator derivation may be attached: {derivation:?}"
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("derivation search not applied")
+                && n.contains("multiple generators")),
         "{:?}",
         r.notes
     );
@@ -1918,21 +2288,37 @@ fn r5_b2_product_cut_is_tracked_per_goal() {
     );
     let r = attack_report(&src);
     assert_eq!(r.results.len(), 2);
-    assert!(r.results[0].goal.starts_with("secrecy Prover.x"), "{}", r.results[0].goal);
+    assert!(
+        r.results[0].goal.starts_with("secrecy Prover.x"),
+        "{}",
+        r.results[0].goal
+    );
     assert!(
         matches!(r.results[0].verdict, Verdict::Unknown(_)),
         "the cut secrecy goal stays UNKNOWN: {:?}",
         r.results[0].verdict
     );
-    assert!(r.results[1].goal.starts_with("agreement Verifier"), "{}", r.results[1].goal);
+    assert!(
+        r.results[1].goal.starts_with("agreement Verifier"),
+        "{}",
+        r.results[1].goal
+    );
     assert!(
         is_holds(&r.results[1].verdict),
         "an unrelated agreement goal must stay HOLDS: {:?}",
         r.results[1].verdict
     );
-    let cut_notes: Vec<&String> =
-        r.notes.iter().filter(|n| n.contains("product closure hit its budget")).collect();
-    assert_eq!(cut_notes.len(), 1, "one note per affected goal: {:?}", r.notes);
+    let cut_notes: Vec<&String> = r
+        .notes
+        .iter()
+        .filter(|n| n.contains("product closure hit its budget"))
+        .collect();
+    assert_eq!(
+        cut_notes.len(),
+        1,
+        "one note per affected goal: {:?}",
+        r.notes
+    );
     assert!(
         cut_notes[0].contains("secrecy Prover.x"),
         "the note must name the affected goal: {:?}",
@@ -1958,7 +2344,11 @@ fn r5_advisory_aborted_sender_uses_current_step_type() {
             goal secrecy Prover.x;
         }"#,
     );
-    assert!(is_holds(only(&r)), "stale scalar type must not fatal the run: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "stale scalar type must not fatal the run: {:?}",
+        only(&r)
+    );
 }
 
 /// Advisory: an attacker-injected zero into `inv` aborts that participant
@@ -1979,7 +2369,11 @@ fn r5_advisory_inv_zero_on_attacker_delivery_aborts_recipient() {
             goal secrecy Prover.x;
         }"#,
     );
-    assert!(is_holds(only(&r)), "inv(0) delivery must abort the verifier, not error: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "inv(0) delivery must abort the verifier, not error: {:?}",
+        only(&r)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2063,7 +2457,11 @@ fn r6_advisory_aborted_sender_temp_rebind() {
             goal secrecy Prover.x;
         }"#,
     );
-    assert!(is_holds(only(&r)), "indirect rebinding must not fatal the run: {:?}", only(&r));
+    assert!(
+        is_holds(only(&r)),
+        "indirect rebinding must not fatal the run: {:?}",
+        only(&r)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2079,12 +2477,17 @@ fn r7_b1_secrecy_extra_respects_budget() {
         "protocol SecrecyExtraBudgetBypass { group G = Ristretto255; role Alice { secret x = random(Scalar); } role Bob {} step s1 { Alice {",
     );
     for i in 0..30 {
-        src.push_str(&format!(" let r{i} = random(Scalar); let m{i} = r{i} + {};", 100 + i));
+        src.push_str(&format!(
+            " let r{i} = random(Scalar); let m{i} = r{i} + {};",
+            100 + i
+        ));
     }
     src.push_str(" } Alice -> Bob: ");
     let names: Vec<String> = (0..30).map(|i| format!("m{i}")).collect();
     src.push_str(&names.join(", "));
-    src.push_str("; } threat { sessions Alice = 8, Bob = 8; network active; } goal secrecy Alice.x; }");
+    src.push_str(
+        "; } threat { sessions Alice = 8, Bob = 8; network active; } goal secrecy Alice.x; }",
+    );
     let proto = crate::parser::parse_str(&src).expect("parse");
     let r = attack(&proto, &AttackOptions { budget: 1 }, &mut OsRng).expect("attack");
     assert!(
@@ -2093,7 +2496,9 @@ fn r7_b1_secrecy_extra_respects_budget() {
         only(&r)
     );
     assert!(
-        r.notes.iter().any(|n| n.contains("constant-delivery search hit its budget")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("constant-delivery search hit its budget")),
         "the cap must be noted: {:?}",
         r.notes
     );
@@ -2126,9 +2531,14 @@ fn r7_b1_secrecy_extra_stops_when_resolved() {
     let Verdict::Attack { derivation, .. } = only(&r) else {
         panic!("expected c' = 2 to resolve secrecy: {:?}", only(&r));
     };
-    assert!(derivation.iter().any(|d| d.contains("c' = 2")), "{derivation:?}");
     assert!(
-        !r.notes.iter().any(|n| n.contains("constant-delivery search hit its budget")),
+        derivation.iter().any(|d| d.contains("c' = 2")),
+        "{derivation:?}"
+    );
+    assert!(
+        !r.notes
+            .iter()
+            .any(|n| n.contains("constant-delivery search hit its budget")),
         "the pass must stop as soon as the only secrecy goal resolves, before its cap: {:?}",
         r.notes
     );
@@ -2162,7 +2572,9 @@ fn r7_b2_dense_closure_degrades_to_unknown() {
         only(&r)
     );
     assert!(
-        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("product closure hit its budget")),
         "the closure cut must be noted: {:?}",
         r.notes
     );
@@ -2196,7 +2608,9 @@ fn r8_b1_disjoint_and_matrix_caps_are_bounded() {
         only(&r)
     );
     assert!(
-        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("product closure hit its budget")),
         "the closure cut must be noted: {:?}",
         r.notes
     );
@@ -2212,7 +2626,10 @@ fn r8_b1_disjoint_and_matrix_caps_are_bounded() {
         polys.push(p);
     }
     let (space, cut) = Space::build_bounded(&polys, false, WorkBudget::unlimited());
-    assert!(cut, "a matrix above MAX_KNOW_CELLS must be truncated before allocation");
+    assert!(
+        cut,
+        "a matrix above MAX_KNOW_CELLS must be truncated before allocation"
+    );
     assert!(
         space.echelon.rows.len().saturating_mul(space.monos.len()) <= MAX_KNOW_CELLS,
         "bounded matrix must stay within MAX_KNOW_CELLS"
@@ -2230,8 +2647,9 @@ fn r8_b2_dense_active_point_closures_are_bounded() {
         src.push_str(&format!(" let r{i} = random(Scalar);"));
     }
     for i in 0..31 {
-        let terms: Vec<String> =
-            (0..8).map(|j| format!("{} * r{}", j + 1, (i + j) % 31)).collect();
+        let terms: Vec<String> = (0..8)
+            .map(|j| format!("{} * r{}", j + 1, (i + j) % 31))
+            .collect();
         src.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
     }
     src.push_str(
@@ -2246,7 +2664,9 @@ fn r8_b2_dense_active_point_closures_are_bounded() {
         only(&r)
     );
     assert!(
-        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("product closure hit its budget")),
         "the shared work budget must have been exhausted, not a silent cut: {:?}",
         r.notes
     );
@@ -2258,8 +2678,9 @@ fn r8_b2_dense_active_point_closures_are_bounded() {
         multi.push_str(&format!(" let r{i} = random(Scalar);"));
     }
     for i in 0..31 {
-        let terms: Vec<String> =
-            (0..4).map(|j| format!("{} * r{}", j + 1, (i + j) % 31)).collect();
+        let terms: Vec<String> = (0..4)
+            .map(|j| format!("{} * r{}", j + 1, (i + j) % 31))
+            .collect();
         multi.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
     }
     multi.push_str(
@@ -2273,7 +2694,9 @@ fn r8_b2_dense_active_point_closures_are_bounded() {
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(matches!(only(&r), Verdict::Unknown(_)), "{:?}", only(&r));
     assert!(
-        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("product closure hit its budget")),
         "the shared work budget must have been exhausted, not a silent cut: {:?}",
         r.notes
     );
@@ -2305,7 +2728,9 @@ fn r8_b1_active_disjoint_point_wires_are_bounded() {
         only(&r)
     );
     assert!(
-        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        r.notes
+            .iter()
+            .any(|n| n.contains("product closure hit its budget")),
         "the closure cut must be noted: {:?}",
         r.notes
     );
@@ -2340,8 +2765,11 @@ fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
         let src = source.replace(old_threat, "sessions Prover = 3, Verifier = 3;");
         let proto = crate::parser::parse_str(&src).expect("parse");
         let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-        let soundness: Vec<_> =
-            r.results.iter().filter(|res| res.goal.starts_with("soundness ")).collect();
+        let soundness: Vec<_> = r
+            .results
+            .iter()
+            .filter(|res| res.goal.starts_with("soundness "))
+            .collect();
         assert!(!soundness.is_empty(), "{name}: expected a soundness goal");
         for res in soundness {
             assert!(
@@ -2366,8 +2794,9 @@ fn r9_b2_dense13_row_cap_uses_real_columns() {
             src.push_str(&format!(" let r{i} = random(Scalar);"));
         }
         for i in 0..13 {
-            let terms: Vec<String> =
-                (0..cols).map(|j| format!("{} * r{}", j + 1, (i + j) % 13)).collect();
+            let terms: Vec<String> = (0..cols)
+                .map(|j| format!("{} * r{}", j + 1, (i + j) % 13))
+                .collect();
             src.push_str(&format!(" public m{i} = {};", terms.join(" + ")));
         }
         src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
@@ -2379,9 +2808,290 @@ fn r9_b2_dense13_row_cap_uses_real_columns() {
             only(&r)
         );
         assert!(
-            !r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+            !r.notes
+                .iter()
+                .any(|n| n.contains("product closure hit its budget")),
             "Dense13x{cols} within MAX_KNOW_CELLS must have no cut note: {:?}",
             r.notes
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// KOD-33: weak Fiat-Shamir soundness (false HOLDS -> ATTACK / UNKNOWN)
+// ---------------------------------------------------------------------------
+
+/// Weak Fiat-Shamir: the challenge omits the statement `X`, which the verifier
+/// does not hold. A forger sends its own statement and is accepted without
+/// knowing `x`. Before KOD-33 the rewind-only extractor printed HOLDS.
+#[test]
+fn kod33_challenge_omitting_statement_forges() {
+    let r = attack_report(
+        r#"protocol WeakFS {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier {}
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("weak-fs", R);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: X, R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("weak-fs", R) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    let v = only(&r);
+    assert!(
+        is_attack(v),
+        "a challenge that omits an untrusted statement must be forgeable, not HOLDS: {v:?}"
+    );
+    let Verdict::Attack { summary, .. } = v else {
+        unreachable!()
+    };
+    assert!(
+        summary.contains("confirmed against concrete values"),
+        "{summary}"
+    );
+}
+
+/// Constant challenge: `c = hash_scalar("const", 0)` binds neither commitment
+/// nor statement, so `R = -c*X`, `s = 0` is accepted without the witness.
+#[test]
+fn kod33_constant_challenge_forges() {
+    let r = attack_report(
+        r#"protocol ConstantChallenge {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    let c = hash_scalar("const", 0);
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("const", 0) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_attack(only(&r)),
+        "a constant challenge proves nothing and must not report HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// Challenge computed before the commitment: `c = hash_scalar("before", X)`, so
+/// the attacker picks `s` then `R = s*G - c*X`.
+#[test]
+fn kod33_challenge_before_commit_forges() {
+    let r = attack_report(
+        r#"protocol ChallengeBeforeCommit {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    let c = hash_scalar("before", X);
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("before", X) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_attack(only(&r)),
+        "a challenge that ignores the commitment must not report HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// A verifier that accepts anything (`assert true`) proves nothing.
+#[test]
+fn kod33_vacuous_verify_is_attack() {
+    let r = attack_report(
+        r#"protocol VacuousVerify {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("fs", X, R);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert true; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_attack(only(&r)),
+        "a vacuous verify block must not report soundness HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// Guard against over-blocking: a challenge that binds commitment and statement
+/// must keep its rewind-extractor HOLDS.
+#[test]
+fn kod33_bound_challenge_still_holds() {
+    let r = attack_report(
+        r#"protocol BoundFS {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("fs", X, R);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("fs", X, R) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_holds(only(&r)),
+        "a well-bound Fiat-Shamir challenge must keep HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// Guard: an interactive challenge (`c = random(Scalar)` from the verifier) must
+/// keep its rewind-extractor HOLDS.
+#[test]
+fn kod33_interactive_challenge_still_holds() {
+    let r = attack_report(
+        r#"protocol Interactive {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+            step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+            step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+            verify Verifier { assert s * G == R + c * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_holds(only(&r)),
+        "an interactive challenge must keep HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// A challenge that hashes only the statement and is dressed up in arithmetic
+/// (`hash_scalar("wc", X) + 1`) is forgeable; the gate used to fall back to
+/// `Pass` for any shape it did not recognise and print a false HOLDS.
+#[test]
+fn kod33_wrapped_challenge_is_read_as_a_weak_challenge() {
+    let src = include_str!("../../../examples/corpus/weak_fs_wrapped_challenge.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a challenge that never hashes R cannot reach the extractor"
+    );
+}
+
+/// `let c0 = hash_scalar("ac", X); let c = c0;` hides a statement-only challenge
+/// behind an alias. Resolving one binding only was not enough.
+#[test]
+fn kod33_alias_chain_does_not_hide_a_weak_challenge() {
+    let src = include_str!("../../../examples/corpus/weak_fs_alias_challenge.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "an alias must not turn a weak challenge into a sound one"
+    );
+}
+
+/// `assert R + G == R + G` reads the commitment but never the response, so it
+/// constrains nothing; treating it as a real verification equation printed HOLDS.
+#[test]
+fn kod33_tautological_verify_is_vacuous() {
+    let src = include_str!("../../../examples/corpus/vacuous_verify_tautology.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a verify block that never reads the response is vacuous"
+    );
+}
+
+/// `c = hash_scalar("snbr", R) + r` binds the commitment but not the statement,
+/// and the verifier holds no trusted copy: the attacker picks the statement.
+#[test]
+fn kod33_statement_not_bound_hash_challenge_forges() {
+    let src = include_str!("../../../examples/corpus/weak_fs_statement_not_bound_random.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a challenge that binds no statement must not reach the extractor"
+    );
+}
+
+/// `c = hash_scalar("hpr", X) + r` with a prover random on the wire is under the
+/// attacker's control, so the extractor must not claim `HOLDS` for it.
+#[test]
+fn kod33_hash_plus_owner_random_is_not_a_challenge() {
+    let src = include_str!("../../../examples/corpus/weak_fs_random_mask.mb");
+    let r = attack_report(src);
+    assert!(
+        !is_holds(only(&r)),
+        "a challenge the attacker can steer must never be HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// `assert R + s*G == s*G + R` is a tautology in a different order; recognising
+/// only literally identical sides left it as a real verification equation.
+#[test]
+fn kod33_commuted_tautology_is_vacuous() {
+    let src = include_str!("../../../examples/corpus/vacuous_verify_commuted_tautology.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a commuted tautology constrains nothing"
+    );
+}
+
+/// A challenge that hashes the statement and a decoy wire — but not the
+/// commitment — must not reach the extractor: the decoy is attacker-chosen, so
+/// `R = -c*X, s = 0` is accepted with no witness.
+#[test]
+fn kod33_challenge_binding_a_decoy_wire_forges() {
+    let r = attack_report(
+        r#"protocol DecoyFS {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier {}
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let z = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("decoy-fs", X, z);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: X, z, R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("decoy-fs", X, z) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_attack(only(&r)),
+        "a decoy wire is not the commitment, so this must not be HOLDS: {:?}",
+        only(&r)
+    );
 }

@@ -8,17 +8,20 @@ only. The ProVerif translations are advisory: they run in the advisory
 ## P0 findings: Milkybar false HOLDS (Milkybar HOLDS, ground truth ATTACK)
 
 The MILK-17 cross-check originally recorded six false-HOLDS mismatches. PR #17
-fixed two of them: `elgamal_exchange.mb` and `reflection_symmetric.mb`
-agreement goals now report `ATTACK` in the live Milkybar engine, agreeing with
-ProVerif and ground truth. Four false-HOLDS remain on current `main`. Three of
-the four are independently confirmed as attacks by ProVerif 2.05; the fourth
-(`or_proof.mb` soundness) cannot be expressed in ProVerif's
-Dolev-Yao/knowledge-extraction model and remains a ground-truth-only
-false-HOLDS (the known class (c) soundness-gap case).
+fixed two of them (`elgamal_exchange.mb`, `reflection_symmetric.mb` agreement) and
+the KOD-33 soundness gate fixed a third (`weak_fiat_shamir.mb` soundness) — all
+three now report `ATTACK` in the live Milkybar engine, agreeing with ProVerif and
+ground truth. Three false-HOLDS remain: `commit_reveal.mb`, `blinding_inv.mb` and
+`or_proof.mb`. Row 1 is kept below as the record of what the cross-check found and
+what fixed it; the remaining three rows are still open on `main`. Two of the open
+three are independently confirmed as attacks by ProVerif 2.05; `or_proof.mb`
+soundness cannot be expressed in ProVerif's Dolev-Yao/knowledge-extraction model
+and remains a ground-truth-only false-HOLDS (the known class (c)
+soundness-gap case).
 
 | # | Protocol | Goal | Milkybar | ProVerif | Ground truth | Diagnosis |
 |---|---|---|---|---|---|---|
-| 1 | `examples/corpus/weak_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | ATTACK (proxy) | ATTACK | **Milkybar wrong (P0).** Weak Fiat-Shamir omission `c=H(R)` lets an attacker pick arbitrary `(X',R',s')` with `s'=r'+c*x'`; Verifier accepts with no matching Prover run. ProVerif's acceptance-authentication proxy finds the forged transcript. |
+| 1 | `examples/corpus/weak_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | ATTACK (**was** HOLDS) | ATTACK (proxy) | ATTACK | **Fixed by KOD-33 (#26).** Weak Fiat-Shamir omission `c=H(R)` lets an attacker pick arbitrary `(X',R',s')`; Verifier accepts with no matching Prover run. ProVerif's acceptance-authentication proxy found the forged transcript; the engine now reports `ATTACK` because the soundness gate rejects a challenge that does not bind the untrusted statement. |
 | 2 | `examples/corpus/commit_reveal.mb` | `agreement Bob accepts with Alice on {commitment, choice, blind}` | HOLDS | ATTACK | ATTACK | **Milkybar wrong (P0).** Bob has no trusted copy of the commitment; the attacker replaces it with `H(u,v)` and opens with `(u,v)`. ProVerif's draw of arbitrary attacker-chosen scalars finds the hash-consistent forgery. |
 | 3 | `examples/corpus/blinding_inv.mb` | `agreement Alice accepts with Bob on {M, blinded, echoed}` | HOLDS | ATTACK | ATTACK | **Milkybar wrong (P0).** ProVerif finds the active reflection/echo attack: the attacker echoes Alice's own `blinded` value back to Alice (`U=inv(r)*(r*M)=M`) with no Bob session; the ground-truth `P+G` substitution to Bob with saved `P` returned to Alice also breaks the same agreement. |
 | 4 | `examples/corpus/or_proof.mb` | `soundness Verifier accepts => knows Prover.x1` | HOLDS | N/A (gap) | ATTACK | **Milkybar wrong relative to ground truth (P0 vs GT), not independently confirmed by ProVerif.** The single-secret goal is false (OR proof soundness is disjunctive); Milkybar's rewinding checker always uses the honest Prover role with `x1` and cannot quantify over a prover strategy knowing only `x0`. ProVerif cannot express knowledge extraction/rewinding or the disjunction; marked a modelling gap. |
@@ -144,7 +147,7 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/trap_salted_commit.mb` | secrecy Alice.salt | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/trap_two_fresh_nonces.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/weak_fiat_shamir.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/weak_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | ATTACK | ATTACK | proxy | Milkybar HOLDS vs GT ATTACK (P0 false-HOLDS); ProVerif=GT; P0 confirmed |
+| `examples/corpus/weak_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | ATTACK | ATTACK | ATTACK | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/goals/bad_ecdh_leak.mb` | secrecy Alice.a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/goals/bad_ecdh_leak.mb` | secrecy Alice.shared | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/goals/bad_mask_cancel.mb` | secrecy Alice.x | ATTACK | ATTACK | ATTACK | faithful-destructor | Milkybar=GT; ProVerif=GT |
@@ -164,18 +167,21 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 
 ### P0 disagreements (MILK-17 findings; #2 and #5 fixed by PR #17)
 
-Items 2 and 5 were P0 false-HOLDS in MILK-17 and were fixed by PR #17: the
-live Milkybar engine now reports `ATTACK` on both, agreeing with ProVerif and
-ground truth. They are kept here as the diagnosis record. The remaining four
-(1, 3, 4, 6) are still open on current `main`.
+Items 2 and 5 were P0 false-HOLDS in MILK-17 and were fixed by PR #17, and item
+1 by the KOD-33 soundness gate (#26): the live Milkybar engine now reports
+`ATTACK` on all three, agreeing with ProVerif and ground truth. They are kept
+here as the diagnosis record. The remaining three (3, 4, 6) are still open on
+current `main`.
 
-1. **weak_fiat_shamir.mb — soundness.** Milkybar's soundness procedure only
-   rewinds the given honest `Prover` role with the same nonce and a fresh
-   challenge, so it always extracts `x` from `s1-s2=(c1-c2)x`; it never searches
-   for a transcript forged by an attacker that chooses `X'` after hashing `R`.
-   ProVerif's acceptance-authentication proxy finds such a forged accepted
-   transcript with no matching `ProverRun`, confirming the ground-truth attack
-   (this is a P0 engine false-HOLDS; `attack.rs` was not edited per the brief).
+1. **weak_fiat_shamir.mb — soundness (fixed by KOD-33, #26).** Milkybar's
+   soundness procedure used to only rewind the given honest `Prover` role with
+   the same nonce and a fresh challenge, so it always extracted `x` from
+   `s1-s2=(c1-c2)x`; it never searched for a transcript forged by an attacker
+   that chooses `X'` after hashing `R`. ProVerif's acceptance-authentication
+   proxy found such a forged accepted transcript with no matching `ProverRun`,
+   confirming the ground-truth attack. The soundness gate now rejects a
+   challenge that does not bind the untrusted statement and forges the
+   transcript itself, so the row reads `ATTACK | ATTACK | ATTACK`.
 2. **elgamal_exchange.mb — agreement (fixed by PR #17).** Milkybar's agreement
    search used independent per-wire substitutions and missed coordinated
    ciphertext substitution/rerandomization. ProVerif allows the attacker to
