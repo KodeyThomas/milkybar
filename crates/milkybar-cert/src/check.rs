@@ -12,6 +12,7 @@ use crate::model::{
     LEGACY_V1_ASSURANCE, LEGACY_V1_ID, MODEL_FORMAT, legacy_v1_canonical_bytes,
     legacy_v1_declaration, legacy_v1_parameters, legacy_v1_sha256,
 };
+use crate::rules::{is_strictly_sorted_unique, is_valid_relative_path, parse_secrecy_goal_text};
 use crate::schema::{
     CERT_VERSION, Certificate, Counts, EVIDENCE_MANIFEST_FORMAT, EVIDENCE_RECORD_FORMAT,
     ModelParameters, decode_certificate, decode_evidence_manifest, decode_evidence_record,
@@ -116,29 +117,66 @@ pub fn check_certificate_value(value: &Value, root: &Path) -> Result<Accepted, E
 }
 
 fn validate_rel_path(path: &str, ptr: &str) -> Result<(), Error> {
-    if path.is_empty() {
-        return Err(Error::new(ErrorCode::Path, ptr, "path is empty"));
-    }
-    if path.starts_with('/') {
-        return Err(Error::new(ErrorCode::Path, ptr, "path must be relative"));
-    }
-    if path.contains('\\') || path.contains('\0') {
+    if !is_valid_relative_path(path) {
         return Err(Error::new(
             ErrorCode::Path,
             ptr,
-            "path must be a normalized POSIX path",
+            "path must be a normalized relative POSIX path without control characters or reserved output tokens",
         ));
     }
-    for segment in path.split('/') {
-        if segment.is_empty() || segment == "." || segment == ".." {
-            return Err(Error::new(
-                ErrorCode::Path,
-                ptr,
-                "path contains an empty, `.` or `..` segment",
-            ));
-        }
-    }
     Ok(())
+}
+
+fn list_files_under(root: &Path, dir_rel: &str) -> Result<Vec<String>, Error> {
+    let base = if dir_rel.is_empty() {
+        root.to_path_buf()
+    } else {
+        root.join(dir_rel)
+    };
+    let base = fs::canonicalize(&base).map_err(|e| {
+        Error::new(
+            ErrorCode::Io,
+            "/entries",
+            format!("cannot read evidence directory: {e}"),
+        )
+    })?;
+    if !base.starts_with(root) {
+        return Err(Error::new(
+            ErrorCode::Path,
+            "/entries",
+            "evidence directory resolves outside the input root",
+        ));
+    }
+    fn walk(base: &Path, rel: &str, out: &mut Vec<String>) -> std::io::Result<()> {
+        for entry in fs::read_dir(base)? {
+            let entry = entry?;
+            let name = entry.file_name().into_string().map_err(|_| {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 filename")
+            })?;
+            let child_rel = if rel.is_empty() {
+                name
+            } else {
+                format!("{rel}/{name}")
+            };
+            let file_type = entry.file_type()?;
+            if file_type.is_dir() {
+                walk(&entry.path(), &child_rel, out)?;
+            } else {
+                out.push(child_rel);
+            }
+        }
+        Ok(())
+    }
+    let mut files = Vec::new();
+    walk(&base, dir_rel, &mut files).map_err(|e| {
+        Error::new(
+            ErrorCode::Io,
+            "/entries",
+            format!("cannot list evidence directory: {e}"),
+        )
+    })?;
+    files.sort();
+    Ok(files)
 }
 
 fn resolve_under(root: &Path, rel: &str, ptr: &str) -> Result<PathBuf, Error> {
@@ -200,19 +238,13 @@ fn verify_certificate(cert: &Certificate, root: &Path, digest: String) -> Result
     verify_engine_and_toolchain(cert, root)?;
     verify_seed(cert)?;
     verify_scope(cert)?;
-    verify_goal_and_sources(cert, root)?;
+    let (goal_role, goal_var) = verify_goal_and_sources(cert, root)?;
     verify_evidence(cert, root)?;
     verify_result(cert)?;
     verify_limitations(cert)?;
     verify_self_consistency(cert)?;
 
-    let text = &cert.check.goal.declaration.text;
-    let goal_summary = text
-        .strip_prefix("goal ")
-        .and_then(|s| s.strip_suffix(';'))
-        .map(str::trim)
-        .unwrap_or(text)
-        .to_string();
+    let goal_summary = format!("{} {}.{}", cert.check.goal.kind, goal_role, goal_var);
     let network = cert.check.scope.threat.network.clone();
     let sessions = cert.check.scope.threat.sessions;
     let slots = cert.check.scope.search.slots;
@@ -675,7 +707,7 @@ fn lexical_goal_offsets(source: &str) -> Vec<usize> {
     offsets
 }
 
-fn verify_goal_and_sources(cert: &Certificate, root: &Path) -> Result<(), Error> {
+fn verify_goal_and_sources(cert: &Certificate, root: &Path) -> Result<(String, String), Error> {
     let inputs = &cert.inputs;
     if inputs.protocol_sources.is_empty() {
         return Err(Error::new(
@@ -840,25 +872,13 @@ fn verify_goal_and_sources(cert: &Certificate, root: &Path) -> Result<(), Error>
             ),
         ));
     }
-    let prefix = format!("goal {} ", goal.kind);
-    if !decl.text.starts_with(&prefix)
-        || !decl.text.ends_with(';')
-        || decl.text.len() <= prefix.len() + 1
-        || decl.text[prefix.len()..decl.text.len() - 1]
-            .trim()
-            .is_empty()
-        || decl.text.contains("//")
-        || decl.text.contains("/*")
-        || decl.text.contains("*/")
-        || decl.text.contains('\n')
-        || decl.text.contains('\r')
-    {
+    let Some((role, var)) = parse_secrecy_goal_text(&decl.text) else {
         return Err(Error::new(
             ErrorCode::GoalShape,
             "/check/goal/declaration/text",
-            "declaration must be one `goal <kind> ...;` line without comments",
+            "declaration must be `goal secrecy <Role>.<ident>;` with ASCII identifier characters and no reserved verdict tokens",
         ));
-    }
+    };
     let offsets = lexical_goal_offsets(source_text);
     let idx = usize::try_from(goal.goal_index).map_err(|_| {
         Error::new(
@@ -874,52 +894,36 @@ fn verify_goal_and_sources(cert: &Certificate, root: &Path) -> Result<(), Error>
             "goal_index does not identify the declaration at the recorded span",
         ));
     }
-    Ok(())
+    Ok((role, var))
 }
 
-fn verify_evidence(cert: &Certificate, root: &Path) -> Result<(), Error> {
-    let inputs = &cert.inputs;
-    if inputs.evidence_manifest.format != EVIDENCE_MANIFEST_FORMAT {
-        return Err(Error::new(
-            ErrorCode::Version,
-            "/inputs/evidence_manifest/format",
-            format!("evidence manifest format must be `{EVIDENCE_MANIFEST_FORMAT}`"),
-        ));
-    }
-    if cert.evidence.assurance != "trusted-core-review" {
-        return Err(Error::new(
-            ErrorCode::FieldType,
-            "/evidence/assurance",
-            "evidence assurance must be `trusted-core-review` in v1",
-        ));
-    }
-    if cert.evidence.manifest_sha256 != inputs.evidence_manifest.sha256 {
-        return Err(Error::new(
-            ErrorCode::EvidenceHash,
-            "/evidence/manifest_sha256",
-            "evidence manifest hash disagrees with inputs.evidence_manifest",
-        ));
-    }
-    let manifest_path = resolve_under(
-        root,
-        &inputs.evidence_manifest.path,
-        "/inputs/evidence_manifest/path",
-    )?;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EvidenceBundle {
+    pub manifest_sha256: String,
+    pub totals: Counts,
+}
+
+/// Validate an evidence manifest, every listed evidence record, and exact
+/// coverage of the manifest's directory. Shared by the checker and recorder.
+pub fn validate_evidence_bundle(
+    root: &Path,
+    manifest_rel: &str,
+    expected_manifest_sha256: &str,
+    model_id: &str,
+) -> Result<EvidenceBundle, Error> {
+    let manifest_path = resolve_under(root, manifest_rel, "/inputs/evidence_manifest/path")?;
     let manifest_bytes = read_file(
         &manifest_path,
-        &inputs.evidence_manifest.path,
+        manifest_rel,
         "/inputs/evidence_manifest/path",
         true,
     )?;
-    let actual_manifest_hash = hex_of_digest(&sha256_bytes(&manifest_bytes));
-    if actual_manifest_hash != inputs.evidence_manifest.sha256 {
+    let manifest_sha256 = hex_of_digest(&sha256_bytes(&manifest_bytes));
+    if manifest_sha256 != expected_manifest_sha256 {
         return Err(Error::new(
             ErrorCode::EvidenceHash,
             "/inputs/evidence_manifest/sha256",
-            format!(
-                "manifest file hash is {actual_manifest_hash}, recorded {}",
-                inputs.evidence_manifest.sha256
-            ),
+            format!("manifest file hash is {manifest_sha256}, recorded {expected_manifest_sha256}"),
         ));
     }
     let manifest_value = parse_strict_canonical(&manifest_bytes)?;
@@ -930,6 +934,9 @@ fn verify_evidence(cert: &Certificate, root: &Path) -> Result<(), Error> {
             "/format",
             format!("evidence manifest format must be `{EVIDENCE_MANIFEST_FORMAT}`"),
         ));
+    }
+    for (i, entry) in manifest.entries.iter().enumerate() {
+        validate_rel_path(&entry.path, &format!("/entries/{i}/path"))?;
     }
     let entry_paths: Vec<&str> = manifest.entries.iter().map(|e| e.path.as_str()).collect();
     for pair in entry_paths.windows(2) {
@@ -951,6 +958,32 @@ fn verify_evidence(cert: &Certificate, root: &Path) -> Result<(), Error> {
             }
         }
     }
+    let manifest_dir = manifest_rel
+        .rsplit_once('/')
+        .map(|(dir, _)| dir)
+        .unwrap_or("");
+    let actual = list_files_under(root, manifest_dir)?;
+    let actual_set: std::collections::BTreeSet<&str> = actual
+        .iter()
+        .map(|p| p.as_str())
+        .filter(|p| *p != manifest_rel)
+        .collect();
+    let listed_set: std::collections::BTreeSet<&str> = entry_paths.iter().copied().collect();
+    if let Some(extra) = actual_set.difference(&listed_set).next() {
+        return Err(Error::new(
+            ErrorCode::EvidenceHash,
+            "/entries",
+            format!("unlisted evidence file `{extra}` in the manifest directory"),
+        ));
+    }
+    if let Some(missing) = listed_set.difference(&actual_set).next() {
+        return Err(Error::new(
+            ErrorCode::EvidenceHash,
+            "/entries",
+            format!("manifest entry `{missing}` is not an evidence file in the manifest directory"),
+        ));
+    }
+
     let mut totals = Counts::default();
     let mut has_model_review = false;
     for (i, entry) in manifest.entries.iter().enumerate() {
@@ -964,13 +997,13 @@ fn verify_evidence(cert: &Certificate, root: &Path) -> Result<(), Error> {
         let ptr = format!("/entries/{i}/path");
         let path = resolve_under(root, &entry.path, &ptr)?;
         let bytes = read_file(&path, &entry.path, &ptr, true)?;
-        let actual = hex_of_digest(&sha256_bytes(&bytes));
-        if actual != entry.sha256 {
+        let actual_hash = hex_of_digest(&sha256_bytes(&bytes));
+        if actual_hash != entry.sha256 {
             return Err(Error::new(
                 ErrorCode::EvidenceHash,
                 format!("/entries/{i}/sha256"),
                 format!(
-                    "evidence file `{}` hash is {actual}, recorded {}",
+                    "evidence file `{}` hash is {actual_hash}, recorded {}",
                     entry.path, entry.sha256
                 ),
             ));
@@ -1020,24 +1053,30 @@ fn verify_evidence(cert: &Certificate, root: &Path) -> Result<(), Error> {
                 "positive certificate requires zero failed and aborted evidence",
             ));
         }
-        if record.subject != cert.model.id {
+        if record.subject != model_id {
             return Err(Error::new(
                 ErrorCode::SelfRef,
                 "/subject",
                 "evidence subject disagrees with model id",
             ));
         }
-        for r in &record.references {
-            if r.is_empty() {
+        for reference in &record.references {
+            if reference.is_empty() {
                 return Err(Error::new(
                     ErrorCode::FieldType,
                     "/references",
                     "evidence references must be non-empty",
                 ));
             }
-            validate_rel_path(r, "/references")?;
+            validate_rel_path(reference, "/references")?;
         }
-        sorted_unique(&record.references, "/references", "references")?;
+        if !is_strictly_sorted_unique(&record.references) {
+            return Err(Error::new(
+                ErrorCode::FieldType,
+                "/references",
+                "references must be sorted and duplicate-free",
+            ));
+        }
         if record.kind == "model-review" && !record.references.is_empty() {
             has_model_review = true;
         }
@@ -1077,7 +1116,42 @@ fn verify_evidence(cert: &Certificate, root: &Path) -> Result<(), Error> {
             "at least one model-review evidence record with references is required",
         ));
     }
-    if cert.evidence.totals != totals {
+    Ok(EvidenceBundle {
+        manifest_sha256,
+        totals,
+    })
+}
+
+fn verify_evidence(cert: &Certificate, root: &Path) -> Result<(), Error> {
+    let inputs = &cert.inputs;
+    if inputs.evidence_manifest.format != EVIDENCE_MANIFEST_FORMAT {
+        return Err(Error::new(
+            ErrorCode::Version,
+            "/inputs/evidence_manifest/format",
+            format!("evidence manifest format must be `{EVIDENCE_MANIFEST_FORMAT}`"),
+        ));
+    }
+    if cert.evidence.assurance != "trusted-core-review" {
+        return Err(Error::new(
+            ErrorCode::FieldType,
+            "/evidence/assurance",
+            "evidence assurance must be `trusted-core-review` in v1",
+        ));
+    }
+    if cert.evidence.manifest_sha256 != inputs.evidence_manifest.sha256 {
+        return Err(Error::new(
+            ErrorCode::EvidenceHash,
+            "/evidence/manifest_sha256",
+            "evidence manifest hash disagrees with inputs.evidence_manifest",
+        ));
+    }
+    let bundle = validate_evidence_bundle(
+        root,
+        &inputs.evidence_manifest.path,
+        &inputs.evidence_manifest.sha256,
+        &cert.model.id,
+    )?;
+    if cert.evidence.totals != bundle.totals {
         return Err(Error::new(
             ErrorCode::EvidenceHash,
             "/evidence/totals",

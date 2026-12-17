@@ -92,6 +92,14 @@ fn recorder_is_deterministic_and_checker_accepts_output() {
     assert!(first.exhaustive);
     assert_eq!(first.certificate_bytes, fs::read(&out_a).unwrap());
     assert_eq!(first.certificate_bytes, fs::read(&out_b).unwrap());
+    let expected_sha_path = PathBuf::from(format!("{}.sha256", out_a.display()));
+    assert_eq!(first.digest_path, expected_sha_path);
+    assert_eq!(
+        fs::read_to_string(&first.digest_path).unwrap(),
+        format!("{}\n", first.certificate_digest)
+    );
+    let out_b_sha = PathBuf::from(format!("{}.sha256", out_b.display()));
+    assert!(out_b_sha.exists());
 
     let root = repo_root();
     let accepted = check_certificate(&out_a, &root, Some(&first.certificate_digest))
@@ -100,6 +108,8 @@ fn recorder_is_deterministic_and_checker_accepts_output() {
     assert_eq!(accepted.slots, 2);
     let _ = fs::remove_file(&out_a);
     let _ = fs::remove_file(&out_b);
+    let _ = fs::remove_file(&first.digest_path);
+    let _ = fs::remove_file(&out_b_sha);
 }
 
 #[test]
@@ -144,6 +154,8 @@ fn alternate_seed_changes_only_the_seed_binding() {
     assert_eq!(accepted.configs, a.configs as u128);
     let _ = fs::remove_file(&out_a);
     let _ = fs::remove_file(&out_alt);
+    let _ = fs::remove_file(&a.digest_path);
+    let _ = fs::remove_file(&b.digest_path);
 }
 
 #[test]
@@ -155,4 +167,5 @@ fn recorder_refuses_missing_goal_without_writing() {
     let err = record(&opts).expect_err("goal 1 does not exist");
     assert!(!err.0.is_empty());
     assert!(!out.exists());
+    assert!(!PathBuf::from(format!("{}.sha256", out.display())).exists());
 }

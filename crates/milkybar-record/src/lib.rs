@@ -18,10 +18,9 @@ use milkybar_cert::model::{
     LEGACY_V1_ASSURANCE, LEGACY_V1_ID, MODEL_FORMAT, legacy_v1_canonical_bytes,
     legacy_v1_declaration, legacy_v1_sha256,
 };
-use milkybar_cert::schema::{
-    Counts, EVIDENCE_MANIFEST_FORMAT, EVIDENCE_RECORD_FORMAT, decode_evidence_manifest,
-    decode_evidence_record,
-};
+use milkybar_cert::rules::{is_valid_relative_path, parse_secrecy_goal_text};
+use milkybar_cert::schema::EVIDENCE_MANIFEST_FORMAT;
+use milkybar_cert::validate_evidence_bundle;
 use milkybar_core::ast::{GoalKind, Protocol, StepItem};
 use milkybar_core::attack::{AttackOptions, AttackReport, Verdict};
 use rand_core::{CryptoRng, RngCore};
@@ -146,6 +145,7 @@ pub struct RecordOptions {
 pub struct RecordOutput {
     pub certificate_bytes: Vec<u8>,
     pub certificate_digest: String,
+    pub digest_path: PathBuf,
     pub goal_text: String,
     pub source_sha256: String,
     pub configs: usize,
@@ -262,16 +262,9 @@ fn count_slots(proto: &Protocol) -> usize {
 }
 
 fn validate_rel_path(path: &str) -> Result<(), RecordError> {
-    if path.is_empty()
-        || path.starts_with('/')
-        || path.contains('\\')
-        || path.contains('\0')
-        || path
-            .split('/')
-            .any(|s| s.is_empty() || s == "." || s == "..")
-    {
+    if !is_valid_relative_path(path) {
         return Err(err(format!(
-            "source path `{path}` is not a normalized relative path"
+            "source path `{path}` is not a normalized relative path without control characters or reserved output tokens"
         )));
     }
     Ok(())
@@ -352,16 +345,9 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
         .get(goal.span.start..goal.span.end)
         .ok_or_else(|| err("goal span is out of range"))?
         .to_string();
-    if !text.starts_with("goal secrecy ")
-        || !text.ends_with(';')
-        || text.contains("//")
-        || text.contains("/*")
-        || text.contains('\n')
-        || text.contains('\r')
-        || text[13..text.len() - 1].trim().is_empty()
-    {
+    if parse_secrecy_goal_text(&text).is_none() {
         return Err(err(
-            "goal declaration does not have the v1 single-line canonical shape",
+            "goal declaration does not match `goal secrecy <Role>.<ident>;` with ASCII identifiers and no reserved verdict tokens",
         ));
     }
     let settings = settings_for(&ast);
@@ -503,52 +489,17 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
     }
 
     let manifest_path = root.join(MANIFEST_PATH);
-    let (manifest_bytes, manifest_value) =
-        read_json_canonical(&manifest_path, "evidence manifest")?;
+    let manifest_bytes = fs::read(&manifest_path).map_err(|e| {
+        err(format!(
+            "cannot read evidence manifest `{}`: {e}",
+            manifest_path.display()
+        ))
+    })?;
     let manifest_sha256 = hex_of_digest(&sha256_bytes(&manifest_bytes));
-    let manifest = decode_evidence_manifest(&manifest_value, "")
-        .map_err(|e| err(format!("evidence manifest decode failed: {e}")))?;
-    if manifest.format != EVIDENCE_MANIFEST_FORMAT {
-        return Err(err("evidence manifest format mismatch"));
-    }
-    let mut totals = Counts::default();
-    let mut has_review = false;
-    for entry in &manifest.entries {
-        if entry.kind != "model-review" {
-            return Err(err("unsupported evidence kind"));
-        }
-        let path = root.join(&entry.path);
-        let (bytes, value) = read_json_canonical(&path, "evidence record")?;
-        let actual = hex_of_digest(&sha256_bytes(&bytes));
-        if actual != entry.sha256 {
-            return Err(err(format!(
-                "evidence record `{}` hash is {actual}, manifest records {}",
-                entry.path, entry.sha256
-            )));
-        }
-        let record = decode_evidence_record(&value, "")
-            .map_err(|e| err(format!("evidence record decode failed: {e}")))?;
-        if record.format != EVIDENCE_RECORD_FORMAT {
-            return Err(err("evidence record format mismatch"));
-        }
-        if record.kind != entry.kind || record.subject != LEGACY_V1_ID || record.result != "pass" {
-            return Err(err("evidence record kind, subject, or result mismatch"));
-        }
-        let c = record.counts;
-        if c.total != c.passed + c.failed + c.aborted || c.failed != 0 || c.aborted != 0 {
-            return Err(err("evidence record counts are not a clean pass"));
-        }
-        totals.aborted += c.aborted;
-        totals.failed += c.failed;
-        totals.passed += c.passed;
-        totals.total += c.total;
-        if record.kind == "model-review" && !record.references.is_empty() {
-            has_review = true;
-        }
-    }
-    if !has_review {
-        return Err(err("no model-review evidence record with references"));
-    }
+    let evidence_bundle =
+        validate_evidence_bundle(&root, MANIFEST_PATH, &manifest_sha256, LEGACY_V1_ID)
+            .map_err(|e| err(format!("evidence bundle validation failed: {e}")))?;
+    let totals = evidence_bundle.totals;
 
     let source_bundle = hex_of_digest(&source_bundle_digest(&[(
         options.source_rel.clone(),
@@ -782,9 +733,15 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
     }
     fs::write(&options.out, &certificate_bytes)
         .map_err(|e| err(format!("cannot write `{}`: {e}", options.out.display())))?;
+    let mut digest_os = options.out.as_os_str().to_os_string();
+    digest_os.push(".sha256");
+    let digest_path = PathBuf::from(digest_os);
+    fs::write(&digest_path, format!("{certificate_digest}\n"))
+        .map_err(|e| err(format!("cannot write `{}`: {e}", digest_path.display())))?;
     Ok(RecordOutput {
         certificate_bytes,
         certificate_digest,
+        digest_path,
         goal_text: text,
         source_sha256,
         configs: report_a.configs,

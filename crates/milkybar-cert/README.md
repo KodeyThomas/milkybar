@@ -13,7 +13,9 @@ milkybar-cert check <certificate> --root <dir> [--expect-digest <0x64-hex>] [--j
 
 Exit codes are `0` accepted, `1` rejected, `2` CLI misuse. A rejection prints
 `rejected E_<CODE> at <json-pointer>: <message>`. The checker never prints
-`HOLDS`, `ATTACK`, or another verdict word. Accepted output:
+`HOLDS`, `ATTACK`, or another verdict word: accepted output is built only from
+validated structured fields (parsed goal target identifiers, fixed enums, and
+hex/numbers), never from an unchecked text echo. Accepted output:
 
 ```text
 accepted mb-model-check-cert-v1
@@ -32,9 +34,11 @@ SHA-256; the goal declaration is the exact bytes at the recorded span of a
 hashed source; the model is the pinned built-in `legacy-v1` declaration embedded
 in this crate; the search-scope arithmetic matches `mb-search-menu-v1`; the
 positive outcome requires an exhaustive, non-work-exhausted, statically clean
-producer run with empty notes and all producer preconditions true; and every
+producer run with empty notes and all producer preconditions true; every
 evidence record reports `pass` with zero failures and aborts, including a
-`model-review` record with references.
+`model-review` record with references; and the manifest options exactly cover
+the files in the manifest's directory (excluding the manifest itself), with no
+missing or extra entry.
 
 Acceptance does **not** mean the claim is true, that the search ran, that the
 model matches an implementation, or that the protocol is secure.
@@ -77,9 +81,13 @@ model matches an implementation, or that the protocol is secure.
 - `source_bundle_sha256` is
   `SHA-256("mb-source-bundle-v1\0" || for each source sorted by path:
   u32_be(path.len()) || path || raw_file_sha256)`.
-- `text_sha256` is SHA-256 of the exact goal declaration slice. The slice must
-  be one `goal <kind> ...;` line without comments, and `goal_index` must match
-  the lexical goal position in the source.
+- `text_sha256` is SHA-256 of the exact goal declaration slice. In v1 the slice
+  must match the strict grammar `goal secrecy <Role>.<ident>;`: ASCII
+  identifier characters only (`[A-Za-z_][A-Za-z0-9_]*`), no comments, control
+  characters, whitespace inside the target, or uppercase reserved verdict
+  tokens (`HOLDS`, `ATTACK`, `UNKNOWN`, `UNSUPPORTED`, `VACUOUS`). Printed
+  paths reject control characters and those reserved tokens as well, and
+  `goal_index` must match the lexical goal position in the source.
 - The certificate digest is SHA-256 of the exact certificate bytes. The
   committed certificate has a detached `certs/paired_echo.cert.json.sha256`.
 

@@ -22,7 +22,9 @@ cargo run --release --locked -p milkybar-record -- \
 ```
 
 The recorder prints the goal identity, scope summary, and certificate digest. It
-refuses to write a certificate when a gate fails.
+writes the certificate to `--out` and the detached digest (`0x` plus 64
+lowercase hex digits, newline-terminated) to `<out>.sha256`. It refuses to write
+either file when a gate fails.
 
 ## Deterministic RNG (`sha256-ctr-drbg-v1`)
 
@@ -50,8 +52,12 @@ Before writing a certificate, the recorder requires:
 6. Recomputed slots, radices (`1` per slot passive; `4 + session_index` active,
    session-major), product, and `exhaustive` match the engine report and the
    recorded budget.
-7. The pinned model declaration, evidence manifest, and evidence records under
-   the root match their hashes and the pinned `legacy-v1` bytes.
+7. The pinned model declaration matches its canonical `legacy-v1` bytes; the
+   goal slice matches the strict `goal secrecy <Role>.<ident>;` grammar; and
+   the evidence bundle is validated with the same shared rules as the checker
+   (manifest hash, canonical files, sorted duplicate-free manifest paths and
+   references, exact coverage of the manifest directory, clean passing counts,
+   and a `model-review` record with references).
 
 `result.work_exhausted` is recorded as `false` under these gates: the engine's
 public `AttackReport` does not expose its internal work-budget flag, and a

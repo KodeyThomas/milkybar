@@ -222,6 +222,51 @@ fn span_splitting_utf8_is_rejected() {
 }
 
 #[test]
+fn goal_grammar_rejects_verdict_words_and_control_escapes() {
+    let original = fs::read(repo_root().join("examples/checks/paired_echo.mb")).unwrap();
+    for (tag, text) in [
+        ("no-dot-attack", "goal secrecy ATTACK;"),
+        ("no-dot-holds", "goal secrecy HOLDS;"),
+        ("reserved-attack", "goal secrecy ATTACK.x;"),
+        ("reserved-holds", "goal secrecy x.HOLDS;"),
+        ("ansi-control", "goal secrecy \u{1b}[2JFAKE HOLDS;"),
+        ("forward-keyword", "goal secrecy Initiator.n forward;"),
+        ("unicode-ident", "goal secrecy Initiator.\u{00e9};"),
+    ] {
+        let root = TempRoot::new(tag);
+        let source = String::from_utf8(original.clone()).unwrap();
+        let source = source.replace("goal secrecy Initiator.n;", text);
+        let start = source.find(text).unwrap();
+        let end = start + text.len();
+        let bytes = source.into_bytes();
+        let mut cert = cert_value();
+        rebuild_source_binding(&root, &mut cert, &bytes, start, end, text);
+        let err = check_certificate_value(&cert, &root.path).unwrap_err();
+        assert_eq!(err.code, ErrorCode::GoalShape, "{tag}: {err}");
+        assert!(!err.message.contains("HOLDS"));
+        assert!(!err.message.contains("ATTACK"));
+    }
+}
+
+#[test]
+fn printed_paths_reject_control_and_verdict_tokens() {
+    let cert = mutated(|c| {
+        set_str(c, &["check", "goal", "declaration", "path"], "HOLDS.mb");
+        set_str(c, &["inputs", "protocol_sources", "0", "path"], "HOLDS.mb");
+    });
+    expect_code(&cert, ErrorCode::Path);
+    let cert = mutated(|c| {
+        set_str(c, &["check", "goal", "declaration", "path"], "bad\u{1b}.mb");
+        set_str(
+            c,
+            &["inputs", "protocol_sources", "0", "path"],
+            "bad\u{1b}.mb",
+        );
+    });
+    expect_code(&cert, ErrorCode::Path);
+}
+
+#[test]
 fn model_identity_and_parameter_tampering() {
     let cert = mutated(|c| set_str(c, &["model", "id"], "user-model"));
     expect_code(&cert, ErrorCode::ModelId);
@@ -470,6 +515,45 @@ fn manifest_without_model_review_is_rejected() {
     set_str(&mut cert, &["evidence", "manifest_sha256"], &manifest_hash);
     let err = check_certificate_value(&cert, &root.path).unwrap_err();
     assert_eq!(err.code, ErrorCode::EvidenceResult, "{err}");
+}
+
+#[test]
+fn evidence_directory_must_be_exactly_covered() {
+    let repo_cert = repo_root().join("certs/paired_echo.cert.json");
+    let root = TempRoot::new("extraevidence");
+    root.write("models/legacy-v1/extra.json", b"{}");
+    let err = check_certificate(&repo_cert, &root.path, None).unwrap_err();
+    assert_eq!(err.code, ErrorCode::EvidenceHash, "{err}");
+
+    let root = TempRoot::new("extramanifestentry");
+    let repo = repo_root();
+    let mut manifest =
+        parse_strict_canonical(&fs::read(repo.join("models/legacy-v1/evidence.json")).unwrap())
+            .unwrap();
+    let entries = match &mut manifest {
+        Value::Object(map) => match map.get_mut("entries").unwrap() {
+            Value::Array(items) => items,
+            _ => panic!("entries"),
+        },
+        _ => panic!("manifest"),
+    };
+    entries.push(Value::object([
+        ("kind", Value::string("model-review")),
+        ("path", Value::string("models/legacy-v1/zzz.json")),
+        ("sha256", Value::string(OTHER_HASH)),
+    ]));
+    let manifest_bytes = to_canonical_bytes(&manifest);
+    root.write("models/legacy-v1/evidence.json", &manifest_bytes);
+    let manifest_hash = sha256_hex(&manifest_bytes);
+    let mut cert = cert_value();
+    set_str(
+        &mut cert,
+        &["inputs", "evidence_manifest", "sha256"],
+        &manifest_hash,
+    );
+    set_str(&mut cert, &["evidence", "manifest_sha256"], &manifest_hash);
+    let err = check_certificate_value(&cert, &root.path).unwrap_err();
+    assert_eq!(err.code, ErrorCode::EvidenceHash, "{err}");
 }
 
 #[test]
