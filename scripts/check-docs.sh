@@ -27,6 +27,7 @@ fi
 
 python3 - "$bin" <<'PY'
 import difflib
+import json
 import re
 import shlex
 import subprocess
@@ -37,7 +38,52 @@ from pathlib import Path
 binary = sys.argv[1]
 root = Path.cwd()
 docs_dir = root / "docs"
+design_dir = root / "design"
+manifest_path = design_dir / "rfcs.json"
 HEX_RE = re.compile(r"\b[0-9a-fA-F]{64}\b")
+
+if not manifest_path.is_file():
+    raise SystemExit("error: design/rfcs.json is required by the RFC section")
+try:
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+except json.JSONDecodeError as exc:
+    raise SystemExit(f"error: design/rfcs.json is not valid JSON: {exc}")
+if manifest.get("schema") != 1 or not isinstance(manifest.get("rfcs"), list):
+    raise SystemExit("error: design/rfcs.json must have schema 1 and an rfcs array")
+
+manifest_files = set()
+manifest_numbers = set()
+for entry in manifest["rfcs"]:
+    if not isinstance(entry, dict) or not isinstance(entry.get("file"), str):
+        raise SystemExit(f"error: bad entry in design/rfcs.json: {entry!r}")
+    rel = entry["file"]
+    if rel in manifest_files:
+        raise SystemExit(f"error: duplicate design/rfcs.json entry for {rel}")
+    manifest_files.add(rel)
+    number = entry.get("number")
+    if not isinstance(number, int) or number < 1:
+        raise SystemExit(f"error: design/rfcs.json entry {rel} needs a positive integer number")
+    if number in manifest_numbers:
+        raise SystemExit(f"error: duplicate RFC number {number} in design/rfcs.json")
+    manifest_numbers.add(number)
+    if entry.get("status") not in {"draft", "accepted", "merged", "superseded"}:
+        raise SystemExit(f"error: design/rfcs.json entry {rel} has invalid status {entry.get('status')!r}")
+
+design_files = sorted(
+    p.relative_to(root).as_posix() for p in design_dir.glob("*.md")
+)
+missing_manifest = [rel for rel in design_files if rel not in manifest_files]
+stale_manifest = [rel for rel in sorted(manifest_files) if not (root / rel).is_file()]
+if missing_manifest or stale_manifest:
+    if missing_manifest:
+        print("FAIL design/rfcs.json is missing design document(s):", file=sys.stderr)
+        for rel in missing_manifest:
+            print(f"  missing manifest entry: {rel}", file=sys.stderr)
+    if stale_manifest:
+        print("FAIL design/rfcs.json lists missing design document(s):", file=sys.stderr)
+        for rel in stale_manifest:
+            print(f"  manifest file does not exist: {rel}", file=sys.stderr)
+    sys.exit(1)
 
 def normalize(text: str) -> str:
     text = text.replace("\r\n", "\n")
@@ -82,6 +128,8 @@ docs = []
 for path in sorted(docs_dir.rglob("*.md")):
     rel_parts = path.relative_to(root).parts
     if "node_modules" in rel_parts or ".vitepress" in rel_parts:
+        continue
+    if rel_parts[:3] == ("docs", "rfcs", "records") or rel_parts == ("docs", "rfcs", "index.md"):
         continue
     docs.append(path)
 

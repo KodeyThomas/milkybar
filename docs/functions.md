@@ -1,6 +1,6 @@
 # Writing helper "functions"
 
-Milkybar has protocol-scoped, hygienic, call-by-value `fn` helper macros (Stage S1) for reusable pure expressions. It still has no imports, procedures or user-defined types: a `.mb` file is one flat protocol. This page documents `fn` macros and the four idiom patterns used by the examples when a protocol does not need a macro.
+Milkybar has protocol-scoped, hygienic, call-by-value `fn` helper macros (Stage S1) for reusable pure expressions. It has no imports, procedures or user-defined types; a `.mb` file is one flat protocol. All group operations use Ristretto255 and both hash built-ins use SHA-256 on `main`; see [Execution layer](/execution-layer) for what is built and what is only design. The four idiom sections below use the built-in group and hash operations.
 
 ## `fn` helper macros (Stage S1)
 

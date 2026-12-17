@@ -7,6 +7,12 @@ Milkybar is a statically typed, security-explicit DSL for specifying, statically
 2. **Strict static typing with local inference:** Algebraic types (`Scalar`, `Point`, `Bytes`, `Bool`) and security qualifiers (`Secret`, `Nonce`, `Public`) are checked statically before execution.
 3. **Executable with real cryptography:** Protocols simulate over real primitives (Ristretto255, SHA-256) with optional fault/adversary injection.
 
+## Execution Model on `main` (v1)
+
+This version of the language runs in native Rust. Values are `Scalar`, `Point`, `Bytes`, `Bool` and hash-tag `String`; `Scalar` and `Point` are Ristretto255 values from `curve25519-dalek`, `hash` and `hash_scalar` are fixed SHA-256 constructions over the `"milkybar-v1"` encoding, and `random` uses the operating system RNG. `Ristretto255` is the only accepted group name and every `group` declaration aliases its basepoint.
+
+`fn` helper macros expand to the existing expression language before analysis; they add no types, loops, byte operations or primitive definitions. There is no compiled VM, gas accounting, implementation tier, user-defined primitive or model declaration on `main`. `HOLDS` on `main` is evidence about this fixed built-in model only. The north-star design (`design/north-star-user-defined-curves-and-slh-dsa.md`) and VM ISA specification (`design/vm-isa-spec.md`) describe future compiled and model-relative behaviour; they are not part of v1 semantics.
+
 ## Core Grammar (v1)
 
 ```ebnf
@@ -518,3 +524,13 @@ bounds what a result means:
   them exactly.
 - **`zero_knowledge` and `never` are unchecked** by `attack` (both report
   `UNSUPPORTED`).
+- **No user definitions are executable.** The only group is Ristretto255 and
+  the only hash is SHA-256 under the `"milkybar-v1"` encoding. User-defined
+  curves, hashes, models and model-relative verdicts are not part of v1;
+  `HOLDS` is relative to these fixed built-ins and the printed bounds. The
+  north-star and VM ISA designs under `design/` are future direction.
+- **Derived terms decline multi-generator protocols.** On a protocol that
+  declares more than one `group`, the A1 attacker still runs the strategy menu
+  but skips the secrecy constant-delivery pass and the agreement derivation
+  search, with a note. Generator aliasing is tracked as a known limit, not a
+  faithful model of independent generators.
