@@ -26,10 +26,18 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 /// Storage footprint of a folded constant in 32-byte words.
 fn const_words(v: &ConstValue) -> u64 {
     match v {
-        ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Unit => 1,
+        ConstValue::Int(..) | ConstValue::Bool(_) | ConstValue::Unit => 1,
         ConstValue::Bytes(b) => 1 + b.len().div_ceil(32) as u64,
         ConstValue::Array(items) => 1 + items.iter().map(const_words).sum::<u64>(),
         ConstValue::Struct(items) => 1 + items.iter().map(const_words).sum::<u64>(),
+    }
+}
+
+/// The integer type a folded constant denotes, if it is an integer.
+fn const_int_type(v: &ConstValue) -> Option<Type> {
+    match v {
+        ConstValue::Int(_, bits) => Some(Type::U(*bits)),
+        _ => None,
     }
 }
 
@@ -361,7 +369,13 @@ impl<'a> Checker<'a> {
         span: Span,
     ) -> Option<ConstValue> {
         match (&v, ty) {
-            (ConstValue::Int(x), Type::U(b)) => {
+            (ConstValue::Int(x, bits), Type::U(b)) => {
+                // The folded value's width must be the declared one: constants
+                // do not widen implicitly, exactly as at runtime.
+                if bits != b {
+                    self.type_mismatch(ty, &Type::U(*bits), span);
+                    return None;
+                }
                 let max = U256::mask(b.width());
                 if *x > max {
                     self.errors.push(Diagnostic::error(
@@ -423,12 +437,14 @@ impl<'a> Checker<'a> {
         ));
     }
 
-    /// Fold a constant expression. Widths matter: unary complement and shifts
-    /// are *width-typed* (a `~` masks to its operand's width and a shift is
-    /// defined by `w`, §4.1), while arithmetic folds over 256 bits and the
-    /// declared type's range check rejects overflow (§8). `expected` carries
-    /// the type the context demands, exactly as the checker does for runtime
-    /// expressions, so unsuffixed literals land on the right width.
+    /// Fold a constant expression.
+    ///
+    /// Folding is width-typed exactly as the interpreter is (§4.1): integer
+    /// values carry their width, arithmetic and bitwise operations wrap at the
+    /// left operand's width, and a shift amount at or past that width yields
+    /// zero. `expected` carries the type the context demands, so unsuffixed
+    /// literals land on the right width and a compound operand keeps the width
+    /// the surrounding expression gives it.
     fn eval_const(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<ConstValue> {
         match e {
             ast::Expr::Int { value, ty, span } => {
@@ -439,14 +455,14 @@ impl<'a> Checker<'a> {
                         .filter(|t| t.is_int())
                         .unwrap_or(Type::U(Bits::B64)),
                 };
-                let Some(bits) = width.int_bits() else {
+                let Some(bits) = width.int_bits().and_then(Bits::from_width) else {
                     self.errors.push(Diagnostic::error(
                         "integer literal used where an integer type is required",
                         *span,
                     ));
                     return None;
                 };
-                if *value > U256::mask(bits) {
+                if *value > U256::mask(bits.width()) {
                     self.errors.push(Diagnostic::error(
                         format!(
                             "integer literal {} does not fit `{}`",
@@ -457,51 +473,68 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 }
-                Some(ConstValue::Int(*value))
+                self.charge_const_size(1, *span)?;
+                Some(ConstValue::Int(*value, bits))
             }
-            ast::Expr::Bool { value, .. } => Some(ConstValue::Bool(*value)),
+            ast::Expr::Bool { value, span } => {
+                self.charge_const_size(1, *span)?;
+                Some(ConstValue::Bool(*value))
+            }
             ast::Expr::Bytes { value, span } => {
                 let words = 1 + value.len().div_ceil(32) as u64;
                 self.charge_const_size(words, *span)?;
                 Some(ConstValue::Bytes(value.clone()))
             }
-            ast::Expr::Unit { .. } => Some(ConstValue::Unit),
-            ast::Expr::Local { name, span } => match self.lookup_const_value(name) {
-                Some(v) => Some(v),
-                None => {
+            ast::Expr::Unit { span } => {
+                self.charge_const_size(1, *span)?;
+                Some(ConstValue::Unit)
+            }
+            ast::Expr::Local { name, span } => {
+                let Some(value) = self
+                    .consts
+                    .iter()
+                    .find(|c| &c.name == name)
+                    .map(|c| c.value.clone())
+                else {
                     self.errors.push(Diagnostic::error(
                         format!(
                             "`{name}` is not a constant in scope here (constants may only reference constants declared earlier)"
                         ),
                         *span,
                     ));
-                    None
-                }
-            },
+                    return None;
+                };
+                // A reference materialises another copy of the constant, so it
+                // is charged against the compile-time budget like a literal.
+                self.charge_const_size(const_words(&value), *span)?;
+                Some(value)
+            }
             ast::Expr::Unary { op, operand, span } => {
                 let v = self.eval_const(operand, expected)?;
-                let width = self.const_int_width(&v, operand, expected);
-                self.eval_const_unary(*op, v, width.as_ref(), *span)
+                self.eval_const_unary(*op, v, *span)
             }
             ast::Expr::Binary { op, lhs, rhs, span } => {
-                // Mirror the checker's width learning: an untyped literal on
-                // one side takes the other side's width (or the context's).
-                let lhs_expected = if matches!(lhs.as_ref(), ast::Expr::Int { ty: None, .. }) {
-                    expected.cloned().filter(|t| t.is_int())
-                } else {
-                    None
-                };
+                // The context types the left operand exactly as the checker
+                // does for runtime expressions; the folded value then carries
+                // that width into the operator.
+                let lhs_expected = expected.cloned().filter(|t| t.is_int());
                 let l = self.eval_const(lhs, lhs_expected.as_ref())?;
-                let lhs_width = self.const_int_width(&l, lhs, lhs_expected.as_ref());
-                let r = self.eval_const(rhs, lhs_width.as_ref())?;
-                self.eval_const_binary(*op, l, r, lhs_width.as_ref(), *span)
+                // A shift amount is independent of the shifted value's width;
+                // every other operator requires both operands to agree.
+                let rhs_expected = match op {
+                    BinOp::Shl | BinOp::Shr => None,
+                    _ => const_int_type(&l),
+                };
+                let r = self.eval_const(rhs, rhs_expected.as_ref())?;
+                self.eval_const_binary(*op, l, r, *span)
             }
             ast::Expr::Cast { value, ty, span } => {
                 let v = self.eval_const(value, None)?;
                 let t = self.resolve_type(ty, *span)?;
-                match (v, &t) {
-                    (ConstValue::Int(x), Type::U(b)) => {
-                        Some(ConstValue::Int(x.truncate(b.width())))
+                match (v, t.int_bits().and_then(Bits::from_width)) {
+                    (ConstValue::Int(x, _), Some(bits)) => {
+                        self.charge_const_size(1, *span)?;
+                        Some(ConstValue::Int(x.truncate(bits.width()), bits))
                     }
                     _ => {
                         self.errors.push(Diagnostic::error(
@@ -516,6 +549,7 @@ impl<'a> Checker<'a> {
                 let id = *self.struct_ids.get(name)?;
                 let sdef = self.structs[id].clone();
                 let mut ordered: Vec<Option<ConstValue>> = vec![None; sdef.fields.len()];
+                let mut seen = HashSet::new();
                 for (fname, fexpr) in fields {
                     let Some(idx) = sdef.fields.iter().position(|(n, _)| n == fname) else {
                         self.errors.push(Diagnostic::error(
@@ -524,6 +558,13 @@ impl<'a> Checker<'a> {
                         ));
                         return None;
                     };
+                    if !seen.insert(idx) {
+                        self.errors.push(Diagnostic::error(
+                            format!("field `{fname}` specified more than once"),
+                            *span,
+                        ));
+                        return None;
+                    }
                     let field_ty = sdef.fields[idx].1.clone();
                     if let Some(v) = self.eval_const(fexpr, Some(&field_ty)) {
                         ordered[idx] = Some(v);
@@ -537,8 +578,7 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 let items: Vec<ConstValue> = ordered.into_iter().map(|o| o.unwrap()).collect();
-                let words = 1 + items.iter().map(const_words).sum::<u64>();
-                self.charge_const_size(words, *span)?;
+                self.charge_const_size(1, *span)?;
                 Some(ConstValue::Struct(items))
             }
             ast::Expr::ArrayLit { elements, span } => {
@@ -546,11 +586,14 @@ impl<'a> Checker<'a> {
                     Some(Type::Array(elem, _)) => Some((**elem).clone()),
                     _ => None,
                 };
+                self.charge_const_size(1, *span)?;
                 let mut items = Vec::with_capacity(elements.len());
                 for el in elements {
+                    // Each element is charged as it is folded, so a literal made
+                    // of references to a large constant stops at the budget
+                    // instead of materialising every copy first.
                     items.push(self.eval_const(el, elem_expected.as_ref())?);
                 }
-                self.charge_const_size(items.len() as u64 + 1, *span)?;
                 Some(ConstValue::Array(items))
             }
             ast::Expr::ArrayRepeat {
@@ -570,7 +613,7 @@ impl<'a> Checker<'a> {
             ast::Expr::Index { base, index, span } => {
                 let b = self.eval_const(base, None)?;
                 let i = self.eval_const(index, None)?;
-                let (ConstValue::Int(ix), ConstValue::Array(items)) = (&i, &b) else {
+                let (ConstValue::Int(ix, _), ConstValue::Array(items)) = (&i, &b) else {
                     self.errors.push(Diagnostic::error(
                         "constant index requires an integer index into a constant array",
                         *span,
@@ -583,7 +626,10 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 match items.get(ix as usize) {
-                    Some(v) => Some(v.clone()),
+                    Some(v) => {
+                        self.charge_const_size(const_words(v), *span)?;
+                        Some(v.clone())
+                    }
                     None => {
                         self.errors.push(Diagnostic::error(
                             format!("constant index {ix} out of bounds (length {})", items.len()),
@@ -593,14 +639,23 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            ast::Expr::Len { target, .. } => {
+            ast::Expr::Len { target, span } => {
                 let t = self.eval_const(target, None)?;
                 match t {
-                    ConstValue::Array(items) => {
-                        Some(ConstValue::Int(U256::from_u64(items.len() as u64)))
+                    ConstValue::Array(items) => Some(ConstValue::Int(
+                        U256::from_u64(items.len() as u64),
+                        Bits::B64,
+                    )),
+                    ConstValue::Bytes(b) => {
+                        Some(ConstValue::Int(U256::from_u64(b.len() as u64), Bits::B64))
                     }
-                    ConstValue::Bytes(b) => Some(ConstValue::Int(U256::from_u64(b.len() as u64))),
-                    _ => None,
+                    _ => {
+                        self.errors.push(Diagnostic::error(
+                            "`len` requires bytes or an array in a constant",
+                            *span,
+                        ));
+                        None
+                    }
                 }
             }
             ast::Expr::Slice {
@@ -612,7 +667,8 @@ impl<'a> Checker<'a> {
                 let t = self.eval_const(target, None)?;
                 let l = self.eval_const(lo, None)?;
                 let h = self.eval_const(hi, None)?;
-                let (ConstValue::Int(l), ConstValue::Int(h), ConstValue::Bytes(b)) = (&l, &h, &t)
+                let (ConstValue::Int(l, _), ConstValue::Int(h, _), ConstValue::Bytes(b)) =
+                    (&l, &h, &t)
                 else {
                     self.errors.push(Diagnostic::error(
                         "constant slice requires integer bounds into constant bytes",
@@ -628,7 +684,9 @@ impl<'a> Checker<'a> {
                         .push(Diagnostic::error("constant slice out of bounds", *span));
                     return None;
                 }
-                Some(ConstValue::Bytes(b[l as usize..h as usize].to_vec()))
+                let out = ConstValue::Bytes(b[l as usize..h as usize].to_vec());
+                self.charge_const_size(const_words(&out), *span)?;
+                Some(out)
             }
             ast::Expr::Field { span, .. } => {
                 self.errors.push(Diagnostic::error(
@@ -663,26 +721,12 @@ impl<'a> Checker<'a> {
         Some(())
     }
 
-    fn lookup_const_value(&self, name: &str) -> Option<ConstValue> {
-        self.consts
-            .iter()
-            .find(|c| c.name == name)
-            .map(|c| c.value.clone())
-    }
-
-    fn eval_const_unary(
-        &mut self,
-        op: UnOp,
-        v: ConstValue,
-        expected: Option<&Type>,
-        span: Span,
-    ) -> Option<ConstValue> {
+    fn eval_const_unary(&mut self, op: UnOp, v: ConstValue, span: Span) -> Option<ConstValue> {
         match (op, v) {
             (UnOp::Not, ConstValue::Bool(b)) => Some(ConstValue::Bool(!b)),
-            (UnOp::BitNot, ConstValue::Int(x)) => {
+            (UnOp::BitNot, ConstValue::Int(x, bits)) => {
                 // `~` is width-typed (§4.1): mask to the operand's width.
-                let bits = expected.and_then(|t| t.int_bits()).unwrap_or(256);
-                Some(ConstValue::Int(x.complement().truncate(bits)))
+                Some(ConstValue::Int(x.complement().truncate(bits.width()), bits))
             }
             _ => {
                 self.errors.push(Diagnostic::error(
@@ -694,85 +738,80 @@ impl<'a> Checker<'a> {
         }
     }
 
-    /// The integer width an already-folded constant operand denotes, used to
-    /// type the right-hand side and the result of width-typed operators. The
-    /// width comes from the operand itself (literal suffix, cast target, or a
-    /// referenced constant's declared type) and only then from the context, so
-    /// `1u8 << 8` is a `u8` shift even where the surrounding type is wider.
-    fn const_int_width(
-        &mut self,
-        v: &ConstValue,
-        source: &ast::Expr,
-        expected: Option<&Type>,
-    ) -> Option<Type> {
-        if !matches!(v, ConstValue::Int(_)) {
-            return None;
-        }
-        let from_source = match source {
-            ast::Expr::Int {
-                ty: Some(t), span, ..
-            } => self.resolve_type(t, *span),
-            ast::Expr::Cast { ty, span, .. } => self.resolve_type(ty, *span),
-            ast::Expr::Local { name, .. } => self
-                .consts
-                .iter()
-                .find(|c| &c.name == name)
-                .map(|c| c.ty.clone())
-                .filter(Type::is_int),
-            _ => None,
-        };
-        from_source.or_else(|| {
-            expected
-                .cloned()
-                .filter(Type::is_int)
-                .or(Some(Type::U(Bits::B64)))
-        })
-    }
-
     fn eval_const_binary(
         &mut self,
         op: BinOp,
         l: ConstValue,
         r: ConstValue,
-        lhs_width: Option<&Type>,
         span: Span,
     ) -> Option<ConstValue> {
         use ConstValue::*;
-        // Width-typed operations mask to the operand width, exactly as the
-        // interpreter does; arithmetic folds over 256 bits so the declared
-        // type's range check can still reject overflow (§8).
-        let bits = lhs_width.and_then(|t| t.int_bits()).unwrap_or(256);
+        // Every operator except a shift requires both operands to have the
+        // same width, as the runtime checker does.
+        if !matches!(op, BinOp::Shl | BinOp::Shr)
+            && let (Int(_, lw), Int(_, rw)) = (&l, &r)
+            && lw != rw
+        {
+            self.errors.push(Diagnostic::error(
+                format!(
+                    "type mismatch: expected `{}`, found `{}`",
+                    lw.name(),
+                    rw.name()
+                ),
+                span,
+            ));
+            return None;
+        }
+        // Arithmetic, bitwise and shift operations wrap at the left operand's
+        // width, exactly as the interpreter does (§6.1); the declared type then
+        // only has to agree with the folded value's type.
         match (op, l, r) {
-            (BinOp::Add, Int(a), Int(b)) => Some(Int(a.wrapping_add(b))),
-            (BinOp::Sub, Int(a), Int(b)) => Some(Int(a.wrapping_sub(b))),
-            (BinOp::Mul, Int(a), Int(b)) => Some(Int(a.wrapping_mul(b))),
-            (BinOp::Div, Int(a), Int(b)) => Some(Int(a.div_rem(b).0)),
-            (BinOp::Rem, Int(a), Int(b)) => Some(Int(a.div_rem(b).1)),
-            (BinOp::Shl, Int(a), Int(b)) => {
-                let sh = b.shift_amount();
-                Some(Int(if sh >= bits {
-                    U256::ZERO
-                } else {
-                    a.wrapping_shl(sh).truncate(bits)
-                }))
+            (BinOp::Add, Int(a, w), Int(b, _)) => {
+                Some(Int(a.wrapping_add(b).truncate(w.width()), w))
             }
-            (BinOp::Shr, Int(a), Int(b)) => {
-                let sh = b.shift_amount();
-                Some(Int(if sh >= bits {
-                    U256::ZERO
-                } else {
-                    a.wrapping_shr(sh).truncate(bits)
-                }))
+            (BinOp::Sub, Int(a, w), Int(b, _)) => {
+                Some(Int(a.wrapping_sub(b).truncate(w.width()), w))
             }
-            (BinOp::BitAnd, Int(a), Int(b)) => Some(Int(a.and_bits(b).truncate(bits))),
-            (BinOp::BitOr, Int(a), Int(b)) => Some(Int(a.or_bits(b).truncate(bits))),
-            (BinOp::BitXor, Int(a), Int(b)) => Some(Int(a.xor_bits(b).truncate(bits))),
-            (BinOp::Eq, Int(a), Int(b)) => Some(Bool(a == b)),
-            (BinOp::Ne, Int(a), Int(b)) => Some(Bool(a != b)),
-            (BinOp::Lt, Int(a), Int(b)) => Some(Bool(a < b)),
-            (BinOp::Le, Int(a), Int(b)) => Some(Bool(a <= b)),
-            (BinOp::Gt, Int(a), Int(b)) => Some(Bool(a > b)),
-            (BinOp::Ge, Int(a), Int(b)) => Some(Bool(a >= b)),
+            (BinOp::Mul, Int(a, w), Int(b, _)) => {
+                Some(Int(a.wrapping_mul(b).truncate(w.width()), w))
+            }
+            (BinOp::Div, Int(a, w), Int(b, _)) => Some(Int(a.div_rem(b).0.truncate(w.width()), w)),
+            (BinOp::Rem, Int(a, w), Int(b, _)) => Some(Int(a.div_rem(b).1.truncate(w.width()), w)),
+            (BinOp::Shl, Int(a, w), Int(b, _)) => {
+                let sh = b.shift_amount();
+                Some(Int(
+                    if sh >= w.width() {
+                        U256::ZERO
+                    } else {
+                        a.wrapping_shl(sh).truncate(w.width())
+                    },
+                    w,
+                ))
+            }
+            (BinOp::Shr, Int(a, w), Int(b, _)) => {
+                let sh = b.shift_amount();
+                Some(Int(
+                    if sh >= w.width() {
+                        U256::ZERO
+                    } else {
+                        a.wrapping_shr(sh).truncate(w.width())
+                    },
+                    w,
+                ))
+            }
+            (BinOp::BitAnd, Int(a, w), Int(b, _)) => {
+                Some(Int(a.and_bits(b).truncate(w.width()), w))
+            }
+            (BinOp::BitOr, Int(a, w), Int(b, _)) => Some(Int(a.or_bits(b).truncate(w.width()), w)),
+            (BinOp::BitXor, Int(a, w), Int(b, _)) => {
+                Some(Int(a.xor_bits(b).truncate(w.width()), w))
+            }
+            (BinOp::Eq, Int(a, _), Int(b, _)) => Some(Bool(a == b)),
+            (BinOp::Ne, Int(a, _), Int(b, _)) => Some(Bool(a != b)),
+            (BinOp::Lt, Int(a, _), Int(b, _)) => Some(Bool(a < b)),
+            (BinOp::Le, Int(a, _), Int(b, _)) => Some(Bool(a <= b)),
+            (BinOp::Gt, Int(a, _), Int(b, _)) => Some(Bool(a > b)),
+            (BinOp::Ge, Int(a, _), Int(b, _)) => Some(Bool(a >= b)),
             (BinOp::Eq, Bool(a), Bool(b)) => Some(Bool(a == b)),
             (BinOp::Ne, Bool(a), Bool(b)) => Some(Bool(a != b)),
             (BinOp::And, Bool(a), Bool(b)) => Some(Bool(a && b)),
@@ -782,6 +821,7 @@ impl<'a> Checker<'a> {
             (BinOp::Add, Bytes(a), Bytes(b)) => {
                 let mut c = a;
                 c.extend(b);
+                self.charge_const_size(1 + c.len().div_ceil(32) as u64, span)?;
                 Some(Bytes(c))
             }
             _ => {
@@ -1349,36 +1389,31 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 let sdef = self.structs[id].clone();
-                let mut ordered: Vec<Option<(String, ir::Expr)>> = vec![None; sdef.fields.len()];
                 let mut seen = HashSet::new();
-                for (fname, fexpr) in fields {
+                for (fname, _) in fields {
                     let Some(idx) = sdef.field(fname) else {
                         self.errors.push(Diagnostic::error(
                             format!("no field `{fname}` on struct `{name}`"),
                             *span,
                         ));
-                        continue;
+                        return None;
                     };
                     if !seen.insert(idx) {
                         self.errors.push(Diagnostic::error(
                             format!("field `{fname}` specified more than once"),
                             *span,
                         ));
-                        continue;
-                    }
-                    let fty = sdef.fields[idx].1.clone();
-                    if let Some(v) = self.check_expr(fexpr, Some(fty), scope, edges) {
-                        ordered[idx] = Some((fname.clone(), v));
+                        return None;
                     }
                 }
-                if ordered.iter().any(|o| o.is_none()) {
-                    let missing: Vec<&str> = sdef
-                        .fields
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| ordered[*i].is_none())
-                        .map(|(_, (n, _))| n.as_str())
-                        .collect();
+                let missing: Vec<&str> = sdef
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !seen.contains(i))
+                    .map(|(_, (n, _))| n.as_str())
+                    .collect();
+                if !missing.is_empty() {
                     self.errors.push(Diagnostic::error(
                         format!(
                             "struct literal `{name}` is missing field(s): {}",
@@ -1388,10 +1423,19 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 }
+                // Lower in source order so evaluation follows the source
+                // (§7.3); the slot index only decides where the value lands.
+                let mut lowered = Vec::with_capacity(fields.len());
+                for (fname, fexpr) in fields {
+                    let idx = sdef.field(fname)?;
+                    let fty = sdef.fields[idx].1.clone();
+                    let v = self.check_expr(fexpr, Some(fty), scope, edges)?;
+                    lowered.push((idx, fname.clone(), v));
+                }
                 ir::Expr::StructLit {
                     name: name.clone(),
                     id,
-                    fields: ordered.into_iter().map(|o| o.unwrap()).collect(),
+                    fields: lowered,
                     span: *span,
                 }
             }

@@ -41,9 +41,13 @@ pub struct ConstDef {
 }
 
 /// A fully evaluated compile-time constant (scalar or aggregate).
+///
+/// Integer values carry their width: folding is width-typed exactly as the
+/// interpreter is (§4.1), so an operand's width must survive nesting rather
+/// than be re-derived from the syntax that produced it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstValue {
-    Int(U256),
+    Int(U256, crate::types::Bits),
     Bool(bool),
     Bytes(Vec<u8>),
     Unit,
@@ -219,7 +223,10 @@ pub enum Expr {
     StructLit {
         name: String,
         id: usize,
-        fields: Vec<(String, Expr)>,
+        /// Field expressions in **source order**, each paired with its
+        /// declaration slot. Evaluation follows the source order (§7.3); the
+        /// slot only says where the value is stored in the finished struct.
+        fields: Vec<(usize, String, Expr)>,
         span: Span,
     },
     ArrayLit {

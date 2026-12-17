@@ -79,7 +79,7 @@ pub fn pretty_program(p: &ir::Program) -> String {
 
 fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
     match (v, ty) {
-        (ConstValue::Int(x), _) => x.to_hex(),
+        (ConstValue::Int(x, _), _) => x.to_hex(),
         (ConstValue::Bool(b), _) => b.to_string(),
         (ConstValue::Bytes(b), _) => bytes_str(b),
         (ConstValue::Unit, _) => "()".to_string(),
@@ -325,7 +325,7 @@ impl<'a> Writer<'a> {
             ir::Expr::StructLit { name, fields, .. } => {
                 let fields: Vec<String> = fields
                     .iter()
-                    .map(|(n, v)| format!("{n}: {}", self.expr(v)))
+                    .map(|(_, n, v)| format!("{n}: {}", self.expr(v)))
                     .collect();
                 format!("{name} {{ {} }}", fields.join(", "))
             }

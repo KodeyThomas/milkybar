@@ -42,7 +42,7 @@ impl Value {
 /// their declared width.
 pub fn const_to_value(cv: &ConstValue, ty: &Type, structs: &[StructDef]) -> Value {
     match (cv, ty) {
-        (ConstValue::Int(x), Type::U(b)) => Value::Int(x.truncate(b.width())),
+        (ConstValue::Int(x, _), Type::U(b)) => Value::Int(x.truncate(b.width())),
         (ConstValue::Bool(b), Type::Bool) => Value::Bool(*b),
         (ConstValue::Bytes(b), Type::Bytes) => Value::Bytes(b.clone()),
         (ConstValue::Unit, Type::Unit) => Value::Unit,

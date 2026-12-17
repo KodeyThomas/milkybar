@@ -375,10 +375,29 @@ fn constant_width_is_checked() {
 }
 
 #[test]
-fn constant_overflow_arithmetic_folds_at_u256_then_range_checks() {
-    // 2^64 does not fit u64 even though u256 multiplication is available.
-    let err = compile_errors("const TOO_BIG: u64 = 0xFFFFFFFFFFFFFFFFu64 * 4u64;");
-    assert!(!err.is_empty());
+fn constant_arithmetic_matches_runtime_wrapping() {
+    // Folding is width-typed like the interpreter (§8): `u64::MAX * 4` wraps
+    // at 64 bits, and the constant must agree with the same expression at
+    // runtime rather than be folded over 256 bits.
+    assert_tests_pass(
+        r#"
+        const WRAPPED: u64 = 0xFFFFFFFFFFFFFFFFu64 * 4u64;
+
+        fn runtime_wrapped() -> u64 {
+            let a: u64 = 0xFFFFFFFFFFFFFFFFu64;
+            return a * 4u64;
+        }
+
+        test "const matches runtime" {
+            assert(WRAPPED == runtime_wrapped());
+            assert(WRAPPED == 0xFFFFFFFFFFFFFFFCu64);
+        }
+    "#,
+    );
+    // A folded value whose width differs from the declared type is rejected,
+    // exactly as an implicit widening is at runtime.
+    let err = compile_errors("const WIDE: u8 = 1u64 + 2u64;");
+    assert!(err.contains("expected `u8`, found `u64`"), "{err}");
 }
 
 // ---- checker precision ---------------------------------------------------
@@ -969,25 +988,134 @@ fn const_width_comes_from_the_operand_not_the_context() {
 }
 
 #[test]
-fn const_arithmetic_overflow_is_still_rejected() {
-    // Documented in §8: arithmetic folds over 256 bits and the declared type's
-    // range check rejects overflow (unlike runtime wrapping), so a constant is
-    // never silently wrapped.
-    let err = compile_errors("const Y: u8 = 255u8 + 1u8;");
-    assert!(err.contains("does not fit `u8`"), "{err}");
-    let err = compile_errors("const Z: u64 = 0xFFFFFFFFFFFFFFFFu64 * 2u64;");
-    assert!(err.contains("does not fit `u64`"), "{err}");
-    // A literal that does not fit its suffix is rejected inside a constant too.
-    let err = compile_errors("const Q: u8 = 300u8;");
-    assert!(err.contains("does not fit `u8`"), "{err}");
-    // But wrapping at the *declared* width is what runtime does, and a
-    // constant written to rely on it must be rejected rather than wrapped.
+fn const_width_propagates_into_compound_operands() {
+    // A compound operand keeps the width the surrounding expression gives it:
+    // `(3u8 + 0u8)` is a `u8` inside a `u8` constant, so the shift is defined
+    // by 8 bits, not by a defaulted `u64` (§4.1).
     assert_tests_pass(
         r#"
-        fn wrap8(a: u8, b: u8) -> u8 { return a + b; }
-        test "runtime wraps, constants refuse" { assert(wrap8(255u8, 1u8) == 0u8); }
+        const A: u8 = (3u8 + 0u8) << 7u64;
+        const B: u8 = (1u8 + 0u8) << 8u64;
+        const C: u8 = (2u8 + 0u8) << 7u64;
+        const D: u8 = (1 + 2) << 7;
+
+        test "compound operands are width-typed" {
+            assert(A == 128u8);
+            assert(B == 0u8);
+            assert(C == 0u8);
+            assert(D == 128u8);
+        }
     "#,
     );
+}
+
+#[test]
+fn constant_references_are_charged_against_the_budget() {
+    // §8 bounds *total* folded storage, so every materialised copy counts: a
+    // chain of aliases cannot exceed the budget that a single literal obeys.
+    let alias =
+        "const A: [u8; 40000] = [0u8; 40000];\nconst B: [u8; 40000] = A;\nfn f() -> u8 { return 1u8; }";
+    let err = compile_errors(alias);
+    assert!(err.contains("too large to fold"), "{err}");
+    // The same holds for an array literal made of references.
+    let literal =
+        "const H: [u8; 30000] = [0u8; 30000];\nconst P: [[u8; 30000]; 3] = [H, H, H];\nfn f() -> u8 { return 1u8; }";
+    let err = compile_errors(literal);
+    assert!(err.contains("too large to fold"), "{err}");
+    // A small alias is still fine.
+    assert_tests_pass(
+        r#"
+        const T: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+        const U: [u8; 4] = T;
+        test "small aliases fold" { assert(U[2] == 3u8); }
+    "#,
+    );
+}
+
+#[test]
+fn duplicate_field_in_a_constant_struct_literal_is_rejected() {
+    let err =
+        compile_errors("struct P { a: u8, b: u8 }\nconst Q: P = P { a: 1u8, b: 2u8, a: 3u8 };\n");
+    assert!(err.contains("field `a` specified more than once"), "{err}");
+}
+
+#[test]
+fn constant_len_of_a_non_aggregate_is_rejected() {
+    // A constant with no value must not reach the IR: `len` of an integer is a
+    // compile error, not a value that traps when a test reads it.
+    let err = compile_errors("const K: u64 = len(1u8);");
+    assert!(err.contains("`len` requires bytes or an array"), "{err}");
+}
+
+#[test]
+fn struct_literal_fields_evaluate_in_source_order() {
+    // §7.3 fixes left-to-right evaluation, and the trap identity shows which
+    // field ran first: `b` is written first, so its slice trap fires even
+    // though `a` is declared first.
+    let results = run_ok(
+        r#"
+        struct P { a: u8, b: u8 }
+
+        fn index_trap() -> u8 {
+            let xs = [1u8, 2u8];
+            return xs[5u64];
+        }
+
+        fn slice_trap() -> u8 {
+            let bs = b"ab";
+            let s = bs[1..9];
+            return len(s) as u8;
+        }
+
+        fn build() -> P {
+            return P { b: slice_trap(), a: index_trap() };
+        }
+
+        test "source order" { let p = build(); assert(p.a == 0u8); }
+    "#,
+    );
+    match &results[0].1 {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "SliceOutOfBounds"),
+        other => panic!("expected the first written field to run first, got {other:?}"),
+    }
+}
+
+#[test]
+fn const_arithmetic_wraps_exactly_as_runtime_does() {
+    // Documented in §8: a constant is the compile-time value of the same
+    // expression, so `+`, `-`, `*`, `/` and `%` wrap at the operand width and a
+    // later operator sees the wrapped value, not a wide intermediate.
+    assert_tests_pass(
+        r#"
+        const SUM: u8 = 255u8 + 1u8;
+        const SHIFTED: u8 = (200u8 + 100u8) >> 1u64;
+        const DIVIDED: u8 = (200u8 * 2u8) / 2u8;
+        const COMPARED: bool = (200u8 + 100u8) > 255u8;
+
+        fn runtime_sum() -> u8 { return 255u8 + 1u8; }
+        fn runtime_shifted() -> u8 { return (200u8 + 100u8) >> 1u64; }
+        fn runtime_divided() -> u8 { return (200u8 * 2u8) / 2u8; }
+        fn runtime_compared() -> bool { return (200u8 + 100u8) > 255u8; }
+
+        test "constant folding is a partial evaluation" {
+            assert(SUM == 0u8);
+            assert(SHIFTED == 22u8);
+            assert(DIVIDED == 72u8);
+            assert(COMPARED == false);
+            assert(SUM == runtime_sum());
+            assert(SHIFTED == runtime_shifted());
+            assert(DIVIDED == runtime_divided());
+            assert(COMPARED == runtime_compared());
+        }
+    "#,
+    );
+    // A literal that does not fit its suffix is still rejected inside a
+    // constant, and so is a constant whose folded width differs from the
+    // declared one.
+    let err = compile_errors("const Q: u8 = 300u8;");
+    assert!(err.contains("does not fit `u8`"), "{err}");
+    let err = compile_errors("const R: u8 = 1u16;");
+    assert!(err.contains("expected `u8`, found `u16`"), "{err}");
 }
 
 #[test]

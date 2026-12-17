@@ -681,10 +681,14 @@ impl<'p> Machine<'p> {
                 Ok(Value::Int(x.truncate(bits)))
             }
             ir::Expr::StructLit { fields, span, .. } => {
-                let mut values = Vec::with_capacity(fields.len());
-                for (_, f) in fields {
-                    values.push(self.eval_expr(f)?);
+                // Field expressions evaluate in source order (§7.3) and then
+                // assemble into declaration order.
+                let mut evaluated: Vec<(usize, Value)> = Vec::with_capacity(fields.len());
+                for (slot, _, f) in fields {
+                    evaluated.push((*slot, self.eval_expr(f)?));
                 }
+                evaluated.sort_by_key(|(slot, _)| *slot);
+                let values: Vec<Value> = evaluated.into_iter().map(|(_, v)| v).collect();
                 let words = 1 + values.iter().map(Value::words).sum::<u64>();
                 self.alloc(words, *span)?;
                 Ok(Value::Struct(values))
