@@ -103,8 +103,8 @@ fn call_checks_post_return_live_memory_not_only_the_current_state() {
 
 #[test]
 fn call_succeeds_when_the_post_return_state_fits() {
-    // One byte of headroom over the failing case: same program, 30,465-byte
-    // profile. The call must run and the callee's STOP must win.
+    // Same program at exactly the post-return requirement (30,464 bytes):
+    // the call must run and the callee's STOP must win.
     let mut p = Program::new();
     let callee = p.func(1, 50);
     callee.op(opcode::STOP);
@@ -160,7 +160,7 @@ fn returndatacopy_reports_source_bounds_before_destination_memory() {
 #[test]
 fn nested_revert_traps_at_step_two_with_base_gas_only() {
     // The post-install live memory of the caller continuation exceeds the
-    // 30,000-byte profile, so the nested REVERT must trap with base gas and
+    // 30,464-byte profile, so the nested REVERT must trap with base gas and
     // no dynamic copy/expansion gas charged (spec §5.2 step 2 before step 3).
     let mut p = Program::new();
     let callee = p.func(1, 50);
