@@ -633,14 +633,14 @@ A role block runs its statements in source order.
 ---------------------------------------------------------------------------- (CM-BIND)
 Σ → (Γ, ρ[R := ρ(R){x ↦ v}], W, C)
 
-Σ = (Γ, ρ, W, C)     eval(ρ(R), e) = Bool(b)
+Σ = (Γ, ρ, W, C)     eval(ρ(R), e) = Bool(b)     [S is the enclosing step]
 -------------------------------------------------------- (CM-ASSERT)
-Σ → (Γ, ρ, W, C ⧺ ⟨"step::R", b⟩)
+Σ → (Γ, ρ, W, C ⧺ ⟨S::R, b⟩)
 ```
 
 A binding with a mismatched annotation aborts the run. An assert records its
-result; a false result does not abort later statements. A non-`Bool` assert
-aborts.
+result with scope `<step-name>::<role>`; a false result does not abort later
+statements. A non-`Bool` assert aborts.
 
 **Code.** `runtime.rs::bind`, `::eval_assert`.
 **Tests.** `runtime::tests::schnorr_verifies`,
@@ -751,7 +751,7 @@ how the engine computes the claim; see BND-01 for that boundary. The obligations
 are normative for the attack engine and are the part a reviewer should check
 when a verdict changes.
 
-### FSC-VER-01. Verdict domain and acceptance
+### FSC-VER-01. Verdict domain, attack-machine abort, and acceptance
 
 Every declared goal receives exactly one verdict from:
 
@@ -759,40 +759,60 @@ Every declared goal receives exactly one verdict from:
 Holds | Attack | Unknown | Unsupported | Vacuous
 ```
 
+The attack machine's abort is per role and per session, not the concrete
+runtime's whole-run abort:
+
+- A role `R` aborts in session `s` when a binding in one of its role blocks
+  evaluates to an unbound name, or when a step `assert` evaluates to anything
+  other than `Bool(true)` (including an unbound evaluation). The current role
+  block stops and later role blocks for `R` in `s` are skipped. A send from an
+  aborted `R` is handled by the aborted-sender path.
+- A fatal symbolic error (for example an ill-typed symbolic operation) aborts
+  the whole attack call; no verdict is produced.
+- A false or unbound assert in a `verify R` block does not abort `R`; it fails
+  acceptance below.
+
 A role `R` accepts in simulated session `s` exactly when:
 
 1. at least one `verify R` block exists in the protocol;
 2. `R` did not abort in `s`; and
 3. every assert in every `verify R` block evaluates to `true` in `s`.
 
-Step-level asserts and role-less verify blocks do not affect `Acc(s, R)`.
+A false step assert makes `R` aborted, so `Acc(s, R)` is false even when every
+`verify R` assert would pass. Step asserts in other roles and role-less verify
+blocks do not affect `Acc(s, R)`.
 
 **Code.** `attack.rs::Verdict`, `::simulate`.
-**Tests.** `attack::tests::goals_syntax_roundtrips_through_parser`,
-`attack::tests::schnorr_secrecy_and_soundness_hold`.
+**Tests.** `attack::tests::schnorr_secrecy_and_soundness_hold`,
+`attack_deriv_tests::r4_aborted_sender_still_delivers_attacker_values`,
+`attack_deriv_tests::a_step_level_assert_is_out_of_fragment`,
+`attack_deriv_tests::kod36_distinct_generators_are_not_aliased`.
+
+There is no dedicated test for the false-step-assert exclusion itself on the
+baseline; see gap G-10.
 
 ### FSC-VER-02. Holds is bounded-search evidence
 
 `Holds` carries only this claim: no attack was found by the procedures that ran,
-within the printed bounds. Its side conditions are:
+within the printed bounds. Its side conditions depend on the goal kind:
 
-1. the strategy menu was exhaustive, not sampled;
-2. no product-closure cut and no secrecy constant-delivery cap cut applies to
-   this goal;
-3. for `soundness`, the soundness gate passed, the extractor derived the witness
-   and the derivation was confirmed against concrete values;
-4. for `agreement`, every examined configuration found no violation under
-   FSC-VER-04; a cut in the best-effort derivation search is a note only and
-   does not block `Holds`;
-5. for `secrecy`, no target was derived and the closure for the goal is
-   complete.
+- **`secrecy`:** the strategy menu was exhaustive, no product-closure cut and no
+  secrecy constant-delivery cap cut applies to the goal, the closure is
+  complete, and no target was derived.
+- **`agreement`:** the strategy menu was exhaustive and every examined
+  configuration found no violation under FSC-VER-04. A cut in the best-effort
+  derivation search is a note only and does not block `Holds`.
+- **`soundness`:** the soundness gate passed and the extractor derived the
+  witness with concrete confirmation. Soundness uses its own two-session rewind
+  check, so menu sampling, the session count and the menu budget do not enter
+  this condition.
 
 `Holds` does **not** assert the absence of all attacks. A strategy outside the
 menu, or a derivation-search miss, can leave `Holds` standing. This is the
 existing limit recorded in `SPEC.md` §Limits and is not a defect this document
 introduces.
 
-**Code.** `attack.rs::attack`.
+**Code.** `attack.rs::attack`, `::analyze_soundness`.
 **Tests.** `attack::tests::schnorr_secrecy_and_soundness_hold`,
 `attack::tests::a_cut_product_closure_downgrades_holds_to_unknown`,
 `attack_deriv_tests::b4_out_of_fragment_and_budget_cuts_keep_menu_verdict`,
@@ -885,22 +905,29 @@ truncated, or the honest run is not accepted, the verdict is `Unknown`, never
 
 ### FSC-VER-06. Unknown
 
-`Unknown` is the required verdict when any of the following holds:
+`Unknown` is the required verdict when any of the following holds.
+
+For menu-decided goals (`secrecy`, `agreement`):
 
 1. the strategy menu was sampled because the configuration product exceeded the
    budget;
-2. the product closure or secrecy constant-delivery pass for this goal was cut;
-3. symbolic derivability was not confirmed against concrete values, or no
-   derivation was available;
-4. the soundness gate declined and no forger confirmed an attack, the honest
-   session was not accepted, there was no extractor target, or the extractor
-   closure was truncated.
+2. for `secrecy`, the product closure or secrecy constant-delivery pass for the
+   goal was cut, or symbolic derivability was not confirmed against concrete
+   values, or no derivation was available.
+
+For `soundness` (which does not use the menu):
+
+3. the soundness gate declined and no forger confirmed an attack;
+4. the honest first session was not accepted, there was no extractor target, the
+   extractor closure was truncated, or symbolic derivability failed concrete
+   confirmation or had no derivation to confirm.
 
 `Unknown` is never treated as `Holds` by the command. The product-closure cut is
 tracked per goal. The secrecy constant-delivery pass has a single shared cap
 (`min(--budget, 512)` deliveries), so hitting it can leave several unresolved
 secrecy goals `Unknown` together; that is a shared resource, not a per-goal
-independence claim.
+independence claim. Soundness is unaffected by the menu budget, the configured
+session count and the network mode.
 
 **Code.** `attack.rs::attack`.
 **Tests.** `attack_deriv_tests::b12_verifier_feedback_never_reports_holds`,
@@ -927,17 +954,29 @@ A vacuous or unsupported goal is not searched.
 
 ### FSC-VER-08. Command exit status
 
+Status has two stages.
+
+Before evaluation:
+
+```
+exit 1     on missing arguments, a file-read failure, or a lex/parse error
+exit 2     on an attack input/setup error: unknown role, unknown goal variable,
+           missing required verify block, or a bad attack flag
+```
+
+After evaluation, with a report in hand:
+
 ```
 exit 1     iff some goal has verdict Attack
 exit 0     iff every goal has Holds, Unknown, Unsupported or Vacuous
-exit 2     on an input error (unknown role, unknown goal variable,
-           missing required verify block, bad flag)
 ```
 
-`Unknown` does not fail the command. The printed text of a verdict is not part of
-this rule (BND-07).
+`Unknown` does not fail the command. Static-analyzer errors do not block `attack`
+and do not change this status; they only produce a note. The printed text of a
+verdict is not part of this rule (BND-07).
 
-**Code.** `crates/milkybar-cli/src/main.rs::attack_cmd`.
+**Code.** `crates/milkybar-cli/src/main.rs::main`, `::attack_cmd`,
+`crates/milkybar-core/src/attack.rs::attack`.
 **Tests.** `scripts/check-examples.sh`, `design/spec-conformance.sh`.
 
 ### FSC-VER-09. Threat model parameters
@@ -952,11 +991,14 @@ threat {
 ```
 
 - The session count is `max(1, max{n})` over all `sessions` entries; each `n` is
-  an integer from 1 to 8 and the default is 1. Every role runs in every session.
+  an integer from 1 to 8 and the default is 1. Every role runs in every session
+  of the menu. Soundness always runs two sessions, independent of this count.
   There is no per-role session count.
-- The network mode defaults to `active`. `passive` restricts every network slot
-  to honest delivery; `active` permits the strategy menu, whose exact shape is
-  BND-01. `corrupt` and `leak` default to empty.
+- The network mode defaults to `active`. `passive` restricts each strategy-menu
+  slot to honest delivery and skips the secrecy constant-delivery pass; `active`
+  permits the menu, whose exact shape is BND-01. The soundness rewind check uses
+  its own two-session delivery set and is not constrained by the network mode.
+  `corrupt` and `leak` default to empty.
 - `corrupt R` makes every role-level and per-session value of `R` attacker-known,
   and makes the `secrecy`, `agreement` and `soundness` goals listed in
   FSC-VER-07 vacuous.
@@ -1018,6 +1060,10 @@ The spec version is `fsc-MAJOR.MINOR.PATCH` and appears in three places:
 - `MAJOR`: a rule is removed, renumbered, or its obligation is weakened.
 - `MINOR`: a rule or family is added, or an obligation is strengthened.
 - `PATCH`: anchors, tests, wording or formatting change without changing a rule.
+
+Adding or correcting a test anchor, or changing a rule from `traced` to `covered`
+because a new test exercises an unchanged statement, is PATCH. A test-anchor edit
+does not require a rule-statement change and does not trigger a minor bump.
 
 Rule IDs are `FSC-<FAMILY>-<NN>`. They are stable across versions. A retired rule
 stays in the registry with `"status": "retired"` and `"retired_in": "<version>"`
@@ -1087,6 +1133,7 @@ does not mean every branch has a negative test.
 | G-7 | No mechanization. | The rules are pen-and-paper. | Encode CM and the verdict obligations in a proof assistant or a property-based executable model. |
 | G-8 | On the gate-pass soundness path, the `Attack` check verifies the first session's acceptance but not the second session's acceptance, and it does not check that its attacker-chosen challenge differs from the first (FSC-VER-05). | The printed summary claims two accepting transcripts with different challenges; the checked condition is weaker. Collision probability is about `1/|F|`, but the claim should not be read as checked. | Decide whether to check both sessions and challenge distinctness, or weaken the printed summary in a separate owner-approved change. This document does not change either. |
 | G-9 | `threat { leak R.v after step S; }` parses the step qualifier but the attack engine exposes `v` from the start. The qualifier has no temporal effect (FSC-VER-09). | A leak is stronger than the source text suggests; a goal can be `Attack` earlier than the written timing intends. | Enforce the timing or reject/validate the qualifier in a separate change; this document records the current behavior only. |
+| G-10 | The false-step-assert exclusion in FSC-VER-01 has no dedicated acceptance test on the baseline; the cited tests cover abort handling and step asserts as an out-of-fragment construct. | That subcase of FSC-VER-01 is code-traced, not test-traced. | Add a test with a false step assert and a passing `verify` block, expecting the role not to accept. |
 
 ### 9.2 Rule families to formalize next
 

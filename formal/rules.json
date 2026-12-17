@@ -853,7 +853,7 @@
       "family": "CM",
       "title": "Role-block bindings and assertions",
       "status": "covered",
-      "statement": "A step role block runs its statements in source order. A binding evaluates its expression in the role environment plus generators, checks an optional type annotation against the runtime value type, and binds the name. An assert records a check with scope `step::role`; a false check does not abort later statements.",
+      "statement": "A step role block runs its statements in source order. A binding evaluates its expression in the role environment plus generators, checks an optional type annotation against the runtime value type, and binds the name. An assert records a check with scope <step-name>::<role>; a false check does not abort later statements.",
       "code": [
         {
           "file": "crates/milkybar-core/src/runtime.rs",
@@ -1044,9 +1044,9 @@
     {
       "id": "FSC-VER-01",
       "family": "VER",
-      "title": "Verdict domain and acceptance",
+      "title": "Verdict domain, attack-machine abort, and acceptance",
       "status": "covered",
-      "statement": "Every goal gets exactly one verdict: Holds, Attack, Unknown, Unsupported or Vacuous. A role R accepts in a simulated session iff it has at least one role-scoped verify block, has not aborted, and every assert in every `verify R` block evaluates true. Step asserts and role-less verify blocks do not affect acceptance.",
+      "statement": "Every goal gets one verdict: Holds, Attack, Unknown, Unsupported or Vacuous. A role R aborts in a session when a step binding is unbound or a step assert is not true (false or unbound); its block stops, later blocks are skipped, and R cannot accept. A fatal symbolic error aborts the whole attack call. R accepts iff it has a verify block, did not abort, and every verify R assert is true. A false step assert therefore excludes R even if verify passes; step asserts in other roles and role-less verify blocks do not affect R.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
@@ -1061,12 +1061,22 @@
         {
           "kind": "unit",
           "file": "crates/milkybar-core/src/attack.rs",
-          "name": "goals_syntax_roundtrips_through_parser"
+          "name": "schnorr_secrecy_and_soundness_hold"
         },
         {
           "kind": "unit",
-          "file": "crates/milkybar-core/src/attack.rs",
-          "name": "schnorr_secrecy_and_soundness_hold"
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r4_aborted_sender_still_delivers_attacker_values"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "a_step_level_assert_is_out_of_fragment"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod36_distinct_generators_are_not_aliased"
         }
       ]
     },
@@ -1075,11 +1085,15 @@
       "family": "VER",
       "title": "Holds is bounded-search evidence",
       "status": "covered",
-      "statement": "Holds asserts only that no attack was found within the printed bounds. It requires an exhaustive strategy menu, no product-closure or secrecy-cap cut for the goal, a passing soundness gate plus a confirmed extractor derivation for soundness, and no violation in every examined agreement configuration. A derivation-search cut is a note only and does not block an agreement Holds.",
+      "statement": "Holds asserts only that no attack was found within the printed bounds. For secrecy it requires an exhaustive menu, no product or secrecy-cap cut, a complete closure and no derived target. For agreement it requires an exhaustive menu and no violation in every examined configuration; a derivation-search cut is a note only. For soundness it requires a passing gate and a confirmed extractor derivation, and does not depend on menu sampling, session count or menu budget.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
           "symbol": "attack"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "analyze_soundness"
         }
       ],
       "tests": [
@@ -1230,7 +1244,7 @@
       "family": "VER",
       "title": "Unknown",
       "status": "covered",
-      "statement": "Unknown covers every undecided outcome: a sampled rather than exhaustive menu, a product or secrecy cut for the goal, a failed concrete confirmation, a soundness gate decline with no confirmed forger, a soundness run with no accepting honest session or nothing to extract, or a truncated extractor closure. Unknown is never treated as Holds.",
+      "statement": "Unknown covers every undecided outcome. For secrecy it covers a sampled menu, a product or secrecy-cap cut, a failed concrete confirmation or no derivation. For agreement it covers a sampled menu. For soundness it covers a gate decline with no confirmed forger, no accepting honest session, no extractor target, a truncated extractor closure, or a failed concrete confirmation with no derivation to confirm. Unknown is never treated as Holds.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
@@ -1288,7 +1302,7 @@
       "family": "VER",
       "title": "Command exit status",
       "status": "covered",
-      "statement": "The attack command exits 1 iff at least one goal is Attack, 0 when every goal is Holds, Unknown, Unsupported or Vacuous, and 2 on an input error such as an unknown role, unknown goal variable or missing required verify block.",
+      "statement": "Before evaluation, the attack command exits 1 on missing arguments, file-read failure or lex/parse error, and exits 2 on an attack input/setup error such as an unknown role, unknown goal variable, missing required verify block or bad flag. After evaluation, it exits 1 iff some goal is Attack and 0 otherwise. Unknown does not fail the command, and static-analyzer errors only produce a note.",
       "code": [
         {
           "file": "crates/milkybar-cli/src/main.rs",
@@ -1311,7 +1325,7 @@
       "family": "VER",
       "title": "Threat model parameters",
       "status": "covered",
-      "statement": "The session count is max(1, max n) over sessions entries, each n in 1..=8, with every role running in every session. Passive network restricts every slot to honest delivery; active permits the strategy menu. corrupt R exposes R's role-level and per-session values. leak R.v exposes v; the optional after-step timing is parsed but not enforced on the baseline. secrecy forward exposes every role-level binding of every role.",
+      "statement": "The menu session count is max(1, max n) over sessions entries, each n in 1..=8, with every role running in every menu session; soundness always uses two sessions. Passive restricts each menu slot to honest delivery and skips the secrecy constant pass; active permits the menu. The soundness extractor is independent of network mode, session count and menu budget. corrupt R exposes R's role-level and per-session values. leak R.v exposes v; after-step timing is parsed but not enforced. secrecy forward exposes every role-level binding of every role.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
