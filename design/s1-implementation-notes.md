@@ -2,7 +2,7 @@
 
 ## 1. Files Changed
 
-### Modified (6 files)
+### Modified (6 code files, plus `README.md`, `SPEC.md` and `docs/*`)
 - `crates/milkybar-core/src/token.rs`: added `TokenKind::Fn`.
 - `crates/milkybar-core/src/lexer.rs`: mapped `"fn"` to `TokenKind::Fn`.
 - `crates/milkybar-core/src/ast.rs`: added `FnDecl`, `FnParam`, `FnLetStmt`, and `Protocol.fns: Vec<FnDecl>`. No new `ExprKind` or statement variants were added.
@@ -11,11 +11,11 @@
 - `crates/milkybar-core/src/analyzer.rs`: narrow, expansion-aware handling of generated `$fn_*` bindings (see Section 6) plus `inv` zero-alias detection, assert DLog-flag save/restore, generator-flow carve-out lookup, and type-annotation mismatch poisoning.
 
 ### Added
-- `crates/milkybar-core/src/expand.rs`: declaration checks (name/shadowing checks, cycle detection via 3-color DFS, static scope and type checking of every `fn` body including uncalled ones) + hygienic call-by-value AST expansion (`$fn_0`, `$fn_1`, ...) with incremental `MAX_EXPAND_DEPTH = 32` and `MAX_EXPAND_NODES = 8192` bounds + 19 unit tests.
+- `crates/milkybar-core/src/expand.rs`: declaration checks (name/shadowing checks, cycle detection via 3-color DFS, static scope and type checking of every `fn` body including uncalled ones) + hygienic call-by-value AST expansion (`$fn_0`, `$fn_1`, ...) with incremental `MAX_EXPAND_DEPTH = 32` and `MAX_EXPAND_NODES = 8192` bounds + 20 unit tests.
 - `design/phase3-s1-fn-macro.md`: simplified S1 specification.
 - `examples/fn_macro.mb`: valid Schnorr-style protocol exercising `fn`s in `role`, `step` bindings, step `assert`, nested `fn` calls, local `let`s, generators, and `hash`.
 - `examples/bad_fn_*.mb` negative examples: `bad_fn_recursion`, `bad_fn_random`, `bad_fn_hash_scalar`, `bad_fn_arity`, `bad_fn_type_mismatch`, `bad_fn_capture`, `bad_fn_nonce_reuse`, plus review-repro regressions `bad_fn_nonce_hash_linear`, `bad_fn_nonce_hash_blinded`, `bad_fn_nonce_hash_revealed`, `bad_fn_nonce_hash_double`, and `bad_fn_inv_zero_param`.
-- Positive review regression examples: `fn_macro_assert_dlog.mb`, `fn_macro_hash_secret_tweak.mb`, `fn_macro_hash_dlog_gen.mb`, and `fn_macro_nonce_hash_blind.mb`.
+- Positive review regression examples: `fn_macro_assert_dlog.mb`, `fn_macro_hash_secret_tweak.mb`, `fn_macro_hash_dlog_gen.mb`, `fn_macro_nonce_hash_blind.mb`, `fn_macro_named_result_reveal.mb`, `fn_macro_named_result_unrevealed.mb`, `fn_macro_commit_named_arg.mb`, and `fn_macro_combine_alias.mb`.
 
 ### Untouched (verified via `git diff --stat`)
 - `crates/milkybar-core/src/runtime.rs`
@@ -44,7 +44,7 @@ untouched; review fixes added only narrow analyzer handling for generated
 
 ## 3. What Was Verified
 
-- **`cargo test --release --offline`**: 129 passed, 0 failed, 1 pre-existing ignored test (`attack::linalg_tests::quadratic_derivations_survive_a_long_transcript`) after rebasing onto `origin/main` `e3cd973`. Includes 19 new tests in `expand::tests` (including hand-expansion equivalence regressions for B1–B4 and advisories) covering:
+- **`cargo test --release --offline`**: 130 passed, 0 failed, 1 pre-existing ignored test (`attack::linalg_tests::quadratic_derivations_survive_a_long_transcript`) after rebasing onto `origin/main` `e3cd973`. Includes 20 new tests in `expand::tests` (including hand-expansion equivalence regressions for B1–B4, round-3 named macro results, and advisories) covering:
   - basic expansion, 0-arg and nested `fn`s, forward `group` reference, `proto.fns.is_empty()` invariant, and `parser::parse` entrypoint coverage;
   - call-by-value structural single-occurrence of `hash_scalar` argument + end-to-end `attack::attack` verification that `zero(hash_scalar("t", X, R))` reports soundness `ATTACK` (never false `HOLDS`);
   - hygiene (caller variables with same names as params/locals unaffected; free-ident capture rejected);
@@ -56,13 +56,14 @@ untouched; review fixes added only narrow analyzer handling for generated
   - name collision and binding/`knows` shadowing rejections;
   - label preservation (no secret-to-public laundering, doubled nonce rejected, direct-nonce `hash` blinding through `fn` enforced like hand expansion, low-entropy DLog A-2 warning preserved);
   - hand-expansion diagnostic equivalence for blocking findings B1–B4: nonce reuse through `fn` into `hash` (linear, blinded, revealed, double-hash/reveal, and local-alias cases), `inv(0)` through a `fn` parameter, DLog-warning suppression for `fn` calls inside step asserts, committed-secret root collection through `fn` transformations and `x * gen()` DLog carve-out, plus fresh nonce blinding through `fn`;
+  - round-3 post-rebase named-derived-result equivalence: `let y = tweak(x)` committed as `y` (reveal `y` closes, reveal `x` warns), `combine(x, v)` bound to `z`, user alias `y2 = y`, `commit_msg(y, r)` and inline `commit_msg(tweak(x), r)` all matching hand-expanded diagnostics;
   - advisory regressions: single type-annotation error with no body cascade, `goal never` help hint, and preserved conservative behavior for user-written aliases;
   - full Schnorr protocol with `fn` helpers passing `check`, `run`, and `attack` (`secrecy` and `soundness` both `HOLDS`);
-  - all 17 new `.mb` example files matching their expected pass/fail stages.
+  - all 21 new `.mb` example files matching their expected pass/fail stages.
 - **`cargo build --release --locked --offline`**: succeeded cleanly.
 - **`python3`/bash `scripts/check-docs.sh`**: `check-docs: 29 complete protocol block(s), 37 expected output block(s)` followed by `docs ok` after updating the docs site for Stage S1 `fn` macros.
 - **`bash scripts/check-examples.sh`**: printed `examples ok` — every existing and new `examples/*.mb` and `examples/goals/*.mb` matched its expected `check`/`run` status, and `examples/goals/expected.txt` diffed empty. Before/after diagnostic capture across existing examples showed only the intended `bad_fn_type_mismatch.mb` change (secondary body type error eliminated, now 1 error at the caller argument span).
-- **Rendered CLI diagnostics**: inspected `target/release/milkybar check` on `examples/fn_macro.mb` and all seven `examples/bad_fn_*.mb` files plus `target/release/milkybar run examples/fn_macro.mb`; spans point cleanly at the offending token/expression.
+- **Rendered CLI diagnostics**: inspected `target/release/milkybar check` on `examples/fn_macro.mb`, the new `fn_macro_*` and `bad_fn_*` examples, plus `target/release/milkybar run examples/fn_macro.mb`; spans point cleanly at the offending token/expression.
 - **Entrypoint coverage**: grepped `crates/` for `parse_str` and `parser::parse`; all 4 CLI paths (`parse`, `check`, `run`, `attack`) go through `parser::parse_str`, and `parser::parse` also invokes `expand::expand`.
 
 ---
@@ -110,3 +111,4 @@ untouched; review fixes added only narrow analyzer handling for generated
 - **B3 — assert-hoisted DLog warnings:** `process_role_block` evaluates a contiguous run of expansion `$fn_*` bindings immediately preceding a `LocalStmt::Assert` with `dlog_warnings_disabled = true`, and `check_local_assert` saves/restores the previous flag instead of forcing `false`.
 - **B4 — committed secret roots / generator flow:** `collect_secret_binding_ids` recurses through expansion bindings to underlying user secret bindings rather than recording unnameable temporaries, and generator carve-out detection uses evaluated `flow.generator` (so `x * gen()` works like `x * G`). This also resolves advisory 5 (nonce through a `fn` into `hash` is now recognized rather than conservatively rejected).
 - **Advisories:** raw parser helpers made private; `goal never` rejection now carries the step-block help hint; type-annotation mismatch poisons the binding flow to avoid secondary errors inside `fn` bodies. Advisory 6 (branch lag) is resolved by rebasing onto `origin/main` `e3cd973`; the three `bad_fn_*` examples that fail during expansion required `every_bad_example_is_still_rejected` to accept either parse/expand-stage or analyzer-stage rejection. The docs site was updated to document Stage S1 `fn` macros accurately (`scripts/check-docs.sh` -> `docs ok`).
+- **Round-3 post-rebase B1 (named derived macro results):** `identity_alias_root` now tracks the last non-expansion binding on an identifier chain, so user-bound `let y = tweak(x)` stays rooted at `y` instead of walking into `$fn_*`; inline expansion temporaries still unwrap through `collect_secret_binding_ids`. This makes named-result commit/reveal tracking match hand expansion (both warning and spurious-warning cases, including `combine`, user alias, and `fn commit_msg` variants), with tests and examples added.

@@ -1613,12 +1613,19 @@ impl<'a> Ctx<'a> {
     /// Follow identity aliases (`let y = x`, where the entire RHS is another
     /// binding name) to the binding whose value they alias. Revealing an alias
     /// reveals the aliased value; revealing an arbitrary derived expression such
-    /// as `z = x + y` does not reveal its inputs.
+    /// as `z = x + y` does not reveal its inputs. Expansion-generated `$fn_*`
+    /// bindings are transparent, but a user-written derived binding such as
+    /// `let y = tweak(x)` stays the alias root (`y`) rather than leaking out to
+    /// `$fn_*`; only an inline expansion temporary may be returned and unwrapped.
     fn identity_alias_root(&self, binding_id: usize) -> usize {
         let mut current = binding_id;
+        let mut last_non_expansion = None;
         let mut seen = BTreeSet::new();
         while seen.insert(current) {
             let binding = &self.bindings[current];
+            if !self.is_expansion_binding(current) {
+                last_non_expansion = Some(current);
+            }
             if binding.kind != BindingKind::Let {
                 break;
             }
@@ -1636,7 +1643,7 @@ impl<'a> Ctx<'a> {
             }
             current = target;
         }
-        current
+        last_non_expansion.unwrap_or(current)
     }
 
     /// `Flow::generator` is only ever carried by an identifier resolving to the

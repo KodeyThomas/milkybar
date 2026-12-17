@@ -2116,6 +2116,257 @@ mod tests {
     }
 
     #[test]
+    fn named_macro_results_match_hand_expansion_in_commit_tracking() {
+        let reveal_x_macro = r#"
+            protocol NamedMacroRevealX {
+                fn tweak(m: Scalar) -> Scalar { m + 1 }
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = tweak(x); let cm = hash("c", y, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: x, r; }
+            }
+        "#;
+        let reveal_x_hand = r#"
+            protocol NamedMacroRevealX {
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = x + 1; let cm = hash("c", y, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: x, r; }
+            }
+        "#;
+        let diags = assert_macro_matches_hand(reveal_x_macro, reveal_x_hand);
+        assert_eq!(
+            diags.iter().filter(|(sev, _)| *sev == 1).count(),
+            1,
+            "revealing x leaves the named derived y unrevealed: {diags:?}"
+        );
+
+        let reveal_y_macro = r#"
+            protocol NamedMacroRevealY {
+                fn tweak(m: Scalar) -> Scalar { m + 1 }
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = tweak(x); let cm = hash("c", y, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: y, r; }
+            }
+        "#;
+        let reveal_y_hand = r#"
+            protocol NamedMacroRevealY {
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = x + 1; let cm = hash("c", y, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: y, r; }
+            }
+        "#;
+        let diags = assert_macro_matches_hand(reveal_y_macro, reveal_y_hand);
+        assert!(
+            diags.is_empty(),
+            "revealing the named derived result must close its commitment: {diags:?}"
+        );
+
+        let combine_reveal_z_macro = r#"
+            protocol NamedCombineRevealZ {
+                fn combine(a: Scalar, b: Scalar) -> Scalar { a + b }
+                role A { secret x = random(Scalar); secret v = 7; }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let z = combine(x, v); let cm = hash("c", z, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: z, r; }
+            }
+        "#;
+        let combine_reveal_z_hand = r#"
+            protocol NamedCombineRevealZ {
+                role A { secret x = random(Scalar); secret v = 7; }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let z = x + v; let cm = hash("c", z, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: z, r; }
+            }
+        "#;
+        let diags = assert_macro_matches_hand(combine_reveal_z_macro, combine_reveal_z_hand);
+        assert!(
+            diags.is_empty(),
+            "combine(x, v) bound to z must behave like hand z = x + v: {diags:?}"
+        );
+
+        let combine_reveal_inputs_macro = r#"
+            protocol NamedCombineRevealInputs {
+                fn combine(a: Scalar, b: Scalar) -> Scalar { a + b }
+                role A { secret x = random(Scalar); secret v = 7; }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let z = combine(x, v); let cm = hash("c", z, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: x, v, r; }
+            }
+        "#;
+        let combine_reveal_inputs_hand = r#"
+            protocol NamedCombineRevealInputs {
+                role A { secret x = random(Scalar); secret v = 7; }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let z = x + v; let cm = hash("c", z, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: x, v, r; }
+            }
+        "#;
+        let diags =
+            assert_macro_matches_hand(combine_reveal_inputs_macro, combine_reveal_inputs_hand);
+        assert_eq!(
+            diags.iter().filter(|(sev, _)| *sev == 1).count(),
+            1,
+            "revealing combine inputs must not close the named derived z commitment: {diags:?}"
+        );
+
+        let alias_reveal_y_macro = r#"
+            protocol NamedMacroUserAlias {
+                fn tweak(m: Scalar) -> Scalar { m + 1 }
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = tweak(x); let y2 = y; let cm = hash("c", y2, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: y, r; }
+            }
+        "#;
+        let alias_reveal_y_hand = r#"
+            protocol NamedMacroUserAlias {
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = x + 1; let y2 = y; let cm = hash("c", y2, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: y, r; }
+            }
+        "#;
+        let diags = assert_macro_matches_hand(alias_reveal_y_macro, alias_reveal_y_hand);
+        assert!(
+            diags.is_empty(),
+            "user alias y2 of named y must reveal the same committed y: {diags:?}"
+        );
+
+        let commit_named_arg_reveal_y_macro = r#"
+            protocol NamedArgCommitRevealY {
+                fn tweak(m: Scalar) -> Scalar { m + 1 }
+                fn commit_msg(m: Scalar, r: Scalar) -> Bytes { hash("c", m, r) }
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = tweak(x); let cm = commit_msg(y, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: y, r; }
+            }
+        "#;
+        let commit_named_arg_reveal_y_hand = r#"
+            protocol NamedArgCommitRevealY {
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = x + 1; let cm = hash("c", y, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: y, r; }
+            }
+        "#;
+        let diags = assert_macro_matches_hand(
+            commit_named_arg_reveal_y_macro,
+            commit_named_arg_reveal_y_hand,
+        );
+        assert!(
+            diags.is_empty(),
+            "commit_msg(y, r) with named y must not emit a spurious warning: {diags:?}"
+        );
+
+        let commit_named_arg_reveal_x_macro = r#"
+            protocol NamedArgCommitRevealX {
+                fn tweak(m: Scalar) -> Scalar { m + 1 }
+                fn commit_msg(m: Scalar, r: Scalar) -> Bytes { hash("c", m, r) }
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = tweak(x); let cm = commit_msg(y, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: x, r; }
+            }
+        "#;
+        let commit_named_arg_reveal_x_hand = r#"
+            protocol NamedArgCommitRevealX {
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let y = x + 1; let cm = hash("c", y, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: x, r; }
+            }
+        "#;
+        let diags = assert_macro_matches_hand(
+            commit_named_arg_reveal_x_macro,
+            commit_named_arg_reveal_x_hand,
+        );
+        assert_eq!(
+            diags.iter().filter(|(sev, _)| *sev == 1).count(),
+            1,
+            "commit_msg(y, r) with named y must warn when only x is revealed: {diags:?}"
+        );
+
+        let commit_inline_reveal_x_macro = r#"
+            protocol InlineArgCommitRevealX {
+                fn tweak(m: Scalar) -> Scalar { m + 1 }
+                fn commit_msg(m: Scalar, r: Scalar) -> Bytes { hash("c", m, r) }
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let cm = commit_msg(tweak(x), r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: x, r; }
+            }
+        "#;
+        let commit_inline_reveal_x_hand = r#"
+            protocol InlineArgCommitRevealX {
+                role A { secret x = random(Scalar); }
+                role B {}
+                step c {
+                    A { nonce r = random(Scalar); let cm = hash("c", x + 1, r); }
+                    A -> B: cm;
+                }
+                step o { reveal A -> B: x, r; }
+            }
+        "#;
+        let diags = assert_macro_matches_hand(
+            commit_inline_reveal_x_macro,
+            commit_inline_reveal_x_hand,
+        );
+        assert!(
+            diags.is_empty(),
+            "inline commit_msg(tweak(x), r) commits x like hand hash(x + 1): {diags:?}"
+        );
+    }
+
+    #[test]
     fn type_mismatch_does_not_cascade_into_fn_body() {
         let src = include_str!("../../../examples/bad_fn_type_mismatch.mb");
         let proto = parse_str(src).expect("bad_fn_type_mismatch.mb should expand");
@@ -2159,16 +2410,33 @@ mod tests {
             );
         }
 
-        // These positive regression examples must expand, analyze cleanly, and run:
-        for (name, src) in [
-            ("fn_macro_assert_dlog.mb", include_str!("../../../examples/fn_macro_assert_dlog.mb")),
-            ("fn_macro_hash_secret_tweak.mb", include_str!("../../../examples/fn_macro_hash_secret_tweak.mb")),
-            ("fn_macro_hash_dlog_gen.mb", include_str!("../../../examples/fn_macro_hash_dlog_gen.mb")),
-            ("fn_macro_nonce_hash_blind.mb", include_str!("../../../examples/fn_macro_nonce_hash_blind.mb")),
+        // These positive regression examples must expand, analyze with the expected
+        // diagnostics, and run:
+        for (name, src, expected_warnings) in [
+            ("fn_macro_assert_dlog.mb", include_str!("../../../examples/fn_macro_assert_dlog.mb"), 0),
+            ("fn_macro_hash_secret_tweak.mb", include_str!("../../../examples/fn_macro_hash_secret_tweak.mb"), 0),
+            ("fn_macro_hash_dlog_gen.mb", include_str!("../../../examples/fn_macro_hash_dlog_gen.mb"), 0),
+            ("fn_macro_nonce_hash_blind.mb", include_str!("../../../examples/fn_macro_nonce_hash_blind.mb"), 0),
+            ("fn_macro_named_result_reveal.mb", include_str!("../../../examples/fn_macro_named_result_reveal.mb"), 0),
+            ("fn_macro_commit_named_arg.mb", include_str!("../../../examples/fn_macro_commit_named_arg.mb"), 0),
+            ("fn_macro_combine_alias.mb", include_str!("../../../examples/fn_macro_combine_alias.mb"), 0),
+            ("fn_macro_named_result_unrevealed.mb", include_str!("../../../examples/fn_macro_named_result_unrevealed.mb"), 1),
         ] {
             let proto = parse_str(src).unwrap_or_else(|e| panic!("{name} should expand: {e:?}"));
             let diags = analyzer::analyze(&proto);
-            assert!(diags.is_empty(), "{name} diagnostics: {diags:?}");
+            let errors: Vec<_> = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Error)
+                .collect();
+            assert!(errors.is_empty(), "{name} errors: {errors:?}");
+            let warnings = diags
+                .iter()
+                .filter(|d| d.severity == Severity::Warning)
+                .count();
+            assert_eq!(
+                warnings, expected_warnings,
+                "{name} warning count mismatch: {diags:?}"
+            );
             let run_rep = runtime::run(&proto, &RunOptions::default(), &mut OsRng)
                 .unwrap_or_else(|e| panic!("{name} should run: {e:?}"));
             assert!(run_rep.all_passed(), "{name} runtime assertions failed");

@@ -5,10 +5,10 @@ A Milkybar program is a single `.mb` file containing one `protocol`. The languag
 ## Lexical rules
 
 - **Comments** start with `//` and run to the end of the line.
-- **Identifiers** are ASCII letters, digits and `_` and cannot start with a digit. The reserved words cannot be used as generator, role, step, binding or `knows` target names: `Scalar`, `Point`, `Bytes`, `Bool`, `String`, `random`, `hash`, `hash_scalar`, `inv`, `Ristretto255`. Protocol names are not checked against this list, so `protocol Scalar { role A {} }` passes `check`.
+- **Identifiers** are ASCII letters, digits and `_` and cannot start with a digit. The reserved words cannot be used as generator, role, step, `fn`, parameter, local, binding or `knows` target names: `Scalar`, `Point`, `Bytes`, `Bool`, `String`, `random`, `hash`, `hash_scalar`, `inv`, `Ristretto255`. Protocol names are not checked against this list, so `protocol Scalar { role A {} }` passes `check`.
 - **Keywords** are `protocol`, `group`, `fn`, `role`, `step`, `verify`, `secret`, `public`, `nonce`, `let`, `knows`, `reveal`, `assert`, `true`, `false`. Words used by `threat` and `goal` (`threat`, `goal`, `sessions`, `network`, `active`, `passive`, `corrupt`, `leak`, `after`, `secrecy`, `agreement`, `soundness`, `zero_knowledge`, `never`, `forward`, `non_injective`, `accepts`, `with`, `on`) are recognised contextually by the parser.
 - **Literals**: integer literals (unsigned 64-bit) evaluate to `Scalar`; double-quoted strings support `\"`, `\\`, `\n`, `\t` and are used as hash tags (not sendable); `true` and `false` are `Bool`.
-- **Names**: role, step and group generator names share a global namespace and must be distinct (and not collide with each other). Binding names are unique per role across role-level and all step blocks of that role, and may not shadow a generator.
+- **Names**: role, step, group generator and `fn` names share a global namespace and must be distinct (and not collide with each other). Within a `fn`, parameter and local names must be distinct and cannot shadow each other, a generator or a `fn` name; protocol bindings and `knows` targets may not shadow a declared `fn` name. Binding names are unique per role across role-level and all step blocks of that role, and may not shadow a generator.
 
 ## Grammar
 
