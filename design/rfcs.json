@@ -157,5 +157,17 @@
       "pr": 33,
       "date": "2026-12-17"
     }
+,
+    {
+      "file": "design/lang-library-costs.md",
+      "number": 16,
+      "title": "Library code costs and language-subset gaps (Keccak, secp256k1, Ed25519)",
+      "short_title": "Library costs and subset gaps",
+      "status": "proposed",
+      "owner_thread": "MILK-37",
+      "linear_issue": null,
+      "pr": 38,
+      "date": "2026-12-17"
+    }
   ]
 }
