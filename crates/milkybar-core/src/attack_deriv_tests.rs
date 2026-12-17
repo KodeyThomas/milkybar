@@ -2065,3 +2065,109 @@ fn r6_advisory_aborted_sender_temp_rebind() {
     );
     assert!(is_holds(only(&r)), "indirect rebinding must not fatal the run: {:?}", only(&r));
 }
+
+// ---------------------------------------------------------------------------
+// Round-7 review regressions (R7-B1 secrecy_extra budget, R7-B2 dense closure)
+// ---------------------------------------------------------------------------
+
+/// R7-B1: the secrecy constant-delivery pass must respect `--budget`, early
+/// stop once the secrecy goals are resolved, and degrade a capped goal to
+/// UNKNOWN rather than HOLDS.
+#[test]
+fn r7_b1_secrecy_extra_respects_budget() {
+    let mut src = String::from(
+        "protocol SecrecyExtraBudgetBypass { group G = Ristretto255; role Alice { secret x = random(Scalar); } role Bob {} step s1 { Alice {",
+    );
+    for i in 0..30 {
+        src.push_str(&format!(" let r{i} = random(Scalar); let m{i} = r{i} + {};", 100 + i));
+    }
+    src.push_str(" } Alice -> Bob: ");
+    let names: Vec<String> = (0..30).map(|i| format!("m{i}")).collect();
+    src.push_str(&names.join(", "));
+    src.push_str("; } threat { sessions Alice = 8, Bob = 8; network active; } goal secrecy Alice.x; }");
+    let proto = crate::parser::parse_str(&src).expect("parse");
+    let start = std::time::Instant::now();
+    let r = attack(&proto, &AttackOptions { budget: 1 }, &mut OsRng).expect("attack");
+    let elapsed = start.elapsed();
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "a capped secrecy constant-delivery search must be UNKNOWN, never HOLDS: {:?}",
+        only(&r)
+    );
+    assert!(
+        r.notes.iter().any(|n| n.contains("constant-delivery search hit its budget")),
+        "the cap must be noted: {:?}",
+        r.notes
+    );
+    assert!(elapsed.as_secs() < 5, "secrecy_extra ignored --budget: elapsed {elapsed:?}");
+}
+
+/// R7-B1: once a constant delivery resolves the only secrecy goal, the pass
+/// must stop instead of simulating every remaining slot/constant pair.
+#[test]
+fn r7_b1_secrecy_extra_stops_when_resolved() {
+    let mut src = String::from(
+        "protocol SecrecyExtraNoEarlyBreak { group G = Ristretto255; \
+         role Alice { secret a = random(Scalar); knows Bob.B; } \
+         role Bob { secret b = random(Scalar); public B = b * G; } \
+         step s1 { Bob { let c = random(Scalar);",
+    );
+    for i in 0..24 {
+        src.push_str(&format!(" let a{i} = random(Scalar);"));
+    }
+    src.push_str(" } Bob -> Alice: c");
+    for i in 0..24 {
+        src.push_str(&format!(", a{i}"));
+    }
+    src.push_str(
+        "; } step s2 { Alice { let r = random(Scalar); let key = a * B; \
+         let C = key + r * (c * G - 2 * G); } reveal Alice -> Bob: C; } \
+         threat { sessions Alice = 4, Bob = 4; network active; } goal secrecy Alice.key; }",
+    );
+    let proto = crate::parser::parse_str(&src).expect("parse");
+    let start = std::time::Instant::now();
+    let r = attack(&proto, &AttackOptions { budget: 5 }, &mut OsRng).expect("attack");
+    let elapsed = start.elapsed();
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("expected c' = 2 to resolve secrecy: {:?}", only(&r));
+    };
+    assert!(derivation.iter().any(|d| d.contains("c' = 2")), "{derivation:?}");
+    assert!(elapsed.as_secs() < 3, "secrecy_extra did not stop after resolving the goal: elapsed {elapsed:?}");
+}
+
+/// R7-B2: a dense passive closure must hit the elimination budget and report
+/// UNKNOWN instead of hanging.
+#[test]
+fn r7_b2_dense_closure_degrades_to_unknown() {
+    let mut src = String::from(
+        "protocol CleanDense95x4 { group G = Ristretto255; role Alice { secret x = random(Scalar);",
+    );
+    for i in 0..95 {
+        src.push_str(&format!(" let r{i} = random(Scalar);"));
+    }
+    for i in 0..95 {
+        src.push_str(&format!(
+            " public m{i} = 1 * r{i} + 2 * r{} + 3 * r{} + 4 * r{};",
+            (i + 1) % 95,
+            (i + 2) % 95,
+            (i + 3) % 95
+        ));
+    }
+    src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
+    let proto = crate::parser::parse_str(&src).expect("parse");
+    let start = std::time::Instant::now();
+    let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+    let elapsed = start.elapsed();
+    assert!(r.exhaustive, "one passive configuration is exhaustive");
+    assert!(
+        matches!(only(&r), Verdict::Unknown(_)),
+        "a cut dense closure must degrade to UNKNOWN, never HOLDS: {:?}",
+        only(&r)
+    );
+    assert!(
+        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        "the closure cut must be noted: {:?}",
+        r.notes
+    );
+    assert!(elapsed.as_secs() < 5, "dense closure must not hang: elapsed {elapsed:?}");
+}

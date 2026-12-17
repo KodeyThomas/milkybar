@@ -426,14 +426,23 @@ struct Echelon {
     rows: Vec<(usize, Vec<Scalar>, Vec<Scalar>)>,
     nb: usize,
     track: bool,
+    ops_left: usize,
+    truncated: bool,
 }
 
 impl Echelon {
     fn new(nb: usize, track: bool) -> Self {
-        Echelon { rows: Vec::new(), nb, track }
+        Echelon { rows: Vec::new(), nb, track, ops_left: usize::MAX, truncated: false }
+    }
+
+    fn new_bounded(nb: usize, track: bool, max_ops: usize) -> Self {
+        Echelon { rows: Vec::new(), nb, track, ops_left: max_ops, truncated: false }
     }
 
     fn insert(&mut self, mut v: Vec<Scalar>, b: usize) -> Option<Vec<Scalar>> {
+        if self.truncated {
+            return None;
+        }
         let mut combo = if self.track {
             let mut c = vec![Scalar::ZERO; self.nb];
             c[b] = Scalar::ONE;
@@ -441,9 +450,20 @@ impl Echelon {
         } else {
             Vec::new()
         };
+        let limited = self.ops_left != usize::MAX;
+        let mut ops_left = self.ops_left;
         for (pivot, rv, rc) in &self.rows {
             let f = v[*pivot];
             if f != Scalar::ZERO {
+                if limited {
+                    let cost = v.len().saturating_add(combo.len());
+                    if cost > ops_left {
+                        self.ops_left = 0;
+                        self.truncated = true;
+                        return None;
+                    }
+                    ops_left -= cost;
+                }
                 for i in 0..v.len() {
                     v[i] -= f * rv[i];
                 }
@@ -452,6 +472,7 @@ impl Echelon {
                 }
             }
         }
+        self.ops_left = ops_left;
         match v.iter().position(|x| *x != Scalar::ZERO) {
             Some(p) => {
                 let inv = v[p].invert();
@@ -494,7 +515,12 @@ struct Space {
 }
 
 impl Space {
+    #[cfg(test)]
     fn build(polys: &[Poly], track: bool) -> Space {
+        Space::build_bounded(polys, track, usize::MAX).0
+    }
+
+    fn build_bounded(polys: &[Poly], track: bool, max_ops: usize) -> (Space, bool) {
         let mut monos: HashMap<Mono, usize> = HashMap::new();
         for p in polys {
             for m in p.0.keys() {
@@ -502,15 +528,19 @@ impl Space {
                 monos.entry(m.clone()).or_insert(n);
             }
         }
-        let mut echelon = Echelon::new(polys.len(), track);
+        let mut echelon = Echelon::new_bounded(polys.len(), track, max_ops);
         for (i, p) in polys.iter().enumerate() {
+            if echelon.truncated {
+                break;
+            }
             let mut v = vec![Scalar::ZERO; monos.len()];
             for (m, c) in &p.0 {
                 v[monos[m]] = *c;
             }
             echelon.insert(v, i);
         }
-        Space { echelon, monos }
+        let truncated = echelon.truncated;
+        (Space { echelon, monos }, truncated)
     }
 
     fn query(&self, p: &Poly) -> Option<Vec<Scalar>> {
@@ -546,10 +576,12 @@ struct Know<'a> {
 }
 
 /// Bounds on the pairwise-product closure of the attacker's scalar knowledge.
-/// Reaching either one means the span is incomplete, so the caller must not
+/// Reaching any one means the span is incomplete, so the caller must not
 /// report `HOLDS` on the strength of a failed derivation check.
-const MAX_PRODUCT_SINGLES: usize = 96;
+const MAX_PRODUCT_SINGLES: usize = 32;
 const MAX_PRODUCT_TERMS: usize = 400_000;
+const MAX_KNOW_ELIM_OPS: usize = 8_000_000;
+const MAX_SECRECY_EXTRA: usize = 512;
 
 /// Form the products `b_i * b_j` of the scalar basis until they get too
 /// expensive. Returns true when the closure was cut short.
@@ -659,7 +691,10 @@ impl<'a> Know<'a> {
                 reduced_pts.push((n.clone(), r, *v));
             }
         }
-        self.sc_space = Some(Space::build(&sc.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), track));
+        let polys: Vec<Poly> = sc.iter().map(|x| x.1.clone()).collect();
+        let (sc_space, space_cut) = Space::build_bounded(&polys, track, MAX_KNOW_ELIM_OPS);
+        self.truncated |= space_cut;
+        self.sc_space = Some(sc_space);
         self.sc_vals = sc.iter().map(|x| x.2).collect();
         self.pt_space = Default::default();
         self.pt_vals = Default::default();
@@ -707,7 +742,12 @@ impl<'a> Know<'a> {
             }
             let _ = self.pt_vals.set(pt.iter().map(|x| x.2).collect());
             let _ = self.pt_names.set(pt.iter().map(|x| x.0.clone()).collect());
-            Space::build(&pt.iter().map(|x| x.1.clone()).collect::<Vec<_>>(), *track)
+            let polys: Vec<Poly> = pt.iter().map(|x| x.1.clone()).collect();
+            let (space, space_cut) = Space::build_bounded(&polys, *track, MAX_KNOW_ELIM_OPS);
+            if space_cut {
+                self.pt_truncated.set(true);
+            }
+            space
         })
     }
 
@@ -771,7 +811,6 @@ impl<'a> Know<'a> {
                 break;
             }
         }
-        self.rebuild(false);
     }
 
     fn explain(&mut self, target: &Dual) -> Option<(String, bool)> {
@@ -2056,7 +2095,9 @@ fn constant_deriv(var: &str, point: bool, c: Scalar, gen_name: &str) -> Deriv {
 }
 
 fn product_bounds() -> String {
-    format!("{MAX_PRODUCT_SINGLES} basis rows, {MAX_PRODUCT_TERMS} product terms")
+    format!(
+        "{MAX_PRODUCT_SINGLES} basis rows, {MAX_PRODUCT_TERMS} product terms, {MAX_KNOW_ELIM_OPS} elimination operations"
+    )
 }
 
 fn poly_has(p: &Poly, atoms: &BTreeSet<usize>) -> bool {
@@ -3869,55 +3910,68 @@ pub fn attack<R: RngCore + CryptoRng>(
     // small fixed set, one slot at a time; the bounds print how many such
     // strategies were tried.
     let mut secrecy_extra = 0usize;
-    if !settings.passive && derived_terms_allowed(proto) {
+    let mut secrecy_extra_cap_hit = false;
+    let secrecy_cap = options.budget.min(MAX_SECRECY_EXTRA);
+    let pending_secrecy = |results: &[Option<Verdict>]| {
+        proto
+            .goals
+            .iter()
+            .enumerate()
+            .any(|(i, g)| results[i].is_none() && matches!(g.kind, GoalKind::Secrecy { .. }))
+    };
+    if !settings.passive && derived_terms_allowed(proto) && pending_secrecy(&results) {
         let constants = secrecy_constants(proto);
         let honest_config = vec![Opt::Honest; total_slots];
         if let Ok(honest) = simulate(proto, rng, settings.sessions, &honest_config, None, None) {
-            let pending_secrecy = proto.goals.iter().enumerate().any(|(i, g)| {
-                results[i].is_none() && matches!(g.kind, GoalKind::Secrecy { .. })
-            });
-            if pending_secrecy {
-                let slot_info: Vec<(usize, String, bool)> = honest
-                    .wires
-                    .iter()
-                    .filter(|w| matches!(w.sent.val, Value::Scalar(_) | Value::Point(_)))
-                    .map(|w| (w.slot_index, w.var.clone(), matches!(w.sent.val, Value::Point(_))))
-                    .collect();
-                for (k, var, is_point) in slot_info {
-                    if k >= total_slots {
-                        continue;
+            let slot_info: Vec<(usize, String, bool)> = honest
+                .wires
+                .iter()
+                .filter(|w| matches!(w.sent.val, Value::Scalar(_) | Value::Point(_)))
+                .map(|w| (w.slot_index, w.var.clone(), matches!(w.sent.val, Value::Point(_))))
+                .collect();
+            let mut attempts = 0usize;
+            'slots: for (k, var, is_point) in slot_info {
+                if k >= total_slots {
+                    continue;
+                }
+                for c in &constants {
+                    if !pending_secrecy(&results) {
+                        break 'slots;
                     }
-                    for c in &constants {
-                        let d = constant_deriv(&var, is_point, *c, &gen_name);
-                        let mut config = vec![Opt::Honest; total_slots];
-                        config[k] = Opt::Derived(d.clone());
-                        let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                    if attempts >= secrecy_cap {
+                        secrecy_extra_cap_hit = true;
+                        break 'slots;
+                    }
+                    attempts += 1;
+                    let d = constant_deriv(&var, is_point, *c, &gen_name);
+                    let mut config = vec![Opt::Honest; total_slots];
+                    config[k] = Opt::Derived(d.clone());
+                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                        continue;
+                    };
+                    secrecy_extra += 1;
+                    for (i, g) in proto.goals.iter().enumerate() {
+                        if results[i].is_some() {
                             continue;
-                        };
-                        secrecy_extra += 1;
-                        for (i, g) in proto.goals.iter().enumerate() {
-                            if results[i].is_some() {
-                                continue;
-                            }
-                            let GoalKind::Secrecy { owner, var, forward } = &g.kind else { continue };
-                            let spec =
-                                KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
-                            let (found, cut) = check_secrecy(&run, &spec, &owner.name, &var.name);
-                            if cut {
-                                product_cut[i] = true;
-                            }
-                            if let Some(found) = found {
-                                match found {
-                                    Verdict::Attack { summary, trace, .. } => {
-                                        let how = d.describe();
-                                        results[i] = Some(Verdict::Attack {
-                                            summary: format!("{summary}; attacker delivered {how}"),
-                                            trace,
-                                            derivation: vec![how],
-                                        });
-                                    }
-                                    other => results[i] = Some(other),
+                        }
+                        let GoalKind::Secrecy { owner, var, forward } = &g.kind else { continue };
+                        let spec =
+                            KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
+                        let (found, cut) = check_secrecy(&run, &spec, &owner.name, &var.name);
+                        if cut {
+                            product_cut[i] = true;
+                        }
+                        if let Some(found) = found {
+                            match found {
+                                Verdict::Attack { summary, trace, .. } => {
+                                    let how = d.describe();
+                                    results[i] = Some(Verdict::Attack {
+                                        summary: format!("{summary}; attacker delivered {how}"),
+                                        trace,
+                                        derivation: vec![how],
+                                    });
                                 }
+                                other => results[i] = Some(other),
                             }
                         }
                     }
@@ -4108,6 +4162,11 @@ pub fn attack<R: RngCore + CryptoRng>(
             ));
         }
     }
+    if secrecy_extra_cap_hit {
+        notes.push(format!(
+            "the secrecy constant-delivery search hit its budget ({secrecy_cap} deliveries); unresolved secrecy goals are reported UNKNOWN rather than HOLDS"
+        ));
+    }
     let menu_bounds = format!(
         "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}",
         settings.sessions,
@@ -4148,6 +4207,11 @@ pub fn attack<R: RngCore + CryptoRng>(
                     return Verdict::Unknown(format!(
                         "no attack found, but the scalar product closure hit its budget ({}): {menu_bounds}",
                         product_bounds()
+                    ));
+                }
+                if secrecy_extra_cap_hit && matches!(g.kind, GoalKind::Secrecy { .. }) {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the secrecy constant-delivery search hit its budget ({secrecy_cap} deliveries): {menu_bounds}"
                     ));
                 }
                 if !exhaustive {

@@ -110,8 +110,8 @@ Read these before you trust a result.
   best-effort derivation search ran, the bounds add exactly `plus a best-effort
   (non-exhaustive) derivation search for linear acceptance conditions`; a miss is
   never evidence of absence and never itself produces `HOLDS`. If a budget cuts
-  the menu search or the scalar product closure short for a goal, that goal is
-  `UNKNOWN`, never `HOLDS`.
+  the menu search, the secrecy constant-delivery pass, or the scalar product
+  closure short for a goal, that goal is `UNKNOWN`, never `HOLDS`.
 - The model is a generic group plus a random oracle. It cannot find attacks that
   break SHA-256 or discrete log.
 - The derivation search is an applicability-gated best-effort attack finder, not
@@ -121,10 +121,13 @@ Read these before you trust a result.
   step asserts, corruption, leaks or passive networks. Outside it the search
   does not run, a note says
   ``derivation search not applied for `<goal>`: <reason>``, and the menu
-  verdict stands. Within it, a confirmed attack is added to the menu result; a
-  derivation budget cut is recorded as a note and leaves the menu verdict
-  unchanged. Secrecy still uses a fixed menu plus a bounded set of constant
-  deliveries tried one slot at a time on single-generator protocols.
+  verdict stands. Within it, a confirmed attack is added to the menu result; an
+  internal derivation budget cut in the agreement search is recorded as a note
+  and leaves the menu verdict unchanged. Secrecy uses a fixed menu plus a
+  bounded set of constant deliveries tried one slot at a time on
+  single-generator protocols; that pass respects `--budget`, stops once all
+  secrecy goals are resolved, and reports an unresolved secrecy goal as
+  `UNKNOWN` if its cap is hit.
 - Sessions run one after another. Interleaving inside a session is not modelled.
 - `inv` and hashes are opaque, so identities like `a * inv(a) = 1` are not seen.
 - One basepoint (Ristretto255). Protocols declaring multiple `group` generators
