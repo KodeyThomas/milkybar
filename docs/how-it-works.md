@@ -121,7 +121,7 @@ flowchart TB
   EXT --> V
 ```
 
-Each simulated value pairs a symbolic expression with a concrete value from the same random draws. Symbolic scalars are polynomials over fresh random atoms. Symbolic points are polynomials times the generator `G`; every declared generator maps to the same constant `1` symbol. Hashes and `inv` become opaque atoms that remember their input dependencies. The concrete twin uses native Ristretto255 and SHA-256, with the same single basepoint ([Execution layer](/execution-layer)).
+Each simulated value pairs a symbolic expression with a concrete value from the same random draws. Symbolic scalars are polynomials over fresh random atoms. Symbolic points are polynomials over a generator atom; the first declared `group` is the basepoint and each further generator is its own atom, so `G` and `H` stay distinct. Hashes and `inv` become opaque atoms that remember their input dependencies. The concrete twin uses native Ristretto255 and SHA-256; the first generator is the Ristretto255 basepoint and each further one is derived from its declaration by hash-to-group ([Execution layer](/execution-layer)).
 
 The attacker knows every wire value in sent and delivered form, every `public` binding, all values of a corrupt role, leaked values, and, for a `forward` secrecy goal, every role-level binding. Knowledge closes under linear span, pair products of small scalar bases, and recomputing a hash atom when all its payloads are derivable.
 

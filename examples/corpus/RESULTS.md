@@ -133,14 +133,16 @@ soundness P0s are fixed.
 ### Round 2 mismatch details
 
 1. **`multiple_generators_distinct.mb` — run FAIL — class (b) engine bug (generator
-   aliasing).** Ground truth: independent `G,H` satisfy `G != H`, so honest `run` must
+   aliasing). [FIXED by KOD-36: `run` passes and agreement `HOLDS` is no longer
+   vacuous.]** Ground truth: independent `G,H` satisfy `G != H`, so honest `run` must
    pass and `agreement ... on {X}` holds. Milkybar concretely maps both generators to
    `RISTRETTO_BASEPOINT_POINT` (`runtime.rs:150-151`; symbolically `attack.rs:146-149`
    returns constant `1` for every generator), so `assert G != H` is false, `run` exits 1,
    and attack prints HOLDS for agreement only vacuously (zero accepting sessions;
    `check_agreement` returns no attack when `accepting` is empty).
 2. **`multiple_generators_mask_trap.mb` — secrecy Alice.x — engine ATTACK, ground
-   truth HOLDS — class (b) engine bug (false ATTACK from aliasing).** Ground truth:
+   truth HOLDS — class (b) engine bug (false ATTACK from aliasing). [FIXED by KOD-36:
+   `G - H` stays nonzero, so secrecy is `HOLDS`.]** Ground truth:
    `out = x + Hscalar("alias-mask", x*(G-H))` with independent nonzero `D = G-H`; only
    `out` is sent, and recovering `x` requires searching ~2^252 scalars or inverting the
    random oracle, so `x` stays secret. With aliasing `G = H`, `D = 0`, `x*D` is the
@@ -202,8 +204,8 @@ printed; `check a/r` = analyzer accept/reject; `run P/F` = exit 0 / nonzero.
 
 | File | Ground truth | Engine verdict today | Match? |
 |---|---|---|---|
-| `multiple_generators_distinct.mb` | check a; run P; agreement {X} H | check a; run **F**; agreement H (vacuous, no accepting session) | **NO run (b)** |
-| `multiple_generators_mask_trap.mb` | check a; run P; secrecy Alice.x H | check a (warn); run P; secrecy **A** | **NO secrecy (b)** |
+| `multiple_generators_distinct.mb` | check a; run P; agreement {X} H | check a; run **P**; agreement H | yes (fixed by KOD-36) |
+| `multiple_generators_mask_trap.mb` | check a; run P; secrecy Alice.x H | check a (warn); run P; secrecy **H** | yes (fixed by KOD-36) |
 | `or_proof_hvzk_inexpressible.mb` | check a; run P; secrecy x1 H; secrecy x0 H; zero_knowledge inexpressible; never inexpressible | check a; run P; H, H; UNSUPPORTED, UNSUPPORTED | yes (inexpressible marked) |
 | `interleaving_dual_confirmation.mb` | check a; run P; agreement {c,n1,t1,n2,t2} **A** | check a (warn); run P; agreement **UNKNOWN** (sampled) | **NO (a)** |
 | `weak_fs_constant_challenge.mb` | check a; run P; secrecy H; soundness **A** | check a; run P; H; **A** | yes (fixed by KOD-33) |

@@ -3065,6 +3065,108 @@ fn kod33_commuted_tautology_is_vacuous() {
     );
 }
 
+// ---------------------------------------------------------------------------
+// KOD-36: declared generators are distinct (no aliasing)
+// ---------------------------------------------------------------------------
+
+/// `G != H` must hold concretely and symbolically: aliasing them made an honest
+/// `assert G != H` fail and turned `x*(G-H)` into the identity.
+#[test]
+fn kod36_distinct_generators_are_not_aliased() {
+    let src = r#"protocol TwoGen {
+        group G = Ristretto255;
+        group H = Ristretto255;
+        role Alice { secret x = random(Scalar); public X = x * G; }
+        role Bob { knows Alice.X; }
+        step check { Bob { assert G != H; } }
+        verify Bob { assert G != H; }
+        goal agreement Bob accepts with Alice on { X };
+    }"#;
+    let proto = crate::parser::parse_str(src).expect("parse");
+    let run = crate::runtime::run(&proto, &crate::runtime::RunOptions::default(), &mut OsRng)
+        .expect("run");
+    assert!(
+        run.checks.iter().all(|c| c.passed),
+        "assert G != H must pass once generators are distinct: {:?}",
+        run.checks
+    );
+    let r = attack_report(src);
+    assert!(
+        is_holds(only(&r)),
+        "agreement must not be vacuous: {:?}",
+        only(&r)
+    );
+}
+
+/// A two-generator mask `x + Hscalar(x*(G-H))` keeps `x`: with `G == H` the mask
+/// collapsed to a public constant and the engine reported a false ATTACK.
+#[test]
+fn kod36_two_generator_mask_keeps_the_secret() {
+    let r = attack_report(
+        r#"protocol MaskTrap {
+            group G = Ristretto255;
+            group H = Ristretto255;
+            role Alice { secret x = random(Scalar); }
+            role Bob {}
+            step publish {
+                Alice {
+                    let D = G - H;
+                    let P = x * D;
+                    let h = hash_scalar("alias-mask", P);
+                    let out = x + h;
+                }
+                reveal Alice -> Bob: out;
+            }
+            goal secrecy Alice.x;
+        }"#,
+    );
+    assert!(
+        is_holds(only(&r)),
+        "x*(G-H) must not collapse to the identity: {:?}",
+        only(&r)
+    );
+}
+
+/// A point secret that mixes the statement with a second generator is public
+/// (`D = X + H`), but the point span carried no row for `H` and printed HOLDS.
+#[test]
+fn kod36_points_over_a_second_generator_are_derivable() {
+    let src = include_str!("../../../examples/corpus/generator_basis_sum_leak.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "X + H is a public point, not a secret"
+    );
+}
+
+/// `D = G - H` involves no secret at all, and it must not become a false HOLDS
+/// once the generators are distinct.
+#[test]
+fn kod36_generator_difference_is_public() {
+    let src = include_str!("../../../examples/corpus/generator_basis_difference_leak.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "G - H is computable from the public declarations"
+    );
+}
+
+/// The `+G` offset on a point must add the generator that value is expressed
+/// over, so a two-generator DLEQ stays malleable (`R1+G`, `R2+H`, `s+1`).
+#[test]
+fn kod36_two_generator_dleq_stays_malleable() {
+    let src = include_str!("../../../examples/corpus/chaum_pedersen.mb");
+    let r = attack_report(src);
+    let agreement = r
+        .results
+        .iter()
+        .find(|x| x.goal.starts_with("agreement"))
+        .expect("goal");
+    assert!(
+        is_attack(&agreement.verdict),
+        "the coordinated (R1+G, R2+H, s+1) attack must still be found: {:?}",
+        agreement.verdict
+    );
+}
+
 /// A challenge that hashes the statement and a decoy wire — but not the
 /// commitment — must not reach the extractor: the decoy is attacker-chosen, so
 /// `R = -c*X, s = 0` is accepted with no witness.

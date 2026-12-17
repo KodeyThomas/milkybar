@@ -1,0 +1,24 @@
+// Ground truth (derived by hand):
+//   `D = G - H` involves no secret at all: both generators are declared, so the
+//   attacker computes the difference itself.
+//   Expected verdict — secrecy Alice.D: ATTACK. Worth noting the pre-KOD-36 engine
+//   got this "right" for the wrong reason: with `G` and `H` aliased, `G - H` was the
+//   identity. Once the generators were distinct the point span still had no row for
+//   `H`, and the goal printed HOLDS (false HOLDS).
+//   Expected engine: check accepts; secrecy ATTACK.
+protocol GeneratorBasisDifferenceLeak {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+        public X = x * G;
+        secret D = G - H;
+    }
+
+    role Bob {
+        knows Alice.X;
+    }
+
+    goal secrecy Alice.D;
+}

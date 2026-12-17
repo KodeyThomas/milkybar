@@ -1,6 +1,6 @@
 # ElGamal, Pedersen, DLEQ
 
-These three examples use group arithmetic built from `Scalar`, `Point`, `*`, `+` and `-`. Remember that every declared `group` generator aliases the same Ristretto255 basepoint in concrete runs, so `group G` and `group H` below produce `H == G` at runtime and `1 * G` symbolically; the analyzer still checks the protocols as written.
+These three examples use group arithmetic built from `Scalar`, `Point`, `*`, `+` and `-`. The first declared `group` is the Ristretto255 basepoint and each further generator is an independent point derived from its declaration, so `group G` and `group H` below are genuinely distinct (`H != G`) both in concrete runs and symbolically.
 
 ## ElGamal exchange
 

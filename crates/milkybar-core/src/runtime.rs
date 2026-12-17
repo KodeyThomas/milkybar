@@ -5,7 +5,7 @@ use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
 pub use rand_core::OsRng;
 use rand_core::{CryptoRng, RngCore};
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
 
 use crate::ast::*;
 use crate::span::{Diagnostic, Span};
@@ -140,7 +140,7 @@ pub fn run<R: RngCore + CryptoRng>(
     };
     let mut report = RunReport::default();
 
-    for g in &proto.groups {
+    for (index, g) in proto.groups.iter().enumerate() {
         if g.curve.name != "Ristretto255" {
             return Err(Diagnostic::error(
                 format!(
@@ -152,7 +152,7 @@ pub fn run<R: RngCore + CryptoRng>(
         }
         rt.generators.insert(
             g.generator.name.clone(),
-            Value::Point(RISTRETTO_BASEPOINT_POINT),
+            Value::Point(generator_point(index, g)),
         );
     }
     for r in &proto.roles {
@@ -470,6 +470,28 @@ pub(crate) fn apply_binary(
     span: Span,
 ) -> Result<Value, Diagnostic> {
     binary(op, l, r, span).map_err(unwrap_fatal)
+}
+
+/// The concrete point a declared generator denotes. The first declared group is
+/// the Ristretto255 basepoint, so a single-generator protocol is unchanged; each
+/// further group is a distinct point derived from its declaration by hash-to-group,
+/// which makes `G != H` hold with overwhelming probability and leaves the discrete
+/// logs unknown. Aliasing every generator to one basepoint would make `G - H` the
+/// identity, silently changing what the protocol computes.
+pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> RistrettoPoint {
+    if index == 0 {
+        return RISTRETTO_BASEPOINT_POINT;
+    }
+    let mut d = Sha512::new();
+    d.update(b"milkybar/generator/v1");
+    d.update((index as u64).to_le_bytes());
+    d.update(g.curve.name.as_bytes());
+    d.update([0u8]);
+    d.update(g.generator.name.as_bytes());
+    let digest = d.finalize();
+    let mut wide = [0u8; 64];
+    wide.copy_from_slice(&digest);
+    RistrettoPoint::from_uniform_bytes(&wide)
 }
 
 pub(crate) fn hash_values(to_scalar: bool, tag: &str, payload: &[Value]) -> Value {
