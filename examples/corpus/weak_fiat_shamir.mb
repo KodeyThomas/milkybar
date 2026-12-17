@@ -1,0 +1,45 @@
+// Ground truth (derived by hand):
+//   Weak Fiat-Shamir omission: the verifier receives the statement X from the transcript
+//   (Prover sends X, R, s) and computes c = Hscalar("weak-fs", R), which omits X.
+//   secrecy Prover.x: HOLDS. A single response s = k + c*x with fresh nonce k masks x;
+//     c is public/recomputable and X = x*G is only a DLP image.
+//   soundness Verifier accepts => knows Prover.x: ATTACK / BROKEN. An attacker with no
+//     witness chooses R of unknown discrete log (e.g. R = Prover.X or an obliviously
+//     sampled point), picks scalar s, computes c = H(R), sets X' = (s*G - R)/c, and sends
+//     (X', R, s). The verifier accepts a proof for the attacker-selected statement X'
+//     whose dlog (and Prover.x) the attacker does not know. (If R = r*G for known r the
+//     attacker does know dlog X' = (s - r)/c but still not Prover.x; if c hashed X, X'
+//     would have to satisfy c = H(X', R), blocking the forgery.)
+//   Milkybar limit: the soundness checker only rewinds the given honest Prover role with
+//     a programmed oracle and extracts x from two honest transcripts; it does not model
+//     a forger choosing X' after hashing R, so the expected engine verdict is HOLDS
+//     (mismatch with ground truth ATTACK; classified (a) in RESULTS.md).
+// Expected milkybar on current main: check accepts; secrecy HOLDS, soundness HOLDS
+//   (ground truth ATTACK).
+protocol WeakFiatShamir {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {}
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("weak-fs", R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: X, R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("weak-fs", R) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}
