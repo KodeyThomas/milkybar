@@ -421,10 +421,14 @@ The selected Wycheproof and generated `tcId`/line subsets are listed in
 `scripts/check-lang-signatures.py`. This is a focused subset run, not the full
 tier B suite: the remaining Wycheproof ECDSA/Ed25519 rows, BIP-340 sign rows
 2, 16, 17, 18, and the full generated signature suites are not run by this
-runner. `scripts/check-lang-libs.sh` and `scripts/gen-lang-vectors.py` are
-owned by a separate change and are not modified here; `check-lang-libs.sh`
-still runs only the three base libraries and reports `coverage=partial
-tier_a=incomplete tier_b=incomplete`.
+runner. `scripts/check-lang-libs.sh` and `scripts/gen-lang-vectors.py` are the
+base-runner path: they run the three base libraries (with `--public`, also the
+pinned public hash vectors) and, with the opt-in `--tier-a`, the nine tier A
+law suites; the base record reports `tier_a=complete` only when all nine
+obligations pass with 0 mismatches, 0 aborts and 0 skipped, leaves `tier_a`
+incomplete otherwise, and always keeps `tier_b=incomplete`. The signature
+suites are run only by `scripts/check-lang-signatures.py`, not by the base
+runner.
 
 ### Language-subset gaps hit by the signature libraries
 
