@@ -163,6 +163,7 @@ struct BindRec {
     role: String,
     name: String,
     kind: BindingKind,
+    ty: Option<String>,
     value: Expr,
     role_level: bool,
 }
@@ -188,6 +189,7 @@ fn collect_bindings_and_sends(
                     role: role.name.name.clone(),
                     name: b.name.name.clone(),
                     kind: b.kind,
+                    ty: b.ty.as_ref().map(|t| t.name.clone()),
                     value: b.value.clone(),
                     role_level: true,
                 });
@@ -211,6 +213,7 @@ fn collect_bindings_and_sends(
                                 role: rb.role.name.clone(),
                                 name: b.name.name.clone(),
                                 kind: b.kind,
+                                ty: b.ty.as_ref().map(|t| t.name.clone()),
                                 value: b.value.clone(),
                                 role_level: false,
                             });
@@ -252,16 +255,6 @@ fn is_random_scalar(expr: &Expr) -> bool {
     )
 }
 
-fn is_random_bytes(expr: &Expr) -> bool {
-    matches!(
-        &expr.kind,
-        ExprKind::Call { callee, args }
-            if callee.name == "random"
-                && args.len() == 1
-                && matches!(&args[0].kind, ExprKind::Ident(t) if t == "Bytes")
-    )
-}
-
 fn expr_scaled_point(expr: &Expr, generator: &str) -> Option<String> {
     let ExprKind::Binary {
         op: BinaryOp::Mul,
@@ -275,20 +268,6 @@ fn expr_scaled_point(expr: &Expr, generator: &str) -> Option<String> {
         (ExprKind::Ident(k), ExprKind::Ident(g)) if g == generator => Some(k.clone()),
         (ExprKind::Ident(g), ExprKind::Ident(k)) if g == generator => Some(k.clone()),
         _ => None,
-    }
-}
-
-fn expr_mentions_ident(expr: &Expr, name: &str) -> bool {
-    match &expr.kind {
-        ExprKind::Ident(n) => n == name,
-        ExprKind::Qualified { .. } | ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => {
-            false
-        }
-        ExprKind::Unary { expr, .. } => expr_mentions_ident(expr, name),
-        ExprKind::Binary { left, right, .. } => {
-            expr_mentions_ident(left, name) || expr_mentions_ident(right, name)
-        }
-        ExprKind::Call { args, .. } => args.iter().any(|a| expr_mentions_ident(a, name)),
     }
 }
 
@@ -621,21 +600,22 @@ impl ScalarPoly {
     }
 
     fn mul(&self, other: &ScalarPoly) -> Option<ScalarPoly> {
+        if self.terms.len().saturating_mul(other.terms.len()) > 64 {
+            return None;
+        }
         let mut out = ScalarPoly::default();
         for (m1, c1) in &self.terms {
             for (m2, c2) in &other.terms {
-                let mono = if m1.is_empty() {
-                    m2.clone()
-                } else if m2.is_empty() {
-                    m1.clone()
-                } else if m1.len() == 1 && m2.len() == 1 {
-                    let mut v = vec![m1[0].clone(), m2[0].clone()];
-                    v.sort();
-                    v
-                } else {
+                if m1.len() + m2.len() > 8 {
                     return None;
-                };
+                }
+                let mut mono = m1.clone();
+                mono.extend(m2.iter().cloned());
+                mono.sort();
                 out.add_term(mono, *c1 * *c2);
+                if out.terms.len() > 64 {
+                    return None;
+                }
             }
         }
         Some(out)
@@ -675,58 +655,6 @@ fn parse_scalar_poly(expr: &Expr) -> Option<ScalarPoly> {
         } => Some(parse_scalar_poly(left)?.mul(&parse_scalar_poly(right)?)?),
         _ => None,
     }
-}
-
-fn poly_witness_dependent(poly: &ScalarPoly, witness: &str) -> bool {
-    poly.terms.keys().any(|m| m.iter().any(|n| n == witness))
-}
-
-/// Recognizes a masked linear response shape `alpha * k + beta * c * w` for
-/// some distinct scalar identifiers `k` and `c` and nonzero coefficients.
-fn masked_response_parts(expr: &Expr, witness: &str) -> Option<(String, String)> {
-    let poly = parse_scalar_poly(expr)?;
-    if poly.terms.len() != 2 {
-        return None;
-    }
-    let mut single: Option<String> = None;
-    let mut pair: Option<String> = None;
-    for (mono, coef) in &poly.terms {
-        if *coef == Scalar::ZERO {
-            continue;
-        }
-        match mono.len() {
-            1 => {
-                if single.is_some() {
-                    return None;
-                }
-                single = Some(mono[0].clone());
-            }
-            2 => {
-                let (a, b) = (&mono[0], &mono[1]);
-                let other = if b == witness {
-                    Some(a.clone())
-                } else if a == witness {
-                    Some(b.clone())
-                } else {
-                    None
-                };
-                let Some(other) = other else {
-                    return None;
-                };
-                if other == witness || pair.is_some() {
-                    return None;
-                }
-                pair = Some(other);
-            }
-            _ => return None,
-        }
-    }
-    let kvar = single?;
-    let cvar = pair?;
-    if kvar == cvar || kvar == witness || cvar == witness {
-        return None;
-    }
-    Some((kvar, cvar))
 }
 
 fn response_coeffs(expr: &Expr, k: &str, c: &str, witness: &str) -> Option<(Scalar, Scalar)> {
@@ -783,80 +711,216 @@ fn expr_contains_random(expr: &Expr) -> bool {
     }
 }
 
-fn linear_nonce_witness_row(
-    poly: &ScalarPoly,
-    nonce: &str,
-    witness: &str,
-) -> Option<(ScalarPoly, ScalarPoly)> {
-    let mut a = ScalarPoly::default();
-    let mut b = ScalarPoly::default();
-    for (mono, coef) in &poly.terms {
-        let nonce_count = mono.iter().filter(|id| id.as_str() == nonce).count();
-        let witness_count = mono.iter().filter(|id| id.as_str() == witness).count();
-        match (nonce_count, witness_count) {
-            (0, 0) => {}
-            (1, 0) => {
-                let mut reduced = mono.clone();
-                let pos = reduced.iter().position(|id| id == nonce)?;
-                reduced.remove(pos);
-                a.add_term(reduced, *coef);
-            }
-            (0, 1) => {
-                let mut reduced = mono.clone();
-                let pos = reduced.iter().position(|id| id == witness)?;
-                reduced.remove(pos);
-                b.add_term(reduced, *coef);
-            }
-            _ => return None,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StaticTy {
+    Scalar,
+    Point,
+    Bytes,
+    Bool,
+    Unknown,
+}
+
+fn type_from_name(name: &str) -> StaticTy {
+    match name {
+        "Scalar" => StaticTy::Scalar,
+        "Point" => StaticTy::Point,
+        "Bytes" => StaticTy::Bytes,
+        "Bool" => StaticTy::Bool,
+        _ => StaticTy::Unknown,
+    }
+}
+
+fn infer_expr_ty(
+    expr: &Expr,
+    role: &str,
+    envs: &BTreeMap<String, BTreeMap<String, StaticTy>>,
+    generator: &str,
+) -> StaticTy {
+    let local_ty = |name: &str| -> StaticTy {
+        if name == generator {
+            StaticTy::Point
+        } else {
+            envs.get(role)
+                .and_then(|m| m.get(name))
+                .copied()
+                .unwrap_or(StaticTy::Unknown)
         }
-    }
-    if a.terms.is_empty() || b.terms.is_empty() {
-        return None;
-    }
-    Some((a, b))
-}
-
-fn rows_are_independent(
-    first: &(ScalarPoly, ScalarPoly),
-    second: &(ScalarPoly, ScalarPoly),
-) -> bool {
-    let Some(left) = first.0.mul(&second.1) else {
-        return false;
     };
-    let Some(right) = second.0.mul(&first.1) else {
-        return false;
-    };
-    !left.sub(&right).terms.is_empty()
+    match &expr.kind {
+        ExprKind::Ident(name) => local_ty(name),
+        ExprKind::Qualified { role, var } => envs
+            .get(&role.name)
+            .and_then(|m| m.get(&var.name))
+            .copied()
+            .unwrap_or(StaticTy::Unknown),
+        ExprKind::Int(_) => StaticTy::Scalar,
+        ExprKind::String(_) => StaticTy::Bytes,
+        ExprKind::Bool(_) => StaticTy::Bool,
+        ExprKind::Unary { expr, .. } => match infer_expr_ty(expr, role, envs, generator) {
+            StaticTy::Scalar => StaticTy::Scalar,
+            StaticTy::Point => StaticTy::Point,
+            _ => StaticTy::Unknown,
+        },
+        ExprKind::Binary {
+            op: BinaryOp::Add | BinaryOp::Sub,
+            left,
+            right,
+        } => {
+            let l = infer_expr_ty(left, role, envs, generator);
+            let r = infer_expr_ty(right, role, envs, generator);
+            match (l, r) {
+                (StaticTy::Scalar, StaticTy::Scalar) => StaticTy::Scalar,
+                (StaticTy::Point, StaticTy::Point) => StaticTy::Point,
+                _ => StaticTy::Unknown,
+            }
+        }
+        ExprKind::Binary {
+            op: BinaryOp::Mul,
+            left,
+            right,
+        } => {
+            let l = infer_expr_ty(left, role, envs, generator);
+            let r = infer_expr_ty(right, role, envs, generator);
+            match (l, r) {
+                (StaticTy::Scalar, StaticTy::Point) | (StaticTy::Point, StaticTy::Scalar) => {
+                    StaticTy::Point
+                }
+                (StaticTy::Scalar, StaticTy::Scalar) => StaticTy::Scalar,
+                _ => StaticTy::Unknown,
+            }
+        }
+        ExprKind::Binary {
+            op: BinaryOp::Eq | BinaryOp::Neq,
+            ..
+        } => StaticTy::Bool,
+        ExprKind::Call { callee, args } => match callee.name.as_str() {
+            "random" => match args.first().map(|a| &a.kind) {
+                Some(ExprKind::Ident(t)) => type_from_name(t),
+                _ => StaticTy::Unknown,
+            },
+            "hash_scalar" | "inv" => StaticTy::Scalar,
+            "hash" => StaticTy::Bytes,
+            _ => StaticTy::Unknown,
+        },
+    }
 }
 
-struct ProverScanCtx {
-    prover: String,
-    witness: String,
-    x_var: String,
-    generator: String,
-    binds: Vec<BindRec>,
-    sends: Vec<SendRec>,
-    sent_vars: BTreeSet<String>,
-    observable: BTreeSet<String>,
-    deps: BTreeSet<String>,
-    fresh_mask_vars: BTreeSet<String>,
-}
-
-fn build_prover_scan_ctx(
+fn build_role_types(
     proto: &Protocol,
     binds: &[BindRec],
+    generator: &str,
+) -> BTreeMap<String, BTreeMap<String, StaticTy>> {
+    let mut envs: BTreeMap<String, BTreeMap<String, StaticTy>> = BTreeMap::new();
+    for role in &proto.roles {
+        let mut map = BTreeMap::new();
+        for item in &role.items {
+            match item {
+                RoleItem::Binding(b) => {
+                    let ty =
+                        b.ty.as_ref()
+                            .map(|t| type_from_name(&t.name))
+                            .unwrap_or(StaticTy::Unknown);
+                    map.insert(b.name.name.clone(), ty);
+                }
+                RoleItem::Knows(k) => {
+                    map.entry(k.var.name.clone()).or_insert(StaticTy::Unknown);
+                }
+            }
+        }
+        envs.insert(role.name.name.clone(), map);
+    }
+
+    for _ in 0..64 {
+        let mut changed = false;
+        let snapshot = envs.clone();
+        for role in &proto.roles {
+            let rname = role.name.name.clone();
+            for item in &role.items {
+                if let RoleItem::Knows(k) = item {
+                    if let Some(t) = snapshot
+                        .get(&k.owner.name)
+                        .and_then(|m| m.get(&k.var.name))
+                        .copied()
+                    {
+                        if t != StaticTy::Unknown {
+                            let entry = envs
+                                .get_mut(&rname)
+                                .unwrap()
+                                .entry(k.var.name.clone())
+                                .or_insert(StaticTy::Unknown);
+                            if *entry == StaticTy::Unknown {
+                                *entry = t;
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for b in binds {
+            let declared =
+                b.ty.as_deref()
+                    .map(type_from_name)
+                    .unwrap_or(StaticTy::Unknown);
+            let ty = if declared != StaticTy::Unknown {
+                declared
+            } else {
+                infer_expr_ty(&b.value, &b.role, &snapshot, generator)
+            };
+            if ty != StaticTy::Unknown {
+                let entry = envs
+                    .get_mut(&b.role)
+                    .unwrap()
+                    .entry(b.name.clone())
+                    .or_insert(StaticTy::Unknown);
+                if *entry == StaticTy::Unknown {
+                    *entry = ty;
+                    changed = true;
+                }
+            }
+        }
+        for step in &proto.steps {
+            for item in &step.items {
+                if let StepItem::Send(send) = item {
+                    for var in &send.vars {
+                        if let Some(t) = snapshot
+                            .get(&send.from.name)
+                            .and_then(|m| m.get(&var.name))
+                            .copied()
+                        {
+                            if t != StaticTy::Unknown {
+                                let entry = envs
+                                    .get_mut(&send.to.name)
+                                    .unwrap()
+                                    .entry(var.name.clone())
+                                    .or_insert(StaticTy::Unknown);
+                                if *entry == StaticTy::Unknown {
+                                    *entry = t;
+                                    changed = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    envs
+}
+
+fn collect_observable_prover_names(
+    proto: &Protocol,
     sends: &[SendRec],
     prover: &str,
-    witness: &str,
-    x_var: &str,
-    generator: &str,
-) -> ProverScanCtx {
-    let sent_vars: BTreeSet<String> = sends
+) -> BTreeSet<String> {
+    let mut observable: BTreeSet<String> = sends
         .iter()
         .filter(|s| s.from == prover)
         .map(|s| s.var.clone())
         .collect();
-    let mut observable = sent_vars.clone();
     for role in &proto.roles {
         if role.name.name == prover {
             continue;
@@ -899,51 +963,53 @@ fn build_prover_scan_ctx(
             }
         }
     }
+    observable
+}
 
-    let p_binds: Vec<&BindRec> = binds.iter().filter(|b| b.role == prover).collect();
-    let mut deps = BTreeSet::new();
-    deps.insert(witness.to_string());
-    loop {
-        let mut changed = false;
-        for b in &p_binds {
-            if b.name == witness || b.name == x_var || deps.contains(&b.name) {
-                continue;
-            }
-            let mut ids = BTreeSet::new();
-            collect_idents(&b.value, &mut ids);
-            if ids.iter().any(|id| deps.contains(id)) {
-                deps.insert(b.name.clone());
-                changed = true;
-            }
+fn build_fresh_bindings(
+    p_bindings: &BTreeMap<String, BindRec>,
+    observable: &BTreeSet<String>,
+    types: &BTreeMap<String, BTreeMap<String, StaticTy>>,
+    prover: &str,
+    witness: &str,
+    x_var: &str,
+) -> BTreeSet<String> {
+    let mut fresh = BTreeSet::new();
+    for (name, b) in p_bindings {
+        if name == witness || name == x_var || observable.contains(name) {
+            continue;
         }
-        if !changed {
-            break;
+        let ty = types
+            .get(prover)
+            .and_then(|m| m.get(name))
+            .copied()
+            .unwrap_or(StaticTy::Unknown);
+        if matches!(ty, StaticTy::Point | StaticTy::Unknown) {
+            continue;
+        }
+        if expr_contains_random(&b.value) {
+            fresh.insert(name.clone());
         }
     }
-    let mut fresh_mask_vars: BTreeSet<String> = p_binds
-        .iter()
-        .filter(|b| {
-            b.name != witness
-                && b.name != x_var
-                && !observable.contains(&b.name)
-                && expr_contains_random(&b.value)
-        })
-        .map(|b| b.name.clone())
-        .collect();
     loop {
         let mut changed = false;
-        for b in &p_binds {
-            if b.name == witness
-                || b.name == x_var
-                || observable.contains(&b.name)
-                || fresh_mask_vars.contains(&b.name)
+        for (name, b) in p_bindings {
+            if name == witness || name == x_var || observable.contains(name) || fresh.contains(name)
             {
                 continue;
             }
+            let ty = types
+                .get(prover)
+                .and_then(|m| m.get(name))
+                .copied()
+                .unwrap_or(StaticTy::Unknown);
+            if matches!(ty, StaticTy::Point | StaticTy::Unknown) {
+                continue;
+            }
             let mut ids = BTreeSet::new();
             collect_idents(&b.value, &mut ids);
-            if ids.iter().any(|id| fresh_mask_vars.contains(id)) {
-                fresh_mask_vars.insert(b.name.clone());
+            if ids.iter().any(|id| fresh.contains(id)) {
+                fresh.insert(name.clone());
                 changed = true;
             }
         }
@@ -951,223 +1017,523 @@ fn build_prover_scan_ctx(
             break;
         }
     }
+    fresh
+}
 
-    ProverScanCtx {
-        prover: prover.to_string(),
-        witness: witness.to_string(),
-        x_var: x_var.to_string(),
-        generator: generator.to_string(),
-        binds: binds.to_vec(),
-        sends: sends.to_vec(),
-        sent_vars,
-        observable,
-        deps,
-        fresh_mask_vars,
+struct AliasNormalizer<'a> {
+    prover: &'a str,
+    witness: &'a str,
+    p_bindings: &'a BTreeMap<String, BindRec>,
+    observable: &'a BTreeSet<String>,
+    fresh_bindings: &'a BTreeSet<String>,
+    types: &'a BTreeMap<String, BTreeMap<String, StaticTy>>,
+    memo: BTreeMap<String, Option<ScalarPoly>>,
+    resolving: BTreeSet<String>,
+    fresh_hidden: BTreeSet<String>,
+    opaque_hidden: BTreeSet<String>,
+    nonfresh_nonce_vars: BTreeSet<String>,
+    rand_counter: usize,
+}
+
+impl<'a> AliasNormalizer<'a> {
+    fn new(
+        prover: &'a str,
+        witness: &'a str,
+        p_bindings: &'a BTreeMap<String, BindRec>,
+        observable: &'a BTreeSet<String>,
+        fresh_bindings: &'a BTreeSet<String>,
+        types: &'a BTreeMap<String, BTreeMap<String, StaticTy>>,
+    ) -> Self {
+        Self {
+            prover,
+            witness,
+            p_bindings,
+            observable,
+            fresh_bindings,
+            types,
+            memo: BTreeMap::new(),
+            resolving: BTreeSet::new(),
+            fresh_hidden: BTreeSet::new(),
+            opaque_hidden: BTreeSet::new(),
+            nonfresh_nonce_vars: BTreeSet::new(),
+            rand_counter: 0,
+        }
+    }
+
+    fn var_poly(name: &str) -> ScalarPoly {
+        let mut p = ScalarPoly::default();
+        p.add_term(vec![name.to_string()], Scalar::ONE);
+        p
+    }
+
+    fn binding_is_scalar(&self, role: &str, name: &str) -> bool {
+        self.types.get(role).and_then(|m| m.get(name)).copied() == Some(StaticTy::Scalar)
+    }
+
+    fn normalize_ident(&mut self, name: &str) -> Option<ScalarPoly> {
+        if name == self.witness {
+            return Some(Self::var_poly(name));
+        }
+        if self.p_bindings.contains_key(name) {
+            if !self.binding_is_scalar(self.prover, name) {
+                return None;
+            }
+            if self.observable.contains(name) {
+                return Some(Self::var_poly(name));
+            }
+            return self.normalize_hidden_binding(name);
+        }
+        let ty = self
+            .types
+            .get(self.prover)
+            .and_then(|m| m.get(name))
+            .copied();
+        if ty == Some(StaticTy::Scalar) {
+            Some(Self::var_poly(name))
+        } else {
+            None
+        }
+    }
+
+    fn normalize_hidden_binding(&mut self, name: &str) -> Option<ScalarPoly> {
+        if let Some(memo) = self.memo.get(name) {
+            return memo.clone();
+        }
+        if self.resolving.contains(name) {
+            return None;
+        }
+        let Some(b) = self.p_bindings.get(name).cloned() else {
+            return None;
+        };
+        if !self.binding_is_scalar(self.prover, name) {
+            self.memo.insert(name.to_string(), None);
+            return None;
+        }
+        if !self.observable.contains(name) && self.fresh_bindings.contains(name) {
+            self.fresh_hidden.insert(name.to_string());
+            let poly = Self::var_poly(name);
+            self.memo.insert(name.to_string(), Some(poly.clone()));
+            return Some(poly);
+        }
+        self.resolving.insert(name.to_string());
+        let normalized = self.normalize_expr(&b.value);
+        self.resolving.remove(name);
+        let poly = match normalized {
+            Some(poly) => poly,
+            None => {
+                self.opaque_hidden.insert(name.to_string());
+                if b.kind == BindingKind::Nonce {
+                    self.nonfresh_nonce_vars.insert(name.to_string());
+                }
+                Self::var_poly(name)
+            }
+        };
+        self.memo.insert(name.to_string(), Some(poly.clone()));
+        Some(poly)
+    }
+
+    fn normalize_expr(&mut self, expr: &Expr) -> Option<ScalarPoly> {
+        match &expr.kind {
+            ExprKind::Ident(name) => self.normalize_ident(name),
+            ExprKind::Qualified { role, var } => {
+                if role.name == self.prover {
+                    self.normalize_ident(&var.name)
+                } else {
+                    let ty = self
+                        .types
+                        .get(&role.name)
+                        .and_then(|m| m.get(&var.name))
+                        .copied();
+                    if ty == Some(StaticTy::Scalar) {
+                        let qualified = format!("{}.{}", role.name, var.name);
+                        Some(Self::var_poly(&qualified))
+                    } else {
+                        None
+                    }
+                }
+            }
+            ExprKind::Int(v) => {
+                let mut poly = ScalarPoly::default();
+                poly.add_term(Vec::new(), Scalar::from(*v));
+                Some(poly)
+            }
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                expr,
+            } => Some(self.normalize_expr(expr)?.neg()),
+            ExprKind::Binary {
+                op: BinaryOp::Add,
+                left,
+                right,
+            } => {
+                let l = self.normalize_expr(left)?;
+                let r = self.normalize_expr(right)?;
+                let out = l.add(&r);
+                (out.terms.len() <= 64).then_some(out)
+            }
+            ExprKind::Binary {
+                op: BinaryOp::Sub,
+                left,
+                right,
+            } => {
+                let l = self.normalize_expr(left)?;
+                let r = self.normalize_expr(right)?;
+                let out = l.sub(&r);
+                (out.terms.len() <= 64).then_some(out)
+            }
+            ExprKind::Binary {
+                op: BinaryOp::Mul,
+                left,
+                right,
+            } => {
+                let l = self.normalize_expr(left)?;
+                let r = self.normalize_expr(right)?;
+                l.mul(&r)
+            }
+            ExprKind::Call { callee, args } if callee.name == "random" => {
+                let is_scalar = matches!(
+                    args.first().map(|a| &a.kind),
+                    Some(ExprKind::Ident(t)) if t == "Scalar"
+                );
+                if !is_scalar {
+                    return None;
+                }
+                self.rand_counter += 1;
+                let token = format!("$rand{}", self.rand_counter);
+                self.fresh_hidden.insert(token.clone());
+                Some(Self::var_poly(&token))
+            }
+            ExprKind::String(_)
+            | ExprKind::Bool(_)
+            | ExprKind::Binary {
+                op: BinaryOp::Eq | BinaryOp::Neq,
+                ..
+            }
+            | ExprKind::Call { .. } => None,
+        }
     }
 }
 
-fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
-    let p_binds: Vec<&BindRec> = ctx.binds.iter().filter(|b| b.role == ctx.prover).collect();
-    let point_names: BTreeSet<String> = p_binds
-        .iter()
-        .filter(|b| expr_scaled_point(&b.value, &ctx.generator).is_some())
-        .map(|b| b.name.clone())
-        .collect();
-    let is_pointish = |b: &BindRec| {
-        expr_mentions_ident(&b.value, &ctx.generator)
-            || expr_mentions_ident(&b.value, &ctx.x_var)
-            || point_names
-                .iter()
-                .any(|pn| expr_mentions_ident(&b.value, pn))
-    };
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum UnknownVar {
+    Witness,
+    Hidden(String),
+}
 
-    let mut wit_dep_fresh_vars = BTreeSet::new();
-    for b in &p_binds {
-        if b.name == ctx.witness
-            || b.name == ctx.x_var
-            || !ctx.observable.contains(&b.name)
-            || !ctx.deps.contains(&b.name)
-            || is_pointish(b)
-        {
-            continue;
-        }
-        let Some(poly) = parse_scalar_poly(&b.value) else {
-            continue;
-        };
-        for mono in poly.terms.keys() {
-            for id in mono {
-                if ctx.fresh_mask_vars.contains(id) {
-                    wit_dep_fresh_vars.insert(id.clone());
-                }
-            }
-        }
-    }
-
-    for nb in ctx
-        .binds
-        .iter()
-        .filter(|b| b.role == ctx.prover && b.kind == BindingKind::Nonce)
-    {
-        let fresh_scalar = is_random_scalar(&nb.value);
-        let fresh_any = fresh_scalar || is_random_bytes(&nb.value);
-        let mut wit_dep_any = 0usize;
-        let mut wit_dep_sole = 0usize;
-        let mut witness_dep_rows: Vec<(ScalarPoly, ScalarPoly)> = Vec::new();
-        let mut disclosed_nonce: Option<String> = None;
-        for b in ctx.binds.iter().filter(|b| {
-            b.role == ctx.prover
-                && b.name != nb.name
-                && b.name != ctx.witness
-                && b.name != ctx.x_var
-        }) {
-            let Some(poly) = parse_scalar_poly(&b.value) else {
-                continue;
+fn split_linear_row(
+    poly: &ScalarPoly,
+    witness: &str,
+    fresh_hidden: &BTreeSet<String>,
+    opaque_hidden: &BTreeSet<String>,
+) -> Option<BTreeMap<UnknownVar, ScalarPoly>> {
+    let mut row: BTreeMap<UnknownVar, ScalarPoly> = BTreeMap::new();
+    for (mono, coef) in &poly.terms {
+        let mut unknown: Option<UnknownVar> = None;
+        let mut reduced = Vec::with_capacity(mono.len());
+        for id in mono {
+            let var = if id == witness {
+                Some(UnknownVar::Witness)
+            } else if fresh_hidden.contains(id) || opaque_hidden.contains(id) {
+                Some(UnknownVar::Hidden(id.clone()))
+            } else {
+                None
             };
-            if !poly
-                .terms
-                .keys()
-                .any(|mono| mono.iter().any(|id| id == &nb.name))
-            {
-                continue;
-            }
-            let point_like = is_pointish(b);
-            let observable = ctx.observable.contains(&b.name);
-            let witness_dep = observable && ctx.deps.contains(&b.name) && !point_like;
-            let mut other_fresh = BTreeSet::new();
-            for mono in poly.terms.keys() {
-                for id in mono {
-                    if id != &nb.name && ctx.fresh_mask_vars.contains(id) {
-                        other_fresh.insert(id.clone());
-                    }
+            if let Some(v) = var {
+                if unknown.is_some() {
+                    return None;
                 }
-            }
-            if witness_dep {
-                wit_dep_any += 1;
-                if other_fresh.is_empty() {
-                    wit_dep_sole += 1;
-                    if let Some(row) = linear_nonce_witness_row(&poly, &nb.name, &ctx.witness) {
-                        witness_dep_rows.push(row);
-                    }
-                }
-            }
-            if ctx.sent_vars.contains(&b.name) && !witness_dep && !point_like {
-                let masked_by_other_fresh = !other_fresh.is_empty()
-                    && other_fresh
-                        .iter()
-                        .all(|id| !wit_dep_fresh_vars.contains(id));
-                if !masked_by_other_fresh {
-                    disclosed_nonce = Some(b.name.clone());
-                }
+                unknown = Some(v);
+            } else {
+                reduced.push(id.clone());
             }
         }
-        let direct_sent = ctx.sent_vars.contains(&nb.name);
-
-        if !fresh_any {
-            if wit_dep_sole > 0 {
-                return Err(Stop::sim(format!(
-                    "nonce `{}` is not fresh randomness (`random(Scalar)`/`random(Bytes)`) and masks witness `{}`",
-                    nb.name, ctx.witness
-                )));
-            }
-            continue;
-        }
-        if !fresh_scalar {
-            continue;
-        }
-        if nb.role_level && wit_dep_sole > 0 {
-            return Err(Stop::sim(format!(
-                "nonce `{}` is generated at role level while masking witness `{}`, so it is reused across runs",
-                nb.name, ctx.witness
-            )));
-        }
-        if direct_sent && wit_dep_sole > 0 {
-            return Err(Stop::sim(format!(
-                "protocol sends nonce `{}` on the wire while it masks witness `{}`",
-                nb.name, ctx.witness
-            )));
-        }
-        if wit_dep_any > 0
-            && let Some(leak_binding) = disclosed_nonce
-        {
-            return Err(Stop::sim(format!(
-                "sent prover binding `{leak_binding}` linearly discloses nonce `{}` while it masks witness `{}`",
-                nb.name, ctx.witness
-            )));
-        }
-        if witness_dep_rows.len() > 1 {
-            let first = &witness_dep_rows[0];
-            if witness_dep_rows[1..]
-                .iter()
-                .any(|row| rows_are_independent(first, row))
-            {
-                return Err(Stop::sim(format!(
-                    "nonce `{}` is reused across linearly independent observable witness-dependent bindings",
-                    nb.name
-                )));
-            }
+        if let Some(var) = unknown {
+            reduced.sort();
+            row.entry(var).or_default().add_term(reduced, *coef);
         }
     }
-    Ok(())
+    Some(row)
 }
 
-fn scan_witness_leak(ctx: &ProverScanCtx) -> Result<(), Stop> {
-    if ctx
-        .sends
-        .iter()
-        .any(|s| s.from == ctx.prover && s.var == ctx.witness)
-    {
+fn matrix_from_rows(
+    rows: &[BTreeMap<UnknownVar, ScalarPoly>],
+    cols: &[UnknownVar],
+) -> Vec<Vec<ScalarPoly>> {
+    rows.iter()
+        .map(|row| {
+            cols.iter()
+                .map(|c| row.get(c).cloned().unwrap_or_default())
+                .collect()
+        })
+        .collect()
+}
+
+fn poly_det(matrix: &[Vec<ScalarPoly>]) -> Option<ScalarPoly> {
+    let n = matrix.len();
+    if n == 0 {
+        let mut one = ScalarPoly::default();
+        one.add_term(Vec::new(), Scalar::ONE);
+        return Some(one);
+    }
+    if n == 1 {
+        return Some(matrix[0][0].clone());
+    }
+    let mut sum = ScalarPoly::default();
+    for j in 0..n {
+        if matrix[0][j].terms.is_empty() {
+            continue;
+        }
+        let mut minor = Vec::with_capacity(n - 1);
+        for row in matrix.iter().skip(1) {
+            let mut sub = Vec::with_capacity(n - 1);
+            for c in 0..n {
+                if c != j {
+                    sub.push(row[c].clone());
+                }
+            }
+            minor.push(sub);
+        }
+        let subdet = poly_det(&minor)?;
+        let term = matrix[0][j].mul(&subdet)?;
+        if term.terms.len() > 128 {
+            return None;
+        }
+        if j % 2 == 0 {
+            sum = sum.add(&term);
+        } else {
+            sum = sum.sub(&term);
+        }
+        if sum.terms.len() > 128 {
+            return None;
+        }
+    }
+    Some(sum)
+}
+
+fn combinations(n: usize, k: usize) -> Vec<Vec<usize>> {
+    fn rec(start: usize, n: usize, k: usize, cur: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+        if cur.len() == k {
+            out.push(cur.clone());
+            return;
+        }
+        let need = k - cur.len();
+        for i in start..=n.saturating_sub(need) {
+            cur.push(i);
+            rec(i + 1, n, k, cur, out);
+            cur.pop();
+        }
+    }
+    let mut out = Vec::new();
+    let mut cur = Vec::new();
+    rec(0, n, k, &mut cur, &mut out);
+    out
+}
+
+fn poly_matrix_rank(matrix: &[Vec<ScalarPoly>]) -> Option<usize> {
+    let rows = matrix.len();
+    if rows == 0 {
+        return Some(0);
+    }
+    let cols = matrix[0].len();
+    if cols == 0 {
+        return Some(0);
+    }
+    let max_k = rows.min(cols);
+    if rows > 5 || cols > 5 || max_k > 4 {
+        return None;
+    }
+    for k in (1..=max_k).rev() {
+        let row_sets = combinations(rows, k);
+        let col_sets = combinations(cols, k);
+        for rs in &row_sets {
+            for cs in &col_sets {
+                let sub: Vec<Vec<ScalarPoly>> = rs
+                    .iter()
+                    .map(|&r| cs.iter().map(|&c| matrix[r][c].clone()).collect())
+                    .collect();
+                let det = poly_det(&sub)?;
+                if !det.terms.is_empty() {
+                    return Some(k);
+                }
+            }
+        }
+    }
+    Some(0)
+}
+
+fn row_has_nontrivial_coeff(row: &BTreeMap<UnknownVar, ScalarPoly>, var: &UnknownVar) -> bool {
+    row.get(var).is_some_and(|p| !p.terms.is_empty())
+}
+
+fn row_hidden_vars(row: &BTreeMap<UnknownVar, ScalarPoly>) -> BTreeSet<String> {
+    row.keys()
+        .filter_map(|k| match k {
+            UnknownVar::Hidden(name) => Some(name.clone()),
+            UnknownVar::Witness => None,
+        })
+        .collect()
+}
+
+fn scan_proven_leaks(
+    proto: &Protocol,
+    binds: &[BindRec],
+    sends: &[SendRec],
+    prover: &str,
+    witness: &str,
+    x_var: &str,
+    generator: &str,
+) -> Result<(), Stop> {
+    if sends.iter().any(|s| s.from == prover && s.var == witness) {
         return Err(Stop::sim(format!(
-            "protocol sends the witness `{}` on the wire",
-            ctx.witness
+            "protocol sends the witness `{witness}` on the wire"
         )));
     }
 
-    let p_binds: Vec<&BindRec> = ctx.binds.iter().filter(|b| b.role == ctx.prover).collect();
-    let point_names: BTreeSet<String> = p_binds
+    let types = build_role_types(proto, binds, generator);
+    let observable = collect_observable_prover_names(proto, sends, prover);
+    let p_bindings: BTreeMap<String, BindRec> = binds
         .iter()
-        .filter(|b| expr_scaled_point(&b.value, &ctx.generator).is_some())
-        .map(|b| b.name.clone())
+        .filter(|b| b.role == prover)
+        .map(|b| (b.name.clone(), b.clone()))
+        .collect();
+    let fresh_bindings =
+        build_fresh_bindings(&p_bindings, &observable, &types, prover, witness, x_var);
+    let mut normalizer = AliasNormalizer::new(
+        prover,
+        witness,
+        &p_bindings,
+        &observable,
+        &fresh_bindings,
+        &types,
+    );
+
+    let binding_names: Vec<String> = p_bindings.keys().cloned().collect();
+    for name in &binding_names {
+        if name == witness || name == x_var || observable.contains(name) {
+            continue;
+        }
+        if normalizer.binding_is_scalar(prover, name) {
+            let _ = normalizer.normalize_hidden_binding(name);
+        }
+    }
+
+    let mut raw_rows = Vec::new();
+    for name in &binding_names {
+        let b = p_bindings.get(name).unwrap();
+        if name == witness || name == x_var || !observable.contains(name) {
+            continue;
+        }
+        if b.kind == BindingKind::Public {
+            continue;
+        }
+        if !normalizer.binding_is_scalar(prover, name) {
+            continue;
+        }
+        if let Some(poly) = normalizer.normalize_expr(&b.value) {
+            raw_rows.push(poly);
+        }
+    }
+
+    let rows: Vec<BTreeMap<UnknownVar, ScalarPoly>> = raw_rows
+        .iter()
+        .filter_map(|poly| {
+            split_linear_row(
+                poly,
+                witness,
+                &normalizer.fresh_hidden,
+                &normalizer.opaque_hidden,
+            )
+        })
+        .filter(|row| !row.is_empty())
         .collect();
 
-    for b in &p_binds {
-        if b.name == ctx.witness || b.name == ctx.x_var {
-            continue;
+    let mut hidden_names: BTreeSet<String> = BTreeSet::new();
+    let mut has_witness = false;
+    for row in &rows {
+        for key in row.keys() {
+            match key {
+                UnknownVar::Witness => has_witness = true,
+                UnknownVar::Hidden(name) => {
+                    hidden_names.insert(name.clone());
+                }
+            }
         }
-        if matches!(b.kind, BindingKind::Public | BindingKind::Nonce) {
-            continue;
+    }
+
+    if has_witness {
+        let hidden_cols: Vec<UnknownVar> = hidden_names
+            .iter()
+            .cloned()
+            .map(UnknownVar::Hidden)
+            .collect();
+        let mut all_cols = hidden_cols.clone();
+        all_cols.push(UnknownVar::Witness);
+        let a_mat = matrix_from_rows(&rows, &hidden_cols);
+        let m_mat = matrix_from_rows(&rows, &all_cols);
+        if let (Some(rank_a), Some(rank_m)) = (poly_matrix_rank(&a_mat), poly_matrix_rank(&m_mat)) {
+            if rank_m > rank_a {
+                return Err(Stop::sim(format!(
+                    "observable prover scalar equations linearly expose witness `{witness}` (nonce reuse/disclosure)"
+                )));
+            }
         }
-        if !ctx.deps.contains(&b.name) || !ctx.observable.contains(&b.name) {
-            continue;
-        }
-        if expr_mentions_ident(&b.value, &ctx.generator)
-            || expr_mentions_ident(&b.value, &ctx.x_var)
-            || point_names
-                .iter()
-                .any(|pn| expr_mentions_ident(&b.value, pn))
+    }
+
+    for b in p_bindings.values() {
+        if b.kind != BindingKind::Nonce
+            || !b.role_level
+            || observable.contains(&b.name)
+            || b.name == witness
+            || b.name == x_var
         {
             continue;
         }
-        let Some(poly) = parse_scalar_poly(&b.value) else {
+        let Some(Some(poly)) = normalizer.memo.get(&b.name) else {
             continue;
         };
-        if !poly_witness_dependent(&poly, &ctx.witness) {
+        let single_fresh = if poly.terms.len() == 1 {
+            poly.terms.iter().next().and_then(|(mono, coef)| {
+                if *coef == Scalar::ONE
+                    && mono.len() == 1
+                    && normalizer.fresh_hidden.contains(&mono[0])
+                {
+                    Some(mono[0].clone())
+                } else {
+                    None
+                }
+            })
+        } else {
+            None
+        };
+        let Some(var) = single_fresh else {
             continue;
+        };
+        for row in &rows {
+            if row_has_nontrivial_coeff(row, &UnknownVar::Witness) {
+                let hidden = row_hidden_vars(row);
+                if hidden.len() == 1 && hidden.contains(&var) {
+                    return Err(Stop::sim(format!(
+                        "nonce `{}` is generated at role level while masking witness `{witness}`, so it is reused across runs",
+                        b.name
+                    )));
+                }
+            }
         }
-        if masked_response_parts(&b.value, &ctx.witness).is_some() {
-            continue;
-        }
-        if poly
-            .terms
-            .keys()
-            .any(|mono| mono.iter().any(|id| ctx.fresh_mask_vars.contains(id)))
-        {
-            continue;
-        }
-        return Err(Stop::sim(format!(
-            "observable prover binding `{}` depends on witness `{}` without a fresh scalar nonce mask",
-            b.name, ctx.witness
-        )));
     }
+
+    for nonce_var in &normalizer.nonfresh_nonce_vars {
+        for row in &rows {
+            if row_has_nontrivial_coeff(row, &UnknownVar::Witness) {
+                let hidden = row_hidden_vars(row);
+                if hidden.len() == 1 && hidden.contains(nonce_var) {
+                    return Err(Stop::sim(format!(
+                        "nonce `{nonce_var}` is not fresh randomness and masks witness `{witness}`"
+                    )));
+                }
+            }
+        }
+    }
+
     Ok(())
 }
 
@@ -2360,10 +2726,7 @@ fn check_inner<R: RngCore + CryptoRng>(
         )));
     }
 
-    let scan_ctx =
-        build_prover_scan_ctx(proto, &binds, &sends, &prover, &witness, &x_var, &generator);
-    scan_nonce_misuse(&scan_ctx)?;
-    scan_witness_leak(&scan_ctx)?;
+    scan_proven_leaks(proto, &binds, &sends, &prover, &witness, &x_var, &generator)?;
 
     let shape = parse_textbook_shape(
         proto, p_role, v_role, &prover, &verifier, &witness, &x_var, &generator,
@@ -4350,5 +4713,413 @@ mod tests {
             }
             other => panic!("expected NotSimulatable, got {other:?}"),
         }
+    }
+
+    // --- agy Round-4 blocking repro regression tests ------------------------
+
+    #[test]
+    fn round4_aliased_and_imported_points_are_not_applicable() {
+        let aliased_generator = r#"
+            protocol AliasedGeneratorSchnorr {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        let G2 = G;
+                        nonce k = random(Scalar);
+                        let R = k * G2;
+                    }
+                    Prover -> Verifier: R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(aliased_generator)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let aliased_witness_point = r#"
+            protocol AliasedGenPublicWitnessDirect {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        let G2 = G;
+                        let Y = x * G2;
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                    }
+                    Prover -> Verifier: Y, R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier {
+                    assert s * G == R + c * X;
+                    assert Y == X;
+                }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(aliased_witness_point)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let point_sum = r#"
+            protocol AliasedCommitmentPointSum {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        let G2 = G;
+                        nonce k = random(Scalar);
+                        let T = k * G2 + x * G2;
+                        let R = k * G;
+                    }
+                    Prover -> Verifier: T, R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(point_sum)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let scaled_witness_point = r#"
+            protocol ScaledGenPublicWitnessPoint {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        let H = 2 * G;
+                        let Y = x * H;
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                    }
+                    Prover -> Verifier: Y, R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(scaled_witness_point)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let scaled_gen = r#"
+            protocol ScaledGenCommitmentPoint {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        let H = 2 * G;
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                        let R2 = k * H;
+                    }
+                    Prover -> Verifier: R, R2;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(scaled_gen)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let imported_gen = r#"
+            protocol VerifierKnownGenPointR2 {
+                group G = Ristretto255;
+                role Prover { knows Verifier.H; secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; public H = G; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                        let R2 = k * H;
+                    }
+                    Prover -> Verifier: R, R2;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(imported_gen)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let imported_gen_y = r#"
+            protocol VerifierKnownGenPointY {
+                group G = Ristretto255;
+                role Prover { knows Verifier.H; secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; public H = G; }
+                step commit {
+                    Prover {
+                        let Y = x * H;
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                    }
+                    Prover -> Verifier: Y, R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(imported_gen_y)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let imported_direct = r#"
+            protocol VerifierKnownGenDirectG {
+                group G = Ristretto255;
+                role Prover { knows Verifier.H; secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; public H = G; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * H; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(imported_direct)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let double_gen = r#"
+            protocol DoubleGenViaAddCommit {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        let H = G + G;
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                        let R2 = k * H;
+                    }
+                    Prover -> Verifier: R, R2;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(double_gen)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let plus_gen = r#"
+            protocol AliasedGeneratorPlusG {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        let G2 = G;
+                        let A = x * G2 + G2;
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                    }
+                    Prover -> Verifier: A, R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(plus_gen)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+    }
+
+    #[test]
+    fn round4_linear_combo_and_salt_nonces_are_not_applicable() {
+        let salt_offset = r#"
+            protocol SaltOffsetSentLinearly {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                        nonce salt = random(Scalar);
+                        let salt_out = salt + 1;
+                    }
+                    Prover -> Verifier: salt_out, R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + salt + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + (salt_out - 1) * G + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(salt_offset)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let independent = r#"
+            protocol IndependentLinearCombos {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        nonce r = random(Scalar);
+                        let R = (k + 2 * r) * G;
+                        let aux = k + r;
+                    }
+                    Prover -> Verifier: R, aux;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + 2 * r + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(independent)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let third_nonce = r#"
+            protocol AuxMaskedByThirdFreshNonce {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        nonce r = random(Scalar);
+                        nonce m = random(Scalar);
+                        let R = (k + r) * G;
+                        let aux = k + r + m;
+                    }
+                    Prover -> Verifier: R, aux;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + r + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(third_nonce)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let two_fresh = r#"
+            protocol TwoFreshNoncesSaltPublicSent {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        nonce salt = random(Scalar);
+                        let R = k * G;
+                        let t = salt + 0;
+                    }
+                    Prover -> Verifier: t, R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + salt + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + (t - 0) * G + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(two_fresh)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+    }
+
+    #[test]
+    fn round4_aliased_duplicate_responses_are_not_applicable() {
+        let aliased_challenge = r#"
+            protocol AliasedChallengeDuplicateResp {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let c2 = c;
+                        let s1 = k + c * x;
+                        let s2 = k + c2 * x;
+                    }
+                    Prover -> Verifier: s1, s2;
+                }
+                verify Verifier {
+                    assert s1 * G == R + c * X;
+                    assert s2 == s1;
+                }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(aliased_challenge)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let aliased_intermediate = r#"
+            protocol AliasedDuplicateResponse {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let t = c * x;
+                        let s1 = k + c * x;
+                        let s2 = k + t;
+                    }
+                    Prover -> Verifier: s1, s2;
+                }
+                verify Verifier {
+                    assert s1 * G == R + c * X;
+                    assert s2 == s1;
+                }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(aliased_intermediate)),
+            ZkVerdict::NotApplicable { .. }
+        ));
     }
 }
