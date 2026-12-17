@@ -1,6 +1,6 @@
-// Soundness limit: the verifier accepts anything (`assert true`), yet the
-// rewind extractor reports soundness HOLDS because it only checks that the
-// honest session 0 accepts and that x is derivable from the two transcripts.
+// Soundness: a verifier that accepts anything (`assert true`) proves nothing,
+// so the engine refuses to extract a witness from it and reports ATTACK.
+// (Blank comment line keeps the line numbers stable for the docs page.)
 protocol VacuousVerify {
     group G = Ristretto255;
 

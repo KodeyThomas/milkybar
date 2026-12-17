@@ -32,37 +32,45 @@ single-prover/disjunctive soundness), respectively.
 ## P0 false-HOLDS findings (top priority, all rounds)
 
 A Milkybar HOLDS on a ground-truth-ATTACK protocol is a P0 false-HOLDS finding. There
-are **11** known in the corpus: 6 from round 1, 4 in round 2, and 1 in round 3
-(`prod3_leak.mb`, found reviewing the default-deny design — KOD-52). Every round-2 and
-round-3 P0 is a class (b) engine bug. Entries are marked **[FIXED]** with the change
-that fixed them; the count in each round's prose is the count at that round's time.
+were **10** in the 44-protocol corpus: 6 from round 1 and 4 new in round 2 (all four new
+P0s class (b) engine bugs). **Three are now fixed** by the KOD-33 soundness gate
+(`weak_fiat_shamir.mb`, `weak_fs_constant_challenge.mb`,
+`weak_fs_challenge_before_commit.mb` now report soundness `ATTACK`), and two more were
+fixed earlier by A1 (`elgamal_exchange.mb`, `reflection_symmetric.mb`). **5 P0 false
+HOLDS remain** (`blinding_inv`, `commit_reveal`, `or_proof` soundness,
+`reflection_tag_confirmation`, `key_confusion_unknown_key_share`).
 
-Round 3 (new, found reviewing the default-deny design — KOD-52):
+Round 3 additions carried by this design PR (fixtures `prod3_leak.mb` and
+`ratio_composite_divisor.mb`, found reviewing the default-deny design — KOD-52), both
+ground truth `ATTACK` while the engine reports `HOLDS`; they are the counterexamples
+that bound §3.1's completeness fragment by degree and by division:
 
-0. **`prod3_leak.mb` — secrecy `Alice.s` — HOLDS, ground truth ATTACK.** The attacker
-   observes `r1 = u1*u2`, `r2 = u3*u4`, `r3 = u5*u6` and computes
-   `s = u1*u2*u3*u4*u5*u6 = r1*r2*r3`. The scalar closure forms one round of pairwise
-   products over the observed rows, so it holds `r1*r2` but never `r1*r2*r3`; the
-   degree-6 target is missing from the span and the goal is reported underivable.
-   Nothing is truncated, so no cut note fires and the verdict is `HOLDS` with
-   "(exhaustive)". Class **(b) engine bug**. It also falsifies any "single generator
-   and no hashes implies the closure is the complete attacker" completeness claim;
-   `design/false-holds-root-causes.md` §3.1 bounds the fragment by degree instead.
+0. **`prod3_leak.mb` — secrecy `Alice.s`.** The attacker observes `r1 = u1*u2`,
+   `r2 = u3*u4`, `r3 = u5*u6` and computes `s = r1*r2*r3`. The closure forms one round
+   of pairwise products, so it holds `r1*r2` but never `r1*r2*r3`; nothing is truncated,
+   so no cut note fires and the verdict is `HOLDS` with "(exhaustive)".
+   `design/false-holds-root-causes.md` §3.1 therefore bounds the fragment by degree.
+1. **`ratio_composite_divisor.mb` — secrecy `Alice.a`.** `r1 = b + c` and
+   `r2 = a*(b + c)` are revealed, so `a = r2 * inv(r1)`. The closure forms sums, scaled
+   copies and one round of products but never a quotient, so a degree-1 target is
+   still missed; §3.1's affine-row condition is what excludes it.
 
 Round 2 (new):
 
-1. **`weak_fs_constant_challenge.mb` — soundness — HOLDS, ground truth ATTACK.**
+1. **`weak_fs_constant_challenge.mb` — soundness — HOLDS, ground truth ATTACK.
+   [FIXED by KOD-33: now `ATTACK`, forgery `R' = -c*X`, `s' = 0`.]**
    The challenge is the public constant `c = hash_scalar("weak-fs-constant", 0)`,
    independent of statement/commitment. A forger picks any `s`, sets
    `R = s*G - c*X`, and satisfies `s*G == R + c*X` without knowing `x`; the extractor
-   gets no two distinct challenges. The engine rewinds the given honest `Prover` with a
-   programmed oracle, treats the programmed hash scalar as a fresh challenge, and
-   extracts `x` from two honest transcripts. Class **(b) engine bug**.
-2. **`weak_fs_challenge_before_commit.mb` — soundness — HOLDS, ground truth ATTACK.**
+   gets no two distinct challenges. The engine rewound the given honest `Prover` with a
+   programmed oracle, treated the programmed hash scalar as a fresh challenge, and
+   extracted `x` from two honest transcripts. Class **(b) engine bug**.
+2. **`weak_fs_challenge_before_commit.mb` — soundness — HOLDS, ground truth ATTACK.
+   [FIXED by KOD-33: now `ATTACK`, forgery `R' = -c*X`, `s' = 0`.]**
    Challenge `c = hash_scalar("weak-fs-before", X)` depends only on the public statement
    and not on commitment `R` (challenge predictable before commit). A forger chooses `s`
    and sets `R = s*G - c*X`; the verifier accepts with no witness (simulatable proof).
-   Same rewind-only extraction misses the forger. Class **(b) engine bug**.
+   Same rewind-only extraction missed the forger. Class **(b) engine bug**.
 3. **`reflection_tag_confirmation.mb` — agreement Bob accepts with Alice on {cB, tA} —
    HOLDS, ground truth ATTACK.** Bob emits `(cB, tB = H("rt-confirm", cB, K_b))` and
    later checks `tA == H("rt-confirm", cB, K_b)`; the symmetric tag has no direction or
@@ -96,15 +104,16 @@ Round 2 (new):
 Round 1 (already documented below, listed here so all P0s are at the top):
 
 5. `weak_fiat_shamir.mb` — soundness — HOLDS (missing statement `X` from Fiat-Shamir
-   hash; rewind-only extractor).
+   hash; rewind-only extractor). **[FIXED by KOD-33: now `ATTACK`.]**
 6. `elgamal_exchange.mb` — agreement `{M, C1, C2}` — HOLDS (ElGamal rerandomisation
-   `(C1+G, C2+B)` needs a coordinated per-wire substitution).
+   `(C1+G, C2+B)` needs a coordinated per-wire substitution). **[FIXED by A1: now `ATTACK`.]**
 7. `commit_reveal.mb` — agreement `{commitment, choice, blind}` — HOLDS (attacker cannot
    place `H(u,v)` on the commitment slot with per-slot options).
 8. `blinding_inv.mb` — agreement `{M, blinded, echoed}` — HOLDS (cross-wire saved-value
    substitution not representable per slot).
 9. `reflection_symmetric.mb` — agreement `{cA, rA}` — HOLDS (sequential replay delivery
-   skipped when nominal sender aborts; plus cross-slot reflection gap).
+   skipped when nominal sender aborts; plus cross-slot reflection gap). **[FIXED by A1:
+   now `ATTACK`.]**
 10. `or_proof.mb` — single-secret soundness — HOLDS (OR soundness is disjunctive;
     single-prover rewinding extracts the branch-1 witness; class **(a) expressiveness
     limit**).
@@ -114,10 +123,12 @@ Round 1 (already documented below, listed here so all P0s are at the top):
 All 22 new files were run with `milkybar check`, `milkybar attack` (default budget) and
 `milkybar run` (default, and noted where static check rejects first). The extended
 `scripts/check-corpus.sh` now also compares optional `run` expectations and labels
-attack mismatches `P0-FALSE-HOLDS` / `FALSE-ATTACK`. Current script summary on this
-tree: 14 mismatch lines (6 round-1 P0 + 4 new P0, all four new P0 class (b) engine
-bugs, + 1 false ATTACK + 3 other: run, UNKNOWN, check), i.e. 8 new mismatches across
-the 22 new protocols.
+attack mismatches `P0-FALSE-HOLDS` / `FALSE-ATTACK`. Script summary at round-2 time:
+14 mismatch lines (6 round-1 P0 + 4 new P0, all four new P0 class (b) engine bugs, +
+1 false ATTACK + 3 other: run, UNKNOWN, check), i.e. 8 new mismatches across the 22
+new protocols. After the KOD-33 soundness gate (`#26`) the summary is **10 mismatch
+lines** (5 P0 false-HOLDS, 1 false-ATTACK, 4 other): the three weak-Fiat-Shamir
+soundness P0s are fixed.
 
 ### Round 2 mismatch details
 
@@ -146,10 +157,10 @@ the 22 new protocols.
    across slots. With 2 sessions and 5 slots, `4^5 * 5^5 = 3,200,000 > 20,000` budget,
    so the search is sampled and prints UNKNOWN (not HOLDS). Class **(a)**.
 4. **`weak_fs_constant_challenge.mb` — soundness — HOLDS vs ATTACK — P0, class (b).**
-   See top P0 entry #1. Engine prints `rewinding extractor recovers Prover.x: linear
-   combination of {s, s}`.
+   See top P0 entry #1. Engine printed `rewinding extractor recovers Prover.x: linear
+   combination of {s, s}`. **[FIXED by KOD-33: now `ATTACK`.]**
 5. **`weak_fs_challenge_before_commit.mb` — soundness — HOLDS vs ATTACK — P0, class
-   (b).** See top P0 entry #2.
+   (b).** See top P0 entry #2. **[FIXED by KOD-33: now `ATTACK`.]**
 6. **`reflection_tag_confirmation.mb` — agreement — HOLDS vs ATTACK — P0, class (b).**
    See top P0 entry #3 (single-session cross-slot reflection of Bob's `tB` onto the
    `tA` slot; same cross-slot-delivery / aborted-sender-drop engine gap as round-1
@@ -195,8 +206,8 @@ printed; `check a/r` = analyzer accept/reject; `run P/F` = exit 0 / nonzero.
 | `multiple_generators_mask_trap.mb` | check a; run P; secrecy Alice.x H | check a (warn); run P; secrecy **A** | **NO secrecy (b)** |
 | `or_proof_hvzk_inexpressible.mb` | check a; run P; secrecy x1 H; secrecy x0 H; zero_knowledge inexpressible; never inexpressible | check a; run P; H, H; UNSUPPORTED, UNSUPPORTED | yes (inexpressible marked) |
 | `interleaving_dual_confirmation.mb` | check a; run P; agreement {c,n1,t1,n2,t2} **A** | check a (warn); run P; agreement **UNKNOWN** (sampled) | **NO (a)** |
-| `weak_fs_constant_challenge.mb` | check a; run P; secrecy H; soundness **A** | check a; run P; H; **H** | **NO P0 (b)** |
-| `weak_fs_challenge_before_commit.mb` | check a; run P; secrecy H; soundness **A** | check a; run P; H; **H** | **NO P0 (b)** |
+| `weak_fs_constant_challenge.mb` | check a; run P; secrecy H; soundness **A** | check a; run P; H; **A** | yes (fixed by KOD-33) |
+| `weak_fs_challenge_before_commit.mb` | check a; run P; secrecy H; soundness **A** | check a; run P; H; **A** | yes (fixed by KOD-33) |
 | `weak_fs_missing_message_binding.mb` | check a; run P; secrecy H; soundness H; agreement {m,R,s} A | check a; run P; H, H, A | yes |
 | `vacuous_empty_verify.mb` | check a; run P; agreement {m} A | check a; run P; agreement A | yes |
 | `vacuous_corrupt_goal.mb` | check a; run P; secrecy VACUOUS; agreement VACUOUS | check a; run P; VACUOUS, VACUOUS | yes (vacuous) |
@@ -268,7 +279,7 @@ the per-slot substitution search misses, and the reflection protocol whose seque
 replay is dropped by an `attack.rs` abort-before-delivery bug plus a single-session
 cross-slot reflection gap); one is a class (c) known modeling limit (OR disjunction).
 
-### 1. `weak_fiat_shamir.mb` — soundness — **(a) engine false HOLDS (worst)**
+### 1. `weak_fiat_shamir.mb` — soundness — **(a) engine false HOLDS (worst) — FIXED by KOD-33**
 
 `weak_fiat_shamir.mb` has the verifier accept the statement `X` from the transcript
 (`Prover -> Verifier: X, R, s`) and computes the challenge `c = hash_scalar("weak-fs", R)`,
@@ -278,12 +289,15 @@ with no witness picks arbitrary `R` (point) and `s` (scalar), computes `c = H(R)
 attacker-selected statement `X'` without the attacker knowing `dlog(X')` or `Prover.x`.
 (With `c = H(X, R)`, `X'` would have to satisfy the fixed-point relation `c = H(X', R)`.)
 
-The engine reports:
+The engine reported:
 
 ```
 line 41: secrecy Prover.x  HOLDS
 line 42: soundness Verifier accepts => knows Prover.x  HOLDS
 ```
+
+After the KOD-33 soundness gate it reports soundness `ATTACK` (the forger delivers its
+own `X`, `R`, `s` and the verifier accepts without a witness).
 
 Its soundness procedure rewinds the protocol's given `Prover` role with the same nonces,
 programs the random oracle to return a fresh challenge in the second transcript, and
@@ -456,7 +470,7 @@ trigger once delivery is not skipped for an aborted nominal sender.
 | `trap_point_dlog.mb` | check a; secrecy Alice.x H | check a; H | yes |
 | `trap_salted_commit.mb` | check a; secrecy choice H; secrecy salt H | check a; H, H | yes |
 | `trap_two_fresh_nonces.mb` | check a; secrecy Prover.x H | check a; H | yes |
-| `weak_fiat_shamir.mb` | check a; secrecy Prover.x H; soundness **A** | check a; secrecy H; soundness **H** | **NO (a)** |
+| `weak_fiat_shamir.mb` | check a; secrecy Prover.x H; soundness **A** | check a; secrecy H; soundness **A** | yes (fixed by KOD-33) |
 
 Notes on the table:
 - `nonce_bias_two_equations.mb` check errors are `secret s2 cannot be sent without reveal`

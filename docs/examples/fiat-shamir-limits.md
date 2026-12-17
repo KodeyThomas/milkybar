@@ -1,8 +1,36 @@
 # Weak Fiat-Shamir and soundness
 
-## Weak Fiat-Shamir (a known engine limit)
+## Soundness is decided by the proof's structure, then by extraction
 
-`examples/docs/weak_fiat_shamir.mb` computes the Fiat-Shamir challenge `c = hash_scalar("weak-fs", R)` from the commitment `R` only and sends the statement `X` in the transcript:
+`goal soundness Verifier accepts => knows Prover.x;` asks whether acceptance really
+implies knowledge of `x`. Before running its two-transcript rewind extractor, the
+engine checks that the extractor's preconditions actually hold, because a rewind
+extractor is only meaningful for a special-sound proof:
+
+1. **The verifier's `verify` block must constrain the proof.** An empty block, or
+   one that only asserts `true`, accepts any transcript at all.
+2. **A Fiat-Shamir challenge must bind the commitment.** When the prover derives the
+   challenge with `hash_scalar(...)` and ships it in the transcript, the hash must
+   take the commitment as an input; a constant, or a hash of only the statement,
+   can be computed before the prover commits.
+3. **The challenge must bind the statement** unless the verifier already holds a
+   trusted copy of it (via `knows Prover.X`). A hash that omits a statement which
+   travels on the wire lets a forger choose the statement after hashing.
+
+If any precondition fails, the engine searches for a forger instead: it builds a
+transcript the verifier accepts without the witness and confirms it against the
+concrete Ristretto255/SHA-256 run. A confirmed forgery is `ATTACK`; where no forger
+can be constructed the goal is `UNKNOWN`, never `HOLDS`. Only when all three
+preconditions hold does the rewind extractor run, and its `HOLDS` then asserts
+something real: two accepting transcripts that share the prover's nonces and differ
+in the challenge determine the witness.
+
+The three cases below used to report a **false** `HOLDS`; each is now caught.
+
+## Weak Fiat-Shamir (challenge omits the statement)
+
+`examples/docs/weak_fiat_shamir.mb` computes `c = hash_scalar("weak-fs", R)` from the
+commitment only and sends the statement `X` in the transcript:
 
 ```milkybar complete
 // Weak Fiat-Shamir: the challenge c = hash_scalar("weak-fs", R) omits the
@@ -10,7 +38,6 @@
 // compute c = H(R), and set X = (s*G - R)/c so the verifier accepts without
 // knowing dlog(X).
 // Adapted from examples/corpus/weak_fiat_shamir.mb; protocol body unchanged.
-// Known engine limit: the rewind-only soundness checker reports HOLDS here.
 protocol WeakFiatShamir {
     group G = Ristretto255;
 
@@ -40,28 +67,34 @@ protocol WeakFiatShamir {
 }
 ```
 
-This protocol is **forgeable**: an attacker without a witness can pick any point `R` and scalar `s`, compute `c = hash_scalar("weak-fs", R)`, set `X = (s*G - R) / c` (i.e. multiply by `inv(c)`), and send `(X, R, s)`. The verifier's assertion `s*G == R + c*X` holds for the attacker-chosen `X` even though the attacker does not know its discrete log. Including `X` inside the hash (`hash_scalar("tag", X, R)`, as in `schnorr_fiat_shamir.mb`) blocks this substitution.
+The challenge binds `R` but not `X`, and `Verifier` has no `knows Prover.X`, so the
+statement is attacker-chosen. `check` cannot see the omission; `attack` reports
+soundness `ATTACK`:
 
-`check` cannot see the missing input, and the current soundness checker is rewind-only: it reruns the protocol's own `Prover` role with the same nonce, unconditionally replaces every `hash_scalar` call in `Prover`'s session-1 bindings with a fresh scalar, and successfully extracts `x` from the two responses, so the binary reports `HOLDS` for soundness:
-
-```text expected command="attack examples/docs/weak_fiat_shamir.mb" exit="0"
+```text expected command="attack examples/docs/weak_fiat_shamir.mb" exit="1"
 protocol WeakFiatShamir
   line 31: secrecy Prover.x  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
-  line 32: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 32: soundness Verifier accepts => knows Prover.x  ATTACK
+      the Fiat-Shamir challenge does not bind the statement and Verifier does not hold it, so a forger substitutes its own statement and is accepted without knowing Prover.x (confirmed against concrete values)
+        session 0 [prove] Prover -> Verifier: X  <ATTACKER-CHOSEN zero/identity>
+        session 0 [prove] Prover -> Verifier: R  <ATTACKER-CHOSEN zero/identity>
+        session 0 [prove] Prover -> Verifier: s  <ATTACKER-CHOSEN zero/identity>
 ```
 
-Treat this `HOLDS` as a **false negative of the engine**, not as evidence that the protocol is sound. The checker requires only that honest session 0 is accepted (it is, because the verifier's assertion holds on the honest transcript); it does not check session 1 acceptance — the verifier's unprogrammed `hash_scalar` call would compute the original challenge and reject the rewound transcript — and it does not search for an alternative forger who chooses the statement after hashing the commitment. The full set of soundness limits and two more reproducers follow below and are summarized under [Known limits](/results#known-limits).
+The trace shows the forger delivering its own statement, commitment and response:
+`X = R = s = 0` makes `s*G == R + h(R)*X` hold because both sides are the identity,
+so the verifier accepts with no prover session behind it. Including `X` inside the
+hash (`hash_scalar("tag", X, R)`, as in `schnorr_fiat_shamir.mb`) blocks this, and
+the well-bound challenge keeps its `HOLDS`.
 
-## A vacuous verifier still reports HOLDS
+## A vacuous verifier reports ATTACK, not HOLDS
 
-`examples/docs/vacuous_verify.mb` replaces the verification equation with `assert true`, so the verifier accepts any `(R, s)` transcript:
+`examples/docs/vacuous_verify.mb` replaces the verification equation with `assert true`:
 
 ```milkybar complete
-// Soundness limit: the verifier accepts anything (`assert true`), yet the
-// rewind extractor reports soundness HOLDS because it only checks that the
-// honest session 0 accepts and that x is derivable from the two transcripts.
+// Soundness: a verifier that accepts anything (assert true) proves nothing, so
+// the engine refuses to extract a witness from it and reports ATTACK.
 protocol VacuousVerify {
     group G = Ristretto255;
 
@@ -92,26 +125,28 @@ protocol VacuousVerify {
 }
 ```
 
-`check` accepts it; `attack` reports soundness `HOLDS`:
+`check` accepts it; `attack` reports soundness `ATTACK`:
 
-```text expected command="attack examples/docs/vacuous_verify.mb" exit="0"
+```text expected command="attack examples/docs/vacuous_verify.mb" exit="1"
 protocol VacuousVerify
-  line 30: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 30: soundness Verifier accepts => knows Prover.x  ATTACK
+      Verifier's verify block does not constrain the proof, so it accepts a transcript no Prover session produced (confirmed against concrete values)
+        session 0 [prove] Prover -> Verifier: R  <ATTACKER-CHOSEN zero/identity>
+        session 0 [prove] Prover -> Verifier: s  <ATTACKER-CHOSEN zero/identity>
 ```
 
-The extractor only requires that the honest session 0 is accepted by the verifier — `assert true` satisfies that — and that `x` is derivable from the two sessions' wires (`linear combination of {s, s}`), which it is. It never checks whether the verifier's assertion actually constrains a cheating prover, and never checks that the rewound session 1 accepts. Treat `HOLDS` here as meaningless for soundness: a verifier that accepts everything proves nothing.
+A verifier that accepts everything proves nothing about the prover, so the goal is
+`ATTACK`: the attacker fills the wire with zeros and the verifier still accepts.
 
-## A constant challenge still reports HOLDS
+## A constant challenge reports ATTACK
 
-`examples/docs/constant_challenge.mb` uses `c = hash_scalar("const", 1)` on both sides. The "challenge" binds neither `R` nor `X`; a forger can pick any `s`, set `R = s*G - c*X`, and be accepted without knowing `x`:
+`examples/docs/constant_challenge.mb` uses `c = hash_scalar("const", 1)` on both sides.
+The "challenge" binds neither `R` nor `X`:
 
 ```milkybar complete
-// Soundness limit: c = hash_scalar("const", 1) is a constant challenge that
-// binds neither R nor X, so a forger can choose s and R = s*G - c*X without
-// knowing x. The engine still reports soundness HOLDS because session 1
-// reprograms every hash_scalar call in Prover's bindings to a fresh scalar,
-// and only honest session 0 acceptance is checked.
+// Soundness: c = hash_scalar("const", 1) is a constant challenge that binds
+// neither R nor X, so a forger chooses s = 0, sets R = -c*X, and is accepted
+// without knowing x.
 protocol ConstantChallenge {
     group G = Ristretto255;
 
@@ -143,17 +178,24 @@ protocol ConstantChallenge {
 }
 ```
 
-`check` accepts it; `attack` reports secrecy `HOLDS` (bounded search) and soundness `HOLDS` (rewind check):
+`check` accepts it; `attack` reports secrecy `HOLDS` (bounded search) and soundness
+`ATTACK` with the forgery's derivation named:
 
-```text expected command="attack examples/docs/constant_challenge.mb" exit="0"
+```text expected command="attack examples/docs/constant_challenge.mb" exit="1"
 protocol ConstantChallenge
   line 32: secrecy Prover.x  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
-  line 33: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 33: soundness Verifier accepts => knows Prover.x  ATTACK
+      the Fiat-Shamir challenge does not bind the commitment, so a forger makes Verifier accept without knowing Prover.x (confirmed against concrete values)
+        attacker derivation: s' = 0
+        attacker derivation: R' = -c*X
+        session 0 [prove] Prover -> Verifier: R  <DERIVED R' = -c*X>
+        session 0 [prove] Prover -> Verifier: s  <ATTACKER-CHOSEN zero/identity>
 ```
 
-Why soundness still says `HOLDS`: in session 1 every `hash_scalar(...)` call in the owner's bindings is replaced by a fresh attacker-known scalar regardless of its arguments, so `Prover`'s constant call becomes a fresh `c2` and the two responses give a second equation in the same nonce; the verifier's own `hash_scalar("const", 1)` call is not programmed, so the verifier would reject the rewound transcript, but `accepted[1]` is never checked. The extractor recovers `x`, so the engine prints `HOLDS` even though the constant-challenge protocol is forgeable. The bounded secrecy `HOLDS` is likewise only a bounded-search result.
+With `c` public and constant, `R = -c*X` and `s = 0` satisfy `s*G == R + c*X`
+without any witness; the derivation lines show exactly that substitution, and the
+bounded secrecy `HOLDS` is a search result, not a proof.
 
 ## A proof with no challenge
 
@@ -195,11 +237,19 @@ protocol NoChallenge {
 ```text expected command="attack examples/goals/unsound_no_challenge.mb" exit="1"
 protocol NoChallenge
   line 27: soundness Verifier accepts => knows Prover.x  ATTACK
-      no extractor: two accepting transcripts that share Prover's nonces but differ in its challenge do not determine Prover.x
-        session 0 [prove] Prover -> Verifier: R  <honest>
-        session 0 [prove] Prover -> Verifier: s  <honest>
-        session 1 [prove] Prover -> Verifier: R  <honest>
-        session 1 [prove] Prover -> Verifier: s  <honest>
+      the challenge is known before the commitment, so a forger makes Verifier accept without knowing Prover.x (confirmed against concrete values)
+        attacker derivation: s' = 0
+        attacker derivation: R' = -7*X
+        session 0 [prove] Prover -> Verifier: R  <DERIVED R' = -7*X>
+        session 0 [prove] Prover -> Verifier: s  <ATTACKER-CHOSEN zero/identity>
 ```
 
-Why: rewinding the prover with the same nonce and trying to change the challenge produces no new equation, because there is no challenge or hash call to reprogram. The two accepting transcripts do not determine `x`, so no extractor exists (`no extractor: two accepting transcripts that share Prover's nonces but differ in its challenge do not determine Prover.x`). The trace lists both sessions honestly — same `R` and `s` — showing that repetition alone gives the attacker no new linear equation.
+Why: the response is `s = k + 7*x`, so the challenge is the constant `7` — known before the commitment is sent. A forger answers with `s' = 0` and `R' = -7*X`, and the verifier's own equation `s*G == R + 7*X` holds without any witness. The gate reads the constant challenge and declines to run the extractor, because a constant challenge is not a challenge at all.
+
+## Disjunctive soundness stays a stated limit
+
+OR-proof soundness is disjunctive (`knows x0 OR knows x1`), which the single-owner
+goal syntax cannot express. `or_proof.mb`'s single-secret goal remains a documented
+limit: the extractor rewinds the declared prover role, which always uses `x1`, so the
+goal keeps its `HOLDS` and is **not** evidence of soundness — see
+[Known limits](/results#known-limits).
