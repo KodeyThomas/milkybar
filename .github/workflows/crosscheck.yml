@@ -49,12 +49,11 @@ jobs:
           path: ~/.cache/milkybar-proverif
           key: proverif-${{ env.PROVERIF_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ env.PROVERIF_SHA256 }}-v1
 
-      - name: Set up OCaml for ProVerif
+      - name: Install OCaml for ProVerif
         if: steps.proverif-cache.outputs.cache-hit != 'true'
-        uses: ocaml/setup-ocaml@v3
-        with:
-          ocaml-compiler: '5'
-          cache: false
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ocaml
 
       - name: Build ProVerif 2.05 from official tarball
         if: steps.proverif-cache.outputs.cache-hit != 'true'
