@@ -4078,10 +4078,11 @@ fn owner_statement_vars(proto: &Protocol, owner: &str, witness: &str) -> Vec<Str
             continue;
         }
         for it in &r.items {
-            if let RoleItem::Binding(b) = it {
-                if b.kind == BindingKind::Public && expr_references(&b.value, witness) {
-                    out.push(b.name.name.clone());
-                }
+            if let RoleItem::Binding(b) = it
+                && b.kind == BindingKind::Public
+                && expr_references(&b.value, witness)
+            {
+                out.push(b.name.name.clone());
             }
         }
     }
@@ -4182,12 +4183,11 @@ fn find_commitment(proto: &Protocol, owner: &str, nonce: &str) -> Option<String>
                     continue;
                 }
                 for s in &rb.stmts {
-                    if let LocalStmt::Binding(b) = s {
-                        if expr_references(&b.value, nonce)
-                            && gens.iter().any(|g| expr_references(&b.value, g))
-                        {
-                            return Some(b.name.name.clone());
-                        }
+                    if let LocalStmt::Binding(b) = s
+                        && expr_references(&b.value, nonce)
+                        && gens.iter().any(|g| expr_references(&b.value, g))
+                    {
+                        return Some(b.name.name.clone());
                     }
                 }
             }
