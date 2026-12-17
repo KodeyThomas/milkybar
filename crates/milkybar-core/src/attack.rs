@@ -841,6 +841,7 @@ const MAX_PRODUCT_TERMS: usize = 400_000;
 const MAX_KNOW_CELLS: usize = 500_000;
 const MAX_ATTACK_WORK: usize = 100_000_000;
 const MAX_SECRECY_EXTRA: usize = 512;
+const MAX_REFLECT_PAIRS: usize = 4096;
 
 /// Form the products `b_i * b_j` of the scalar basis until they get too
 /// expensive. Returns true when the closure was cut short.
@@ -1239,6 +1240,11 @@ enum Opt {
     Offset,
     Identity,
     Derived(Deriv),
+    /// Deliver the value another slot already put on the wire, in this session or
+    /// an earlier one. The wire menu cannot express this: `Replay` copies only the
+    /// same slot from an earlier session, so a protocol that echoes one wire onto a
+    /// different one (a reflection) is invisible to it.
+    Reflect(usize),
 }
 
 impl Opt {
@@ -1250,6 +1256,7 @@ impl Opt {
             Opt::Offset => "TAMPERED (+1 / +G)".into(),
             Opt::Identity => "ATTACKER-CHOSEN zero/identity".into(),
             Opt::Derived(d) => format!("DERIVED {}", d.describe()),
+            Opt::Reflect(_) => "REFLECTED from another wire".into(),
         }
     }
 }
@@ -1782,32 +1789,46 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                             if sender_missing && matches!(opt, Opt::Honest) {
                                 continue;
                             }
+                            let reflected: Option<Dual> = match &opt {
+                                Opt::Reflect(src) => wires
+                                    .iter()
+                                    .find(|w| w.slot_index == *src)
+                                    .map(|w| w.sent.clone()),
+                                _ => None,
+                            };
                             let (sent, aborted_delivery) = if sender_missing {
-                                if let Opt::Replay(j) = &opt {
-                                    let replayed = wires.iter().any(|w| {
-                                        w.session == *j
-                                            && w.step == step.name.name
-                                            && w.from == sd.from.name
-                                            && w.to == sd.to.name
-                                            && w.var == var.name
-                                    });
-                                    if !replayed {
-                                        continue;
+                                if let Some(d) = reflected.clone() {
+                                    // The nominal sender produced nothing, but the
+                                    // attacker holds a captured value and can deliver
+                                    // it on this wire.
+                                    (d, true)
+                                } else {
+                                    if let Opt::Replay(j) = &opt {
+                                        let replayed = wires.iter().any(|w| {
+                                            w.session == *j
+                                                && w.step == step.name.name
+                                                && w.from == sd.from.name
+                                                && w.to == sd.to.name
+                                                && w.var == var.name
+                                        });
+                                        if !replayed {
+                                            continue;
+                                        }
                                     }
+                                    let Some(template) = aborted_sender_template(
+                                        &mut ctx,
+                                        proto,
+                                        &step.name.name,
+                                        &sd.from.name,
+                                        &sd.to.name,
+                                        &var.name,
+                                        &senv[&sd.from.name],
+                                        &wires,
+                                    ) else {
+                                        continue;
+                                    };
+                                    (template, true)
                                 }
-                                let Some(template) = aborted_sender_template(
-                                    &mut ctx,
-                                    proto,
-                                    &step.name.name,
-                                    &sd.from.name,
-                                    &sd.to.name,
-                                    &var.name,
-                                    &senv[&sd.from.name],
-                                    &wires,
-                                ) else {
-                                    continue;
-                                };
-                                (template, true)
                             } else {
                                 (bound_sent.expect("bound sender value"), false)
                             };
@@ -2056,6 +2077,13 @@ fn apply_opt<R: RngCore + CryptoRng>(
         // Derivations are rebuilt by `resolve_deriv` in `simulate`; reaching
         // here would mean a silent fallback to the honest value.
         Opt::Derived(_) => unreachable!("derived deliveries are resolved in simulate"),
+        // The attacker captured the value the source wire carried and delivers it
+        // here. `simulate` resolves the source, so this arm is only a safety net.
+        Opt::Reflect(src) => wires
+            .iter()
+            .find(|w| w.slot_index == *src)
+            .map(|w| w.sent.clone())
+            .unwrap_or_else(|| honest.clone()),
     }
 }
 
@@ -5466,6 +5494,108 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
+    // The per-slot menu cannot deliver a value observed on one wire onto a
+    // different wire: `Replay` copies only the same slot from an earlier session.
+    // Protocols that echo a value back (reflections, unblinding) need exactly that,
+    // and usually a second wire changed in the same run — a challenge tampered so
+    // the peer answers differently, or the captured value offset before re-sending.
+    // So try every (target, source) pair alone, then each pair with one modifier on
+    // one other slot. The pass is exhaustive over that space and is counted
+    // separately in the bounds note.
+    let mut reflect_pairs = 0usize;
+    let mut reflect_pairs_cut = false;
+    let pending_agreement = |results: &[Option<Verdict>]| {
+        proto
+            .goals
+            .iter()
+            .enumerate()
+            .any(|(i, g)| results[i].is_none() && matches!(g.kind, GoalKind::Agreement { .. }))
+    };
+    if !settings.passive && pending_agreement(&results) {
+        'pairs: for target in 0..total_slots {
+            for source in 0..target {
+                for modifier in 0..=total_slots {
+                    if !pending_agreement(&results) {
+                        break 'pairs;
+                    }
+                    if reflect_pairs >= MAX_REFLECT_PAIRS {
+                        reflect_pairs_cut = true;
+                        break 'pairs;
+                    }
+                    // `modifier == total_slots` is the plain reflection; every other
+                    // value names one slot to change alongside it.
+                    let extra: Option<usize> = (modifier < total_slots).then_some(modifier);
+                    // The partner may be the source as well as any other wire: a
+                    // protocol that blinds a value and then reflects the saved copy
+                    // needs the source's delivery offset while the saved value stays
+                    // the one that was sent.
+                    let partners: &[Opt] = match extra {
+                        Some(slot) if slot == target => continue,
+                        Some(_) => &[Opt::Offset, Opt::Chosen, Opt::Identity],
+                        None => &[],
+                    };
+                    let rounds = if extra.is_some() { partners.len() } else { 1 };
+                    for round in 0..rounds {
+                        if !pending_agreement(&results) {
+                            break 'pairs;
+                        }
+                        if reflect_pairs >= MAX_REFLECT_PAIRS {
+                            reflect_pairs_cut = true;
+                            break 'pairs;
+                        }
+                        reflect_pairs += 1;
+                        let mut config = vec![Opt::Honest; total_slots];
+                        config[target] = Opt::Reflect(source);
+                        if let Some(slot) = extra {
+                            config[slot] = partners[round].clone();
+                        }
+                        let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
+                        else {
+                            continue;
+                        };
+                        for (i, g) in proto.goals.iter().enumerate() {
+                            if results[i].is_some() {
+                                continue;
+                            }
+                            let GoalKind::Agreement {
+                                verifier,
+                                peer,
+                                vars,
+                                injective,
+                            } = &g.kind
+                            else {
+                                continue;
+                            };
+                            let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
+                            if let Some(found) = check_agreement(
+                                &run,
+                                &verifier.name,
+                                &peer.name,
+                                &names,
+                                *injective,
+                            ) {
+                                results[i] = Some(match found {
+                                    Verdict::Attack {
+                                        summary,
+                                        trace,
+                                        derivation,
+                                    } => Verdict::Attack {
+                                        summary: format!(
+                                            "{summary}; the attacker delivered a value captured from another wire"
+                                        ),
+                                        trace,
+                                        derivation,
+                                    },
+                                    other => other,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // Secrecy is a span question rather than an acceptance condition, so it is
     // not solved for attacker terms the way forgeries are. Instead the search
     // tries delivering constants drawn from the protocol's own literals and a
@@ -5846,7 +5976,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             "the secrecy constant-delivery search hit its budget ({secrecy_cap} deliveries); unresolved secrecy goals are reported UNKNOWN rather than HOLDS"
         ));
     }
-    let menu_bounds = format!(
+    let mut menu_bounds = format!(
         "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}",
         settings.sessions,
         if settings.passive {
@@ -5866,6 +5996,12 @@ pub fn attack<R: RngCore + CryptoRng>(
             "(random sample)"
         }
     );
+    if reflect_pairs > 0 {
+        menu_bounds.push_str(&format!(
+            ", plus {reflect_pairs} cross-wire reflection(s){}",
+            if reflect_pairs_cut { " (capped)" } else { "" }
+        ));
+    }
     for (g, st) in proto.goals.iter().zip(&deriv_state) {
         match st {
             DerivState::BudgetCut(why) => notes.push(format!(
