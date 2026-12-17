@@ -6,11 +6,15 @@ the reference interpreter and which parts of `lang-subset-1` made that code
 awkward to write, as input to the precompile decision.
 
 Everything here is evidence over the four generated differential suites in
-`conformance/vectors/generated/` and over single-operation probes on one
-machine. That is **partial coverage of
-[`conformance-tiers.md`](conformance-tiers.md)**: it is neither tier A nor
-tier B completion, and §2.1 states exactly what is missing. Nothing here
-proves a library body, and no number here is a bound on a compiled backend.
+`conformance/vectors/generated/`, the opt-in tier A law suites (`--tier-a`),
+the opt-in pinned public hash suites (`--public`), and single-operation probes
+on one machine. That is **partial coverage of
+[`conformance-tiers.md`](conformance-tiers.md)**: `tier_b` is incomplete even
+when both opt-ins run, and `tier_a=complete` covers only the declared hash and
+group law obligations because signature schemes and Ed25519 subgroup rejection
+at decode are not implemented. §2.1 states exactly what is missing. Nothing
+here proves a library body, and no number here is a bound on a compiled
+backend.
 
 ## 1. What was built
 
@@ -46,18 +50,28 @@ Run on 2026-12-17 with `target/release/milkybar` (Apple M5 Pro, arm64, macOS
 concurrently). The runner prints the manifest hash
 (`569ab91f5849b8b553a722c4e58570973bcab662b4eaf2ae49760cc5b0b7ca56`), a
 library content hash, and an explicit coverage label (`coverage=partial
-tier_a=incomplete tier_b=incomplete`), so a result record cannot be mistaken
-for the tier A+B record of §4.1.
+tier_a=incomplete tier_b=incomplete` by default; `--tier-a` can make
+`tier_a=complete` while `tier_b` stays `incomplete`), so a default result
+record cannot be mistaken for the tier A+B record of §4.1.
 
 Non-vacuity was checked by flipping one expected value in each suite
 (`LANG_LIBS_TAMPER=<suite>#<index>`): the run reports exactly that vector as
 failed and exits 1. A library that always returned "invalid" fails the positive
 vectors; one that ignored canonicality fails the `ERR` vectors.
 
+The opt-in tier A run (`--tier-a`) on the same interpreter executed all nine
+declared law suites, 29 tests, with 0 mismatches, 0 aborts and 0 skipped in
+about 8.9 s wall clock, and printed `tier_a=complete tier_b=incomplete`. A
+tampered tier A vector (`tier_a_hash_determinism#0`) gave `obligations=8/9`,
+`tier_a=incomplete tier_a_status=failed`, exit 1; `--tier-a --negative`
+selected `tier_a_hash_determinism#0` by default and reported
+`negative-control=detected` with one named assertion mismatch and 11 of 12
+vectors passing.
+
 ### 2.1 What this run covers, and what it does not
 
-**Covered:** the four generated differential suites named above, every vector
-in them, and the libraries' own self-tests. Within those:
+**Covered by the default run:** the four generated differential suites named
+above, every vector in them, and the libraries' own self-tests. Within those:
 
 - Keccak-f[1600] permutations on the zero, all-ones and pattern states plus 61
   generated states; SHA3-256, Keccak-256 and SHAKE256 tested as distinct
@@ -77,35 +91,67 @@ in them, and the libraries' own self-tests. Within those:
 - Non-vacuity (one tampered expected value per suite must fail), counts,
   content hashes and the manifest hash in the printed record.
 
+**Covered with opt-in flags:**
+
+- `--public` runs every pinned public hash vector (2,114 vectors): NIST CAVP
+  SHA3-256 and SHAKE256 ShortMsg/LongMsg/VariableOut, the XKCP Keccak-f[1600]
+  examples, and the Keccak team `ShortMsgKAT_256`. Each suite line reports
+  executed, skipped and aborted distinctly, and without the flag every suite
+  is `status=skipped reason=not-requested` with its full declared count.
+- `--tier-a` runs nine declared tier A law suites with 29 tests:
+  `tier_a_hash_determinism` (12 tests; repeated SHA3-256, Keccak-256 and
+  SHAKE256 calls on boundary lengths and repeated Keccak-f on edge states with
+  exact independent expected values), commutativity, associativity and
+  `a(bP) = (ab)P` for secp256k1 and Ed25519, `(a+b)B` for Ed25519 including a
+  sum `>= L`, and `tier_a_ed_torsion_cofactor` (5 tests; `gcd(L, 8) = 1`,
+  order 2/4/8 torsion candidates, prime-order `q*decode(b) = identity`, and
+  `q*decode(b)` equal to the nonzero torsion component for mixed `P+T`). The
+  expected values come from an independent Python oracle in
+  `scripts/gen-lang-vectors.py` (hashlib, pure-Python Keccak-f[1600],
+  secp256k1 and Ed25519 arithmetic) with the recorded fixed seed
+  `milkybar-tier-a-laws-v1`; the library under test is not consulted. The
+  record is `tier_a=complete` only when all nine obligations executed every
+  materialized test with 0 mismatches, 0 aborts and 0 skipped; without the
+  flag it is `tier_a=incomplete tier_a_status=skipped`; `tier_b` stays
+  `incomplete`.
+- `--negative` (also with a `tier_a_...` target via `LANG_LIBS_NEGATIVE`)
+  requires exactly one named vector to fail an assertion, every other declared
+  vector to pass, no trap or resource abort anywhere in the suite, and a
+  non-zero exit. A resource abort on the selected vector is reported as not
+  detected, not as a detection.
+
 **Not covered — tier A obligations:**
 
-- Hash determinism (repeated calls on the same input agree) is not a declared
-  test.
-- Group associativity and the scalar-composition law `a(bP) = (ab)P` are not
-  tested; commutativity is only exercised incidentally by the vector pairs.
-- Ed25519 torsion/subgroup obligations for cofactor `h = 8`: `gcd(q,h)` and
-  `q*decode(b)` torsion-free checks are not run. Small-order points are
-  accepted by `decode` by design, and the strict verification policy that
-  consumes them is not implemented here.
-- Recorded seeds and a per-test resource profile are not printed (the seeds
-  live in the generated files' headers; fuel is printed per suite).
+- Ed25519 subgroup rejection at decode: the library accepts small-order and
+  mixed-order canonical encodings by declared policy and leaves subgroup
+  rejection to signature verification, which is not implemented. The torsion
+  suite checks candidate orders and `q*decode(b)` under that full-curve policy;
+  it does not assert non-subgroup rejection. A `prime_order_group` model needs
+  that rejection (or explicit subgroup checking) at the verification layer.
+- Signature library obligations (public-key derivation, deterministic or
+  seeded-randomized signatures, tamper corpus, domain separation): no
+  signature scheme is implemented here.
+- Per-test resource breakdown in the record line: raw interpreter output has
+  per-test fuel and allocated bytes; the record prints summed suite fuel and
+  the seed, not an individual profile for each test.
 
 **Not covered — tier B:**
 
-- All pinned public suites: NIST CAVP SHA3-256 and SHAKE256 ShortMsg/LongMsg,
-  the XKCP Keccak-f[1600] examples, the Keccak team `ShortMsgKAT_256`, the
-  Wycheproof ECDSA/ECDH suites, BIP-340 and RFC 8032 §7.1, and Wycheproof
-  Ed25519.
+- Without `--public`, all pinned public hash suites are skipped. Even with
+  `--public`, the curve and signature public suites are not run: Wycheproof
+  ECDSA/ECDH, BIP-340, RFC 8032 §7.1 and Wycheproof Ed25519.
 - The two signature generated suites (`secp256k1_sign.vec`,
   `ed25519_sign.vec`): no signature scheme is implemented, and this slice was
   scoped to field and group arithmetic.
-- Manifest re-verification: the runner prints the manifest hash but does not
-  re-hash every vector file; `scripts/check-conformance.sh` owns that check.
+- Manifest re-verification: the runner prints the manifest hash; the generator
+  checks each public source file against its per-file pin before parsing, but
+  the runner does not re-hash every committed file. `scripts/check-conformance.sh`
+  owns the full manifest check.
 
 Full tier B remains the project target for hashes and curves. Meeting it needs
 a signature implementation (or an explicit decision to scope signatures out)
-and adapters for the pinned public suites; this document does not attempt that
-and does not claim it.
+and adapters for the pinned curve/signature public suites; this document does
+not attempt that and does not claim it.
 
 ## 3. Per-operation cost
 

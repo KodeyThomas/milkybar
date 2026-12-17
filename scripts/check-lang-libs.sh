@@ -9,11 +9,16 @@
 #   4. with `--public`: the pinned public hash suites (NIST CAVP SHA3-256 and
 #      SHAKE256, Keccak ShortMsgKAT_256, XKCP Keccak-f[1600]) read in place
 #      from conformance/vectors/upstream/, concurrently with step 3
-#   5. with `--negative`: a tampered public suite must report exactly the
-#      tampered vector as an assertion mismatch, with every other vector
-#      passing and no trap or resource abort (harness non-vacuity control)
+#   5. with `--tier-a`: the tier A law suites from design/conformance-tiers.md
+#      Section 2 (hash determinism, group commutativity/associativity, scalar
+#      composition a(bP)=(ab)P for both curves, (a+b)B for Ed25519, Ed25519
+#      torsion/cofactor probes), generated from the independent Python oracle
+#      with the fixed seed milkybar-tier-a-laws-v1, concurrently with step 3
+#   6. with `--negative`: a tampered suite must report exactly the tampered
+#      vector as an assertion mismatch, with every other vector passing and no
+#      trap or resource abort (harness non-vacuity control)
 #
-# Usage: scripts/check-lang-libs.sh [--public] [--negative] [path-to-milkybar-binary]
+# Usage: scripts/check-lang-libs.sh [--public] [--tier-a] [--negative] [path-to-milkybar-binary]
 #
 # Environment:
 #   MILKYBAR_BIN             binary to use (default target/release/milkybar, then
@@ -25,10 +30,15 @@
 #                            bytes (default 2147483648; the largest NIST
 #                            long message charges 755 MB, peak RSS stays ~22 MiB)
 #   LANG_LIBS_PUBLIC=1       same as --public
+#   LANG_LIBS_TIER_A=1       same as --tier-a
 #   LANG_LIBS_TAMPER=S#I     pass `--tamper S#I` to the generator (non-vacuity
 #                            check; the run is then expected to FAIL). A public
-#                            suite target implies --public.
-#   LANG_LIBS_NEGATIVE       tamper target for --negative (default sha3_256_short#0)
+#                            suite target implies --public; a tier_a_... target
+#                            implies --tier-a.
+#   LANG_LIBS_NEGATIVE       tamper target for --negative (default
+#                            sha3_256_short#0, or tier_a_hash_determinism#0 when
+#                            --tier-a is set). Accepts a public hash suite or a
+#                            tier_a_... law suite.
 #
 # Fuel numbers are reference-interpreter fuel (a model-relative schedule), not VM gas.
 # Exit status is 1 on any mismatch, trap, OutOfGas, missing vector or tool failure.
@@ -38,14 +48,16 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 
 public=0
+tier_a=0
 negative=0
 positional=()
 for arg in "$@"; do
     case "$arg" in
         --public) public=1 ;;
+        --tier-a) tier_a=1 ;;
         --negative) negative=1 ;;
         --*)
-            echo "lang-libs: unknown option '$arg' (usage: $0 [--public] [--negative] [binary])" >&2
+            echo "lang-libs: unknown option '$arg' (usage: $0 [--public] [--tier-a] [--negative] [binary])" >&2
             exit 2
             ;;
         *) positional+=("$arg") ;;
@@ -53,6 +65,9 @@ for arg in "$@"; do
 done
 if [ "${LANG_LIBS_PUBLIC:-0}" != "0" ]; then
     public=1
+fi
+if [ "${LANG_LIBS_TIER_A:-0}" != "0" ]; then
+    tier_a=1
 fi
 
 bin=${MILKYBAR_BIN:-}
@@ -124,11 +139,44 @@ public_policy() {
     esac
 }
 
-# A tamper target in a public suite needs that suite generated and run.
+# Tier A law suites: one suite per declared obligation, each generated from
+# the independent Python oracle with a fixed seed. They are skipped unless
+# --tier-a is passed; counts must match scripts/gen-lang-vectors.py
+# TIER_A_SUITES.
+tier_a_seed=milkybar-tier-a-laws-v1
+tier_a_suites=(tier_a_hash_determinism tier_a_secp_commutativity tier_a_secp_associativity tier_a_secp_scalar_composition tier_a_ed_commutativity tier_a_ed_associativity tier_a_ed_scalar_composition tier_a_ed_scalar_add tier_a_ed_torsion_cofactor)
+expected_tier_a_count() {
+    case "$1" in
+        tier_a_hash_determinism) echo 12 ;;
+        tier_a_secp_commutativity) echo 2 ;;
+        tier_a_secp_associativity) echo 2 ;;
+        tier_a_secp_scalar_composition) echo 1 ;;
+        tier_a_ed_commutativity) echo 2 ;;
+        tier_a_ed_associativity) echo 2 ;;
+        tier_a_ed_scalar_composition) echo 1 ;;
+        tier_a_ed_scalar_add) echo 2 ;;
+        tier_a_ed_torsion_cofactor) echo 5 ;;
+        *) echo 0 ;;
+    esac
+}
+tier_a_policy() {
+    case "$1" in
+        tier_a_hash_determinism) echo "repeated-calls-exact-expected;len=0,1,135,136,137,271,272,273;perm-edge-states" ;;
+        tier_a_secp_*) echo "SEC1-canonical-strict-decode;canonical-scalar" ;;
+        tier_a_ed_torsion_cofactor) echo "full-curve-decode;gcd(q,h)=gcd(L,8)=1;h=8;q*decode-probe" ;;
+        tier_a_ed_*) echo "RFC8032-canonical-full-curve-decode;canonical-scalar" ;;
+        *) echo "none" ;;
+    esac
+}
+
+# A tamper target in a public or tier A suite needs that suite generated and run.
 if [ -n "${LANG_LIBS_TAMPER:-}" ]; then
     tamper_suite=${LANG_LIBS_TAMPER%%#*}
     if [ "$(expected_public_count "$tamper_suite")" -gt 0 ]; then
         public=1
+    fi
+    if [ "$(expected_tier_a_count "$tamper_suite")" -gt 0 ]; then
+        tier_a=1
     fi
 fi
 
@@ -220,6 +268,9 @@ gen_args=(--out "$out")
 if [ "$public" -eq 1 ]; then
     gen_args+=(--public)
 fi
+if [ "$tier_a" -eq 1 ]; then
+    gen_args+=(--tier-a)
+fi
 if [ -n "${LANG_LIBS_TAMPER:-}" ]; then
     gen_args+=(--tamper "$LANG_LIBS_TAMPER")
     echo "lang-libs: TAMPER ${LANG_LIBS_TAMPER} (a failure is expected)"
@@ -235,6 +286,12 @@ done
 if [ "$public" -eq 1 ]; then
     for s in "${public_suites[@]}"; do
         run_lang "$s" "$out/$s.mb" --fuel "$fuel" --mem "$public_mem" &
+        pids+=($!)
+    done
+fi
+if [ "$tier_a" -eq 1 ]; then
+    for s in "${tier_a_suites[@]}"; do
+        run_lang "$s" "$out/$s.mb" --fuel "$fuel" --mem "$mem" &
         pids+=($!)
     done
 fi
@@ -387,11 +444,99 @@ fi
 
 echo "lang-libs: public-hashes declared=$public_declared executed=$public_executed skipped=$public_skipped aborted=$public_aborted mismatched=$public_mismatches status=$public_status"
 
+# Tier A law suites. Executed, skipped and aborted are reported separately:
+# without --tier-a every obligation is skipped with its full declared count;
+# tier_a is complete only when every declared obligation executed every
+# materialized test with 0 mismatches, 0 aborts and 0 skipped.
+tier_a_declared=0
+tier_a_executed=0
+tier_a_skipped=0
+tier_a_aborted=0
+tier_a_mismatched=0
+tier_a_ok=0
+tier_a_failed=0
+tier_a_failed_list=""
+for s in "${tier_a_suites[@]}"; do
+    tier_a_declared=$((tier_a_declared + $(expected_tier_a_count "$s")))
+done
+
+if [ "$tier_a" -eq 0 ]; then
+    for s in "${tier_a_suites[@]}"; do
+        want=$(expected_tier_a_count "$s")
+        echo "lang-vectors-tier-a: $s status=skipped reason=not-requested declared=$want materialized=0 asserts=0 executed=0 mismatched=0 aborted=0 skipped=$want extra=0 seed=$tier_a_seed policy=$(tier_a_policy "$s")"
+        tier_a_skipped=$((tier_a_skipped + want))
+    done
+    tier_a_status=skipped
+else
+    for s in "${tier_a_suites[@]}"; do
+        f="$out/$s.out"
+        status=$(cat "$out/$s.status")
+        want=$(expected_tier_a_count "$s")
+        mat=$(materialized_of "$s")
+        asserts=$(asserts_of "$s")
+        seen=$(grep -c -E "^(ok: |FAIL )$s#[0-9]+ " "$f" || true)
+        passed=$(grep -c -E "^ok: $s#[0-9]+ " "$f" || true)
+        vm=$(grep -E "^FAIL $s#[0-9]+ " "$f" | grep -c 'assert failed' || true)
+        va=$(grep -E "^FAIL $s#[0-9]+ " "$f" | grep -vc 'assert failed' || true)
+        vfuel=$(awk -v s="$s" '$1 == "ok:" && $2 ~ ("^" s "#[0-9]+$") {
+            match($0, /\(fuel [0-9]+/); print substr($0, RSTART + 6, RLENGTH - 6)
+        }' "$f" | awk '{ t += $1 } END { printf "%d", t }')
+        missing=$((want - seen))
+        if [ "$missing" -lt 0 ]; then missing=0; fi
+        va=$((va + missing))
+        extra=$((seen - want))
+        if [ "$extra" -lt 0 ]; then extra=0; fi
+        read -r sm sa < <(classify "$f")
+        extra_m=$((sm - vm))
+        extra_a=$((sa - (va - missing)))
+        sstatus=ok
+        if [ "$status" -ne 0 ] || [ "$vm" -ne 0 ] || [ "$va" -ne 0 ] || [ "$mat" -ne "$want" ] || [ "$asserts" -lt "$want" ] || [ "$extra" -ne 0 ] || [ "$extra_m" -gt 0 ] || [ "$extra_a" -gt 0 ]; then
+            sstatus=failed
+            tier_a_failed=$((tier_a_failed + 1))
+            if [ "$tier_a_failed_list" = "" ]; then
+                tier_a_failed_list=$s
+            else
+                tier_a_failed_list=$tier_a_failed_list,$s
+            fi
+        else
+            tier_a_ok=$((tier_a_ok + 1))
+        fi
+        if [ "$status" -ne 0 ] && [ "$seen" -eq 0 ]; then
+            echo "lang-libs: tier-a suite $s exited $status without vector results:"
+            sed 's/^/    /' "$f" | head -20
+        fi
+        echo "lang-vectors-tier-a: $s status=$sstatus declared=$want materialized=$mat asserts=$asserts executed=$passed mismatched=$vm aborted=$va skipped=0 extra=$extra seed=$tier_a_seed policy=$(tier_a_policy "$s") fuel=$vfuel"
+        if [ "$extra_m" -gt 0 ] || [ "$extra_a" -gt 0 ]; then
+            echo "lang-libs: $s: library self-test failures inside suite file: mismatched=$extra_m aborted=$extra_a"
+        fi
+        grep -E "^FAIL " "$f" | head -10 | sed 's/^/    /' || true
+        tier_a_executed=$((tier_a_executed + passed))
+        tier_a_mismatched=$((tier_a_mismatched + vm + extra_m))
+        tier_a_aborted=$((tier_a_aborted + va + extra_a))
+    done
+    tier_a_status=complete
+    if [ "$tier_a_failed" -ne 0 ] || [ "$tier_a_ok" -ne "${#tier_a_suites[@]}" ] || [ "$tier_a_executed" -ne "$tier_a_declared" ] || [ "$tier_a_skipped" -ne 0 ] || [ "$tier_a_aborted" -ne 0 ] || [ "$tier_a_mismatched" -ne 0 ]; then
+        tier_a_status=failed
+    fi
+fi
+if [ "$tier_a_status" = "complete" ]; then
+    tier_a_record=complete
+else
+    tier_a_record=incomplete
+fi
+echo "lang-libs: tier-a declared=$tier_a_declared executed=$tier_a_executed skipped=$tier_a_skipped aborted=$tier_a_aborted mismatched=$tier_a_mismatched obligations=$tier_a_ok/${#tier_a_suites[@]} status=$tier_a_status seed=$tier_a_seed"
+
 # Harness negative control: one tampered public vector must be reported as
 # exactly that vector failing, with every other vector still passing.
 negative_status=not-run
 if [ "$negative" -eq 1 ]; then
-    target=${LANG_LIBS_NEGATIVE:-sha3_256_short#0}
+    if [ -n "${LANG_LIBS_NEGATIVE:-}" ]; then
+        target=$LANG_LIBS_NEGATIVE
+    elif [ "$tier_a" -eq 1 ]; then
+        target=tier_a_hash_determinism#0
+    else
+        target=sha3_256_short#0
+    fi
     case "$target" in
         *#*) ;;
         *)
@@ -402,8 +547,13 @@ if [ "$negative" -eq 1 ]; then
     nsuite=${target%%#*}
     nindex=${target##*#}
     ndeclared=$(expected_public_count "$nsuite")
+    nmem="$public_mem"
     if [ "$ndeclared" -eq 0 ]; then
-        echo "lang-libs: negative control suite '$nsuite' is not a public hash suite" >&2
+        ndeclared=$(expected_tier_a_count "$nsuite")
+        nmem="$mem"
+    fi
+    if [ "$ndeclared" -eq 0 ]; then
+        echo "lang-libs: negative control suite '$nsuite' is not a public hash suite or tier-a law suite" >&2
         exit 2
     fi
     ndir="$out/negative"
@@ -411,7 +561,7 @@ if [ "$negative" -eq 1 ]; then
     mkdir -p "$ndir"
     if python3 scripts/gen-lang-vectors.py --out "$ndir" --suite "$nsuite" --tamper "$target" >"$ndir/gen.log" 2>&1; then
         nstatus=0
-        "$bin" lang run "$ndir/$nsuite.mb" --fuel "$fuel" --mem "$public_mem" >"$ndir/run.out" 2>&1 || nstatus=$?
+        "$bin" lang run "$ndir/$nsuite.mb" --fuel "$fuel" --mem "$nmem" >"$ndir/run.out" 2>&1 || nstatus=$?
         nok=$(grep -c -E "^ok: $nsuite#[0-9]+ " "$ndir/run.out" || true)
         # The selected vector must fail an assertion. A trap, resource abort or
         # missing result line is not a detection, even when it names the vector.
@@ -442,18 +592,28 @@ library_sha=$(cat lib/lang/keccak.mb lib/lang/secp256k1.mb lib/lang/ed25519.mb |
 echo "lang-libs: suites=${#suites[@]} vectors=$total_vectors mismatches=$mismatches aborted=$aborted"
 # Coverage label: this run exercises the four generated differential suites and
 # the libraries' self-tests. With --public it also exercises every pinned public
-# hash vector; curves, signature suites and the tier A law obligations are still
-# not run, so this is not tier A or tier B completion (design/conformance-tiers.md).
-echo "lang-libs: record coverage=partial tier_a=incomplete tier_b=incomplete suites=generated-vector-suites manifest_sha256=$manifest_sha library_hash=$library_sha vectors=$total_vectors mismatches=$mismatches aborted=$aborted public_hash_vectors=$public_status public_vectors=$public_executed public_skipped=$public_skipped public_mismatches=$public_mismatches public_aborted=$public_aborted"
+# hash vector. With --tier-a it also executes the declared tier A law suites;
+# tier_a is complete only when every one of those ran with 0 mismatches,
+# 0 aborts and 0 skipped. Signature suites and tier B curve/signature public
+# suites are still not run, so tier_b stays incomplete and this is not a full
+# tier A+B gate (design/conformance-tiers.md).
+echo "lang-libs: record coverage=partial tier_a=$tier_a_record tier_b=incomplete tier_a_status=$tier_a_status tier_a_declared=$tier_a_declared tier_a_executed=$tier_a_executed tier_a_skipped=$tier_a_skipped tier_a_aborted=$tier_a_aborted tier_a_mismatched=$tier_a_mismatched tier_a_obligations=$tier_a_ok/${#tier_a_suites[@]} tier_a_seed=$tier_a_seed suites=generated-vector-suites manifest_sha256=$manifest_sha library_hash=$library_sha vectors=$total_vectors mismatches=$mismatches aborted=$aborted public_hash_vectors=$public_status public_vectors=$public_executed public_skipped=$public_skipped public_mismatches=$public_mismatches public_aborted=$public_aborted"
 if [ "$public" -eq 1 ]; then
     notrun_public="wycheproof-ecdsa,wycheproof-ecdh,bip340,rfc8032-ed25519,wycheproof-ed25519"
 else
     notrun_public="nist-cavp-sha3-256,nist-cavp-shake256,xkcp-keccak-f,keccak-shortmsgkat-256,wycheproof-ecdsa,wycheproof-ecdh,bip340,rfc8032-ed25519,wycheproof-ed25519"
 fi
 echo "lang-libs: not-run tier_b-public-suites=$notrun_public"
-echo "lang-libs: not-run tier_b-signature-suites=secp256k1_sign,ed25519_sign tier_a-laws=hash-determinism,group-associativity,scalar-composition-a(bP)=(ab)P,ed25519-torsion-q*decode(b)-and-gcd(q,h)"
+echo "lang-libs: not-run tier_b-signature-suites=secp256k1_sign,ed25519_sign"
+if [ "$tier_a_status" = "complete" ]; then
+    echo "lang-libs: not-run tier_a-laws=none"
+elif [ "$tier_a_status" = "skipped" ]; then
+    echo "lang-libs: not-run tier_a-laws=hash-determinism,secp256k1-commutativity,secp256k1-associativity,secp256k1-scalar-composition,ed25519-commutativity,ed25519-associativity,ed25519-scalar-composition,ed25519-scalar-add,ed25519-torsion-cofactor reason=not-requested"
+else
+    echo "lang-libs: tier-a-failed obligations=$tier_a_failed_list"
+fi
 echo "lang-libs: negative-control=$negative_status wall-clock ${wall}s (fuel/mem per test: $fuel / $mem B; public suites: $fuel / $public_mem B)"
 
-if [ "$mismatches" -ne 0 ] || [ "$aborted" -ne 0 ] || [ "$tool_failures" -ne 0 ] || [ "$public_mismatches" -ne 0 ] || [ "$public_aborted" -ne 0 ] || [ "$public_tool_failures" -ne 0 ]; then
+if [ "$mismatches" -ne 0 ] || [ "$aborted" -ne 0 ] || [ "$tool_failures" -ne 0 ] || [ "$public_mismatches" -ne 0 ] || [ "$public_aborted" -ne 0 ] || [ "$public_tool_failures" -ne 0 ] || [ "$tier_a_status" = "failed" ]; then
     exit 1
 fi
