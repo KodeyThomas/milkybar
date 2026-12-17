@@ -3,6 +3,9 @@
 //! Usage:
 //!   cargo run --release --bin bench -- bench [--out results] [--fast]
 //!   cargo run --release --bin bench -- diff  [--out results] [--programs N] [--inputs K] [--start I]
+//!   cargo run --release --bin bench -- fair [--out results]
+//!   cargo run --release --bin bench -- fairdiff [--out results] [--programs N] [--inputs K] [--start I]
+//!   cargo run --release --bin bench -- cand [--out results]
 //!
 //! All timing is host wall-clock in a release build, with one calibration call,
 //! warmup samples, repeated samples, and median/min/max reported. Slow tiers
@@ -357,6 +360,14 @@ fn main() {
         "edge" => {
             fs::create_dir_all(&out_dir).ok();
             run_edge_cmd(&out_dir)
+        }
+        "fair" => compile_spike::fair::run_fair_bench(&out_dir),
+        "cand" => compile_spike::precompile_study::run_study_bench(&out_dir),
+        "fairdiff" => {
+            let programs: u64 = get_opt("--programs").and_then(|s| s.parse().ok()).unwrap_or(128);
+            let inputs: usize = get_opt("--inputs").and_then(|s| s.parse().ok()).unwrap_or(5);
+            let start: u64 = get_opt("--start").and_then(|s| s.parse().ok()).unwrap_or(0);
+            compile_spike::fair::run_fair_diff_cmd(&out_dir, programs, inputs, start)
         }
         other => Err(format!("unknown subcommand {other}; use bench|diff|s3|edge")),
     };

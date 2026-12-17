@@ -1,0 +1,762 @@
+check,candidate,workload,ok,detail
+validates_default_and_researcher_profiles,base_opt_stack,W1_perm,true,"fair S2b_opt, no precompiles/candidates"
+workload_gas_on_matches_native,base_opt_stack,W1_perm,true,gas=3705317 steps=663046 peak_stack=0
+validates_default_and_researcher_profiles,base_opt_stack,W2_modmul,true,"fair S2b_opt, no precompiles/candidates"
+workload_gas_on_matches_native,base_opt_stack,W2_modmul,true,gas=331458 steps=57008 peak_stack=0
+validates_default_and_researcher_profiles,base_opt_stack,W2_scalarmult,true,"fair S2b_opt, no precompiles/candidates"
+workload_gas_on_matches_native,base_opt_stack,W2_scalarmult,true,gas=91964847 steps=15823071 peak_stack=0
+validates_default_and_researcher_profiles,base_opt_stack,W3_chain,true,"fair S2b_opt, no precompiles/candidates"
+workload_gas_on_matches_native,base_opt_stack,W3_chain,true,gas=75044810 steps=13431027 peak_stack=0
+validates_default_and_researcher_profiles,L64_ALU,W1_perm,true,study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+workload_gas_on_matches_native,L64_ALU,W1_perm,true,gas=3516317 steps=625966 peak_stack=0
+validates_default_and_researcher_profiles,L64_ALU,W2_modmul,true,study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+workload_gas_on_matches_native,L64_ALU,W2_modmul,true,gas=331458 steps=57008 peak_stack=0
+validates_default_and_researcher_profiles,L64_ALU,W2_scalarmult,true,study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+workload_gas_on_matches_native,L64_ALU,W2_scalarmult,true,gas=91964847 steps=15823071 peak_stack=0
+validates_default_and_researcher_profiles,L64_ALU,W3_chain,true,study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+workload_gas_on_matches_native,L64_ALU,W3_chain,true,gas=71264810 steps=12689527 peak_stack=0
+validates_default_and_researcher_profiles,LANE_VEC,W1_perm,true,w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+workload_gas_on_matches_native,LANE_VEC,W1_perm,true,gas=169721 steps=24226 peak_stack=0
+validates_default_and_researcher_profiles,LANE_VEC,W2_modmul,true,no lane-vector opportunity in W2 program; fair base
+workload_gas_on_matches_native,LANE_VEC,W2_modmul,true,gas=331458 steps=57008 peak_stack=0
+validates_default_and_researcher_profiles,LANE_VEC,W2_scalarmult,true,no lane-vector opportunity in W2 program; fair base
+workload_gas_on_matches_native,LANE_VEC,W2_scalarmult,true,gas=91964847 steps=15823071 peak_stack=0
+validates_default_and_researcher_profiles,LANE_VEC,W3_chain,true,w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+workload_gas_on_matches_native,LANE_VEC,W3_chain,true,gas=4317101 steps=654627 peak_stack=0
+validates_default_and_researcher_profiles,LIMB32_ADDSUB,W1_perm,true,no limb32 opportunity in this program; fair base
+workload_gas_on_matches_native,LIMB32_ADDSUB,W1_perm,true,gas=3705317 steps=663046 peak_stack=0
+validates_default_and_researcher_profiles,LIMB32_ADDSUB,W2_modmul,true,w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+workload_gas_on_matches_native,LIMB32_ADDSUB,W2_modmul,true,gas=319941 steps=54993 peak_stack=0
+validates_default_and_researcher_profiles,LIMB32_ADDSUB,W2_scalarmult,true,w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+workload_gas_on_matches_native,LIMB32_ADDSUB,W2_scalarmult,true,gas=82566779 steps=14181444 peak_stack=0
+validates_default_and_researcher_profiles,LIMB32_ADDSUB,W3_chain,true,no limb32 opportunity in this program; fair base
+workload_gas_on_matches_native,LIMB32_ADDSUB,W3_chain,true,gas=75044810 steps=13431027 peak_stack=0
+validates_default_and_researcher_profiles,MUL64_128,W1_perm,true,no 64x64 products in this program; fair base
+workload_gas_on_matches_native,MUL64_128,W1_perm,true,gas=3705317 steps=663046 peak_stack=0
+validates_default_and_researcher_profiles,MUL64_128,W2_modmul,true,w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+workload_gas_on_matches_native,MUL64_128,W2_modmul,true,gas=327192 steps=57008 peak_stack=0
+validates_default_and_researcher_profiles,MUL64_128,W2_scalarmult,true,w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+workload_gas_on_matches_native,MUL64_128,W2_scalarmult,true,gas=90860607 steps=15823071 peak_stack=0
+validates_default_and_researcher_profiles,MUL64_128,W3_chain,true,no 64x64 products in this program; fair base
+workload_gas_on_matches_native,MUL64_128,W3_chain,true,gas=75044810 steps=13431027 peak_stack=0
+validates_default_and_researcher_profiles,WIDE_MULMOD_OPCODE,W1_perm,true,no fp_mul in this program; fair base
+workload_gas_on_matches_native,WIDE_MULMOD_OPCODE,W1_perm,true,gas=3705317 steps=663046 peak_stack=0
+validates_default_and_researcher_profiles,WIDE_MULMOD_OPCODE,W2_modmul,true,compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+workload_gas_on_matches_native,WIDE_MULMOD_OPCODE,W2_modmul,true,gas=4453 steps=683 peak_stack=0
+validates_default_and_researcher_profiles,WIDE_MULMOD_OPCODE,W2_scalarmult,true,compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+workload_gas_on_matches_native,WIDE_MULMOD_OPCODE,W2_scalarmult,true,gas=13682193 steps=2406909 peak_stack=0
+validates_default_and_researcher_profiles,WIDE_MULMOD_OPCODE,W3_chain,true,no fp_mul in this program; fair base
+workload_gas_on_matches_native,WIDE_MULMOD_OPCODE,W3_chain,true,gas=75044810 steps=13431027 peak_stack=0
+validates_default_and_researcher_profiles,MEMCOPY,W1_perm,true,compiler copy_mem lowering to bulk byte MEMCOPY candidate
+workload_gas_on_matches_native,MEMCOPY,W1_perm,true,gas=3699575 steps=662034 peak_stack=0
+validates_default_and_researcher_profiles,MEMCOPY,W2_modmul,true,compiler copy_mem lowering to bulk byte MEMCOPY candidate
+workload_gas_on_matches_native,MEMCOPY,W2_modmul,true,gas=323502 steps=55784 peak_stack=0
+validates_default_and_researcher_profiles,MEMCOPY,W2_scalarmult,true,compiler copy_mem lowering to bulk byte MEMCOPY candidate
+workload_gas_on_matches_native,MEMCOPY,W2_scalarmult,true,gas=88544611 steps=15296879 peak_stack=0
+validates_default_and_researcher_profiles,MEMCOPY,W3_chain,true,compiler copy_mem lowering to bulk byte MEMCOPY candidate
+workload_gas_on_matches_native,MEMCOPY,W3_chain,true,gas=74919350 steps=13409819 peak_stack=0
+validates_default_and_researcher_profiles,COMBO_LANEVEC_MULMOD,W1_perm,true,w1_vec lane-array candidate
+workload_gas_on_matches_native,COMBO_LANEVEC_MULMOD,W1_perm,true,gas=169721 steps=24226 peak_stack=0
+validates_default_and_researcher_profiles,COMBO_LANEVEC_MULMOD,W2_modmul,true,fp_mul -> OP_MULMOD; lane-vector not used by W2
+workload_gas_on_matches_native,COMBO_LANEVEC_MULMOD,W2_modmul,true,gas=4453 steps=683 peak_stack=0
+validates_default_and_researcher_profiles,COMBO_LANEVEC_MULMOD,W2_scalarmult,true,fp_mul -> OP_MULMOD; lane-vector not used by W2
+workload_gas_on_matches_native,COMBO_LANEVEC_MULMOD,W2_scalarmult,true,gas=13682193 steps=2406909 peak_stack=0
+validates_default_and_researcher_profiles,COMBO_LANEVEC_MULMOD,W3_chain,true,w3_vec lane-array candidate
+workload_gas_on_matches_native,COMBO_LANEVEC_MULMOD,W3_chain,true,gas=4317101 steps=654627 peak_stack=0
+validates_default_and_researcher_profiles,COMBO_ALL_LOWLEVEL,W1_perm,true,w1_vec + L64 lowering + bulk MEMCOPY
+workload_gas_on_matches_native,COMBO_ALL_LOWLEVEL,W1_perm,true,gas=163979 steps=23334 peak_stack=0
+validates_default_and_researcher_profiles,COMBO_ALL_LOWLEVEL,W2_modmul,true,w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+workload_gas_on_matches_native,COMBO_ALL_LOWLEVEL,W2_modmul,true,gas=1950 steps=299 peak_stack=0
+validates_default_and_researcher_profiles,COMBO_ALL_LOWLEVEL,W2_scalarmult,true,w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+workload_gas_on_matches_native,COMBO_ALL_LOWLEVEL,W2_scalarmult,true,gas=2051499 steps=422978 peak_stack=0
+validates_default_and_researcher_profiles,COMBO_ALL_LOWLEVEL,W3_chain,true,w3_vec + L64 lowering + bulk MEMCOPY
+workload_gas_on_matches_native,COMBO_ALL_LOWLEVEL,W3_chain,true,gas=4191641 steps=635919 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_KECCAK_F1600,W1_perm,true,"evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+workload_gas_on_matches_native,UPPER_KECCAK_F1600,W1_perm,true,gas=6922 steps=926 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_KECCAK_F1600,W2_modmul,true,no keccak in W2; fair base
+workload_gas_on_matches_native,UPPER_KECCAK_F1600,W2_modmul,true,gas=331458 steps=57008 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_KECCAK_F1600,W2_scalarmult,true,no keccak in W2; fair base
+workload_gas_on_matches_native,UPPER_KECCAK_F1600,W2_scalarmult,true,gas=91964847 steps=15823071 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_KECCAK_F1600,W3_chain,true,"evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+workload_gas_on_matches_native,UPPER_KECCAK_F1600,W3_chain,true,gas=1076910 steps=188627 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_SECP256K1_MULMOD,W1_perm,true,no secp mulmod in this program; fair base
+workload_gas_on_matches_native,UPPER_SECP256K1_MULMOD,W1_perm,true,gas=3705317 steps=663046 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_SECP256K1_MULMOD,W2_modmul,true,"evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+workload_gas_on_matches_native,UPPER_SECP256K1_MULMOD,W2_modmul,true,gas=4943 steps=673 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_SECP256K1_MULMOD,W2_scalarmult,true,"evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+workload_gas_on_matches_native,UPPER_SECP256K1_MULMOD,W2_scalarmult,true,gas=13807339 steps=2404355 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_SECP256K1_MULMOD,W3_chain,true,no secp mulmod in this program; fair base
+workload_gas_on_matches_native,UPPER_SECP256K1_MULMOD,W3_chain,true,gas=75044810 steps=13431027 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_ALG_COMBO,W1_perm,true,evidence KECCAK_F precompile
+workload_gas_on_matches_native,UPPER_ALG_COMBO,W1_perm,true,gas=6922 steps=926 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_ALG_COMBO,W2_modmul,true,evidence SECP256K1_MULMOD precompile
+workload_gas_on_matches_native,UPPER_ALG_COMBO,W2_modmul,true,gas=4943 steps=673 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_ALG_COMBO,W2_scalarmult,true,evidence SECP256K1_MULMOD precompile
+workload_gas_on_matches_native,UPPER_ALG_COMBO,W2_scalarmult,true,gas=13807339 steps=2404355 peak_stack=0
+validates_default_and_researcher_profiles,UPPER_ALG_COMBO,W3_chain,true,evidence KECCAK_F precompile
+workload_gas_on_matches_native,UPPER_ALG_COMBO,W3_chain,true,gas=1076910 steps=188627 peak_stack=0
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=0; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=0; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=1; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=1; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=2; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=2; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=3; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=3; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=4; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=4; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=5; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=5; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=6; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=6; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=7; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=7; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=8; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=8; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=9; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=9; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=10; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=10; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,L64_ALU,W1_perm random n=1,true,case=11; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w3_chain_matches_native,L64_ALU,W3_chain random n=2,true,case=11; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=0; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=0; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=1; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=1; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=2; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=2; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=3; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=3; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=4; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=4; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=5; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=5; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=6; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=6; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=7; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=7; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=8; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=8; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=9; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=9; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=10; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=10; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,LANE_VEC,W1_perm random n=1,true,case=11; module=w1_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w3_chain_matches_native,LANE_VEC,W3_chain random n=2,true,case=11; module=w3_vec source: lane-array VXOR/VANDN/VROTL/VPERM
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=0; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=0; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=1; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=1; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=2; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=2; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=3; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=3; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=4; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=4; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=5; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=5; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=6; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=6; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=7; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=7; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=8; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=8; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=9; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=9; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=10; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=10; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,MEMCOPY,W1_perm random n=1,true,case=11; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w3_chain_matches_native,MEMCOPY,W3_chain random n=2,true,case=11; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=0; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=0; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=1; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=1; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=2; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=2; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=3; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=3; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=4; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=4; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=5; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=5; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=6; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=6; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=7; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=7; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=8; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=8; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=9; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=9; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=10; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=10; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_LANEVEC_MULMOD,W1_perm random n=1,true,case=11; module=w1_vec lane-array candidate
+random_w3_chain_matches_native,COMBO_LANEVEC_MULMOD,W3_chain random n=2,true,case=11; module=w3_vec lane-array candidate
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=0; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=0; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=1; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=1; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=2; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=2; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=3; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=3; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=4; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=4; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=5; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=5; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=6; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=6; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=7; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=7; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=8; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=8; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=9; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=9; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=10; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=10; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,COMBO_ALL_LOWLEVEL,W1_perm random n=1,true,case=11; module=w1_vec + L64 lowering + bulk MEMCOPY
+random_w3_chain_matches_native,COMBO_ALL_LOWLEVEL,W3_chain random n=2,true,case=11; module=w3_vec + L64 lowering + bulk MEMCOPY
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=0; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=0; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=1; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=1; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=2; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=2; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=3; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=3; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=4; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=4; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=5; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=5; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=6; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=6; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=7; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=7; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=8; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=8; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=9; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=9; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=10; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=10; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_KECCAK_F1600,W1_perm random n=1,true,"case=11; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w3_chain_matches_native,UPPER_KECCAK_F1600,W3_chain random n=2,true,"case=11; module=evidence OP_PRECOMPILE_KECCAK_F (gas 200, algorithm upper bound)"
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=0; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=0; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=1; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=1; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=2; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=2; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=3; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=3; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=4; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=4; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=5; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=5; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=6; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=6; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=7; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=7; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=8; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=8; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=9; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=9; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=10; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=10; module=evidence KECCAK_F precompile
+random_w1_perm_matches_native,UPPER_ALG_COMBO,W1_perm random n=1,true,case=11; module=evidence KECCAK_F precompile
+random_w3_chain_matches_native,UPPER_ALG_COMBO,W3_chain random n=2,true,case=11; module=evidence KECCAK_F precompile
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=0,true,a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=0,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=0,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=1,true,a=0000000000000000000000000000000000000000000000000000000000000001 b=4120e8bee511063218a20b24b0a7d6c92cadb56306ca51c082cfcb979c131077; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=1,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=1,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=2,true,a=0000000000000000000000000000000000000000000000000000000000000002 b=8581a45d8460c31bc02df433c2018d69a5ed697bce2845f03ba91295eb472ec8; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=2,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=2,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=3,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=cd7a572fddfa4fb067b33942f7310d58b79d21db30d9e7557953f9672f77ea73; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=3,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=3,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=4,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=037d4da405631cdd45c92e805943ae9dec0a094f916f38bedc04f497b068c096; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=4,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=4,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=5,true,a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=5,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=5,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=6,true,a=cd7a572fddfa4fb067b33942f7310d58b79d21db30d9e7557953f9672f77ea73 b=665f5dcc6d743b3a5b41e47207755c4a1644854058440993eeb51a674f791eda; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=6,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=6,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=7,true,a=80a46e59353f2451a1c491f222eb1256b3f222d3b2323c6b01e29d113c128841 b=111c07465685d66a358f82af9946f8de595b8f81b84129136ff2af0dc5234c94; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=7,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=7,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=8,true,a=342e186afafabadff95de496f41b1a22fb054ffda685f2592712fea4acff90c5 b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=8,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=8,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=9,true,a=665f5dcc6d743b3a5b41e47207755c4a1644854058440993eeb51a674f791eda b=de5aa056c88575fd9f566475a3fd227105faf294deedb77a150ce03a76928d20; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=9,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=9,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=10,true,a=4120e8bee511063218a20b24b0a7d6c92cadb56306ca51c082cfcb979c131077 b=0000000000000000000000000000000000000000000000000000000000000001; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=10,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=10,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=11,true,a=68460e3c136f5516d796b6bb3c37ba0f5122095d0a4f205dba9bbfa2015146ef b=342e186afafabadff95de496f41b1a22fb054ffda685f2592712fea4acff90c5; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=11,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=11,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=12,true,a=de5aa056c88575fd9f566475a3fd227105faf294deedb77a150ce03a76928d20 b=70c051f7eb7640f62e10b7d9fdf279aa402b66a716f4652ddee603aa66d2e8bb; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=12,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=12,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=13,true,a=037d4da405631cdd45c92e805943ae9dec0a094f916f38bedc04f497b068c096 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=13,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=13,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=14,true,a=707b7f05b1e213a24f6483e5cd48b28032958edd0da77a69ffdff543f5e25e3f b=68460e3c136f5516d796b6bb3c37ba0f5122095d0a4f205dba9bbfa2015146ef; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=14,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=14,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=15,true,a=70c051f7eb7640f62e10b7d9fdf279aa402b66a716f4652ddee603aa66d2e8bb b=0000000000000000000000000000000000000000000000000000000000000000; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=15,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=15,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=16,true,a=111c07465685d66a358f82af9946f8de595b8f81b84129136ff2af0dc5234c94 b=80a46e59353f2451a1c491f222eb1256b3f222d3b2323c6b01e29d113c128841; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=16,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=16,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,L64_ALU,fp_mul case=17,true,a=8581a45d8460c31bc02df433c2018d69a5ed697bce2845f03ba91295eb472ec8 b=707b7f05b1e213a24f6483e5cd48b28032958edd0da77a69ffdff543f5e25e3f; module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_add_matches_native,L64_ALU,fp_add case=17,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_sub_matches_native,L64_ALU,fp_sub case=17,true,module=study lowering of u64 rotate/xor/and-not to width-64 candidate opcodes
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=0,true,a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=0,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=0,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=1,true,a=0000000000000000000000000000000000000000000000000000000000000001 b=33b2466de894d8dc17a815761e06c67ac333f5d1642384d86624d27c0e865e81; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=1,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=1,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=2,true,a=0000000000000000000000000000000000000000000000000000000000000002 b=312e245c998eb434e01811d76fdb4311fbbc15ba7d5de0bb1eb1f6d6f361ff28; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=2,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=2,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=3,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=7ff594a7250d652db1484b7bb35f931d1e227f23023c6a37b7d32135fac21055; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=3,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=3,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=4,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=d006bc3463cfb45c7146abcba1da76a6e704bb91300c9b67b5340cfee5ac8c66; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=4,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=4,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=5,true,a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=5,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=5,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=6,true,a=7ff594a7250d652db1484b7bb35f931d1e227f23023c6a37b7d32135fac21055 b=b660b52b22671e96637739a50ac40f7bc241fc4356fa70639faf5bd436f834fd; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=6,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=6,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=7,true,a=a82e512fe3b2d5848b854bd35daa6d4997c6c30f18315c77874f2aa2a467b64e b=9997d30ee6f7ea5ad572507a49ead25e2faa419dc190c5962466c904b9cddd3e; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=7,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=7,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=8,true,a=03039713db11dfaceddfedb7cf1923f074073ecdc83cf87d7d3b3e412655a64d b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=8,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=8,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=9,true,a=b660b52b22671e96637739a50ac40f7bc241fc4356fa70639faf5bd436f834fd b=3146cfb996771553c8fa98e234e31b95a84b30f4fa98975a0886c84a64ca14a3; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=9,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=9,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=10,true,a=33b2466de894d8dc17a815761e06c67ac333f5d1642384d86624d27c0e865e81 b=0000000000000000000000000000000000000000000000000000000000000001; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=10,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=10,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=11,true,a=223c07ac2edc2762494ee3e5da44c221ef5c5c9879e482dd36f8c7d232cb19a1 b=03039713db11dfaceddfedb7cf1923f074073ecdc83cf87d7d3b3e412655a64d; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=11,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=11,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=12,true,a=3146cfb996771553c8fa98e234e31b95a84b30f4fa98975a0886c84a64ca14a3 b=82932770ac45a0303d696b6621fa446e67acdb9945a6a0d86fda1ca1fbdb82a4; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=12,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=12,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=13,true,a=d006bc3463cfb45c7146abcba1da76a6e704bb91300c9b67b5340cfee5ac8c66 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=13,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=13,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=14,true,a=4cce9b1209e30ecf68b59bf8d297ace148d83890e49313360b2f81340b173c4c b=223c07ac2edc2762494ee3e5da44c221ef5c5c9879e482dd36f8c7d232cb19a1; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=14,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=14,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=15,true,a=82932770ac45a0303d696b6621fa446e67acdb9945a6a0d86fda1ca1fbdb82a4 b=0000000000000000000000000000000000000000000000000000000000000000; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=15,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=15,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=16,true,a=9997d30ee6f7ea5ad572507a49ead25e2faa419dc190c5962466c904b9cddd3e b=a82e512fe3b2d5848b854bd35daa6d4997c6c30f18315c77874f2aa2a467b64e; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=16,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=16,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,LIMB32_ADDSUB,fp_mul case=17,true,a=312e245c998eb434e01811d76fdb4311fbbc15ba7d5de0bb1eb1f6d6f361ff28 b=4cce9b1209e30ecf68b59bf8d297ace148d83890e49313360b2f81340b173c4c; module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_add_matches_native,LIMB32_ADDSUB,fp_add case=17,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_sub_matches_native,LIMB32_ADDSUB,fp_sub case=17,true,module=w2_limb source: ADD32C/SUB32B on fp_add/fp_sub/sub_p/add_p
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=0,true,a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=0,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=0,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=1,true,a=0000000000000000000000000000000000000000000000000000000000000001 b=d1f6afeac43f938d385c916ff33910ce273abbf96dcc16d41d14b3320d2cbb44; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=1,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=1,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=2,true,a=0000000000000000000000000000000000000000000000000000000000000002 b=0fd222b11662d255bbd5c8c4670b4a50a69c7b261c7c4c3ef57d6e62e6f0c5a9; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=2,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=2,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=3,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=8d845d66e26847a995d4c7a653326cbfdb7d6ee2699e1385abe367ca2466ef14; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=3,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=3,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=4,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=34ee63ebd9d6a7a4030424ad4c3bf00d43af16612ab444e89e055858769b70f9; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=4,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=4,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=5,true,a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=5,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=5,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=6,true,a=8d845d66e26847a995d4c7a653326cbfdb7d6ee2699e1385abe367ca2466ef14 b=21161bb38ff987bcdf28501ca48ac31aa1b6ef85735aeddeeb0337f154963a84; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=6,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=6,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=7,true,a=e4189c14172c4116d02ac1d542a733733f49c823c78cb1013ff162c42e9ccc5c b=acde5d9218080e0eeae0091c7171688d67c5418e9f068a1ab8b8b6b7d99b6925; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=7,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=7,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=8,true,a=c8e779b7abd038078abbb4ee2edfc0afda68f309a129838e7b52f97ce42d282c b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=8,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=8,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=9,true,a=21161bb38ff987bcdf28501ca48ac31aa1b6ef85735aeddeeb0337f154963a84 b=4c1e63be30f4473096bf267c5d4a29ef676717c0d88612a584b9d045825fd4ec; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=9,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=9,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=10,true,a=d1f6afeac43f938d385c916ff33910ce273abbf96dcc16d41d14b3320d2cbb44 b=0000000000000000000000000000000000000000000000000000000000000001; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=10,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=10,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=11,true,a=221e62282c43f5420bf059b161d7d396aa1537b9475eb8c8f01f86850269f835 b=c8e779b7abd038078abbb4ee2edfc0afda68f309a129838e7b52f97ce42d282c; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=11,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=11,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=12,true,a=4c1e63be30f4473096bf267c5d4a29ef676717c0d88612a584b9d045825fd4ec b=b9de770b90010541e588264d02bef0aca3e4a36a8d4f65e188b82973fcb93a86; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=12,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=12,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=13,true,a=34ee63ebd9d6a7a4030424ad4c3bf00d43af16612ab444e89e055858769b70f9 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=13,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=13,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=14,true,a=2bd2552cc83fbe505117865c480c11bf2d0ffec2c3453832396daaa756ba25ec b=221e62282c43f5420bf059b161d7d396aa1537b9475eb8c8f01f86850269f835; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=14,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=14,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=15,true,a=b9de770b90010541e588264d02bef0aca3e4a36a8d4f65e188b82973fcb93a86 b=0000000000000000000000000000000000000000000000000000000000000000; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=15,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=15,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=16,true,a=acde5d9218080e0eeae0091c7171688d67c5418e9f068a1ab8b8b6b7d99b6925 b=e4189c14172c4116d02ac1d542a733733f49c823c78cb1013ff162c42e9ccc5c; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=16,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=16,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,MUL64_128,fp_mul case=17,true,a=0fd222b11662d255bbd5c8c4670b4a50a69c7b261c7c4c3ef57d6e62e6f0c5a9 b=2bd2552cc83fbe505117865c480c11bf2d0ffec2c3453832396daaa756ba25ec; module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_add_matches_native,MUL64_128,fp_add case=17,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_sub_matches_native,MUL64_128,fp_sub case=17,true,module=w2_mul64 source: widening MUL64 lo/hi family; only low half used on 32-bit limbs
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=0,true,a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=0,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=0,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=1,true,a=0000000000000000000000000000000000000000000000000000000000000001 b=769677ac223782e901abf582023bc3041b55f1669eb850462e4001440a3ceed9; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=1,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=1,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=2,true,a=0000000000000000000000000000000000000000000000000000000000000002 b=19cf332b91c7c4630f9a910150c93dfababf09a944e1ffd6bd6de11482d2c116; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=2,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=2,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=3,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=a94b49a099fcaf7e4f80603e9eee7d853302d1a6d9d9b2420415d1a15c7b0ab4; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=3,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=3,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=4,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=d6c3731d4170382d67b8e32b2423cbbcd21067b3bf366539cf9c62fcd48aefe3; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=4,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=4,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=5,true,a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=5,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=5,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=6,true,a=a94b49a099fcaf7e4f80603e9eee7d853302d1a6d9d9b2420415d1a15c7b0ab4 b=d7a2890b507d0149faf3d8f86281d98b805e1a7f93612575fa4113d2411d6900; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=6,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=6,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=7,true,a=3396ccaee3b86564fe78178b6aeabff4f064edef1c5fb18c888f289d5399b733 b=ee30786613a7f40e45a166423cd495686a849b9ff11b4c86a633ec9f06e3c88e; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=7,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=7,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=8,true,a=c1cee74e9ceae1cd4e8453ea7ff2f704942a23831f220588039435627eb90ab7 b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=8,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=8,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=9,true,a=d7a2890b507d0149faf3d8f86281d98b805e1a7f93612575fa4113d2411d6900 b=88d9266fc0e30d35384f2be2a351df5c83cdc299311ed1ba5d3fe0bbfb20d551; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=9,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=9,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=10,true,a=769677ac223782e901abf582023bc3041b55f1669eb850462e4001440a3ceed9 b=0000000000000000000000000000000000000000000000000000000000000001; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=10,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=10,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=11,true,a=824c6e8cecb498fd862d69ae83a3f95c43af3fe350844af6297c6ae335953043 b=c1cee74e9ceae1cd4e8453ea7ff2f704942a23831f220588039435627eb90ab7; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=11,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=11,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=12,true,a=88d9266fc0e30d35384f2be2a351df5c83cdc299311ed1ba5d3fe0bbfb20d551 b=efa94ed35773c9015af40182c9fbbbb56301188440b8f064a76ab7cbf1670dd0; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=12,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=12,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=13,true,a=d6c3731d4170382d67b8e32b2423cbbcd21067b3bf366539cf9c62fcd48aefe3 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=13,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=13,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=14,true,a=271b2ac519430917dd15c59c63689d26ba5ce9b5dc78a6f87b51135e7ca792bb b=824c6e8cecb498fd862d69ae83a3f95c43af3fe350844af6297c6ae335953043; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=14,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=14,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=15,true,a=efa94ed35773c9015af40182c9fbbbb56301188440b8f064a76ab7cbf1670dd0 b=0000000000000000000000000000000000000000000000000000000000000000; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=15,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=15,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=16,true,a=ee30786613a7f40e45a166423cd495686a849b9ff11b4c86a633ec9f06e3c88e b=3396ccaee3b86564fe78178b6aeabff4f064edef1c5fb18c888f289d5399b733; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=16,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=16,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,WIDE_MULMOD_OPCODE,fp_mul case=17,true,a=19cf332b91c7c4630f9a910150c93dfababf09a944e1ffd6bd6de11482d2c116 b=271b2ac519430917dd15c59c63689d26ba5ce9b5dc78a6f87b51135e7ca792bb; module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_add_matches_native,WIDE_MULMOD_OPCODE,fp_add case=17,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_sub_matches_native,WIDE_MULMOD_OPCODE,fp_sub case=17,true,module=compiler lowering fp_mul -> OP_MULMOD (existing wide modular-multiply opcode)
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=0,true,a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=0,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=0,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=1,true,a=0000000000000000000000000000000000000000000000000000000000000001 b=2f75cc7bc106b5516ef37aa459b48cfd333f561129d4cd4b5e07a08aa73c922e; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=1,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=1,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=2,true,a=0000000000000000000000000000000000000000000000000000000000000002 b=913146a504673ed80d46b92a525b59d9157894f0244618819a70d1a285abcb34; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=2,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=2,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=3,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=57002459f9b27b6f34e85fd0968759a38f4bbbd4a56bf1f7e36ddac24b4f078d; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=3,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=3,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=4,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=a75245f877926a2cc4fe09ff6ed25cc6934809954800b6f82fa8f1db7bd23da0; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=4,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=4,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=5,true,a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=5,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=5,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=6,true,a=57002459f9b27b6f34e85fd0968759a38f4bbbd4a56bf1f7e36ddac24b4f078d b=275bf446709e116478e3548d9c682507d05e70273a4811454b541025f24e39d6; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=6,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=6,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=7,true,a=b057e7cf0b9f2c57b42394fe5d42d497e174cf49993584018b09ba35918e1251 b=d02508243adc2e78d1802038d2a2735edb1b829b73f91bac5608812e2059f18d; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=7,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=7,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=8,true,a=635e5f682257f30e9fa56c5679d01174728b8dafa6c5e93d3448c577dfb75bc0 b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=8,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=8,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=9,true,a=275bf446709e116478e3548d9c682507d05e70273a4811454b541025f24e39d6 b=e6023e9d704b0a88cbfde24c170a66c18cd9f9b29ec62e6e73d8599d2b6720dc; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=9,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=9,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=10,true,a=2f75cc7bc106b5516ef37aa459b48cfd333f561129d4cd4b5e07a08aa73c922e b=0000000000000000000000000000000000000000000000000000000000000001; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=10,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=10,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=11,true,a=1658055677c15c6edc10a4e7629762a27f79d100e933bbb7968e535167915923 b=635e5f682257f30e9fa56c5679d01174728b8dafa6c5e93d3448c577dfb75bc0; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=11,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=11,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=12,true,a=e6023e9d704b0a88cbfde24c170a66c18cd9f9b29ec62e6e73d8599d2b6720dc b=a77cb2e89df25787518fb1e45e4fbad18d55275fa099e25b6210a6969f897eab; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=12,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=12,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=13,true,a=a75245f877926a2cc4fe09ff6ed25cc6934809954800b6f82fa8f1db7bd23da0 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=13,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=13,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=14,true,a=6bddb5c0e9de0e9dbba8f03dcc3d39cefeed3ff1ffce94d8818e8a8d44d49f73 b=1658055677c15c6edc10a4e7629762a27f79d100e933bbb7968e535167915923; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=14,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=14,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=15,true,a=a77cb2e89df25787518fb1e45e4fbad18d55275fa099e25b6210a6969f897eab b=0000000000000000000000000000000000000000000000000000000000000000; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=15,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=15,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=16,true,a=d02508243adc2e78d1802038d2a2735edb1b829b73f91bac5608812e2059f18d b=b057e7cf0b9f2c57b42394fe5d42d497e174cf49993584018b09ba35918e1251; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=16,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=16,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,MEMCOPY,fp_mul case=17,true,a=913146a504673ed80d46b92a525b59d9157894f0244618819a70d1a285abcb34 b=6bddb5c0e9de0e9dbba8f03dcc3d39cefeed3ff1ffce94d8818e8a8d44d49f73; module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_add_matches_native,MEMCOPY,fp_add case=17,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_sub_matches_native,MEMCOPY,fp_sub case=17,true,module=compiler copy_mem lowering to bulk byte MEMCOPY candidate
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=0,true,a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=0,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=0,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=1,true,a=0000000000000000000000000000000000000000000000000000000000000001 b=106afdfd458c4c25d8fb0261ec9c03e6099ff914a4e4b9a7d5045086b92ac708; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=1,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=1,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=2,true,a=0000000000000000000000000000000000000000000000000000000000000002 b=b1cf7ae4fc03f8146809757eed403318b1111a2cfc7c6eb1e3ef969ccc7cf07c; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=2,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=2,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=3,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=9bbbd7b77f75c175cd53cd2fc5a37fd0b8c8ec08aa2da6448ae8fb3276462d68; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=3,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=3,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=4,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=8bb1120c74a9dcf54d57cbe26a4b066eb7ed1a9b67a723dc4a6867d3502452f6; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=4,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=4,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=5,true,a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=5,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=5,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=6,true,a=9bbbd7b77f75c175cd53cd2fc5a37fd0b8c8ec08aa2da6448ae8fb3276462d68 b=c833a38f814ed6a2662ad2c76f5a840fb1eeb329c2fc7ed4daf316b9c3c9ad23; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=6,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=6,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=7,true,a=051385432b5342075ca4f3e0d0b19081e588befcde43bb0ac0afa483633fadd8 b=129e5d46d236e1c5e51e77aa058426663cbd8768d962514a6749808bc8ff17a4; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=7,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=7,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=8,true,a=5c537dd8374efbefd6d8be538ac14fcc26cd444487fa21c745a795ec64429289 b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=8,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=8,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=9,true,a=c833a38f814ed6a2662ad2c76f5a840fb1eeb329c2fc7ed4daf316b9c3c9ad23 b=5a4a0dad85fe538a97356d50d7e8afcf54a61ff058409c8902aee20ddb6b8445; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=9,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=9,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=10,true,a=106afdfd458c4c25d8fb0261ec9c03e6099ff914a4e4b9a7d5045086b92ac708 b=0000000000000000000000000000000000000000000000000000000000000001; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=10,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=10,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=11,true,a=391302014b578992aae4061eed09c3d9b4c17a6d606609fe98d46b280bc6f746 b=5c537dd8374efbefd6d8be538ac14fcc26cd444487fa21c745a795ec64429289; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=11,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=11,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=12,true,a=5a4a0dad85fe538a97356d50d7e8afcf54a61ff058409c8902aee20ddb6b8445 b=f6777f9bae973a2ff1a78b79549b9c0182550449f8e7f16b57420afec19ae0ff; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=12,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=12,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=13,true,a=8bb1120c74a9dcf54d57cbe26a4b066eb7ed1a9b67a723dc4a6867d3502452f6 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=13,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=13,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=14,true,a=984b8fe0b965564c657e2e1029d799e31229a3a4a3da8af1f2f35fce92f37328 b=391302014b578992aae4061eed09c3d9b4c17a6d606609fe98d46b280bc6f746; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=14,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=14,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=15,true,a=f6777f9bae973a2ff1a78b79549b9c0182550449f8e7f16b57420afec19ae0ff b=0000000000000000000000000000000000000000000000000000000000000000; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=15,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=15,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=16,true,a=129e5d46d236e1c5e51e77aa058426663cbd8768d962514a6749808bc8ff17a4 b=051385432b5342075ca4f3e0d0b19081e588befcde43bb0ac0afa483633fadd8; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=16,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=16,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_LANEVEC_MULMOD,fp_mul case=17,true,a=b1cf7ae4fc03f8146809757eed403318b1111a2cfc7c6eb1e3ef969ccc7cf07c b=984b8fe0b965564c657e2e1029d799e31229a3a4a3da8af1f2f35fce92f37328; module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_add_matches_native,COMBO_LANEVEC_MULMOD,fp_add case=17,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_sub_matches_native,COMBO_LANEVEC_MULMOD,fp_sub case=17,true,module=fp_mul -> OP_MULMOD; lane-vector not used by W2
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=0,true,a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=0,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=0,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=1,true,a=0000000000000000000000000000000000000000000000000000000000000001 b=fbd5eb516c35a79ec4d3c514b1faa658a029e2dd92ad0ac8d6b173efc66e58de; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=1,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=1,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=2,true,a=0000000000000000000000000000000000000000000000000000000000000002 b=e796a1bc610b2f62b5e8bb14977cc51e95e0dde5b22a3f5bff61933dcbdb8da6; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=2,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=2,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=3,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=f4bc063d8831cca4af53fc5ce868b3fb846915d095091d6a6df3a0eb5e0cdd11; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=3,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=3,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=4,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=b9f61dbae82d11d90f42a35fb23b2359f0225ee4e9b5b70a85c37db1448e49a2; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=4,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=4,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=5,true,a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=5,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=5,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=6,true,a=f4bc063d8831cca4af53fc5ce868b3fb846915d095091d6a6df3a0eb5e0cdd11 b=ca25d8af6fc9a02fe46a948675854ad3441117fcc4cf1b4a3c6a9764024a9240; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=6,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=6,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=7,true,a=0efcbb7da70f0c25eab4c8b4786a9f0abd0ddbfde83818cc0429cf9382715171 b=deae100637dd7262edcea528502bef7668598174902f4372474b8f6cd456ae30; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=7,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=7,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=8,true,a=e3adce9da166b8ec2969ffd35baacb05464ce2c0ab721b76155263f150363d4b b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=8,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=8,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=9,true,a=ca25d8af6fc9a02fe46a948675854ad3441117fcc4cf1b4a3c6a9764024a9240 b=e4870a363609c7f9875a49ea605ba7e5aa71f649ff0cc91babaee3dc8d4fedc7; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=9,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=9,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=10,true,a=fbd5eb516c35a79ec4d3c514b1faa658a029e2dd92ad0ac8d6b173efc66e58de b=0000000000000000000000000000000000000000000000000000000000000001; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=10,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=10,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=11,true,a=5be6c105b6b103825ab83db93557a8e8ea4634c1a4a54bd6e2c61c6e09bcb4c7 b=e3adce9da166b8ec2969ffd35baacb05464ce2c0ab721b76155263f150363d4b; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=11,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=11,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=12,true,a=e4870a363609c7f9875a49ea605ba7e5aa71f649ff0cc91babaee3dc8d4fedc7 b=18704336dff57846396b75ed1bbbaeb088bcd21407f9b864e0052dffd38bd90d; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=12,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=12,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=13,true,a=b9f61dbae82d11d90f42a35fb23b2359f0225ee4e9b5b70a85c37db1448e49a2 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=13,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=13,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=14,true,a=955aca9879fa2f46904e7c3ef127e86ed8af69fd029ff19eebbf50ff70b7df01 b=5be6c105b6b103825ab83db93557a8e8ea4634c1a4a54bd6e2c61c6e09bcb4c7; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=14,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=14,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=15,true,a=18704336dff57846396b75ed1bbbaeb088bcd21407f9b864e0052dffd38bd90d b=0000000000000000000000000000000000000000000000000000000000000000; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=15,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=15,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=16,true,a=deae100637dd7262edcea528502bef7668598174902f4372474b8f6cd456ae30 b=0efcbb7da70f0c25eab4c8b4786a9f0abd0ddbfde83818cc0429cf9382715171; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=16,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=16,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,COMBO_ALL_LOWLEVEL,fp_mul case=17,true,a=e796a1bc610b2f62b5e8bb14977cc51e95e0dde5b22a3f5bff61933dcbdb8da6 b=955aca9879fa2f46904e7c3ef127e86ed8af69fd029ff19eebbf50ff70b7df01; module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_add_matches_native,COMBO_ALL_LOWLEVEL,fp_add case=17,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_sub_matches_native,COMBO_ALL_LOWLEVEL,fp_sub case=17,true,module=w2_limb + bulk MEMCOPY + fp_mul->OP_MULMOD
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=0,true,"a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=0,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=0,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=1,true,"a=0000000000000000000000000000000000000000000000000000000000000001 b=7a250e09650c27c6490afd3c5e69be400e9c9a748452bc0c5ed69c3404b962b1; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=1,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=1,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=2,true,"a=0000000000000000000000000000000000000000000000000000000000000002 b=61fb12219b5b89b2775f729772b6eccea3c4a406ccb1050ca8a9d93e003a63b9; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=2,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=2,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=3,true,"a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=1e4272daa269e5109d7102148ff4757e5fd81358387bfce141670cf8643863ff; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=3,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=3,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=4,true,"a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=06da3d46ff4877e924865e15767215bee4a0921a290dd5f12fee26bcf66d6278; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=4,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=4,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=5,true,"a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=5,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=5,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=6,true,"a=1e4272daa269e5109d7102148ff4757e5fd81358387bfce141670cf8643863ff b=cdae0377092cba8272447cbba557b617831d71f40686fe083c86feb5b5281d4f; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=6,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=6,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=7,true,"a=35049c20d36e50c1ad2e2890679b0cc95b46a28c86e2f87cfb13417effc700bf b=c24bd39efe60c6d39ea9e1515059655b334a9b2d94d48e713d9399c2b1a49fbd; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=7,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=7,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=8,true,"a=235957e00609564c0c484681f5e9b9337b07cc6b8a5804e29336202225fd9d18 b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=8,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=8,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=9,true,"a=cdae0377092cba8272447cbba557b617831d71f40686fe083c86feb5b5281d4f b=b5087716abd11f282ac99bdfe258d6f28d38ed2866e03a5c7023f33a62959b0c; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=9,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=9,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=10,true,"a=7a250e09650c27c6490afd3c5e69be400e9c9a748452bc0c5ed69c3404b962b1 b=0000000000000000000000000000000000000000000000000000000000000001; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=10,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=10,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=11,true,"a=689d3c7475617d0e0cc52740afcaa3c75f0a5b31c14cf4d8e76120d94cf9e655 b=235957e00609564c0c484681f5e9b9337b07cc6b8a5804e29336202225fd9d18; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=11,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=11,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=12,true,"a=b5087716abd11f282ac99bdfe258d6f28d38ed2866e03a5c7023f33a62959b0c b=ea2d73da95b15aaf27bdd349c9a5b3ae7d66a66257b9968f6d857525aee61f9a; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=12,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=12,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=13,true,"a=06da3d46ff4877e924865e15767215bee4a0921a290dd5f12fee26bcf66d6278 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=13,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=13,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=14,true,"a=2b0f5aef4e78412d6994c2a8d24d43ef87686f71e7bb398284eea78d368818bc b=689d3c7475617d0e0cc52740afcaa3c75f0a5b31c14cf4d8e76120d94cf9e655; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=14,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=14,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=15,true,"a=ea2d73da95b15aaf27bdd349c9a5b3ae7d66a66257b9968f6d857525aee61f9a b=0000000000000000000000000000000000000000000000000000000000000000; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=15,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=15,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=16,true,"a=c24bd39efe60c6d39ea9e1515059655b334a9b2d94d48e713d9399c2b1a49fbd b=35049c20d36e50c1ad2e2890679b0cc95b46a28c86e2f87cfb13417effc700bf; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=16,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=16,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_SECP256K1_MULMOD,fp_mul case=17,true,"a=61fb12219b5b89b2775f729772b6eccea3c4a406ccb1050ca8a9d93e003a63b9 b=2b0f5aef4e78412d6994c2a8d24d43ef87686f71e7bb398284eea78d368818bc; module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_add_matches_native,UPPER_SECP256K1_MULMOD,fp_add case=17,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_sub_matches_native,UPPER_SECP256K1_MULMOD,fp_sub case=17,true,"module=evidence OP_PRECOMPILE_SECP256K1_MULMOD (gas 60, algorithm upper bound)"
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=0,true,a=0000000000000000000000000000000000000000000000000000000000000000 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=0,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=0,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=1,true,a=0000000000000000000000000000000000000000000000000000000000000001 b=f67beabc156eaf624e0afc1a3d6f679599e40c8c69fe62488f887f3690eb67b9; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=1,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=1,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=2,true,a=0000000000000000000000000000000000000000000000000000000000000002 b=177603e8ca4784a18635da5507aa2d8e3fa8aa5ad16d24d3b5cac6de0e71e318; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=2,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=2,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=3,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e b=b331c41abbd13f644ef85b523770ebc55e97787532670deea3a9999d5d324c45; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=3,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=3,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=4,true,a=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe b=9d340fc7d76c3bb010d380f161e47841330850e0956e9952adfb2d087effc0c9; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=4,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=4,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=5,true,a=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff b=0000000000000000000000000000000000000000000000000000000000000002; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=5,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=5,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=6,true,a=b331c41abbd13f644ef85b523770ebc55e97787532670deea3a9999d5d324c45 b=0232292b119a7a1f26aacf8046cf41c319032588ba87316a81d5df9529be049c; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=6,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=6,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=7,true,a=ca796f78dc66b7d7d86285dc7cb87c24a6a1bb931c2d879c8e7ae6500081e112 b=057019eba6c6f482064e306268efbad7334dd8e61f3b7ad3b2eacd09811bd0a8; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=7,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=7,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=8,true,a=8d77698faff778fef332c37861773dc38d73b3a455e4e2605ad540a1d31543a6 b=fffffffeffffffffffffffffffffffffffffffffffffffffffffffffffffffff; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=8,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=8,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=9,true,a=0232292b119a7a1f26aacf8046cf41c319032588ba87316a81d5df9529be049c b=a88dee55323931b6615954dfbd5e0a0bd38e67c49e329d7ee7f6aaeb1392f959; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=9,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=9,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=10,true,a=f67beabc156eaf624e0afc1a3d6f679599e40c8c69fe62488f887f3690eb67b9 b=0000000000000000000000000000000000000000000000000000000000000001; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=10,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=10,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=11,true,a=8151694b528309193edf9fa660ae13c1fab141c216c89fbdcbba584dc4e83269 b=8d77698faff778fef332c37861773dc38d73b3a455e4e2605ad540a1d31543a6; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=11,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=11,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=12,true,a=a88dee55323931b6615954dfbd5e0a0bd38e67c49e329d7ee7f6aaeb1392f959 b=ffe910c9eb3c4c11d689733767c603714e6ee3778318349efb80e3586bdc494a; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=12,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=12,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=13,true,a=9d340fc7d76c3bb010d380f161e47841330850e0956e9952adfb2d087effc0c9 b=fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=13,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=13,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=14,true,a=59ca94a33da3adf8c6785d83cbf1cb55a645f9675505130136aa7af40cc57618 b=8151694b528309193edf9fa660ae13c1fab141c216c89fbdcbba584dc4e83269; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=14,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=14,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=15,true,a=ffe910c9eb3c4c11d689733767c603714e6ee3778318349efb80e3586bdc494a b=0000000000000000000000000000000000000000000000000000000000000000; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=15,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=15,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=16,true,a=057019eba6c6f482064e306268efbad7334dd8e61f3b7ad3b2eacd09811bd0a8 b=ca796f78dc66b7d7d86285dc7cb87c24a6a1bb931c2d879c8e7ae6500081e112; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=16,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=16,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_mul_matches_native,UPPER_ALG_COMBO,fp_mul case=17,true,a=177603e8ca4784a18635da5507aa2d8e3fa8aa5ad16d24d3b5cac6de0e71e318 b=59ca94a33da3adf8c6785d83cbf1cb55a645f9675505130136aa7af40cc57618; module=evidence SECP256K1_MULMOD precompile
+differential_fp_add_matches_native,UPPER_ALG_COMBO,fp_add case=17,true,module=evidence SECP256K1_MULMOD precompile
+differential_fp_sub_matches_native,UPPER_ALG_COMBO,fp_sub case=17,true,module=evidence SECP256K1_MULMOD precompile
+fair_opt_zero_gas_is_outofgas,base_opt_stack,W1_perm n=1,true,Err(OutOfGas)
+fair_opt_exact_gas_underflow_traps,base_opt_stack,W1_perm n=1,true,gas_limit=741916 gas_used=741917
+candidate_zero_gas_is_outofgas,LANE_VEC,W1_perm n=1,true,Err(OutOfGas)
+candidate_tight_gas_is_outofgas,LANE_VEC,W1_perm n=1,true,gas_limit=35460 gas_used=35461
+candidate_deterministic_replay,LANE_VEC,W1_perm n=1,true,gas=35461 steps=4934
+vperm_invalid_index_traps,LANE_VEC,tiny domain program,true,Err(TrapOpcode)
+vperm_overlap_traps,LANE_VEC,tiny domain program,true,Err(TrapOpcode)
+vperm_valid_gather_works,LANE_VEC,tiny domain program,true,out[0]=41
+scalar_l64_and_mul64_boundary_ops,L64_ALU+MUL64_128,tiny scalar program,true,"Ok(ExecResult { val: A64([81985529216486895, 163971058432973790, 163971058432973790, 9264364801463019255, 17361641481138401520, 95073396121328, 1, 18446744073709551614]), gas_used: 667, steps: 125, peak_stack_words: 0, peak_call_frames: 0, peak_memory_bytes: 0 })"
+fair_optimizer_accepts_no_precompiles,base_opt_stack,W1 source,true,normal fair module optimizes
+fair_optimizer_rejects_precompiles,base_opt_stack,W1 source precompile variant,true,optimize_s2b_module rejects precompiles_allowed
