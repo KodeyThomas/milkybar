@@ -22,7 +22,9 @@ not accepted and had 3 P0 false `HOLDS`; the agreement hash-tag coverage gate
 closed those three rows to `UNKNOWN` with ground truth unchanged. The round
 sections after the result block are historical records at their stated
 baselines; where they describe engine behaviour before a later fix, the later
-gate section is authoritative.
+gate section is authoritative. The release test counts and gate counts in the
+result block are scoped to the `fbf78a33` acceptance run; later merged tests on
+`main` are not part of that record.
 
 Round-2 baseline: `main` at `e3cd973` (`cargo build --release --locked`, corpus branch
 changes only examples/docs, no Rust sources); default attack budget 20000. Round-1
