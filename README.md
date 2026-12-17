@@ -67,6 +67,7 @@ protocol Schnorr {
   which roles are corrupted, which secrets leak.
 - `goal` says what must be true. Today: `secrecy`, `agreement` and `soundness`
   are checked. `zero_knowledge` and `never { ... }` parse but are not checked yet.
+- Protocol-level `fn` helper macros (Stage S1) expand hygienically before analysis; see [docs/functions.md](docs/functions.md).
 
 The grammar is in [SPEC.md](SPEC.md).
 
@@ -125,8 +126,8 @@ about a minute in a debug build.
 
 ```
 crates/milkybar-core/src/
-  lexer.rs  parser.rs  ast.rs   front end
-  analyzer.rs                   `check`
+  lexer.rs  parser.rs  expand.rs  ast.rs   front end
+  analyzer.rs                              `check`
   runtime.rs                    `run`
   attack.rs                     `attack`
 crates/milkybar-cli/            the `milkybar` binary

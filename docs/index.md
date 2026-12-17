@@ -31,7 +31,7 @@ Milkybar is a command-line tool and Rust library for writing cryptographic proto
 - **`milkybar run`** — executes the protocol once with real Ristretto255 points, scalars and SHA-256 hashes. It prints every delivered message and whether each `verify` assertion passed. You can corrupt (`--tamper`) or drop (`--drop`) messages to see what breaks.
 - **`milkybar attack`** — searches an active (or passive) network attacker across several sessions, checks the goals declared with `goal ...;`, and prints a transcript for each attack it finds.
 
-Every `.mb` file is one protocol. The language has explicit labels (`secret`, `nonce`, `public`, `let`), pre-shared values (`knows Role.Var`), intentional openings (`reveal A -> B: v`), algebraic expressions over `Scalar` and `Point`, SHA-256 hashing (`hash`, `hash_scalar`), `inv`, roles, steps, `verify` assertions, a `threat` block and `goal` declarations.
+Every `.mb` file is one protocol. The language has explicit labels (`secret`, `nonce`, `public`, `let`), pre-shared values (`knows Role.Var`), intentional openings (`reveal A -> B: v`), algebraic expressions over `Scalar` and `Point`, SHA-256 hashing (`hash`, `hash_scalar`), `inv`, protocol-scoped `fn` helper macros (Stage S1), roles, steps, `verify` assertions, a `threat` block and `goal` declarations.
 
 ## What Milkybar is NOT
 
@@ -39,7 +39,7 @@ Every `.mb` file is one protocol. The language has explicit labels (`secret`, `n
 - **It is not a symbolic protocol verifier with unbounded sessions.** Searches are bounded and, once the budget is exceeded, sampled; a sampled search returns `UNKNOWN`, never `HOLDS`.
 - **It is not a cryptographic library or implementation generator.** It only knows one group (`Ristretto255`) and SHA-256 hashes. There are no signature, encryption, MAC or pairing primitives built in, although protocols can use group and hash operations to model things like ElGamal, Pedersen commitments, DLEQ proofs and MAC-like tags.
 - **It does not break SHA-256 or discrete log.** The attack model is a generic group plus a random oracle.
-- **It is not finished.** `zero_knowledge` and `never { ... }` goals parse and report `UNSUPPORTED`; there is no `fn` macro on `main` yet; sessions run sequentially, and multi-generator protocols alias all generators to one basepoint. See [Understanding results](/results#known-limits).
+- **It is not finished.** `zero_knowledge` and `never { ... }` goals parse and report `UNSUPPORTED`; `fn` helper macros are Stage S1 only (pure expressions, no recursion or `random`/`hash_scalar` bodies, not allowed in `verify` or `goal never`); sessions run sequentially, and multi-generator protocols alias all generators to one basepoint. See [Understanding results](/results#known-limits).
 
 ## Install and build
 

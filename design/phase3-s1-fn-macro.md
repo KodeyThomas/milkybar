@@ -83,18 +83,18 @@ Before any call site is expanded, `expand::expand` validates every `FnDecl`
    `fn` body are declared `fn`s, `inv`, and `hash`.
    - `random(...)` is rejected at declaration.
    - `hash_scalar(...)` is rejected at declaration (so no `fn` can introduce a
-     programmable random-oracle call in `attack.rs:248`, removing all oracle
+     programmable random-oracle call in `attack.rs` (`program_oracle`), removing all oracle
      reprogramming interactions from S1).
    - `hash(tag, payload...)` is allowed only with a non-empty string literal
      `tag` and `>= 1` payload argument of type `Scalar`, `Point`, or `Bytes`;
      by rules (3)-(4) every payload argument is a pure expression over
      parameters, body `let`s, generators, and literals (no fresh randomness).
    - `inv(x)` requires 1 `Scalar` argument; literal `inv(0)` / `inv(-0)` is
-     rejected at declaration (matching `analyzer.rs:1425-1443`).
+     rejected at declaration (matching `analyzer.rs` `flow_inv`).
 5. **Acyclic call graph:** DFS over `fn -> fn` call edges rejects self- and
    mutual recursion, naming the cycle in the diagnostic.
 6. **Static body type-checking:** Each `fn` body is type-checked once at
-   declaration using Milkybar's exact algebraic rules (`analyzer.rs:1098-1211`),
+   declaration using Milkybar's exact algebraic rules (`analyzer.rs` `flow_binary`),
    checking every `let` annotation, builtin/callee argument type, and that the
    final result expression matches the declared return type.
 
@@ -112,12 +112,12 @@ Before any call site is expanded, `expand::expand` validates every `FnDecl`
 Restrictions enforced at call sites:
 - **Arity:** Argument count must equal parameter count (error at call span).
 - **No `random(...)` in `fn` arguments:** `random(...)` is only valid as the
-  direct RHS of a binding (`analyzer.rs:814-827`); hoisting `let $fn_0 =
+  direct RHS of a binding (`analyzer.rs` direct-random check); hoisting `let $fn_0 =
   random(Scalar)` would turn a nested `random` into a direct RHS and bypass
-  `analyzer.rs:820` and `2140`. `expand.rs` rejects `random` anywhere inside a
+  `analyzer.rs` bare-random and assertion checks. `expand.rs` rejects `random` anywhere inside a
   `fn` argument.
 - **No `hash_scalar(...)` in `fn` arguments inside `LocalStmt::Assert`:** In
-  `attack.rs:776` vs `:794`, step bindings run with `program_oracle = rewinding
+  `attack.rs` (step bindings vs asserts), step bindings run with `program_oracle = rewinding
   && s > 0` while step asserts run with `program_oracle = false`. Rejecting
   `hash_scalar` inside `fn` arguments of a `LocalStmt::Assert` guarantees
   hoisting never changes oracle-programming behavior. (Passing `hash_scalar` to
@@ -135,7 +135,7 @@ l_0 = e_0; ...; res }`:
 
 1. Expand `arg_0, ..., arg_{n-1}` left-to-right (innermost-first).
 2. Allocate globally fresh hygienic names `$fn_k` from a protocol-wide counter.
-   Because `lexer.rs:66,236` allows only `[A-Za-z_][A-Za-z0-9_]*`, `$` cannot
+   Because `lexer.rs` allows only `[A-Za-z_][A-Za-z0-9_]*`, `$` cannot
    appear in source, making capture or collision impossible.
 3. Emit hoisted `BindingStmt`s (`BindingKind::Let`) right before the enclosing
    statement:
@@ -151,7 +151,7 @@ l_0 = e_0; ...; res }`:
 ### 4.3 Spans and Termination Bounds
 
 - **Spans:** Hoisted parameter `ty` annotations and binding spans carry
-  `arg_i.span` so `analyzer.rs:996-1005` and `runtime.rs:269-276` report caller
+  `arg_i.span` so `analyzer.rs` (`check_type_annotation`) and `runtime.rs` report caller
   type mismatches directly on the offending argument. Body expressions retain
   their spans in the `fn` body; call-site arity/limit/site errors point at the
   call span.
@@ -168,7 +168,7 @@ Because `expand::expand` runs before `analyzer.rs`, every expanded protocol is
 analyzed by the Phase 1 analyzer (with the narrow `$fn_*` handling below):
 
 - **No secret laundering:** Every hoisted binding uses `BindingKind::Let`,
-  which inherits `Flow` verbatim (`analyzer.rs:861-863`): `base`, `affine`,
+  which inherits `Flow` verbatim (`analyzer.rs` `BindingKind::Let` branch): `base`, `affine`,
   `residue_nonce_deps`, `has_secret_term`, `has_unblinded_secret_hash`,
   `generator`, and `derived_from_random` are preserved exactly. A `fn` cannot
   turn a `Secret` into `Public` (except via the existing `x * G` DLog carve-out,
@@ -177,7 +177,7 @@ analyzed by the Phase 1 analyzer (with the narrow `$fn_*` handling below):
 - **Nonce passed through a `fn` argument:** Passing `nonce k` to `f(n: Scalar)`
   emits `let $fn_0: Scalar = k;`. Its `Flow` carries `base: Nonce` and
   `affine: {id(k): 1}` pointing to the original `NonceId` (and diagnostics
-  still name `k` via `analyzer.rs:1012`, which searches for
+  still name `k` via `analyzer.rs` `nonce_binding_name`, which searches for
   `BindingKind::Nonce`).
   - Affine masking (`n + c * x`) works through a `fn` and transitions `k` to
     `LinearlyConsumed` on send; reusing `k` in a second output, doubling it
@@ -201,7 +201,7 @@ analyzed by the Phase 1 analyzer (with the narrow `$fn_*` handling below):
     and the DLog generator carve-out checks evaluated `flow.generator` rather
     than only a syntactic generator name (so `x * gen()` is recognized).
 - **Attack engine safety:** All hoisted bindings are `BindingKind::Let`, so
-  `attack.rs:1003` (`public_names`) never exposes intermediate secret arguments
+  `attack.rs` (`public_names`) never exposes intermediate secret arguments
   of a `public` binding. Call-by-value ensures `zero(hash_scalar("t", X, R))`
   evaluates `hash_scalar` **once**, preventing macro-induced oracle
   duplication (`c - c == 0`).

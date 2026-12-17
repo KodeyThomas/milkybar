@@ -3859,9 +3859,12 @@ mod tests {
         );
         for path in files {
             let source = std::fs::read_to_string(&path).unwrap();
-            let ast = parse_str(&source)
-                .unwrap_or_else(|e| panic!("parse {}: {e:?}", path.display()));
-            let diags = analyze(&ast);
+            // Stage S1 `fn` examples may be rejected during parsing/macro expansion
+            // rather than by the analyzer; either stage is a rejection.
+            let diags = match parse_str(&source) {
+                Ok(ast) => analyze(&ast),
+                Err(errs) => errs,
+            };
             assert!(
                 diags.iter().any(|d| d.severity == Severity::Error),
                 "bad_* example {} must still be rejected: {diags:?}",

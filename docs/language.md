@@ -1,12 +1,12 @@
 # Language reference
 
-A Milkybar program is a single `.mb` file containing one `protocol`. The language has no imports, functions, loops, conditionals or user-defined types on `main`. Every construct is listed below with its syntax, a minimal example, and what `check`, `run` and `attack` do with it.
+A Milkybar program is a single `.mb` file containing one `protocol`. The language has no imports, loops, conditionals or user-defined types; protocol-scoped `fn` helper macros (Stage S1) expand hygienically before analysis and are restricted to pure expressions. Every construct is listed below with its syntax, a minimal example, and what `check`, `run` and `attack` do with it.
 
 ## Lexical rules
 
 - **Comments** start with `//` and run to the end of the line.
 - **Identifiers** are ASCII letters, digits and `_` and cannot start with a digit. The reserved words cannot be used as generator, role, step, binding or `knows` target names: `Scalar`, `Point`, `Bytes`, `Bool`, `String`, `random`, `hash`, `hash_scalar`, `inv`, `Ristretto255`. Protocol names are not checked against this list, so `protocol Scalar { role A {} }` passes `check`.
-- **Keywords** are `protocol`, `group`, `role`, `step`, `verify`, `secret`, `public`, `nonce`, `let`, `knows`, `reveal`, `assert`, `true`, `false`. Words used by `threat` and `goal` (`threat`, `goal`, `sessions`, `network`, `active`, `passive`, `corrupt`, `leak`, `after`, `secrecy`, `agreement`, `soundness`, `zero_knowledge`, `never`, `forward`, `non_injective`, `accepts`, `with`, `on`) are recognised contextually by the parser.
+- **Keywords** are `protocol`, `group`, `fn`, `role`, `step`, `verify`, `secret`, `public`, `nonce`, `let`, `knows`, `reveal`, `assert`, `true`, `false`. Words used by `threat` and `goal` (`threat`, `goal`, `sessions`, `network`, `active`, `passive`, `corrupt`, `leak`, `after`, `secrecy`, `agreement`, `soundness`, `zero_knowledge`, `never`, `forward`, `non_injective`, `accepts`, `with`, `on`) are recognised contextually by the parser.
 - **Literals**: integer literals (unsigned 64-bit) evaluate to `Scalar`; double-quoted strings support `\"`, `\\`, `\n`, `\t` and are used as hash tags (not sendable); `true` and `false` are `Bool`.
 - **Names**: role, step and group generator names share a global namespace and must be distinct (and not collide with each other). Binding names are unique per role across role-level and all step blocks of that role, and may not shadow a generator.
 
@@ -14,9 +14,13 @@ A Milkybar program is a single `.mb` file containing one `protocol`. The languag
 
 ```text
 protocol      := "protocol" IDENT "{" protocol_item* "}"
-protocol_item := group_decl | role_decl | step_decl | verify_decl
+protocol_item := group_decl | fn_decl | role_decl | step_decl | verify_decl
                | threat_decl | goal_decl
 group_decl    := "group" IDENT "=" IDENT ";"
+fn_decl       := "fn" IDENT "(" param_list? ")" "->" IDENT "{" fn_let* expr "}"
+param_list    := param ("," param)* ","?
+param         := IDENT ":" IDENT
+fn_let        := "let" IDENT (":" IDENT)? "=" expr ";"
 role_decl     := "role" IDENT "{" role_item* "}"
 role_item     := "knows" IDENT "." IDENT ";"
                | ("secret"|"public"|"nonce"|"let") IDENT (":" IDENT)? "=" expr ";"
@@ -211,6 +215,23 @@ goal never { Prover.x == 0 };
 
 Both forms parse and `check` accepts them, but `attack` does not implement them yet. They produce `UNSUPPORTED` with the messages `simulator construction is not implemented yet; the goal parses but is not checked` and `trace predicates are not implemented yet; the goal parses but is not checked`. They do not cause a non-zero exit status by themselves (`attack` exits 0 when no goal is `ATTACK`). Note that `never` takes an expression inside braces and the semicolon goes after the closing brace (`goal never { expr };`).
 
+## `fn` helper macros (Stage S1)
+
+```milkybar
+fn pubkey(s: Scalar) -> Point { s * G }
+
+fn tweak(m: Scalar) -> Scalar {
+    let bumped = m + 1;
+    bumped
+}
+```
+
+A protocol-level `fn` declares a typed helper that is expanded hygienically before analysis. Parameters, local `let`s and the return value use `Scalar`, `Point`, `Bytes` or `Bool`; `hash`, `inv`, group generators and other `fn` calls are allowed, and the final expression must match the declared return type. Calls may appear in role-level and step bindings, step `assert` expressions, and other `fn` bodies. They are rejected in `verify` blocks and `goal never`.
+
+Bodies are closed and pure: no `random`, `hash_scalar`, `secret`, `public`, `nonce`, `reveal`, `assert` or qualified `Role.var` references, no free-identifier capture, and no direct or mutual recursion. Calls are call-by-value (arguments evaluate once, including unused parameters) and typed at both declaration and call site. `random(...)` is rejected in any `fn` argument; `hash_scalar(...)` is rejected in a `fn` argument inside a step `assert` (it is allowed in a binding argument and runs once). Passing a `nonce` through a `fn` into `hash(...)` still counts as a direct nonce blinder and obeys the normal nonce-reuse checks, and literal `inv(0)` passed through a parameter (for example `my_inv(0)`) is rejected by `check`. Expansion is bounded by call depth 32 and 8192 emitted AST nodes; expanded `$fn_N` bindings are visible in `run --trace`.
+
+`check` rejects malformed declarations, forbidden body constructs, shadowing/free captures, cycles, arity/type mismatches and expansion-limit overflows before running the analyzer on the expanded protocol. `run` evaluates the same expanded AST, and `attack` searches it like any hand-written protocol.
+
 ## Builtins
 
 ```milkybar complete
@@ -227,7 +248,7 @@ protocol Builtins {
 }
 ```
 
-The only builtins are `random`, `hash`, `hash_scalar` and `inv`; any other call is ``unknown builtin `name` `` in `check` and `unknown function` at runtime.
+The built-in calls are `random`, `hash`, `hash_scalar` and `inv`; user-defined `fn` calls expand before analysis. Any other call is ``unknown builtin `name` `` in `check` and `unknown function` at runtime.
 
 | Builtin | Type | Constraints and behavior | `check` / `run` / `attack` |
 |---|---|---|---|
@@ -256,6 +277,7 @@ Hash and `inv` are treated as opaque by the symbolic engine (the random-oracle m
 `check` is a static dataflow analysis with source spans; it does not execute the protocol. It covers:
 
 - structural validity: duplicate or reserved names, distinct global role/step/generator names, unique binding names per role, known roles in sends/blocks/verify/knows, no self-sends, no receiver overwrites, no forward references, no cycles;
+- macro expansion: `fn` declaration/call validation (types, closed scope, forbidden body constructs, acyclicity, arity, depth/node limits, forbidden call-site forms) followed by the same checks on the expanded protocol;
 - type checking and optional type annotations for the operator and builtin set above;
 - role knowledge: a role may only use identifiers from its role-level and step bindings, `knows` imports for that role, or generators; qualified `Role.var` references only in global `verify`;
 - security flow: strict-public RHS for `public`, secret/nonce confidentiality on sends unless `reveal` or a valid affine/hash mask, nonce lifecycle and linear/hash reuse rules, unsafe reveals of nonce-tainted secrets, and the A-2 warning for deterministic hashes of secrets;
