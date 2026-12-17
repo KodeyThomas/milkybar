@@ -11,13 +11,16 @@ The MILK-17 cross-check originally recorded six false-HOLDS mismatches. PR #17
 fixed two of them (`elgamal_exchange.mb`, `reflection_symmetric.mb` agreement) and
 the KOD-33 soundness gate fixed a third (`weak_fiat_shamir.mb` soundness) — all
 three now report `ATTACK` in the live Milkybar engine, agreeing with ProVerif and
-ground truth. Three false-HOLDS remain: `commit_reveal.mb`, `blinding_inv.mb` and
-`or_proof.mb`. Row 1 is kept below as the record of what the cross-check found and
-what fixed it; the remaining three rows are still open on `main`. Two of the open
-three are independently confirmed as attacks by ProVerif 2.05; `or_proof.mb`
-soundness cannot be expressed in ProVerif's Dolev-Yao/knowledge-extraction model
-and remains a ground-truth-only false-HOLDS (the known class (c)
-soundness-gap case).
+ground truth. Two false-HOLDS remain: `commit_reveal.mb` and `or_proof.mb`.
+`blinding_inv.mb` agreement is no longer a false `HOLDS`: the agreement coverage
+gate reports `UNKNOWN` because the tuple holds a plain copy of a received wire and
+the delivery menu cannot move a captured value onto another wire, so it states
+what it did not cover instead of claiming safety. Row 1 is kept below as the
+record of what the cross-check found and what fixed it as well as its current
+verdict. Of the two open rows, `commit_reveal.mb` is independently confirmed as an
+attack by ProVerif 2.05; `or_proof.mb` soundness cannot be expressed in ProVerif's
+Dolev-Yao/knowledge-extraction model and remains a ground-truth-only false-HOLDS
+(the known class (c) soundness-gap case).
 
 | # | Protocol | Goal | Milkybar | ProVerif | Ground truth | Diagnosis |
 |---|---|---|---|---|---|---|
@@ -89,7 +92,7 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 |---|---|---|---|---|---|---|
 | `examples/corpus/blinding_inv.mb` | secrecy Alice.m | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/blinding_inv.mb` | secrecy Alice.r | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/blinding_inv.mb` | agreement Alice accepts with Bob on {M, blinded, echoed} | HOLDS | ATTACK | ATTACK | faithful | Milkybar HOLDS vs GT ATTACK (P0 false-HOLDS); ProVerif=GT; P0 confirmed |
+| `examples/corpus/blinding_inv.mb` | agreement Alice accepts with Bob on {M, blinded, echoed} | UNKNOWN | ATTACK | ATTACK | faithful | Milkybar≠GT (UNKNOWN vs ATTACK); ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
