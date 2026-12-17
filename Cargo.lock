@@ -128,6 +128,8 @@ name = "milkybar-keccak-acceptance"
 version = "0.1.0"
 dependencies = [
  "milkybar-lang",
+ "milkybar-lower",
+ "milkybar-vm",
 ]
 
 [[package]]

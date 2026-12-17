@@ -1,5 +1,5 @@
-//! Typed-IR to `vm-isa-1` bytecode lowering: scalars, local arrays, and the
-//! entry aggregate ABI with a manifest.
+//! Typed-IR to `vm-isa-1` bytecode lowering: scalars, arrays, aggregate calls,
+//! `bytes` values, and the entry aggregate ABI with a manifest.
 //!
 //! This crate connects the VM-independent front end (`milkybar-lang`) to the
 //! reference VM (`milkybar-vm`). It adds no opcode and changes neither crate:
@@ -10,19 +10,25 @@
 //! # Supported slice
 //!
 //! - Function parameters and results of `u8..u256` or `bool` (a result may
-//!   also be `()`), with direct calls between functions. Entry parameters and
-//!   results may also be `bytes` or fixed byte arrays `[u8; N]`; internal
-//!   calls stay scalar-only and reject aggregates with spans.
-//! - Scalar locals (including `let mut` and shadowing), assignment to a local,
-//!   `return`, `assert`, `if`/`else`, nested blocks, and bounded `for` loops.
+//!   also be `()`), with direct calls between functions. Any function may also
+//!   use flat scalar arrays `[T; N]` and `bytes`, passed as flat words on the
+//!   stack with value-copy semantics. Structs and nested aggregates are
+//!   rejected.
+//! - Entry parameters and results may also be `bytes` or fixed byte arrays
+//!   `[u8; N]` under the manifest ABI.
+//! - Scalar and `bytes` locals (including `let mut` and shadowing), assignment
+//!   to a local, `return`, `assert`, `if`/`else`, nested blocks, and bounded
+//!   `for` loops.
 //! - Integer `+ - * / % << >> & | ^ ~`, casts, unsigned comparisons,
 //!   equality, and short-circuit `&&`/`||`.
 //! - Fixed-size arrays of scalar elements (`[u8; 4]`, `[u256; 2]`,
-//!   `[bool; 3]`, ...) as locals and temporaries: array literals, `[e; N]`
-//!   repeats, whole-array copies, indexed reads and writes, and `len`.
-//! - `bytes` entry parameters, literals, `len` and read-only indexing (no
-//!   `bytes` locals, slices, concatenation, equality or mutation).
-//! - Scalar constants folded by the front end.
+//!   `[bool; 3]`, ...) as locals, parameters, results, call arguments and
+//!   temporaries: array literals, `[e; N]` repeats, whole-array copies,
+//!   indexed reads and writes, and `len`.
+//! - `bytes` values from entry and internal parameters/results, locals and
+//!   literals, with `len` and read-only indexing. Slices, concatenation,
+//!   equality and mutation are rejected.
+//! - Scalar constants and flat scalar-array constants folded by the front end.
 //!
 //! Arrays live in the frame's linear memory with one 32-byte word per scalar
 //! element. Construction writes each element in source order, a repeat
@@ -32,13 +38,19 @@
 //! ([`TRAP_INDEX_OUT_OF_BOUNDS`]) and never a `REVERT`, matching language spec
 //! §4.3. [`Lowered::span_at`] resolves the trap pc back to the index span.
 //!
+//! `bytes` values are a length word followed by packed data with a static
+//! capacity `K` derived from entry capacities and reachable bytes literals.
+//! Locals, assignments and internal calls copy them, so no frame memory
+//! aliases. Internal calls pass flat scalar-array elements and `bytes` data
+//! plus a length word on the VM stack; the callee copies arguments into its
+//! own frame and returns result words that the caller materializes.
+//!
 //! Every other construct is rejected with a [`LowerError`] carrying its span:
-//! aggregate parameters and results on internal calls, `bytes` locals and
-//! mutation, structs, slices, aggregate constants, arrays whose elements are
-//! themselves aggregates, and unit-valued expressions outside a discarded
-//! statement or a unit function's `return`. Only the transitive call graph of
-//! the selected entry function is lowered, so an unused function or `test`
-//! block cannot block a supported entry.
+//! structs, nested aggregates, `bytes` slices, concatenation, equality and
+//! mutation, non-scalar aggregate constants, and unit-valued expressions
+//! outside a discarded statement or a unit function's `return`. Only the
+//! transitive call graph of the selected entry function is lowered, so an
+//! unused function or `test` block cannot block a supported entry.
 //!
 //! # Entry convention and ABI
 //!

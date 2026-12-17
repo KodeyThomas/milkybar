@@ -1,17 +1,19 @@
-//! The reference-interpreter arm of the Keccak-256 acceptance gate, run over
-//! the pinned upstream KAT in `conformance/vectors/upstream/keccak/`.
+//! The reference-interpreter and compiled arms of the Keccak-256 acceptance
+//! gate, run over the pinned upstream KAT and multi-block rows.
 //!
 //! This is not a protocol check and does not produce a verdict: a pass says
-//! `lib/lang/keccak.mb` computes Keccak-256 on these inputs at the declared
-//! profile. The compiled arm and the ABI it needs are specified in README.md;
-//! nothing here executes compiled bytecode.
+//! `lib/lang/keccak.mb` computes Keccak-256 on these inputs under the recorded
+//! profile. Interpreter fuel and compiled `vm-isa-1` gas are reported
+//! separately and are never compared.
 
 use milkybar_keccak_acceptance::{
-    AcceptanceRun, DECLARED_CALL_DEPTH, DECLARED_FUEL, DECLARED_MEM_BYTES, HashCase, KAT_PATH,
-    compile_library, declared_options, first_mismatch, load_kat, load_multi_block_keccak,
+    AcceptanceRun, CompiledResult, CompiledRun, DECLARED_CALL_DEPTH, DECLARED_FUEL,
+    DECLARED_MEM_BYTES, HashCase, KAT_PATH, compile_library, compiled_profile, declared_options,
+    first_mismatch, head_sha, hex, load_kat, load_multi_block_keccak, run_compiled_vectors,
     run_interpreter, run_vectors_through_tests,
 };
 use milkybar_lang::InterpOptions;
+use milkybar_vm::Profile;
 
 #[test]
 fn kat_has_every_message_length_once_and_well_formed_digests() {
@@ -206,6 +208,180 @@ fn mismatch_reports_the_first_differing_byte() {
         "identical digests must not report a mismatch"
     );
     assert!(first_mismatch(&case.digest, &wrong[..31]).is_some());
+}
+
+fn compiled_failure_detail(run: &CompiledRun) -> String {
+    let mut lines = Vec::new();
+    for case in run
+        .cases
+        .iter()
+        .filter(|case| !matches!(case.result, CompiledResult::Match))
+        .take(3)
+    {
+        lines.push(format!(
+            "keccak#{} (len {}): {:?} (gas {})",
+            case.index, case.message_len, case.result, case.gas_used
+        ));
+    }
+    lines.join("\n")
+}
+
+fn compiled_record_line(label: &str, run: &CompiledRun, case_count: usize) -> String {
+    let worst = run.gas_max_case().expect("at least one compiled case");
+    let hashes: Vec<String> = run
+        .artifacts
+        .iter()
+        .map(|artifact| {
+            format!(
+                "words={} nargs={} len={} hash={}",
+                artifact.message_words,
+                artifact.nargs,
+                artifact.artifact_len,
+                hex(&artifact.artifact_hash)
+            )
+        })
+        .collect();
+    format!(
+        "keccak-256 acceptance ({label}): {}/{} vectors, gas total {} max {} at len {}; head {}; profile {}; artifacts [{}]",
+        run.matched_count(),
+        case_count,
+        run.gas_total,
+        run.gas_max,
+        worst.message_len,
+        run.head_sha,
+        run.profile_record,
+        hashes.join("; ")
+    )
+}
+
+#[test]
+fn compiled_arm_matches_every_short_msg_kat_vector() {
+    let cases = load_kat().expect("pinned KAT parses");
+    let program = compile_library().expect("library compiles");
+    let profile = compiled_profile();
+    let run = run_compiled_vectors(&program, &cases, &profile).expect("compiled KAT runs");
+    assert_eq!(run.profile_record, profile.record());
+    assert_eq!(run.head_sha, head_sha());
+    assert_eq!(run.cases.len(), cases.len());
+    assert_eq!(
+        run.failure_count(),
+        0,
+        "compiled KAT failures:\n{}",
+        compiled_failure_detail(&run)
+    );
+    assert_eq!(
+        run.unknown_count(),
+        0,
+        "compiled KAT unknown outcomes:\n{}",
+        compiled_failure_detail(&run)
+    );
+    assert!(run.all_matched(), "not every KAT vector matched");
+    eprintln!("{}", compiled_record_line("compiled", &run, cases.len()));
+}
+
+#[test]
+fn compiled_arm_matches_multi_block_rows() {
+    let cases = load_multi_block_keccak().expect("generated hash vectors parse");
+    assert_eq!(
+        cases.iter().map(|c| c.message.len()).collect::<Vec<_>>(),
+        vec![256, 271, 272, 273, 511, 512, 1000, 1024]
+    );
+    let program = compile_library().expect("library compiles");
+    let profile = compiled_profile();
+    let run = run_compiled_vectors(&program, &cases, &profile).expect("compiled multi-block runs");
+    assert_eq!(run.profile_record, profile.record());
+    assert_eq!(run.cases.len(), cases.len());
+    assert_eq!(
+        run.failure_count(),
+        0,
+        "compiled multi-block failures:\n{}",
+        compiled_failure_detail(&run)
+    );
+    assert_eq!(
+        run.unknown_count(),
+        0,
+        "compiled multi-block unknown outcomes:\n{}",
+        compiled_failure_detail(&run)
+    );
+    assert!(run.all_matched(), "not every multi-block row matched");
+    eprintln!(
+        "{}",
+        compiled_record_line("compiled, multi-block", &run, cases.len())
+    );
+}
+
+#[test]
+fn compiled_tampered_digest_is_reported_as_a_failure_not_a_pass() {
+    let cases = load_kat().expect("pinned KAT parses");
+    let subset: Vec<HashCase> = [0usize, 1, 135, 136, 255]
+        .iter()
+        .map(|len| {
+            cases
+                .iter()
+                .find(|c| c.message.len() == *len)
+                .cloned()
+                .expect("KAT covers every length")
+        })
+        .collect();
+    let flipped = 3;
+    let mut tampered = subset.clone();
+    tampered[flipped].digest[0] ^= 0x80;
+    let program = compile_library().expect("library compiles");
+    let run = run_compiled_vectors(&program, &tampered, &compiled_profile())
+        .expect("compiled tamper control runs");
+    assert_eq!(run.cases.len(), subset.len());
+    assert_eq!(run.matched_count(), subset.len() - 1);
+    assert_eq!(run.failure_count(), 1);
+    assert_eq!(run.unknown_count(), 0);
+    for case in &run.cases {
+        if case.index == flipped {
+            match &case.result {
+                CompiledResult::Mismatch { got } => {
+                    assert_eq!(got, &subset[flipped].digest);
+                    let detail = first_mismatch(&tampered[flipped].digest, got)
+                        .expect("tampered digest differs");
+                    assert!(detail.contains("byte 0"), "{detail}");
+                }
+                other => panic!("expected a mismatch at index {flipped}, got {other:?}"),
+            }
+        } else {
+            assert!(
+                matches!(case.result, CompiledResult::Match),
+                "unexpected result for case {}: {:?}",
+                case.index,
+                case.result
+            );
+        }
+    }
+}
+
+#[test]
+fn compiled_arm_classifies_a_small_gas_profile_as_unknown() {
+    let cases: Vec<HashCase> = load_kat()
+        .expect("pinned KAT parses")
+        .into_iter()
+        .filter(|case| case.message.is_empty())
+        .collect();
+    let base = compiled_profile();
+    let tiny = Profile::custom(&base, None, None, None, Some(1_000), false)
+        .expect("tiny gas profile is valid");
+    let program = compile_library().expect("library compiles");
+    let run = run_compiled_vectors(&program, &cases, &tiny).expect("compiled run at tiny gas");
+    assert_eq!(run.profile_record, tiny.record());
+    assert_eq!(run.cases.len(), 1);
+    match &run.cases[0].result {
+        CompiledResult::Unknown { reason } => {
+            assert!(
+                reason.contains("OutOfGas") || reason.contains("Trap"),
+                "unexpected unknown reason: {reason}"
+            );
+        }
+        other => panic!("a depleted profile must be UNKNOWN, got {other:?}"),
+    }
+    assert_eq!(run.matched_count(), 0, "unknown is not a pass");
+    assert_eq!(run.failure_count(), 0, "unknown is not a KAT mismatch");
+    assert_eq!(run.unknown_count(), 1);
+    assert!(!run.all_matched());
 }
 
 fn failure_detail(cases: &[HashCase], run: &AcceptanceRun) -> String {

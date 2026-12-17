@@ -7,27 +7,32 @@ bytecode through the VM's host-side assembler, and returns a verified artifact
 plus the metadata a harness needs.
 
 This is an intermediate R2 step, not the M5 compiler. It covers scalars, local
-scalar arrays, and the entry aggregate ABI (bytes and fixed byte arrays as
-entry parameters and results) with a manifest. Aggregate parameters and
-results across internal calls are still rejected with spans, so `keccak_256`
-itself does not lower yet.
+scalar arrays, aggregate parameters and results across internal calls (flat
+scalar arrays and `bytes` over the stack with value-copy semantics), `bytes`
+locals and copies, scalar and flat scalar-array constants, and the entry
+aggregate ABI with a manifest. `lib/lang/keccak.mb` `keccak_256` lowers
+unchanged and runs through the compiled acceptance arm.
 
 ## Supported slice
 
 - Parameters and results of `u8`, `u16`, `u32`, `u64`, `u128`, `u256` or
   `bool`; a result may also be `()`.
-- Entry parameters and results may also be `bytes` and fixed byte arrays
-  `[u8; N]` (see "Entry ABI and manifest"). `bytes` entry parameters and
+- Any function may also take and return flat scalar arrays `[T; N]` and
+  `bytes`, using the internal calling convention described below. Structs,
+  nested arrays, and arrays whose elements are aggregates are rejected.
+- Entry functions may also use `bytes` and fixed byte arrays `[u8; N]` in the
+  manifest ABI (see "Entry ABI and manifest"). `bytes` entry parameters and
   results need an `EntryShape` with a declared word capacity; `lower_program`
   uses an empty shape and rejects them with `MissingEntryCapacity`.
 - Direct calls between functions (the front end already rejects recursion),
-  with scalar parameters and scalar or unit results. Aggregate parameters and
-  results on non-entry functions are rejected at the callee function span.
+  with scalar, flat scalar-array, `bytes`, or unit results, including
+  array-typed and `bytes` call arguments.
 - `let` and `let mut` scalar locals with block scoping and shadowing,
   assignment to a local, `return`, `assert`, `if`/`else`, nested blocks, and
   bounded `for i in a..b` loops (bounds evaluated once, counter immutable).
 - Fixed-size arrays whose elements are scalars (`[u8; 4]`, `[u64; 25]`,
-  `[u256; 2]`, `[bool; 3]`, ...) as locals and temporaries:
+  `[u256; 2]`, `[bool; 3]`, ...) as locals, parameters, results, call
+  arguments and temporaries:
   - array literals `[e₁, ..., eₙ]`, evaluated left to right;
   - repeats `[e; N]`, with `e` evaluated once and copied `N` times,
     including `N = 0`;
@@ -37,21 +42,25 @@ itself does not lower yet.
   - `len(a)` and `len([...])`;
   - traversal by bounded `for` loops, including nested and callee-local
     arrays.
-- `bytes` expressions: entry `bytes` parameters, `bytes` literals, `len(b)`
-  and read-only indexing `b[i]` with the same sticky bounds trap as arrays.
-  `bytes` locals, slices, concatenation, equality, and indexed writes are
-  rejected with spans.
+- `bytes` expressions: entry and internal `bytes` parameters and results,
+  `bytes` locals, `bytes` literals, `len(b)` and read-only indexing `b[i]`
+  with the same sticky bounds trap as arrays. `bytes` local initialization and
+  assignment copy the length and packed data into the destination's static
+  slot; slices, concatenation, equality, and indexed writes are rejected with
+  spans.
 - Integer `+ - * / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`.
-- Scalar `const`/`table` values folded by the front end.
+- Scalar `const`/`table` values and flat scalar-array constants (`[u64; 24]`,
+  `[u32; 25]`, ...) folded by the front end. A constant array seen as a value
+  is materialized on read, so assigning it to a mutable local does not alias
+  the constant.
 
 Everything else is rejected with a span before any bytecode is emitted:
-aggregate parameters and results on internal calls, `bytes` locals,
-structs, field/slice/`len` of unsupported types, aggregate constants, arrays
-whose elements are themselves aggregates, indexed assignment through a
-non-local base or a `bytes` value, and unit-valued expressions other than a
-unit-returning call used as a discarded statement or as the value of a unit
-function's `return`.
+structs, nested arrays and arrays of aggregates, `bytes` slices, concatenation,
+equality and indexed writes, non-scalar aggregate constants, field access,
+`len` of unsupported types, indexed assignment through a non-local base, and
+unit-valued expressions other than a unit-returning call used as a discarded
+statement or as the value of a unit function's `return`.
 The rule is width-typed: every narrower integer result is masked with `PUSH` +
 `AND`; `u256` is not. Division by zero is left to the VM's total `DIV`/`MOD`
 semantics. `&&`/`||` use `JUMPI` so the right operand is not evaluated when
@@ -79,11 +88,42 @@ expression span, so `Lowered::span_at(pc)` resolves it. A repeat fill runs as
 a small runtime loop; the emitted code does not grow with `N`.
 
 A `bytes` value in frame memory is a length word followed by packed data
-bytes in memory order. `len(b)` loads the length word; `b[i]` compares `i`
-with that dynamic length and reads one byte with `MLOAD8`. Entry `bytes`
-arguments are copied into this layout by the entry prologue. `bytes` values
-are only read in this slice (no mutation or bytes locals), so no copy path
-needs to allocate a dynamic-length local.
+bytes in memory order, with a static capacity of `K` message words
+(`32 * K` bytes). `len(b)` loads the length word; `b[i]` compares `i` with
+that dynamic length and reads one byte with `MLOAD8`. Entry `bytes` arguments
+are copied into this layout by the entry prologue. `bytes` locals and every
+`bytes` parameter or result slot reserve the same `1 + K` words. `K` is the
+maximum of the entry `bytes` parameter/result capacities and every `bytes`
+literal's `ceil(len / 32)` across the reachable functions, so a lowered
+program's static frame layout does not depend on runtime input lengths. A
+`bytes` copy copies the length and `len` data bytes, then stores the length; a
+value longer than `K` words cannot arise from the supported operations, and
+the defensive overflow path is a sticky `TRAP TRAP_ENTRY_BYTES_OVERFLOW`
+(reason `3`).
+
+## Internal calling convention
+
+Internal functions keep the VM's stack argument and result channels without a
+new opcode. Arguments and results travel as flat words, `arg_0` deepest, and a
+callee prologue copies them into its own frame; a return pushes result words
+that the caller materializes in its own frame. No frame address crosses a call
+boundary, so the copy rules give value semantics.
+
+- A scalar is one word.
+- A flat scalar array `[T; N]` is `N` element words, one per element. The
+  caller pushes the elements; the callee stores them into its local array.
+  Returning a flat array pushes its `N` element words, and the caller stores
+  them into a fresh array temporary or local.
+- A `bytes` value is `K` packed data words followed by its byte length word on
+  top, where `K` is the program-wide capacity above. The callee stores the
+  length and packed words into its own `1 + K`-word slot. Returning `bytes`
+  packs the value into `K` words plus a length word; the caller copies that
+  into its frame before using it.
+
+A program-wide `K` keeps one static signature for every internal function
+regardless of which entry capacity is selected, at the cost of passing zero
+padding words for shorter values. A function signature that would exceed
+`u16::MAX` stack words is rejected with `FunctionWordsTooLarge`.
 
 The static frame layout must fit in `MAX_LAYOUT_WORDS` (`u64::MAX / 32`)
 words so every byte offset fits in a `u64`. Any admissible profile caps memory
@@ -169,10 +209,10 @@ a declared message-word capacity:
   match `k`, so a mismatched length cannot silently enter the wrong artifact.
 
 The alternative without per-shape artifacts would be a fixed maximum-word
-wrapper with a padded encoding (not the contract's exact `nargs` formula) or
-a VM change, which is an owner decision. The per-word-count artifact scheme
-needs no VM or ISA change and leaves the acceptance contract's per-invocation
-formula intact.
+wrapper with a padded encoding (not the contract's exact `nargs` formula) or a
+VM change. The per-word-count artifact scheme needs no VM or ISA change and
+leaves the acceptance contract's per-invocation formula intact; it is the
+recorded decision for the Keccak acceptance slice (see `reports/MILK-62.md`).
 
 ## Rejections and source map
 
@@ -203,19 +243,21 @@ interpreter remains the semantic oracle, not a gas oracle.
 
 ## Remaining R2 lowering steps
 
-1. Aggregate parameters and results across internal calls (including
-   `bytes`, fixed arrays, and structs), with a value-copy calling convention.
-   `lib/lang/keccak.mb`'s `keccak_256` is still rejected on `absorb(msg:
-   bytes, ...)`, `squeeze32([u64; 25])`, the `[u64; 24]`/`[u32; 25]` tables,
-   and array-typed locals passed to calls; those errors carry spans.
-2. `bytes` locals and copies, slices, concatenation, equality, and mutation.
+1. Structs and nested aggregates, including aggregate constants beyond flat
+   scalar arrays.
+2. `bytes` slices, concatenation, equality and mutation (`b[i] = e`).
 3. `test` drivers: lower each `test` block to a zero-argument entry and add a
    `run_tests`-versus-VM differential, so existing `.mb` test suites run
    compiled.
 4. Expression-granular source maps beyond the recorded trap sites.
 5. A compiled cost model and profile selection policy once compiled and
-   interpreted gas need to be reported side by side.
-6. The rest of R2: a user-written Keccak-256, one game with a replayable
+   interpreted gas need to be reported side by side. `lib/lang/keccak.mb`
+   lowers and runs, and the compiled acceptance arm records gas under the VM
+   default profile, but those units are kept separate from interpreter fuel and
+   no performance claim is made.
+6. A CLI entry point (`milkybar lang lower` or a new binary) for producing and
+   running an artifact outside the library API.
+7. The rest of R2: a user-written Keccak-256, one game with a replayable
    `ATTACK` certificate, and one model-relative protocol check. None of that
    is in this slice, and the Keccak path and ISA freeze remain owner
    decisions.
@@ -247,11 +289,14 @@ cargo test -p milkybar-lower
 copies, value semantics, indexed reads and writes, `len`, evaluation order,
 sticky bounds traps (including their exact source span), callee-local arrays
 and a benign 25-lane traversal against the reference interpreter.
+`tests/internal.rs` differential-checks internal flat scalar-array arguments
+and returns, `bytes` locals and internal `bytes` calls (including value-copy
+selection), flat scalar-array constants, and the unchanged
+`lib/lang/keccak.mb` `keccak_256` at lengths 0..272 against the interpreter.
 `tests/differential.rs` covers the scalar slice, `tests/rejections.rs` every
 unsupported class and the layout guard, `tests/artifact.rs` determinism,
 function-list/source-map coherence, the wrapper shape and re-verification of
 the exposed bytes, and `tests/abi.rs` entry `bytes`/fixed-byte-array
 parameters and results, argument/result encoding, manifest layout and
-rejection-tag reporting, capacity traps, `bytes` literal `len`/index traps,
-missing shapes and internal aggregate rejections against the reference
-interpreter.
+rejection-tag reporting, capacity traps, `bytes` literal `len`/index traps and
+missing shapes.

@@ -544,13 +544,6 @@ fn bytes_index_write_is_rejected_with_a_span() {
         Ok(lowered) => panic!("expected a rejection, got {lowered:?}"),
         Err(errors) => errors,
     };
-    assert!(errors.iter().any(|error| matches!(
-        &error.kind,
-        LowerErrorKind::UnsupportedType {
-            what: "local type",
-            ty: Type::Bytes
-        }
-    )));
     let index_start = source.find("b[0] =").expect("index write");
     assert!(errors.iter().any(|error| {
         matches!(
@@ -784,14 +777,13 @@ fn gate(a: u8, b: bytes, c: [u8; 4]) -> [u8; 3] {
 #[test]
 fn lowering_rejects_missing_shape_and_internal_aggregates_with_spans() {
     let source = r#"
-fn callee(a: [u8; 4]) -> [u8; 2] {
-    let out: [u8; 2] = [a[0], a[1]];
-    return out;
+fn callee(a: [[u8; 2]; 2]) -> [[u8; 2]; 2] {
+    return a;
 }
 fn entry(msg: bytes) -> u64 {
-    let a: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
+    let a: [[u8; 2]; 2] = [[1u8, 2u8], [3u8, 4u8]];
     let b = callee(a);
-    return len(msg) + (b[0] as u64);
+    return len(msg) + 0u64;
 }
 "#;
     let program = compile_ok(source);
@@ -807,15 +799,15 @@ fn entry(msg: bytes) -> u64 {
         &error.kind,
         LowerErrorKind::UnsupportedType {
             what: "parameter type",
-            ty: Type::Array(elem, 4)
-        } if **elem == Type::U(milkybar_lang::Bits::B8)
+            ty: Type::Array(_, 2)
+        }
     )));
     assert!(errors.iter().any(|error| matches!(
         &error.kind,
         LowerErrorKind::UnsupportedType {
             what: "return type",
-            ty: Type::Array(elem, 2)
-        } if **elem == Type::U(milkybar_lang::Bits::B8)
+            ty: Type::Array(_, 2)
+        }
     )));
     for error in &errors {
         assert!(
