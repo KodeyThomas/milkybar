@@ -3,7 +3,9 @@ name = "milkybar-keccak-acceptance"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "End-to-end Keccak-256 acceptance vectors and reference-interpreter arm; the compiled arm's contract is in README.md"
+description = "End-to-end Keccak-256 acceptance vectors and reference-interpreter and compiled arms"
 
 [dependencies]
 milkybar-lang = { path = "../milkybar-lang" }
+milkybar-lower = { path = "../milkybar-lower" }
+milkybar-vm = { path = "../milkybar-vm" }

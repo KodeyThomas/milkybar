@@ -1794,8 +1794,8 @@ fn r4_b1_injective_target_confirmation_branches() {
     };
     config[0] = Opt::Derived(d1);
     let run = simulate(&proto, &mut rng, 3, &config, None, None).expect("run");
-    for s in 0..3 {
-        assert!(run.accepted[s].contains("Verifier"), "session {s} accepts");
+    for (s, accepted) in run.accepted.iter().enumerate() {
+        assert!(accepted.contains("Verifier"), "session {s} accepts");
     }
     let vars = vec!["tag".to_string()];
     // adj = [[1,2],[0],[0]]: target 0 has uncontested matches, not a violator.
