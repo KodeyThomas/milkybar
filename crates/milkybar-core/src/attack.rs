@@ -1780,6 +1780,12 @@ enum DAtom {
     Item(ItemPath),
     /// Product of two seen values (scalar × scalar, or scalar × point).
     Mul(Box<DAtom>, Box<DAtom>),
+    /// A literal scalar (used by the soundness forger for hash payloads).
+    Const(Scalar),
+    /// `hash_scalar(tag, args...)` recomputed concretely when the delivery is
+    /// resolved. Only the soundness forger builds this, so it never enters the
+    /// agreement derivation search.
+    HashScalar { tag: String, args: Vec<DAtom> },
 }
 
 impl DAtom {
@@ -1797,6 +1803,8 @@ impl DAtom {
                     inner
                 }
             }
+            DAtom::Const(s) => scalar_literal(s),
+            DAtom::HashScalar { tag, .. } => format!("hash_scalar({tag}, ..)"),
         }
     }
 }
@@ -2024,6 +2032,21 @@ fn atom_dual(
             let x = atom_dual(a, base, cur_slot, wires, longterm)?;
             let y = atom_dual(b, base, cur_slot, wires, longterm)?;
             mul_duals(&x, &y)
+        }
+        DAtom::Const(s) => {
+            Some(Dual { sym: Sym::Scalar(Poly::constant(*s)), val: Value::Scalar(*s) })
+        }
+        DAtom::HashScalar { tag, args } => {
+            let mut vals = Vec::with_capacity(args.len());
+            for a in args {
+                vals.push(atom_dual(a, base, cur_slot, wires, longterm)?.val);
+            }
+            match hash_values(true, tag, &vals) {
+                Value::Scalar(s) => {
+                    Some(Dual { sym: Sym::Scalar(Poly::constant(s)), val: Value::Scalar(s) })
+                }
+                _ => None,
+            }
         }
     }
 }
@@ -3911,6 +3934,468 @@ fn shadowed_generator_binding(proto: &Protocol) -> Option<&BindingStmt> {
     None
 }
 
+/// Why a soundness goal's proof structure fails the rewind extractor's
+/// preconditions. `Pass` means the extractor's `HOLDS` is meaningful.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum SoundnessGate {
+    Pass,
+    /// The verifier's `verify` block accepts without constraining the proof.
+    VacuousVerify,
+    /// The Fiat-Shamir challenge does not bind the commitment (a constant, or
+    /// computed only from the statement before the commitment exists).
+    ChallengeNotBoundToCommitment,
+    /// The Fiat-Shamir challenge does not bind the statement, and the verifier
+    /// does not hold a trusted copy of it.
+    StatementNotBound,
+}
+
+impl SoundnessGate {
+    fn reason(&self) -> &'static str {
+        match self {
+            SoundnessGate::Pass => "soundness preconditions pass",
+            SoundnessGate::VacuousVerify => "the verifier's verify block does not constrain the proof",
+            SoundnessGate::ChallengeNotBoundToCommitment =>
+                "the Fiat-Shamir challenge does not bind the commitment",
+            SoundnessGate::StatementNotBound =>
+                "the Fiat-Shamir challenge does not bind the statement and the verifier does not hold it",
+        }
+    }
+}
+
+/// The pieces of a Schnorr-style soundness goal needed to detect a weak
+/// challenge and to forge a transcript when one exists.
+struct SoundnessShape {
+    gate: SoundnessGate,
+    /// Owner's public statement bound to the witness (`X` in `public X = x*G`).
+    statement: Option<String>,
+    /// The response the owner sends (`s` in `s = k + c*x`).
+    response: Option<String>,
+    /// The commitment the owner sends before responding (`R` in `R = k*G`).
+    commitment: Option<String>,
+    /// The `let` name holding the challenge, when it is bound by name.
+    challenge: Option<String>,
+    /// The Fiat-Shamir challenge's tag and payload arguments, when the challenge
+    /// is a `hash_scalar` call. Used by the forger to recompute the challenge.
+    challenge_hash: Option<(String, Vec<Expr>)>,
+}
+
+fn expr_references(e: &Expr, name: &str) -> bool {
+    match &e.kind {
+        ExprKind::Ident(n) => n == name,
+        ExprKind::Qualified { var, .. } => var.name == name,
+        ExprKind::Unary { expr, .. } => expr_references(expr, name),
+        ExprKind::Binary { left, right, .. } => {
+            expr_references(left, name) || expr_references(right, name)
+        }
+        ExprKind::Call { args, .. } => args.iter().any(|a| expr_references(a, name)),
+        _ => false,
+    }
+}
+
+fn expr_refs(e: &Expr, out: &mut BTreeSet<String>) {
+    match &e.kind {
+        ExprKind::Ident(n) => {
+            out.insert(n.clone());
+        }
+        ExprKind::Qualified { var, .. } => {
+            out.insert(var.name.clone());
+        }
+        ExprKind::Unary { expr, .. } => expr_refs(expr, out),
+        ExprKind::Binary { left, right, .. } => {
+            expr_refs(left, out);
+            expr_refs(right, out);
+        }
+        ExprKind::Call { args, .. } => {
+            for a in args {
+                expr_refs(a, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn ident_name(e: &Expr) -> Option<String> {
+    match &e.kind {
+        ExprKind::Ident(n) => Some(n.clone()),
+        _ => None,
+    }
+}
+
+/// The non-witness operand of `witness * x` (or `x * witness`), i.e. the
+/// challenge coefficient in a response `s = k + c*x`.
+fn mul_cofactor<'a>(e: &'a Expr, witness: &str) -> Option<&'a Expr> {
+    if let ExprKind::Binary { op: BinaryOp::Mul, left, right } = &e.kind {
+        if let ExprKind::Ident(n) = &left.kind {
+            if n == witness {
+                return Some(right);
+            }
+        }
+        if let ExprKind::Ident(n) = &right.kind {
+            if n == witness {
+                return Some(left);
+            }
+        }
+    }
+    None
+}
+
+/// Split a response expression into its nonce name and challenge coefficient.
+fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<String>, Option<&'a Expr>) {
+    if let Some(c) = mul_cofactor(e, witness) {
+        return (None, Some(c));
+    }
+    if let ExprKind::Binary { op: BinaryOp::Add, left, right } = &e.kind {
+        if let Some(c) = mul_cofactor(left, witness) {
+            return (ident_name(right), Some(c));
+        }
+        if let Some(c) = mul_cofactor(right, witness) {
+            return (ident_name(left), Some(c));
+        }
+    }
+    (None, None)
+}
+
+fn verifier_verify_is_vacuous(proto: &Protocol, verifier: &str) -> bool {
+    for v in &proto.verifies {
+        if v.role.as_ref().map(|r| r.name.as_str()) != Some(verifier) {
+            continue;
+        }
+        if v.asserts.is_empty() {
+            return true;
+        }
+        if v.asserts.iter().all(|a| matches!(&a.expr.kind, ExprKind::Bool(true))) {
+            return true;
+        }
+        return false;
+    }
+    false
+}
+
+fn owner_statement_vars(proto: &Protocol, owner: &str, witness: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for r in &proto.roles {
+        if r.name.name != owner {
+            continue;
+        }
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it {
+                if b.kind == BindingKind::Public && expr_references(&b.value, witness) {
+                    out.push(b.name.name.clone());
+                }
+            }
+        }
+    }
+    out
+}
+
+fn verifier_trusts(proto: &Protocol, verifier: &str, owner: &str, statement: &str) -> bool {
+    for r in &proto.roles {
+        if r.name.name != verifier {
+            continue;
+        }
+        for it in &r.items {
+            if let RoleItem::Knows(k) = it {
+                if k.owner.name == owner && k.var.name == statement {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+fn find_binding_value<'a>(proto: &'a Protocol, owner: &str, name: &str) -> Option<&'a Expr> {
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::RoleBlock(rb) = it {
+                if rb.role.name != owner {
+                    continue;
+                }
+                for s in &rb.stmts {
+                    if let LocalStmt::Binding(b) = s {
+                        if b.name.name == name {
+                            return Some(&b.value);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for r in &proto.roles {
+        if r.name.name != owner {
+            continue;
+        }
+        for it in &r.items {
+            if let RoleItem::Binding(b) = it {
+                if b.name.name == name {
+                    return Some(&b.value);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn owner_wire_vars(proto: &Protocol, owner: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::Send(sd) = it {
+                if sd.from.name == owner {
+                    for v in &sd.vars {
+                        out.insert(v.name.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// (slot index, wire variable, sender) in delivery order.
+fn owner_wire_slots(proto: &Protocol) -> Vec<(usize, String, String)> {
+    let mut v = Vec::new();
+    let mut k = 0usize;
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::Send(sd) = it {
+                for var in &sd.vars {
+                    v.push((k, var.name.clone(), sd.from.name.clone()));
+                    k += 1;
+                }
+            }
+        }
+    }
+    v
+}
+
+fn slot_index(slots: &[(usize, String, String)], owner: &str, var: &str) -> Option<usize> {
+    slots.iter().find(|(_, v, from)| from == owner && v == var).map(|(k, _, _)| *k)
+}
+
+fn find_commitment(proto: &Protocol, owner: &str, nonce: &str) -> Option<String> {
+    let gens: BTreeSet<String> = proto.groups.iter().map(|g| g.generator.name.clone()).collect();
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::RoleBlock(rb) = it {
+                if rb.role.name != owner {
+                    continue;
+                }
+                for s in &rb.stmts {
+                    if let LocalStmt::Binding(b) = s {
+                        if expr_references(&b.value, nonce)
+                            && gens.iter().any(|g| expr_references(&b.value, g))
+                        {
+                            return Some(b.name.name.clone());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Map one payload argument of the challenge hash to an atom the forger can
+/// resolve. Only the statement and integer literals are supported; anything
+/// else (wire values, hashes) is outside the forger's fragment and yields
+/// `None`, which degrades the soundness goal to `UNKNOWN`.
+fn hash_arg_atom(e: &Expr, owner: &str, statement: &str) -> Option<DAtom> {
+    match &e.kind {
+        ExprKind::Int(n) => Some(DAtom::Const(Scalar::from(*n))),
+        ExprKind::Ident(n) if n == statement => {
+            Some(DAtom::Item(ItemPath::Public { role: owner.to_string(), var: n.clone() }))
+        }
+        _ => None,
+    }
+}
+
+/// Classify a response's challenge: a `hash_scalar` call must bind both the
+/// commitment and (when the verifier does not hold it) the statement, or the
+/// rewind extractor would report a false `HOLDS`. Also returns the challenge's
+/// tag and payload when it is a `hash_scalar` call, so the forger can recompute
+/// it concretely.
+fn classify_challenge(
+    proto: &Protocol,
+    owner: &str,
+    challenge: &Expr,
+    statement_vars: &[String],
+    trusted: bool,
+    response: &str,
+) -> (SoundnessGate, Option<(String, Vec<Expr>)>) {
+    // Resolve an identifier challenge to its binding value, when there is one.
+    let resolved: Option<&Expr> = match &challenge.kind {
+        ExprKind::Ident(n) => find_binding_value(proto, owner, n).or(Some(challenge)),
+        _ => Some(challenge),
+    };
+    let Some((tag, payload)) = resolved.and_then(|e| match &e.kind {
+        ExprKind::Call { callee, args } if callee.name == "hash_scalar" && !args.is_empty() => {
+            match &args[0].kind {
+                ExprKind::String(t) => Some((t.clone(), args[1..].to_vec())),
+                _ => None,
+            }
+        }
+        _ => None,
+    }) else {
+        // Not a Fiat-Shamir hash challenge (an interactive verifier random, a
+        // plain constant, or an expression this check does not classify): leave
+        // it to the rewind extractor, which already separates interactive from
+        // no-challenge proofs.
+        return (SoundnessGate::Pass, None);
+    };
+
+    let mut refs = BTreeSet::new();
+    for a in &payload {
+        expr_refs(a, &mut refs);
+    }
+    if refs.is_empty() {
+        return (SoundnessGate::ChallengeNotBoundToCommitment, Some((tag, payload)));
+    }
+    let wire_vars = owner_wire_vars(proto, owner);
+    let commitment_ref = refs
+        .iter()
+        .any(|n| wire_vars.contains(n) && !statement_vars.contains(n) && n != response);
+    let statement_ref = refs.iter().any(|n| statement_vars.contains(n));
+    if !commitment_ref {
+        return (SoundnessGate::ChallengeNotBoundToCommitment, Some((tag, payload)));
+    }
+    if !statement_ref && !trusted {
+        return (SoundnessGate::StatementNotBound, Some((tag, payload)));
+    }
+    (SoundnessGate::Pass, Some((tag, payload)))
+}
+
+fn analyze_soundness(proto: &Protocol, verifier: &str, owner: &str, witness: &str) -> SoundnessShape {
+    let mut shape = SoundnessShape {
+        gate: SoundnessGate::Pass,
+        statement: None,
+        response: None,
+        commitment: None,
+        challenge: None,
+        challenge_hash: None,
+    };
+
+    if verifier_verify_is_vacuous(proto, verifier) {
+        shape.gate = SoundnessGate::VacuousVerify;
+    }
+
+    let statement_vars = owner_statement_vars(proto, owner, witness);
+    shape.statement = statement_vars.first().cloned();
+    let trusted = statement_vars.iter().any(|s| verifier_trusts(proto, verifier, owner, s));
+
+    let mut response: Option<(String, Option<String>, Option<&Expr>)> = None;
+    'steps: for st in &proto.steps {
+        for it in &st.items {
+            let StepItem::RoleBlock(rb) = it else { continue };
+            if rb.role.name != owner {
+                continue;
+            }
+            for s in &rb.stmts {
+                let LocalStmt::Binding(b) = s else { continue };
+                if expr_references(&b.value, witness) {
+                    let (nonce, challenge) = response_parts(&b.value, witness);
+                    response = Some((b.name.name.clone(), nonce, challenge));
+                    break 'steps;
+                }
+            }
+        }
+    }
+
+    let Some((response_var, nonce, challenge_expr)) = response else {
+        return shape;
+    };
+    shape.response = Some(response_var.clone());
+    if let Some(n) = &nonce {
+        shape.commitment = find_commitment(proto, owner, n);
+    }
+    let Some(challenge_expr) = challenge_expr else {
+        return shape;
+    };
+    if let ExprKind::Ident(n) = &challenge_expr.kind {
+        shape.challenge = Some(n.clone());
+    }
+
+    if shape.gate != SoundnessGate::VacuousVerify {
+        let (gate, hash) =
+            classify_challenge(proto, owner, challenge_expr, &statement_vars, trusted, &response_var);
+        shape.gate = gate;
+        shape.challenge_hash = hash;
+    }
+    shape
+}
+
+/// Construct and concretely confirm a transcript the verifier accepts without
+/// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
+/// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
+fn forge_soundness<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    rng: &mut R,
+    verifier: &str,
+    owner: &str,
+    witness: &str,
+    shape: &SoundnessShape,
+) -> Option<Verdict> {
+    if !derived_terms_allowed(proto) {
+        return None;
+    }
+    let slots = owner_wire_slots(proto);
+    let nslots = send_slots(proto).len();
+    let mut config: Vec<Opt> = vec![Opt::Honest; nslots];
+    let mut derivation: Vec<String> = Vec::new();
+    let summary: String;
+    match shape.gate {
+        SoundnessGate::VacuousVerify | SoundnessGate::StatementNotBound => {
+            for (k, _var, from) in &slots {
+                if from == owner {
+                    config[*k] = Opt::Identity;
+                }
+            }
+            summary = if shape.gate == SoundnessGate::VacuousVerify {
+                format!(
+                    "{verifier}'s verify block does not constrain the proof, so it accepts a transcript no {owner} session produced (confirmed against concrete values)"
+                )
+            } else {
+                format!(
+                    "the Fiat-Shamir challenge does not bind the statement and {verifier} does not hold it, so a forger substitutes its own statement and is accepted without knowing {owner}.{witness} (confirmed against concrete values)"
+                )
+            };
+        }
+        SoundnessGate::ChallengeNotBoundToCommitment => {
+            let statement = shape.statement.as_ref()?;
+            let commitment = shape.commitment.as_ref()?;
+            let response = shape.response.as_ref()?;
+            let (tag, payload) = shape.challenge_hash.as_ref()?;
+            let mut arg_atoms = Vec::with_capacity(payload.len());
+            for a in payload {
+                arg_atoms.push(hash_arg_atom(a, owner, statement)?);
+            }
+            let hash_atom = DAtom::HashScalar { tag: tag.clone(), args: arg_atoms };
+            let point_atom = DAtom::Mul(
+                Box::new(hash_atom),
+                Box::new(DAtom::Item(ItemPath::Public { role: owner.to_string(), var: statement.clone() })),
+            );
+            let terms = vec![DerivTerm { atom: point_atom, coef: -Scalar::ONE }];
+            let text = format!("{commitment}' = -c*{statement}");
+            let deriv = Deriv { point: true, terms, text };
+            config[slot_index(&slots, owner, commitment)?] = Opt::Derived(deriv);
+            config[slot_index(&slots, owner, response)?] = Opt::Identity;
+            derivation = vec![
+                format!("{response}' = 0"),
+                format!("{commitment}' = -c*{statement}"),
+            ];
+            summary = format!(
+                "the Fiat-Shamir challenge does not bind the commitment, so a forger makes {verifier} accept without knowing {owner}.{witness} (confirmed against concrete values)"
+            );
+        }
+        SoundnessGate::Pass => return None,
+    }
+    let run = simulate(proto, rng, 1, &config, None, None).ok()?;
+    if !run.accepted[0].contains(verifier) {
+        return None;
+    }
+    Some(Verdict::Attack { summary, trace: trace_of(&run), derivation })
+}
+
 pub fn attack<R: RngCore + CryptoRng>(
     proto: &Protocol,
     options: &AttackOptions,
@@ -4377,6 +4862,26 @@ pub fn attack<R: RngCore + CryptoRng>(
         let GoalKind::Soundness { verifier, owner, var } = &g.kind else { continue };
         if settings.corrupt.contains(&verifier.name) {
             results[i] = Some(Verdict::Vacuous(format!("{} is corrupted by the threat model", verifier.name)));
+            continue;
+        }
+        // The rewind extractor is only meaningful when the proof structure is
+        // sound: the verify block must constrain the proof and the challenge
+        // must bind commitment and statement. Otherwise try to forge a
+        // transcript the verifier accepts without the witness, and never let
+        // the extractor report HOLDS on a weak challenge.
+        let shape = analyze_soundness(proto, &verifier.name, &owner.name, &var.name);
+        if shape.gate != SoundnessGate::Pass {
+            match forge_soundness(proto, rng, &verifier.name, &owner.name, &var.name, &shape) {
+                Some(attack) => {
+                    results[i] = Some(attack);
+                }
+                None => {
+                    results[i] = Some(Verdict::Unknown(format!(
+                        "soundness declined: {}; no forger could construct a confirming transcript",
+                        shape.gate.reason()
+                    )));
+                }
+            }
             continue;
         }
         let config: Vec<Opt> = (0..2 * nslots)

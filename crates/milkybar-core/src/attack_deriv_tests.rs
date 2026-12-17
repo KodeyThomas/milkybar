@@ -2385,3 +2385,177 @@ fn r9_b2_dense13_row_cap_uses_real_columns() {
         );
     }
 }
+
+// ---------------------------------------------------------------------------
+// KOD-33: weak Fiat-Shamir soundness (false HOLDS -> ATTACK / UNKNOWN)
+// ---------------------------------------------------------------------------
+
+/// Weak Fiat-Shamir: the challenge omits the statement `X`, which the verifier
+/// does not hold. A forger sends its own statement and is accepted without
+/// knowing `x`. Before KOD-33 the rewind-only extractor printed HOLDS.
+#[test]
+fn kod33_challenge_omitting_statement_forges() {
+    let r = attack_report(
+        r#"protocol WeakFS {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier {}
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("weak-fs", R);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: X, R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("weak-fs", R) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    let v = only(&r);
+    assert!(
+        is_attack(v),
+        "a challenge that omits an untrusted statement must be forgeable, not HOLDS: {v:?}"
+    );
+    let Verdict::Attack { summary, .. } = v else { unreachable!() };
+    assert!(summary.contains("confirmed against concrete values"), "{summary}");
+}
+
+/// Constant challenge: `c = hash_scalar("const", 0)` binds neither commitment
+/// nor statement, so `R = -c*X`, `s = 0` is accepted without the witness.
+#[test]
+fn kod33_constant_challenge_forges() {
+    let r = attack_report(
+        r#"protocol ConstantChallenge {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    let c = hash_scalar("const", 0);
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("const", 0) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_attack(only(&r)),
+        "a constant challenge proves nothing and must not report HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// Challenge computed before the commitment: `c = hash_scalar("before", X)`, so
+/// the attacker picks `s` then `R = s*G - c*X`.
+#[test]
+fn kod33_challenge_before_commit_forges() {
+    let r = attack_report(
+        r#"protocol ChallengeBeforeCommit {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    let c = hash_scalar("before", X);
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("before", X) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_attack(only(&r)),
+        "a challenge that ignores the commitment must not report HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// A verifier that accepts anything (`assert true`) proves nothing.
+#[test]
+fn kod33_vacuous_verify_is_attack() {
+    let r = attack_report(
+        r#"protocol VacuousVerify {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("fs", X, R);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert true; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_attack(only(&r)),
+        "a vacuous verify block must not report soundness HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// Guard against over-blocking: a challenge that binds commitment and statement
+/// must keep its rewind-extractor HOLDS.
+#[test]
+fn kod33_bound_challenge_still_holds() {
+    let r = attack_report(
+        r#"protocol BoundFS {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("fs", X, R);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("fs", X, R) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_holds(only(&r)),
+        "a well-bound Fiat-Shamir challenge must keep HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// Guard: an interactive challenge (`c = random(Scalar)` from the verifier) must
+/// keep its rewind-extractor HOLDS.
+#[test]
+fn kod33_interactive_challenge_still_holds() {
+    let r = attack_report(
+        r#"protocol Interactive {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+            step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+            step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+            verify Verifier { assert s * G == R + c * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_holds(only(&r)),
+        "an interactive challenge must keep HOLDS: {:?}",
+        only(&r)
+    );
+}
