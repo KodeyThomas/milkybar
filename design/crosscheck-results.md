@@ -11,23 +11,30 @@ The MILK-17 cross-check originally recorded six false-HOLDS mismatches. PR #17
 fixed two of them (`elgamal_exchange.mb`, `reflection_symmetric.mb` agreement) and
 the KOD-33 soundness gate fixed a third (`weak_fiat_shamir.mb` soundness) — all
 three now report `ATTACK` in the live Milkybar engine, agreeing with ProVerif and
-ground truth. Two false-HOLDS remain: `commit_reveal.mb` and `or_proof.mb`.
-`blinding_inv.mb` agreement is no longer a false `HOLDS`: the agreement coverage
-gate reports `UNKNOWN` because the tuple holds a plain copy of a received wire and
-the delivery menu cannot move a captured value onto another wire, so it states
-what it did not cover instead of claiming safety. Row 1 is kept below as the
-record of what the cross-check found and what fixed it as well as its current
-verdict. Of the two open rows, `commit_reveal.mb` is independently confirmed as an
-attack by ProVerif 2.05; `or_proof.mb` soundness cannot be expressed in ProVerif's
-Dolev-Yao/knowledge-extraction model and remains a ground-truth-only false-HOLDS
-(the known class (c) soundness-gap case).
+ground truth. One false-HOLDS remains: `commit_reveal.mb`, which is independently
+confirmed as an attack by ProVerif 2.05. The other three original rows have left
+the false-`HOLDS` class without becoming `ATTACK`: `blinding_inv.mb` agreement is
+`UNKNOWN` because the agreement coverage gate names a reflection the delivery menu
+cannot move a captured value onto; `or_proof.mb` soundness is `UNKNOWN` because
+the strict two-session check requires a second accepting transcript that the
+current rewind model does not produce, and its single-secret goal is false by hand
+(the known class (c) soundness-gap case, not expressible in ProVerif's Dolev-Yao /
+knowledge-extraction model). Rows 1, 3 and 4 are kept below as the record of what
+the cross-check found and what fixed them as well as their current verdicts.
+
+The same strict check covers every gate-pass `soundness` row: `chaum_pedersen`,
+`okamoto`, `replay_fiat_shamir`, `schnorr_fiat_shamir`, `schnorr_interactive`,
+`examples/goals/schnorr` and `examples/goals/schnorr_fiat_shamir` now report
+`UNKNOWN` where the committed table previously recorded `HOLDS` (ground truth and
+ProVerif are unchanged, so those rows are mismatches against ground truth rather
+than false `HOLDS`).
 
 | # | Protocol | Goal | Milkybar | ProVerif | Ground truth | Diagnosis |
 |---|---|---|---|---|---|---|
 | 1 | `examples/corpus/weak_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | ATTACK (**was** HOLDS) | ATTACK (proxy) | ATTACK | **Fixed by KOD-33 (#26).** Weak Fiat-Shamir omission `c=H(R)` lets an attacker pick arbitrary `(X',R',s')`; Verifier accepts with no matching Prover run. ProVerif's acceptance-authentication proxy found the forged transcript; the engine now reports `ATTACK` because the soundness gate rejects a challenge that does not bind the untrusted statement. |
 | 2 | `examples/corpus/commit_reveal.mb` | `agreement Bob accepts with Alice on {commitment, choice, blind}` | HOLDS | ATTACK | ATTACK | **Milkybar wrong (P0).** Bob has no trusted copy of the commitment; the attacker replaces it with `H(u,v)` and opens with `(u,v)`. ProVerif's draw of arbitrary attacker-chosen scalars finds the hash-consistent forgery. |
-| 3 | `examples/corpus/blinding_inv.mb` | `agreement Alice accepts with Bob on {M, blinded, echoed}` | HOLDS | ATTACK | ATTACK | **Milkybar wrong (P0).** ProVerif finds the active reflection/echo attack: the attacker echoes Alice's own `blinded` value back to Alice (`U=inv(r)*(r*M)=M`) with no Bob session; the ground-truth `P+G` substitution to Bob with saved `P` returned to Alice also breaks the same agreement. |
-| 4 | `examples/corpus/or_proof.mb` | `soundness Verifier accepts => knows Prover.x1` | HOLDS | N/A (gap) | ATTACK | **Milkybar wrong relative to ground truth (P0 vs GT), not independently confirmed by ProVerif.** The single-secret goal is false (OR proof soundness is disjunctive); Milkybar's rewinding checker always uses the honest Prover role with `x1` and cannot quantify over a prover strategy knowing only `x0`. ProVerif cannot express knowledge extraction/rewinding or the disjunction; marked a modelling gap. |
+| 3 | `examples/corpus/blinding_inv.mb` | `agreement Alice accepts with Bob on {M, blinded, echoed}` | UNKNOWN (**was** HOLDS) | ATTACK | ATTACK | **Was Milkybar wrong (P0); now a mismatch against ground truth.** ProVerif finds the active reflection/echo attack: the attacker echoes Alice's own `blinded` value back to Alice (`U=inv(r)*(r*M)=M`) with no Bob session; the ground-truth `P+G` substitution to Bob with saved `P` returned to Alice also breaks the same agreement. The agreement coverage gate reports `UNKNOWN` because the tuple holds a plain copy of a received wire the delivery menu cannot move. |
+| 4 | `examples/corpus/or_proof.mb` | `soundness Verifier accepts => knows Prover.x1` | UNKNOWN (**was** HOLDS) | N/A (gap) | ATTACK | **Was Milkybar wrong relative to ground truth (P0 vs GT); now a mismatch.** The single-secret goal is false (OR proof soundness is disjunctive); Milkybar's rewinding checker always uses the honest Prover role with `x1` and cannot quantify over a prover strategy knowing only `x0`. The strict two-session check now requires a second accepting transcript the rewind model does not produce, so the engine reports `UNKNOWN`. ProVerif cannot express knowledge extraction/rewinding or the disjunction; marked a modelling gap. |
 
 No Milkybar false ATTACK was found, and no other Milkybar verdict disagrees
 with ground truth in either corpus (`examples/corpus`) or goals
@@ -61,7 +68,7 @@ with ground truth in either corpus (`examples/corpus`) or goals
   an unmatched live goal line is fatal (no manifest-snapshot fallback), the
   generated table is diffed against the committed table below, and any table
   change or new non-gap HOLDS-vs-ProVerif-ATTACK contradiction fails the job
-  loudly. The four known P0 rows above are recorded in the committed table and
+  loudly. The known non-agreeing rows above are recorded in the committed table and
   are reported without failing.
 - **CI wiring.** `.github/workflows/crosscheck.yml` is advisory (not a required
   check). It runs `scripts/crosscheck.sh` with `CROSSCHECK_CI=1` on pull
@@ -94,7 +101,7 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/blinding_inv.mb` | secrecy Alice.r | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/blinding_inv.mb` | agreement Alice accepts with Bob on {M, blinded, echoed} | UNKNOWN | ATTACK | ATTACK | faithful | Milkybar≠GT (UNKNOWN vs ATTACK); ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/chaum_pedersen.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
+| `examples/corpus/chaum_pedersen.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/corpus/commit_reveal.mb` | secrecy Alice.choice | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/commit_reveal.mb` | secrecy Alice.blind | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
@@ -122,11 +129,11 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/nonce_reuse.mb` | secrecy Prover.x | ATTACK | ATTACK | ATTACK | faithful-destructor | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/okamoto.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/okamoto.mb` | secrecy Prover.y | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/okamoto.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
+| `examples/corpus/okamoto.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/corpus/okamoto.mb` | agreement Verifier accepts with Prover on {X, R, c, s1, s2} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/corpus/or_proof.mb` | secrecy Prover.x1 | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/or_proof.mb` | secrecy Other.x0 | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/or_proof.mb` | soundness Verifier accepts => knows Prover.x1 | HOLDS | N/A (gap) | ATTACK | gap | Milkybar HOLDS vs GT ATTACK (P0 false-HOLDS); ProVerif N/A (gap) |
+| `examples/corpus/or_proof.mb` | soundness Verifier accepts => knows Prover.x1 | UNKNOWN | N/A (gap) | ATTACK | gap | Milkybar≠GT (UNKNOWN vs ATTACK); ProVerif N/A (gap) |
 | `examples/corpus/pedersen_hiding.mb` | secrecy Alice.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/pedersen_hiding.mb` | secrecy Alice.r | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/pedersen_opening.mb` | secrecy Alice.x | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
@@ -137,12 +144,12 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/reflection_symmetric.mb` | secrecy Alice.K_a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/reflection_symmetric.mb` | agreement Bob accepts with Alice on {cA, rA} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/replay_fiat_shamir.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/replay_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
+| `examples/corpus/replay_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/corpus/replay_fiat_shamir.mb` | agreement Verifier accepts with Prover on {X, R, s} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/schnorr_fiat_shamir.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/schnorr_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
+| `examples/corpus/schnorr_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/corpus/schnorr_interactive.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/schnorr_interactive.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
+| `examples/corpus/schnorr_interactive.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/corpus/schnorr_interactive.mb` | agreement Verifier accepts with Prover on {X, R, c, s} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/corpus/trap_nonce_point_reuse.mb` | secrecy Alice.k | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/trap_point_dlog.mb` | secrecy Alice.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
@@ -159,10 +166,10 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/goals/diffie_hellman.mb` | secrecy Alice.shared_a | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/goals/diffie_hellman.mb` | secrecy Alice.shared_a forward | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/goals/schnorr.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/goals/schnorr.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
+| `examples/goals/schnorr.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/goals/schnorr.mb` | agreement Verifier accepts with Prover on {X, R, c, s} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/goals/schnorr_fiat_shamir.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/goals/schnorr_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
+| `examples/goals/schnorr_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/goals/unbound_echo.mb` | agreement Bob accepts with Alice on {m} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/goals/unsound_no_challenge.mb` | soundness Verifier accepts => knows Prover.x | ATTACK | ATTACK | ATTACK | proxy | Milkybar=GT; ProVerif=GT |
 
