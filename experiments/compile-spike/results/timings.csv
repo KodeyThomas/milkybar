@@ -1,0 +1,74 @@
+tier,workload,variant,param,profile,gas_mode,calls_per_sample,units_per_call,repeats,median_sample_ns,min_sample_ns,max_sample_ns,ns_per_unit,units_per_s,notes
+S0_native,W1_perm,standard,n=5,default,none,20000,5,7,15378208,14866583,15785833,153.782080,6502708.248,native Rust baseline
+S1_ast,W1_perm,standard,n=5,default,off,17,5,7,20424417,19727166,21356166,240287.258824,4161.685,fuel counter disabled
+S1_ast,W1_perm,standard,n=5,default,on,16,5,7,19822541,19324708,22673167,247781.762500,4035.810,fuel counter enabled
+S2_bytecode,W1_perm,standard,n=5,default,off,32,5,7,18145708,17160458,18526333,113410.675000,8817.512,fuel counter disabled
+S2_bytecode,W1_perm,standard,n=5,default,on,38,5,7,20545000,20103875,24206209,108131.578947,9247.992,fuel counter enabled
+S2b_stack_vm,W1_perm,pure,n=5,default,off,3,5,7,15306791,15067250,16476750,1020452.733333,979.957,gas metering disabled; no precompiles
+S2b_stack_vm,W1_perm,pure,n=5,default,on,3,5,7,16182458,16076708,16603292,1078830.533333,926.930,gas metering enabled; no precompiles
+S2b_stack_vm,W1_perm,precompiles_evidence,n=5,default,off,1514,5,7,14132792,13878792,15090375,1866.947424,535633.723,EVIDENCE ONLY: KECCAK_F precompile; not initial design
+S2b_stack_vm,W1_perm,precompiles_evidence,n=5,default,on,1476,5,7,15952250,15186833,17741167,2161.551491,462630.663,EVIDENCE ONLY: KECCAK_F precompile; not initial design
+S3_transpile,W1_perm,standard,n=5,default,off,1481,5,7,1137792,1122042,1145959,153.651857,6508219.429,unchecked Rust core_code path
+S3_transpile,W1_perm,standard,n=5,default,on,6153,5,7,13448875,13309792,13878458,437.148545,2287551.933,fuel-checked core_checked path
+S4_cranelift_jit,W1_perm,standard,n=5,default,none,860,5,7,7637042,7547500,7785208,1776.056279,563045.221,Cranelift JIT prototype; no fuel/gas metering; u256 rejected
+S0_native,W1_sha3_abc,standard,len=3,default,none,20000,1,7,2920209,2897792,3334083,146.010450,6848824.862,"native Rust baseline; 1 block (24 rounds, 1 Keccak-f permutation)"
+S1_ast,W1_sha3_abc,standard,len=3,default,off,81,1,7,19891125,18995500,21360916,245569.444444,4072.168,fuel counter disabled; 1 block
+S1_ast,W1_sha3_abc,standard,len=3,default,on,79,1,7,19750750,19416333,20417250,250009.493671,3999.848,fuel counter enabled; 1 block
+S2_bytecode,W1_sha3_abc,standard,len=3,default,off,171,1,7,18498083,18417583,18553750,108175.923977,9244.201,fuel counter disabled; 1 block
+S2_bytecode,W1_sha3_abc,standard,len=3,default,on,182,1,7,19907625,19599167,20140334,109382.554945,9142.226,fuel counter enabled; 1 block
+S2b_stack_vm,W1_sha3_abc,pure,len=3,default,off,18,1,7,18906625,18788333,23103666,1050368.055556,952.047,gas metering disabled; no precompiles; 1 block
+S2b_stack_vm,W1_sha3_abc,pure,len=3,default,on,17,1,7,22449834,21225375,29066416,1320578.470588,757.244,gas metering enabled; no precompiles; 1 block
+S2b_stack_vm,W1_sha3_abc,precompiles_evidence,len=3,default,off,536,1,7,20340625,18291333,23999709,37948.927239,26351.206,EVIDENCE ONLY: KECCAK_F precompile; not initial design
+S2b_stack_vm,W1_sha3_abc,precompiles_evidence,len=3,default,on,392,1,7,19251959,16694458,20777167,49112.140306,20361.564,EVIDENCE ONLY: KECCAK_F precompile; not initial design
+S3_transpile,W1_sha3_abc,standard,len=3,default,off,3555,1,7,873750,773583,1374917,245.780591,4068669.528,unchecked Rust core_code path
+S3_transpile,W1_sha3_abc,standard,len=3,default,on,10905,1,7,7316459,7006834,8227000,670.927006,1490475.106,fuel-checked core_checked path
+S4_cranelift_jit,W1_sha3_abc,standard,len=3,default,none,4898,1,7,12701375,11089292,15377292,2593.175786,385627.540,Cranelift JIT prototype; no fuel/gas metering
+S0_native,W1_call_n0,standard,n=0,default,none,20000,1,7,129333,120083,225750,6.466650,154639573.813,zero-permutation call overhead
+S1_ast,W1_call_n0,standard,n=0,default,on,8278,1,7,1214625,1117459,1408209,146.729282,6815272.203,zero-permutation call overhead
+S2_bytecode,W1_call_n0,standard,n=0,default,on,6759,1,7,785208,671125,850000,116.172215,8607910.261,zero-permutation call overhead
+S2b_stack_vm,W1_call_n0,pure,n=0,default,on,3287,1,7,5073875,4675875,6270000,1543.618801,647828.336,zero-permutation call overhead
+S3_transpile,W1_call_n0,standard,n=0,default,off,1045,1,7,88958,86417,89542,85.127273,11747116.617,zero-permutation FFI call overhead
+S3_transpile,W1_call_n0,standard,n=0,default,on,20000,1,7,2036583,1938500,2127625,101.829150,9820370.690,zero-permutation FFI call overhead with fuel
+S4_cranelift_jit,W1_call_n0,standard,n=0,default,none,15003,1,7,366458,362000,556250,24.425648,40940571.634,zero-permutation JIT call overhead
+S0_native,W2_modmul,standard,n=10,default,none,20000,10,7,8542042,8018333,9037667,42.710210,23413605.318,native Rust baseline; 10 field multiplications
+S1_ast,W2_modmul,standard,n=10,default,off,159,10,7,18766125,18226000,20433416,11802.594340,84727.135,fuel counter disabled
+S1_ast,W2_modmul,standard,n=10,default,on,157,10,7,19057584,18537583,20036875,12138.588535,82381.901,fuel counter enabled
+S2_bytecode,W2_modmul,standard,n=10,default,off,347,10,7,17471959,17185833,18917125,5035.146686,198603.946,fuel counter disabled
+S2_bytecode,W2_modmul,standard,n=10,default,on,371,10,7,18221459,18024750,18457875,4911.444474,203606.089,fuel counter enabled
+S2b_stack_vm,W2_modmul,pure,n=10,default,off,40,10,7,19181833,18110125,20391917,47954.582500,20853.064,gas metering disabled; no precompiles
+S2b_stack_vm,W2_modmul,pure,n=10,default,on,39,10,7,19559250,19522875,20067500,50151.923077,19939.415,gas metering enabled; no precompiles
+S2b_stack_vm,W2_modmul,precompiles_evidence,n=10,default,off,2222,10,7,14651875,14081125,14910000,659.400315,1516529.454,EVIDENCE ONLY: SECP256K1_MULMOD precompile; not initial design
+S2b_stack_vm,W2_modmul,precompiles_evidence,n=10,default,on,1797,10,7,12190833,11609791,13217000,678.399165,1474058.418,EVIDENCE ONLY: SECP256K1_MULMOD precompile; not initial design
+S3_transpile,W2_modmul,standard,n=10,default,off,3221,10,7,1548500,1543750,1605208,48.075132,20800774.943,unchecked Rust core_code path
+S3_transpile,W2_modmul,standard,n=10,default,on,14114,10,7,7212250,7134667,7258375,51.099972,19569482.478,fuel-checked core_checked path
+S4_cranelift_jit,W2_modmul,standard,n=10,default,none,1273,10,7,1224209,1208166,1276375,96.167243,10398551.228,Cranelift JIT prototype; no fuel/gas metering
+S0_native,W2_scalarmult,standard,k=deadbeef,default,none,548,1,7,48037875,47620917,49170416,87660.355839,11407.665,native Rust baseline; secp256k1 G*k
+S1_ast,W2_scalarmult,standard,k=deadbeef,default,off,1,1,7,30649666,30067916,31818709,30649666.000000,32.627,fuel counter disabled
+S1_ast,W2_scalarmult,standard,k=deadbeef,default,on,1,1,7,32175291,32061291,33479541,32175291.000000,31.080,fuel counter enabled
+S2_bytecode,W2_scalarmult,standard,k=deadbeef,default,off,3,1,7,41153542,40970542,41324875,13717847.333333,72.898,fuel counter disabled
+S2_bytecode,W2_scalarmult,standard,k=deadbeef,default,on,3,1,7,42050791,41469667,44773000,14016930.333333,71.342,fuel counter enabled
+S2b_stack_vm,W2_scalarmult,pure,k=deadbeef,default,off,1,1,3,133062833,132561875,133276791,133062833.000000,7.515,gas metering disabled; no precompiles
+S2b_stack_vm,W2_scalarmult,pure,k=deadbeef,default,on,1,1,3,150542250,148238083,151691166,150542250.000000,6.643,gas metering enabled; no precompiles
+S2b_stack_vm,W2_scalarmult,precompiles_evidence,k=deadbeef,default,off,2,1,7,41018166,38312834,43455250,20509083.000000,48.759,EVIDENCE ONLY: SECP256K1_MULMOD precompile; not initial design
+S2b_stack_vm,W2_scalarmult,precompiles_evidence,k=deadbeef,default,on,2,1,7,44246041,44001667,44408250,22123020.500000,45.202,EVIDENCE ONLY: SECP256K1_MULMOD precompile; not initial design
+S3_transpile,W2_scalarmult,standard,k=deadbeef,default,off,445,1,7,46591542,46493333,47678042,104700.094382,9551.090,unchecked Rust core_code path
+S3_transpile,W2_scalarmult,standard,k=deadbeef,default,on,423,1,7,48583125,48489333,49134667,114853.723404,8706.727,fuel-checked core_checked path
+S4_cranelift_jit,W2_scalarmult,standard,k=deadbeef,default,none,157,1,7,47673125,45309167,53152500,303650.477707,3293.260,Cranelift JIT prototype; no fuel/gas metering
+S0_native,W3_chain,standard,n=100,default,none,541,100,7,7904333,7720000,8079166,146.105970,6844347.271,"native Rust baseline; sample n=100, per-hash units"
+S1_ast,W3_chain,standard,n=100,default,off,1,100,7,23130834,22811959,23303750,231308.340000,4323.234,sample n=100; extrapolate for n=100000; fuel disabled
+S1_ast,W3_chain,standard,n=100,default,on,1,100,7,24769125,24075917,26526042,247691.250000,4037.284,sample n=100; extrapolate for n=100000; fuel enabled
+S2_bytecode,W3_chain,standard,n=100,default,off,1,100,7,10452000,10219000,10529750,104520.000000,9567.547,sample n=100; extrapolate for n=100000; fuel disabled
+S2_bytecode,W3_chain,standard,n=100,default,on,1,100,7,10348250,10112000,10464542,103482.500000,9663.470,sample n=100; extrapolate for n=100000; fuel enabled
+S2b_stack_vm,W3_chain,pure,n=100,default,off,1,100,3,101431792,101348125,101574458,1014317.920000,985.884,sample n=100; extrapolate for n=100000; no precompiles; gas disabled
+S2b_stack_vm,W3_chain,pure,n=100,default,on,1,100,3,109454792,109251500,110118958,1094547.920000,913.619,sample n=100; extrapolate for n=100000; no precompiles; gas enabled
+S2b_stack_vm,W3_chain,precompiles_evidence,n=100,default,off,13,100,7,19146292,18779667,23737750,14727.916923,67898.265,sample n=100; EVIDENCE ONLY: KECCAK_F precompile
+S2b_stack_vm,W3_chain,precompiles_evidence,n=100,default,on,10,100,7,17181375,16945459,17301000,17181.375000,58202.559,sample n=100; EVIDENCE ONLY: KECCAK_F precompile
+S3_transpile,W3_chain,standard,n=100,default,off,826,100,7,11281500,11219333,11354042,136.579903,7321721.402,sample n=100; unchecked Rust core_code path
+S3_transpile,W3_chain,standard,n=100,default,on,453,100,7,19295125,19211958,19359084,425.940949,2347743.277,sample n=100; fuel-checked core_checked path
+S4_cranelift_jit,W3_chain,standard,n=100,default,none,104,100,7,18663042,18211792,18961916,1794.523269,557251.063,sample n=100; Cranelift JIT prototype
+S0_native,W3_chain,standard,n=100000,default,none,7,100000,7,100951875,99378292,102447458,144.216964,6933997.016,full 10^5 WOTS+-like chain; native Rust baseline
+S3_transpile,W3_chain,standard,n=100000,default,off,7,100000,7,95717000,95157208,103458875,136.738571,7313225.446,full 10^5 chain; unchecked Rust core_code path
+S3_transpile,W3_chain,standard,n=100000,default,on,2,100000,7,85094042,84939834,86803209,425.470210,2350340.815,full 10^5 chain; fuel-checked core_checked path
+S2b_stack_vm,W3_chain,precompiles_evidence,n=100000,default,on,1,100000,2,1734639167,1731446833,1734639167,17346.391670,57648.877,full 10^5 chain; EVIDENCE ONLY: KECCAK_F precompile
+S2b_stack_vm,W3_chain,precompiles_evidence,n=100000,default,off,1,100000,2,1470366208,1463475500,1470366208,14703.662080,68010.268,full 10^5 chain; EVIDENCE ONLY: KECCAK_F precompile
+S4_cranelift_jit,W3_chain,standard,n=100000,default,none,1,100000,3,182625625,180608916,183453584,1826.256250,547568.283,full 10^5 chain; Cranelift JIT prototype
