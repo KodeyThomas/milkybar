@@ -1149,7 +1149,8 @@ impl<'a> AliasNormalizer<'a> {
                 return None;
             }
             if self.observable.contains(name) {
-                return Some(Self::var_poly(name));
+                let b = self.p_bindings.get(name)?;
+                return is_random_scalar(&b.value).then(|| Self::var_poly(name));
             }
             return self.normalize_hidden_binding(name);
         }
@@ -5377,6 +5378,111 @@ mod tests {
         "#;
         assert!(matches!(
             check(&parse_proto(a5)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+    }
+
+    #[test]
+    fn opus_prover_derived_scalars_are_not_applicable() {
+        let f1 = r#"
+            protocol ProverZeroSent {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let s = k + c * x;
+                        let z = c - c;
+                        let t = z * x;
+                    }
+                    Prover -> Verifier: s, z;
+                    reveal Prover -> Verifier: t;
+                }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(f1)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let f2 = r#"
+            protocol ProverAliasSent {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let s = k + c * x;
+                        let d = c;
+                        let t = c * x - d * x;
+                    }
+                    Prover -> Verifier: s, d;
+                    reveal Prover -> Verifier: t;
+                }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(f2)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let f3 = r#"
+            protocol ProverConstantSent {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let s = k + c * x;
+                        let d = 1;
+                        let t = (d - 1) * x;
+                    }
+                    Prover -> Verifier: s, d;
+                    reveal Prover -> Verifier: t;
+                }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(f3)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let f4 = r#"
+            protocol ProverAliasDuplicateResponse {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let s = k + c * x;
+                        let d = c;
+                        let s2 = k + d * x;
+                    }
+                    Prover -> Verifier: s, s2, d;
+                }
+                verify Verifier {
+                    assert s * G == R + c * X;
+                    assert s2 * G == R + d * X;
+                }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(f4)),
             ZkVerdict::NotApplicable { .. }
         ));
     }
