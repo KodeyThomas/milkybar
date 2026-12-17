@@ -202,9 +202,15 @@ crates/milkybar-core/src/        library crate (edition 2024)
   attack_deriv_tests.rs          derivation-search tests
   attack_linalg_tests.rs         linear-algebra tests for the symbolic engine
   zk.rs                          honest-verifier simulator checker (not wired into `attack` yet)
-crates/milkybar-cli/src/main.rs  the `milkybar` binary (lex, parse, check, run, attack)
+crates/milkybar-lang/src/        implementation-tier front end (VM-independent, no core deps)
+  lexer.rs parser.rs check.rs    tokens, parser, type checker, IR lowering
+  ir.rs pretty.rs                typed structured IR and its pretty-printer
+  interpret.rs                   reference interpreter: fuel, memory, outcome taxonomy
+  u256.rs                        256-bit unsigned integer carrier
+crates/milkybar-cli/src/main.rs  the `milkybar` binary (lex, parse, check, run, attack, lang)
 examples/                        tutorial protocols and `bad_*` analyzer examples
 examples/goals/                  protocols with `threat`/`goal` blocks and expected verdicts
+examples/lang/                   implementation-tier programs (Keccak-f, 256-bit modmul)
 examples/corpus/                 44-protocol differential corpus with RESULTS.md
 examples/docs/                   protocols used by the docs site
 conformance/                     language-independent conformance floor: pinned
@@ -213,6 +219,7 @@ conformance/                     language-independent conformance floor: pinned
 examples/crosscheck/             ProVerif translations
 experiments/compile-spike/       standalone VM/compiler measurement spike
 scripts/check-examples.sh        example suite run by CI
+scripts/check-lang-examples.sh   implementation-tier example suite run by CI
 scripts/check-docs.sh            docs truthfulness and RFC manifest checker
 scripts/check-conformance.sh     offline manifest + oracle-vs-vector conformance runner
 scripts/fetch-conformance-vectors.sh  re-fetch pinned public vector sources
@@ -240,6 +247,7 @@ Use release builds; attack tests are much slower in debug.
 cargo build --workspace --all-targets --release --locked
 cargo test --workspace --release --locked
 scripts/check-examples.sh
+scripts/check-lang-examples.sh
 scripts/check-docs.sh
 scripts/check-conformance.sh
 shellcheck scripts/*.sh
@@ -248,7 +256,8 @@ shellcheck scripts/*.sh
 - **Conformance floor.** `conformance/` holds pinned public vectors (NIST CAVP SHA3/SHAKE, Keccak-f/Keccak-256 KATs, Wycheproof secp256k1/Ed25519, BIP-340, RFC 8032) and fixed-seed generated vectors plus independent reference oracles in dev-dependencies only; see `conformance/README.md` and `design/conformance-tiers.md`. `scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the oracle-vs-vector checks, recording `tier=B` because the reference oracle is checked, not a library; tier A is the adapter's obligation and tier B is required for hashes and curves.
 - **Examples suite.** `scripts/check-examples.sh` runs `check` on `examples/*.mb` and `examples/goals/*.mb` (every `bad_*` must be rejected and every other protocol accepted), `run` on every non-`bad_*` protocol, and `attack` against the golden verdict rows in `examples/goals/expected.txt`. If a verdict change is intentional, record it with `UPDATE_GOLDEN=1 scripts/check-examples.sh` and inspect the diff.
 - **Docs truthfulness.** `scripts/check-docs.sh` checks every complete protocol in `docs/**/*.md` and re-runs every captured output block, normalising 64-character hex values and checking exit codes. Build the release binary first.
-- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, the conformance floor, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
+- **Implementation-tier examples.** `scripts/check-lang-examples.sh` type-checks and runs every program in `examples/lang/` (Keccak-f[1600] and 256-bit modular multiplication against known vectors) through `milkybar lang`. The crate's own tests (`cargo test -p milkybar-lang`) also read those files, so they cannot rot.
+- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the protocol example suite, the implementation-tier example suite, the conformance floor, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
 - **Advisory ProVerif cross-check.** `.github/workflows/crosscheck.yml` is a non-required job that runs `scripts/crosscheck.sh` in strict CI mode (`CROSSCHECK_CI=1`) on pull requests touching `crates/**`, `examples/**` or `design/crosscheck*`, and nightly. It builds ProVerif 2.05 from the pinned INRIA tarball (cached), fails loudly on a new non-gap Milkybar `HOLDS` vs ProVerif `ATTACK` contradiction or any table drift against `design/crosscheck-results.md`, and never falls back to the manifest snapshot. See [design/crosscheck-results.md](design/crosscheck-results.md).
 - **Docs site.** Built with VitePress (Node 20+); see [docs/README.md](docs/README.md) and [docs/DEPLOY.md](docs/DEPLOY.md).
 

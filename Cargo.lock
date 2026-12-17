@@ -111,6 +111,7 @@ name = "milkybar-cli"
 version = "0.1.0"
 dependencies = [
  "milkybar-core",
+ "milkybar-lang",
 ]
 
 [[package]]
@@ -121,6 +122,10 @@ dependencies = [
  "rand_core",
  "sha2",
 ]
+
+[[package]]
+name = "milkybar-lang"
+version = "0.1.0"
 
 [[package]]
 name = "milkybar-vm"

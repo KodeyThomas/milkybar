@@ -136,6 +136,17 @@
       "date": "2026-12-17"
     },
     {
+      "file": "design/lang-subset.md",
+      "number": 13,
+      "title": "Milkybar Implementation-Tier Language (lang-subset-1)",
+      "short_title": "Implementation-tier language",
+      "status": "proposed",
+      "owner_thread": "MILK-32",
+      "linear_issue": "KOD-47",
+      "pr": 27,
+      "date": "2026-12-17"
+    },
+    {
       "file": "design/keccak-lane-opt-ceiling.md",
       "number": 15,
       "title": "Keccak on the lane-vector primitives: measured interpreter headroom inside vm-isa-1",

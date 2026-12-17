@@ -10,3 +10,4 @@ path = "src/main.rs"
 
 [dependencies]
 milkybar-core = { path = "../milkybar-core" }
+milkybar-lang = { path = "../milkybar-lang" }

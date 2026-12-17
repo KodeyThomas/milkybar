@@ -1,0 +1,71 @@
+// 256-bit modular multiplication, written in the Milkybar implementation
+// subset, checked against independent vectors.
+//
+// The modulus is the NIST P-256 field prime p = 2^256 - 2^224 + 2^192 + 2^96 - 1.
+// 256-bit machine words cannot hold a 512-bit product, so `mulmod` is a
+// bitwise double-and-add over the full 256-bit exponent-free product; this is
+// the reference algorithm, not the fast one (multi-limb arithmetic arrives with
+// the bignum milestone).
+
+const P: u256 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFFu256;
+
+// (a + b) mod m for `a`, `b` arbitrary and `m > 0`, with no 257-bit
+// intermediate: reduce both operands, then compare against the gap to `m`.
+fn addmod(a: u256, b: u256, m: u256) -> u256 {
+    let x = a % m;
+    let y = b % m;
+    let gap = m - y;
+    if x >= gap {
+        return x - gap;
+    }
+    return x + y;
+}
+
+// (a * b) mod m by 256-step double-and-add. Every partial product stays below
+// `m`, so `addmod` never needs a wide intermediate.
+fn mulmod(a: u256, b: u256, m: u256) -> u256 {
+    let mut r: u256 = 0u256;
+    let mut x = a % m;
+    let mut y = b;
+    for i in 0..256u64 {
+        let bit = (y >> i) & 1u256;
+        if bit == 1u256 {
+            r = addmod(r, x, m);
+        }
+        x = addmod(x, x, m);
+    }
+    return r;
+}
+
+test "mulmod matches reference (p-1)^2 mod p = 1" {
+    let a = P - 1u256;
+    assert(mulmod(a, a, P) == 1u256);
+}
+
+test "mulmod identity and small cases" {
+    assert(mulmod(0u256, 0u256, P) == 0u256);
+    assert(mulmod(1u256, P - 2u256, P) == P - 2u256);
+    assert(addmod(P - 1u256, 1u256, P) == 0u256);
+    assert(addmod(P - 1u256, P - 1u256, P) == P - 2u256);
+}
+
+test "mulmod mixed 128-bit halves" {
+    let a = 0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEFu256;
+    let b = 0xFEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210u256;
+    assert(mulmod(a, b, P) == 0x75E0FB4DFBE38A54F2F1809043CD2B48A801BD52C02492164D2810A05C7A8411u256);
+}
+
+test "mulmod of 2^200 squares into the top of the field" {
+    let a = 0x0000000000000100000000000000000000000000000000000000000000000000u256;
+    assert(mulmod(a, a, P) == 0xFFFEFFFF00000001000000000002000000020000FFFFFFFFFFFEFFFFFFFEFFFFu256);
+}
+
+// Anti-vacuity: a mulmod that always returned a constant would pass the
+// (p-1)^2 = 1 case, so require two different results from two inputs.
+test "mulmod is not constant" {
+    let a = mulmod(3u256, 5u256, P);
+    let b = mulmod(7u256, 11u256, P);
+    assert(a == 15u256);
+    assert(b == 77u256);
+    assert(a != b);
+}
