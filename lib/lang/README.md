@@ -182,11 +182,13 @@ while peak resident memory stays near 22 MiB. The byte counts are model
 accounting, not host allocation.
 
 `--negative` generates one public suite with `--tamper <suite>#<index>`
-(default `sha3_256_short#0`) and requires the run to report exactly that
-vector as failed, every other declared vector as passed, and a non-zero exit.
-It prints `negative-control=detected` or fails the run. That is the control
-that the generated assertions read the vector's expected value rather than
-passing vacuously.
+(default `sha3_256_short#0`) and requires exactly that vector to be reported
+as an assertion mismatch, every other declared vector to pass, no trap or
+resource abort anywhere in the suite, and a non-zero exit. It prints
+`negative-control=detected` or fails the run. That is the control that the
+generated assertions read the vector's expected value rather than passing
+vacuously; a resource abort on the selected vector is reported as not
+detected, not as a detection.
 
 The generated suites fit the interpreter's defaults (the heaviest is 7.45M fuel
 and 53 MiB of charged allocation against the default 10M / 64 MiB), but the

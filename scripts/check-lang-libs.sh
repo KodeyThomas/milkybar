@@ -10,7 +10,8 @@
 #      SHAKE256, Keccak ShortMsgKAT_256, XKCP Keccak-f[1600]) read in place
 #      from conformance/vectors/upstream/, concurrently with step 3
 #   5. with `--negative`: a tampered public suite must report exactly the
-#      tampered vector as failed (harness non-vacuity control)
+#      tampered vector as an assertion mismatch, with every other vector
+#      passing and no trap or resource abort (harness non-vacuity control)
 #
 # Usage: scripts/check-lang-libs.sh [--public] [--negative] [path-to-milkybar-binary]
 #
@@ -412,16 +413,19 @@ if [ "$negative" -eq 1 ]; then
         nstatus=0
         "$bin" lang run "$ndir/$nsuite.mb" --fuel "$fuel" --mem "$public_mem" >"$ndir/run.out" 2>&1 || nstatus=$?
         nok=$(grep -c -E "^ok: $nsuite#[0-9]+ " "$ndir/run.out" || true)
-        nfail=$(grep -c -E "^FAIL $nsuite#[0-9]+ " "$ndir/run.out" || true)
-        nhit=$(grep -c -E "^FAIL $nsuite#$nindex " "$ndir/run.out" || true)
-        if [ "$nstatus" -eq 0 ] || [ "$nfail" -ne 1 ] || [ "$nhit" -ne 1 ] || [ "$nok" -ne $((ndeclared - 1)) ]; then
+        # The selected vector must fail an assertion. A trap, resource abort or
+        # missing result line is not a detection, even when it names the vector.
+        nmismatch=$(grep -E "^FAIL $nsuite#[0-9]+ " "$ndir/run.out" | grep -c 'assert failed' || true)
+        nabort=$(grep -E "^FAIL $nsuite#[0-9]+ " "$ndir/run.out" | grep -vc 'assert failed' || true)
+        nhit=$(grep -E "^FAIL $nsuite#$nindex " "$ndir/run.out" | grep -c 'assert failed' || true)
+        if [ "$nstatus" -eq 0 ] || [ "$nmismatch" -ne 1 ] || [ "$nhit" -ne 1 ] || [ "$nabort" -ne 0 ] || [ "$nok" -ne $((ndeclared - 1)) ]; then
             negative_status=failed
             tool_failures=$((tool_failures + 1))
-            echo "lang-libs: negative-control tamper=$target NOT detected status=$nstatus ok=$nok failed=$nfail named=$nhit expected_ok=$((ndeclared - 1))"
+            echo "lang-libs: negative-control tamper=$target NOT detected status=$nstatus ok=$nok mismatched=$nmismatch aborted=$nabort named_mismatch=$nhit expected_ok=$((ndeclared - 1))"
             sed 's/^/    /' "$ndir/run.out" | head -10
         else
             negative_status=detected
-            echo "lang-libs: negative-control tamper=$target detected ok=$nok failed=1 named=$nhit status=ok"
+            echo "lang-libs: negative-control tamper=$target detected ok=$nok mismatched=1 aborted=0 named_mismatch=1 status=ok"
         fi
     else
         negative_status=failed
