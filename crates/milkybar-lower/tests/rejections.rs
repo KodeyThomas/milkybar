@@ -49,10 +49,9 @@ fn has_expression(errors: &[LowerError], what: &str) -> bool {
 }
 
 #[test]
-fn array_parameter_and_index_are_rejected() {
+fn array_parameter_is_rejected() {
     let errors = reject("fn f(a: [u8; 4]) -> u8 { return a[0]; }", "f");
     assert!(has_type(&errors, "parameter type"));
-    assert!(has_expression(&errors, "array or bytes index"));
     assert!(errors.iter().any(|error| {
         matches!(
             &error.kind,
@@ -62,14 +61,136 @@ fn array_parameter_and_index_are_rejected() {
             }
         )
     }));
+    assert!(
+        !has_expression(&errors, "array or bytes index"),
+        "indexing a supported array is no longer itself a rejection: {errors:?}"
+    );
 }
 
 #[test]
-fn array_local_literal_and_index_are_rejected() {
-    let errors = reject("fn f() -> u8 { let a = [1u8, 2u8]; return a[0]; }", "f");
+fn array_local_literal_and_index_are_supported() {
+    let program = compile_ok("fn f() -> u8 { let a = [1u8, 2u8]; return a[0]; }");
+    lower_program(&program, "f", &profile()).expect("local scalar arrays are in the slice");
+}
+
+#[test]
+fn nested_array_local_is_rejected() {
+    let errors = reject(
+        "fn f() -> u8 { let a = [[1u8, 2u8], [3u8, 4u8]]; return a[0][0]; }",
+        "f",
+    );
     assert!(has_type(&errors, "local type"));
-    assert!(has_expression(&errors, "array literal"));
+    assert!(has_expression(
+        &errors,
+        "aggregate value in scalar position"
+    ));
     assert!(has_expression(&errors, "array or bytes index"));
+}
+
+#[test]
+fn array_of_bytes_local_is_rejected() {
+    let errors = reject(
+        "fn f() -> u64 { let a = [b\"ab\", b\"cd\"]; return len(a); }",
+        "f",
+    );
+    assert!(has_type(&errors, "local type"));
+    assert!(has_expression(
+        &errors,
+        "aggregate value in scalar position"
+    ));
+    assert!(has_expression(&errors, "len"));
+}
+
+#[test]
+fn array_of_structs_local_is_rejected() {
+    let errors = reject(
+        "struct S { x: u8 }\nfn f() -> u64 { let a = [S { x: 1u8 }]; return len(a); }",
+        "f",
+    );
+    assert!(has_type(&errors, "local type"));
+    assert!(has_expression(
+        &errors,
+        "aggregate value in scalar position"
+    ));
+    assert!(has_expression(&errors, "len"));
+}
+
+#[test]
+fn array_return_type_is_rejected() {
+    let errors = reject("fn f() -> [u8; 2] { return [1u8, 2u8]; }", "f");
+    assert!(has_type(&errors, "return type"));
+    assert!(
+        !has_expression(&errors, "aggregate value in scalar position"),
+        "an array return is an ABI rejection, not a scalar-position one: {errors:?}"
+    );
+}
+
+#[test]
+fn aggregate_equality_is_rejected() {
+    let source = "fn f() -> bool { let a = [1u8, 2u8]; let b = [1u8, 2u8]; return a == b; }";
+    let errors = reject(source, "f");
+    assert_eq!(
+        errors.len(),
+        2,
+        "both aggregate operands must be diagnosed: {errors:?}"
+    );
+    for error in &errors {
+        assert!(matches!(
+            &error.kind,
+            LowerErrorKind::UnsupportedType {
+                what: "local type",
+                ..
+            }
+        ));
+        assert!(
+            !matches!(error.kind, LowerErrorKind::Verification(_)),
+            "the rejection must happen before emission"
+        );
+    }
+    let start = source.find("a == b").expect("the equality expression");
+    for error in &errors {
+        assert!(
+            error.span.start >= start && error.span.end <= start + "a == b".len(),
+            "diagnostic span {:?} must be inside the equality expression",
+            error.span
+        );
+    }
+}
+
+#[test]
+fn array_constant_is_rejected() {
+    let errors = reject(
+        "const A: [u8; 2] = [1u8, 2u8];\nfn f() -> u8 { return A[0]; }",
+        "f",
+    );
+    assert!(has_type(&errors, "constant type"));
+}
+
+#[test]
+fn nested_index_assignment_is_rejected() {
+    let errors = reject(
+        "fn f() -> u8 { let mut a = [[1u8, 2u8], [3u8, 4u8]]; a[0][0] = 5u8; return a[1][1]; }",
+        "f",
+    );
+    assert!(errors.iter().any(|error| {
+        matches!(
+            &error.kind,
+            LowerErrorKind::UnsupportedPlace("indexed base")
+        )
+    }));
+}
+
+#[test]
+fn layout_overflow_is_rejected_without_panicking() {
+    let errors = reject(
+        "fn f() -> u64 { let a = [0u8; 18446744073709551615]; return len(a); }",
+        "f",
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| { matches!(error.kind, LowerErrorKind::LayoutTooLarge { .. }) })
+    );
 }
 
 #[test]
@@ -101,20 +222,6 @@ fn bytes_return_and_slice_are_rejected() {
     let errors = reject("fn f() -> bytes { return b\"abc\"[0..1]; }", "f");
     assert!(has_type(&errors, "return type"));
     assert!(has_expression(&errors, "bytes slice"));
-}
-
-#[test]
-fn indexed_assignment_place_is_rejected() {
-    let errors = reject(
-        "fn f() -> u8 { let mut a = [1u8, 2u8]; a[0] = 3u8; return a[1]; }",
-        "f",
-    );
-    assert!(errors.iter().any(|error| {
-        matches!(
-            &error.kind,
-            LowerErrorKind::UnsupportedPlace("indexed place")
-        )
-    }));
 }
 
 #[test]
