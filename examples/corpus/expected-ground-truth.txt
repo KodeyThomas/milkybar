@@ -263,3 +263,20 @@ vacuous_verify_commuted_tautology.mb | attack | soundness Verifier accepts => kn
 weak_fs_statement_not_bound_random.mb | check | accept
 weak_fs_statement_not_bound_random.mb | run | pass
 weak_fs_statement_not_bound_random.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+
+# --- Round 3 (KOD-52, found reviewing the default-deny design) ---
+# Ground truth class (b) engine bug: the attacker's scalar closure never composes
+# three observed rows, so a degree-6 product target stays "underivable".
+
+prod3_leak.mb | check | accept
+prod3_leak.mb | run | pass
+prod3_leak.mb | attack | secrecy Alice.s | ATTACK
+
+# --- Review round 3 (MILK-27): the closure has no division ---
+# ratio_composite_divisor: r1 = b + c and r2 = a*(b + c) are revealed, so a is
+# r2 * inv(r1). The scalar closure forms sums, scaled copies and one round of
+# products but never a quotient, so a degree-1 target is still missed.
+
+ratio_composite_divisor.mb | check | accept
+ratio_composite_divisor.mb | run | pass
+ratio_composite_divisor.mb | attack | secrecy Alice.a | ATTACK

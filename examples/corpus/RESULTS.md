@@ -40,6 +40,21 @@ fixed earlier by A1 (`elgamal_exchange.mb`, `reflection_symmetric.mb`). **5 P0 f
 HOLDS remain** (`blinding_inv`, `commit_reveal`, `or_proof` soundness,
 `reflection_tag_confirmation`, `key_confusion_unknown_key_share`).
 
+Round 3 additions carried by this design PR (fixtures `prod3_leak.mb` and
+`ratio_composite_divisor.mb`, found reviewing the default-deny design — KOD-52), both
+ground truth `ATTACK` while the engine reports `HOLDS`; they are the counterexamples
+that bound §3.1's completeness fragment by degree and by division:
+
+0. **`prod3_leak.mb` — secrecy `Alice.s`.** The attacker observes `r1 = u1*u2`,
+   `r2 = u3*u4`, `r3 = u5*u6` and computes `s = r1*r2*r3`. The closure forms one round
+   of pairwise products, so it holds `r1*r2` but never `r1*r2*r3`; nothing is truncated,
+   so no cut note fires and the verdict is `HOLDS` with "(exhaustive)".
+   `design/false-holds-root-causes.md` §3.1 therefore bounds the fragment by degree.
+1. **`ratio_composite_divisor.mb` — secrecy `Alice.a`.** `r1 = b + c` and
+   `r2 = a*(b + c)` are revealed, so `a = r2 * inv(r1)`. The closure forms sums, scaled
+   copies and one round of products but never a quotient, so a degree-1 target is
+   still missed; §3.1's affine-row condition is what excludes it.
+
 Round 2 (new):
 
 1. **`weak_fs_constant_challenge.mb` — soundness — HOLDS, ground truth ATTACK.
