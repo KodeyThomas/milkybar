@@ -97,6 +97,19 @@ impl Outcome {
     }
 }
 
+/// Why a direct call from a harness could not produce a value. These are API
+/// errors, not execution outcomes: an unknown function or a wrong argument
+/// count never entered the machine, and a value-returning function that fell
+/// off its end is a checker invariant violation. Only [`CallFailure::Exit`]
+/// carries a real `Outcome` (`Reject`, sticky `Trap`, sticky `OutOfGas`).
+#[derive(Debug, Clone)]
+pub enum CallFailure {
+    UnknownFunction,
+    ArityMismatch { expected: usize, found: usize },
+    MissingReturn,
+    Exit(Outcome),
+}
+
 #[derive(Debug, Clone)]
 pub struct TestOutcome {
     pub name: String,
@@ -110,33 +123,25 @@ pub fn call_function(
     name: &str,
     args: Vec<Value>,
     opts: &InterpOptions,
-) -> Result<Value, Outcome> {
-    let mut machine = Machine::new(program, opts);
+) -> Result<Value, CallFailure> {
     let Some(f) = program.function(name) else {
-        return Err(Outcome::Trap {
-            kind: TrapKind::CallDepth,
-            span: Span::new(0, 0),
-            fuel_used: 0,
-            mem_used: 0,
-        });
+        return Err(CallFailure::UnknownFunction);
     };
     if f.params.len() != args.len() {
-        return Err(Outcome::Trap {
-            kind: TrapKind::CallDepth,
-            span: Span::new(0, 0),
-            fuel_used: 0,
-            mem_used: 0,
+        return Err(CallFailure::ArityMismatch {
+            expected: f.params.len(),
+            found: args.len(),
         });
     }
-    machine.call_depth = 1;
+    let mut machine = Machine::new(program, opts);
     machine.env.push();
-    for ((pname, _), v) in f.params.iter().zip(&args) {
+    for ((pname, _), v) in f.params.iter().zip(args) {
         if v.is_aggregate()
             && let Err(c) = machine.alloc(v.words(), f.span)
         {
-            return Err(machine.finish(Err(c)));
+            return Err(CallFailure::Exit(machine.finish(Err(c))));
         }
-        machine.env.declare(pname, v.clone(), false);
+        machine.env.declare(pname, v, false);
     }
     let flow = machine.exec_block(&f.body);
     machine.env.pop();
@@ -146,15 +151,10 @@ pub fn call_function(
             if f.ret.is_unit() {
                 Ok(Value::Unit)
             } else {
-                Err(Outcome::Trap {
-                    kind: TrapKind::CallDepth,
-                    span: f.span,
-                    fuel_used: machine.used_fuel,
-                    mem_used: machine.used_mem,
-                })
+                Err(CallFailure::MissingReturn)
             }
         }
-        Err(c) => Err(machine.finish(Err(c))),
+        Err(c) => Err(CallFailure::Exit(machine.finish(Err(c)))),
     }
 }
 
@@ -170,16 +170,6 @@ pub fn run_tests(program: &ir::Program, opts: &InterpOptions) -> Vec<TestOutcome
         });
     }
     out
-}
-
-/// Shift amounts are mathematical: anything at or past 256 bits (including
-/// amounts that do not fit a `u64`) clears the value, and no host `u32`
-/// truncation can ever turn a huge amount into a small one.
-fn shift_amount(n: U256) -> u32 {
-    match n.to_u64() {
-        Some(v) if v < 256 => v as u32,
-        _ => 256,
-    }
 }
 
 // ---- fuel schedule (reference) -------------------------------------------
@@ -261,6 +251,9 @@ struct Machine<'p> {
     used_fuel: u64,
     limit_mem: u64,
     used_mem: u64,
+    /// Current frame depth; the entry frame (a `test` body or a direct
+    /// `call_function` body) is depth 1, matching the resource profile in the
+    /// spec (§6.3).
     call_depth: u32,
     max_call_depth: u32,
 }
@@ -285,7 +278,7 @@ impl<'p> Machine<'p> {
             used_fuel: 0,
             limit_mem: opts.mem_bytes,
             used_mem: 0,
-            call_depth: 0,
+            call_depth: 1,
             max_call_depth: opts.call_depth,
         }
     }
@@ -330,15 +323,31 @@ impl<'p> Machine<'p> {
         Ok(())
     }
 
-    /// Copy a value the way the language's value semantics require, charging
-    /// the copy when it allocates aggregate storage. Every place that
-    /// materialises a second owner of an aggregate value goes through here, so
-    /// the memory cap cannot be bypassed by copying instead of constructing.
-    fn copy_value(&mut self, v: &Value, span: Span) -> Result<Value, Control> {
+    /// Charge a copy of `v` when it allocates aggregate storage. Callers pass
+    /// an already-owned value and move it out, so each materialised copy is
+    /// both allocated once and charged once.
+    fn charge_copy(&mut self, v: &Value, span: Span) -> Result<(), Control> {
         if v.is_aggregate() {
             self.alloc(v.words(), span)?;
         }
-        Ok(v.clone())
+        Ok(())
+    }
+
+    /// Read a local binding: charge the copy, then clone exactly once.
+    fn read_local(&mut self, name: &str, span: Span) -> Result<Value, Control> {
+        let Some(words) = self.env.lookup(name).map(|l| {
+            if l.value.is_aggregate() {
+                l.value.words()
+            } else {
+                0
+            }
+        }) else {
+            return Err(Control::Trap(TrapKind::IndexOutOfBounds, span));
+        };
+        if words > 0 {
+            self.alloc(words, span)?;
+        }
+        Ok(self.env.lookup(name).expect("checked above").value.clone())
     }
 
     /// Charge allocation of `words` 32-byte words of aggregate memory.
@@ -468,13 +477,8 @@ impl<'p> Machine<'p> {
     fn read_place(&mut self, p: &ir::Place) -> Result<Value, Control> {
         match p {
             ir::Place::Local { name } => {
-                let v = self
-                    .env
-                    .lookup(name)
-                    .map(|l| l.value.clone())
-                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)))?;
                 let here = Span::new(0, 0);
-                self.copy_value(&v, here)
+                self.read_local(name, here)
             }
             ir::Place::Index { base, index } => {
                 let ix = self.eval_expr(index)?;
@@ -485,8 +489,9 @@ impl<'p> Machine<'p> {
                 match base_v {
                     Value::Array(items) => {
                         let i = self.index_of(ix, items.len(), index.span())?;
-                        let v = items[i].clone();
-                        self.copy_value(&v, index.span())
+                        let v = items.into_iter().nth(i).expect("index checked");
+                        self.charge_copy(&v, index.span())?;
+                        Ok(v)
                     }
                     Value::Bytes(b) => {
                         let i = self.index_of(ix, b.len(), index.span())?;
@@ -499,9 +504,13 @@ impl<'p> Machine<'p> {
                 let base_v = self.read_place(base)?;
                 match base_v {
                     Value::Struct(fields) => {
-                        let v = fields[*field].clone();
+                        let v = fields
+                            .into_iter()
+                            .nth(*field)
+                            .expect("field index resolved by the checker");
                         let here = Span::new(0, 0);
-                        self.copy_value(&v, here)
+                        self.charge_copy(&v, here)?;
+                        Ok(v)
                     }
                     _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
                 }
@@ -558,19 +567,12 @@ impl<'p> Machine<'p> {
             }
             ir::Expr::Bool { value, .. } => Ok(Value::Bool(*value)),
             ir::Expr::Bytes { value, span, .. } => {
-                let words = value.len().div_ceil(32) as u64;
+                let words = 1 + value.len().div_ceil(32) as u64;
                 self.alloc(words, *span)?;
                 Ok(Value::Bytes(value.clone()))
             }
             ir::Expr::Unit { .. } => Ok(Value::Unit),
-            ir::Expr::Local { name, span, .. } => {
-                let v = self
-                    .env
-                    .lookup(name)
-                    .map(|l| l.value.clone())
-                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, *span))?;
-                self.copy_value(&v, *span)
-            }
+            ir::Expr::Local { name, span, .. } => self.read_local(name, *span),
             ir::Expr::Const { name, span, .. } => {
                 let v = self
                     .consts
@@ -631,8 +633,12 @@ impl<'p> Machine<'p> {
                 let b = self.eval_expr(base)?;
                 match b {
                     Value::Struct(fields) => {
-                        let v = fields[*field].clone();
-                        self.copy_value(&v, e.span())
+                        let v = fields
+                            .into_iter()
+                            .nth(*field)
+                            .expect("field index resolved by the checker");
+                        self.charge_copy(&v, e.span())?;
+                        Ok(v)
                     }
                     _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
                 }
@@ -646,8 +652,9 @@ impl<'p> Machine<'p> {
                 match b {
                     Value::Array(items) => {
                         let i = self.index_of(ix, items.len(), e.span())?;
-                        let v = items[i].clone();
-                        self.copy_value(&v, e.span())
+                        let v = items.into_iter().nth(i).expect("index checked");
+                        self.charge_copy(&v, e.span())?;
+                        Ok(v)
                     }
                     Value::Bytes(b) => {
                         let i = self.index_of(ix, b.len(), e.span())?;
@@ -678,7 +685,7 @@ impl<'p> Machine<'p> {
                 for (_, f) in fields {
                     values.push(self.eval_expr(f)?);
                 }
-                let words: u64 = values.iter().map(Value::words).sum();
+                let words = 1 + values.iter().map(Value::words).sum::<u64>();
                 self.alloc(words, *span)?;
                 Ok(Value::Struct(values))
             }
@@ -687,7 +694,7 @@ impl<'p> Machine<'p> {
                 for el in elements {
                     values.push(self.eval_expr(el)?);
                 }
-                let words: u64 = values.iter().map(Value::words).sum();
+                let words = 1 + values.iter().map(Value::words).sum::<u64>();
                 self.alloc(words, *span)?;
                 Ok(Value::Array(values))
             }
@@ -698,7 +705,7 @@ impl<'p> Machine<'p> {
                 ..
             } => {
                 let one = self.eval_expr(element)?;
-                let words = one.words().saturating_mul(*count);
+                let words = 1 + one.words().saturating_mul(*count);
                 self.alloc(words, *span)?;
                 Ok(Value::Array(vec![one; *count as usize]))
             }
@@ -726,7 +733,7 @@ impl<'p> Machine<'p> {
                     return Err(Control::Trap(TrapKind::SliceOutOfBounds, *span));
                 }
                 let out = b[l..h].to_vec();
-                self.alloc(out.len().div_ceil(32) as u64, *span)?;
+                self.alloc(1 + out.len().div_ceil(32) as u64, *span)?;
                 Ok(Value::Bytes(out))
             }
         }
@@ -751,7 +758,7 @@ impl<'p> Machine<'p> {
                 )),
                 (Value::Bytes(mut a), Value::Bytes(b)) => {
                     a.extend(b);
-                    self.alloc(a.len().div_ceil(32) as u64, Span::new(0, 0))?;
+                    self.alloc(1 + a.len().div_ceil(32) as u64, Span::new(0, 0))?;
                     Ok(Value::Bytes(a))
                 }
                 _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
@@ -765,7 +772,7 @@ impl<'p> Machine<'p> {
                     return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)));
                 };
                 let bits = ty.int_bits().unwrap_or(256);
-                let sh = shift_amount(b);
+                let sh = b.shift_amount();
                 Ok(Value::Int(self.mask(a.wrapping_shl(sh), bits)))
             }
             BinOp::Shr => {
@@ -773,7 +780,7 @@ impl<'p> Machine<'p> {
                     return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)));
                 };
                 let bits = ty.int_bits().unwrap_or(256);
-                let sh = shift_amount(b);
+                let sh = b.shift_amount();
                 Ok(Value::Int(self.mask(a.wrapping_shr(sh), bits)))
             }
             BinOp::BitAnd => self.int_bin(l, r, ty, |a, b| a.and_bits(b)),
@@ -826,7 +833,9 @@ impl<'p> Machine<'p> {
         span: Span,
     ) -> Result<Value, Control> {
         self.charge(FUEL_CALL)?;
-        if self.call_depth + 1 > self.max_call_depth {
+        // A call creates frame `call_depth + 1`; exceeding the profile limit is
+        // sticky and happens before the callee runs.
+        if self.call_depth >= self.max_call_depth {
             return Err(Control::Trap(TrapKind::CallDepth, span));
         }
         let Some(f) = self.program.function(name).cloned() else {

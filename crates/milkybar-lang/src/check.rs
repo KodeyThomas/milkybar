@@ -14,8 +14,23 @@ use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type};
 use crate::u256::U256;
 
+/// Compile-time budget for folded constant storage (2 MiB). Folding runs in
+/// the checker, where no runtime memory cap applies, so this bound is what
+/// stops a constant such as `[0u8; 1_000_000_000]` from exhausting the host.
+pub const MAX_CONST_WORDS: u64 = 1 << 16;
+
 pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
     Checker::new(ast).run()
+}
+
+/// Storage footprint of a folded constant in 32-byte words.
+fn const_words(v: &ConstValue) -> u64 {
+    match v {
+        ConstValue::Int(_) | ConstValue::Bool(_) | ConstValue::Unit => 1,
+        ConstValue::Bytes(b) => 1 + b.len().div_ceil(32) as u64,
+        ConstValue::Array(items) => 1 + items.iter().map(const_words).sum::<u64>(),
+        ConstValue::Struct(items) => 1 + items.iter().map(const_words).sum::<u64>(),
+    }
 }
 
 /// A binding visible to the checker: its resolved type and mutability.
@@ -86,6 +101,11 @@ struct Checker<'a> {
 
     /// call graph edges for the recursion check.
     call_edges: HashMap<String, Vec<String>>,
+
+    /// Remaining compile-time budget for folded constant storage, in 32-byte
+    /// words. Folding has no runtime memory cap, so this is the bound that
+    /// stops a constant like `[0u8; 1_000_000_000]` from exhausting the host.
+    const_budget_words: u64,
 }
 
 impl<'a> Checker<'a> {
@@ -102,6 +122,7 @@ impl<'a> Checker<'a> {
             fn_bodies: HashMap::new(),
             top_names: HashSet::new(),
             call_edges: HashMap::new(),
+            const_budget_words: MAX_CONST_WORDS,
         }
     }
 
@@ -317,7 +338,7 @@ impl<'a> Checker<'a> {
             let Some(ty) = self.resolve_type(&c.ty, c.span) else {
                 continue;
             };
-            if let Some(v) = self.eval_const(&c.value)
+            if let Some(v) = self.eval_const(&c.value, Some(&ty))
                 && let Some(v) = self.validate_const(v, &ty, &c.name, c.span)
             {
                 self.consts.push(ir::ConstDef {
@@ -402,11 +423,48 @@ impl<'a> Checker<'a> {
         ));
     }
 
-    fn eval_const(&mut self, e: &ast::Expr) -> Option<ConstValue> {
+    /// Fold a constant expression. Widths matter: unary complement and shifts
+    /// are *width-typed* (a `~` masks to its operand's width and a shift is
+    /// defined by `w`, §4.1), while arithmetic folds over 256 bits and the
+    /// declared type's range check rejects overflow (§8). `expected` carries
+    /// the type the context demands, exactly as the checker does for runtime
+    /// expressions, so unsuffixed literals land on the right width.
+    fn eval_const(&mut self, e: &ast::Expr, expected: Option<&Type>) -> Option<ConstValue> {
         match e {
-            ast::Expr::Int { value, .. } => Some(ConstValue::Int(*value)),
+            ast::Expr::Int { value, ty, span } => {
+                let width = match ty {
+                    Some(t) => self.resolve_type(t, *span)?,
+                    None => expected
+                        .cloned()
+                        .filter(|t| t.is_int())
+                        .unwrap_or(Type::U(Bits::B64)),
+                };
+                let Some(bits) = width.int_bits() else {
+                    self.errors.push(Diagnostic::error(
+                        "integer literal used where an integer type is required",
+                        *span,
+                    ));
+                    return None;
+                };
+                if *value > U256::mask(bits) {
+                    self.errors.push(Diagnostic::error(
+                        format!(
+                            "integer literal {} does not fit `{}`",
+                            value.to_hex(),
+                            self.type_str(&width)
+                        ),
+                        *span,
+                    ));
+                    return None;
+                }
+                Some(ConstValue::Int(*value))
+            }
             ast::Expr::Bool { value, .. } => Some(ConstValue::Bool(*value)),
-            ast::Expr::Bytes { value, .. } => Some(ConstValue::Bytes(value.clone())),
+            ast::Expr::Bytes { value, span } => {
+                let words = 1 + value.len().div_ceil(32) as u64;
+                self.charge_const_size(words, *span)?;
+                Some(ConstValue::Bytes(value.clone()))
+            }
             ast::Expr::Unit { .. } => Some(ConstValue::Unit),
             ast::Expr::Local { name, span } => match self.lookup_const_value(name) {
                 Some(v) => Some(v),
@@ -421,16 +479,25 @@ impl<'a> Checker<'a> {
                 }
             },
             ast::Expr::Unary { op, operand, span } => {
-                let v = self.eval_const(operand)?;
-                self.eval_const_unary(*op, v, *span)
+                let v = self.eval_const(operand, expected)?;
+                let width = self.const_int_width(&v, operand, expected);
+                self.eval_const_unary(*op, v, width.as_ref(), *span)
             }
             ast::Expr::Binary { op, lhs, rhs, span } => {
-                let l = self.eval_const(lhs)?;
-                let r = self.eval_const(rhs)?;
-                self.eval_const_binary(*op, l, r, *span)
+                // Mirror the checker's width learning: an untyped literal on
+                // one side takes the other side's width (or the context's).
+                let lhs_expected = if matches!(lhs.as_ref(), ast::Expr::Int { ty: None, .. }) {
+                    expected.cloned().filter(|t| t.is_int())
+                } else {
+                    None
+                };
+                let l = self.eval_const(lhs, lhs_expected.as_ref())?;
+                let lhs_width = self.const_int_width(&l, lhs, lhs_expected.as_ref());
+                let r = self.eval_const(rhs, lhs_width.as_ref())?;
+                self.eval_const_binary(*op, l, r, lhs_width.as_ref(), *span)
             }
             ast::Expr::Cast { value, ty, span } => {
-                let v = self.eval_const(value)?;
+                let v = self.eval_const(value, None)?;
                 let t = self.resolve_type(ty, *span)?;
                 match (v, &t) {
                     (ConstValue::Int(x), Type::U(b)) => {
@@ -457,7 +524,8 @@ impl<'a> Checker<'a> {
                         ));
                         return None;
                     };
-                    if let Some(v) = self.eval_const(fexpr) {
+                    let field_ty = sdef.fields[idx].1.clone();
+                    if let Some(v) = self.eval_const(fexpr, Some(&field_ty)) {
                         ordered[idx] = Some(v);
                     }
                 }
@@ -468,24 +536,40 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 }
-                Some(ConstValue::Struct(
-                    ordered.into_iter().map(|o| o.unwrap()).collect(),
-                ))
+                let items: Vec<ConstValue> = ordered.into_iter().map(|o| o.unwrap()).collect();
+                let words = 1 + items.iter().map(const_words).sum::<u64>();
+                self.charge_const_size(words, *span)?;
+                Some(ConstValue::Struct(items))
             }
-            ast::Expr::ArrayLit { elements, .. } => {
+            ast::Expr::ArrayLit { elements, span } => {
+                let elem_expected = match expected {
+                    Some(Type::Array(elem, _)) => Some((**elem).clone()),
+                    _ => None,
+                };
                 let mut items = Vec::with_capacity(elements.len());
                 for el in elements {
-                    items.push(self.eval_const(el)?);
+                    items.push(self.eval_const(el, elem_expected.as_ref())?);
                 }
+                self.charge_const_size(items.len() as u64 + 1, *span)?;
                 Some(ConstValue::Array(items))
             }
-            ast::Expr::ArrayRepeat { element, count, .. } => {
-                let v = self.eval_const(element)?;
+            ast::Expr::ArrayRepeat {
+                element,
+                count,
+                span,
+            } => {
+                let elem_expected = match expected {
+                    Some(Type::Array(elem, _)) => Some((**elem).clone()),
+                    _ => None,
+                };
+                let v = self.eval_const(element, elem_expected.as_ref())?;
+                let words = 1 + const_words(&v).saturating_mul(*count);
+                self.charge_const_size(words, *span)?;
                 Some(ConstValue::Array(vec![v; *count as usize]))
             }
             ast::Expr::Index { base, index, span } => {
-                let b = self.eval_const(base)?;
-                let i = self.eval_const(index)?;
+                let b = self.eval_const(base, None)?;
+                let i = self.eval_const(index, None)?;
                 let (ConstValue::Int(ix), ConstValue::Array(items)) = (&i, &b) else {
                     self.errors.push(Diagnostic::error(
                         "constant index requires an integer index into a constant array",
@@ -510,7 +594,7 @@ impl<'a> Checker<'a> {
                 }
             }
             ast::Expr::Len { target, .. } => {
-                let t = self.eval_const(target)?;
+                let t = self.eval_const(target, None)?;
                 match t {
                     ConstValue::Array(items) => {
                         Some(ConstValue::Int(U256::from_u64(items.len() as u64)))
@@ -525,9 +609,9 @@ impl<'a> Checker<'a> {
                 hi,
                 span,
             } => {
-                let t = self.eval_const(target)?;
-                let l = self.eval_const(lo)?;
-                let h = self.eval_const(hi)?;
+                let t = self.eval_const(target, None)?;
+                let l = self.eval_const(lo, None)?;
+                let h = self.eval_const(hi, None)?;
                 let (ConstValue::Int(l), ConstValue::Int(h), ConstValue::Bytes(b)) = (&l, &h, &t)
                 else {
                     self.errors.push(Diagnostic::error(
@@ -563,6 +647,22 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Charge folded constant storage against the compile-time budget.
+    fn charge_const_size(&mut self, words: u64, span: Span) -> Option<()> {
+        if words > self.const_budget_words {
+            self.errors.push(Diagnostic::error(
+                format!(
+                    "constant is too large to fold (needs {words} words, {} remain of the {} word compile-time budget)",
+                    self.const_budget_words, MAX_CONST_WORDS
+                ),
+                span,
+            ));
+            return None;
+        }
+        self.const_budget_words -= words;
+        Some(())
+    }
+
     fn lookup_const_value(&self, name: &str) -> Option<ConstValue> {
         self.consts
             .iter()
@@ -570,10 +670,20 @@ impl<'a> Checker<'a> {
             .map(|c| c.value.clone())
     }
 
-    fn eval_const_unary(&mut self, op: UnOp, v: ConstValue, span: Span) -> Option<ConstValue> {
+    fn eval_const_unary(
+        &mut self,
+        op: UnOp,
+        v: ConstValue,
+        expected: Option<&Type>,
+        span: Span,
+    ) -> Option<ConstValue> {
         match (op, v) {
             (UnOp::Not, ConstValue::Bool(b)) => Some(ConstValue::Bool(!b)),
-            (UnOp::BitNot, ConstValue::Int(x)) => Some(ConstValue::Int(x.complement())),
+            (UnOp::BitNot, ConstValue::Int(x)) => {
+                // `~` is width-typed (§4.1): mask to the operand's width.
+                let bits = expected.and_then(|t| t.int_bits()).unwrap_or(256);
+                Some(ConstValue::Int(x.complement().truncate(bits)))
+            }
             _ => {
                 self.errors.push(Diagnostic::error(
                     "invalid unary operator for constant operand type",
@@ -584,14 +694,54 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The integer width an already-folded constant operand denotes, used to
+    /// type the right-hand side and the result of width-typed operators. The
+    /// width comes from the operand itself (literal suffix, cast target, or a
+    /// referenced constant's declared type) and only then from the context, so
+    /// `1u8 << 8` is a `u8` shift even where the surrounding type is wider.
+    fn const_int_width(
+        &mut self,
+        v: &ConstValue,
+        source: &ast::Expr,
+        expected: Option<&Type>,
+    ) -> Option<Type> {
+        if !matches!(v, ConstValue::Int(_)) {
+            return None;
+        }
+        let from_source = match source {
+            ast::Expr::Int {
+                ty: Some(t), span, ..
+            } => self.resolve_type(t, *span),
+            ast::Expr::Cast { ty, span, .. } => self.resolve_type(ty, *span),
+            ast::Expr::Local { name, .. } => self
+                .consts
+                .iter()
+                .find(|c| &c.name == name)
+                .map(|c| c.ty.clone())
+                .filter(Type::is_int),
+            _ => None,
+        };
+        from_source.or_else(|| {
+            expected
+                .cloned()
+                .filter(Type::is_int)
+                .or(Some(Type::U(Bits::B64)))
+        })
+    }
+
     fn eval_const_binary(
         &mut self,
         op: BinOp,
         l: ConstValue,
         r: ConstValue,
+        lhs_width: Option<&Type>,
         span: Span,
     ) -> Option<ConstValue> {
         use ConstValue::*;
+        // Width-typed operations mask to the operand width, exactly as the
+        // interpreter does; arithmetic folds over 256 bits so the declared
+        // type's range check can still reject overflow (§8).
+        let bits = lhs_width.and_then(|t| t.int_bits()).unwrap_or(256);
         match (op, l, r) {
             (BinOp::Add, Int(a), Int(b)) => Some(Int(a.wrapping_add(b))),
             (BinOp::Sub, Int(a), Int(b)) => Some(Int(a.wrapping_sub(b))),
@@ -599,14 +749,24 @@ impl<'a> Checker<'a> {
             (BinOp::Div, Int(a), Int(b)) => Some(Int(a.div_rem(b).0)),
             (BinOp::Rem, Int(a), Int(b)) => Some(Int(a.div_rem(b).1)),
             (BinOp::Shl, Int(a), Int(b)) => {
-                Some(Int(a.wrapping_shl(b.to_u64().unwrap_or(256) as u32)))
+                let sh = b.shift_amount();
+                Some(Int(if sh >= bits {
+                    U256::ZERO
+                } else {
+                    a.wrapping_shl(sh).truncate(bits)
+                }))
             }
             (BinOp::Shr, Int(a), Int(b)) => {
-                Some(Int(a.wrapping_shr(b.to_u64().unwrap_or(256) as u32)))
+                let sh = b.shift_amount();
+                Some(Int(if sh >= bits {
+                    U256::ZERO
+                } else {
+                    a.wrapping_shr(sh).truncate(bits)
+                }))
             }
-            (BinOp::BitAnd, Int(a), Int(b)) => Some(Int(a.and_bits(b))),
-            (BinOp::BitOr, Int(a), Int(b)) => Some(Int(a.or_bits(b))),
-            (BinOp::BitXor, Int(a), Int(b)) => Some(Int(a.xor_bits(b))),
+            (BinOp::BitAnd, Int(a), Int(b)) => Some(Int(a.and_bits(b).truncate(bits))),
+            (BinOp::BitOr, Int(a), Int(b)) => Some(Int(a.or_bits(b).truncate(bits))),
+            (BinOp::BitXor, Int(a), Int(b)) => Some(Int(a.xor_bits(b).truncate(bits))),
             (BinOp::Eq, Int(a), Int(b)) => Some(Bool(a == b)),
             (BinOp::Ne, Int(a), Int(b)) => Some(Bool(a != b)),
             (BinOp::Lt, Int(a), Int(b)) => Some(Bool(a < b)),

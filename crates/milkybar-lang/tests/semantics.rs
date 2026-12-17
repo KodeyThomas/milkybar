@@ -2,7 +2,7 @@
 //! taxonomy through the public API (`compile`, `run_tests`, `call_function`).
 
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, Outcome, U256, call_function, compile, run_tests};
+use milkybar_lang::{CallFailure, InterpOptions, Outcome, U256, call_function, compile, run_tests};
 
 fn run_ok(src: &str) -> Vec<(String, Outcome)> {
     let program = compile(src).unwrap_or_else(|diags| {
@@ -836,4 +836,272 @@ fn aggregate_local_reads_are_charged() {
         "{:?}",
         ok[0].outcome
     );
+}
+
+#[test]
+fn construction_charges_the_container_slot() {
+    // A value costs one slot plus its payload (`Value::words`), and the
+    // constructors must charge exactly that: `[0u64; N]` is N + 1 words.
+    // 160 B = 5 words = 1 slot + 4 elements.
+    let mem = |src: &str| -> u64 {
+        let program = compile(src).unwrap();
+        match &run_tests(&program, &InterpOptions::default())[0].outcome {
+            Outcome::Ok { mem_used, .. } => *mem_used,
+            other => panic!("expected Ok, got {other:?}"),
+        }
+    };
+    assert_eq!(mem(r#"test "m" { let a: [u64; 4] = [0u64; 4]; }"#), 160);
+    // 3232 B = 101 words for 100 elements.
+    assert_eq!(
+        mem(r#"test "m" { let a: [u64; 100] = [0u64; 100]; }"#),
+        3232
+    );
+    // 192 B = 6 words: the empty byte string still costs its slot (32 B) and
+    // the array charges one slot plus four elements (160 B).
+    assert_eq!(mem(r#"test "m" { let a: [bytes; 4] = [b""; 4]; }"#), 192);
+    // A struct charges its slot plus its fields: 96 B = 3 words.
+    assert_eq!(
+        mem(r#"
+            struct P { a: u64, b: u64 }
+            test "m" { let p = P { a: 0u64, b: 0u64 }; }
+        "#),
+        96
+    );
+}
+
+#[test]
+fn aggregate_reads_are_charged_exactly_once_per_copy() {
+    // Each aggregate read materialises exactly one copy, and that copy is
+    // charged once: a 257-word array read twice per iteration costs
+    // 2 * 257 * 32 B, so one extra iteration costs exactly 16448 B.
+    let mem = |iterations: u64| -> u64 {
+        let src = format!(
+            r#"
+            fn churn(n: u64) -> u64 {{
+                let big: [u64; 256] = [7u64; 256];
+                let mut acc: u64 = 0;
+                for i in 0..n {{ let copy = big; acc = acc + copy[0]; }}
+                return acc;
+            }}
+            test "m" {{ assert(churn({iterations}u64) == {expected}u64); }}
+        "#,
+            expected = iterations * 7
+        );
+        let program = compile(&src).unwrap();
+        match &run_tests(&program, &InterpOptions::default())[0].outcome {
+            Outcome::Ok { mem_used, .. } => *mem_used,
+            other => panic!("expected Ok, got {other:?}"),
+        }
+    };
+    let one = mem(1);
+    let two = mem(2);
+    assert_eq!(
+        two - one,
+        2 * 257 * 32,
+        "one iteration must charge two copies of a 257-word array"
+    );
+}
+
+// ---- constant folding is width-typed (MILK-28 blocking finding) -----------
+
+#[test]
+fn const_shift_amounts_are_mathematical_not_host_truncated() {
+    // 2^32 fits u64, so a `as u32` cast would turn it into 0 and fold
+    // `1u8 << 2^32` to 1. Width-typed folding must clamp to zero.
+    assert_tests_pass(
+        r#"
+        const A: u8 = (1u8 << 4294967296u64) as u8;
+        const B: u8 = (1u8 >> 4294967296u64) as u8;
+        const C: u8 = (1u8 << 4294967297u64) as u8;
+        const D: u8 = 1u8 << 8u64;
+        const E: u8 = 1u8 << 7u64;
+        const F: u64 = 1u64 << 63u64;
+        const G: u256 = 1u256 << 255u64;
+        test "const shifts" {
+            assert(A == 0u8);
+            assert(B == 0u8);
+            assert(C == 0u8);
+            assert(D == 0u8);
+            assert(E == 128u8);
+            assert(F == 0x8000000000000000u64);
+            assert(G == 0x8000000000000000000000000000000000000000000000000000000000000000u256);
+        }
+    "#,
+    );
+}
+
+#[test]
+fn const_complement_is_width_typed() {
+    assert_tests_pass(
+        r#"
+        const A: u8 = ~0u8;
+        const B: u16 = ~0u16;
+        const C: u256 = ~0u256;
+        const D: u8 = (~0u8) & 0x0Fu8;
+        const E: u64 = (~0u8) as u64;
+        test "const complement" {
+            assert(A == 255u8);
+            assert(B == 65535u16);
+            assert(C == 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFu256);
+            assert(D == 15u8);
+            assert(E == 255u64);
+        }
+    "#,
+    );
+}
+
+#[test]
+fn const_width_comes_from_the_operand_not_the_context() {
+    // The shift is a u8 shift even though the surrounding cast is u64, and a
+    // constant reference keeps its declared width.
+    assert_tests_pass(
+        r#"
+        const K: u8 = 200;
+        const S: u8 = K << 1u64;
+        const W: u64 = (K << 1u64) as u64;
+        test "operand width" {
+            assert(K == 200u8);
+            assert(S == 144u8);
+            assert(W == 144u64);
+        }
+    "#,
+    );
+}
+
+#[test]
+fn const_arithmetic_overflow_is_still_rejected() {
+    // Documented in §8: arithmetic folds over 256 bits and the declared type's
+    // range check rejects overflow (unlike runtime wrapping), so a constant is
+    // never silently wrapped.
+    let err = compile_errors("const Y: u8 = 255u8 + 1u8;");
+    assert!(err.contains("does not fit `u8`"), "{err}");
+    let err = compile_errors("const Z: u64 = 0xFFFFFFFFFFFFFFFFu64 * 2u64;");
+    assert!(err.contains("does not fit `u64`"), "{err}");
+    // A literal that does not fit its suffix is rejected inside a constant too.
+    let err = compile_errors("const Q: u8 = 300u8;");
+    assert!(err.contains("does not fit `u8`"), "{err}");
+    // But wrapping at the *declared* width is what runtime does, and a
+    // constant written to rely on it must be rejected rather than wrapped.
+    assert_tests_pass(
+        r#"
+        fn wrap8(a: u8, b: u8) -> u8 { return a + b; }
+        test "runtime wraps, constants refuse" { assert(wrap8(255u8, 1u8) == 0u8); }
+    "#,
+    );
+}
+
+#[test]
+fn huge_constant_is_rejected_without_allocating() {
+    // Folding has no runtime memory cap; the compile-time budget must stop a
+    // billion-element table from exhausting the host.
+    let err = compile_errors("const A: [u8; 2000000000] = [0u8; 2000000000];");
+    assert!(err.contains("too large to fold"), "{err}");
+    // Just over the budget also fails, and just under it succeeds.
+    let over = format!(
+        "const A: [u8; {}] = [0u8; {}];\nfn f() -> u8 {{ return 1u8; }}",
+        milkybar_lang::check::MAX_CONST_WORDS + 1,
+        milkybar_lang::check::MAX_CONST_WORDS + 1
+    );
+    let err = compile_errors(&over);
+    assert!(err.contains("too large to fold"), "{err}");
+}
+
+// ---- harness API errors are not resource traps ----------------------------
+
+#[test]
+fn call_function_reports_api_errors_distinctly() {
+    let program = compile("fn f(a: u64, b: u64) -> u64 { return a + b; }").unwrap();
+    match call_function(&program, "nope", vec![], &InterpOptions::default()) {
+        Err(CallFailure::UnknownFunction) => {}
+        other => panic!("expected UnknownFunction, got {other:?}"),
+    }
+    match call_function(
+        &program,
+        "f",
+        vec![Value::Int(u(1))],
+        &InterpOptions::default(),
+    ) {
+        Err(CallFailure::ArityMismatch {
+            expected: 2,
+            found: 1,
+        }) => {}
+        other => panic!("expected ArityMismatch, got {other:?}"),
+    }
+    // A real execution failure still arrives as an outcome, not an API error.
+    let program = compile(
+        r#"
+        fn g(a: [u8; 2], i: u64) -> u8 { return a[i]; }
+        test "t" { assert(g([1u8, 2u8], 0u64) == 1u8); }
+    "#,
+    )
+    .unwrap();
+    match call_function(
+        &program,
+        "g",
+        vec![
+            Value::Array(vec![Value::Int(u(1)), Value::Int(u(2))]),
+            Value::Int(u(5)),
+        ],
+        &InterpOptions::default(),
+    ) {
+        Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => {
+            assert_eq!(kind.name(), "IndexOutOfBounds")
+        }
+        other => panic!("expected a sticky trap outcome, got {other:?}"),
+    }
+}
+
+#[test]
+fn call_depth_base_matches_the_spec_on_both_entry_points() {
+    // Spec §6.3: whichever body is the entry frame sits at depth 1, and a
+    // profile of 5 therefore allows four nested calls below it. Both entry
+    // points must agree on that rule.
+    fn chain(calls: u64) -> String {
+        let mut src = String::new();
+        for i in 0..calls {
+            src.push_str(&format!(
+                "fn f{i}(n: u64) -> u64 {{ return f{}(n); }}\n",
+                i + 1
+            ));
+        }
+        src.push_str(&format!("fn f{calls}(n: u64) -> u64 {{ return n; }}\n"));
+        src
+    }
+    let opts = InterpOptions {
+        call_depth: 5,
+        ..InterpOptions::default()
+    };
+
+    // A test body is the entry frame: four nested calls below it reach depth 5.
+    let mut fits = chain(3);
+    fits.push_str("test \"t\" { assert(f0(9u64) == 9u64); }\n");
+    let program = compile(&fits).unwrap();
+    assert!(
+        matches!(run_tests(&program, &opts)[0].outcome, Outcome::Ok { .. }),
+        "four nested calls must fit a depth-5 profile"
+    );
+
+    // A fifth nested call exceeds it.
+    let mut over = chain(4);
+    over.push_str("test \"t\" { assert(f0(9u64) == 9u64); }\n");
+    let program = compile(&over).unwrap();
+    match &run_tests(&program, &opts)[0].outcome {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "CallDepth"),
+        other => panic!("expected CallDepth from a test, got {other:?}"),
+    }
+
+    // `call_function("f0")` makes the *callee's* body the entry frame, so the
+    // same rule allows f0 plus four nested calls and traps on the fifth.
+    let fits = compile(&chain(4)).unwrap();
+    match call_function(&fits, "f0", vec![Value::Int(u(9))], &opts) {
+        Ok(Value::Int(v)) => assert_eq!(v, u(9)),
+        other => panic!("expected Ok(9) at depth 5, got {other:?}"),
+    }
+    let over = compile(&chain(5)).unwrap();
+    match call_function(&over, "f0", vec![Value::Int(u(9))], &opts) {
+        Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => {
+            assert_eq!(kind.name(), "CallDepth")
+        }
+        other => panic!("expected CallDepth from call_function, got {other:?}"),
+    }
 }

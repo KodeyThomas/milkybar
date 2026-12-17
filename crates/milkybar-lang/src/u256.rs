@@ -90,6 +90,17 @@ impl U256 {
         U256 { limbs }
     }
 
+    /// The shift amount this value denotes, clamped to the 256-bit domain.
+    /// Shifts are mathematical: an amount that does not fit `u64`, or is at
+    /// least 256, clears the value. No host truncation may turn a huge amount
+    /// into a small one.
+    pub fn shift_amount(self) -> u32 {
+        match self.to_u64() {
+            Some(v) if v < 256 => v as u32,
+            _ => 256,
+        }
+    }
+
     /// Truncate to the low `bits` bits.
     pub fn truncate(self, bits: u32) -> U256 {
         self.and_bits(U256::mask(bits))

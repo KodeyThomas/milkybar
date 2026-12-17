@@ -32,7 +32,15 @@ for file in examples/lang/*.mb; do
         echo "FAIL lang run $file"
         printf '%s\n' "$out"
         failures=$((failures + 1))
+        continue
     fi
+    # An example with no `test` blocks proves nothing; require at least one.
+    case "$out" in
+        *"no \`test\` blocks to run"*)
+            echo "FAIL $file has no \`test\` blocks to run"
+            failures=$((failures + 1))
+            ;;
+    esac
 done
 
 if [ "$failures" -ne 0 ]; then

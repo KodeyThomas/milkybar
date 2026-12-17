@@ -20,7 +20,9 @@ pub mod u256;
 pub mod value;
 
 pub use check::check;
-pub use interpret::{InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests};
+pub use interpret::{
+    CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
+};
 pub use pretty::pretty_program;
 pub use span::{Diagnostic, Severity, Span};
 pub use types::{Bits, Type};
