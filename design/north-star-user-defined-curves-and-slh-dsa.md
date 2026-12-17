@@ -60,8 +60,7 @@ produce a distinct `OutOfGas`/`Trap` outcome — not `false` and not `true`. A v
 never `HOLDS`, and an `ATTACK` certificate whose replay exhausts gas is rejected; this is unconditional, with no heuristic "could affect a goal" filter (undecidable under Turing completeness). An
 obligation/KAT/test/vector/differential/fuzzer/game trial that exhausts gas or traps is inconclusive (never pass/a win/witness), blocking `HOLDS` as `UNKNOWN`. Baseline currently aborts the whole run on
 `Ev::Fatal` (`attack.rs:737,790,801,858`), so U2.3's role-local stuck semantics must land before implementation code is callable from protocols. Wall-clock caps are optional operational aborts
-(`AbortedByTime`, UNKNOWN) and must never appear in a semantic certificate; only deterministic gas/memory counts are normative. Gas/memory limits are configurable and printed on every report and
-certificate.
+(`AbortedByTime`, UNKNOWN) and must never appear in a semantic certificate; only deterministic gas/memory counts are normative. Stack depth, call depth, memory cap, and gas come from a named **resource profile** (default plus larger researcher-selectable profiles) whose name and effective limits are recorded in every report, verdict, and certificate; replay uses the same profile and a mismatch rejects the certificate or yields `UNKNOWN`.
 
 **Conservative static discipline over Turing-complete code.** Termination is undecidable, so the label checker (trusted core) proves an over-approximation and refuses what it cannot check: (a)
 taint/secret labels flow over-approximated through locals, closures, mutable arrays/structs, aliases, and calls; (b) secret-tainted values may not influence branch conditions, loop bounds, array
@@ -105,11 +104,9 @@ development/verification exception only, pending the M5 compiled pipeline; the o
 semantics; bytes live in bounded linear byte memory; wider integers/bignum are multi-word limbs in user code, so 256-bit words do not cap curve sizes. There is no ambient IO, jumps are restricted to
 validated destinations, calls are depth-limited, memory grows only with gas, and every opcode has explicit gas as the fuel mechanism.
 
-**Recommended VM shape (owner questions: stack size, registers, heap).** Pure stack machine with **no program-addressable registers** (only VM-internal hidden `pc`, stack pointer, frame pointer, gas
-counter): per-frame operand stack capped at **1024 × 256-bit words (32 KiB)**, call depth capped at **256 frames**, with overflow/underflow/depth overflow trapping (non-accept/`UNKNOWN`). There is **no
-general-purpose or GC heap**: only per-frame zero-initialized, bounded **linear byte memory** (EVM-style, word-granular growth charged as gas), default cap **64 MiB per execution** (host-configurable,
-always printed). Arrays/structs/locals, closure environments, and dynamic buffers use static frame layout or explicit bounded allocations in that memory (a user/library deterministic allocator may
-manage a reserved region, metered and label-tracked; never ambient host heap/pointers). Exceeding any limit is `OutOfGas`/`Trap` -> non-accept/`UNKNOWN`, never accept/`HOLDS`.
+**Recommended VM shape and resource profiles (owner questions: stack size, registers, heap).** Pure stack machine with **no program-addressable registers** (only hidden VM `pc`, stack pointer, frame pointer, gas counter). Stack depth, call depth, total live memory (operand stacks + call frames + linear byte memory), and gas are parameters of a named **resource profile**, not VM constants. The conservative `default` profile sets **1,024 × 256-bit-word operand stack per frame (32 KiB), 256 call frames, 64 MiB total live memory, and host-configured default gas**; researchers may select larger named/CLI profiles per run or evaluation, e.g. `--profile researcher --stack 65536 --call-depth 2048 --mem 4GiB --gas <n>` (illustrative values, not measurements). Every report, verdict, and certificate records the profile name and effective limits; the checker replays under the same profile, and differing profiles are not comparable (a replay profile mismatch rejects the certificate or yields `UNKNOWN`). The bytecode verifier computes its static stack-height/underflow/overflow bound against the selected profile; the compiler spills values to linear memory when code needs deeper stacks, so stack depth need not grow unboundedly. There is **no general-purpose or GC heap**: only per-frame zero-initialized, bounded **linear byte memory** (EVM-style, word-granular growth charged as gas and counted against the profile's total memory cap). Arrays/structs/locals, closure environments, and dynamic buffers use static frame layout or explicit bounded allocations in that memory (a user/library deterministic allocator may manage a reserved region, metered and label-tracked; never ambient host heap/pointers).
+
+**Hard ceilings and host memory.** The trusted core enforces hard default ceilings per execution: **4 GiB total live memory, 2^20 operand-stack words/frame, and 2^16 call frames** (plus host-configured gas quota). A profile cannot exceed them without an explicit host-operator flag `--allow-over-hard-cap`, which is recorded and printed and remains admission-checked. Before execution the host checks that the requested profile fits available committed memory; if not, the run is refused before starting as `Unknown { reason: MemoryUnavailable }`, never left to the OS OOM killer, partial execution, or `HOLDS`. An optional explicit `--paged` mode may back linear memory with bounded disk pages for larger profiles; gas still charges logical memory deterministically and values stay unchanged, while page I/O affects only wall clock (I/O failure or `AbortedByTime` yields `UNKNOWN`). Exceeding any profile limit or ceiling during execution is `OutOfGas`/`Trap` -> non-accept/`UNKNOWN`, never accept/`HOLDS`.
 
 **Basic opcode set must express every primitive with no precompile.** Arithmetic includes ordinary 256-bit word arithmetic plus ordinary modular/wide arithmetic opcodes justified as the VM word's own
 arithmetic (as in the EVM): `ADD/SUB/MUL/DIV/REM/SDIV/SREM`, `ADDMOD/MULMOD` with mathematically exact 512-bit intermediate modulo a 256-bit modulus, wide low/high product (or equivalent), `EXP`
@@ -126,8 +123,7 @@ VM execution under gas. The **protocol layer lowers** to a total, finite, host-m
 resolve to declared models/interfaces. Abstract analysis consumes the closed declarations + canonical protocol IR, never library bodies; concrete `run`, obligations, tests, and certificates lower
 protocol controller and library/evaluator bodies to bytecode and dispatch calls through the capability table. **Analysis remains sound on compiled code** by reading source/canonical IR for abstract
 claims, while every concrete artifact is verified before execution: the bytecode verifier checks format/version, allowed opcodes/immediates, valid control-flow/jump destinations
-(structured/table-validated; no jump into data), statically bounded stack/underflow/overflow, code size, call-depth/memory limits, declared-interface/capability call targets, artifact manifest, and
-known gas schedules; malformed bytecode is rejected, never run. The verifier cannot prove semantic lowering, so compiler correctness stays a printed trusted-core assumption (reviewed,
+(structured/table-validated; no jump into data), statically bounded stack/underflow/overflow computed against the selected resource profile, code size, call-depth/memory ceilings, declared-interface/capability call targets, artifact manifest, and known gas schedules; malformed bytecode is rejected, never run. The compiler spills excess operand values to linear memory when code would exceed the profile's stack bound, so deeper computation does not require unbounded stack. The verifier cannot prove semantic lowering, so compiler correctness stays a printed trusted-core assumption (reviewed,
 differential-tested against a simple reference evaluator; a verified/certifying compiler is future work). Artifacts/caches record source/IR/bytecode/compiler/VM/gas hashes; any mismatch, unmodeled call,
 or verifier/compiler/VM disagreement rejects execution or yields `UNKNOWN`, never `HOLDS`. Gas exhaustion on any compiled run maps to non-accept/`UNKNOWN` (or rejected certificate), never
 false/true/`HOLDS`.
@@ -150,7 +146,7 @@ remain unmeasured until MILK-15 reports. Memoisation helps repeated trees/vector
 verdict-authoritative semantics.
 
 **MILK-15 sizing spike and criteria.** Companion spike MILK-15 sizes the decided compiled stack VM (opcode-set cost, compiled pure-bytecode Keccak/curve baselines, gas/metering overhead, compiler/code
-size); it no longer decides whether to compile. Its numbers had not landed when this was written, so these are assumptions/targets to be settled by it. Structural order-of-magnitude estimates, not
+size, and stack/memory/call-depth high-water needs from Keccak/curve/SLH-DSA-scale workloads); it no longer decides whether to compile. Its numbers had not landed when this was written, so these are assumptions/targets to be settled by it. Structural order-of-magnitude estimates, not
 measurements: a Keccak-f permutation is ~24 rounds × ~25 lanes × a few ops (order 4×10^3 lane ops); FIPS 205 128s signing structurally hashes FORS (k=14,a=12: ~14·2^12 leaves plus trees, ~1.1×10^5 F
 calls) and rebuilds d=7 subtrees of h'=9 (512 WOTS+ leaves × 35 chains × 15 steps ≈2.7×10^5 hashes/layer, ≈1.9×10^6 total), i.e. ~2×10^6 hash calls/signature (FIPS 205 is an optional public-vector
 reference workload, not a mandatory target). Unmeasured sizing targets: compiled stack VM ≥10^5 Keccak-f permutations/s and ≥10^6 256-bit modular multiplications/s on one core. Arithmetic lower bounds
@@ -316,7 +312,7 @@ public-key/signature/secret-key length checks enforced; (6) cross-context/cross-
 must fail/reject—success invalidates the model and makes affected goals `UNKNOWN`, never `HOLDS`; (8) `suf_cma` requires rejecting attacker-derived transforms on already-signed messages while still
 accepting distinct honest randomized signing outputs as oracle outputs (not demanding equal bytes); `unique_signatures = true` (requires `deterministic = true`) asserts rejection of declared transforms
 and at most one accepted byte string per `(pk,m,ctx)`; under `euf_cma` with `unique_signatures = false`, rule-4 alternatives are admitted and empty `alternate_encodings` makes signature-byte agreement
-goals `UNKNOWN`, never `HOLDS` (not applicable when `suf_cma`/`unique_signatures = true` disables rule 4). All runs are under gas; failures/gas exhaustion/traps make the run inconclusive/failed and
+goals `UNKNOWN`, never `HOLDS` (not applicable when `suf_cma`/`unique_signatures = true` disables rule 4). All runs are under gas and a recorded resource profile; failures/gas exhaustion/traps make the run inconclusive/failed and
 block `HOLDS` as `UNKNOWN` (outcome/limit reported, never a passing assumption or `HOLDS`); tests never prove EUF-CMA/SUF-CMA, non-malleability, parameter soundness, or body/model agreement.
 
 **Conformance evidence: options and recommendation (owner is unsure).**
@@ -366,8 +362,7 @@ game euf_cma(S: Signature, A: Adversary, cfg: Config) -> ExperimentResult {
   or a witness (campaign remains inconclusive for `HOLDS`).
 - **Common evaluator interface and verdict labels:** the built-in symbolic+concrete attack engine becomes one `Evaluator` beside `run`, test/vector runners, games, fuzzers, and user evaluators. All
   return one `Verdict` record with explicit kind: `Attack { certificate }`, `ModelRelativeHolds { assumptions, bounds, gas }`, `ModelRelativeSimulatable { simulator, assumptions, bounds, gas }`,
-  `Empirical { estimate, ci, trials, aborted_trials, seed, gas, game_definition_hash }`, `Unknown { reason }`, or `Error`. Verdict construction/reporting rules live in the trusted core; user code cannot
-  mint `HOLDS`/`ATTACK`/`Simulatable` tokens. User evaluations are labelled empirical/model-relative — never `HOLDS`-as-proof — with trial count, aborted count, CI, seed, game hash, assumptions, and
+  `Empirical { estimate, ci, trials, aborted_trials, seed, gas, game_definition_hash }`, `Unknown { reason }`, or `Error`. Every verdict/certificate records the named resource profile and effective stack/call/memory/gas limits; replay uses the same profile; a mismatch rejects the certificate or yields `UNKNOWN`. Verdict construction/reporting rules live in the trusted core; user code cannot mint `HOLDS`/`ATTACK`/`Simulatable` tokens. User evaluations are labelled empirical/model-relative — never `HOLDS`-as-proof — with trial count, aborted count, CI, seed, game hash, assumptions, and
   bounds. `ATTACK` requires a concrete replayable certificate validated by the trusted checker (§7); `OutOfGas`/`Trap` map to non-accept in verification, aborted/inconclusive evaluations, or rejected
   certificates, and any goal whose analysis aborts is `UNKNOWN`, never `HOLDS`.
 
@@ -453,25 +448,30 @@ aliasing through mutable arrays/structs laundering labels; (5) closure capture l
 resource-exhaustion DoS; (8) nondeterminism/ambient randomness/clock/IO escape; (9) uninitialized/moved/double-use state confusion; (10) out-of-gas on attacker path treated as rejection/HOLDS instead of
 UNKNOWN.
 
-**M5 — Compiled pipeline: locked-down EVM-style bytecode VM, verifier, compiler, benchmarks; NO initial precompiles (size L).** Deliverable: writable VM spec/yellow paper; deterministic stack VM with
-256-bit words/gas/1024-word per-frame operand stack/256-frame call depth/bounded linear byte memory (64 MiB default cap, no GC heap, no user registers)/validated jump destinations and the full basic
-opcode set (arithmetic incl. ordinary ADDMOD/MULMOD/wide-multiply opcodes, bit ops, shifts/rotates, memory, jumps, calls, host-only metering with no gas-reading opcode); canonical IR + compile pipeline,
-protocol-layer lowering to finite controller/transition IR + capability dispatch, bytecode verifier (structural/stack/memory/jump/interface/manifest checks), compiler from checked source to bytecode
-(content-hash cache), reference differential suite; benchmark suite publishing compiled pure-bytecode baseline throughput/gas/size on named workloads (Keccak/SLH-DSA-like signing, P-256 modmul/scalar
-mult) and MILK-15 sizing results; gas as normative fuel and source/IR/bytecode/compiler/VM/gas hashes printed. Every primitive is expressible without any precompile; precompiles are later one-at-a-time
-PRs under §1.5's template. Obligations: verifier rejects invalid bytecode/jumps/stack/memory/interface targets/manifests; compiler preserves semantics/gas on differential suite; abstract analysis uses
-canonical IR + closed models and concrete replay/obligations use matching verified bytecode; protocol lowering preserves total finite controller/capability isolation/model-only calls; gas exhaustion
-maps to non-accept/UNKNOWN/rejected certificate; wall-clock separate; baseline measured honestly. **Review attacks:** (1) jump into data/invalid destination/control-flow bypass; (2) stack
-underflow/overflow or unbounded memory; (3) verifier/compiler/VM/IR semantic mismatch; (4) overflow/shift/div/mod and wide/modular opcode differences vs source spec; (5) malformed
-bytecode/code-hash/cache poisoning; (6) depth-limit/recursion gas bypass or trap-to-accept; (7) counter/gas undercount, gas over/underflow, gas-introspection branching, or nondeterministic host effects;
-(8) certificate replay differing across VM/compiler versions or artifact hashes; (9) compiler/protocol lowering mis-compiles calls/closures/arrays/capability isolation or source-vs-VM bounds; (10)
-hidden native shortcut/precompile creeping into the basic set; (11) protocol analysis using unverified/mismatched lowered artifact or library body where closed model required.
+**M5 — Compiled pipeline: locked-down EVM-style bytecode VM, verifier, compiler, resource profiles, benchmarks; NO initial precompiles (size L).** Deliverable: writable VM spec/yellow
+paper; deterministic stack VM with 256-bit words and named resource profiles (default: 1,024-word per-frame operand stack, 256 call frames, 64 MiB total live memory, host gas; researcher-selectable
+overrides e.g. `--mem 4GiB --stack 64K --call-depth 2048 --gas <n>`; hard default ceilings 4 GiB total live memory, 2^20 stack words/frame, 2^16 call frames with explicit recorded
+`--allow-over-hard-cap` override, host admission check and optional `--paged` mode), no GC heap, no user registers; validated jump destinations and the full basic opcode set (arithmetic incl. ordinary
+ADDMOD/MULMOD/wide-multiply opcodes, bit ops, shifts/rotates, memory, jumps, calls, host-only metering with no gas-reading opcode); canonical IR + compile pipeline, protocol-layer lowering to finite
+controller/transition IR + capability dispatch, bytecode verifier (structural/profile-bound stack/memory/jump/interface/manifest checks), compiler from checked source to bytecode with
+profile-aware spilling (content-hash cache), reference differential suite; benchmark suite publishing compiled pure-bytecode baseline throughput/gas/size on named workloads
+(Keccak/SLH-DSA-like signing, P-256 modmul/scalar mult) and MILK-15 sizing/high-water results; gas as normative fuel and source/IR/bytecode/compiler/VM/gas/profile hashes printed. Every primitive
+is expressible without any precompile; precompiles are later one-at-a-time PRs under §1.5's template. Obligations: verifier rejects invalid bytecode/jumps/stack/memory/interface targets/manifests
+and profile violations; compiler preserves semantics/gas including spilling on differential suite; abstract analysis uses canonical IR + closed models and concrete replay/obligations use matching
+verified bytecode/profile; profile recorded in every verdict/certificate and replay profile mismatch rejected; hard ceilings/admission/paging enforced; protocol lowering preserves total finite
+controller/capability isolation/model-only calls; gas exhaustion maps to non-accept/UNKNOWN/rejected certificate; wall-clock separate; baseline measured honestly. **Review attacks:** (1) jump into
+data/invalid destination/control-flow bypass; (2) stack underflow/overflow or unbounded memory; (3) verifier/compiler/VM/IR semantic mismatch; (4) overflow/shift/div/mod and wide/modular opcode
+differences vs source spec; (5) malformed bytecode/code-hash/cache poisoning; (6) depth-limit/recursion gas bypass or trap-to-accept; (7) counter/gas undercount, gas over/underflow,
+gas-introspection branching, or nondeterministic host effects; (8) certificate replay differing across VM/compiler versions or artifact hashes; (9) compiler/protocol lowering mis-compiles
+calls/closures/arrays/capability isolation or source-vs-VM bounds; (10) hidden native shortcut/precompile creeping into the basic set; (11) protocol analysis using unverified/mismatched lowered
+artifact or library body where closed model required; (12) resource-profile escalation/hard-ceiling bypass, host OOM or admission failure ignored, paged-I/O changing results, or verifier stack bound
+computed against the wrong profile/spill miscompile.
 
 **M6 — Evaluations as programs, common evaluator interface, certificates, fuzzers (size M/L).** Deliverable: `game`/`experiment` construct with typed adversary module and isolated oracle capabilities;
 deterministic trials/seeds/gas; empirical result schema with CI/trials/aborted accounting; statistical/differential/fault/cost-counter/fuzzer libraries with user mutators; built-in attack engine behind
 common `Evaluator` (pre-M5 reference walker until M5; post-M5 canonical-IR/verified-bytecode path); trusted verdict reporter and replayable `ATTACK`/derivation certificate checker (schema/hash/replay
 under reference semantics; no user-minted HOLDS). Obligations: capability isolation; empirical never labelled HOLDS; aborted trials never counted as wins (all-aborted `Unknown`, partial aborted included
-in conservative bounds); certificate replay rejects wrong seed/gas/assumption; evaluation/proof separation. **Review attacks:** (1) adversary inspecting challenger hidden state through
+in conservative bounds); certificate replay rejects wrong seed/gas/assumption/resource profile or mismatched limits; evaluation/proof separation. **Review attacks:** (1) adversary inspecting challenger hidden state through
 captures/types/oracles; (2) oracle handle forgery/replay across trials; (3) game counting errors/optional stopping/aborted trials inflating advantage; (4) CI/statistics miscalculation/ignored trials;
 (5) empirical result labelled proof/HOLDS; (6) certificate missing/wrong seed/gas assumption or accepted without replay; (7) user code minting/altering verdict records; (8) fuzzer/mutator nondeterminism
 or resource DoS; (9) fault/cost harness measuring wall clock or nondeterministic counters; (10) evaluator interface mismatch leaking bounds across evaluators.
@@ -533,7 +533,7 @@ implementation are marked uncertain.)
 
 1. **Small trusted core, everything else in the language.** Recommended smallest core, listed/versioned with hashes in every verdict/certificate: (T1) lexer/parser/elaborator + hygienic bounded
    macro-expander + type/label/capability checker + compile pipeline/lowering (protocol controller/IR and canonical IR -> bytecode; manifest) and compiler (macro/elaboration deterministic and total;
-   outputs re-checked); (T2) written VM semantics, bytecode verifier, and reference execution engine (no initial precompiles; any future approved precompile kernel joins here); (T3) conservative
+   outputs re-checked); (T2) written VM semantics, bytecode verifier, reference execution engine, resource-profile hard ceilings and host-memory admission (no initial precompiles; any future approved precompile kernel joins here); (T3) conservative
    label/taint checker enforcing declassification and alias safety; (T4) closed symbolic model semantics and built-in attack search accounting rules (needed for HOLDS bounds/completeness), plus
    verdict-reporting rules and concrete certificate checker; (T5) sandboxed library/vector loader + content hashes and oracle-capability/RNG isolation runtime; (T6) host dependencies whose behaviour is
    relied on directly (Rust std/arithmetic, `curve25519-dalek`/`sha2` while used). Everything user-facing — curves, hashes, signature schemes, games, statistics, fuzzers, vectors — is ordinary Milkybar
@@ -546,7 +546,7 @@ implementation are marked uncertain.)
    not HOLDS; every command prints evaluator kind, version hashes, fuel, seed, and assumptions.
 4. **Certificates/proof-carrying results.** `ATTACK` becomes trustworthy through a replayable certificate checked by a small independent checker in the trusted core, not by trusting the search
    heuristic: protocol/library/VM/compiler/gas-schedule hashes, goal, threat/config, delivered transcript, witness/raw input bytes (including malformed signatures/points), violated assert/accept
-   predicate, and a replay script under the reference evaluator with the same seed/gas bounds. For symbolic derivations include coefficients/valuations/transcript pairs; verify the linear/group
+   predicate, and a replay script under the reference evaluator with the same seed/gas/resource-profile bounds. For symbolic derivations include coefficients/valuations/transcript pairs; verify the linear/group
    combination and concrete confirmation; for extractor failures include two accepted transcripts and the witness equation. Reject certificates whose replay exhausts gas or differs. `HOLDS`/security
    claims remain model-relative/bounds-relative (no proof certificate of security); user evaluations remain empirical.
 5. **What we do not take from Lean (unless the owner asks).** No full dependent types, theorem-proving kernel, tactics/metaprogramming, universe/typeclass machinery, or proof-carrying security claims in
@@ -563,8 +563,7 @@ are a deliverable of M5 and the evidence future precompile PRs cite (§1.5); we 
 repo; companion MILK-15 was in progress with no numbers landed at writing):** implement a minimal deterministic stack VM (~300–500 LOC) with 256-bit words, gas counter, bounded memory, validated jumps
 and the basic opcode set (including ADDMOD/MULMOD/wide multiply as ordinary opcodes), a minimal assembler/compiler front end for tiny IR/source, and a minimal Rust baseline; compile
 Keccak-f[1600]/Keccak-256 short inputs and a 4-limb 256-bit modular multiplication loop to bytecode; measure (a) compiled Keccak-f permutations/s and short-message hashes/s pure bytecode (no
-precompiles), (b) compiled 256-bit modular multiplications/s pure bytecode and with the modular/wide opcodes, (c) per-opcode-set/workload gas, bytecode size, gas-counter/metering and
-compiler/compile-cost overhead. This sizes the compiled VM/opcode set; it does not decide whether to compile. Sizing thresholds (unmeasured): if compiled pure-bytecode reaches ≥10^5 perms/s and ≥10^6
+precompiles), (b) compiled 256-bit modular multiplications/s pure bytecode and with the modular/wide opcodes, (c) per-opcode-set/workload gas, bytecode size, gas-counter/metering and compiler/compile-cost overhead, (d) operand-stack, call-depth and linear-memory high-water marks on Keccak-f/Keccak-256 and 4-limb modular-multiplication workloads against each profile (MILK-15 sizes these needs). This sizes the compiled VM/opcode set; it does not decide whether to compile. Sizing thresholds (unmeasured): if compiled pure-bytecode reaches ≥10^5 perms/s and ≥10^6
 modmuls/s, proceed as designed; if 10^4–10^5/10^4–10^6, hash-heavy signing has an arithmetic permutations-only lower bound of ≥20s for FIPS 205 128s (plus VM/overhead) and batching/obligations are
 plausible, with compiler/VM/gas optimization and future precompile proposals (§1.5) evaluated on measured evidence; if below 10^4 perms/s, performance is a project-level risk requiring owner choice
 among compiled-VM/compiler optimization, later precompiles, or batch-only concrete semantics (the compiled direction remains). **Other infeasibility risks:** (i) the label checker for a general
@@ -583,7 +582,7 @@ current engine.
    checker/escape hatch), with total protocol/macro layers, conservative label rejection of secret-dependent control/index/gas/allocation, and `OutOfGas`/`Trap` mapping to non-accept/UNKNOWN/rejected
    certificate. (Ask because it gives up implementation termination/exhaustive-input guarantees for generality and one uniform fuel story.)
 3. **What compiled-VM performance target is acceptable without precompiles, and which future precompile proposals would you prioritise?** *Recommendation:* the compiled stack-VM direction is decided (no
-   interpretation/transpile fallback); keep zero initial precompiles, publish compiled pure-bytecode baseline/sizing numbers (M5), and target ≥10^5 Keccak-f perms/s and ≥10^6 basic `MULMOD` ops/s. If
+   interpretation/transpile fallback); keep zero initial precompiles, publish compiled pure-bytecode baseline/sizing numbers and stack/memory high-water marks (M5), and target ≥10^5 Keccak-f perms/s and ≥10^6 basic `MULMOD` ops/s. If
    the baseline misses it, decide whether interactive signing is required and, only then, approve one future precompile PR at a time using §1.5's template. Basic 256-bit `ADDMOD`/`MULMOD`/wide-multiply
    are already ordinary opcodes; Keccak-f/SHA-2 compression or multi-limb (>256-bit) modular arithmetic are examples of future proposals, never an initial precompile set. Is interactive signing
    required, or are batch/obligation-only concrete runs enough?
