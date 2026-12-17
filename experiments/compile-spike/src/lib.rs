@@ -10,6 +10,7 @@ pub mod s2b_opt;
 pub mod s2r;
 pub mod fair;
 pub mod precompile_study;
+pub mod keccak_opt_study;
 pub mod s3_transpile;
 #[cfg(feature = "s4")]
 pub mod s4_jit;

@@ -363,6 +363,11 @@ fn main() {
         }
         "fair" => compile_spike::fair::run_fair_bench(&out_dir),
         "cand" => compile_spike::precompile_study::run_study_bench(&out_dir),
+        "kopt" => {
+            let reps = get_opt("--reps").and_then(|s| s.parse().ok()).unwrap_or(12);
+            let target = get_opt("--target-ms").and_then(|s| s.parse().ok()).unwrap_or(40);
+            compile_spike::keccak_opt_study::run_keccak_opt_bench(&out_dir, reps, target).map(|_| ())
+        }
         "fairdiff" => {
             let programs: u64 = get_opt("--programs").and_then(|s| s.parse().ok()).unwrap_or(128);
             let inputs: usize = get_opt("--inputs").and_then(|s| s.parse().ok()).unwrap_or(5);
