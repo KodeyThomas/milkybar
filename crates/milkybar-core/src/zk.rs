@@ -581,7 +581,7 @@ fn parse_assert_equation(assert: &AssertStmt, names: &VerifyNames<'_>) -> Option
 // Scalar polynomial for normalized responses and leak classification
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct ScalarPoly {
     terms: BTreeMap<Vec<String>, Scalar>,
 }
@@ -770,6 +770,43 @@ fn collect_qualified_names(expr: &Expr, role: &str, out: &mut BTreeSet<String>) 
     }
 }
 
+fn expr_contains_random(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Call { callee, args } => {
+            callee.name == "random" || args.iter().any(expr_contains_random)
+        }
+        ExprKind::Unary { expr, .. } => expr_contains_random(expr),
+        ExprKind::Binary { left, right, .. } => {
+            expr_contains_random(left) || expr_contains_random(right)
+        }
+        _ => false,
+    }
+}
+
+fn normalized_witness_coeff(poly: &ScalarPoly, nonce: &str, witness: &str) -> Option<ScalarPoly> {
+    let nonce_mono = vec![nonce.to_string()];
+    let a = *poly.terms.get(&nonce_mono)?;
+    if a == Scalar::ZERO {
+        return None;
+    }
+    let inv_a = a.invert();
+    let mut out = ScalarPoly::default();
+    for (mono, coef) in &poly.terms {
+        if mono.iter().any(|id| id == nonce) {
+            if mono.as_slice() != nonce_mono.as_slice() {
+                return None;
+            }
+            continue;
+        }
+        if let Some(pos) = mono.iter().position(|id| id == witness) {
+            let mut reduced = mono.clone();
+            reduced.remove(pos);
+            out.add_term(reduced, *coef * inv_a);
+        }
+    }
+    Some(out)
+}
+
 struct ProverScanCtx {
     prover: String,
     witness: String,
@@ -780,7 +817,7 @@ struct ProverScanCtx {
     sent_vars: BTreeSet<String>,
     observable: BTreeSet<String>,
     deps: BTreeSet<String>,
-    fresh_scalar_nonces: BTreeSet<String>,
+    fresh_mask_vars: BTreeSet<String>,
 }
 
 fn build_prover_scan_ctx(
@@ -834,11 +871,10 @@ fn build_prover_scan_ctx(
         }
     }
     for decl in &proto.verifies {
-        if decl.role.as_ref().is_some_and(|r| r.name == prover) {
-            continue;
-        }
-        for assert in &decl.asserts {
-            collect_qualified_names(&assert.expr, prover, &mut observable);
+        if decl.role.as_ref().is_some_and(|r| r.name != prover) {
+            for assert in &decl.asserts {
+                collect_qualified_names(&assert.expr, prover, &mut observable);
+            }
         }
     }
 
@@ -862,16 +898,37 @@ fn build_prover_scan_ctx(
             break;
         }
     }
-    let fresh_scalar_nonces = p_binds
+    let mut fresh_mask_vars: BTreeSet<String> = p_binds
         .iter()
         .filter(|b| {
             b.name != witness
                 && b.name != x_var
                 && !observable.contains(&b.name)
-                && is_random_scalar(&b.value)
+                && expr_contains_random(&b.value)
         })
         .map(|b| b.name.clone())
         .collect();
+    loop {
+        let mut changed = false;
+        for b in &p_binds {
+            if b.name == witness
+                || b.name == x_var
+                || observable.contains(&b.name)
+                || fresh_mask_vars.contains(&b.name)
+            {
+                continue;
+            }
+            let mut ids = BTreeSet::new();
+            collect_idents(&b.value, &mut ids);
+            if ids.iter().any(|id| fresh_mask_vars.contains(id)) {
+                fresh_mask_vars.insert(b.name.clone());
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
 
     ProverScanCtx {
         prover: prover.to_string(),
@@ -883,11 +940,47 @@ fn build_prover_scan_ctx(
         sent_vars,
         observable,
         deps,
-        fresh_scalar_nonces,
+        fresh_mask_vars,
     }
 }
 
 fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
+    let p_binds: Vec<&BindRec> = ctx.binds.iter().filter(|b| b.role == ctx.prover).collect();
+    let point_names: BTreeSet<String> = p_binds
+        .iter()
+        .filter(|b| expr_scaled_point(&b.value, &ctx.generator).is_some())
+        .map(|b| b.name.clone())
+        .collect();
+    let is_pointish = |b: &BindRec| {
+        expr_mentions_ident(&b.value, &ctx.generator)
+            || expr_mentions_ident(&b.value, &ctx.x_var)
+            || point_names
+                .iter()
+                .any(|pn| expr_mentions_ident(&b.value, pn))
+    };
+
+    let mut wit_dep_fresh_vars = BTreeSet::new();
+    for b in &p_binds {
+        if b.name == ctx.witness
+            || b.name == ctx.x_var
+            || !ctx.observable.contains(&b.name)
+            || !ctx.deps.contains(&b.name)
+            || is_pointish(b)
+        {
+            continue;
+        }
+        let Some(poly) = parse_scalar_poly(&b.value) else {
+            continue;
+        };
+        for mono in poly.terms.keys() {
+            for id in mono {
+                if ctx.fresh_mask_vars.contains(id) {
+                    wit_dep_fresh_vars.insert(id.clone());
+                }
+            }
+        }
+    }
+
     for nb in ctx
         .binds
         .iter()
@@ -895,7 +988,9 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
     {
         let fresh_scalar = is_random_scalar(&nb.value);
         let fresh_any = fresh_scalar || is_random_bytes(&nb.value);
-        let mut wit_dep_uses = 0usize;
+        let mut wit_dep_any = 0usize;
+        let mut wit_dep_sole = 0usize;
+        let mut normalized_rows: Vec<ScalarPoly> = Vec::new();
         let mut disclosed_nonce: Option<String> = None;
         for b in ctx.binds.iter().filter(|b| {
             b.role == ctx.prover
@@ -913,21 +1008,32 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
             {
                 continue;
             }
+            let point_like = is_pointish(b);
             let observable = ctx.observable.contains(&b.name);
-            let witness_dep = observable && ctx.deps.contains(&b.name);
-            if witness_dep {
-                wit_dep_uses += 1;
+            let witness_dep = observable && ctx.deps.contains(&b.name) && !point_like;
+            let mut other_fresh = BTreeSet::new();
+            for mono in poly.terms.keys() {
+                for id in mono {
+                    if id != &nb.name && ctx.fresh_mask_vars.contains(id) {
+                        other_fresh.insert(id.clone());
+                    }
+                }
             }
-            if ctx.sent_vars.contains(&b.name) && !witness_dep {
-                let point_like = poly
-                    .terms
-                    .keys()
-                    .any(|mono| mono.iter().any(|id| id == &ctx.generator));
-                let masked_by_other_fresh = poly.terms.keys().any(|mono| {
-                    mono.iter()
-                        .any(|id| id != &nb.name && ctx.fresh_scalar_nonces.contains(id))
-                });
-                if !point_like && !masked_by_other_fresh {
+            if witness_dep {
+                wit_dep_any += 1;
+                if other_fresh.is_empty() {
+                    wit_dep_sole += 1;
+                    if let Some(norm) = normalized_witness_coeff(&poly, &nb.name, &ctx.witness) {
+                        normalized_rows.push(norm);
+                    }
+                }
+            }
+            if ctx.sent_vars.contains(&b.name) && !witness_dep && !point_like {
+                let masked_by_other_fresh = !other_fresh.is_empty()
+                    && other_fresh
+                        .iter()
+                        .all(|id| !wit_dep_fresh_vars.contains(id));
+                if !masked_by_other_fresh {
                     disclosed_nonce = Some(b.name.clone());
                 }
             }
@@ -935,7 +1041,7 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
         let direct_sent = ctx.sent_vars.contains(&nb.name);
 
         if !fresh_any {
-            if wit_dep_uses > 0 {
+            if wit_dep_sole > 0 {
                 return Err(Stop::sim(format!(
                     "nonce `{}` is not fresh randomness (`random(Scalar)`/`random(Bytes)`) and masks witness `{}`",
                     nb.name, ctx.witness
@@ -946,19 +1052,19 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
         if !fresh_scalar {
             continue;
         }
-        if nb.role_level && wit_dep_uses > 0 {
+        if nb.role_level && wit_dep_sole > 0 {
             return Err(Stop::sim(format!(
                 "nonce `{}` is generated at role level while masking witness `{}`, so it is reused across runs",
                 nb.name, ctx.witness
             )));
         }
-        if direct_sent && wit_dep_uses > 0 {
+        if direct_sent && wit_dep_sole > 0 {
             return Err(Stop::sim(format!(
                 "protocol sends nonce `{}` on the wire while it masks witness `{}`",
                 nb.name, ctx.witness
             )));
         }
-        if wit_dep_uses > 0
+        if wit_dep_any > 0
             && let Some(leak_binding) = disclosed_nonce
         {
             return Err(Stop::sim(format!(
@@ -966,11 +1072,14 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
                 nb.name, ctx.witness
             )));
         }
-        if wit_dep_uses > 1 {
-            return Err(Stop::sim(format!(
-                "nonce `{}` is reused across multiple observable witness-dependent bindings",
-                nb.name
-            )));
+        if normalized_rows.len() > 1 {
+            let first = &normalized_rows[0];
+            if normalized_rows[1..].iter().any(|row| row != first) {
+                return Err(Stop::sim(format!(
+                    "nonce `{}` is reused across linearly independent observable witness-dependent bindings",
+                    nb.name
+                )));
+            }
         }
     }
     Ok(())
@@ -1025,7 +1134,7 @@ fn scan_witness_leak(ctx: &ProverScanCtx) -> Result<(), Stop> {
         if poly
             .terms
             .keys()
-            .any(|mono| mono.iter().any(|id| ctx.fresh_scalar_nonces.contains(id)))
+            .any(|mono| mono.iter().any(|id| ctx.fresh_mask_vars.contains(id)))
         {
             continue;
         }
@@ -3682,5 +3791,504 @@ mod tests {
         "#;
         let proto = parse_proto(src);
         assert!(matches!(check(&proto), ZkVerdict::NotApplicable { .. }));
+    }
+
+    #[test]
+    fn round5_shared_mask_disclosure_is_not_simulatable() {
+        let src = r#"
+            protocol SharedMaskLeak {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        nonce r = random(Scalar);
+                        let R = k * G;
+                        let aux = k + r;
+                    }
+                    Prover -> Verifier: R, aux;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + r + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == aux * G + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        let proto = parse_proto(src);
+        match check(&proto) {
+            ZkVerdict::NotSimulatable { reason } => {
+                assert!(
+                    reason.contains("nonce") || reason.contains("discloses"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected NotSimulatable, got {other:?}"),
+        }
+    }
+
+    // --- agy Round-3 blocking repro regression tests ------------------------
+
+    #[test]
+    fn round3_point_auxiliary_and_scaled_commitments_are_not_applicable() {
+        let src = r#"
+            protocol AuxNonceThreePoints {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                        nonce r = random(Scalar);
+                        let A = r * G;
+                        let B = (2 * r) * G;
+                        let D = (3 * r) * G;
+                    }
+                    Prover -> Verifier: R, A, B, D;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(src)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let scaled = r#"
+            protocol RedundantScaledCommitment {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let R1 = k * G;
+                        let R2 = (2 * k) * G;
+                    }
+                    Prover -> Verifier: R1, R2;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R1 + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(scaled)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+    }
+
+    #[test]
+    fn round3_point_sum_and_additive_nonce_variants_are_not_applicable() {
+        let point_sum = r#"
+            protocol PointSumRx {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                        let T = k * G + x * G;
+                    }
+                    Prover -> Verifier: R, T;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier {
+                    assert s * G == R + c * X;
+                    assert T == R + X;
+                }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(point_sum)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let additive = r#"
+            protocol AdditiveIndependentNonces {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        nonce k2 = random(Scalar);
+                        let R1 = k * G;
+                        let R2 = (k + k2) * G;
+                    }
+                    Prover -> Verifier: R1, R2;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let s1 = k + c * x;
+                        let s2 = k + k2 + c * x;
+                    }
+                    Prover -> Verifier: s1, s2;
+                }
+                verify Verifier {
+                    assert s1 * G == R1 + c * X;
+                    assert s2 * G == R2 + c * X;
+                }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(additive)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let duplicate = r#"
+            protocol ScaledDuplicateResponse {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let s1 = k + c * x;
+                        let s2 = 2 * k + 2 * c * x;
+                    }
+                    Prover -> Verifier: s1, s2;
+                }
+                verify Verifier {
+                    assert s1 * G == R + c * X;
+                    assert s2 * G == 2 * R + 2 * c * X;
+                }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(duplicate)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+    }
+
+    #[test]
+    fn round3_salt_and_offset_nonces_with_fresh_k_are_not_applicable() {
+        let salt = r#"
+            protocol SaltAddedToMaskedResponse {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let R = k * G;
+                        nonce salt = random(Scalar);
+                    }
+                    Prover -> Verifier: salt, R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + salt + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + salt * G + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(salt)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let role_offset = r#"
+            protocol RoleLevelOffsetWithFreshK {
+                group G = Ristretto255;
+                role Prover {
+                    secret x = random(Scalar);
+                    public X = x * G;
+                    nonce off = random(Scalar);
+                }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + off + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(role_offset)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let fixed_offset = r#"
+            protocol FixedOffsetWithFreshK {
+                group G = Ristretto255;
+                role Prover {
+                    secret x = random(Scalar);
+                    public X = x * G;
+                    nonce off = 7;
+                }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + off + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(fixed_offset)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+    }
+
+    #[test]
+    fn round3_global_verify_invariants_are_not_observable() {
+        let neg_x = r#"
+            protocol GlobalVerifySpecInvariant {
+                group G = Ristretto255;
+                role Prover {
+                    secret x = random(Scalar);
+                    public X = x * G;
+                    secret neg_x = -x;
+                }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                verify { assert Prover.neg_x + Prover.x == 0; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(neg_x)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let intermediate = r#"
+            protocol GlobalVerifyIntermediateVar {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond {
+                    Prover {
+                        let t = c * x;
+                        let s = k + t;
+                    }
+                    Prover -> Verifier: s;
+                }
+                verify Verifier { assert s * G == R + c * X; }
+                verify { assert Prover.t == Verifier.c * Prover.x; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(intermediate)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+    }
+
+    #[test]
+    fn round3_aliased_and_hashed_fresh_masks_are_not_applicable() {
+        let scaled_alias = r#"
+            protocol AliasedScaledNonceShifted {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let m = 2 * k;
+                        let R = m * G;
+                    }
+                    Prover -> Verifier: R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = m + (c + 1) * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + (c + 1) * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(scaled_alias)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let sum_alias = r#"
+            protocol SumNoncesAliasShifted {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k1 = random(Scalar);
+                        nonce k2 = random(Scalar);
+                        let k = k1 + k2;
+                        let R = k * G;
+                    }
+                    Prover -> Verifier: R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x + 1; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X + G; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(sum_alias)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let hashed = r#"
+            protocol HashedBytesNonceShifted {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce r = random(Bytes);
+                        let k = hash_scalar("k", r);
+                        let R = k * G;
+                    }
+                    Prover -> Verifier: R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x + 1; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X + G; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(hashed)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let otp = r#"
+            protocol AliasedNonceOneTimePad {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let m = k;
+                        let R = m * G;
+                    }
+                    Prover -> Verifier: R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = m + x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(otp)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+
+        let shifted = r#"
+            protocol AliasedNonceShiftedChallenge {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let m = k;
+                        let R = m * G;
+                    }
+                    Prover -> Verifier: R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = m + (c + 1) * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + (c + 1) * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(shifted)),
+            ZkVerdict::NotApplicable { .. }
+        ));
+    }
+
+    #[test]
+    fn round3_concrete_nonce_and_witness_leaks_stay_not_simulatable() {
+        let deterministic = r#"
+            protocol DeterministicNonceFromX {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = hash_scalar("k", x);
+                        let R = k * G;
+                    }
+                    Prover -> Verifier: R;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(deterministic)),
+            ZkVerdict::NotSimulatable { .. }
+        ));
+
+        let nonce_is_witness = r#"
+            protocol NonceEqualsWitness {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = x; let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(nonce_is_witness)),
+            ZkVerdict::NotSimulatable { .. }
+        ));
+
+        let compound = r#"
+            protocol CompoundRandomNonce {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = 2 * random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(compound)),
+            ZkVerdict::NotSimulatable { .. }
+        ));
+
+        let linear_leak = r#"
+            protocol LinearWitnessLeakNoNonce {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = 3 * x + 5; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == 3 * X + 5 * G; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        assert!(matches!(
+            check(&parse_proto(linear_leak)),
+            ZkVerdict::NotSimulatable { .. }
+        ));
     }
 }
