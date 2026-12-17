@@ -4,8 +4,11 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
+    "predev": "node scripts/gen-rfcs.mjs",
     "dev": "vitepress dev",
+    "prebuild": "node scripts/gen-rfcs.mjs",
     "build": "vitepress build",
+    "prepreview": "node scripts/gen-rfcs.mjs",
     "preview": "vitepress preview"
   },
   "devDependencies": {

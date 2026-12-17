@@ -1,6 +1,6 @@
 # How the language works
 
-This page explains the moving parts with diagrams. Each diagram describes the current code on `main`; the prose below it says what the diagram means.
+Everything here describes the code on `main`. The runtime is native Rust over Ristretto255 and SHA-256; the compiled VM and user libraries are design only. [Execution layer](/execution-layer) draws that boundary.
 
 ## (a) Pipeline: lex → parse → expand `fn` macros → check / run / attack
 
@@ -16,7 +16,11 @@ flowchart LR
   CHECK -.->|"static error count printed as a note"| ATTACK
 ```
 
-The lexer turns source text into tokens carrying byte spans, the parser turns tokens into the protocol AST, and `expand.rs` validates and expands protocol-scoped `fn` helper macros hygienically before any consumer sees the AST. Every command parses and expands from scratch: `check` runs only the analyzer, `run` runs the analyzer and then the runtime unless you pass `--unchecked`, and `attack` counts analyzer errors only to print a note before running the attack engine. Parse, expansion and read errors exit 1 in all three commands. `lex` and `parse` are also available as debugging commands that dump tokens and the debug-formatted AST. An `attack` validation problem (an unknown role in a goal, a missing `verify` block, an unknown goal variable) exits 2 rather than 1.
+The lexer turns source into tokens with byte spans. The parser builds the protocol AST. `expand.rs` validates and expands protocol-scoped `fn` helper macros hygienically before any consumer sees the AST.
+
+Every command parses and expands from scratch. `check` runs the analyzer; `run` runs the analyzer and then the runtime unless you pass `--unchecked`; `attack` counts analyzer errors only to print a note before running the attack engine. Parse, expansion and read errors exit 1 in all three commands.
+
+`lex` and `parse` dump tokens and the debug-formatted AST for debugging. An `attack` validation problem, such as an unknown role in a goal, a missing `verify` block or an unknown goal variable, exits 2 rather than 1.
 
 ## (b) Anatomy of a protocol
 
@@ -38,7 +42,9 @@ flowchart TB
   V --> VG["global: checked by run, skipped by attack"]
 ```
 
-A protocol contains zero or more groups, optional `fn` helper macros, roles, steps, `verify` blocks, one optional `threat` block and any number of goals. Role-level `knows` imports and bindings are evaluated before any step, and a `knows` target must be a direct `public` binding of another declared role. Steps run in the order written: role blocks bind or assert for one role, and send statements copy a value from the sender's environment into the receiver's environment under the same name. A role **accepts** when every assertion in its role-scoped `verify Role { ... }` block holds; `agreement` and `soundness` goals require such a block for the named verifier. Global `verify { ... }` blocks may reference `Role.var` across roles and are evaluated by `run`, but the attack simulator only evaluates role-scoped verify blocks when deciding whether a role accepts.
+A protocol contains zero or more groups, optional `fn` helper macros, roles, steps, `verify` blocks, one optional `threat` block and any number of goals. Role-level `knows` imports and bindings are evaluated before any step; a `knows` target must be a direct `public` binding of another declared role.
+
+Steps run in the order written. Role blocks bind or assert for one role, and send statements copy a value from the sender's environment into the receiver's environment under the same name. A role accepts when every assertion in its role-scoped `verify Role { ... }` block holds. Agreement and soundness goals require such a block for the named verifier. Global `verify { ... }` blocks may reference `Role.var` across roles and are evaluated by `run`; the attack simulator evaluates only role-scoped verify blocks when deciding acceptance.
 
 ## (c) Message sequence of Schnorr
 
@@ -63,7 +69,11 @@ sequenceDiagram
   end
 ```
 
-Schnorr is a three-move proof of knowledge: the prover commits to `R = k*G` with a fresh nonce, the verifier sends a random challenge `c`, and the prover answers `s = k + c*x`. In `milkybar run`, each arrow is a wire line with a concrete `Point(...)` or `Scalar(...)` value, and the verifier's assertion is printed as `PASS` or `FAIL`. In `milkybar attack` on `examples/goals/schnorr.mb`, secrecy is `HOLDS` within the printed bounds (2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive), soundness is `HOLDS` under the separate two-session rewind check, and agreement is `ATTACK`: tampering `R` to `R + G` and `s` to `s + 1` still satisfies `s*G == R + c*X`. Soundness holds because the extractor rewinds the prover with the same nonce and a fresh attacker-chosen challenge delivered on the verifier's wire (for a Fiat-Shamir proof, it reprogrammes the prover's `hash_scalar` call instead), then recovers `x` from the two responses. Those verdicts are bounded or rewind-check results, not proofs — see [Understanding results](/results).
+Schnorr is a three-move proof of knowledge: the prover commits to `R = k*G` with a fresh nonce, the verifier sends a random challenge `c`, and the prover answers `s = k + c*x`. In `milkybar run`, each arrow is a wire line with a concrete `Point(...)` or `Scalar(...)` value, and the verifier's assertion prints as `PASS` or `FAIL`.
+
+In `milkybar attack` on `examples/goals/schnorr.mb`, secrecy is `HOLDS` within the printed bounds (2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive), soundness is `HOLDS` under the separate two-session rewind check, and agreement is `ATTACK`: tampering `R` to `R + G` and `s` to `s + 1` still satisfies `s*G == R + c*X`.
+
+Soundness holds because the extractor rewinds the prover with the same nonce and a fresh attacker-chosen challenge delivered on the verifier's wire. For a Fiat-Shamir proof it reprogrammes the prover's `hash_scalar` call instead, then recovers `x` from the two responses. These are bounded or rewind-check results, not proofs; see [Understanding results](/results).
 
 ## (d) Security labels: secret, nonce, public, let
 
@@ -84,7 +94,11 @@ flowchart TB
   REV --> WIRE
 ```
 
-The analyzer tracks a flow for every expression: a base label (`Public`, `Nonce` or `Secret`), affine nonce coefficients, residual nonce dependencies, hash-blinding nonces and whether a genuine secret term is present. Joining two labels yields `Public` only when both are `Public`, and any mix with `Nonce` or `Secret` becomes `Secret` (error flows poison downstream checks); a `public` binding requires a strictly public right-hand side, with an explicit carve-out that turns `secret_scalar * G` into a `Public` point while multiplying by a non-generator point such as `a * B` stays secret-tainted. A `nonce` binding must be a direct `random(Scalar)` or `random(Bytes)` call and carries a unique nonce id with a lifecycle: it can be linearly consumed by at most one affine-masked binding, or hash-blind at most one commitment with a direct nonce argument, and cannot be both or reused across two bindings. A `let` binding inherits the right-hand-side flow, except that a bare `let r = random(Scalar)` is labelled `Public` and is not tracked as a single-use nonce, which is why protocols that cannot use `nonce` use `let r = random(Scalar)`. Sending an unmasked `Secret` or `Nonce` is an error unless the statement is `reveal A -> B: v;`, the analyzer rejects unsafe reveals such as a secret containing an unused nonce or a nonce already linearly consumed, hashing a secret together with a direct fresh nonce is Hash-Masked and sendable, and sending a deterministic hash of a secret without nonce blinding produces the A-2 dictionary/brute-force warning (`inv(k)` and hashes of nonces are nonce-tainted). Note that `reveal` is an analyzer permission and transcript annotation: the attack engine treats every wire value as observed by the attacker, so explicitly opening a secret makes a secrecy goal fail.
+The analyzer tracks a flow for every expression: a base label (`Public`, `Nonce` or `Secret`), affine nonce coefficients, residual nonce dependencies, hash-blinding nonces and whether a genuine secret term is present. Joining two labels yields `Public` only when both are `Public`; any mix with `Nonce` or `Secret` becomes `Secret`, and error flows poison downstream checks. A `public` binding needs a strictly public right-hand side, with one carve-out: `secret_scalar * G` is a `Public` point, while multiplying by a non-generator point such as `a * B` stays secret-tainted.
+
+A `nonce` binding must be a direct `random(Scalar)` or `random(Bytes)` call and gets a unique nonce id. It can be linearly consumed by at most one affine-masked binding, or hash-blind at most one commitment through a direct nonce argument. It cannot do both and cannot be reused across bindings. A `let` binding inherits its right-hand-side flow, except that `let r = random(Scalar)` alone is labelled `Public` and is not tracked as a single-use nonce; protocols that cannot use `nonce` use that form.
+
+Sending an unmasked `Secret` or `Nonce` is an error unless the statement is `reveal A -> B: v;`. The analyzer rejects unsafe reveals such as a secret containing an unused nonce or a nonce already linearly consumed. Hashing a secret with a direct fresh nonce is Hash-Masked and sendable; a deterministic hash of a secret without nonce blinding emits the A-2 dictionary and brute-force warning. `inv(k)` and hashes of nonces are nonce-tainted. `reveal` is an analyzer permission and transcript annotation: the attack engine treats every wire value as observed, so opening a secret makes a secrecy goal fail.
 
 ## (e) The attack engine: symbolic and concrete twin run
 
@@ -107,7 +121,15 @@ flowchart TB
   EXT --> V
 ```
 
-Each simulated value is a dual pair: a symbolic value and a concrete value produced by evaluating the same expression twice from the same random draws. In the symbolic twin, scalars are polynomials over fresh random atoms, points are polynomials times the generator `G` (all declared generators map to the same constant `1` symbol), and hashes and `inv` calls become opaque atoms that remember their input dependencies. The attacker knows every wire value in both sent and delivered form, every `public` binding, all values of a corrupted role, leaked values, and — for a `forward` secrecy goal — every role-level binding; knowledge is closed under linear span, pair products of small scalar bases, and recomputing a hash atom whose payloads are all derivable. The active network picks one of five options for every send slot and applies the chosen options for all slots together in one configuration — `Honest`, `Replay` of the same slot from an earlier session, an attacker-`Chosen` fresh value, an `Offset` (`+1` scalar, `+G` point, first byte XOR 1 for bytes), or the `Identity` value (`0`, identity point, empty bytes) — while a passive network only tries `Honest`. Secrecy succeeds as an `ATTACK` when the target's symbolic value is in the attacker's span or recomputable set, with the derivation explained by naming observed inputs and applied to the concrete values (`confirmed against concrete values`, or explicitly `CONCRETE CHECK FAILED` if they disagree), while agreement checks each accepting verifier session for a peer session with equal concrete values on the goal variables using a bipartite matching by default (`non_injective` drops the distinctness requirement). Soundness is checked separately by a two-session rewind run: the owner's `random(...)` draws are cached across sessions, messages delivered to the owner are attacker-chosen, every `hash_scalar` call in the owner's session-1 bindings is unconditionally replaced by a fresh attacker-known scalar, and the extractor checks whether the witness is derivable from both sessions' wires and public values after requiring only that the honest session 0 is accepted (it never checks session 1 acceptance or whether the verifier's assertions constrain a cheating prover; see [Known limits](/results#known-limits)).
+Each simulated value pairs a symbolic expression with a concrete value from the same random draws. Symbolic scalars are polynomials over fresh random atoms. Symbolic points are polynomials times the generator `G`; every declared generator maps to the same constant `1` symbol. Hashes and `inv` become opaque atoms that remember their input dependencies. The concrete twin uses native Ristretto255 and SHA-256, with the same single basepoint ([Execution layer](/execution-layer)).
+
+The attacker knows every wire value in sent and delivered form, every `public` binding, all values of a corrupt role, leaked values, and, for a `forward` secrecy goal, every role-level binding. Knowledge closes under linear span, pair products of small scalar bases, and recomputing a hash atom when all its payloads are derivable.
+
+For each configuration the active network picks one option per send slot and applies all slots together: `Honest`, `Replay` of the same slot from an earlier session, an attacker-`Chosen` fresh value, an `Offset` (`+1` scalar, `+G` point, first byte XOR 1 for bytes), or `Identity` (`0`, identity point, empty bytes). A passive network tries only `Honest`.
+
+Secrecy reports `ATTACK` when the target's symbolic value is in the attacker's span or recomputable set. The summary names the observed inputs and checks the same combination against concrete values (`confirmed against concrete values`, or `CONCRETE CHECK FAILED` if they disagree). Agreement checks each accepting verifier session for a peer session with equal concrete values on the goal variables, using bipartite matching by default; `non_injective` drops the distinctness requirement.
+
+Soundness runs separately as a two-session rewind. The owner's `random(...)` draws are cached across sessions, messages delivered to the owner are attacker-chosen, and every `hash_scalar` call in the owner's session-1 bindings is replaced by a fresh attacker-known scalar. The extractor asks whether the witness is derivable from both sessions' wires and public values, after requiring only that honest session 0 is accepted. It never checks session 1 acceptance or whether the verifier's assertions constrain a cheating prover; see [Known limits](/results#known-limits).
 
 ## (f) Verdict flow: HOLDS, ATTACK, UNKNOWN, UNSUPPORTED, VACUOUS
 
@@ -130,7 +152,11 @@ flowchart TD
   EXT -->|"no"| ATT2["ATTACK<br/>no extractor<br/>exit 1"]
 ```
 
-`HOLDS` means no attack was found — for secrecy and agreement, every configuration was enumerated (`exhaustive`) and none broke the goal; for soundness, the honest session 0 was accepted and the rewind extractor recovered the witness (session 1 acceptance and the strength of the verifier's assertions are not checked) — and it does not mean the protocol is secure. `ATTACK` means a breaking run was found and is printed with a summary and a session-by-session trace; its exit status is 1. `UNKNOWN` means the search was cut short by the budget and sampled randomly without finding an attack, or that the honest soundness run was not accepted so there is nothing to extract from; it is never promoted to `HOLDS`. `VACUOUS` marks a goal that involves a role declared `corrupt` (secrecy owner; agreement verifier or peer; soundness verifier), and `UNSUPPORTED` marks `zero_knowledge` and `never` goals, which parse but are not implemented. The configuration loop stops early once every secrecy and agreement goal has a result; whenever a bounds note is printed, at least one such goal stayed unresolved, so the loop ran all `configs` configurations and the printed count equals the smaller of the full product and the budget. `milkybar attack` exits 1 if any goal has an `ATTACK` verdict (or on a parse error), 2 on validation or flag errors, and 0 otherwise — including when every goal is `HOLDS`, `UNKNOWN`, `VACUOUS` or `UNSUPPORTED`.
+`HOLDS` means no attack was found. For secrecy and agreement, every configuration was enumerated (`exhaustive`) and none broke the goal. For soundness, honest session 0 was accepted and the rewind extractor recovered the witness; session 1 acceptance and the strength of the verifier's assertions are not checked. It does not mean the protocol is secure.
+
+`ATTACK` means a breaking run was found and is printed with a summary and a session-by-session trace; it exits 1. `UNKNOWN` covers a search cut short by the budget and sampled without finding an attack, a closure or work-budget cut, the secrecy constant-delivery cap, or a soundness baseline that was not accepted. It is never promoted to `HOLDS`. `VACUOUS` marks a goal involving a corrupt role (secrecy owner; agreement verifier or peer; soundness verifier). `UNSUPPORTED` marks `zero_knowledge` and `never`, which parse but are not implemented.
+
+The configuration loop stops early once every secrecy and agreement goal has a result. Whenever a bounds note is printed, at least one such goal stayed unresolved, so the loop ran all `configs` configurations and the printed count is the smaller of the full product and the budget. `milkybar attack` exits 1 if any goal is `ATTACK` or on a parse error, 2 on validation or flag errors, and 0 otherwise, including when every goal is `HOLDS`, `UNKNOWN`, `VACUOUS` or `UNSUPPORTED`.
 
 ## (g) The three commands and their exit codes
 
@@ -163,4 +189,10 @@ flowchart LR
   end
 ```
 
-`check` takes one file and no flags: it exits 0 when there are no errors (warnings still print their diagnostics but leave the exit code at 0) and 1 on a parse or static-analysis error. `run` accepts `--tamper VAR`, `--drop VAR`, `--unchecked` and `--trace`; it parses its flags first, so an unknown flag or missing flag argument exits 2 before parsing, then exits 1 on a parse error, on refusing to execute a protocol with static errors unless `--unchecked` is given, on a runtime error, or on a failed assertion (printing `<n> assertion(s) failed` to stderr). `attack` accepts `--budget N` (a positive integer, default 20000), parsing that flag before the source; it exits 2 for an invalid `--budget` or a validation/setup error (such as an unknown role in a goal or a missing `verify` block for an agreement or soundness goal), exits 1 if parsing fails or any goal returns `ATTACK`, and exits 0 otherwise. All three commands also exit 1 when the file cannot be read or no file is given, while `lex` and `parse` exit 1 on token or syntax errors and 0 otherwise.
+`check` takes one file and no flags. It exits 0 when there are no errors; warnings still print and leave the exit code at 0. It exits 1 on a parse or static-analysis error.
+
+`run` accepts `--tamper VAR`, `--drop VAR`, `--unchecked` and `--trace`. It parses flags first, so an unknown flag or a missing flag argument exits 2 before parsing. It exits 1 on a parse error, on refusing to run a protocol with static errors unless `--unchecked` is given, on a runtime error, or on a failed assertion. A failed assertion prints `<n> assertion(s) failed` to stderr.
+
+`attack` accepts `--budget N` (a positive integer, default 20000) and parses that flag before the source. It exits 2 for an invalid `--budget` or a validation/setup error, such as an unknown role in a goal or a missing `verify` block for an agreement or soundness goal. It exits 1 when parsing fails or any goal returns `ATTACK`, and 0 otherwise.
+
+All three commands exit 1 when the file cannot be read or no file is given. `lex` and `parse` exit 1 on token or syntax errors and 0 otherwise.
