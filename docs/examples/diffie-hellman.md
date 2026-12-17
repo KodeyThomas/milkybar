@@ -127,7 +127,7 @@ protocol BadEcdhLeak
         session 0 [leak] Alice -> Bob: shared  <honest>
 ```
 
-`secrecy Alice.a  HOLDS` within the bounds — seeing `a*B` is a discrete-log-hard point relation and does not expose `a` in the generic-group model. `secrecy Alice.shared  ATTACK` because `shared` is sent on the wire and observed directly (`group combination of {shared}`), confirmed on concrete values. `reveal` is the analyzer's way to mark an intentional opening; without it, the send is a static error.
+`secrecy Alice.a  HOLDS` within the bounds — seeing `a*B` is a discrete-log-hard point relation and does not expose `a` in the symbolic single-basepoint group model. `secrecy Alice.shared  ATTACK` because `shared` is sent on the wire and observed directly (`group combination of {shared}`), confirmed on concrete values. `reveal` is the analyzer's way to mark an intentional opening; without it, the send is a static error.
 
 ## Diffie-Hellman with a hash binding
 
