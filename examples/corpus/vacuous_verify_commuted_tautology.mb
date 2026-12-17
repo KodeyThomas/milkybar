@@ -1,0 +1,37 @@
+// Ground truth (derived by hand):
+//   The verify block asserts `R + s*G == s*G + R`: the two sides are the same
+//   expression in a different order, so the assertion is true for every `(R, s)` and
+//   constrains nothing.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK. The
+//     attacker sends the owner's commitment and an identity response and the verifier
+//     accepts with no witness.
+//   Expected engine: check accepts; soundness ATTACK. A commuted tautology must be
+//     recognised, not just a literally identical pair of expressions.
+protocol VacuousVerifyCommutedTautology {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("vct", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert R + s * G == s * G + R;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

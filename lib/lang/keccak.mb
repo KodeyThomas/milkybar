@@ -1,0 +1,300 @@
+// Keccak-f[1600], the sponge construction, and the SHA-3 / Keccak-256 / SHAKE256
+// instances, written in the Milkybar implementation subset (lang-subset-1).
+//
+// The permutation is the one in examples/lang/keccak_f.mb (same round
+// constants, same rho offsets, same step order), re-indexed onto a flat
+// `[u64; 25]` in FIPS 202 lane order `i = x + 5*y`. A flat array is used
+// because the reference interpreter charges every aggregate read as a copy,
+// and `s[x][y]` copies a whole row on every access.
+//
+// Byte order: lane `i` holds state bytes `8*i .. 8*i+7`, byte `8*i` being the
+// least-significant byte of the lane (FIPS 202 / XKCP).
+//
+// The subset has no `[u8; N] <-> bytes` conversion and no endian helpers, so
+// loads and stores are explicit loops with 8 shifts per lane.
+
+// Iota round constants (24 rounds).
+table RC: [u64; 24] = [
+    0x0000000000000001u64, 0x0000000000008082u64, 0x800000000000808Au64, 0x8000000080008000u64,
+    0x000000000000808Bu64, 0x0000000080000001u64, 0x8000000080008081u64, 0x8000000000008009u64,
+    0x000000000000008Au64, 0x0000000000000088u64, 0x0000000080008009u64, 0x000000008000000Au64,
+    0x000000008000808Bu64, 0x800000000000008Bu64, 0x8000000000008089u64, 0x8000000000008003u64,
+    0x8000000000008002u64, 0x8000000000000080u64, 0x000000000000800Au64, 0x800000008000000Au64,
+    0x8000000080008081u64, 0x8000000000008080u64, 0x0000000080000001u64, 0x8000000080008008u64,
+];
+
+// Rho rotation offsets, indexed by `x + 5*y`.
+table RHO: [u32; 25] = [
+    0u32, 1u32, 62u32, 28u32, 27u32,
+    36u32, 44u32, 6u32, 55u32, 20u32,
+    3u32, 10u32, 43u32, 25u32, 39u32,
+    41u32, 45u32, 15u32, 21u32, 8u32,
+    18u32, 2u32, 61u32, 56u32, 14u32,
+];
+
+// Sponge rate in bytes for the 256-bit-security instances (capacity 512 bits).
+const RATE: u64 = 136u64;
+
+// 64-bit left rotation written with shifts. `n == 0` is returned first because
+// the subset defines `x >> 64` as 0, not as the wrapped shift a rotate needs.
+fn rot(x: u64, n: u32) -> u64 {
+    if n == 0u32 {
+        return x;
+    }
+    let l = x << (n as u64);
+    let r = x >> ((64u64 - (n as u64)) as u64);
+    return l | r;
+}
+
+// Keccak-f[1600] on a flat state (`i = x + 5*y`).
+fn keccak_f(a: [u64; 25]) -> [u64; 25] {
+    let mut s = a;
+    let mut c: [u64; 5] = [0u64; 5];
+    let mut d: [u64; 5] = [0u64; 5];
+    let mut b: [u64; 25] = [0u64; 25];
+    let rc = RC;
+    let rho = RHO;
+    for round in 0..24u64 {
+        // theta
+        for x in 0..5u64 {
+            c[x] = s[x] ^ s[x + 5u64] ^ s[x + 10u64] ^ s[x + 15u64] ^ s[x + 20u64];
+        }
+        for x in 0..5u64 {
+            d[x] = c[(x + 4u64) % 5u64] ^ rot(c[(x + 1u64) % 5u64], 1u32);
+        }
+        for i in 0..25u64 {
+            s[i] = s[i] ^ d[i % 5u64];
+        }
+        // rho and pi: b[y][(2x + 3y) mod 5] = rot(s[x][y], RHO[x][y]),
+        // flat index of b[x'][y'] is x' + 5*y'.
+        for x in 0..5u64 {
+            for y in 0..5u64 {
+                b[y + 5u64 * ((2u64 * x + 3u64 * y) % 5u64)] = rot(s[x + 5u64 * y], rho[x + 5u64 * y]);
+            }
+        }
+        // chi
+        for x in 0..5u64 {
+            for y in 0..5u64 {
+                s[x + 5u64 * y] = b[x + 5u64 * y]
+                    ^ ((~b[(x + 1u64) % 5u64 + 5u64 * y]) & b[(x + 2u64) % 5u64 + 5u64 * y]);
+            }
+        }
+        // iota
+        s[0] = s[0] ^ rc[round];
+    }
+    return s;
+}
+
+// Little-endian load of up to 200 bytes into 25 lanes. Missing bytes (a
+// shorter input) read as zero; bytes at offsets >= 200 are ignored.
+fn load_state(b: bytes) -> [u64; 25] {
+    let mut s: [u64; 25] = [0u64; 25];
+    let n = len(b);
+    for i in 0..25u64 {
+        let mut v: u64 = 0u64;
+        for j in 0..8u64 {
+            let idx = 8u64 * i + j;
+            if idx < n {
+                v = v | ((b[idx] as u64) << (8u64 * j));
+            }
+        }
+        s[i] = v;
+    }
+    return s;
+}
+
+// Little-endian store of the 25 lanes into 200 bytes.
+fn store_state(s: [u64; 25]) -> [u8; 200] {
+    let mut out: [u8; 200] = [0u8; 200];
+    for i in 0..25u64 {
+        let lane = s[i];
+        for j in 0..8u64 {
+            out[8u64 * i + j] = ((lane >> (8u64 * j)) & 0xFFu64) as u8;
+        }
+    }
+    return out;
+}
+
+// Absorb `msg` with rate 136 and the multi-rate padding `suffix || 0* || 0x80`,
+// returning the state after the final permutation. `suffix` is the domain
+// byte: 0x06 (SHA-3), 0x01 (Keccak), 0x1f (SHAKE).
+fn absorb(msg: bytes, suffix: u8) -> [u64; 25] {
+    let n = len(msg);
+    let full = n / RATE;
+    let mut s: [u64; 25] = [0u64; 25];
+    for blk in 0..full {
+        let base = blk * RATE;
+        for k in 0..RATE {
+            s[k / 8u64] = s[k / 8u64] ^ ((msg[base + k] as u64) << ((k % 8u64) * 8u64));
+        }
+        s = keccak_f(s);
+    }
+    let base = full * RATE;
+    let rem = n - base;
+    for k in 0..rem {
+        s[k / 8u64] = s[k / 8u64] ^ ((msg[base + k] as u64) << ((k % 8u64) * 8u64));
+    }
+    // Padding: the suffix byte at offset `rem`, 0x80 on the last rate byte
+    // (offset 135 = lane 16, shift 56). If `rem == 135` both land on one byte.
+    s[rem / 8u64] = s[rem / 8u64] ^ ((suffix as u64) << ((rem % 8u64) * 8u64));
+    s[16] = s[16] ^ (0x80u64 << 56u64);
+    return keccak_f(s);
+}
+
+// First 32 bytes of the state, little-endian per lane.
+fn squeeze32(s: [u64; 25]) -> [u8; 32] {
+    let mut out: [u8; 32] = [0u8; 32];
+    for i in 0..4u64 {
+        let lane = s[i];
+        for j in 0..8u64 {
+            out[8u64 * i + j] = ((lane >> (8u64 * j)) & 0xFFu64) as u8;
+        }
+    }
+    return out;
+}
+
+fn sha3_256(msg: bytes) -> [u8; 32] {
+    return squeeze32(absorb(msg, 0x06u8));
+}
+
+fn keccak_256(msg: bytes) -> [u8; 32] {
+    return squeeze32(absorb(msg, 0x01u8));
+}
+
+// SHAKE256 with `out_len` output bytes. The result array is fixed at 512
+// bytes; the first `out_len` bytes are the output and the rest are zero.
+// `out_len > 512` is a declared rejection (assert), not a silent truncation.
+fn shake256(msg: bytes, out_len: u64) -> [u8; 512] {
+    assert(out_len <= 512u64);
+    let mut s = absorb(msg, 0x1fu8);
+    let mut out: [u8; 512] = [0u8; 512];
+    for blk in 0..4u64 {
+        let base = blk * RATE;
+        if base < out_len {
+            for k in 0..RATE {
+                let pos = base + k;
+                if pos < out_len {
+                    out[pos] = ((s[k / 8u64] >> ((k % 8u64) * 8u64)) & 0xFFu64) as u8;
+                }
+            }
+            if base + RATE < out_len {
+                s = keccak_f(s);
+            }
+        }
+    }
+    return out;
+}
+
+// ---- comparison helpers (used by the self-tests and the generated suites) ----
+
+// `a == b` for a 32-byte array against a `bytes` value of length 32.
+fn eq32(a: [u8; 32], b: bytes) -> bool {
+    if len(b) != 32u64 {
+        return false;
+    }
+    let mut ok = true;
+    for i in 0..32u64 {
+        if a[i] != b[i] {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+// `a == b` for a 200-byte array against `bytes` of length 200.
+fn eq200(a: [u8; 200], b: bytes) -> bool {
+    if len(b) != 200u64 {
+        return false;
+    }
+    let mut ok = true;
+    for i in 0..200u64 {
+        if a[i] != b[i] {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+// First `n` bytes of a 512-byte array equal `b` (which must have length `n`).
+fn eq_prefix512(a: [u8; 512], n: u64, b: bytes) -> bool {
+    if len(b) != n {
+        return false;
+    }
+    if n > 512u64 {
+        return false;
+    }
+    let mut ok = true;
+    for i in 0..n {
+        if a[i] != b[i] {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+// ---- self-tests: published values ----
+
+// FIPS 202 example: SHA3-256 of the empty message.
+test "sha3_256 empty (FIPS 202)" {
+    assert(eq32(sha3_256(b""), b"\xa7\xff\xc6\xf8\xbf\x1e\xd7\x66\x51\xc1\x47\x56\xa0\x61\xd6\x62\xf5\x80\xff\x4d\xe4\x3b\x49\xfa\x82\xd8\x0a\x4b\x80\xf8\x43\x4a"));
+}
+
+// FIPS 202 example: SHA3-256("abc").
+test "sha3_256 abc (FIPS 202)" {
+    assert(eq32(sha3_256(b"abc"), b"\x3a\x98\x5d\xa7\x4f\xe2\x25\xb2\x04\x5c\x17\x2d\x6b\xd3\x90\xbd\x85\x5f\x08\x6e\x3e\x9d\x52\x5b\x46\xbf\xe2\x45\x11\x43\x15\x32"));
+}
+
+// Original Keccak-256 (suffix 0x01, as used by Ethereum) of the empty message.
+test "keccak_256 empty" {
+    assert(eq32(keccak_256(b""), b"\xc5\xd2\x46\x01\x86\xf7\x23\x3c\x92\x7e\x7d\xb2\xdc\xc7\x03\xc0\xe5\x00\xb6\x53\xca\x82\x27\x3b\x7b\xfa\xd8\x04\x5d\x85\xa4\x70"));
+}
+
+// NIST SHAKE256 example: empty message, first 32 output bytes.
+test "shake256 empty, 32 bytes (FIPS 202)" {
+    let out = shake256(b"", 32u64);
+    assert(eq_prefix512(out, 32u64, b"\x46\xb9\xdd\x2b\x0b\xa8\x8d\x13\x23\x3b\x3f\xeb\x74\x3e\xeb\x24\x3f\xcd\x52\xea\x62\xb8\x1b\x82\xb5\x0c\x27\x64\x6e\xd5\x76\x2f"));
+    // The bytes after `out_len` are zero by contract.
+    assert(out[32] == 0u8);
+    assert(out[511] == 0u8);
+}
+
+// Two-block message (448 bits: the NIST SHA3-256 "abcdbcde..." example).
+test "sha3_256 448-bit message (FIPS 202)" {
+    assert(eq32(sha3_256(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"), b"\x41\xc0\xdb\xa2\xa9\xd6\x24\x08\x49\x10\x03\x76\xa8\x23\x5e\x2c\x82\xe1\xb9\x99\x8a\x99\x9e\x21\xdb\x32\xdd\x97\x49\x6d\x33\x76"));
+}
+
+// Zero state permutation, lane 0 (published Keccak-f[1600] test data), via the
+// byte-level load/store path.
+test "keccak_f zero state via load/store" {
+    let s = keccak_f(load_state(b""));
+    assert(s[0] == 0xF1258F7940E1DDE7u64);
+    assert(s[24] == 0xEAF1FF7B5CECA249u64);
+    let out = store_state(s);
+    assert(out[0] == 0xE7u8);
+    assert(out[7] == 0xF1u8);
+}
+
+// load/store round trip on a non-trivial 200-byte state (byte i = 7*i + 3 mod 256).
+test "load_state/store_state round trip" {
+    let raw = b"\x03\x0a\x11\x18\x1f\x26\x2d\x34\x3b\x42\x49\x50\x57\x5e\x65\x6c\x73\x7a\x81\x88\x8f\x96\x9d\xa4\xab\xb2\xb9\xc0\xc7\xce\xd5\xdc\xe3\xea\xf1\xf8\xff\x06\x0d\x14\x1b\x22\x29\x30\x37\x3e\x45\x4c\x53\x5a\x61\x68\x6f\x76\x7d\x84\x8b\x92\x99\xa0\xa7\xae\xb5\xbc\xc3\xca\xd1\xd8\xdf\xe6\xed\xf4\xfb\x02\x09\x10\x17\x1e\x25\x2c\x33\x3a\x41\x48\x4f\x56\x5d\x64\x6b\x72\x79\x80\x87\x8e\x95\x9c\xa3\xaa\xb1\xb8\xbf\xc6\xcd\xd4\xdb\xe2\xe9\xf0\xf7\xfe\x05\x0c\x13\x1a\x21\x28\x2f\x36\x3d\x44\x4b\x52\x59\x60\x67\x6e\x75\x7c\x83\x8a\x91\x98\x9f\xa6\xad\xb4\xbb\xc2\xc9\xd0\xd7\xde\xe5\xec\xf3\xfa\x01\x08\x0f\x16\x1d\x24\x2b\x32\x39\x40\x47\x4e\x55\x5c\x63\x6a\x71\x78\x7f\x86\x8d\x94\x9b\xa2\xa9\xb0\xb7\xbe\xc5\xcc\xd3\xda\xe1\xe8\xef\xf6\xfd\x04\x0b\x12\x19\x20\x27\x2e\x35\x3c\x43\x4a\x51\x58\x5f\x66\x6d\x74";
+    let s = load_state(raw);
+    assert(s[0] == 0x342D261F18110A03u64);
+    assert(eq200(store_state(s), raw));
+    // A short input is zero-extended.
+    let short = load_state(b"\x03\x0a\x11\x18\x1f\x26\x2d\x34");
+    assert(short[0] == 0x342D261F18110A03u64);
+    assert(short[1] == 0u64);
+    assert(short[24] == 0u64);
+}
+
+// Padding boundary: a 135-byte message puts the suffix and the final 0x80 on
+// the same byte (0x06 ^ 0x80 = 0x86). Compared to a known digest computed
+// outside the interpreter (Python hashlib.sha3_256 of 135 bytes of 0x61).
+test "sha3_256 135-byte message (suffix and 0x80 share a byte)" {
+    let mut m = b"";
+    for i in 0..135u64 {
+        m = m + b"a";
+    }
+    assert(len(m) == 135u64);
+    assert(eq32(sha3_256(m), b"\x80\x94\xbb\x53\xc4\x4c\xfb\x1e\x67\xb7\xc3\x04\x47\xf9\xa1\xc3\x36\x96\xd2\x46\x3e\xcc\x1d\x9c\x92\x53\x89\x13\x39\x28\x43\xc9"));
+}

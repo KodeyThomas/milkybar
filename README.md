@@ -153,7 +153,7 @@ protocol Schnorr {
 
 | Verdict | What it means | Exit |
 |---|---|---|
-| `HOLDS` | No attack was found within the printed bounds: session count, network mode, per-slot strategies and number of configurations. For soundness, the two-session rewind extractor recovered the named witness from the honest session. **Not a proof.** | 0 unless another goal is `ATTACK` |
+| `HOLDS` | No attack was found within the printed bounds: session count, network mode, per-slot strategies and number of configurations. For soundness, the proof structure passed the extractor's preconditions and the two-session rewind extractor recovered the named witness. **Not a proof.** | 0 unless another goal is `ATTACK` |
 | `ATTACK` | A breaking run was found. Secrecy attacks are confirmed against concrete values; agreement attacks print the accepting values and the tampered wire trace. | 1 |
 | `UNKNOWN` | The search was sampled because the budget was smaller than the full configuration space, the soundness baseline did not accept, or a goal's work-budget/closure cap cut its closure search short. Never treat `UNKNOWN` as `HOLDS`. | 0 unless another goal is `ATTACK` |
 | `UNSUPPORTED` | `goal zero_knowledge` and `goal never { ... }` parse but are not checked on `main`. | 0 unless another goal is `ATTACK` |
@@ -166,10 +166,10 @@ protocol Schnorr {
 - **Fixed prime-order group plus random oracle.** On `main` the concrete group is Ristretto255 and the hash is Milkybar's SHA-256 encoding. The model cannot find attacks that break SHA-256 or discrete log.
 - **Sessions run sequentially.** Interleaving inside a session is not modelled; `Replay(j)` can only copy the same slot from an earlier session.
 - **`inv` and hashes are opaque atoms.** Algebraic identities inside them, such as `a * inv(a) = 1`, are not seen symbolically.
-- **One group, Ristretto255, and no user primitives.** All declared generators alias the same Ristretto255 basepoint, both symbolically and concretely; protocols declaring multiple `group` generators are not modelled faithfully. The A1 attacker refuses derived terms on multi-generator protocols: the strategy menu still runs, while the secrecy constant-delivery pass and agreement derivation search are skipped with a note. `HOLDS` covers only the fixed Ristretto255 and SHA-256 built-ins; user-defined primitives and model-relative verdicts are design only. There are no built-in signature, encryption, MAC or pairing primitives; protocols use group and hash operations.
+- **One curve, Ristretto255, and generators are kept distinct.** The first declared `group` is the Ristretto255 basepoint; each further generator is an independent point derived from its declaration by hash-to-group, so `G != H` holds in runs and `G - H` is not the identity in attacks. The best-effort derivation search still declines multi-generator protocols, because its linear span assumes one generator. There are no built-in signature, encryption, MAC or pairing primitives; protocols use group and hash operations.
 - **Attacker options are limited.** Each wire slot gets one option per configuration: `Honest`, `Replay(j)`, `Chosen`, `Offset` (`+1` for scalars, `+G` for points) or `Identity`. There are known gaps (`Offset` cannot add another public point, `Chosen` is independent rather than a combination), so a missed attack can report `HOLDS`.
 - **Best-effort derivation search.** On top of the menu, single-generator protocols can run a best-effort (non-exhaustive) derivation search for linear acceptance conditions: scalar and point messages, equality asserts in `verify`, degree <= 2 polynomials over `+ - *`, and no hashes, inverses, `Bytes`/`Str`/`Bool`, step asserts, corruption, leaks or passive networks. A confirmed attack is added to the menu verdict; outside the fragment a note says ``derivation search not applied for `<goal>`: <reason>`` and the menu verdict stands; an internal derivation budget cut is a note and leaves the menu verdict unchanged. Each active goal gets a slice of one 100,000,000-unit per-attack work budget (split across active goals so one goal cannot starve another), charged for every elimination, normalisation and allocation in that goal's knowledge closures and derivation search. The scalar product closure is bounded by a 14-observation row cap, a 400,000 product-term cap and a 500,000 matrix-cell cap (dimensions capped before allocation). A goal whose budget slice or cap cuts its menu search, secrecy constant-delivery pass, or scalar product closure short is `UNKNOWN`, never `HOLDS`, with a note naming the bound; a cut for one goal never changes another goal's verdict. Secrecy uses a fixed menu plus a bounded set of one-slot constant deliveries on single-generator protocols; that pass respects `--budget`, stops once all secrecy goals are resolved, and reports an unresolved capped secrecy goal as `UNKNOWN`.
-- **Soundness is rewind-only.** The extractor checks only that honest session 0 is accepted by the verifier; it does not check session 1 acceptance or whether `verify` actually constrains a cheating prover. A vacuous `verify { assert true; }` or constant challenge can report `HOLDS`, and OR-proofs cannot be expressed.
+- **Soundness gates the extractor on the proof's structure.** A soundness goal first requires that the verifier's `verify` block constrains the proof and that a shipped Fiat-Shamir challenge binds the commitment and (unless the verifier holds it) the statement; a weak challenge or a vacuous verifier is `ATTACK` (confirmed forgery) or `UNKNOWN`, never `HOLDS`. Only then does the rewind extractor run, so its `HOLDS` asserts real special soundness. It still does not model an alternative prover strategy, so OR-proofs' disjunctive soundness cannot be expressed.
 - **Some goals are parsed only.** `zero_knowledge` and `never { ... }` always report `UNSUPPORTED`. Static analysis is local dataflow, not a theorem prover, and global `verify { ... }` blocks are evaluated by `run` but ignored by `attack`'s acceptance check.
 - **Language limits.** No loops, conditionals or imports; one protocol per file. Protocol-scoped `fn` helper macros are pure expression macros only: no recursion or `random`/`hash_scalar`/`secret`/`public`/`nonce`/`reveal`/`assert` in bodies, no calls in `verify` or `goal never`, and expansion is capped at depth 32 and 8192 emitted AST nodes. `leak ... after step` parses but ignores the step timing; integer literals are unsigned 64-bit values mapped to `Scalar`, and strings are hash tags only.
 
@@ -202,10 +202,17 @@ crates/milkybar-core/src/        library crate (edition 2024)
   attack_deriv_tests.rs          derivation-search tests
   attack_linalg_tests.rs         linear-algebra tests for the symbolic engine
   zk.rs                          honest-verifier simulator checker (not wired into `attack` yet)
-crates/milkybar-cli/src/main.rs  the `milkybar` binary (lex, parse, check, run, attack)
+crates/milkybar-lang/src/        implementation-tier front end (VM-independent, no core deps)
+  lexer.rs parser.rs check.rs    tokens, parser, type checker, IR lowering
+  ir.rs pretty.rs                typed structured IR and its pretty-printer
+  interpret.rs                   reference interpreter: fuel, memory, outcome taxonomy
+  u256.rs                        256-bit unsigned integer carrier
+crates/milkybar-cli/src/main.rs  the `milkybar` binary (lex, parse, check, run, attack, lang)
 examples/                        tutorial protocols and `bad_*` analyzer examples
 examples/goals/                  protocols with `threat`/`goal` blocks and expected verdicts
+examples/lang/                   implementation-tier programs (Keccak-f, 256-bit modmul)
 examples/corpus/                 44-protocol differential corpus with RESULTS.md
+lib/lang/                        implementation-tier libraries (Keccak sponge, secp256k1, Ed25519)
 examples/docs/                   protocols used by the docs site
 conformance/                     language-independent conformance floor: pinned
                                  vectors, reference oracles, harness tests
@@ -213,6 +220,7 @@ conformance/                     language-independent conformance floor: pinned
 examples/crosscheck/             ProVerif translations
 experiments/compile-spike/       standalone VM/compiler measurement spike
 scripts/check-examples.sh        example suite run by CI
+scripts/check-lang-examples.sh   implementation-tier example suite run by CI
 scripts/check-docs.sh            docs truthfulness and RFC manifest checker
 scripts/check-conformance.sh     offline manifest + oracle-vs-vector conformance runner
 scripts/fetch-conformance-vectors.sh  re-fetch pinned public vector sources
@@ -240,6 +248,7 @@ Use release builds; attack tests are much slower in debug.
 cargo build --workspace --all-targets --release --locked
 cargo test --workspace --release --locked
 scripts/check-examples.sh
+scripts/check-lang-examples.sh
 scripts/check-docs.sh
 scripts/check-conformance.sh
 shellcheck scripts/*.sh
@@ -248,7 +257,9 @@ shellcheck scripts/*.sh
 - **Conformance floor.** `conformance/` holds pinned public vectors (NIST CAVP SHA3/SHAKE, Keccak-f/Keccak-256 KATs, Wycheproof secp256k1/Ed25519, BIP-340, RFC 8032) and fixed-seed generated vectors plus independent reference oracles in dev-dependencies only; see `conformance/README.md` and `design/conformance-tiers.md`. `scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the oracle-vs-vector checks, recording `tier=B` because the reference oracle is checked, not a library; tier A is the adapter's obligation and tier B is required for hashes and curves.
 - **Examples suite.** `scripts/check-examples.sh` runs `check` on `examples/*.mb` and `examples/goals/*.mb` (every `bad_*` must be rejected and every other protocol accepted), `run` on every non-`bad_*` protocol, and `attack` against the golden verdict rows in `examples/goals/expected.txt`. If a verdict change is intentional, record it with `UPDATE_GOLDEN=1 scripts/check-examples.sh` and inspect the diff.
 - **Docs truthfulness.** `scripts/check-docs.sh` checks every complete protocol in `docs/**/*.md` and re-runs every captured output block, normalising 64-character hex values and checking exit codes. Build the release binary first.
-- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, the conformance floor, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
+- **Implementation-tier examples.** `scripts/check-lang-examples.sh` type-checks and runs every program in `examples/lang/` (Keccak-f[1600] and 256-bit modular multiplication against known vectors) through `milkybar lang`. The crate's own tests (`cargo test -p milkybar-lang`) also read those files, so they cannot rot.
+- **Implementation-tier libraries.** `lib/lang/` holds the Keccak sponge and secp256k1/Ed25519 field, scalar and group arithmetic written in the subset. `scripts/check-lang-libs.sh` generates one test per vector from `conformance/vectors/generated/` and runs 496 vectors through `milkybar lang`; costs and the subset gaps the code hit are in `design/lang-library-costs.md`.
+- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the protocol example suite, the implementation-tier example suite, the conformance floor, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
 - **Advisory ProVerif cross-check.** `.github/workflows/crosscheck.yml` is a non-required job that runs `scripts/crosscheck.sh` in strict CI mode (`CROSSCHECK_CI=1`) on pull requests touching `crates/**`, `examples/**` or `design/crosscheck*`, and nightly. It builds ProVerif 2.05 from the pinned INRIA tarball (cached), fails loudly on a new non-gap Milkybar `HOLDS` vs ProVerif `ATTACK` contradiction or any table drift against `design/crosscheck-results.md`, and never falls back to the manifest snapshot. See [design/crosscheck-results.md](design/crosscheck-results.md).
 - **Docs site.** Built with VitePress (Node 20+); see [docs/README.md](docs/README.md) and [docs/DEPLOY.md](docs/DEPLOY.md).
 

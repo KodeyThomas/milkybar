@@ -965,7 +965,8 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
     let mut ctx: Ctx<'_, SeededRng> = Ctx {
         rng: &mut rng,
         atoms: Vec::new(),
-        generators: BTreeSet::new(),
+        generators: BTreeMap::new(),
+        gen0: None,
         label: "probe".to_string(),
         program_oracle: false,
         markers: BTreeSet::new(),
