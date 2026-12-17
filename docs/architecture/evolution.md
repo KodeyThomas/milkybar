@@ -6,7 +6,7 @@ The language grows in stages L0 to L6. Each stage is tagged built, in progress, 
 flowchart LR
   L0["L0 protocol DSL<br/>built"] --> L1["L1 fn macros<br/>built"]
   L1 --> L2["L2 implementation subset<br/>and typed IR<br/>in progress, not on main"]
-  L2 --> GATE{"R1 gate<br/>open decision"}
+  L2 --> GATE{"R1 gate<br/>in progress:<br/>stay stack, reviewed precompiles"}
   GATE --> L3["L3 compiled VM<br/>spec merged<br/>implementation design"]
   L3 --> L4["L4 libraries<br/>design: Keccak,<br/>secp256k1, Ed25519"]
   L4 --> L5["L5 evaluations<br/>and models<br/>design"]
@@ -18,7 +18,7 @@ flowchart LR
 | L0 Protocol DSL | built | R0 | Yes | `docs/language.md`, analyzer, runtime, attack engine, A1 attacker terms |
 | L1 `fn` macros | built | R0 | Yes | PR #11, Stage S1, RFC-0005 and RFC-0006 |
 | L2 Implementation subset and typed IR | in progress | R2 | No | KOD-47 front end (MILK-32), KOD-48 vectors (MILK-33) |
-| R1 gate | open decision | R1 | Measurements only | `design/compile-vs-interpret-analysis.md`, PR #20 (merged), MILK-15 report |
+| R1 gate | in progress | R1 | Measurements only | `design/compile-vs-interpret-analysis.md`, PR #20 (merged), MILK-15 precompile candidate study (`design/precompile-candidates.md`, not on `main`) |
 | L3 Compiled VM | design | R2 | Spec only | PR #13, RFC-0007, `vm-isa-1` |
 | L4 User libraries | design | R3 | No | Keccak in R2, Keccak + secp256k1 + Ed25519 in R3 |
 | L5 Evaluations and models | design | R2 to R4 | No | North-star sections 2 and 4 |
@@ -42,19 +42,19 @@ The first slice of the implementation tier is a front end for fixed-width intege
 
 Vectors and independent reference oracles for Keccak, secp256k1 and Ed25519 are being prepared in parallel as KOD-48 (MILK-33). The plan is to prove the subset on a small vertical slice before widening the language. If the slice cannot express the target workloads without shortcuts, the subset is cut rather than patched with scheme-specific core code.
 
-## R1 gate: open decision
+## R1 gate: in progress
 
 The R1 exit bar is 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular multiplications/s for pure bytecode on one core. The measurements are well below that.
 
 The merged spike in `design/compile-vs-interpret-analysis.md` measured the naive pure-bytecode stack prototype at 927 Keccak-f/s and 19.9k modmul/s. The follow-up fair comparison, merged in PR #20, measured 1,338 Keccak-f/s for an optimized stack VM and 1,586/s for a 256-bit register VM, with 32.4k and 38.8k modmul/s. The register VM's roughly 1.2× edge does not close a 13× to 37× gap to the R1 bar.
 
-The owner decision is pending. The options being discussed are two-tier execution, one-at-a-time reviewed precompiles, lowering the bar, and a VM JIT. No option has been chosen. Until then `vm-isa-1` remains a stack-machine specification; a register machine or any other machine-model change needs an owner-approved `vm-isa-2`. The gate runs before ISA freeze.
+The owner decided the path on 2026-12-17: stay on the optimized stack VM, and pursue reviewed precompiles one at a time, ideally very low-level primitives. MILK-15's candidate study in `design/precompile-candidates.md` is in progress and is not on `main`; no candidate is approved or implemented. `vm-isa-1` remains the stack-machine specification with zero precompiles; a register machine, precompile or other machine-model change needs an owner-approved ISA update before ISA freeze. Every precompile goes through the adversarial proposal template, one pull request each, with independent review and evidence that it preserves outputs and out-of-gas behaviour on its domain.
 
 ## L3: compiled VM, design
 
 `vm-isa-1` merged as PR #13. It defines a locked-down 256-bit stack VM with no program-addressable registers, 110 opcode slots (109 valid and one reserved `0x5A` GAS slot), gas schedule `mb-vm-gas-v1`, named resource profiles, static stack verification, sticky `OutOfGas` and `Trap` outcomes, and a certificate replay format. The spec is normative for the target VM; no interpreter, compiler or VM implementation for it is on `main`.
 
-Implementation belongs to R2, after the R1 gate. Gas exhaustion and traps map to `UNKNOWN`, never `HOLDS`. A top-level `REVERT` is an ordinary declared non-accept. No precompile exists in the initial opcode set.
+Implementation belongs to R2, after the R1 gate. Gas exhaustion and traps map to `UNKNOWN`, never `HOLDS`. A top-level `REVERT` is an ordinary declared non-accept. `vm-isa-1` has zero precompiles; the R1 path opens reviewed precompiles one at a time, and none is approved yet.
 
 ## L4: user libraries, design
 

@@ -9,7 +9,7 @@ The language stages L0–L6 and their status tags are on [Staged evolution](/arc
 | Milestone | Status | Exit criteria | Main dependencies |
 |---|---|---|---|
 | R0 Honesty lockdown | In progress | Zero known false `HOLDS`; unsupported fragments return `UNKNOWN`; ProVerif cross-check runs as advisory CI; SPEC matches the code | MILK-31 engine honesty; MILK-34 ProVerif CI; corpus and SPEC reconciliation |
-| R1 Performance gate | Open decision | Pure-bytecode VM reaches at least 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular multiplications/s, or the owner chooses a different path before ISA freeze | MILK-15 fair stack-versus-register comparison (PR #20 merged) |
+| R1 Performance gate | In progress | A reviewed path closes the 13×–37× pure-bytecode gap before ISA freeze: pure bytecode meets 5×10^4 Keccak-f/s and 5×10^5 modmul/s, or owner-approved reviewed precompiles pass the adversarial template and independent review | MILK-15 fair comparison (PR #20 merged); MILK-15 precompile candidate study (`design/precompile-candidates.md`, not on `main`) |
 | R2 Vertical slice | In progress | A minimal language subset compiles through a verifier and VM to a user-written Keccak-256, one game with a replayable `ATTACK` certificate, and one model-relative protocol check | R0 and R1; MILK-32 front end; MILK-33 vectors and oracles |
 | R3 North-star primitives | Planned | Keccak, secp256k1 and Ed25519 as user libraries, with conformance tier B for curves and hashes and end-to-end evaluations | R2 vertical slice |
 | R4 Ecosystem and assurance | Planned | An outside author adds a scheme with no core changes; formal core specification; external audit | R3; outside reviewers and audit |
@@ -28,13 +28,13 @@ R0 closes when no known false `HOLDS` remains, unsupported fragments return `UNK
 
 The R1 bar is 5×10^4 Keccak-f permutations/s and 5×10^5 256-bit modular multiplications/s for pure bytecode on one core. The spike numbers on `main` are lower. The naive pure-bytecode stack prototype in `design/compile-vs-interpret-analysis.md` measured 927 Keccak-f/s and 19.9k modmul/s, about 108× and 50× below the original north-star targets. The fair comparison in PR #20, merged on `main`, re-benchmarked that baseline in the same build at 1,020 Keccak-f/s and measured 1,338 Keccak-f/s for an optimized stack VM and 1,586/s for a 256-bit register VM, with 32.4k and 38.8k modmul/s. Both are roughly 13× to 37× below the R1 bar, and 26× to 75× below the original north-star targets.
 
-The owner decision is pending. The options under discussion are two-tier execution, one-at-a-time reviewed precompiles, lowering the bar, or a VM JIT. Until that decision, `vm-isa-1` stays a stack-machine specification and any machine-model change needs an owner-approved `vm-isa-2`. The gate runs before ISA freeze.
+The owner decided the path on 2026-12-17: stay on the optimized stack VM, and pursue reviewed precompiles one at a time, ideally very low-level primitives. The 256-bit register VM's roughly 1.2× edge was not enough to justify switching. MILK-15 is running the candidate study in `design/precompile-candidates.md`; it is not on `main`, no candidate is approved, and no precompile is implemented. `vm-isa-1` remains the stack-machine specification with zero precompiles; any precompile or machine-model change needs an owner-approved ISA update and its own adversarial proposal under [RFC process](/rfcs/process), with independent review before ISA freeze.
 
 ## R2: vertical slice
 
 R2 is the first end-to-end slice of the target architecture: a minimal language subset (fixed-width integers, bytes, arrays, structs, bounded loops and typed IR), a bytecode verifier and VM, a user-written Keccak-256 library, one game with a replayable `ATTACK` certificate, and one model-relative protocol check. One CLI run should emit all verdict kinds with gas and profile stamps.
 
-Nothing from R2 is on `main`. The front end is in progress as KOD-47 (MILK-32). The vector and oracle preparation is in progress as KOD-48 (MILK-33). R2 depends on R0 and R1; its delivery is blocked on the open R1 decision.
+Nothing from R2 is on `main`. The front end is in progress as KOD-47 (MILK-32). The vector and oracle preparation is in progress as KOD-48 (MILK-33). R2 depends on R0 and R1; code generation waits for the R1 precompile candidate study and any owner-approved ISA update.
 
 ## R3: north-star primitives
 
