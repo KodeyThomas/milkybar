@@ -66,6 +66,36 @@ pub const OP_TRAP: u8 = 0xFE;
 pub const OP_PRECOMPILE_KECCAK_F: u8 = 0xF0;
 pub const OP_PRECOMPILE_SECP256K1_MULMOD: u8 = 0xF1;
 
+// Study-only low-level candidate opcodes (opt-in via `precompiles_allowed`).
+// They are admitted by the validator for experiments but are not executable
+// by the baseline S2b interpreter; the optimized-stack study runner executes
+// them. None of these exist in the fair S2b/S2b_opt or base design.
+pub const OP_CAND_ROTL64: u8 = 0xE0;
+pub const OP_CAND_ROTR64: u8 = 0xE1;
+pub const OP_CAND_XOR64: u8 = 0xE2;
+pub const OP_CAND_ANDN64: u8 = 0xE3;
+pub const OP_CAND_MUL64_LO: u8 = 0xE4;
+pub const OP_CAND_MUL64_HI: u8 = 0xE5;
+pub const OP_CAND_VXOR: u8 = 0xE8;
+pub const OP_CAND_VANDN: u8 = 0xE9;
+pub const OP_CAND_VROTL: u8 = 0xEA;
+pub const OP_CAND_VPERM: u8 = 0xEB;
+pub const OP_CAND_ADD32C: u8 = 0xEC;
+pub const OP_CAND_SUB32B: u8 = 0xED;
+pub const OP_CAND_MEMCOPY: u8 = 0xEE;
+
+/// Provisional study gas: static base per candidate opcode (per-lane/limb
+/// work is charged dynamically by the optimized study VM).
+pub const CAND_SCALAR_BASE_GAS: u64 = 3;
+pub const CAND_MUL64_BASE_GAS: u64 = 5;
+pub const CAND_VEC_BASE_GAS: u64 = 8;
+pub const CAND_VEC_LANE_GAS: u64 = 1;
+pub const CAND_VPERM_LANE_GAS: u64 = 3;
+pub const CAND_LIMB_BASE_GAS: u64 = 5;
+pub const CAND_LIMB_GAS: u64 = 1;
+pub const CAND_MEMCOPY_BASE_GAS: u64 = 5;
+pub const CAND_MEMCOPY_WORD_GAS: u64 = 1;
+
 /// Default conservative resource profile ("default"): 1024-word operand
 /// stacks, 256 call frames, 64 MiB linear memory, 10^10 gas. The VM sizing
 /// numbers in the analysis are the defaults of this profile.
@@ -168,6 +198,12 @@ pub fn base_gas(op: u8) -> u64 {
         OP_RET => 5,
         OP_POP | OP_PUSH0 => 2,
         OP_TRAP => 0,
+        OP_CAND_ROTL64 | OP_CAND_ROTR64 | OP_CAND_XOR64 | OP_CAND_ANDN64 => CAND_SCALAR_BASE_GAS,
+        OP_CAND_MUL64_LO | OP_CAND_MUL64_HI => CAND_MUL64_BASE_GAS,
+        OP_CAND_VXOR | OP_CAND_VANDN | OP_CAND_VROTL => CAND_VEC_BASE_GAS,
+        OP_CAND_VPERM => CAND_VEC_BASE_GAS,
+        OP_CAND_ADD32C | OP_CAND_SUB32B => CAND_LIMB_BASE_GAS,
+        OP_CAND_MEMCOPY => CAND_MEMCOPY_BASE_GAS,
         _ => 0,
     }
 }
@@ -225,15 +261,15 @@ impl S2bModule {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
-struct Decoded {
-    off: usize,
-    op: u8,
-    size: usize,
-    jump_target: Option<u32>,
-    call_fid: Option<u16>,
+pub(crate) struct Decoded {
+    pub(crate) off: usize,
+    pub(crate) op: u8,
+    pub(crate) size: usize,
+    pub(crate) jump_target: Option<u32>,
+    pub(crate) call_fid: Option<u16>,
 }
 
-fn decode_function(module: &S2bModule, code: &[u8]) -> Result<Vec<Decoded>, String> {
+pub(crate) fn decode_function(module: &S2bModule, code: &[u8]) -> Result<Vec<Decoded>, String> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < code.len() {
@@ -299,9 +335,11 @@ fn decode_function(module: &S2bModule, code: &[u8]) -> Result<Vec<Decoded>, Stri
             )
         {
             (1, None, None)
-        } else if op == OP_PRECOMPILE_KECCAK_F || op == OP_PRECOMPILE_SECP256K1_MULMOD {
+        } else if op == OP_PRECOMPILE_KECCAK_F || op == OP_PRECOMPILE_SECP256K1_MULMOD
+            || (OP_CAND_ROTL64..=OP_CAND_MEMCOPY).contains(&op)
+        {
             if !module.precompiles_allowed {
-                return Err(format!("precompile opcode 0x{op:02x} at byte {i} not allowed by module"));
+                return Err(format!("precompile/candidate opcode 0x{op:02x} at byte {i} not allowed by module"));
             }
             (1, None, None)
         } else {
@@ -358,6 +396,12 @@ fn effect(module: &S2bModule, d: &Decoded) -> Result<Effect, String> {
             OP_TRAP => Effect { need: 0, pops: 0, pushes: 0, term: 3 },
             OP_PRECOMPILE_KECCAK_F => Effect { need: 1, pops: 1, pushes: 0, term: 0 },
             OP_PRECOMPILE_SECP256K1_MULMOD => Effect { need: 2, pops: 2, pushes: 1, term: 0 },
+            OP_CAND_ROTL64 | OP_CAND_ROTR64 | OP_CAND_XOR64 | OP_CAND_ANDN64 | OP_CAND_MUL64_LO
+            | OP_CAND_MUL64_HI => Effect { need: 2, pops: 2, pushes: 1, term: 0 },
+            OP_CAND_VXOR | OP_CAND_VANDN | OP_CAND_VROTL => Effect { need: 4, pops: 4, pushes: 0, term: 0 },
+            OP_CAND_VPERM => Effect { need: 5, pops: 5, pushes: 0, term: 0 },
+            OP_CAND_ADD32C | OP_CAND_SUB32B => Effect { need: 5, pops: 5, pushes: 1, term: 0 },
+            OP_CAND_MEMCOPY => Effect { need: 3, pops: 3, pushes: 0, term: 0 },
             _ => return Err(format!("invalid opcode 0x{op:02x}")),
         }
     };
@@ -497,7 +541,7 @@ const PAGE_MASK: usize = PAGE_SIZE - 1;
 /// untouched address space; touching a page allocates it fallibly (allocation
 /// failure is a resource trap, not a host abort). No paging/swapping is done:
 /// physical memory demand is bounded by touched pages and the profile cap.
-struct Memory {
+pub(crate) struct Memory {
     pages: Vec<Option<Vec<u8>>>,
     words: usize,
     max_bytes: usize,
@@ -505,11 +549,11 @@ struct Memory {
 }
 
 impl Memory {
-    fn new(max_bytes: usize) -> Memory {
+    pub(crate) fn new(max_bytes: usize) -> Memory {
         Memory { pages: Vec::new(), words: 0, max_bytes, prewrite_end: 0 }
     }
 
-    fn ensure_page(&mut self, p: usize) -> Result<&mut Vec<u8>, Trap> {
+    pub(crate) fn ensure_page(&mut self, p: usize) -> Result<&mut Vec<u8>, Trap> {
         if self.pages.len() <= p {
             self.pages.resize_with(p + 1, || None);
         }
@@ -524,7 +568,7 @@ impl Memory {
 
     /// Write host-supplied parameter bytes without charging gas or declaring
     /// the memory size; the bytes are visible once expansion covers them.
-    fn prewrite(&mut self, off: usize, bytes: &[u8]) -> Result<(), Trap> {
+    pub(crate) fn prewrite(&mut self, off: usize, bytes: &[u8]) -> Result<(), Trap> {
         let end = off.checked_add(bytes.len()).ok_or(Trap::MemoryOutOfBounds)?;
         if end > self.max_bytes {
             return Err(Trap::MemoryOutOfBounds);
@@ -536,7 +580,7 @@ impl Memory {
     }
 
     #[inline]
-    fn ensure<const GAS: bool>(&mut self, addr: usize, size: usize, gas: &mut u64) -> Result<(), Trap> {
+    pub(crate) fn ensure<const GAS: bool>(&mut self, addr: usize, size: usize, gas: &mut u64) -> Result<(), Trap> {
         let end = addr.checked_add(size).ok_or(Trap::MemoryOutOfBounds)?;
         if end > self.max_bytes {
             return Err(Trap::MemoryOutOfBounds);
@@ -556,7 +600,7 @@ impl Memory {
     }
 
     #[inline]
-    fn read_byte(&self, i: usize) -> u8 {
+    pub(crate) fn read_byte(&self, i: usize) -> u8 {
         let p = i >> PAGE_BITS;
         match self.pages.get(p) {
             Some(Some(page)) => page[i & PAGE_MASK],
@@ -564,7 +608,7 @@ impl Memory {
         }
     }
 
-    fn read_bytes(&self, addr: usize, out: &mut [u8]) {
+    pub(crate) fn read_bytes(&self, addr: usize, out: &mut [u8]) {
         let n = out.len();
         if n == 0 {
             return;
@@ -583,7 +627,7 @@ impl Memory {
         }
     }
 
-    fn write_bytes(&mut self, addr: usize, bytes: &[u8]) -> Result<(), Trap> {
+    pub(crate) fn write_bytes(&mut self, addr: usize, bytes: &[u8]) -> Result<(), Trap> {
         let n = bytes.len();
         if n == 0 {
             return Ok(());
@@ -604,42 +648,78 @@ impl Memory {
     }
 
     #[inline]
-    fn write_byte(&mut self, addr: usize, b: u8) -> Result<(), Trap> {
+    pub(crate) fn write_byte(&mut self, addr: usize, b: u8) -> Result<(), Trap> {
         self.write_bytes(addr, &[b])
     }
 
-    fn load_word(&self, addr: usize) -> U256 {
+    pub(crate) fn load_word(&self, addr: usize) -> U256 {
         let mut b = [0u8; 32];
         self.read_bytes(addr, &mut b);
         U256::from_le_bytes(&b)
     }
 
-    fn store_word(&mut self, addr: usize, v: U256) -> Result<(), Trap> {
+    pub(crate) fn store_word(&mut self, addr: usize, v: U256) -> Result<(), Trap> {
         self.write_bytes(addr, &v.to_le_bytes())
     }
 
-    fn load_u64(&self, addr: usize) -> u64 {
+    pub(crate) fn load_u64(&self, addr: usize) -> u64 {
         let mut b = [0u8; 8];
         self.read_bytes(addr, &mut b);
         u64::from_le_bytes(b)
     }
 
-    fn load_u32(&self, addr: usize) -> u32 {
+    pub(crate) fn load_u32(&self, addr: usize) -> u32 {
         let mut b = [0u8; 4];
         self.read_bytes(addr, &mut b);
         u32::from_le_bytes(b)
     }
 
-    fn store_u64(&mut self, addr: usize, v: u64) -> Result<(), Trap> {
+    pub(crate) fn store_u64(&mut self, addr: usize, v: u64) -> Result<(), Trap> {
         self.write_bytes(addr, &v.to_le_bytes())
     }
 
-    fn store_u32(&mut self, addr: usize, v: u32) -> Result<(), Trap> {
+    pub(crate) fn store_u32(&mut self, addr: usize, v: u32) -> Result<(), Trap> {
         self.write_bytes(addr, &v.to_le_bytes())
+    }
+
+    /// Gas cost of expanding logical memory to cover `addr..addr+size`,
+    /// without changing memory. Bounds failures match `ensure`. Used by the
+    /// optimized stack VM's basic-block gas prepayment path.
+    #[inline]
+    pub(crate) fn expansion_cost(&self, addr: usize, size: usize) -> Result<u64, Trap> {
+        let end = addr.checked_add(size).ok_or(Trap::MemoryOutOfBounds)?;
+        if end > self.max_bytes {
+            return Err(Trap::MemoryOutOfBounds);
+        }
+        let nw = (end + 31) / 32;
+        if nw > self.words {
+            Ok(mem_cost(nw) - mem_cost(self.words))
+        } else {
+            Ok(0)
+        }
+    }
+
+    /// Commit an expansion whose bounds were already checked by
+    /// `expansion_cost`. No-op if the bytes were already covered.
+    #[inline]
+    pub(crate) fn apply_expansion(&mut self, addr: usize, size: usize) {
+        let end = addr + size;
+        let nw = (end + 31) / 32;
+        if nw > self.words {
+            self.words = nw;
+        }
+    }
+
+    pub(crate) fn logical_words(&self) -> usize {
+        self.words
+    }
+
+    pub(crate) fn prewrite_end(&self) -> usize {
+        self.prewrite_end
     }
 }
 
-fn addr_of(v: U256) -> Result<usize, Trap> {
+pub(crate) fn addr_of(v: U256) -> Result<usize, Trap> {
     if v.0[1] != 0 || v.0[2] != 0 || v.0[3] != 0 {
         return Err(Trap::MemoryOutOfBounds);
     }
@@ -674,7 +754,7 @@ pub struct ExecResult {
     pub peak_memory_bytes: usize,
 }
 
-fn val_to_u256(v: &Val) -> Result<U256, Trap> {
+pub(crate) fn val_to_u256(v: &Val) -> Result<U256, Trap> {
     match v {
         Val::U8(x) => Ok(U256::from_u64(*x as u64)),
         Val::U32(x) => Ok(U256::from_u64(*x as u64)),
@@ -1080,7 +1160,7 @@ fn run_inner<const GAS: bool, const PEAKS: bool>(
     })
 }
 
-fn shift_amount(b: U256) -> usize {
+pub(crate) fn shift_amount(b: U256) -> usize {
     if b.0[1] != 0 || b.0[2] != 0 || b.0[3] != 0 || b.0[0] >= 256 {
         256
     } else {
@@ -1088,39 +1168,107 @@ fn shift_amount(b: U256) -> usize {
     }
 }
 
-fn shl_bits(a: U256, k: u32) -> U256 {
+pub(crate) fn shl_bits(a: U256, k: u32) -> U256 {
     if k == 0 {
         return a;
     }
     if k >= 256 {
         return U256::ZERO;
     }
-    let limb = (k / 64) as usize;
-    let bit = k % 64;
+    let limb = (k >> 6) as usize;
+    let bit = k & 63;
+    let x = a.0;
     let mut r = [0u64; 4];
-    for i in limb..4 {
-        let src = i - limb;
-        r[i] = a.0[src] << bit;
-        if bit != 0 && src > 0 {
-            r[i] |= a.0[src - 1] >> (64 - bit);
+    if bit == 0 {
+        match limb {
+            1 => {
+                r[1] = x[0];
+                r[2] = x[1];
+                r[3] = x[2];
+            }
+            2 => {
+                r[2] = x[0];
+                r[3] = x[1];
+            }
+            3 => {
+                r[3] = x[0];
+            }
+            _ => {}
+        }
+        return U256(r);
+    }
+    let inv = 64 - bit;
+    match limb {
+        0 => {
+            r[0] = x[0] << bit;
+            r[1] = (x[1] << bit) | (x[0] >> inv);
+            r[2] = (x[2] << bit) | (x[1] >> inv);
+            r[3] = (x[3] << bit) | (x[2] >> inv);
+        }
+        1 => {
+            r[1] = x[0] << bit;
+            r[2] = (x[1] << bit) | (x[0] >> inv);
+            r[3] = (x[2] << bit) | (x[1] >> inv);
+        }
+        2 => {
+            r[2] = x[0] << bit;
+            r[3] = (x[1] << bit) | (x[0] >> inv);
+        }
+        _ => {
+            r[3] = x[0] << bit;
         }
     }
     U256(r)
 }
 
-fn shr_bits(a: U256, k: u32) -> U256 {
+pub(crate) fn shr_bits(a: U256, k: u32) -> U256 {
     if k == 0 {
         return a;
     }
-    let limb = (k / 64) as usize;
-    let bit = k % 64;
+    if k >= 256 {
+        return U256::ZERO;
+    }
+    let limb = (k >> 6) as usize;
+    let bit = k & 63;
+    let x = a.0;
     let mut r = [0u64; 4];
-    for i in 0..4 {
-        if i + limb < 4 {
-            r[i] = a.0[i + limb] >> bit;
-            if bit != 0 && i + limb + 1 < 4 {
-                r[i] |= a.0[i + limb + 1] << (64 - bit);
+    if bit == 0 {
+        match limb {
+            1 => {
+                r[0] = x[1];
+                r[1] = x[2];
+                r[2] = x[3];
             }
+            2 => {
+                r[0] = x[2];
+                r[1] = x[3];
+            }
+            3 => {
+                r[0] = x[3];
+            }
+            _ => {}
+        }
+        return U256(r);
+    }
+    let inv = 64 - bit;
+    match limb {
+        0 => {
+            r[0] = (x[0] >> bit) | (x[1] << inv);
+            r[1] = (x[1] >> bit) | (x[2] << inv);
+            r[2] = (x[2] >> bit) | (x[3] << inv);
+            r[3] = x[3] >> bit;
+        }
+        1 => {
+            r[0] = (x[1] >> bit) | (x[2] << inv);
+            r[1] = (x[2] >> bit) | (x[3] << inv);
+            r[2] = x[3] >> bit;
+        }
+        2 => {
+            r[0] = (x[2] >> bit) | (x[3] << inv);
+            r[1] = x[3] >> bit;
+        }
+        _ => {
+            r[0] = x[3] >> bit;
         }
     }
     U256(r)

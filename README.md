@@ -205,6 +205,7 @@ scripts/check-examples.sh        example suite run by CI
 scripts/check-docs.sh            docs truthfulness checker (runs real commands in docs/)
 docs/                            VitePress documentation site
 design/, ADJUDICATION_LOG.md     design notes and adversarial review records
+design/spec-conformance.sh       replays the claims in SPEC.md against the binary
 SPEC.md                          v1 language specification
 ```
 
@@ -236,6 +237,7 @@ shellcheck scripts/*.sh
 - **Examples suite.** `scripts/check-examples.sh` runs `check` on `examples/*.mb` and `examples/goals/*.mb` (every `bad_*` must be rejected and every other protocol accepted), `run` on every non-`bad_*` protocol, and `attack` against the golden verdict rows in `examples/goals/expected.txt`. If a verdict change is intentional, record it with `UPDATE_GOLDEN=1 scripts/check-examples.sh` and inspect the diff.
 - **Docs truthfulness.** `scripts/check-docs.sh` checks every complete protocol in `docs/**/*.md` and re-runs every captured output block, normalising 64-character hex values and checking exit codes. Build the release binary first.
 - **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
+- **Advisory ProVerif cross-check.** `.github/workflows/crosscheck.yml` is a non-required job that runs `scripts/crosscheck.sh` in strict CI mode (`CROSSCHECK_CI=1`) on pull requests touching `crates/**`, `examples/**` or `design/crosscheck*`, and nightly. It builds ProVerif 2.05 from the pinned INRIA tarball (cached), fails loudly on a new non-gap Milkybar `HOLDS` vs ProVerif `ATTACK` contradiction or any table drift against `design/crosscheck-results.md`, and never falls back to the manifest snapshot. See [design/crosscheck-results.md](design/crosscheck-results.md).
 - **Docs site.** Built with VitePress (Node 20+); see [docs/README.md](docs/README.md) and [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## License
