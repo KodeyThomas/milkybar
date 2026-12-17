@@ -6,20 +6,18 @@ gate) and unresolved Part B soundness items remain in force; where this document
 reading as binding.
 
 ## 0. What was verified, and the leanSPHINCS correction
-
-- **Current code (verified).** Milkybar has `Scalar`, `Point`, `Bytes`, `Bool` plus `String` for tags (`crates/milkybar-core/src/runtime.rs:13-20`,
-  `analyzer.rs:39-44`); scalars/points are `curve25519_dalek::Scalar`/`RistrettoPoint` (`runtime.rs:4-5`). `hash_values` is the only concrete hash: a
-  Milkybar-specific `"milkybar-v1"` encoding hashed with SHA-256 (`runtime.rs:427-450`); `hash_scalar` reduces a 64-byte digest mod the Ristretto scalar
-  order (`runtime.rs:448`). Only `Ristretto255` is accepted (`runtime.rs:144-149`, `analyzer.rs:23-24`). Group syntax is `group IDENT = IDENT;`
-  (`parser.rs:330-341`), with no place for a model or implementation. Symbolic scalars are polynomials with `curve25519_dalek::Scalar` coefficients
-  (`attack.rs:35-36`); points are `Poly * G` (`attack.rs:89`); bytes/bools/strings are opaque, with no words or bitvectors (`attack.rs:87-93`). Per-slot
-  attacker options are only `Honest | Replay | Chosen | Offset | Identity` (`attack.rs:605-612,671-681,875-935`): `Chosen` sends a fresh valid point or 32
-  random bytes; `Identity` sends zero/identity/empty (`attack.rs:928-933`). There is no signature, encryption, MAC, pairing, array, struct, loop, module,
-  or evaluated-program facility. The README limits (`README.md:101-112`) are accurate.
+- **Current code (verified).** Value types are `Scalar`/`Point`/`Bytes`/`Bool` plus `String` tags (`crates/milkybar-core/src/runtime.rs:13-20`,
+  `analyzer.rs:39-44`); scalars/points are `curve25519_dalek::Scalar`/`RistrettoPoint` (`runtime.rs:4-5`). `hash_values` is the only concrete hash: Milkybar's
+  `"milkybar-v1"` encoding with SHA-256 (`runtime.rs:427-450`); `hash_scalar` reduces 64 bytes mod the Ristretto order (`runtime.rs:448`). Only `Ristretto255`
+  is accepted (`runtime.rs:144-149`, `analyzer.rs:23-24`); group syntax `group IDENT = IDENT;` (`parser.rs:330-341`) has no model/implementation slot.
+  Symbolic scalars are polynomials over `curve25519_dalek::Scalar` (`attack.rs:35-36`); points are `Poly * G` (`attack.rs:89`); bytes/bools/strings are opaque
+  with no words/bitvectors (`attack.rs:87-93`). Per-slot attacker options are only `Honest | Replay | Chosen | Offset | Identity`
+  (`attack.rs:605-612,671-681,875-935`): `Chosen` sends a fresh point or 32 random bytes, `Identity` zero/identity/empty (`attack.rs:928-933`). No signature,
+  encryption, MAC, pairing, array, struct, loop, module, or evaluated-program facility exists; README limits (`README.md:101-112`) are accurate.
 - **FIPS 205 facts used here (verified from NIST FIPS 205 §11/Table 2).** 12 parameter sets: n∈{16,24,32}, h∈{63,66,64,68}, d∈{7,22,8,17}, a∈{6..14},
   k∈{14..35}, lgw=4, m∈{30..49}, signatures 7,856–49,856 B, public keys 32–64 B; SHAKE instances use SHAKE256 for `H_msg/PRF_msg/F/H/T_l`; SHA-2 instances
-  use SHA-256 (128-bit sets) or SHA-512 (192/256-bit sets) with MGF1/HMAC. Byte layouts and edge cases must be taken from the FIPS text and ACVP vectors
-  during implementation; this document does not restate them.
+  use SHA-256 (128-bit sets) or SHA-512 (192/256-bit sets) with MGF1/HMAC. Byte layouts/edge cases come from the FIPS text and ACVP vectors during
+  implementation.
 - **leanSPHINCS is not SLH-DSA:** the brief allowed treating the names as synonyms unless different-spec evidence appeared. Evidence exists locally in
   `/Users/kodey/personal/research/leanSPHINCS/lean-sphincs` (snapshot `164608fb`): `formal/Scheme/Spec.lean:30-68` defines N=18, LAYERS=[5,5,18], K=16,
   A=10, V=36, W=16, T=340, MSG_LEN=36, a 5,646-byte signature using WOTS+C, Keccak-256 and SHAKE256, and frame `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340`;
@@ -139,29 +137,27 @@ gas schedules before execution; malformed bytecode is rejected, never run. The c
 untrusted bytecode) to bytecode; caching is keyed by source + compiler + VM-spec content hashes. The compiler is initially trusted with review and
 differential tests against a simple reference evaluator; a verified/certifying compiler is future work, not claimed.
 
-**Precompile proposal process (later, one at a time, each its own PR).** Initial design has zero precompiles. A future PR may propose one fixed-domain pure
-operation; its template must include: (1) named workloads and measured pure-bytecode baseline (current VM/compiler, no precompile), prototype speedup
-per-op and end-to-end including gas-counter overhead; (2) a canonical reference bytecode implementation in repo, exact input/output byte ranges, domain
-constraints, and trap behavior outside the domain; (3) bit-exact differential tests and KAT vectors — official, boundary, randomized/seeded, cross-platform
-— against the reference bytecode; (4) a proposed gas formula/constant derived from the reference bytecode's gas (default preference: equal gas on the fixed
-domain so outputs and out-of-gas verdicts cannot change; any deviation needs explicit semantic/soundness analysis), plus under-pricing/DoS analysis; (5)
-trusted-core impact: native kernel, manifest/spec version, dependencies, review surface, versioning/gating, and listing in the core; (6)
-determinism/reproducibility across platforms, exact memory-range rules, and input/output range aliasing semantics; (7) independent adversarial review gate
-— reviewer attack classes: non-equivalence on edge/domain inputs; gas under-pricing DoS or gas-formula mismatch/overflow; out-of-bounds memory
-reads/writes/ranges; overlapping/aliased input/output ranges; cross-platform nondeterminism (integer width, endianness, host library);
-version/cache/manifest mismatch; invalid-input trap divergence; interaction with compiler/verifier/stack typing; gas undercount in metering; disagreement
-between bytecode reference and precompile on certificates/replays; (8) CI passing all differential tests and measured speedup on named workloads;
-acceptance only by independent review.
+**Precompile proposal process (later, one at a time, each its own PR).** Initial design has zero precompiles. A future PR proposes one fixed-domain pure
+operation and must include: (1) named workloads and measured pure-bytecode baseline (current VM/compiler, no precompile), plus prototype speedup
+per-op/end-to-end including gas-counter overhead; (2) canonical reference bytecode in repo, exact input/output byte ranges, domain constraints, and trap
+behavior outside it; (3) bit-exact differential tests + KAT vectors (official, boundary, randomized/seeded, cross-platform) against reference bytecode; (4)
+proposed gas formula/constant derived from reference bytecode gas (default: equal gas on the fixed domain so outputs/out-of-gas verdicts cannot change;
+deviations need semantic/soundness analysis), with under-pricing/DoS analysis; (5) trusted-core impact: native kernel, manifest/spec version, dependencies,
+review surface, versioning/gating, core listing; (6) cross-platform determinism/reproducibility, exact memory-range rules, input/output range aliasing
+semantics; (7) independent adversarial review gate — attack classes: non-equivalence on edge/domain inputs; gas under-pricing DoS or formula
+mismatch/overflow; out-of-bounds memory reads/writes/ranges; overlapping/aliased input/output ranges; cross-platform nondeterminism (integer width,
+endianness, host library); version/cache/manifest mismatch; invalid-input trap divergence; interaction with compiler/verifier/stack typing; gas undercount in
+metering; bytecode-vs-precompile disagreement on certificates/replays; (8) CI passing differential tests and measured speedup on named workloads; acceptance
+only by independent review.
 
-**Other tiers evaluated.** (i) A tree-walking interpreter is the simple reference shape for M2/M3 but too slow for SLH-DSA-style workloads. (ii) A register
-bytecode VM is faster per opcode and is the permitted fallback if the stack-VM spike misses targets, keeping the same verifier/gas/memory discipline. (iii)
-Transpile-to-Rust + on-demand `cargo` has native speed potential but adds toolchain/crate supply-chain and build-script risk, compile latency,
-non-reproducibility across machines, and a large unverified translation; **not default or verdict authority** (only a non-normative experiment if ever
-needed). (iv) A Cranelift JIT avoids cargo but adds a large unverified codegen dependency with sandboxing, fuel instrumentation, platform-divergence, and
-semantic-equivalence risks; not preferred over the locked-down VM and future reviewed bytecode-equivalent precompiles. Any alternative execution tier must
-pass the same bit-for-bit output and gas/outcome differential suite and cannot be the sole authority for a verdict. (v) Memoisation of pure calls can help
-repeated trees/vectors, but a cache hit must not change gas or outcomes: charge the stored gas cost and account memory identically, or keep memoisation
-outside verdict-authoritative semantics. Prefer determinism over cache tricks.
+**Other tiers evaluated.** (i) A tree-walking interpreter is the simple reference shape for M2/M3 but too slow for SLH-DSA workloads. (ii) A register bytecode
+VM is faster per opcode and the permitted fallback if the stack-VM spike misses targets, keeping the same verifier/gas/memory discipline. (iii)
+Transpile-to-Rust + on-demand `cargo` has native potential but adds toolchain/crate supply-chain/build-script risk, compile latency, non-reproducibility, and
+a large unverified translation; **not default or verdict authority** (non-normative experiment only). (iv) A Cranelift JIT avoids cargo but adds a large
+unverified codegen dependency with sandboxing, fuel instrumentation, platform-divergence and equivalence risks; not preferred over the locked-down VM and
+future reviewed bytecode-equivalent precompiles. Any alternative tier must pass the same bit-exact output/gas/outcome differential suite and cannot be sole
+verdict authority. (v) Memoisation helps repeated trees/vectors but must not change gas/outcomes: charge stored gas cost and account memory identically, or
+keep it outside verdict-authoritative semantics.
 
 **Spike status and decision criteria.** Companion measured spike MILK-15 compares stack VM, register VM, tree-walker and transpile-to-Rust; its numbers had
 not landed when this was written, so these are assumptions/criteria to be settled by it. Structural order-of-magnitude estimates, not measurements: a
@@ -169,11 +165,10 @@ Keccak-f permutation is ~24 rounds × ~25 lanes × a few ops (order 4×10^3 lane
 leaves plus trees, ~1.1×10^5 F calls) and rebuilds d=7 subtrees of h'=9 (512 WOTS+ leaves × 35 chains × 15 steps ≈2.7×10^5 hashes/layer, ≈1.9×10^6 total),
 i.e. ~2×10^6 hash calls/signature; the lean snapshot paper reports ~76.5k average signing permutations and 565k/144.7M keygen permutations
 (standard/automated). Criteria: target the chosen tier at ≥10^5 Keccak-f permutations/s and ≥10^6 modular multiplications/s (lean signing ~1s, FIPS signing
-~10–20s, P-256 scalar mult in ms). If pure-bytecode stack VM reaches this, it is the production VM; if 10^4–10^5 perms/s, lean signing is seconds and FIPS
-batching/obligations acceptable but interactive signing/predictable precompile proposals matter; below 10^4 perms/s pure bytecode, performance is a
-project-level risk (§8) and the owner decides whether to accept the register-VM fallback or later precompile PRs. Regardless of tier, attack search never
-executes a user signing body per configuration: symbolic models handle search; concrete execution is for obligations, round-trips, and certificate
-confirmation.
+~10–20s, P-256 scalar mult in ms). Reaching this makes the pure-bytecode stack VM the production VM; 10^4–10^5 perms/s makes lean signing seconds and FIPS
+batching acceptable but interactive signing/precompiles a choice; below 10^4 perms/s is a project-level risk (§8) settled by owner choice (register VM, later
+precompiles, or batch-only semantics). Attack search never runs a user signing body per config: symbolic models search; concrete execution is for obligations,
+round-trips, and certificate confirmation.
 
 ## 2. Two levels of analysis and how they connect
 
@@ -267,9 +262,12 @@ Milkybar ships **no signature scheme and no scheme-specific attack rules**. A us
 concrete bodies (`keygen`/`sign`/`verify`) run for `run`, tests, obligations, certificate confirmation, and are never unfolded symbolically. Sketch:
 ```milkybar
 signature S {
-  model unforgeable(security = euf_cma, state = stateless, // euf_cma | suf_cma; stateless | stateful
+  model unforgeable(security = euf_cma,          // euf_cma | suf_cma (required)
+                    state = stateless,          // stateless | stateful; default stateless
+                    unique_signatures = false,  // Bool; default false; must be true if security = suf_cma
+                    alternate_encodings = [],   // closed list of named byte-alternative forms; default []
                     deterministic = false, pk_bytes = 32, sig_bytes = 7856,
-                    domain_separation_tag = "...", lifetime = optional(u64), alternate_encodings = [...],
+                    domain_separation_tag = "...", lifetime = optional(u64),
                     hash_assumptions = [keccak256_model, shake256_model]);
   fn keygen(rng: Rng) -> (pk: Bytes, sk: Bytes);
   fn sign(sk: Bytes, msg: Bytes, rng: Rng) -> Bytes; // or explicit state in/out
@@ -289,11 +287,12 @@ key):
    exposes that `(m,ctx)`; signatures do not compose on new messages and hash properties imply no forgery rules unless declared. Symbolic verification of
    unsigned-message terms rejects; undecided evaluation is `UNKNOWN`, not accept. EUF-CMA asserts neither byte uniqueness nor non-malleability on
    already-signed messages (rule 4).
-4. **Same-message re-encoding/malleability (`euf_cma`):** from an observed `Sig(sk,m,ctx,p)` the attacker derives `AltSig(sk,m,ctx,p')` for each alternative
-   form in the model's closed `alternate_encodings` list (e.g., ECDSA `(r,s)->(r,q-s)`); absent `suf_cma`/`unique_signatures`, at least one symbolic `AltSig`
-   witness is admitted. `AltSig` verifies for the same `(pk,m,ctx)` but is a distinct wire byte string, so signature-byte goals see it; concrete search
-   instantiates it from declared transforms/tamper corpus or reports `UNKNOWN`, never `HOLDS`. Under `suf_cma`/`unique_signatures` no `AltSig` is derivable
-   and such terms reject; obligation (8) tests transforms.
+4. **Same-message re-encoding/malleability (`euf_cma`):** `suf_cma` or `unique_signatures = true` (a user-asserted extra assumption, legal with `euf_cma` and
+   printed; `suf_cma` requires it true) disables this rule: no `AltSig` is derivable and such terms reject; obligation (8) tests declared transforms.
+   Otherwise, from an observed `Sig(sk,m,ctx,p)` the attacker derives `AltSig(sk,m,ctx,p')` for each declared `alternate_encodings` form (e.g., ECDSA
+   `(r,s)->(r,q-s)`); with an empty list, at least one opaque symbolic `AltSig` witness is still admitted. `AltSig` verifies for the same `(pk,m,ctx)` but is
+   a distinct wire byte string, so signature-byte goals see it; concrete search instantiates declared forms from transforms/tamper corpus, and an
+   empty/uninstantiable witness yields `UNKNOWN`, never `HOLDS`.
 5. **Attacker keys:** attacker may generate its own keypair and sign arbitrary messages under it; a public-key wire slot may be replaced by a valid attacker
    public key (attacker knows its sk), finding rogue-key/accept-any-key bugs without forging the honest key.
 6. **State:** `stateless` permits re-signing identical messages/contexts; bounded `lifetime=N` (leanSPHINCS caps) makes usage beyond N a model
@@ -304,25 +303,25 @@ key):
    two purposes remains a provenance question the search checks. Missing tags/body bugs fail obligation or leave reuse attacks visible.
 8. **Hash dependence:** scheme declarations reference assumed hash models (e.g., Keccak/SHAKE `random_oracle(output_bits=...)`,
    `collision_resistant(output_bits=...)`), printed with the signature assumption along with declared level (`euf_cma`/`suf_cma`), state, lengths, domain tag,
-   lifetime, and hash models. The reduction from hashes to EUF-CMA/SUF-CMA is the **user's claim**, not checked or proved by Milkybar.
+   lifetime, `unique_signatures`, `alternate_encodings`, and hash models. The reduction from hashes to EUF-CMA/SUF-CMA is the **user's claim**, not checked or
+   proved by Milkybar.
 
 **Why the engine does not symbolically unfold hypertrees:** `Sym` has only linear scalar polynomials, points-times-G, and opaque Bytes/Bool/Str
-(`attack.rs:87-93`), with no bitvectors/words; user byte-level code is never symbolically executed. Hypertree structure (WOTS/FORS/heights/ADRS) is
-concrete library code used for tests/obligations and concrete verifier behavior; abstractly a signature is one unforgeable term with declared
-provenance/context. Symbolically unfolding hash trees is intractable and unnecessary; approximating them with opaque atoms re-creates the false-HOLDS traps
-of §2.3.
+(`attack.rs:87-93`), with no bitvectors/words; user byte-level code is never symbolically executed. Hypertree structure is concrete library code for
+tests/obligations and concrete verifier behavior; abstractly a signature is one unforgeable term with declared provenance/context. Symbolic tree unfolding is
+intractable and unnecessary, and opaque-atom approximations re-create the false-HOLDS traps of §2.3.
 
 ### 3.2 Concrete obligations, KATs, and what they do not prove
 
-Before a signature model is used: (1) positive KAT/ACVP vectors pass exact byte equality (deterministic path) or verify-expected + sign-verify round-trip
-with declared seeded randomness (randomized path); (2) sign-then-verify succeeds over declared parameter sets, edge messages/lengths, and random seeds
-within gas; (3) declared determinism holds (same seed/inputs equal outputs) or randomized signing consumes only the provided stream; (4) tamper-rejection
-corpus: bit-flipped/truncated/extended/zero/max signatures, wrong message/context/key/length all observe `false`/declared rejection, and verifier never
-accepts another message; (5) public-key/signature/secret-key length checks enforced and wrong lengths rejected; (6) cross-context/cross-key rejection when
-a domain tag is declared; (7) stateful consumption/rollback tests (same serialized state signed twice) and obligations; (8) `suf_cma`/`unique_signatures`
-requires rejecting declared malleability/alternate encodings (`alternate_encodings` transforms); `euf_cma` admits them via rule 4. All runs are under gas;
-failures/gas exhaustion block `HOLDS` and appear on the assumption line. Tests never prove EUF-CMA/SUF-CMA, non-malleability, absence of backdoors, hash
-security, parameter soundness, or body/model agreement.
+Before a signature model is used: (1) positive KAT/ACVP vectors pass exact byte equality (deterministic path) or verify-expected + sign-verify round-trip with
+declared seeded randomness; (2) sign-then-verify succeeds over declared parameter sets, edge messages/lengths, and random seeds within gas; (3) declared
+determinism holds or randomized signing consumes only the provided stream; (4) tamper-rejection corpus (bit flips, truncation/extension, zero/max signatures,
+wrong message/context/key/length) all observe `false`/declared rejection, and verifier never accepts another message; (5) public-key/signature/secret-key
+length checks enforced; (6) cross-context/cross-key rejection when a domain tag is declared; (7) stateful consumption/rollback tests (same serialized state
+signed twice) and obligations; (8) `suf_cma`/`unique_signatures = true` requires rejecting declared malleability/alternate encodings (`alternate_encodings`
+transforms), a user assertion; `euf_cma` admits them via rule 4, and empty `alternate_encodings` makes signature-byte agreement goals `UNKNOWN`, never
+`HOLDS`. All runs are under gas; failures/gas exhaustion block `HOLDS` and appear on assumption lines; tests never prove EUF-CMA/SUF-CMA, non-malleability, no
+backdoors, hash security, parameter soundness, or body/model agreement.
 
 ### 3.3 Attacks in scope vs out of scope
 
@@ -490,7 +489,8 @@ substitution/rogue key; (8) signature/point malleability re-encoding; (9) false 
 obligation/vectors ignored or wrong curve/parameters.
 
 **M10 — User-declared signature model and abstract attack rules (size M/L).** Deliverable: closed `signature` model state machine/declaration
-(`euf_cma`/`suf_cma`, stateless/stateful, deterministic, lengths, context tag, optional lifetime, hash assumptions), abstract rules (honest terms/provenance,
+(`euf_cma`/`suf_cma`, `unique_signatures`, `alternate_encodings`, stateless/stateful, deterministic, lengths, context tag, optional lifetime, hash
+assumptions), abstract rules (honest terms/provenance,
 signing oracle, no forgery, same-message AltSig, attacker keys, reuse checks, state linearity, domain), obligation/tamper/length/roundtrip/determinism runner,
 assumption printing,
 `--strict`; validated on a tiny user-written signature fixture and generic protocol tests. No scheme-specific stdlib code. Obligations: rules not derivable
