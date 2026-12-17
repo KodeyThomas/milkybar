@@ -3298,6 +3298,28 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
     }
 
     let r = attack_report(
+        r#"protocol NestedInvHidesForgery {
+            group G = Ristretto255;
+            role Verifier {}
+            role Prover {}
+            step s1 { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+            step s2 {
+                Prover { let ic = 2 * inv(c + 1); let d = random(Scalar); let e = 4 * d + 2; }
+                Prover -> Verifier: ic, d, e;
+            }
+            verify Verifier { assert ic == 2 * inv(c + 1); assert e == 4 * d + 2; }
+            goal agreement Verifier accepts with Prover on { c, ic, d, e };
+        }"#,
+    );
+    match only(&r) {
+        Verdict::Unknown(why) => assert!(
+            why.contains("expression containing `inv`") && why.contains("computable from the wire"),
+            "{why}"
+        ),
+        other => panic!("a nested wire-computable inverse must be UNKNOWN: {other:?}"),
+    }
+
+    let r = attack_report(
         r#"protocol SecretInvAgreement {
             group G = Ristretto255;
             role Alice { secret x = random(Scalar); public X = x * G; }
@@ -3312,6 +3334,50 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
         "an inverse of a role secret is not wire-computable: {:?}",
         only(&r)
     );
+
+    let r = attack_report(
+        r#"protocol SecretNestedInvAgreement {
+            group G = Ristretto255;
+            role Alice { secret x = random(Scalar); public X = x * G; }
+            role Bob { knows Alice.X; }
+            step show { Alice { let ix = 2 * inv(x); } Alice -> Bob: ix; }
+            verify Bob { assert ix * X == 2 * G; }
+            goal agreement Bob accepts with Alice on { X, ix };
+        }"#,
+    );
+    assert!(
+        is_holds(only(&r)),
+        "a nested inverse of a role secret is not wire-computable: {:?}",
+        only(&r)
+    );
+}
+
+/// A wire-computable `hash_scalar` nested inside arithmetic is matched by the
+/// same walker as a direct tag and fails closed to `UNKNOWN`.
+#[test]
+fn nested_hash_gap_is_unknown_not_holds() {
+    let r = attack_report(
+        r#"protocol NestedHashArithmetic {
+            group G = Ristretto255;
+            role Verifier {}
+            role Prover {}
+            step s1 { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+            step s2 {
+                Prover { let h = 3 * hash_scalar("t", c); let d = random(Scalar); let e = 2 * d + 1; }
+                Prover -> Verifier: h, d, e;
+            }
+            verify Verifier { assert h == 3 * hash_scalar("t", c); assert e == 2 * d + 1; }
+            goal agreement Verifier accepts with Prover on { c, h, d, e };
+        }"#,
+    );
+    match only(&r) {
+        Verdict::Unknown(why) => assert!(
+            why.contains("expression containing a `t` hash")
+                && why.contains("computable from the wire"),
+            "{why}"
+        ),
+        other => panic!("a nested wire-computable hash tag must be UNKNOWN: {other:?}"),
+    }
 }
 
 /// The reflection branch fires only for tags from distinct roles whose payloads
