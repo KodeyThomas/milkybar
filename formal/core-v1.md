@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Spec version | `fsc-1.2.0` |
-| Baseline | `main` at `09bd5198545dddd959d14273fa5987cc23d8d8b7` |
+| Baseline | `main` at `9c4c34052d114a410c795568c7cea13ee7c8d564` |
 | Status | Normative description of the fragment implemented on the baseline. Not a mechanized proof, audit or completeness claim. |
 | Rule registry | [`rules.json`](rules.json) |
 | Consistency check | `python3 formal/check-rules.py` |
@@ -823,6 +823,9 @@ conditions. The side conditions depend on the goal kind:
     tag over values the predicate finds attacker-computable from wire values,
     generators and public bindings, which the menu cannot synthesise on that
     wire;
+  - an agreement tuple value delivered on a wire is an `inv` call over values
+    the predicate finds attacker-computable from wire values, generators and
+    public bindings, which the menu cannot synthesise on that wire;
   - two wire-delivered tags from distinct roles, at least one an agreement
     tuple variable, share a hash label and have the same payload arity with no
     argument position where two string, integer or boolean literals differ or
@@ -862,7 +865,8 @@ introduces.
 `attack_deriv_tests::agreement_without_a_wire_copy_is_unchanged`,
 `attack_deriv_tests::agreement_hash_tag_gaps_are_not_holds`,
 `attack_deriv_tests::supported_agreement_holds_are_unchanged`,
-`attack_deriv_tests::reflection_gate_requires_distinct_roles_and_direction_literal`.
+`attack_deriv_tests::reflection_gate_requires_distinct_roles_and_direction_literal`,
+`attack_deriv_tests::wire_computable_inv_gap_is_unknown_but_secret_inverse_holds`.
 
 ### FSC-VER-03. Attack for secrecy
 
@@ -972,11 +976,16 @@ For menu-decided goals (`secrecy`, `agreement`):
    derivation was available;
 3. for `agreement`, the agreement coverage predicate finds a gap (FSC-VER-02:
    a tuple variable is a plain binding copy of a received wire the menu cannot
-   move to another wire; a wire-delivered tuple hash is computable from wire
-   values; two wire tags from distinct roles share a hash label without a
-   direction-separating literal or role-qualified payload; or a tuple hash's
-   verifier acceptance depends on a public value delivered on the wire from
-   another role without `knows`), and no concrete attack was found.
+   move to another wire; a wire-delivered tuple value is a `hash` or
+   `hash_scalar` tag or an `inv` call over values attacker-computable from wire
+   values, generators and public bindings; two wire-delivered tags from
+   distinct roles, at least one an agreement tuple variable, share a hash label
+   and the same payload arity with no argument position where two string,
+   integer or boolean literals differ or two role-qualified bindings differ
+   (reflection); or an agreement tuple value is a hash tag and the verifier's
+   acceptance asserts reference, directly or through bindings, a public value
+   owned by another role, delivered on a wire to the verifier and not trusted
+   with `knows` (unknown key share)), and no concrete attack was found.
 
 For `soundness` (which does not use the menu):
 
@@ -1012,7 +1021,8 @@ session count and the network mode.
 `attack_deriv_tests::reflection_gate_requires_distinct_roles_and_direction_literal`,
 `attack_deriv_tests::b7_step_level_hash_is_seen_as_nonlinear`,
 `attack_deriv_tests::r2_b1_nested_hash_is_out_of_fragment`,
-`attack_deriv_tests::r2_b2_prover_side_hash_or_inv_is_out_of_fragment`.
+`attack_deriv_tests::r2_b2_prover_side_hash_or_inv_is_out_of_fragment`,
+`attack_deriv_tests::wire_computable_inv_gap_is_unknown_but_secret_inverse_holds`.
 
 ### FSC-VER-07. Unsupported and Vacuous
 
@@ -1083,14 +1093,16 @@ threat {
   and makes the `secrecy`, `agreement` and `soundness` goals listed in
   FSC-VER-07 vacuous.
 - `leak R.v` makes `v` attacker-known from the start in the knowledge basis.
-  The optional `after step S` is parsed; it does not delay exposure in that
-  basis, while the derivation search treats a named-step leak as out of
-  fragment, stops with a note and does not use the leak. This is gap G-9.
+  The optional `after step S` is parsed and is not enforced as timing. In
+  addition, any non-empty threat leak (including a named-step leak) makes the
+  agreement derivation search out of fragment: `in_fragment` rejects the
+  threat model with "the threat model leaks a value", the "derivation search
+  not applied" note is recorded and the leak is never used. This is gap G-9.
 - `goal secrecy R.v forward` additionally makes every role-level binding of every
   role attacker-known. It does not expose step-level bindings.
 
 **Code.** `attack.rs::attack`, `::build_knowledge_with_budget`,
-`::options_for`, `crates/milkybar-core/src/ast.rs::LeakDecl`.
+`::options_for`, `::in_fragment`, `crates/milkybar-core/src/ast.rs::LeakDecl`.
 **Tests.** `attack::tests::goals_syntax_roundtrips_through_parser`,
 `attack::tests::corrupted_owner_makes_secrecy_vacuous`,
 `attack_deriv_tests::r2_b4_leak_after_step_is_out_of_fragment`,
@@ -1152,7 +1164,7 @@ Rule IDs are `FSC-<FAMILY>-<NN>`. They are stable across versions. A retired rul
 stays in the registry with `"status": "retired"` and `"retired_in": "<version>"`
 so that old review comments and PR references still resolve. Retired IDs are
 never reused. The baseline for this document is
-`09bd5198545dddd959d14273fa5987cc23d8d8b7`.
+`9c4c34052d114a410c795568c7cea13ee7c8d564`.
 
 ### 8.3 Deferred gaps
 
@@ -1744,22 +1756,30 @@ materialized into a fresh frame region on each read, so assigning one to a
 mutable local does not alias it.
 
 A `bytes` value in frame memory is a length word followed by packed data bytes
-in memory order with a static capacity of `K` message words (`32 * K` bytes),
-occupying `1 + K` frame words. `K` is the program-wide maximum over the entry
+in memory order. Internal `bytes` slots (locals, internal parameters and
+results) use a static capacity of `K` message words (`32 * K` bytes) and
+occupy `1 + K` frame words; `K` is the program-wide maximum over the entry
 `bytes` parameter and result capacities and every `bytes` literal's
-`ceil(len / 32)` in the reachable functions (`internal_bytes_capacity`).
+`ceil(len / 32)` in the reachable functions (`internal_bytes_capacity`). A
+`bytes` literal allocates its own `1 + ceil(len / 32)`-word region, and an
+entry `bytes` parameter allocates `1 + k` words from its declared shape
+capacity `k` (`entry_prologue`); these literal and entry-parameter regions are
+sized to their own capacity, not to `K`.
+
 `bytes` literals construct this layout; `len(bytes)` loads the length word;
 `b[i]` checks the index against that dynamic length and reads one byte with
-`MLOAD8`. Entry `bytes` arguments are copied into this layout by the entry
-prologue; entry `[u8; N]` parameters are unpacked into element words and
-`[u8; N]` results are packed by the source entry. `bytes` locals, local
-initialization and assignment copy the length and packed data into the
-destination's static slot (`copy_bytes_value_into`). Across an internal call a
-`bytes` value travels as `K` packed data words plus its length word on top; the
-callee prologue copies the words into its own `1 + K`-word slot and a returned
-`bytes` value is re-packed as `K` data words plus the length word, then
-materialized in the caller's frame. `bytes` remains read-only: slices,
-concatenation, equality and indexed writes are rejected.
+`MLOAD8`. Entry `bytes` arguments are copied into their `1 + k` layout by the
+entry prologue; an oversized entry input is rejected earlier by
+`Manifest::encode_args` word-count matching (`ceil(len / 32) == k`), and the
+entry prologue emits no overflow trap. Entry `[u8; N]` parameters are unpacked
+into element words and `[u8; N]` results are packed by the source entry.
+`bytes` locals, local initialization and assignment copy the length and packed
+data into the destination's `1 + K` slot (`copy_bytes_value_into`). Across an
+internal call a `bytes` value travels as `K` packed data words plus its length
+word on top; the callee prologue copies the words into its own `1 + K`-word
+slot and a returned `bytes` value is re-packed as `K` data words plus the
+length word, then materialized in the caller's frame. `bytes` remains
+read-only: slices, concatenation, equality and indexed writes are rejected.
 
 Array indexed reads and writes, and `bytes` indexed reads, compare the index
 with the static or dynamic length using unsigned `LT` before the indexed element
@@ -1767,11 +1787,13 @@ access: a `bytes` read first `MLOAD`s the header length word (and evaluating a
 `bytes`-literal base stores its layout), then compares before the element
 `MLOAD8`. Out of bounds executes `TRAP` with reason `TRAP_INDEX_OUT_OF_BOUNDS`
 (`2`), which is sticky and never a `REVERT`, mapped to the index-expression
-span. A `bytes` value longer than its capacity (`32 * K` bytes for internal
-slots and calls, or the declared entry result word capacity) executes sticky `TRAP`
-with reason `TRAP_ENTRY_BYTES_OVERFLOW` (`3`) before the copy, argument packing
-or return, never a truncation, with its span recorded in the source map.
-`len(array)` returns the static word count.
+span. A `bytes` value longer than its capacity executes sticky `TRAP` with
+reason `TRAP_ENTRY_BYTES_OVERFLOW` (`3`) before the copy, argument packing or
+return, never a truncation, with its span recorded in the source map: internal
+copies and argument packing check against `32 * K` bytes, and a return checks
+against its conversion capacity (`32 * K` for an internal return, `32 * r` for
+an entry result whose declared shape capacity is `r` words). `len(array)`
+returns the static word count.
 
 **Code.** `emit.rs::alloc_words`, `::bounds_check_read`, `::bounds_check_write`,
 `::bounds_check_bytes_read`, `::copy_words`, `::copy_bytes_value_into`,
@@ -1913,12 +1935,12 @@ does not mean every branch has a negative test. The previous minor version added
 and LOW families and the revised verdict rules for the fail-closed changes
 landed after the previous baseline: the affine-closure fragment check, the
 agreement coverage check and the strict two-session soundness check.
-`fsc-1.2.0` re-anchors to `main` at `09bd5198`: it extends the LOW rules for
+`fsc-1.2.0` re-anchors to `main` at `9c4c3405`: it extends the LOW rules for
 internal aggregate calls, `bytes` locals/copies, flat scalar-array constants
 and the entry-versus-function word limits (#56), records the compiled
 Keccak-256 acceptance arm as empirical boundary BND-04, and extends the
-agreement coverage obligation to the hash-tag, reflection and unknown-key-share
-gaps reported as `Unknown` (#55).
+agreement coverage obligation to the wire-computable hash/`inv` tags, reflection
+and unknown-key-share gaps reported as `Unknown` (#55, #60).
 
 ### 12.1 Recorded gaps
 
@@ -1932,7 +1954,7 @@ gaps reported as `Unknown` (#55).
 | G-6 | Several negative paths have no dedicated test: reserved names (FSC-WF-01), send endpoint restrictions (FSC-WF-04), knows restrictions (FSC-WF-06), nonce direct randomness (FSC-TYP-06). | The rules are code-traced, not test-traced on the baseline. | Add focused analyzer tests; each test becomes a registry anchor without a spec version bump if the rule statement is unchanged. |
 | G-7 | No mechanization. | The rules are pen-and-paper. | Encode CM and the verdict obligations in a proof assistant or a property-based executable model. |
 | G-8 | Resolved on the baseline (retained for traceability). The strict soundness check now verifies both sessions are accepted, a named response nonce is shared, and a named challenge differs (FSC-VER-05). The nonce equality check is skipped when no response nonce binding is identifiable, and an unnamed challenge fails closed to `Unknown`. | The gate-pass soundness summary is now backed by `two_session_facts`; existing gate-pass examples report `Unknown` rather than `Holds` because their second session is not accepted. | No action for the original gap. Add a positive gate-pass two-session test if the soundness `Holds` branch is intended to be exercised (G-13). |
-| G-9 | `threat { leak R.v after step S; }` parses the step qualifier. The leak is exposed from the start in the knowledge basis, while the derivation search treats a named-step leak as out of fragment, stops with a note and does not use the leak (FSC-VER-09). | The qualifier has no temporal effect on exposure, so a menu search can use the leaked value earlier than the written timing intends; derivation-search attacks through the named-step leak are not explored. | Enforce the timing in the menu and derivation search or reject/validate the qualifier in a separate change; this document records the current behavior only. |
+| G-9 | `threat { leak R.v after step S; }` parses the step qualifier but does not enforce timing: the leak is exposed from the start in the knowledge basis, and any non-empty threat leak puts the agreement derivation search out of fragment (`in_fragment` rejects "the threat model leaks a value"), so the "derivation search not applied" note is recorded and the leak is never used (FSC-VER-09); the named-step-specific stopped branch inside the derivation search is shadowed by that earlier rejection. | The qualifier has no temporal effect on exposure, so a menu search can use the leaked value earlier than the written timing intends; the derivation search does not run for any leaking threat model. | Enforce the timing or reject/validate the qualifier in a separate change; this document records the current behavior only. |
 | G-10 | The false-step-assert exclusion in FSC-VER-01 has no dedicated acceptance test on the baseline; the cited tests cover abort handling and step asserts as an out-of-fragment construct. | That subcase of FSC-VER-01 is code-traced, not test-traced. | Add a test with a false step assert and a passing `verify` block, expecting the role not to accept. |
 | G-11 | The VM crate is not wired into the attack/verdict path on the baseline; FSC-VM-04's `REVERT`/`TRAP`/exhaustion mapping is a crate contract tested through `Outcome::class` and limits tests, not an observed attack verdict. | The VM verdict mapping is not exercised end to end through the engine. | Add an integration surface only when a verdict consumer uses VM outcomes; keep the crate contract as the specification until then. |
 | G-12 | The lowering slice covers scalars, flat scalar arrays, `bytes` values and locals/copies, internal aggregate calls with value-copy semantics, flat scalar-array constants and the entry ABI manifest with typed codecs, but has no CLI surface or test-block driver and is not wired into the verdict path; structs, nested aggregates, `bytes` slices/concatenation/equality/mutation and non-scalar aggregate constants are rejected; its correctness evidence is the cited differential tests and the empirical compiled Keccak-256 acceptance arm (BND-04), not a proof or a complete language corpus. | Compiled execution can be checked on the cited slice only; structs/nested aggregates, a compiled cost model, CLI/test drivers and the Keccak path decision remain outside (BND-08). | Add structs/nested aggregates, `bytes` mutation/slices, test drivers and a CLI in separate changes, and keep the acceptance arm empirical until an equivalence proof exists. |
