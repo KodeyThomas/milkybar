@@ -11,21 +11,28 @@ The MILK-17 cross-check originally recorded six false-HOLDS mismatches. PR #17
 fixed two of them (`elgamal_exchange.mb`, `reflection_symmetric.mb` agreement) and
 the KOD-33 soundness gate fixed a third (`weak_fiat_shamir.mb` soundness) — all
 three now report `ATTACK` in the live Milkybar engine, agreeing with ProVerif and
-ground truth. The R0 acceptance run at `3f9f2cb5` had 15 corpus mismatches
-(3 P0 false `HOLDS`, 0 false `ATTACK`s, 12 other) and was not accepted: in this
-31-file manifest one false-HOLDS remained, `commit_reveal.mb`, which is
-independently confirmed as an attack by ProVerif 2.05; the full 57-file corpus also
-had `reflection_tag_confirmation.mb` and `key_confusion_unknown_key_share.mb`
-(outside this manifest). On this tree the agreement coverage gate also covers
+ground truth. R0 is accepted on the bounded corpus, with advisories: the R0
+acceptance run at `fbf78a33` records 15 conservative `UNKNOWN`/mismatch rows and
+0 P0 false `HOLDS` (0 false `ATTACK`s) on the 57-file / 220-expectation corpus.
+At the earlier `3f9f2cb5` baseline the run had 15 corpus mismatches (3 P0 false
+`HOLDS`, 0 false `ATTACK`s, 12 other) and was not accepted: in this 31-file
+manifest one false-HOLDS remained, `commit_reveal.mb`, which is independently
+confirmed as an attack by ProVerif 2.05; the full 57-file corpus also had
+`reflection_tag_confirmation.mb` and `key_confusion_unknown_key_share.mb`
+(outside this manifest). At `fbf78a33` the agreement coverage gate also covers
 hash-tag gaps, so `commit_reveal.mb` reports `UNKNOWN` and no false-`HOLDS` row
-remains in this manifest or the corpus (15 mismatches: 0 P0 false-`HOLDS`, 0
-false-`ATTACK`). The other three original rows have left the false-`HOLDS` class
-without becoming `ATTACK`: `blinding_inv.mb` agreement is
-`UNKNOWN` because the agreement coverage gate names a reflection the delivery menu
-cannot move a captured value onto; `or_proof.mb` soundness is `UNKNOWN` because
-the strict two-session check requires a second accepting transcript that the
-current rewind model does not produce, and its single-secret goal is false by hand
-(the known class (c) soundness-gap case, not expressible in ProVerif's Dolev-Yao /
+appears in this manifest or the recorded corpus (15 mismatches: 0 P0
+false-`HOLDS`, 0 false-`ATTACK`); that is a bounded corpus result, not absence
+of false `HOLDS` elsewhere. Open advisories: `ProverInvHidesForgery` still
+reports menu `HOLDS` outside the corpus, #36 is held, KOD-39/40/41 are backlog,
+and the ZK simulator checker is not wired into `attack`. The other three
+original rows have left the false-`HOLDS` class without becoming `ATTACK`:
+`blinding_inv.mb` agreement is `UNKNOWN` because the agreement coverage gate
+names a reflection the delivery menu cannot move a captured value onto;
+`or_proof.mb` soundness is `UNKNOWN` because the strict two-session check
+requires a second accepting transcript that the current rewind model does not
+produce, and its single-secret goal is false by hand (the known class (c)
+soundness-gap case, not expressible in ProVerif's Dolev-Yao /
 knowledge-extraction model). Rows 1-4 are kept below as the record of what the
 cross-check found and what fixed them as well as their current verdicts.
 
@@ -50,7 +57,7 @@ No Milkybar false ATTACK was found. In this 31-file manifest 10 rows are
 eight soundness rows (`chaum_pedersen`, `okamoto`, `or_proof`, `replay_fiat_shamir`,
 `schnorr_fiat_shamir`, `schnorr_interactive` and the two goals protocols). They
 are recorded engine `UNKNOWN` gaps against ground truth, not drift. The full
-57-file corpus has 15 mismatches on this tree (0 P0 false `HOLDS`, 0 false
+57-file corpus has 15 mismatches at `fbf78a33` (0 P0 false `HOLDS`, 0 false
 `ATTACK`); every row and reason is in `examples/corpus/RESULTS.md`.
 
 ## Method and tools
@@ -89,14 +96,14 @@ are recorded engine `UNKNOWN` gaps against ground truth, not drift. The full
   changes to the script/workflow), and nightly. ProVerif 2.05 is built from the
   official INRIA tarball with a pinned SHA-256 and cached; the workflow writes
   the full report to the step summary.
-- **Milkybar** verdicts in the table below were re-run live at `3f9f2cb5` with
+- **Milkybar** verdicts in the table below were re-run live at `fbf78a33` with
   the release build (`target/release/milkybar`). Ground truth comes from
-  `examples/corpus/RESULTS.md` and `examples/goals/expected.txt`; the current
-  R0 acceptance block and UNKNOWN rows are in `examples/corpus/RESULTS.md`.
+  `examples/corpus/RESULTS.md` and `examples/goals/expected.txt`; the R0
+  acceptance block and UNKNOWN rows are in `examples/corpus/RESULTS.md`.
 - **Coverage:** 75 Milkybar goals across 31 protocol files; 69 rows have a
   faithful, faithful-destructor, or soundness-proxy ProVerif query and ProVerif
   agrees with ground truth on all 69; 6 rows are marked modelling gaps and are
-  not counted as ProVerif verdicts. Nine Milkybar verdicts differ from ground
+  not counted as ProVerif verdicts. Ten Milkybar verdicts differ from ground
   truth (the recorded `Milkybar≠GT` rows).
 
 ## Full results table
@@ -196,7 +203,8 @@ KOD-33 soundness gate (#26) fixed 1. The live Milkybar engine now reports
 here as the diagnosis record. Items 3, 4 and 6 remain mismatches against ground
 truth as `UNKNOWN` engine gaps: 3 and 4 through the agreement coverage gate, and
 6 through the strict two-session soundness check. At `3f9f2cb5`, item 3
-(`commit_reveal`) was still a P0 false `HOLDS`; on this tree the gate closes it.
+(`commit_reveal`) was still a P0 false `HOLDS`; at `fbf78a33` the hash-tag
+coverage gate reports it `UNKNOWN` against unchanged `ATTACK` ground truth.
 
 1. **weak_fiat_shamir.mb — soundness (fixed by KOD-33, #26).** Milkybar's
    soundness procedure used to only rewind the given honest `Prover` role with
@@ -353,19 +361,22 @@ knowledge soundness.
 - **Engine bugs reported, not fixed by the cross-check.** This cross-check did
   not edit `crates/milkybar-core/src/{attack.rs,analyzer.rs,zk.rs}`. PR #17
   addressed the coordinated-substitution/replay misses behind the former
-  `elgamal_exchange` and `reflection_symmetric` P0s, and #30/#42/#46/#48
-  addressed generator identity, closure fail-closed, agreement coverage and the
-  strict soundness facts. At `3f9f2cb5` the remaining P0 false `HOLDS` in the
-  full corpus were `commit_reveal` (manifest) plus
-  `reflection_tag_confirmation` and `key_confusion_unknown_key_share` (outside
-  the manifest); `blinding_inv` and `or_proof` soundness were `UNKNOWN`
-  mismatches, not false `HOLDS`. On this tree the agreement coverage gate also
+  `elgamal_exchange` and `reflection_symmetric` P0s, and #30/#42/#46/#48/#55
+  addressed generator identity, closure fail-closed, agreement coverage, the
+  strict soundness facts and the agreement hash-tag gaps. At `3f9f2cb5` the
+  remaining P0 false `HOLDS` in the full corpus were `commit_reveal` (manifest)
+  plus `reflection_tag_confirmation` and `key_confusion_unknown_key_share`
+  (outside the manifest); `blinding_inv` and `or_proof` soundness were `UNKNOWN`
+  mismatches, not false `HOLDS`. At `fbf78a33` the agreement coverage gate also
   covers the hash-tag gaps, so `commit_reveal`, `reflection_tag_confirmation`
-  and `key_confusion_unknown_key_share` report `UNKNOWN` and 0 P0 false `HOLDS`
-  remain. Existing RESULTS.md/ADJUDICATION_LOG.md also record generator aliasing
-  and the abort-before-delivery defect in `attack.rs`. The ProVerif models
-  deliberately test the intended independent-generator and algebraic-group
-  semantics.
+  and `key_confusion_unknown_key_share` report `UNKNOWN`; the recorded 57-file
+  corpus has 0 P0 false `HOLDS` and 15 conservative `UNKNOWN`/mismatch rows,
+  and R0 is accepted on the bounded corpus, with advisories (including
+  `ProverInvHidesForgery` still reporting `HOLDS` outside the corpus). That is
+  a bounded corpus result, not absence of false `HOLDS` elsewhere. Existing
+  RESULTS.md/ADJUDICATION_LOG.md also record generator aliasing and the
+  abort-before-delivery defect in `attack.rs`. The ProVerif models deliberately
+  test the intended independent-generator and algebraic-group semantics.
 
 ## Reproduction artifacts
 
