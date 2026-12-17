@@ -59,8 +59,8 @@ use milkybar_vm::{Profile, U256, VerifiedArtifact};
 
 pub use error::{LowerError, LowerErrorKind};
 
-/// One lowered source function. VM indices count source functions first, in
-/// source order, then the synthetic entry wrapper.
+/// One function in the VM table: a lowered source function, or the synthetic
+/// entry wrapper. `vm_index` is the function's position in that table.
 #[derive(Clone, Debug)]
 pub struct LoweredFunction {
     pub name: String,
@@ -68,6 +68,7 @@ pub struct LoweredFunction {
     pub nargs: u16,
     pub nrets: u16,
     pub span: Span,
+    pub is_wrapper: bool,
 }
 
 /// A compiler-assigned `assert` rejection tag.
@@ -101,11 +102,14 @@ pub struct Lowered {
     pub entry: usize,
     /// VM function index of the selected source function.
     pub source_entry: usize,
-    /// Lowered source functions in VM table order.
+    /// Every function in the VM table, in table order: lowered source
+    /// functions first, then the synthetic entry wrapper (`is_wrapper`).
     pub functions: Vec<LoweredFunction>,
     /// `assert` tags in deterministic assignment order.
     pub rejection_tags: Vec<RejectTag>,
-    /// Statement-granular bytecode-to-source map for the lowered functions.
+    /// Statement-granular bytecode-to-source map. `SourcePos::function` is a
+    /// valid index into [`Lowered::functions`], including the synthetic
+    /// wrapper's entry.
     pub source_map: Vec<SourcePos>,
 }
 

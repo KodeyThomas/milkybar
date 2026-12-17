@@ -58,11 +58,19 @@ fn lowering_is_deterministic() {
 fn wrapper_is_the_zero_result_entry() {
     let program = compile_ok(SOURCE);
     let lowered = lower_ok(&program, "entry");
-    assert_eq!(lowered.entry, lowered.functions.len());
+    let wrapper = lowered.functions.last().expect("the wrapper is listed");
+    assert_eq!(lowered.entry, wrapper.vm_index);
+    assert!(wrapper.is_wrapper);
+    assert_eq!(wrapper.nrets, 0);
     assert_eq!(lowered.artifact.funcs()[lowered.entry].nrets, 0);
     assert_eq!(lowered.artifact.funcs()[lowered.source_entry].nrets, 1);
     assert_eq!(lowered.function("entry").unwrap().nrets, 1);
     assert_eq!(lowered.function("step").unwrap().nargs, 1);
+    assert!(
+        lowered.functions[..lowered.functions.len() - 1]
+            .iter()
+            .all(|func| !func.is_wrapper)
+    );
 }
 
 #[test]
@@ -79,6 +87,16 @@ fn source_map_entries_are_sorted_and_inside_their_regions() {
         );
     }
     for pos in &lowered.source_map {
+        assert!(
+            pos.function < lowered.functions.len(),
+            "source-map function {} is not in the function list",
+            pos.function
+        );
+        assert_eq!(
+            lowered.functions[pos.function].vm_index, pos.function,
+            "function list and VM table disagree at index {}",
+            pos.function
+        );
         let func = &lowered.artifact.funcs()[pos.function];
         assert!(
             pos.pc >= func.entry_pc,
@@ -128,7 +146,7 @@ fn exposed_bytes_are_the_verified_artifact() {
 }
 
 #[test]
-fn functions_are_in_source_order() {
+fn functions_cover_the_vm_table_in_order() {
     let program = compile_ok(SOURCE);
     let lowered = lower_ok(&program, "entry");
     let names: Vec<&str> = lowered
@@ -136,8 +154,11 @@ fn functions_are_in_source_order() {
         .iter()
         .map(|func| func.name.as_str())
         .collect();
-    assert_eq!(names, ["step", "entry"]);
+    assert_eq!(names, ["step", "entry", "<entry>"]);
+    assert_eq!(lowered.functions.len(), lowered.entry + 1);
+    assert!(lowered.functions[lowered.entry].is_wrapper);
     for (index, func) in lowered.functions.iter().enumerate() {
         assert_eq!(func.vm_index, index);
+        assert_eq!(func.is_wrapper, index == lowered.entry);
     }
 }

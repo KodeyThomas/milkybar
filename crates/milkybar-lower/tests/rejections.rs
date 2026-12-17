@@ -158,9 +158,50 @@ test "aggregate test" {
 "#;
     let program = compile_ok(source);
     let lowered = lower_program(&program, "good", &profile()).expect("good is in the slice");
-    assert_eq!(lowered.functions.len(), 1);
-    assert_eq!(lowered.functions[0].name, "good");
+    let source_functions: Vec<&str> = lowered
+        .functions
+        .iter()
+        .filter(|func| !func.is_wrapper)
+        .map(|func| func.name.as_str())
+        .collect();
+    assert_eq!(source_functions, ["good"]);
+    assert!(lowered.functions.last().expect("wrapper").is_wrapper);
     assert!(lowered.function("bad").is_none());
+}
+
+#[test]
+fn unit_call_in_operand_position_is_rejected_before_emission() {
+    let source = "fn g() -> () { return; }\nfn f() -> bool { return g() == g(); }";
+    let program = compile_ok(source);
+    let errors = match lower_program(&program, "f", &profile()) {
+        Ok(lowered) => panic!("expected a rejection, got {lowered:?}"),
+        Err(errors) => errors,
+    };
+    assert_eq!(
+        errors.len(),
+        2,
+        "both operand-position calls must be diagnosed: {errors:?}"
+    );
+    let expr_start = source.find("g() == g()").expect("the equality expression");
+    let expr_end = expr_start + "g() == g()".len();
+    for error in &errors {
+        assert!(matches!(
+            error.kind,
+            LowerErrorKind::UnsupportedExpression("unit-valued call in operand position")
+        ));
+        assert!(error.span.end > error.span.start, "span must not be empty");
+        assert!(
+            error.span.start >= expr_start && error.span.end <= expr_end,
+            "diagnostic span {:?} must be inside the equality expression",
+            error.span
+        );
+        assert!(
+            !matches!(error.kind, LowerErrorKind::Verification(_)),
+            "the rejection must happen before emission"
+        );
+    }
+    let starts: Vec<usize> = errors.iter().map(|error| error.span.start).collect();
+    assert_eq!(starts, [expr_start, expr_start + "g() == ".len()]);
 }
 
 #[test]

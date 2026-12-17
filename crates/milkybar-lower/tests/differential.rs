@@ -569,6 +569,20 @@ fn guarded(a: u64) -> u64 {
 }
 
 #[test]
+fn unit_call_positions_are_preserved() {
+    let source = r#"
+fn g() -> () { return; }
+fn as_statement() -> u64 { g(); return 1u64; }
+fn as_return() -> () { return g(); }
+"#;
+    let program = compile_ok(source);
+    let lowered = lower_ok(&program, "as_statement");
+    check(&lowered, &program, "as_statement", &[], &[]);
+    let lowered = lower_ok(&program, "as_return");
+    check(&lowered, &program, "as_return", &[], &[]);
+}
+
+#[test]
 fn unit_entry_differential() {
     let source = r#"
 fn run(a: u64) -> () {

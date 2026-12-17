@@ -127,7 +127,7 @@ pub(crate) fn lower(
     source_map.sort_by_key(|pos| (pos.function, pos.pc, pos.span.start));
     source_map.dedup_by(|a, b| a.function == b.function && a.pc == b.pc && a.span == b.span);
 
-    let mut functions = Vec::with_capacity(reachable.len());
+    let mut functions = Vec::with_capacity(reachable.len() + 1);
     for (vm_index, &source_index) in reachable.iter().enumerate() {
         let func = &program.funcs[source_index];
         functions.push(LoweredFunction {
@@ -136,8 +136,17 @@ pub(crate) fn lower(
             nargs: func.params.len() as u16,
             nrets: if func.ret.is_unit() { 0 } else { 1 },
             span: func.span,
+            is_wrapper: false,
         });
     }
+    functions.push(LoweredFunction {
+        name: "<entry>".to_string(),
+        vm_index: wrapper_index,
+        nargs: program.funcs[source_entry_index].params.len() as u16,
+        nrets: 0,
+        span: program.funcs[source_entry_index].span,
+        is_wrapper: true,
+    });
 
     Ok(Lowered {
         bytes,

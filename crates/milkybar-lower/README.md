@@ -24,7 +24,9 @@ exercised end to end before aggregates and the Keccak-256 path are attempted.
 
 Everything else is rejected with a span before any bytecode is emitted:
 `bytes`, arrays, structs, `field`/index/slice/`len`, aggregate literals and
-constants, indexed or field assignment targets, and unit-valued expressions.
+constants, indexed or field assignment targets, and unit-valued expressions
+other than a unit-returning call used as a discarded statement or as the value
+of a unit function's `return`.
 The rule is width-typed: every narrower integer result is masked with `PUSH` +
 `AND`; `u256` is not. Division by zero is left to the VM's total `DIV`/`MOD`
 semantics. `&&`/`||` use `JUMPI` so the right operand is not evaluated when
@@ -41,8 +43,10 @@ function returns a value. The compiler appends a wrapper function: it takes the
 entry function's parameters, calls the source entry, re-raises a `REVERT`
 unchanged, and returns the single scalar result as one 32-byte big-endian word
 (or empty output for `()`). `Lowered::entry` is the wrapper index and
-`Lowered::source_entry` is the source function index. This wrapper is a
-harness convention, not part of the ISA. A caller must supply arguments whose
+`Lowered::source_entry` is the source function index. `Lowered::functions`
+lists every VM function in table order; the wrapper is the final entry with
+`is_wrapper = true`, so every `source_map` function index resolves. This
+wrapper is a harness convention, not part of the ISA. A caller must supply arguments whose
 values already inhabit the declared parameter types; the VM has no typed
 argument check, so passing an out-of-range word for `u8` or `bool` is outside
 this ABI, just as it is outside `call_function`.
@@ -57,10 +61,11 @@ re-emitted by the caller from `RETURNDATA*` bytes, so tags survive any call
 depth. Sticky traps are never converted.
 
 `Lowered::source_map` records statement-granular bytecode `pc` values against
-source spans; `pc` is derived from the function's `entry_pc` plus the
-emitter's offset and is checked to fall inside the function region. Traps with
-an interior `pc` map to the enclosing statement, which is sufficient for this
-slice; expression-granular mapping is future work.
+source spans; `SourcePos::function` indexes `Lowered::functions`, and `pc` is
+derived from the function's `entry_pc` plus the emitter's offset and is
+checked to fall inside the function region. Traps with an interior `pc` map to
+the enclosing statement, which is sufficient for this slice;
+expression-granular mapping is future work.
 
 ## Costs
 
@@ -119,7 +124,8 @@ cargo test -p milkybar-lower
 rejection spans against the reference interpreter over edge and deterministic
 grids: narrow arithmetic and casts, comparisons, short-circuit booleans,
 calls and argument order, assert tags through nested calls, bounded and nested
-loops, unit entries, scalar constants, and `u256`. `tests/rejections.rs`
-covers each unsupported construct and the missing-entry/profile failure
-paths; `tests/artifact.rs` covers determinism, source-map bounds and the
-wrapper's top-entry shape.
+loops, unit entries and unit-call positions, scalar constants, and `u256`.
+`tests/rejections.rs` covers each unsupported construct, unit-valued calls in
+operand position, the missing entry and the profile failure path;
+`tests/artifact.rs` covers determinism, the function-list coverage of the VM
+table, source-map bounds and the wrapper's top-entry shape.

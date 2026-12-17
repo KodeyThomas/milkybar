@@ -12,6 +12,16 @@ use milkybar_lang::types::Type;
 
 use crate::error::{LowerError, LowerErrorKind};
 
+/// Where an expression sits. A unit-valued call produces no operand word, so
+/// it is only legal as a discarded statement or as the value of a unit
+/// function's `return`; every other position is rejected before emission.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ExprPosition {
+    Operand,
+    Statement,
+    UnitReturn,
+}
+
 pub(crate) fn reachable_functions(
     program: &ir::Program,
     entry: &str,
@@ -38,7 +48,7 @@ pub(crate) fn reachable_functions(
         check_signature(func, &mut errors);
 
         let mut calls = Vec::new();
-        check_block(program, &func.body, &mut calls, &mut errors);
+        check_block(program, &func.ret, &func.body, &mut calls, &mut errors);
         for (name, span) in calls {
             match by_name.get(name.as_str()) {
                 Some(&target) => queue.push(target),
@@ -94,17 +104,19 @@ fn check_signature(func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
 
 fn check_block(
     program: &ir::Program,
+    ret_ty: &Type,
     block: &ir::Block,
     calls: &mut Vec<(String, Span)>,
     errors: &mut Vec<LowerError>,
 ) {
     for stmt in &block.stmts {
-        check_stmt(program, stmt, calls, errors);
+        check_stmt(program, ret_ty, stmt, calls, errors);
     }
 }
 
 fn check_stmt(
     program: &ir::Program,
+    ret_ty: &Type,
     stmt: &Stmt,
     calls: &mut Vec<(String, Span)>,
     errors: &mut Vec<LowerError>,
@@ -122,21 +134,23 @@ fn check_stmt(
                     },
                 });
             }
-            check_expr(program, value, calls, errors);
+            check_expr(program, value, ExprPosition::Operand, calls, errors);
         }
         Stmt::Assign { place, value, span } => {
             check_place(program, place, *span, calls, errors);
-            check_expr(program, value, calls, errors);
+            check_expr(program, value, ExprPosition::Operand, calls, errors);
         }
-        Stmt::Call(expr) => check_expr(program, expr, calls, errors),
-        Stmt::Block(block) => check_block(program, block, calls, errors),
+        Stmt::Call(expr) => {
+            check_expr(program, expr, ExprPosition::Statement, calls, errors);
+        }
+        Stmt::Block(block) => check_block(program, ret_ty, block, calls, errors),
         Stmt::If {
             cond, then, els, ..
         } => {
-            check_expr(program, cond, calls, errors);
-            check_block(program, then, calls, errors);
+            check_expr(program, cond, ExprPosition::Operand, calls, errors);
+            check_block(program, ret_ty, then, calls, errors);
             if let Some(els) = els {
-                check_stmt(program, els, calls, errors);
+                check_stmt(program, ret_ty, els, calls, errors);
             }
         }
         Stmt::For {
@@ -156,16 +170,23 @@ fn check_stmt(
                     },
                 });
             }
-            check_expr(program, start, calls, errors);
-            check_expr(program, end, calls, errors);
-            check_block(program, body, calls, errors);
+            check_expr(program, start, ExprPosition::Operand, calls, errors);
+            check_expr(program, end, ExprPosition::Operand, calls, errors);
+            check_block(program, ret_ty, body, calls, errors);
         }
         Stmt::Return { value, .. } => {
             if let Some(value) = value {
-                check_expr(program, value, calls, errors);
+                let position = if ret_ty.is_unit() {
+                    ExprPosition::UnitReturn
+                } else {
+                    ExprPosition::Operand
+                };
+                check_expr(program, value, position, calls, errors);
             }
         }
-        Stmt::Assert { cond, .. } => check_expr(program, cond, calls, errors),
+        Stmt::Assert { cond, .. } => {
+            check_expr(program, cond, ExprPosition::Operand, calls, errors);
+        }
     }
 }
 
@@ -184,7 +205,7 @@ fn check_place(
                 kind: LowerErrorKind::UnsupportedPlace("indexed place"),
             });
             check_place(program, base, fallback, calls, errors);
-            check_expr(program, index, calls, errors);
+            check_expr(program, index, ExprPosition::Operand, calls, errors);
         }
         Place::Field { base, .. } => {
             errors.push(LowerError {
@@ -199,6 +220,7 @@ fn check_place(
 fn check_expr(
     program: &ir::Program,
     expr: &Expr,
+    position: ExprPosition,
     calls: &mut Vec<(String, Span)>,
     errors: &mut Vec<LowerError>,
 ) {
@@ -264,7 +286,7 @@ fn check_expr(
                     },
                 });
             }
-            check_expr(program, operand, calls, errors);
+            check_expr(program, operand, ExprPosition::Operand, calls, errors);
         }
         Expr::Binary {
             lhs, rhs, ty, span, ..
@@ -278,8 +300,8 @@ fn check_expr(
                     },
                 });
             }
-            check_expr(program, lhs, calls, errors);
-            check_expr(program, rhs, calls, errors);
+            check_expr(program, lhs, ExprPosition::Operand, calls, errors);
+            check_expr(program, rhs, ExprPosition::Operand, calls, errors);
         }
         Expr::Call {
             name,
@@ -296,8 +318,16 @@ fn check_expr(
                     },
                 });
             }
+            if ret.is_unit() && position == ExprPosition::Operand {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedExpression(
+                        "unit-valued call in operand position",
+                    ),
+                });
+            }
             for arg in args {
-                check_expr(program, arg, calls, errors);
+                check_expr(program, arg, ExprPosition::Operand, calls, errors);
             }
             calls.push((name.clone(), *span));
         }
@@ -313,7 +343,7 @@ fn check_expr(
                     },
                 });
             }
-            check_expr(program, value, calls, errors);
+            check_expr(program, value, ExprPosition::Operand, calls, errors);
         }
         Expr::Field { span, .. } => errors.push(LowerError {
             span: *span,
