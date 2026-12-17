@@ -131,8 +131,9 @@ pub fn finalize_reports(reports: &mut [SuiteReport], vectors_dir: &Path) {
     }
 }
 
-/// SHA-256 over the manifest bytes, then over every suite's identity and
-/// content hash: the single `suites_sha256` recorded in the result.
+/// SHA-256 over the manifest bytes, then over every suite's identity, content
+/// hash, counts, declared policy and fixed seed: the single `suites_sha256`
+/// recorded in the result.
 pub fn suites_sha256(manifest_sha256: &str, reports: &[SuiteReport]) -> String {
     let mut sorted: Vec<&SuiteReport> = reports.iter().collect();
     sorted.sort_by_key(|report| report.name);
@@ -150,6 +151,13 @@ pub fn suites_sha256(manifest_sha256: &str, reports: &[SuiteReport]) -> String {
         hasher.update(report.checks.to_string().as_bytes());
         hasher.update(b"\0");
         hasher.update(report.mismatches.to_string().as_bytes());
+        hasher.update(b"\0");
+        hasher.update(report.policy.unwrap_or("none").as_bytes());
+        hasher.update(b"\0");
+        match report.seed {
+            Some(seed) => hasher.update(format!("0x{seed:016x}").as_bytes()),
+            None => hasher.update(b"none"),
+        }
         hasher.update(b"\n");
     }
     hex::encode(hasher.finalize())
