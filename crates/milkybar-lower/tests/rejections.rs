@@ -2,7 +2,9 @@
 
 use milkybar_lang::ir::Program;
 use milkybar_lang::{Type, compile};
-use milkybar_lower::{LowerError, LowerErrorKind, lower_program};
+use milkybar_lower::{
+    EntryShape, LowerError, LowerErrorKind, lower_program, lower_program_with_shape,
+};
 use milkybar_vm::Profile;
 
 fn profile() -> Profile {
@@ -50,7 +52,9 @@ fn has_expression(errors: &[LowerError], what: &str) -> bool {
 
 #[test]
 fn array_parameter_is_rejected() {
-    let errors = reject("fn f(a: [u8; 4]) -> u8 { return a[0]; }", "f");
+    let source = "fn g(a: [u8; 4]) -> u8 { return a[0]; }
+fn f() -> u8 { return g([1u8, 2u8, 3u8, 4u8]); }";
+    let errors = reject(source, "f");
     assert!(has_type(&errors, "parameter type"));
     assert!(errors.iter().any(|error| {
         matches!(
@@ -65,6 +69,19 @@ fn array_parameter_is_rejected() {
         !has_expression(&errors, "array or bytes index"),
         "indexing a supported array is no longer itself a rejection: {errors:?}"
     );
+    let g_start = source.find("fn g").expect("callee");
+    let g_end = source.find("\nfn f").expect("callee end");
+    assert!(errors.iter().any(|error| {
+        error.span.start >= g_start
+            && error.span.end <= g_end
+            && matches!(
+                error.kind,
+                LowerErrorKind::UnsupportedType {
+                    what: "parameter type",
+                    ..
+                }
+            )
+    }));
 }
 
 #[test]
@@ -117,12 +134,27 @@ fn array_of_structs_local_is_rejected() {
 
 #[test]
 fn array_return_type_is_rejected() {
-    let errors = reject("fn f() -> [u8; 2] { return [1u8, 2u8]; }", "f");
+    let source = "fn g() -> [u8; 2] { return [1u8, 2u8]; }
+fn f() -> u8 { let a = g(); return a[0]; }";
+    let errors = reject(source, "f");
     assert!(has_type(&errors, "return type"));
     assert!(
         !has_expression(&errors, "aggregate value in scalar position"),
-        "an array return is an ABI rejection, not a scalar-position one: {errors:?}"
+        "an internal aggregate return is an ABI rejection, not a scalar-position one: {errors:?}"
     );
+    let g_start = source.find("fn g").expect("callee");
+    let g_end = source.find("\nfn f").expect("callee end");
+    assert!(errors.iter().any(|error| {
+        error.span.start >= g_start
+            && error.span.end <= g_end
+            && matches!(
+                error.kind,
+                LowerErrorKind::UnsupportedType {
+                    what: "return type",
+                    ..
+                }
+            )
+    }));
 }
 
 #[test]
@@ -213,15 +245,36 @@ fn struct_parameter_and_field_are_rejected() {
 fn bytes_and_len_are_rejected() {
     let errors = reject("fn f() -> u64 { let b = b\"ab\"; return len(b); }", "f");
     assert!(has_type(&errors, "local type"));
-    assert!(has_expression(&errors, "bytes literal"));
-    assert!(has_expression(&errors, "len"));
+    assert!(
+        !has_expression(&errors, "bytes literal"),
+        "bytes literals are in the entry-ABI slice now; only the local binding is rejected: {errors:?}"
+    );
+    assert!(
+        !has_expression(&errors, "len"),
+        "len(bytes) is supported in the entry-ABI slice: {errors:?}"
+    );
 }
 
 #[test]
 fn bytes_return_and_slice_are_rejected() {
-    let errors = reject("fn f() -> bytes { return b\"abc\"[0..1]; }", "f");
-    assert!(has_type(&errors, "return type"));
+    let program = compile_ok("fn f() -> bytes { return b\"abc\"[0..1]; }");
+    let shape = EntryShape::new().with_bytes_result(1);
+    let errors = match lower_program_with_shape(&program, "f", &profile(), &shape) {
+        Ok(lowered) => panic!("expected a rejection, got {lowered:?}"),
+        Err(errors) => errors,
+    };
     assert!(has_expression(&errors, "bytes slice"));
+    assert!(
+        !has_type(&errors, "return type"),
+        "bytes entry results are supported with a shape capacity: {errors:?}"
+    );
+    let default_errors = reject("fn f() -> bytes { return b\"abc\"[0..1]; }", "f");
+    assert!(
+        default_errors
+            .iter()
+            .any(|error| matches!(error.kind, LowerErrorKind::MissingEntryCapacity(_)))
+    );
+    assert!(has_expression(&default_errors, "bytes slice"));
 }
 
 #[test]
