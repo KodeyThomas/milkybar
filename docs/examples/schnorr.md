@@ -126,7 +126,7 @@ protocol SchnorrFS
       soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript
 ```
 
-Secrecy holds within the printed 1-session, active, 16-configuration exhaustive bounds, and the rewind extractor programs `hash_scalar` as a fresh challenge in the second transcript and recovers `x` from `{s, s}`. Because there is no verifier role randomness and only one session, agreement is not a goal here; with two sessions the same proof can be replayed — see the next example.
+Secrecy holds within the printed 1-session, active, 16-configuration exhaustive bounds. Soundness is `UNKNOWN`: the rewind extractor would recover `x` from `{s, s}` with `hash_scalar` programmed as a fresh challenge in the second transcript, but the second session is not accepted by the verifier, so the rewind facts are not established and the goal does not reach `HOLDS`. Because there is no verifier role randomness and only one session, agreement is not a goal here; with two sessions the same proof can be replayed — see the next example.
 
 ## Replayable Fiat-Shamir
 
