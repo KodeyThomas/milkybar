@@ -386,7 +386,7 @@ pub fn run_keccak_opt_bench(out_dir: &Path, reps: usize, target_ms: u64) -> Resu
                 return Err(format!("{} differential: {detail}", r.variant.label));
             }
             checks.push(format!(
-                "random_and_edge_differential_matches_native,{},{},{},true,cases=20",
+                "random_and_edge_differential_matches_native,{},{},{},true,cases=10",
                 csv_field(&build),
                 r.variant.label,
                 r.variant.workload.name()

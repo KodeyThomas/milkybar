@@ -27,15 +27,15 @@ out = [
     "steps_per_unit,gas_per_unit,note"
 ]
 notes = {r["variant"]: r["note"] for r in rows}
-steps = {r["variant"]: (r["steps_per_unit"], r["gas_per_unit"]) for r in rows}
+steps = {(r["variant"], r["workload"]): (r["steps_per_unit"], r["gas_per_unit"]) for r in rows}
 for key in sorted(groups):
     build, variant, tier, workload, unit = key
     v = sorted(groups[key])
-    st, gas = steps[variant]
+    st, gas = steps[(variant, workload)]
     out.append(
         f"{build},{variant},{tier},{workload},{unit},{len(v)},{v[0]:.1f},"
-        f"{statistics.median(v):.1f},{v[-1]:.1f},{1e6/v[0]:.0f},{1e6/statistics.median(v):.0f},"
-        f"{1e6/v[-1]:.0f},{st},{gas},\"{notes[variant]}\""
+        f"{statistics.median(v):.1f},{v[-1]:.1f},{1e9/v[0]:.0f},{1e9/statistics.median(v):.0f},"
+        f"{1e9/v[-1]:.0f},{st},{gas},\"{notes[variant]}\""
     )
 open(os.path.join(RESULTS, "keccak_opt_campaigns.csv"), "w").write("\n".join(out) + "\n")
 print(f"wrote {len(out)-1} campaign rows")
