@@ -9,9 +9,9 @@ Milkybar is a statically typed, security-explicit DSL for specifying, statically
 
 ## Execution Model on `main` (v1)
 
-This version of the language runs in native Rust. Values are `Scalar`, `Point`, `Bytes`, `Bool` and hash-tag `String`; `Scalar` and `Point` are Ristretto255 values from `curve25519-dalek`, `hash` and `hash_scalar` are fixed SHA-256 constructions over the `"milkybar-v1"` encoding, and `random` uses the operating system RNG. `Ristretto255` is the only accepted group name and every `group` declaration aliases its basepoint.
+This version of the language runs in native Rust. Values are `Scalar`, `Point`, `Bytes`, `Bool` and hash-tag `String`; `Scalar` and `Point` are Ristretto255 values from `curve25519-dalek`, `hash` and `hash_scalar` are fixed SHA-256 constructions over the `"milkybar-v1"` encoding, and `random` uses the operating system RNG. `Ristretto255` is the only accepted group name. The first `group` declaration binds the Ristretto255 basepoint and each further declaration binds an independent generator derived from its declaration by hash-to-group, with its discrete log unknown.
 
-`fn` helper macros expand to the existing expression language before analysis; they add no types, loops, byte operations or primitive definitions. There is no compiled VM, gas accounting, implementation tier, user-defined primitive or model declaration on `main`. `HOLDS` on `main` is evidence about this fixed built-in model only. The north-star design (`design/north-star-user-defined-curves-and-slh-dsa.md`) and VM ISA specification (`design/vm-isa-spec.md`) describe future compiled and model-relative behaviour; they are not part of v1 semantics.
+`fn` helper macros expand to the existing expression language before analysis; they add no types, loops, byte operations or primitive definitions. The v1 protocol pipeline uses none of the implementation-tier crates (`milkybar-lang`, `milkybar-vm`, `milkybar-lower`), and there is no gas accounting, user-defined primitive or model declaration in protocol checking. `HOLDS` on `main` is evidence about this fixed built-in model only. The north-star design (`design/north-star-user-defined-curves-and-slh-dsa.md`) and VM ISA specification (`design/vm-isa-spec.md`) describe future compiled and model-relative behaviour; they are not part of v1 semantics.
 
 ## Core Grammar (v1)
 
@@ -151,7 +151,7 @@ goal never { s == s };
 | `secrecy R.v` | The attacker cannot derive `R`'s value `v` — checked for the role-level binding and for the value in every session. |
 | `secrecy R.v forward` | Same, but the attacker additionally starts out knowing **every role-level binding of every role** (all `secret`, `nonce`, `public` and `let` values declared directly in a `role` block). Values computed inside steps remain unknown. This asks whether the session value survives exposure of all role-scope state. |
 | `agreement V accepts with P on {a, b, ...}` | Every session in which `V` accepts has a `P` session that ran with the same concrete values for all listed variables. Injective by default: distinct accepting `V` sessions must match distinct `P` sessions. `non_injective` requires only that some match exists. Decided by the strategy menu plus the best-effort derivation search; `HOLDS` means neither found a counterexample within the printed bounds. |
-| `soundness V accepts => knows P.x` | A rewinding extractor recovers `P.x` from two accepting transcripts that share `P`'s nonces but differ in the challenge `P` received, confirmed against the concrete values. `UNKNOWN` if the honest session is not accepted or the extractor's closure was cut. |
+| `soundness V accepts => knows P.x` | A structural gate first requires `verify` to constrain the proof and any shipped Fiat-Shamir challenge to bind the commitment and, unless the verifier holds it, the statement; a weak challenge or vacuous verifier yields `ATTACK` or `UNKNOWN`, never `HOLDS`. On the gate-pass path a rewinding extractor requires both sessions to be accepted by the verifier, two different challenges and the response's nonce replayed by session 1, then recovers `P.x` confirmed against the concrete values. Any missing fact is `UNKNOWN`; the current rewind model does not accept its second session, so gate-pass soundness goals report `UNKNOWN`. |
 | `zero_knowledge R.v` | Parsed; the verdict is `UNSUPPORTED`. |
 | `never { expr }` | Parsed; the verdict is `UNSUPPORTED`. |
 
@@ -171,10 +171,12 @@ Normative rules:
 
 Every run is executed twice at once: **symbolically** (polynomials over fresh
 atoms) and **concretely** (real Ristretto255 scalars and points). Scalars are
-polynomials in the atoms; points are polynomials times one basepoint; hashes and
-inverses are opaque atoms, except that a hash becomes recomputable once all of its
-arguments are derivable. Every `group` declaration aliases the same Ristretto255
-basepoint (see [Values and Primitives](#values-and-primitives)).
+polynomials in the atoms; points are polynomials over the declared generator
+atoms, with each `group` declaration holding its own symbolic and concrete
+generator identity (the first is the Ristretto255 basepoint and further ones are
+independent derived points); hashes and inverses are opaque atoms, except that a
+hash becomes recomputable once all of its arguments are derivable (see
+[Values and Primitives](#values-and-primitives)).
 
 **Knowledge for secrecy.** The attacker knows:
 
@@ -215,17 +217,24 @@ Injective agreement is a bipartite-matching question (an augmenting-path check);
 **derivation search** tries to solve the verifier's acceptance condition for
 messages the attacker can build, and replays each candidate concretely.
 
-**Soundness** is a single deterministic rewind, not part of the strategy search:
-two sessions run, the second reuses the prover's `random(...)` draws from the
-first and programmes the random oracle for it, and every message delivered *to*
-the prover in the second session is attacker-chosen. If the witness is derivable
-from the resulting two transcripts and confirmed against the concrete values, the
-goal `HOLDS` (an extractor exists); if it is not derivable and no closure bound
-cut the search, the goal is `ATTACK` (no extractor). If the honest first session is
-not accepted by the verifier, or the extractor's closure or concrete confirmation
-was cut or failed, the goal is `UNKNOWN`. Soundness always runs two sessions: it
-is unaffected by `--budget` and by `sessions`, but uses its own per-goal work
-slice.
+**Soundness** is a structural gate followed by a single deterministic rewind, not
+part of the strategy search. The gate requires the verifier's `verify` block to
+constrain the proof and any shipped Fiat-Shamir `hash_scalar` challenge to bind
+the commitment and, unless the verifier holds it through `knows`, the statement.
+A failed gate searches for a forger: a concretely confirmed forgery is `ATTACK`,
+otherwise the goal is `UNKNOWN`, never `HOLDS`. On the gate-pass path two
+sessions run, the second reuses the prover's `random(...)` draws from the first
+and programmes the random oracle for it, and every message delivered *to* the
+prover in the second session is attacker-chosen. Before reporting `HOLDS` the
+extractor requires three facts of that run: both sessions are accepted by the
+verifier, the two challenges differ, and the response's nonce is the one the
+second session replayed. Any missing fact is `UNKNOWN`. When the facts hold, a
+witness derivable from the two transcripts and confirmed against concrete values
+is `HOLDS`; a witness that is not derivable and not cut by a closure bound would
+be `ATTACK`. The current rewind model does not accept its second session, so
+gate-pass soundness goals report `UNKNOWN` today. Soundness always runs two
+sessions: it is unaffected by `--budget` and by `sessions`, but uses its own
+per-goal work slice.
 
 **Vacuous verdicts.** A goal whose subject is compromised cannot be decided:
 `secrecy R.v` when `R` is corrupted, `agreement` when either role is corrupted,
@@ -302,8 +311,7 @@ hold; otherwise the goal gets the note
 `derivation search not applied for `<goal>`: <reason>` and the menu verdict stands.
 
 - The protocol declares at most one `group` (multi-generator protocols are out of
-  fragment: the symbolic model has a single basepoint and cannot distinguish the
-  generators).
+  fragment: the derivation search's linear span assumes a single basepoint).
 - The threat model is active (`network passive` is out), with no `corrupt` and no
   `leak`.
 - Exactly one role has a `verify` block, it is the goal's verifier, and there is
@@ -439,10 +447,12 @@ source line. Any failed check means exit 1.
 - **`hash_scalar`** hashes twice (separator bytes `1` and `2`) into a 64-byte wide
   value reduced modulo the group order.
 - **Ristretto255** is the only group in the v1 allowlist: `milkybar check` rejects
-  any other curve name and the runtime refuses to execute it. Every `group X =
-  Ristretto255;` declaration binds `X` to the same basepoint — declaring a second
-  group does not create an independent generator, and protocols declaring more
-  than one `group` are excluded from the best-effort attacker passes.
+  any other curve name and the runtime refuses to execute it. The first `group X
+  = Ristretto255;` declaration binds the Ristretto255 basepoint; each further
+  declaration binds an independent point derived from its declaration by
+  hash-to-group, so `G != H` holds concretely and symbolically. Protocols
+  declaring more than one `group` are still excluded from the best-effort
+  derived attacker passes.
 
 ## Commands and Exit Codes
 
@@ -502,20 +512,24 @@ bounds what a result means:
   polynomials over `+ - *`, no hashes/inverses/`Bytes`/`Str`/`Bool`/step asserts).
   Out-of-fragment goals get an applicability note and keep the menu verdict; a
   cut gets a note and keeps the menu verdict; a miss is never evidence of absence.
-- **Multiple generators are not modelled faithfully.** Every `group` declaration
-  aliases the same Ristretto255 basepoint, so protocols that declare more than one
-  `group` cannot have their generators distinguished. The derivation search and
-  the secrecy constant-delivery pass decline them with a note; the strategy menu
-  still runs and its verdict stands.
+- **Multi-generator derived passes are declined.** Each `group` declaration has
+  its own generator identity (the first is the Ristretto255 basepoint, further
+  ones are independent derived points), so `G != H` holds in runs and the menu.
+  The derivation search (whose linear span assumes a single basepoint) and the
+  secrecy constant-delivery pass still decline protocols that declare more than
+  one `group`, with a note; the strategy menu still runs and its verdict stands.
 - **Secrecy constant deliveries are fixed constants.** The pass tries the fixed
   constant set one slot at a time, on single-generator active protocols, and stops
   at `min(--budget, 512)` deliveries; it is not a general search over attacker
   terms for secrecy.
-- **Soundness is rewind-only.** The extractor checks only that the honest first
-  session is accepted by the verifier; it does not check that the second session
-  is accepted or that `verify` actually constrains a cheating prover. A vacuous
-  `verify { assert true; }`, a constant challenge or a hash-dependent challenge
-  can therefore report `HOLDS`, and OR-proofs cannot be expressed.
+- **Soundness gates the extractor, then requires three rewind facts.** A weak
+  challenge or vacuous verifier is `ATTACK` (or `UNKNOWN` when no forger can be
+  built), never `HOLDS`. On the gate-pass path, both sessions must be accepted by
+  the verifier, the challenges must differ and the response's nonce must be the
+  one session 1 replayed; any missing fact is `UNKNOWN`. The current rewind model
+  does not accept its second session, so gate-pass soundness goals report
+  `UNKNOWN` today. The extractor also does not quantify over alternative prover
+  strategies, so OR-proofs' disjunctive soundness cannot be expressed.
 - **`leak ... after step S`** ignores `S`; the leak is global.
 - **Sessions run in sequence.** Interleaving inside a session is not modelled, and
   `Replay(j)` can only copy the same slot from an earlier session.
@@ -531,6 +545,6 @@ bounds what a result means:
   north-star and VM ISA designs under `design/` are future direction.
 - **Derived terms decline multi-generator protocols.** On a protocol that
   declares more than one `group`, the A1 attacker still runs the strategy menu
-  but skips the secrecy constant-delivery pass and the agreement derivation
-  search, with a note. Generator aliasing is tracked as a known limit, not a
-  faithful model of independent generators.
+  with distinct generators but skips the secrecy constant-delivery pass and the
+  agreement derivation search, with a note. The derivation search's
+  single-generator span remains a known limit.

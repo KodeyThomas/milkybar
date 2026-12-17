@@ -322,7 +322,7 @@ protocol NA {
 }
 EOF
 expect "soundness is UNKNOWN when the honest run is not accepted" 0 "UNKNOWN" "$B" attack "$D/noaccept.mb"
-expect "soundness holds by extraction for schnorr" 1 "rewinding extractor recovers Prover.x" "$B" attack "$SCH"
+expect "soundness declines when the second session is not accepted" 1 "soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript" "$B" attack "$SCH"
 
 # --- runtime: phases, faults, verification scopes ----------------------------
 expect "run passes a correct protocol" 0 "verify Verifier line" "$B" run "$SCH"
@@ -393,10 +393,10 @@ expect "the runtime refuses a non-Ristretto255 group" 1 "only Ristretto255 is su
 cat > "$D/alias.mb" <<'EOF'
 protocol Alias { group G = Ristretto255; group H = Ristretto255;
   role A { let d = G - H; let z = 0 * G; }
-  verify A { assert d == z; }
+  verify A { assert d != z; }
 }
 EOF
-expect "every group declaration aliases the same basepoint" 0 "PASS" "$B" run "$D/alias.mb"
+expect "every group declaration binds a distinct generator" 0 "PASS" "$B" run "$D/alias.mb"
 
 cat > "$D/hashframe.mb" <<'EOF'
 protocol H { role A {
