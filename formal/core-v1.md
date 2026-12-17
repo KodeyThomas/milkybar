@@ -1694,8 +1694,11 @@ parameters are unpacked into element words, and `[u8; N]` results are packed by
 the source entry.
 
 Array indexed reads and writes, and `bytes` indexed reads, compare the index
-with the static or dynamic length using unsigned `LT` before any memory access. Out of bounds
-executes `TRAP` with reason `TRAP_INDEX_OUT_OF_BOUNDS` (`2`), which is sticky
+with the static or dynamic length using unsigned `LT` before the indexed element
+access: a `bytes` read first `MLOAD`s the header length word (and evaluating a
+`bytes`-literal base stores its layout), then compares before the element
+`MLOAD8`. Out of bounds executes `TRAP` with reason `TRAP_INDEX_OUT_OF_BOUNDS`
+(`2`), which is sticky
 and never a `REVERT`, mapped to the index-expression span. A `bytes` entry
 result longer than `32 * capacity_words` executes sticky `TRAP` with reason
 `TRAP_ENTRY_BYTES_OVERFLOW` (`3`) before copying, never a truncation, with its
@@ -1747,8 +1750,11 @@ entry using those initial stack words (the source entry consumes the same ABI
 words in its prologue), re-emits a callee `REVERT` unchanged through its return
 data, and on success encodes the result: `STOP` for unit; one 32-byte big-endian
 word for a scalar; packed `ceil(N/32)` words stored in memory order with
-`RETURN(0, N)` for `[u8; N]`; or `capacity_words` packed words plus a length
-word stored and returned with `RETURN(0, length)` for `bytes`.
+`RETURN(0, N)` for `[u8; N]`; or, for `bytes`, the source entry returns
+`capacity_words` packed data words plus a length word over `RET`, and the
+wrapper stores the data words at offset 0 and the length word in a separate
+slot before emitting `RETURN(0, length)` so the returned bytes are exactly the
+first `length` data bytes (not the length word).
 
 `Lowered::manifest` binds `symbol`, `function_index` (the wrapper),
 `source_function`, `nargs`, `nrets` (0), per-argument `name`/`ty`/`layout` /
