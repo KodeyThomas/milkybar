@@ -1,0 +1,84 @@
+(* Cross-check of examples/corpus/dh_mac_hash.mb in ProVerif 2.05.
+   One-generator algebraic group (pt(exponent) with destructor p_scale/p_add).
+   Static-static DH equality uses s_mul commutativity, the only scalar equation
+   needed here. Hash functions are opaque constructors (random oracle Dolev-Yao).
+   All six secrecy goals and both injective agreements are faithful. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type bytes.
+type point.
+fun pt(scalar): point.
+const gen: point.
+fun hs_static(point): scalar.
+fun hs_session(point, scalar): scalar.
+fun h_mac_a(point, point, scalar): bytes.
+fun h_mac_b(point, point, bytes, scalar): bytes.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b)).
+equation forall x:scalar, y:scalar; s_mul(x,y) = s_mul(y,x).
+
+free ch:channel.
+
+event AliceRun(point, point, bytes).
+event AliceAccept(point, point, bytes, bytes).
+event BobAccept(point, point, bytes).
+event BobRun(point, point, bytes, bytes).
+
+query secret a.
+query secret b.
+query secret K_a.
+query secret K_b.
+query secret S_a.
+query secret S_b.
+query EAq:point, EBq:point, TAq:bytes, TBq:bytes;
+  inj-event(AliceAccept(EAq, EBq, TAq, TBq)) ==>
+  inj-event(BobRun(EAq, EBq, TAq, TBq)).
+query EAq:point, EBq:point, TAq:bytes;
+  inj-event(BobAccept(EAq, EBq, TAq)) ==> inj-event(AliceRun(EAq, EBq, TAq)).
+
+process
+  new a:scalar;
+  new b:scalar;
+  let A = p_scale(a, gen) in
+  let B = p_scale(b, gen) in
+  out(ch, (A, B));
+  (
+    new ea:scalar;
+    let K_a = hs_static(p_scale(a, B)) in
+    let EA = p_scale(ea, gen) in
+    out(ch, EA);
+    in(ch, EBv:point);
+    let tag_a = h_mac_a(EA, EBv, K_a) in
+    event AliceRun(EA, EBv, tag_a);
+    out(ch, tag_a);
+    in(ch, tag_bv:bytes);
+    if tag_bv = h_mac_b(EA, EBv, tag_a, K_a) then
+      (
+        let S_a = hs_session(p_scale(ea, EBv), K_a) in
+        event AliceAccept(EA, EBv, tag_a, tag_bv)
+      )
+    else
+      0
+  |
+    new eb:scalar;
+    let K_b = hs_static(p_scale(b, A)) in
+    in(ch, EAb:point);
+    let EB = p_scale(eb, gen) in
+    out(ch, EB);
+    in(ch, tag_ab:bytes);
+    if tag_ab = h_mac_a(EAb, EB, K_b) then
+      (
+        event BobAccept(EAb, EB, tag_ab);
+        let tag_bb = h_mac_b(EAb, EB, tag_ab, K_b) in
+        let S_b = hs_session(p_scale(eb, EAb), K_b) in
+        event BobRun(EAb, EB, tag_ab, tag_bb);
+        out(ch, tag_bb)
+      )
+    else
+      0
+  )

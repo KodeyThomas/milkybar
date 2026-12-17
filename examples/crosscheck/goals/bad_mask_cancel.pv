@@ -1,0 +1,26 @@
+(* Cross-check of examples/goals/bad_mask_cancel.mb in ProVerif 2.05.
+   Nonlinear field cancellation implemented by deterministic destructors
+   (s_cancel_sum cancels a common summand; s_zero_sub removes -0). Both are
+   valid field identities. Faithful for secrecy of x. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+fun s_sub(scalar, scalar): scalar.
+
+reduc forall r:scalar, a:scalar, b:scalar;
+        s_cancel_sum(s_sub(s_add(r,a), s_add(r,b))) = s_sub(a,b).
+reduc forall a:scalar; s_zero_sub(s_sub(a, zero())) = a.
+
+free ch:channel.
+
+query secret x.
+
+process
+  new x:scalar;
+  new k:scalar;
+  let m1 = s_add(k, x) in
+  let m2 = s_add(k, zero()) in
+  let leaked = s_sub(m1, m2) in
+  out(ch, leaked)

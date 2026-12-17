@@ -1,0 +1,36 @@
+(* Cross-check of examples/corpus/commit_reveal.mb in ProVerif 2.05.
+   Pure Dolev-Yao hash model (no algebraic equations needed). hash("...",chval,blind)
+   is an opaque constructor h_commit; attacker can compute it on chosen scalars.
+   Faithful for secrecy and injective agreement. *)
+type scalar.
+type bytes.
+fun zero(): scalar.
+fun one(): scalar.
+fun h_commit(scalar, scalar): bytes.
+
+free ch:channel.
+
+event AliceRun(bytes, scalar, scalar).
+event BobAccept(bytes, scalar, scalar).
+
+query secret chval.
+query secret blind.
+query Cq:bytes, cq:scalar, bq:scalar;
+  inj-event(BobAccept(Cq, cq, bq)) ==> inj-event(AliceRun(Cq, cq, bq)).
+
+process
+  (
+    new chval:scalar;
+    new blind:scalar;
+    let commitment = h_commit(chval, blind) in
+    event AliceRun(commitment, chval, blind);
+    out(ch, commitment);
+    out(ch, (chval, blind))
+  |
+    in(ch, cv:bytes);
+    in(ch, (c:scalar, b:scalar));
+    if h_commit(c, b) = cv then
+      event BobAccept(cv, c, b)
+    else
+      0
+  )
