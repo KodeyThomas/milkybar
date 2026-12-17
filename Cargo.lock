@@ -124,6 +124,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "milkybar-keccak-acceptance"
+version = "0.1.0"
+dependencies = [
+ "milkybar-lang",
+]
+
+[[package]]
 name = "milkybar-lang"
 version = "0.1.0"
 
