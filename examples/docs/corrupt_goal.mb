@@ -1,0 +1,10 @@
+// A corrupted secrecy owner makes the goal vacuous.
+protocol CorruptGoal {
+    role Alice {
+        secret x = random(Scalar);
+    }
+
+    goal secrecy Alice.x;
+
+    threat { corrupt Alice; }
+}
