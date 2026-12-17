@@ -66,7 +66,7 @@ for entry in manifest["rfcs"]:
     if number in manifest_numbers:
         raise SystemExit(f"error: duplicate RFC number {number} in design/rfcs.json")
     manifest_numbers.add(number)
-    if entry.get("status") not in {"draft", "accepted", "merged", "superseded"}:
+    if entry.get("status") not in {"draft", "proposed", "accepted", "merged", "superseded"}:
         raise SystemExit(f"error: design/rfcs.json entry {rel} has invalid status {entry.get('status')!r}")
 
 design_files = sorted(
