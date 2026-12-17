@@ -78,7 +78,8 @@ impl Diagnostic {
         let line_text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
         let caret_len = self.span.end.saturating_sub(self.span.start).max(1);
         let padding = " ".repeat(col.saturating_sub(1));
-        let carets = "^".repeat(caret_len.min(line_text.len().saturating_sub(col.saturating_sub(1)).max(1)));
+        let carets =
+            "^".repeat(caret_len.min(line_text.len().saturating_sub(col.saturating_sub(1)).max(1)));
 
         let mut out = format!(
             "{label}: {}\n  --> {filename}:{line}:{col}\n   |\n{line:>2} | {line_text}\n   | {padding}{carets}\n",

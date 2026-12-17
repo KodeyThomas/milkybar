@@ -1,0 +1,60 @@
+// Ground truth (derived by hand):
+//   Bob does not know Alice's public key A in advance: Alice sends A on the wire; Bob
+//   derives K_b = Hscalar("ku-kdf", b*A) from the delivered A and accepts a confirmation
+//   tag tA = H("ku-auth", K_b) from Alice. Alice derives K_a = Hscalar("ku-kdf", a*B)
+//   using her knows Bob.B and sends tA = H("ku-auth", K_a).
+//   Expected verdict — secrecy Alice.a / Bob.b / Alice.K_a: HOLDS. Only points and keyed
+//     hashes are sent; Alice's key uses the trusted static B and her own a, so generic-group
+//     DLP/CDH protects it and K_a is a keyed hash not on the wire.
+//   Expected verdict — secrecy Bob.K_b: ATTACK. An active attacker replaces the delivered
+//     A with its own chosen point A' = z*G (z known). Bob computes
+//     K_b = Hscalar("ku-kdf", b*A') = Hscalar(b*z*G). The attacker knows z and public
+//     B = b*G, so computes z*B = b*A' and derives K_b.
+//   Expected verdict — agreement Bob accepts with Alice on { A, B, tA }: ATTACK. In the
+//     same key-confusion attack the attacker computes tA' = H("ku-auth", K_b) for its
+//     substituted A' and sends it to Bob; Bob accepts with A' != Alice's A, so no Alice
+//     session holds the accepted tuple. (Fix: pin A via knows and bind identities and
+//     direction in the confirmation tags; see kex_static_auth_fix_ok.mb.)
+//   Expected engine: check accepts; secrecy a/b/K_a HOLDS; secrecy Bob.K_b ATTACK;
+//     agreement HOLDS is a false HOLDS (per-slot options cannot place the hash-of-
+//     attacker-key tag tA' on the wire), ground truth ATTACK.
+protocol KeyConfusionUnknownKeyShare {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+    }
+
+    step publish {
+        Alice -> Bob: A;
+    }
+
+    step key {
+        Alice { let K_a = hash_scalar("ku-kdf", a * B); }
+        Bob { let K_b = hash_scalar("ku-kdf", b * A); }
+    }
+
+    step confirm {
+        Alice { let tA = hash("ku-auth", K_a); }
+        reveal Alice -> Bob: tA;
+    }
+
+    verify Bob {
+        assert tA == hash("ku-auth", K_b);
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.a;
+    goal secrecy Bob.b;
+    goal secrecy Alice.K_a;
+    goal secrecy Bob.K_b;
+    goal agreement Bob accepts with Alice on { A, B, tA };
+}

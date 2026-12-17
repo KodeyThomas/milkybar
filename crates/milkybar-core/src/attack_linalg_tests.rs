@@ -110,7 +110,9 @@ fn random_coefs(rng: &mut SeededRng, n: usize) -> Vec<Scalar> {
 /// Canonical form: no zero coefficients, monomials sorted with positive exponents.
 fn canonical(p: &Poly) -> bool {
     p.0.iter().all(|(m, c)| {
-        *c != Scalar::ZERO && m.0.iter().all(|(_, e)| *e > 0) && m.0.windows(2).all(|w| w[0].0 < w[1].0)
+        *c != Scalar::ZERO
+            && m.0.iter().all(|(_, e)| *e > 0)
+            && m.0.windows(2).all(|w| w[0].0 < w[1].0)
     })
 }
 
@@ -159,13 +161,18 @@ fn monomials(polys: &[&Poly]) -> Vec<Mono> {
 }
 
 fn coordinates(p: &Poly, monos: &[Mono]) -> Vec<Scalar> {
-    monos.iter().map(|m| p.0.get(m).copied().unwrap_or(Scalar::ZERO)).collect()
+    monos
+        .iter()
+        .map(|m| p.0.get(m).copied().unwrap_or(Scalar::ZERO))
+        .collect()
 }
 
 fn rank(mut rows: Vec<Vec<Scalar>>, cols: usize) -> usize {
     let mut r = 0;
     for c in 0..cols {
-        let Some(p) = (r..rows.len()).find(|i| rows[*i][c] != Scalar::ZERO) else { continue };
+        let Some(p) = (r..rows.len()).find(|i| rows[*i][c] != Scalar::ZERO) else {
+            continue;
+        };
         rows.swap(r, p);
         let inv = rows[r][c].invert();
         for x in rows[r].iter_mut() {
@@ -206,7 +213,13 @@ fn recombine(basis: &[Poly], coefs: &[Scalar]) -> Poly {
 // ---------------------------------------------------------------------------
 
 fn scalar_atom(atoms: &mut Vec<Atom>, label: &str, v: Scalar, attacker: bool) -> usize {
-    atoms.push(Atom { label: label.to_string(), val: Value::Scalar(v), deps: None, attacker, key: None });
+    atoms.push(Atom {
+        label: label.to_string(),
+        val: Value::Scalar(v),
+        deps: None,
+        attacker,
+        key: None,
+    });
     atoms.len() - 1
 }
 
@@ -237,12 +250,18 @@ fn hash_bytes_atom(atoms: &mut Vec<Atom>, tag: &str, deps: Vec<Sym>, args: &[Val
 
 fn scalar_dual(atoms: &[Atom], p: Poly) -> Dual {
     let val = Value::Scalar(eval(&p, atoms));
-    Dual { sym: Sym::Scalar(p), val }
+    Dual {
+        sym: Sym::Scalar(p),
+        val,
+    }
 }
 
 fn point_dual(atoms: &[Atom], p: Poly) -> Dual {
     let val = Value::Point(eval_point(&p, atoms));
-    Dual { sym: Sym::Point(p), val }
+    Dual {
+        sym: Sym::Point(p),
+        val,
+    }
 }
 
 fn scalar_sym(id: usize) -> Sym {
@@ -260,8 +279,17 @@ fn know_with<'a>(atoms: &'a [Atom], values: &[(&str, Dual)]) -> Know<'a> {
 
 /// Reproduces `Know::explain`'s coefficient computation and hands back the
 /// coefficients, the concrete row values, and the row names they index.
-fn tracked_scalar_coefficients(k: &mut Know<'_>, target: &Poly) -> (Vec<Scalar>, Vec<Scalar>, Vec<String>) {
-    k.known = k.atoms.iter().enumerate().filter(|(_, a)| a.attacker).map(|(i, _)| i).collect();
+fn tracked_scalar_coefficients(
+    k: &mut Know<'_>,
+    target: &Poly,
+) -> (Vec<Scalar>, Vec<Scalar>, Vec<String>) {
+    k.known = k
+        .atoms
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| a.attacker)
+        .map(|(i, _)| i)
+        .collect();
     k.close_until(Some(&Sym::Scalar(target.clone())));
     k.rebuild(true);
     let coef = k
@@ -354,7 +382,13 @@ fn poly_symbolic_laws_agree_with_concrete_field_arithmetic() {
         assert_eq!(eval(&a.mul(&b), &atoms), av * bv);
         assert_eq!(eval(&a.neg(), &atoms), -av);
         assert_eq!(eval(&a.mul(&b.add(&c)), &atoms), av * (bv + cv));
-        assert_eq!(eval(&linear_combination(&[a.clone(), b.clone()], &[av, bv]), &atoms), av * av + bv * bv);
+        assert_eq!(
+            eval(
+                &linear_combination(&[a.clone(), b.clone()], &[av, bv]),
+                &atoms
+            ),
+            av * av + bv * bv
+        );
     }
 }
 
@@ -394,9 +428,19 @@ fn space_query_recombines_exactly_for_span_targets() {
 
         let coefs = random_coefs(&mut rng, n);
         let target = linear_combination(&basis, &coefs);
-        let got = space.query(&target).unwrap_or_else(|| panic!("trial {trial}: span member rejected"));
-        assert_eq!(got.len(), basis.len(), "one coefficient per input polynomial");
-        assert_eq!(recombine(&basis, &got), target, "trial {trial}: coefficients must recombine exactly");
+        let got = space
+            .query(&target)
+            .unwrap_or_else(|| panic!("trial {trial}: span member rejected"));
+        assert_eq!(
+            got.len(),
+            basis.len(),
+            "one coefficient per input polynomial"
+        );
+        assert_eq!(
+            recombine(&basis, &got),
+            target,
+            "trial {trial}: coefficients must recombine exactly"
+        );
     }
 }
 
@@ -427,16 +471,27 @@ fn space_query_agrees_with_independent_rank() {
             rand_poly(&mut rng, 4, 3)
         };
         let got = space.query(&target);
-        assert_eq!(got.is_some(), in_span(&basis, &target), "trial {trial}: membership disagrees with rank");
+        assert_eq!(
+            got.is_some(),
+            in_span(&basis, &target),
+            "trial {trial}: membership disagrees with rank"
+        );
         match got {
             Some(coefs) => {
                 hits += 1;
-                assert_eq!(recombine(&basis, &coefs), target, "trial {trial}: coefficients must recombine exactly");
+                assert_eq!(
+                    recombine(&basis, &coefs),
+                    target,
+                    "trial {trial}: coefficients must recombine exactly"
+                );
             }
             None => misses += 1,
         }
     }
-    assert!(hits > 10 && misses > 10, "the cross-check must exercise both answers (hits={hits}, misses={misses})");
+    assert!(
+        hits > 10 && misses > 10,
+        "the cross-check must exercise both answers (hits={hits}, misses={misses})"
+    );
 }
 
 #[test]
@@ -454,10 +509,16 @@ fn space_query_without_tracking_still_decides_membership() {
         };
         match space.query(&target) {
             Some(coefs) => {
-                assert!(coefs.is_empty(), "trial {trial}: no coefficient vector when tracking is off");
+                assert!(
+                    coefs.is_empty(),
+                    "trial {trial}: no coefficient vector when tracking is off"
+                );
                 assert!(in_span(&basis, &target));
             }
-            None => assert!(!in_span(&basis, &target), "trial {trial}: rejected a span member"),
+            None => assert!(
+                !in_span(&basis, &target),
+                "trial {trial}: rejected a span member"
+            ),
         }
     }
 }
@@ -466,9 +527,18 @@ fn space_query_without_tracking_still_decides_membership() {
 fn space_rejects_foreign_monomials_and_handles_degenerate_bases() {
     let space = Space::build(&[Poly::atom(1)], true);
     assert!(space.query(&Poly::atom(1)).is_some());
-    assert!(space.query(&Poly::atom(2)).is_none(), "unknown atom is not in the span");
-    assert!(space.query(&Poly::atom(1).mul(&Poly::atom(2))).is_none(), "unknown monomial");
-    assert!(space.query(&Poly::default()).is_some(), "zero is always in the span");
+    assert!(
+        space.query(&Poly::atom(2)).is_none(),
+        "unknown atom is not in the span"
+    );
+    assert!(
+        space.query(&Poly::atom(1).mul(&Poly::atom(2))).is_none(),
+        "unknown monomial"
+    );
+    assert!(
+        space.query(&Poly::default()).is_some(),
+        "zero is always in the span"
+    );
 
     let only_zero = Space::build(&[Poly::default()], true);
     assert_eq!(only_zero.query(&Poly::default()), Some(vec![Scalar::ZERO]));
@@ -479,7 +549,9 @@ fn space_rejects_foreign_monomials_and_handles_degenerate_bases() {
     assert!(empty.query(&Poly::atom(0)).is_none());
 
     let constant_only = Space::build(&[Poly::constant(Scalar::from(5u64))], true);
-    let any_constant = constant_only.query(&Poly::constant(Scalar::from(7u64))).expect("every constant is a multiple of 1");
+    let any_constant = constant_only
+        .query(&Poly::constant(Scalar::from(7u64)))
+        .expect("every constant is a multiple of 1");
     assert_eq!(any_constant.len(), 1);
     assert_eq!(any_constant[0] * Scalar::from(5u64), Scalar::from(7u64));
 }
@@ -498,15 +570,27 @@ fn echelon_keeps_only_independent_rows() {
     e.insert(vec![Scalar::ONE, Scalar::ONE, Scalar::ZERO], 2);
     e.insert(e1.clone(), 2);
     e.insert(vec![Scalar::ZERO; 3], 2);
-    assert_eq!(e.rows.len(), 2, "dependent, duplicate and zero rows must be dropped");
+    assert_eq!(
+        e.rows.len(),
+        2,
+        "dependent, duplicate and zero rows must be dropped"
+    );
 
-    let coef = e.solve(vec![Scalar::ONE, Scalar::ONE, Scalar::ZERO]).expect("span member");
+    let coef = e
+        .solve(vec![Scalar::ONE, Scalar::ONE, Scalar::ZERO])
+        .expect("span member");
     assert_eq!(coef, vec![Scalar::ONE, Scalar::ONE, Scalar::ZERO]);
-    assert!(e.solve(vec![Scalar::ZERO, Scalar::ZERO, Scalar::ONE]).is_none());
+    assert!(
+        e.solve(vec![Scalar::ZERO, Scalar::ZERO, Scalar::ONE])
+            .is_none()
+    );
 
     let mut plain = Echelon::new(3, false);
     plain.insert(e1, 0);
-    assert_eq!(plain.solve(vec![Scalar::from(4u64), Scalar::ZERO, Scalar::ZERO]), Some(Vec::new()));
+    assert_eq!(
+        plain.solve(vec![Scalar::from(4u64), Scalar::ZERO, Scalar::ZERO]),
+        Some(Vec::new())
+    );
 }
 
 #[test]
@@ -540,7 +624,11 @@ fn dependent_rows_never_change_the_span() {
                 "trial {trial}: adding dependent rows changed membership"
             );
             if let Some(coefs) = after.query(&target) {
-                assert_eq!(recombine(&extended, &coefs), target, "trial {trial}: coefficients must recombine exactly");
+                assert_eq!(
+                    recombine(&extended, &coefs),
+                    target,
+                    "trial {trial}: coefficients must recombine exactly"
+                );
             }
         }
     }
@@ -556,7 +644,11 @@ fn duplicate_rows_leave_their_coefficient_slot_empty() {
     let target = linear_combination(&basis[..2], &random_coefs(&mut rng, 2));
     let coefs = space.query(&target).expect("target is in the span");
     assert_eq!(coefs.len(), 3);
-    assert_eq!(coefs[2], Scalar::ZERO, "a duplicate row carries no independent weight");
+    assert_eq!(
+        coefs[2],
+        Scalar::ZERO,
+        "a duplicate row carries no independent weight"
+    );
     assert_eq!(recombine(&basis, &coefs), target);
 }
 
@@ -579,9 +671,19 @@ fn nonce_reuse_scene(seed: u64, c1: Scalar, c2: Scalar) -> (Vec<Atom>, usize, us
 
 #[test]
 fn nonce_reuse_with_distinct_challenges_reveals_the_secret() {
-    let (atoms, x, k, s1, s2) = nonce_reuse_scene(0xD3_D1, Scalar::from(11u64), Scalar::from(29u64));
-    let know = know_with(&atoms, &[("s1", scalar_dual(&atoms, s1.clone())), ("s2", scalar_dual(&atoms, s2.clone()))]);
-    assert!(know.derivable(&scalar_sym(x)), "two signatures under one nonce must expose x");
+    let (atoms, x, k, s1, s2) =
+        nonce_reuse_scene(0xD3_D1, Scalar::from(11u64), Scalar::from(29u64));
+    let know = know_with(
+        &atoms,
+        &[
+            ("s1", scalar_dual(&atoms, s1.clone())),
+            ("s2", scalar_dual(&atoms, s2.clone())),
+        ],
+    );
+    assert!(
+        know.derivable(&scalar_sym(x)),
+        "two signatures under one nonce must expose x"
+    );
     assert!(know.derivable(&scalar_sym(k)), "and the nonce with it");
     assert!(know.derivable(&Sym::Scalar(s1)));
     assert!(know.derivable(&Sym::Scalar(s2)));
@@ -589,17 +691,39 @@ fn nonce_reuse_with_distinct_challenges_reveals_the_secret() {
 
 #[test]
 fn nonce_reuse_with_equal_challenges_reveals_nothing() {
-    let (atoms, x, k, s1, s2) = nonce_reuse_scene(0xD3_D2, Scalar::from(11u64), Scalar::from(11u64));
-    let know = know_with(&atoms, &[("s1", scalar_dual(&atoms, s1)), ("s2", scalar_dual(&atoms, s2))]);
-    assert!(!know.derivable(&scalar_sym(x)), "c1 == c2 gives the attacker no second equation");
-    assert!(!know.derivable(&scalar_sym(k)), "the nonce stays hidden too");
+    let (atoms, x, k, s1, s2) =
+        nonce_reuse_scene(0xD3_D2, Scalar::from(11u64), Scalar::from(11u64));
+    let know = know_with(
+        &atoms,
+        &[
+            ("s1", scalar_dual(&atoms, s1)),
+            ("s2", scalar_dual(&atoms, s2)),
+        ],
+    );
+    assert!(
+        !know.derivable(&scalar_sym(x)),
+        "c1 == c2 gives the attacker no second equation"
+    );
+    assert!(
+        !know.derivable(&scalar_sym(k)),
+        "the nonce stays hidden too"
+    );
 }
 
 #[test]
 fn a_zero_challenge_exposes_the_nonce_and_then_the_secret() {
     let (atoms, x, k, s1, s2) = nonce_reuse_scene(0xD3_D3, Scalar::from(11u64), Scalar::ZERO);
-    let know = know_with(&atoms, &[("s1", scalar_dual(&atoms, s1)), ("s2", scalar_dual(&atoms, s2))]);
-    assert!(know.derivable(&scalar_sym(k)), "s2 = k + 0*x is the nonce itself");
+    let know = know_with(
+        &atoms,
+        &[
+            ("s1", scalar_dual(&atoms, s1)),
+            ("s2", scalar_dual(&atoms, s2)),
+        ],
+    );
+    assert!(
+        know.derivable(&scalar_sym(k)),
+        "s2 = k + 0*x is the nonce itself"
+    );
     assert!(know.derivable(&scalar_sym(x)));
 }
 
@@ -610,12 +734,24 @@ fn cancelling_masks_reveal_the_secret() {
     let x = scalar_atom(&mut atoms, "x", rng.scalar(), false);
     let n = scalar_atom(&mut atoms, "n", rng.scalar(), false);
     let masked = Poly::atom(x).add(&Poly::atom(n));
-    let know = know_with(&atoms, &[("masked", scalar_dual(&atoms, masked.clone())), ("mask", scalar_dual(&atoms, Poly::atom(n)))]);
-    assert!(know.derivable(&scalar_sym(x)), "a mask the attacker also sees cancels");
+    let know = know_with(
+        &atoms,
+        &[
+            ("masked", scalar_dual(&atoms, masked.clone())),
+            ("mask", scalar_dual(&atoms, Poly::atom(n))),
+        ],
+    );
+    assert!(
+        know.derivable(&scalar_sym(x)),
+        "a mask the attacker also sees cancels"
+    );
     assert!(know.derivable(&scalar_sym(n)));
 
     let only_masked = know_with(&atoms, &[("masked", scalar_dual(&atoms, masked))]);
-    assert!(!only_masked.derivable(&scalar_sym(x)), "without the mask, nothing leaks");
+    assert!(
+        !only_masked.derivable(&scalar_sym(x)),
+        "without the mask, nothing leaks"
+    );
 }
 
 #[test]
@@ -640,14 +776,20 @@ fn a_known_coefficient_times_a_secret_is_derivable() {
     let c = scalar_atom(&mut atoms, "c", Scalar::from(5u64), true);
     let u = Poly::atom(c).mul(&Poly::atom(x));
     let know = know_with(&atoms, &[("u", scalar_dual(&atoms, u))]);
-    assert!(know.derivable(&scalar_sym(x)), "x = u / c and c is invertible");
+    assert!(
+        know.derivable(&scalar_sym(x)),
+        "x = u / c and c is invertible"
+    );
 
     let mut zero_atoms = Vec::new();
     let xz = scalar_atom(&mut zero_atoms, "x", rng.scalar(), false);
     let cz = scalar_atom(&mut zero_atoms, "c", Scalar::ZERO, true);
     let uz = Poly::atom(cz).mul(&Poly::atom(xz));
     let zero_coef = know_with(&zero_atoms, &[("u", scalar_dual(&zero_atoms, uz))]);
-    assert!(!zero_coef.derivable(&scalar_sym(xz)), "a zero coefficient carries no information");
+    assert!(
+        !zero_coef.derivable(&scalar_sym(xz)),
+        "a zero coefficient carries no information"
+    );
 }
 
 #[test]
@@ -659,12 +801,24 @@ fn products_of_unknowns_do_not_reveal_their_factors() {
     let ab = Poly::atom(a).mul(&Poly::atom(b));
     let know = know_with(&atoms, &[("ab", scalar_dual(&atoms, ab.clone()))]);
     assert!(know.derivable(&Sym::Scalar(ab)));
-    assert!(!know.derivable(&scalar_sym(a)), "a product hides its factors");
+    assert!(
+        !know.derivable(&scalar_sym(a)),
+        "a product hides its factors"
+    );
     assert!(!know.derivable(&scalar_sym(b)));
 
     let ab_again = Poly::atom(a).mul(&Poly::atom(b));
-    let with_b = know_with(&atoms, &[("ab", scalar_dual(&atoms, ab_again)), ("b", scalar_dual(&atoms, Poly::atom(b)))]);
-    assert!(with_b.derivable(&scalar_sym(a)), "a known factor exposes the other");
+    let with_b = know_with(
+        &atoms,
+        &[
+            ("ab", scalar_dual(&atoms, ab_again)),
+            ("b", scalar_dual(&atoms, Poly::atom(b))),
+        ],
+    );
+    assert!(
+        with_b.derivable(&scalar_sym(a)),
+        "a known factor exposes the other"
+    );
 }
 
 #[test]
@@ -677,13 +831,20 @@ fn quadratic_products_of_observed_forms_are_derivable() {
     let sum = Poly::atom(a).add(&Poly::atom(b));
     let diff = Poly::atom(a).sub(&Poly::atom(b));
     let four_ab = scaled(&Poly::atom(a).mul(&Poly::atom(b)), Scalar::from(4u64));
-    assert_eq!(sum.mul(&sum).sub(&diff.mul(&diff)), four_ab, "(a+b)^2 - (a-b)^2 = 4ab");
+    assert_eq!(
+        sum.mul(&sum).sub(&diff.mul(&diff)),
+        four_ab,
+        "(a+b)^2 - (a-b)^2 = 4ab"
+    );
 
     // u = a*x and v = b*x are observed; a*b*x^2 needs the product closure.
     let u = Poly::atom(a).mul(&Poly::atom(x));
     let v = Poly::atom(b).mul(&Poly::atom(x));
     let target = u.clone().mul(&v);
-    let know = know_with(&atoms, &[("u", scalar_dual(&atoms, u)), ("v", scalar_dual(&atoms, v))]);
+    let know = know_with(
+        &atoms,
+        &[("u", scalar_dual(&atoms, u)), ("v", scalar_dual(&atoms, v))],
+    );
     assert!(
         know.derivable(&Sym::Scalar(target)),
         "a product of two observed forms is only reachable through the product closure"
@@ -699,9 +860,16 @@ fn knowledge_closure_is_monotone_and_idempotent() {
     know.close();
     let targets = [scalar_sym(x), scalar_sym(k)];
     let mut previous: Vec<bool> = targets.iter().map(|t| know.derivable(t)).collect();
-    assert_eq!(previous, vec![false, false], "an empty transcript reveals nothing");
+    assert_eq!(
+        previous,
+        vec![false, false],
+        "an empty transcript reveals nothing"
+    );
 
-    for (name, dual) in [("s1", scalar_dual(&atoms, s1)), ("s2", scalar_dual(&atoms, s2))] {
+    for (name, dual) in [
+        ("s1", scalar_dual(&atoms, s1)),
+        ("s2", scalar_dual(&atoms, s2)),
+    ] {
         know.add(name, &dual);
         know.close();
         let now: Vec<bool> = targets.iter().map(|t| know.derivable(t)).collect();
@@ -717,7 +885,11 @@ fn knowledge_closure_is_monotone_and_idempotent() {
     know.close();
     let twice: Vec<bool> = targets.iter().map(|t| know.derivable(t)).collect();
     assert_eq!(once, twice, "close is idempotent");
-    assert_eq!(rows, know.sc_space.as_ref().expect("space").echelon.rows.len(), "close adds nothing the second time");
+    assert_eq!(
+        rows,
+        know.sc_space.as_ref().expect("space").echelon.rows.len(),
+        "close adds nothing the second time"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -732,18 +904,30 @@ fn a_hash_atom_hides_its_argument() {
     let xv = scalar_value(&atoms, x);
     let h = hash_scalar_atom(&mut atoms, "H", vec![scalar_sym(x)], &[Value::Scalar(xv)]);
     let know = know_with(&atoms, &[("h", scalar_dual(&atoms, Poly::atom(h)))]);
-    assert!(know.derivable(&Sym::Scalar(Poly::atom(h))), "the hash is on the wire");
-    assert!(!know.derivable(&scalar_sym(x)), "hash(x) must never reveal x");
+    assert!(
+        know.derivable(&Sym::Scalar(Poly::atom(h))),
+        "the hash is on the wire"
+    );
+    assert!(
+        !know.derivable(&scalar_sym(x)),
+        "hash(x) must never reveal x"
+    );
 
     let hb = hash_bytes_atom(&mut atoms, "H", vec![scalar_sym(x)], &[Value::Scalar(xv)]);
-    let hb_dual = Dual { sym: Sym::Bytes(hb), val: atoms[hb].val.clone() };
+    let hb_dual = Dual {
+        sym: Sym::Bytes(hb),
+        val: atoms[hb].val.clone(),
+    };
     let know_bytes = know_with(&atoms, &[("hb", hb_dual)]);
     assert!(know_bytes.derivable(&Sym::Bytes(hb)));
     assert!(!know_bytes.derivable(&scalar_sym(x)));
 
     let unseen = hash_bytes_atom(&mut atoms, "H2", vec![scalar_sym(x)], &[Value::Scalar(xv)]);
     let nothing = know_with(&atoms, &[]);
-    assert!(!nothing.derivable(&Sym::Bytes(unseen)), "an unobserved hash is not derivable");
+    assert!(
+        !nothing.derivable(&Sym::Bytes(unseen)),
+        "an unobserved hash is not derivable"
+    );
 }
 
 #[test]
@@ -757,13 +941,22 @@ fn a_hash_becomes_derivable_once_its_inputs_are_known() {
     let h2 = hash_scalar_atom(&mut atoms, "H2", vec![scalar_sym(h)], &[Value::Scalar(hv)]);
 
     let without_x = know_with(&atoms, &[("h2", scalar_dual(&atoms, Poly::atom(h2)))]);
-    assert!(!without_x.derivable(&scalar_sym(h)), "an unseen hash is not derivable either");
+    assert!(
+        !without_x.derivable(&scalar_sym(h)),
+        "an unseen hash is not derivable either"
+    );
     assert!(!without_x.derivable(&scalar_sym(x)));
 
     let with_x = know_with(&atoms, &[("x", scalar_dual(&atoms, Poly::atom(x)))]);
     assert!(with_x.derivable(&scalar_sym(x)));
-    assert!(with_x.derivable(&scalar_sym(h)), "knowing the input makes the hash recomputable");
-    assert!(with_x.derivable(&scalar_sym(h2)), "and the cascade continues to hash-of-hash");
+    assert!(
+        with_x.derivable(&scalar_sym(h)),
+        "knowing the input makes the hash recomputable"
+    );
+    assert!(
+        with_x.derivable(&scalar_sym(h2)),
+        "and the cascade continues to hash-of-hash"
+    );
 }
 
 #[test]
@@ -775,11 +968,19 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
         generators: BTreeSet::new(),
         label: "probe".to_string(),
         program_oracle: false,
+        markers: BTreeSet::new(),
+        marker_deps: BTreeSet::new(),
     };
     let xval = Scalar::from(9u64);
     let x = scalar_atom(&mut ctx.atoms, "x", xval, false);
     let mut env: Env = HashMap::new();
-    env.insert("x".to_string(), Dual { sym: Sym::Scalar(Poly::atom(x)), val: Value::Scalar(xval) });
+    env.insert(
+        "x".to_string(),
+        Dual {
+            sym: Sym::Scalar(Poly::atom(x)),
+            val: Value::Scalar(xval),
+        },
+    );
 
     let call_scalar = call_expr("hash_scalar", vec![str_expr("H"), ident_expr("x")]);
     let call_bytes = call_expr("hash", vec![str_expr("H"), ident_expr("x")]);
@@ -787,16 +988,25 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
 
     let first = eval_expr(&mut ctx, &env, &call_scalar);
     let second = eval_expr(&mut ctx, &env, &call_scalar);
-    assert_eq!(first.sym, second.sym, "the same call must intern to the same atom");
+    assert_eq!(
+        first.sym, second.sym,
+        "the same call must intern to the same atom"
+    );
     assert_eq!(ctx.atoms.len(), 2, "x plus exactly one hash atom");
 
-    let dep = ctx.atoms.iter().position(|a| a.deps.as_ref() == Some(&vec![scalar_sym(x)]));
+    let dep = ctx
+        .atoms
+        .iter()
+        .position(|a| a.deps.as_ref() == Some(&vec![scalar_sym(x)]));
     let dep = dep.expect("the hash atom records its inputs");
     assert_eq!(first.sym, Sym::Scalar(Poly::atom(dep)));
 
     let bytes = eval_expr(&mut ctx, &env, &call_bytes);
     let other = eval_expr(&mut ctx, &env, &call_other_tag);
-    assert_ne!(first.sym, bytes.sym, "hash and hash_scalar are different atoms");
+    assert_ne!(
+        first.sym, bytes.sym,
+        "hash and hash_scalar are different atoms"
+    );
     assert_ne!(first.sym, other.sym, "the tag is part of the interning key");
 }
 
@@ -809,16 +1019,28 @@ fn eval_expr(ctx: &mut Ctx<'_, SeededRng>, env: &Env, e: &Expr) -> Dual {
 }
 
 fn ident_expr(name: &str) -> Expr {
-    Expr { kind: ExprKind::Ident(name.to_string()), span: Span::new(0, 0) }
+    Expr {
+        kind: ExprKind::Ident(name.to_string()),
+        span: Span::new(0, 0),
+    }
 }
 
 fn str_expr(s: &str) -> Expr {
-    Expr { kind: ExprKind::String(s.to_string()), span: Span::new(0, 0) }
+    Expr {
+        kind: ExprKind::String(s.to_string()),
+        span: Span::new(0, 0),
+    }
 }
 
 fn call_expr(name: &str, args: Vec<Expr>) -> Expr {
     Expr {
-        kind: ExprKind::Call { callee: Ident { name: name.to_string(), span: Span::new(0, 0) }, args },
+        kind: ExprKind::Call {
+            callee: Ident {
+                name: name.to_string(),
+                span: Span::new(0, 0),
+            },
+            args,
+        },
         span: Span::new(0, 0),
     }
 }
@@ -834,8 +1056,13 @@ fn explain_coefficients_reproduce_the_concrete_scalar() {
     let x = scalar_atom(&mut atoms, "x", rng.scalar(), false);
     let n = scalar_atom(&mut atoms, "n", rng.scalar(), false);
     let masked = Poly::atom(x).add(&Poly::atom(n));
-    let mut know =
-        know_with(&atoms, &[("u", scalar_dual(&atoms, masked.clone())), ("n", scalar_dual(&atoms, Poly::atom(n)))]);
+    let mut know = know_with(
+        &atoms,
+        &[
+            ("u", scalar_dual(&atoms, masked.clone())),
+            ("n", scalar_dual(&atoms, Poly::atom(n))),
+        ],
+    );
 
     let target = scalar_dual(&atoms, Poly::atom(x));
     let (how, confirmed) = know.explain(&target).expect("x = u - n is derivable");
@@ -850,13 +1077,20 @@ fn explain_coefficients_reproduce_the_concrete_scalar() {
             used.push(name.clone());
         }
     }
-    assert_eq!(sum, scalar_value(&atoms, x), "coefficients must reproduce the concrete secret");
+    assert_eq!(
+        sum,
+        scalar_value(&atoms, x),
+        "coefficients must reproduce the concrete secret"
+    );
     assert!(
         used.iter().any(|n| n == "u") && used.iter().any(|n| n == "n"),
         "the explanation uses the observed rows: {used:?}"
     );
     for name in &used {
-        assert!(how.contains(name.as_str()), "explain mentions {name}: {how}");
+        assert!(
+            how.contains(name.as_str()),
+            "explain mentions {name}: {how}"
+        );
     }
 }
 
@@ -888,7 +1122,11 @@ fn explain_coefficients_reproduce_the_concrete_point() {
     for (c, v) in coef.iter().zip(vals) {
         sum += *c * *v;
     }
-    assert_eq!(sum, eval_point(&target_poly, &atoms), "coefficients must reproduce the concrete point");
+    assert_eq!(
+        sum,
+        eval_point(&target_poly, &atoms),
+        "coefficients must reproduce the concrete point"
+    );
 }
 
 #[test]
@@ -902,8 +1140,14 @@ fn explain_reports_none_without_disturbing_knowledge() {
 
     assert!(!know.derivable(&scalar_sym(x)));
     let target = scalar_dual(&atoms, Poly::atom(x));
-    assert!(know.explain(&target).is_none(), "an underivable target has no explanation");
-    assert!(!know.derivable(&scalar_sym(x)), "a failed explain must not leak knowledge");
+    assert!(
+        know.explain(&target).is_none(),
+        "an underivable target has no explanation"
+    );
+    assert!(
+        !know.derivable(&scalar_sym(x)),
+        "a failed explain must not leak knowledge"
+    );
     assert!(!know.derivable(&scalar_sym(n)));
 }
 
@@ -915,11 +1159,26 @@ fn point_knowledge_follows_group_combinations_only() {
     let y = scalar_atom(&mut atoms, "y", rng.scalar(), false);
     let xg = Poly::atom(x);
     let yg = Poly::atom(y);
-    let know = know_with(&atoms, &[("X", point_dual(&atoms, xg.clone())), ("Y", point_dual(&atoms, yg.clone()))]);
-    assert!(know.derivable(&Sym::Point(xg.clone().add(&yg))), "X + Y is a group combination");
+    let know = know_with(
+        &atoms,
+        &[
+            ("X", point_dual(&atoms, xg.clone())),
+            ("Y", point_dual(&atoms, yg.clone())),
+        ],
+    );
+    assert!(
+        know.derivable(&Sym::Point(xg.clone().add(&yg))),
+        "X + Y is a group combination"
+    );
     assert!(know.derivable(&Sym::Point(scaled(&xg, Scalar::from(5u64)))));
-    assert!(!know.derivable(&Sym::Point(xg.mul(&yg))), "a monomial X*Y is not something the attacker can form");
-    assert!(!know.derivable(&scalar_sym(x)), "point knowledge does not reveal the scalar");
+    assert!(
+        !know.derivable(&Sym::Point(xg.mul(&yg))),
+        "a monomial X*Y is not something the attacker can form"
+    );
+    assert!(
+        !know.derivable(&scalar_sym(x)),
+        "point knowledge does not reveal the scalar"
+    );
 }
 
 #[test]
@@ -930,13 +1189,22 @@ fn every_derivation_confirms_against_the_concrete_values() {
         let mut atoms = Vec::new();
         let mut ids = Vec::new();
         for i in 0..5 {
-            ids.push(scalar_atom(&mut atoms, &format!("s{i}"), rng.scalar(), i % 3 == 0));
+            ids.push(scalar_atom(
+                &mut atoms,
+                &format!("s{i}"),
+                rng.scalar(),
+                i % 3 == 0,
+            ));
         }
         let random_form = |rng: &mut SeededRng, ids: &[usize]| {
             let mut p = Poly::default();
             for _ in 0..2 {
                 let id = ids[rng.below(ids.len())];
-                let c = if rng.below(2) == 0 { Scalar::ONE } else { rng.scalar() };
+                let c = if rng.below(2) == 0 {
+                    Scalar::ONE
+                } else {
+                    rng.scalar()
+                };
                 p = p.add(&scaled(&Poly::atom(id), c));
             }
             p
@@ -956,24 +1224,30 @@ fn every_derivation_confirms_against_the_concrete_values() {
             let dual = scalar_dual(&atoms, target);
             if know.derivable(&dual.sym) {
                 derivations += 1;
-                let (how, confirmed) = know.explain(&dual).expect("a derivable target always explains");
-                assert!(confirmed, "trial {trial}: the reported derivation failed its concrete check: {how}");
+                let (how, confirmed) = know
+                    .explain(&dual)
+                    .expect("a derivable target always explains");
+                assert!(
+                    confirmed,
+                    "trial {trial}: the reported derivation failed its concrete check: {how}"
+                );
             }
         }
     }
-    assert!(derivations > 20, "the generator must produce derivations to confirm (got {derivations})");
+    assert!(
+        derivations > 20,
+        "the generator must produce derivations to confirm (got {derivations})"
+    );
 }
 
-/// Known limitation, not a linear-algebra mistake: `Know::rebuild` only forms
-/// pairwise products of single rows when at most `MAX_SINGLES_FOR_PRODUCTS` (14)
-/// of them exist. Past that, a target that is only reachable as a product of two
-/// observed values is reported as not derivable, i.e. a false HOLDS.
+/// The product closure is bounded by a row cap (14 observed scalar rows) and a
+/// product term budget, so a target that is only reachable as a product of two
+/// observed values stays derivable in a long transcript with fourteen
+/// observations.
 ///
-/// Minimal repro: two observed masked products u = a*x and v = b*x, plus twelve
-/// unrelated observations, makes `a*b*x^2` underivable. With eleven or fewer
-/// unrelated observations the same target is derivable.
+/// Two observed masked products u = a*x and v = b*x, plus twelve unrelated
+/// observations: `a*b*x^2` must be derivable.
 #[test]
-#[ignore = "bug: the product closure stops at 14 single rows, so quadratic derivations are missed in larger systems (false HOLDS risk)"]
 fn quadratic_derivations_survive_a_long_transcript() {
     let mut rng = SeededRng::new(0xD3_D10);
     let mut atoms = Vec::new();
@@ -1001,5 +1275,52 @@ fn quadratic_derivations_survive_a_long_transcript() {
     }
     know.close();
 
-    assert!(know.derivable(&Sym::Scalar(target)), "a*b*x^2 is a product of two observed values");
+    assert!(
+        know.derivable(&Sym::Scalar(target)),
+        "a*b*x^2 is a product of two observed values"
+    );
+}
+
+/// R8-B1/R8-B2: a point closure with many points and the full fourteen-row
+/// product closure must cap its matrix dimensions before allocating, and mark
+/// the knowledge truncated rather than building a dense point matrix.
+#[test]
+fn r8_b1_point_span_is_cell_capped_before_dense_allocation() {
+    let mut rng = SeededRng::new(0xD3_D80);
+    let mut atoms = Vec::new();
+    let scalars: Vec<(usize, usize)> = (0..14)
+        .map(|i| {
+            (
+                scalar_atom(&mut atoms, &format!("s{i}a"), rng.scalar(), false),
+                scalar_atom(&mut atoms, &format!("s{i}b"), rng.scalar(), false),
+            )
+        })
+        .collect();
+    let points: Vec<usize> = (0..80)
+        .map(|i| scalar_atom(&mut atoms, &format!("p{i}"), rng.scalar(), false))
+        .collect();
+    let hidden = scalar_atom(&mut atoms, "hidden", rng.scalar(), false);
+    let mut know = Know::new_with_budget(&atoms, WorkBudget::unlimited());
+    for (i, (a, b)) in scalars.iter().enumerate() {
+        let p = Poly::atom(*a).add(&Poly::atom(*b));
+        know.add(&format!("m{i}"), &scalar_dual(&atoms, p));
+    }
+    for (i, id) in points.iter().enumerate() {
+        know.add(&format!("P{i}"), &point_dual(&atoms, Poly::atom(*id)));
+    }
+    know.close();
+    assert!(
+        !know.derivable(&Sym::Point(Poly::atom(hidden))),
+        "the hidden point is not in the observed point span"
+    );
+    assert!(
+        know.is_truncated(),
+        "the point matrix cap must mark the closure truncated"
+    );
+    assert!(know.pt_truncated.get(), "the point closure itself was cut");
+    let space = know.pt_space.get().expect("point space was built");
+    assert!(
+        space.echelon.rows.len().saturating_mul(space.monos.len()) <= MAX_KNOW_CELLS,
+        "the point matrix must not exceed MAX_KNOW_CELLS"
+    );
 }

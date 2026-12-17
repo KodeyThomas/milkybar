@@ -1,0 +1,13 @@
+tier,workload,variant,param,profile,peak_stack_words,peak_call_frames,peak_memory_bytes,static_memory_bytes,gas_used,steps,notes
+S2b_stack_vm,W3_chain,precompiles_evidence,n=100000,default,5,3,2624,2624,1076500410,318600049,EVIDENCE ONLY: full 10^5 chain; KECCAK_F precompile
+S2b_stack_vm,W1_perm,pure,n=5,default,6,2,4064,4488,3705317,1080787,gas used for n=5 permutations; bytecode/memory are whole-module
+S2b_stack_vm,W1_perm,precompiles_evidence,n=5,default,2,2,4064,4488,6922,1812,EVIDENCE ONLY
+S2b_stack_vm,W1_sha3_abc,pure,len=3,default,6,2,2976,4488,762827,222715,"gas used for sha3_256(""abc"")"
+S2b_stack_vm,W1_sha3_abc,precompiles_evidence,len=3,default,5,2,2976,4488,23148,6920,EVIDENCE ONLY
+S2b_stack_vm,W2_modmul,pure,n=10,default,5,3,3360,5896,331458,98376,gas used for 10 field multiplications
+S2b_stack_vm,W2_modmul,precompiles_evidence,n=10,default,2,2,3360,5896,4943,1281,EVIDENCE ONLY
+S2b_stack_vm,W2_scalarmult,pure,k=deadbeef,default,5,4,5920,5896,91964847,27392988,gas used for secp256k1 G*deadbeef
+S2b_stack_vm,W2_scalarmult,precompiles_evidence,k=deadbeef,default,4,3,5920,5896,13807339,4095400,EVIDENCE ONLY
+S2b_stack_vm,W3_chain,pure,n=100,default,6,3,2624,2624,75044810,21898149,sample n=100; gas/steps for 100 hashes
+S2b_stack_vm,W3_chain,precompiles_evidence,n=100,default,5,3,2624,2624,1076910,318649,EVIDENCE ONLY; sample n=100
+S2b_stack_vm,SLH_proxy,pure,seed=0,default,4,2,10752,10752,2149863,632957,SLH-DSA-128s-sized static-buffer footprint proxy (not a signature); touches every array byte

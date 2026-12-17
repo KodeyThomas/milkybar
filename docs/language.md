@@ -1,22 +1,26 @@
 # Language reference
 
-A Milkybar program is a single `.mb` file containing one `protocol`. The language has no imports, functions, loops, conditionals or user-defined types on `main`. Every construct is listed below with its syntax, a minimal example, and what `check`, `run` and `attack` do with it.
+A Milkybar program is a single `.mb` file containing one `protocol`. The language has no imports, loops, conditionals or user-defined types; protocol-scoped `fn` helper macros (Stage S1) expand hygienically before analysis and are restricted to pure expressions. Every construct is listed below with its syntax, a minimal example, and what `check`, `run` and `attack` do with it.
 
 ## Lexical rules
 
 - **Comments** start with `//` and run to the end of the line.
-- **Identifiers** are ASCII letters, digits and `_` and cannot start with a digit. The reserved words cannot be used as generator, role, step, binding or `knows` target names: `Scalar`, `Point`, `Bytes`, `Bool`, `String`, `random`, `hash`, `hash_scalar`, `inv`, `Ristretto255`. Protocol names are not checked against this list, so `protocol Scalar { role A {} }` passes `check`.
-- **Keywords** are `protocol`, `group`, `role`, `step`, `verify`, `secret`, `public`, `nonce`, `let`, `knows`, `reveal`, `assert`, `true`, `false`. Words used by `threat` and `goal` (`threat`, `goal`, `sessions`, `network`, `active`, `passive`, `corrupt`, `leak`, `after`, `secrecy`, `agreement`, `soundness`, `zero_knowledge`, `never`, `forward`, `non_injective`, `accepts`, `with`, `on`) are recognised contextually by the parser.
+- **Identifiers** are ASCII letters, digits and `_` and cannot start with a digit. The reserved words cannot be used as generator, role, step, `fn`, parameter, local, binding or `knows` target names: `Scalar`, `Point`, `Bytes`, `Bool`, `String`, `random`, `hash`, `hash_scalar`, `inv`, `Ristretto255`. Protocol names are not checked against this list, so `protocol Scalar { role A {} }` passes `check`.
+- **Keywords** are `protocol`, `group`, `fn`, `role`, `step`, `verify`, `secret`, `public`, `nonce`, `let`, `knows`, `reveal`, `assert`, `true`, `false`. Words used by `threat` and `goal` (`threat`, `goal`, `sessions`, `network`, `active`, `passive`, `corrupt`, `leak`, `after`, `secrecy`, `agreement`, `soundness`, `zero_knowledge`, `never`, `forward`, `non_injective`, `accepts`, `with`, `on`) are recognised contextually by the parser.
 - **Literals**: integer literals (unsigned 64-bit) evaluate to `Scalar`; double-quoted strings support `\"`, `\\`, `\n`, `\t` and are used as hash tags (not sendable); `true` and `false` are `Bool`.
-- **Names**: role, step and group generator names share a global namespace and must be distinct (and not collide with each other). Binding names are unique per role across role-level and all step blocks of that role, and may not shadow a generator.
+- **Names**: role, step, group generator and `fn` names share a global namespace and must be distinct (and not collide with each other). Within a `fn`, parameter and local names must be distinct and cannot shadow each other, a generator or a `fn` name; protocol bindings and `knows` targets may not shadow a declared `fn` name. Binding names are unique per role across role-level and all step blocks of that role, and may not shadow a generator.
 
 ## Grammar
 
 ```text
 protocol      := "protocol" IDENT "{" protocol_item* "}"
-protocol_item := group_decl | role_decl | step_decl | verify_decl
+protocol_item := group_decl | fn_decl | role_decl | step_decl | verify_decl
                | threat_decl | goal_decl
 group_decl    := "group" IDENT "=" IDENT ";"
+fn_decl       := "fn" IDENT "(" param_list? ")" "->" IDENT "{" fn_let* expr "}"
+param_list    := param ("," param)* ","?
+param         := IDENT ":" IDENT
+fn_let        := "let" IDENT (":" IDENT)? "=" expr ";"
 role_decl     := "role" IDENT "{" role_item* "}"
 role_item     := "knows" IDENT "." IDENT ";"
                | ("secret"|"public"|"nonce"|"let") IDENT (":" IDENT)? "=" expr ";"
@@ -66,7 +70,7 @@ Every file contains exactly one `protocol Name { ... }`. `check` checks all item
 group G = Ristretto255;
 ```
 
-Declares a generator name `G` for the curve `Ristretto255`, the only curve in the analyzer's allowlist; `check` rejects any other curve name. Group declarations are optional (protocols that only use hashes need none). Multiple group declarations are allowed and must have distinct generator names, but **every generator is mapped to the same Ristretto255 basepoint** in both `run` and `attack` (and to the same symbolic `1 * G` in the symbolic twin), so `G` and `H` are not independent generators in concrete runs. `run` rejects an unsupported curve at runtime as well. Generator names are public `Point` values usable in expressions and verify blocks, cannot be shadowed, and cannot be sent as a message variable.
+Declares a generator name `G` for `Ristretto255`, the only curve in the analyzer's allowlist; `check` rejects any other curve name and `run` rejects an unsupported curve at runtime. There are no user-defined curves or group models on `main` (see [Execution layer](/execution-layer)). Group declarations are optional for protocols that only use hashes. Multiple group declarations are allowed and must have distinct generator names, but every generator maps to the same Ristretto255 basepoint in `run` and `attack` and to the same symbolic `1 * G` in the symbolic twin. `G` and `H` are therefore not independent generators in concrete runs. On a multi-generator protocol the A1 attacker refuses derived terms: the strategy menu still runs, while the secrecy constant-delivery pass and agreement derivation search are skipped with a note. Generator names are public `Point` values usable in expressions and verify blocks, cannot be shadowed, and cannot be sent as a message variable.
 
 ## `role`, `knows` and bindings
 
@@ -211,6 +215,23 @@ goal never { Prover.x == 0 };
 
 Both forms parse and `check` accepts them, but `attack` does not implement them yet. They produce `UNSUPPORTED` with the messages `simulator construction is not implemented yet; the goal parses but is not checked` and `trace predicates are not implemented yet; the goal parses but is not checked`. They do not cause a non-zero exit status by themselves (`attack` exits 0 when no goal is `ATTACK`). Note that `never` takes an expression inside braces and the semicolon goes after the closing brace (`goal never { expr };`).
 
+## `fn` helper macros (Stage S1)
+
+```milkybar
+fn pubkey(s: Scalar) -> Point { s * G }
+
+fn tweak(m: Scalar) -> Scalar {
+    let bumped = m + 1;
+    bumped
+}
+```
+
+A protocol-level `fn` declares a typed helper that is expanded hygienically before analysis. Parameters, local `let`s and the return value use `Scalar`, `Point`, `Bytes` or `Bool`; `hash`, `inv`, group generators and other `fn` calls are allowed, and the final expression must match the declared return type. Calls may appear in role-level and step bindings, step `assert` expressions, and other `fn` bodies. They are rejected in `verify` blocks and `goal never`.
+
+Bodies are closed and pure: no `random`, `hash_scalar`, `secret`, `public`, `nonce`, `reveal`, `assert` or qualified `Role.var` references, no free-identifier capture, and no direct or mutual recursion. Calls are call-by-value (arguments evaluate once, including unused parameters) and typed at both declaration and call site. `random(...)` is rejected in any `fn` argument; `hash_scalar(...)` is rejected in a `fn` argument inside a step `assert` (it is allowed in a binding argument and runs once). Passing a `nonce` through a `fn` into `hash(...)` still counts as a direct nonce blinder and obeys the normal nonce-reuse checks, and literal `inv(0)` passed through a parameter (for example `my_inv(0)`) is rejected by `check`. Expansion is bounded by call depth 32 and 8192 emitted AST nodes; expanded `$fn_N` bindings are visible in `run --trace`.
+
+`check` rejects malformed declarations, forbidden body constructs, shadowing/free captures, cycles, arity/type mismatches and expansion-limit overflows before running the analyzer on the expanded protocol. `run` evaluates the same expanded AST, and `attack` searches it like any hand-written protocol.
+
 ## Builtins
 
 ```milkybar complete
@@ -227,7 +248,7 @@ protocol Builtins {
 }
 ```
 
-The only builtins are `random`, `hash`, `hash_scalar` and `inv`; any other call is ``unknown builtin `name` `` in `check` and `unknown function` at runtime.
+The built-in calls are `random`, `hash`, `hash_scalar` and `inv`; user-defined `fn` calls expand before analysis. Any other call is ``unknown builtin `name` `` in `check` and `unknown function` at runtime.
 
 | Builtin | Type | Constraints and behavior | `check` / `run` / `attack` |
 |---|---|---|---|
@@ -237,7 +258,7 @@ The only builtins are `random`, `hash`, `hash_scalar` and `inv`; any other call 
 | `hash_scalar(tag, args...)` | `Scalar` | Same tag/payload constraints as `hash` | `run`: two SHA-256 digests (counters 1 and 2) form a 64-byte wide value reduced modulo the Ristretto255 scalar order. `check`/`attack`: same opacity/masking rules as `hash`, with `Scalar` result; during the soundness rewind run, every `hash_scalar` call in the owner's session-1 bindings is unconditionally replaced by a fresh attacker-known scalar (verifier calls are not programmed). |
 | `inv(s)` | `Scalar` | `s` must be `Scalar`; `inv(0)` is rejected by `check` (`inv(0) is not allowed (division by zero in the group)`) and errors at runtime (`inverse of zero`); one argument only | `run`: real multiplicative inverse modulo the scalar order. `check`: `inv` is opaque; a nonce input makes the result nonce-tainted/secret (e.g. `let y = inv(k); reveal A -> B: y;` is rejected with ``secret `y` contains nonce `k`...`` while `k` is `Unused` or `LinearlyConsumed`; if `k` was already `Revealed`, the nonce-state check passes). `attack`: an opaque interned atom whose dependency is its input; identities such as `a * inv(a) == 1` are not simplified symbolically even though the concrete runtime evaluates them. |
 
-Hash and `inv` are treated as opaque by the symbolic engine (the random-oracle model), so attacks that require breaking SHA-256 or discrete log are outside the model. The tags are part of the hash input: `hash("a", x)` and `hash("b", x)` are different values.
+On `main`, these are fixed native built-ins: SHA-256 for `hash` and `hash_scalar`, and Ristretto255 for scalars, points and group operations. User primitives and model declarations are design only; see [Execution layer](/execution-layer). Hash and `inv` are opaque to the symbolic engine (the random-oracle model), so attacks that require breaking SHA-256 or discrete log are outside the model. Tags are part of the hash input: `hash("a", x)` and `hash("b", x)` are different values.
 
 ## Types and operators
 
@@ -256,6 +277,7 @@ Hash and `inv` are treated as opaque by the symbolic engine (the random-oracle m
 `check` is a static dataflow analysis with source spans; it does not execute the protocol. It covers:
 
 - structural validity: duplicate or reserved names, distinct global role/step/generator names, unique binding names per role, known roles in sends/blocks/verify/knows, no self-sends, no receiver overwrites, no forward references, no cycles;
+- macro expansion: `fn` declaration/call validation (types, closed scope, forbidden body constructs, acyclicity, arity, depth/node limits, forbidden call-site forms) followed by the same checks on the expanded protocol;
 - type checking and optional type annotations for the operator and builtin set above;
 - role knowledge: a role may only use identifiers from its role-level and step bindings, `knows` imports for that role, or generators; qualified `Role.var` references only in global `verify`;
 - security flow: strict-public RHS for `public`, secret/nonce confidentiality on sends unless `reveal` or a valid affine/hash mask, nonce lifecycle and linear/hash reuse rules, unsafe reveals of nonce-tainted secrets, and the A-2 warning for deterministic hashes of secrets;

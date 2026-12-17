@@ -73,6 +73,7 @@ impl<'src> Lexer<'src> {
         let kind = match text {
             "protocol" => TokenKind::Protocol,
             "group" => TokenKind::Group,
+            "fn" => TokenKind::Fn,
             "role" => TokenKind::Role,
             "step" => TokenKind::Step,
             "verify" => TokenKind::Verify,
@@ -220,8 +221,11 @@ impl<'src> Lexer<'src> {
                         tokens.push(Token::new(TokenKind::BangEq, Span::new(start, self.pos)));
                     } else {
                         diagnostics.push(
-                            Diagnostic::error("unexpected character `!`", Span::new(start, self.pos))
-                                .with_help("did you mean `!=`?"),
+                            Diagnostic::error(
+                                "unexpected character `!`",
+                                Span::new(start, self.pos),
+                            )
+                            .with_help("did you mean `!=`?"),
                         );
                     }
                 }

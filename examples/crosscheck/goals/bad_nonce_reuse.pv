@@ -1,0 +1,62 @@
+(* Cross-check of examples/goals/bad_nonce_reuse.mb in ProVerif 2.05.
+   Same nonlinear field-cancellation destructors as corpus/nonce_reuse; challenges
+   are guarded distinct to exclude division by zero. Faithful algebraic recovery
+   of x from two reused-nonce responses. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+fun s_sub(scalar, scalar): scalar.
+type point.
+fun pt(scalar): point.
+const gen: point.
+
+reduc forall r:scalar, a:scalar, b:scalar;
+        s_cancel_sum(s_sub(s_add(r,a), s_add(r,b))) = s_sub(a,b).
+reduc forall a:scalar, b:scalar, r:scalar;
+        s_cancel_factor(s_sub(s_mul(a,r), s_mul(b,r))) = s_mul(s_sub(a,b), r).
+reduc forall r:scalar, b:scalar; s_div1(s_mul(r,b), r) = b.
+reduc forall a:scalar, r:scalar; s_div2(s_mul(a,r), r) = a.
+reduc forall a:scalar, r:scalar; s_cancel_bare(s_sub(s_add(a,r), r)) = a.
+reduc forall a:scalar; s_zero_sub(s_sub(a, zero())) = a.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b)).
+
+free ch:channel.
+
+query secret x.
+
+process
+  new x:scalar;
+  let X = p_scale(x, gen) in
+  out(ch, X);
+  (
+    new k:scalar;
+    let R = p_scale(k, gen) in
+    out(ch, R);
+    in(ch, (c1:scalar, c2:scalar));
+    if c1 <> c2 then
+      (
+        let s1 = s_add(k, s_mul(c1, x)) in
+        let s2 = s_add(k, s_mul(c2, x)) in
+        out(ch, (s1, s2))
+      )
+    else 0
+  |
+    in(ch, Rv:point);
+    new cv1:scalar;
+    new cv2:scalar;
+    if cv1 <> cv2 then
+      (
+        out(ch, (cv1, cv2));
+        in(ch, (s1v:scalar, s2v:scalar));
+        if p_scale(s1v, gen) = p_add(Rv, p_scale(cv1, X)) then
+          if p_scale(s2v, gen) = p_add(Rv, p_scale(cv2, X)) then 0
+          else 0
+        else 0
+      )
+    else 0
+  )

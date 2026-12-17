@@ -1,0 +1,37 @@
+(* Cross-check of examples/goals/diffie_hellman.mb (normal secrecy) in
+   ProVerif 2.05. One-generator group; unauthenticated ephemeral DH. Attacker
+   replaces B by gen, making Alice's key h_dh(A) attacker-derivable. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type bytes.
+type point.
+fun pt(scalar): point.
+const gen: point.
+fun h_dh(point): bytes.
+
+reduc forall s:scalar; p_scale(s, gen) = pt(s);
+      forall c:scalar, a:scalar; p_scale(c, pt(a)) = pt(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_add(pt(a), pt(b)) = pt(s_add(a,b)).
+equation forall x:scalar, y:scalar; s_mul(x,y) = s_mul(y,x).
+
+free ch:channel.
+
+query secret shared_a.
+
+process
+  new a:scalar;
+  let A = p_scale(a, gen) in
+  out(ch, A);
+  (
+    in(ch, Bv:point);
+    let shared_a = h_dh(p_scale(a, Bv)) in 0
+  |
+    new b:scalar;
+    let B = p_scale(b, gen) in
+    out(ch, B);
+    in(ch, Av:point);
+    let shared_b = h_dh(p_scale(b, Av)) in 0
+  )

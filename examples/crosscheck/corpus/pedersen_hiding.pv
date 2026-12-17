@@ -1,0 +1,31 @@
+(* Cross-check of examples/corpus/pedersen_hiding.mb in ProVerif 2.05.
+   Two independent-generator model; commitment C=(x*G,r*H) is a tuple of two
+   opaque group points. Both secrecy goals are faithful. *)
+type scalar.
+fun zero(): scalar.
+fun one(): scalar.
+fun s_add(scalar, scalar): scalar.
+fun s_mul(scalar, scalar): scalar.
+type point.
+fun ptG(scalar): point.
+fun ptH(scalar): point.
+const genG: point.
+const genH: point.
+
+reduc forall s:scalar; p_scaleG(s, genG) = ptG(s);
+      forall c:scalar, a:scalar; p_scaleG(c, ptG(a)) = ptG(s_mul(c,a)).
+reduc forall s:scalar; p_scaleH(s, genH) = ptH(s);
+      forall c:scalar, a:scalar; p_scaleH(c, ptH(a)) = ptH(s_mul(c,a)).
+reduc forall a:scalar, b:scalar; p_addG(ptG(a), ptG(b)) = ptG(s_add(a,b)).
+reduc forall a:scalar, b:scalar; p_addH(ptH(a), ptH(b)) = ptH(s_add(a,b)).
+
+free ch:channel.
+
+query secret x.
+query secret r.
+
+process
+  new x:scalar;
+  new r:scalar;
+  let C = (p_scaleG(x, genG), p_scaleH(r, genH)) in
+  out(ch, C)
