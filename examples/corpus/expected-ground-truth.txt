@@ -254,3 +254,9 @@ weak_fs_alias_challenge.mb | attack | soundness Verifier accepts => knows Prover
 vacuous_verify_tautology.mb | check | accept
 vacuous_verify_tautology.mb | run | pass
 vacuous_verify_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_random_mask.mb | check | accept
+weak_fs_random_mask.mb | run | pass
+weak_fs_random_mask.mb | attack | soundness Verifier accepts => knows Prover.x | UNKNOWN
+vacuous_verify_commuted_tautology.mb | check | accept
+vacuous_verify_commuted_tautology.mb | run | pass
+vacuous_verify_commuted_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK

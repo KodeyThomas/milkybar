@@ -4614,6 +4614,104 @@ fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<String>, Option<&'a
     (None, None)
 }
 
+/// A polynomial normal form with integer coefficients, used only to recognise an
+/// assertion whose two sides are identically equal (`R + s*G == s*G + R`). `None`
+/// means the expression is outside this small normal form, not that it is unequal.
+fn poly_nf(e: &Expr) -> Option<BTreeMap<String, i64>> {
+    fn atom_key(e: &Expr) -> String {
+        format!("{:?}", e.kind)
+    }
+    fn add(
+        a: &BTreeMap<String, i64>,
+        b: &BTreeMap<String, i64>,
+        sign: i64,
+    ) -> BTreeMap<String, i64> {
+        let mut out = a.clone();
+        for (k, v) in b {
+            let entry = out.entry(k.clone()).or_insert(0);
+            *entry += sign * v;
+            if *entry == 0 {
+                out.remove(k);
+            }
+        }
+        out
+    }
+    match &e.kind {
+        ExprKind::Int(n) => {
+            let mut m = BTreeMap::new();
+            if *n != 0 {
+                m.insert(String::new(), *n as i64);
+            }
+            Some(m)
+        }
+        ExprKind::Ident(_) | ExprKind::Qualified { .. } => {
+            let mut m = BTreeMap::new();
+            m.insert(atom_key(e), 1);
+            Some(m)
+        }
+        ExprKind::Call { .. } => {
+            let mut m = BTreeMap::new();
+            m.insert(atom_key(e), 1);
+            Some(m)
+        }
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => {
+            let inner = poly_nf(expr)?;
+            Some(inner.into_iter().map(|(k, v)| (k, -v)).collect())
+        }
+        ExprKind::Binary { op, left, right } => match op {
+            BinaryOp::Add | BinaryOp::Sub => {
+                let l = poly_nf(left)?;
+                let r = poly_nf(right)?;
+                Some(add(&l, &r, if *op == BinaryOp::Add { 1 } else { -1 }))
+            }
+            BinaryOp::Mul => {
+                let l = poly_nf(left)?;
+                let r = poly_nf(right)?;
+                let mut out: BTreeMap<String, i64> = BTreeMap::new();
+                for (kl, vl) in &l {
+                    for (kr, vr) in &r {
+                        let key = match (kl.is_empty(), kr.is_empty()) {
+                            (true, true) => String::new(),
+                            (true, false) => kr.clone(),
+                            (false, true) => kl.clone(),
+                            (false, false) => format!("{kl}*{kr}"),
+                        };
+                        let entry = out.entry(key).or_insert(0);
+                        *entry += vl * vr;
+                    }
+                }
+                out.retain(|_, v| *v != 0);
+                Some(out)
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// `assert a == a` in any arrangement: the verifier imposes no constraint, so the
+/// rewind extractor's `HOLDS` would be meaningless.
+fn assert_is_tautology(e: &Expr) -> bool {
+    let ExprKind::Binary {
+        op: BinaryOp::Eq,
+        left,
+        right,
+    } = &e.kind
+    else {
+        return false;
+    };
+    if same_expr(left, right) {
+        return true;
+    }
+    match (poly_nf(left), poly_nf(right)) {
+        (Some(l), Some(r)) => l == r,
+        _ => false,
+    }
+}
+
 fn verifier_verify_is_vacuous(proto: &Protocol, verifier: &str) -> bool {
     for v in &proto.verifies {
         if v.role.as_ref().map(|r| r.name.as_str()) != Some(verifier) {
@@ -4626,6 +4724,9 @@ fn verifier_verify_is_vacuous(proto: &Protocol, verifier: &str) -> bool {
             .iter()
             .all(|a| matches!(&a.expr.kind, ExprKind::Bool(true)))
         {
+            return true;
+        }
+        if v.asserts.iter().any(|a| assert_is_tautology(&a.expr)) {
             return true;
         }
         return false;
@@ -4687,32 +4788,41 @@ fn owner_receives(proto: &Protocol, owner: &str, expr: &Expr) -> bool {
     })
 }
 
-/// True when the expression reads a value the owner draws at random inside the
-/// run (a simulated branch, as in an OR proof). Such a challenge is not a plain
-/// Fiat-Shamir hash of public data, so the rewind extractor is the right tool and
-/// the gate defers to it instead of calling the shape unreadable.
-fn references_owner_random(proto: &Protocol, owner: &str, e: &Expr, depth: usize) -> bool {
+/// The one `hash_scalar` call inside an expression, with its tag and payload,
+/// after resolving the owner's bindings. Two different hash calls mean the
+/// challenge mixes hashes, which this check cannot classify.
+fn single_hash_call(
+    proto: &Protocol,
+    owner: &str,
+    e: &Expr,
+    depth: usize,
+) -> Option<(String, Vec<Expr>)> {
     if depth > 16 {
-        return false;
+        return None;
     }
     match &e.kind {
-        ExprKind::Ident(n) => match find_binding_value(proto, owner, n) {
-            Some(value) => references_owner_random(proto, owner, value, depth + 1),
-            None => false,
-        },
-        ExprKind::Call { callee, args } => {
-            if callee.name == "random" {
-                return true;
-            }
-            args.iter()
-                .any(|a| references_owner_random(proto, owner, a, depth + 1))
+        ExprKind::Ident(n) => {
+            let value = find_binding_value(proto, owner, n)?;
+            single_hash_call(proto, owner, value, depth + 1)
         }
-        ExprKind::Unary { expr, .. } => references_owner_random(proto, owner, expr, depth + 1),
+        ExprKind::Call { callee, args } if callee.name == "hash_scalar" && !args.is_empty() => {
+            let ExprKind::String(tag) = &args[0].kind else {
+                return None;
+            };
+            Some((tag.clone(), args[1..].to_vec()))
+        }
+        ExprKind::Unary { expr, .. } => single_hash_call(proto, owner, expr, depth + 1),
         ExprKind::Binary { left, right, .. } => {
-            references_owner_random(proto, owner, left, depth + 1)
-                || references_owner_random(proto, owner, right, depth + 1)
+            match (
+                single_hash_call(proto, owner, left, depth + 1),
+                single_hash_call(proto, owner, right, depth + 1),
+            ) {
+                (Some(a), None) => Some(a),
+                (None, Some(b)) => Some(b),
+                _ => None,
+            }
         }
-        _ => false,
+        _ => None,
     }
 }
 
@@ -5028,15 +5138,29 @@ fn classify_challenge(
         return (SoundnessGate::Pass, None);
     }
     let Some(form) = linear_challenge(proto, owner, challenge, 0) else {
-        // A challenge that mixes the hash with a value the owner drew at random
-        // is a simulated branch, not a plain Fiat-Shamir challenge: leave it to
-        // the rewind extractor, which reports ATTACK rather than HOLDS for it.
-        if references_owner_random(proto, owner, challenge, 0) {
-            return (SoundnessGate::Pass, None);
+        // Not a form this check can read linearly. If it still contains exactly one
+        // hash call, classify that hash by name: a payload that binds the commitment
+        // stays with the rewind extractor (an OR-proof branch simulation, say), and
+        // one that does not is immediately reported as not binding. Guessing `Pass`
+        // for the rest is how a forgeable challenge reaches the extractor.
+        let Some((tag, payload)) = single_hash_call(proto, owner, challenge, 0) else {
+            return (SoundnessGate::ChallengeUnreadable, None);
+        };
+        let mut refs = BTreeSet::new();
+        for a in &payload {
+            expr_refs(a, &mut refs);
         }
-        // Anything else must not be assumed sound: guessing `Pass` here is how a
-        // forgeable challenge reaches the extractor.
-        return (SoundnessGate::ChallengeUnreadable, None);
+        let binds_commitment = commitment.is_some_and(|c| refs.contains(c));
+        let form = ChallengeForm {
+            hash: Some((tag, payload)),
+            hash_coef: Scalar::ONE,
+            constant: Scalar::ZERO,
+        };
+        return if binds_commitment {
+            (SoundnessGate::Pass, Some(form))
+        } else {
+            (SoundnessGate::ChallengeNotBoundToCommitment, Some(form))
+        };
     };
     let Some((_tag, payload)) = form.hash.clone() else {
         return (SoundnessGate::ConstantChallenge(form.constant), Some(form));

@@ -3030,6 +3030,30 @@ fn kod33_tautological_verify_is_vacuous() {
     );
 }
 
+/// `c = hash_scalar("hpr", X) + r` with a prover random on the wire is under the
+/// attacker's control, so the extractor must not claim `HOLDS` for it.
+#[test]
+fn kod33_hash_plus_owner_random_is_not_a_challenge() {
+    let src = include_str!("../../../examples/corpus/weak_fs_random_mask.mb");
+    let r = attack_report(src);
+    assert!(
+        !is_holds(only(&r)),
+        "a challenge the attacker can steer must never be HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// `assert R + s*G == s*G + R` is a tautology in a different order; recognising
+/// only literally identical sides left it as a real verification equation.
+#[test]
+fn kod33_commuted_tautology_is_vacuous() {
+    let src = include_str!("../../../examples/corpus/vacuous_verify_commuted_tautology.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a commuted tautology constrains nothing"
+    );
+}
+
 /// A challenge that hashes the statement and a decoy wire — but not the
 /// commitment — must not reach the extractor: the decoy is attacker-chosen, so
 /// `R = -c*X, s = 0` is accepted with no witness.
