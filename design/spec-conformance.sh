@@ -1,7 +1,9 @@
 #!/bin/bash
 # Spec conformance: replays the normative claims in SPEC.md -> Threat Model,
-# Goals, Attack Semantics, Runtime Execution Model, Values and Primitives,
-# and Commands and Exit Codes, against the built binary.
+# Goals, Attack Semantics (strategy menu, secrecy constant-delivery pass,
+# derivation search and its fragment, closure caps, per-goal work budget),
+# Runtime Execution Model, Values and Primitives, and Commands and Exit Codes,
+# against the built binary.
 #
 #   cargo build --release && design/spec-conformance.sh
 #
@@ -24,6 +26,31 @@ expect() { # name expected_exit expected_substring cmd...
   local out; out=$("$@" 2>&1); local got=$?
   if [ "$got" != "$code" ] || ! printf '%s' "$out" | grep -qF -- "$needle"; then
     echo "FAIL $name (exit $got, wanted $code, wanted text: $needle)"
+    printf '%s\n' "$out" | sed 's/^/    | /' | head -12
+    fails=$((fails+1))
+  else
+    echo "ok   $name"
+  fi
+}
+
+refute() { # name forbidden_substring cmd...
+  local name=$1 needle=$2; shift 2
+  local out; out=$("$@" 2>&1)
+  if printf '%s' "$out" | grep -qF -- "$needle"; then
+    echo "FAIL $name (unexpected text: $needle)"
+    printf '%s\n' "$out" | sed 's/^/    | /' | head -12
+    fails=$((fails+1))
+  else
+    echo "ok   $name"
+  fi
+}
+
+count_lines() { # name expected_count needle cmd...
+  local name=$1 want=$2 needle=$3; shift 3
+  local out; out=$("$@" 2>&1)
+  local got; got=$(printf '%s\n' "$out" | grep -cF -- "$needle")
+  if [ "$got" != "$want" ]; then
+    echo "FAIL $name (found $got line(s) with: $needle, wanted $want)"
     printf '%s\n' "$out" | sed 's/^/    | /' | head -12
     fails=$((fails+1))
   else
@@ -103,8 +130,10 @@ protocol T { group G = Ristretto255;
 }
 EOF
 expect "agreement without a verify block -> exit 2" 2 "has no \`verify B\` block" "$B" attack "$D/noverify.mb"
+printf 'protocol BadStepRole { group G = Ristretto255; role A { let x = 1; } step s { A -> Ghost: x; } }\n' > "$D/badsteprole.mb"
+expect "unknown role in a step -> exit 2" 2 "unknown role \`Ghost\`" "$B" attack "$D/badsteprole.mb"
 
-# --- exit codes ---------------------------------------------------------------
+# --- exit codes --------------------------------------------------------------
 sed 's/Alice -> Bob: commitment;/reveal Alice -> Bob: commitment;/' \
   "$root/examples/bad_unblinded_hash.mb" > "$D/warnonly.mb"
 expect "check: warnings only still exits 0" 0 "1 warning(s)" "$B" check "$D/warnonly.mb"
@@ -125,10 +154,161 @@ expect "unsupported goals do not fail the exit code" 0 "secrecy A.x  HOLDS" "$B"
 printf 'protocol NG { group G = Ristretto255; role A { secret x = random(Scalar); public X = x * G; } }\n' > "$D/nogoal.mb"
 expect "no goals is a note, not an error" 0 "no goals declared" "$B" attack "$D/nogoal.mb"
 
-# --- search bounds -----------------------------------------------------------
-expect "sampled search reports UNKNOWN, not HOLDS" 0 "UNKNOWN" "$B" attack "$SCH" --budget 3
-expect "sampled search says so in the bounds" 0 "(random sample)" "$B" attack "$SCH" --budget 3
-expect "exhaustive search says so in the bounds" 1 "(exhaustive)" "$B" attack "$SCH"
+# --- strategy menu and --budget ----------------------------------------------
+cat > "$D/hashgoal.mb" <<'EOF'
+protocol HashGoal {
+    group G = Ristretto255;
+    role Prover { secret x = random(Scalar); public X = x * G; }
+    role Verifier { knows Prover.X; }
+    step commit { Prover { nonce k = random(Scalar); let R = k * G; let t = hash("tag", R); } Prover -> Verifier: R, t; }
+    verify Verifier { assert t == hash("tag", R); }
+    goal agreement Verifier accepts with Prover on { R, t };
+}
+EOF
+expect "exhaustive menu within budget reports HOLDS" 0 "agreement Verifier accepts with Prover on {R, t}  HOLDS" "$B" attack "$D/hashgoal.mb"
+expect "exhaustive bounds say so" 0 "(exhaustive)" "$B" attack "$D/hashgoal.mb"
+expect "budget below total samples the menu: UNKNOWN, not HOLDS" 0 "agreement Verifier accepts with Prover on {R, t}  UNKNOWN" "$B" attack "$D/hashgoal.mb" --budget 1
+expect "sampled bounds say so" 0 "1 configuration(s) (random sample)" "$B" attack "$D/hashgoal.mb" --budget 1
+expect "UNKNOWN does not fail the exit code" 0 "no attack found, but the search was sampled" "$B" attack "$D/hashgoal.mb" --budget 1
+expect "sampled schnorr secrecy reports UNKNOWN" 1 "secrecy Prover.x  UNKNOWN" "$B" attack "$SCH" --budget 3
+expect "sampled bounds say (random sample)" 1 "(random sample)" "$B" attack "$SCH" --budget 3
+expect "exhaustive bounds say (exhaustive)" 1 "(exhaustive)" "$B" attack "$SCH"
+
+# --- secrecy constant-delivery pass ------------------------------------------
+expect "secrecy HOLDS bounds caption the constant-delivery pass" 1 "plus constant-delivery strategies for secrecy tried one slot at a time" "$B" attack "$SCH"
+expect "--budget caps the constant-delivery pass (min(budget, 512))" 1 "the secrecy constant-delivery search hit its budget (3 deliveries)" "$B" attack "$SCH" --budget 3
+cat > "$D/constresolve.mb" <<'EOF'
+protocol ConstResolve { group G = Ristretto255;
+  role Alice { secret a = random(Scalar); knows Bob.B; }
+  role Bob { secret b = random(Scalar); public B = b * G; }
+  step s1 { Bob { let c = random(Scalar); let a0 = random(Scalar); } Bob -> Alice: c, a0; }
+  step s2 { Alice { let r = random(Scalar); let key = a * B; let C = key + r * (c * G - 2 * G); } reveal Alice -> Bob: C; }
+  goal secrecy Alice.key;
+}
+EOF
+expect "constant delivery leaks a secrecy goal" 1 "secrecy Alice.key  ATTACK" "$B" attack "$D/constresolve.mb"
+expect "constant-delivery leak names the delivered constant" 1 "attacker delivered c' = 2" "$B" attack "$D/constresolve.mb"
+expect "constant-delivery leak prints a derivation line" 1 "attacker derivation: c' = 2" "$B" attack "$D/constresolve.mb"
+expect "constant-delivery trace labels the delivery DERIVED" 1 "<DERIVED c' = 2>" "$B" attack "$D/constresolve.mb"
+
+# --- derivation search: best-effort, agreement only --------------------------
+cat > "$D/forge.mb" <<'EOF'
+protocol Forge {
+    group G = Ristretto255;
+    role Prover { secret x = random(Scalar); public X = x * G; }
+    role Verifier { knows Prover.X; }
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let s = k + 3 * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+    verify Verifier { assert s * G == R + 5 * X; }
+    goal agreement Verifier accepts with Prover on { R, s };
+}
+EOF
+expect "derivation search finds an attack the menu cannot" 1 "agreement Verifier accepts with Prover on {R, s}  ATTACK" "$B" attack "$D/forge.mb"
+expect "derivation attack prints its derivation" 1 "attacker derivation: R' = R - 2*Prover.X" "$B" attack "$D/forge.mb"
+expect "derivation attack labels the delivery DERIVED in the trace" 1 "<DERIVED R' = R - 2*Prover.X>" "$B" attack "$D/forge.mb"
+refute "derivation-only attack needs no menu option" "TAMPERED" "$B" attack "$D/forge.mb"
+expect "--budget does not limit the derivation search" 1 "attacker derivation: R' = R + Prover.X" "$B" attack "$SCH" --budget 3
+expect "menu ATTACK and derivation search merge in the summary" 1 "; a derivation search independently confirmed a forgery for the same goal:" "$B" attack "$SCH"
+expect "merged attack keeps printing derivation lines" 1 "attacker derivation: R' = R + Prover.X" "$B" attack "$SCH"
+
+cat > "$D/simpleok.mb" <<'EOF'
+protocol CommitOnly {
+    group G = Ristretto255;
+    role P { secret x = random(Scalar); public X = x * G; }
+    role V { knows P.X; }
+    step s1 { P { let R = x * G; } P -> V: R; }
+    verify V { assert R == X; }
+    goal agreement V accepts with P on { R };
+}
+EOF
+expect "in-fragment agreement HOLDS keeps the menu verdict" 0 "agreement V accepts with P on {R}  HOLDS" "$B" attack "$D/simpleok.mb"
+expect "HOLDS bounds caption the best-effort derivation search" 0 "plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions" "$B" attack "$D/simpleok.mb"
+expect "a deriv-search budget cut is a note only" 0 "the best-effort derivation search for \`agreement V accepts with P on {R}\` hit a budget:" "$B" attack "$D/simpleok.mb"
+
+# --- derivation search fragment: refusals are notes, verdict unchanged --------
+expect "hash in the protocol: derivation search not applied" 0 "derivation search not applied for \`agreement Verifier accepts with Prover on {R, t}\`" "$B" attack "$D/hashgoal.mb"
+expect "hash refusal names the reason" 0 "hash appears in a protocol expression" "$B" attack "$D/hashgoal.mb"
+cat > "$D/passive2.mb" <<'EOF'
+protocol PassiveSchnorr {
+    group G = Ristretto255;
+    role Prover { secret x = random(Scalar); public X = x * G; }
+    role Verifier { knows Prover.X; }
+    step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+    step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+    step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+    verify Verifier { assert s * G == R + c * X; }
+    threat { network passive; }
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+EOF
+expect "passive network: derivation search not applied" 0 "the network is passive" "$B" attack "$D/passive2.mb"
+expect "passive: menu verdict stands" 0 "agreement Verifier accepts with Prover on {X, R, c, s}  HOLDS" "$B" attack "$D/passive2.mb"
+cat > "$D/twogen.mb" <<'EOF'
+protocol TwoGenFalseAttack {
+    group G = Ristretto255;
+    group H = Ristretto255;
+    role Prover { secret x = random(Scalar); nonce r = random(Scalar); public C = x * G + r * H; }
+    role Verifier { knows Prover.C; }
+    step open { reveal Prover -> Verifier: x, r; }
+    verify Verifier { assert C == x * G + r * H; }
+    goal agreement Verifier accepts with Prover on { C, x, r };
+}
+EOF
+expect "multiple generators: derivation search refused with a note" 0 "derivation search not applied for \`agreement Verifier accepts with Prover on {C, x, r}\`" "$B" attack "$D/twogen.mb"
+expect "multiple generators: note says why" 0 "the protocol declares multiple generators (2); they are not distinguished by the single-basepoint symbolic model" "$B" attack "$D/twogen.mb"
+expect "multiple generators: menu verdict stands and exits 0" 0 "agreement Verifier accepts with Prover on {C, x, r}  HOLDS" "$B" attack "$D/twogen.mb"
+
+cat > "$D/leaknode.mb" <<'EOF'
+protocol LeakNoDeriv {
+    group G = Ristretto255;
+    role Prover { secret x = random(Scalar); public X = x * G; }
+    role Verifier { knows Prover.X; }
+    step commit { Prover { nonce k = random(Scalar); let R = k * G; let s = k + x; } Prover -> Verifier: R, s; }
+    verify Verifier { assert s * G == R + X; }
+    threat { leak Prover.k; }
+    goal agreement Verifier accepts with Prover on { R, s };
+}
+EOF
+expect "leak: derivation search not applied" 1 "the threat model leaks a value" "$B" attack "$D/leaknode.mb"
+expect "leak: menu ATTACK stands" 1 "agreement Verifier accepts with Prover on {R, s}  ATTACK" "$B" attack "$D/leaknode.mb"
+cat > "$D/corruptnode.mb" <<'EOF'
+protocol CorruptNoDeriv {
+    group G = Ristretto255;
+    role Third { secret z = random(Scalar); }
+    role Prover { secret x = random(Scalar); public X = x * G; }
+    role Verifier { knows Prover.X; }
+    step commit { Prover { nonce k = random(Scalar); let R = k * G; let s = k + x; } Prover -> Verifier: R, s; }
+    verify Verifier { assert s * G == R + X; }
+    threat { corrupt Third; }
+    goal agreement Verifier accepts with Prover on { R, s };
+}
+EOF
+expect "corrupt: derivation search not applied" 1 "the threat model corrupts a role" "$B" attack "$D/corruptnode.mb"
+
+# --- closure caps and the per-goal work budget --------------------------------
+{
+  printf 'protocol TwoGoalsProductCutDowngradesAgreement { group G = Ristretto255; role Params {'
+  for i in $(seq 0 99); do printf ' public p%s = random(Scalar);' "$i"; done
+  printf ' } role Prover { secret x = random(Scalar); public X = x * G; }'
+  printf ' role Verifier { knows Prover.X; }'
+  printf ' step s1 { Prover { let m = random(Scalar); } Prover -> Verifier: m; }'
+  printf ' verify Verifier { assert m * G == X; }'
+  printf ' goal secrecy Prover.x;'
+  printf ' goal agreement Verifier accepts with Prover on { m }; }'
+} > "$D/cut.mb"
+expect "product-closure cut: secrecy goal is UNKNOWN, not HOLDS" 0 "secrecy Prover.x  UNKNOWN" "$B" attack "$D/cut.mb"
+refute "product-closure cut never prints secrecy HOLDS" "secrecy Prover.x  HOLDS" "$B" attack "$D/cut.mb"
+expect "cut verdict names the bound" 0 "no attack found, but the scalar product closure hit its budget (14 observed scalar rows, 400000 product terms, 500000 matrix cells, 100000000 work units per attack call shared across active goals)" "$B" attack "$D/cut.mb"
+expect "cut note names the affected goal" 0 "the attacker's scalar product closure hit its budget (14 observed scalar rows, 400000 product terms, 500000 matrix cells, 100000000 work units per attack call shared across active goals); \`secrecy Prover.x\` is reported UNKNOWN rather than deciding the goal while its product closure is incomplete" "$B" attack "$D/cut.mb"
+count_lines "one cut note per affected goal" 1 "note: the attacker's scalar product closure hit its budget" "$B" attack "$D/cut.mb"
+expect "per-goal isolation: unrelated agreement goal stays HOLDS" 0 "agreement Verifier accepts with Prover on {m}  HOLDS" "$B" attack "$D/cut.mb"
+expect "cut secrecy does not fail the exit code" 0 "protocol TwoGoalsProductCutDowngradesAgreement" "$B" attack "$D/cut.mb"
 
 # --- soundness ---------------------------------------------------------------
 cat > "$D/noaccept.mb" <<'EOF'
@@ -142,6 +322,7 @@ protocol NA {
 }
 EOF
 expect "soundness is UNKNOWN when the honest run is not accepted" 0 "UNKNOWN" "$B" attack "$D/noaccept.mb"
+expect "soundness holds by extraction for schnorr" 1 "rewinding extractor recovers Prover.x" "$B" attack "$SCH"
 
 # --- runtime: phases, faults, verification scopes ----------------------------
 expect "run passes a correct protocol" 0 "verify Verifier line" "$B" run "$SCH"
@@ -208,6 +389,14 @@ protocol C { group G = P256; role A { } }
 EOF
 expect "the curve allowlist is enforced statically" 1 "unknown curve" "$B" run "$D/curve.mb"
 expect "the runtime refuses a non-Ristretto255 group" 1 "only Ristretto255 is supported" "$B" run "$D/curve.mb" --unchecked
+
+cat > "$D/alias.mb" <<'EOF'
+protocol Alias { group G = Ristretto255; group H = Ristretto255;
+  role A { let d = G - H; let z = 0 * G; }
+  verify A { assert d == z; }
+}
+EOF
+expect "every group declaration aliases the same basepoint" 0 "PASS" "$B" run "$D/alias.mb"
 
 cat > "$D/hashframe.mb" <<'EOF'
 protocol H { role A {
