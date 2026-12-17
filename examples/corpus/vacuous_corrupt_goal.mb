@@ -1,0 +1,39 @@
+// Ground truth (derived by hand):
+//   The threat model declares corrupt Prover, so Prover's secret x is known to the
+//   attacker by assumption and any agreement claim involving Prover has no meaningful
+//   peer authentication. Security goals over corrupted roles are vacuous/inexpressible,
+//   not HOLDS or ATTACK. Milkybar reports VACUOUS for both goals; expected engine output
+//   VACUOUS is the correct diagnostic, not a wrong verdict.
+//   Protocol bindings: s = k + x with fresh nonce k; verifier checks s*G == R + X holds
+//   because R = k*G and X = x*G.
+// Expected engine: check accepts; secrecy Prover.x VACUOUS; agreement VACUOUS.
+protocol VacuousCorruptGoal {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let s = k + x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + X;
+    }
+
+    threat { sessions Prover = 1, Verifier = 1; network active; corrupt Prover; }
+
+    goal secrecy Prover.x;
+    goal agreement Verifier accepts with Prover on { R, s };
+}
