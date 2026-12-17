@@ -11,9 +11,13 @@ Milkybar is a statically typed, security-explicit DSL for specifying, statically
 
 ```ebnf
 protocol      := "protocol" IDENT "{" protocol_item* "}"
-protocol_item := group_decl | role_decl | step_decl | verify_decl
+protocol_item := group_decl | fn_decl | role_decl | step_decl | verify_decl
 
 group_decl    := "group" IDENT "=" IDENT ";"
+fn_decl       := "fn" IDENT "(" param_list? ")" "->" IDENT "{" fn_let* expr "}"
+param_list    := param ("," param)* ","?
+param         := IDENT ":" IDENT
+fn_let        := "let" IDENT (":" IDENT)? "=" expr ";"
 
 role_decl     := "role" IDENT "{" role_item* "}"
 role_item     := knows_stmt | binding_stmt
@@ -44,6 +48,11 @@ primary       := IDENT "(" arg_list? ")"
                | "(" expr ")"
 arg_list      := expr ("," expr)*
 ```
+
+## Protocol-Scoped `fn` Macros (Stage S1)
+- A `fn` declaration is a pure, typed, acyclic helper macro: parameters, local `let`s and return type use `Scalar`, `Point`, `Bytes` or `Bool`; the body is `let` statements followed by one result expression.
+- Bodies may call other `fn`s, `hash`, `inv` and use group generators, but not `random`, `hash_scalar`, `secret`, `public`, `nonce`, `reveal`, `assert`, or qualified `Role.var`; free identifiers must resolve to parameters, earlier locals or generators.
+- Calls are call-by-value, hygienic, and expanded before analysis into `BindingKind::Let` `$fn_N` bindings; they are allowed in role/step bindings, step asserts and `fn` bodies, but rejected in `verify` and `goal never`. Expansion is limited to depth 32 and 8192 emitted nodes.
 
 ## Types & Builtins (v1)
 - **Primitive Types:** `Scalar`, `Point`, `Bytes`, `Bool`

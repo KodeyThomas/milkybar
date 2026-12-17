@@ -29,7 +29,7 @@ const milkybarGrammar = {
       ],
     },
     keyword: {
-      match: '\\b(protocol|group|role|step|verify|threat|goal|secret|nonce|public|let|knows|reveal|assert)\\b',
+      match: '\\b(protocol|group|fn|role|step|verify|threat|goal|secret|nonce|public|let|knows|reveal|assert)\\b',
       name: 'keyword.control.milkybar',
     },
     contextual: {

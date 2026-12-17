@@ -1,0 +1,25 @@
+// Expected: ACCEPTED (a named derived macro result stays its own committed
+// binding, so revealing `y` closes the commitment without a spurious warning).
+protocol FnMacroNamedResultReveal {
+    fn tweak(m: Scalar) -> Scalar {
+        m + 1
+    }
+
+    role A {
+        secret x = random(Scalar);
+    }
+    role B {}
+
+    step commit {
+        A {
+            nonce r = random(Scalar);
+            let y = tweak(x);
+            let cm = hash("c", y, r);
+        }
+        A -> B: cm;
+    }
+
+    step open {
+        reveal A -> B: y, r;
+    }
+}

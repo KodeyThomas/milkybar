@@ -1,0 +1,13 @@
+// Expected: REJECTED at declaration (free identifier capture attempt).
+protocol BadFnCapture {
+    group G = Ristretto255;
+
+    fn steal(y: Scalar) -> Scalar {
+        x + y
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        let leaked = steal(1);
+    }
+}

@@ -10,6 +10,7 @@ crates/milkybar-core/          library crate (edition 2024)
   src/lexer.rs                 source -> tokens with byte spans; `//` comments, strings, u64 ints
   src/ast.rs                   Protocol, GroupDecl, RoleDecl, StepDecl, VerifyDecl, ThreatDecl, GoalDecl, Expr
   src/parser.rs                recursive-descent parser (`parse_str`), diagnostics
+  src/expand.rs                Stage S1 hygienic call-by-value `fn` macro validation and AST expansion
   src/span.rs                  byte-offset Span, Severity, Diagnostic with source render
   src/analyzer.rs              static dataflow analysis (`check`): labels, masking, nonce lifecycle
   src/runtime.rs               evaluator (`run`): Ristretto255, SHA-256, OsRng, faults, checks
@@ -25,7 +26,7 @@ scripts/check-corpus.sh        advisory corpus-vs-ground-truth comparison (not i
 examples/docs/                 protocols used by the docs site (adapted from examples/corpus/)
 scripts/check-examples.sh      example suite: check/run/attack against expected.txt
 scripts/check-docs.sh          documentation truthfulness checker
-design/                        Gate 1 design and review transcripts
+design/                        Gate 1 design/review transcripts and S1 fn-macro spec/notes
 ADJUDICATION_LOG.md            review-gate log for the analyzer and later gates
 docs/                          this VitePress site (see docs/README.md and docs/DEPLOY.md)
 ```
@@ -34,8 +35,9 @@ The only library dependencies are `curve25519-dalek` (Ristretto255), `sha2` (SHA
 
 ### How the crates fit together
 
-- **Front end** (`token`, `lexer`, `ast`, `parser`, `span`): plain data structures with spans; errors are rendered with `file:line:col`, source line and carets. `milkybar lex` and `milkybar parse` expose the token stream and debug AST for debugging.
-- **`analyzer.rs`**: builds a per-role symbol table and a `Flow` for each binding (base label `Public`/`Nonce`/`Secret`, affine nonce coefficients, residue nonce dependencies, hash-blinding set, secret-term flag, generator provenance). It tracks nonce states (`Unused`, `LinearlyConsumed`, `HashBlinded`, `Revealed`) across sends and emits only warnings or errors — it never executes a protocol.
+- **Front end** (`token`, `lexer`, `ast`, `parser`, `span`): plain data structures with spans; errors are rendered with `file:line:col`, source line and carets. `milkybar lex` and `milkybar parse` expose the token stream and debug-formatted AST (after macro expansion) for debugging.
+- **`expand.rs`**: validates every protocol-scoped `fn` declaration and call site (typed parameters/return, closed pure bodies, acyclicity, arity, forbidden call-site constructs, depth/node limits) and lowers calls by hoisting hygienic `$fn_N` `let` bindings before the enclosing binding or step assert, then clears the `fn` list.
+- **`analyzer.rs`**: builds a per-role symbol table and a `Flow` for each binding (base label `Public`/`Nonce`/`Secret`, affine nonce coefficients, residue nonce dependencies, hash-blinding set, secret-term flag, generator provenance). It tracks nonce states (`Unused`, `LinearlyConsumed`, `HashBlinded`, `Revealed`) across sends and emits only warnings or errors — it never executes a protocol. Expansion-generated `$fn_*` bindings are handled transparently for direct-nonce `hash` blinding, `inv(0)` literal detection, assert DLog-warning suppression, committed-secret roots and generator flow.
 - **`runtime.rs`**: maps each group generator to the Ristretto255 basepoint, initialises roles (resolving `knows`/role bindings), executes steps in order, updates environments on sends, applies `--tamper`/`--drop` faults, evaluates local and global `verify` assertions, and returns a `RunReport` (wire messages, checks, role environments for `--trace`). `hash_values` implements the domain-separated SHA-256 encoding (`milkybar-v1`, tag length/tag, type-tagged length-prefixed arguments).
 - **`attack.rs`**: evaluates expressions twice in lockstep into `Dual { sym, val }` values — symbolic polynomials/opaque atoms and concrete `Value`s — simulates sequential sessions with per-slot attacker options, computes secrecy via a linear-span/closure `Know` structure over `Echelon`/`Space`, checks agreement with matching/injective matching, and runs the two-session rewind extractor for soundness. Verdicts are `Holds`, `Attack { summary, trace }`, `Unknown`, `Unsupported`, `Vacuous`.
 - **`milkybar-cli`**: parses flags, maps library results to stdout/stderr and exit codes (see [the command diagram](/how-it-works#g-the-three-commands-and-their-exit-codes)).
