@@ -849,23 +849,21 @@ fn build_role_types(
         for role in &proto.roles {
             let rname = role.name.name.clone();
             for item in &role.items {
-                if let RoleItem::Knows(k) = item {
-                    if let Some(t) = snapshot
+                if let RoleItem::Knows(k) = item
+                    && let Some(t) = snapshot
                         .get(&k.owner.name)
                         .and_then(|m| m.get(&k.var.name))
                         .copied()
-                    {
-                        if t != StaticTy::Unknown {
-                            let entry = envs
-                                .get_mut(&rname)
-                                .unwrap()
-                                .entry(k.var.name.clone())
-                                .or_insert(StaticTy::Unknown);
-                            if *entry == StaticTy::Unknown {
-                                *entry = t;
-                                changed = true;
-                            }
-                        }
+                    && t != StaticTy::Unknown
+                {
+                    let entry = envs
+                        .get_mut(&rname)
+                        .unwrap()
+                        .entry(k.var.name.clone())
+                        .or_insert(StaticTy::Unknown);
+                    if *entry == StaticTy::Unknown {
+                        *entry = t;
+                        changed = true;
                     }
                 }
             }
@@ -900,16 +898,13 @@ fn build_role_types(
                             .get(&send.from.name)
                             .and_then(|m| m.get(&var.name))
                             .copied()
+                            && t != StaticTy::Unknown
+                            && let Some(dest) = envs.get_mut(&send.to.name)
                         {
-                            if t != StaticTy::Unknown
-                                && let Some(dest) = envs.get_mut(&send.to.name)
-                            {
-                                let entry =
-                                    dest.entry(var.name.clone()).or_insert(StaticTy::Unknown);
-                                if *entry == StaticTy::Unknown {
-                                    *entry = t;
-                                    changed = true;
-                                }
+                            let entry = dest.entry(var.name.clone()).or_insert(StaticTy::Unknown);
+                            if *entry == StaticTy::Unknown {
+                                *entry = t;
+                                changed = true;
                             }
                         }
                     }
@@ -1102,6 +1097,7 @@ struct AliasNormalizer<'a> {
 }
 
 impl<'a> AliasNormalizer<'a> {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         prover: &'a str,
         witness: &'a str,
@@ -1175,9 +1171,7 @@ impl<'a> AliasNormalizer<'a> {
         if self.resolving.contains(name) {
             return None;
         }
-        let Some(b) = self.p_bindings.get(name).cloned() else {
-            return None;
-        };
+        let b = self.p_bindings.get(name).cloned()?;
         if !self.binding_is_scalar(self.prover, name) {
             self.memo.insert(name.to_string(), None);
             return None;
@@ -1363,9 +1357,9 @@ fn poly_det(matrix: &[Vec<ScalarPoly>]) -> Option<ScalarPoly> {
         let mut minor = Vec::with_capacity(n - 1);
         for row in matrix.iter().skip(1) {
             let mut sub = Vec::with_capacity(n - 1);
-            for c in 0..n {
+            for (c, item) in row.iter().enumerate() {
                 if c != j {
-                    sub.push(row[c].clone());
+                    sub.push(item.clone());
                 }
             }
             minor.push(sub);
@@ -1551,12 +1545,12 @@ fn scan_proven_leaks(
         all_cols.push(UnknownVar::Witness);
         let a_mat = matrix_from_rows(&rows, &hidden_cols);
         let m_mat = matrix_from_rows(&rows, &all_cols);
-        if let (Some(rank_a), Some(rank_m)) = (poly_matrix_rank(&a_mat), poly_matrix_rank(&m_mat)) {
-            if rank_m > rank_a {
-                return Err(Stop::sim(format!(
-                    "observable prover scalar equations linearly expose witness `{witness}` (nonce reuse/disclosure)"
-                )));
-            }
+        if let (Some(rank_a), Some(rank_m)) = (poly_matrix_rank(&a_mat), poly_matrix_rank(&m_mat))
+            && rank_m > rank_a
+        {
+            return Err(Stop::sim(format!(
+                "observable prover scalar equations linearly expose witness `{witness}` (nonce reuse/disclosure)"
+            )));
         }
     }
 
@@ -1638,6 +1632,7 @@ struct TextbookShape {
     step_names: [String; 3],
 }
 
+#[allow(clippy::too_many_arguments)]
 fn parse_textbook_shape(
     proto: &Protocol,
     p_role: &RoleDecl,
@@ -2417,28 +2412,31 @@ fn eval_point_eq(
     let mut sum = RistrettoPoint::identity();
     let coeff_r = eq.get(Basis::R);
     if coeff_r != Scalar::ZERO {
-        sum = sum + coeff_r * r;
+        sum += coeff_r * r;
     }
     let coeff_sg = eq.get(Basis::Sg);
     if coeff_sg != Scalar::ZERO {
-        sum = sum + (coeff_sg * s) * generator;
+        sum += (coeff_sg * s) * generator;
     }
     let coeff_cx = eq.get(Basis::Cx);
     if coeff_cx != Scalar::ZERO {
-        sum = sum + (coeff_cx * c) * x;
+        sum += (coeff_cx * c) * x;
     }
     let coeff_g = eq.get(Basis::G);
     if coeff_g != Scalar::ZERO {
-        sum = sum + coeff_g * generator;
+        sum += coeff_g * generator;
     }
     let coeff_x = eq.get(Basis::X);
     if coeff_x != Scalar::ZERO {
-        sum = sum + coeff_x * x;
+        sum += coeff_x * x;
     }
     sum == RistrettoPoint::identity()
 }
 
-fn wire_signature(report: &RunReport) -> Vec<(String, String, String, String, bool, String)> {
+/// A run's wire transcript, reduced to the fields a simulator must reproduce.
+type WireSignature = Vec<(String, String, String, String, bool, String)>;
+
+fn wire_signature(report: &RunReport) -> WireSignature {
     report
         .wire
         .iter()
@@ -2755,10 +2753,10 @@ fn check_inner<R: RngCore + CryptoRng>(
 
     let mut witness_candidates = Vec::new();
     for item in &p_role.items {
-        if let RoleItem::Binding(b) = item {
-            if b.name.name == witness {
-                witness_candidates.push(b);
-            }
+        if let RoleItem::Binding(b) = item
+            && b.name.name == witness
+        {
+            witness_candidates.push(b);
         }
     }
     let w_bind = match witness_candidates.as_slice() {
@@ -2780,13 +2778,12 @@ fn check_inner<R: RngCore + CryptoRng>(
 
     let mut x_candidates = Vec::new();
     for item in &p_role.items {
-        if let RoleItem::Binding(b) = item {
-            if b.kind == BindingKind::Public
-                && expr_scaled_point(&b.value, &generator).as_deref() == Some(witness.as_str())
-                && ty_is(&b.ty, "Point")
-            {
-                x_candidates.push(b);
-            }
+        if let RoleItem::Binding(b) = item
+            && b.kind == BindingKind::Public
+            && expr_scaled_point(&b.value, &generator).as_deref() == Some(witness.as_str())
+            && ty_is(&b.ty, "Point")
+        {
+            x_candidates.push(b);
         }
     }
     let x_bind = match x_candidates.as_slice() {
@@ -2842,7 +2839,7 @@ fn check_inner<R: RngCore + CryptoRng>(
 
     let mut honest_samples: Vec<Sample> = Vec::with_capacity(TRIALS);
     let mut sim_samples: Vec<Sample> = Vec::with_capacity(TRIALS);
-    let mut honest_wire_sig: Option<Vec<(String, String, String, String, bool, String)>> = None;
+    let mut honest_wire_sig: Option<WireSignature> = None;
     let mut honest_check_sig: Option<Vec<(String, bool)>> = None;
 
     for _ in 0..TRIALS {
@@ -2882,21 +2879,21 @@ fn check_inner<R: RngCore + CryptoRng>(
         let sim_sample = extract_sim_sample(&simulated, &shape).map_err(Stop::app)?;
         let sim_wire_sig = wire_signature(&simulated);
         let sim_check_sig = check_signature(&simulated);
-        if let Some(expected) = &honest_wire_sig {
-            if *expected != sim_wire_sig {
-                return Err(Stop::app(format!(
-                    "simulated transcript wire structure differs from honest transcripts: honest {:?}, simulated {:?}",
-                    expected, sim_wire_sig
-                )));
-            }
+        if let Some(expected) = &honest_wire_sig
+            && *expected != sim_wire_sig
+        {
+            return Err(Stop::app(format!(
+                "simulated transcript wire structure differs from honest transcripts: honest {:?}, simulated {:?}",
+                expected, sim_wire_sig
+            )));
         }
-        if let Some(expected) = &honest_check_sig {
-            if *expected != sim_check_sig {
-                return Err(Stop::app(format!(
-                    "simulated transcript verify asserts differ from honest asserts: honest {:?}, simulated {:?}",
-                    expected, sim_check_sig
-                )));
-            }
+        if let Some(expected) = &honest_check_sig
+            && *expected != sim_check_sig
+        {
+            return Err(Stop::app(format!(
+                "simulated transcript verify asserts differ from honest asserts: honest {:?}, simulated {:?}",
+                expected, sim_check_sig
+            )));
         }
         sim_samples.push(sim_sample);
     }
@@ -2910,8 +2907,8 @@ fn check_inner<R: RngCore + CryptoRng>(
         .witness
         .ok_or_else(|| Stop::app("internal error: honest sample has no witness"))?;
     let mut probe = base.clone();
-    probe.c = probe.c + Scalar::ONE;
-    probe.s = probe.s + shape.b_coef * base_w;
+    probe.c += Scalar::ONE;
+    probe.s += shape.b_coef * base_w;
     probe.source = "synthetic-reuse-probe";
     let probe_samples = [base.clone(), probe];
     match detect_reuse(&probe_samples, shape.b_coef) {

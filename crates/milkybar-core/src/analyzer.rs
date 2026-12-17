@@ -813,16 +813,16 @@ impl<'a> Ctx<'a> {
                 let mut idents = Vec::new();
                 collect_expr_idents(&b.value, &mut idents);
                 for (ident_name, ident_span) in idents {
-                    if let Some(&decl_idx) = decl_index.get(&ident_name) {
-                        if decl_idx > idx {
-                            errors.push((
+                    if let Some(&decl_idx) = decl_index.get(&ident_name)
+                        && decl_idx > idx
+                    {
+                        errors.push((
                                 format!(
                                     "forward reference: role-level binding `{}` uses `{ident_name}` before it is declared in role `{role_name}`; bindings and `knows` imports must be declared before use",
                                     b.name.name
                                 ),
                                 ident_span,
                             ));
-                        }
                     }
                 }
             }
@@ -1224,19 +1224,18 @@ impl<'a> Ctx<'a> {
     /// Name of the binding that owns a nonce (for diagnostics).
     fn nonce_binding_name(&self, nonce_id: NonceId) -> String {
         for b in &self.bindings {
-            if b.kind == BindingKind::Nonce {
-                if let Some(flow) = &b.flow {
-                    if flow.affine.contains_key(&nonce_id) {
-                        return b.name.clone();
-                    }
-                }
+            if b.kind == BindingKind::Nonce
+                && let Some(flow) = &b.flow
+                && flow.affine.contains_key(&nonce_id)
+            {
+                return b.name.clone();
             }
         }
         for b in &self.bindings {
-            if let Some(flow) = &b.flow {
-                if flow.affine.contains_key(&nonce_id) {
-                    return b.name.clone();
-                }
+            if let Some(flow) = &b.flow
+                && flow.affine.contains_key(&nonce_id)
+            {
+                return b.name.clone();
             }
         }
         format!("nonce#{nonce_id}")
@@ -1503,14 +1502,10 @@ impl<'a> Ctx<'a> {
                     let l = lf.affine.get(&id).copied().unwrap_or(0);
                     let r = rhs_affine.get(&id).copied().unwrap_or(0);
                     match l.checked_add(r) {
-                        Some(sum) => {
-                            if sum != 0 {
-                                affine.insert(id, sum);
-                            } else {
-                                residue.insert(id);
-                            }
+                        Some(sum) if sum != 0 => {
+                            affine.insert(id, sum);
                         }
-                        None => {
+                        _ => {
                             residue.insert(id);
                         }
                     }
@@ -1578,15 +1573,15 @@ impl<'a> Ctx<'a> {
                         .unwrap_or(false);
                     if has_secret {
                         if self.is_expansion_binding(root) {
-                            if seen_expansion.insert(root) {
-                                if let Some(source) = &self.bindings[root].source {
-                                    self.collect_secret_binding_ids_inner(
-                                        &source.value,
-                                        role_idx,
-                                        out,
-                                        seen_expansion,
-                                    );
-                                }
+                            if seen_expansion.insert(root)
+                                && let Some(source) = &self.bindings[root].source
+                            {
+                                self.collect_secret_binding_ids_inner(
+                                    &source.value,
+                                    role_idx,
+                                    out,
+                                    seen_expansion,
+                                );
                             }
                             return;
                         }
@@ -1855,23 +1850,22 @@ impl<'a> Ctx<'a> {
 
         for (arg, f) in args[1..].iter().zip(arg_flows.iter()) {
             // direct nonce binding?
-            if let ExprKind::Ident(var_name) = &arg.kind {
-                if let Some(&binding_id) = self.roles[role_idx].scope.get(var_name) {
-                    let direct_id = self.expansion_alias_root(binding_id);
-                    let binding = &self.bindings[direct_id];
-                    if binding.kind == BindingKind::Nonce {
-                        if let Some(nonce_id) = binding
-                            .flow
-                            .as_ref()
-                            .and_then(|fl| fl.affine.keys().next().copied())
-                        {
-                            // Include ALL direct nonce args — Branch 3 validates state at send
-                            blinded_nonces.insert(nonce_id);
-                            any_direct_nonce_arg = true;
-                        }
-                    }
-                    // Committed secrets: collected recursively below
+            if let ExprKind::Ident(var_name) = &arg.kind
+                && let Some(&binding_id) = self.roles[role_idx].scope.get(var_name)
+            {
+                let direct_id = self.expansion_alias_root(binding_id);
+                let binding = &self.bindings[direct_id];
+                if binding.kind == BindingKind::Nonce
+                    && let Some(nonce_id) = binding
+                        .flow
+                        .as_ref()
+                        .and_then(|fl| fl.affine.keys().next().copied())
+                {
+                    // Include ALL direct nonce args — Branch 3 validates state at send
+                    blinded_nonces.insert(nonce_id);
+                    any_direct_nonce_arg = true;
                 }
+                // Committed secrets: collected recursively below
             }
             let _ = f;
         }
@@ -2034,7 +2028,7 @@ impl<'a> Ctx<'a> {
         let name = v.name.clone();
 
         // Generator → error
-        if let Some(_) = self.group_generator_by_name.get(&name) {
+        if self.group_generator_by_name.contains_key(&name) {
             self.error(
                 format!("sending the global group generator `{name}` is not allowed"),
                 v.span,
@@ -2112,17 +2106,15 @@ impl<'a> Ctx<'a> {
             },
             None => false,
         };
-        if !idempotent {
-            if let Some(_) = existing {
-                self.error(
+        if !idempotent && existing.is_some() {
+            self.error(
                     format!(
                         "receiver `{}` already has a binding named `{}` — sending `{}` would overwrite it",
                         self.roles[receiver_idx].name, name, name
                     ),
                     v.span,
                 );
-                return;
-            }
+            return;
         }
 
         // Resolve binding flow — lazily
@@ -2306,7 +2298,7 @@ impl<'a> Ctx<'a> {
                     }
                     // Defer the unrevealed-secret warning to finish()
                     self.pending_hash_blinded_warnings.push((
-                        v.span.clone(),
+                        v.span,
                         format!(
                             "nonce `{name}` is blinded alongside secrets that are never revealed in this protocol — revealing it weakens the commitment (A-2/B-11)"
                         ),
@@ -2419,7 +2411,7 @@ impl<'a> Ctx<'a> {
             // Commit: transition + defer warnings only after ALL validations passed
             for (nonce_id, nonce_name, committed_secrets) in to_reveal {
                 self.pending_hash_blinded_warnings.push((
-                    v.span.clone(),
+                    v.span,
                     format!(
                         "nonce `{nonce_name}` is blinded alongside secrets that are never revealed in this protocol — revealing it weakens the commitment (A-2/B-11)"
                     ),
@@ -2887,18 +2879,18 @@ impl<'a> Ctx<'a> {
         });
         let mut deduped: Vec<Diagnostic> = Vec::new();
         for d in self.diags {
-            if let Some(last) = deduped.last() {
-                if last.span == d.span && last.message == d.message && last.severity == d.severity {
-                    continue;
-                }
+            if let Some(last) = deduped.last()
+                && last.span == d.span
+                && last.message == d.message
+                && last.severity == d.severity
+            {
+                continue;
             }
             deduped.push(d);
         }
         deduped
     }
 }
-
-/// Negate each coefficient in `affine`, dropping keys whose checked_neg fails.
 
 fn op_symbol(op: BinaryOp) -> &'static str {
     match op {
@@ -2928,16 +2920,17 @@ fn collect_expr_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {
     }
 }
 
+/// Negate each coefficient in `affine`, dropping keys whose checked_neg fails.
 fn negate_affine(
     affine: &BTreeMap<NonceId, i64>,
     _residue: &BTreeSet<NonceId>,
 ) -> BTreeMap<NonceId, i64> {
     let mut out = BTreeMap::new();
     for (id, c) in affine {
-        if let Some(nc) = c.checked_neg() {
-            if nc != 0 {
-                out.insert(*id, nc);
-            }
+        if let Some(nc) = c.checked_neg()
+            && nc != 0
+        {
+            out.insert(*id, nc);
         }
     }
     out
