@@ -131,6 +131,11 @@ pub fn call_function(
     machine.call_depth = 1;
     machine.env.push();
     for ((pname, _), v) in f.params.iter().zip(&args) {
+        if v.is_aggregate()
+            && let Err(c) = machine.alloc(v.words(), f.span)
+        {
+            return Err(machine.finish(Err(c)));
+        }
         machine.env.declare(pname, v.clone(), false);
     }
     let flow = machine.exec_block(&f.body);
@@ -325,6 +330,17 @@ impl<'p> Machine<'p> {
         Ok(())
     }
 
+    /// Copy a value the way the language's value semantics require, charging
+    /// the copy when it allocates aggregate storage. Every place that
+    /// materialises a second owner of an aggregate value goes through here, so
+    /// the memory cap cannot be bypassed by copying instead of constructing.
+    fn copy_value(&mut self, v: &Value, span: Span) -> Result<Value, Control> {
+        if v.is_aggregate() {
+            self.alloc(v.words(), span)?;
+        }
+        Ok(v.clone())
+    }
+
     /// Charge allocation of `words` 32-byte words of aggregate memory.
     fn alloc(&mut self, words: u64, span: Span) -> Result<(), Control> {
         let bytes = words.saturating_mul(32);
@@ -457,7 +473,8 @@ impl<'p> Machine<'p> {
                     .lookup(name)
                     .map(|l| l.value.clone())
                     .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)))?;
-                Ok(v)
+                let here = Span::new(0, 0);
+                self.copy_value(&v, here)
             }
             ir::Place::Index { base, index } => {
                 let ix = self.eval_expr(index)?;
@@ -468,7 +485,8 @@ impl<'p> Machine<'p> {
                 match base_v {
                     Value::Array(items) => {
                         let i = self.index_of(ix, items.len(), index.span())?;
-                        Ok(items[i].clone())
+                        let v = items[i].clone();
+                        self.copy_value(&v, index.span())
                     }
                     Value::Bytes(b) => {
                         let i = self.index_of(ix, b.len(), index.span())?;
@@ -480,7 +498,11 @@ impl<'p> Machine<'p> {
             ir::Place::Field { base, field, .. } => {
                 let base_v = self.read_place(base)?;
                 match base_v {
-                    Value::Struct(fields) => Ok(fields[*field].clone()),
+                    Value::Struct(fields) => {
+                        let v = fields[*field].clone();
+                        let here = Span::new(0, 0);
+                        self.copy_value(&v, here)
+                    }
                     _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
                 }
             }
@@ -541,11 +563,14 @@ impl<'p> Machine<'p> {
                 Ok(Value::Bytes(value.clone()))
             }
             ir::Expr::Unit { .. } => Ok(Value::Unit),
-            ir::Expr::Local { name, .. } => self
-                .env
-                .lookup(name)
-                .map(|l| l.value.clone())
-                .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
+            ir::Expr::Local { name, span, .. } => {
+                let v = self
+                    .env
+                    .lookup(name)
+                    .map(|l| l.value.clone())
+                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, *span))?;
+                self.copy_value(&v, *span)
+            }
             ir::Expr::Const { name, span, .. } => {
                 let v = self
                     .consts
@@ -605,7 +630,10 @@ impl<'p> Machine<'p> {
             ir::Expr::Field { base, field, .. } => {
                 let b = self.eval_expr(base)?;
                 match b {
-                    Value::Struct(fields) => Ok(fields[*field].clone()),
+                    Value::Struct(fields) => {
+                        let v = fields[*field].clone();
+                        self.copy_value(&v, e.span())
+                    }
                     _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
                 }
             }
@@ -618,7 +646,8 @@ impl<'p> Machine<'p> {
                 match b {
                     Value::Array(items) => {
                         let i = self.index_of(ix, items.len(), e.span())?;
-                        Ok(items[i].clone())
+                        let v = items[i].clone();
+                        self.copy_value(&v, e.span())
                     }
                     Value::Bytes(b) => {
                         let i = self.index_of(ix, b.len(), e.span())?;
@@ -810,6 +839,9 @@ impl<'p> Machine<'p> {
         self.call_depth += 1;
         self.env.push();
         for ((pname, _), v) in f.params.iter().zip(values) {
+            if v.is_aggregate() {
+                self.alloc(v.words(), span)?;
+            }
             self.env.declare(pname, v, false);
         }
         let flow = self.exec_block(&f.body);

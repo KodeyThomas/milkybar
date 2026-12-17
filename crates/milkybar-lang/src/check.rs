@@ -128,9 +128,14 @@ impl<'a> Checker<'a> {
     // ---- item declaration ------------------------------------------------
 
     fn declare_items(&mut self) {
-        // Register struct names first so types can reference them.
+        // Register struct names first so types can reference them. A rejected
+        // (duplicate) definition gets no IR slot, so the AST-to-IR mapping has
+        // to be kept explicitly: indexing `self.structs` by AST position would
+        // panic as soon as one definition is skipped.
+        let mut struct_slot: Vec<Option<usize>> = Vec::with_capacity(self.ast.structs.len());
         for s in &self.ast.structs {
             if !self.claim_top(&s.name, s.span) {
+                struct_slot.push(None);
                 continue;
             }
             let id = self.structs.len();
@@ -140,16 +145,26 @@ impl<'a> Checker<'a> {
                 name: s.name.clone(),
                 fields: Vec::new(),
             });
+            struct_slot.push(Some(id));
         }
         // Resolve field types.
-        for (idx, s) in self.ast.structs.iter().enumerate() {
+        for (s, slot) in self.ast.structs.iter().zip(&struct_slot) {
+            let Some(id) = *slot else { continue };
             let mut fields = Vec::new();
+            let mut seen: HashSet<&str> = HashSet::new();
             for (fname, fty, fspan) in &s.fields {
+                if !seen.insert(fname.as_str()) {
+                    self.errors.push(Diagnostic::error(
+                        format!("duplicate field `{fname}` in struct `{}`", s.name),
+                        *fspan,
+                    ));
+                    continue;
+                }
                 if let Some(t) = self.resolve_type(fty, *fspan) {
                     fields.push((fname.clone(), t));
                 }
             }
-            self.structs[idx].fields = fields;
+            self.structs[id].fields = fields;
         }
 
         // Const names (values are folded after all names are known so a const

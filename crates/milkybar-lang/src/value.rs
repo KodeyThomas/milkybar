@@ -16,15 +16,25 @@ pub enum Value {
 }
 
 impl Value {
-    /// Memory footprint in 32-byte words (the reference memory accounting
-    /// unit; `bytes` rounds its length up to whole words).
+    /// Memory footprint in 32-byte words: the reference accounting unit.
+    ///
+    /// Every value occupies at least one slot, and an aggregate additionally
+    /// carries its payload (`bytes` rounds its length up to whole words,
+    /// arrays and structs sum their elements). The slot is what makes
+    /// `[b""; N]` cost `N + 1` words even though the payload is empty, so no
+    /// program can allocate an unbounded number of elements for free.
     pub fn words(&self) -> u64 {
         match self {
             Value::Int(_) | Value::Bool(_) | Value::Unit => 1,
-            Value::Bytes(b) => b.len().div_ceil(32) as u64,
-            Value::Array(items) => items.iter().map(Value::words).sum(),
-            Value::Struct(fields) => fields.iter().map(Value::words).sum(),
+            Value::Bytes(b) => 1 + b.len().div_ceil(32) as u64,
+            Value::Array(items) => 1 + items.iter().map(Value::words).sum::<u64>(),
+            Value::Struct(fields) => 1 + fields.iter().map(Value::words).sum::<u64>(),
         }
+    }
+
+    /// Whether copying this value allocates aggregate storage.
+    pub fn is_aggregate(&self) -> bool {
+        matches!(self, Value::Bytes(_) | Value::Array(_) | Value::Struct(_))
     }
 }
 

@@ -747,3 +747,93 @@ fn test_blocks_cannot_call_tests() {
     let err = compile_errors("test \"a\" { }\ntest \"b\" { a(); }");
     assert!(err.contains("unknown function `a`"), "{err}");
 }
+
+// ---- regressions: duplicate items and memory accounting -------------------
+
+#[test]
+fn duplicate_struct_is_a_diagnostic_not_a_panic() {
+    // A rejected duplicate definition must not shift the AST -> IR struct
+    // mapping (previously an out-of-bounds index panic in the checker).
+    let err =
+        compile_errors("struct S { a: u8 }\nstruct S { b: u8 }\nfn f() -> u8 { return 1u8; }");
+    assert!(err.contains("duplicate definition of `S`"), "{err}");
+    // The surviving definition still resolves normally on its own.
+    assert_tests_pass(
+        r#"
+        struct S { a: u8 }
+        test "struct is usable" { assert(S { a: 3u8 }.a == 3u8); }
+    "#,
+    );
+}
+
+#[test]
+fn duplicate_const_and_fn_are_diagnostics_not_panics() {
+    let err = compile_errors("const K: u8 = 1;\nconst K: u8 = 2;");
+    assert!(err.contains("duplicate definition of `K`"), "{err}");
+    let err = compile_errors("fn f() -> u8 { return 1u8; }\nfn f() -> u8 { return 2u8; }");
+    assert!(err.contains("duplicate definition of `f`"), "{err}");
+    // A duplicate struct field is also a diagnostic, not an index panic.
+    let err = compile_errors("struct P { a: u8, a: u8 }\nfn f() -> u8 { return 1u8; }");
+    assert!(err.contains("duplicate field `a`"), "{err}");
+}
+
+#[test]
+fn empty_bytes_repeat_is_charged_per_element() {
+    // `[b""; N]` used to charge zero words while allocating N elements, so a
+    // tiny memory cap was silently exceeded without a MemoryLimit outcome.
+    let src = r#"
+        fn build(n: u64) -> [bytes; 4096] {
+            let a: [bytes; 4096] = [b""; 4096];
+            return a;
+        }
+        test "many empty elements" {
+            let a = build(1u64);
+            assert(len(a) == 4096u64);
+        }
+    "#;
+    let program = compile(src).unwrap();
+    let opts = InterpOptions {
+        mem_bytes: 1024,
+        ..InterpOptions::default()
+    };
+    let results = run_tests(&program, &opts);
+    match &results[0].outcome {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "MemoryLimit"),
+        other => panic!("expected a MemoryLimit trap, got {other:?}"),
+    }
+}
+
+#[test]
+fn aggregate_local_reads_are_charged() {
+    // Repeatedly copying an aggregate through a local must consume the memory
+    // budget, not clone for free.
+    let src = r#"
+        fn churn(n: u64) -> u64 {
+            let big: [u64; 256] = [7u64; 256];
+            let mut acc: u64 = 0;
+            for i in 0..n {
+                let copy = big;
+                acc = acc + copy[0];
+            }
+            return acc;
+        }
+        test "copies are charged" { assert(churn(1000u64) == 7000u64); }
+    "#;
+    let program = compile(src).unwrap();
+    let opts = InterpOptions {
+        mem_bytes: 4096,
+        ..InterpOptions::default()
+    };
+    let results = run_tests(&program, &opts);
+    match &results[0].outcome {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "MemoryLimit"),
+        other => panic!("expected a MemoryLimit trap, got {other:?}"),
+    }
+    // With the default budget the same program completes.
+    let ok = run_tests(&program, &InterpOptions::default());
+    assert!(
+        matches!(ok[0].outcome, Outcome::Ok { .. }),
+        "{:?}",
+        ok[0].outcome
+    );
+}
