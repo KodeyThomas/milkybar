@@ -1,0 +1,18 @@
+key,value
+build,pages16k_r1..r6 and pages4k_r1..r6
+git_head,ddcfa53191
+rustc,rustc 1.100.1 (20ddd0171 2026-11-25)
+cargo,cargo 1.100.1 (3acc79c0c 2026-11-05)
+machine,Apple M5 Pro
+cpu_core_count,18
+memory_bytes,51539607552
+os,macos
+arch,aarch64
+page_bits,14 (16 KiB) primary; 12 (4 KiB) comparison rebuild of the same commit
+page_bytes,16384 / 4096
+load_average_across_campaigns,13.88-15.80 (other agents building on the same device)
+reps_per_campaign,10
+target_ms_per_sample,25
+install_note,measurement windows later in the day ran at load average 25-34 and are not included
+unix_time_utc_seconds,1797527169
+study_note,"keccak lane-vector headroom study; S2b_opt stack VM, gas on, default profile, same workloads and machine as the precompile candidate study"

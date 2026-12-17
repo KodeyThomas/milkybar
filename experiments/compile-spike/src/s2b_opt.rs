@@ -20,7 +20,7 @@ use crate::lang::{Trap, Val};
 use crate::s2b_compiler::{compile_s2b, compile_s2b_study, StudyConfig};
 use crate::s2b_vm::{
     addmod, addr_of, base_gas, decode_function, divmod_u256, shift_amount, shl_bits, shr_bits, validate_module,
-    val_to_u256, ExecResult, Memory, ParamKind, ParamMeta, ResourceProfile, RetMeta, S2bModule,
+    val_to_u256, ExecResult, Memory, ParamKind, ParamMeta, ResourceProfile, RetMeta, S2bModule, PAGE_MASK,
     OP_ADD, OP_ADDMOD, OP_AND, OP_CALL, OP_CAND_ADD32C, OP_CAND_ANDN64, OP_CAND_MEMCOPY, OP_CAND_MUL64_HI,
     OP_CAND_MUL64_LO, OP_CAND_ROTL64, OP_CAND_ROTR64, OP_CAND_SUB32B, OP_CAND_VANDN, OP_CAND_VPERM, OP_CAND_VROTL,
     OP_CAND_VXOR, OP_CAND_XOR64, OP_DIV, OP_DUP1, OP_DUP16, OP_EQ, OP_GT, OP_ISZERO, OP_JUMP, OP_JUMPDEST,
@@ -185,6 +185,15 @@ impl MemSize {
     }
 }
 
+/// Elementwise lane operations, shared by the stack-operand and fused-
+/// immediate forms.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VecKind {
+    Xor,
+    Andn,
+    Rotl,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum OptOp {
     Const(U256),
@@ -222,6 +231,12 @@ pub enum OptOp {
     VAndn,
     VRotl,
     VPerm,
+    /// Lane elementwise op with its operand values fused as immediates
+    /// (the operand pushes are decoded away; opcode semantics and gas are
+    /// unchanged).
+    VecImm { op: VecKind, dst: u32, a: u32, b: u32, n: u32 },
+    /// Lane permutation with its operand values fused as immediates.
+    PermImm { dst: u32, src: u32, slen: u32, idx: u32, n: u32 },
     Add32C,
     Sub32B,
     MemCopy,
@@ -264,6 +279,16 @@ impl OptOp {
             OptOp::PushBin { imm, .. } | OptOp::PushUn { imm, .. } => 1 + push_imm_len(*imm),
             OptOp::PushLoad { addr, .. } | OptOp::PushStore { addr, .. } | OptOp::PushLoadBin { addr, .. } => {
                 1 + u32_imm_len(*addr)
+            }
+            OptOp::VecImm { dst, a, b, n, .. } => {
+                1 + u32_imm_len(*dst) + u32_imm_len(*a) + u32_imm_len(*b) + u32_imm_len(*n)
+            }
+            OptOp::PermImm { dst, src, slen, idx, n } => {
+                1 + u32_imm_len(*dst)
+                    + u32_imm_len(*src)
+                    + u32_imm_len(*slen)
+                    + u32_imm_len(*idx)
+                    + u32_imm_len(*n)
             }
             OptOp::Pop
             | OptOp::Bin(_)
@@ -336,6 +361,17 @@ pub fn opt_gas(op: &OptOp) -> u64 {
         OptOp::Rotl64 | OptOp::Rotr64 | OptOp::Xor64 | OptOp::Andn64 => CAND_SCALAR_BASE_GAS,
         OptOp::Mul64Lo | OptOp::Mul64Hi => CAND_MUL64_BASE_GAS,
         OptOp::VXor | OptOp::VAndn | OptOp::VRotl | OptOp::VPerm => CAND_VEC_BASE_GAS,
+        OptOp::VecImm { dst, a, b, n, .. } => {
+            push_addr(*dst) + push_addr(*a) + push_addr(*b) + push_addr(*n) + CAND_VEC_BASE_GAS
+        }
+        OptOp::PermImm { dst, src, slen, idx, n } => {
+            push_addr(*dst)
+                + push_addr(*src)
+                + push_addr(*slen)
+                + push_addr(*idx)
+                + push_addr(*n)
+                + CAND_VEC_BASE_GAS
+        }
         OptOp::Add32C | OptOp::Sub32B => CAND_LIMB_BASE_GAS,
         OptOp::MemCopy => CAND_MEMCOPY_BASE_GAS,
         OptOp::PrecompileKeccakF => PRECOMPILE_KECCAK_F_GAS,
@@ -454,7 +490,66 @@ fn decode_base(module: &S2bModule, func_idx: usize) -> Result<Vec<BaseInst>, Str
     Ok(out)
 }
 
-fn try_fuse(base: &[BaseInst], i: usize) -> Option<(OptOp, u64, usize)> {
+fn u32_push(base: &[BaseInst], i: usize) -> Option<u32> {
+    if is_push(base[i].op) {
+        u32_of(base[i].imm)
+    } else {
+        None
+    }
+}
+
+/// Fuse the constant operand pushes that precede a lane-vector candidate op
+/// into the op itself. The encoded program keeps every push and the opcode
+/// (bytecode bytes are unchanged); only the decoded form and instruction
+/// count change, and the fused instruction carries the exact summed gas of
+/// the pushes plus the op, so `gas_used` and steps semantics are unchanged.
+fn try_fuse_lane_imm(base: &[BaseInst], i: usize) -> Option<(OptOp, u64, usize)> {
+    let n = base.len();
+    if i + 4 < n {
+        let kind = match base[i + 4].op {
+            OP_CAND_VXOR => Some(VecKind::Xor),
+            OP_CAND_VANDN => Some(VecKind::Andn),
+            OP_CAND_VROTL => Some(VecKind::Rotl),
+            _ => None,
+        };
+        if let Some(op) = kind {
+            if let (Some(dst), Some(a), Some(b), Some(cnt)) = (
+                u32_push(base, i),
+                u32_push(base, i + 1),
+                u32_push(base, i + 2),
+                u32_push(base, i + 3),
+            ) {
+                let gas = base[i].gas + base[i + 1].gas + base[i + 2].gas + base[i + 3].gas + base[i + 4].gas;
+                return Some((OptOp::VecImm { op, dst, a, b, n: cnt }, gas, 5));
+            }
+        }
+    }
+    if i + 5 < n && base[i + 5].op == OP_CAND_VPERM {
+        if let (Some(dst), Some(src), Some(slen), Some(idx), Some(cnt)) = (
+            u32_push(base, i),
+            u32_push(base, i + 1),
+            u32_push(base, i + 2),
+            u32_push(base, i + 3),
+            u32_push(base, i + 4),
+        ) {
+            let gas = base[i].gas
+                + base[i + 1].gas
+                + base[i + 2].gas
+                + base[i + 3].gas
+                + base[i + 4].gas
+                + base[i + 5].gas;
+            return Some((OptOp::PermImm { dst, src, slen, idx, n: cnt }, gas, 6));
+        }
+    }
+    None
+}
+
+fn try_fuse(base: &[BaseInst], i: usize, lane_imm: bool) -> Option<(OptOp, u64, usize)> {
+    if lane_imm {
+        if let Some(f) = try_fuse_lane_imm(base, i) {
+            return Some(f);
+        }
+    }
     let a = &base[i];
     let n = base.len();
     if is_push(a.op) {
@@ -559,7 +654,7 @@ fn compute_blocks(code: &[OptInst]) -> (Vec<Block>, Vec<u32>) {
     (blocks, head_block)
 }
 
-fn optimize_function(module: &S2bModule, fid: usize) -> Result<OptFunc, String> {
+fn optimize_function(module: &S2bModule, fid: usize, lane_imm: bool) -> Result<OptFunc, String> {
     let f = &module.funcs[fid];
     let base = decode_base(module, fid)?;
     let n = base.len();
@@ -573,7 +668,7 @@ fn optimize_function(module: &S2bModule, fid: usize) -> Result<OptFunc, String> 
     let mut pending_jumps: Vec<(usize, u32)> = Vec::new();
     let mut i = 0usize;
     while i < n {
-        if let Some((op, gas, consumed)) = try_fuse(&base, i) {
+        if let Some((op, gas, consumed)) = try_fuse(&base, i, lane_imm) {
             let new_idx = new_code.len();
             for k in 0..consumed {
                 orig_to_new[i + k] = new_idx;
@@ -681,22 +776,22 @@ pub fn optimize_s2b_module(module: &S2bModule) -> Result<OptModule, String> {
     if module.precompiles_allowed {
         return Err("precompiles are not permitted in the fair stack VM".into());
     }
-    optimize_s2b_module_impl(module)
+    optimize_s2b_module_impl(module, false)
 }
 
 /// Study-only optimizer entry point: admits evidence precompiles and
 /// candidate opcodes behind the module opt-in flag.
 pub fn optimize_s2b_module_study(module: &S2bModule) -> Result<OptModule, String> {
-    optimize_s2b_module_impl(module)
+    optimize_s2b_module_impl(module, false)
 }
 
-fn optimize_s2b_module_impl(module: &S2bModule) -> Result<OptModule, String> {
+fn optimize_s2b_module_impl(module: &S2bModule, lane_imm: bool) -> Result<OptModule, String> {
     validate_module(module)?;
     let mut funcs = Vec::with_capacity(module.funcs.len());
     let mut orig_instructions = 0usize;
     let mut orig_bytecode_size = 0usize;
     for fid in 0..module.funcs.len() {
-        let f = optimize_function(module, fid)?;
+        let f = optimize_function(module, fid, lane_imm)?;
         orig_instructions += f.orig_instructions;
         orig_bytecode_size += f.orig_bytecode_size;
         funcs.push(f);
@@ -715,6 +810,13 @@ fn optimize_s2b_module_impl(module: &S2bModule) -> Result<OptModule, String> {
 pub fn compile_s2b_opt(prog: &TProgram) -> Result<OptModule, String> {
     let base = compile_s2b(prog, false)?;
     optimize_s2b_module(&base)
+}
+
+/// Study-only entry point that additionally decodes lane-vector candidate ops
+/// with fused immediate operands (no bytecode, opcode or gas change).
+pub fn compile_s2b_opt_study_fused(prog: &TProgram, cfg: StudyConfig) -> Result<OptModule, String> {
+    let base = compile_s2b_study(prog, cfg)?;
+    optimize_s2b_module_impl(&base, true)
 }
 
 pub fn compile_s2b_opt_study(prog: &TProgram, cfg: StudyConfig) -> Result<OptModule, String> {
@@ -800,6 +902,9 @@ fn opt_effect(module: &OptModule, fid: usize, op: &OptOp) -> Result<Eff, String>
         }
         OptOp::VXor | OptOp::VAndn | OptOp::VRotl => Eff { need: 4, pops: 4, pushes: 0, term: 0, peak_extra: 0 },
         OptOp::VPerm => Eff { need: 5, pops: 5, pushes: 0, term: 0, peak_extra: 0 },
+        OptOp::VecImm { .. } | OptOp::PermImm { .. } => {
+            Eff { need: 0, pops: 0, pushes: 0, term: 0, peak_extra: 0 }
+        }
         OptOp::Add32C | OptOp::Sub32B => Eff { need: 5, pops: 5, pushes: 1, term: 0, peak_extra: 0 },
         OptOp::MemCopy => Eff { need: 3, pops: 3, pushes: 0, term: 0, peak_extra: 0 },
         OptOp::PrecompileKeccakF => Eff { need: 1, pops: 1, pushes: 0, term: 0, peak_extra: 0 },
@@ -1163,6 +1268,195 @@ fn mem_store_dyn<const GAS: bool>(
     store_at(mem, addr, size, val)
 }
 
+
+/// Runtime switch for the direct single-page lane kernels: `false` forces the
+/// pre-optimisation chunked scratch path so both kernels can be measured in
+/// one build.
+#[doc(hidden)]
+pub static LANE_DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+#[doc(hidden)]
+pub static LANE_STATS: [std::sync::atomic::AtomicU64; 4] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+/// Elementwise 64-bit lane kernel behind `VXOR`/`VANDN`/`VROTL`.
+///
+/// Gas, trap and alias rules are identical to the former inline kernel: the
+/// per-lane gas is charged before any access, memory expansion is charged once
+/// over the covering range (identical to charging the three ranges in
+/// increasing order), partial overlap of `dst` with `a`/`b` traps, and an
+/// out-of-range length traps in `lane_count`.
+#[allow(clippy::too_many_arguments)]
+fn lane_elementwise<const GAS: bool>(
+    gs: &mut GState,
+    mem: &mut Memory,
+    kind: VecKind,
+    dst_ptr: usize,
+    a_ptr: usize,
+    b_ptr: usize,
+    n: usize,
+    scratch_a: &mut [u8; 512],
+    scratch_b: &mut [u8; 512],
+    scratch_o: &mut [u8; 512],
+) -> Result<(), Trap> {
+    let bytes = n.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
+    let extra = (n as u64).checked_mul(CAND_VEC_LANE_GAS).ok_or(Trap::OutOfGas)?;
+    gs.charge::<GAS>(extra)?;
+    let lo = dst_ptr.min(a_ptr).min(b_ptr);
+    let hi = dst_ptr.max(a_ptr).max(b_ptr).checked_add(bytes).ok_or(Trap::MemoryOutOfBounds)?;
+    gs.ensure_mem::<GAS>(mem, lo, hi - lo)?;
+    let overlaps = |a: usize, alen: usize, b: usize, blen: usize| -> bool {
+        alen > 0 && blen > 0 && a < b.saturating_add(blen) && b < a.saturating_add(alen)
+    };
+    if (overlaps(dst_ptr, bytes, a_ptr, bytes) && dst_ptr != a_ptr)
+        || (overlaps(dst_ptr, bytes, b_ptr, bytes) && dst_ptr != b_ptr)
+    {
+        return Err(Trap::TrapOpcode);
+    }
+    let apply = |av: u64, bv: u64| match kind {
+        VecKind::Xor => av ^ bv,
+        VecKind::Andn => (!av) & bv,
+        VecKind::Rotl => av.rotate_left((bv & 63) as u32),
+    };
+    let same_page = if n == 0 || !LANE_DIRECT.load(std::sync::atomic::Ordering::Relaxed) {
+        None
+    } else {
+        match mem.single_page(dst_ptr, bytes) {
+            Some(p) if Some(p) == mem.single_page(a_ptr, bytes) && Some(p) == mem.single_page(b_ptr, bytes) => {
+                Some(p)
+            }
+            _ => None,
+        }
+    };
+    if let Some(p) = same_page {
+        LANE_STATS[0].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let page = mem.ensure_page(p)?;
+        let (doff, aoff, boff) = (dst_ptr & PAGE_MASK, a_ptr & PAGE_MASK, b_ptr & PAGE_MASK);
+        for i in 0..n {
+            let o = i * 8;
+            let av = u64::from_le_bytes(page[aoff + o..aoff + o + 8].try_into().unwrap());
+            let bv = u64::from_le_bytes(page[boff + o..boff + o + 8].try_into().unwrap());
+            let out = apply(av, bv);
+            page[doff + o..doff + o + 8].copy_from_slice(&out.to_le_bytes());
+        }
+        return Ok(());
+    }
+    LANE_STATS[1].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut done = 0usize;
+    while done < n {
+        let chunk = (n - done).min(64);
+        let cbytes = chunk * 8;
+        mem.read_bytes(a_ptr + done * 8, &mut scratch_a[..cbytes]);
+        mem.read_bytes(b_ptr + done * 8, &mut scratch_b[..cbytes]);
+        for i in 0..chunk {
+            let av = u64::from_le_bytes(scratch_a[i * 8..i * 8 + 8].try_into().unwrap());
+            let bv = u64::from_le_bytes(scratch_b[i * 8..i * 8 + 8].try_into().unwrap());
+            let out = apply(av, bv);
+            scratch_o[i * 8..i * 8 + 8].copy_from_slice(&out.to_le_bytes());
+        }
+        mem.write_bytes(dst_ptr + done * 8, &scratch_o[..cbytes])?;
+        done += chunk;
+    }
+    Ok(())
+}
+
+/// Lane permutation kernel behind `VPERM` (`dst[i] = src[idx[i]]` for `i < n`).
+///
+/// Gas, trap and alias rules are identical to the former inline kernel: the
+/// per-lane gas is charged before any access, `dst` must be disjoint from
+/// `src` and `idx`, and an out-of-range index traps.
+#[allow(clippy::too_many_arguments)]
+fn lane_perm<const GAS: bool>(
+    gs: &mut GState,
+    mem: &mut Memory,
+    dst_ptr: usize,
+    src_ptr: usize,
+    slen: usize,
+    idx_ptr: usize,
+    n: usize,
+    scratch_a: &mut [u8; 512],
+    scratch_b: &mut [u8; 512],
+    scratch_o: &mut [u8; 512],
+) -> Result<(), Trap> {
+    let dbytes = n.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
+    let sbytes = slen.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
+    let extra = (n as u64).checked_mul(CAND_VPERM_LANE_GAS).ok_or(Trap::OutOfGas)?;
+    gs.charge::<GAS>(extra)?;
+    let lo = dst_ptr.min(src_ptr).min(idx_ptr);
+    let hi = dst_ptr
+        .max(src_ptr)
+        .max(idx_ptr)
+        .checked_add(dbytes.max(sbytes))
+        .ok_or(Trap::MemoryOutOfBounds)?;
+    gs.ensure_mem::<GAS>(mem, lo, hi - lo)?;
+    let ranges_overlap = |a: usize, alen: usize, b: usize, blen: usize| -> bool {
+        alen > 0 && blen > 0 && a < b.saturating_add(blen) && b < a.saturating_add(alen)
+    };
+    if ranges_overlap(dst_ptr, dbytes, src_ptr, sbytes) || ranges_overlap(dst_ptr, dbytes, idx_ptr, dbytes) {
+        return Err(Trap::TrapOpcode);
+    }
+    let same_page = if n == 0 || sbytes == 0 || !LANE_DIRECT.load(std::sync::atomic::Ordering::Relaxed) {
+        None
+    } else {
+        match mem.single_page(dst_ptr, dbytes) {
+            Some(p) if Some(p) == mem.single_page(src_ptr, sbytes) && Some(p) == mem.single_page(idx_ptr, dbytes) => {
+                Some(p)
+            }
+            _ => None,
+        }
+    };
+    if let Some(p) = same_page {
+        LANE_STATS[2].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let page = mem.ensure_page(p)?;
+        let (doff, soff, ioff) = (dst_ptr & PAGE_MASK, src_ptr & PAGE_MASK, idx_ptr & PAGE_MASK);
+        for i in 0..n {
+            let o = i * 8;
+            let iv = u64::from_le_bytes(page[ioff + o..ioff + o + 8].try_into().unwrap());
+            if iv >= slen as u64 {
+                return Err(Trap::TrapOpcode);
+            }
+            let so = soff + (iv as usize) * 8;
+            let w = u64::from_le_bytes(page[so..so + 8].try_into().unwrap());
+            page[doff + o..doff + o + 8].copy_from_slice(&w.to_le_bytes());
+        }
+        return Ok(());
+    }
+    LANE_STATS[3].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if sbytes <= 512 {
+        mem.read_bytes(src_ptr, &mut scratch_b[..sbytes]);
+        let mut done = 0usize;
+        while done < n {
+            let chunk = (n - done).min(64);
+            let cbytes = chunk * 8;
+            mem.read_bytes(idx_ptr + done * 8, &mut scratch_a[..cbytes]);
+            for i in 0..chunk {
+                let iv = u64::from_le_bytes(scratch_a[i * 8..i * 8 + 8].try_into().unwrap());
+                if iv >= slen as u64 {
+                    return Err(Trap::TrapOpcode);
+                }
+                let so = (iv as usize) * 8;
+                scratch_o[i * 8..i * 8 + 8].copy_from_slice(&scratch_b[so..so + 8]);
+            }
+            mem.write_bytes(dst_ptr + done * 8, &scratch_o[..cbytes])?;
+            done += chunk;
+        }
+        return Ok(());
+    }
+    for i in 0..n {
+        let iv = mem.load_u64(idx_ptr + i * 8);
+        if iv >= slen as u64 {
+            return Err(Trap::TrapOpcode);
+        }
+        let v = mem.load_u64(src_ptr + (iv as usize) * 8);
+        mem.store_u64(dst_ptr + i * 8, v)?;
+    }
+    Ok(())
+}
+
 pub fn run_opt<const GAS: bool>(
     module: &OptModule,
     entry: usize,
@@ -1458,40 +1752,37 @@ fn run_opt_inner<const GAS: bool, const PEAKS: bool>(
                         let b_ptr = addr_of(st.pop()?)?;
                         let a_ptr = addr_of(st.pop()?)?;
                         let dst_ptr = addr_of(st.pop()?)?;
-                        let bytes = n.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
-                        let extra = (n as u64).checked_mul(CAND_VEC_LANE_GAS).ok_or(Trap::OutOfGas)?;
-                        gs.charge::<GAS>(extra)?;
-                        gs.ensure_mem::<GAS>(&mut mem, dst_ptr, bytes)?;
-                        gs.ensure_mem::<GAS>(&mut mem, a_ptr, bytes)?;
-                        gs.ensure_mem::<GAS>(&mut mem, b_ptr, bytes)?;
-                        let overlaps = |a: usize, alen: usize, b: usize, blen: usize| -> bool {
-                            alen > 0 && blen > 0 && a < b.saturating_add(blen) && b < a.saturating_add(alen)
+                        let kind = match inst.op {
+                            OptOp::VXor => VecKind::Xor,
+                            OptOp::VAndn => VecKind::Andn,
+                            _ => VecKind::Rotl,
                         };
-                        if (overlaps(dst_ptr, bytes, a_ptr, bytes) && dst_ptr != a_ptr)
-                            || (overlaps(dst_ptr, bytes, b_ptr, bytes) && dst_ptr != b_ptr)
-                        {
-                            return Err(Trap::TrapOpcode);
-                        }
-                        let mut done = 0usize;
-                        while done < n {
-                            let chunk = (n - done).min(64);
-                            let cbytes = chunk * 8;
-                            mem.read_bytes(a_ptr + done * 8, &mut scratch_a[..cbytes]);
-                            mem.read_bytes(b_ptr + done * 8, &mut scratch_b[..cbytes]);
-                            for i in 0..chunk {
-                                let av = u64::from_le_bytes(scratch_a[i * 8..i * 8 + 8].try_into().unwrap());
-                                let bv = u64::from_le_bytes(scratch_b[i * 8..i * 8 + 8].try_into().unwrap());
-                                let out = match inst.op {
-                                    OptOp::VXor => av ^ bv,
-                                    OptOp::VAndn => (!av) & bv,
-                                    OptOp::VRotl => av.rotate_left((bv & 63) as u32),
-                                    _ => unreachable!(),
-                                };
-                                scratch_o[i * 8..i * 8 + 8].copy_from_slice(&out.to_le_bytes());
-                            }
-                            mem.write_bytes(dst_ptr + done * 8, &scratch_o[..cbytes])?;
-                            done += chunk;
-                        }
+                        lane_elementwise::<GAS>(
+                            &mut gs,
+                            &mut mem,
+                            kind,
+                            dst_ptr,
+                            a_ptr,
+                            b_ptr,
+                            n,
+                            &mut scratch_a,
+                            &mut scratch_b,
+                            &mut scratch_o,
+                        )?;
+                    }
+                    OptOp::VecImm { op, dst, a, b, n } => {
+                        lane_elementwise::<GAS>(
+                            &mut gs,
+                            &mut mem,
+                            op,
+                            dst as usize,
+                            a as usize,
+                            b as usize,
+                            n as usize,
+                            &mut scratch_a,
+                            &mut scratch_b,
+                            &mut scratch_o,
+                        )?;
                     }
                     OptOp::VPerm => {
                         if st.len < 5 {
@@ -1502,49 +1793,32 @@ fn run_opt_inner<const GAS: bool, const PEAKS: bool>(
                         let slen = lane_count(st.pop()?)?;
                         let src_ptr = addr_of(st.pop()?)?;
                         let dst_ptr = addr_of(st.pop()?)?;
-                        let dbytes = n.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
-                        let sbytes = slen.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
-                        let extra = (n as u64).checked_mul(CAND_VPERM_LANE_GAS).ok_or(Trap::OutOfGas)?;
-                        gs.charge::<GAS>(extra)?;
-                        gs.ensure_mem::<GAS>(&mut mem, dst_ptr, dbytes)?;
-                        gs.ensure_mem::<GAS>(&mut mem, src_ptr, sbytes)?;
-                        gs.ensure_mem::<GAS>(&mut mem, idx_ptr, dbytes)?;
-                        let ranges_overlap = |a: usize, alen: usize, b: usize, blen: usize| -> bool {
-                            alen > 0 && blen > 0 && a < b.saturating_add(blen) && b < a.saturating_add(alen)
-                        };
-                        if ranges_overlap(dst_ptr, dbytes, src_ptr, sbytes)
-                            || ranges_overlap(dst_ptr, dbytes, idx_ptr, dbytes)
-                        {
-                            return Err(Trap::TrapOpcode);
-                        }
-                        if sbytes <= 512 {
-                            mem.read_bytes(src_ptr, &mut scratch_b[..sbytes]);
-                            let mut done = 0usize;
-                            while done < n {
-                                let chunk = (n - done).min(64);
-                                let cbytes = chunk * 8;
-                                mem.read_bytes(idx_ptr + done * 8, &mut scratch_a[..cbytes]);
-                                for i in 0..chunk {
-                                    let iv = u64::from_le_bytes(scratch_a[i * 8..i * 8 + 8].try_into().unwrap());
-                                    if iv >= slen as u64 {
-                                        return Err(Trap::TrapOpcode);
-                                    }
-                                    let so = (iv as usize) * 8;
-                                    scratch_o[i * 8..i * 8 + 8].copy_from_slice(&scratch_b[so..so + 8]);
-                                }
-                                mem.write_bytes(dst_ptr + done * 8, &scratch_o[..cbytes])?;
-                                done += chunk;
-                            }
-                        } else {
-                            for i in 0..n {
-                                let iv = mem.load_u64(idx_ptr + i * 8);
-                                if iv >= slen as u64 {
-                                    return Err(Trap::TrapOpcode);
-                                }
-                                let v = mem.load_u64(src_ptr + (iv as usize) * 8);
-                                mem.store_u64(dst_ptr + i * 8, v)?;
-                            }
-                        }
+                        lane_perm::<GAS>(
+                            &mut gs,
+                            &mut mem,
+                            dst_ptr,
+                            src_ptr,
+                            slen,
+                            idx_ptr,
+                            n,
+                            &mut scratch_a,
+                            &mut scratch_b,
+                            &mut scratch_o,
+                        )?;
+                    }
+                    OptOp::PermImm { dst, src, slen, idx, n } => {
+                        lane_perm::<GAS>(
+                            &mut gs,
+                            &mut mem,
+                            dst as usize,
+                            src as usize,
+                            slen as usize,
+                            idx as usize,
+                            n as usize,
+                            &mut scratch_a,
+                            &mut scratch_b,
+                            &mut scratch_o,
+                        )?;
                     }
                     OptOp::Add32C | OptOp::Sub32B => {
                         if st.len < 5 {

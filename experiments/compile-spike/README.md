@@ -263,12 +263,14 @@ experiments/compile-spike/
   src/s2r.rs            256-bit register VM (compiler register allocation, verifier, interpreter)
   src/fair.rs           fair stack-vs-register benchmark/correctness/differential harness
   src/precompile_study.rs precompile candidate study compiler/variants/correctness/benchmark harness
+  src/keccak_opt_study.rs Keccak lane-vector headroom tiers (interpreter/decode/program) harness
   programs/study/       study-gated candidate workload variants (lane-vec Keccak, limb32/mul64 W2)
   src/s3_transpile.rs   S3 Rust generation, rustc cdylib, cache, FFI
   src/s4_jit.rs         S4 Cranelift JIT prototype (`--features s4`)
   src/diffgen.rs        random typed program generator + differential harness
   src/edge.rs           directed edge cases, precompile equivalence, validator tests
-  src/bin/bench.rs      benchmark/diff/edge/s3 CLI
+  src/bin/bench.rs      benchmark/diff/edge/s3/kopt CLI
+  scripts/aggregate_kopt.py  per-campaign aggregation for the Keccak headroom study
   programs/             W1, W2, W3, slh_proxy toy programs
   spec/                 S2b VM specification and precompile proposal template
   results/              raw CSV evidence
