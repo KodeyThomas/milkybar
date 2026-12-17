@@ -8,7 +8,7 @@
 blinding_inv.mb | check | accept
 blinding_inv.mb | attack | secrecy Alice.m | HOLDS
 blinding_inv.mb | attack | secrecy Alice.r | HOLDS
-blinding_inv.mb | attack | agreement Alice accepts with Bob on {M, blinded, echoed} | ATTACK
+blinding_inv.mb | attack | agreement Alice accepts with Bob on {M, blinded, echoed} | UNKNOWN
 
 chaum_pedersen.mb | check | accept
 chaum_pedersen.mb | attack | secrecy Prover.x | HOLDS

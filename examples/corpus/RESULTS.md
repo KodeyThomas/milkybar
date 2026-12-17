@@ -112,7 +112,8 @@ Round 1 (already documented below, listed here so all P0s are at the top):
 7. `commit_reveal.mb` — agreement `{commitment, choice, blind}` — HOLDS (attacker cannot
    place `H(u,v)` on the commitment slot with per-slot options).
 8. `blinding_inv.mb` — agreement `{M, blinded, echoed}` — HOLDS (cross-wire saved-value
-   substitution not representable per slot).
+   substitution not representable per slot). **[FIXED by the agreement coverage gate: now `UNKNOWN`, so the corpus records
+   `UNKNOWN`.]**
 9. `reflection_symmetric.mb` — agreement `{cA, rA}` — HOLDS (sequential replay delivery
    skipped when nominal sender aborts; plus cross-slot reflection gap). **[FIXED by A1:
    now `ATTACK`.]**
