@@ -4,7 +4,7 @@
     {
       "file": "design/phase1-analyzer-design.md",
       "number": 1,
-      "title": "Phase 1 — Analyzer Design: Ty + SecLabel",
+      "title": "Phase 1 \u2014 Analyzer Design: Ty + SecLabel",
       "short_title": "Phase 1 analyzer design",
       "status": "merged",
       "owner_thread": "initial build",
@@ -15,7 +15,7 @@
     {
       "file": "design/phase3-user-defined-primitives.md",
       "number": 2,
-      "title": "Phase 3 — Later stages: user-defined primitives (design sketch)",
+      "title": "Phase 3 \u2014 Later stages: user-defined primitives (design sketch)",
       "short_title": "User-defined primitives sketch",
       "status": "superseded",
       "owner_thread": "MILK-9",
@@ -27,7 +27,7 @@
     {
       "file": "design/phase3-partA-s1-call-by-value-fn.md",
       "number": 3,
-      "title": "Part A — Stage S1: call-by-value fn expansion and sound oracle programming",
+      "title": "Part A \u2014 Stage S1: call-by-value fn expansion and sound oracle programming",
       "short_title": "S1 call-by-value fn sketch",
       "status": "superseded",
       "owner_thread": "MILK-9",
@@ -50,7 +50,7 @@
     {
       "file": "design/phase3-s1-fn-macro.md",
       "number": 5,
-      "title": "Phase 3 Stage S1 — Hygienic Call-by-Value fn Macro (Simplified)",
+      "title": "Phase 3 Stage S1 \u2014 Hygienic Call-by-Value fn Macro (Simplified)",
       "short_title": "S1 fn macros",
       "status": "merged",
       "owner_thread": "MILK-9",
@@ -61,7 +61,7 @@
     {
       "file": "design/s1-implementation-notes.md",
       "number": 6,
-      "title": "Stage S1 (fn Macro) — Implementation Notes",
+      "title": "Stage S1 (fn Macro) \u2014 Implementation Notes",
       "short_title": "S1 implementation notes",
       "status": "merged",
       "owner_thread": "MILK-9",
@@ -122,6 +122,17 @@
       "owner_thread": "MILK-33",
       "linear_issue": "KOD-48",
       "pr": 25,
+      "date": "2026-12-17"
+    },
+    {
+      "file": "design/false-holds-root-causes.md",
+      "number": 12,
+      "title": "False HOLDS: root causes and a completeness-based verdict discipline",
+      "short_title": "False-HOLDS root causes",
+      "status": "draft",
+      "owner_thread": "MILK-31",
+      "linear_issue": "KOD-33",
+      "pr": 22,
       "date": "2026-12-17"
     }
   ]
