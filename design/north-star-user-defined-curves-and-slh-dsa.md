@@ -4,7 +4,7 @@
 proposal to be split into reviewed stage amendments. Inherited S1/Part A rules (hygienic non-recursive `fn` macros, the S1 gate) and unresolved Part B soundness items remain in force; where
 this document conflicts with an earlier sketch, the reviewer must treat the stricter reading as binding.
 
-## 0. What was verified, and the leanSPHINCS correction
+## 0. What was verified, and scope of scheme examples
 - **Current code (verified).** Value types are `Scalar`/`Point`/`Bytes`/`Bool` plus `String` tags (`crates/milkybar-core/src/runtime.rs:13-20`, `analyzer.rs:39-44`); scalars/points are
   `curve25519_dalek::Scalar`/`RistrettoPoint` (`runtime.rs:4-5`). `hash_values` is the only concrete hash: Milkybar's `"milkybar-v1"` encoding with SHA-256 (`runtime.rs:427-450`);
   `hash_scalar` reduces 64 bytes mod the Ristretto order (`runtime.rs:448`). Only `Ristretto255` is accepted (`runtime.rs:144-149`, `analyzer.rs:23-24`); group syntax `group IDENT = IDENT;`
@@ -15,30 +15,29 @@ this document conflicts with an earlier sketch, the reviewer must treat the stri
 - **FIPS 205 facts used here (verified from NIST FIPS 205 §11/Table 2).** 12 parameter sets: n∈{16,24,32}, h∈{63,66,64,68}, d∈{7,22,8,17}, a∈{6..14}, k∈{14..35}, lgw=4, m∈{30..49},
   signatures 7,856–49,856 B, public keys 32–64 B; SHAKE instances use SHAKE256 for `H_msg/PRF_msg/F/H/T_l`; SHA-2 instances use SHA-256 (128-bit sets) or SHA-512 (192/256-bit sets) with
   MGF1/HMAC. Byte layouts/edge cases come from the FIPS text and ACVP vectors during implementation.
-- **leanSPHINCS is not SLH-DSA:** the brief allowed treating the names as synonyms unless different-spec evidence appeared. Evidence exists locally in
-  `/Users/kodey/personal/research/leanSPHINCS/lean-sphincs` (snapshot `164608fb`): `formal/Scheme/Spec.lean:30-68` defines N=18, LAYERS=[5,5,18], K=16, A=10, V=36, W=16, T=340, MSG_LEN=36, a
-  5,646-byte signature using WOTS+C, Keccak-256 and SHAKE256, and CONTEXT `leanSPHINCS:n18:h5.5.18:k16a10w16v36T340` (40 bytes; `FRAME = [0x00,0x28] ++ CONTEXT`, 42 bytes;
-  `Spec.lean:64-68`). `Spec.lean:216-293` define keygen/sign/verify with pruning profiles. The paper draft reports a 143-bit SUF-CMA RPM proof, b=10/18 profiles, caps of 340,000/32,610,000
-  signatures (`paper/draft.md:39,74`), 565,258 vs 144.7M keygen permutations, and ~76.5k average signing permutations (`paper/draft.md:11,32-34,148`). Parameters/revisions are moving (Q1).
-  **Consequence:** nothing SLH-DSA-specific (WOTS/FORS/ADRS/SHAKE/SHA-2/lean parameters) enters Milkybar core or stdlib. FIPS 205 is the reference worked example and first conformance target
-  because KAT/ACVP vectors are public; leanSPHINCS must be a second user library with zero language changes.
+- **leanSPHINCS is framing, not a concrete target:** the local research snapshot (`/Users/kodey/personal/research/leanSPHINCS/lean-sphincs` at `164608fb`) is evidence only that a different
+  user-implemented hash-signature design (a parameterised variant with pruning profiles and its own spec, `formal/Scheme/Spec.lean`) can be framed as an ordinary Milkybar library. We do not
+  commit to its parameters, spec, vectors, conformance, or port; they are not dependencies or open questions. **Consequence:** nothing scheme-specific (WOTS/FORS/ADRS, SHAKE/SHA-2,
+  parameters, vectors) enters Milkybar core or stdlib. FIPS 205 is only an optional public-vector reference/worked example, not a mandatory conformance target; any user-defined scheme must
+  fit the same library interfaces with zero core changes.
 
 ## 1. What the current design cannot do and must gain
 
 ### 1.1 Integers, bytes, and feature justification for both schemes
 
-Curves need 255–448-bit fields/scalars, modular inversion/sqrt, constant tables, and fixed-width encoding/decoding. FIPS 205 and leanSPHINCS need byte strings, word arrays, 64-bit lane
-arithmetic for Keccak/SHA-2, slices/indexing/bounds checks, bounded loops over tree heights/chains/FORS, parameter constants, and (FIPS 205 h up to 68) index/bit arithmetic wider than 64
-bits or byte helpers. `u8/u32/u64` alone cannot express a 255-bit field; we need fixed-width ints (at least u8..u256/u512 or u64 + bignum), a bignum/modular-integer facility or library (M7;
-justified by curves, **not** required for FIPS 205 or the lean snapshot), bytes/arrays/slices, structs/enums, constant tables, bounded loops, and the Turing-complete tier below. Fixed-width
-overflow, out-of-range shifts, aliasing, and bounds failures must have defined deterministic semantics; none may be undefined behaviour.
+Curves need 255–448-bit fields/scalars, modular inversion/sqrt, constant tables, and fixed-width encoding/decoding. Example hash-signature schemes (SLH-DSA and the illustrative lean-style
+variant) need byte strings, word arrays, 64-bit lane arithmetic for Keccak/SHA-2, slices/indexing/bounds checks, bounded loops over tree heights/chains/FORS, parameter constants, and
+(SLH-DSA h up to 68) index/bit arithmetic wider than 64 bits or byte helpers. `u8/u32/u64` alone cannot express a 255-bit field; we need fixed-width ints (at least u8..u256/u512 or u64 +
+bignum), a bignum/modular-integer facility or library (M7; justified by curves, **not** required for example hash-signature schemes), bytes/arrays/slices, structs/enums, constant tables,
+bounded loops, and the Turing-complete tier below. Fixed-width overflow, out-of-range shifts, aliasing, and bounds failures must have defined deterministic semantics; none may be undefined
+behaviour.
 
-| Feature | FIPS 205 | leanSPHINCS snapshot | Curves | Notes / avoid over-building |
+| Feature | FIPS 205 (optional reference) | User variant (framing) | Curves | Notes / avoid over-building |
 |---|---|---|---|---|
 | bytes/slices/fixed arrays `[T; N]` | yes (ADRS, sigs, trees) | yes | yes (encodings, limbs) | core |
 | u8/u32/u64 wrapping + shifts/rotates | yes (Keccak/SHAKE, SHA-2) | yes (Keccak-256/SHAKE256) | encode only | core |
 | bounded loops + constant tables | yes (rounds, heights, k/a/d) | yes (+ counter grind) | yes (bits, limbs) | core |
-| >64-bit ints / bignum | h=68 indices only | no (h=28; N=18-byte R counter) | **yes** (255+ bit fields) | bignum for curves; FIPS needs u128 or bytes; lean R = 144-bit byte counter |
+| >64-bit ints / bignum | h=68 indices only | no (h=28; N=18-byte R counter) | **yes** (255+ bit fields) | bignum for curves; example hash schemes need u128/bytes; variant R = 144-bit byte counter |
 | structs/enums/records | convenient | convenient | convenient | byte offsets suffice; defer to M4, no special-casing |
 | parameterised hash via module/generic params | 12 sets, SHAKE/SHA-2 | different n/K/A/V/W/T/FRAME | field/curve params | module/const params suffice; closures mainly games |
 | closures/function values | not required | not required | not required | M6 games/oracles; not crypto core |
@@ -149,23 +148,23 @@ cross-platform nondeterminism (integer width, endianness, host library); version
 undercount in metering; bytecode-vs-precompile disagreement on certificates/replays; (8) CI passing differential tests and measured speedup on named workloads; acceptance only by independent
 review.
 
-**Not the direction.** AST tree-walking interpretation, interpreter-only execution, register-VM substitution, transpile-to-Rust + `cargo`, and ambient JIT/Cranelift are ruled out as
-production or verdict-authority paths (a simple tree-walking evaluator remains test-only for compiler differential checks). Any response to missed performance targets stays within this
-compiled stack-VM design: compiler/opcode/gas-schedule optimization, later precompiles under the process below, or batch-only workloads. All performance numbers remain unmeasured until
-MILK-15 reports. Memoisation helps repeated trees/vectors but must not change gas/outcomes: charge stored gas and account memory identically, or keep it outside verdict-authoritative
-semantics.
+**Post-M5 direction; pre-M5 reference path.** AST tree-walking interpretation, interpreter-only execution, register-VM substitution, transpile-to-Rust + `cargo`, and ambient JIT/Cranelift
+are ruled out for the post-M5 production/verdict-authority path. Until the compiled pipeline lands in M5, the existing AST tree-walking evaluator/attack engine remains the explicit M2–M4
+reference/verdict authority (M3's `HOLDS` therefore comes only from that labelled pre-M5 reference path), and a simple tree-walking evaluator stays test-only for compiler differential checks
+after M5. Any response to missed performance targets stays within this compiled stack-VM design: compiler/opcode/gas-schedule optimization, later precompiles under the process below, or
+batch-only workloads. All performance numbers remain unmeasured until MILK-15 reports. Memoisation helps repeated trees/vectors but must not change gas/outcomes: charge stored gas and
+account memory identically, or keep it outside verdict-authoritative semantics.
 
 **MILK-15 sizing spike and criteria.** Companion spike MILK-15 sizes the decided compiled stack VM (opcode-set cost, compiled pure-bytecode Keccak/curve baselines, gas/metering overhead,
 compiler/code size); it no longer decides whether to compile. Its numbers had not landed when this was written, so these are assumptions/targets to be settled by it. Structural
 order-of-magnitude estimates, not measurements: a Keccak-f permutation is ~24 rounds × ~25 lanes × a few ops (order 4×10^3 lane ops); FIPS 205 128s signing structurally hashes FORS
 (k=14,a=12: ~14·2^12 leaves plus trees, ~1.1×10^5 F calls) and rebuilds d=7 subtrees of h'=9 (512 WOTS+ leaves × 35 chains × 15 steps ≈2.7×10^5 hashes/layer, ≈1.9×10^6 total), i.e. ~2×10^6
-hash calls/signature; the lean snapshot paper reports ~76.5k average signing permutations and 565k/144.7M keygen permutations (standard/automated). Unmeasured sizing targets: compiled stack
-VM ≥10^5 Keccak-f permutations/s and ≥10^6 256-bit modular multiplications/s on one core. Arithmetic lower bounds only: lean signing's ~76.5k permutations are ~0.8s at 10^5/s and ~8s at
-10^4/s before VM/other overhead; FIPS 128s's ~2×10^6 hash calls are ≥20s at 10^5/s before multi-block calls/overhead; P-256 scalar mult (a few thousand modmuls) is milliseconds at 10^6/s
-before overhead. Reaching 10^5/10^6 is the production-VM target; 10^4–10^5 perms/s (below target) leaves lean signing ~0.8–8s permutations-only and FIPS batch-only; below 10^4/s is a
-project-level risk (§8) addressed by compiled-VM/compiler/gas optimization, later precompiles, or batch-only semantics, not by changing the compiled direction. Attack search never runs a
-user signing body per symbolic configuration: symbolic models search; bounded concrete passes (mutation/verify-bypass, honest signing-oracle queries for a witness, and certificate
-instantiation) may execute user sign/verify once per candidate/witness with fuel/seed recorded; uninstantiable symbolic attacks yield `UNKNOWN`, never `HOLDS`.
+hash calls/signature (FIPS 205 is an optional public-vector reference workload, not a mandatory target). Unmeasured sizing targets: compiled stack VM ≥10^5 Keccak-f permutations/s and ≥10^6
+256-bit modular multiplications/s on one core. Arithmetic lower bounds only: FIPS 128s's ~2×10^6 hash calls are ≥20s at 10^5/s before multi-block calls/overhead; P-256 scalar mult (a few
+thousand modmuls) is milliseconds at 10^6/s before overhead. Reaching 10^5/10^6 is the production-VM target; 10^4–10^5 perms/s (below target) leaves hash-heavy signing batch-only; below
+10^4/s is a project-level risk (§8) addressed by compiled-VM/compiler/gas optimization, later precompiles, or batch-only semantics, not by changing the compiled direction. Attack search
+never runs a user signing body per symbolic configuration: symbolic models search; bounded concrete passes (mutation/verify-bypass, honest signing-oracle queries for a witness, and
+certificate instantiation) may execute user sign/verify once per candidate/witness with fuel/seed recorded; uninstantiable symbolic attacks yield `UNKNOWN`, never `HOLDS`.
 
 ## 2. Two levels of analysis and how they connect
 
@@ -195,22 +194,24 @@ concrete bytes from the user library; wire options act on group elements then en
 separate concrete decode-execution pass. **Cofactor > 1:** `prime_order_group` symbolic `Point(Poly)` always denotes an element of the prime-order subgroup `<G>`; F_q algebra (including
 cancelling cofactor h) is valid only under the declared, printed assumption that `decode`/`valid_encoding` reject every non-subgroup point. Obligations sample full-curve points, pure torsion
 candidates `q*P` (order dividing h) and mixed `P+T` (P in `<G>`, T order dividing h), require non-subgroup encodings be rejected, and require `q*decode(b) == identity` for every accepted
-decode; cofactor clearing must be explicit. A protocol admitting full-curve/torsion points cannot use `prime_order_group` and gets `UNKNOWN` (never `HOLDS`) until a torsion-aware model
-exists. A protocol keeps `group G = P256;` (or Ristretto255); one group per protocol this phase (current code silently treats all generators as the same Ristretto base point and `Sym::Point`
-assumes one G, `attack.rs:89,119,147-150`; multiple groups must be rejected until a tagged multi-group design exists). `Point`/`Scalar` operator semantics delegate to the selected group's
-declarations. **Symbolic-field parameterisation is mandatory:** `Poly` coefficients and `Echelon`/`Space` inverses are hardcoded to ℓ (`attack.rs:35-36,271-359,396-433`) and `hash_scalar`
-reduces mod ℓ (`runtime.rs:445-448`); a group of order q needs coefficients in F_q (host big-integer modular arithmetic, fast path for Ristretto ℓ), concrete `Value::Point` becoming a
-curve-tagged handle dispatched to the library, and scalar reduction mod q specified for `hash_scalar`/any conversion. Existing Ristretto255 protocols keep baseline semantics; protocols using
-`Scalar` without a group remain on legacy implicit ℓ with a printed compatibility note.
+decode; cofactor clearing must be explicit. These `q*decode`/`q*T` probes require `gcd(q,h) == 1` (q prime > 2): `prime_order_group` declares and checks that coprimality, and fixtures/models
+with `gcd(q,h) > 1` are rejected (no `HOLDS`) because `[q]` cannot separate an order-q torsion component from `<G>`; such curves need an explicit subgroup-membership rule/torsion-aware
+model. A protocol admitting full-curve/torsion points cannot use `prime_order_group` and gets `UNKNOWN` (never `HOLDS`) until a torsion-aware model exists. A protocol keeps `group G = P256;`
+(or Ristretto255); one group per protocol this phase (current code silently treats all generators as the same Ristretto base point and `Sym::Point` assumes one G, `attack.rs:89,119,147-150`;
+multiple groups must be rejected until a tagged multi-group design exists). `Point`/`Scalar` operator semantics delegate to the selected group's declarations. **Symbolic-field
+parameterisation is mandatory:** `Poly` coefficients and `Echelon`/`Space` inverses are hardcoded to ℓ (`attack.rs:35-36,271-359,396-433`) and `hash_scalar` reduces mod ℓ
+(`runtime.rs:445-448`); a group of order q needs coefficients in F_q (host big-integer modular arithmetic, fast path for Ristretto ℓ), concrete `Value::Point` becoming a curve-tagged handle
+dispatched to the library, and scalar reduction mod q specified for `hash_scalar`/any conversion. Existing Ristretto255 protocols keep baseline semantics; protocols using `Scalar` without a
+group remain on legacy implicit ℓ with a printed compatibility note.
 
 The model is a **printed assumption**: every report states q, cofactor, primality-check method (e.g., declared prime + Miller-Rabin bases passed; not a proof), generator/encoding, obligation
 results, vector counts/hashes, library content hash. `--strict` refuses model-relative `HOLDS` from user-declared models. **Concrete obligations (checked; failure blocks HOLDS/gates
 `check`):** sampled identity/closure and associativity/commutativity/inverse properties on special edges (identity, G, random multiples, known small-order points); on-curve membership;
 generator non-identity and `q*G == identity`; scalar-mul consistency `(a+b)*P == a*P+b*P`, `a*(b*P) == (a*b)*P`; encoding injectivity/round-trip `decode(encode(P)) == P` and forward/reverse
 encoding rules; canonical decode rejects wrong lengths, out-of-field x≥p (when encoding metadata declares p), invalid y/off-curve, non-canonical sign/compression, identity encodings per
-policy, and (h>1) every derived pure/mixed torsion candidate (`valid_encoding` false; `q*decode(b) == identity` for every accepted point); scalar canonicality/range `[0,q)`. Sampling/vectors
-are spot checks, not proofs: a curve with a rare bug or a false declaration that passes obligations can still yield a model-relative `HOLDS`; hence assumptions are printed and
-`--strict`/review exist.
+policy, and (h>1) checked `gcd(q,h) == 1` plus every derived pure/mixed torsion candidate (`valid_encoding` false; `q*decode(b) == identity` for every accepted point; fixtures with
+`gcd(q,h)>1` rejected); scalar canonicality/range `[0,q)`. Sampling/vectors are spot checks, not proofs: a curve with a rare bug or a false declaration that passes obligations can still
+yield a model-relative `HOLDS`; hence assumptions are printed and `--strict`/review exist.
 
 ### 2.2 Concrete level: the attacker runs the user's code
 
@@ -220,9 +221,10 @@ Because the curve is executed, attacks cross the abstraction boundary whenever p
   verifier multiplies by a secret and accepts/leaks. Generation uses model metadata where declared (field p, curve equation/twist info), else structured encoding mutations + bounded seeded
   fuzzing.
 - **Cofactor/small-subgroup, missing subgroup checks:** if cofactor h>1, derive pure torsion `q*P` (order divides h) and mixed `P+T` from full-curve points, plus identity/known low-order
-  vectors; protocols accepting raw encodings/signatures with a torsion component without subgroup checks are found. `q*T != identity` (q odd) probes the subgroup (`q*(P+T) = q*T`); a decoder
-  accepting T or P+T violates the `prime_order_group` obligation/model, and only a concretely violated protocol goal yields `ATTACK` (otherwise obligation failure blocks `HOLDS`: `UNKNOWN`).
-  On cofactor-1 P-256 this is mainly a model/obligation check plus a composite-order toy fixture.
+  vectors; protocols accepting raw encodings/signatures with a torsion component without subgroup checks are found. `q*T != identity` (q odd and `gcd(q,h) == 1`) probes the subgroup
+  (`q*(P+T) = q*T`); fixtures/models with `gcd(q,h) > 1` are rejected/no `HOLDS` (they need explicit membership testing). A decoder accepting T or P+T violates the `prime_order_group`
+  obligation/model, and only a concretely violated protocol goal yields `ATTACK` (otherwise obligation failure blocks `HOLDS`: `UNKNOWN`). On cofactor-1 P-256 this is mainly a
+  model/obligation check plus a composite-order toy fixture.
 - **Non-canonical encodings:** x≥p, `x+p`, non-canonical sign/compression bits, wrong length, truncated/extended bytes, identity/infinity encodings, scalar encodings ≥q or `s+q`, zero
   scalar; accepted variants break binding/agreement/Fiat–Shamir injectivity or enable malleability even when algebra looks valid.
 - **Malleability/identity:** `+1/+G` offsets, re-encodings, identity public keys (accept-all/trivial shared secret), low-order signature components; Schnorr `(R+G,s+1)` remains the baseline
@@ -302,11 +304,11 @@ signature from its message or leak a key):
    `HOLDS`.
 5. **Attacker keys:** attacker may generate its own keypair and sign arbitrary messages under it; a public-key wire slot may be replaced by a valid attacker public key (attacker knows its
    sk), finding rogue-key/accept-any-key bugs without forging the honest key.
-6. **State:** `stateless` permits re-signing identical messages/contexts; bounded `lifetime=N` (leanSPHINCS caps) makes usage beyond N a signature-model violation. `stateful` requires
-   explicit/linear state in the API: one-time state/leaf/counter is consumed once. Any reuse, rollback, or cap exhaustion is a model violation, not a synthesizable forgery: it invalidates
-   unforgeability for that key and forces every goal relying on that model/key to `UNKNOWN`, never `HOLDS` (independent concrete goal violations can still be `ATTACK` with a confirmed
-   certificate). Hidden mutable state is forbidden in library signatures; if state cannot be observed, the stateful model/claim cannot be used, and generic internal-OTS-reuse detection is
-   not claimed without explicit state/hooks.
+6. **State:** `stateless` permits re-signing identical messages/contexts; bounded `lifetime=N` (declared per-scheme caps) makes usage beyond N a signature-model violation. `stateful`
+   requires explicit/linear state in the API: one-time state/leaf/counter is consumed once. Any reuse, rollback, or cap exhaustion is a model violation, not a synthesizable forgery: it
+   invalidates unforgeability for that key and forces every goal relying on that model/key to `UNKNOWN`, never `HOLDS` (independent concrete goal violations can still be `ATTACK` with a
+   confirmed certificate). Hidden mutable state is forbidden in library signatures; if state cannot be observed, the stateful model/claim cannot be used, and generic internal-OTS-reuse
+   detection is not claimed without explicit state/hooks.
 7. **Domain separation:** `ctx`/tag is part of the signed term and must be an explicit argument or declared framing; signatures for `ctx1` do not verify under `ctx2`. Concrete obligations
    sign under context A and require rejection under B/message/key/role variants; protocol-level reuse of one context for two purposes remains a provenance question the search checks. Missing
    tags/body bugs fail obligation or leave reuse attacks visible.
@@ -331,6 +333,16 @@ transforms on already-signed messages while still accepting distinct honest rand
 are admitted and empty `alternate_encodings` makes signature-byte agreement goals `UNKNOWN`, never `HOLDS` (not applicable when `suf_cma`/`unique_signatures = true` disables rule 4). All
 runs are under gas; failures/gas exhaustion/traps make the run inconclusive/failed and block `HOLDS` as `UNKNOWN` (outcome/limit reported, never a passing assumption or `HOLDS`); tests never
 prove EUF-CMA/SUF-CMA, non-malleability, parameter soundness, or body/model agreement.
+
+**Conformance evidence: options and recommendation (owner is unsure).**
+- **Option A — minimal library suite (recommended minimum when no public vectors exist):** declared author-supplied test vectors for each parameter set and edge cases, sign-verify
+  round-trips over seeded inputs, declared determinism/hedging checks, tamper/wrong-length/cross-context rejection, and obligation reports; counts/content hashes printed. No public-vector
+  dependency.
+- **Option B — public-vector suite (recommended whenever an official vector set exists and is claimed, e.g. FIPS 205 if used as the optional reference):** all official ACVP/KAT positive
+  vectors for every declared parameter set plus Option A's behavioral suite; required for a "conforms to public vectors" label, not for generic `run`/attack use.
+- **Option C — extended assurance (optional):** seeded differential/fuzz campaigns, statistical/game reports, and cross-implementation checks; still empirical, never a proof. Recommendation:
+  use **A as the minimum gate** for user-implemented schemes and **B when public vectors are available or claimed**; keep C optional. Neither FIPS 205 nor leanSPHINCS is a mandatory
+  conformance dependency, and tests never prove a model.
 
 ### 3.3 Attacks in scope vs out of scope
 
@@ -419,11 +431,12 @@ garbage/parameter mismatch; (8) nondeterminism or fuel-accounting mismatch; (9) 
 `output_bytes = n` for Bytes-valued functions (bits = 8n): `random_oracle` only has oracle/programming rules (U2.1); `collision_resistant` and `one_way` have closed non-hiding,
 non-programmable rules for obligations/assumption printing and opaque terms only — no reverse deduction, no `try_reduce`/cross-type conversions, and they never mask secret payloads in
 `check`. M3 immediately emits `HOLDS (model-relative: assuming <models>, bounds <bounds>, obligations/KATs <n/n>, ...)` (and assumption lines), not bare `HOLDS`; this precedes M6's common
-evaluator interface but must use the final model-relative wording. Also: assumption records/lines, `use` library files (sandboxed relative paths, cycle/name-collision rejection, content
-hash), ACVP/KAT `.rsp`/JSON and Wycheproof adapters, attack integration for modelled Bytes-valued hashes. Must close U2.1 (oracle-as-function table keyed by structured concrete argument
-values, frozen longterm, commitment-scoped fork nonces, no constant/commitment-independent reprogramming, both sessions accepted), U2.3 (role-local stuck/trap → UNKNOWN), U2.4/U2.5
-label/length rules and `--strict`/assumption printing, plus S1 review's session-1 acceptance and `Sym::Bool` issues. **Review attacks:** (1) symbolic oracle key (`d*inv(d)` vs 1) splitting
-equal concrete inputs; (2) reprogramming constant/commitment-independent queries or longterm answers; (3) session-1 acceptance unchecked; (4) body declassifying secret via
+evaluator interface but must use the final model-relative wording. M3 verdicts come from the explicitly labelled existing AST reference attack engine (pre-M5 authority); M5 replaces it with
+canonical-IR/verified-bytecode analysis, and no M3 verdict claims compiled-code execution. Also: assumption records/lines, `use` library files (sandboxed relative paths, cycle/name-collision
+rejection, content hash), ACVP/KAT `.rsp`/JSON and Wycheproof adapters, attack integration for modelled Bytes-valued hashes. Must close U2.1 (oracle-as-function table keyed by structured
+concrete argument values, frozen longterm, commitment-scoped fork nonces, no constant/commitment-independent reprogramming, both sessions accepted), U2.3 (role-local stuck/trap → UNKNOWN),
+U2.4/U2.5 label/length rules and `--strict`/assumption printing, plus S1 review's session-1 acceptance and `Sym::Bool` issues. **Review attacks:** (1) symbolic oracle key (`d*inv(d)` vs 1)
+splitting equal concrete inputs; (2) reprogramming constant/commitment-independent queries or longterm answers; (3) session-1 acceptance unchecked; (4) body declassifying secret via
 `len`/repeat/slice/loop bound, or `collision_resistant`/`one_way` treated as hiding/random oracle; (5) helper called directly from protocol expression; (6) library swap/path
 traversal/cycle/name collision; (7) vacuous/mismatched/ignored negative vectors; (8) trap/out-of-gas aborting or falsely accepting; (9) `check`-error protocol still printing HOLDS; (10)
 assumption hidden/not printed/`--strict` bypass or bare HOLDS without model-relative marker.
@@ -455,40 +468,41 @@ model required.
 
 **M6 — Evaluations as programs, common evaluator interface, certificates, fuzzers (size M/L).** Deliverable: `game`/`experiment` construct with typed adversary module and isolated oracle
 capabilities; deterministic trials/seeds/gas; empirical result schema with CI/trials/aborted accounting; statistical/differential/fault/cost-counter/fuzzer libraries with user mutators;
-built-in attack engine behind common `Evaluator`; trusted verdict reporter and replayable `ATTACK`/derivation certificate checker (schema/hash/replay under reference semantics; no
-user-minted HOLDS). Obligations: capability isolation; empirical never labelled HOLDS; aborted trials never counted as wins (all-aborted `Unknown`, partial aborted included in conservative
-bounds); certificate replay rejects wrong seed/gas/assumption; evaluation/proof separation. **Review attacks:** (1) adversary inspecting challenger hidden state through
-captures/types/oracles; (2) oracle handle forgery/replay across trials; (3) game counting errors/optional stopping/aborted trials inflating advantage; (4) CI/statistics
-miscalculation/ignored trials; (5) empirical result labelled proof/HOLDS; (6) certificate missing/wrong seed/gas assumption or accepted without replay; (7) user code minting/altering verdict
-records; (8) fuzzer/mutator nondeterminism or resource DoS; (9) fault/cost harness measuring wall clock or nondeterministic counters; (10) evaluator interface mismatch leaking bounds across
-evaluators.
+built-in attack engine behind common `Evaluator` (pre-M5 reference walker until M5; post-M5 canonical-IR/verified-bytecode path); trusted verdict reporter and replayable `ATTACK`/derivation
+certificate checker (schema/hash/replay under reference semantics; no user-minted HOLDS). Obligations: capability isolation; empirical never labelled HOLDS; aborted trials never counted as
+wins (all-aborted `Unknown`, partial aborted included in conservative bounds); certificate replay rejects wrong seed/gas/assumption; evaluation/proof separation. **Review attacks:** (1)
+adversary inspecting challenger hidden state through captures/types/oracles; (2) oracle handle forgery/replay across trials; (3) game counting errors/optional stopping/aborted trials
+inflating advantage; (4) CI/statistics miscalculation/ignored trials; (5) empirical result labelled proof/HOLDS; (6) certificate missing/wrong seed/gas assumption or accepted without replay;
+(7) user code minting/altering verdict records; (8) fuzzer/mutator nondeterminism or resource DoS; (9) fault/cost harness measuring wall clock or nondeterministic counters; (10) evaluator
+interface mismatch leaking bounds across evaluators.
 
 **M7 — Bignum/modular integers and canonical encodings (size S/M).** Deliverable: source-level wider fixed ints + limb bignum/modular arithmetic (`mod p/q`, add/sub/mul with defined wrap,
 compare, bit ops/shifts); canonical fixed-width big-endian encode/decode, range checks, vectors/edge tests. `invert`/`sqrt`/`exp` are ordinary user-code algorithms over those operations, not
-hidden host primitives; any future native acceleration must follow §1.5's precompile proposal process. Justified by curves; not required for SLH-DSA/lean hash code beyond FIPS index widths.
-Obligations: defined overflow/wrapping/division/canonicality; no limb/dependency bugs; performance baseline; label propagation of secret limbs. **Review attacks:** (1)
-carry/borrow/limb-order bugs; (2) non-canonical encodings (>modulus, leading zeros, wrong length); (3) division-by-zero/inverse-of-zero trap or wrong result; (4) negative/underflow wrap; (5)
-modulus edge values 0,1,p-1,p,p+1; (6) secret-dependent reduction loop timing/index label leak; (7) label laundering via limbs/aliases; (8) aliasing mutation of encoded buffers; (9) DoS via
-huge limb allocation/exponent; (10) mismatch between constant and limb arithmetic paths.
+hidden host primitives; any future native acceleration must follow §1.5's precompile proposal process. Justified by curves; larger-than-64-bit helpers beyond index widths are not required
+for FIPS-style examples. Obligations: defined overflow/wrapping/division/canonicality; no limb/dependency bugs; performance baseline; label propagation of secret limbs. **Review attacks:**
+(1) carry/borrow/limb-order bugs; (2) non-canonical encodings (>modulus, leading zeros, wrong length); (3) division-by-zero/inverse-of-zero trap or wrong result; (4) negative/underflow wrap;
+(5) modulus edge values 0,1,p-1,p,p+1; (6) secret-dependent reduction loop timing/index label leak; (7) label laundering via limbs/aliases; (8) aliasing mutation of encoded buffers; (9) DoS
+via huge limb allocation/exponent; (10) mismatch between constant and limb arithmetic paths.
 
 **M8 — Group-model declaration, parameterised symbolic field, obligations/gate (size L).** Deliverable: closed `prime_order_group` model declaration (q, cofactor, generator, encoding
 metadata, optional hints), F_q-parameterised `Poly`/`Echelon`/`Space` symbolic engine with fast Ristretto ℓ path, concrete curve-handle `Value`/operator dispatch, single-group-per-protocol
 enforcement, obligation runner and assumption lines, `--strict`; Ristretto255 re-expressed through interface and passing differential gate on existing examples; multiple groups rejected.
-Obligations: field arithmetic mod q works for declared prime q; encoding forward/reverse and cofactor subgroup-inclusion rules and checks; symbolic results unchanged for Ristretto baselines;
-obligation failures gate HOLDS; assumptions printed; U3.1/U3.2 remain closed (no generic abstract-scalar primitives); key-blinders untouched. **Review attacks:** (1) symbolic linear algebra
-mod q mismatch/division when q not prime; (2) obligation self-grading/forged pass or missing vector hash; (3) HOLDS with failed/missing obligations; (4) multi-group generator confusion; (5)
-concrete botched `Chosen`/`Offset`/`Identity` symbolic-concrete mismatch; (6) scalar reduction mod ℓ vs q leak/error; (7) concrete confirmation using different curve ops than symbolic model;
-(8) assumption line hiding model/hash/paths; (9) huge q/degree/monomial-growth DoS budget returning HOLDS; (10) compatibility regression on existing examples.
+Obligations: field arithmetic mod q works for declared prime q; encoding forward/reverse, declared `gcd(q,h)=1` for cofactor>1, and cofactor subgroup-inclusion rules and checks; symbolic
+results unchanged for Ristretto baselines; obligation failures gate HOLDS; assumptions printed; U3.1/U3.2 remain closed (no generic abstract-scalar primitives); key-blinders untouched.
+**Review attacks:** (1) symbolic linear algebra mod q mismatch/division when q not prime; (2) obligation self-grading/forged pass or missing vector hash; (3) HOLDS with failed/missing
+obligations; (4) multi-group generator confusion; (5) concrete botched `Chosen`/`Offset`/`Identity` symbolic-concrete mismatch; (6) scalar reduction mod ℓ vs q leak/error; (7) concrete
+confirmation using different curve ops than symbolic model; (8) assumption line hiding model/hash/paths; (9) huge q/degree/monomial-growth DoS budget returning HOLDS; (10) compatibility
+regression on existing examples.
 
 **M9 — First user-defined curve: P-256 short-Weierstrass library + concrete adversarial attacks (size M/L).** Deliverable: Milkybar library implementing a short-Weierstrass prime-order curve
 from spec — target **NIST P-256**: p=2^256−2^224+2^192+2^96−1, y²=x³−3x+b, point add/double/negate, scalar multiplication, compressed/encoding/decode with canonical checks,
 on-curve/subgroup/identity checks, scalar mod q; `model prime_order_group(order=q, cofactor=1, generator=...)`; Wycheproof/NIST vectors; protocol examples (ECDH/Schnorr; P-256 signature
-wrapper once M10 exists). Extend attacker with concrete mutation strategies (§2.2) and a composite-order toy fixture for cofactor/subgroup tests. Obligations: all M8 obligations/vectors
-pass; invalid encoding/off-curve/identity/non-canonical rejection; scalar range; protocols gate on decode-validity checks; no byte-level group bypass hidden from model. **Review attacks:**
-(1) off-curve/twist point accepted by buggy decode or missing on-curve check; (2) non-canonical x≥p, wrong sign/compression, infinity/zero-length encodings; (3) torsion/small-subgroup
-accepted (toy fixture; P-256 cofactor-1 property tested); (4) missing identity/zero public-key check in protocol; (5) addition special cases (P+P, P+(-P), P+0); (6) scalar-mul edges
-(0,1,q−1,q,q+1) and reduction mismatch; (7) attacker key substitution/rogue key; (8) signature/point malleability re-encoding; (9) false model claim passing sampled obligations with rare
-bug; (10) obligation/vectors ignored or wrong curve/parameters.
+wrapper once M10 exists). Extend attacker with concrete mutation strategies (§2.2) and a composite-order toy fixture for cofactor/subgroup tests (`gcd(q,h)=1` required). Obligations: all M8
+obligations/vectors pass; invalid encoding/off-curve/identity/non-canonical rejection; scalar range; protocols gate on decode-validity checks; no byte-level group bypass hidden from model.
+**Review attacks:** (1) off-curve/twist point accepted by buggy decode or missing on-curve check; (2) non-canonical x≥p, wrong sign/compression, infinity/zero-length encodings; (3)
+torsion/small-subgroup accepted (toy fixture; P-256 cofactor-1 property tested); (4) missing identity/zero public-key check in protocol; (5) addition special cases (P+P, P+(-P), P+0); (6)
+scalar-mul edges (0,1,q−1,q,q+1) and reduction mismatch; (7) attacker key substitution/rogue key; (8) signature/point malleability re-encoding; (9) false model claim passing sampled
+obligations with rare bug; (10) obligation/vectors ignored or wrong curve/parameters.
 
 **M10 — User-declared signature model and abstract attack rules (size M/L).** Deliverable: closed `signature` model state machine/declaration (`euf_cma`/`suf_cma`, `unique_signatures`
 (requires `deterministic=true`), `alternate_encodings`, stateless/stateful, deterministic, lengths, context tag, optional lifetime, hash assumptions), abstract rules (honest
@@ -503,18 +517,18 @@ substitution treated as honest; (7) domain tag omitted/ignored or cross-context 
 determinism/length test skipped, randomized sign uses ambient randomness, or honest randomized signatures wrongly collapsed/required equal; (10) HOLDS printed without assumption/hash/KAT
 count or `suf_cma` conflated with `unique_signatures`.
 
-**M11 — SLH-DSA reference library (FIPS 205) and leanSPHINCS port as second user library (size L/XL; may split into parameter-set slices).** Deliverable: pure Milkybar library for FIPS 205
-SHAKE instances first (extend Keccak to SHAKE256, ADRS byte helpers, WOTS+, FORS, hypertree, sign/verify/keygen, parameterised generic/module params, constant tables, bounded loops, explicit
-deterministic/hedged RNG stream), ACVP/KAT vectors, `model signature(...)` declaration, protocol examples using the signature model under check/run/attack, concrete tamper/malformed tests;
-then SHA-2 parameter sets via a user SHA-2 library; port the leanSPHINCS variant (WOTS+C, Keccak-256/SHAKE256, 3-layer parameters, pruning profiles, bounded lifetime) with **zero language
-changes** — any needed feature is a milestone-scope failure requiring a reviewed amendment. No SLH-DSA code in core/stdlib. Obligations: KATs
-exact/round-trip/tamper/determinism/length/cross-context; fallible `None`/trap/invalid length maps to non-accept/UNKNOWN, never HOLDS; model gate/assumptions print hash assumptions + scheme
-assumption; gas/perf per M5 baseline targets; concrete verifier mutations covered; no tree unfolding; lean port proves genericity without special-casing. **Review attacks:** (1) KAT
-parameter-set mismatch/truncated vectors/vacuous tests; (2) signature replay across contexts/messages/keys/roles; (3) missing domain separation/frame bytes; (4) malformed sig
-length/zero/extended/wrong WOTS checksum/FORS index encoding accepted; (5) attacker public-key substitution/rogue key/identity; (6) deterministic/hedged RNG misuse/ambient randomness; (7)
-lifetime/profile cap bypass or rollback for lean scheme; (8) concrete verification runs out of gas and is treated as accept/HOLDS; (9) SLH-specific shortcut leaks into stdlib/model or hides
-assumption; (10) lean port requires/uses unapproved feature or changes existing verdicts. **Optional future M12** (not on critical path): machine-checked security statements/proof
-certificates (§7).
+**M11 (optional) — FIPS 205 example library (optional public-vector reference; size L/XL; may split into parameter-set slices).** Deliverable: a pure Milkybar user library for FIPS 205 SHAKE
+instances (extend Keccak to SHAKE256, ADRS byte helpers, WOTS+, FORS, hypertree, sign/verify/keygen, parameterised generic/module params, constant tables, bounded loops, explicit
+deterministic/hedged RNG stream), optional ACVP/KAT vectors, `model signature(...)` declaration, protocol examples using the signature model under check/run/attack, concrete tamper/malformed
+tests; SHA-2 parameter sets only if useful. This is an optional worked example and public-vector reference, not a required conformance target; no scheme-specific code in core/stdlib, and no
+leanSPHINCS port, spec, parameters, or vectors are dependencies. Any future user-supplied scheme (including a lean-style variant) is a separate library that must fit the same interfaces with
+zero language changes; any needed language feature is a reviewed amendment. Obligations: declared vectors pass exact/round-trip/tamper/determinism/length/cross-context; fallible
+`None`/trap/invalid length maps to non-accept/UNKNOWN, never HOLDS; model gate/assumptions print hash + scheme assumptions; gas/perf per M5 baseline; concrete verifier mutations; no tree
+unfolding. **Review attacks:** (1) KAT parameter-set mismatch/truncated vectors/vacuous tests; (2) signature replay across contexts/messages/keys/roles; (3) missing domain separation/frame
+bytes; (4) malformed sig length/zero/extended/wrong WOTS checksum/FORS index encoding accepted; (5) attacker public-key substitution/rogue key/identity; (6) deterministic/hedged RNG
+misuse/ambient randomness; (7) lifetime/profile cap bypass or rollback where declared; (8) concrete verification runs out of gas and is treated as accept/HOLDS; (9) scheme-specific shortcut
+leaks into stdlib/model or hides assumption; (10) optional library requires unapproved language feature or changes existing verdicts. **Optional future M12** (not on critical path):
+machine-checked security statements/proof certificates (§7).
 
 ## 7. Lessons from the Lean 4 architecture
 
@@ -547,47 +561,38 @@ implementation are marked uncertain.)
 ## 8. What could make this goal infeasible, and the cheapest early experiment
 
 **Performance is the main risk.** SLH-DSA signing is hash-heavy: structural estimate for FIPS 205 128s is ~2×10^6 hash calls/signature (FORS k=14/a=12 leaves plus d=7 trees of h'=9, each 512
-WOTS+ leaves × 35 chains × 15 steps), and a Keccak-f permutation is order 4×10^3 lane ops; the lean snapshot paper reports 565,258/144.7M keygen permutations (standard/automated), ~76.5k
-average signing permutations, and 340k/32.61M signature caps. The decided compiled stack VM's pure-bytecode speed is unmeasured (lean's ~76.5k permutations are ~0.8–8s at 10^4–10^5 perms/s
-before VM/overhead; FIPS's ~2×10^6 hash calls are ≥20s at 10^5/s before multi-block/overhead), so it may miss interactive targets; the initial design deliberately has **no precompiles**
-(including no keccak-f) — every primitive is ordinary bytecode over the basic opcode set (256-bit words with ordinary modular/wide opcodes). Honest compiled pure-bytecode baseline numbers
-are a deliverable of M5 and the evidence future precompile PRs cite (§1.5); we must not assume precompiles will rescue the target. **Cheapest experiment (one/two-day throwaway spike outside
-the trusted repo; companion MILK-15 was in progress with no numbers landed at writing):** implement a minimal deterministic stack VM (~300–500 LOC) with 256-bit words, gas counter, bounded
-memory, validated jumps and the basic opcode set (including ADDMOD/MULMOD/wide multiply as ordinary opcodes), a minimal assembler/compiler front end for tiny IR/source, and a minimal Rust
-baseline; compile Keccak-f[1600]/Keccak-256 short inputs and a 4-limb 256-bit modular multiplication loop to bytecode; measure (a) compiled Keccak-f permutations/s and short-message hashes/s
-pure bytecode (no precompiles), (b) compiled 256-bit modular multiplications/s pure bytecode and with the modular/wide opcodes, (c) per-opcode-set/workload gas, bytecode size,
-gas-counter/metering and compiler/compile-cost overhead. This sizes the compiled VM/opcode set; it does not decide whether to compile. Sizing thresholds (unmeasured): if compiled
-pure-bytecode reaches ≥10^5 perms/s and ≥10^6 modmuls/s, proceed as designed; if 10^4–10^5/10^4–10^6, lean signing has an arithmetic permutations-only lower bound of ~0.8–8s (plus
-VM/overhead) and FIPS batching/obligations are plausible, with compiler/VM/gas optimization and future precompile proposals (§1.5) evaluated on measured evidence; if below 10^4 perms/s,
-performance is a project-level risk requiring owner choice among compiled-VM/compiler optimization, later precompiles, or batch-only concrete semantics (the compiled direction remains).
-**Other infeasibility risks:** (i) the label checker for a general Turing-complete language may reject too much realistic code (data-dependent loops/indices in naive scalar mult) or have
-subtle alias/closure holes — test on real library code; (ii) declared models are trusted claims, not proofs; a backdoored scheme passing KATs/obligations gets model-relative HOLDS; (iii) the
-"like Rust" surface is large; scope creep/trusted-core growth could outrun review capacity — keep omissions and milestones small; (iv) changing `Poly`/`Echelon`/`Space` from ℓ to arbitrary q
-with bignum coefficients may hit symbolic blowup/performance budgets; (v) leanSPHINCS spec/vectors may move or be unavailable; (vi) pairings/multi-group and proof-carrying security need new
-theory far beyond the current engine.
+WOTS+ leaves × 35 chains × 15 steps), and a Keccak-f permutation is order 4×10^3 lane ops (example workload only; FIPS 205 is an optional public-vector reference, not a mandatory target).
+The decided compiled stack VM's pure-bytecode speed is unmeasured (FIPS's ~2×10^6 hash calls are ≥20s at 10^5/s before multi-block/overhead), so it may miss interactive targets; the initial
+design deliberately has **no precompiles** (including no keccak-f) — every primitive is ordinary bytecode over the basic opcode set (256-bit words with ordinary modular/wide opcodes). Honest
+compiled pure-bytecode baseline numbers are a deliverable of M5 and the evidence future precompile PRs cite (§1.5); we must not assume precompiles will rescue the target. **Cheapest
+experiment (one/two-day throwaway spike outside the trusted repo; companion MILK-15 was in progress with no numbers landed at writing):** implement a minimal deterministic stack VM (~300–500
+LOC) with 256-bit words, gas counter, bounded memory, validated jumps and the basic opcode set (including ADDMOD/MULMOD/wide multiply as ordinary opcodes), a minimal assembler/compiler front
+end for tiny IR/source, and a minimal Rust baseline; compile Keccak-f[1600]/Keccak-256 short inputs and a 4-limb 256-bit modular multiplication loop to bytecode; measure (a) compiled
+Keccak-f permutations/s and short-message hashes/s pure bytecode (no precompiles), (b) compiled 256-bit modular multiplications/s pure bytecode and with the modular/wide opcodes, (c)
+per-opcode-set/workload gas, bytecode size, gas-counter/metering and compiler/compile-cost overhead. This sizes the compiled VM/opcode set; it does not decide whether to compile. Sizing
+thresholds (unmeasured): if compiled pure-bytecode reaches ≥10^5 perms/s and ≥10^6 modmuls/s, proceed as designed; if 10^4–10^5/10^4–10^6, hash-heavy signing has an arithmetic
+permutations-only lower bound of ≥20s for FIPS 205 128s (plus VM/overhead) and batching/obligations are plausible, with compiler/VM/gas optimization and future precompile proposals (§1.5)
+evaluated on measured evidence; if below 10^4 perms/s, performance is a project-level risk requiring owner choice among compiled-VM/compiler optimization, later precompiles, or batch-only
+concrete semantics (the compiled direction remains). **Other infeasibility risks:** (i) the label checker for a general Turing-complete language may reject too much realistic code
+(data-dependent loops/indices in naive scalar mult) or have subtle alias/closure holes — test on real library code; (ii) declared models are trusted claims, not proofs; a backdoored scheme
+passing KATs/obligations gets model-relative HOLDS; (iii) the "like Rust" surface is large; scope creep/trusted-core growth could outrun review capacity — keep omissions and milestones
+small; (iv) changing `Poly`/`Echelon`/`Space` from ℓ to arbitrary q with bignum coefficients may hit symbolic blowup/performance budgets; (v) third-party scheme specs/vectors may be
+unavailable or move; FIPS 205 stays optional and no external scheme is a conformance dependency; (vi) pairings/multi-group and proof-carrying security need new theory far beyond the current
+engine.
 
-## 9. Open questions for the owner (six, each with recommendation)
+## 9. Open questions for the owner (four, each with recommendation)
 
-1. **What is the normative leanSPHINCS spec and where do its vectors come from?** The local research snapshot (`research/leanSPHINCS` at `164608fb`: N=18, [5,5,18], K=16, A=10, V=36, W=16,
-   T=340) differs from FIPS 205 and parameters appear to move upstream. *Recommendation:* make public FIPS 205 ACVP/KAT vectors (SHAKE-128s/f first) the initial conformance target; treat the
-   local snapshot as a provisional second library target only after you name the normative revision and supply/reference its test vectors; keep all parameters in library constants, never in
-   the language.
-2. **What does the owner consider the minimum conformance evidence for a user-implemented scheme?** *Recommendation:* per declared parameter set, all official ACVP/KAT positive vectors when
-   available (otherwise at least ~8 covering edge cases), sign-verify round-trips over seeded random inputs, declared determinism/hedging behavior, tamper-rejection and
-   wrong-length/cross-context tests, and obligation reports; print counts/content hashes on every assumption line. Full official vectors are required for any conformance/`check` pass;
-   `--strict` additionally refuses model-relative `HOLDS` from user-declared models regardless of vectors (only vetted/built-in models may print `HOLDS` under `--strict`). Tests remain
-   empirical evidence, never an EUF-CMA proof.
-3. **How should verdicts resting on user declarations and empirical experiments read?** *Recommendation:* always print `HOLDS (model-relative: assuming <models>, bounds <bounds>, gas <gas>,
+1. **How should verdicts resting on user declarations and empirical experiments read?** *Recommendation:* always print `HOLDS (model-relative: assuming <models>, bounds <bounds>, gas <gas>,
    obligations <n/n>, KATs <n/n>, library <hash>)` and label games/fuzzers/statistics `EMPIRICAL (estimate, CI, trials, aborted_trials, seed, gas, game_definition_hash; exact §4 schema)` —
    never bare HOLDS; make `--strict` default in CI: only vetted/built-in models may HOLDS, and user-model HOLDS require explicit `--allow-user-model-holds` opt-in (otherwise refused).
-4. **Confirm the Turing-complete tier semantics and recursion approach.** *Recommendation:* accept loops + general recursion uniformly in the implementation tier under deterministic gas (no
+2. **Confirm the Turing-complete tier semantics and recursion approach.** *Recommendation:* accept loops + general recursion uniformly in the implementation tier under deterministic gas (no
    totality checker/escape hatch), with total protocol/macro layers, conservative label rejection of secret-dependent control/index/gas/allocation, and `OutOfGas`/`Trap` mapping to
    non-accept/UNKNOWN/rejected certificate. (Ask because it gives up implementation termination/exhaustive-input guarantees for generality and one uniform fuel story.)
-5. **What compiled-VM performance target is acceptable without precompiles, and which future precompile proposals would you prioritise?** *Recommendation:* the compiled stack-VM direction is
+3. **What compiled-VM performance target is acceptable without precompiles, and which future precompile proposals would you prioritise?** *Recommendation:* the compiled stack-VM direction is
    decided (no interpretation/transpile fallback); keep zero initial precompiles, publish compiled pure-bytecode baseline/sizing numbers (M5), and target ≥10^5 Keccak-f perms/s and ≥10^6
    basic `MULMOD` ops/s. If the baseline misses it, decide whether interactive signing is required and, only then, approve one future precompile PR at a time using §1.5's template. Basic
    256-bit `ADDMOD`/`MULMOD`/wide-multiply are already ordinary opcodes; Keccak-f/SHA-2 compression or multi-limb (>256-bit) modular arithmetic are examples of future proposals, never an
-   initial precompile set. Is interactive FIPS 205 signing required, or are batch/obligation-only concrete runs enough?
-6. **How far should Lean-style proof/certificate machinery go?** *Recommendation:* keep replayable `ATTACK` certificates and derivation checks in the trusted core now; do not take dependent
+   initial precompile set. Is interactive signing required, or are batch/obligation-only concrete runs enough?
+4. **How far should Lean-style proof/certificate machinery go?** *Recommendation:* keep replayable `ATTACK` certificates and derivation checks in the trusted core now; do not take dependent
    types/theorem proving into the core; keep machine-checked security statements as a separately scoped optional future milestone (M12) only if you want formal security claims beyond
    model-relative HOLDS and empirical game results.
