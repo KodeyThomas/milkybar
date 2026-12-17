@@ -620,13 +620,20 @@ impl<'a> RefVm<'a> {
                     return Err(self.trap("CallDepth", pc));
                 }
                 let h = self.frames[self.fi()].stack.len() as u64;
-                if h < nargs as u64 || h - nargs as u64 + nrets as u64 + 1 > self.p.stack {
+                if h < nargs as u64 {
+                    return Err(self.trap("StackUnderflow", pc));
+                }
+                let h_after = h - nargs as u64 + nrets as u64 + 1;
+                if h_after > self.p.stack {
                     return Err(self.trap("StackOverflow", pc));
                 }
                 let fi = self.fi();
-                let live_after =
-                    self.live() - self.frames[fi].returndata.len() as u64 + FRAME_OVERHEAD;
-                if live_after > self.p.mem {
+                let caller_rd = self.frames[fi].returndata.len() as i64;
+                let live_now = self.live() as i64;
+                if live_now - caller_rd + FRAME_OVERHEAD as i64 > self.p.mem as i64 {
+                    return Err(self.trap("MemoryLimit", pc));
+                }
+                if live_now - caller_rd + 32 * (h_after as i64 - h as i64) > self.p.mem as i64 {
                     return Err(self.trap("MemoryLimit", pc));
                 }
                 let split = self.frames[fi].stack.len() - nargs as usize;
@@ -674,8 +681,10 @@ impl<'a> RefVm<'a> {
                 let size = self.pop();
                 let fi = self.fi();
                 let nested = fi > 0;
-                let out = if is_zero(&size) {
-                    Vec::new()
+                let nrets_decl = self.funcs[self.frames[fi].func].2 as u64;
+                let mut growth_plan: Option<(u64, u64, u64)> = None;
+                let len_out = if is_zero(&size) {
+                    0
                 } else {
                     if cmp(&size, &from_u64(self.p.mem)) == std::cmp::Ordering::Greater {
                         return Err(self.trap("MemoryLimit", pc));
@@ -684,26 +693,44 @@ impl<'a> RefVm<'a> {
                     let end = self.end_of(&offset, l, pc)?;
                     let old = self.frames[fi].mem.len() as u64;
                     let new = words_of(end) * 32;
-                    let growth = memexp(old, new);
-                    let check = if nested {
-                        self.live()
-                            - (old
-                                + FRAME_OVERHEAD
-                                + 32 * self.frames[fi].stack.len() as u64
-                                + self.frames[fi].returndata.len() as u64)
-                            + l
-                    } else {
-                        self.live() - old + new + l
-                    };
-                    if check > self.p.mem {
+                    growth_plan = Some((old, new, memexp(old, new)));
+                    l
+                };
+                // Step 2: stack and total-live-memory checks before any
+                // dynamic gas is charged.
+                if nested {
+                    let caller = fi - 1;
+                    if self.frames[caller].stack.len() as u64 + nrets_decl + 1 > self.p.stack {
+                        return Err(self.trap("StackOverflow", pc));
+                    }
+                    let total = FRAME_OVERHEAD
+                        + 32 * self.frames[fi].stack.len() as u64
+                        + self.frames[fi].mem.len() as u64
+                        + self.frames[fi].returndata.len() as u64;
+                    if self.live() as i64 - total as i64
+                        + len_out as i64
+                        + 32 * (nrets_decl as i64 + 1)
+                        > self.p.mem as i64
+                    {
                         return Err(self.trap("MemoryLimit", pc));
                     }
-                    self.charge(growth + copy_gas(l))?;
-                    if new > old {
-                        self.frames[fi].mem.resize(new as usize, 0);
+                } else {
+                    let old = self.frames[fi].mem.len() as u64;
+                    let new = growth_plan.map(|(_, n, _)| n).unwrap_or(old);
+                    if self.live() - old + new + len_out > self.p.mem {
+                        return Err(self.trap("MemoryLimit", pc));
                     }
-                    let o = u64::from_be_bytes(offset[24..].try_into().unwrap()) as usize;
-                    self.frames[fi].mem[o..o + l as usize].to_vec()
+                }
+                let out = match growth_plan {
+                    None => Vec::new(),
+                    Some((old, new, growth)) => {
+                        self.charge(growth + copy_gas(len_out))?;
+                        if new > old {
+                            self.frames[fi].mem.resize(new as usize, 0);
+                        }
+                        let o = u64::from_be_bytes(offset[24..].try_into().unwrap()) as usize;
+                        self.frames[fi].mem[o..o + len_out as usize].to_vec()
+                    }
                 };
                 if op == 0xF3 {
                     return Err(RefOutcome::Success(out, self.used()));
@@ -711,20 +738,9 @@ impl<'a> RefVm<'a> {
                 if !nested {
                     return Err(RefOutcome::Revert(out, self.used()));
                 }
-                let nrets = self.funcs[self.frames[fi].func].2 as u64;
                 let caller = fi - 1;
-                if self.frames[caller].stack.len() as u64 + nrets + 1 > self.p.stack {
-                    return Err(self.trap("StackOverflow", pc));
-                }
-                let total = FRAME_OVERHEAD
-                    + 32 * self.frames[fi].stack.len() as u64
-                    + self.frames[fi].mem.len() as u64
-                    + self.frames[fi].returndata.len() as u64;
-                if self.live() - total + out.len() as u64 + 32 * (nrets + 1) > self.p.mem {
-                    return Err(self.trap("MemoryLimit", pc));
-                }
                 self.frames.pop();
-                for _ in 0..nrets {
+                for _ in 0..nrets_decl {
                     self.push(zero());
                 }
                 self.push(zero());
@@ -744,20 +760,20 @@ impl<'a> RefVm<'a> {
                     self.set_pc(next);
                     return Ok(());
                 }
+                let fi = self.fi();
+                let rd = self.frames[fi].returndata.len() as u64;
+                // Exact 256-bit src+len against the returndata size, before any
+                // destination size or memory-cap decision.
+                let (s_end_word, overflow) = add(&src, &len);
+                if overflow || cmp(&s_end_word, &from_u64(rd)) == std::cmp::Ordering::Greater {
+                    return Err(self.trap("ReturndataOutOfBounds", pc));
+                }
+                let s_end = u64::from_be_bytes(s_end_word[24..].try_into().unwrap());
+                let s = u64::from_be_bytes(src[24..].try_into().unwrap());
                 if cmp(&len, &from_u64(self.p.mem)) == std::cmp::Ordering::Greater {
                     return Err(self.trap("MemoryLimit", pc));
                 }
                 let l = u64::from_be_bytes(len[24..].try_into().unwrap());
-                let fi = self.fi();
-                let rd = self.frames[fi].returndata.len() as u64;
-                if cmp(&src, &from_u64(rd)) == std::cmp::Ordering::Greater {
-                    return Err(self.trap("ReturndataOutOfBounds", pc));
-                }
-                let s = u64::from_be_bytes(src[24..].try_into().unwrap());
-                let s_end = match s.checked_add(l) {
-                    Some(e) if e <= rd => e,
-                    _ => return Err(self.trap("ReturndataOutOfBounds", pc)),
-                };
                 let end = self.end_of(&dest, l, pc)?;
                 let old = self.frames[fi].mem.len() as u64;
                 let new = words_of(end) * 32;

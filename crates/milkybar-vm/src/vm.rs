@@ -61,6 +61,12 @@ fn frame_total(f: &Frame) -> u64 {
         + f.returndata.len() as u64
 }
 
+/// Exact 256-bit addition: `None` on overflow, never wrapping.
+fn exact_add(a: U256, b: U256) -> Option<U256> {
+    let sum = a.wrapping_add(b);
+    if sum < a { None } else { Some(sum) }
+}
+
 struct Machine<'a> {
     code: &'a [u8],
     funcs: &'a [FuncMeta],
@@ -330,14 +336,29 @@ impl<'a> Machine<'a> {
                     trap_at!(self, TrapKind::CallDepth, pc);
                 }
                 let h = self.height();
+                if h < nargs {
+                    trap_at!(self, TrapKind::StackUnderflow, pc);
+                }
                 let h_after = h - nargs + nrets + 1;
                 if h_after > self.profile.stack_words_per_frame {
                     trap_at!(self, TrapKind::StackOverflow, pc);
                 }
+                // Two total-live-memory conditions belong to step 2: the state
+                // during the call (caller returndata cleared, argument words
+                // moved into the new frame, frame overhead added) and the
+                // caller state after a normal return (status word and return
+                // values pushed, callee frame gone). A terminal callee never
+                // reaches the check in RET, so both are enforced here.
                 let fi = self.top();
-                let live_after = self.live_mem() - self.frames[fi].returndata.len() as u64
-                    + FRAME_OVERHEAD_BYTES;
-                if live_after > self.profile.memory_bytes {
+                let cap = self.profile.memory_bytes as i128;
+                let caller_rd = self.frames[fi].returndata.len() as i128;
+                let live_now = self.live_mem() as i128;
+                let live_during = live_now - caller_rd + FRAME_OVERHEAD_BYTES as i128;
+                if live_during > cap {
+                    trap_at!(self, TrapKind::MemoryLimit, pc);
+                }
+                let live_after_return = live_now - caller_rd + 32 * (h_after as i128 - h as i128);
+                if live_after_return > cap {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
                 let fi = self.top();
@@ -416,42 +437,58 @@ impl<'a> Machine<'a> {
                 let size = self.pop();
                 let fi = self.top();
                 let nested = fi > 0;
-                let output = if size.is_zero() {
-                    Vec::new()
+                let nrets = self.funcs[self.frames[fi].func].nrets as u64;
+                let caller = fi.saturating_sub(1);
+                // Step 2: every stack and total-live-memory condition is
+                // decided before any dynamic gas is charged, so a step-2 trap
+                // keeps only the base gas already charged.
+                let mut expansion = None;
+                let output_len = if size.is_zero() {
+                    0
                 } else {
                     let len = self.size_u64(size, pc)?;
                     let end = self.end_offset(offset, len, pc)?;
-                    let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
-                    let base_live = if nested {
-                        self.live_mem() - frame_total(&self.frames[fi])
-                    } else {
-                        self.live_mem() - self.frames[fi].mem.len() as u64 + new_size
-                    };
-                    if base_live + len > self.profile.memory_bytes {
+                    let plan = self.plan_mem(fi, end, pc)?;
+                    expansion = Some(plan);
+                    len
+                };
+                if !nested {
+                    if self.live_mem() - self.frames[fi].mem.len() as u64
+                        + expansion
+                            .map(|(new, _)| new)
+                            .unwrap_or(self.frames[fi].mem.len() as u64)
+                        + output_len
+                        > self.profile.memory_bytes
+                    {
                         trap_at!(self, TrapKind::MemoryLimit, pc);
                     }
-                    self.charge(mem_gas + gas::copy_gas(len))?;
-                    self.commit_mem(fi, new_size);
-                    let off = offset.as_u64().unwrap() as usize;
-                    self.read_mem(fi, off, len as usize)
+                } else {
+                    let h_after = self.frames[caller].stack.len() as u64 + nrets + 1;
+                    if h_after > self.profile.stack_words_per_frame {
+                        trap_at!(self, TrapKind::StackOverflow, pc);
+                    }
+                    let live_after = self.live_mem() as i128
+                        - frame_total(&self.frames[fi]) as i128
+                        + output_len as i128
+                        + 32 * (nrets as i128 + 1);
+                    if live_after > self.profile.memory_bytes as i128 {
+                        trap_at!(self, TrapKind::MemoryLimit, pc);
+                    }
+                }
+                let output = match expansion {
+                    None => Vec::new(),
+                    Some((new_size, mem_gas)) => {
+                        self.charge(mem_gas + gas::copy_gas(output_len))?;
+                        self.commit_mem(fi, new_size);
+                        let off = offset.as_u64().unwrap() as usize;
+                        self.read_mem(fi, off, output_len as usize)
+                    }
                 };
                 if !nested {
                     return Err(Outcome::Revert {
                         output,
                         gas_used: self.gas_used(),
                     });
-                }
-                let nrets = self.funcs[self.frames[fi].func].nrets as u64;
-                let caller = fi - 1;
-                let h_after = self.frames[caller].stack.len() as u64 + nrets + 1;
-                if h_after > self.profile.stack_words_per_frame {
-                    trap_at!(self, TrapKind::StackOverflow, pc);
-                }
-                let live_after = self.live_mem() - frame_total(&self.frames[fi])
-                    + output.len() as u64
-                    + 32 * (nrets + 1);
-                if live_after > self.profile.memory_bytes {
-                    trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
                 self.frames.pop();
                 for _ in 0..nrets {
@@ -473,17 +510,18 @@ impl<'a> Machine<'a> {
                 if len.is_zero() {
                     self.set_pc(pc + 1);
                 } else {
-                    let len64 = self.size_u64(len, pc)?;
+                    // Step 2(c) precedence: the exact 256-bit `src + len`
+                    // source-bounds check comes before any destination size or
+                    // memory-cap decision.
                     let fi = self.top();
                     let rd_len = self.frames[fi].returndata.len() as u64;
-                    if src > U256::from_u64(rd_len) {
-                        trap_at!(self, TrapKind::ReturndataOutOfBounds, pc);
-                    }
-                    let s = src.as_u64().unwrap();
-                    let src_end = match s.checked_add(len64) {
-                        Some(e) if e <= rd_len => e,
+                    let src_end_word = match exact_add(src, len) {
+                        Some(end) if end <= U256::from_u64(rd_len) => end,
                         _ => trap_at!(self, TrapKind::ReturndataOutOfBounds, pc),
                     };
+                    let s = src.as_u64().unwrap();
+                    let src_end = src_end_word.as_u64().unwrap();
+                    let len64 = self.size_u64(len, pc)?;
                     let end = self.end_offset(dest, len64, pc)?;
                     let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
                     self.charge(gas::copy_gas(len64) + mem_gas)?;
