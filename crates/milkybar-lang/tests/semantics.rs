@@ -1185,6 +1185,46 @@ fn a_repeat_whose_count_overflows_the_budget_is_a_diagnostic() {
 }
 
 #[test]
+fn runtime_repeat_that_cannot_be_represented_traps() {
+    // The runtime analogue of the compile-time repeat bound: a count whose
+    // footprint overflows `u64` must trap `MemoryLimit`, not wrap past the cap
+    // and panic in `vec![v; count]`.
+    let results = run_ok(
+        r#"
+        fn f() -> [u8; 18446744073709551615] {
+            return [0u8; 18446744073709551615];
+        }
+
+        test "repeat overflows" { let a = f(); assert(len(a) == 0u64); }
+    "#,
+    );
+    match &results[0].1 {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "MemoryLimit"),
+        other => panic!("expected a memory-limit trap, got {other:?}"),
+    }
+}
+
+#[test]
+fn huge_index_is_out_of_bounds() {
+    // An index that does not fit `usize` must be out of bounds on every host,
+    // not truncated into an in-bounds element on a 32-bit one.
+    let results = run_ok(
+        r#"
+        fn f() -> u8 {
+            let xs = [1u8, 2u8];
+            return xs[18446744073709551615u64];
+        }
+
+        test "huge index" { assert(f() == 0u8); }
+    "#,
+    );
+    match &results[0].1 {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "IndexOutOfBounds"),
+        other => panic!("expected an index trap, got {other:?}"),
+    }
+}
+
+#[test]
 fn projecting_out_of_a_budget_filling_constant_charges_the_result_only() {
     // `len(A)` and `A[i]` need the shape and one element, not a copy of the
     // table, so they must not be rejected for needing the table's whole

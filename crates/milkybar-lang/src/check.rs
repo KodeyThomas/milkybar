@@ -673,7 +673,12 @@ impl<'a> Checker<'a> {
                     && let ConstValue::Array(items) = &def.value
                 {
                     table_len = Some(items.len() as u64);
-                    projected = items.get(ix as usize).cloned();
+                    // Convert before indexing: a `u64` index that does not fit
+                    // `usize` is out of bounds, never a truncated in-bounds one.
+                    projected = usize::try_from(ix)
+                        .ok()
+                        .and_then(|index| items.get(index))
+                        .cloned();
                 }
                 if let Some(v) = projected {
                     self.charge_const_size(const_words(&v), *span)?;
@@ -694,7 +699,7 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 };
-                match items.get(ix as usize) {
+                match usize::try_from(ix).ok().and_then(|index| items.get(index)) {
                     Some(v) => {
                         self.charge_const_size(const_words(v), *span)?;
                         Some(v.clone())

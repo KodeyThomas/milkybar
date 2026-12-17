@@ -365,10 +365,15 @@ impl<'p> Machine<'p> {
     }
 
     fn index_of(&self, ix: U256, len: usize, span: Span) -> Result<usize, Control> {
-        if !ix.fits_u64() || ix.as_u64() as usize >= len {
+        // Convert before comparing: on a 32-bit host a `u64` index must be out
+        // of bounds, not truncated into a small in-bounds one.
+        let Ok(index) = usize::try_from(ix.as_u64()) else {
+            return Err(Control::Trap(TrapKind::IndexOutOfBounds, span));
+        };
+        if !ix.fits_u64() || index >= len {
             return Err(Control::Trap(TrapKind::IndexOutOfBounds, span));
         }
-        Ok(ix.as_u64() as usize)
+        Ok(index)
     }
 
     // ---- blocks and statements ------------------------------------------
@@ -709,9 +714,18 @@ impl<'p> Machine<'p> {
                 ..
             } => {
                 let one = self.eval_expr(element)?;
-                let words = 1 + one.words().saturating_mul(*count);
+                // Checked, not saturating: a repeat whose footprint or element
+                // count does not fit must trap before it is allocated, not
+                // wrap past the memory cap into a `capacity overflow` panic.
+                let words = one
+                    .words()
+                    .checked_mul(*count)
+                    .and_then(|w| w.checked_add(1))
+                    .ok_or(Control::Trap(TrapKind::MemoryLimit, *span))?;
+                let count = usize::try_from(*count)
+                    .map_err(|_| Control::Trap(TrapKind::MemoryLimit, *span))?;
                 self.alloc(words, *span)?;
-                Ok(Value::Array(vec![one; *count as usize]))
+                Ok(Value::Array(vec![one; count]))
             }
             ir::Expr::Slice {
                 target,
