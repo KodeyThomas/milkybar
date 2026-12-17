@@ -1,0 +1,25 @@
+program,opt_level,cache_state,attempt,time_us,source_bytes,source_lines,dylib_size_bytes,notes
+w1,3,cold,1,317967,30063,618,441360,rustc cdylib opt-level=3
+w1,3,cold,2,321392,30063,618,441360,rustc cdylib opt-level=3
+w1,3,cold,3,321724,30063,618,441360,rustc cdylib opt-level=3
+w1,3,warm,1,190,30063,618,441360,cache_hit=true (includes content hash + dlopen)
+w1,3,warm,2,188,30063,618,441360,cache_hit=true (includes content hash + dlopen)
+w1,3,warm,3,182,30063,618,441360,cache_hit=true (includes content hash + dlopen)
+w1,3,warm,4,177,30063,618,441360,cache_hit=true (includes content hash + dlopen)
+w1,3,warm,5,176,30063,618,441360,cache_hit=true (includes content hash + dlopen)
+w2,3,cold,1,234029,45745,1096,441648,rustc cdylib opt-level=3
+w2,3,cold,2,232284,45745,1096,441648,rustc cdylib opt-level=3
+w2,3,cold,3,225525,45745,1096,441648,rustc cdylib opt-level=3
+w2,3,warm,1,322,45745,1096,441648,cache_hit=true (includes content hash + dlopen)
+w2,3,warm,2,313,45745,1096,441648,cache_hit=true (includes content hash + dlopen)
+w2,3,warm,3,309,45745,1096,441648,cache_hit=true (includes content hash + dlopen)
+w2,3,warm,4,310,45745,1096,441648,cache_hit=true (includes content hash + dlopen)
+w2,3,warm,5,308,45745,1096,441648,cache_hit=true (includes content hash + dlopen)
+w3,3,cold,1,301322,20977,438,440416,rustc cdylib opt-level=3
+w3,3,cold,2,293601,20977,438,440416,rustc cdylib opt-level=3
+w3,3,cold,3,300665,20977,438,440416,rustc cdylib opt-level=3
+w3,3,warm,1,137,20977,438,440416,cache_hit=true (includes content hash + dlopen)
+w3,3,warm,2,131,20977,438,440416,cache_hit=true (includes content hash + dlopen)
+w3,3,warm,3,130,20977,438,440416,cache_hit=true (includes content hash + dlopen)
+w3,3,warm,4,132,20977,438,440416,cache_hit=true (includes content hash + dlopen)
+w3,3,warm,5,127,20977,438,440416,cache_hit=true (includes content hash + dlopen)
