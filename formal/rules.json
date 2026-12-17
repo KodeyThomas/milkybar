@@ -1088,7 +1088,7 @@
       "family": "VER",
       "title": "Holds is bounded-search evidence",
       "status": "covered",
-      "statement": "Holds asserts only that no attack was found within the printed bounds. For secrecy it requires an exhaustive menu, no scalar-product-closure cut, no affine-closure fragment gap (target degree >= 3 in unknown values, an observed scalar row above degree 1, or a ratio-composite divisor), no secrecy constant-delivery cap hit, a complete closure and no derived target. For agreement it requires an exhaustive menu, no agreement coverage gap (no agreement tuple variable is a plain binding copy of a received wire that the delivery menu cannot move to another wire), and no violation in every examined configuration; a derivation-search cut is a note only. For soundness it requires a passing gate, the two-session facts (both honest and attacker-programmed sessions are accepted by the verifier; when the response names a nonce binding both sessions share it; the challenge is a named binding with different values in the two sessions), and a confirmed extractor derivation. Soundness does not depend on menu sampling, session count or menu budget.",
+      "statement": "Holds asserts only that no attack was found by the procedures that ran, under the side conditions below; where a summary prints bounds, the claim is limited to those bounds, and soundness prints none. For secrecy it requires an exhaustive menu, no scalar-product-closure cut, no affine-closure fragment gap (target degree >= 3 in unknown values, an observed scalar row above degree 1, or a ratio-composite divisor), no secrecy constant-delivery cap hit, a complete closure and no derived target. For agreement it requires an exhaustive menu, no agreement coverage gap (no agreement tuple variable is a plain binding copy of a received wire that the delivery menu cannot move to another wire), and no violation in every examined configuration; a derivation-search cut is a note only. For soundness it requires a passing gate, the two-session facts (both honest and attacker-programmed sessions are accepted by the verifier; when the response names a nonce binding both sessions share it; the challenge is a named binding with different values in the two sessions), and a confirmed extractor derivation. Soundness does not depend on menu sampling, session count or menu budget.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
@@ -1727,7 +1727,7 @@
       "family": "VM",
       "title": "Calls, returns, REVERT and sticky-failure propagation",
       "status": "covered",
-      "statement": "Each frame owns a private operand stack, private linear memory and private returndata buffer. CALL passes arguments in order, clears the caller's returndata, and creates a callee frame; a nested RET destroys the callee, pushes its return words and status 1, and clears caller returndata; a nested REVERT destroys the callee, pushes nrets zero placeholders and status 0, and installs its rejection bytes as caller returndata so the caller continues. A top-level RET is Success, a top-level REVERT is Revert with its bytes, and STOP/RETURN are Success. TRAP yields Trap(User(reason)). Any sticky Trap or OutOfGas in a callee aborts the whole invocation with no status word, returndata or caller continuation. A REVERT whose output copy would exceed a stack or memory limit traps MemoryLimit instead of returning a normal rejection.",
+      "statement": "Each frame owns a private operand stack, private linear memory and private returndata buffer. CALL passes arguments in order, clears the caller's returndata, and creates a callee frame; a nested RET destroys the callee, pushes its return words and status 1, and clears caller returndata; a nested REVERT destroys the callee, pushes nrets zero placeholders and status 0, and installs its rejection bytes as caller returndata so the caller continues. A top-level RET is Success, a top-level REVERT is Revert with its bytes, and STOP/RETURN are Success. TRAP yields Trap(User(reason)). Any sticky Trap or OutOfGas in a callee aborts the whole invocation with no status word, returndata or caller continuation. A nested REVERT whose caller stack after return would exceed the profile stack limit traps StackOverflow, and one whose output or caller state would exceed the memory limit traps MemoryLimit; neither returns a normal rejection.",
       "code": [
         {
           "file": "crates/milkybar-vm/src/vm.rs",
@@ -2001,7 +2001,7 @@
       "family": "VM",
       "title": "Deterministic execution and defensive runtime traps",
       "status": "covered",
-      "statement": "For fixed artifact bytes, entry, arguments, profile and gas schedule, execution is deterministic in outcome, output bytes, gas used and trap kind/pc; the VM has no ambient IO, host randomness or program-visible gas, memory is big-endian word-addressed and zero-initialized per frame, and arguments pass in order. The runtime still defensively traps unverified conditions that the verifier should reject, including stack overflow, invalid jump, invalid opcode, invalid call target and wrong-height RET.",
+      "statement": "For fixed artifact bytes, entry, arguments, profile and gas schedule, execution is deterministic in outcome, output bytes, gas used and trap kind/pc; the VM has no ambient IO, host randomness or program-visible gas, memory is big-endian, byte-addressed (unaligned offsets allowed) and zero-initialized per frame, and arguments pass in order. The runtime still defensively traps unverified conditions that the verifier should reject, including stack overflow, invalid jump, invalid opcode, invalid call target and wrong-height RET.",
       "code": [
         {
           "file": "crates/milkybar-vm/src/vm.rs",
@@ -2170,7 +2170,7 @@
       "family": "FN",
       "title": "Fn body static typing",
       "status": "covered",
-      "statement": "Fn body expressions use only Scalar, Point, Bytes and Bool. Integer literals are Scalar and booleans Bool; unary minus requires Scalar or Point; + and - require both Scalar or both Point; * accepts Scalar*Scalar, Scalar*Point or Point*Scalar; == and != require matching types and yield Bool. Local annotations must match the inferred type, the final expression must match the declared return type, and a failed annotation or expression poisons its result without cascading spurious errors. Errors in any declared fn reject expansion even if the fn is never called.",
+      "statement": "Fn body expressions use only Scalar, Point, Bytes and Bool. Integer literals are Scalar and booleans Bool; unary minus requires Scalar or Point; + and - require both Scalar or both Point; * accepts Scalar*Scalar, Scalar*Point or Point*Scalar; == and != require matching types and yield Bool. A local annotation must match the inferred type and the final expression must match the declared return type. An unannotated local whose inference fails is stored with no type, so later uses do not emit a spurious free-identifier error. A local with a well-formed annotation takes the annotation type even when inference fails or mismatches, so later uses are typed by the annotation and may produce further type errors. Errors in any declared fn reject expansion even if the fn is never called.",
       "code": [
         {
           "file": "crates/milkybar-core/src/expand.rs",
@@ -2186,11 +2186,6 @@
           "kind": "unit",
           "file": "crates/milkybar-core/src/expand.rs",
           "name": "rejects_forbidden_body_constructs"
-        },
-        {
-          "kind": "unit",
-          "file": "crates/milkybar-core/src/expand.rs",
-          "name": "type_mismatch_does_not_cascade_into_fn_body"
         }
       ],
       "docs": [
@@ -2562,7 +2557,7 @@
       "family": "LOW",
       "title": "Scalar-array layout, value semantics and bounds traps",
       "status": "covered",
-      "statement": "A fixed-size scalar array local or temporary reserves N consecutive 32-byte words in its frame layout, one word per scalar element; allocation rejects a layout above MAX_LAYOUT_WORDS with LayoutTooLarge before any artifact is returned. Array literals evaluate elements left to right and store them; repeats evaluate the element once (including length 0) and fill the remaining words with a runtime loop so code size does not grow with N; whole-array reads, assignments and returns copy words rather than aliasing. Indexed reads/writes compare the index with the static length using unsigned LT before memory access; out-of-bounds executes TRAP with reason TRAP_INDEX_OUT_OF_BOUNDS (2), which is sticky and never a REVERT, at the index-expression span. len evaluates its target and returns the static word count.",
+      "statement": "A fixed-size scalar array local or temporary reserves N consecutive 32-byte words in its frame layout, one word per scalar element; allocation rejects a layout above MAX_LAYOUT_WORDS with LayoutTooLarge before any artifact is returned. Array literals evaluate elements left to right and store them; repeats evaluate the element once (including length 0) and fill the remaining words with a runtime loop so code size does not grow with N; whole-array reads, assignments and copies copy words rather than aliasing; arrays cannot be parameters or results, so an array base address is not passed into or returned from a callee, though it can remain on the caller's operand stack while an index expression is evaluated. Indexed reads/writes compare the index with the static length using unsigned LT before memory access; out-of-bounds executes TRAP with reason TRAP_INDEX_OUT_OF_BOUNDS (2), which is sticky and never a REVERT, at the index-expression span. len evaluates its target and returns the static word count.",
       "code": [
         {
           "file": "crates/milkybar-lower/src/emit.rs",

@@ -801,7 +801,9 @@ baseline; see gap G-10.
 ### FSC-VER-02. Holds is bounded-search evidence
 
 `Holds` carries only this claim: no attack was found by the procedures that ran,
-within the printed bounds. Its side conditions depend on the goal kind:
+under the side conditions below. Where a printed summary names bounds, the claim
+is limited to those bounds; soundness prints no bounds and rests on its side
+conditions. The side conditions depend on the goal kind:
 
 - **`secrecy`:** the strategy menu was exhaustive, no scalar product-closure
   cut and no secrecy constant-delivery cap cut applies to the goal, the affine
@@ -1302,9 +1304,10 @@ rejection bytes as the caller's return data so the caller continues. A top-level
 `RET` or `STOP`/`RETURN` is `Success`; a top-level `REVERT` is `Revert` with its
 bytes. `TRAP` produces `Trap(User(reason))`. Any sticky `Trap` or `OutOfGas`
 inside a callee aborts the whole invocation: no status word, return data or
-caller continuation is produced. A `REVERT` whose output copy would exceed a
-stack or memory limit traps `MemoryLimit` instead of returning a normal
-rejection.
+caller continuation is produced. A nested `REVERT` whose caller stack after
+return would exceed the profile stack limit traps `StackOverflow`, and one whose
+output or caller state would exceed the memory limit traps `MemoryLimit`;
+neither returns a normal rejection.
 
 **Code.** `vm.rs::step`, `::Frame`, `::frame_total`.
 **Tests.** `calls::success_return_sets_status_one_and_clears_returndata`,
@@ -1399,7 +1402,8 @@ never becomes `REVERT`. Zero-length operations do not touch the memory limit.
 For fixed artifact bytes, entry, arguments, profile and gas schedule, execution
 is deterministic in outcome, output bytes, gas used and trap kind/`pc`. The VM
 has no ambient IO, host randomness or program-visible gas; memory is big-endian,
-word-addressed and zero-initialized per frame; arguments pass in order. The
+byte-addressed (unaligned offsets allowed) and zero-initialized per frame;
+arguments pass in order. The
 runtime also traps defensively on conditions the verifier should have rejected,
 including stack overflow, invalid jump, invalid opcode, invalid call target and
 wrong-height `RET`.
@@ -1478,15 +1482,16 @@ validated, including uncalled ones.
 literals are `Scalar`; booleans are `Bool`; unary minus requires `Scalar` or
 `Point`; `+`/`-` require both `Scalar` or both `Point`; `*` accepts
 `Scalar*Scalar`, `Scalar*Point` or `Point*Scalar`; `==`/`!=` require matching
-types and yield `Bool`. A local annotation must match the inferred type, the
-final expression must match the declared return type, and a failed annotation or
-expression poisons its value so downstream uses do not emit spurious cascading
-errors. An error in any declared `fn` rejects expansion even if the `fn` is
-never called.
+types and yield `Bool`. A local annotation must match the inferred type and the
+final expression must match the declared return type. An unannotated local whose
+inference fails is stored with no type, so later uses do not emit a spurious
+free-identifier error. A local with a well-formed annotation takes the
+annotation type even when inference fails or mismatches, so later uses are typed
+by the annotation and may produce further type errors. An error in any declared
+`fn` rejects expansion even if the `fn` is never called.
 
 **Code.** `expand.rs::check_fn_body`, `::check_fn_expr`.
-**Tests.** `expand::tests::rejects_forbidden_body_constructs`,
-`expand::tests::type_mismatch_does_not_cascade_into_fn_body`.
+**Tests.** `expand::tests::rejects_forbidden_body_constructs`.
 
 ### FSC-FN-05. Acyclic call graph and expansion bounds
 
@@ -1647,8 +1652,10 @@ returned. Array literals evaluate their elements left
 to right and store them; repeats evaluate the element once, including length
 zero, and fill the remaining words with a runtime loop so emitted code does not
 grow with `N`. Whole-array reads, assignments and copies copy words rather than
-aliasing, and an array-valued expression's base address never crosses a call or
-return boundary. An indexed read or write compares the index against the static
+aliasing. Arrays cannot be parameters or results, so an array base address is
+not passed into or returned from a callee, though it can remain on the caller's
+operand stack while an index expression is evaluated. An indexed read or write
+compares the index against the static
 length with unsigned `LT` before any memory access; out of bounds executes
 `TRAP` with reason `TRAP_INDEX_OUT_OF_BOUNDS` (`2`), which is sticky and never a
 `REVERT`, mapped to the index-expression span. `len` evaluates its target and
@@ -1758,9 +1765,9 @@ In dependency order:
    verdict obligations can become theorems rather than checks on engine output.
 3. **Zero-knowledge checker (G-4).** Lowest priority for the core because it is
    not on the CLI path.
-4. **Threat timing and soundness evidence (G-8, G-9).** Decide whether `after
-   step` is enforced and whether soundness checks both sessions and challenge
-   distinctness before its summary is treated as a checked obligation.
+4. **Threat timing (G-9) and soundness evidence (G-13).** Decide whether `after
+   step` is enforced and add a positive test for the gate-pass soundness `Holds`
+   branch; G-8 is closed on the baseline.
 5. **VM opcode table and certificate replay (G-3, G-11).** Only once a verdict or
    harness consumer depends on VM outcomes; the merged verifier/execution core is
    already in §9.
