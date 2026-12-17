@@ -10,12 +10,19 @@
 //     attacker that does not know K reflects Bob's own tB back as tA. Bob verifies
 //     tA == H("rt-confirm", cB, K_b), which holds because tA == tB, and accepts without
 //     Alice participating.
-//   Model limitation: Milkybar always runs every declared role in each session, so it
-//     cannot model an attacker-run Bob-only session (no honest Alice peer). With one
-//     active session, tampering cB/tB makes honest Alice's assert fail before tA is sent;
-//     tampering tA fails Bob's assert; the honest transcript matches Alice, so the engine
-//     is expected to report HOLDS (class (a) expressiveness limit: no partial/attacker-
-//     initiated session; P0 false HOLDS because ground truth is ATTACK).
+//   Engine bug note (class (b), P0 false HOLDS): the attack runs entirely inside the
+//     single declared sequential session. Attacker records Bob's tB (Bob->Alice wire),
+//     delivers a chosen cB' != cB to Alice (with honest tB); Alice's step-respond assert
+//     tB == H("rt-confirm", cB', K_a) fails, so Alice aborts and never computes/sends tA.
+//     Attacker then delivers Bob's own tB on the Alice->Bob tA slot. Bob's verify checks
+//     tA == H("rt-confirm", cB, K_b) using Bob's local cB, and tB is exactly that value
+//     (same formula, K_a == K_b), so Bob accepts { cB, tA = tB } although no Alice session
+//     ran with those values (Alice held cB' != cB and aborted before tA). The engine
+//     prints HOLDS because (1) Opt::Replay copies only same-slot earlier-session values
+//     (attack.rs ~889-893), so there is no cross-slot reflection option delivering tB as
+//     tA, and (2) attack.rs ~810-813 checks `if aborted.contains(&sd.from.name) { continue; }`
+//     before delivery, dropping the tA delivery once nominal sender Alice aborts. The
+//     Bob-only-session path is an additional attack but not required.
 // Expected engine: check accepts; secrecy HOLDS (x3); agreement HOLDS (ground truth ATTACK).
 protocol ReflectionTagConfirmation {
     group G = Ristretto255;

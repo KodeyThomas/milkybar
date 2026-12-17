@@ -32,7 +32,8 @@ single-prover/disjunctive soundness), respectively.
 ## P0 false-HOLDS findings (top priority, all rounds)
 
 A Milkybar HOLDS on a ground-truth-ATTACK protocol is a P0 false-HOLDS finding. There
-are **10** in the 44-protocol corpus: 6 from round 1 and 4 new in round 2.
+are **10** in the 44-protocol corpus: 6 from round 1 and 4 new in round 2 (all four new
+P0s are class (b) engine bugs).
 
 Round 2 (new):
 
@@ -51,11 +52,23 @@ Round 2 (new):
 3. **`reflection_tag_confirmation.mb` — agreement Bob accepts with Alice on {cB, tA} —
    HOLDS, ground truth ATTACK.** Bob emits `(cB, tB = H("rt-confirm", cB, K_b))` and
    later checks `tA == H("rt-confirm", cB, K_b)`; the symmetric tag has no direction or
-   role binding. An attacker that does not know `K` reflects Bob's own `tB` back as
-   `tA`; Bob accepts without Alice participating. The protocol is broken by a Bob-only
-   (attacker-initiated/partial) session, which Milkybar cannot model because every
-   session always runs every declared role. Class **(a) expressiveness limit** (no
-   attacker-only session; P0 because the printed HOLDS is false).
+   role binding. The attack is expressible within the single declared sequential session
+   (no Bob-only session needed): (1) Bob emits `(cB, tB)`; (2) attacker delivers chosen
+   `cB' != cB` with honest `tB` to Alice; (3) Alice's respond assert
+   `tB == H("rt-confirm", cB', K_a)` fails, so Alice aborts and never sends `tA`;
+   (4) attacker delivers Bob's own `tB` on the Alice→Bob `tA` slot; (5) `verify Bob`
+   checks `tA == H("rt-confirm", cB, K_b)` using Bob's local `cB`, and `tB` is exactly
+   that value (same formula, `K_a == K_b`), so Bob accepts `{cB, tA = tB}`; (6) Alice's
+   session aborted holding `cB' != cB` and no `tA`, so no Alice session ran with the
+   accepted values and injective agreement fails. The engine prints HOLDS because of
+   (i) the cross-slot reflection gap — `Opt::Replay` copies only same-slot earlier-session
+   values (`attack.rs` ~889-893), with no option to deliver `tB` from the Bob→Alice wire
+   into the Alice→Bob `tA` slot — and (ii) the aborted-sender delivery drop
+   `if aborted.contains(&sd.from.name) { continue; }` before `apply_opt` (`attack.rs`
+   ~810-813), which skips delivering `tA` once nominal sender Alice aborts. Same
+   engine-bug family round 1 adjudicated for `blinding_inv.mb` and
+   `reflection_symmetric.mb`. Class **(b) engine bug** (the Bob-only-session path is
+   additional, not required).
 4. **`key_confusion_unknown_key_share.mb` — agreement Bob accepts with Alice on
    {A, B, tA} — HOLDS, ground truth ATTACK.** Bob receives Alice's public point `A` on
    the wire; an attacker replaces it with its own chosen `A' = z*G`, computes
@@ -88,8 +101,9 @@ All 22 new files were run with `milkybar check`, `milkybar attack` (default budg
 `milkybar run` (default, and noted where static check rejects first). The extended
 `scripts/check-corpus.sh` now also compares optional `run` expectations and labels
 attack mismatches `P0-FALSE-HOLDS` / `FALSE-ATTACK`. Current script summary on this
-tree: 14 mismatch lines (6 round-1 P0 + 4 new P0 + 1 false ATTACK + 3 other: run,
-UNKNOWN, check), i.e. 8 new mismatches across the 22 new protocols.
+tree: 14 mismatch lines (6 round-1 P0 + 4 new P0, all four new P0 class (b) engine
+bugs, + 1 false ATTACK + 3 other: run, UNKNOWN, check), i.e. 8 new mismatches across
+the 22 new protocols.
 
 ### Round 2 mismatch details
 
@@ -122,8 +136,10 @@ UNKNOWN, check), i.e. 8 new mismatches across the 22 new protocols.
    combination of {s, s}`.
 5. **`weak_fs_challenge_before_commit.mb` — soundness — HOLDS vs ATTACK — P0, class
    (b).** See top P0 entry #2.
-6. **`reflection_tag_confirmation.mb` — agreement — HOLDS vs ATTACK — P0, class (a).**
-   See top P0 entry #3.
+6. **`reflection_tag_confirmation.mb` — agreement — HOLDS vs ATTACK — P0, class (b).**
+   See top P0 entry #3 (single-session cross-slot reflection of Bob's `tB` onto the
+   `tA` slot; same cross-slot-delivery / aborted-sender-drop engine gap as round-1
+   `blinding_inv.mb` and `reflection_symmetric.mb`).
 7. **`key_confusion_unknown_key_share.mb` — agreement — HOLDS vs ATTACK — P0, class
    (b).** See top P0 entry #4. Secrecy `Bob.K_b` is correctly ATTACK; agreement is the
    false HOLDS.
@@ -171,7 +187,7 @@ printed; `check a/r` = analyzer accept/reject; `run P/F` = exit 0 / nonzero.
 | `vacuous_empty_verify.mb` | check a; run P; agreement {m} A | check a; run P; agreement A | yes |
 | `vacuous_corrupt_goal.mb` | check a; run P; secrecy VACUOUS; agreement VACUOUS | check a; run P; VACUOUS, VACUOUS | yes (vacuous) |
 | `replay_fs_verifier_nonce_ok.mb` | check a; run P; secrecy H; soundness H; agreement {n,R,s} H | check a; run P; H, H, H (8000 exh.) | yes |
-| `reflection_tag_confirmation.mb` | check a; run P; secrecy a,b,K_a H; agreement {cB,tA} **A** | check a; run P; H,H,H; agreement **H** | **NO P0 (a)** |
+| `reflection_tag_confirmation.mb` | check a; run P; secrecy a,b,K_a H; agreement {cB,tA} **A** | check a; run P; H,H,H; agreement **H** | **NO P0 (b)** |
 | `reflection_role_bound_fix_ok.mb` | check a; run P; secrecy a,b,K_a,K_b H; agreements 2x H | check a; run P; all H (256 exh.) | yes |
 | `pedersen_commitment_rerandomize.mb` | check a; run P; secrecy x A; secrecy r A; agreement {C,x,r} A | check a; run P; A, A, A (Offset C+G,x+1) | yes |
 | `commit_reveal_trusted_ok.mb` | check a; run P; secrecy choice A; secrecy blind A; agreement H | check a; run P; A, A, H | yes |
