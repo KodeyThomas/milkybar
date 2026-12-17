@@ -123,6 +123,17 @@
       "linear_issue": "KOD-48",
       "pr": 25,
       "date": "2026-12-17"
+    },
+    {
+      "file": "design/default-deny-unknown.md",
+      "number": 12,
+      "title": "Default-deny UNKNOWN: HOLDS only where the search is complete",
+      "short_title": "Default-deny UNKNOWN",
+      "status": "proposed",
+      "owner_thread": "MILK-38",
+      "linear_issue": "KOD-53",
+      "pr": null,
+      "date": "2026-12-17"
     }
   ]
 }

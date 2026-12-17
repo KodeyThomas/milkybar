@@ -20,7 +20,7 @@ const manifestPath = path.join(designDir, 'rfcs.json');
 const generatedMetaPath = path.join(docsRfcsDir, '.generated.json');
 const repoBlobBase = 'https://github.com/KodeyThomas/milkybar/blob/main';
 
-const validStatuses = new Set(['draft', 'accepted', 'merged', 'superseded']);
+const validStatuses = new Set(['draft', 'proposed', 'accepted', 'merged', 'superseded']);
 
 function fail(message) {
   console.error(`gen-rfcs: ${message}`);
@@ -58,7 +58,7 @@ function readManifest() {
     numbers.add(entry.number);
     if (typeof entry.title !== 'string' || !entry.title.trim()) fail(`${entry.file} needs a title`);
     if (!validStatuses.has(entry.status)) {
-      fail(`${entry.file} has invalid status ${JSON.stringify(entry.status)}; expected draft, accepted, merged or superseded`);
+      fail(`${entry.file} has invalid status ${JSON.stringify(entry.status)}; expected draft, proposed, accepted, merged or superseded`);
     }
     if (typeof entry.owner_thread !== 'string' || !entry.owner_thread.trim()) {
       fail(`${entry.file} needs an owner_thread`);
@@ -343,7 +343,7 @@ function main() {
     indexLines.push(`| ${label} | [${escapeTableCell(entry.title)}](/rfcs/records/${slug}) | ${escapeTableCell(entry.status)} | ${escapeTableCell(entry.owner_thread)} | ${escapeTableCell(entry.linear_issue ?? 'none')} | ${formatPr(entry.pr)} | ${escapeTableCell(entry.date ?? 'none')} |`);
   }
   indexLines.push('');
-  indexLines.push('Statuses: `draft` is under review; `accepted` is approved but not merged; `merged` is approved and on `main`; `superseded` has been replaced by a later RFC.');
+  indexLines.push('Statuses: `draft` is still being written; `proposed` is written and waiting for review or an owner decision; `accepted` is approved but not merged; `merged` is approved and on `main`; `superseded` has been replaced by a later RFC.');
   indexLines.push('');
   fs.writeFileSync(path.join(docsRfcsDir, 'index.md'), indexLines.join('\n'), 'utf8');
 

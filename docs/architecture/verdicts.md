@@ -10,7 +10,7 @@ The limits are real. `examples/corpus/RESULTS.md` records six false `HOLDS` find
 
 ## Default-deny UNKNOWN, decided and in progress
 
-The decision is recorded in the [Decision log](/architecture/decisions) and in [Roadmap](/roadmap). Status: decided, in progress, not on `main`.
+The decision is recorded in the [Decision log](/architecture/decisions) and in [Roadmap](/roadmap). Status: decided, in progress, not on `main`. The rule itself is written up as [RFC-0012](/rfcs/records/default-deny-unknown), which is `proposed` rather than accepted and leaves the printed verdict wording to the owner.
 
 The rule is narrow. `HOLDS` is allowed only for a goal inside a stated fragment where the search is provably complete for the printed bounds and threat model. If a goal is unimplemented, outside the fragment, cut short by a budget or resource limit, or not actually checked by the engine, the answer is `UNKNOWN`. A sampled search never becomes `HOLDS`. An engine that can only run a heuristic pass cannot print `HOLDS` on the strength of that pass.
 
