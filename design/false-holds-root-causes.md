@@ -6,10 +6,10 @@ is provably complete for a *stated* fragment.
 
 ## 1. Current inventory (main `7cadc15f2`, `scripts/check-corpus.sh`)
 
-14 mismatches against `examples/corpus/expected-ground-truth.txt` on `main`
-(`7cadc15f2`): **9 P0 false HOLDS** (rows 1-8 plus row 14), 1 false ATTACK (row 9), 4
-other (rows 10-13). Row 14, `prod3_leak.mb`, is the P0 this review found and is now a
-corpus fixture:
+15 mismatches against `examples/corpus/expected-ground-truth.txt` on `main`
+(`7cadc15f2`): **10 P0 false HOLDS** (rows 1-8, 14 and 15), 1 false ATTACK (row 9), 4
+other (rows 10-13). Rows 14 and 15 are the P0s the two review rounds found; both are
+now corpus fixtures:
 
 | # | Protocol | Goal | Engine | Ground truth | Class |
 |---|---|---|---|---|---|
@@ -27,6 +27,7 @@ corpus fixture:
 | 12 | `replay_fs_verifier_nonce_ok.mb` | secrecy Prover.x | UNKNOWN | HOLDS | A (false UNKNOWN) |
 | 13 | `nonce_reuse_cross_session_role.mb` | check | accept | reject | D |
 | 14 | `prod3_leak.mb` | secrecy Alice.s | HOLDS | ATTACK | A (closure depth) |
+| 15 | `ratio_composite_divisor.mb` | secrecy Alice.a | HOLDS | ATTACK | A (closure has no division) |
 
 Two round-1 agreement false HOLDS recorded in `RESULTS.md` —
 `elgamal_exchange.mb` and `reflection_symmetric.mb` — are already fixed by A1
@@ -66,6 +67,13 @@ the base observed rows, so a product of three rows is never formed. `prod3_leak.
 `s = u1*u2*u3*u4*u5*u6` is secret: the attacker multiplies the three observed rows,
 but the closure only ever holds `r1*r2` (degree 4), so a degree-6 target is reported
 underivable and the goal `HOLDS`. Nothing is truncated, so no cut note fires.
+
+The third form is division. `ratio_composite_divisor.mb` (row 15) reveals
+`r1 = b + c` and `r2 = a*(b + c)`; the attacker divides, `a = r2 * inv(r1)`, but the
+closure holds only linear combinations, scaled copies and one round of products, so
+`a` is "underivable" and secrecy reports `HOLDS`. A degree bound alone does not catch
+this one: the target `a` is degree 1. The fragment therefore also has to exclude
+quotients, which §3.1 does by making the rows affine.
 
 **Affected:** agreement — `commit_reveal` (attacker-computed `H(u,v)`),
 `blinding_inv` (cross-wire saved-value reflection), `reflection_tag_confirmation`
@@ -153,61 +161,50 @@ search_complete(proto, goal) -> Result<Fragment, String>
 returning the named fragment when the search for that goal is provably complete,
 or the reason it is not. The three fragments and their completeness arguments:
 
-- **`secrecy: single-generator degree-2 closure`.** In the generic-group +
-  random-oracle model the only ways to derive a secret scalar are group-linear
-  combinations and products of observed scalars, plus recomputation of a
-  hash/inverse whose inputs are all observed.
+- **`secrecy: single-generator affine closure`.** In the generic-group +
+  random-oracle model the attacker's scalar arithmetic is `+`, `-`, `*` and
+  `inv` over observed values. The `Know` closure has only linear combinations,
+  scaled copies and **one round of pairwise products** (`rebuild` →
+  `push_products`, `attack.rs` ~700), and no division at all.
 
-  The `Know` closure (`rebuild` → `push_products`, `attack.rs` ~787-825) does
-  **one round** of pairwise products over the base observed rows and never
-  composes a product of three or more rows. So the closure is the complete
-  attacker only for **degree ≤ 2**: every monomial of the target, reduced by the
-  attacker's known atoms, must have total degree ≤ 2 in the remaining unknown
-  atoms, and so must every observed scalar row. Then pairwise products already
-  cover every product a real attacker can form, and no iterated product can
-  exist.
+  Two counterexamples fix the fragment. `Prod3Leak` (KOD-52) forms
+  `s = r1*r2*r3` from three observed rows, which one round of products cannot
+  reach. `RatioCompositeDivisor` (row 15) reveals `r1 = b + c` and
+  `r2 = a*(b + c)` and derives `a = r2 * inv(r1)` — a quotient of two observed
+  rows, which the closure never forms even though the target `a` is degree 1.
 
-  Two further preconditions: `know.is_truncated()` is false (no product-row,
-  term, cell or work-budget cap cut the closure), and every `hash`/`hash_scalar`/
-  `inv` atom the target depends on is either fully recomputable (all of its
-  inputs attacker-derivable — `Know::reduce` then substitutes its concrete value
-  exactly) or opaque and independent of the target. That is a per-atom check on
-  the target's dependency closure, not a protocol-level "no hashes anywhere"
-  rule.
+  The smallest condition that excludes both is to make every row **affine**:
 
-  Completeness argument: with degree ≤ 2 and each reachable hash/inverse atom
-  either exactly recomputable or unusable, the closure enumerates the whole
-  generic-group attacker, so a failed derivation is a real absence of attack.
+  1. one declared generator;
+  2. every observed scalar row and the target reduce to total degree **≤ 1** in
+     attacker-unknown atoms;
+  3. every `hash`/`hash_scalar`/`inv`/`Bytes` atom in the target's dependency
+     closure is either exactly recomputable (all inputs attacker-derivable, so
+     `Know::reduce` substitutes its concrete value) or opaque and independent of
+     the target;
+  4. `know.is_truncated()` is false (no product-row, term, cell or work-budget
+     cap cut the closure).
 
-  **`Prod3Leak` (KOD-52) is the counterexample that forced the degree bound.**
-  Six secret scalars, three sent rows `r1 = u1*u2`, `r2 = u3*u4`, `r3 = u5*u6`,
-  target `s = u1*u2*u3*u4*u5*u6`: single generator, no hash, no cap cut, yet the
-  attacker computes `s = r1*r2*r3`. Degree 6, outside the fragment — so it must
-  be `UNKNOWN`, never a false `HOLDS`.
+  Completeness argument. Products: with every row affine, a product of two rows
+  is degree ≤ 2, so it can only contribute to a degree-≤ 1 target when a factor
+  is a constant — and the scalar basis already carries `1` and every scaled row,
+  so the product adds nothing the span lacks. Quotients: `r_i * inv(r_j)` is
+  affine only when `r_i` is a scalar multiple of `r_j`, in which case the
+  quotient is a constant the span already contains; otherwise it is a ratio of
+  non-proportional affine functions and is not affine, so it cannot equal an
+  affine target. Hence within the fragment the linear span of the observed rows
+  *is* the whole attacker, and a failed derivation is a real absence of attack.
 
-  The alternative, and the recommended follow-up as its own PR, is to iterate
-  `push_products` to a fixed point: over ≤ 14 base rows the full squarefree
-  product closure is ≤ 2^14 monomials per row, inside the 400,000-term cap. That
-  would widen the fragment to "products of any degree within the caps" and turn
-  `Prod3Leak` into a true `ATTACK`.
+  The price is breadth: a protocol whose rows include a product (a masked
+  Diffie-Hellman value `a*B`, say) falls outside the fragment and is reported
+  `UNKNOWN`. Two follow-ups would widen it without losing soundness — iterate
+  `push_products` to a fixed point (≤ 2^14 monomials over 14 rows, inside the
+  400,000-term cap) and model exact quotients where one row divides another.
+  Neither is in this design's scope; both are cheaper than a false `HOLDS`.
 
-- **`agreement: single-generator linear acceptance`.** For a single verifier role,
-  no global `verify`, every `verify` assert an equality, every expression built
-  from `+ - *`, constants, variables, `G` and `random(Scalar)` with degree ≤ 2,
-  no `hash`/`hash_scalar`/`inv`/`Str`/`Bool`/`Bytes`/comparison, no step assert,
-  no step `public`, no `passive`/`corrupt`/`leak` (the existing `in_fragment`
-  whitelist, `attack.rs` ~2706), the derivation search enumerates the **full**
-  span of attacker choices (linear algebra over the generic group). Completeness
-  argument = in this fragment a delivery is exactly "honest value plus a member of
-  the attacker's span", and solving the linear acceptance condition over that
-  span is complete. This requires promoting `derive_for_session` from
-  "best-effort" to "exhaustive within the fragment" and testing that claim — and
-  it is **not** exhaustive today: the span enumeration is bounded by
-  `MAX_DERIV_BASIS = 128`, `MAX_DERIV_VARS = 512`, `MAX_DERIV_ROWS = 4096`, the
-  elimination caps, and `MAX_DERIV_REPLAYS = 8` replays of confirmed candidates
-  (`attack.rs` ~2070-2075). A protocol with more than 8 viable candidates could
-  miss a forgery and false-`HOLDS`. KOD-37 must lift these caps (or report the
-  cut) before the agreement fragment can justify `HOLDS`.
+  **`Prod3Leak` (KOD-52) and `RatioCompositeDivisor` (row 15) are the two
+  counterexamples that forced this shape**, and both are corpus fixtures with
+  ground truth `ATTACK`.
 
 - **`soundness: challenge-bound Schnorr`.** The structural gate (§2-B) plus the
   rewind extractor. The gate is now implemented (KOD-33, `analyze_soundness` and
@@ -245,7 +242,7 @@ Exit codes are unchanged: `ATTACK` → 1; `HOLDS`/`UNKNOWN`/`UNSUPPORTED`/`VACUO
 |---|---|---|
 | soundness | `schnorr` (goals+corpus), `schnorr_fiat_shamir` (goals+corpus), `schnorr_interactive`, `replay_fiat_shamir`, `replay_fs_verifier_nonce_ok`, `weak_fs_missing_message_binding`, `chaum_pedersen`, `okamoto` — **all already achieved by KOD-33 (#26)** | `weak_fiat_shamir`/`weak_fs_constant_challenge`/`weak_fs_challenge_before_commit` → `ATTACK` (forger, **done in #26**); `or_proof` → `UNKNOWN`; `vacuous_verify` → `ATTACK` (**done in #26**) |
 | agreement | single-generator linear acceptance cases whose span enumeration stayed inside every cap (no current corpus `HOLDS` is in this class; a plain Schnorr agreement is already `ATTACK`) | every hash-tagged and multi-generator agreement `HOLDS`: `dh_mac_hash`, `kex_static_auth_fix_ok`, `commit_reveal_trusted_ok`, `reflection_role_bound_fix_ok`, `replay_fs_verifier_nonce_ok`, `pedersen_opening` |
-| secrecy | single-generator, non-truncated, degree ≤ 2 target-and-rows, with every reachable hash/inverse atom exactly recomputable or opaque: `schnorr`, `trap_two_fresh_nonces`, `trap_nonce_point_reuse`, `trap_point_dlog`, `trap_salted_commit`, `blind_otp_secure`, `pedersen_hiding`, `weak_fs_missing_message_binding`, `schnorr_interactive` | (a) protocols whose **secrecy slice contains a hash atom the target depends on** — `schnorr_fiat_shamir`, `replay_fiat_shamir`, `weak_fiat_shamir`, `weak_fs_constant_challenge`, `weak_fs_challenge_before_commit`, `replay_fs_verifier_nonce_ok` — are in-fragment *only* if the per-atom recomputable check proves the atom opaque; otherwise `UNKNOWN`; (b) multi-generator secrecy `HOLDS` (`dh_mac_hash`, `dh_static_key`, `dh_unauth`, `reflection_*`, `kex_*`, `elgamal`, `blinding_inv`, `chaum_pedersen`, `okamoto`); (c) `replay_fs_verifier_nonce_ok`'s secrecy is already a cap-cut `UNKNOWN` today |
+| secrecy | single-generator, non-truncated, **affine rows and target**, with every reachable hash/inverse atom exactly recomputable or opaque — the list must be produced by running the implemented predicate, not asserted here; `trap_point_dlog`, `trap_salted_commit`, `blind_otp_secure` and `pedersen_hiding` are the plausible members because their rows are linear | (a) protocols whose **secrecy slice contains a hash atom the target depends on** — `schnorr_fiat_shamir`, `replay_fiat_shamir`, `weak_fiat_shamir`, `weak_fs_constant_challenge`, `weak_fs_challenge_before_commit`, `replay_fs_verifier_nonce_ok` — are in-fragment *only* if the per-atom recomputable check proves the atom opaque; otherwise `UNKNOWN`; (b) multi-generator secrecy `HOLDS` (`dh_mac_hash`, `dh_static_key`, `dh_unauth`, `reflection_*`, `kex_*`, `elgamal`, `blinding_inv`, `chaum_pedersen`, `okamoto`); (c) `replay_fs_verifier_nonce_ok`'s secrecy is already a cap-cut `UNKNOWN` today |
 
 Two caveats that keep this table honest:
 
@@ -278,11 +275,12 @@ corpus/README/docs/`SPEC.md` updates for the verdicts it changes.
 4. **KOD-37 agreement false HOLDS** — cross-slot delivery option and
    attacker-computed-value synthesis for the four agreement P0s, gated behind the
    `agreement` fragment predicate.
-5. **KOD-52 product-closure depth (Prod3Leak)** — either iterate
-   `push_products` to a fixed point within the term cap (turning `prod3_leak` into a
-   true `ATTACK`), or gate secrecy `HOLDS` on the degree ≤ 2 condition in §3.1 and
-   report the deeper target `UNKNOWN`. Either way the fix is small and isolated to the
-   secrecy closure, so it can land ahead of the wording sweep.
+5. **KOD-52 product-closure depth (Prod3Leak) and the quotient gap
+   (RatioCompositeDivisor)** — either iterate `push_products` to a fixed point and
+   model exact quotients (turning both fixtures into true `ATTACK`s), or gate secrecy
+   `HOLDS` on the affine-row condition in §3.1 and report both `UNKNOWN`. The gate is
+   the smaller change and is the one that cannot be wrong; either way the work is
+   isolated to the secrecy closure, so it can land ahead of the wording sweep.
 6. **The default-deny wording sweep** — after the fragments exist, relabel every
    remaining out-of-fragment `HOLDS` as the bounded `UNKNOWN` wording, and update
    the corpus ground-truth snapshots, `README`, `docs/`, and `SPEC.md` in one

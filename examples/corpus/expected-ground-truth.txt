@@ -245,3 +245,12 @@ blind_otp_secure.mb | attack | secrecy Alice.r | HOLDS
 prod3_leak.mb | check | accept
 prod3_leak.mb | run | pass
 prod3_leak.mb | attack | secrecy Alice.s | ATTACK
+
+# --- Review round 3 (MILK-27): the closure has no division ---
+# ratio_composite_divisor: r1 = b + c and r2 = a*(b + c) are revealed, so a is
+# r2 * inv(r1). The scalar closure forms sums, scaled copies and one round of
+# products but never a quotient, so a degree-1 target is still missed.
+
+ratio_composite_divisor.mb | check | accept
+ratio_composite_divisor.mb | run | pass
+ratio_composite_divisor.mb | attack | secrecy Alice.a | ATTACK
