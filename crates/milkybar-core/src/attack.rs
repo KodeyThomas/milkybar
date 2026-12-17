@@ -5627,9 +5627,6 @@ fn analyze_soundness(
     shape
 }
 
-/// Construct and concretely confirm a transcript the verifier accepts without
-/// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
-/// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
 /// The facts the rewind `Attack` summary claims, checked against the run that was
 /// already produced: both sessions accept, the challenge differs, and the nonce the
 /// response uses is the one session 1 replayed. `Err` names the missing fact; the
@@ -5717,6 +5714,9 @@ fn two_session_facts(
     }
 }
 
+/// Construct and concretely confirm a transcript the verifier accepts without
+/// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
+/// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
 fn forge_soundness<R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &mut R,

@@ -75,9 +75,9 @@ protocol Schnorr
 ```
 
 - `secrecy Prover.x  HOLDS` — the active search over 2 sessions (5 strategies per slot, 8000 configurations, exhaustive) could not derive `x` from `R`, `c`, `s`.
-- `soundness Verifier accepts => knows Prover.x  HOLDS` — the rewind extractor recovers `x` as a linear combination of the two `s` responses (same nonce, two challenges).
+- `soundness Verifier accepts => knows Prover.x  UNKNOWN` — the rewind extractor would recover `x` as a linear combination of the two `s` responses (same nonce, two challenges), but it only reports `HOLDS` when both sessions are accepted by the verifier with different challenges and a shared response nonce. The current rewind model does not accept its second session, so this is `UNKNOWN`.
 - `agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK` — the transcript is malleable. The hand-written `verify` assertion is linear, so delivering `R + G` and `s + 1` instead of `R` and `s` still satisfies `s*G == R + c*X`; the verifier accepts values no prover session sent. The trace marks both tampered slots `<TAMPERED (+1 / +G)>`; one configuration applies the `Offset` option to both slots in the same session (each slot's option is chosen independently and applied together), which is why this pair is found.
-- The secrecy `HOLDS` is a bounded-search result and the soundness `HOLDS` comes from the two-session rewind check; neither is a proof.
+- The secrecy `HOLDS` is a bounded-search result and the soundness `UNKNOWN` comes from the two-session rewind check not establishing its second accepting transcript; neither is a proof.
 
 ## Fiat-Shamir (non-interactive) Schnorr
 
@@ -186,4 +186,4 @@ protocol ReplayFiatShamir
         session 1 [auth] Prover -> Verifier: s  <REPLAYED from session 0>
 ```
 
-Secrecy still `HOLDS` within the printed bounds and soundness `HOLDS` under the separate rewind check, but agreement fails: session 0's honest `(R, s)` is replayed into session 1 (`<REPLAYED from session 0>`), so the verifier accepts twice while only one prover session ran with those values. The injective matching check notices there is no distinct prover session for the second acceptance (`no distinct Prover session ran with those values`). This is why Fiat-Shamir proofs need freshness (a nonce or session transcript) when used for authentication.
+Secrecy still `HOLDS` within the printed bounds and soundness `UNKNOWN` under the separate rewind check, but agreement fails: session 0's honest `(R, s)` is replayed into session 1 (`<REPLAYED from session 0>`), so the verifier accepts twice while only one prover session ran with those values. The injective matching check notices there is no distinct prover session for the second acceptance (`no distinct Prover session ran with those values`). This is why Fiat-Shamir proofs need freshness (a nonce or session transcript) when used for authentication.
