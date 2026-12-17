@@ -37,7 +37,7 @@ The protocol tool on `main` is native Rust with one group, Ristretto255, and one
 
 ## Limits
 
-`HOLDS` means no attack was found within the printed bounds: session count, network mode, per-slot strategies and number of configurations. It is bounded-search evidence, not a proof of security. A sampled search returns `UNKNOWN`, never `HOLDS`.
+`HOLDS` means no attack was found within the printed bounds: session count, network mode, per-slot strategies and number of configurations. It is bounded-search evidence, not a proof of security. A sampled search returns `UNKNOWN`, never `HOLDS`; an agreement goal whose tuple contains a wire copy or wire-computable hash tag that the delivery menu cannot cover also returns `UNKNOWN`.
 
 The analyzer checks dataflow and nonce hygiene, not cryptographic properties. The runtime and attack model know only Ristretto255 and SHA-256. There are no built-in signature, encryption, MAC or pairing primitives, though protocols can build ElGamal, Pedersen commitments, DLEQ proofs and MAC-like tags from group and hash operations. The model cannot break SHA-256 or discrete log.
 

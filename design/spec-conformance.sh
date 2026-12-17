@@ -155,6 +155,16 @@ printf 'protocol NG { group G = Ristretto255; role A { secret x = random(Scalar)
 expect "no goals is a note, not an error" 0 "no goals declared" "$B" attack "$D/nogoal.mb"
 
 # --- strategy menu and --budget ----------------------------------------------
+cat > "$D/menugoal.mb" <<'EOF'
+protocol MenuGoal {
+    group G = Ristretto255;
+    role Alice { secret x = random(Scalar); public X = x * G; }
+    role Bob { knows Alice.X; }
+    step show { Alice { let R = x * G; } Alice -> Bob: R; }
+    verify Bob { assert R == X; }
+    goal agreement Bob accepts with Alice on { R };
+}
+EOF
 cat > "$D/hashgoal.mb" <<'EOF'
 protocol HashGoal {
     group G = Ristretto255;
@@ -165,11 +175,13 @@ protocol HashGoal {
     goal agreement Verifier accepts with Prover on { R, t };
 }
 EOF
-expect "exhaustive menu within budget reports HOLDS" 0 "agreement Verifier accepts with Prover on {R, t}  HOLDS" "$B" attack "$D/hashgoal.mb"
-expect "exhaustive bounds say so" 0 "(exhaustive)" "$B" attack "$D/hashgoal.mb"
-expect "budget below total samples the menu: UNKNOWN, not HOLDS" 0 "agreement Verifier accepts with Prover on {R, t}  UNKNOWN" "$B" attack "$D/hashgoal.mb" --budget 1
-expect "sampled bounds say so" 0 "1 configuration(s) (random sample)" "$B" attack "$D/hashgoal.mb" --budget 1
-expect "UNKNOWN does not fail the exit code" 0 "no attack found, but the search was sampled" "$B" attack "$D/hashgoal.mb" --budget 1
+expect "exhaustive menu within budget reports HOLDS" 0 "agreement Bob accepts with Alice on {R}  HOLDS" "$B" attack "$D/menugoal.mb"
+expect "exhaustive bounds say so" 0 "(exhaustive)" "$B" attack "$D/menugoal.mb"
+expect "budget below total samples the menu: UNKNOWN, not HOLDS" 0 "agreement Bob accepts with Alice on {R}  UNKNOWN" "$B" attack "$D/menugoal.mb" --budget 1
+expect "sampled bounds say so" 0 "1 configuration(s) (random sample)" "$B" attack "$D/menugoal.mb" --budget 1
+expect "UNKNOWN does not fail the exit code" 0 "no attack found, but the search was sampled" "$B" attack "$D/menugoal.mb" --budget 1
+expect "wire-computable hash tag agreement reports UNKNOWN" 0 "agreement Verifier accepts with Prover on {R, t}  UNKNOWN" "$B" attack "$D/hashgoal.mb"
+expect "hash-tag coverage reason names the gap" 0 "hash over values computable from the wire" "$B" attack "$D/hashgoal.mb"
 expect "sampled schnorr secrecy reports UNKNOWN" 1 "secrecy Prover.x  UNKNOWN" "$B" attack "$SCH" --budget 3
 expect "sampled bounds say (random sample)" 1 "(random sample)" "$B" attack "$SCH" --budget 3
 expect "exhaustive bounds say (exhaustive)" 1 "(exhaustive)" "$B" attack "$SCH"
