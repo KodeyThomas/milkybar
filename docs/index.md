@@ -43,7 +43,7 @@ The analyzer checks dataflow and nonce hygiene, not cryptographic properties. Th
 
 No user-defined primitive, curve or hash can be declared or executed today. `HOLDS` applies only to the fixed Ristretto255 and SHA-256 built-ins; model-relative verdicts for user libraries are future design, not current behaviour.
 
-`zero_knowledge` and `never { ... }` goals parse and report `UNSUPPORTED`. `fn` helper macros are Stage S1: pure expressions with no recursion or `random`/`hash_scalar` bodies, not allowed in `verify` or `goal never`. Sessions run sequentially, and every `group` declaration aliases the same Ristretto255 basepoint. See [Understanding results](/results#known-limits).
+`zero_knowledge` and `never { ... }` goals parse and report `UNSUPPORTED`. `fn` helper macros are Stage S1: pure expressions with no recursion or `random`/`hash_scalar` bodies, not allowed in `verify` or `goal never`. Sessions run sequentially, and each declared `group` is a distinct generator (the first is the Ristretto255 basepoint, further ones are independent derived points). See [Understanding results](/results#known-limits).
 
 ## Install and build
 
@@ -150,10 +150,10 @@ Now run the version with goals and a threat model, `examples/goals/schnorr.mb`:
 protocol Schnorr
   line 42: secrecy Prover.x  HOLDS
       no attack found within bounds: 2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
-  line 43: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 43: soundness Verifier accepts => knows Prover.x  UNKNOWN
+      soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript
   line 44: agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK
-      Verifier (session 0) accepted with {X = Point(<hex>), R = Point(<hex>), c = Scalar(<hex>), s = Scalar(<hex>)} but no Prover session ran with those values; a derivation search independently confirmed a forgery for the same goal: R' = R + Prover.X, c' = c + 1
+      Verifier (session 0) accepted with {X = Point(386fed7d99088d5912b432c703ea403a416ae8ed89a7643bfb7708b86568bc03), R = Point(201ce6f8b9eb8221f6c71ca420d1eb0b5d3d1953a7160a6db98a180d5c042b72), c = Scalar(d47d20192a9b00cad976746606a48e575e00f111427020510628f02eb9b5cd06), s = Scalar(7923d58dbb4bd601d34630446d12b177df2521a940424fb78099e0786e43c00c)} but no Prover session ran with those values; a derivation search independently confirmed a forgery for the same goal: R' = R + Prover.X, c' = c + 1
         attacker derivation: R' = R + Prover.X
         attacker derivation: c' = c + 1
         session 0 [commit] Prover -> Verifier: R  <TAMPERED (+1 / +G)>
@@ -164,6 +164,6 @@ protocol Schnorr
         session 1 [respond] Prover -> Verifier: s  <honest>
 ```
 
-Secrecy of `x` holds within those printed bounds: 2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive. Soundness holds under the separate two-session rewind check, which does not use those bounds and checks only honest session 0 acceptance; [Understanding results](/results#known-limits) lists the rest of its limits. Agreement fails because the transcript is malleable: the attacker can deliver `R + G` and `s + 1`, which still satisfy `s*G == R + c*X`, so the verifier accepts values no prover session sent. The trace names the tampered slots.
+Secrecy of `x` holds within those printed bounds: 2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive. Soundness is `UNKNOWN` under the separate two-session rewind check, which does not use those bounds: it reports `HOLDS` only when both sessions are accepted by the verifier, the challenges differ, and the response's nonce is the one the second session replayed, and the current rewind model does not accept its second session. [Understanding results](/results#known-limits) lists the rest of its limits. Agreement fails because the transcript is malleable: the attacker can deliver `R + G` and `s + 1`, which still satisfy `s*G == R + c*X`, so the verifier accepts values no prover session sent. The trace names the tampered slots.
 
 Next: [How the language works](/how-it-works) covers the pipeline, protocol anatomy, Schnorr's message flow, the label lattice, the attack engine, verdicts and exit codes with diagrams.

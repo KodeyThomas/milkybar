@@ -72,8 +72,8 @@ The summary `Bob (session 0) accepted with {m = Scalar(...)} but no Alice sessio
 | `protocol Name` | Protocol under test |
 | `note: the static analyzer reports N error(s)...` | `check` found static errors; `attack` ran anyway |
 | `note: no goals declared...` | Nothing to check; add `goal ...;` |
-| `line N: <goal>  HOLDS` | Exhaustive bounded search found no attack (or extractor succeeded for soundness); not a proof |
-| `line N: <goal>  UNKNOWN` | Sampled search found nothing, or soundness baseline not accepted; not a proof |
+| `line N: <goal>  HOLDS` | Exhaustive bounded search found no attack (or, for soundness, both sessions accepted, challenges differ, nonce shared and the extractor recovered the witness); not a proof |
+| `line N: <goal>  UNKNOWN` | Sampled search found nothing, or a soundness rewind fact was not established (second session not accepted, challenges not shown to differ, or response nonce not shown to be shared); not a proof |
 | `line N: <goal>  ATTACK` | Breaking run found; summary + wire trace; process exits 1 |
 | `line N: <goal>  VACUOUS` | Goal involves a corrupted role; not tested; exits 0 if no ATTACK |
 | `line N: <goal>  UNSUPPORTED` | Parsed-only goal (`zero_knowledge`, `never`); not tested; exits 0 if no ATTACK |

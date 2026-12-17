@@ -125,6 +125,20 @@ Round 1 (already documented below, listed here so all P0s are at the top):
     single-prover rewinding extracts the branch-1 witness; class **(a) expressiveness
     limit**).
 
+## Fail-closed soundness (G-8)
+
+A `soundness` goal on the gate-pass path now requires three facts the rewind
+argument claims: both sessions are accepted by the verifier, the two challenges
+differ, and the response's nonce is the one the second session replayed. Where a
+fact is missing the verdict is `UNKNOWN`, never `HOLDS`. The second session of the
+current rewind model is not accepted (the programmed challenge never reaches the
+verifier's `verify` block), so every gate-pass `soundness` goal is `UNKNOWN` today:
+`chaum_pedersen`, `okamoto`, `replay_fiat_shamir`, `replay_fs_verifier_nonce_ok`,
+`schnorr_interactive`, `schnorr_fiat_shamir`, `weak_fs_missing_message_binding` and
+`or_proof`. The ground-truth column is unchanged: those rows are recorded as
+`MISMATCH` (engine `UNKNOWN`, ground truth as derived by hand), not as a change to
+what the protocol actually guarantees.
+
 ## Round 2 (22 new protocols, MILK-18)
 
 All 22 new files were run with `milkybar check`, `milkybar attack` (default budget) and

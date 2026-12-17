@@ -5627,6 +5627,93 @@ fn analyze_soundness(
     shape
 }
 
+/// The facts the rewind `Attack` summary claims, checked against the run that was
+/// already produced: both sessions accept, the challenge differs, and the nonce the
+/// response uses is the one session 1 replayed. `Err` names the missing fact; the
+/// caller reports `UNKNOWN` rather than claiming an extractor that is not there.
+fn two_session_facts(
+    proto: &Protocol,
+    run: &RunData<'_, impl RngCore + CryptoRng>,
+    verifier: &str,
+    owner: &str,
+    witness: &str,
+) -> Result<(), String> {
+    if !run.accepted[1].contains(&verifier.to_string()) {
+        return Err(format!(
+            "the attacker-programmed session is not accepted by {verifier}, so there is no second accepting transcript"
+        ));
+    }
+    // The response names its nonce and its challenge; `analyze_soundness` uses the
+    // same split, and only a direct `random(...)` binding is replayed by the cache.
+    let mut response: Option<(String, Option<String>, Option<String>)> = None;
+    'steps: for st in &proto.steps {
+        for it in &st.items {
+            let StepItem::RoleBlock(rb) = it else {
+                continue;
+            };
+            if rb.role.name != owner {
+                continue;
+            }
+            for s in &rb.stmts {
+                let LocalStmt::Binding(b) = s else { continue };
+                if expr_references(&b.value, witness) {
+                    let (nonce, challenge) = response_parts(&b.value, witness);
+                    response = Some((
+                        b.name.name.clone(),
+                        nonce,
+                        challenge.and_then(|c| ident_name(c)),
+                    ));
+                    break 'steps;
+                }
+            }
+        }
+    }
+    let Some((_, nonce, challenge)) = response else {
+        return Err("the response names no nonce or challenge to compare".into());
+    };
+    let value = |session: usize, name: &str| {
+        run.envs
+            .get(session)
+            .and_then(|e| e.get(owner))
+            .and_then(|e| e.get(name))
+            .map(|d| d.val.clone())
+    };
+    if let Some(nonce) = nonce {
+        let Some(_) = value(0, &nonce) else {
+            return Err(format!("{owner}.{nonce} is missing from session 0"));
+        };
+        match (value(0, &nonce), value(1, &nonce)) {
+            (Some(a), Some(b)) if a == b => {}
+            (Some(_), Some(_)) => {
+                return Err(format!(
+                    "the two sessions do not share the nonce {owner}.{nonce}, so they are not a rewind pair"
+                ));
+            }
+            _ => {
+                return Err(format!(
+                    "{owner}.{nonce} is missing from one of the two sessions"
+                ));
+            }
+        }
+    }
+    match challenge {
+        Some(name) => match (value(0, &name), value(1, &name)) {
+            (Some(a), Some(b)) if a != b => Ok(()),
+            (Some(_), Some(_)) => Err(format!(
+                "the attacker-programmed session repeats the challenge {owner}.{name}, so the pair does not differ"
+            )),
+            _ => Err(format!(
+                "{owner}.{name} is missing from one of the two sessions"
+            )),
+        },
+        // A challenge that is not a binding cannot be shown to differ between the
+        // two runs, so the summary's claim is not established.
+        None => {
+            Err("the challenge is not bound by a name the two sessions can be compared on".into())
+        }
+    }
+}
+
 /// Construct and concretely confirm a transcript the verifier accepts without
 /// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
 /// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
@@ -6383,6 +6470,10 @@ pub fn attack<R: RngCore + CryptoRng>(
             forward: false,
         };
         let mut know = build_knowledge_with_budget(&run, &spec, goal_work[i].clone());
+        if let Err(why) = two_session_facts(proto, &run, &verifier.name, &owner.name, &var.name) {
+            results[i] = Some(Verdict::Unknown(format!("soundness declined: {why}")));
+            continue;
+        }
         let target = run
             .longterm
             .get(&owner.name)
@@ -6593,7 +6684,10 @@ mod tests {
         let r = run_example("schnorr");
         assert!(r.exhaustive);
         assert!(is_holds(verdict(&r, "secrecy")));
-        assert!(is_holds(verdict(&r, "soundness")));
+        // Soundness fails closed: the rewind pair's second transcript is not
+        // accepted, so the goal is UNKNOWN rather than an unjustified HOLDS.
+        assert!(!is_attack(verdict(&r, "soundness")));
+        assert!(matches!(verdict(&r, "soundness"), Verdict::Unknown(_)));
     }
 
     #[test]
@@ -6655,7 +6749,10 @@ mod tests {
     fn fiat_shamir_extractor_needs_programmed_oracle() {
         let r = run_example("schnorr_fiat_shamir");
         assert!(is_holds(verdict(&r, "secrecy")));
-        assert!(is_holds(verdict(&r, "soundness")));
+        // The programmed session is not accepted by the verifier, so no second
+        // accepting transcript is established: fail closed, never HOLDS.
+        assert!(!is_attack(verdict(&r, "soundness")));
+        assert!(matches!(verdict(&r, "soundness"), Verdict::Unknown(_)));
     }
 
     #[test]

@@ -1689,7 +1689,9 @@ mod tests {
         let rep = attack::attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         assert_eq!(rep.results.len(), 2);
         assert!(matches!(rep.results[0].verdict, Verdict::Holds(_)));
-        assert!(matches!(rep.results[1].verdict, Verdict::Holds(_)));
+        // Soundness fails closed: the rewound second session is not accepted, so the
+        // goal is UNKNOWN rather than an unjustified HOLDS.
+        assert!(matches!(rep.results[1].verdict, Verdict::Unknown(_)));
     }
 
     fn diag_multiset(src: &str) -> Vec<(u8, String)> {

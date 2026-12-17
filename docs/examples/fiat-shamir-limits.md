@@ -21,9 +21,12 @@ If any precondition fails, the engine searches for a forger instead: it builds a
 transcript the verifier accepts without the witness and confirms it against the
 concrete Ristretto255/SHA-256 run. A confirmed forgery is `ATTACK`; where no forger
 can be constructed the goal is `UNKNOWN`, never `HOLDS`. Only when all three
-preconditions hold does the rewind extractor run, and its `HOLDS` then asserts
-something real: two accepting transcripts that share the prover's nonces and differ
-in the challenge determine the witness.
+preconditions hold does the rewind extractor run, and before it reports `HOLDS` it
+requires three facts of that rewind run: both sessions are accepted by the verifier,
+the two challenges differ, and the response's nonce is the one the second session
+replayed. Any missing fact is `UNKNOWN`. The current rewind model does not accept
+its second session (the programmed challenge never reaches the verifier's `verify`
+block), so gate-pass soundness goals report `UNKNOWN` today rather than `HOLDS`.
 
 The three cases below used to report a **false** `HOLDS`; each is now caught.
 
@@ -85,8 +88,9 @@ protocol WeakFiatShamir
 The trace shows the forger delivering its own statement, commitment and response:
 `X = R = s = 0` makes `s*G == R + h(R)*X` hold because both sides are the identity,
 so the verifier accepts with no prover session behind it. Including `X` inside the
-hash (`hash_scalar("tag", X, R)`, as in `schnorr_fiat_shamir.mb`) blocks this, and
-the well-bound challenge keeps its `HOLDS`.
+hash (`hash_scalar("tag", X, R)`, as in `schnorr_fiat_shamir.mb`) blocks this, so a
+well-bound challenge is not a forgery: it reports `UNKNOWN` (the rewind check does
+not establish its second accepting transcript), never `HOLDS`.
 
 ## A vacuous verifier reports ATTACK, not HOLDS
 
@@ -250,6 +254,6 @@ Why: the response is `s = k + 7*x`, so the challenge is the constant `7` — kno
 
 OR-proof soundness is disjunctive (`knows x0 OR knows x1`), which the single-owner
 goal syntax cannot express. `or_proof.mb`'s single-secret goal remains a documented
-limit: the extractor rewinds the declared prover role, which always uses `x1`, so the
-goal keeps its `HOLDS` and is **not** evidence of soundness — see
-[Known limits](/results#known-limits).
+limit: the extractor rewinds the declared prover role, which always uses `x1`, and
+the strict two-session check now leaves the goal at `UNKNOWN` rather than `HOLDS`, so
+it is **not** evidence of soundness — see [Known limits](/results#known-limits).

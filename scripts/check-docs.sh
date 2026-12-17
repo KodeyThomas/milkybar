@@ -34,6 +34,17 @@ if [ -n "$markers" ]; then
     exit 1
 fi
 
+# check-docs only diffs fenced output blocks against a live run, so a stale
+# sentence in prose is invisible to it. These phrases described the engine before
+# the structural soundness gate, generator identity and the strict two-session
+# check; they must not come back into user-facing docs.
+stale=$(git grep -nE '(aliases? the same Ristretto255 basepoint|alias the same basepoint|maps both declared generators|session 1 acceptance not checked|only honest session 0|checks only honest session 0|session 0 acceptance checked|the well-bound challenge keeps its|or extractor succeeded for soundness|soundness baseline not accepted|as a fresh challenge in the second transcript and recovers)' -- README.md docs 2>/dev/null || true)
+if [ -n "$stale" ]; then
+    echo "FAIL stale engine claims in user docs:" >&2
+    echo "$stale" >&2
+    exit 1
+fi
+
 python3 - "$bin" <<'PY'
 import difflib
 import json
