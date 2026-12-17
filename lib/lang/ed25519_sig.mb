@@ -1,0 +1,242 @@
+// Ed25519 sign/verify in the Milkybar implementation subset (lang-subset-1),
+// on top of ed25519.mb and sha512.mb.
+//
+// Include order (no imports in the subset):
+//     ed25519.mb  sha512.mb  ed25519_sig.mb
+//
+// Policy (matching conformance/README.md and design/conformance-tiers.md):
+//  * RFC 8032 deterministic signing: h = SHA-512(seed); a is h[0..32] clamped
+//    (a[0] &= 248, a[31] &= 127, a[31] |= 64), little-endian; prefix is
+//    h[32..64]; A = encode(a*B); r = SHA-512(prefix || msg) mod L;
+//    R = encode(r*B); k = SHA-512(R || A || msg) mod L;
+//    S = (r + k*(a mod L)) mod L; signature = R || S.
+//  * Strict verification: pk and R must be canonical 32-byte encodings
+//    (ed25519.mb's `decode`, which rejects non-canonical y and negative-zero
+//    sign bits), S < L, both pk and R must be non-identity prime-order points
+//    (P != identity and L*P == identity; L is prime and the group order is 8L,
+//    so this rejects small-order and mixed-order points), and the RFC 8032
+//    verification equation S*B == R + k*A must hold.
+//  * SHA-512 is provided by sha512.mb; its streaming state avoids needing a
+//    [u8; 32] -> bytes conversion for the prefix, R, and public-key pieces.
+//
+// No constant-time or security claims: variable-time code throughout.
+
+struct Ed25519Key {
+    ok: bool,
+    b: [u8; 32],
+}
+
+struct Ed25519Sig {
+    ok: bool,
+    b: [u8; 64],
+}
+
+fn ed25519_key_bad() -> Ed25519Key {
+    return Ed25519Key { ok: false, b: [0u8; 32] };
+}
+
+fn ed25519_sig_bad() -> Ed25519Sig {
+    return Ed25519Sig { ok: false, b: [0u8; 64] };
+}
+
+fn ed25519_arr32_from_bytes(b: bytes, off: u64) -> [u8; 32] {
+    let mut out: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        out[i] = b[off + i];
+    }
+    return out;
+}
+
+fn ed25519_key_eq(k: Ed25519Key, want: bytes) -> bool {
+    if k.ok == false || len(want) != 32u64 {
+        return false;
+    }
+    let mut eq = true;
+    for i in 0..32u64 {
+        if k.b[i] != want[i] {
+            eq = false;
+        }
+    }
+    return eq;
+}
+
+fn ed25519_sig_eq(s: Ed25519Sig, want: bytes) -> bool {
+    if s.ok == false || len(want) != 64u64 {
+        return false;
+    }
+    let mut eq = true;
+    for i in 0..64u64 {
+        if s.b[i] != want[i] {
+            eq = false;
+        }
+    }
+    return eq;
+}
+
+fn ed25519_clamp_scalar(h: [u8; 64]) -> u256 {
+    let mut a: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        a[i] = h[i];
+    }
+    a[0] = a[0] & 248u8;
+    a[31] = (a[31] & 127u8) | 64u8;
+    return from_le32(a);
+}
+
+fn ed25519_prefix32(h: [u8; 64]) -> [u8; 32] {
+    let mut out: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        out[i] = h[32u64 + i];
+    }
+    return out;
+}
+
+// Reduce a 64-byte little-endian integer modulo L by processing bits MSB
+// first; the running remainder is < L < 2^253, so shift-and-subtract never
+// overflows u256 and needs at most one subtraction per bit.
+fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
+    let mut rem: u256 = 0u256;
+    for i in 0..64u64 {
+        let byte = h[63u64 - i];
+        for j in 0..8u64 {
+            let bit = ((byte >> (7u64 - j)) & 1u8) as u256;
+            rem = (rem << 1u64) | bit;
+            if rem >= L {
+                rem = rem - L;
+            }
+        }
+    }
+    return rem;
+}
+
+// Reduce a clamped scalar (< 2^255 < 8L) modulo L.
+fn ed25519_mod_l_u256(a: u256) -> u256 {
+    let mut r = a;
+    for i in 0..8u64 {
+        if r >= L {
+            r = r - L;
+        }
+    }
+    return r;
+}
+
+fn ed25519_public_key(seed: bytes) -> Ed25519Key {
+    if len(seed) != 32u64 {
+        return ed25519_key_bad();
+    }
+    let mut s = sha512_init();
+    s = sha512_update_bytes(s, seed);
+    let h = sha512_final(s);
+    let a = ed25519_clamp_scalar(h);
+    return Ed25519Key { ok: true, b: encode(emul(a, B)) };
+}
+
+fn ed25519_sign(seed: bytes, msg: bytes) -> Ed25519Sig {
+    if len(seed) != 32u64 {
+        return ed25519_sig_bad();
+    }
+    let mut s = sha512_init();
+    s = sha512_update_bytes(s, seed);
+    let h = sha512_final(s);
+    let a = ed25519_clamp_scalar(h);
+    let prefix = ed25519_prefix32(h);
+    let pk = encode(emul(a, B));
+
+    let mut rs = sha512_init();
+    rs = sha512_update_arr32(rs, prefix);
+    rs = sha512_update_bytes(rs, msg);
+    let rh = sha512_final(rs);
+    let r = ed25519_mod_l_64(rh);
+    let rr = encode(emul(r, B));
+
+    let mut ks = sha512_init();
+    ks = sha512_update_arr32(ks, rr);
+    ks = sha512_update_arr32(ks, pk);
+    ks = sha512_update_bytes(ks, msg);
+    let kh = sha512_final(ks);
+    let k = ed25519_mod_l_64(kh);
+
+    let a_mod = ed25519_mod_l_u256(a);
+    let ka = smul(k, a_mod);
+    let sv = sadd(r, ka.v);
+    let s_arr = to_le32(sv.v);
+    let mut out: [u8; 64] = [0u8; 64];
+    for i in 0..32u64 {
+        out[i] = rr[i];
+        out[32u64 + i] = s_arr[i];
+    }
+    return Ed25519Sig { ok: true, b: out };
+}
+
+// Non-identity and L*P == identity. L is prime and the group order is 8L, so
+// this accepts exactly the points of prime order L.
+fn ed25519_prime_order(p: EPoint) -> bool {
+    if epoint_eq(p, identity()) {
+        return false;
+    }
+    let lp = emul(L, p);
+    return epoint_eq(lp, identity());
+}
+
+fn ed25519_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
+    if len(pk) != 32u64 || len(sig) != 64u64 {
+        return false;
+    }
+    let pk_arr = ed25519_arr32_from_bytes(pk, 0u64);
+    let r_arr = ed25519_arr32_from_bytes(sig, 0u64);
+    let s_arr = ed25519_arr32_from_bytes(sig, 32u64);
+    let s_val = from_le32(s_arr);
+    if s_val >= L {
+        return false;
+    }
+    let pkd = decode(pk);
+    if pkd.ok == false {
+        return false;
+    }
+    if ed25519_prime_order(pkd.p) == false {
+        return false;
+    }
+    let rd = decode(sig[0..32u64]);
+    if rd.ok == false {
+        return false;
+    }
+    if ed25519_prime_order(rd.p) == false {
+        return false;
+    }
+    let mut s = sha512_init();
+    s = sha512_update_arr32(s, r_arr);
+    s = sha512_update_arr32(s, pk_arr);
+    s = sha512_update_bytes(s, msg);
+    let h = sha512_final(s);
+    let k = ed25519_mod_l_64(h);
+    let left = emul(s_val, B);
+    let ka = emul(k, pkd.p);
+    let right = eadd(rd.p, ka);
+    return epoint_eq(left, right);
+}
+
+// ---- self-tests (run with raised --fuel/--mem; each verify is 4 emul) --------
+
+test "ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify" {
+    let seed = b"\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60";
+    let pk = b"\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a";
+    let sig = b"\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b";
+    let k = ed25519_public_key(seed);
+    assert(ed25519_key_eq(k, pk));
+    let s = ed25519_sign(seed, b"");
+    assert(ed25519_sig_eq(s, sig));
+    assert(ed25519_verify(pk, b"", sig));
+    assert(ed25519_verify(pk, b"\x00", sig) == false);
+    assert(ed25519_verify(pk, b"", sig[0..63u64]) == false);
+}
+
+test "ed25519: strict policy rejects identity key and S >= L" {
+    let pk_id = b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    let zero64 = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    assert(ed25519_verify(pk_id, b"", zero64) == false);
+    // A valid key with S = L (top bytes of little-endian L).
+    let pk = b"\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a";
+    let r_ok = b"\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55";
+    let s_l = b"\xed\xd3\xf5\x5c\x1a\x63\x12\x58\xd6\x9c\xf7\xa2\xde\xf9\xde\x14\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x10";
+    assert(ed25519_verify(pk, b"", r_ok + s_l) == false);
+}
