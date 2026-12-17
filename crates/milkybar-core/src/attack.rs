@@ -5151,15 +5151,20 @@ fn classify_challenge(
             expr_refs(a, &mut refs);
         }
         let binds_commitment = commitment.is_some_and(|c| refs.contains(c));
+        let binds_statement = refs.iter().any(|n| statement_vars.contains(n));
         let form = ChallengeForm {
             hash: Some((tag, payload)),
             hash_coef: Scalar::ONE,
             constant: Scalar::ZERO,
         };
-        return if binds_commitment {
-            (SoundnessGate::Pass, Some(form))
-        } else {
+        return if !binds_commitment {
             (SoundnessGate::ChallengeNotBoundToCommitment, Some(form))
+        } else if !binds_statement && !trusted {
+            // The same statement test as the linear branch: a challenge that binds
+            // the commitment but not the statement lets a forger choose both wires.
+            (SoundnessGate::StatementNotBound, Some(form))
+        } else {
+            (SoundnessGate::Pass, Some(form))
         };
     };
     let Some((_tag, payload)) = form.hash.clone() else {

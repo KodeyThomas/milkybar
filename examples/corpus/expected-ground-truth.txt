@@ -260,3 +260,6 @@ weak_fs_random_mask.mb | attack | soundness Verifier accepts => knows Prover.x |
 vacuous_verify_commuted_tautology.mb | check | accept
 vacuous_verify_commuted_tautology.mb | run | pass
 vacuous_verify_commuted_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_statement_not_bound_random.mb | check | accept
+weak_fs_statement_not_bound_random.mb | run | pass
+weak_fs_statement_not_bound_random.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK

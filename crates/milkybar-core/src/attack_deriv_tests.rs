@@ -3030,6 +3030,17 @@ fn kod33_tautological_verify_is_vacuous() {
     );
 }
 
+/// `c = hash_scalar("snbr", R) + r` binds the commitment but not the statement,
+/// and the verifier holds no trusted copy: the attacker picks the statement.
+#[test]
+fn kod33_statement_not_bound_hash_challenge_forges() {
+    let src = include_str!("../../../examples/corpus/weak_fs_statement_not_bound_random.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a challenge that binds no statement must not reach the extractor"
+    );
+}
+
 /// `c = hash_scalar("hpr", X) + r` with a prover random on the wire is under the
 /// attacker's control, so the extractor must not claim `HOLDS` for it.
 #[test]
