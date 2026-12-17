@@ -267,7 +267,11 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                         let id = self.intern(true, "\0inv", vec![a.sym], val.clone());
                         Ok(Dual { sym: Sym::Scalar(Poly::atom(id)), val })
                     }
-                    _ => Err(Ev::Fatal("inv of zero or non-scalar".into())),
+                    // A participant receiving zero cannot invert it: abort the
+                    // participant (Unbound) rather than aborting the whole
+                    // attack run with a fatal engine error.
+                    Value::Scalar(_) => Err(Ev::Unbound),
+                    _ => Err(Ev::Fatal("inv of non-scalar".into())),
                 }
             }
             name @ ("hash" | "hash_scalar") => {
@@ -859,6 +863,7 @@ struct Wire {
     sent: Dual,
     delivered: Dual,
     opt: Opt,
+    aborted_delivery: bool,
 }
 
 struct Settings {
@@ -1009,7 +1014,11 @@ fn expr_value_type(env: &Env, gens: &BTreeSet<String>, e: &Expr) -> Option<Value
     }
 }
 
-fn placeholder_for_type(t: ValueType) -> Dual {
+fn placeholder_for_type<R: RngCore + CryptoRng>(
+    ctx: &mut Ctx<'_, R>,
+    label: &str,
+    t: ValueType,
+) -> Dual {
     match t {
         ValueType::Scalar => Dual {
             sym: Sym::Scalar(Poly::default()),
@@ -1019,10 +1028,7 @@ fn placeholder_for_type(t: ValueType) -> Dual {
             sym: Sym::Point(Poly::default()),
             val: Value::Point(RistrettoPoint::identity()),
         },
-        ValueType::Bytes => Dual {
-            sym: Sym::Bytes(usize::MAX),
-            val: Value::Bytes(Vec::new()),
-        },
+        ValueType::Bytes => ctx.fresh_bytes(label.to_string(), true, Vec::new()),
         ValueType::Bool => Dual { sym: Sym::Bool, val: Value::Bool(false) },
         ValueType::Str => Dual {
             sym: Sym::Str(String::new()),
@@ -1034,47 +1040,63 @@ fn placeholder_for_type(t: ValueType) -> Dual {
 /// A type-only template for a delivery whose nominal sender aborted before
 /// producing the value. The attacker can still choose a value of the wire's
 /// type; never use another role's private state as that value.
-fn aborted_sender_template(
+fn aborted_sender_template<R: RngCore + CryptoRng>(
+    ctx: &mut Ctx<'_, R>,
     proto: &Protocol,
     step: &str,
     from: &str,
     to: &str,
     var: &str,
     env: &Env,
-    gens: &BTreeSet<String>,
     wires: &[Wire],
 ) -> Option<Dual> {
+    let label = format!("attacker.aborted.{var}");
     if let Some(t) = wires
         .iter()
         .rev()
         .find(|w| w.step == step && w.from == from && w.to == to && w.var == var)
         .and_then(|w| dual_value_type(&w.sent))
     {
-        return Some(placeholder_for_type(t));
+        return Some(placeholder_for_type(ctx, &label, t));
     }
-    if let Some(t) = env.get(var).and_then(dual_value_type) {
-        return Some(placeholder_for_type(t));
-    }
+    let gens = ctx.generators.clone();
+    // Prefer the current step's binding before the send; an earlier value of
+    // the same name in `env` may have a different (stale) type.
     for st in &proto.steps {
         if st.name.name != step {
             continue;
         }
+        let mut ty: Option<ValueType> = None;
         for it in &st.items {
-            if let StepItem::RoleBlock(rb) = it {
-                if rb.role.name != from {
-                    continue;
-                }
-                for stmt in &rb.stmts {
-                    if let LocalStmt::Binding(b) = stmt {
-                        if b.name.name == var {
-                            if let Some(t) = expr_value_type(env, gens, &b.value) {
-                                return Some(placeholder_for_type(t));
+            match it {
+                StepItem::RoleBlock(rb) if rb.role.name == from => {
+                    for stmt in &rb.stmts {
+                        if let LocalStmt::Binding(b) = stmt {
+                            if b.name.name == var {
+                                ty = expr_value_type(env, &gens, &b.value);
                             }
                         }
                     }
                 }
+                StepItem::Send(sd)
+                    if sd.from.name == from
+                        && sd.to.name == to
+                        && sd.vars.iter().any(|v| v.name == var) =>
+                {
+                    if let Some(t) = ty {
+                        return Some(placeholder_for_type(ctx, &label, t));
+                    }
+                    break;
+                }
+                _ => {}
             }
         }
+        if let Some(t) = ty {
+            return Some(placeholder_for_type(ctx, &label, t));
+        }
+    }
+    if let Some(t) = env.get(var).and_then(dual_value_type) {
+        return Some(placeholder_for_type(ctx, &label, t));
     }
     for r in &proto.roles {
         if r.name.name != from {
@@ -1083,8 +1105,8 @@ fn aborted_sender_template(
         for it in &r.items {
             if let RoleItem::Binding(b) = it {
                 if b.name.name == var {
-                    if let Some(t) = expr_value_type(env, gens, &b.value) {
-                        return Some(placeholder_for_type(t));
+                    if let Some(t) = expr_value_type(env, &gens, &b.value) {
+                        return Some(placeholder_for_type(ctx, &label, t));
                     }
                 }
             }
@@ -1297,13 +1319,13 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                     }
                                 }
                                 let Some(template) = aborted_sender_template(
+                                    &mut ctx,
                                     proto,
                                     &step.name.name,
                                     &sd.from.name,
                                     &sd.to.name,
                                     &var.name,
                                     &senv[&sd.from.name],
-                                    &ctx.generators,
                                     &wires,
                                 ) else {
                                     continue;
@@ -1360,6 +1382,7 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                 sent: if aborted_delivery { delivered.clone() } else { sent },
                                 delivered,
                                 opt,
+                                aborted_delivery,
                             });
                         }
                     }
@@ -1524,7 +1547,7 @@ fn apply_opt<R: RngCore + CryptoRng>(
 // The search is a best-effort ATTACK FINDER, never evidence of absence: a
 // `Found` outcome carries a derivation replayed against the concrete
 // Ristretto255 values and confirmed on the target session. When nothing is
-// found the menu's verdict stands (apart from the existing product-cap
+// found the menu's verdict stands (apart from a per-goal product-cap
 // downgrade); the search never contributes to a `HOLDS` and its bounds
 // phrase is explicitly `plus a best-effort (non-exhaustive) derivation search
 // for linear acceptance conditions`.
@@ -2420,6 +2443,8 @@ fn check_expr(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u32>) -
 ///
 /// The search is only allowed to run when the entire protocol lies in this
 /// fragment:
+///   * one declared group (multiple generators are refused: the symbolic model
+///     has a single basepoint and cannot distinguish them);
 ///   * a single verifier role, no global `verify`, every verify assert an
 ///     equality `l == r`;
 ///   * every expression in roles, steps and verify is built from `+ - *`,
@@ -2507,6 +2532,12 @@ fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
                 }
             }
         }
+    }
+    if proto.groups.len() > 1 {
+        return Err(format!(
+            "{} multiple generators are not distinguished by the single-basepoint symbolic model",
+            proto.groups.len()
+        ));
     }
 
     // Constructs first, so the reason names the offending construct rather
@@ -3229,8 +3260,10 @@ fn max_matching(adj: &[Vec<usize>], sess: usize) -> usize {
 
 /// Does accepting session `target` itself violate agreement? For non-injective
 /// agreement it must have no matching peer session. For injective agreement it
-/// must either have no match or be part of an injectivity conflict: removing
-/// it makes the remaining accepting sessions injectively matchable.
+/// must either have no match or be part of an injectivity conflict: the
+/// maximum matching over all matchable accepting sessions is smaller than the
+/// number of matchable accepting sessions, and removing `target` leaves that
+/// maximum matching size unchanged (so `target` participates in the conflict).
 fn agreement_violated_target<R: RngCore + CryptoRng>(
     run: &RunData<'_, R>,
     verifier: &str,
@@ -3404,6 +3437,11 @@ fn trace_of<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<String> {
     run.wires
         .iter()
         .map(|w| {
+            let label = if w.aborted_delivery && matches!(w.opt, Opt::Offset) {
+                "ATTACKER-CHOSEN +1 / +G".to_string()
+            } else {
+                w.opt.label()
+            };
             format!(
                 "session {} [{}] {} -> {}: {}{}  <{}>",
                 w.session,
@@ -3412,7 +3450,7 @@ fn trace_of<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<String> {
                 w.to,
                 w.var,
                 if w.reveal { " (reveal)" } else { "" },
-                w.opt.label()
+                label
             )
         })
         .collect()
@@ -3740,7 +3778,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     }
 
     let mut menu_explored = 0usize;
-    let mut product_cut = false;
+    let mut product_cut = vec![false; proto.goals.len()];
     for idx in 0..configs {
         if results.iter().zip(&proto.goals).all(|(r, g)| {
             r.is_some() || matches!(g.kind, GoalKind::Soundness { .. })
@@ -3775,7 +3813,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                     let spec = KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
                     let (found, cut) = check_secrecy(&run, &spec, &owner.name, &var.name);
                     if cut {
-                        product_cut = true;
+                        product_cut[i] = true;
                     }
                     found
                 }
@@ -3832,7 +3870,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                                 KnowledgeSpec { corrupt: &settings.corrupt, leaks: &settings.leaks, forward: *forward };
                             let (found, cut) = check_secrecy(&run, &spec, &owner.name, &var.name);
                             if cut {
-                                product_cut = true;
+                                product_cut[i] = true;
                             }
                             if let Some(found) = found {
                                 match found {
@@ -3995,7 +4033,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             continue;
         };
         if know.is_truncated() {
-            product_cut = true;
+            product_cut[i] = true;
         }
         results[i] = Some(if know.derivable(&target.sym) {
             match know.explain(&target) {
@@ -4029,11 +4067,14 @@ pub fn attack<R: RngCore + CryptoRng>(
         });
     }
 
-    if product_cut {
-        notes.push(format!(
-            "the attacker's scalar product closure hit its budget ({}); a goal that needed a product beyond it is reported UNKNOWN rather than HOLDS",
-            product_bounds()
-        ));
+    for (i, cut) in product_cut.iter().enumerate() {
+        if *cut {
+            notes.push(format!(
+                "the attacker's scalar product closure hit its budget ({}); `{}` is reported UNKNOWN rather than HOLDS unless an attack was already confirmed",
+                product_bounds(),
+                describe(&proto.goals[i])
+            ));
+        }
     }
     let menu_bounds = format!(
         "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}",
@@ -4065,12 +4106,13 @@ pub fn attack<R: RngCore + CryptoRng>(
         .iter()
         .zip(results)
         .zip(&deriv_state)
-        .map(|((g, r), st)| GoalResult {
+        .zip(&product_cut)
+        .map(|(((g, r), st), cut)| GoalResult {
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
                 let methods_secrecy = matches!(g.kind, GoalKind::Secrecy { .. }) && secrecy_extra > 0;
-                if product_cut {
+                if *cut {
                     return Verdict::Unknown(format!(
                         "no attack found, but the scalar product closure hit its budget ({}): {menu_bounds}",
                         product_bounds()

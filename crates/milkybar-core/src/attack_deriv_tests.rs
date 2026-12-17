@@ -1826,3 +1826,158 @@ fn whitelist_accepts_the_plain_schnorr_shape() {
         "Verifier",
     );
 }
+
+// ---------------------------------------------------------------------------
+// Round-5 review regressions (R5-B1 multi-generator, R5-B2 per-goal cut)
+// ---------------------------------------------------------------------------
+
+/// R5-B1: multiple declared groups cannot be modelled by one symbolic
+/// basepoint. The derivation search must decline them rather than alias G == H
+/// and fabricate a false ATTACK or a bogus derivation.
+#[test]
+fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
+    let src = r#"protocol TwoGenFalseAttack {
+        group G = Ristretto255;
+        group H = Ristretto255;
+        role Prover { secret x = random(Scalar); nonce r = random(Scalar); public C = x * G + r * H; }
+        role Verifier { knows Prover.C; }
+        step open { reveal Prover -> Verifier: x, r; }
+        verify Verifier { assert C == x * G + r * H; }
+        goal agreement Verifier accepts with Prover on { C, x, r };
+    }"#;
+    let proto = crate::parser::parse_str(src).expect("parse");
+    let why = in_fragment(&proto, "Verifier").expect_err("multiple generators must be refused");
+    assert!(why.contains("multiple generators"), "{why}");
+    let r = attack_report(src);
+    assert_out_of_fragment(&r, &["multiple generators"]);
+    assert!(is_holds(only(&r)), "Pedersen binding must not turn into a false ATTACK: {:?}", only(&r));
+    assert_no_complete_claim(&r);
+
+    let pedersen = include_str!("../../../examples/corpus/pedersen_opening.mb");
+    let r = attack_report(pedersen);
+    let agreement = r.results.iter().find(|x| x.goal.starts_with("agreement")).expect("agreement goal");
+    assert!(
+        is_holds(&agreement.verdict),
+        "pedersen_opening agreement must stay HOLDS: {:?}",
+        agreement.verdict
+    );
+    assert!(
+        r.notes.iter().any(|n| n.contains("derivation search not applied") && n.contains("multiple generators")),
+        "{:?}",
+        r.notes
+    );
+
+    let chaum = include_str!("../../../examples/corpus/chaum_pedersen.mb");
+    let r = attack_report(chaum);
+    let agreement = r.results.iter().find(|x| x.goal.starts_with("agreement")).expect("agreement goal");
+    let Verdict::Attack { derivation, .. } = &agreement.verdict else {
+        panic!("chaum_pedersen menu attack should stand: {:?}", agreement.verdict);
+    };
+    assert!(derivation.is_empty(), "no multi-generator derivation may be attached: {derivation:?}");
+    assert!(
+        r.notes.iter().any(|n| n.contains("derivation search not applied") && n.contains("multiple generators")),
+        "{:?}",
+        r.notes
+    );
+
+    let h_only = r#"protocol TwoGenWithHOnlyUsedInDerive {
+        group G = Ristretto255;
+        group H = Ristretto255;
+        role Prover { secret x = random(Scalar); public X = x * G; }
+        role Verifier { knows Prover.X; }
+        step s1 { Prover { let k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+        verify Verifier { assert R == X + H; }
+        goal agreement Verifier accepts with Prover on { R };
+    }"#;
+    let proto = crate::parser::parse_str(h_only).expect("parse");
+    assert!(
+        in_fragment(&proto, "Verifier").is_err(),
+        "H used only in verify still declares a second group"
+    );
+    let r = attack_report(h_only);
+    assert_out_of_fragment(&r, &["multiple generators"]);
+}
+
+/// R5-B2: a secrecy goal hitting the scalar product closure budget must leave
+/// an unrelated agreement goal at HOLDS; the cut is tracked per goal.
+#[test]
+fn r5_b2_product_cut_is_tracked_per_goal() {
+    let mut src = String::from(
+        "protocol TwoGoalsProductCutDowngradesAgreement { group G = Ristretto255; role Params {",
+    );
+    for i in 0..100 {
+        src.push_str(&format!(" public p{i} = random(Scalar);"));
+    }
+    src.push_str(
+        " } role Prover { secret x = random(Scalar); public X = x * G; } \
+         role Verifier { knows Prover.X; } \
+         step s1 { Prover { let m = random(Scalar); } Prover -> Verifier: m; } \
+         verify Verifier { assert m * G == X; } \
+         goal secrecy Prover.x; \
+         goal agreement Verifier accepts with Prover on { m }; }",
+    );
+    let r = attack_report(&src);
+    assert_eq!(r.results.len(), 2);
+    assert!(r.results[0].goal.starts_with("secrecy Prover.x"), "{}", r.results[0].goal);
+    assert!(
+        matches!(r.results[0].verdict, Verdict::Unknown(_)),
+        "the cut secrecy goal stays UNKNOWN: {:?}",
+        r.results[0].verdict
+    );
+    assert!(r.results[1].goal.starts_with("agreement Verifier"), "{}", r.results[1].goal);
+    assert!(
+        is_holds(&r.results[1].verdict),
+        "an unrelated agreement goal must stay HOLDS: {:?}",
+        r.results[1].verdict
+    );
+    let cut_notes: Vec<&String> =
+        r.notes.iter().filter(|n| n.contains("product closure hit its budget")).collect();
+    assert_eq!(cut_notes.len(), 1, "one note per affected goal: {:?}", r.notes);
+    assert!(
+        cut_notes[0].contains("secrecy Prover.x"),
+        "the note must name the affected goal: {:?}",
+        r.notes
+    );
+}
+
+/// Advisory: an aborted sender's type is read from the current step's binding
+/// before the send, not a stale earlier value of the same name in `env`.
+#[test]
+fn r5_advisory_aborted_sender_uses_current_step_type() {
+    let r = attack_report(
+        r#"protocol AbortedSenderTypeMismatch {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step s1 {
+                Prover { let m = random(Scalar); assert 0 == 1; let m = random(Scalar) * G; }
+                Prover -> Verifier: m;
+                Verifier { let n = m + G; }
+            }
+            verify Verifier { assert n == n; }
+            goal secrecy Prover.x;
+        }"#,
+    );
+    assert!(is_holds(only(&r)), "stale scalar type must not fatal the run: {:?}", only(&r));
+}
+
+/// Advisory: an attacker-injected zero into `inv` aborts that participant
+/// instead of turning the whole attack run into a fatal engine error.
+#[test]
+fn r5_advisory_inv_zero_on_attacker_delivery_aborts_recipient() {
+    let r = attack_report(
+        r#"protocol AbortedSenderInvZero {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step s1 {
+                Prover { let c = random(Scalar); assert c == 0; let m = x; }
+                Prover -> Verifier: m;
+                Verifier { let y = inv(m); }
+            }
+            verify Verifier { assert y * G == X; }
+            goal secrecy Prover.x;
+        }"#,
+    );
+    assert!(is_holds(only(&r)), "inv(0) delivery must abort the verifier, not error: {:?}", only(&r));
+}

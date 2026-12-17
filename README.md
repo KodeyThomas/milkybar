@@ -92,7 +92,10 @@ uses real curve points.
   has seen. If it is, the same combination is applied to the real values.
 - *Agreement* looks for a verifier that accepted something no peer session ran.
   The attacker may replay, tamper, send zero, or deliver any value in the span of
-  what it has seen that makes the verifier's asserts hold.
+  what it has seen that makes the verifier's asserts hold. On top of the fixed
+  menu, a best-effort (non-exhaustive) derivation search tries values from the
+  span for linear acceptance conditions; it only reports an attack it confirms
+  concretely on the target session.
 - *Soundness* reruns the prover with the same nonces and a new challenge, then
   tries to extract the witness. Fiat-Shamir hashes are programmed as a random oracle.
 
@@ -102,14 +105,31 @@ An attack is only reported after it is confirmed on the concrete run.
 
 Read these before you trust a result.
 
-- **`HOLDS` is not a proof.** It means no attack was found within the bounds
-  printed under it: sessions, attacker strategies, configurations tried. If a
-  search budget cuts the work short, the result is `UNKNOWN`, never `HOLDS`.
+- **`HOLDS` is not a proof.** It means no attack was found within the menu bounds
+  printed under it: sessions, attacker strategies, configurations tried. Where a
+  best-effort derivation search ran, the bounds add exactly `plus a best-effort
+  (non-exhaustive) derivation search for linear acceptance conditions`; a miss is
+  never evidence of absence and never itself produces `HOLDS`. If a budget cuts
+  the menu search or the scalar product closure short for a goal, that goal is
+  `UNKNOWN`, never `HOLDS`.
 - The model is a generic group plus a random oracle. It cannot find attacks that
   break SHA-256 or discrete log.
+- The derivation search is an applicability-gated best-effort attack finder, not
+  an exhaustive decision procedure. Its whitelist accepts single-generator
+  protocols, scalar and point messages, equality asserts in `verify`, degree
+  <= 2 polynomials over `+ - *`, and no hashes, inverses, `Bytes`/`Str`/`Bool`,
+  step asserts, corruption, leaks or passive networks. Outside it the search
+  does not run, a note says
+  ``derivation search not applied for `<goal>`: <reason>``, and the menu
+  verdict stands. Within it, a confirmed attack is added to the menu result; a
+  derivation budget cut is recorded as a note and leaves the menu verdict
+  unchanged. Secrecy still uses a fixed menu plus a bounded set of constant
+  deliveries tried one slot at a time.
 - Sessions run one after another. Interleaving inside a session is not modelled.
 - `inv` and hashes are opaque, so identities like `a * inv(a) = 1` are not seen.
-- One group (Ristretto255). No signatures, encryption, MACs or pairings.
+- One basepoint (Ristretto255). Protocols declaring multiple `group` generators
+  are not modelled faithfully; the derivation search declines them rather than
+  aliasing the generators. No signatures, encryption, MACs or pairings.
 
 ## Build
 
