@@ -144,6 +144,7 @@
       "owner_thread": "MILK-31",
       "linear_issue": "KOD-33",
       "pr": 22,
+      "date": "2026-12-17"
     },
     {
       "file": "design/keccak-lane-opt-ceiling.md",
@@ -153,7 +154,8 @@
       "status": "proposed",
       "owner_thread": "MILK-40",
       "linear_issue": null,
-      "pr": 33,      "date": "2026-12-17"
+      "pr": 33,
+      "date": "2026-12-17"
     }
   ]
 }
