@@ -1,0 +1,841 @@
+//! Bytecode emission for the supported scalar slice.
+//!
+//! Locals live in per-frame linear memory at compiler-assigned 32-byte slots;
+//! the operand stack carries one word per expression result. Structured
+//! control flow is lowered with `JUMPI` and static `JUMPDEST` labels inside
+//! the function region, and every path is height-balanced so the VM verifier
+//! can prove it.
+
+use std::collections::HashMap;
+
+use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
+use milkybar_lang::span::Span;
+use milkybar_lang::types::Type;
+use milkybar_vm::asm;
+use milkybar_vm::opcode;
+use milkybar_vm::profile::Profile;
+use milkybar_vm::u256::U256 as VmU256;
+
+use crate::error::{LowerError, LowerErrorKind};
+use crate::{Lowered, LoweredFunction, RejectTag, SourcePos};
+
+const TRAP_MISSING_RETURN: u8 = 0x01;
+
+pub(crate) fn lower(
+    program: &ir::Program,
+    entry: &str,
+    profile: &Profile,
+    reachable: &[usize],
+) -> Result<Lowered, Vec<LowerError>> {
+    let mut name_to_vm: HashMap<String, usize> = HashMap::with_capacity(reachable.len());
+    for (vm_index, &source_index) in reachable.iter().enumerate() {
+        name_to_vm.insert(program.funcs[source_index].name.clone(), vm_index);
+    }
+    let wrapper_index = reachable.len();
+    let source_entry_vm = match name_to_vm.get(entry) {
+        Some(&index) => index,
+        None => {
+            return Err(vec![LowerError {
+                span: Span::new(0, 0),
+                kind: LowerErrorKind::Internal("validated entry is missing from the VM table"),
+            }]);
+        }
+    };
+    let source_entry_index = match program.funcs.iter().position(|func| func.name == entry) {
+        Some(index) => index,
+        None => {
+            return Err(vec![LowerError {
+                span: Span::new(0, 0),
+                kind: LowerErrorKind::Internal("validated entry is missing from the IR program"),
+            }]);
+        }
+    };
+
+    let mut state = EmitState {
+        next_tag: 1,
+        tags: Vec::new(),
+        map: Vec::new(),
+    };
+    let mut emitted: Vec<(u16, u16, Vec<Item>)> = Vec::with_capacity(reachable.len() + 1);
+    for (vm_index, &source_index) in reachable.iter().enumerate() {
+        let func = &program.funcs[source_index];
+        let nargs = func.params.len() as u16;
+        let nrets = if func.ret.is_unit() { 0 } else { 1 };
+        let items = match lower_function(program, &name_to_vm, func, vm_index, &mut state) {
+            Ok(items) => items,
+            Err(error) => return Err(vec![error]),
+        };
+        emitted.push((nargs, nrets, items));
+    }
+
+    let wrapper = match lower_wrapper(
+        program,
+        &name_to_vm,
+        &program.funcs[source_entry_index],
+        wrapper_index,
+        source_entry_vm,
+        &mut state,
+    ) {
+        Ok(items) => items,
+        Err(error) => return Err(vec![error]),
+    };
+    emitted.push((
+        program.funcs[source_entry_index].params.len() as u16,
+        0,
+        wrapper,
+    ));
+
+    let mut assembler = asm::Program::new();
+    for (nargs, nrets, items) in &emitted {
+        let func = assembler.func(*nargs, *nrets);
+        replay(items, func);
+    }
+
+    let artifact = match assembler.build(profile, Some(wrapper_index)) {
+        Ok(artifact) => artifact,
+        Err(reason) => {
+            return Err(vec![LowerError {
+                span: Span::new(0, 0),
+                kind: LowerErrorKind::Verification(reason),
+            }]);
+        }
+    };
+    let declared: Vec<u32> = artifact
+        .funcs()
+        .iter()
+        .map(|func| func.declared_max_stack)
+        .collect();
+    let bytes = assembler.assemble_with_declared(&declared);
+
+    let mut source_map = Vec::with_capacity(state.map.len());
+    for (function, local_pc, span) in state.map {
+        let entry_pc = artifact.funcs()[function].entry_pc;
+        let Some(pc) = entry_pc.checked_add(local_pc) else {
+            return Err(vec![LowerError {
+                span,
+                kind: LowerErrorKind::Internal("source-map pc overflow"),
+            }]);
+        };
+        if pc >= artifact.region_end(function) {
+            return Err(vec![LowerError {
+                span,
+                kind: LowerErrorKind::Internal("source-map pc outside its function region"),
+            }]);
+        }
+        source_map.push(SourcePos { function, pc, span });
+    }
+    source_map.sort_by_key(|pos| (pos.function, pos.pc, pos.span.start));
+    source_map.dedup_by(|a, b| a.function == b.function && a.pc == b.pc && a.span == b.span);
+
+    let mut functions = Vec::with_capacity(reachable.len() + 1);
+    for (vm_index, &source_index) in reachable.iter().enumerate() {
+        let func = &program.funcs[source_index];
+        functions.push(LoweredFunction {
+            name: func.name.clone(),
+            vm_index,
+            nargs: func.params.len() as u16,
+            nrets: if func.ret.is_unit() { 0 } else { 1 },
+            span: func.span,
+            is_wrapper: false,
+        });
+    }
+    functions.push(LoweredFunction {
+        name: "<entry>".to_string(),
+        vm_index: wrapper_index,
+        nargs: program.funcs[source_entry_index].params.len() as u16,
+        nrets: 0,
+        span: program.funcs[source_entry_index].span,
+        is_wrapper: true,
+    });
+
+    Ok(Lowered {
+        bytes,
+        artifact,
+        entry: wrapper_index,
+        source_entry: source_entry_vm,
+        functions,
+        rejection_tags: state.tags,
+        source_map,
+    })
+}
+
+fn lower_function(
+    program: &ir::Program,
+    functions: &HashMap<String, usize>,
+    func: &ir::FuncDef,
+    func_index: usize,
+    state: &mut EmitState,
+) -> Result<Vec<Item>, LowerError> {
+    let mut emitter = FuncEmitter::new(program, functions, &func.name, func_index, state);
+    emitter.prologue(&func.params);
+    emitter.record(func.span);
+    let flow = emitter.lower_block(&func.body)?;
+    match flow {
+        Flow::Falls if func.ret.is_unit() => {
+            let epilogue = emitter.epilogue.clone();
+            emitter.jump(&epilogue);
+        }
+        Flow::Falls => emitter.trap(TRAP_MISSING_RETURN),
+        Flow::Diverges => {}
+    }
+    if !func.ret.is_unit() && emitter.returns == 0 {
+        return Err(LowerError {
+            span: func.span,
+            kind: LowerErrorKind::Internal("non-unit function has no reachable return"),
+        });
+    }
+    let epilogue = emitter.epilogue.clone();
+    emitter.label(&epilogue);
+    emitter.op(opcode::RET);
+    Ok(emitter.items)
+}
+
+fn lower_wrapper(
+    program: &ir::Program,
+    functions: &HashMap<String, usize>,
+    entry: &ir::FuncDef,
+    wrapper_index: usize,
+    entry_index: usize,
+    state: &mut EmitState,
+) -> Result<Vec<Item>, LowerError> {
+    let mut emitter = FuncEmitter::new(program, functions, "<entry>", wrapper_index, state);
+    let call_index = u32::try_from(entry_index).map_err(|_| LowerError {
+        span: entry.span,
+        kind: LowerErrorKind::Internal("function table index exceeds u32"),
+    })?;
+    emitter.record(entry.span);
+    emitter.call(call_index);
+    let ok = emitter.fresh();
+    emitter.jumpi(&ok);
+    emitter.revert_with_returndata();
+    emitter.label(&ok);
+    if entry.ret.is_unit() {
+        emitter.op(opcode::STOP);
+    } else {
+        emitter.push_u64(0);
+        emitter.op(opcode::MSTORE);
+        emitter.push_u64(32);
+        emitter.push_u64(0);
+        emitter.op(opcode::RETURN);
+    }
+    Ok(emitter.items)
+}
+
+fn replay(items: &[Item], func: &mut asm::FuncAsm) {
+    for item in items {
+        match item {
+            Item::Op(op) => {
+                func.op(*op);
+            }
+            Item::Push(bytes) => {
+                func.push_bytes(bytes);
+            }
+            Item::Jump(label) => {
+                func.jump(label);
+            }
+            Item::JumpI(label) => {
+                func.jumpi(label);
+            }
+            Item::Call(index) => {
+                func.call(*index);
+            }
+            Item::Trap(reason) => {
+                func.trap(*reason);
+            }
+            Item::Label(name) => {
+                func.label(name);
+            }
+        }
+    }
+}
+
+#[derive(Debug)]
+enum Item {
+    Op(u8),
+    Push(Vec<u8>),
+    Jump(String),
+    JumpI(String),
+    Call(u32),
+    Trap(u8),
+    Label(String),
+}
+
+impl Item {
+    fn encoded_len(&self) -> u32 {
+        match self {
+            Item::Op(_) | Item::Label(_) => 1,
+            Item::Push(bytes) => 1 + bytes.len() as u32,
+            Item::Jump(_) | Item::JumpI(_) | Item::Call(_) => 5,
+            Item::Trap(_) => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Flow {
+    Falls,
+    Diverges,
+}
+
+struct EmitState {
+    next_tag: u64,
+    tags: Vec<RejectTag>,
+    map: Vec<(usize, u32, Span)>,
+}
+
+struct FuncEmitter<'a> {
+    program: &'a ir::Program,
+    functions: &'a HashMap<String, usize>,
+    func_name: String,
+    func_index: usize,
+    items: Vec<Item>,
+    len: u32,
+    next_label: u32,
+    scopes: Vec<HashMap<String, u32>>,
+    next_slot: u32,
+    epilogue: String,
+    returns: u32,
+    state: &'a mut EmitState,
+}
+
+impl<'a> FuncEmitter<'a> {
+    fn new(
+        program: &'a ir::Program,
+        functions: &'a HashMap<String, usize>,
+        func_name: &str,
+        func_index: usize,
+        state: &'a mut EmitState,
+    ) -> Self {
+        Self {
+            program,
+            functions,
+            func_name: func_name.to_string(),
+            func_index,
+            items: Vec::new(),
+            len: 0,
+            next_label: 0,
+            scopes: Vec::new(),
+            next_slot: 0,
+            epilogue: format!(".L{func_index}_ret"),
+            returns: 0,
+            state,
+        }
+    }
+
+    fn prologue(&mut self, params: &[(String, Type)]) {
+        self.push_scope();
+        let mut slots = Vec::with_capacity(params.len());
+        for (name, _) in params {
+            let slot = self.alloc_slot();
+            self.declare(name, slot);
+            slots.push(slot);
+        }
+        for slot in slots.iter().rev() {
+            self.push_u64(u64::from(*slot) * 32);
+            self.op(opcode::MSTORE);
+        }
+    }
+
+    fn lower_block(&mut self, block: &ir::Block) -> Result<Flow, LowerError> {
+        self.push_scope();
+        let mut flow = Flow::Falls;
+        for stmt in &block.stmts {
+            if flow == Flow::Diverges {
+                break;
+            }
+            flow = self.lower_stmt(stmt)?;
+        }
+        self.pop_scope();
+        Ok(flow)
+    }
+
+    fn lower_stmt(&mut self, stmt: &Stmt) -> Result<Flow, LowerError> {
+        self.record(stmt.span());
+        match stmt {
+            Stmt::Let { name, value, .. } => {
+                self.eval_expr(value)?;
+                let slot = self.alloc_slot();
+                self.declare(name, slot);
+                self.store_slot(slot);
+                Ok(Flow::Falls)
+            }
+            Stmt::Assign { place, value, span } => {
+                self.eval_expr(value)?;
+                match place {
+                    Place::Local { name } => {
+                        let Some(slot) = self.lookup(name) else {
+                            return Err(LowerError {
+                                span: *span,
+                                kind: LowerErrorKind::Internal("assignment to an undeclared local"),
+                            });
+                        };
+                        self.store_slot(slot);
+                        Ok(Flow::Falls)
+                    }
+                    _ => Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::UnsupportedPlace("non-local place"),
+                    }),
+                }
+            }
+            Stmt::Call(expr) => {
+                self.eval_expr(expr)?;
+                if !ir::expr_type(expr).is_unit() {
+                    self.op(opcode::POP);
+                }
+                Ok(Flow::Falls)
+            }
+            Stmt::Block(block) => self.lower_block(block),
+            Stmt::If {
+                cond, then, els, ..
+            } => self.lower_if(cond, then, els),
+            Stmt::For {
+                var,
+                ty,
+                start,
+                end,
+                body,
+                ..
+            } => self.lower_for(var, ty, start, end, body),
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.eval_expr(value)?;
+                }
+                let epilogue = self.epilogue.clone();
+                self.jump(&epilogue);
+                self.returns += 1;
+                Ok(Flow::Diverges)
+            }
+            Stmt::Assert { cond, span } => {
+                self.eval_expr(cond)?;
+                let after = self.fresh();
+                self.jumpi(&after);
+                // The only normal-rejection path: REVERT with a unique tag,
+                // never TRAP. The tag lives in a fresh 32-byte memory slot.
+                let tag = self.state.next_tag;
+                self.state.next_tag += 1;
+                self.state.tags.push(RejectTag {
+                    tag,
+                    function: self.func_name.clone(),
+                    span: *span,
+                });
+                self.push_u256(VmU256::from_u64(tag));
+                self.push_u64(0);
+                self.op(opcode::MSTORE);
+                self.push_u64(32);
+                self.push_u64(0);
+                self.op(opcode::REVERT);
+                self.label(&after);
+                Ok(Flow::Falls)
+            }
+        }
+    }
+
+    fn lower_if(
+        &mut self,
+        cond: &Expr,
+        then: &ir::Block,
+        els: &Option<Box<Stmt>>,
+    ) -> Result<Flow, LowerError> {
+        self.eval_expr(cond)?;
+        let then_label = self.fresh();
+        let end_label = self.fresh();
+        self.jumpi(&then_label);
+        let else_flow = match els {
+            Some(stmt) => self.lower_stmt(stmt)?,
+            None => Flow::Falls,
+        };
+        let end_referenced = else_flow == Flow::Falls;
+        if end_referenced {
+            self.jump(&end_label);
+        }
+        self.label(&then_label);
+        let then_flow = self.lower_block(then)?;
+        if end_referenced {
+            self.label(&end_label);
+            Ok(Flow::Falls)
+        } else {
+            Ok(then_flow)
+        }
+    }
+
+    fn lower_for(
+        &mut self,
+        var: &str,
+        ty: &Type,
+        start: &Expr,
+        end: &Expr,
+        body: &ir::Block,
+    ) -> Result<Flow, LowerError> {
+        let head = self.fresh();
+        let done = self.fresh();
+        self.eval_expr(start)?;
+        let counter = self.alloc_slot();
+        self.store_slot(counter);
+        self.eval_expr(end)?;
+        let bound = self.alloc_slot();
+        self.store_slot(bound);
+
+        self.label(&head);
+        // Exit when `counter >= bound`: `LT` computes `counter < bound`.
+        self.load_slot(bound);
+        self.load_slot(counter);
+        self.op(opcode::LT);
+        self.op(opcode::ISZERO);
+        self.jumpi(&done);
+
+        self.push_scope();
+        self.declare(var, counter);
+        let flow = self.lower_block(body)?;
+        self.pop_scope();
+
+        if flow == Flow::Falls {
+            self.load_slot(counter);
+            self.push_u64(1);
+            self.op(opcode::ADD);
+            self.mask(ty);
+            self.store_slot(counter);
+            self.jump(&head);
+        }
+        self.label(&done);
+        Ok(Flow::Falls)
+    }
+
+    fn eval_expr(&mut self, expr: &Expr) -> Result<(), LowerError> {
+        match expr {
+            Expr::Int { value, ty, span } => {
+                let Type::U(bits) = ty else {
+                    return Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::Internal("non-integer literal in the IR"),
+                    });
+                };
+                self.push_u256(VmU256(value.truncate(bits.width()).limbs));
+                Ok(())
+            }
+            Expr::Bool { value, .. } => {
+                self.push_u64(u64::from(*value));
+                Ok(())
+            }
+            Expr::Local { name, span, .. } => {
+                let Some(slot) = self.lookup(name) else {
+                    return Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::Internal("read of an undeclared local"),
+                    });
+                };
+                self.load_slot(slot);
+                Ok(())
+            }
+            Expr::Const { name, ty, span } => {
+                let Some(def) = self.program.const_by_name(name) else {
+                    return Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::UnknownConstant(name.clone()),
+                    });
+                };
+                match (&def.value, ty) {
+                    (ir::ConstValue::Int(value, _), Type::U(bits)) => {
+                        self.push_u256(VmU256(value.truncate(bits.width()).limbs));
+                        Ok(())
+                    }
+                    (ir::ConstValue::Bool(value), Type::Bool) => {
+                        self.push_u64(u64::from(*value));
+                        Ok(())
+                    }
+                    _ => Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::Internal(
+                            "constant value does not match its resolved type",
+                        ),
+                    }),
+                }
+            }
+            Expr::Unary {
+                op, operand, ty, ..
+            } => {
+                self.eval_expr(operand)?;
+                match op {
+                    UnOp::Not => self.op(opcode::ISZERO),
+                    UnOp::BitNot => {
+                        self.op(opcode::NOT);
+                        self.mask(ty);
+                    }
+                }
+                Ok(())
+            }
+            Expr::Binary {
+                op,
+                lhs,
+                rhs,
+                ty,
+                span,
+            } => self.eval_binary(*op, lhs, rhs, ty, *span),
+            Expr::Call {
+                name, args, span, ..
+            } => self.lower_call(name, args, *span),
+            Expr::Cast {
+                value, ty, span, ..
+            } => {
+                self.eval_expr(value)?;
+                if !matches!(ty, Type::U(_)) {
+                    return Err(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::Internal("non-integer cast target in the IR"),
+                    });
+                }
+                self.mask(ty);
+                Ok(())
+            }
+            Expr::Bytes { span, .. } => Err(unsupported(*span, "bytes literal")),
+            Expr::Unit { span } => Err(unsupported(*span, "unit literal")),
+            Expr::Field { span, .. } => Err(unsupported(*span, "field access")),
+            Expr::Index { span, .. } => Err(unsupported(*span, "array or bytes index")),
+            Expr::Len { span, .. } => Err(unsupported(*span, "len")),
+            Expr::Slice { span, .. } => Err(unsupported(*span, "bytes slice")),
+            Expr::StructLit { span, .. } => Err(unsupported(*span, "struct literal")),
+            Expr::ArrayLit { span, .. } => Err(unsupported(*span, "array literal")),
+            Expr::ArrayRepeat { span, .. } => Err(unsupported(*span, "array repeat")),
+        }
+    }
+
+    fn eval_binary(
+        &mut self,
+        op: BinOp,
+        lhs: &Expr,
+        rhs: &Expr,
+        ty: &Type,
+        span: Span,
+    ) -> Result<(), LowerError> {
+        match op {
+            BinOp::And => {
+                let rhs_label = self.fresh();
+                let end_label = self.fresh();
+                self.eval_expr(lhs)?;
+                self.jumpi(&rhs_label);
+                self.push_u64(0);
+                self.jump(&end_label);
+                self.label(&rhs_label);
+                self.eval_expr(rhs)?;
+                self.label(&end_label);
+            }
+            BinOp::Or => {
+                let true_label = self.fresh();
+                let end_label = self.fresh();
+                self.eval_expr(lhs)?;
+                self.jumpi(&true_label);
+                self.eval_expr(rhs)?;
+                self.jump(&end_label);
+                self.label(&true_label);
+                self.push_u64(1);
+                self.label(&end_label);
+            }
+            _ => {
+                // The VM pops the top word as its first operand for arithmetic
+                // and comparisons, so the non-commutative cases swap the
+                // evaluated stack; shifts take the amount on top.
+                self.eval_expr(lhs)?;
+                self.eval_expr(rhs)?;
+                match op {
+                    BinOp::Add => self.op(opcode::ADD),
+                    BinOp::Sub => {
+                        self.op(opcode::SWAP1);
+                        self.op(opcode::SUB);
+                    }
+                    BinOp::Mul => self.op(opcode::MUL),
+                    BinOp::Div => {
+                        self.op(opcode::SWAP1);
+                        self.op(opcode::DIV);
+                    }
+                    BinOp::Rem => {
+                        self.op(opcode::SWAP1);
+                        self.op(opcode::MOD);
+                    }
+                    BinOp::Shl => self.op(opcode::SHL),
+                    BinOp::Shr => self.op(opcode::SHR),
+                    BinOp::BitAnd => self.op(opcode::AND),
+                    BinOp::BitOr => self.op(opcode::OR),
+                    BinOp::BitXor => self.op(opcode::XOR),
+                    BinOp::Eq => self.op(opcode::EQ),
+                    BinOp::Ne => {
+                        self.op(opcode::EQ);
+                        self.op(opcode::ISZERO);
+                    }
+                    BinOp::Lt => {
+                        self.op(opcode::SWAP1);
+                        self.op(opcode::LT);
+                    }
+                    BinOp::Le => {
+                        self.op(opcode::LT);
+                        self.op(opcode::ISZERO);
+                    }
+                    BinOp::Gt => {
+                        self.op(opcode::SWAP1);
+                        self.op(opcode::GT);
+                    }
+                    BinOp::Ge => {
+                        self.op(opcode::GT);
+                        self.op(opcode::ISZERO);
+                    }
+                    BinOp::And | BinOp::Or => {
+                        return Err(LowerError {
+                            span,
+                            kind: LowerErrorKind::Internal(
+                                "boolean operator reached numeric lowering",
+                            ),
+                        });
+                    }
+                }
+                self.mask(ty);
+            }
+        }
+        Ok(())
+    }
+
+    fn lower_call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<(), LowerError> {
+        for arg in args {
+            self.eval_expr(arg)?;
+        }
+        let Some(&index) = self.functions.get(name) else {
+            return Err(LowerError {
+                span,
+                kind: LowerErrorKind::UnknownFunction(name.to_string()),
+            });
+        };
+        let index = u32::try_from(index).map_err(|_| LowerError {
+            span,
+            kind: LowerErrorKind::Internal("function table index exceeds u32"),
+        })?;
+        self.record(span);
+        self.call(index);
+        let ok = self.fresh();
+        self.jumpi(&ok);
+        self.revert_with_returndata();
+        self.label(&ok);
+        Ok(())
+    }
+
+    fn revert_with_returndata(&mut self) {
+        // Re-raise the callee's rejection bytes unchanged; a sticky trap never
+        // reaches this path.
+        self.op(opcode::RETURNDATASIZE);
+        self.push_u64(0);
+        self.push_u64(0);
+        self.op(opcode::RETURNDATACOPY);
+        self.op(opcode::RETURNDATASIZE);
+        self.push_u64(0);
+        self.op(opcode::REVERT);
+    }
+
+    fn mask(&mut self, ty: &Type) {
+        if let Type::U(bits) = ty {
+            let width = bits.width();
+            if width < 256 {
+                self.push_u256(VmU256::MAX.shift_right(256 - width));
+                self.op(opcode::AND);
+            }
+        }
+    }
+
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn declare(&mut self, name: &str, slot: u32) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), slot);
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<u32> {
+        self.scopes
+            .iter()
+            .rev()
+            .find_map(|scope| scope.get(name).copied())
+    }
+
+    fn alloc_slot(&mut self) -> u32 {
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
+    }
+
+    fn load_slot(&mut self, slot: u32) {
+        self.push_u64(u64::from(slot) * 32);
+        self.op(opcode::MLOAD);
+    }
+
+    fn store_slot(&mut self, slot: u32) {
+        self.push_u64(u64::from(slot) * 32);
+        self.op(opcode::MSTORE);
+    }
+
+    fn record(&mut self, span: Span) {
+        self.state.map.push((self.func_index, self.len, span));
+    }
+
+    fn fresh(&mut self) -> String {
+        let label = format!(".L{}_{}", self.func_index, self.next_label);
+        self.next_label += 1;
+        label
+    }
+
+    fn op(&mut self, op: u8) {
+        self.emit(Item::Op(op));
+    }
+
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        assert!(!bytes.is_empty() && bytes.len() <= 32);
+        self.emit(Item::Push(bytes.to_vec()));
+    }
+
+    fn push_u256(&mut self, value: VmU256) {
+        if value.is_zero() {
+            self.op(opcode::PUSH0);
+            return;
+        }
+        let bytes = value.to_be_bytes();
+        let first = bytes.iter().position(|byte| *byte != 0).unwrap();
+        self.push_bytes(&bytes[first..]);
+    }
+
+    fn push_u64(&mut self, value: u64) {
+        self.push_u256(VmU256::from_u64(value));
+    }
+
+    fn label(&mut self, name: &str) {
+        self.emit(Item::Label(name.to_string()));
+    }
+
+    fn jump(&mut self, label: &str) {
+        self.emit(Item::Jump(label.to_string()));
+    }
+
+    fn jumpi(&mut self, label: &str) {
+        self.emit(Item::JumpI(label.to_string()));
+    }
+
+    fn call(&mut self, index: u32) {
+        self.emit(Item::Call(index));
+    }
+
+    fn trap(&mut self, reason: u8) {
+        self.emit(Item::Trap(reason));
+    }
+
+    fn emit(&mut self, item: Item) {
+        self.len += item.encoded_len();
+        self.items.push(item);
+    }
+}
+
+fn unsupported(span: Span, what: &'static str) -> LowerError {
+    LowerError {
+        span,
+        kind: LowerErrorKind::UnsupportedExpression(what),
+    }
+}
