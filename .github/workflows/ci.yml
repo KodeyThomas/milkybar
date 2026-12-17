@@ -57,6 +57,7 @@ jobs:
       - run: cargo test --workspace --release --locked
       - run: shellcheck scripts/*.sh
       - run: scripts/check-examples.sh
+      - run: scripts/check-lang-examples.sh
 
   conformance:
     name: conformance vectors and oracles

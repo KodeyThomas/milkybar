@@ -1,0 +1,161 @@
+// Keccak-f[1600] permutation, written in the Milkybar implementation subset.
+//
+// This is the *reference* form (clear, not fast), the shape a user library
+// takes before the compiled-bytecode milestones. State layout: `a[x][y]` with
+// `x` the column and `y` the row, so the flat lane index used by the Keccak
+// specification is `i = x + 5*y`.
+
+// Iota round constants (24 rounds).
+table RC: [u64; 24] = [
+    0x0000000000000001u64, 0x0000000000008082u64, 0x800000000000808Au64, 0x8000000080008000u64,
+    0x000000000000808Bu64, 0x0000000080000001u64, 0x8000000080008081u64, 0x8000000000008009u64,
+    0x000000000000008Au64, 0x0000000000000088u64, 0x0000000080008009u64, 0x000000008000000Au64,
+    0x000000008000808Bu64, 0x800000000000008Bu64, 0x8000000000008089u64, 0x8000000000008003u64,
+    0x8000000000008002u64, 0x8000000000000080u64, 0x000000000000800Au64, 0x800000008000000Au64,
+    0x8000000080008081u64, 0x8000000000008080u64, 0x0000000080000001u64, 0x8000000080008008u64,
+];
+
+// Rho rotation offsets, indexed by `x + 5*y`.
+table RHO: [u32; 25] = [
+    0u32, 1u32, 62u32, 28u32, 27u32,
+    36u32, 44u32, 6u32, 55u32, 20u32,
+    3u32, 10u32, 43u32, 25u32, 39u32,
+    41u32, 45u32, 15u32, 21u32, 8u32,
+    18u32, 2u32, 61u32, 56u32, 14u32,
+];
+
+// 64-bit left rotation written with shifts. `n == 0` is returned first because
+// the subset defines `x >> 64` as 0, not as the wrapped shift a rotate needs.
+fn rot(x: u64, n: u32) -> u64 {
+    if n == 0u32 {
+        return x;
+    }
+    let l = x << (n as u64);
+    let r = x >> ((64u64 - (n as u64)) as u64);
+    return l | r;
+}
+
+fn keccak_f(a: [[u64; 5]; 5]) -> [[u64; 5]; 5] {
+    let mut s = a;
+    let mut c: [u64; 5] = [0u64; 5];
+    let mut d: [u64; 5] = [0u64; 5];
+    let mut b: [[u64; 5]; 5] = [[0u64; 5]; 5];
+    for round in 0..24u64 {
+        // theta
+        for x in 0..5u64 {
+            c[x] = s[x][0] ^ s[x][1] ^ s[x][2] ^ s[x][3] ^ s[x][4];
+        }
+        for x in 0..5u64 {
+            d[x] = c[(x + 4u64) % 5u64] ^ rot(c[(x + 1u64) % 5u64], 1u32);
+        }
+        for x in 0..5u64 {
+            for y in 0..5u64 {
+                s[x][y] = s[x][y] ^ d[x];
+            }
+        }
+        // rho and pi
+        for x in 0..5u64 {
+            for y in 0..5u64 {
+                b[y][(2u64 * x + 3u64 * y) % 5u64] = rot(s[x][y], RHO[x + 5u64 * y]);
+            }
+        }
+        // chi
+        for x in 0..5u64 {
+            for y in 0..5u64 {
+                s[x][y] = b[x][y] ^ ((~b[(x + 1u64) % 5u64][y]) & b[(x + 2u64) % 5u64][y]);
+            }
+        }
+        // iota
+        s[0][0] = s[0][0] ^ RC[round];
+    }
+    return s;
+}
+
+// Published Keccak-f[1600] output for the all-zero state (FIPS 202 test data).
+test "keccak-f[1600] zero state" {
+    let zero: [[u64; 5]; 5] = [[0u64; 5]; 5];
+    let out = keccak_f(zero);
+    assert(out[0][0] == 0xF1258F7940E1DDE7u64);
+    assert(out[0][1] == 0xFF97A42D7F8E6FD4u64);
+    assert(out[0][2] == 0xEB5AA93F2317D635u64);
+    assert(out[0][3] == 0x05E5635A21D9AE61u64);
+    assert(out[0][4] == 0x940C7922AE3A2614u64);
+    assert(out[1][0] == 0x84D5CCF933C0478Au64);
+    assert(out[1][1] == 0x90FEE5A0A44647C4u64);
+    assert(out[1][2] == 0xA9A6E6260D712103u64);
+    assert(out[1][3] == 0x64BEFEF28CC970F2u64);
+    assert(out[1][4] == 0x1841F924A2C509E4u64);
+    assert(out[2][0] == 0xD598261EA65AA9EEu64);
+    assert(out[2][1] == 0x8C5BDA0CD6192E76u64);
+    assert(out[2][2] == 0x81A57C16DBCF555Fu64);
+    assert(out[2][3] == 0x613670957BC46611u64);
+    assert(out[2][4] == 0x16F53526E70465C2u64);
+    assert(out[3][0] == 0xBD1547306F80494Du64);
+    assert(out[3][1] == 0xAD30A6F71B19059Cu64);
+    assert(out[3][2] == 0x43B831CD0347C826u64);
+    assert(out[3][3] == 0xB87C5A554FD00ECBu64);
+    assert(out[3][4] == 0x75F644E97F30A13Bu64);
+    assert(out[4][0] == 0x8B284E056253D057u64);
+    assert(out[4][1] == 0x30935AB7D08FFC64u64);
+    assert(out[4][2] == 0x01F22F1A11A5569Fu64);
+    assert(out[4][3] == 0x8C3EE88A1CCF32C8u64);
+    assert(out[4][4] == 0xEAF1FF7B5CECA249u64);
+}
+
+// A second, non-zero state: every lane distinct, so a permutation that
+// silently drops the theta/chi/pi steps cannot pass both vectors.
+test "keccak-f[1600] pattern state" {
+    let mut a: [[u64; 5]; 5] = [[0u64; 5]; 5];
+    a[0][0] = 0x0123456789ABCDEFu64;
+    a[0][1] = 0x06D3A06D3A06D39Au64;
+    a[0][2] = 0x0C83FB72EA61D945u64;
+    a[0][3] = 0x123456789ABCDEF0u64;
+    a[0][4] = 0x17E4B17E4B17E49Bu64;
+    a[1][0] = 0x02468ACF13579BDEu64;
+    a[1][1] = 0x07F6E5D4C3B2A189u64;
+    a[1][2] = 0x0DA740DA740DA734u64;
+    a[1][3] = 0x13579BE02468ACDFu64;
+    a[1][4] = 0x1907F6E5D4C3B28Au64;
+    a[2][0] = 0x0369D0369D0369CDu64;
+    a[2][1] = 0x091A2B3C4D5E6F78u64;
+    a[2][2] = 0x0ECA8641FDB97523u64;
+    a[2][3] = 0x147AE147AE147ACEu64;
+    a[2][4] = 0x1A2B3C4D5E6F8079u64;
+    a[3][0] = 0x048D159E26AF37BCu64;
+    a[3][1] = 0x0A3D70A3D70A3D67u64;
+    a[3][2] = 0x0FEDCBA987654312u64;
+    a[3][3] = 0x159E26AF37C048BDu64;
+    a[3][4] = 0x1B4E81B4E81B4E68u64;
+    a[4][0] = 0x05B05B05B05B05ABu64;
+    a[4][1] = 0x0B60B60B60B60B56u64;
+    a[4][2] = 0x1111111111111101u64;
+    a[4][3] = 0x16C16C16C16C16ACu64;
+    a[4][4] = 0x1C71C71C71C71C57u64;
+
+    let out = keccak_f(a);
+    assert(out[0][0] == 0x417587A73FF14736u64);
+    assert(out[0][1] == 0x472C635570B62583u64);
+    assert(out[0][2] == 0x924C9EF2011FF0BCu64);
+    assert(out[0][3] == 0x62A75A1066987052u64);
+    assert(out[0][4] == 0x1B27912AF146FC4Au64);
+    assert(out[1][0] == 0x873BBA4514A8A528u64);
+    assert(out[1][1] == 0xE2D65383463F6F17u64);
+    assert(out[1][2] == 0x0DF1614C89E62A0Du64);
+    assert(out[1][3] == 0xBB6FFC6B1724AC28u64);
+    assert(out[1][4] == 0xC55C3E7DE26F2FECu64);
+    assert(out[2][0] == 0x05A18DBC335777ECu64);
+    assert(out[2][1] == 0x60BAA6F9379C7BA9u64);
+    assert(out[2][2] == 0xC149908C2F31B8B7u64);
+    assert(out[2][3] == 0xD67DD7B4B493A612u64);
+    assert(out[2][4] == 0x704808FC5A6582DDu64);
+    assert(out[3][0] == 0xA41CC61DDF026A5Bu64);
+    assert(out[3][1] == 0xA2C422CB35DDC877u64);
+    assert(out[3][2] == 0xE4D870B996ED8882u64);
+    assert(out[3][3] == 0x9E15E34A81636C19u64);
+    assert(out[3][4] == 0x3788B80BA50A9FDAu64);
+    assert(out[4][0] == 0xB0E172792D3CC4E5u64);
+    assert(out[4][1] == 0x510CE38FEB44910Du64);
+    assert(out[4][2] == 0xBCC0333872CEFEBEu64);
+    assert(out[4][3] == 0xBB0F092AE5A26D76u64);
+    assert(out[4][4] == 0x5E9F70E888A1388Fu64);
+}
