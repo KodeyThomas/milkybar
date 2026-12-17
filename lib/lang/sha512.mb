@@ -1,0 +1,258 @@
+// SHA-512 in the Milkybar implementation subset (lang-subset-1), used by the
+// Ed25519 signature library.
+//
+// Streaming state: `h` (eight 64-bit words), a 128-byte partial block, the
+// buffered byte count, and the total byte count. The padding length field is
+// the 128-bit big-endian bit length; for a u64 byte count it is
+// (total >> 61, total << 3).
+//
+// The subset has no [u8; N] <-> bytes conversion, so Ed25519 feeds the 32-byte
+// prefix/R/public-key pieces through `sha512_update_arr32` rather than
+// concatenating them into a bytes value.
+
+struct Sha512State {
+    h: [u64; 8],
+    buf: [u8; 128],
+    n: u64,
+    total: u64,
+}
+
+const SHA512_IV: [u64; 8] = [
+    0x6A09E667F3BCC908u64, 0xBB67AE8584CAA73Bu64, 0x3C6EF372FE94F82Bu64, 0xA54FF53A5F1D36F1u64,
+    0x510E527FADE682D1u64, 0x9B05688C2B3E6C1Fu64, 0x1F83D9ABFB41BD6Bu64, 0x5BE0CD19137E2179u64,
+];
+
+table SHA512_K: [u64; 80] = [
+    0x428A2F98D728AE22u64, 0x7137449123EF65CDu64, 0xB5C0FBCFEC4D3B2Fu64, 0xE9B5DBA58189DBBCu64,
+    0x3956C25BF348B538u64, 0x59F111F1B605D019u64, 0x923F82A4AF194F9Bu64, 0xAB1C5ED5DA6D8118u64,
+    0xD807AA98A3030242u64, 0x12835B0145706FBEu64, 0x243185BE4EE4B28Cu64, 0x550C7DC3D5FFB4E2u64,
+    0x72BE5D74F27B896Fu64, 0x80DEB1FE3B1696B1u64, 0x9BDC06A725C71235u64, 0xC19BF174CF692694u64,
+    0xE49B69C19EF14AD2u64, 0xEFBE4786384F25E3u64, 0x0FC19DC68B8CD5B5u64, 0x240CA1CC77AC9C65u64,
+    0x2DE92C6F592B0275u64, 0x4A7484AA6EA6E483u64, 0x5CB0A9DCBD41FBD4u64, 0x76F988DA831153B5u64,
+    0x983E5152EE66DFABu64, 0xA831C66D2DB43210u64, 0xB00327C898FB213Fu64, 0xBF597FC7BEEF0EE4u64,
+    0xC6E00BF33DA88FC2u64, 0xD5A79147930AA725u64, 0x06CA6351E003826Fu64, 0x142929670A0E6E70u64,
+    0x27B70A8546D22FFCu64, 0x2E1B21385C26C926u64, 0x4D2C6DFC5AC42AEDu64, 0x53380D139D95B3DFu64,
+    0x650A73548BAF63DEu64, 0x766A0ABB3C77B2A8u64, 0x81C2C92E47EDAEE6u64, 0x92722C851482353Bu64,
+    0xA2BFE8A14CF10364u64, 0xA81A664BBC423001u64, 0xC24B8B70D0F89791u64, 0xC76C51A30654BE30u64,
+    0xD192E819D6EF5218u64, 0xD69906245565A910u64, 0xF40E35855771202Au64, 0x106AA07032BBD1B8u64,
+    0x19A4C116B8D2D0C8u64, 0x1E376C085141AB53u64, 0x2748774CDF8EEB99u64, 0x34B0BCB5E19B48A8u64,
+    0x391C0CB3C5C95A63u64, 0x4ED8AA4AE3418ACBu64, 0x5B9CCA4F7763E373u64, 0x682E6FF3D6B2B8A3u64,
+    0x748F82EE5DEFB2FCu64, 0x78A5636F43172F60u64, 0x84C87814A1F0AB72u64, 0x8CC702081A6439ECu64,
+    0x90BEFFFA23631E28u64, 0xA4506CEBDE82BDE9u64, 0xBEF9A3F7B2C67915u64, 0xC67178F2E372532Bu64,
+    0xCA273ECEEA26619Cu64, 0xD186B8C721C0C207u64, 0xEADA7DD6CDE0EB1Eu64, 0xF57D4F7FEE6ED178u64,
+    0x06F067AA72176FBAu64, 0x0A637DC5A2C898A6u64, 0x113F9804BEF90DAEu64, 0x1B710B35131C471Bu64,
+    0x28DB77F523047D84u64, 0x32CAAB7B40C72493u64, 0x3C9EBE0A15C9BEBCu64, 0x431D67C49C100D4Cu64,
+    0x4CC5D4BECB3E42B6u64, 0x597F299CFC657E2Au64, 0x5FCB6FAB3AD6FAECu64, 0x6C44198C4A475817u64,
+];
+
+fn sha512_rotr(x: u64, n: u64) -> u64 {
+    if n == 0u64 {
+        return x;
+    }
+    return (x >> n) | (x << (64u64 - n));
+}
+
+fn sha512_compress_words(h: [u64; 8], w: [u64; 16]) -> [u64; 8] {
+    let mut ww: [u64; 80] = [0u64; 80];
+    for i in 0..16u64 {
+        ww[i] = w[i];
+    }
+    for i in 16..80u64 {
+        let x = ww[i - 15u64];
+        let y = ww[i - 2u64];
+        let s0 = sha512_rotr(x, 1u64) ^ sha512_rotr(x, 8u64) ^ (x >> 7u64);
+        let s1 = sha512_rotr(y, 19u64) ^ sha512_rotr(y, 61u64) ^ (y >> 6u64);
+        ww[i] = ww[i - 16u64] + s0 + ww[i - 7u64] + s1;
+    }
+    let mut a = h[0];
+    let mut b = h[1];
+    let mut c = h[2];
+    let mut d = h[3];
+    let mut e = h[4];
+    let mut f = h[5];
+    let mut g = h[6];
+    let mut hh = h[7];
+    for i in 0..80u64 {
+        let big1 = sha512_rotr(e, 14u64) ^ sha512_rotr(e, 18u64) ^ sha512_rotr(e, 41u64);
+        let ch = (e & f) ^ ((~e) & g);
+        let t1 = hh + big1 + ch + SHA512_K[i] + ww[i];
+        let big0 = sha512_rotr(a, 28u64) ^ sha512_rotr(a, 34u64) ^ sha512_rotr(a, 39u64);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let t2 = big0 + maj;
+        hh = g;
+        g = f;
+        f = e;
+        e = d + t1;
+        d = c;
+        c = b;
+        b = a;
+        a = t1 + t2;
+    }
+    return [
+        h[0] + a, h[1] + b, h[2] + c, h[3] + d,
+        h[4] + e, h[5] + f, h[6] + g, h[7] + hh,
+    ];
+}
+
+fn sha512_init() -> Sha512State {
+    return Sha512State { h: SHA512_IV, buf: [0u8; 128], n: 0u64, total: 0u64 };
+}
+
+fn sha512_feed_block(s: Sha512State) -> Sha512State {
+    let mut st = s;
+    let mut w: [u64; 16] = [0u64; 16];
+    for j in 0..16u64 {
+        let o = 8u64 * j;
+        w[j] = ((st.buf[o] as u64) << 56u64)
+            | ((st.buf[o + 1u64] as u64) << 48u64)
+            | ((st.buf[o + 2u64] as u64) << 40u64)
+            | ((st.buf[o + 3u64] as u64) << 32u64)
+            | ((st.buf[o + 4u64] as u64) << 24u64)
+            | ((st.buf[o + 5u64] as u64) << 16u64)
+            | ((st.buf[o + 6u64] as u64) << 8u64)
+            | (st.buf[o + 7u64] as u64);
+    }
+    st.h = sha512_compress_words(st.h, w);
+    st.n = 0u64;
+    return st;
+}
+
+fn sha512_update_byte(s: Sha512State, b: u8) -> Sha512State {
+    let mut st = s;
+    st.buf[st.n] = b;
+    st.n = st.n + 1u64;
+    st.total = st.total + 1u64;
+    if st.n == 128u64 {
+        st = sha512_feed_block(st);
+    }
+    return st;
+}
+
+fn sha512_update_bytes(s: Sha512State, msg: bytes) -> Sha512State {
+    let mut st = s;
+    let n = len(msg);
+    for i in 0..n {
+        st.buf[st.n] = msg[i];
+        st.n = st.n + 1u64;
+        st.total = st.total + 1u64;
+        if st.n == 128u64 {
+            st = sha512_feed_block(st);
+        }
+    }
+    return st;
+}
+
+fn sha512_update_arr32(s: Sha512State, a: [u8; 32]) -> Sha512State {
+    let mut st = s;
+    for i in 0..32u64 {
+        st.buf[st.n] = a[i];
+        st.n = st.n + 1u64;
+        st.total = st.total + 1u64;
+        if st.n == 128u64 {
+            st = sha512_feed_block(st);
+        }
+    }
+    return st;
+}
+
+fn sha512_compress_tail(h: [u64; 8], tail: [u8; 256], off: u64) -> [u64; 8] {
+    let mut w: [u64; 16] = [0u64; 16];
+    for j in 0..16u64 {
+        let o = off + 8u64 * j;
+        w[j] = ((tail[o] as u64) << 56u64)
+            | ((tail[o + 1u64] as u64) << 48u64)
+            | ((tail[o + 2u64] as u64) << 40u64)
+            | ((tail[o + 3u64] as u64) << 32u64)
+            | ((tail[o + 4u64] as u64) << 24u64)
+            | ((tail[o + 5u64] as u64) << 16u64)
+            | ((tail[o + 6u64] as u64) << 8u64)
+            | (tail[o + 7u64] as u64);
+    }
+    return sha512_compress_words(h, w);
+}
+
+fn sha512_out(h: [u64; 8]) -> [u8; 64] {
+    let mut out: [u8; 64] = [0u8; 64];
+    for j in 0..8u64 {
+        let v = h[j];
+        for k in 0..8u64 {
+            out[8u64 * j + k] = ((v >> (8u64 * (7u64 - k))) & 0xFFu64) as u8;
+        }
+    }
+    return out;
+}
+
+// Pad and append the 128-bit big-endian bit length. n < 128 holds when called.
+fn sha512_final(s: Sha512State) -> [u8; 64] {
+    let mut tail: [u8; 256] = [0u8; 256];
+    for i in 0..s.n {
+        tail[i] = s.buf[i];
+    }
+    tail[s.n] = 0x80u8;
+    let two = s.n >= 112u64;
+    let mut base = 112u64;
+    if two {
+        base = 240u64;
+    }
+    let hi = s.total >> 61u64;
+    let lo = s.total << 3u64;
+    for i in 0..8u64 {
+        tail[base + i] = ((hi >> (8u64 * (7u64 - i))) & 0xFFu64) as u8;
+        tail[base + 8u64 + i] = ((lo >> (8u64 * (7u64 - i))) & 0xFFu64) as u8;
+    }
+    let mut h = sha512_compress_tail(s.h, tail, 0u64);
+    if two {
+        h = sha512_compress_tail(h, tail, 128u64);
+    }
+    return sha512_out(h);
+}
+
+fn sha512_msg(msg: bytes) -> [u8; 64] {
+    let mut s = sha512_init();
+    s = sha512_update_bytes(s, msg);
+    return sha512_final(s);
+}
+
+fn sha512_eq64(a: [u8; 64], b: bytes) -> bool {
+    if len(b) != 64u64 {
+        return false;
+    }
+    let mut ok = true;
+    for i in 0..64u64 {
+        if a[i] != b[i] {
+            ok = false;
+        }
+    }
+    return ok;
+}
+
+// ---- self-tests --------------------------------------------------------------
+
+test "sha512: FIPS 180-4 examples" {
+    assert(sha512_eq64(sha512_msg(b""), b"\xcf\x83\xe1\x35\x7e\xef\xb8\xbd\xf1\x54\x28\x50\xd6\x6d\x80\x07\xd6\x20\xe4\x05\x0b\x57\x15\xdc\x83\xf4\xa9\x21\xd3\x6c\xe9\xce\x47\xd0\xd1\x3c\x5d\x85\xf2\xb0\xff\x83\x18\xd2\x87\x7e\xec\x2f\x63\xb9\x31\xbd\x47\x41\x7a\x81\xa5\x38\x32\x7a\xf9\x27\xda\x3e"));
+    assert(sha512_eq64(sha512_msg(b"abc"), b"\xdd\xaf\x35\xa1\x93\x61\x7a\xba\xcc\x41\x73\x49\xae\x20\x41\x31\x12\xe6\xfa\x4e\x89\xa9\x7e\xa2\x0a\x9e\xee\xe6\x4b\x55\xd3\x9a\x21\x92\x99\x2a\x27\x4f\xc1\xa8\x36\xba\x3c\x23\xa3\xfe\xeb\xbd\x45\x4d\x44\x23\x64\x3c\xe8\x0e\x2a\x9a\xc9\x4f\xa5\x4c\xa4\x9f"));
+    assert(sha512_eq64(sha512_msg(b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"), b"\x8e\x95\x9b\x75\xda\xe3\x13\xda\x8c\xf4\xf7\x28\x14\xfc\x14\x3f\x8f\x77\x79\xc6\xeb\x9f\x7f\xa1\x72\x99\xae\xad\xb6\x88\x90\x18\x50\x1d\x28\x9e\x49\x00\xf7\xe4\x33\x1b\x99\xde\xc4\xb5\x43\x3a\xc7\xd3\x29\xee\xb6\xdd\x26\x54\x5e\x96\xe5\x5b\x87\x4b\xe9\x09"));
+}
+
+test "sha512: padding boundaries" {
+    assert(sha512_eq64(sha512_msg(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), b"\xfa\x91\x21\xc7\xb3\x2b\x9e\x01\x73\x3d\x03\x4c\xfc\x78\xcb\xf6\x7f\x92\x6c\x7e\xd8\x3e\x82\x20\x0e\xf8\x68\x18\x19\x69\x21\x76\x0b\x4b\xef\xf4\x84\x04\xdf\x81\x1b\x95\x38\x28\x27\x44\x61\x67\x3c\x68\xd0\x4e\x29\x7b\x0e\xb7\xb2\xb4\xd6\x0f\xc6\xb5\x66\xa2"));
+    assert(sha512_eq64(sha512_msg(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"), b"\xc0\x1d\x08\x0e\xfd\x49\x27\x76\xa1\xc4\x3b\xd2\x3d\xd9\x9d\x0a\x2e\x62\x6d\x48\x1e\x16\x78\x2e\x75\xd5\x4c\x25\x03\xb5\xdc\x32\xbd\x05\xf0\xf1\xba\x33\xe5\x68\xb8\x8f\xd2\xd9\x70\x92\x9b\x71\x9e\xcb\xb1\x52\xf5\x8f\x13\x0a\x40\x7c\x88\x30\x60\x4b\x70\xca"));
+}
+
+test "sha512: streaming pieces match one-shot" {
+    let mut s = sha512_init();
+    s = sha512_update_byte(s, 0x61u8);
+    s = sha512_update_byte(s, 0x62u8);
+    s = sha512_update_byte(s, 0x63u8);
+    assert(sha512_final(s) == sha512_msg(b"abc"));
+    let mut t = sha512_init();
+    let a32: [u8; 32] = [0x61u8; 32];
+    t = sha512_update_arr32(t, a32);
+    assert(sha512_eq64(sha512_final(t), b"\x02\x00\x89\xa4\x7c\xb0\x76\x1c\x22\x2c\x32\x3a\xec\x2b\xde\xcd\xaa\x7a\x0d\x0e\xc0\x94\xcd\xa8\xc5\x75\x5b\xa2\x68\x44\x45\x3c\x25\xb3\x7e\x4b\xc9\x8a\xab\x8a\xdc\x55\xc9\xda\x75\xbc\xd8\x3a\xf6\x29\x05\xd6\x2e\x90\x44\xa5\xd6\x4c\xd9\x3d\x93\xb5\x4b\x34"));
+    assert(sha512_final(t) == sha512_msg(b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+    // A 128-byte message exercises a full block inside update_bytes.
+    let mut u = sha512_init();
+    u = sha512_update_bytes(u, b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    assert(sha512_eq64(sha512_final(u), b"\xb7\x3d\x19\x29\xaa\x61\x59\x34\xe6\x1a\x87\x15\x96\xb3\xf3\xb3\x33\x59\xf4\x2b\x81\x75\x60\x2e\x89\xf7\xe0\x6e\x5f\x65\x8a\x24\x36\x67\x80\x7e\xd3\x00\x31\x4b\x95\xca\xcd\xd5\x79\xf3\xe3\x3a\xbd\xfb\xe3\x51\x90\x95\x19\xa8\x46\xd4\x65\xc5\x95\x82\xf3\x21"));
+    assert(sha512_msg(b"abc") != sha512_msg(b"abd"));
+}

@@ -18,6 +18,7 @@ use milkybar_lang::ir::{self, Expr, Place, Stmt};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 
+use crate::abi::{EntryShape, entry_plan};
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{is_scalar, scalar_array_words};
 
@@ -37,6 +38,7 @@ enum ExprPosition {
 enum ValueMode {
     Scalar,
     Aggregate,
+    Bytes,
 }
 
 struct Scopes {
@@ -70,6 +72,7 @@ impl Scopes {
 pub(crate) fn reachable_functions(
     program: &ir::Program,
     entry: &str,
+    shape: &EntryShape,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
     let mut by_name: HashMap<&str, usize> = HashMap::with_capacity(program.funcs.len());
     for (index, func) in program.funcs.iter().enumerate() {
@@ -90,7 +93,19 @@ pub(crate) fn reachable_functions(
             continue;
         }
         let func = &program.funcs[index];
-        check_signature(func, &mut errors);
+        if index == entry_index {
+            if func.params.len() > u16::MAX as usize {
+                errors.push(LowerError {
+                    span: func.span,
+                    kind: LowerErrorKind::TooManyParameters(func.params.len()),
+                });
+            }
+            if let Err(mut plan_errors) = entry_plan(func, shape) {
+                errors.append(&mut plan_errors);
+            }
+        } else {
+            check_signature(func, &mut errors);
+        }
 
         let mut scopes = Scopes::new();
         scopes.push();
@@ -188,6 +203,15 @@ fn check_stmt(
         } => {
             let mode = if scalar_array_words(ty).is_some() {
                 ValueMode::Aggregate
+            } else if *ty == Type::Bytes {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedType {
+                        what: "local type",
+                        ty: ty.clone(),
+                    },
+                });
+                ValueMode::Bytes
             } else {
                 if !is_scalar(ty) {
                     errors.push(LowerError {
@@ -285,8 +309,12 @@ fn check_stmt(
                 };
                 let mode = if is_scalar(ret_ty) {
                     ValueMode::Scalar
-                } else {
+                } else if scalar_array_words(ret_ty).is_some() {
                     ValueMode::Aggregate
+                } else if *ret_ty == Type::Bytes {
+                    ValueMode::Bytes
+                } else {
+                    ValueMode::Scalar
                 };
                 check_expr(program, value, mode, position, calls, errors);
             }
@@ -330,6 +358,13 @@ fn check_place(
                     let ty = scopes.lookup(name).cloned();
                     match ty {
                         Some(Type::Array(elem, _)) if is_scalar(&elem) => Some((*elem).clone()),
+                        Some(Type::Bytes) => {
+                            errors.push(LowerError {
+                                span: index.span(),
+                                kind: LowerErrorKind::UnsupportedPlace("bytes index write"),
+                            });
+                            None
+                        }
                         Some(_) => {
                             errors.push(LowerError {
                                 span: index.span(),
@@ -397,19 +432,23 @@ fn check_expr(
             }
         }
         Expr::Bool { .. } => {}
-        Expr::Bytes { span, .. } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("bytes literal"),
-        }),
+        Expr::Bytes { span, .. } => {
+            if mode != ValueMode::Bytes {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedExpression("bytes literal"),
+                });
+            }
+        }
         Expr::Unit { span } => errors.push(LowerError {
             span: *span,
             kind: LowerErrorKind::UnsupportedExpression("unit literal"),
         }),
         Expr::Local { ty, span, .. } => {
-            let supported = if mode == ValueMode::Scalar {
-                is_scalar(ty)
-            } else {
-                scalar_array_words(ty).is_some()
+            let supported = match mode {
+                ValueMode::Scalar => is_scalar(ty),
+                ValueMode::Aggregate => scalar_array_words(ty).is_some(),
+                ValueMode::Bytes => *ty == Type::Bytes,
             };
             if !supported {
                 errors.push(LowerError {
@@ -555,7 +594,8 @@ fn check_expr(
             ty,
             span,
         } => {
-            if scalar_array_words(&ir::expr_type(base)).is_some() {
+            let base_ty = ir::expr_type(base);
+            if scalar_array_words(&base_ty).is_some() {
                 if !is_scalar(ty) {
                     errors.push(LowerError {
                         span: *span,
@@ -581,6 +621,32 @@ fn check_expr(
                     calls,
                     errors,
                 );
+            } else if base_ty == Type::Bytes {
+                if !is_scalar(ty) {
+                    errors.push(LowerError {
+                        span: *span,
+                        kind: LowerErrorKind::UnsupportedType {
+                            what: "index result type",
+                            ty: ty.clone(),
+                        },
+                    });
+                }
+                check_expr(
+                    program,
+                    base,
+                    ValueMode::Bytes,
+                    ExprPosition::Operand,
+                    calls,
+                    errors,
+                );
+                check_expr(
+                    program,
+                    index,
+                    ValueMode::Scalar,
+                    ExprPosition::Operand,
+                    calls,
+                    errors,
+                );
             } else {
                 errors.push(LowerError {
                     span: *span,
@@ -589,11 +655,21 @@ fn check_expr(
             }
         }
         Expr::Len { target, span } => {
-            if scalar_array_words(&ir::expr_type(target)).is_some() {
+            let target_ty = ir::expr_type(target);
+            if scalar_array_words(&target_ty).is_some() {
                 check_expr(
                     program,
                     target,
                     ValueMode::Aggregate,
+                    ExprPosition::Operand,
+                    calls,
+                    errors,
+                );
+            } else if target_ty == Type::Bytes {
+                check_expr(
+                    program,
+                    target,
+                    ValueMode::Bytes,
                     ExprPosition::Operand,
                     calls,
                     errors,
