@@ -373,10 +373,10 @@ fn run_bench(out_dir: &Path, fast: bool) -> Result<(), String> {
     let w2 = load_suite(include_str!("../../programs/w2.mbt"))?;
     let w3 = load_suite(include_str!("../../programs/w3.mbt"))?;
 
-    let pm1 = limbs32_from_be_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e");
-    let gx = limbs32_from_be_hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-    let gy = limbs32_from_be_hex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
-    let k = limbs32_from_be_hex("00000000000000000000000000000000000000000000000000000000deadbeef");
+    let pm1 = limbs32_from_be_hex(concat!("ffffffffffffffff", "ffffffffffffffff", "ffffffffffffffff", "fffffffefffffc2e"));
+    let gx = limbs32_from_be_hex(concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"));
+    let gy = limbs32_from_be_hex(concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8"));
+    let k = limbs32_from_be_hex(concat!("0000000000000000", "0000000000000000", "0000000000000000", "00000000deadbeef"));
 
     let mut timings: Vec<TimingRow> = Vec::new();
     let mut counters: Vec<CounterRow> = Vec::new();

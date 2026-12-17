@@ -65,11 +65,11 @@ mod workload_tests {
         let src = include_str!("../programs/w1.mbt");
         let prog = load_program(src).expect("parse/check w1");
         let cases: [(&[u8], &str); 5] = [
-            (b"", "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a"),
-            (b"abc", "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"),
-            (&[b'a'; 64], "043d104b5480439c7acff8831ee195183928d9b7f8fcb0c655a086a87923ffee"),
-            (&[b'a'; 135], "8094bb53c44cfb1e67b7c30447f9a1c33696d2463ecc1d9c92538913392843c9"),
-            (&[b'a'; 136], "3fc5559f14db8e453a0a3091edbd2bc25e11528d81c66fa570a4efdcc2695ee1"),
+            (b"", concat!("a7ffc6f8bf1ed766", "51c14756a061d662", "f580ff4de43b49fa", "82d80a4b80f8434a")),
+            (b"abc", concat!("3a985da74fe225b2", "045c172d6bd390bd", "855f086e3e9d525b", "46bfe24511431532")),
+            (&[b'a'; 64], concat!("043d104b5480439c", "7acff8831ee19518", "3928d9b7f8fcb0c6", "55a086a87923ffee")),
+            (&[b'a'; 135], concat!("8094bb53c44cfb1e", "67b7c30447f9a1c3", "3696d2463ecc1d9c", "92538913392843c9")),
+            (&[b'a'; 136], concat!("3fc5559f14db8e45", "3a0a3091edbd2bc2", "5e11528d81c66fa5", "70a4efdcc2695ee1")),
         ];
         let fid = prog.func_id("sha3_256").unwrap();
         for (msg, want_hex) in cases {
@@ -83,36 +83,36 @@ mod workload_tests {
         let fid32 = prog.func_id("sha3_256_32").unwrap();
         let args = vec![Val::A8(vec![0u8; 32])];
         let (out, _) = s1_interp::run::<true>(&prog, fid32, &args, 100_000_000).expect("run");
-        assert_eq!(val_a8_hex(&out), "9e6291970cb44dd94008c79bcaf9d86f18b4b49ba5b2a04781db7199ed3b9e4e");
+        assert_eq!(val_a8_hex(&out), concat!("9e6291970cb44dd9", "4008c79bcaf9d86f", "18b4b49ba5b2a047", "81db7199ed3b9e4e"));
     }
 
     #[test]
     fn w2_field_s1() {
         let src = include_str!("../programs/w2.mbt");
         let prog = load_program(src).expect("parse/check w2");
-        let pm1 = limbs_from_be_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e");
+        let pm1 = limbs_from_be_hex(concat!("ffffffffffffffff", "ffffffffffffffff", "ffffffffffffffff", "fffffffefffffc2e"));
         let fid = prog.func_id("w2_modmul_chain").unwrap();
         let args = vec![pm1.clone(), pm1.clone(), Val::U64(1)];
         let (out, _) = s1_interp::run::<true>(&prog, fid, &args, 100_000_000).expect("modmul");
-        assert_eq!(val_a32_hex(&out), "0000000000000000000000000000000000000000000000000000000000000001");
-        let a = limbs_from_be_hex("0000000000000000000000000000000000000000000000000000000012345678");
-        let b = limbs_from_be_hex("000000000000000000000000000000000000000000000000000000009abcdef0");
+        assert_eq!(val_a32_hex(&out), concat!("0000000000000000", "0000000000000000", "0000000000000000", "0000000000000001"));
+        let a = limbs_from_be_hex(concat!("0000000000000000", "0000000000000000", "0000000000000000", "0000000012345678"));
+        let b = limbs_from_be_hex(concat!("0000000000000000", "0000000000000000", "0000000000000000", "000000009abcdef0"));
         let args = vec![a, b, Val::U64(1)];
         let (out, _) = s1_interp::run::<true>(&prog, fid, &args, 100_000_000).expect("modmul2");
-        assert_eq!(val_a32_hex(&out), "0000000000000000000000000000000000000000000000000b00ea4e242d2080");
+        assert_eq!(val_a32_hex(&out), concat!("0000000000000000", "0000000000000000", "0000000000000000", "0b00ea4e242d2080"));
     }
 
     #[test]
     fn w2_scalarmult_vectors_s1() {
         let src = include_str!("../programs/w2.mbt");
         let prog = load_program(src).expect("parse/check w2");
-        let gx = limbs_from_be_hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-        let gy = limbs_from_be_hex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
+        let gx = limbs_from_be_hex(concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"));
+        let gy = limbs_from_be_hex(concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8"));
         let cases = [
-            ("1", "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798", "483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8"),
-            ("2", "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5", "1ae168fea63dc339a3c58419466ceaeef7f632653266d0e1236431a950cfe52a"),
-            ("3", "f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9", "388f7b0f632de8140fe337e62a37f3566500a99934c2231b6cb9fd7584b8e672"),
-            ("deadbeef", "76d2fdf1302d1fa9556f4df94ec84cefba6d482e54f47c6c2a238c1baa560f0e", "b754ac7e7a3e09c44184cb451a4f5fb557f32053eb015dffebb655b5cfd54d8a"),
+            ("1", concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"), concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8")),
+            ("2", concat!("c6047f9441ed7d6d", "3045406e95c07cd8", "5c778e4b8cef3ca7", "abac09b95c709ee5"), concat!("1ae168fea63dc339", "a3c58419466ceaee", "f7f632653266d0e1", "236431a950cfe52a")),
+            ("3", concat!("f9308a019258c310", "49344f85f89d5229", "b531c845836f99b0", "8601f113bce036f9"), concat!("388f7b0f632de814", "0fe337e62a37f356", "6500a99934c2231b", "6cb9fd7584b8e672")),
+            ("deadbeef", concat!("76d2fdf1302d1fa9", "556f4df94ec84cef", "ba6d482e54f47c6c", "2a238c1baa560f0e"), concat!("b754ac7e7a3e09c4", "4184cb451a4f5fb5", "57f32053eb015dff", "ebb655b5cfd54d8a")),
         ];
         let fid = prog.func_id("w2_scalarmult").unwrap();
         for (k_hex, want_x, want_y) in cases {
@@ -132,7 +132,7 @@ mod workload_tests {
         let fid = prog.func_id("w3_chain").unwrap();
         let args = vec![Val::A8(vec![0u8; 32]), Val::U64(3)];
         let (out, _) = s1_interp::run::<true>(&prog, fid, &args, 1_000_000_000).expect("chain");
-        assert_eq!(val_a8_hex(&out), "eb61fef1a47919434cfbddf1f4d96d492d6469462d636105c7c9c1fcd022da2c");
+        assert_eq!(val_a8_hex(&out), concat!("eb61fef1a4791943", "4cfbddf1f4d96d49", "2d6469462d636105", "c7c9c1fcd022da2c"));
     }
 }
 
@@ -146,11 +146,11 @@ mod native_tests {
         // W1
         let mut buf = [0u8; 136];
         buf[..3].copy_from_slice(b"abc");
-        assert_eq!(hex_str(&native::w1::sha3_256(&buf, 3)), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+        assert_eq!(hex_str(&native::w1::sha3_256(&buf, 3)), concat!("3a985da74fe225b2", "045c172d6bd390bd", "855f086e3e9d525b", "46bfe24511431532"));
         let mut buf = [0u8; 136];
         for b in buf.iter_mut() { *b = b'a'; }
-        assert_eq!(hex_str(&native::w1::sha3_256(&buf, 136)), "3fc5559f14db8e453a0a3091edbd2bc25e11528d81c66fa570a4efdcc2695ee1");
-        assert_eq!(hex_str(&native::w1::sha3_256_32(&[0u8; 32])), "9e6291970cb44dd94008c79bcaf9d86f18b4b49ba5b2a04781db7199ed3b9e4e");
+        assert_eq!(hex_str(&native::w1::sha3_256(&buf, 136)), concat!("3fc5559f14db8e45", "3a0a3091edbd2bc2", "5e11528d81c66fa5", "70a4efdcc2695ee1"));
+        assert_eq!(hex_str(&native::w1::sha3_256_32(&[0u8; 32])), concat!("9e6291970cb44dd9", "4008c79bcaf9d86f", "18b4b49ba5b2a047", "81db7199ed3b9e4e"));
         // W2 modmul
         let mut pm1 = [0u32; 8];
         for i in 0..8 { pm1[i] = u32::MAX; }
@@ -159,15 +159,15 @@ mod native_tests {
         let r = native::w2::w2_modmul_chain(pm1, pm1, 1);
         assert_eq!(r, [1, 0, 0, 0, 0, 0, 0, 0]);
         // W2 scalarmult
-        let gx = limbs_to_u32("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-        let gy = limbs_to_u32("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
-        let k = limbs_to_u32("00000000000000000000000000000000000000000000000000000000deadbeef");
+        let gx = limbs_to_u32(concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"));
+        let gy = limbs_to_u32(concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8"));
+        let k = limbs_to_u32(concat!("0000000000000000", "0000000000000000", "0000000000000000", "00000000deadbeef"));
         let out = native::w2::w2_scalarmult(k, gx, gy);
-        assert_eq!(u32s_to_hex(&out[0..8]), "76d2fdf1302d1fa9556f4df94ec84cefba6d482e54f47c6c2a238c1baa560f0e");
-        assert_eq!(u32s_to_hex(&out[8..16]), "b754ac7e7a3e09c44184cb451a4f5fb557f32053eb015dffebb655b5cfd54d8a");
+        assert_eq!(u32s_to_hex(&out[0..8]), concat!("76d2fdf1302d1fa9", "556f4df94ec84cef", "ba6d482e54f47c6c", "2a238c1baa560f0e"));
+        assert_eq!(u32s_to_hex(&out[8..16]), concat!("b754ac7e7a3e09c4", "4184cb451a4f5fb5", "57f32053eb015dff", "ebb655b5cfd54d8a"));
         // W3
         let out = native::w3::w3_chain([0u8; 32], 3);
-        assert_eq!(hex_str(&out), "eb61fef1a47919434cfbddf1f4d96d492d6469462d636105c7c9c1fcd022da2c");
+        assert_eq!(hex_str(&out), concat!("eb61fef1a4791943", "4cfbddf1f4d96d49", "2d6469462d636105", "c7c9c1fcd022da2c"));
         let _ = Val::Bool(true);
     }
 
@@ -204,7 +204,7 @@ mod s3_tests {
         let mut buf = [0u8; 136];
         buf[..3].copy_from_slice(b"abc");
         let out = lib.call_sha3_256(buf, 3).expect("call");
-        assert_eq!(out.iter().map(|b| format!("{b:02x}")).collect::<String>(), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+        assert_eq!(out.iter().map(|b| format!("{b:02x}")).collect::<String>(), concat!("3a985da74fe225b2", "045c172d6bd390bd", "855f086e3e9d525b", "46bfe24511431532"));
         let n = 5u64;
         let perm = lib.call_w1_perm([0u64; 25], n).expect("perm");
         let native_perm = native::w1::w1_perm([0u64; 25], n);
@@ -215,20 +215,20 @@ mod s3_tests {
         let prog2 = load_program(include_str!("../programs/w2.mbt")).unwrap();
         let (lib2, info2) = s3_transpile::compile_cached(&prog2, 3).expect("compile w2");
         eprintln!("w2 s3: {} bytes src, {} lines, compile {:?}, hit {}, dylib {} bytes", info2.source_bytes, info2.source_lines, info2.compile_time, info2.cache_hit, info2.dylib_size);
-        let gx = limbs_to_u32_local("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-        let gy = limbs_to_u32_local("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
-        let k = limbs_to_u32_local("0000000000000000000000000000000000000000000000000000000000000003");
+        let gx = limbs_to_u32_local(concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"));
+        let gy = limbs_to_u32_local(concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8"));
+        let k = limbs_to_u32_local(concat!("0000000000000000", "0000000000000000", "0000000000000000", "0000000000000003"));
         let out = lib2.call_w2_scalarmult(k, gx, gy).expect("scalarmult");
         let mut hexs = String::new();
         for i in (8..16).rev() { hexs.push_str(&format!("{:08x}", out[i])); }
-        assert_eq!(hexs, "388f7b0f632de8140fe337e62a37f3566500a99934c2231b6cb9fd7584b8e672");
-        let pm1 = limbs_to_u32_local("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e");
+        assert_eq!(hexs, concat!("388f7b0f632de814", "0fe337e62a37f356", "6500a99934c2231b", "6cb9fd7584b8e672"));
+        let pm1 = limbs_to_u32_local(concat!("ffffffffffffffff", "ffffffffffffffff", "ffffffffffffffff", "fffffffefffffc2e"));
         let r = lib2.call_w2_modmul_chain(pm1, pm1, 1).expect("modmul");
         assert_eq!(r, [1, 0, 0, 0, 0, 0, 0, 0]);
         let prog3 = load_program(include_str!("../programs/w3.mbt")).unwrap();
         let (lib3, _) = s3_transpile::compile_cached(&prog3, 3).expect("compile w3");
         let out = lib3.call_w3_chain([0u8; 32], 3).expect("chain");
-        assert_eq!(out.iter().map(|b| format!("{b:02x}")).collect::<String>(), "eb61fef1a47919434cfbddf1f4d96d492d6469462d636105c7c9c1fcd022da2c");
+        assert_eq!(out.iter().map(|b| format!("{b:02x}")).collect::<String>(), concat!("eb61fef1a4791943", "4cfbddf1f4d96d49", "2d6469462d636105", "c7c9c1fcd022da2c"));
         // fuel exhaustion
         let r = lib.call_w1_perm_fuel([0u64; 25], 10, 5);
         assert!(matches!(r, Err(lang::Trap::OutOfFuel)), "got {r:?}");
@@ -267,24 +267,24 @@ mod s2_tests {
         let mut buf = vec![0u8; 136];
         buf[..3].copy_from_slice(b"abc");
         let (out, steps) = run_s2(&prog, "sha3_256", &[Val::A8(buf), Val::U64(3)]);
-        assert_eq!(val_a8_hex(&out), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+        assert_eq!(val_a8_hex(&out), concat!("3a985da74fe225b2", "045c172d6bd390bd", "855f086e3e9d525b", "46bfe24511431532"));
         eprintln!("s2 sha3 steps {steps}");
         let perm = run_s2(&prog, "w1_perm", &[Val::A64(vec![0u64; 25]), Val::U64(2)]);
         assert_eq!(perm.0, Val::A64(native::w1::w1_perm([0u64; 25], 2).to_vec()));
         let prog2 = load_program(include_str!("../programs/w2.mbt")).unwrap();
-        let pm1 = limbs_from_be_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e");
+        let pm1 = limbs_from_be_hex(concat!("ffffffffffffffff", "ffffffffffffffff", "ffffffffffffffff", "fffffffefffffc2e"));
         let (r, steps2) = run_s2(&prog2, "w2_modmul_chain", &[pm1.clone(), pm1.clone(), Val::U64(1)]);
-        assert_eq!(val_a32_hex(&r), "0000000000000000000000000000000000000000000000000000000000000001");
+        assert_eq!(val_a32_hex(&r), concat!("0000000000000000", "0000000000000000", "0000000000000000", "0000000000000001"));
         eprintln!("s2 modmul steps {steps2}");
-        let gx = limbs_from_be_hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-        let gy = limbs_from_be_hex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
-        let k = limbs_from_be_hex("00000000000000000000000000000000000000000000000000000000deadbeef");
+        let gx = limbs_from_be_hex(concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"));
+        let gy = limbs_from_be_hex(concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8"));
+        let k = limbs_from_be_hex(concat!("0000000000000000", "0000000000000000", "0000000000000000", "00000000deadbeef"));
         let (out, _) = run_s2(&prog2, "w2_scalarmult", &[k, gx, gy]);
         let Val::A32(limbs) = out else { panic!() };
-        assert_eq!(u32_array_to_hex(&limbs[8..16]), "b754ac7e7a3e09c44184cb451a4f5fb557f32053eb015dffebb655b5cfd54d8a");
+        assert_eq!(u32_array_to_hex(&limbs[8..16]), concat!("b754ac7e7a3e09c4", "4184cb451a4f5fb5", "57f32053eb015dff", "ebb655b5cfd54d8a"));
         let prog3 = load_program(include_str!("../programs/w3.mbt")).unwrap();
         let (out3, steps3) = run_s2(&prog3, "w3_chain", &[Val::A8(vec![0u8; 32]), Val::U64(3)]);
-        assert_eq!(val_a8_hex(&out3), "eb61fef1a47919434cfbddf1f4d96d492d6469462d636105c7c9c1fcd022da2c");
+        assert_eq!(val_a8_hex(&out3), concat!("eb61fef1a4791943", "4cfbddf1f4d96d49", "2d6469462d636105", "c7c9c1fcd022da2c"));
         eprintln!("s2 chain3 steps {steps3}");
         // fuel exhaustion deterministic
         let cprog = s2_vm::compile(&prog).unwrap();
@@ -319,7 +319,7 @@ mod s2b_tests {
         let fid = m.func_id("sha3_256").unwrap();
         let args = vec![Val::A8(buf), Val::U64(3)];
         let res = run::<true>(&m, fid, &args, 1_000_000_000).expect("run sha3");
-        assert_eq!(val_a8_hex(&res.val), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+        assert_eq!(val_a8_hex(&res.val), concat!("3a985da74fe225b2", "045c172d6bd390bd", "855f086e3e9d525b", "46bfe24511431532"));
         eprintln!("w1 s2b sha3 gas {} steps {}", res.gas_used, res.steps);
         let pfid = m.func_id("w1_perm").unwrap();
         let r = run::<true>(&m, pfid, &[Val::A64(vec![0u64; 25]), Val::U64(1)], 1_000_000_000).unwrap();
@@ -330,20 +330,20 @@ mod s2b_tests {
         let m2 = compile_s2b(&prog2, false).expect("compile w2 s2b");
         validate_module(&m2).expect("validate w2");
         eprintln!("w2 s2b bytecode bytes: {}, mem {}", m2.bytecode_size(), m2.memory_size);
-        let pm1 = limbs_from_be_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e");
+        let pm1 = limbs_from_be_hex(concat!("ffffffffffffffff", "ffffffffffffffff", "ffffffffffffffff", "fffffffefffffc2e"));
         let fid = m2.func_id("w2_modmul_chain").unwrap();
         let r = run::<true>(&m2, fid, &[pm1.clone(), pm1.clone(), Val::U64(1)], 1_000_000_000).unwrap();
-        assert_eq!(val_a32_hex(&r.val), "0000000000000000000000000000000000000000000000000000000000000001");
+        assert_eq!(val_a32_hex(&r.val), concat!("0000000000000000", "0000000000000000", "0000000000000000", "0000000000000001"));
         eprintln!("w2 s2b modmul gas {} steps {}", r.gas_used, r.steps);
-        let gx = limbs_from_be_hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-        let gy = limbs_from_be_hex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
-        let k = limbs_from_be_hex("0000000000000000000000000000000000000000000000000000000000000002");
+        let gx = limbs_from_be_hex(concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"));
+        let gy = limbs_from_be_hex(concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8"));
+        let k = limbs_from_be_hex(concat!("0000000000000000", "0000000000000000", "0000000000000000", "0000000000000002"));
         let fid = m2.func_id("w2_scalarmult").unwrap();
         let t0 = std::time::Instant::now();
         let r = run::<true>(&m2, fid, &[k, gx, gy], 10_000_000_000).unwrap();
         eprintln!("w2 s2b scalarmult gas {} steps {} in {:?}", r.gas_used, r.steps, t0.elapsed());
         let Val::A32(limbs) = r.val else { panic!() };
-        assert_eq!(u32_array_to_hex(&limbs[0..8]), "c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5");
+        assert_eq!(u32_array_to_hex(&limbs[0..8]), concat!("c6047f9441ed7d6d", "3045406e95c07cd8", "5c778e4b8cef3ca7", "abac09b95c709ee5"));
         let _ = Trap::OutOfBounds;
 
         let prog3 = load_program(include_str!("../programs/w3.mbt")).unwrap();
@@ -352,7 +352,7 @@ mod s2b_tests {
         eprintln!("w3 s2b bytecode bytes: {}, mem {}", m3.bytecode_size(), m3.memory_size);
         let fid = m3.func_id("w3_chain").unwrap();
         let r = run::<true>(&m3, fid, &[Val::A8(vec![0u8; 32]), Val::U64(3)], 10_000_000_000).unwrap();
-        assert_eq!(val_a8_hex(&r.val), "eb61fef1a47919434cfbddf1f4d96d492d6469462d636105c7c9c1fcd022da2c");
+        assert_eq!(val_a8_hex(&r.val), concat!("eb61fef1a4791943", "4cfbddf1f4d96d49", "2d6469462d636105", "c7c9c1fcd022da2c"));
         eprintln!("w3 s2b chain3 gas {} steps {}", r.gas_used, r.steps);
     }
 }
@@ -379,33 +379,33 @@ mod s2b_precompile_tests {
         buf[..3].copy_from_slice(b"abc");
         let sfid = m.func_id("sha3_256").unwrap();
         let r = run::<true>(&m, sfid, &[Val::A8(buf), Val::U64(3)], 1_000_000_000).unwrap();
-        assert_eq!(val_a8_hex(&r.val), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532");
+        assert_eq!(val_a8_hex(&r.val), concat!("3a985da74fe225b2", "045c172d6bd390bd", "855f086e3e9d525b", "46bfe24511431532"));
         eprintln!("w1 precompile sha3 abc gas {} steps {}", r.gas_used, r.steps);
 
         let prog2 = load_program(include_str!("../programs/w2.mbt")).unwrap();
         let m2 = compile_s2b(&prog2, true).expect("compile w2 pre");
         validate_module(&m2).expect("validate");
-        let pm1 = limbs_from_be_hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2e");
+        let pm1 = limbs_from_be_hex(concat!("ffffffffffffffff", "ffffffffffffffff", "ffffffffffffffff", "fffffffefffffc2e"));
         let fid = m2.func_id("w2_modmul_chain").unwrap();
         let r = run::<true>(&m2, fid, &[pm1.clone(), pm1.clone(), Val::U64(1)], 1_000_000_000).unwrap();
-        assert_eq!(val_a32_hex(&r.val), "0000000000000000000000000000000000000000000000000000000000000001");
+        assert_eq!(val_a32_hex(&r.val), concat!("0000000000000000", "0000000000000000", "0000000000000000", "0000000000000001"));
         eprintln!("w2 precompile modmul gas {} steps {}", r.gas_used, r.steps);
-        let gx = limbs_from_be_hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
-        let gy = limbs_from_be_hex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
-        let k = limbs_from_be_hex("00000000000000000000000000000000000000000000000000000000deadbeef");
+        let gx = limbs_from_be_hex(concat!("79be667ef9dcbbac", "55a06295ce870b07", "029bfcdb2dce28d9", "59f2815b16f81798"));
+        let gy = limbs_from_be_hex(concat!("483ada7726a3c465", "5da4fbfc0e1108a8", "fd17b448a6855419", "9c47d08ffb10d4b8"));
+        let k = limbs_from_be_hex(concat!("0000000000000000", "0000000000000000", "0000000000000000", "00000000deadbeef"));
         let fid = m2.func_id("w2_scalarmult").unwrap();
         let t0 = std::time::Instant::now();
         let r = run::<true>(&m2, fid, &[k, gx, gy], 10_000_000_000).unwrap();
         eprintln!("w2 precompile scalarmult gas {} steps {} in {:?}", r.gas_used, r.steps, t0.elapsed());
         let Val::A32(limbs) = r.val else { panic!() };
-        assert_eq!(u32_array_to_hex(&limbs[8..16]), "b754ac7e7a3e09c44184cb451a4f5fb557f32053eb015dffebb655b5cfd54d8a");
+        assert_eq!(u32_array_to_hex(&limbs[8..16]), concat!("b754ac7e7a3e09c4", "4184cb451a4f5fb5", "57f32053eb015dff", "ebb655b5cfd54d8a"));
 
         let prog3 = load_program(include_str!("../programs/w3.mbt")).unwrap();
         let m3 = compile_s2b(&prog3, true).expect("compile w3 pre");
         validate_module(&m3).expect("validate");
         let fid = m3.func_id("w3_chain").unwrap();
         let r = run::<true>(&m3, fid, &[Val::A8(vec![0u8; 32]), Val::U64(3)], 10_000_000_000).unwrap();
-        assert_eq!(val_a8_hex(&r.val), "eb61fef1a47919434cfbddf1f4d96d492d6469462d636105c7c9c1fcd022da2c");
+        assert_eq!(val_a8_hex(&r.val), concat!("eb61fef1a4791943", "4cfbddf1f4d96d49", "2d6469462d636105", "c7c9c1fcd022da2c"));
         eprintln!("w3 precompile chain3 gas {} steps {}", r.gas_used, r.steps);
     }
 }
