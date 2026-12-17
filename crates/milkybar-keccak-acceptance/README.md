@@ -29,6 +29,8 @@ cargo test -p milkybar-keccak-acceptance -- --nocapture
 | `compiled_arm_matches_multi_block_rows` | the 8 generated multi-block rows match compiled under the same profile, with the same record |
 | `compiled_tampered_digest_is_reported_as_a_failure_not_a_pass` | flipping one expected digest byte across lengths 0, 1, 135, 136 and 255 yields exactly one `Mismatch` whose `got` is the actual digest, and four `Match` outcomes |
 | `compiled_arm_classifies_a_small_gas_profile_as_unknown` | at gas limit 1000 the empty-message vector is `Unknown` with its reason, not a match, mismatch or rejection |
+| `compiled_reject_is_reported_as_a_failure_not_a_pass` | an assertion-failing source returns a 32-byte `REVERT` tag and is classified `Reject`, counted as a failure and never matched |
+| `compiled_trap_is_reported_as_unknown_not_a_pass_or_mismatch` | an out-of-bounds array read traps sticky `User(2)` and is classified `Unknown`, counted neither as a match nor as a failure |
 
 Measured 2026-12-17, debug build, one machine:
 
@@ -179,9 +181,9 @@ The entry ABI recorded by `milkybar-lower`'s manifest:
    its reason, not a KAT failure; the small-gas test exercises this path.
 
 The loaders and comparators (`load_kat`, `load_multi_block_keccak`,
-`first_mismatch`) do not depend on the execution arm. Both compiled tamper and
-small-profile controls run over the same runner, so a passing compiled arm
-cannot pass vacuously.
+`first_mismatch`) do not depend on the execution arm. The compiled tamper,
+reject, trap and small-profile controls run over the same runner, so a passing
+compiled arm cannot pass vacuously or misclassify a failed or trapped run.
 
 ### Remaining compiled gaps
 

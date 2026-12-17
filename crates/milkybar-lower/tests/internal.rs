@@ -252,3 +252,21 @@ fn keccak_library_keccak_256_lowers_and_matches_interpreter() {
         assert_eq!(digest_of_value(got), expected, "len {len}");
     }
 }
+
+#[test]
+fn internal_signature_over_word_limit_is_rejected() {
+    let source = "fn bad(a: [u8; 65536]) -> u8 { return a[0]; }
+fn entry() -> u8 { return bad([0u8; 65536]); }";
+    let program = compile_ok(source);
+    let errors = match lower_program_with_shape(&program, "entry", &profile(), &EntryShape::new()) {
+        Ok(lowered) => panic!("expected rejection, got {lowered:?}"),
+        Err(errors) => errors,
+    };
+    assert!(errors.iter().any(|error| matches!(
+        error.kind,
+        milkybar_lower::LowerErrorKind::FunctionWordsTooLarge {
+            what: "parameter list",
+            words: 65536
+        }
+    )));
+}

@@ -17,13 +17,15 @@ unchanged and runs through the compiled acceptance arm.
 
 - Parameters and results of `u8`, `u16`, `u32`, `u64`, `u128`, `u256` or
   `bool`; a result may also be `()`.
-- Any function may also take and return flat scalar arrays `[T; N]` and
-  `bytes`, using the internal calling convention described below. Structs,
-  nested arrays, and arrays whose elements are aggregates are rejected.
-- Entry functions may also use `bytes` and fixed byte arrays `[u8; N]` in the
-  manifest ABI (see "Entry ABI and manifest"). `bytes` entry parameters and
-  results need an `EntryShape` with a declared word capacity; `lower_program`
-  uses an empty shape and rejects them with `MissingEntryCapacity`.
+- Non-entry functions may take and return flat scalar arrays `[T; N]` and
+  `bytes`, using the internal calling convention described below. Entry
+  functions use scalars plus the manifest ABI types: `bytes` and fixed byte
+  arrays `[u8; N]` (see "Entry ABI and manifest"); `[u64; 4]` and other
+  non-byte arrays are not entry types. Structs, nested arrays, and arrays whose
+  elements are aggregates are rejected.
+- `bytes` entry parameters and results need an `EntryShape` with a declared
+  word capacity; `lower_program` uses an empty shape and rejects them with
+  `MissingEntryCapacity`.
 - Direct calls between functions (the front end already rejects recursion),
   with scalar, flat scalar-array, `bytes`, or unit results, including
   array-typed and `bytes` call arguments.
@@ -214,6 +216,13 @@ VM change. The per-word-count artifact scheme needs no VM or ISA change and
 leaves the acceptance contract's per-invocation formula intact; it is the
 recorded decision for the Keccak acceptance slice (see `reports/MILK-62.md`).
 
+Only non-entry functions are planned with the internal stack-word convention.
+The source entry's `nargs` and result words come from the entry plan and its
+result conversion, so a fixed byte array entry larger than `u16::MAX` elements
+is valid while its packed word count `ceil(N / 32)` fits `u16::MAX`
+(`EntryWordsTooLarge` guards entry words; `FunctionWordsTooLarge` guards
+internal signature words).
+
 ## Rejections and source map
 
 `assert` lowers to `REVERT` with a unique 32-byte tag, never `TRAP`. The tag
@@ -291,12 +300,15 @@ sticky bounds traps (including their exact source span), callee-local arrays
 and a benign 25-lane traversal against the reference interpreter.
 `tests/internal.rs` differential-checks internal flat scalar-array arguments
 and returns, `bytes` locals and internal `bytes` calls (including value-copy
-selection), flat scalar-array constants, and the unchanged
-`lib/lang/keccak.mb` `keccak_256` at lengths 0..272 against the interpreter.
+selection), flat scalar-array constants, the unchanged `lib/lang/keccak.mb`
+`keccak_256` at lengths 0..272 against the interpreter, and the internal
+`FunctionWordsTooLarge` guard. `tests/abi.rs` covers entry `bytes`/fixed-byte
+arrays, argument/result encoding, manifest layout and rejection-tag reporting,
+capacity traps, `bytes` literal `len`/index traps, missing shapes, and entry
+fixed-byte arrays over `u16::MAX` elements with packed words plus the
+`EntryWordsTooLarge` guard. Unit tests in `abi.rs` and `emit.rs` exercise the
+exact `u16::MAX` stack-word boundary for entry and internal signatures.
 `tests/differential.rs` covers the scalar slice, `tests/rejections.rs` every
-unsupported class and the layout guard, `tests/artifact.rs` determinism,
+unsupported class and the layout guard, and `tests/artifact.rs` determinism,
 function-list/source-map coherence, the wrapper shape and re-verification of
-the exposed bytes, and `tests/abi.rs` entry `bytes`/fixed-byte-array
-parameters and results, argument/result encoding, manifest layout and
-rejection-tag reporting, capacity traps, `bytes` literal `len`/index traps and
-missing shapes.
+the exposed bytes.

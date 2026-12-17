@@ -12,7 +12,7 @@ use milkybar_keccak_acceptance::{
     first_mismatch, head_sha, hex, load_kat, load_multi_block_keccak, run_compiled_vectors,
     run_interpreter, run_vectors_through_tests,
 };
-use milkybar_lang::InterpOptions;
+use milkybar_lang::{InterpOptions, compile};
 use milkybar_vm::Profile;
 
 #[test]
@@ -400,4 +400,75 @@ fn failure_detail(cases: &[HashCase], run: &AcceptanceRun) -> String {
         ));
     }
     lines.join("\n")
+}
+
+fn compile_entry_source(source: &str) -> milkybar_lang::ir::Program {
+    compile(source).unwrap_or_else(|diagnostics| {
+        let rendered: Vec<String> = diagnostics
+            .iter()
+            .map(|diagnostic| diagnostic.render("<test>", source))
+            .collect();
+        panic!("test source does not compile:\n{}", rendered.join("\n"));
+    })
+}
+
+#[test]
+fn compiled_reject_is_reported_as_a_failure_not_a_pass() {
+    let source = r#"
+fn keccak_256(msg: bytes) -> [u8; 32] {
+    assert(1u8 == 0u8);
+    return [0u8; 32];
+}
+"#;
+    let program = compile_entry_source(source);
+    let cases = vec![HashCase {
+        message: Vec::new(),
+        digest: [0u8; 32],
+    }];
+    let run = run_compiled_vectors(&program, &cases, &compiled_profile())
+        .expect("compiled reject case runs");
+    assert_eq!(run.cases.len(), 1);
+    match &run.cases[0].result {
+        CompiledResult::Reject { output } => {
+            assert_eq!(output.len(), 32, "rejection tag should be one word");
+        }
+        other => panic!("expected Reject, got {other:?}"),
+    }
+    assert_eq!(run.matched_count(), 0);
+    assert_eq!(run.failure_count(), 1);
+    assert_eq!(run.unknown_count(), 0);
+    assert!(!run.all_matched());
+}
+
+#[test]
+fn compiled_trap_is_reported_as_unknown_not_a_pass_or_mismatch() {
+    let source = r#"
+fn keccak_256(msg: bytes) -> [u8; 32] {
+    let a = [7u8; 1];
+    let i = len(msg) + 1u64;
+    let x = a[i];
+    return [x; 32];
+}
+"#;
+    let program = compile_entry_source(source);
+    let cases = vec![HashCase {
+        message: Vec::new(),
+        digest: [0u8; 32],
+    }];
+    let run = run_compiled_vectors(&program, &cases, &compiled_profile())
+        .expect("compiled trap case runs");
+    assert_eq!(run.cases.len(), 1);
+    match &run.cases[0].result {
+        CompiledResult::Unknown { reason } => {
+            assert!(
+                reason.starts_with("Trap User(2)"),
+                "unexpected reason: {reason}"
+            );
+        }
+        other => panic!("expected Unknown from a sticky trap, got {other:?}"),
+    }
+    assert_eq!(run.matched_count(), 0);
+    assert_eq!(run.failure_count(), 0);
+    assert_eq!(run.unknown_count(), 1);
+    assert!(!run.all_matched());
 }

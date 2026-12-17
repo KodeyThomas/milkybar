@@ -876,3 +876,42 @@ fn entry(msg: bytes) -> u64 {
             )
     }));
 }
+
+#[test]
+fn entry_fixed_byte_arrays_over_65535_elements_use_packed_words() {
+    let source = "fn f(a: [u8; 70000]) -> u8 { return a[0]; }";
+    let program = compile_ok(source);
+    let lowered = lower_ok(&program, "f", &EntryShape::new());
+    assert_eq!(lowered.manifest.nargs, 2188);
+    assert_eq!(
+        lowered.manifest.args[0].layout,
+        ArgLayout::FixedBytes {
+            len: 70000,
+            packed_words: 2188,
+        }
+    );
+    let source_fn = lowered.function("f").expect("source entry");
+    assert_eq!((source_fn.nargs, source_fn.nrets), (2188, 1));
+    assert_eq!(
+        lowered.manifest.result.layout,
+        ResultLayout::Scalar {
+            ty: Type::U(milkybar_lang::Bits::B8)
+        }
+    );
+}
+
+#[test]
+fn entry_fixed_byte_array_over_packed_word_limit_is_rejected() {
+    let max_len = u64::from(u16::MAX) * 32;
+    let source = format!("fn f(a: [u8; {}]) -> u8 {{ return a[0]; }}", max_len + 1);
+    let program = compile_ok(&source);
+    let errors = match lower_program(&program, "f", &profile()) {
+        Ok(lowered) => panic!("expected rejection, got {lowered:?}"),
+        Err(errors) => errors,
+    };
+    assert!(errors.iter().any(|error| matches!(
+        error.kind,
+        LowerErrorKind::EntryWordsTooLarge { what: "parameter", words }
+            if words == u64::from(u16::MAX) + 1
+    )));
+}

@@ -10,12 +10,12 @@
 //! # Supported slice
 //!
 //! - Function parameters and results of `u8..u256` or `bool` (a result may
-//!   also be `()`), with direct calls between functions. Any function may also
-//!   use flat scalar arrays `[T; N]` and `bytes`, passed as flat words on the
-//!   stack with value-copy semantics. Structs and nested aggregates are
-//!   rejected.
-//! - Entry parameters and results may also be `bytes` or fixed byte arrays
-//!   `[u8; N]` under the manifest ABI.
+//!   also be `()`), with direct calls between functions. Non-entry functions
+//!   may also use flat scalar arrays `[T; N]` and `bytes`, passed as flat words
+//!   on the stack with value-copy semantics. Entry functions use scalars plus
+//!   the manifest ABI types `bytes` and fixed byte arrays `[u8; N]`; other
+//!   array types such as `[u64; 4]` are not entry types. Structs and nested
+//!   aggregates are rejected.
 //! - Scalar and `bytes` locals (including `let mut` and shadowing), assignment
 //!   to a local, `return`, `assert`, `if`/`else`, nested blocks, and bounded
 //!   `for` loops.

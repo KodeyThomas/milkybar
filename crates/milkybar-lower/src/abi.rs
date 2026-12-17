@@ -780,3 +780,44 @@ pub(crate) fn entry_plan(
         result,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use milkybar_lang::compile;
+
+    #[test]
+    fn entry_fixed_bytes_word_limit_boundary() {
+        let max_len = u64::from(u16::MAX) * 32;
+        let at_source = format!("fn f(a: [u8; {max_len}]) -> u8 {{ return a[0]; }}");
+        let at_program = compile(&at_source).expect("boundary entry compiles");
+        let at_func = at_program
+            .funcs
+            .iter()
+            .find(|func| func.name == "f")
+            .expect("entry function");
+        let plan = entry_plan(at_func, &EntryShape::new())
+            .expect("u16::MAX packed entry words are within the limit");
+        assert_eq!(plan.nargs, u16::MAX);
+        assert!(matches!(
+            plan.params[0].layout,
+            ArgLayout::FixedBytes { packed_words, .. } if packed_words == u64::from(u16::MAX)
+        ));
+
+        let over_len = max_len + 1;
+        let over_source = format!("fn f(a: [u8; {over_len}]) -> u8 {{ return a[0]; }}");
+        let over_program = compile(&over_source).expect("over-boundary entry compiles");
+        let over_func = over_program
+            .funcs
+            .iter()
+            .find(|func| func.name == "f")
+            .expect("entry function");
+        let errors = entry_plan(over_func, &EntryShape::new())
+            .expect_err("u16::MAX + 1 packed entry words must be rejected");
+        assert!(errors.iter().any(|error| matches!(
+            error.kind,
+            LowerErrorKind::EntryWordsTooLarge { what: "parameter", words }
+                if words == u64::from(u16::MAX) + 1
+        )));
+    }
+}

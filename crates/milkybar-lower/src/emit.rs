@@ -297,7 +297,7 @@ fn walk_expr_bytes(expr: &Expr, max: &mut u64) {
 struct LowerContext<'a> {
     program: &'a ir::Program,
     functions: &'a HashMap<String, usize>,
-    signatures: &'a [FunctionSig],
+    signatures: &'a [Option<FunctionSig>],
     bytes_capacity: u64,
 }
 
@@ -335,10 +335,16 @@ pub(crate) fn lower(
     let entry_func = &program.funcs[source_entry_index];
     let plan = abi::entry_plan(entry_func, shape)?;
     let bytes_capacity = internal_bytes_capacity(program, reachable, &plan);
-    let mut signatures = Vec::with_capacity(reachable.len());
+    let mut signatures: Vec<Option<FunctionSig>> = Vec::with_capacity(reachable.len());
     for &source_index in reachable {
-        let func = &program.funcs[source_index];
-        signatures.push(FunctionSig::internal(func, bytes_capacity).map_err(|error| vec![error])?);
+        if source_index == source_entry_index {
+            signatures.push(None);
+        } else {
+            let func = &program.funcs[source_index];
+            signatures.push(Some(
+                FunctionSig::internal(func, bytes_capacity).map_err(|error| vec![error])?,
+            ));
+        }
     }
 
     let ctx = LowerContext {
@@ -360,7 +366,10 @@ pub(crate) fn lower(
             let ret = RetConv::entry_ret(&plan.result);
             (plan.nargs, ret.nrets() as u16)
         } else {
-            (signatures[vm_index].nargs, signatures[vm_index].nrets)
+            let sig = signatures[vm_index]
+                .as_ref()
+                .expect("non-entry function has an internal signature");
+            (sig.nargs, sig.nrets)
         };
         let items = if is_entry {
             lower_entry_function(&ctx, func, vm_index, &mut state, &plan)
@@ -437,7 +446,10 @@ pub(crate) fn lower(
             let ret = RetConv::entry_ret(&plan.result);
             (plan.nargs, ret.nrets() as u16)
         } else {
-            (signatures[vm_index].nargs, signatures[vm_index].nrets)
+            let sig = signatures[vm_index]
+                .as_ref()
+                .expect("non-entry function has an internal signature");
+            (sig.nargs, sig.nrets)
         };
         functions.push(LoweredFunction {
             name: func.name.clone(),
@@ -483,6 +495,10 @@ fn lower_function(
     func_index: usize,
     state: &mut EmitState,
 ) -> Result<Vec<Item>, LowerError> {
+    let sig = ctx.signatures[func_index]
+        .as_ref()
+        .expect("non-entry function has an internal signature")
+        .clone();
     let mut emitter = FuncEmitter::new(
         ctx.program,
         ctx.functions,
@@ -492,8 +508,8 @@ fn lower_function(
         func_index,
         state,
     );
-    emitter.ret = ctx.signatures[func_index].ret.clone();
-    emitter.function_prologue(&ctx.signatures[func_index].params, func.span)?;
+    emitter.ret = sig.ret;
+    emitter.function_prologue(&sig.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
     match flow {
@@ -690,7 +706,7 @@ struct Binding {
 struct FuncEmitter<'a> {
     program: Option<&'a ir::Program>,
     functions: &'a HashMap<String, usize>,
-    signatures: &'a [FunctionSig],
+    signatures: &'a [Option<FunctionSig>],
     bytes_capacity: u64,
     func_name: String,
     func_index: usize,
@@ -710,7 +726,7 @@ impl<'a> FuncEmitter<'a> {
     fn new(
         program: &'a ir::Program,
         functions: &'a HashMap<String, usize>,
-        signatures: &'a [FunctionSig],
+        signatures: &'a [Option<FunctionSig>],
         bytes_capacity: u64,
         func_name: &str,
         func_index: usize,
@@ -730,7 +746,7 @@ impl<'a> FuncEmitter<'a> {
 
     fn new_without_program(
         functions: &'a HashMap<String, usize>,
-        signatures: &'a [FunctionSig],
+        signatures: &'a [Option<FunctionSig>],
         bytes_capacity: u64,
         func_name: &str,
         func_index: usize,
@@ -1563,7 +1579,12 @@ impl<'a> FuncEmitter<'a> {
                 kind: LowerErrorKind::UnknownFunction(name.to_string()),
             });
         };
-        let Some(sig) = self.signatures.get(index).cloned() else {
+        let Some(sig) = self
+            .signatures
+            .get(index)
+            .and_then(|sig| sig.as_ref())
+            .cloned()
+        else {
             return Err(LowerError {
                 span,
                 kind: LowerErrorKind::Internal("callee signature missing during emission"),
@@ -1987,5 +2008,52 @@ fn unsupported(span: Span, what: &'static str) -> LowerError {
     LowerError {
         span,
         kind: LowerErrorKind::UnsupportedExpression(what),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use milkybar_lang::compile;
+
+    #[test]
+    fn internal_signature_word_limit_boundary() {
+        let source = r#"
+fn max_ok(a: [u8; 65535]) -> [u8; 65535] { return a; }
+fn over_param(a: [u8; 65536]) -> u8 { return 0u8; }
+fn over_ret(a: u8) -> [u8; 65536] { return [0u8; 65536]; }
+fn entry() -> u8 { return 0u8; }
+"#;
+        let program = compile(source).expect("boundary functions compile");
+        let func = |name: &str| {
+            program
+                .funcs
+                .iter()
+                .find(|func| func.name == name)
+                .expect("test function")
+        };
+        let ok = FunctionSig::internal(func("max_ok"), 0).expect("u16::MAX words fit");
+        assert_eq!(ok.nargs, u16::MAX);
+        assert_eq!(ok.nrets, u16::MAX);
+
+        let param_error =
+            FunctionSig::internal(func("over_param"), 0).expect_err("65536 parameter words fail");
+        assert!(matches!(
+            param_error.kind,
+            LowerErrorKind::FunctionWordsTooLarge {
+                what: "parameter list",
+                words: 65536
+            }
+        ));
+
+        let ret_error =
+            FunctionSig::internal(func("over_ret"), 0).expect_err("65536 result words fail");
+        assert!(matches!(
+            ret_error.kind,
+            LowerErrorKind::FunctionWordsTooLarge {
+                what: "result",
+                words: 65536
+            }
+        ));
     }
 }
