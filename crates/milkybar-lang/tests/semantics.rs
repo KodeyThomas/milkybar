@@ -1226,15 +1226,41 @@ fn slice_bounds_are_compared_before_any_host_narrowing() {
 }
 
 #[test]
+fn unrepresentable_memory_footprint_traps_instead_of_overflowing() {
+    // 6e17 words is 1.9e19 bytes, past `u64::MAX`; the accounting must trap
+    // `MemoryLimit` rather than overflow `used_mem` in a debug build or wrap it
+    // in a release build. Run under a profile that accepts everything else.
+    let src = r#"
+        fn f() -> [u8; 600000000000000000] {
+            return [0u8; 600000000000000000];
+        }
+        test "unrepresentable footprint" { let a = f(); assert(len(a) == 0u64); }
+    "#;
+    let program = compile(src).unwrap();
+    let opts = InterpOptions {
+        mem_bytes: u64::MAX,
+        fuel: u64::MAX,
+        ..InterpOptions::default()
+    };
+    let results = run_tests(&program, &opts);
+    match &results[0].outcome {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "MemoryLimit"),
+        other => panic!("expected a MemoryLimit trap, got {other:?}"),
+    }
+}
+
+#[test]
 fn repeat_reserves_fallibly_under_a_permissive_profile() {
     // A profile that allows the logical footprint must still trap rather than
     // abort when the host cannot reserve the allocation.
-    // 5e17 elements is ~1e18 words: inside a `u64::MAX` memory profile and
-    // inside a `u64::MAX` fuel budget, but far past `isize::MAX` bytes on the
-    // host, so only the fallible reservation can stop it.
+    // 5e17 single-word elements: 5e17 words and 1.6e19 bytes of logical
+    // memory, both representable and both inside a `u64::MAX` profile, so the
+    // memory accounting accepts them — but 5e17 values cannot fit in a host
+    // vector (`isize::MAX / size_of::<Value>()` is about 2.9e17), so the
+    // reservation bound is what has to stop it. Nothing is allocated.
     let src = r#"
-        fn f() -> [[u8; 1]; 500000000000000000] {
-            return [[0u8; 1]; 500000000000000000];
+        fn f() -> [u8; 500000000000000000] {
+            return [0u8; 500000000000000000];
         }
         test "impossible repeat" { let a = f(); assert(len(a) == 0u64); }
     "#;

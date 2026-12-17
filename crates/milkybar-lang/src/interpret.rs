@@ -352,11 +352,20 @@ impl<'p> Machine<'p> {
 
     /// Charge allocation of `words` 32-byte words of aggregate memory.
     fn alloc(&mut self, words: u64, span: Span) -> Result<(), Control> {
-        let bytes = words.saturating_mul(32);
-        if self.used_mem.saturating_add(bytes) > self.limit_mem {
+        // Checked, not saturating: a footprint that cannot be represented must
+        // trap `MemoryLimit` rather than overflow the accounting in a debug
+        // build or wrap it in a release build.
+        let bytes = words
+            .checked_mul(32)
+            .ok_or(Control::Trap(TrapKind::MemoryLimit, span))?;
+        let used = self
+            .used_mem
+            .checked_add(bytes)
+            .ok_or(Control::Trap(TrapKind::MemoryLimit, span))?;
+        if used > self.limit_mem {
             return Err(Control::Trap(TrapKind::MemoryLimit, span));
         }
-        self.used_mem += bytes;
+        self.used_mem = used;
         self.charge(FUEL_ALLOC_PER_WORD.saturating_mul(words))
     }
 
@@ -725,9 +734,15 @@ impl<'p> Machine<'p> {
                 let count = usize::try_from(*count)
                     .map_err(|_| Control::Trap(TrapKind::MemoryLimit, *span))?;
                 self.alloc(words, *span)?;
-                // Even with a profile that allows the logical footprint, the
-                // host allocation can exceed `isize::MAX`; reserve fallibly so
-                // an impossible repeat traps instead of aborting the process.
+                // Even with a profile that allows the logical footprint, a
+                // host vector cannot exceed `isize::MAX` bytes. Trap before
+                // asking for it, so the check is deterministic and costs no
+                // allocation; `try_reserve_exact` then covers an allocator
+                // that refuses a representable but unavailable request.
+                let max_count = (isize::MAX as usize) / std::mem::size_of::<Value>();
+                if count > max_count {
+                    return Err(Control::Trap(TrapKind::MemoryLimit, *span));
+                }
                 let mut out: Vec<Value> = Vec::new();
                 if out.try_reserve_exact(count).is_err() {
                     return Err(Control::Trap(TrapKind::MemoryLimit, *span));
