@@ -15,16 +15,21 @@
 use std::collections::HashMap;
 
 use crate::lang::ast::{Scalar, TProgram, Ty};
-use crate::lang::u256::{mulmod, U256};
+use crate::lang::u256::{mulmod, secp256k1_mulmod, U256};
 use crate::lang::{Trap, Val};
-use crate::s2b_compiler::compile_s2b;
+use crate::s2b_compiler::{compile_s2b, compile_s2b_study, StudyConfig};
 use crate::s2b_vm::{
     addmod, addr_of, base_gas, decode_function, divmod_u256, shift_amount, shl_bits, shr_bits, validate_module,
     val_to_u256, ExecResult, Memory, ParamKind, ParamMeta, ResourceProfile, RetMeta, S2bModule,
-    OP_ADD, OP_ADDMOD, OP_AND, OP_CALL, OP_DIV, OP_DUP1, OP_DUP16, OP_EQ, OP_GT, OP_ISZERO, OP_JUMP, OP_JUMPDEST,
+    OP_ADD, OP_ADDMOD, OP_AND, OP_CALL, OP_CAND_ADD32C, OP_CAND_ANDN64, OP_CAND_MEMCOPY, OP_CAND_MUL64_HI,
+    OP_CAND_MUL64_LO, OP_CAND_ROTL64, OP_CAND_ROTR64, OP_CAND_SUB32B, OP_CAND_VANDN, OP_CAND_VPERM, OP_CAND_VROTL,
+    OP_CAND_VXOR, OP_CAND_XOR64, OP_DIV, OP_DUP1, OP_DUP16, OP_EQ, OP_GT, OP_ISZERO, OP_JUMP, OP_JUMPDEST,
     OP_JUMPI, OP_LT, OP_MLOAD, OP_MLOAD32, OP_MLOAD64, OP_MLOAD8, OP_MOD, OP_MSTORE, OP_MSTORE32, OP_MSTORE64,
-    OP_MSTORE8, OP_MUL, OP_MULMOD, OP_NOT, OP_OR, OP_POP, OP_PUSH0, OP_PUSH1, OP_PUSH32, OP_RET, OP_ROTL, OP_ROTR,
-    OP_SHL, OP_SHR, OP_SUB, OP_SWAP1, OP_SWAP16, OP_TRAP, OP_XOR,
+    OP_MSTORE8, OP_MUL, OP_MULMOD, OP_NOT, OP_OR, OP_POP, OP_PRECOMPILE_KECCAK_F, OP_PRECOMPILE_SECP256K1_MULMOD,
+    OP_PUSH0, OP_PUSH1, OP_PUSH32, OP_RET, OP_ROTL, OP_ROTR, OP_SHL, OP_SHR, OP_SUB, OP_SWAP1, OP_SWAP16, OP_TRAP,
+    OP_XOR, CAND_LIMB_BASE_GAS, CAND_LIMB_GAS, CAND_MEMCOPY_BASE_GAS, CAND_MEMCOPY_WORD_GAS, CAND_MUL64_BASE_GAS,
+    CAND_SCALAR_BASE_GAS, CAND_VEC_BASE_GAS, CAND_VEC_LANE_GAS, CAND_VPERM_LANE_GAS, PRECOMPILE_KECCAK_F_GAS,
+    PRECOMPILE_SECP256K1_MULMOD_GAS,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,6 +212,21 @@ pub enum OptOp {
     DupUn { n: u16, op: Un },
     DupBin { n: u16, op: Bin },
     SwapStore { size: MemSize },
+    Rotl64,
+    Rotr64,
+    Xor64,
+    Andn64,
+    Mul64Lo,
+    Mul64Hi,
+    VXor,
+    VAndn,
+    VRotl,
+    VPerm,
+    Add32C,
+    Sub32B,
+    MemCopy,
+    PrecompileKeccakF,
+    PrecompileSecp256k1Mulmod,
 }
 
 fn push_imm_len(v: U256) -> usize {
@@ -258,7 +278,22 @@ impl OptOp {
             | OptOp::LoadBin { .. }
             | OptOp::DupUn { .. }
             | OptOp::DupBin { .. }
-            | OptOp::SwapStore { .. } => 1,
+            | OptOp::SwapStore { .. }
+            | OptOp::Rotl64
+            | OptOp::Rotr64
+            | OptOp::Xor64
+            | OptOp::Andn64
+            | OptOp::Mul64Lo
+            | OptOp::Mul64Hi
+            | OptOp::VXor
+            | OptOp::VAndn
+            | OptOp::VRotl
+            | OptOp::VPerm
+            | OptOp::Add32C
+            | OptOp::Sub32B
+            | OptOp::MemCopy
+            | OptOp::PrecompileKeccakF
+            | OptOp::PrecompileSecp256k1Mulmod => 1,
         }
     }
 }
@@ -298,6 +333,13 @@ pub fn opt_gas(op: &OptOp) -> u64 {
         OptOp::DupUn { .. } => 3 + 3,
         OptOp::DupBin { op, .. } => 3 + bin_gas(*op),
         OptOp::SwapStore { .. } => 3 + 3,
+        OptOp::Rotl64 | OptOp::Rotr64 | OptOp::Xor64 | OptOp::Andn64 => CAND_SCALAR_BASE_GAS,
+        OptOp::Mul64Lo | OptOp::Mul64Hi => CAND_MUL64_BASE_GAS,
+        OptOp::VXor | OptOp::VAndn | OptOp::VRotl | OptOp::VPerm => CAND_VEC_BASE_GAS,
+        OptOp::Add32C | OptOp::Sub32B => CAND_LIMB_BASE_GAS,
+        OptOp::MemCopy => CAND_MEMCOPY_BASE_GAS,
+        OptOp::PrecompileKeccakF => PRECOMPILE_KECCAK_F_GAS,
+        OptOp::PrecompileSecp256k1Mulmod => PRECOMPILE_SECP256K1_MULMOD_GAS,
     }
 }
 
@@ -580,15 +622,35 @@ fn optimize_function(module: &S2bModule, fid: usize) -> Result<OptFunc, String> 
             OP_TRAP => OptOp::Trap,
             OP_DUP1..=OP_DUP16 => OptOp::Dup(dup_n(b.op).unwrap()),
             OP_SWAP1..=OP_SWAP16 => OptOp::Swap(swap_n(b.op).unwrap()),
+            OP_PRECOMPILE_KECCAK_F => OptOp::PrecompileKeccakF,
+            OP_PRECOMPILE_SECP256K1_MULMOD => OptOp::PrecompileSecp256k1Mulmod,
+            OP_CAND_ROTL64 => OptOp::Rotl64,
+            OP_CAND_ROTR64 => OptOp::Rotr64,
+            OP_CAND_XOR64 => OptOp::Xor64,
+            OP_CAND_ANDN64 => OptOp::Andn64,
+            OP_CAND_MUL64_LO => OptOp::Mul64Lo,
+            OP_CAND_MUL64_HI => OptOp::Mul64Hi,
+            OP_CAND_VXOR => OptOp::VXor,
+            OP_CAND_VANDN => OptOp::VAndn,
+            OP_CAND_VROTL => OptOp::VRotl,
+            OP_CAND_VPERM => OptOp::VPerm,
+            OP_CAND_ADD32C => OptOp::Add32C,
+            OP_CAND_SUB32B => OptOp::Sub32B,
+            OP_CAND_MEMCOPY => OptOp::MemCopy,
             _ => {
                 return Err(format!(
-                    "opcode 0x{:02x} not supported in optimized stack VM (no precompiles)",
+                    "opcode 0x{:02x} not supported in optimized stack VM",
                     b.op
                 ))
             }
         };
         orig_to_new[i] = new_idx;
-        new_code.push(OptInst { op, gas: b.gas });
+        let gas = match op {
+            OptOp::PrecompileKeccakF => PRECOMPILE_KECCAK_F_GAS,
+            OptOp::PrecompileSecp256k1Mulmod => PRECOMPILE_SECP256K1_MULMOD_GAS,
+            _ => b.gas,
+        };
+        new_code.push(OptInst { op, gas });
         i += 1;
     }
     for (new_idx, old_t) in pending_jumps {
@@ -619,6 +681,16 @@ pub fn optimize_s2b_module(module: &S2bModule) -> Result<OptModule, String> {
     if module.precompiles_allowed {
         return Err("precompiles are not permitted in the fair stack VM".into());
     }
+    optimize_s2b_module_impl(module)
+}
+
+/// Study-only optimizer entry point: admits evidence precompiles and
+/// candidate opcodes behind the module opt-in flag.
+pub fn optimize_s2b_module_study(module: &S2bModule) -> Result<OptModule, String> {
+    optimize_s2b_module_impl(module)
+}
+
+fn optimize_s2b_module_impl(module: &S2bModule) -> Result<OptModule, String> {
     validate_module(module)?;
     let mut funcs = Vec::with_capacity(module.funcs.len());
     let mut orig_instructions = 0usize;
@@ -643,6 +715,16 @@ pub fn optimize_s2b_module(module: &S2bModule) -> Result<OptModule, String> {
 pub fn compile_s2b_opt(prog: &TProgram) -> Result<OptModule, String> {
     let base = compile_s2b(prog, false)?;
     optimize_s2b_module(&base)
+}
+
+pub fn compile_s2b_opt_study(prog: &TProgram, cfg: StudyConfig) -> Result<OptModule, String> {
+    let base = compile_s2b_study(prog, cfg)?;
+    optimize_s2b_module_study(&base)
+}
+
+pub fn compile_s2b_opt_precompiles(prog: &TProgram) -> Result<OptModule, String> {
+    let base = compile_s2b(prog, true)?;
+    optimize_s2b_module_study(&base)
 }
 
 #[derive(Clone, Copy)]
@@ -713,6 +795,15 @@ fn opt_effect(module: &OptModule, fid: usize, op: &OptOp) -> Result<Eff, String>
             Eff { need: *n as i64, pops: 0, pushes: 0, term: 0, peak_extra: 1 }
         }
         OptOp::SwapStore { .. } => Eff { need: 2, pops: 2, pushes: 0, term: 0, peak_extra: 0 },
+        OptOp::Rotl64 | OptOp::Rotr64 | OptOp::Xor64 | OptOp::Andn64 | OptOp::Mul64Lo | OptOp::Mul64Hi => {
+            Eff { need: 2, pops: 2, pushes: 1, term: 0, peak_extra: 0 }
+        }
+        OptOp::VXor | OptOp::VAndn | OptOp::VRotl => Eff { need: 4, pops: 4, pushes: 0, term: 0, peak_extra: 0 },
+        OptOp::VPerm => Eff { need: 5, pops: 5, pushes: 0, term: 0, peak_extra: 0 },
+        OptOp::Add32C | OptOp::Sub32B => Eff { need: 5, pops: 5, pushes: 1, term: 0, peak_extra: 0 },
+        OptOp::MemCopy => Eff { need: 3, pops: 3, pushes: 0, term: 0, peak_extra: 0 },
+        OptOp::PrecompileKeccakF => Eff { need: 1, pops: 1, pushes: 0, term: 0, peak_extra: 0 },
+        OptOp::PrecompileSecp256k1Mulmod => Eff { need: 2, pops: 2, pushes: 1, term: 0, peak_extra: 0 },
     };
     Ok(e)
 }
@@ -976,6 +1067,32 @@ impl GState {
     }
 
     #[inline]
+    pub(crate) fn charge<const GAS: bool>(&mut self, cost: u64) -> Result<(), Trap> {
+        if !GAS || cost == 0 {
+            return Ok(());
+        }
+        if self.prepaid {
+            if cost <= self.slack {
+                self.slack -= cost;
+            } else {
+                let avail = self.slack + self.base_after;
+                if avail < cost {
+                    return Err(Trap::OutOfGas);
+                }
+                self.gas = avail - cost;
+                self.base_after = 0;
+                self.prepaid = false;
+            }
+        } else {
+            if self.gas < cost {
+                return Err(Trap::OutOfGas);
+            }
+            self.gas -= cost;
+        }
+        Ok(())
+    }
+
+    #[inline]
     pub(crate) fn final_gas(&self) -> u64 {
         if self.prepaid {
             self.slack
@@ -1003,6 +1120,22 @@ pub(crate) fn store_at(mem: &mut Memory, addr: usize, size: MemSize, val: U256) 
         MemSize::B32 => mem.store_u32(addr, val.low_u64() as u32),
         MemSize::B64 => mem.store_u64(addr, val.low_u64()),
     }
+}
+
+#[inline]
+fn lane_count(v: U256) -> Result<usize, Trap> {
+    if v.0[1] != 0 || v.0[2] != 0 || v.0[3] != 0 {
+        return Err(Trap::MemoryOutOfBounds);
+    }
+    usize::try_from(v.0[0]).map_err(|_| Trap::MemoryOutOfBounds)
+}
+
+#[inline]
+fn byte_count(v: U256) -> Result<usize, Trap> {
+    if v.0[1] != 0 || v.0[2] != 0 || v.0[3] != 0 {
+        return Err(Trap::MemoryOutOfBounds);
+    }
+    usize::try_from(v.0[0]).map_err(|_| Trap::MemoryOutOfBounds)
 }
 
 #[inline]
@@ -1123,6 +1256,9 @@ fn run_opt_inner<const GAS: bool, const PEAKS: bool>(
     let mut done = false;
     let mut peak_stack_words = 0usize;
     let mut peak_call_frames = if PEAKS { 1 } else { 0 };
+    let mut scratch_a = [0u8; 512];
+    let mut scratch_b = [0u8; 512];
+    let mut scratch_o = [0u8; 512];
 
     while !done {
         let (fi, pc) = {
@@ -1293,6 +1429,237 @@ fn run_opt_inner<const GAS: bool, const PEAKS: bool>(
                         let val = st.pop()?;
                         let addr_v = st.pop()?;
                         mem_store_dyn::<GAS>(&mut gs, &mut mem, addr_v, size, val)?;
+                    }
+                    OptOp::Rotl64 | OptOp::Rotr64 | OptOp::Xor64 | OptOp::Andn64 | OptOp::Mul64Lo
+                    | OptOp::Mul64Hi => {
+                        if st.len < 2 {
+                            return Err(Trap::StackUnderflow);
+                        }
+                        let b = st.pop()?;
+                        let a = st.pop()?;
+                        let av = a.low_u64();
+                        let bv = b.low_u64();
+                        let out = match inst.op {
+                            OptOp::Rotl64 => av.rotate_left((bv & 63) as u32),
+                            OptOp::Rotr64 => av.rotate_right((bv & 63) as u32),
+                            OptOp::Xor64 => av ^ bv,
+                            OptOp::Andn64 => (!av) & bv,
+                            OptOp::Mul64Lo => (av as u128).wrapping_mul(bv as u128) as u64,
+                            OptOp::Mul64Hi => ((av as u128).wrapping_mul(bv as u128) >> 64) as u64,
+                            _ => unreachable!(),
+                        };
+                        st.push(U256::from_u64(out), max_stack_words)?;
+                    }
+                    OptOp::VXor | OptOp::VAndn | OptOp::VRotl => {
+                        if st.len < 4 {
+                            return Err(Trap::StackUnderflow);
+                        }
+                        let n = lane_count(st.pop()?)?;
+                        let b_ptr = addr_of(st.pop()?)?;
+                        let a_ptr = addr_of(st.pop()?)?;
+                        let dst_ptr = addr_of(st.pop()?)?;
+                        let bytes = n.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
+                        let extra = (n as u64).checked_mul(CAND_VEC_LANE_GAS).ok_or(Trap::OutOfGas)?;
+                        gs.charge::<GAS>(extra)?;
+                        gs.ensure_mem::<GAS>(&mut mem, dst_ptr, bytes)?;
+                        gs.ensure_mem::<GAS>(&mut mem, a_ptr, bytes)?;
+                        gs.ensure_mem::<GAS>(&mut mem, b_ptr, bytes)?;
+                        let overlaps = |a: usize, alen: usize, b: usize, blen: usize| -> bool {
+                            alen > 0 && blen > 0 && a < b.saturating_add(blen) && b < a.saturating_add(alen)
+                        };
+                        if (overlaps(dst_ptr, bytes, a_ptr, bytes) && dst_ptr != a_ptr)
+                            || (overlaps(dst_ptr, bytes, b_ptr, bytes) && dst_ptr != b_ptr)
+                        {
+                            return Err(Trap::TrapOpcode);
+                        }
+                        let mut done = 0usize;
+                        while done < n {
+                            let chunk = (n - done).min(64);
+                            let cbytes = chunk * 8;
+                            mem.read_bytes(a_ptr + done * 8, &mut scratch_a[..cbytes]);
+                            mem.read_bytes(b_ptr + done * 8, &mut scratch_b[..cbytes]);
+                            for i in 0..chunk {
+                                let av = u64::from_le_bytes(scratch_a[i * 8..i * 8 + 8].try_into().unwrap());
+                                let bv = u64::from_le_bytes(scratch_b[i * 8..i * 8 + 8].try_into().unwrap());
+                                let out = match inst.op {
+                                    OptOp::VXor => av ^ bv,
+                                    OptOp::VAndn => (!av) & bv,
+                                    OptOp::VRotl => av.rotate_left((bv & 63) as u32),
+                                    _ => unreachable!(),
+                                };
+                                scratch_o[i * 8..i * 8 + 8].copy_from_slice(&out.to_le_bytes());
+                            }
+                            mem.write_bytes(dst_ptr + done * 8, &scratch_o[..cbytes])?;
+                            done += chunk;
+                        }
+                    }
+                    OptOp::VPerm => {
+                        if st.len < 5 {
+                            return Err(Trap::StackUnderflow);
+                        }
+                        let n = lane_count(st.pop()?)?;
+                        let idx_ptr = addr_of(st.pop()?)?;
+                        let slen = lane_count(st.pop()?)?;
+                        let src_ptr = addr_of(st.pop()?)?;
+                        let dst_ptr = addr_of(st.pop()?)?;
+                        let dbytes = n.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
+                        let sbytes = slen.checked_mul(8).ok_or(Trap::MemoryOutOfBounds)?;
+                        let extra = (n as u64).checked_mul(CAND_VPERM_LANE_GAS).ok_or(Trap::OutOfGas)?;
+                        gs.charge::<GAS>(extra)?;
+                        gs.ensure_mem::<GAS>(&mut mem, dst_ptr, dbytes)?;
+                        gs.ensure_mem::<GAS>(&mut mem, src_ptr, sbytes)?;
+                        gs.ensure_mem::<GAS>(&mut mem, idx_ptr, dbytes)?;
+                        let ranges_overlap = |a: usize, alen: usize, b: usize, blen: usize| -> bool {
+                            alen > 0 && blen > 0 && a < b.saturating_add(blen) && b < a.saturating_add(alen)
+                        };
+                        if ranges_overlap(dst_ptr, dbytes, src_ptr, sbytes)
+                            || ranges_overlap(dst_ptr, dbytes, idx_ptr, dbytes)
+                        {
+                            return Err(Trap::TrapOpcode);
+                        }
+                        if sbytes <= 512 {
+                            mem.read_bytes(src_ptr, &mut scratch_b[..sbytes]);
+                            let mut done = 0usize;
+                            while done < n {
+                                let chunk = (n - done).min(64);
+                                let cbytes = chunk * 8;
+                                mem.read_bytes(idx_ptr + done * 8, &mut scratch_a[..cbytes]);
+                                for i in 0..chunk {
+                                    let iv = u64::from_le_bytes(scratch_a[i * 8..i * 8 + 8].try_into().unwrap());
+                                    if iv >= slen as u64 {
+                                        return Err(Trap::TrapOpcode);
+                                    }
+                                    let so = (iv as usize) * 8;
+                                    scratch_o[i * 8..i * 8 + 8].copy_from_slice(&scratch_b[so..so + 8]);
+                                }
+                                mem.write_bytes(dst_ptr + done * 8, &scratch_o[..cbytes])?;
+                                done += chunk;
+                            }
+                        } else {
+                            for i in 0..n {
+                                let iv = mem.load_u64(idx_ptr + i * 8);
+                                if iv >= slen as u64 {
+                                    return Err(Trap::TrapOpcode);
+                                }
+                                let v = mem.load_u64(src_ptr + (iv as usize) * 8);
+                                mem.store_u64(dst_ptr + i * 8, v)?;
+                            }
+                        }
+                    }
+                    OptOp::Add32C | OptOp::Sub32B => {
+                        if st.len < 5 {
+                            return Err(Trap::StackUnderflow);
+                        }
+                        let carry_in = st.pop()?;
+                        if carry_in.0[1] != 0 || carry_in.0[2] != 0 || carry_in.0[3] != 0 || carry_in.0[0] > 1 {
+                            return Err(Trap::TrapOpcode);
+                        }
+                        let mut c = carry_in.0[0];
+                        let n = lane_count(st.pop()?)?;
+                        let b_ptr = addr_of(st.pop()?)?;
+                        let a_ptr = addr_of(st.pop()?)?;
+                        let dst_ptr = addr_of(st.pop()?)?;
+                        let bytes = n.checked_mul(4).ok_or(Trap::MemoryOutOfBounds)?;
+                        let extra = (n as u64).checked_mul(CAND_LIMB_GAS).ok_or(Trap::OutOfGas)?;
+                        gs.charge::<GAS>(extra)?;
+                        gs.ensure_mem::<GAS>(&mut mem, dst_ptr, bytes)?;
+                        gs.ensure_mem::<GAS>(&mut mem, a_ptr, bytes)?;
+                        gs.ensure_mem::<GAS>(&mut mem, b_ptr, bytes)?;
+                        let overlaps = |a: usize, alen: usize, b: usize, blen: usize| -> bool {
+                            alen > 0 && blen > 0 && a < b.saturating_add(blen) && b < a.saturating_add(alen)
+                        };
+                        if (overlaps(dst_ptr, bytes, a_ptr, bytes) && dst_ptr != a_ptr)
+                            || (overlaps(dst_ptr, bytes, b_ptr, bytes) && dst_ptr != b_ptr)
+                        {
+                            return Err(Trap::TrapOpcode);
+                        }
+                        let mut done = 0usize;
+                        while done < n {
+                            let chunk = (n - done).min(64);
+                            let cbytes = chunk * 4;
+                            mem.read_bytes(a_ptr + done * 4, &mut scratch_a[..cbytes]);
+                            mem.read_bytes(b_ptr + done * 4, &mut scratch_b[..cbytes]);
+                            for i in 0..chunk {
+                                let av = u32::from_le_bytes(scratch_a[i * 4..i * 4 + 4].try_into().unwrap()) as u64;
+                                let bv = u32::from_le_bytes(scratch_b[i * 4..i * 4 + 4].try_into().unwrap()) as u64;
+                                let out = if matches!(inst.op, OptOp::Add32C) {
+                                    let s = av + bv + c;
+                                    c = s >> 32;
+                                    s as u32
+                                } else {
+                                    let sub = bv + c;
+                                    if av >= sub {
+                                        c = 0;
+                                        (av - sub) as u32
+                                    } else {
+                                        c = 1;
+                                        (0x1_0000_0000u64 + av - sub) as u32
+                                    }
+                                };
+                                scratch_o[i * 4..i * 4 + 4].copy_from_slice(&out.to_le_bytes());
+                            }
+                            mem.write_bytes(dst_ptr + done * 4, &scratch_o[..cbytes])?;
+                            done += chunk;
+                        }
+                        st.push(U256::from_u64(c), max_stack_words)?;
+                    }
+                    OptOp::MemCopy => {
+                        if st.len < 3 {
+                            return Err(Trap::StackUnderflow);
+                        }
+                        let bytes = byte_count(st.pop()?)?;
+                        let src_ptr = addr_of(st.pop()?)?;
+                        let dst_ptr = addr_of(st.pop()?)?;
+                        let words = (bytes + 7) / 8;
+                        let extra = (words as u64).checked_mul(CAND_MEMCOPY_WORD_GAS).ok_or(Trap::OutOfGas)?;
+                        gs.charge::<GAS>(extra)?;
+                        gs.ensure_mem::<GAS>(&mut mem, dst_ptr, bytes)?;
+                        gs.ensure_mem::<GAS>(&mut mem, src_ptr, bytes)?;
+                        if bytes > 0 && dst_ptr != src_ptr {
+                            let disjoint = dst_ptr.saturating_add(bytes) <= src_ptr
+                                || src_ptr.saturating_add(bytes) <= dst_ptr;
+                            if disjoint || dst_ptr < src_ptr {
+                                let mut off = 0usize;
+                                while off < bytes {
+                                    let c = (bytes - off).min(512);
+                                    mem.read_bytes(src_ptr + off, &mut scratch_a[..c]);
+                                    mem.write_bytes(dst_ptr + off, &scratch_a[..c])?;
+                                    off += c;
+                                }
+                            } else {
+                                let mut end = bytes;
+                                while end > 0 {
+                                    let c = end.min(512);
+                                    let start = end - c;
+                                    mem.read_bytes(src_ptr + start, &mut scratch_a[..c]);
+                                    mem.write_bytes(dst_ptr + start, &scratch_a[..c])?;
+                                    end = start;
+                                }
+                            }
+                        }
+                    }
+                    OptOp::PrecompileKeccakF => {
+                        if st.len < 1 {
+                            return Err(Trap::StackUnderflow);
+                        }
+                        let ptr = addr_of(st.pop()?)?;
+                        gs.ensure_mem::<GAS>(&mut mem, ptr, 200)?;
+                        let mut state = [0u64; 25];
+                        for i in 0..25 {
+                            state[i] = mem.load_u64(ptr + i * 8);
+                        }
+                        let out = crate::native::w1::keccak_f(state);
+                        for i in 0..25 {
+                            mem.store_u64(ptr + i * 8, out[i])?;
+                        }
+                    }
+                    OptOp::PrecompileSecp256k1Mulmod => {
+                        if st.len < 2 {
+                            return Err(Trap::StackUnderflow);
+                        }
+                        let b = st.pop()?;
+                        let a = st.pop()?;
+                        st.push(secp256k1_mulmod(a, b), max_stack_words)?;
                     }
                 }
             }

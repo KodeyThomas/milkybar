@@ -66,6 +66,36 @@ pub const OP_TRAP: u8 = 0xFE;
 pub const OP_PRECOMPILE_KECCAK_F: u8 = 0xF0;
 pub const OP_PRECOMPILE_SECP256K1_MULMOD: u8 = 0xF1;
 
+// Study-only low-level candidate opcodes (opt-in via `precompiles_allowed`).
+// They are admitted by the validator for experiments but are not executable
+// by the baseline S2b interpreter; the optimized-stack study runner executes
+// them. None of these exist in the fair S2b/S2b_opt or base design.
+pub const OP_CAND_ROTL64: u8 = 0xE0;
+pub const OP_CAND_ROTR64: u8 = 0xE1;
+pub const OP_CAND_XOR64: u8 = 0xE2;
+pub const OP_CAND_ANDN64: u8 = 0xE3;
+pub const OP_CAND_MUL64_LO: u8 = 0xE4;
+pub const OP_CAND_MUL64_HI: u8 = 0xE5;
+pub const OP_CAND_VXOR: u8 = 0xE8;
+pub const OP_CAND_VANDN: u8 = 0xE9;
+pub const OP_CAND_VROTL: u8 = 0xEA;
+pub const OP_CAND_VPERM: u8 = 0xEB;
+pub const OP_CAND_ADD32C: u8 = 0xEC;
+pub const OP_CAND_SUB32B: u8 = 0xED;
+pub const OP_CAND_MEMCOPY: u8 = 0xEE;
+
+/// Provisional study gas: static base per candidate opcode (per-lane/limb
+/// work is charged dynamically by the optimized study VM).
+pub const CAND_SCALAR_BASE_GAS: u64 = 3;
+pub const CAND_MUL64_BASE_GAS: u64 = 5;
+pub const CAND_VEC_BASE_GAS: u64 = 8;
+pub const CAND_VEC_LANE_GAS: u64 = 1;
+pub const CAND_VPERM_LANE_GAS: u64 = 3;
+pub const CAND_LIMB_BASE_GAS: u64 = 5;
+pub const CAND_LIMB_GAS: u64 = 1;
+pub const CAND_MEMCOPY_BASE_GAS: u64 = 5;
+pub const CAND_MEMCOPY_WORD_GAS: u64 = 1;
+
 /// Default conservative resource profile ("default"): 1024-word operand
 /// stacks, 256 call frames, 64 MiB linear memory, 10^10 gas. The VM sizing
 /// numbers in the analysis are the defaults of this profile.
@@ -168,6 +198,12 @@ pub fn base_gas(op: u8) -> u64 {
         OP_RET => 5,
         OP_POP | OP_PUSH0 => 2,
         OP_TRAP => 0,
+        OP_CAND_ROTL64 | OP_CAND_ROTR64 | OP_CAND_XOR64 | OP_CAND_ANDN64 => CAND_SCALAR_BASE_GAS,
+        OP_CAND_MUL64_LO | OP_CAND_MUL64_HI => CAND_MUL64_BASE_GAS,
+        OP_CAND_VXOR | OP_CAND_VANDN | OP_CAND_VROTL => CAND_VEC_BASE_GAS,
+        OP_CAND_VPERM => CAND_VEC_BASE_GAS,
+        OP_CAND_ADD32C | OP_CAND_SUB32B => CAND_LIMB_BASE_GAS,
+        OP_CAND_MEMCOPY => CAND_MEMCOPY_BASE_GAS,
         _ => 0,
     }
 }
@@ -299,9 +335,11 @@ pub(crate) fn decode_function(module: &S2bModule, code: &[u8]) -> Result<Vec<Dec
             )
         {
             (1, None, None)
-        } else if op == OP_PRECOMPILE_KECCAK_F || op == OP_PRECOMPILE_SECP256K1_MULMOD {
+        } else if op == OP_PRECOMPILE_KECCAK_F || op == OP_PRECOMPILE_SECP256K1_MULMOD
+            || (OP_CAND_ROTL64..=OP_CAND_MEMCOPY).contains(&op)
+        {
             if !module.precompiles_allowed {
-                return Err(format!("precompile opcode 0x{op:02x} at byte {i} not allowed by module"));
+                return Err(format!("precompile/candidate opcode 0x{op:02x} at byte {i} not allowed by module"));
             }
             (1, None, None)
         } else {
@@ -358,6 +396,12 @@ fn effect(module: &S2bModule, d: &Decoded) -> Result<Effect, String> {
             OP_TRAP => Effect { need: 0, pops: 0, pushes: 0, term: 3 },
             OP_PRECOMPILE_KECCAK_F => Effect { need: 1, pops: 1, pushes: 0, term: 0 },
             OP_PRECOMPILE_SECP256K1_MULMOD => Effect { need: 2, pops: 2, pushes: 1, term: 0 },
+            OP_CAND_ROTL64 | OP_CAND_ROTR64 | OP_CAND_XOR64 | OP_CAND_ANDN64 | OP_CAND_MUL64_LO
+            | OP_CAND_MUL64_HI => Effect { need: 2, pops: 2, pushes: 1, term: 0 },
+            OP_CAND_VXOR | OP_CAND_VANDN | OP_CAND_VROTL => Effect { need: 4, pops: 4, pushes: 0, term: 0 },
+            OP_CAND_VPERM => Effect { need: 5, pops: 5, pushes: 0, term: 0 },
+            OP_CAND_ADD32C | OP_CAND_SUB32B => Effect { need: 5, pops: 5, pushes: 1, term: 0 },
+            OP_CAND_MEMCOPY => Effect { need: 3, pops: 3, pushes: 0, term: 0 },
             _ => return Err(format!("invalid opcode 0x{op:02x}")),
         }
     };
