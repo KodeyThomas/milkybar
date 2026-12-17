@@ -1010,16 +1010,41 @@ fn const_width_propagates_into_compound_operands() {
 }
 
 #[test]
+fn const_operand_width_is_learned_from_the_right_operand() {
+    // An untyped literal beside a typed operand takes that operand's width,
+    // exactly as the runtime checker does; otherwise `1 < 2u8` would be a
+    // u64/u8 mismatch in a constant and fine at runtime.
+    assert_tests_pass(
+        r#"
+        const C: bool = 1 < 2u8;
+        const D: u8 = 1 + 2u8;
+        const E: u64 = 1 + 2u64;
+        const S: u8 = 1 << 8u64;
+
+        fn runtime_c() -> bool { let a: u8 = 2u8; return 1 < a; }
+        fn runtime_d() -> u8 { let b: u8 = 2u8; return 1 + b; }
+
+        test "learn from the right" {
+            assert(C == true);
+            assert(C == runtime_c());
+            assert(D == 3u8);
+            assert(D == runtime_d());
+            assert(E == 3u64);
+            assert(S == 0u8);
+        }
+    "#,
+    );
+}
+
+#[test]
 fn constant_references_are_charged_against_the_budget() {
     // §8 bounds *total* folded storage, so every materialised copy counts: a
     // chain of aliases cannot exceed the budget that a single literal obeys.
-    let alias =
-        "const A: [u8; 40000] = [0u8; 40000];\nconst B: [u8; 40000] = A;\nfn f() -> u8 { return 1u8; }";
+    let alias = "const A: [u8; 40000] = [0u8; 40000];\nconst B: [u8; 40000] = A;\nfn f() -> u8 { return 1u8; }";
     let err = compile_errors(alias);
     assert!(err.contains("too large to fold"), "{err}");
     // The same holds for an array literal made of references.
-    let literal =
-        "const H: [u8; 30000] = [0u8; 30000];\nconst P: [[u8; 30000]; 3] = [H, H, H];\nfn f() -> u8 { return 1u8; }";
+    let literal = "const H: [u8; 30000] = [0u8; 30000];\nconst P: [[u8; 30000]; 3] = [H, H, H];\nfn f() -> u8 { return 1u8; }";
     let err = compile_errors(literal);
     assert!(err.contains("too large to fold"), "{err}");
     // A small alias is still fine.

@@ -514,18 +514,45 @@ impl<'a> Checker<'a> {
                 self.eval_const_unary(*op, v, *span)
             }
             ast::Expr::Binary { op, lhs, rhs, span } => {
-                // The context types the left operand exactly as the checker
-                // does for runtime expressions; the folded value then carries
-                // that width into the operator.
-                let lhs_expected = expected.cloned().filter(|t| t.is_int());
-                let l = self.eval_const(lhs, lhs_expected.as_ref())?;
-                // A shift amount is independent of the shifted value's width;
-                // every other operator requires both operands to agree.
-                let rhs_expected = match op {
-                    BinOp::Shl | BinOp::Shr => None,
-                    _ => const_int_type(&l),
+                // Type the operands exactly as the checker does for runtime
+                // expressions, so folding can never disagree about a width.
+                let (l, r) = match op {
+                    // A shift amount is independent of the shifted value.
+                    BinOp::Shl | BinOp::Shr => {
+                        let l = self.eval_const(lhs, expected.filter(|t| t.is_int()))?;
+                        let r = self.eval_const(rhs, None)?;
+                        (l, r)
+                    }
+                    // Comparisons learn from the right when the left is an
+                    // untyped literal, and from the left otherwise.
+                    BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        if is_untyped_int_literal(lhs) {
+                            let r = self.eval_const(rhs, None)?;
+                            let l = self.eval_const(lhs, const_int_type(&r).as_ref())?;
+                            (l, r)
+                        } else {
+                            let l = self.eval_const(lhs, None)?;
+                            let r = self.eval_const(rhs, const_int_type(&l).as_ref())?;
+                            (l, r)
+                        }
+                    }
+                    BinOp::And | BinOp::Or => {
+                        let l = self.eval_const(lhs, Some(&Type::Bool))?;
+                        let r = self.eval_const(rhs, Some(&Type::Bool))?;
+                        (l, r)
+                    }
+                    _ => {
+                        if is_untyped_int_literal(lhs) && !is_untyped_int_literal(rhs) {
+                            let r = self.eval_const(rhs, None)?;
+                            let l = self.eval_const(lhs, const_int_type(&r).as_ref())?;
+                            (l, r)
+                        } else {
+                            let l = self.eval_const(lhs, expected.filter(|t| t.is_int()))?;
+                            let r = self.eval_const(rhs, const_int_type(&l).as_ref())?;
+                            (l, r)
+                        }
+                    }
                 };
-                let r = self.eval_const(rhs, rhs_expected.as_ref())?;
                 self.eval_const_binary(*op, l, r, *span)
             }
             ast::Expr::Cast { value, ty, span } => {
