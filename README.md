@@ -201,8 +201,13 @@ examples/                        tutorial protocols and `bad_*` analyzer example
 examples/goals/                  protocols with `threat`/`goal` blocks and expected verdicts
 examples/corpus/                 differential protocol corpus with RESULTS.md
 examples/docs/                   protocols used by the docs site
+conformance/                     language-independent conformance floor: pinned
+                                 vectors, reference oracles, harness tests
+                                 (standalone Cargo workspace)
 scripts/check-examples.sh        example suite run by CI
 scripts/check-docs.sh            docs truthfulness checker (runs real commands in docs/)
+scripts/check-conformance.sh     offline manifest + oracle-vs-vector conformance runner
+scripts/fetch-conformance-vectors.sh  re-fetch pinned public vector sources
 docs/                            VitePress documentation site
 design/, ADJUDICATION_LOG.md     design notes and adversarial review records
 SPEC.md                          v1 language specification
@@ -230,12 +235,14 @@ cargo build --workspace --all-targets --release --locked
 cargo test --workspace --release --locked
 scripts/check-examples.sh
 scripts/check-docs.sh
+scripts/check-conformance.sh
 shellcheck scripts/*.sh
 ```
 
+- **Conformance floor.** `conformance/` holds pinned public vectors (NIST CAVP SHA3/SHAKE, Keccak-f/Keccak-256 KATs, Wycheproof secp256k1/Ed25519, BIP-340, RFC 8032) and fixed-seed generated vectors plus independent reference oracles in dev-dependencies only; see `conformance/README.md` and `design/conformance-tiers.md`. `scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the oracle-vs-vector checks (tier A now; tier B for hashes and curves).
 - **Examples suite.** `scripts/check-examples.sh` runs `check` on `examples/*.mb` and `examples/goals/*.mb` (every `bad_*` must be rejected and every other protocol accepted), `run` on every non-`bad_*` protocol, and `attack` against the golden verdict rows in `examples/goals/expected.txt`. If a verdict change is intentional, record it with `UPDATE_GOLDEN=1 scripts/check-examples.sh` and inspect the diff.
 - **Docs truthfulness.** `scripts/check-docs.sh` checks every complete protocol in `docs/**/*.md` and re-runs every captured output block, normalising 64-character hex values and checking exit codes. Build the release binary first.
-- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
+- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, the conformance floor, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
 - **Docs site.** Built with VitePress (Node 20+); see [docs/README.md](docs/README.md) and [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## License
