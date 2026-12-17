@@ -205,6 +205,7 @@ scripts/check-examples.sh        example suite run by CI
 scripts/check-docs.sh            docs truthfulness checker (runs real commands in docs/)
 docs/                            VitePress documentation site
 design/, ADJUDICATION_LOG.md     design notes and adversarial review records
+design/spec-conformance.sh       replays the claims in SPEC.md against the binary
 SPEC.md                          v1 language specification
 ```
 
