@@ -204,7 +204,7 @@ impl<'tok> Parser<'tok> {
                     let role = self.expect_ident()?;
                     self.expect(&TokenKind::Eq)?;
                     let n = match self.peek_kind().clone() {
-                        TokenKind::Int(n) if n >= 1 && n <= 8 => {
+                        TokenKind::Int(n) if (1..=8).contains(&n) => {
                             self.advance();
                             n as u32
                         }

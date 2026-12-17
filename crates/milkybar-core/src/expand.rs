@@ -292,13 +292,13 @@ fn check_no_fn_shadowing_in_protocol(
         for item in &step.items {
             if let StepItem::RoleBlock(rb) = item {
                 for stmt in &rb.stmts {
-                    if let LocalStmt::Binding(b) = stmt {
-                        if fn_map.contains_key(&b.name.name) {
-                            diags.push(Diagnostic::error(
-                                format!("binding `{}` shadows `fn {}`", b.name.name, b.name.name),
-                                b.name.span,
-                            ));
-                        }
+                    if let LocalStmt::Binding(b) = stmt
+                        && fn_map.contains_key(&b.name.name)
+                    {
+                        diags.push(Diagnostic::error(
+                            format!("binding `{}` shadows `fn {}`", b.name.name, b.name.name),
+                            b.name.span,
+                        ));
                     }
                 }
             }
@@ -309,10 +309,10 @@ fn check_no_fn_shadowing_in_protocol(
 fn collect_fn_callees(expr: &Expr, fn_map: &HashMap<String, usize>, out: &mut Vec<usize>) {
     match &expr.kind {
         ExprKind::Call { callee, args } => {
-            if let Some(&idx) = fn_map.get(&callee.name) {
-                if !out.contains(&idx) {
-                    out.push(idx);
-                }
+            if let Some(&idx) = fn_map.get(&callee.name)
+                && !out.contains(&idx)
+            {
+                out.push(idx);
             }
             for a in args {
                 collect_fn_callees(a, fn_map, out);
@@ -402,17 +402,17 @@ fn check_fn_body(
         let bound_ty = if let Some(ann) = &l.ty {
             match FnTy::from_name(&ann.name) {
                 Some(ann_ty) => {
-                    if let Some(inf) = inferred {
-                        if inf != ann_ty {
-                            diags.push(Diagnostic::error(
-                                format!(
-                                    "type annotation `{}` conflicts with inferred type `{}`",
-                                    ann_ty.as_str(),
-                                    inf.as_str()
-                                ),
-                                ann.span,
-                            ));
-                        }
+                    if let Some(inf) = inferred
+                        && inf != ann_ty
+                    {
+                        diags.push(Diagnostic::error(
+                            format!(
+                                "type annotation `{}` conflicts with inferred type `{}`",
+                                ann_ty.as_str(),
+                                inf.as_str()
+                            ),
+                            ann.span,
+                        ));
                     }
                     Some(ann_ty)
                 }
@@ -434,18 +434,18 @@ fn check_fn_body(
         local_tys.insert(l.name.name.clone(), bound_ty);
     }
 
-    if let Some(body_ty) = check_fn_expr(&f.body, &local_tys, generators, fn_map, sigs, diags) {
-        if body_ty != sig.ret {
-            diags.push(Diagnostic::error(
-                format!(
-                    "`fn {}` declared return type `{}` but body has type `{}`",
-                    f.name.name,
-                    sig.ret.as_str(),
-                    body_ty.as_str()
-                ),
-                f.body.span,
-            ));
-        }
+    if let Some(body_ty) = check_fn_expr(&f.body, &local_tys, generators, fn_map, sigs, diags)
+        && body_ty != sig.ret
+    {
+        diags.push(Diagnostic::error(
+            format!(
+                "`fn {}` declared return type `{}` but body has type `{}`",
+                f.name.name,
+                sig.ret.as_str(),
+                body_ty.as_str()
+            ),
+            f.body.span,
+        ));
     }
 }
 
@@ -1031,7 +1031,7 @@ impl Expander {
 
                 // 2. Bind each argument once to a fresh hygienic `let` with parameter type annotation.
                 let mut body_env: HashMap<String, String> = HashMap::new();
-                for (param, arg_expr) in decl.params.iter().zip(exp_args.into_iter()) {
+                for (param, arg_expr) in decl.params.iter().zip(exp_args) {
                     self.bump_nodes(1, call_span)?;
                     let fresh = self.fresh_name();
                     let arg_span = arg_expr.span;
