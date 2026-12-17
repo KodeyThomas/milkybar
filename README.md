@@ -1,55 +1,100 @@
 # Milkybar
 
-Write a cryptographic protocol down. Milkybar runs it, then attacks it.
+**Write a cryptographic protocol down. Milkybar runs it, then attacks it.**
 
 [![CI](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml/badge.svg)](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml)
 
+[Documentation](https://milkybar-docs.vercel.app) · [Language spec](SPEC.md) · [Design notes](design/)
+
+Milkybar is a small Rust DSL and command-line tool for cryptographic protocols. You describe roles, messages, secrets, nonces and the goals you care about in one `.mb` file; `check` rejects static mistakes, `run` executes the protocol over real Ristretto255 and SHA-256, and `attack` searches a bounded attacker model for counterexamples and prints a transcript. It is a research tool for finding mistakes and getting honest, bounded evidence — not a theorem prover or a substitute for a security proof.
+
+## 60-second quickstart
+
+Rust stable is required (edition 2024).
+
+```sh
+git clone https://github.com/KodeyThomas/milkybar.git
+cd milkybar
+cargo build --release --locked
+export PATH="$PWD/target/release:$PATH"
 ```
+
+Check and run the Schnorr proof of knowledge, then attack a protocol with a deliberate nonce-reuse bug:
+
+```sh
+$ milkybar check examples/schnorr.mb
+ok: `Schnorr` passes static analysis
+```
+
+```sh
+$ milkybar run examples/schnorr.mb
+protocol Schnorr
+  [commit] Prover -> Verifier send R: Point(48ae6be40b1ad0b4e13ed04d7b50f49851329ad0403e39a830d3737c019c6446)
+  [challenge] Verifier -> Prover send c: Scalar(d57d8254818fe2ea11fb7dc4a421769cc25a8672e1fa14d157c2b79ff3538c0f)
+  [respond] Prover -> Verifier send s: Scalar(e2cde504f5c3ac8eb238286d4afa1a3d0f806e429f51d064bf025e6ed8b64607)
+  verify Verifier line 37: PASS
+```
+
+Each run samples fresh randomness, so the hex values change.
+
+```sh
 $ milkybar attack examples/goals/bad_nonce_reuse.mb
 protocol BadNonceReuse
+  note: the static analyzer reports 1 error(s); run `milkybar check` for details
   line 40: secrecy Prover.x  ATTACK
-      adversary derives Prover.x: linear combination of {s1, s2}
-      (confirmed against concrete values)
+      adversary derives Prover.x: linear combination of {s1, s2} (confirmed against concrete values)
+        session 0 [round_one] Prover -> Verifier: R  <honest>
+        session 0 [round_one] Verifier -> Prover: c1  <honest>
+        session 0 [round_one] Verifier -> Prover: c2  <honest>
+        session 0 [respond_twice] Prover -> Verifier: s1  <honest>
+        session 0 [respond_twice] Prover -> Verifier: s2  <honest>
 ```
 
-That protocol is a Schnorr proof where the prover answers two challenges with
-the same nonce. Milkybar finds that an eavesdropper can solve for the secret key
-from the two responses, then checks the answer against the real Ristretto255
-values before it reports it.
+The command exits 1 because a goal was `ATTACK`: the attacker solved for the secret `x` from two responses that reuse the same nonce `k`.
 
-## What you get
+## A small feature tour: Schnorr
 
-Three commands over the same `.mb` file:
+`examples/schnorr.mb` is the interactive Schnorr proof of knowledge. Its goal-bearing version, `examples/goals/schnorr.mb`, adds a `threat` block and three goals:
 
-- **`milkybar check`** reads the protocol and flags design mistakes before
-  anything runs: a secret sent in the clear, a nonce used twice, masks that cancel,
-  a role using a value it never received.
-- **`milkybar run`** plays every role over real Ristretto255 and SHA-256. You can
-  corrupt or drop a message (`--tamper s`, `--drop s`) to see which checks fail.
-- **`milkybar attack`** puts an active attacker on the network, runs several
-  sessions, and tests the goals you declared. When it breaks one, it prints the
-  attack as a transcript.
-
-## The language
-
-A protocol names its roles, the steps they take, and what each value is allowed
-to do. Here is Schnorr's proof of knowledge, with the goals it must meet:
-
-```
+```milkybar
+// Interactive Schnorr Proof of Knowledge
 protocol Schnorr {
     group G = Ristretto255;
 
-    role Prover   { secret x = random(Scalar); public X = x * G; }
-    role Verifier { knows Prover.X; }
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
 
-    step commit    { Prover { nonce k = random(Scalar); let R = k * G; }
-                     Prover -> Verifier: R; }
-    step challenge { Verifier { let c = random(Scalar); }
-                     Verifier -> Prover: c; }
-    step respond   { Prover { let s = k + c * x; }
-                     Prover -> Verifier: s; }
+    role Verifier {
+        knows Prover.X;
+    }
 
-    verify Verifier { assert s * G == R + c * X; }
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier {
+            let c = random(Scalar);
+        }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover {
+            let s = k + c * x;
+        }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier {
+        assert s * G == R + c * X;
+    }
 
     threat { sessions Prover = 2, Verifier = 2; network active; }
 
@@ -59,98 +104,116 @@ protocol Schnorr {
 }
 ```
 
-- `secret`, `nonce`, `public`, `let` say what a value is for. `knows Role.Var` is
-  something a role was given in advance. `reveal A -> B: v` is an intentional
-  opening.
-- A role **accepts** when every assert in its `verify` block holds.
-- `threat` sets the attacker: number of sessions, active or passive network,
-  which roles are corrupted, which secrets leak.
-- `goal` says what must be true. Today: `secrecy`, `agreement` and `soundness`
-  are checked. `zero_knowledge` and `never { ... }` parse but are not checked yet.
+- **Security intent is syntax.** `secret` marks a value only its owner should know, `nonce` marks single-use randomness, `public` publishes a value, `knows Prover.X` gives the verifier a pre-shared value, and `reveal A -> B: v` documents an intentional opening. Expressions are algebraic over `Scalar` and `Point`, with `random`, `hash`, `hash_scalar` and `inv` built in.
+- **`check` catches static mistakes before anything runs.** It is a local dataflow pass over labels, masking and nonce lifecycles:
+  ```sh
+  $ milkybar check examples/bad_secret_leak.mb
+  error: secret `x` cannot be sent without `reveal`
+    --> examples/bad_secret_leak.mb:12:23
+     |
+  12 |         Alice -> Bob: x;
+     |                       ^
 
-The grammar is in [SPEC.md](SPEC.md).
+  1 error(s), 0 warning(s)
+  ```
+  It exits 1. In the same way, reusing a `nonce` across two linear responses is rejected with a key-recovery diagnostic.
+- **`run` executes one session over real cryptography.** It prints every delivered wire value and each `verify` assertion. Adding `--tamper VAR` or `--drop VAR` corrupts or drops a wire value; `milkybar run examples/schnorr.mb --tamper s` exits 1 with `verify Verifier line 37: FAIL`. `--unchecked` runs a protocol that has static errors, and `--trace` prints the role environments at the end.
+- **`attack` tests declared goals.** For `examples/goals/schnorr.mb` it reports secrecy `HOLDS` within the printed bounds, soundness `HOLDS` under the separate rewind check, and agreement `ATTACK`: the proof is malleable, so an attacker can deliver `R + G` and `s + 1` and the verifier still accepts values no prover session sent.
 
-## What it has found
+## Reading a verdict
 
-Every file below is in `examples/goals/`; run them with `milkybar attack`.
+`milkybar attack` prints one `line N: <goal>  <VERDICT>` entry per goal. Indented lines give the reason and the wire trace.
 
-| Protocol | Finding |
-|---|---|
-| `bad_nonce_reuse.mb` | Reusing a nonce across two responses leaks the secret key |
-| `bad_mask_cancel.mb` | Two masks built from one nonce cancel and leak the key |
-| `diffie_hellman.mb` | Unauthenticated Diffie-Hellman falls to an attacker who picks their own public value |
-| `schnorr.mb` | Secrecy and soundness hold. The transcript is malleable: `(R, s)` can become `(R+G, s+1)` and still verify |
-| `unsound_no_challenge.mb` | A "proof" with no challenge has no extractor, so it proves nothing about knowing `x` |
+| Verdict | What it means | Exit |
+|---|---|---|
+| `HOLDS` | No attack was found within the printed bounds: session count, network mode, per-slot strategies and number of configurations. For soundness, the two-session rewind extractor recovered the named witness from the honest session. **Not a proof.** | 0 unless another goal is `ATTACK` |
+| `ATTACK` | A breaking run was found. Secrecy attacks are confirmed against concrete values; agreement attacks print the accepting values and the tampered wire trace. | 1 |
+| `UNKNOWN` | The search was sampled because the budget was smaller than the full configuration space, or the soundness baseline did not accept. Never treat `UNKNOWN` as `HOLDS`. | 0 unless another goal is `ATTACK` |
+| `UNSUPPORTED` | `goal zero_knowledge` and `goal never { ... }` parse but are not checked on `main`. | 0 unless another goal is `ATTACK` |
+| `VACUOUS` | The goal involves a role corrupted by the `threat` block, so it was not tested. | 0 unless another goal is `ATTACK` |
 
-## How it works
+> **`HOLDS` is bounded-search evidence, not a proof.** It means no attack was found within the printed bounds. If a search budget cuts the work short, the result is `UNKNOWN`, never `HOLDS`. Changing the protocol, threat block or budget can change the result. Raise the budget with `milkybar attack file.mb --budget N` (default 20000).
 
-Each run happens twice at once. **Symbolically**, scalars are polynomials in the
-random values and points are polynomials times `G`. **Concretely**, the same run
-uses real curve points.
+### Known limits
 
-- *Secrecy* asks whether the target is a linear combination of what the attacker
-  has seen. If it is, the same combination is applied to the real values.
-- *Agreement* looks for a verifier that accepted something no peer session ran.
-  The attacker may replay, tamper, send zero, or deliver any value in the span of
-  what it has seen that makes the verifier's asserts hold.
-- *Soundness* reruns the prover with the same nonces and a new challenge, then
-  tries to extract the witness. Fiat-Shamir hashes are programmed as a random oracle.
+- **Generic group plus random oracle.** The model cannot find attacks that break SHA-256 or discrete log.
+- **Sessions run sequentially.** Interleaving inside a session is not modelled; `Replay(j)` can only copy the same slot from an earlier session.
+- **`inv` and hashes are opaque atoms.** Algebraic identities inside them, such as `a * inv(a) = 1`, are not seen symbolically.
+- **One group, Ristretto255.** All declared generators alias the same Ristretto255 basepoint. There are no built-in signature, encryption, MAC or pairing primitives; protocols use group and hash operations.
+- **Attacker options are limited.** Each wire slot gets one option per configuration: `Honest`, `Replay(j)`, `Chosen`, `Offset` (`+1` for scalars, `+G` for points) or `Identity`. There are known gaps (`Offset` cannot add another public point, `Chosen` is independent rather than a combination), so a missed attack can report `HOLDS`.
+- **Soundness is rewind-only.** The extractor checks only that honest session 0 is accepted by the verifier; it does not check session 1 acceptance or whether `verify` actually constrains a cheating prover. A vacuous `verify { assert true; }` or constant challenge can report `HOLDS`, and OR-proofs cannot be expressed.
+- **Some goals are parsed only.** `zero_knowledge` and `never { ... }` always report `UNSUPPORTED`. Static analysis is local dataflow, not a theorem prover, and global `verify { ... }` blocks are evaluated by `run` but ignored by `attack`'s acceptance check.
+- **Language limits on `main`.** No `fn` macros, loops, conditionals or imports; one protocol per file; `leak ... after step` parses but ignores the step timing; integer literals are unsigned 64-bit values mapped to `Scalar`, and strings are hash tags only.
 
-An attack is only reported after it is confirmed on the concrete run.
+Full details and examples are in [Understanding results](https://milkybar-docs.vercel.app/results.html).
 
-## Limits
+## How it fits together
 
-Read these before you trust a result.
-
-- **`HOLDS` is not a proof.** It means no attack was found within the bounds
-  printed under it: sessions, attacker strategies, configurations tried. If a
-  search budget cuts the work short, the result is `UNKNOWN`, never `HOLDS`.
-- The model is a generic group plus a random oracle. It cannot find attacks that
-  break SHA-256 or discrete log.
-- Sessions run one after another. Interleaving inside a session is not modelled.
-- `inv` and hashes are opaque, so identities like `a * inv(a) = 1` are not seen.
-- One group (Ristretto255). No signatures, encryption, MACs or pairings.
-
-## Build
-
-```
-cargo build --release
-target/release/milkybar attack examples/goals/schnorr.mb
+```mermaid
+flowchart LR
+  SRC[".mb source"] --> LEX["lexer.rs<br/>tokens + byte spans"]
+  LEX --> PARSE["parser.rs<br/>AST"]
+  PARSE --> CHECK["check<br/>analyzer.rs"]
+  PARSE --> RUN["run<br/>runtime.rs"]
+  PARSE --> ATTACK["attack<br/>attack.rs"]
+  CHECK -.->|"static errors stop run unless --unchecked"| RUN
 ```
 
-`cargo test --release` runs the test suite. Use release: the attack tests take
-about a minute in a debug build.
+`attack` evaluates every expression twice in lockstep: symbolically as polynomials and opaque hashes, and concretely as real Ristretto255 and SHA-256 values. An attack is only reported after a concrete run confirms it. `milkybar lex` and `milkybar parse` are available as debugging commands. See [How the language works](https://milkybar-docs.vercel.app/how-it-works.html) for diagrams of the pipeline, labels, attack engine, verdict flow and exit codes.
 
-## Layout
+## Project layout
 
+```text
+crates/milkybar-core/src/        library crate (edition 2024)
+  lexer.rs parser.rs ast.rs      front end: tokens, recursive-descent parser, AST
+  analyzer.rs                    `milkybar check`: label, masking and nonce analysis
+  runtime.rs                     `milkybar run`: Ristretto255, SHA-256, faults, assertions
+  attack.rs                      `milkybar attack`: symbolic/concrete twin search and goals
+  attack_linalg_tests.rs         linear-algebra tests for the symbolic engine
+crates/milkybar-cli/src/main.rs  the `milkybar` binary (lex, parse, check, run, attack)
+examples/                        tutorial protocols and `bad_*` analyzer examples
+examples/goals/                  protocols with `threat`/`goal` blocks and expected verdicts
+examples/corpus/                 differential protocol corpus with RESULTS.md
+examples/docs/                   protocols used by the docs site
+scripts/check-examples.sh        example suite run by CI
+scripts/check-docs.sh            docs truthfulness checker (runs real commands in docs/)
+docs/                            VitePress documentation site
+design/, ADJUDICATION_LOG.md     design notes and adversarial review records
+SPEC.md                          v1 language specification
 ```
-crates/milkybar-core/src/
-  lexer.rs  parser.rs  ast.rs   front end
-  analyzer.rs                   `check`
-  runtime.rs                    `run`
-  attack.rs                     `attack`
-crates/milkybar-cli/            the `milkybar` binary
-examples/                       protocols; examples/goals/ carry goals and threats
-scripts/check-examples.sh       the example suite CI runs
-design/, ADJUDICATION_LOG.md    design notes and review records for the analyzer
+
+## Roadmap
+
+Nothing in this section is on `main` yet. The first three items are open work; the rest is the owner's design direction, not an implementation commitment. Design docs: [PR #8](https://github.com/KodeyThomas/milkybar/pull/8) (`design/north-star-user-defined-curves-and-slh-dsa.md`) and the earlier sketches on the `design-user-primitives` branch (`design/phase3-user-defined-primitives.md`, explicitly not approved for implementation).
+
+**In progress (not merged):**
+
+- **`fn` macros (PR #11, Stage S1)** — hygienic, call-by-value `fn` helpers expanded before analysis, runtime and attack.
+- **ZK simulator checker (PR #7)** — an honest-verifier simulator check for a narrow textbook sigma-protocol shape; `zero_knowledge` remains `UNSUPPORTED` on `main`.
+- **A1 attacker terms (`a1-attacker-terms` branch)** — broader symbolic attacker derivations with multi-generator soundness guards and bounded closure search.
+
+**Direction (design only):**
+
+- **Compiled language targeting a locked-down VM.** The decided direction is an ahead-of-time compiled language whose production path runs on a deterministic, locked-down EVM-style 256-bit stack VM with named resource profiles and no initial precompiles. The current AST evaluator stays as the pre-M5 reference path until the compiler/VM pipeline lands (milestone M5).
+- **User-defined curves and primitives.** Closed model declarations for groups, hashes and signatures, sandboxed libraries, bignum/modular integers, the first user-defined curve (P-256) and an optional FIPS 205 example library (M3, M7–M11). Claims are meant to be model-relative and printed with their assumptions.
+- **Evaluations as programs.** `game`/`experiment` constructs with typed adversary modules, isolated oracle capabilities, deterministic seeds and gas, statistical results with confidence intervals, fuzzers and replayable certificates, with the built-in attack engine behind a common evaluator interface (M6).
+
+## Contributing and testing
+
+Use release builds; attack tests are much slower in debug.
+
+```sh
+cargo build --workspace --all-targets --release --locked
+cargo test --workspace --release --locked
+scripts/check-examples.sh
+scripts/check-docs.sh
+shellcheck scripts/*.sh
 ```
 
-## Status
-
-Early research tool. The static analyzer went through an adversarial review
-gate, recorded in `ADJUDICATION_LOG.md`; the attack engine is being put through
-the same one. Next: `zero_knowledge` checking, interleaving inside a session,
-more primitives (signatures, encryption).
-
-## Continuous integration
-
-`.github/workflows/ci.yml` builds and tests in release mode with `--locked`, then
-runs `scripts/check-examples.sh`: `check` must reject every `bad_*` protocol and
-accept the rest, `run` must succeed on the good ones, and `attack` must report
-the verdicts recorded in `examples/goals/expected.txt`. `rustfmt` and `clippy`
-run alongside it as advisory warnings until the tree is formatted and
-warning-free. If a verdict change is intended, record it with
-`UPDATE_GOLDEN=1 scripts/check-examples.sh`.
+- **Examples suite.** `scripts/check-examples.sh` runs `check` on `examples/*.mb` and `examples/goals/*.mb` (every `bad_*` must be rejected and every other protocol accepted), `run` on every non-`bad_*` protocol, and `attack` against the golden verdict rows in `examples/goals/expected.txt`. If a verdict change is intentional, record it with `UPDATE_GOLDEN=1 scripts/check-examples.sh` and inspect the diff.
+- **Docs truthfulness.** `scripts/check-docs.sh` checks every complete protocol in `docs/**/*.md` and re-runs every captured output block, normalising 64-character hex values and checking exit codes. Build the release binary first.
+- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
+- **Docs site.** Built with VitePress (Node 20+); see [docs/README.md](docs/README.md) and [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## License
 
