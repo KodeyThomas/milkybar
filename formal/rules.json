@@ -1,0 +1,1514 @@
+{
+  "spec_version": "fsc-1.0.0",
+  "baseline_sha": "17c1a76395c36e3caa73b568c9049bd5ed30c808",
+  "families": {
+    "SYN": "Surface and abstract syntax",
+    "WF": "Program well-formedness and name resolution",
+    "TYP": "Typing and binding labels",
+    "SEC": "Reveal discipline and nonce lifecycle",
+    "CM": "Concrete execution machine",
+    "VER": "Verdict obligations",
+    "BND": "Explicit boundaries and unformalized regions"
+  },
+  "rules": [
+    {
+      "id": "FSC-SYN-01",
+      "family": "SYN",
+      "title": "Protocol declaration and top-level items",
+      "status": "covered",
+      "statement": "A protocol is `protocol N { D* }`. A top-level item is a group, fn, role, step, verify, threat, or goal declaration. At most one threat block is accepted; repeated group, role, step, verify and goal declarations are accepted.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_protocol"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_threat_decl"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/parser.rs",
+          "name": "parses_schnorr_example"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/parser.rs",
+          "name": "parses_diffie_hellman_example"
+        },
+        {
+          "kind": "script",
+          "file": "design/spec-conformance.sh"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SYN-02",
+      "family": "SYN",
+      "title": "Role items and bindings",
+      "status": "covered",
+      "statement": "A role body contains `knows R.v;` imports and bindings `(secret|public|nonce|let) x (: T)? = e;`. A step role block contains bindings and `assert e;`. Step-level bindings have the same four kinds.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_role_decl"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_binding_stmt"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_knows_stmt"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_role_block"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/parser.rs",
+          "name": "parses_schnorr_example"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SYN-03",
+      "family": "SYN",
+      "title": "Steps, sends and verify blocks",
+      "status": "covered",
+      "statement": "A step body contains role blocks `R { ... }` and sends `(reveal)? A -> B : x (, y)* ;`. An identifier followed by `{` starts a role block; an identifier followed by `->` starts a send. A verify block is `verify R? { assert e;* }`.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_step_decl"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_send_stmt"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_verify_decl"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/parser.rs",
+          "name": "parses_commit_reveal_example"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/parser.rs",
+          "name": "reports_helpful_syntax_error"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SYN-04",
+      "family": "SYN",
+      "title": "Expressions and precedence",
+      "status": "covered",
+      "statement": "Expressions are integer and string literals, booleans, names, qualified names, unary minus, binary `+ - * == !=`, calls, and parentheses. Binding strength is equality < additive < multiplicative < unary minus < primary, and binary operators associate to the left.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_equality"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_additive"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_multiplicative"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_unary"
+        },
+        {
+          "file": "crates/milkybar-core/src/parser.rs",
+          "symbol": "parse_primary"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/parser.rs",
+          "name": "respects_operator_precedence"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/parser.rs",
+          "name": "parses_unary_negation_and_parens"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SYN-05",
+      "family": "SYN",
+      "title": "Lexical tokens",
+      "status": "covered",
+      "statement": "Identifiers start with an ASCII letter or underscore and continue with ASCII alphanumerics or underscore. Integers are decimal u64 literals. Strings use double quotes with escapes for quote, backslash, newline and tab. `//` starts a line comment. Whitespace is ASCII whitespace.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "symbol": "lex"
+        },
+        {
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "symbol": "tokenize"
+        },
+        {
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "symbol": "lex_int"
+        },
+        {
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "symbol": "lex_string"
+        },
+        {
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "symbol": "skip_whitespace_and_comments"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "name": "lexes_punctuation_and_operators"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "name": "lexes_keywords_idents_and_literals"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "name": "reports_unterminated_string_and_unknown_char"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/lexer.rs",
+          "name": "lexes_all_example_protocols"
+        }
+      ]
+    },
+    {
+      "id": "FSC-WF-01",
+      "family": "WF",
+      "title": "Reserved names and namespace uniqueness",
+      "status": "traced",
+      "statement": "The names Scalar, Point, Bytes, Bool, String, random, hash, hash_scalar, inv and Ristretto255 are reserved for roles, steps, group generators, bindings and knows targets. Role, step and generator names are unique and pairwise disjoint; a binding name is unique in its role scope and does not shadow a generator.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "RESERVED_NAMES"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "validate_global"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_binding_name"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "id": "FSC-WF-02",
+      "family": "WF",
+      "title": "Curve allowlist and generator declaration",
+      "status": "covered",
+      "statement": "A group declaration `group G = C;` is accepted only when C is Ristretto255. The analyzer rejects other curve names and the runtime refuses to execute them.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "CURVE_ALLOWLIST"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "validate_global"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "run"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "script",
+          "file": "design/spec-conformance.sh"
+        }
+      ]
+    },
+    {
+      "id": "FSC-WF-03",
+      "family": "WF",
+      "title": "Role references resolve",
+      "status": "covered",
+      "statement": "Every role named by a knows import, step role block, send endpoint, verify block, threat entry or goal must resolve to a declared role. Unknown roles are input errors.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "process_send"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_knows"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "role_exists"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r3_b6_unknown_role_names_return_clean_errors"
+        },
+        {
+          "kind": "script",
+          "file": "design/spec-conformance.sh"
+        }
+      ]
+    },
+    {
+      "id": "FSC-WF-04",
+      "family": "WF",
+      "title": "Send endpoint restrictions",
+      "status": "traced",
+      "statement": "A send must name two distinct declared roles. Its variable list contains no duplicate name. A sender may not send a group generator or a String-typed value. A non-idempotent send may not overwrite an existing receiver binding.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "process_send"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "process_send_var"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "id": "FSC-WF-05",
+      "family": "WF",
+      "title": "Role-level declaration order",
+      "status": "covered",
+      "statement": "Within one role, a role-level binding or knows import may refer only to names introduced earlier in that role, to knows imports declared earlier, and to generators. A same-role forward reference is an error.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_role_level_ordering"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "process_step"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "advisory3_same_role_forward_references_are_rejected"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "new5_role_level_binding_references_knows_import"
+        }
+      ]
+    },
+    {
+      "id": "FSC-WF-06",
+      "family": "WF",
+      "title": "Knows imports",
+      "status": "traced",
+      "statement": "`knows R.v;` in role S requires R != S, R a declared role, v a normal public binding declared directly by R, and v not already bound in S. Knows imports are public values; transitive knows imports are rejected.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_knows"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "script",
+          "file": "design/spec-conformance.sh"
+        }
+      ]
+    },
+    {
+      "id": "FSC-WF-07",
+      "family": "WF",
+      "title": "Verify scoping",
+      "status": "covered",
+      "statement": "In a role-scoped `verify R` block, names resolve in R's environment; qualified names are rejected. In a role-less verify block only qualified `R.v` names and generators resolve, and a bare name is an error. A verify block's role must exist.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_local_assert"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_global_assert"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "expr_flow_global"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "qualified_ref_in_local_verify_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "global_verify_qualified_refs_and_generators"
+        }
+      ]
+    },
+    {
+      "id": "FSC-WF-08",
+      "family": "WF",
+      "title": "Type annotations",
+      "status": "covered",
+      "statement": "A binding type annotation is one of Scalar, Point, Bytes or Bool, and must equal the inferred type. String is not a valid annotation in v1.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_type_annotation"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "imp5_type_annotations_checked"
+        }
+      ]
+    },
+    {
+      "id": "FSC-WF-09",
+      "family": "WF",
+      "title": "Goal and threat well-formedness",
+      "status": "covered",
+      "statement": "Goal and threat role references must resolve. Secrecy, soundness and zero-knowledge goals name a value their owner holds in an honest baseline run. Agreement variables must be held by both verifier and peer in that run. Agreement and soundness goals require at least one role-scoped verify block for the verifier.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "attack"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "goal_on_unknown_variable_is_an_error"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "agreement_needs_a_verify_block"
+        }
+      ]
+    },
+    {
+      "id": "FSC-TYP-01",
+      "family": "TYP",
+      "title": "Literals and names",
+      "status": "covered",
+      "statement": "An integer literal has type Scalar, a string literal String, a boolean Bool. A declared name has its binding type; a generator name has type Point; an unknown name is an error.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "expr_flow"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "bad_unknown_var_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "global_verify_qualified_refs_and_generators"
+        }
+      ]
+    },
+    {
+      "id": "FSC-TYP-02",
+      "family": "TYP",
+      "title": "Unary negation",
+      "status": "covered",
+      "statement": "Unary minus requires a Scalar or Point operand and preserves its type. Negating any other type is an error.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "expr_flow"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "imp6_unary_minus_type_check"
+        }
+      ]
+    },
+    {
+      "id": "FSC-TYP-03",
+      "family": "TYP",
+      "title": "Binary operator typing",
+      "status": "covered",
+      "statement": "`+` and `-` map Scalar x Scalar to Scalar and Point x Point to Point. `*` maps Scalar x Scalar to Scalar, and Scalar x Point or Point x Scalar to Point. `==` and `!=` require the same type on both sides, one of Scalar, Point, Bytes or Bool, and yield Bool. String is not comparable and all other combinations are errors.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "flow_binary"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "schnorr_passes"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "known_benign_multi_party_protocols"
+        }
+      ]
+    },
+    {
+      "id": "FSC-TYP-04",
+      "family": "TYP",
+      "title": "Builtin typing and arity",
+      "status": "covered",
+      "statement": "`random(Scalar)` yields Scalar and `random(Bytes)` yields Bytes. `inv` takes one Scalar and yields Scalar; inv of a literal zero is a static error and inv of runtime zero aborts. `hash` takes a non-empty string literal tag and at least one Scalar, Point or Bytes payload and yields Bytes; `hash_scalar` has the same shape and yields Scalar. Arity and argument-type errors are static errors.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "flow_call"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "flow_inv"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "flow_hash"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "inv_of_zero_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "advisory5_random_wrong_arity_reports_arity_error"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "bad_unblinded_hash_errors_and_warns"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "imp2_inv_of_nonce_does_not_panic"
+        }
+      ]
+    },
+    {
+      "id": "FSC-TYP-05",
+      "family": "TYP",
+      "title": "Public bindings are strictly public",
+      "status": "covered",
+      "statement": "A `public` binding's right-hand side must have a strictly public flow: no secret term, no nonce dependency, no hash blinding, no affine nonce coefficient, and no error. Literals, `x * G` with a public generator, and hashes of public data qualify.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "compute_binding_flow"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "Flow"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "public_rejects_affine_masked_rhs"
+        }
+      ]
+    },
+    {
+      "id": "FSC-TYP-06",
+      "family": "TYP",
+      "title": "Nonce bindings are direct randomness",
+      "status": "traced",
+      "statement": "A `nonce x = e;` binding requires e to be exactly `random(Scalar)` or `random(Bytes)`. A nonce cannot be derived, composed or annotated with a different type.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "compute_nonce_flow"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "validate_direct_random"
+        }
+      ],
+      "tests": []
+    },
+    {
+      "id": "FSC-TYP-07",
+      "family": "TYP",
+      "title": "Assertions are Bool",
+      "status": "covered",
+      "statement": "An assert in a step role block or a verify block must have type Bool. `random` and qualified names are rejected inside assertions; qualified names are allowed only in role-less verify blocks.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_local_assert"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "check_global_assert"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "schnorr_passes"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "advisory2_local_verify_preserves_dlog_warning_suppression"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SEC-01",
+      "family": "SEC",
+      "title": "Knowledge labels and join",
+      "status": "covered",
+      "statement": "Each value carries a base label in {Public, Secret, Nonce, Error}. Joining Public with Public yields Public; any other pair except Error yields Secret; Error dominates. A received binding is public in the receiver's static scope.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "join_base"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "register_receiver_binding"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "bad_secret_leak_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "new4_public_resend_different_reveal_mode_allowed"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SEC-02",
+      "family": "SEC",
+      "title": "Reveal is required for Secret and Nonce sends",
+      "status": "covered",
+      "statement": "A binding whose base label is Secret or Nonce cannot be sent without the `reveal` prefix. Masked values and public values may be sent without reveal; marking them reveal is a warning, not an error.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "process_send_var"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "bad_secret_leak_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "imp3_hash_of_nonce_without_secret_reveal_errors"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SEC-03",
+      "family": "SEC",
+      "title": "Nonce lifecycle",
+      "status": "covered",
+      "statement": "A nonce is Unused, HashBlinded(commitment, committed secrets), LinearlyConsumed(binding), or Revealed. Sending an affine-masked value consumes its nonce Unused -> LinearlyConsumed. Hashing a direct nonce in a commitment blinds it Unused -> HashBlinded. Revealing a nonce moves Unused or HashBlinded to Revealed. A LinearlyConsumed nonce can never be revealed or blinded; a Revealed nonce can never be consumed or blinded; a nonce blinded in one commitment cannot be blinded in another.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "NonceState"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "compute_nonce_flow"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "process_send_var"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "new1_hash_with_linearly_consumed_direct_nonce_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "new1_hash_with_residual_nonce_reveal_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "imp1_transitive_cancellation_errors"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SEC-04",
+      "family": "SEC",
+      "title": "Secret reveal dependencies",
+      "status": "covered",
+      "statement": "A secret or unknown-class value may be revealed only if every nonce it depends on is Revealed, or HashBlinded with no other Unused or LinearlyConsumed nonce in the same commitment. An Unused or LinearlyConsumed dependency blocks the reveal.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "process_send_var"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "imp1_secret_bound_nonce_reveal_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "imp2_inv_of_nonce_reveal_errors"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SEC-05",
+      "family": "SEC",
+      "title": "Hash-masked commitments",
+      "status": "covered",
+      "statement": "A hash of a direct nonce with secret payload is hash-masked: it has no affine coefficient, records the blinding nonces, and commits the secret bindings reachable from its payload. Revealing a hash-blinded nonce warns when a committed secret is never revealed.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "flow_hash"
+        },
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "finish"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "imp4_compound_secret_hash_masks"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "new2_recursive_committed_secrets_warnings"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "advisory4_partial_reveal_of_derived_commitment_still_warns"
+        }
+      ]
+    },
+    {
+      "id": "FSC-SEC-06",
+      "family": "SEC",
+      "title": "Re-send reveal-mode consistency",
+      "status": "covered",
+      "statement": "Re-sending the same binding to the same receiver is idempotent. If the value is an unmasked Secret or Nonce, the reveal mode must match the earlier send. Public and masked values may flip mode with a warning.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "symbol": "process_send_var"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "advisory1_secret_resend_still_requires_matching_reveal_mode_and_nonce_stays_consumed"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/analyzer.rs",
+          "name": "new4_public_resend_different_reveal_mode_allowed"
+        }
+      ]
+    },
+    {
+      "id": "FSC-CM-01",
+      "family": "CM",
+      "title": "Machine state and initial values",
+      "status": "covered",
+      "statement": "A runtime state is (generators, role environments, wire log, check log). The first declared generator maps to the Ristretto255 basepoint; each later generator maps to a distinct SHA-512 hash-to-group point derived from its declaration, so distinct generators are not aliased. Every role starts with an empty environment; unsupported curves abort.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "run"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "Runtime"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "RunReport"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "generator_point"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_verifies"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "commit_reveal_verifies"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod36_distinct_generators_are_not_aliased"
+        }
+      ]
+    },
+    {
+      "id": "FSC-CM-02",
+      "family": "CM",
+      "title": "Role-level initialization fixpoint",
+      "status": "covered",
+      "statement": "Role items are applied in declaration order to a least fixpoint. An item is enabled when all earlier items of the same role are applied and its free names are bound; a knows import is enabled when its owner holds the value. If a full pass applies nothing while items remain, the run aborts with a circular or unresolved dependency error.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "init_roles"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "knows_resolved_independent_of_role_order"
+        }
+      ]
+    },
+    {
+      "id": "FSC-CM-03",
+      "family": "CM",
+      "title": "Role-block bindings and assertions",
+      "status": "covered",
+      "statement": "A step role block runs its statements in source order. A binding evaluates its expression in the role environment plus generators, checks an optional type annotation against the runtime value type, and binds the name. An assert records a check with scope <step-name>::<role>; a false check does not abort later statements.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "bind"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "eval_assert"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_verifies"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "commit_reveal_verifies"
+        }
+      ]
+    },
+    {
+      "id": "FSC-CM-04",
+      "family": "CM",
+      "title": "Send transition",
+      "status": "covered",
+      "statement": "A send walks its variables in order. Each variable must be bound in the sender environment. The delivered value is the sent value, the tampered value, or absent under drop. An absent value is not installed; a present value overwrites the receiver's binding of the same name. One wire record is appended per variable with step, endpoints, name, reveal flag, sent and delivered values.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "send"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "WireMessage"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_verifies"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "diffie_hellman_agrees"
+        }
+      ]
+    },
+    {
+      "id": "FSC-CM-05",
+      "family": "CM",
+      "title": "Fault injection",
+      "status": "covered",
+      "statement": "A tamper fault applies to every message carrying the named variable: Scalar +1, Point +G, Bytes first byte XOR 1 (or append 0x01 when empty), Bool negated, String appended `!`. A drop fault withholds every delivery of the named variable.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "corrupt"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "send"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_tampered_response_fails"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_tampered_commit_fails"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "commit_reveal_tampered_opening_fails"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "diffie_hellman_mitm_disagrees"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_dropped_message_errors"
+        }
+      ]
+    },
+    {
+      "id": "FSC-CM-06",
+      "family": "CM",
+      "title": "Verify transition",
+      "status": "covered",
+      "statement": "After the last step, every verify block runs in declaration order. A role-scoped block evaluates bare names in that role's environment; a role-less block evaluates only qualified names and generators. Each assert must evaluate to Bool and appends one check with scope `verify R` or `verify`.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "run"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "eval_assert"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_verifies"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "diffie_hellman_agrees"
+        }
+      ]
+    },
+    {
+      "id": "FSC-CM-07",
+      "family": "CM",
+      "title": "Abort and check failure",
+      "status": "covered",
+      "statement": "An unbound name, runtime type mismatch, inv of zero, non-Bool assert, unsupported curve or unresolved role dependency aborts the whole run with an error. A false assert does not abort; it is recorded and `all_passed` becomes false. The `run` command refuses a protocol with static errors unless `--unchecked` is passed.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "unwrap_fatal"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "fatal"
+        },
+        {
+          "file": "crates/milkybar-cli/src/main.rs",
+          "symbol": "run_cmd"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_dropped_message_errors"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/expand.rs",
+          "name": "unused_parameter_is_still_evaluated_and_type_checked"
+        }
+      ]
+    },
+    {
+      "id": "FSC-CM-08",
+      "family": "CM",
+      "title": "Observation report",
+      "status": "covered",
+      "statement": "The observation of a concrete run is (wire, checks, roles): wire records in execution order, checks in execution order, and final role environments. `all_passed` holds iff every recorded check passed.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "RunReport"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "CheckResult"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "schnorr_verifies"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "name": "diffie_hellman_agrees"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-01",
+      "family": "VER",
+      "title": "Verdict domain, attack-machine abort, and acceptance",
+      "status": "covered",
+      "statement": "Every goal gets one verdict: Holds, Attack, Unknown, Unsupported or Vacuous. A role R aborts in a session when a step binding is unbound or a step assert is not true (false or unbound); its block stops, later blocks are skipped, and R cannot accept. A fatal symbolic error aborts the whole attack call. R accepts iff it has a verify block, did not abort, and every verify R assert is true. A false step assert therefore excludes R even if verify passes; step asserts in other roles and role-less verify blocks do not affect R.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "Verdict"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "simulate"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "schnorr_secrecy_and_soundness_hold"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r4_aborted_sender_still_delivers_attacker_values"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "a_step_level_assert_is_out_of_fragment"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod36_distinct_generators_are_not_aliased"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-02",
+      "family": "VER",
+      "title": "Holds is bounded-search evidence",
+      "status": "covered",
+      "statement": "Holds asserts only that no attack was found within the printed bounds. For secrecy it requires an exhaustive menu, no product or secrecy-cap cut, a complete closure and no derived target. For agreement it requires an exhaustive menu and no violation in every examined configuration; a derivation-search cut is a note only. For soundness it requires a passing gate and a confirmed extractor derivation, and does not depend on menu sampling, session count or menu budget.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "attack"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "analyze_soundness"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "schnorr_secrecy_and_soundness_hold"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "a_cut_product_closure_downgrades_holds_to_unknown"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "b4_out_of_fragment_and_budget_cuts_keep_menu_verdict"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod33_bound_challenge_still_holds"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-03",
+      "family": "VER",
+      "title": "Attack for secrecy",
+      "status": "covered",
+      "statement": "A secrecy Attack requires a concrete target value that is derivable in the attacker knowledge closure and a derivation that is confirmed against concrete values. Symbolic derivability with a failed concrete check, or no derivation to confirm, yields Unknown, never Attack.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "check_secrecy"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "build_knowledge_with_budget"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "nonce_reuse_leaks_key"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "mask_cancellation_leaks_key"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "b6_rejected_derivation_is_not_reported_as_confirmed"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-04",
+      "family": "VER",
+      "title": "Attack for agreement",
+      "status": "covered",
+      "statement": "An agreement Attack requires a concrete simulated configuration in which the verifier accepts in some session and no peer session matches the listed variables, or no injective assignment covers every accepting verifier session. A derivation-search Attack is reported only after replay on the target session still accepts and still violates agreement.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "check_agreement"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "agreement_violated_target"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "unbound_acceptance_breaks_agreement"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "schnorr_agreement_attack_names_a_derivation"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r4_b1_injective_target_confirmation_branches"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-05",
+      "family": "VER",
+      "title": "Attack for soundness",
+      "status": "covered",
+      "statement": "A soundness Attack comes from one of two paths. On a soundness-gate failure, a concrete forged accepting transcript must be confirmed, otherwise the goal is Unknown. On a gate pass, the extractor run must find no derivation of the witness while two sessions share the prover's random draws with attacker-chosen deliveries in the second and the closure is complete; the second session's acceptance and challenge distinctness are not checked.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "attack"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "analyze_soundness"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "forge_soundness"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "SoundnessGate"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod33_vacuous_verify_is_attack"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod33_bound_challenge_still_holds"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "proof_without_challenge_is_not_sound"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "schnorr_secrecy_and_soundness_hold"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "kod33_wrapped_challenge_is_read_as_a_weak_challenge"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-06",
+      "family": "VER",
+      "title": "Unknown",
+      "status": "covered",
+      "statement": "Unknown covers every undecided outcome. For secrecy it covers a sampled menu, a product or secrecy-cap cut, a failed concrete confirmation or no derivation. For agreement it covers a sampled menu. For soundness it covers a gate decline with no confirmed forger, no accepting honest session, no extractor target, a truncated extractor closure, or a failed concrete confirmation with no derivation to confirm. Unknown is never treated as Holds.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "attack"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "b12_verifier_feedback_never_reports_holds"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "a_cut_product_closure_downgrades_holds_to_unknown"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r4_b3_budget_cuts_are_notes_and_do_not_weaken_main"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-07",
+      "family": "VER",
+      "title": "Unsupported and Vacuous",
+      "status": "covered",
+      "statement": "zero_knowledge and never goals are Unsupported before any search, even when a named role is corrupted. Secrecy with a corrupted owner, agreement with either participant corrupted, and soundness with a corrupted verifier are Vacuous.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "attack"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "Verdict"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "corrupted_owner_makes_secrecy_vacuous"
+        },
+        {
+          "kind": "script",
+          "file": "design/spec-conformance.sh"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-08",
+      "family": "VER",
+      "title": "Command exit status",
+      "status": "covered",
+      "statement": "Before evaluation, the attack command exits 1 on missing arguments, file-read failure or lex/parse error, and exits 2 on an attack input/setup error such as an unknown role, unknown goal variable, missing required verify block or bad flag. After evaluation, it exits 1 iff some goal is Attack and 0 otherwise. Unknown does not fail the command, and static-analyzer errors only produce a note.",
+      "code": [
+        {
+          "file": "crates/milkybar-cli/src/main.rs",
+          "symbol": "attack_cmd"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "script",
+          "file": "scripts/check-examples.sh"
+        },
+        {
+          "kind": "script",
+          "file": "design/spec-conformance.sh"
+        }
+      ]
+    },
+    {
+      "id": "FSC-VER-09",
+      "family": "VER",
+      "title": "Threat model parameters",
+      "status": "covered",
+      "statement": "The menu session count is max(1, max n) over sessions entries, each n in 1..=8, with every role running in every menu session; soundness always uses two sessions. Passive restricts each menu slot to honest delivery and skips the secrecy constant pass; active permits the menu. The soundness extractor is independent of network mode, session count and menu budget. corrupt R exposes R's role-level and per-session values. leak R.v exposes v; after-step timing is parsed but not enforced. secrecy forward exposes every role-level binding of every role.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "attack"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "build_knowledge_with_budget"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "options_for"
+        },
+        {
+          "file": "crates/milkybar-core/src/ast.rs",
+          "symbol": "LeakDecl"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "goals_syntax_roundtrips_through_parser"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack.rs",
+          "name": "corrupted_owner_makes_secrecy_vacuous"
+        },
+        {
+          "kind": "script",
+          "file": "design/spec-conformance.sh"
+        }
+      ]
+    },
+    {
+      "id": "FSC-BND-01",
+      "family": "BND",
+      "title": "Symbolic closure and attack search",
+      "status": "boundary",
+      "statement": "This specification does not define the polynomial representation, the scalar product closure, the strategy menu construction, the derivation search, the soundness gate and forger, work accounting, or the closure caps. It specifies only the verdict obligations those procedures must satisfy.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "in_fragment"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "MAX_ATTACK_WORK"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "Know"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "analyze_soundness"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "forge_soundness"
+        },
+        {
+          "file": "crates/milkybar-core/src/attack.rs",
+          "symbol": "SoundnessGate"
+        }
+      ],
+      "tests": [],
+      "docs": [
+        "SPEC.md"
+      ]
+    },
+    {
+      "id": "FSC-BND-02",
+      "family": "BND",
+      "title": "Cryptographic assumptions",
+      "status": "boundary",
+      "statement": "This specification does not prove or assume hardness of discrete logarithms, collision resistance or random-oracle behaviour, nor the security of Ristretto255, SHA-256, SHA-512, the OS random generator or the hash-to-group derivation of later generators. Those are model assumptions, not results of this document.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "hash_values"
+        },
+        {
+          "file": "crates/milkybar-core/src/runtime.rs",
+          "symbol": "generator_point"
+        }
+      ],
+      "tests": [],
+      "docs": [
+        "SPEC.md"
+      ]
+    },
+    {
+      "id": "FSC-BND-03",
+      "family": "BND",
+      "title": "Resource exhaustion and VM limits",
+      "status": "boundary",
+      "statement": "This specification does not formalize gas, traps, memory or stack profiles, or the vm-isa-1 execution machine. The VM is a separate reference implementation and its normative text is design/vm-isa-spec.md; it is not wired into the attack or verdict path.",
+      "code": [
+        {
+          "file": "crates/milkybar-vm/src/profile.rs",
+          "symbol": "Profile"
+        },
+        {
+          "file": "crates/milkybar-vm/src/outcome.rs",
+          "symbol": "Outcome"
+        }
+      ],
+      "tests": [],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    },
+    {
+      "id": "FSC-BND-04",
+      "family": "BND",
+      "title": "Empirical and corpus evidence",
+      "status": "boundary",
+      "statement": "Benchmark numbers, corpus acceptance results, ProVerif cross-checks and conformance vectors are empirical evidence about particular runs. They are not semantic rules and this specification makes no claim that they generalize.",
+      "code": [],
+      "tests": [],
+      "docs": [
+        "design/conformance-tiers.md",
+        "conformance/README.md",
+        "scripts/check-conformance.sh"
+      ]
+    },
+    {
+      "id": "FSC-BND-05",
+      "family": "BND",
+      "title": "Zero-knowledge checker",
+      "status": "boundary",
+      "statement": "The zk module's Simulatable verdict is a finite shape, replay and statistical check, not a proof of computational indistinguishability, simulation soundness or extractability. It is not reachable from the CLI on the covered baseline; zero_knowledge goals are reported Unsupported by the attack command.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/zk.rs",
+          "symbol": "check_zero_knowledge"
+        },
+        {
+          "file": "crates/milkybar-core/src/zk.rs",
+          "symbol": "ZkVerdict"
+        }
+      ],
+      "tests": [],
+      "docs": [
+        "SPEC.md"
+      ]
+    },
+    {
+      "id": "FSC-BND-06",
+      "family": "BND",
+      "title": "fn macro expansion",
+      "status": "boundary",
+      "statement": "Protocol-scoped fn macros are expanded by a pre-pass before checking or execution. This specification starts from the expanded AST and does not formalize substitution, hygiene, capture avoidance, recursion rejection or expansion bounds.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/expand.rs",
+          "symbol": "expand"
+        }
+      ],
+      "tests": [],
+      "docs": [
+        "SPEC.md"
+      ]
+    },
+    {
+      "id": "FSC-BND-07",
+      "family": "BND",
+      "title": "Diagnostic prose, printed wording and ISA",
+      "status": "boundary",
+      "statement": "Diagnostic messages, note text and printed verdict wording are implementation output, not semantics. The vm-isa-1 instruction set, gas schedule and artifact format are owned by design/vm-isa-spec.md. No rule here changes either.",
+      "code": [
+        {
+          "file": "crates/milkybar-core/src/span.rs",
+          "symbol": "Diagnostic"
+        }
+      ],
+      "tests": [],
+      "docs": [
+        "design/vm-isa-spec.md"
+      ]
+    }
+  ],
+  "deferred_gaps": []
+}
