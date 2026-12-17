@@ -1,6 +1,6 @@
 # Project layout and contributing
 
-Milkybar is a two-crate Cargo workspace with a protocol corpus, a language-independent conformance floor, design records, a measurement spike and this VitePress site. The language front end, analyzer, runtime and attack engine are written in Rust. The compiled VM and user libraries described in [Target architecture](/architecture/) are design work, not code in this tree.
+Milkybar is a Cargo workspace with six members: the protocol crate (`milkybar-core`), implementation-tier front end (`milkybar-lang`), CLI, reference VM (`milkybar-vm`), partial lowering slice (`milkybar-lower`) and Keccak-256 acceptance gate (`milkybar-keccak-acceptance`). It also holds a protocol corpus, a language-independent conformance floor, design records, a measurement spike and this VitePress site. The protocol front end, analyzer, runtime and attack engine are written in Rust. The protocol-to-bytecode compiler, full target architecture integration, declared models, evaluations and certificate replay are design work, not in this tree.
 
 ## What is in the repository
 
@@ -17,14 +17,18 @@ crates/milkybar-core/src/       library crate (edition 2024)
 crates/milkybar-cli/src/main.rs the milkybar binary: lex, parse, check, run, attack
 crates/milkybar-lang/          implementation-tier language: lexer, parser, checker, typed IR,
                                reference interpreter (spec: design/lang-subset.md)
+crates/milkybar-vm/            vm-isa-1 reference VM, verifier, profiles and gas (MILK-39)
+crates/milkybar-lower/         typed-IR to vm-isa-1 bytecode lowering slice
+crates/milkybar-keccak-acceptance/ Keccak-256 acceptance gate and compiled-arm contract
 examples/                       tutorial protocols and bad_* analyzer examples
 examples/goals/                 protocols with threat/goal blocks and golden verdicts
-examples/corpus/                44-protocol differential corpus with RESULTS.md and ground truth
+examples/corpus/                57-file differential corpus with RESULTS.md and ground truth
 examples/docs/                  protocols used by this documentation site
 examples/lang/                  implementation-tier programs (Keccak-f, 256-bit modmul)
+examples/checks/                model-check example fixture (PairedEcho)
 examples/crosscheck/            ProVerif translations of corpus and goal protocols
 conformance/                    standalone conformance floor: pinned vectors, reference oracles,
-tier A+B harness (own Cargo workspace and lockfile)
+                                records tier=B (own Cargo workspace and lockfile)
 experiments/compile-spike/      standalone stack/register VM and compiler measurement spike
 scripts/check-corpus.sh         advisory corpus-vs-ground-truth check
 scripts/check-examples.sh       check/run/attack example suite
@@ -54,7 +58,7 @@ The front end (`token`, `lexer`, `ast`, `parser`, `span`) produces spans and dia
 
 `analyzer.rs` builds a per-role symbol table and tracks a flow for each binding: base label, affine nonce coefficients, residual nonce dependencies, hash-blinding nonces, secret-term flag and generator provenance. It tracks nonce states (`Unused`, `LinearlyConsumed`, `HashBlinded`, `Revealed`) across sends and emits warnings or errors. It does not execute code.
 
-`runtime.rs` maps every group generator to the Ristretto255 basepoint, resolves `knows` and role bindings, executes steps in order, copies sent values into receiver environments, applies `--tamper` and `--drop`, evaluates local and global `verify` assertions, and returns a `RunReport`. `hash_values` implements the `"milkybar-v1"` SHA-256 encoding. There is one group and one hash; see [Execution layer](/execution-layer).
+`runtime.rs` maps the first declared group generator to the Ristretto255 basepoint and each further declared generator to an independent point derived from its declaration by hash-to-group, resolves `knows` and role bindings, executes steps in order, copies sent values into receiver environments, applies `--tamper` and `--drop`, evaluates local and global `verify` assertions, and returns a `RunReport`. `hash_values` implements the `"milkybar-v1"` SHA-256 encoding. There is one group and one hash; see [Execution layer](/execution-layer).
 
 `attack.rs` evaluates expressions twice in lockstep into `Dual { sym, val }` values, symbolic polynomials or opaque atoms alongside concrete `Value`s. It simulates sequential sessions with per-slot attacker options, runs the secrecy constant-delivery pass and agreement derivation search under per-goal work budgets, computes secrecy with a linear-span and product closure over `Echelon` and `Space`, matches agreement sessions with injective matching, and runs the two-session rewind extractor for soundness. Verdicts are `Holds`, `Attack { summary, trace }`, `Unknown`, `Unsupported` and `Vacuous`.
 
@@ -85,9 +89,9 @@ Use release builds. Attack tests are much slower in a debug build.
 
 `scripts/check-docs.sh` scans `docs/**/*.md`. Every `milkybar complete` fence is run through `milkybar check`; `check-fail` blocks must fail. Every `text expected command="..." exit="N"` block is run and diffed against the page after replacing 64-character hex values with `<hex>`, and the exit code must match. The script also checks that `design/rfcs.json` lists every `design/*.md` file and every listed file exists. Run it after building `target/release/milkybar`.
 
-`scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the tier A+B oracle-versus-vector checks in the separate `conformance` workspace. It reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches on `main`.
+`scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the oracle-versus-vector checks in the separate `conformance` workspace. It reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches on `main`, and its record prints `tier=B` because it checks the reference oracle, not a library; tier A is the library adapter's obligation and tier B is required for hashes and curves.
 
-`.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, `scripts/check-examples.sh` and the conformance job. A separate docs job builds the binary once, runs `npm ci` and `npm run build` in `docs/`, then runs `scripts/check-docs.sh`. `rustfmt` and `clippy` are advisory while the tree is cleaned up; R0 tracks making them blocking.
+`.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, `scripts/check-examples.sh`, `scripts/check-lang-examples.sh`, the language-library vectors in `scripts/check-lang-libs.sh` and the conformance job. A separate docs job builds the binary once, runs `npm ci` and `npm run build` in `docs/`, then runs `scripts/check-docs.sh`. `rustfmt` and `clippy` are advisory while the tree is cleaned up; R0 tracks making them blocking.
 
 ## Documentation site
 

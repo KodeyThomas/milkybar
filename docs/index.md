@@ -33,11 +33,11 @@ Milkybar is a command-line tool and Rust library for writing cryptographic proto
 
 Every `.mb` file is one protocol. The language has explicit labels (`secret`, `nonce`, `public`, `let`), pre-shared values (`knows Role.Var`), intentional openings (`reveal A -> B: v`), algebraic expressions over `Scalar` and `Point`, SHA-256 hashing (`hash`, `hash_scalar`), `inv`, protocol-scoped `fn` helper macros (Stage S1), roles, steps, `verify` assertions, a `threat` block and `goal` declarations.
 
-The tool on `main` is native Rust with one group, Ristretto255, and one hash, SHA-256. The compiled VM, user libraries, declared models and evaluations are design only. [Execution layer](/execution-layer) draws the boundary, [Roadmap](/roadmap) lists R0 to R4, [Target architecture](/architecture/) describes the layers, and [RFCs](/rfcs/) holds the design records.
+The protocol tool on `main` is native Rust with one group, Ristretto255, and one hash, SHA-256. Separate crates on `main` hold the implementation-tier front end, the `vm-isa-1` reference VM and a partial lowering slice, and `lib/lang/` has library code with partial conformance; the protocol language and verdict engine do not use them, and protocol-to-bytecode compilation, declared models, evaluations and certificates are design only. [Execution layer](/execution-layer) draws the boundary, [Roadmap](/roadmap) lists R0 to R4, [Target architecture](/architecture/) describes the layers, and [RFCs](/rfcs/) holds the design records.
 
 ## Limits
 
-`HOLDS` means no attack was found within the printed bounds: session count, network mode, per-slot strategies and number of configurations. It is bounded-search evidence, not a proof of security. A sampled search returns `UNKNOWN`, never `HOLDS`.
+`HOLDS` means no attack was found within the printed bounds: session count, network mode, per-slot strategies and number of configurations. It is bounded-search evidence, not a proof of security. A sampled search returns `UNKNOWN`, never `HOLDS`; an agreement goal whose tuple contains a wire copy or wire-computable hash tag that the delivery menu cannot cover also returns `UNKNOWN`.
 
 The analyzer checks dataflow and nonce hygiene, not cryptographic properties. The runtime and attack model know only Ristretto255 and SHA-256. There are no built-in signature, encryption, MAC or pairing primitives, though protocols can build ElGamal, Pedersen commitments, DLEQ proofs and MAC-like tags from group and hash operations. The model cannot break SHA-256 or discrete log.
 

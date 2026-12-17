@@ -1,28 +1,35 @@
 # milkybar-lower
 
-The first typed-IR-to-bytecode lowering slice: it connects the
-VM-independent front end (`milkybar-lang`) to the reference `vm-isa-1` VM
-(`milkybar-vm`). Neither crate is modified. The crate depends on both,
-validates the typed IR, emits bytecode through the VM's host-side assembler,
-and returns a verified artifact plus the metadata a harness needs.
+The typed-IR-to-bytecode lowering slice: it connects the VM-independent front
+end (`milkybar-lang`) to the reference `vm-isa-1` VM (`milkybar-vm`). Neither
+crate is modified. The crate depends on both, validates the typed IR, emits
+bytecode through the VM's host-side assembler, and returns a verified artifact
+plus the metadata a harness needs.
 
-This is an intermediate R2 step, not the M5 compiler. It covers the scalar and
-local-array slice so the contract in `design/lang-subset.md` §7.3 is exercised
-end to end before bytes, structs, aggregate ABI and the Keccak-256 path are
-attempted.
+This is an intermediate R2 step, not the M5 compiler. It covers scalars, local
+scalar arrays, and the entry aggregate ABI (bytes and fixed byte arrays as
+entry parameters and results) with a manifest. Aggregate parameters and
+results across internal calls are still rejected with spans, so `keccak_256`
+itself does not lower yet.
 
 ## Supported slice
 
 - Parameters and results of `u8`, `u16`, `u32`, `u64`, `u128`, `u256` or
   `bool`; a result may also be `()`.
-- Direct calls between functions (the front end already rejects recursion).
+- Entry parameters and results may also be `bytes` and fixed byte arrays
+  `[u8; N]` (see "Entry ABI and manifest"). `bytes` entry parameters and
+  results need an `EntryShape` with a declared word capacity; `lower_program`
+  uses an empty shape and rejects them with `MissingEntryCapacity`.
+- Direct calls between functions (the front end already rejects recursion),
+  with scalar parameters and scalar or unit results. Aggregate parameters and
+  results on non-entry functions are rejected at the callee function span.
 - `let` and `let mut` scalar locals with block scoping and shadowing,
   assignment to a local, `return`, `assert`, `if`/`else`, nested blocks, and
   bounded `for i in a..b` loops (bounds evaluated once, counter immutable).
 - Fixed-size arrays whose elements are scalars (`[u8; 4]`, `[u64; 25]`,
   `[u256; 2]`, `[bool; 3]`, ...) as locals and temporaries:
   - array literals `[e₁, ..., eₙ]`, evaluated left to right;
-  - repeats `[e; N]`, with `e` evaluated exactly once and copied `N` times,
+  - repeats `[e; N]`, with `e` evaluated once and copied `N` times,
     including `N = 0`;
   - whole-array initialization (`let b = a`) and assignment (`b = a`) with
     value semantics;
@@ -30,15 +37,19 @@ attempted.
   - `len(a)` and `len([...])`;
   - traversal by bounded `for` loops, including nested and callee-local
     arrays.
+- `bytes` expressions: entry `bytes` parameters, `bytes` literals, `len(b)`
+  and read-only indexing `b[i]` with the same sticky bounds trap as arrays.
+  `bytes` locals, slices, concatenation, equality, and indexed writes are
+  rejected with spans.
 - Integer `+ - * / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`.
 - Scalar `const`/`table` values folded by the front end.
 
 Everything else is rejected with a span before any bytecode is emitted:
-aggregate parameters and results (there is no aggregate ABI in this slice;
-entries and calls stay scalar), `bytes`, structs, field/slice/`len(bytes)`,
-aggregate constants, arrays whose elements are themselves aggregates, indexed
-assignment through a non-local base, and unit-valued expressions other than a
+aggregate parameters and results on internal calls, `bytes` locals,
+structs, field/slice/`len` of unsupported types, aggregate constants, arrays
+whose elements are themselves aggregates, indexed assignment through a
+non-local base or a `bytes` value, and unit-valued expressions other than a
 unit-returning call used as a discarded statement or as the value of a unit
 function's `return`.
 The rule is width-typed: every narrower integer result is masked with `PUSH` +
@@ -63,9 +74,16 @@ An index is compared with the static length using the VM's unsigned `LT`
 before any memory access, and an out-of-bounds index executes
 `TRAP TRAP_INDEX_OUT_OF_BOUNDS` (reason `2`). That is a sticky execution-wide
 failure — never a `REVERT`, never convertible to a rejection (language spec
-§4.3). The trap's `pc` is recorded in the source map against the exact index
-span, so `Lowered::span_at(pc)` resolves it. A repeat fill runs as a small
-runtime loop; the emitted code does not grow with `N`.
+§4.3). The trap's `pc` is recorded in the source map against the exact
+expression span, so `Lowered::span_at(pc)` resolves it. A repeat fill runs as
+a small runtime loop; the emitted code does not grow with `N`.
+
+A `bytes` value in frame memory is a length word followed by packed data
+bytes in memory order. `len(b)` loads the length word; `b[i]` compares `i`
+with that dynamic length and reads one byte with `MLOAD8`. Entry `bytes`
+arguments are copied into this layout by the entry prologue. `bytes` values
+are only read in this slice (no mutation or bytes locals), so no copy path
+needs to allocate a dynamic-length local.
 
 The static frame layout must fit in `MAX_LAYOUT_WORDS` (`u64::MAX / 32`)
 words so every byte offset fits in a `u64`. Any admissible profile caps memory
@@ -74,18 +92,87 @@ not a panic.
 
 ## Entry convention
 
-`vm-isa-1` requires the top-level entry to declare `nrets == 0`, but a source
-function returns a value. The compiler appends a wrapper function: it takes the
-entry function's parameters, calls the source entry, re-raises a `REVERT`
-unchanged, and returns the single scalar result as one 32-byte big-endian word
-(or empty output for `()`). `Lowered::entry` is the wrapper index and
-`Lowered::source_entry` is the source function index. `Lowered::functions`
-lists every VM function in table order; the wrapper is the final entry with
-`is_wrapper = true`, so every `source_map` function index resolves. This
-wrapper is a harness convention, not part of the ISA. A caller must supply
-arguments whose values already inhabit the declared parameter types; the VM
-has no typed argument check, so passing an out-of-range word for `u8` or `bool`
-is outside this ABI, just as it is outside `call_function`.
+`vm-isa-1` requires the top-level entry to declare `nrets == 0`, and the
+initial stack carries only words. The compiler appends a wrapper function
+whose `nargs` equals the entry ABI's total word count and whose `nrets` is 0.
+The wrapper calls the source entry using its own initial stack words (the
+source entry consumes the same ABI words in its prologue), re-raises a
+`REVERT` unchanged, and encodes the result with `RETURN`. `Lowered::entry` is
+the wrapper index and `Lowered::source_entry` is the source function index.
+`Lowered::functions` lists every VM function in table order; the wrapper is
+the final entry with `is_wrapper = true`, so every `source_map` function index
+resolves. This wrapper is a harness convention, not part of the ISA.
+
+## Entry ABI and manifest
+
+`Lowered::manifest` binds the source symbol to its wrapper and source VM
+function indices and records the argument and result layouts and rejection
+tags:
+
+- `symbol`, `function_index` (the top-level wrapper), `source_function`,
+  `nargs`, `nrets` (always 0 for the wrapper), and `artifact_hash`.
+- `args`: per parameter, `name`, `ty`, `layout`, `first_word`, and `words`.
+- `result`: `ty`, `layout`, and `stack_words` (the words the source entry
+  returns to the wrapper over `RET`; the wrapper still declares `nrets == 0`).
+- `rejection_tags`: the same `RejectTag` list as `Lowered::rejection_tags`.
+  `Manifest::rejection_tag` resolves a 32-byte word and
+  `Manifest::rejection_tag_from_output` resolves `REVERT` output bytes.
+
+Argument encoding in initial stack words, `arg_0` deepest, in parameter order:
+
+- scalar (`u8..u256`, `bool`): one word.
+- fixed byte array `[u8; N]`: `ceil(N / 32)` packed words in memory order,
+  each a 32-byte big-endian word, zero padded in the final word's low bytes.
+- `bytes`: `ceil(len / 32)` packed message words in memory order, followed by
+  one length word (the byte length) on top.
+
+Result encoding over `RETURN`:
+
+- unit: `STOP`, empty output.
+- scalar: the value as one 32-byte big-endian word, `RETURN(0, 32)`.
+- fixed byte array `[u8; N]`: the source entry packs its `N` element words
+  into `ceil(N / 32)` packed words; the wrapper stores them in memory order
+  and emits `RETURN(0, N)`. For `[u8; 32]` this is `RETURN(offset, 32)`.
+- `bytes`: the source entry returns `capacity_words` packed words followed by
+  a length word; if the value is longer than `32 * capacity_words`, the source
+  entry executes a sticky `TRAP TRAP_ENTRY_BYTES_OVERFLOW` (reason `3`) before
+  copying, never a silent truncation. The wrapper stores the words and emits
+  `RETURN(0, length)`.
+
+`Manifest::encode_args(&[Value])` validates typed values against the declared
+types (widths, `bool`, array element counts, `u8` elements, `bytes`), packs
+them, and rejects a `bytes` input whose `ceil(len / 32)` differs from the
+declared message words. `Manifest::decode_result(&[u8])` checks the exact
+output length for unit/scalar/fixed arrays, checks width/bool ranges, and
+returns a `Value`. Out-of-range words passed directly to
+`Artifact::execute` remain outside this ABI, as in the interpreter contract.
+
+### Static `nargs` conflict and proposal
+
+The acceptance README's contract says an entry with a `bytes` parameter takes
+`nargs = ceil(len / 32) + 1` words, which varies with the input length. A
+`vm-isa-1` function table entry has one static `nargs`, verified against the
+entry stack height and checked by `execute` against `args.len()`. One artifact
+therefore cannot accept every message length without changing the VM/ISA.
+
+This lowering keeps the per-invocation formula by specializing the artifact to
+a declared message-word capacity:
+
+- `EntryShape::with_bytes_arg("msg", k)` lowers the entry with `k` message
+  words plus the length word for that parameter. For every input with
+  `ceil(len / 32) == k`, `manifest.nargs == ceil(len / 32) + 1` holds; lengths
+  in one word-count class share an artifact (for example, `k = 1` serves
+  lengths `1..=32`, and `k = 0` serves length `0`).
+- A `bytes` result uses `EntryShape::with_bytes_result(r)` for `r` packed
+  capacity words.
+- `Manifest::encode_args` rejects a `bytes` input whose word count does not
+  match `k`, so a mismatched length cannot silently enter the wrong artifact.
+
+The alternative without per-shape artifacts would be a fixed maximum-word
+wrapper with a padded encoding (not the contract's exact `nargs` formula) or
+a VM change, which is an owner decision. The per-word-count artifact scheme
+needs no VM or ISA change and leaves the acceptance contract's per-invocation
+formula intact.
 
 ## Rejections and source map
 
@@ -97,12 +184,13 @@ re-emitted by the caller from `RETURNDATA*` bytes, so tags survive any call
 depth. Sticky traps are never converted.
 
 `Lowered::source_map` records statement-granular bytecode `pc` values against
-source spans, plus the exact `TRAP` pc of every bounds check.
-`SourcePos::function` indexes `Lowered::functions`, and `pc` is derived from
-the function's `entry_pc` plus the emitter's offset and is checked to fall
-inside the function region. `Lowered::span_at(pc)` resolves a trap to its
-recorded span, or to the nearest preceding entry in the same function;
-expression-granular mapping beyond trap sites is future work.
+source spans, plus the exact `TRAP` pc of every bounds check and the
+`TRAP_ENTRY_BYTES_OVERFLOW` site. `SourcePos::function` indexes
+`Lowered::functions`, and `pc` is derived from the function's `entry_pc` plus
+the emitter's offset and is checked to fall inside the function region.
+`Lowered::span_at(pc)` resolves a trap to its recorded span, or to the nearest
+preceding entry in the same function; expression-granular mapping beyond trap
+sites is future work.
 
 ## Costs
 
@@ -115,14 +203,15 @@ interpreter remains the semantic oracle, not a gas oracle.
 
 ## Remaining R2 lowering steps
 
-1. The rest of the aggregates: `bytes`, structs, nested aggregates, slices,
-   and the copy-in/copy-out rules that need a typed aggregate ABI.
-2. `test` drivers: lower each `test` block to a zero-argument entry and add a
+1. Aggregate parameters and results across internal calls (including
+   `bytes`, fixed arrays, and structs), with a value-copy calling convention.
+   `lib/lang/keccak.mb`'s `keccak_256` is still rejected on `absorb(msg:
+   bytes, ...)`, `squeeze32([u64; 25])`, the `[u64; 24]`/`[u32; 25]` tables,
+   and array-typed locals passed to calls; those errors carry spans.
+2. `bytes` locals and copies, slices, concatenation, equality, and mutation.
+3. `test` drivers: lower each `test` block to a zero-argument entry and add a
    `run_tests`-versus-VM differential, so existing `.mb` test suites run
    compiled.
-3. A manifest/ABI: select an entry, type and encode arguments, and encode the
-   result beyond the single-word wrapper convention; decide how a rejection
-   tag and a bounds trap code are reported to the verdict layer.
 4. Expression-granular source maps beyond the recorded trap sites.
 5. A compiled cost model and profile selection policy once compiled and
    interpreted gas need to be reported side by side.
@@ -134,8 +223,8 @@ interpreter remains the semantic oracle, not a gas oracle.
 ## Missing interfaces
 
 - `ir::FuncDef` keeps the function span but not parameter spans, so an
-  unsupported parameter type is reported at the function. `Stmt::Let` and
-  expression nodes keep exact spans.
+  unsupported parameter type or missing `bytes` capacity is reported at the
+  function. `Stmt::Let` and expression nodes keep exact spans.
 - `ir::Expr::Local` carries a name, not a resolved binding id. Lowering
   reproduces the checker's block scoping; a future IR change that resolves
   bindings would remove that duplication.
@@ -143,8 +232,8 @@ interpreter remains the semantic oracle, not a gas oracle.
   container or an assembler offset hook. This crate mirrors the assembler's
   item lengths to build the source map; a compiler-owned encoder or an
   offset callback would be safer as the emitter grows.
-- The VM has no manifest type; the wrapper convention has to live in the
-  caller or in a future composition layer.
+- The VM has no manifest type; the manifest lives in this crate and the
+  wrapper convention in the caller or a future composition layer.
 - No CLI command is added. `milkybar lang lower` (or a new binary) is the
   natural next surface, but it was outside this slice's brief.
 
@@ -159,6 +248,10 @@ copies, value semantics, indexed reads and writes, `len`, evaluation order,
 sticky bounds traps (including their exact source span), callee-local arrays
 and a benign 25-lane traversal against the reference interpreter.
 `tests/differential.rs` covers the scalar slice, `tests/rejections.rs` every
-unsupported class and the layout guard, and `tests/artifact.rs` determinism,
+unsupported class and the layout guard, `tests/artifact.rs` determinism,
 function-list/source-map coherence, the wrapper shape and re-verification of
-the exposed bytes.
+the exposed bytes, and `tests/abi.rs` entry `bytes`/fixed-byte-array
+parameters and results, argument/result encoding, manifest layout and
+rejection-tag reporting, capacity traps, `bytes` literal `len`/index traps,
+missing shapes and internal aggregate rejections against the reference
+interpreter.

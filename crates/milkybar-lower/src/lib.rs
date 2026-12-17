@@ -1,4 +1,5 @@
-//! Typed-IR to `vm-isa-1` bytecode lowering: the scalar and local-array slice.
+//! Typed-IR to `vm-isa-1` bytecode lowering: scalars, local arrays, and the
+//! entry aggregate ABI with a manifest.
 //!
 //! This crate connects the VM-independent front end (`milkybar-lang`) to the
 //! reference VM (`milkybar-vm`). It adds no opcode and changes neither crate:
@@ -9,7 +10,9 @@
 //! # Supported slice
 //!
 //! - Function parameters and results of `u8..u256` or `bool` (a result may
-//!   also be `()`), with direct calls between functions.
+//!   also be `()`), with direct calls between functions. Entry parameters and
+//!   results may also be `bytes` or fixed byte arrays `[u8; N]`; internal
+//!   calls stay scalar-only and reject aggregates with spans.
 //! - Scalar locals (including `let mut` and shadowing), assignment to a local,
 //!   `return`, `assert`, `if`/`else`, nested blocks, and bounded `for` loops.
 //! - Integer `+ - * / % << >> & | ^ ~`, casts, unsigned comparisons,
@@ -17,6 +20,8 @@
 //! - Fixed-size arrays of scalar elements (`[u8; 4]`, `[u256; 2]`,
 //!   `[bool; 3]`, ...) as locals and temporaries: array literals, `[e; N]`
 //!   repeats, whole-array copies, indexed reads and writes, and `len`.
+//! - `bytes` entry parameters, literals, `len` and read-only indexing (no
+//!   `bytes` locals, slices, concatenation, equality or mutation).
 //! - Scalar constants folded by the front end.
 //!
 //! Arrays live in the frame's linear memory with one 32-byte word per scalar
@@ -28,22 +33,30 @@
 //! §4.3. [`Lowered::span_at`] resolves the trap pc back to the index span.
 //!
 //! Every other construct is rejected with a [`LowerError`] carrying its span:
-//! aggregate parameters and results (this crate has no aggregate ABI; entries
-//! stay scalar), `bytes`, structs, slices, aggregate constants, arrays whose
-//! elements are themselves aggregates, and unit-valued expressions outside a
-//! discarded statement or a unit function's `return`. Only the transitive
-//! call graph of the selected entry function is lowered, so an unused
-//! function or `test` block cannot block a supported entry.
+//! aggregate parameters and results on internal calls, `bytes` locals and
+//! mutation, structs, slices, aggregate constants, arrays whose elements are
+//! themselves aggregates, and unit-valued expressions outside a discarded
+//! statement or a unit function's `return`. Only the transitive call graph of
+//! the selected entry function is lowered, so an unused function or `test`
+//! block cannot block a supported entry.
 //!
-//! # Entry convention
+//! # Entry convention and ABI
 //!
 //! `vm-isa-1` requires the top-level function to return zero values, while a
-//! source function returns its result. The compiler therefore appends one
-//! wrapper function: it takes the entry function's parameters, calls the
-//! source entry, propagates a `REVERT` unchanged, and returns the single
-//! scalar result as one 32-byte big-endian word (or empty output for `()`).
-//! [`Lowered::entry`] is the wrapper's function index. This is a harness
-//! convention, not part of the ISA.
+//! source function returns its result. The compiler appends one wrapper:
+//! it consumes the entry's ABI words from its initial stack, calls the source
+//! entry, propagates a `REVERT` unchanged, and encodes the result via
+//! `RETURN`. [`Lowered::entry`] is the wrapper's function index, and
+//! [`Lowered::manifest`] records the entry binding, argument/result layouts,
+//! rejection tags and artifact hash solely as data a harness can use.
+//!
+//! A `bytes` parameter's word count depends on its length while a VM
+//! function's `nargs` is static, so lowering is specialized to the declared
+//! message-word capacity in [`EntryShape`] via [`lower_program_with_shape`];
+//! [`Manifest::encode_args`] checks `ceil(len / 32)` equals that declaration.
+//! Each invocation still satisfies the contract's `nargs = ceil(len / 32) + 1`
+//! formula. Out-of-range words passed straight to `Artifact::execute` are
+//! outside this typed ABI.
 //!
 //! `assert` lowers to the only normal-rejection path, `REVERT` with a unique
 //! 32-byte rejection tag assigned per source site. [`Lowered::rejection_tags`]
@@ -63,15 +76,19 @@
 //! See `crates/milkybar-lower/README.md` for the remaining R2 lowering steps
 //! and the interfaces this slice still misses.
 
+mod abi;
 mod emit;
 mod error;
 mod validate;
 
 use milkybar_lang::ir;
 use milkybar_lang::span::Span;
-use milkybar_lang::types::Type;
+use milkybar_lang::types::{Bits, Type};
 use milkybar_vm::{Profile, U256, VerifiedArtifact};
 
+pub use abi::{
+    ArgLayout, ArgSpec, DecodeError, EncodeError, EntryShape, Manifest, ResultLayout, ResultSpec,
+};
 pub use error::{LowerError, LowerErrorKind};
 
 /// `TRAP` reason for a non-unit function that reaches the end of its body.
@@ -82,6 +99,10 @@ pub const TRAP_MISSING_RETURN: u8 = 0x01;
 /// `TRAP` reason for an array index outside `0..N`. Sticky, never converted
 /// to a rejection (language spec §4.3 and §7.3).
 pub const TRAP_INDEX_OUT_OF_BOUNDS: u8 = 0x02;
+
+/// `TRAP` reason for a `bytes` entry result longer than the capacity declared
+/// in [`EntryShape`]. Sticky, never converted to a rejection or a truncation.
+pub const TRAP_ENTRY_BYTES_OVERFLOW: u8 = 0x03;
 
 /// Upper bound on the static per-frame word count. Every memory offset is a
 /// `u64` byte address, so the layout must fit in `u64::MAX / 32` words. Any
@@ -140,6 +161,9 @@ pub struct Lowered {
     /// Bytecode-to-source map. `SourcePos::function` is a valid index into
     /// [`Lowered::functions`], including the synthetic wrapper's entry.
     pub source_map: Vec<SourcePos>,
+    /// Entry selection, typed argument/result layout and rejection-tag
+    /// reporting for this artifact.
+    pub manifest: Manifest,
 }
 
 impl Lowered {
@@ -183,13 +207,38 @@ pub fn lower_program(
     entry: &str,
     profile: &Profile,
 ) -> Result<Lowered, Vec<LowerError>> {
-    let reachable = validate::reachable_functions(program, entry)?;
-    emit::lower(program, entry, profile, &reachable)
+    lower_program_with_shape(program, entry, profile, &EntryShape::default())
+}
+
+/// Lower `entry` with an explicit entry ABI shape for `bytes` parameters and
+/// results.
+///
+/// A `bytes` parameter requires a message-word capacity in `shape` (the VM
+/// function table's `nargs` is static), and a `bytes` result requires a
+/// packed-word capacity. Entries without `bytes` parameters or results lower
+/// identically through [`lower_program`], whose default shape is empty.
+pub fn lower_program_with_shape(
+    program: &ir::Program,
+    entry: &str,
+    profile: &Profile,
+    shape: &EntryShape,
+) -> Result<Lowered, Vec<LowerError>> {
+    let reachable = validate::reachable_functions(program, entry, shape)?;
+    emit::lower(program, entry, profile, &reachable, shape)
 }
 
 /// Whether `ty` is one of the scalar types the VM carries in a stack word.
 pub(crate) fn is_scalar(ty: &Type) -> bool {
     matches!(ty, Type::U(_) | Type::Bool)
+}
+
+/// Static length of a fixed byte array `[u8; N]`, the only aggregate type
+/// admitted by the entry ABI besides `bytes`.
+pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {
+    match ty {
+        Type::Array(elem, len) if **elem == Type::U(Bits::B8) => Some(*len),
+        _ => None,
+    }
 }
 
 /// The word count of a fixed-size array whose elements are scalars. `None`

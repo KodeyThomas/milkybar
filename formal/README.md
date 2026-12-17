@@ -1,6 +1,6 @@
 # Formal semantic core
 
-Spec version: `fsc-1.0.0` (baseline `main` at `17c1a76395c36e3caa73b568c9049bd5ed30c808`)
+Spec version: `fsc-1.1.0` (baseline `main` at `898fddb20859029d48407c6c4d8f3d2264eee59d`)
 
 This directory holds a precise description of the Milkybar semantic core that is
 implemented on `main`, with stable rule IDs, code anchors and test anchors. It is
@@ -10,7 +10,7 @@ a specification, not a proof, audit or completeness claim.
 
 | File | Purpose |
 |---|---|
-| `core-v1.md` | The specification: syntax, static semantics, concrete machine, verdict obligations, boundaries and upkeep contract. |
+| `core-v1.md` | The specification: syntax, static semantics, concrete machine, verdict obligations, VM core, `fn` expansion, lowering contract, boundaries, upkeep contract and recorded gaps. |
 | `rules.json` | Machine-readable rule registry: ID, family, status, statement, code anchors, test anchors, docs. Canonical for the checker. |
 | `check-rules.py` | Local consistency check. No network, no build, no engine execution. |
 
@@ -21,8 +21,9 @@ python3 formal/check-rules.py
 ```
 
 The check verifies rule-ID uniqueness, version agreement, document/registry
-coverage, anchor existence, and that cited code symbols and unit-test names are
-still present. It exits non-zero on failure. It is not wired into CI.
+coverage, anchor existence, and that cited code symbols and test names are still
+present (`unit`, `integration` tests under `tests/`, or a `script`). It exits
+non-zero on failure. It is not wired into CI.
 
 ## Status vocabulary
 
@@ -45,8 +46,12 @@ full contract is §8 of `core-v1.md`.
 ## What this is not
 
 - Not a mechanized proof. No proof assistant has checked these rules.
-- Not an audit of the engine, compiler, VM, corpus or CI.
+- Not an audit of the engine, compiler, VM, lowering crate, corpus or CI.
 - Not a statement that `HOLDS` is a security proof. `HOLDS` is bounded-search
   evidence (FSC-VER-02).
-- Not a claim about cryptographic primitives, resource limits, zero-knowledge
-  checking, `fn` expansion or empirical results; those are boundaries in §7.
+- Not a claim about cryptographic primitives, zero-knowledge checking or
+  empirical results, nor a preservation proof for `fn` expansion; those are
+  boundaries in §7. The VM and lowering rules cover the merged `vm-isa-1`
+  verifier/execution contract and the supported lowering slice (scalars, local
+  arrays and the entry `bytes`/fixed-byte-array ABI with manifest); neither
+  crate is wired into the attack verdict path.

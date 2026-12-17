@@ -7,9 +7,15 @@ and how conformance results must be printed as assumptions/obligations in
 verdicts. The implemented floor runs the tier B vector suites against the
 independent reference oracle and records `tier=B`; the tier A obligations
 (Section 2) are executed by a library adapter's harness, not by this reference
-run — see the tier scope note below. It does not add a security claim or a
-proof: passing vectors and sampled obligations is evidence about the tested
-inputs only (North Star §1.4/§3.2).
+run — see the tier scope note below. The language-library harness
+`scripts/check-lang-libs.sh --tier-a` is one adapter harness: it runs the
+declared tier A law suites for `lib/lang/` against an independent Python oracle
+and keeps `tier_b=incomplete`; the Ed25519 torsion obligation uses the strict
+`decode_strict` entry (the arithmetic `decode` keeps its full-curve policy for
+the existing vectors), so the harness can report `tier_a=complete` alongside
+`tier_b=incomplete`. It does not add a security claim or a proof:
+passing vectors and sampled obligations is evidence about the tested inputs
+only (North Star §1.4/§3.2).
 
 The floor lives in `conformance/` and is deliberately independent of the
 Milkybar language and runtime:
@@ -45,9 +51,22 @@ its determinism, group/scalar laws, and signature tamper corpus are checked by
 the adapter's harness against the library under test. The reference floor in
 this repository does not execute tier A obligations, so its result record
 prints `tier=B` with `tier_a=adapter-obligation`, `library_hash=unavailable`
-and `model_hash=unavailable`. A library adapter may print `tier=A+B` only when
-its own tier A obligations ran and passed in the same result. Neither tier is a
-proof (Section 5).
+and `model_hash=unavailable`. The language-library harness
+`scripts/check-lang-libs.sh` is an adapter for `lib/lang/`: with `--tier-a` it
+runs nine declared tier A law suites (hash determinism, group
+commutativity/associativity, scalar composition `a(bP)=(ab)P` for both curves,
+`(a+b)B` for Ed25519, Ed25519 torsion/cofactor checks including the Section 2
+A.1.3 rejection requirement for pure torsion and mixed `P+T` encodings)
+generated from an independent Python oracle, reports executed, skipped and
+aborted distinctly, and prints `tier_a=complete` only when every declared
+obligation passed every materialized test with 0 mismatches, 0 aborts and 0
+skipped. Without the flag it prints `tier_a=incomplete` with the skipped
+counts; `tier_b` stays `incomplete` in both cases. `ed25519.mb` provides
+`decode_strict`, which rejects identity, small-order and mixed-order canonical
+encodings per Section 2 A.1.3; the tier A torsion tests call it while the
+arithmetic `decode` keeps its full-curve behaviour for the existing vectors.
+A library adapter may print `tier=A+B` only when its own tier A obligations
+ran and passed in the same result. Neither tier is a proof (Section 5).
 
 ## 1. Terms and outcome rules
 

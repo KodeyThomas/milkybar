@@ -1,6 +1,6 @@
 # Target architecture
 
-Most of the target architecture is design. The protocol front end, analyzer, runtime, attack engine and Stage S1 `fn` macros are built on `main`; the compiler, bytecode VM, user libraries, declared models, games and certificate replay are not. The merged records are the north-star design (`design/north-star-user-defined-curves-and-slh-dsa.md`) and the VM ISA specification (`design/vm-isa-spec.md`). Lineage and status by stage are on [Staged evolution](/architecture/evolution).
+Most of the target architecture is design. The protocol front end, analyzer, runtime, attack engine and Stage S1 `fn` macros are built on `main`, along with the implementation-tier front end and typed IR (`milkybar-lang`), the `vm-isa-1` reference VM (`milkybar-vm`), a scalar/array lowering slice (`milkybar-lower`) and library code in `lib/lang/` with partial conformance. The protocol-to-bytecode compiler, verdict integration, declared models, games and certificate replay are not on `main`. The merged records are the north-star design (`design/north-star-user-defined-curves-and-slh-dsa.md`) and the VM ISA specification (`design/vm-isa-spec.md`). Lineage and status by stage are on [Staged evolution](/architecture/evolution).
 
 ```mermaid
 flowchart TB
@@ -14,7 +14,7 @@ flowchart TB
   E --> IR
   IR --> COMP["compiler + bytecode verifier<br/>design"]
   COMP --> VM["locked-down 256-bit stack VM<br/>gas, resource profiles<br/>vm-isa-1 spec merged, zero precompiles<br/>reviewed precompile path"]
-  CONF["conformance floor merged in PR #25<br/>tier A+B, 16 suites<br/>pinned vectors and reference oracles"] --> MODEL["declared models<br/>assumptions and concrete obligations<br/>design"]
+  CONF["conformance floor merged in PR #25<br/>tier=B reference-oracle run, 16 suites<br/>pinned vectors and reference oracles"] --> MODEL["declared models<br/>assumptions and concrete obligations<br/>design"]
   MODEL --> VERD["verdict layer and certificate checker<br/>trusted core, design"]
   SEARCH["attack search, simulators, fuzzers<br/>untrusted search, design"] --> VERD
   VM --> VERD
@@ -33,13 +33,13 @@ In the target design the protocol layer stays finite and analysable. It lowers t
 
 The implementation tier is a gas-bounded language for libraries and evaluations. It adds fixed-width integers, bytes and arrays, structs, bounded loops, functions and explicit seeded random streams. It has no ambient I/O, clock, network, threads, reflection, runtime code generation, unsafe pointers or FFI. Secret labels propagate through the type and label checker; secret values cannot become loop bounds, array indices or shift amounts without a declared rule.
 
-The tier is split across milestones. M2 is the total word and byte subset with Keccak-256 and vector blocks. M3 adds closed model declarations, assumptions and modelled hashes in attack. M4 adds the Turing-complete subset under gas. R2a is the first front-end slice: fixed-width ints, bytes, arrays, structs, bounded loops and typed IR, with no code generation yet. It is in progress as KOD-47 (MILK-32) and is not on `main`.
+The tier is split across milestones. M2 is the total word and byte subset with Keccak-256 and vector blocks. M3 adds closed model declarations, assumptions and modelled hashes in attack. M4 adds the Turing-complete subset under gas. R2a is the first front-end slice: fixed-width ints, bytes, arrays, structs, bounded loops and typed IR, merged on `main` as KOD-47 (MILK-32, PR #27) with a reference interpreter. `milkybar-lower` lowers scalars/control flow and fixed-size scalar arrays to verified `vm-isa-1` bytecode (PR #40/#41); bytes, structs, aggregate ABI, the Keccak-256 compiled path and verdict integration are not implemented yet.
 
 ## Compiler and bytecode verifier
 
 The target pipeline is parse and `fn` expansion, type and label checking, canonical IR, bytecode, bytecode verification, then execution under gas. The bytecode verifier checks the container format and version, allowed opcodes and immediates, validated jump destinations with no data execution, static stack height and underflow against the selected resource profile, code-size limits, call targets and manifest, and known gas schedules. Malformed bytecode is rejected before it runs.
 
-The verifier does not prove that source semantics were lowered correctly. Compiler correctness stays a printed trusted-core assumption, backed by differential tests against a simple reference interpreter under the same profile and gas schedule. Artifacts and caches record source, IR, bytecode, compiler, VM, gas-schedule and profile hashes. None of the compiler or verifier pipeline is implemented on `main`.
+The verifier does not prove that source semantics were lowered correctly. Compiler correctness stays a printed trusted-core assumption, backed by differential tests against a simple reference interpreter under the same profile and gas schedule. Artifacts and caches record source, IR, bytecode, compiler, VM, gas-schedule and profile hashes. The reference bytecode verifier in `milkybar-vm` and a partial lowering slice in `milkybar-lower` (scalars, control flow and fixed-size scalar arrays) are on `main`; the full compiler from the protocol and implementation language, aggregate ABI, and integration with verdicts or certificates are not.
 
 ## Locked-down VM and resource profiles
 
@@ -49,7 +49,7 @@ The spec has 110 opcode slots: 109 valid opcodes and one reserved slot (`0x5A`, 
 
 Every top-level invocation ends as `Success`, `Revert`, `Trap` or `OutOfGas`. A top-level `REVERT` is an ordinary declared non-accept and keeps a goal decidable. `OutOfGas` and every `Trap` kind are sticky execution-wide failures: no call stipend, catch or revert path can convert them into acceptance or a normal rejection. They map to `UNKNOWN` in a goal and reject a replay that required success. A different resource profile is not comparable; certificate replay under a mismatched profile is rejected.
 
-The VM spec is merged as `bcc157c2`; no VM implementation is on `main`.
+The VM spec is merged as `bcc157c2`; the reference implementation and verifier are in `crates/milkybar-vm` (MILK-39, PR #34). The VM is not wired into the protocol attack or verdict engine, there is no full compiler, and certificate replay is not implemented.
 
 ## Trusted core and everything else
 
@@ -85,10 +85,10 @@ Ristretto255 and SHA-256 remain native built-ins only on the pre-M5 reference pa
 
 ## Conformance tiers
 
-The owner selected tier A conformance now and tier B for curves and hashes, and the floor merged in PR #25 (KOD-48). It lives in `conformance/`, a standalone Cargo workspace that does not depend on the Milkybar language or runtime. Tier A is a minimal suite of declared vectors and behavioural checks with printed counts and content hashes, used when no public vector set exists. Tier B adds pinned public suites: NIST CAVP SHA3/SHAKE, Keccak-f and Keccak-256 KATs, Wycheproof secp256k1 and Ed25519, BIP-340 and RFC 8032. The harness reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches, with independent reference oracles kept in dev-dependencies only. `scripts/check-conformance.sh` verifies the vector manifest offline and runs the checks in CI. Passing vectors is evidence for tested inputs; it does not prove the model.
+The owner selected tier A conformance now and tier B for curves and hashes, and the floor merged in PR #25 (KOD-48). It lives in `conformance/`, a standalone Cargo workspace that does not depend on the Milkybar language or runtime. Tier A is a minimal suite of declared vectors and behavioural checks with printed counts and content hashes, used when no public vector set exists; tier A obligations belong to a library adapter. Tier B adds pinned public suites: NIST CAVP SHA3/SHAKE, Keccak-f and Keccak-256 KATs, Wycheproof secp256k1 and Ed25519, BIP-340 and RFC 8032. The harness reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches, with independent reference oracles kept in dev-dependencies only. Its record prints `tier=B` because it checks the reference oracle, not a library; an adapter that also passes tier A prints `tier=A+B`, and tier B is required for hashes and curves. `scripts/check-conformance.sh` verifies the vector manifest offline and runs the checks in CI. Passing vectors is evidence for tested inputs; it does not prove the model.
 
 ## Assurance
 
-Assurance comes from several independent checks, not one. The differential corpus has 44 protocols with hand-derived ground truth across two rounds. The ProVerif cross-check in `design/crosscheck-results.md` covers 75 Milkybar goals across 31 protocol files from the first round: 69 rows with faithful, faithful-destructor or soundness-proxy queries agree with ground truth, and 6 rows are modelling gaps. Six round-one false `HOLDS` findings are recorded in that report, and the second corpus round added four more. Those ten known false `HOLDS` cases are the reason R0 exists; they are listed in `examples/corpus/RESULTS.md` and tracked in [Roadmap](/roadmap).
+Assurance comes from several independent checks, not one. The differential corpus has 57 files and 220 expectations with hand-derived ground truth across two original rounds and later R0 fixtures. At `3f9f2cb5` the R0 acceptance run recorded 15 mismatches including 3 P0 false `HOLDS` (`commit_reveal`, `reflection_tag_confirmation`, `key_confusion_unknown_key_share`; MILK-31/KOD-37, #36 held) and 0 false `ATTACK`s, so R0 was not accepted at that baseline; on the current tree the agreement hash-tag coverage gate reports those three rows as `UNKNOWN` against unchanged ground truth (15 mismatches, 0 P0 false `HOLDS`, 0 false `ATTACK`s, re-acceptance pending), and every `UNKNOWN`, out-of-model and P0 row is listed in `examples/corpus/RESULTS.md`. The ProVerif cross-check in `design/crosscheck-results.md` covers 75 Milkybar goals across 31 protocol files from the first round: 69 rows with faithful, faithful-destructor or soundness-proxy queries agree with ground truth, 6 rows are modelling gaps, 10 rows are `Milkybar≠GT` on the current tree (including `commit_reveal` now `UNKNOWN`), and no P0 false `HOLDS` remains. The table matches the current tree. The original two rounds recorded ten false `HOLDS` findings; seven no longer print false `HOLDS` (five fixed to `ATTACK`, two now `UNKNOWN` mismatches).
 
 Every merge needs green checks and independent review. The ProVerif advisory cross-check job merged in PR #21 (KOD-49) and runs on engine pull requests and nightly. None of this makes a `HOLDS` verdict a proof. See [How verdicts stay honest](/architecture/verdicts) for the rules the R0 work is moving to.

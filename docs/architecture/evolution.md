@@ -5,10 +5,10 @@ The language grows in stages L0 to L6. Each stage is tagged built, in progress, 
 ```mermaid
 flowchart LR
   L0["L0 protocol DSL<br/>built"] --> L1["L1 fn macros<br/>built"]
-  L1 --> L2["L2 implementation subset<br/>and typed IR<br/>in progress, not on main"]
+  L1 --> L2["L2 implementation subset<br/>front end and partial lowering<br/>in progress on main"]
   L2 --> GATE{"R1 gate<br/>in progress:<br/>Keccak bar open"}
-  GATE --> L3["L3 compiled VM<br/>spec merged<br/>implementation design"]
-  L3 --> L4["L4 libraries<br/>design: Keccak,<br/>secp256k1, Ed25519"]
+  GATE --> L3["L3 compiled VM<br/>reference VM and partial<br/>lowering on main"]
+  L3 --> L4["L4 libraries<br/>subset code on main:<br/>Keccak, secp256k1, Ed25519"]
   L4 --> L5["L5 evaluations<br/>and models<br/>design"]
   L5 --> L6["L6 user-authored<br/>schemes<br/>design"]
 ```
@@ -17,18 +17,18 @@ flowchart LR
 |---|---|---|---|---|
 | L0 Protocol DSL | built | R0 | Yes | `docs/language.md`, analyzer, runtime, attack engine, A1 attacker terms |
 | L1 `fn` macros | built | R0 | Yes | PR #11, Stage S1, RFC-0005 and RFC-0006 |
-| L2 Implementation subset and typed IR | in progress | R2 | No | KOD-47 front end (MILK-32); KOD-48 vectors and oracles merged (PR #25) |
+| L2 Implementation subset and typed IR | in progress | R2 | Partial | Front end, typed IR and reference interpreter (PR #27); scalar/array lowering slice (PR #40/#41); conformance floor (PR #25) |
 | R1 gate | in progress | R1 | Measurements only | `design/compile-vs-interpret-analysis.md` (PR #20 merged), `design/precompile-candidates.md` (PR #24 merged), RFC-0008 and RFC-0010 |
-| L3 Compiled VM | design | R2 | Spec only | PR #13, RFC-0007, `vm-isa-1` |
-| L4 User libraries | design | R3 | No | Keccak in R2, Keccak + secp256k1 + Ed25519 in R3 |
+| L3 Compiled VM | in progress | R2 | Reference VM and partial lowering | `crates/milkybar-vm` (MILK-39, PR #34), `crates/milkybar-lower` slice (PR #40/#41), PR #13, RFC-0007, `vm-isa-1` |
+| L4 User libraries | in progress | R3 | Library code in subset | `lib/lang/` Keccak, secp256k1 and Ed25519 (PR #38); partial conformance only |
 | L5 Evaluations and models | design | R2 to R4 | No | North-star sections 2 and 4 |
 | L6 User-authored schemes | design | R4 | No | North-star section 6, M10/M11; outside reviewers deferred |
 
 ## L0: protocol DSL, built
 
-The protocol DSL is what Milkybar runs today. `check`, `run` and `attack` operate on one `.mb` protocol over native Ristretto255 and SHA-256. The attack engine has the strategy menu, the secrecy constant-delivery pass and the agreement derivation search, all under per-goal work budgets. Multi-generator protocols still alias every `group` declaration to one basepoint, and the A1 attacker declines derived terms on them with a note. `zero_knowledge` and `never` goals report `UNSUPPORTED`.
+The protocol DSL is what Milkybar runs today. `check`, `run` and `attack` operate on one `.mb` protocol over native Ristretto255 and SHA-256. The attack engine has the strategy menu, the secrecy constant-delivery pass and the agreement derivation search, all under per-goal work budgets. Each declared generator has its own identity: the first is the Ristretto255 basepoint and further ones are independent derived points. The A1 attacker still declines derived terms on multi-generator protocols with a note. `zero_knowledge` and `never` goals report `UNSUPPORTED`.
 
-R0 is working on the honesty gaps in this stage: ten known false `HOLDS` cases, generator aliasing and the default-deny `UNKNOWN` rule. Current limits are on [Understanding results](/results#known-limits).
+R0 is not accepted. Generator identity (#30), the closure fail-closed gates (#42, KOD-52), the agreement coverage gate (#46) with its hash-tag extension, and the G-8 soundness gate (#48) are on `main`. The R0 acceptance run at `3f9f2cb5` recorded 15 mismatches including 3 P0 false `HOLDS` (`commit_reveal`, `reflection_tag_confirmation`, `key_confusion_unknown_key_share`; MILK-31/KOD-37, #36 held); on the current tree the hash-tag extension reports those three rows as `UNKNOWN` against unchanged ground truth, so the corpus still has 15 mismatches with 0 P0 false `HOLDS` and 0 false `ATTACK`s, re-acceptance pending. The default-deny `UNKNOWN` rule is not complete. Current limits are on [Understanding results](/results#known-limits) and in `examples/corpus/RESULTS.md`.
 
 ## L1: reusable protocol macros, built
 
@@ -38,9 +38,9 @@ These are AST macros over the existing expression language, not functions in an 
 
 ## L2: implementation-tier subset and typed IR, in progress
 
-The first slice of the implementation tier is a front end for fixed-width integers, bytes, arrays, structs, bounded loops and typed IR with security labels. It does not generate code yet because the machine model is gated by R1. The work is KOD-47 under R2, with MILK-32 on the front end. It is in progress and nothing from it is on `main`.
+The first slice of the implementation tier is a front end for fixed-width integers, bytes, arrays, structs, bounded loops and typed IR with security labels, merged on `main` in PR #27 as `crates/milkybar-lang` (KOD-47, MILK-32) with a fuel-metered reference interpreter. `crates/milkybar-lower` lowers the scalar/control-flow slice and fixed-size scalar arrays to verified `vm-isa-1` bytecode (PR #40/#41). Bytes, structs, aggregate parameters and results, aggregate constants, the Keccak-256 compiled path and verdict integration are not implemented yet; the R1 decision on the Keccak throughput path remains open.
 
-The conformance vectors and independent reference oracles for Keccak/SHA-3/SHAKE, secp256k1 and Ed25519 merged in PR #25 as KOD-48 (MILK-33). The floor is language-independent: `conformance/` is a standalone Cargo workspace with pinned public vectors, fixed-seed generated vectors, reference oracles in dev-dependencies only, and `scripts/check-conformance.sh` in CI. It reports tier A+B across 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches. It checks candidate library implementations; it does not compile or run Milkybar code. The plan is to prove the subset on a small vertical slice before widening the language. If the slice cannot express the target workloads without shortcuts, the subset is cut rather than patched with scheme-specific core code.
+The conformance vectors and independent reference oracles for Keccak/SHA-3/SHAKE, secp256k1 and Ed25519 merged in PR #25 as KOD-48 (MILK-33). The floor is language-independent: `conformance/` is a standalone Cargo workspace with pinned public vectors, fixed-seed generated vectors, reference oracles in dev-dependencies only, and `scripts/check-conformance.sh` in CI. It reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches; the reference-oracle record prints `tier=B`, because tier A obligations belong to a library adapter (which also needs tier B for hashes and curves). It checks the reference oracle against the vectors; it does not compile or run Milkybar code. The plan is to prove the subset on a small vertical slice before widening the language. If the slice cannot express the target workloads without shortcuts, the subset is cut rather than patched with scheme-specific core code.
 
 ## R1 gate: in progress
 
@@ -52,17 +52,17 @@ The owner decided the path on 2026-12-17: stay on the optimized stack VM, and pu
 
 `vm-isa-1` remains the stack-machine specification with zero precompiles; a register machine, precompile or other machine-model change needs an owner-approved ISA update before ISA freeze. Every precompile goes through the adversarial proposal template, one pull request each, with independent review and evidence that it preserves outputs and out-of-gas behaviour on its domain.
 
-## L3: compiled VM, design
+## L3: compiled VM, in progress
 
-`vm-isa-1` merged as PR #13. It defines a locked-down 256-bit stack VM with no program-addressable registers, 110 opcode slots (109 valid and one reserved `0x5A` GAS slot), gas schedule `mb-vm-gas-v1`, named resource profiles, static stack verification, sticky `OutOfGas` and `Trap` outcomes, and a certificate replay format. The spec is normative for the target VM; no interpreter, compiler or VM implementation for it is on `main`.
+`vm-isa-1` merged as PR #13. It defines a locked-down 256-bit stack VM with no program-addressable registers, 110 opcode slots (109 valid and one reserved `0x5A` GAS slot), gas schedule `mb-vm-gas-v1`, named resource profiles, static stack verification, sticky `OutOfGas` and `Trap` outcomes, and a certificate replay format. The spec is normative for the target VM; `crates/milkybar-vm` (MILK-39, PR #34) is the reference implementation and verifier, and `crates/milkybar-lower` lowers a scalar/array slice to verified artifacts. The VM is not wired into the protocol attack or verdict engine, there is no full language compiler, and certificate replay is not implemented.
 
-Implementation belongs to R2, after the R1 gate. Gas exhaustion and traps map to `UNKNOWN`, never `HOLDS`. A top-level `REVERT` is an ordinary declared non-accept. `vm-isa-1` has zero precompiles; the R1 path opens reviewed precompiles one at a time, and none is approved yet.
+Implementation belongs to R2; the reference VM and partial lowering slice are on `main`, and further compiler work waits on the open R1 decisions and any owner-approved ISA update. Gas exhaustion and traps map to `UNKNOWN`, never `HOLDS`. A top-level `REVERT` is an ordinary declared non-accept. `vm-isa-1` has zero precompiles; the R1 path opens reviewed precompiles one at a time, and none is approved yet.
 
-## L4: user libraries, design
+## L4: user libraries, in progress
 
 The first user libraries are Keccak-256, secp256k1 and Ed25519. R2 includes a Keccak-256 slice; R3 adds all three as user libraries with conformance evidence tier B for curves and hashes. Ristretto255 and SHA-256 are re-expressed later as compiled libraries held byte-identical to the native baseline, with the native code kept only as a test oracle.
 
-No library code or user-primitive syntax is on `main`; the conformance harness that will check those libraries is (PR #25). Today's `hash`, `hash_scalar` and group operations are fixed native built-ins in the pre-M5 reference path. See [Execution layer](/execution-layer) for that boundary.
+Library code for Keccak, secp256k1 and Ed25519 in the implementation subset is on `main` under `lib/lang/` (PR #38) with a partial conformance runner and opt-in public Keccak vectors (PR #43/#44); curve/signature public suites and some tier A laws remain incomplete. Protocol-language user-primitive syntax and declared models are not on `main`; the conformance floor is PR #25 (`tier=B` reference-oracle run). Today's `hash`, `hash_scalar` and group operations are fixed native built-ins in the pre-M5 reference path. See [Execution layer](/execution-layer) for that boundary.
 
 ## L5: evaluations and models, design
 

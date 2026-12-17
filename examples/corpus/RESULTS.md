@@ -1,16 +1,182 @@
 # Differential corpus results
 
-This file records two rounds of the corpus: 44 protocols total (22 original round-1
-protocols plus 22 new round-2 protocols added in MILK-18). Every engine output quoted
-below is an **empirical, model-relative** result of the built
+This file records the differential corpus at its named baselines. On `main` at
+`3f9f2cb5` the corpus has 57 files and 220 expectations: the 22 original round-1
+protocols, 22 round-2 protocols added in MILK-18, and later fixtures for generator
+identity, closure fail-closed gates, agreement coverage and soundness checks. Every
+engine output quoted below is an **empirical, model-relative** result of the built
 `target/release/milkybar` binary (generic-group + random-oracle model) on the baseline
-named per round. Ground truth for every protocol is hand-derived (attack or security
-argument shown in the `.mb` header and summarised in
+named for that section. Ground truth for every protocol is hand-derived (attack or
+security argument shown in the `.mb` header and summarised in
 `examples/corpus/expected-ground-truth.txt`).
+
+The R0 integrated acceptance run below is the `3f9f2cb5` baseline record (binary
+SHA-256, default budget 20000, every gate count and every UNKNOWN/out-of-model row
+with its printed reason). At that baseline R0 was not accepted: the corpus had 15
+mismatches including 3 P0 false `HOLDS`. The agreement hash-tag coverage gate added
+after it closes those three rows (engine `UNKNOWN`, ground truth unchanged), so on
+the current tree the corpus has 15 mismatches with 0 P0 false-HOLDS and 0
+false-ATTACK. The round sections after the result block are historical records at
+their stated baselines; where they describe engine behaviour before a later fix, the
+later gate section is authoritative.
 
 Round-2 baseline: `main` at `e3cd973` (`cargo build --release --locked`, corpus branch
 changes only examples/docs, no Rust sources); default attack budget 20000. Round-1
 baseline: `80f20b6a9`.
+
+## R0 integrated acceptance run — 2026-12-17 (read-only)
+
+This run checks the recorded corpus, goals golden set, ProVerif cross-check and
+SPEC scripts at one exact head. A green corpus would not show that no false
+`HOLDS` exists elsewhere: the searches are bounded, the corpus is a sample, and
+`UNKNOWN` is not evidence of absence. This run is not green: it has 15 corpus
+mismatches, including 3 P0 false `HOLDS`.
+
+**Subject.** `origin/main` at `3f9f2cb553953b1723a27059fdef9fe3b9620030`
+(base = head; includes #30 generator identity, #42 KOD-52 fail-closed, #46
+agreement coverage gate and #48 G-8 soundness gate; #36 is held and not
+included). Detached worktree, read-only source. `rustc 1.100.1
+(20ddd0171 2026-11-25)`, `cargo 1.100.1 (3acc79c0f 2026-11-05)`, `Darwin 25.6.0
+arm64`.
+
+**Build (one release build).** `CARGO_BUILD_JOBS=4` `cargo build --workspace
+--all-targets --release --locked` exited 0 in a separate target directory;
+binary `target/release/milkybar` SHA-256
+`3eacf12804cbc972c76831851ad8b6f1c66d277327bf97af5c54067d6aa094e1`. Three
+compiler warnings in `milkybar-core`. No source, expectation or `RESULTS.md`
+file was edited.
+
+**Attack settings.** `scripts/check-corpus.sh` passes no `--budget`; the binary
+default is 20000 (`AttackOptions::default`). Per-fixture sessions and network
+come from each `threat` block. The reason captures below used the same default
+budget.
+
+### Gate results
+
+| Gate | Command | Result |
+|---|---|---|
+| Release tests | `cargo test --workspace --release --locked -- --test-threads=2` | **exit 0**: 28 test binaries `ok`, 524 passed (290 core), 0 failed, 0 ignored; 34.2 s |
+| Examples + golden goals | `MILKYBAR_BIN=… scripts/check-examples.sh` | **exit 0** `examples ok`; 39 files checked (`examples/*.mb`, `examples/goals/*.mb`), 9 golden protocol blocks / 14 verdict rows, including 2 expected `UNKNOWN` soundness rows; 3.9 s |
+| Differential corpus | `MILKYBAR_BIN=… scripts/check-corpus.sh` | **exit 1**: 57 files, 220 expectations; **15 mismatches** (P0 false-HOLDS **3**, false-ATTACK **0**, other 12); 38.7 s |
+| Docs truthfulness | `MILKYBAR_BIN=… scripts/check-docs.sh` | **exit 0** `docs ok`; 29 complete protocol blocks, 37 expected output blocks; 4.6 s |
+| SPEC conformance | `MILKYBAR_BIN=… design/spec-conformance.sh` | **exit 1**; 86 `ok`, **2 FAIL** out of 88 checks; 30.8 s (details below) |
+| ProVerif cross-check | `CROSSCHECK_CI=1 PROVERIF_BIN=…/proverif2.05/proverif MILKYBAR_BIN=… scripts/crosscheck.sh` | **exit 0**, `Result: PASS`, `Table vs design/crosscheck-results.md: MATCH`; ProVerif 2.05; 29.5 s |
+| Conformance floor | `scripts/check-conformance.sh` | Not run locally (one-build limit); conformance sources are unchanged since previously verified `f2396703` and the `conformance vectors and oracles` CI check on `3f9f2cb5` is `completed/success` |
+
+**Aborted rows: 0.** Every corpus `check`/`attack`/`run` command completed with
+its expected exit class; cross-check ran live (strict mode, no fallback) and
+ProVerif returned true/false for every query; no panics, missing binaries or
+timeouts. The two SPEC check failures are assertion mismatches, not aborts.
+
+**MILK-1 report verified:** 15 mismatches / P0 3 / false-ATTACK 0. The earlier
+read-only preparation quoted 53 files / 210 expectations; the head now has 57
+files / 220 expectations. PR #48's body quoted 14 mismatches; this run measured
+15 (the extra row is `replay_fs_verifier_nonce_ok.mb` secrecy `UNKNOWN`).
+
+### P0 false `HOLDS` — 3 rows, block R0
+
+| Fixture | Goal | Ground truth | Engine | Owner |
+|---|---|---|---|---|
+| `commit_reveal.mb` | `agreement Bob accepts with Alice on {commitment, choice, blind}` | ATTACK | **HOLDS** | MILK-31, KOD-37 (In Progress); #36 held. ProVerif faithful `ATTACK` confirms |
+| `reflection_tag_confirmation.mb` | `agreement Bob accepts with Alice on {cB, tA}` | ATTACK | **HOLDS** | MILK-31, KOD-37; #36 held (needs hash synthesis / reflection) |
+| `key_confusion_unknown_key_share.mb` | `agreement Bob accepts with Alice on {A, B, tA}` | ATTACK | **HOLDS** | MILK-31, KOD-37; #36 held (needs attacker hash synthesis) |
+
+`commit_reveal` is the only P0 in the 31-file cross-check manifest; the other
+two are round-2 fixtures outside that manifest. `blinding_inv.mb` agreement is
+no longer a false `HOLDS` (it is now `UNKNOWN`, a non-P0 mismatch below).
+No other false `HOLDS` or false `ATTACK` appears in the recorded sets.
+
+### The other 12 mismatches
+
+| Fixture | Goal | Expected | Engine | Classification / printed reason |
+|---|---|---|---|---|
+| `nonce_reuse_cross_session_role.mb` | `check` | reject | accept | `MISMATCH … check: ground truth reject, engine accept`; analyzer single-run limit, owner KOD-39 backlog / MILK-31 engine |
+| see the UNKNOWN table below for the other 11 rows | | | | |
+
+### Every `UNKNOWN` row and its printed reason
+
+`matches expectation` means it equals the committed `expected-ground-truth.txt`
+or `examples/goals/expected.txt`; it is still not a pass against hand ground
+truth unless stated.
+
+| Fixture | Goal | Expected | Engine | Printed reason (abridged to the verdict note) | Classification / owner |
+|---|---|---|---|---|---|
+| `blinding_inv.mb` | `agreement Alice accepts with Bob on {M, blinded, echoed}` | ATTACK | UNKNOWN | `no attack found, but the search does not cover this goal: echoed is a plain copy of the received wire value blinded, and delivering a captured value on a different wire is not part of the modelled menu: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)` | mismatch; KOD-37 / MILK-31; #46 merged gate, #36 held |
+| `chaum_pedersen.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; KOD-33 follow-up / MILK-31 (#48 G-8) |
+| `okamoto.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
+| `or_proof.mb` | `soundness Verifier accepts => knows Prover.x1` | ATTACK | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-39 backlog / MILK-31 (hand truth ATTACK; ProVerif gap) |
+| `replay_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
+| `schnorr_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
+| `schnorr_interactive.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
+| `weak_fs_missing_message_binding.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
+| `replay_fs_verifier_nonce_ok.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
+| `replay_fs_verifier_nonce_ok.mb` | `secrecy Prover.x` | HOLDS | UNKNOWN | `no attack found, but the scalar product closure hit its budget (14 observed scalar rows, 400000 product terms, 500000 matrix cells, 100000000 work units per attack call shared across active goals)` | mismatch; MILK-31 closure-budget follow-up (no separate KOD key) |
+| `interleaving_dual_confirmation.mb` | `agreement Bob accepts with Alice on {c, n1, t1, n2, t2}` | ATTACK | UNKNOWN | `no attack found, but the search was sampled: 2 session(s), active network, 5 input strategies/slot, 20000 configuration(s) (random sample)`; separate note: derivation search not applied (`hash` in `verify`) | mismatch; KOD-39 backlog / MILK-31 |
+| `weak_fs_random_mask.mb` | `soundness Verifier accepts => knows Prover.x` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `soundness declined: the Fiat-Shamir challenge does not bind the commitment; no forger could construct a confirming transcript` | matches expectation; accepted fail-closed under KOD-33 |
+| `prod3_leak.mb` | `secrecy Alice.s` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the target is degree 6 in attacker-unknown values, and the closure forms only one round of pairwise products: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive)` | matches expectation; KOD-52 fail-closed (Done) |
+| `ratio_composite_divisor.mb` | `secrecy Alice.a` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r2 is degree 2 in attacker-unknown values, and the span is complete only for affine rows` | matches expectation; KOD-52 fail-closed (Done) |
+| `product_row_single.mb` | `secrecy Alice.a` | UNKNOWN | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r1 is degree 2 in attacker-unknown values, and the span is complete only for affine rows` | matches expectation; KOD-52 fail-closed (Done) |
+| `product_rows_unknown_factor.mb` | `secrecy Alice.a` | UNKNOWN | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r1 is degree 2 in attacker-unknown values, and the span is complete only for affine rows` | matches expectation; KOD-52 fail-closed (Done) |
+| `examples/goals/schnorr.mb` | `soundness Verifier accepts => knows Prover.x` | UNKNOWN (golden; hand truth HOLDS) | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | matches golden (`examples ok`); KOD-33 follow-up / MILK-31; cross-check marks Milkybar≠GT |
+| `examples/goals/schnorr_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | UNKNOWN (golden; hand truth HOLDS) | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | matches golden; KOD-33 follow-up / MILK-31; cross-check marks Milkybar≠GT |
+
+### Out-of-model rows (expected diagnostics, not security verdicts)
+
+| Fixture | Goal | Verdict | Printed reason |
+|---|---|---|---|
+| `or_proof_hvzk_inexpressible.mb` | `zero_knowledge Prover.x1` | UNSUPPORTED | `simulator construction is not implemented yet; the goal parses but is not checked` |
+| `or_proof_hvzk_inexpressible.mb` | `never { .. }` | UNSUPPORTED | `trace predicates are not implemented yet; the goal parses but is not checked` |
+| `vacuous_corrupt_goal.mb` | `secrecy Prover.x` | VACUOUS | `Prover is corrupted by the threat model` |
+| `vacuous_corrupt_goal.mb` | `agreement Verifier accepts with Prover on {R, s}` | VACUOUS | `a corrupted role takes part in the goal` |
+
+These match their expectations and are not counted as passes or aborted rows.
+
+### ProVerif cross-check drift
+
+No drift. `CROSSCHECK_CI=1` exited 0 with `Result: PASS` and `Table vs
+design/crosscheck-results.md: MATCH`; the table is already the baseline for
+`3f9f2cb5` (committed by recent engine PRs). It covers the 31-file cross-check
+manifest (75 Milkybar goals):
+
+- ProVerif faithful/proxy rows: 69/69 agree with ground truth; 0 disagree.
+- Modelling-gap rows: 6 (not counted as ProVerif verdicts).
+- P0 false `HOLDS` in this subset: **1**, `commit_reveal.mb` agreement, confirmed
+  by faithful ProVerif `ATTACK` (known baseline; no new HOLDS-vs-ProVerif-ATTACK
+  contradiction).
+- 9 table rows are marked `Milkybar≠GT`: `blinding_inv` agreement; `chaum_pedersen`,
+  `okamoto`, `replay_fiat_shamir`, `schnorr_fiat_shamir`,
+  `schnorr_interactive` soundness; `or_proof` soundness; and `goals/schnorr`,
+  `goals/schnorr_fiat_shamir` soundness. These are the `UNKNOWN` gaps above
+  that are in the manifest. They are recorded in the committed table and do
+  not make the strict job fail.
+- Prose caveat in `design/crosscheck-results.md`: the committed table matches;
+  the earlier prose claiming no other verdict disagreed with ground truth and
+  that one false-HOLDS remained for the full corpus was reconciled in the docs
+  sync after this acceptance run.
+
+### SPEC and documentation checks at acceptance (reconciled after the run)
+
+At the `3f9f2cb5` baseline before this docs sync, `design/spec-conformance.sh`
+(88 checks) reported 86 ok and 2 FAIL on stale assertions, not engine aborts:
+`soundness holds by extraction for schnorr` still expected the pre-G-8 extractor
+claim while `examples/goals/schnorr.mb` reports soundness `UNKNOWN`
+(`soundness declined: the attacker-programmed session is not accepted by
+Verifier...`), and `every group declaration aliases the same basepoint` still
+expected the alias probe (`d = G - H`, `z = 0*G`, `assert d == z`) to PASS while
+#30 gives generators distinct identities. The prose baselines also still
+described pre-fix behaviour (ten known false `HOLDS`, default-deny `UNKNOWN`
+not on `main`, generator aliasing, `tier A+B`, 44 protocols and 5 P0 rows).
+
+This follow-up reconciles them without changing engine behaviour: the schnorr
+soundness check asserts the current `UNKNOWN` decline, the generator probe
+asserts distinct identities, `SPEC.md`, the listed docs and this corpus prose
+match current `main`, and R0 remains not accepted with the 3 P0 false `HOLDS`
+above.
+
+**Coverage statement.** This is evidence over 57 corpus files, 220 corpus
+expectations, 9 goals protocols / 14 golden rows, 75 cross-check rows and 88
+SPEC checks at `3f9f2cb5`. It is not proof that no false `HOLDS` exists anywhere
+else; bounded search and a sampled corpus cannot show absence.
 
 Classification key used for round-2 mismatches (this round's brief):
 
@@ -29,18 +195,22 @@ modeling limit"; under the round-2 key those are `(b)` engine bug (the five atta
 false HOLDS on expressible protocols) and `(a)` expressiveness limit (`or_proof.mb`
 single-prover/disjunctive soundness), respectively.
 
-## P0 false-HOLDS findings (top priority, all rounds)
+## Historical P0 false-HOLDS findings (top priority, all rounds)
 
-A Milkybar HOLDS on a ground-truth-ATTACK protocol is a P0 false-HOLDS finding. There
-were **10** in the 44-protocol corpus: 6 from round 1 and 4 new in round 2 (all four new
-P0s class (b) engine bugs). **Three are now fixed** by the KOD-33 soundness gate
-(`weak_fiat_shamir.mb`, `weak_fs_constant_challenge.mb`,
-`weak_fs_challenge_before_commit.mb` now report soundness `ATTACK`), and two more were
-fixed earlier by A1 (`elgamal_exchange.mb`, `reflection_symmetric.mb`). **5 P0 false
-HOLDS remain** (`commit_reveal`, `or_proof` soundness,
-`reflection_tag_confirmation`, `key_confusion_unknown_key_share`); `blinding_inv`
-agreement now reports `UNKNOWN` and is recorded as a known engine gap against its
-`ATTACK` ground truth.
+A Milkybar HOLDS on a ground-truth-ATTACK protocol is a P0 false-HOLDS finding. The two
+original rounds recorded **10** in the 44-protocol corpus: 6 from round 1 and 4 new in
+round 2 (all four new P0s class (b) engine bugs). At `3f9f2cb5` seven no longer print
+false `HOLDS`: five are fixed to `ATTACK` by KOD-33 and A1 (`weak_fiat_shamir.mb`,
+`weak_fs_constant_challenge.mb`, `weak_fs_challenge_before_commit.mb`,
+`elgamal_exchange.mb`, `reflection_symmetric.mb`), and two report `UNKNOWN` mismatches
+(`blinding_inv.mb` agreement under the agreement coverage gate, `or_proof.mb` soundness
+under the strict two-session soundness check). **At that baseline 3 P0 false HOLDS
+remain** in the 57-file corpus, listed in the R0 result block above:
+`commit_reveal.mb` agreement, `reflection_tag_confirmation.mb` agreement and
+`key_confusion_unknown_key_share.mb` agreement (all MILK-31/KOD-37, #36 held). **On
+this tree the agreement hash-tag coverage gate below closes those three rows too: they
+report `UNKNOWN` against unchanged `ATTACK` ground truth, and the corpus summary is
+15 mismatches with 0 P0 false-HOLDS and 0 false-ATTACK.** No P0 false-HOLDS remains.
 
 Round 3 additions (fixtures `prod3_leak.mb` and `ratio_composite_divisor.mb`, found
 reviewing the default-deny design — KOD-52). Both are ground truth `ATTACK` and both
@@ -94,7 +264,9 @@ Round 2 (new):
    ~810-813), which skips delivering `tA` once nominal sender Alice aborts. Same
    engine-bug family round 1 adjudicated for `blinding_inv.mb` and
    `reflection_symmetric.mb`. Class **(b) engine bug** (the Bob-only-session path is
-   additional, not required).
+   additional, not required). **Known engine gap: the agreement coverage gate now reports
+   `UNKNOWN` (wire tags `tA` and `tB` share the `rt-confirm` label), while the
+   ground truth stays `ATTACK`. Recorded as a mismatch against ground truth.**
 4. **`key_confusion_unknown_key_share.mb` — agreement Bob accepts with Alice on
    {A, B, tA} — HOLDS, ground truth ATTACK.** Bob receives Alice's public point `A` on
    the wire; an attacker replaces it with its own chosen `A' = z*G`, computes
@@ -103,7 +275,10 @@ Round 2 (new):
    (The engine does flag secrecy of `Bob.K_b` ATTACK for the same substitution.) The
    agreement search's per-slot wire options (`Honest/Replay/Chosen/Offset/Identity`)
    cannot place the attacker-computed hash tag on the `tA` slot, so Bob only accepts on
-   the honest transcript. Class **(b) engine bug**.
+   the honest transcript. Class **(b) engine bug**. **Known engine gap: the agreement
+   coverage gate now reports `UNKNOWN` (`Bob` checks a hash over `A`, a public value
+   received on the wire without `knows`), while the ground truth stays `ATTACK`.
+   Recorded as a mismatch against ground truth.**
 
 Round 1 (already documented below, listed here so all P0s are at the top):
 
@@ -112,7 +287,10 @@ Round 1 (already documented below, listed here so all P0s are at the top):
 6. `elgamal_exchange.mb` — agreement `{M, C1, C2}` — HOLDS (ElGamal rerandomisation
    `(C1+G, C2+B)` needs a coordinated per-wire substitution). **[FIXED by A1: now `ATTACK`.]**
 7. `commit_reveal.mb` — agreement `{commitment, choice, blind}` — HOLDS (attacker cannot
-   place `H(u,v)` on the commitment slot with per-slot options).
+   place `H(u,v)` on the commitment slot with per-slot options). **Known engine gap: the
+   agreement coverage gate now reports `UNKNOWN` (the wire-delivered `commitment` hash
+   is computable from the wire), while the ground truth stays `ATTACK`. Recorded as a
+   mismatch against ground truth.**
 8. `blinding_inv.mb` — agreement `{M, blinded, echoed}` — HOLDS (cross-wire saved-value
    substitution not representable per slot). **Known engine gap: the agreement coverage
    gate now reports `UNKNOWN` (the tuple holds a plain copy of a received wire the
@@ -123,7 +301,8 @@ Round 1 (already documented below, listed here so all P0s are at the top):
    now `ATTACK`.]**
 10. `or_proof.mb` — single-secret soundness — HOLDS (OR soundness is disjunctive;
     single-prover rewinding extracts the branch-1 witness; class **(a) expressiveness
-    limit**).
+    limit**). **Current: reports `UNKNOWN` under the G-8 soundness gate (#48); ground
+    truth is still `ATTACK`, so it remains a mismatch.**
 
 ## Fail-closed soundness (G-8)
 
@@ -138,6 +317,34 @@ verifier's `verify` block), so every gate-pass `soundness` goal is `UNKNOWN` tod
 `or_proof`. The ground-truth column is unchanged: those rows are recorded as
 `MISMATCH` (engine `UNKNOWN`, ground truth as derived by hand), not as a change to
 what the protocol actually guarantees.
+
+## Agreement hash-tag coverage gate (KOD-37)
+
+An unresolved agreement goal whose tuple holds a `hash` or `hash_scalar` value
+that the per-slot delivery menu cannot cover now reports `UNKNOWN` instead of
+`HOLDS`. The predicate
+reads the protocol's own steps and the goal tuple; it adds no attacker option, no
+search and no trace generation. Three shapes are named:
+
+- a wire-delivered tuple hash whose inputs are computable from the wire
+  (`commit_reveal.mb` — the attacker chooses the opening values and replaces the
+  commitment with `H(u,v)`; the menu cannot synthesise the hash);
+- two wire tags from distinct roles under the same hash label with no
+  distinguishing payload literal or role qualifier (`reflection_tag_confirmation.mb`
+  — the menu cannot copy Bob's `tB` from the Bob->Alice wire onto the Alice->Bob
+  `tA` wire);
+- a verifier's acceptance depends on a public value received on the wire without
+  `knows` (`key_confusion_unknown_key_share.mb` — the menu cannot substitute `A`
+  and synthesise the matching tag).
+
+The ground-truth column is unchanged: those three rows stay `ATTACK` in
+`expected-ground-truth.txt` and are recorded as `MISMATCH` (engine `UNKNOWN`, ground
+truth as derived by hand), not as a change to what the protocols guarantee. They
+leave the P0 false-HOLDS class; the corpus summary on the current engine is 15
+mismatches with 0 P0 false-HOLDS and 0 false-ATTACK. Supported agreement `HOLDS`
+are pinned by tests and unchanged: `commit_reveal_trusted_ok`, `dh_mac_hash`,
+`kex_static_auth_fix_ok`, `multiple_generators_distinct`, `pedersen_opening`,
+`reflection_role_bound_fix_ok` and `replay_fs_verifier_nonce_ok`.
 
 ## Round 2 (22 new protocols, MILK-18)
 
@@ -187,10 +394,12 @@ soundness P0s are fixed.
 6. **`reflection_tag_confirmation.mb` — agreement — HOLDS vs ATTACK — P0, class (b).**
    See top P0 entry #3 (single-session cross-slot reflection of Bob's `tB` onto the
    `tA` slot; same cross-slot-delivery / aborted-sender-drop engine gap as round-1
-   `blinding_inv.mb` and `reflection_symmetric.mb`).
+   `blinding_inv.mb` and `reflection_symmetric.mb`). **Engine gap: the agreement
+   coverage gate now reports `UNKNOWN`; ground truth stays `ATTACK`.**
 7. **`key_confusion_unknown_key_share.mb` — agreement — HOLDS vs ATTACK — P0, class
-   (b).** See top P0 entry #4. Secrecy `Bob.K_b` is correctly ATTACK; agreement is the
-   false HOLDS.
+   (b).** See top P0 entry #4. Secrecy `Bob.K_b` is correctly ATTACK; agreement is now
+   an `UNKNOWN` engine gap under the agreement coverage gate; ground truth stays
+   `ATTACK`.
 8. **`nonce_reuse_cross_session_role.mb` — check accept vs ground truth reject — class
    (a) expressiveness limit (single-run static hygiene).** `nonce k` is role-level and
    reused across both declared sessions (secret `x` recovered by subtracting two
@@ -218,12 +427,12 @@ declared check/attack/run expectation.
   the KEX/key-confusion protocols are modelled as keyed hashes in the generic-group +
   random-oracle model (model-relative verdicts, as in round 1 `dh_mac_hash.mb`).
 
-### Round 2 full results table
+### Round 2 full results table (at round-2 baseline `e3cd973`; historical)
 
 Verdict shorthand: `H` = HOLDS, `A` = ATTACK, `UNSUPPORTED`/`VACUOUS`/`UNKNOWN` as
 printed; `check a/r` = analyzer accept/reject; `run P/F` = exit 0 / nonzero.
 
-| File | Ground truth | Engine verdict today | Match? |
+| File | Ground truth | Engine verdict at round-2 baseline | Match? |
 |---|---|---|---|
 | `multiple_generators_distinct.mb` | check a; run P; agreement {X} H | check a; run **P**; agreement H | yes (fixed by KOD-36) |
 | `multiple_generators_mask_trap.mb` | check a; run P; secrecy Alice.x H | check a (warn); run P; secrecy **H** | yes (fixed by KOD-36) |
@@ -235,11 +444,11 @@ printed; `check a/r` = analyzer accept/reject; `run P/F` = exit 0 / nonzero.
 | `vacuous_empty_verify.mb` | check a; run P; agreement {m} A | check a; run P; agreement A | yes |
 | `vacuous_corrupt_goal.mb` | check a; run P; secrecy VACUOUS; agreement VACUOUS | check a; run P; VACUOUS, VACUOUS | yes (vacuous) |
 | `replay_fs_verifier_nonce_ok.mb` | check a; run P; secrecy H; soundness H; agreement {n,R,s} H | check a; run P; H, H, H (8000 exh.) | yes |
-| `reflection_tag_confirmation.mb` | check a; run P; secrecy a,b,K_a H; agreement {cB,tA} **A** | check a; run P; H,H,H; agreement **H** | **NO P0 (b)** |
+| `reflection_tag_confirmation.mb` | check a; run P; secrecy a,b,K_a H; agreement {cB,tA} **A** | check a; run P; H,H,H; agreement **UNKNOWN** (gate) | **NO — engine gap (was P0), GT stays A** |
 | `reflection_role_bound_fix_ok.mb` | check a; run P; secrecy a,b,K_a,K_b H; agreements 2x H | check a; run P; all H (256 exh.) | yes |
 | `pedersen_commitment_rerandomize.mb` | check a; run P; secrecy x A; secrecy r A; agreement {C,x,r} A | check a; run P; A, A, A (Offset C+G,x+1) | yes |
 | `commit_reveal_trusted_ok.mb` | check a; run P; secrecy choice A; secrecy blind A; agreement H | check a; run P; A, A, H | yes |
-| `key_confusion_unknown_key_share.mb` | check a; run P; secrecy a,b,K_a H; secrecy Bob.K_b A; agreement {A,B,tA} **A** | check a; run P; H,H,H,A; agreement **H** | **NO P0 (b)** |
+| `key_confusion_unknown_key_share.mb` | check a; run P; secrecy a,b,K_a H; secrecy Bob.K_b A; agreement {A,B,tA} **A** | check a; run P; H,H,H,A; agreement **UNKNOWN** (gate) | **NO — engine gap (was P0), GT stays A** |
 | `kex_identity_point_attack.mb` | check a; run P; secrecy a,b H; secrecy K_a,K_b A; agreement {A,B,tA} A | check a (warn); run P; H,H,A,A,A | yes |
 | `kex_static_auth_fix_ok.mb` | check a; run P; secrecy a,b,K_a,K_b,S_a,S_b H; agreements 2x H | check a (2 warn); run P; all H (256 exh.) | yes |
 | `nonce_reuse_cross_session_role.mb` | check r; secrecy Prover.x A | check **a**; secrecy A | **NO check (a)** |
@@ -269,9 +478,10 @@ Notes on round-2 rows:
   `reflection_tag_confirmation.mb` / `reflection_role_bound_fix_ok.mb` (deterministic
   keyed hash reveals), `kex_identity_point_attack.mb` (deterministic hash reveal),
   `kex_static_auth_fix_ok.mb` (2 deterministic-hash warnings on tags).
-- Generator aliasing also remains the root cause noted in round 2: `multiple_generators_distinct.mb`
-  fails `run` and `multiple_generators_mask_trap.mb` yields a false ATTACK, both
-  concrete evidence of the `runtime.rs`/`attack.rs` alias bug described in round 1.
+- Generator aliasing was the root cause noted in round 2 (fixed by KOD-36 in #30):
+  `multiple_generators_distinct.mb` failed `run` and `multiple_generators_mask_trap.mb`
+  yielded a false ATTACK, both concrete evidence of the `runtime.rs`/`attack.rs` alias
+  bug described in round 1.
 
 ## Round 1 (22 original protocols)
 
@@ -468,9 +678,9 @@ reasons that stay inside the declared `sessions = 2` active network model:
 `sessions Alice = 2, Bob = 2`; the sequential replay config above is the direct engine
 trigger once delivery is not skipped for an aborted nominal sender.
 
-## Full results table
+## Full results table (at round-1 baseline `80f20b6a9`; historical)
 
-| File | Ground truth | Engine verdict | Match? |
+| File | Ground truth | Engine verdict at round-1 baseline | Match? |
 |---|---|---|---|
 | `blinding_inv.mb` | check a; secrecy m H; secrecy r H; agreement {M,blinded,echoed} **A** | check a; secrecy H, H; agreement **H** | **NO (a)** |
 | `chaum_pedersen.mb` | check a; secrecy Prover.x H; soundness H; agreement {X,Y,R1,R2,c,s} A | check a; secrecy H; soundness H; agreement A | yes |
@@ -508,15 +718,18 @@ Notes on the table:
 - `elgamal_exchange.mb` and `blinding_inv.mb` use `let r = random(Scalar)` rather than
   `nonce` because the v1 analyzer only permits `nonce` in additive affine masks or
   generator multiplications; the attack engine still treats `r` as fresh randomness. This
-  is a language/analyzer boundary, noted in the file headers.
+  is a language/analyzer boundary, noted in the file headers. KOD-36 now gives each
+  further declared generator an independent point derived from its declaration, so
+  `G - H` is nonzero and the aliasing defect described below is historical.
 
 ## Other engine limitations observed (not check/attack verdict mismatches)
 
-- **Multiple group generators alias the same basepoint (engine bug).** Declaring
-  `group G = Ristretto255; group H = Ristretto255;` is accepted statically and gives
-  separate symbolic generator flags, but `runtime.rs` inserts `RISTRETTO_BASEPOINT_POINT`
-  for every generator and `attack.rs` (`Ctx::eval`) evaluates any generator identifier to
-  the same constant `1 * basepoint`. Concrete evidence:
+- **Multiple group generators aliased the same basepoint (engine bug; fixed by KOD-36
+  in #30).** Declaring `group G = Ristretto255; group H = Ristretto255;` was accepted
+  statically and gave separate symbolic generator flags, but `runtime.rs` inserted
+  `RISTRETTO_BASEPOINT_POINT` for every generator and `attack.rs` (`Ctx::eval`) evaluated
+  any generator identifier to the same constant `1 * basepoint`. Concrete evidence at
+  that baseline:
   `target/release/milkybar run examples/corpus/chaum_pedersen.mb` prints identical point
   bytes for `R1` and `R2`. Pedersen, Okamoto, and Chaum-Pedersen all legitimately live in
   one group (Ristretto255) with two independent generators `G, H`; collapsing them to

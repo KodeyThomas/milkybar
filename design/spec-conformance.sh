@@ -155,6 +155,16 @@ printf 'protocol NG { group G = Ristretto255; role A { secret x = random(Scalar)
 expect "no goals is a note, not an error" 0 "no goals declared" "$B" attack "$D/nogoal.mb"
 
 # --- strategy menu and --budget ----------------------------------------------
+cat > "$D/menugoal.mb" <<'EOF'
+protocol MenuGoal {
+    group G = Ristretto255;
+    role Alice { secret x = random(Scalar); public X = x * G; }
+    role Bob { knows Alice.X; }
+    step show { Alice { let R = x * G; } Alice -> Bob: R; }
+    verify Bob { assert R == X; }
+    goal agreement Bob accepts with Alice on { R };
+}
+EOF
 cat > "$D/hashgoal.mb" <<'EOF'
 protocol HashGoal {
     group G = Ristretto255;
@@ -165,11 +175,13 @@ protocol HashGoal {
     goal agreement Verifier accepts with Prover on { R, t };
 }
 EOF
-expect "exhaustive menu within budget reports HOLDS" 0 "agreement Verifier accepts with Prover on {R, t}  HOLDS" "$B" attack "$D/hashgoal.mb"
-expect "exhaustive bounds say so" 0 "(exhaustive)" "$B" attack "$D/hashgoal.mb"
-expect "budget below total samples the menu: UNKNOWN, not HOLDS" 0 "agreement Verifier accepts with Prover on {R, t}  UNKNOWN" "$B" attack "$D/hashgoal.mb" --budget 1
-expect "sampled bounds say so" 0 "1 configuration(s) (random sample)" "$B" attack "$D/hashgoal.mb" --budget 1
-expect "UNKNOWN does not fail the exit code" 0 "no attack found, but the search was sampled" "$B" attack "$D/hashgoal.mb" --budget 1
+expect "exhaustive menu within budget reports HOLDS" 0 "agreement Bob accepts with Alice on {R}  HOLDS" "$B" attack "$D/menugoal.mb"
+expect "exhaustive bounds say so" 0 "(exhaustive)" "$B" attack "$D/menugoal.mb"
+expect "budget below total samples the menu: UNKNOWN, not HOLDS" 0 "agreement Bob accepts with Alice on {R}  UNKNOWN" "$B" attack "$D/menugoal.mb" --budget 1
+expect "sampled bounds say so" 0 "1 configuration(s) (random sample)" "$B" attack "$D/menugoal.mb" --budget 1
+expect "UNKNOWN does not fail the exit code" 0 "no attack found, but the search was sampled" "$B" attack "$D/menugoal.mb" --budget 1
+expect "wire-computable hash tag agreement reports UNKNOWN" 0 "agreement Verifier accepts with Prover on {R, t}  UNKNOWN" "$B" attack "$D/hashgoal.mb"
+expect "hash-tag coverage reason names the gap" 0 "hash over values computable from the wire" "$B" attack "$D/hashgoal.mb"
 expect "sampled schnorr secrecy reports UNKNOWN" 1 "secrecy Prover.x  UNKNOWN" "$B" attack "$SCH" --budget 3
 expect "sampled bounds say (random sample)" 1 "(random sample)" "$B" attack "$SCH" --budget 3
 expect "exhaustive bounds say (exhaustive)" 1 "(exhaustive)" "$B" attack "$SCH"
@@ -322,7 +334,7 @@ protocol NA {
 }
 EOF
 expect "soundness is UNKNOWN when the honest run is not accepted" 0 "UNKNOWN" "$B" attack "$D/noaccept.mb"
-expect "soundness holds by extraction for schnorr" 1 "rewinding extractor recovers Prover.x" "$B" attack "$SCH"
+expect "soundness declines when the second session is not accepted" 1 "soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript" "$B" attack "$SCH"
 
 # --- runtime: phases, faults, verification scopes ----------------------------
 expect "run passes a correct protocol" 0 "verify Verifier line" "$B" run "$SCH"
@@ -393,10 +405,10 @@ expect "the runtime refuses a non-Ristretto255 group" 1 "only Ristretto255 is su
 cat > "$D/alias.mb" <<'EOF'
 protocol Alias { group G = Ristretto255; group H = Ristretto255;
   role A { let d = G - H; let z = 0 * G; }
-  verify A { assert d == z; }
+  verify A { assert d != z; }
 }
 EOF
-expect "every group declaration aliases the same basepoint" 0 "PASS" "$B" run "$D/alias.mb"
+expect "every group declaration binds a distinct generator" 0 "PASS" "$B" run "$D/alias.mb"
 
 cat > "$D/hashframe.mb" <<'EOF'
 protocol H { role A {
