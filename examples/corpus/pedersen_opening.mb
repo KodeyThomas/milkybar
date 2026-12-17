@@ -1,0 +1,36 @@
+// Ground truth (derived by hand):
+//   The commitment C = x*G + r*H is already known to Bob via `knows Alice.C`.
+//   secrecy Alice.x, Alice.r: ATTACK. The opening explicitly reveals x and r.
+//   agreement Bob accepts with Alice on {C, x, r}: HOLDS. Bob checks
+//     C == x*G + r*H against the pre-shared C; with independent generators and fixed C,
+//     the opening (x, r) is bound (tampering x, r, or their values makes the assert fail).
+// Engine-limit note: at runtime/attack G and H alias the same Ristretto255 basepoint, so
+//   the alternate opening (x+1, r-1) would also satisfy the equation; the engine does
+//   not generate coordinated offsets and the protocol tests the single opening only.
+// Expected milkybar: check accepts; secrecy ATTACK, secrecy ATTACK, agreement HOLDS.
+protocol PedersenOpening {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+        nonce r = random(Scalar);
+        public C = x * G + r * H;
+    }
+
+    role Bob {
+        knows Alice.C;
+    }
+
+    step open {
+        reveal Alice -> Bob: x, r;
+    }
+
+    verify Bob {
+        assert C == x * G + r * H;
+    }
+
+    goal secrecy Alice.x;
+    goal secrecy Alice.r;
+    goal agreement Bob accepts with Alice on { C, x, r };
+}

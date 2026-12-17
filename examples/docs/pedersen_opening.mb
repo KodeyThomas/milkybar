@@ -1,0 +1,31 @@
+// Pedersen commitment opening: Alice reveals x and r, Bob checks C == x*G + r*H.
+// Adapted from examples/corpus/pedersen_opening.mb; protocol body unchanged.
+// Note: Milkybar maps both declared generators G and H to the same Ristretto255
+// basepoint at runtime.
+// Expected milkybar: check accepts; secrecy ATTACK, secrecy ATTACK, agreement HOLDS.
+protocol PedersenOpening {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Alice {
+        secret x = random(Scalar);
+        nonce r = random(Scalar);
+        public C = x * G + r * H;
+    }
+
+    role Bob {
+        knows Alice.C;
+    }
+
+    step open {
+        reveal Alice -> Bob: x, r;
+    }
+
+    verify Bob {
+        assert C == x * G + r * H;
+    }
+
+    goal secrecy Alice.x;
+    goal secrecy Alice.r;
+    goal agreement Bob accepts with Alice on { C, x, r };
+}

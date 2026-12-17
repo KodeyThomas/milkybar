@@ -1,0 +1,34 @@
+// Soundness limit: c = hash_scalar("const", 1) is a constant challenge that
+// binds neither R nor X, so a forger can choose s and R = s*G - c*X without
+// knowing x. The engine still reports soundness HOLDS because session 1
+// reprograms every hash_scalar call in Prover's bindings to a fresh scalar,
+// and only honest session 0 acceptance is checked.
+protocol ConstantChallenge {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("const", 1);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("const", 1) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}

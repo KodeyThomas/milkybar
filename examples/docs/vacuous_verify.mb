@@ -1,0 +1,31 @@
+// Soundness limit: the verifier accepts anything (`assert true`), yet the
+// rewind extractor reports soundness HOLDS because it only checks that the
+// honest session 0 accepts and that x is derivable from the two transcripts.
+protocol VacuousVerify {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("schnorr-fs", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert true;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

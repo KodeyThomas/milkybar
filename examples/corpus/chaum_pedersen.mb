@@ -1,0 +1,62 @@
+// Ground truth (derived by hand):
+//   secrecy Prover.x: HOLDS. A single response s = k + c*x with fresh nonce k masks x;
+//     the two commitments R1 = k*G, R2 = k*H reuse the same k only in point form, which
+//     exposes no scalar equation without solving DLP.
+//   soundness Verifier accepts => knows Prover.x: HOLDS. Rewinding extracts x from
+//     s1 - s2 = (c1 - c2)*x; the DLEQ statement is that X = x*G and Y = x*H share x.
+//   agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}: ATTACK. The response
+//     is malleable: (R1 + G, R2 + H, s + 1) still satisfies both verification equations,
+//     so the verifier accepts a transcript no prover session produced.
+// Engine-limit note: Milkybar maps both declared group generators G and H to the same
+//   Ristretto255 basepoint (see RESULTS.md), so concrete runs have X == Y and R1 == R2;
+//   the algebraic protocol and its malleability attack are still exercised.
+// Expected milkybar: check accepts; secrecy HOLDS, soundness HOLDS, agreement ATTACK.
+protocol ChaumPedersen {
+    group G = Ristretto255;
+    group H = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+        public Y = x * H;
+    }
+
+    role Verifier {
+        knows Prover.X;
+        knows Prover.Y;
+    }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R1 = k * G;
+            let R2 = k * H;
+        }
+        Prover -> Verifier: R1, R2;
+    }
+
+    step challenge {
+        Verifier {
+            let c = random(Scalar);
+        }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover {
+            let s = k + c * x;
+        }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier {
+        assert s * G == R1 + c * X;
+        assert s * H == R2 + c * Y;
+    }
+
+    threat { sessions Prover = 1, Verifier = 1; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, Y, R1, R2, c, s };
+}
