@@ -3,7 +3,9 @@
 Date: 2026-12-17
 Status: measured study, recommendation only. Nothing here is adopted: no opcode,
 no precompile, no gas change, and the fair S2b/S2b_opt paths keep their
-semantics. The study-only candidate opcodes stay behind the study compiler gate
+semantics. Merging this document records the measurement; it does not choose the
+Keccak path, and it approves neither the decoder fusion nor the page size change
+as implementation decisions. The study-only candidate opcodes stay behind the study compiler gate
 introduced by the precompile candidate study.
 
 This answers the question left open by

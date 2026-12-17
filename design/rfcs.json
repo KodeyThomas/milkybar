@@ -137,7 +137,7 @@
     },
     {
       "file": "design/keccak-lane-opt-ceiling.md",
-      "number": 13,
+      "number": 15,
       "title": "Keccak on the lane-vector primitives: measured interpreter headroom inside vm-isa-1",
       "short_title": "Keccak lane-vector headroom",
       "status": "proposed",
