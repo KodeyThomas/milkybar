@@ -57,3 +57,22 @@ jobs:
       - run: cargo test --workspace --release --locked
       - run: shellcheck scripts/*.sh
       - run: scripts/check-examples.sh
+
+  docs:
+    name: docs site and truthfulness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+      - run: cargo build --release --locked
+      - run: npm ci
+        working-directory: docs
+      - run: npm run build
+        working-directory: docs
+      - run: MILKYBAR_BIN=target/release/milkybar scripts/check-docs.sh

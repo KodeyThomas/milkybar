@@ -73,6 +73,7 @@ impl<'src> Lexer<'src> {
         let kind = match text {
             "protocol" => TokenKind::Protocol,
             "group" => TokenKind::Group,
+            "fn" => TokenKind::Fn,
             "role" => TokenKind::Role,
             "step" => TokenKind::Step,
             "verify" => TokenKind::Verify,
