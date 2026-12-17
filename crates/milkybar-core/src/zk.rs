@@ -770,14 +770,6 @@ fn collect_qualified_names(expr: &Expr, role: &str, out: &mut BTreeSet<String>) 
     }
 }
 
-fn expr_linearly_uses(expr: &Expr, name: &str) -> bool {
-    parse_scalar_poly(expr).is_some_and(|poly| {
-        poly.terms
-            .keys()
-            .any(|mono| mono.iter().any(|id| id == name))
-    })
-}
-
 struct ProverScanCtx {
     prover: String,
     witness: String,
@@ -872,7 +864,12 @@ fn build_prover_scan_ctx(
     }
     let fresh_scalar_nonces = p_binds
         .iter()
-        .filter(|b| b.name != witness && b.name != x_var && is_random_scalar(&b.value))
+        .filter(|b| {
+            b.name != witness
+                && b.name != x_var
+                && !observable.contains(&b.name)
+                && is_random_scalar(&b.value)
+        })
         .map(|b| b.name.clone())
         .collect();
 
@@ -898,22 +895,41 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
     {
         let fresh_scalar = is_random_scalar(&nb.value);
         let fresh_any = fresh_scalar || is_random_bytes(&nb.value);
-        let mut sent_uses = 0usize;
         let mut wit_dep_uses = 0usize;
+        let mut disclosed_nonce: Option<String> = None;
         for b in ctx.binds.iter().filter(|b| {
             b.role == ctx.prover
                 && b.name != nb.name
                 && b.name != ctx.witness
                 && b.name != ctx.x_var
         }) {
-            if !expr_linearly_uses(&b.value, &nb.name) {
+            let Some(poly) = parse_scalar_poly(&b.value) else {
+                continue;
+            };
+            if !poly
+                .terms
+                .keys()
+                .any(|mono| mono.iter().any(|id| id == &nb.name))
+            {
                 continue;
             }
-            if ctx.sent_vars.contains(&b.name) {
-                sent_uses += 1;
-            }
-            if ctx.observable.contains(&b.name) && ctx.deps.contains(&b.name) {
+            let observable = ctx.observable.contains(&b.name);
+            let witness_dep = observable && ctx.deps.contains(&b.name);
+            if witness_dep {
                 wit_dep_uses += 1;
+            }
+            if ctx.sent_vars.contains(&b.name) && !witness_dep {
+                let point_like = poly
+                    .terms
+                    .keys()
+                    .any(|mono| mono.iter().any(|id| id == &ctx.generator));
+                let masked_by_other_fresh = poly.terms.keys().any(|mono| {
+                    mono.iter()
+                        .any(|id| id != &nb.name && ctx.fresh_scalar_nonces.contains(id))
+                });
+                if !point_like && !masked_by_other_fresh {
+                    disclosed_nonce = Some(b.name.clone());
+                }
             }
         }
         let direct_sent = ctx.sent_vars.contains(&nb.name);
@@ -942,15 +958,17 @@ fn scan_nonce_misuse(ctx: &ProverScanCtx) -> Result<(), Stop> {
                 nb.name, ctx.witness
             )));
         }
+        if wit_dep_uses > 0
+            && let Some(leak_binding) = disclosed_nonce
+        {
+            return Err(Stop::sim(format!(
+                "sent prover binding `{leak_binding}` linearly discloses nonce `{}` while it masks witness `{}`",
+                nb.name, ctx.witness
+            )));
+        }
         if wit_dep_uses > 1 {
             return Err(Stop::sim(format!(
                 "nonce `{}` is reused across multiple observable witness-dependent bindings",
-                nb.name
-            )));
-        }
-        if sent_uses > 2 {
-            return Err(Stop::sim(format!(
-                "nonce `{}` is reused across more than a commitment and one response",
                 nb.name
             )));
         }
@@ -3576,5 +3594,93 @@ mod tests {
             check(&parse_proto(opaque_aux)),
             ZkVerdict::NotApplicable { .. }
         ));
+    }
+
+    #[test]
+    fn observable_random_mask_does_not_exempt_witness_leak() {
+        let src = r#"
+            protocol ObservableMaskLeak {
+                group G = Ristretto255;
+                role Prover {
+                    secret x = random(Scalar);
+                    public X = x * G;
+                    public a = random(Scalar);
+                }
+                role Verifier { knows Prover.X; knows Prover.a; }
+                step commit { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = a * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == a * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        let proto = parse_proto(src);
+        match check(&proto) {
+            ZkVerdict::NotSimulatable { reason } => {
+                assert!(
+                    reason.contains("witness") || reason.contains("mask"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected NotSimulatable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn sent_nonce_disclosure_is_not_simulatable() {
+        let src = r#"
+            protocol SentNonceDisclosure {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        let t = k + 5;
+                    }
+                    Prover -> Verifier: t;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == (t - 5) * G + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        let proto = parse_proto(src);
+        match check(&proto) {
+            ZkVerdict::NotSimulatable { reason } => {
+                assert!(
+                    reason.contains("nonce") || reason.contains("discloses"),
+                    "{reason}"
+                );
+            }
+            other => panic!("expected NotSimulatable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn hidden_fresh_aux_masking_nonce_is_not_applicable() {
+        let src = r#"
+            protocol HiddenAuxMask {
+                group G = Ristretto255;
+                role Prover { secret x = random(Scalar); public X = x * G; }
+                role Verifier { knows Prover.X; }
+                step commit {
+                    Prover {
+                        nonce k = random(Scalar);
+                        nonce r = random(Scalar);
+                        let R = k * G;
+                        let aux = k + r;
+                    }
+                    Prover -> Verifier: R, aux;
+                }
+                step challenge { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+                step respond { Prover { let s = k + c * x; } Prover -> Verifier: s; }
+                verify Verifier { assert s * G == R + c * X; }
+                goal zero_knowledge Prover.x;
+            }
+        "#;
+        let proto = parse_proto(src);
+        assert!(matches!(check(&proto), ZkVerdict::NotApplicable { .. }));
     }
 }
