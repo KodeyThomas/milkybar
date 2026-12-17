@@ -1,0 +1,115 @@
+# Understanding results
+
+`milkybar attack` prints one `line N: <goal>  <VERDICT>` entry per goal. The verdict is the only thing you should compare against the claim you wanted to make; the indented lines below it are the reason, and the lines starting with `session` are the wire trace.
+
+## Verdicts
+
+| Verdict | Printed meaning | What it does and does not say | Exit |
+|---|---|---|---|
+| `HOLDS` | No attack found within bounds, or the rewind extractor recovered the witness | **Not a proof.** It means the bounded search enumerated every configuration printed in the bounds note and none broke the goal (or, for soundness, the rewind extractor recovered the named witness). A change to the threat block, the protocol or the budget can change the result. | 0 unless another goal is `ATTACK` |
+| `ATTACK` | A breaking run was found, followed by a summary and a wire trace | The summary names the derivation or the accepting transcript, and the trace lists every wire slot in every session with the attacker option chosen `<honest>`, `<TAMPERED (+1 / +G)>`, `<ATTACKER-CHOSEN value>`, `<ATTACKER-CHOSEN zero/identity>`, or `<REPLAYED from session j>`. Secrecy summaries normally end with `(confirmed against concrete values)`; if the symbolic derivation does not match the concrete run the summary says `(CONCRETE CHECK FAILED)`. | 1 |
+| `UNKNOWN` | `no attack found, but the search was sampled: ...` or, for soundness, `the honest run is not accepted by ...; nothing to extract from` | The budget was smaller than the total number of configurations, so the engine sampled `budget` configurations at random and found nothing (or the soundness baseline run did not accept, so there was nothing to rewind). Never treat `UNKNOWN` as `HOLDS`. | 0 unless another goal is `ATTACK` |
+| `UNSUPPORTED` | `simulator construction is not implemented yet...` or `trace predicates are not implemented yet...` | `goal zero_knowledge` and `goal never` parse and are reported, but they are not checked on `main`. | 0 unless another goal is `ATTACK` |
+| `VACUOUS` | `X is corrupted by the threat model` or `a corrupted role takes part in the goal` | The threat block declares a corrupted role whose participation makes the goal meaningless (secrecy owner; agreement verifier or peer; soundness verifier). The goal was not tested. | 0 unless another goal is `ATTACK` |
+
+`attack` exits 1 if at least one goal is `ATTACK` (and also on a parse error or unreadable file), exits 2 on a validation error or bad `--budget` flag, and exits 0 when every goal is `HOLDS`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS`. The full decision flow is diagrammed in [How the language works](/how-it-works#f-verdict-flow-holds-attack-unknown-unsupported-vacuous).
+
+## Reading the bounds
+
+Secrecy and agreement `HOLDS` and `UNKNOWN` verdicts carry a bounds note of the form:
+
+```text
+2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive)
+```
+
+- **session(s)** — the maximum count given in any `sessions Role = N` entry of the `threat` block, or 1 when no threat block or no sessions entry is present. Sessions are sequential replicates of the whole protocol.
+- **network** — `active` or `passive` from the threat block (`active` is the default). For a passive network each send slot has only the `Honest` strategy (1 input strategy/slot); for an active network session `i` (counting from 0) has `4 + i` strategies per slot, so the printed per-slot number is `4 + (sessions - 1)`: 4 for one session, 5 for two, and so on.
+- **configuration(s)** — the number of configurations actually simulated. Each configuration chooses one input strategy for every send slot in every session, so the full Cartesian product is the product of the per-slot counts over all slots. The default `--budget` is 20000. If the product is at most the budget, the search is `(exhaustive)` and every configuration is enumerated; if it is larger, the engine takes `budget` random configurations instead and the note says `(random sample)`. The engine stops early once every secrecy and agreement goal has been resolved (soundness is checked separately afterwards), so the explored count can be smaller than the full product.
+- **Soundness** verdicts never print a bounds note: soundness always uses a fixed two-session rewind run, independent of `sessions` and `network`, and is deterministic up to the sampled random values.
+
+Raise the budget with `milkybar attack file.mb --budget N` to turn a sampled search exhaustive (or at least give it more samples). A sampled search that finds no attack prints `UNKNOWN`, never `HOLDS`.
+
+Example with a deliberately tiny budget on `examples/docs/weak_fiat_shamir.mb` (its secrecy search has no breaking configuration, so the sampled secrecy result is always `UNKNOWN`):
+
+```text expected command="attack examples/docs/weak_fiat_shamir.mb --budget 5" exit="0"
+protocol WeakFiatShamir
+  line 31: secrecy Prover.x  UNKNOWN
+      no attack found, but the search was sampled: 1 session(s), active network, 4 input strategies/slot, 5 configuration(s) (random sample)
+  line 32: soundness Verifier accepts => knows Prover.x  HOLDS
+      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+```
+
+## Unsupported and vacuous goals
+
+`examples/docs/unsupported_goals.mb`:
+
+```milkybar complete
+// Goals that parse but are not checked on main: zero_knowledge and never.
+protocol UnsupportedGoals {
+    role Prover {
+        secret x = random(Scalar);
+    }
+
+    goal zero_knowledge Prover.x;
+    goal never { Prover.x == 0 };
+}
+```
+
+```text expected command="attack examples/docs/unsupported_goals.mb" exit="0"
+protocol UnsupportedGoals
+  line 7: zero_knowledge Prover.x  UNSUPPORTED
+      simulator construction is not implemented yet; the goal parses but is not checked
+  line 8: never { .. }  UNSUPPORTED
+      trace predicates are not implemented yet; the goal parses but is not checked
+```
+
+`examples/docs/corrupt_goal.mb`:
+
+```milkybar complete
+// A corrupted secrecy owner makes the goal vacuous.
+protocol CorruptGoal {
+    role Alice {
+        secret x = random(Scalar);
+    }
+
+    goal secrecy Alice.x;
+
+    threat { corrupt Alice; }
+}
+```
+
+```text expected command="attack examples/docs/corrupt_goal.mb" exit="0"
+protocol CorruptGoal
+  line 7: secrecy Alice.x  VACUOUS
+      Alice is corrupted by the threat model
+```
+
+## What the attacker can and cannot do
+
+The attack model is a Dolev-Yao-style active network layered over a symbolic group/random-oracle model, with one concrete twin run for confirmation. On every wire slot (`from -> to: var` in a step, per session) the engine picks one option:
+
+1. `Honest` — deliver the sent value unchanged.
+2. `Replay(j)` — deliver the value that the same slot sent in an earlier session `j`.
+3. `Chosen` — invent a fresh attacker-known value of the same type: a fresh scalar, a fresh scalar times the generator for a `Point`, or 32 random bytes.
+4. `Offset` — add `1` to a scalar, add `G` to a point, or flip the first byte of bytes.
+5. `Identity` — send `0` for a scalar, the identity point for a point, or empty bytes.
+
+The attacker also knows every wire value (sent and delivered, because the network is readable), every `public` binding, every value of a `corrupt` role, every value named by `leak`, and every role-level binding when the secrecy goal has `forward`. In the symbolic twin, scalars are polynomials over fresh random atoms, points are polynomials multiplied by `G`, and `hash`/`hash_scalar`/`inv` results are opaque atoms that record their inputs; the attacker's knowledge is closed under linear combinations of known scalars and points, pair products of small scalar bases, and recomputing an opaque hash or `inv` atom when all of its inputs are derivable. A secrecy attack then reports how the target was derived (a linear or group combination of named values, a recomputable hash, or observed on the wire) and checks the same combination against the concrete values. For agreement, every accepting verifier session is matched against peer sessions holding equal concrete values on the goal variables; by default the matching must be injective, and `non_injective` drops that requirement. Soundness reruns the owner with cached nonces, a programmed `hash_scalar` oracle and attacker-chosen messages delivered to the owner, and asks whether the witness is derivable.
+
+It cannot break SHA-256 or discrete log, interleave steps of two sessions, or search arbitrary attacker programs. In particular the per-wire option list is independent per slot, so coordinated changes across two slots are not tried unless a single option expresses them — see the search gaps below.
+
+## Known limits
+
+Read these before you trust a result. The first five are the limits stated in `README.md`; the rest are behaviours of the current code that matter in practice.
+
+- **`HOLDS` is not a proof.** It means no attack was found within the bounds printed under it: sessions, attacker strategies and configurations tried. If a search budget cuts the work short, the result is `UNKNOWN`, never `HOLDS`.
+- **The model is a generic group plus a random oracle.** It cannot find attacks that break SHA-256 or discrete log.
+- **Sessions run one after another.** Interleaving inside a session is not modelled; the simulator runs session 0 to completion and then session 1, and `Replay` can only copy the same slot from an earlier session.
+- **`inv` and hashes are opaque.** Identities like `a * inv(a) = 1` are not seen by the symbolic engine (the runtime does evaluate the real inverse, so `run` can pass an assertion the symbolic engine would not simplify).
+- **One group, Ristretto255.** All declared generators alias the same Ristretto255 basepoint, both symbolically (`1 * G`) and concretely, so `G` and `H` in a Pedersen commitment or DLEQ proof are not independent in runs or attacks. There are no signature, encryption, MAC or pairing primitives; only group operations, `hash`, `hash_scalar`, `inv` and `random`.
+- **Per-wire search is independent and has gaps.** Each configuration chooses one option per send slot independently, so no coordinated multi-wire substitution is tried: `examples/docs/elgamal_exchange.mb` reports `agreement ... HOLDS` even though replacing `C1` with `C1 + G` and `C2` with `C2 + B` keeps Bob's decryption assertion true while changing his tuple. A commit-reveal agreement attack that needs an attacker-computed hash `H(u, v)` together with the matching opening `(u, v)` is similarly not synthesized by the per-slot `Chosen`/`Offset`/`Identity` bytes options. A per-wire option cannot copy an earlier wire value into a different later wire slot (only same-slot replay from an earlier session), and `simulate` does not deliver a send whose nominal sender aborted in that session — protocols relying on cross-wire reflection or replay after an abort can therefore be missed.
+- **Soundness is rewind-only, so weak Fiat-Shamir can be missed.** The extractor reruns the protocol's own prover role with the same nonces and a fresh programmed `hash_scalar` challenge; it does not search for a forger who chooses the statement after hashing the commitment. `examples/docs/weak_fiat_shamir.mb` omits `X` from `c = hash_scalar("weak-fs", R)` and is broken, yet `attack` reports `soundness ... HOLDS`; see [Weak Fiat-Shamir and soundness](/examples/fiat-shamir-limits).
+- **OR-proofs are inexpressible.** The goal syntax has only single-owner `soundness Verifier accepts => knows Owner.var`; there is no disjunction (`knows A.x OR knows B.y`) and the extractor only rewinds the declared prover role, so an OR-proof's disjunctive soundness statement cannot be stated or checked.
+- **`zero_knowledge` and `never` are parsed only.** They always report `UNSUPPORTED` and are never checked.
+- **Static analysis is local dataflow, not a theorem prover.** `check` tracks labels, affine/hash masking and nonce lifecycle across statements; it does not prove cryptographic properties, does not check Fiat-Shamir domain separation, and warns rather than rejects for deterministic hashes of secrets. `verify { ... }` global blocks are evaluated by `run` but ignored by `attack`'s acceptance check.
+- **Threat and language limits.** `leak ... after step Name` parses but the step timing is ignored (the leak applies to the whole run). There are no functions/macros (`fn` is not on `main`), no loops, conditionals or imports, each file is one protocol, integer literals are unsigned 64-bit values mapped to `Scalar`, and `String` values can only be hash tags.
