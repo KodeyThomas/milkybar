@@ -7,17 +7,33 @@ Reads (from conformance/vectors/generated/):
     secp256k1_arith.vec   115 vectors
     ed25519_arith.vec     109 vectors
 
-and writes one `.mb` file per suite into the output directory (default
-target/lang-vectors/). Each file is the library source (lib/lang/keccak.mb,
-lib/lang/secp256k1.mb or lib/lang/ed25519.mb) verbatim, followed by one
-`test "<suite>#<index>" { ... }` block per vector, so a failure names exactly
-one vector. The index is the 0-based position among the file's data lines.
+and, with `--public`, the pinned public hash suites (paths relative to
+conformance/vectors/):
+    upstream/nist/SHA3_256ShortMsg.rsp                 137 vectors
+    upstream/nist/SHA3_256LongMsg.rsp                  100 vectors
+    upstream/nist/SHAKE256ShortMsg.rsp                 273 vectors
+    upstream/nist/SHAKE256LongMsg.rsp                  100 vectors
+    upstream/nist/SHAKE256VariableOut.rsp             1246 vectors
+    upstream/keccak/ShortMsgKAT_256.txt                256 vectors
+    upstream/xkcp/KeccakF-1600-IntermediateValues.txt     2 permutations
+
+Each public source file is verified against conformance/vectors/MANIFEST.sha256
+before it is parsed; the vectors themselves are never copied into this
+repository.
+
+The generator writes one `.mb` file per suite into the output directory
+(default target/lang-vectors/). Each file is the library source
+(lib/lang/keccak.mb, lib/lang/secp256k1.mb or lib/lang/ed25519.mb) verbatim,
+followed by one `test "<suite>#<index>" { ... }` block per vector, so a failure
+names exactly one vector. The index is the 0-based position among the file's
+data lines (or records, for a public suite).
 
 The generator fails (non-zero exit) on an unknown op, a malformed line, bad
-hex, or a vector file whose data-line count differs from the pinned count.
+hex, a hash mismatch against the manifest, or a vector file whose data-line or
+record count differs from the pinned count.
 
 Usage:
-    scripts/gen-lang-vectors.py [--out DIR] [--suite NAME]... [--tamper SUITE#INDEX]
+    scripts/gen-lang-vectors.py [--out DIR] [--suite NAME]... [--public] [--tamper SUITE#INDEX]
 
 `--tamper keccak_f#3` flips one bit of the expected value of that vector in
 the generated file. It exists to show the harness is not vacuous: the
@@ -27,6 +43,7 @@ Python 3, standard library only.
 """
 
 import argparse
+import hashlib
 import os
 import sys
 
@@ -40,6 +57,19 @@ SUITES = {
     "hashes": ("hashes.vec", "keccak.mb", 208, "keccak"),
     "secp256k1_arith": ("secp256k1_arith.vec", "secp256k1.mb", 115, "secp"),
     "ed25519_arith": ("ed25519_arith.vec", "ed25519.mb", 109, "ed"),
+}
+
+# Public pinned suites: name -> (path relative to conformance/vectors/,
+# parser kind, pinned record count). These are generated only with --public;
+# the generator reads the committed upstream files in place.
+PUBLIC_SUITES = {
+    "sha3_256_short": ("upstream/nist/SHA3_256ShortMsg.rsp", "nist-sha3-256", 137),
+    "sha3_256_long": ("upstream/nist/SHA3_256LongMsg.rsp", "nist-sha3-256", 100),
+    "shake256_short": ("upstream/nist/SHAKE256ShortMsg.rsp", "nist-shake256", 273),
+    "shake256_long": ("upstream/nist/SHAKE256LongMsg.rsp", "nist-shake256", 100),
+    "shake256_varout": ("upstream/nist/SHAKE256VariableOut.rsp", "nist-shake256-varout", 1246),
+    "keccak_256_kat": ("upstream/keccak/ShortMsgKAT_256.txt", "keccak-kat-256", 256),
+    "keccak_f_public": ("upstream/xkcp/KeccakF-1600-IntermediateValues.txt", "xkcp-permutation", 2),
 }
 
 # The libraries own the modulus and order constants; the generator only needs
@@ -306,6 +336,280 @@ def curve_compare(curve, var, expr, expected):
             "assert(eq32(encode(%s), %s));" % (var, bytes_lit(expected, "    "))]
 
 
+# ------------------------------------------------------ pinned public suites
+
+VEC_ROOT = os.path.join(ROOT, "conformance", "vectors")
+MANIFEST_PATH = os.path.join(VEC_ROOT, "MANIFEST.sha256")
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def manifest_pins():
+    """The `path -> sha256` map of conformance/vectors/MANIFEST.sha256."""
+    pins = {}
+    try:
+        with open(MANIFEST_PATH, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#"):
+                    continue
+                parts = line.split()
+                if len(parts) != 2:
+                    raise GenError("%s: malformed line %r" % (MANIFEST_PATH, line[:60]))
+                pins[parts[1]] = parts[0]
+    except OSError as err:
+        raise GenError("cannot read %s: %s" % (MANIFEST_PATH, err))
+    return pins
+
+
+def verify_pinned(rel, pins):
+    path = os.path.join(VEC_ROOT, rel)
+    if not os.path.isfile(path):
+        raise GenError("missing pinned vector file conformance/vectors/%s" % rel)
+    want = pins.get(rel)
+    if want is None:
+        raise GenError("conformance/vectors/%s is not pinned in MANIFEST.sha256" % rel)
+    got = sha256_file(path)
+    if got != want:
+        raise GenError("conformance/vectors/%s sha256 %s does not match MANIFEST.sha256 %s"
+                       % (rel, got, want))
+    return path
+
+
+def msg_bytes(record, where):
+    """The declared message: `Len` bits, big-endian in the file, byte-oriented.
+
+    CAVP writes one `00` pad byte for a zero-length message; every other record
+    carries exactly ceil(Len/8) bytes.
+    """
+    bits = record["Len"]
+    if bits % 8 != 0:
+        raise GenError("%s: Len=%d is not a whole number of bytes" % (where, bits))
+    raw = hex_bytes(record["Msg"], where)
+    want = bits // 8
+    if len(raw) == want:
+        return raw
+    if want == 0 and raw == b"\x00":
+        return b""
+    raise GenError("%s: Len=%d needs %d message bytes, record has %d"
+                   % (where, bits, want, len(raw)))
+
+
+def nist_records(rel, kind):
+    """Parse one NIST CAVP byte-oriented .rsp file into hash records."""
+    path = os.path.join(VEC_ROOT, rel)
+    block_key = "COUNT" if kind == "nist-shake256-varout" else "Len"
+    fixed_in_bits = None
+    fixed_out_bits = None
+    raw_records = []
+    cur = None
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                for part in line[1:-1].split(","):
+                    if "=" not in part:
+                        continue
+                    k, v = [x.strip() for x in part.split("=", 1)]
+                    if k == "Input Length":
+                        fixed_in_bits = int(v)
+                    elif k == "Outputlen":
+                        fixed_out_bits = int(v)
+                continue
+            if "=" not in line:
+                raise GenError("%s: malformed line %r" % (rel, line[:60]))
+            k, v = [x.strip() for x in line.split("=", 1)]
+            if k == block_key:
+                if cur is not None:
+                    raw_records.append(cur)
+                cur = {"where": "%s record %d" % (rel, len(raw_records))}
+            if cur is None:
+                raise GenError("%s: data before the first record" % rel)
+            cur[k] = v
+    if cur is not None:
+        raw_records.append(cur)
+
+    out = []
+    for rec in raw_records:
+        if "Len" in rec:
+            bits = int(rec["Len"])
+        elif fixed_in_bits is not None:
+            bits = fixed_in_bits
+        else:
+            raise GenError("%s: record has no input length" % rec["where"])
+        # msg_bytes reads rec["Len"]; normalize the fixed-input set onto it.
+        rec = dict(rec)
+        rec["Len"] = bits
+        msg = msg_bytes(rec, rec["where"])
+        if "MD" in rec:
+            expected = hex_bytes(rec["MD"], rec["where"])
+            out_bits = len(expected) * 8
+            if out_bits != 256:
+                raise GenError("%s: MD is %d bits, expected 256" % (rec["where"], out_bits))
+            op = "sha3_256" if kind == "nist-sha3-256" else None
+            if op is None:
+                raise GenError("%s: MD in a SHAKE file" % rec["where"])
+        elif "Output" in rec:
+            expected = hex_bytes(rec["Output"], rec["where"])
+            out_bits = int(rec["Outputlen"]) if "Outputlen" in rec else fixed_out_bits
+            if out_bits is None:
+                raise GenError("%s: record has no output length" % rec["where"])
+            if out_bits % 8 != 0:
+                raise GenError("%s: Outputlen=%d is not a whole number of bytes"
+                               % (rec["where"], out_bits))
+            if len(expected) != out_bits // 8:
+                raise GenError("%s: Outputlen=%d needs %d bytes, record has %d"
+                               % (rec["where"], out_bits, out_bits // 8, len(expected)))
+            if out_bits > 512 * 8:
+                raise GenError("%s: Outputlen=%d exceeds the library's 512-byte output"
+                               % (rec["where"], out_bits))
+            op = "shake256"
+        else:
+            raise GenError("%s: no MD/Output value" % rec["where"])
+        out.append({"where": rec["where"], "op": op, "msg": msg,
+                    "out": expected, "out_bits": out_bits})
+    return out
+
+
+def keccak_kat_records(rel):
+    """Parse the Keccak team ShortMsgKAT_256 file (uppercase hex, same layout)."""
+    path = os.path.join(VEC_ROOT, rel)
+    raw_records = []
+    cur = None
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        for raw in fh:
+            line = raw.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" not in line:
+                raise GenError("%s: malformed line %r" % (rel, line[:60]))
+            k, v = [x.strip() for x in line.split("=", 1)]
+            if k == "Len":
+                if cur is not None:
+                    raw_records.append(cur)
+                cur = {"where": "%s record %d" % (rel, len(raw_records))}
+            if cur is None:
+                raise GenError("%s: data before the first record" % rel)
+            cur[k] = v
+    if cur is not None:
+        raw_records.append(cur)
+
+    out = []
+    for rec in raw_records:
+        rec["Len"] = int(rec["Len"])
+        msg = msg_bytes(rec, rec["where"])
+        expected = hex_bytes(rec["MD"], rec["where"])
+        if len(expected) != 32:
+            raise GenError("%s: MD is %d bytes, expected 32" % (rec["where"], len(expected)))
+        out.append({"where": rec["where"], "op": "keccak_256", "msg": msg,
+                    "out": expected, "out_bits": 256})
+    return out
+
+
+def next_hex_block(lines, start, rel, what):
+    """The next non-blank line after `start`, read as one hex byte string."""
+    i = start
+    while i < len(lines) and not lines[i].strip():
+        i += 1
+    if i >= len(lines):
+        raise GenError("%s: missing %s" % (rel, what))
+    tokens = lines[i].split()
+    try:
+        data = bytes.fromhex("".join(tokens))
+    except ValueError:
+        raise GenError("%s: bad hex in %s" % (rel, what))
+    if len(data) != 200:
+        raise GenError("%s: %s is %d bytes, expected 200" % (rel, what, len(data)))
+    return data
+
+
+def xkcp_records(rel):
+    """Input and final state of each chained Keccak-f[1600] example."""
+    path = os.path.join(VEC_ROOT, rel)
+    with open(path, "r", encoding="utf-8", errors="replace") as fh:
+        lines = fh.read().splitlines()
+    out = []
+    i = 0
+    while i < len(lines):
+        if lines[i].strip() == "Input of permutation:":
+            inp = next_hex_block(lines, i + 1, rel, "input of permutation")
+            j = i + 1
+            while j < len(lines) and lines[j].strip() != "State after permutation:":
+                j += 1
+            if j >= len(lines):
+                raise GenError("%s: example %d has no final state" % (rel, len(out)))
+            fin = next_hex_block(lines, j + 1, rel, "state after permutation")
+            out.append({"where": "%s permutation %d" % (rel, len(out)),
+                        "op": "keccak_f", "input": inp, "final": fin})
+            i = j
+        i += 1
+    return out
+
+
+def gen_public_hash(rec, tamper):
+    msg = bytes_lit(rec["msg"], "    ")
+    expected = flip(rec["out"]) if tamper else rec["out"]
+    if rec["op"] in ("sha3_256", "keccak_256"):
+        return ["assert(eq32(%s(%s), %s));"
+                % (rec["op"], msg, bytes_lit(expected, "    "))]
+    n = rec["out_bits"] // 8
+    return ["let out = shake256(%s, %du64);" % (msg, n),
+            "assert(eq_prefix512(out, %du64, %s));" % (n, bytes_lit(expected, "    "))]
+
+
+def gen_public_perm(rec, tamper):
+    final = flip(rec["final"]) if tamper else rec["final"]
+    return ["let st = load_state(%s);" % bytes_lit(rec["input"], "    "),
+            "let out = store_state(keccak_f(st));",
+            "assert(eq200(out, %s));" % bytes_lit(final, "    ")]
+
+
+def build_public_suite(name, tamper_index):
+    rel, kind, expected_count = PUBLIC_SUITES[name]
+    verify_pinned(rel, manifest_pins())
+    if kind in ("nist-sha3-256", "nist-shake256", "nist-shake256-varout"):
+        records = nist_records(rel, kind)
+    elif kind == "keccak-kat-256":
+        records = keccak_kat_records(rel)
+    elif kind == "xkcp-permutation":
+        records = xkcp_records(rel)
+    else:
+        raise GenError("unknown public suite kind %r" % kind)
+    if len(records) != expected_count:
+        raise GenError("%s: expected %d records, found %d" % (rel, expected_count, len(records)))
+    if tamper_index is not None and not (0 <= tamper_index < len(records)):
+        raise GenError("--tamper index %d out of range for %s" % (tamper_index, name))
+
+    lib_path = os.path.join(LIB_DIR, "keccak.mb")
+    if not os.path.isfile(lib_path):
+        raise GenError("missing library %s" % lib_path)
+    with open(lib_path, "r", encoding="utf-8") as fh:
+        lib_src = fh.read()
+
+    text = [lib_src.rstrip("\n") + "\n",
+            "// ===== pinned public vectors: %s (from conformance/vectors/%s) =====\n"
+            % (name, rel)]
+    for index, rec in enumerate(records):
+        tamper = tamper_index == index
+        if rec["op"] == "keccak_f":
+            body = gen_public_perm(rec, tamper)
+            desc = "permutation"
+        else:
+            body = gen_public_hash(rec, tamper)
+            desc = "%s len=%d out=%d" % (rec["op"], len(rec["msg"]), rec["out_bits"] // 8)
+        text.append(block("%s#%d" % (name, index),
+                          "%s %s" % (rec["where"], desc), body))
+    return "\n".join(text), len(records)
+
+
 # ------------------------------------------------------------------ main
 
 def build_suite(name, tamper_index):
@@ -346,8 +650,10 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=os.path.join(ROOT, "target", "lang-vectors"),
                     help="output directory (default: target/lang-vectors)")
-    ap.add_argument("--suite", action="append", choices=sorted(SUITES),
-                    help="suite to generate (repeatable; default: all four)")
+    ap.add_argument("--suite", action="append", choices=sorted(set(SUITES) | set(PUBLIC_SUITES)),
+                    help="suite to generate (repeatable; default: the four generated suites)")
+    ap.add_argument("--public", action="store_true",
+                    help="also generate the pinned public hash suites")
     ap.add_argument("--tamper", metavar="SUITE#INDEX",
                     help="flip one bit of the expected value of one vector (non-vacuity check)")
     args = ap.parse_args(argv)
@@ -360,22 +666,32 @@ def main(argv):
         except ValueError:
             print("gen-lang-vectors: --tamper must look like SUITE#INDEX", file=sys.stderr)
             return 2
-        if tamper_suite not in SUITES:
+        if tamper_suite not in SUITES and tamper_suite not in PUBLIC_SUITES:
             print("gen-lang-vectors: unknown suite %r in --tamper" % tamper_suite, file=sys.stderr)
             return 2
 
-    suites = args.suite or list(SUITES)
+    suites = list(args.suite) if args.suite else list(SUITES)
+    if args.public:
+        for name in PUBLIC_SUITES:
+            if name not in suites:
+                suites.append(name)
     if tamper_suite is not None and tamper_suite not in suites:
         print("gen-lang-vectors: --tamper suite %r is not being generated" % tamper_suite, file=sys.stderr)
         return 2
     os.makedirs(args.out, exist_ok=True)
     try:
         for name in suites:
-            text, count = build_suite(name, tamper_index if name == tamper_suite else None)
+            if name in PUBLIC_SUITES:
+                text, count = build_public_suite(name, tamper_index if name == tamper_suite else None)
+                source = " source=conformance/vectors/%s" % PUBLIC_SUITES[name][0]
+            else:
+                text, count = build_suite(name, tamper_index if name == tamper_suite else None)
+                source = ""
             path = os.path.join(args.out, name + ".mb")
             with open(path, "w", encoding="utf-8") as fh:
                 fh.write(text)
-            print("gen-lang-vectors: %s vectors=%d -> %s" % (name, count, os.path.relpath(path, ROOT)))
+            print("gen-lang-vectors: %s vectors=%d%s -> %s"
+                  % (name, count, source, os.path.relpath(path, ROOT)))
     except GenError as err:
         print("gen-lang-vectors: error: %s" % err, file=sys.stderr)
         return 1
