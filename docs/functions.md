@@ -4,7 +4,7 @@ Milkybar has protocol-scoped, hygienic, call-by-value `fn` helper macros (Stage 
 
 ## `fn` helper macros (Stage S1)
 
-Declare a named macro at protocol level. It takes typed value parameters (`Scalar`, `Point`, `Bytes` or `Bool`), may contain local `let` bindings, and returns one final expression. Calls expand before analysis, so labels, type checks and nonce lifecycle checks apply exactly as if the expanded bindings had been written by hand:
+Declare a named macro at protocol level. It takes typed value parameters (`Scalar`, `Point`, `Bytes` or `Bool`), may contain local `let` bindings, and returns one final expression. Calls expand before analysis, so labels, type checks and nonce lifecycle checks apply as if inlined:
 
 ```milkybar complete
 protocol FnMacroHelpers {
@@ -35,7 +35,7 @@ protocol FnMacroHelpers {
 }
 ```
 
-- **Declaration and calls:** `fn name(p: Type, ...) -> Type { let ...; result_expr }`. Parameter, local and return types must be `Scalar`, `Point`, `Bytes` or `Bool`. Calls are allowed in role-level and step bindings, step `assert` expressions, and other `fn` bodies, but not in `verify` blocks or `goal never`.
+- **Declaration and calls:** `fn name(p: Type, ...) -> Type { let ...; result_expr }`. Parameter, local and return types must be `Scalar`, `Point`, `Bytes` or `Bool`. A `fn` name must be unique and cannot share a name with a `step` (or a role, group generator, protocol binding, `knows` target, reserved word or another `fn`); parameters and locals cannot shadow a `fn`, generator or earlier parameter/local. Calls are allowed in role-level and step bindings, step `assert` expressions, and other `fn` bodies, but not in `verify` blocks or `goal never`.
 - **Pure, closed bodies:** A body may use its parameters, earlier local `let`s, group generators, other `fn`s, `hash` and `inv`. It may not use `random`, `hash_scalar`, `secret`, `public`, `nonce`, `reveal`, `assert` or qualified `Role.var` references; free identifiers cannot capture caller bindings; recursion (direct or mutual) is rejected.
 - **Call-by-value and hygiene:** Arguments evaluate once in caller order and every parameter (even an unused one) is bound and type-checked. Hoisted locals use fresh unnameable `$fn_N` names, so caller and callee names cannot collide. `random(...)` is rejected anywhere in a `fn` argument, and `hash_scalar(...)` is rejected in a `fn` argument inside a step `assert` (a `hash_scalar` argument in a binding is allowed and evaluated once).
 - **Security behavior:** Passing a `nonce` through a `fn` into `hash(...)` is still a direct nonce blinder subject to the normal reuse checks; a literal `inv(0)` passed through a parameter such as `my_inv(0)` is rejected statically. Hoisted bindings immediately around a step `assert` keep the assertion's DLog-warning suppression.
