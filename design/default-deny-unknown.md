@@ -1,6 +1,6 @@
 # Default-deny UNKNOWN: `HOLDS` only where the search is complete
 
-Status: proposed. Owner thread: MILK-38. Linear: KOD-53. PR: pending. Date: 2026-12-17.
+Status: proposed. Owner thread: MILK-38. Linear: KOD-53. PR: #32. Date: 2026-12-17.
 
 ## Summary
 
