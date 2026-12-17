@@ -4469,6 +4469,13 @@ enum SoundnessGate {
     /// The Fiat-Shamir challenge does not bind the statement, and the verifier
     /// does not hold a trusted copy of it.
     StatementNotBound,
+    /// The challenge is a hash expression this gate cannot read as one linear
+    /// Fiat-Shamir form. Classifying it as sound would be a guess, so it declines
+    /// to `UNKNOWN` instead.
+    ChallengeUnreadable,
+    /// The challenge is a constant, so it is known before the commitment and a
+    /// forger can satisfy the verification equation.
+    ConstantChallenge(Scalar),
 }
 
 impl SoundnessGate {
@@ -4484,6 +4491,12 @@ impl SoundnessGate {
             SoundnessGate::CommitmentUnknown => "the owner's commitment could not be identified",
             SoundnessGate::StatementNotBound => {
                 "the Fiat-Shamir challenge does not bind the statement and the verifier does not hold it"
+            }
+            SoundnessGate::ChallengeUnreadable => {
+                "the challenge is not a single readable Fiat-Shamir hash form"
+            }
+            SoundnessGate::ConstantChallenge(_) => {
+                "the challenge is a constant, so it is known before the commitment"
             }
         }
     }
@@ -4501,9 +4514,18 @@ struct SoundnessShape {
     commitment: Option<String>,
     /// The `let` name holding the challenge, when it is bound by name.
     challenge: Option<String>,
-    /// The Fiat-Shamir challenge's tag and payload arguments, when the challenge
-    /// is a `hash_scalar` call. Used by the forger to recompute the challenge.
-    challenge_hash: Option<(String, Vec<Expr>)>,
+    /// The challenge as a linear form over one Fiat-Shamir hash plus a constant.
+    /// Used by the forger to rebuild the challenge exactly.
+    challenge_form: Option<ChallengeForm>,
+}
+
+/// `c = hash_coef * hash_scalar(tag, payload) + constant`. A bare hash call is
+/// `hash_coef = 1, constant = 0`; a constant challenge has no hash term.
+#[derive(Debug, Clone)]
+struct ChallengeForm {
+    hash: Option<(String, Vec<Expr>)>,
+    hash_coef: Scalar,
+    constant: Scalar,
 }
 
 fn expr_references(e: &Expr, name: &str) -> bool {
@@ -4645,6 +4667,226 @@ fn verifier_trusts(proto: &Protocol, verifier: &str, owner: &str, statement: &st
     false
 }
 
+/// True when the (alias-resolved) challenge is a value the owner receives on a
+/// wire, which is what an interactive challenge looks like. Everything else — a
+/// constant, an expression over public points, or a hash wrapped in arithmetic —
+/// is not an interactive challenge and must not reach the extractor unclassified.
+fn owner_receives(proto: &Protocol, owner: &str, expr: &Expr) -> bool {
+    let ExprKind::Ident(n) = &expr.kind else {
+        return false;
+    };
+    proto.steps.iter().any(|st| {
+        st.items.iter().any(|it| match it {
+            StepItem::Send(send) => {
+                send.to.name == owner
+                    && send.from.name != owner
+                    && send.vars.iter().any(|v| v.name == *n)
+            }
+            _ => false,
+        })
+    })
+}
+
+/// True when the expression reads a value the owner draws at random inside the
+/// run (a simulated branch, as in an OR proof). Such a challenge is not a plain
+/// Fiat-Shamir hash of public data, so the rewind extractor is the right tool and
+/// the gate defers to it instead of calling the shape unreadable.
+fn references_owner_random(proto: &Protocol, owner: &str, e: &Expr, depth: usize) -> bool {
+    if depth > 16 {
+        return false;
+    }
+    match &e.kind {
+        ExprKind::Ident(n) => match find_binding_value(proto, owner, n) {
+            Some(value) => references_owner_random(proto, owner, value, depth + 1),
+            None => false,
+        },
+        ExprKind::Call { callee, args } => {
+            if callee.name == "random" {
+                return true;
+            }
+            args.iter()
+                .any(|a| references_owner_random(proto, owner, a, depth + 1))
+        }
+        ExprKind::Unary { expr, .. } => references_owner_random(proto, owner, expr, depth + 1),
+        ExprKind::Binary { left, right, .. } => {
+            references_owner_random(proto, owner, left, depth + 1)
+                || references_owner_random(proto, owner, right, depth + 1)
+        }
+        _ => false,
+    }
+}
+
+/// Structural equality of two expressions, ignoring source spans: expansion
+/// copies a macro argument and gives each copy its own span.
+fn same_expr(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Ident(x), ExprKind::Ident(y)) => x == y,
+        (ExprKind::Qualified { role: r1, var: v1 }, ExprKind::Qualified { role: r2, var: v2 }) => {
+            r1.name == r2.name && v1.name == v2.name
+        }
+        (ExprKind::Int(x), ExprKind::Int(y)) => x == y,
+        (ExprKind::String(x), ExprKind::String(y)) => x == y,
+        (ExprKind::Bool(x), ExprKind::Bool(y)) => x == y,
+        (ExprKind::Unary { op: o1, expr: e1 }, ExprKind::Unary { op: o2, expr: e2 }) => {
+            o1 == o2 && same_expr(e1, e2)
+        }
+        (
+            ExprKind::Binary {
+                op: o1,
+                left: l1,
+                right: r1,
+            },
+            ExprKind::Binary {
+                op: o2,
+                left: l2,
+                right: r2,
+            },
+        ) => o1 == o2 && same_expr(l1, l2) && same_expr(r1, r2),
+        (
+            ExprKind::Call {
+                callee: c1,
+                args: a1,
+            },
+            ExprKind::Call {
+                callee: c2,
+                args: a2,
+            },
+        ) => {
+            c1.name == c2.name
+                && a1.len() == a2.len()
+                && a1.iter().zip(a2).all(|(x, y)| same_expr(x, y))
+        }
+        _ => false,
+    }
+}
+
+/// Read a challenge as `k * hash_scalar(tag, ...) + n` for constants `k`, `n`.
+/// Anything else — two different hashes, a point, an unbound variable — is not
+/// readable, and the caller declines to `UNKNOWN` rather than assume it sound.
+fn linear_challenge(
+    proto: &Protocol,
+    owner: &str,
+    e: &Expr,
+    depth: usize,
+) -> Option<ChallengeForm> {
+    if depth > 16 {
+        return None;
+    }
+    let const_form = |c: Scalar| ChallengeForm {
+        hash: None,
+        hash_coef: Scalar::ZERO,
+        constant: c,
+    };
+    match &e.kind {
+        ExprKind::Ident(n) => {
+            let value = find_binding_value(proto, owner, n)?;
+            linear_challenge(proto, owner, value, depth + 1)
+        }
+        ExprKind::Int(n) => Some(const_form(Scalar::from(*n))),
+        ExprKind::Call { callee, args } if callee.name == "hash_scalar" && !args.is_empty() => {
+            let ExprKind::String(tag) = &args[0].kind else {
+                return None;
+            };
+            Some(ChallengeForm {
+                hash: Some((tag.clone(), args[1..].to_vec())),
+                hash_coef: Scalar::ONE,
+                constant: Scalar::ZERO,
+            })
+        }
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => {
+            let inner = linear_challenge(proto, owner, expr, depth + 1)?;
+            Some(ChallengeForm {
+                hash: inner.hash,
+                hash_coef: -inner.hash_coef,
+                constant: -inner.constant,
+            })
+        }
+        ExprKind::Binary { op, left, right } => {
+            // `e - e` is zero even when `e` is not constant: that is what a
+            // call-by-value macro such as `fn zero(c) { c - c }` leaves behind.
+            if *op == BinaryOp::Sub && same_expr(left, right) {
+                return Some(const_form(Scalar::ZERO));
+            }
+            let l = linear_challenge(proto, owner, left, depth + 1)?;
+            let r = linear_challenge(proto, owner, right, depth + 1)?;
+            let scale = |f: &ChallengeForm, k: Scalar| ChallengeForm {
+                hash: f.hash.clone(),
+                hash_coef: f.hash_coef * k,
+                constant: f.constant * k,
+            };
+            match op {
+                BinaryOp::Add if l.hash.is_none() || r.hash.is_none() => {
+                    let (hash, hash_coef) = if r.hash.is_some() {
+                        (r.hash, r.hash_coef)
+                    } else {
+                        (l.hash, l.hash_coef)
+                    };
+                    Some(ChallengeForm {
+                        hash,
+                        hash_coef,
+                        constant: l.constant + r.constant,
+                    })
+                }
+                BinaryOp::Sub if l.hash.is_none() || r.hash.is_none() => {
+                    let (hash, hash_coef) = if r.hash.is_some() {
+                        (r.hash, -r.hash_coef)
+                    } else {
+                        (l.hash, l.hash_coef)
+                    };
+                    Some(ChallengeForm {
+                        hash,
+                        hash_coef,
+                        constant: l.constant - r.constant,
+                    })
+                }
+                BinaryOp::Mul if l.hash.is_none() => Some(scale(&r, l.constant)),
+                BinaryOp::Mul if r.hash.is_none() => Some(scale(&l, r.constant)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// The names the verifier's `verify` block reads, expanded through the
+/// verifier's own `let` bindings. A tautology such as `assert R + G == R + G`
+/// never mentions the response, so it constrains nothing and must count as
+/// vacuous.
+fn verifier_assert_refs(proto: &Protocol, verifier: &str) -> BTreeSet<String> {
+    let mut refs = BTreeSet::new();
+    for v in &proto.verifies {
+        if v.role.as_ref().map(|r| r.name.as_str()) != Some(verifier) {
+            continue;
+        }
+        for a in &v.asserts {
+            expr_refs(&a.expr, &mut refs);
+        }
+    }
+    for _ in 0..16 {
+        let mut added = false;
+        let known: Vec<String> = refs.iter().cloned().collect();
+        for name in known {
+            let Some(value) = find_binding_value(proto, verifier, &name) else {
+                continue;
+            };
+            let mut more = BTreeSet::new();
+            expr_refs(value, &mut more);
+            for m in more {
+                if refs.insert(m) {
+                    added = true;
+                }
+            }
+        }
+        if !added {
+            break;
+        }
+    }
+    refs
+}
+
 fn find_binding_value<'a>(proto: &'a Protocol, owner: &str, name: &str) -> Option<&'a Expr> {
     for st in &proto.steps {
         for it in &st.items {
@@ -4766,26 +5008,38 @@ fn classify_challenge(
     statement_vars: &[String],
     trusted: bool,
     commitment: Option<&str>,
-) -> (SoundnessGate, Option<(String, Vec<Expr>)>) {
-    // Resolve an identifier challenge to its binding value, when there is one.
-    let resolved: Option<&Expr> = match &challenge.kind {
-        ExprKind::Ident(n) => find_binding_value(proto, owner, n).or(Some(challenge)),
-        _ => Some(challenge),
-    };
-    let Some((tag, payload)) = resolved.and_then(|e| match &e.kind {
-        ExprKind::Call { callee, args } if callee.name == "hash_scalar" && !args.is_empty() => {
-            match &args[0].kind {
-                ExprKind::String(t) => Some((t.clone(), args[1..].to_vec())),
-                _ => None,
-            }
-        }
-        _ => None,
-    }) else {
-        // Not a Fiat-Shamir hash challenge (an interactive verifier random, a
-        // plain constant, or an expression this check does not classify): leave
-        // it to the rewind extractor, which already separates interactive from
-        // no-challenge proofs.
+) -> (SoundnessGate, Option<ChallengeForm>) {
+    // Resolve the challenge through its binding chain first: `let c = c0` must not
+    // hide what `c0` hashes, or a weak challenge reaches the extractor through an
+    // alias.
+    let mut resolved: &Expr = challenge;
+    for _ in 0..16 {
+        let ExprKind::Ident(n) = &resolved.kind else {
+            break;
+        };
+        let Some(value) = find_binding_value(proto, owner, n) else {
+            break;
+        };
+        resolved = value;
+    }
+    // An interactive challenge is the verifier's own random value, and the rewind
+    // extractor already separates interactive from no-challenge proofs.
+    if owner_receives(proto, owner, resolved) {
         return (SoundnessGate::Pass, None);
+    }
+    let Some(form) = linear_challenge(proto, owner, challenge, 0) else {
+        // A challenge that mixes the hash with a value the owner drew at random
+        // is a simulated branch, not a plain Fiat-Shamir challenge: leave it to
+        // the rewind extractor, which reports ATTACK rather than HOLDS for it.
+        if references_owner_random(proto, owner, challenge, 0) {
+            return (SoundnessGate::Pass, None);
+        }
+        // Anything else must not be assumed sound: guessing `Pass` here is how a
+        // forgeable challenge reaches the extractor.
+        return (SoundnessGate::ChallengeUnreadable, None);
+    };
+    let Some((_tag, payload)) = form.hash.clone() else {
+        return (SoundnessGate::ConstantChallenge(form.constant), Some(form));
     };
 
     let mut refs = BTreeSet::new();
@@ -4793,29 +5047,23 @@ fn classify_challenge(
         expr_refs(a, &mut refs);
     }
     if refs.is_empty() {
-        return (
-            SoundnessGate::ChallengeNotBoundToCommitment,
-            Some((tag, payload)),
-        );
+        return (SoundnessGate::ChallengeNotBoundToCommitment, Some(form));
     }
     // The challenge must hash the commitment the owner actually built from its
     // nonce. Any other owner wire (a decoy scalar, say) binds nothing the
     // verifier's equation depends on, so it cannot discharge this precondition.
     let Some(commitment) = commitment else {
-        return (SoundnessGate::CommitmentUnknown, Some((tag, payload)));
+        return (SoundnessGate::CommitmentUnknown, Some(form));
     };
     let commitment_ref = refs.contains(commitment);
     let statement_ref = refs.iter().any(|n| statement_vars.contains(n));
     if !commitment_ref {
-        return (
-            SoundnessGate::ChallengeNotBoundToCommitment,
-            Some((tag, payload)),
-        );
+        return (SoundnessGate::ChallengeNotBoundToCommitment, Some(form));
     }
     if !statement_ref && !trusted {
-        return (SoundnessGate::StatementNotBound, Some((tag, payload)));
+        return (SoundnessGate::StatementNotBound, Some(form));
     }
-    (SoundnessGate::Pass, Some((tag, payload)))
+    (SoundnessGate::Pass, Some(form))
 }
 
 fn analyze_soundness(
@@ -4830,7 +5078,7 @@ fn analyze_soundness(
         response: None,
         commitment: None,
         challenge: None,
-        challenge_hash: None,
+        challenge_form: None,
     };
 
     if verifier_verify_is_vacuous(proto, verifier) {
@@ -4877,6 +5125,18 @@ fn analyze_soundness(
         shape.challenge = Some(n.clone());
     }
 
+    // A verify block that does not read both the commitment and the response
+    // accepts a transcript the sender's constraint cannot tie together, which is
+    // exactly the vacuity this gate exists to catch.
+    if shape.gate != SoundnessGate::VacuousVerify {
+        let refs = verifier_assert_refs(proto, verifier);
+        let reads_both = shape.response.as_ref().is_some_and(|r| refs.contains(r))
+            && shape.commitment.as_ref().is_some_and(|c| refs.contains(c));
+        if !reads_both {
+            shape.gate = SoundnessGate::VacuousVerify;
+        }
+    }
+
     if shape.gate != SoundnessGate::VacuousVerify {
         let (gate, hash) = classify_challenge(
             proto,
@@ -4887,7 +5147,7 @@ fn analyze_soundness(
             shape.commitment.as_deref(),
         );
         shape.gate = gate;
-        shape.challenge_hash = hash;
+        shape.challenge_form = hash;
     }
     shape
 }
@@ -4928,47 +5188,78 @@ fn forge_soundness<R: RngCore + CryptoRng>(
                 )
             };
         }
-        SoundnessGate::ChallengeNotBoundToCommitment => {
+        SoundnessGate::ChallengeNotBoundToCommitment | SoundnessGate::ConstantChallenge(_) => {
             let statement = shape.statement.as_ref()?;
             let commitment = shape.commitment.as_ref()?;
             let response = shape.response.as_ref()?;
-            let (tag, payload) = shape.challenge_hash.as_ref()?;
-            let mut arg_atoms = Vec::with_capacity(payload.len());
-            for a in payload {
-                arg_atoms.push(hash_arg_atom(a, owner, statement, &slots)?);
+            let form = shape.challenge_form.as_ref()?;
+            let statement_atom = DAtom::Item(ItemPath::Public {
+                role: owner.to_string(),
+                var: statement.clone(),
+            });
+            let mut terms = Vec::new();
+            if let Some((tag, payload)) = &form.hash
+                && form.hash_coef != Scalar::ZERO
+            {
+                let mut arg_atoms = Vec::with_capacity(payload.len());
+                for a in payload {
+                    arg_atoms.push(hash_arg_atom(a, owner, statement, &slots)?);
+                }
+                terms.push(DerivTerm {
+                    atom: DAtom::Mul(
+                        Box::new(DAtom::HashScalar {
+                            tag: tag.clone(),
+                            args: arg_atoms,
+                        }),
+                        Box::new(statement_atom.clone()),
+                    ),
+                    coef: -form.hash_coef,
+                });
             }
-            let hash_atom = DAtom::HashScalar {
-                tag: tag.clone(),
-                args: arg_atoms,
+            if form.constant != Scalar::ZERO || terms.is_empty() {
+                terms.push(DerivTerm {
+                    atom: statement_atom,
+                    coef: -form.constant,
+                });
+            }
+            let mut shown = Vec::new();
+            if form.hash.is_some() && form.hash_coef != Scalar::ZERO {
+                shown.push("c".to_string());
+            }
+            if form.constant != Scalar::ZERO || shown.is_empty() {
+                shown.push(
+                    scalar_small_int(&form.constant)
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "<constant>".into()),
+                );
+            }
+            let coefficient = if shown.len() == 1 {
+                format!("-{}", shown[0])
+            } else {
+                format!("-({})", shown.join(" + "))
             };
-            let point_atom = DAtom::Mul(
-                Box::new(hash_atom),
-                Box::new(DAtom::Item(ItemPath::Public {
-                    role: owner.to_string(),
-                    var: statement.clone(),
-                })),
-            );
-            let terms = vec![DerivTerm {
-                atom: point_atom,
-                coef: -Scalar::ONE,
-            }];
-            let text = format!("{commitment}' = -c*{statement}");
+            let text = format!("{commitment}' = {coefficient}*{statement}");
             let deriv = Deriv {
                 point: true,
                 terms,
-                text,
+                text: text.clone(),
             };
             config[slot_index(&slots, owner, commitment)?] = Opt::Derived(deriv);
             config[slot_index(&slots, owner, response)?] = Opt::Identity;
-            derivation = vec![
-                format!("{response}' = 0"),
-                format!("{commitment}' = -c*{statement}"),
-            ];
-            summary = format!(
-                "the Fiat-Shamir challenge does not bind the commitment, so a forger makes {verifier} accept without knowing {owner}.{witness} (confirmed against concrete values)"
-            );
+            derivation = vec![format!("{response}' = 0"), text];
+            summary = if form.hash.is_some() && form.hash_coef != Scalar::ZERO {
+                format!(
+                    "the Fiat-Shamir challenge does not bind the commitment, so a forger makes {verifier} accept without knowing {owner}.{witness} (confirmed against concrete values)"
+                )
+            } else {
+                format!(
+                    "the challenge is known before the commitment, so a forger makes {verifier} accept without knowing {owner}.{witness} (confirmed against concrete values)"
+                )
+            };
         }
-        SoundnessGate::Pass | SoundnessGate::CommitmentUnknown => return None,
+        SoundnessGate::Pass
+        | SoundnessGate::CommitmentUnknown
+        | SoundnessGate::ChallengeUnreadable => return None,
     }
     let run = simulate(proto, rng, 1, &config, None, None).ok()?;
     if !run.accepted[0].contains(verifier) {
