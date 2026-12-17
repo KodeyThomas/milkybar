@@ -13,7 +13,7 @@ use crate::lang::ast::*;
 use crate::lang::u256::U256;
 use crate::s2b_vm::*;
 
-fn align8(x: u32) -> u32 {
+pub(crate) fn align8(x: u32) -> u32 {
     (x + 7) & !7
 }
 
@@ -48,18 +48,18 @@ fn count_for_stmt(s: &TStmt) -> usize {
 }
 
 #[derive(Clone)]
-struct CallStage {
-    arg_temps: Vec<u32>,
+pub(crate) struct CallStage {
+    pub(crate) arg_temps: Vec<u32>,
 }
 
 #[derive(Clone)]
-struct FuncLayout {
-    slot_addr: Vec<u32>,
-    param_meta: Vec<ParamMeta>,
-    ret_meta: RetMeta,
-    ret_addr: Option<u32>,
-    for_end_addrs: Vec<u32>,
-    call_stages: Vec<Option<CallStage>>,
+pub(crate) struct FuncLayout {
+    pub(crate) slot_addr: Vec<u32>,
+    pub(crate) param_meta: Vec<ParamMeta>,
+    pub(crate) ret_meta: RetMeta,
+    pub(crate) ret_addr: Option<u32>,
+    pub(crate) for_end_addrs: Vec<u32>,
+    pub(crate) call_stages: Vec<Option<CallStage>>,
 }
 
 fn expr_contains_call(e: &TExpr) -> bool {
@@ -159,14 +159,12 @@ enum PrecompileKind {
     Secp256k1Mulmod,
 }
 
-pub fn compile_s2b(prog: &TProgram, precompiles: bool) -> Result<S2bModule, String> {
-    // Pass 1: static memory layout for every function.
+pub(crate) fn layout_program(prog: &TProgram) -> Result<(Vec<FuncLayout>, u32), String> {
     let mut cursor: u32 = 0;
     let mut layouts: Vec<FuncLayout> = Vec::new();
     for f in &prog.funcs {
         let mut slot_addr = vec![0u32; f.slots.len()];
         let mut param_meta = Vec::new();
-        // Parameters in signature order.
         for slot in &f.params {
             let ty = &f.slots[*slot];
             let size = slot_size(ty);
@@ -178,7 +176,6 @@ pub fn compile_s2b(prog: &TProgram, precompiles: bool) -> Result<S2bModule, Stri
             };
             param_meta.push(ParamMeta { offset: off, kind });
         }
-        // Local slots (non-parameters).
         for (slot, ty) in f.slots.iter().enumerate() {
             if f.params.contains(&slot) {
                 continue;
@@ -186,7 +183,6 @@ pub fn compile_s2b(prog: &TProgram, precompiles: bool) -> Result<S2bModule, Stri
             let off = alloc_mem(&mut cursor, slot_size(ty))?;
             slot_addr[slot] = off;
         }
-        // Array return buffer.
         let ret_addr = match &f.ret {
             Ty::Arr(s, n) => Some(alloc_mem(&mut cursor, s.elem_size() * n)?),
             _ => None,
@@ -195,7 +191,6 @@ pub fn compile_s2b(prog: &TProgram, precompiles: bool) -> Result<S2bModule, Stri
             Ty::Arr(s, n) => RetMeta::Arr(*s, *n, ret_addr.unwrap()),
             other => RetMeta::Scalar(other.clone()),
         };
-        // Hidden end-value slots for for-loops.
         let nfor = count_for_block(&f.body);
         let mut for_end_addrs = Vec::new();
         for _ in 0..nfor {
@@ -205,7 +200,11 @@ pub fn compile_s2b(prog: &TProgram, precompiles: bool) -> Result<S2bModule, Stri
         collect_call_stages_block(&f.body, &mut cursor, &mut call_stages)?;
         layouts.push(FuncLayout { slot_addr, param_meta, ret_meta, ret_addr, for_end_addrs, call_stages });
     }
+    Ok((layouts, cursor))
+}
 
+pub fn compile_s2b(prog: &TProgram, precompiles: bool) -> Result<S2bModule, String> {
+    let (layouts, cursor) = layout_program(prog)?;
     // Pass 2: emit bytecode per function.
     let mut funcs = Vec::new();
     for (fi, f) in prog.funcs.iter().enumerate() {

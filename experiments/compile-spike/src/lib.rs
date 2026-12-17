@@ -6,6 +6,9 @@ pub mod s1_interp;
 pub mod s2_vm;
 pub mod s2b_compiler;
 pub mod s2b_vm;
+pub mod s2b_opt;
+pub mod s2r;
+pub mod fair;
 pub mod s3_transpile;
 #[cfg(feature = "s4")]
 pub mod s4_jit;
@@ -487,4 +490,287 @@ pub fn silence_toy_traps() {
             default(info);
         }));
     });
+}
+
+#[cfg(test)]
+mod s2b_opt_tests {
+    use super::*;
+    use crate::native;
+    use crate::s2b_compiler::compile_s2b;
+    use crate::s2b_opt::{compile_s2b_opt, run_opt, run_opt_with_profile};
+    use crate::s2b_vm::{self, ResourceProfile};
+    use crate::workload_tests::*;
+    use lang::Val;
+
+    #[test]
+    fn opt_stack_matches_baseline_and_native() {
+        let prog = load_program(include_str!("../programs/w1.mbt")).unwrap();
+        let b = compile_s2b(&prog, false).unwrap();
+        let o = compile_s2b_opt(&prog).unwrap();
+        eprintln!(
+            "opt w1: baseline {} bytes/{} instr -> opt {} bytes/{} instr (mem {})",
+            b.bytecode_size(),
+            o.orig_instructions,
+            o.bytecode_size(),
+            o.instruction_count(),
+            o.memory_size
+        );
+        let mut buf = vec![0u8; 136];
+        buf[..3].copy_from_slice(b"abc");
+        let fid = b.func_id("sha3_256").unwrap();
+        let args = vec![Val::A8(buf), Val::U64(3)];
+        let rb = s2b_vm::run::<true>(&b, fid, &args, 1_000_000_000).unwrap();
+        let ro = run_opt::<true>(&o, fid, &args, 1_000_000_000).unwrap();
+        assert_eq!(rb.val, ro.val);
+        assert_eq!(rb.gas_used, ro.gas_used, "sha3 gas mismatch");
+        eprintln!("opt sha3: base steps {} gas {} -> opt steps {} gas {}", rb.steps, rb.gas_used, ro.steps, ro.gas_used);
+        let pid = b.func_id("w1_perm").unwrap();
+        let pargs = [Val::A64(vec![0u64; 25]), Val::U64(5)];
+        let rb = s2b_vm::run::<true>(&b, pid, &pargs, 10_000_000_000).unwrap();
+        let ro = run_opt::<true>(&o, pid, &pargs, 10_000_000_000).unwrap();
+        assert_eq!(rb.val, Val::A64(native::w1::w1_perm([0u64; 25], 5).to_vec()));
+        assert_eq!(rb.val, ro.val);
+        assert_eq!(rb.gas_used, ro.gas_used, "perm gas mismatch");
+        eprintln!("opt perm5: base steps {} gas {} -> opt steps {} gas {}", rb.steps, rb.gas_used, ro.steps, ro.gas_used);
+        let t0 = std::time::Instant::now();
+        let ro = run_opt_with_profile::<true>(&o, pid, &pargs, &ResourceProfile::default_conservative().with_gas_limit(10_000_000_000)).unwrap();
+        eprintln!("opt perm5 once {:?} steps {} gas {} peaks stack {} frames {} mem {}", t0.elapsed(), ro.steps, ro.gas_used, ro.peak_stack_words, ro.peak_call_frames, ro.peak_memory_bytes);
+
+        let prog2 = load_program(include_str!("../programs/w2.mbt")).unwrap();
+        let b2 = compile_s2b(&prog2, false).unwrap();
+        let o2 = compile_s2b_opt(&prog2).unwrap();
+        eprintln!("opt w2: baseline {} bytes -> opt {} bytes/{} instr", b2.bytecode_size(), o2.bytecode_size(), o2.instruction_count());
+        let pm1 = limbs_from_be_hex(concat!("ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "fffe", "ffff", "fc2e"));
+        let fid = b2.func_id("w2_modmul_chain").unwrap();
+        let args = vec![pm1.clone(), pm1.clone(), Val::U64(1)];
+        let rb = s2b_vm::run::<true>(&b2, fid, &args, 1_000_000_000).unwrap();
+        let ro = run_opt::<true>(&o2, fid, &args, 1_000_000_000).unwrap();
+        assert_eq!(rb.val, ro.val);
+        assert_eq!(rb.gas_used, ro.gas_used, "modmul gas mismatch");
+        eprintln!("opt modmul: base steps {} gas {} -> opt steps {} gas {}", rb.steps, rb.gas_used, ro.steps, ro.gas_used);
+        let gx = limbs_from_be_hex(concat!("79be", "667e", "f9dc", "bbac", "55a0", "6295", "ce87", "0b07", "029b", "fcdb", "2dce", "28d9", "59f2", "815b", "16f8", "1798"));
+        let gy = limbs_from_be_hex(concat!("483a", "da77", "26a3", "c465", "5da4", "fbfc", "0e11", "08a8", "fd17", "b448", "a685", "5419", "9c47", "d08f", "fb10", "d4b8"));
+        let k = limbs_from_be_hex(concat!("0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0002"));
+        let fid = b2.func_id("w2_scalarmult").unwrap();
+        let args = vec![k, gx, gy];
+        let rb = s2b_vm::run::<true>(&b2, fid, &args, 10_000_000_000).unwrap();
+        let ro = run_opt::<true>(&o2, fid, &args, 10_000_000_000).unwrap();
+        assert_eq!(rb.val, ro.val);
+        assert_eq!(rb.gas_used, ro.gas_used, "scalarmult gas mismatch");
+        eprintln!("opt scalarmult: base steps {} gas {} -> opt steps {} gas {}", rb.steps, rb.gas_used, ro.steps, ro.gas_used);
+
+        let prog3 = load_program(include_str!("../programs/w3.mbt")).unwrap();
+        let b3 = compile_s2b(&prog3, false).unwrap();
+        let o3 = compile_s2b_opt(&prog3).unwrap();
+        eprintln!("opt w3: baseline {} bytes -> opt {} bytes/{} instr", b3.bytecode_size(), o3.bytecode_size(), o3.instruction_count());
+        let fid = b3.func_id("w3_chain").unwrap();
+        let args = [Val::A8(vec![0u8; 32]), Val::U64(3)];
+        let rb = s2b_vm::run::<true>(&b3, fid, &args, 10_000_000_000).unwrap();
+        let ro = run_opt::<true>(&o3, fid, &args, 10_000_000_000).unwrap();
+        assert_eq!(rb.val, ro.val);
+        assert_eq!(rb.gas_used, ro.gas_used, "chain3 gas mismatch");
+        // Nonzero gas limit smaller than block total: slow path still matches.
+        let rb = s2b_vm::run::<true>(&b3, fid, &args, 12345).unwrap_err();
+        let ro = run_opt::<true>(&o3, fid, &args, 12345).unwrap_err();
+        assert_eq!(std::mem::discriminant(&rb), std::mem::discriminant(&ro));
+    }
+}
+
+#[cfg(test)]
+mod s2r_tests {
+    use super::*;
+    use crate::native;
+    use crate::s2b_compiler::compile_s2b;
+    use crate::s2b_opt::compile_s2b_opt;
+    use crate::s2b_vm::{self, ResourceProfile};
+    use crate::s2r::{compile_s2r, run_s2r, run_s2r_with_profile};
+    use crate::workload_tests::*;
+    use lang::Val;
+
+    #[test]
+    fn register_vm_matches_baseline_and_native() {
+        let prog = load_program(include_str!("../programs/w1.mbt")).unwrap();
+        let b = compile_s2b(&prog, false).unwrap();
+        let o = compile_s2b_opt(&prog).unwrap();
+        let r = compile_s2r(&prog).unwrap();
+        eprintln!(
+            "register w1: stack-base {} B / stack-opt {} B ({} instr) / register {} B ({} instr, regs max {})",
+            b.bytecode_size(),
+            o.bytecode_size(),
+            o.instruction_count(),
+            r.bytecode_size(),
+            r.instruction_count(),
+            r.funcs.iter().map(|f| f.num_regs).max().unwrap_or(0)
+        );
+        let mut buf = vec![0u8; 136];
+        buf[..3].copy_from_slice(b"abc");
+        let fid = b.func_id("sha3_256").unwrap();
+        let args = vec![Val::A8(buf), Val::U64(3)];
+        let rb = s2b_vm::run::<true>(&b, fid, &args, 1_000_000_000).unwrap();
+        let rr = run_s2r::<true>(&r, fid, &args, 1_000_000_000).unwrap();
+        assert_eq!(rb.val, rr.val);
+        eprintln!("register sha3: base steps {} gas {} -> reg steps {} gas {}", rb.steps, rb.gas_used, rr.steps, rr.gas_used);
+        let pid = b.func_id("w1_perm").unwrap();
+        let pargs = [Val::A64(vec![0u64; 25]), Val::U64(5)];
+        let rb = s2b_vm::run::<true>(&b, pid, &pargs, 10_000_000_000).unwrap();
+        let ro = crate::s2b_opt::run_opt::<true>(&o, pid, &pargs, 10_000_000_000).unwrap();
+        let rr = run_s2r::<true>(&r, pid, &pargs, 10_000_000_000).unwrap();
+        assert_eq!(rb.val, Val::A64(native::w1::w1_perm([0u64; 25], 5).to_vec()));
+        assert_eq!(rb.val, ro.val);
+        assert_eq!(rb.val, rr.val);
+        eprintln!("register perm5: base steps {} gas {} -> opt steps {} gas {} -> reg steps {} gas {}", rb.steps, rb.gas_used, ro.steps, ro.gas_used, rr.steps, rr.gas_used);
+        let t0 = std::time::Instant::now();
+        let rr2 = run_s2r_with_profile::<true>(&r, pid, &pargs, &ResourceProfile::default_conservative().with_gas_limit(10_000_000_000)).unwrap();
+        eprintln!("register perm5 once {:?} steps {} gas {} maxreg {} frames {} mem {}", t0.elapsed(), rr2.steps, rr2.gas_used, rr2.peak_stack_words, rr2.peak_call_frames, rr2.peak_memory_bytes);
+
+        let prog2 = load_program(include_str!("../programs/w2.mbt")).unwrap();
+        let b2 = compile_s2b(&prog2, false).unwrap();
+        let o2 = compile_s2b_opt(&prog2).unwrap();
+        let r2 = compile_s2r(&prog2).unwrap();
+        eprintln!(
+            "register w2: stack-base {} B / stack-opt {} B ({} instr) / register {} B ({} instr, regs max {})",
+            b2.bytecode_size(),
+            o2.bytecode_size(),
+            o2.instruction_count(),
+            r2.bytecode_size(),
+            r2.instruction_count(),
+            r2.funcs.iter().map(|f| f.num_regs).max().unwrap_or(0)
+        );
+        let pm1 = limbs_from_be_hex(concat!("ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "ffff", "fffe", "ffff", "fc2e"));
+        let fid = b2.func_id("w2_modmul_chain").unwrap();
+        let args = vec![pm1.clone(), pm1.clone(), Val::U64(1)];
+        let rb = s2b_vm::run::<true>(&b2, fid, &args, 1_000_000_000).unwrap();
+        let rr = run_s2r::<true>(&r2, fid, &args, 1_000_000_000).unwrap();
+        assert_eq!(rb.val, rr.val);
+        eprintln!("register modmul: base steps {} gas {} -> reg steps {} gas {}", rb.steps, rb.gas_used, rr.steps, rr.gas_used);
+        let gx = limbs_from_be_hex(concat!("79be", "667e", "f9dc", "bbac", "55a0", "6295", "ce87", "0b07", "029b", "fcdb", "2dce", "28d9", "59f2", "815b", "16f8", "1798"));
+        let gy = limbs_from_be_hex(concat!("483a", "da77", "26a3", "c465", "5da4", "fbfc", "0e11", "08a8", "fd17", "b448", "a685", "5419", "9c47", "d08f", "fb10", "d4b8"));
+        let k = limbs_from_be_hex(concat!("0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0000", "0002"));
+        let fid = b2.func_id("w2_scalarmult").unwrap();
+        let args = vec![k, gx, gy];
+        let rb = s2b_vm::run::<true>(&b2, fid, &args, 10_000_000_000).unwrap();
+        let rr = run_s2r::<true>(&r2, fid, &args, 10_000_000_000).unwrap();
+        assert_eq!(rb.val, rr.val);
+        eprintln!("register scalarmult: base steps {} gas {} -> reg steps {} gas {}", rb.steps, rb.gas_used, rr.steps, rr.gas_used);
+
+        let prog3 = load_program(include_str!("../programs/w3.mbt")).unwrap();
+        let b3 = compile_s2b(&prog3, false).unwrap();
+        let o3 = compile_s2b_opt(&prog3).unwrap();
+        let r3 = compile_s2r(&prog3).unwrap();
+        eprintln!(
+            "register w3: stack-base {} B / stack-opt {} B ({} instr) / register {} B ({} instr, regs max {})",
+            b3.bytecode_size(),
+            o3.bytecode_size(),
+            o3.instruction_count(),
+            r3.bytecode_size(),
+            r3.instruction_count(),
+            r3.funcs.iter().map(|f| f.num_regs).max().unwrap_or(0)
+        );
+        let fid = b3.func_id("w3_chain").unwrap();
+        let args = [Val::A8(vec![0u8; 32]), Val::U64(3)];
+        let rb = s2b_vm::run::<true>(&b3, fid, &args, 10_000_000_000).unwrap();
+        let rr = run_s2r::<true>(&r3, fid, &args, 10_000_000_000).unwrap();
+        assert_eq!(rb.val, rr.val);
+        eprintln!("register chain3: base steps {} gas {} -> reg steps {} gas {}", rb.steps, rb.gas_used, rr.steps, rr.gas_used);
+        // Low-gas trap parity spot check
+        let eb = s2b_vm::run::<true>(&b3, fid, &args, 12345).unwrap_err();
+        let er = run_s2r::<true>(&r3, fid, &args, 12345).unwrap_err();
+        assert_eq!(std::mem::discriminant(&eb), std::mem::discriminant(&er));
+    }
+}
+
+#[cfg(test)]
+mod fair_extra_tests {
+    use super::*;
+    use crate::s2b_compiler::compile_s2b;
+    use crate::s2b_opt::{compile_s2b_opt, run_opt, validate_opt_module};
+    use crate::s2b_vm;
+    use crate::s2r::{compile_s2r, run_s2r, validate_s2r_module, validate_s2r_module_with_profile};
+    use crate::lang::Val;
+    use crate::s2b_vm::ResourceProfile;
+
+    #[test]
+    fn opt_stack_low_gas_trap_parity() {
+        let prog = load_program(include_str!("../programs/w3.mbt")).unwrap();
+        let base = compile_s2b(&prog, false).unwrap();
+        let opt = compile_s2b_opt(&prog).unwrap();
+        let fid = base.func_id("w3_chain").unwrap();
+        let args = [Val::A8(vec![0u8; 32]), Val::U64(3)];
+        let mut limits = vec![0u64, 1, 2, 3, 4, 5, 8, 10, 20, 50, 100, 500, 1000, 5000, 20000, 100000, 500000, 1000000, 1500000, 2000000, 2251742, 2251743, 3000000];
+        limits.sort_unstable();
+        limits.dedup();
+        for limit in limits {
+            let b = s2b_vm::run::<true>(&base, fid, &args, limit);
+            let o = run_opt::<true>(&opt, fid, &args, limit);
+            match (b, o) {
+                (Ok(b), Ok(o)) => {
+                    assert_eq!(b.val, o.val, "limit {limit}");
+                    assert_eq!(b.gas_used, o.gas_used, "limit {limit}");
+                    assert!(o.steps <= b.steps, "sanity");
+                }
+                (Err(eb), Err(eo)) => {
+                    assert_eq!(std::mem::discriminant(&eb), std::mem::discriminant(&eo), "limit {limit}: {eb:?} vs {eo:?}");
+                }
+                (b, o) => panic!("limit {limit}: outcome mismatch {b:?} vs {o:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn register_gas_profile_and_validator_guards() {
+        let prog = load_program(include_str!("../programs/w3.mbt")).unwrap();
+        let reg = compile_s2r(&prog).unwrap();
+        let fid = reg.func_id("w3_chain").unwrap();
+        let args = [Val::A8(vec![0u8; 32]), Val::U64(3)];
+        let full = run_s2r::<true>(&reg, fid, &args, 10_000_000_000).unwrap();
+        assert!(full.gas_used > 0);
+        let exact = run_s2r::<true>(&reg, fid, &args, full.gas_used).unwrap();
+        assert_eq!(exact.val, full.val);
+        assert_eq!(exact.gas_used, full.gas_used);
+        let short = run_s2r::<true>(&reg, fid, &args, full.gas_used - 1).unwrap_err();
+        assert!(matches!(short, lang::Trap::OutOfGas));
+        // Tiny stack profile rejects the register file statically.
+        let tiny = ResourceProfile { name: "tiny".into(), max_stack_words: 8, ..ResourceProfile::default_conservative() };
+        assert!(validate_s2r_module_with_profile(&reg, &tiny).is_err());
+        // Validator rejects out-of-range register and tampered gas metadata.
+        let mut bad = compile_s2r(&prog).unwrap();
+        bad.funcs[0].code[0].gas += 1;
+        assert!(validate_s2r_module(&bad).is_err());
+        let mut bad2 = compile_s2r(&prog).unwrap();
+        for inst in &mut bad2.funcs[0].code {
+            if let crate::s2r::ROp::Const { dst, .. } = &mut inst.op {
+                *dst = 65000;
+                break;
+            }
+        }
+        assert!(validate_s2r_module(&bad2).is_err());
+        // Optimized stack validator rejects tampered gas metadata too.
+        let opt = compile_s2b_opt(&prog).unwrap();
+        let mut badopt = opt.clone();
+        badopt.funcs[0].code[0].gas = 0;
+        assert!(validate_opt_module(&badopt).is_err());
+        // Both verifiers reject out-of-range jump targets.
+        let mut badjump = compile_s2r(&prog).unwrap();
+        let mut mutated = false;
+        for inst in &mut badjump.funcs[0].code {
+            if let crate::s2r::ROp::JumpI { target, .. } | crate::s2r::ROp::Jump { target } = &mut inst.op {
+                *target = 999_999;
+                mutated = true;
+                break;
+            }
+        }
+        assert!(mutated);
+        assert!(validate_s2r_module(&badjump).is_err());
+        let mut badjump_opt = opt.clone();
+        let mut mutated = false;
+        for inst in &mut badjump_opt.funcs[0].code {
+            if let crate::s2b_opt::OptOp::JumpI(t) | crate::s2b_opt::OptOp::Jump(t) = &mut inst.op {
+                *t = 999_999;
+                mutated = true;
+                break;
+            }
+        }
+        assert!(mutated);
+        assert!(validate_opt_module(&badjump_opt).is_err());
+    }
 }

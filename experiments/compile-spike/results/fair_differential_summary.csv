@@ -1,0 +1,10 @@
+key,value
+programs,128
+inputs_per_program,5
+total_runs,640
+traps,125
+mismatches,0
+s3_compile_errors,0
+generator_note,same generator as differential.csv; seed 0xC0FFEE12345678 + i*0x9E3779B97F4A7C15; trap modes cycle 0..4; start_program=0
+reference_tiers,"s1 AST interpreter, s2b pure stack VM, s3 native-transpiled Rust (native oracle), opt stack VM, 256-bit register VM"
+inputs_note,"seeds are the first K of [0, 1, 0xdeadbeefcafef00d, 0xffffffffffffffff, 0x0123456789abcdef]"
