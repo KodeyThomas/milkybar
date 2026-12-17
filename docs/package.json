@@ -12,11 +12,14 @@
     "preview": "vitepress preview"
   },
   "devDependencies": {
-    "mermaid": "13.0.0",
+    "mermaid": "11.17.2",
     "vitepress": "1.6.4",
     "vitepress-plugin-mermaid": "2.0.17"
   },
   "engines": {
     "node": ">=20"
+  },
+  "overrides": {
+    "katex": "0.19.1"
   }
 }
