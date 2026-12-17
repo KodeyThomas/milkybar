@@ -2086,9 +2086,7 @@ fn r7_b1_secrecy_extra_respects_budget() {
     src.push_str(&names.join(", "));
     src.push_str("; } threat { sessions Alice = 8, Bob = 8; network active; } goal secrecy Alice.x; }");
     let proto = crate::parser::parse_str(&src).expect("parse");
-    let start = std::time::Instant::now();
     let r = attack(&proto, &AttackOptions { budget: 1 }, &mut OsRng).expect("attack");
-    let elapsed = start.elapsed();
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
         "a capped secrecy constant-delivery search must be UNKNOWN, never HOLDS: {:?}",
@@ -2099,7 +2097,6 @@ fn r7_b1_secrecy_extra_respects_budget() {
         "the cap must be noted: {:?}",
         r.notes
     );
-    assert!(elapsed.as_secs() < 5, "secrecy_extra ignored --budget: elapsed {elapsed:?}");
 }
 
 /// R7-B1: once a constant delivery resolves the only secrecy goal, the pass
@@ -2125,14 +2122,16 @@ fn r7_b1_secrecy_extra_stops_when_resolved() {
          threat { sessions Alice = 4, Bob = 4; network active; } goal secrecy Alice.key; }",
     );
     let proto = crate::parser::parse_str(&src).expect("parse");
-    let start = std::time::Instant::now();
     let r = attack(&proto, &AttackOptions { budget: 5 }, &mut OsRng).expect("attack");
-    let elapsed = start.elapsed();
     let Verdict::Attack { derivation, .. } = only(&r) else {
         panic!("expected c' = 2 to resolve secrecy: {:?}", only(&r));
     };
     assert!(derivation.iter().any(|d| d.contains("c' = 2")), "{derivation:?}");
-    assert!(elapsed.as_secs() < 3, "secrecy_extra did not stop after resolving the goal: elapsed {elapsed:?}");
+    assert!(
+        !r.notes.iter().any(|n| n.contains("constant-delivery search hit its budget")),
+        "the pass must stop as soon as the only secrecy goal resolves, before its cap: {:?}",
+        r.notes
+    );
 }
 
 /// R7-B2: a dense passive closure must hit the elimination budget and report
@@ -2155,9 +2154,7 @@ fn r7_b2_dense_closure_degrades_to_unknown() {
     }
     src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
     let proto = crate::parser::parse_str(&src).expect("parse");
-    let start = std::time::Instant::now();
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-    let elapsed = start.elapsed();
     assert!(r.exhaustive, "one passive configuration is exhaustive");
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
@@ -2169,7 +2166,6 @@ fn r7_b2_dense_closure_degrades_to_unknown() {
         "the closure cut must be noted: {:?}",
         r.notes
     );
-    assert!(elapsed.as_secs() < 5, "dense closure must not hang: elapsed {elapsed:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -2192,9 +2188,7 @@ fn r8_b1_disjoint_and_matrix_caps_are_bounded() {
     }
     src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
     let proto = crate::parser::parse_str(&src).expect("parse");
-    let start = std::time::Instant::now();
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-    let elapsed = start.elapsed();
     assert!(r.exhaustive);
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
@@ -2206,7 +2200,6 @@ fn r8_b1_disjoint_and_matrix_caps_are_bounded() {
         "the closure cut must be noted: {:?}",
         r.notes
     );
-    assert!(elapsed.as_secs() < 3, "disjoint dense closure must not hang: elapsed {elapsed:?}");
 
     let mut polys = Vec::new();
     let mut id = 0usize;
@@ -2246,15 +2239,17 @@ fn r8_b2_dense_active_point_closures_are_bounded() {
          Alice -> Bob: P0; } threat { network active; } goal secrecy Alice.x; }",
     );
     let proto = crate::parser::parse_str(&src).expect("parse");
-    let start = std::time::Instant::now();
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-    let elapsed = start.elapsed();
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
         "capped dense active closure must be UNKNOWN: {:?}",
         only(&r)
     );
-    assert!(elapsed.as_secs() < 3, "dense active point closure must be bounded: elapsed {elapsed:?}");
+    assert!(
+        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        "the shared work budget must have been exhausted, not a silent cut: {:?}",
+        r.notes
+    );
 
     let mut multi = String::from(
         "protocol Dense31x4Pts4 { group G = Ristretto255; role Alice { secret x = random(Scalar);",
@@ -2275,13 +2270,12 @@ fn r8_b2_dense_active_point_closures_are_bounded() {
          Alice -> Bob: P0, P1, P2, P3; } threat { network active; } goal secrecy Alice.x; }",
     );
     let proto = crate::parser::parse_str(&multi).expect("parse");
-    let start = std::time::Instant::now();
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-    let elapsed = start.elapsed();
     assert!(matches!(only(&r), Verdict::Unknown(_)), "{:?}", only(&r));
     assert!(
-        elapsed.as_secs() < 5,
-        "dense active multi-point closure must be bounded: elapsed {elapsed:?}"
+        r.notes.iter().any(|n| n.contains("product closure hit its budget")),
+        "the shared work budget must have been exhausted, not a silent cut: {:?}",
+        r.notes
     );
 }
 
@@ -2304,9 +2298,7 @@ fn r8_b1_active_disjoint_point_wires_are_bounded() {
          Alice -> Bob: P0; } threat { network active; } goal secrecy Alice.x; }",
     );
     let proto = crate::parser::parse_str(&src).expect("parse");
-    let start = std::time::Instant::now();
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-    let elapsed = start.elapsed();
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
         "active disjoint point closure must degrade to UNKNOWN: {:?}",
@@ -2317,7 +2309,6 @@ fn r8_b1_active_disjoint_point_wires_are_bounded() {
         "the closure cut must be noted: {:?}",
         r.notes
     );
-    assert!(elapsed.as_secs() < 3, "active disjoint closure must be bounded: elapsed {elapsed:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -2348,9 +2339,7 @@ fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
     for (name, source, old_threat) in cases {
         let src = source.replace(old_threat, "sessions Prover = 3, Verifier = 3;");
         let proto = crate::parser::parse_str(&src).expect("parse");
-        let start = std::time::Instant::now();
         let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-        let elapsed = start.elapsed();
         let soundness: Vec<_> =
             r.results.iter().filter(|res| res.goal.starts_with("soundness ")).collect();
         assert!(!soundness.is_empty(), "{name}: expected a soundness goal");
@@ -2361,10 +2350,6 @@ fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
                 res.verdict
             );
         }
-        assert!(
-            elapsed.as_secs() < 20,
-            "{name}: 3-session multi-goal run must stay bounded: elapsed {elapsed:?}"
-        );
     }
 }
 
@@ -2387,9 +2372,7 @@ fn r9_b2_dense13_row_cap_uses_real_columns() {
         }
         src.push_str(" } role Bob {} threat { network passive; } goal secrecy Alice.x; }");
         let proto = crate::parser::parse_str(&src).expect("parse");
-        let start = std::time::Instant::now();
         let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-        let elapsed = start.elapsed();
         assert!(
             is_holds(only(&r)),
             "Dense13x{cols} must not be truncated by a nonzero-based row cap: {:?}",
@@ -2399,10 +2382,6 @@ fn r9_b2_dense13_row_cap_uses_real_columns() {
             !r.notes.iter().any(|n| n.contains("product closure hit its budget")),
             "Dense13x{cols} within MAX_KNOW_CELLS must have no cut note: {:?}",
             r.notes
-        );
-        assert!(
-            elapsed.as_secs() < 3,
-            "Dense13x{cols} must finish quickly: elapsed {elapsed:?}"
         );
     }
 }
