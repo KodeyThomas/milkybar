@@ -149,7 +149,7 @@ fn check_signature(func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
         });
     }
     for (_, ty) in &func.params {
-        if !is_scalar(ty) {
+        if !is_scalar(ty) && scalar_array_words(ty).is_none() && *ty != Type::Bytes {
             errors.push(LowerError {
                 span: func.span,
                 kind: LowerErrorKind::UnsupportedType {
@@ -159,7 +159,11 @@ fn check_signature(func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
             });
         }
     }
-    if !is_scalar(&func.ret) && !func.ret.is_unit() {
+    if !is_scalar(&func.ret)
+        && !func.ret.is_unit()
+        && scalar_array_words(&func.ret).is_none()
+        && func.ret != Type::Bytes
+    {
         errors.push(LowerError {
             span: func.span,
             kind: LowerErrorKind::UnsupportedType {
@@ -204,13 +208,6 @@ fn check_stmt(
             let mode = if scalar_array_words(ty).is_some() {
                 ValueMode::Aggregate
             } else if *ty == Type::Bytes {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "local type",
-                        ty: ty.clone(),
-                    },
-                });
                 ValueMode::Bytes
             } else {
                 if !is_scalar(ty) {
@@ -231,6 +228,7 @@ fn check_stmt(
             let dest = check_place(program, scopes, place, *span, calls, errors);
             let mode = match &dest {
                 Some(ty) if scalar_array_words(ty).is_some() => ValueMode::Aggregate,
+                Some(ty) if *ty == Type::Bytes => ValueMode::Bytes,
                 _ => ValueMode::Scalar,
             };
             check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
@@ -461,7 +459,7 @@ fn check_expr(
             }
         }
         Expr::Const { name, ty, span } => {
-            if !is_scalar(ty) {
+            if !is_scalar(ty) && scalar_array_words(ty).is_none() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -534,7 +532,11 @@ fn check_expr(
             ret,
             span,
         } => {
-            if !is_scalar(ret) && !ret.is_unit() {
+            if !is_scalar(ret)
+                && !ret.is_unit()
+                && scalar_array_words(ret).is_none()
+                && *ret != Type::Bytes
+            {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -552,14 +554,17 @@ fn check_expr(
                 });
             }
             for arg in args {
-                check_expr(
-                    program,
-                    arg,
-                    ValueMode::Scalar,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
+                let arg_ty = ir::expr_type(arg);
+                let mode = if is_scalar(&arg_ty) {
+                    ValueMode::Scalar
+                } else if scalar_array_words(&arg_ty).is_some() {
+                    ValueMode::Aggregate
+                } else if arg_ty == Type::Bytes {
+                    ValueMode::Bytes
+                } else {
+                    ValueMode::Scalar
+                };
+                check_expr(program, arg, mode, ExprPosition::Operand, calls, errors);
             }
             calls.push((name.clone(), *span));
         }
@@ -763,14 +768,27 @@ fn check_expr(
 }
 
 fn check_const_value(def: &ir::ConstDef, span: Span, errors: &mut Vec<LowerError>) {
-    match (&def.value, &def.ty) {
-        (ir::ConstValue::Int(..), Type::U(_)) | (ir::ConstValue::Bool(_), Type::Bool) => {}
-        _ => errors.push(LowerError {
+    let supported = match (&def.value, &def.ty) {
+        (ir::ConstValue::Int(..), Type::U(_)) | (ir::ConstValue::Bool(_), Type::Bool) => true,
+        (ir::ConstValue::Array(items), Type::Array(elem, len)) if is_scalar(elem) => {
+            items.len() as u64 == *len && items.iter().all(|item| const_scalar_matches(item, elem))
+        }
+        _ => false,
+    };
+    if !supported {
+        errors.push(LowerError {
             span,
             kind: LowerErrorKind::UnsupportedType {
                 what: "constant value",
                 ty: def.ty.clone(),
             },
-        }),
+        });
     }
+}
+
+fn const_scalar_matches(value: &ir::ConstValue, ty: &Type) -> bool {
+    matches!(
+        (value, ty),
+        (ir::ConstValue::Int(..), Type::U(_)) | (ir::ConstValue::Bool(_), Type::Bool)
+    )
 }

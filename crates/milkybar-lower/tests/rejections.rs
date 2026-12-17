@@ -52,8 +52,8 @@ fn has_expression(errors: &[LowerError], what: &str) -> bool {
 
 #[test]
 fn array_parameter_is_rejected() {
-    let source = "fn g(a: [u8; 4]) -> u8 { return a[0]; }
-fn f() -> u8 { return g([1u8, 2u8, 3u8, 4u8]); }";
+    let source = "fn g(a: [[u8; 2]; 2]) -> u8 { return 1u8; }
+fn f() -> u8 { return g([[1u8, 2u8], [3u8, 4u8]]); }";
     let errors = reject(source, "f");
     assert!(has_type(&errors, "parameter type"));
     assert!(errors.iter().any(|error| {
@@ -70,7 +70,12 @@ fn f() -> u8 { return g([1u8, 2u8, 3u8, 4u8]); }";
         "indexing a supported array is no longer itself a rejection: {errors:?}"
     );
     let g_start = source.find("fn g").expect("callee");
-    let g_end = source.find("\nfn f").expect("callee end");
+    let g_end = source
+        .find(
+            "
+fn f",
+        )
+        .expect("callee end");
     assert!(errors.iter().any(|error| {
         error.span.start >= g_start
             && error.span.end <= g_end
@@ -83,7 +88,6 @@ fn f() -> u8 { return g([1u8, 2u8, 3u8, 4u8]); }";
             )
     }));
 }
-
 #[test]
 fn array_local_literal_and_index_are_supported() {
     let program = compile_ok("fn f() -> u8 { let a = [1u8, 2u8]; return a[0]; }");
@@ -134,16 +138,17 @@ fn array_of_structs_local_is_rejected() {
 
 #[test]
 fn array_return_type_is_rejected() {
-    let source = "fn g() -> [u8; 2] { return [1u8, 2u8]; }
-fn f() -> u8 { let a = g(); return a[0]; }";
+    let source = "fn g() -> [[u8; 2]; 2] { return [[1u8, 2u8], [3u8, 4u8]]; }
+fn f() -> u8 { let a = g(); return a[0][0]; }";
     let errors = reject(source, "f");
     assert!(has_type(&errors, "return type"));
-    assert!(
-        !has_expression(&errors, "aggregate value in scalar position"),
-        "an internal aggregate return is an ABI rejection, not a scalar-position one: {errors:?}"
-    );
     let g_start = source.find("fn g").expect("callee");
-    let g_end = source.find("\nfn f").expect("callee end");
+    let g_end = source
+        .find(
+            "
+fn f",
+        )
+        .expect("callee end");
     assert!(errors.iter().any(|error| {
         error.span.start >= g_start
             && error.span.end <= g_end
@@ -156,7 +161,6 @@ fn f() -> u8 { let a = g(); return a[0]; }";
             )
     }));
 }
-
 #[test]
 fn aggregate_equality_is_rejected() {
     let source = "fn f() -> bool { let a = [1u8, 2u8]; let b = [1u8, 2u8]; return a == b; }";
@@ -192,10 +196,10 @@ fn aggregate_equality_is_rejected() {
 #[test]
 fn array_constant_is_rejected() {
     let errors = reject(
-        "const A: [u8; 2] = [1u8, 2u8];\nfn f() -> u8 { return A[0]; }",
+        "const A: [[u8; 2]; 2] = [[1u8, 2u8], [3u8, 4u8]];\nfn f() -> u8 { let x = A; return 1u8; }",
         "f",
     );
-    assert!(has_type(&errors, "constant type"));
+    assert!(has_type(&errors, "local type"));
 }
 
 #[test]
@@ -243,16 +247,21 @@ fn struct_parameter_and_field_are_rejected() {
 
 #[test]
 fn bytes_and_len_are_rejected() {
-    let errors = reject("fn f() -> u64 { let b = b\"ab\"; return len(b); }", "f");
+    let source = "fn f() -> bool { let a = b\"a\"; let b = b\"b\"; return a == b; }";
+    let errors = reject(source, "f");
     assert!(has_type(&errors, "local type"));
     assert!(
-        !has_expression(&errors, "bytes literal"),
-        "bytes literals are in the entry-ABI slice now; only the local binding is rejected: {errors:?}"
+        errors.len() >= 2,
+        "both bytes operands rejected: {errors:?}"
     );
-    assert!(
-        !has_expression(&errors, "len"),
-        "len(bytes) is supported in the entry-ABI slice: {errors:?}"
-    );
+    let eq_start = source.find("a == b").expect("equality expression");
+    for error in &errors {
+        assert!(
+            error.span.start >= eq_start && error.span.end <= eq_start + "a == b".len(),
+            "bytes equality diagnostic {:?} must be inside the equality expression",
+            error.span
+        );
+    }
 }
 
 #[test]

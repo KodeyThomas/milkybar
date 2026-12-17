@@ -24,6 +24,7 @@ pub enum LowerErrorKind {
     MissingEntryCapacity(String),
     InvalidEntryShape(String),
     EntryWordsTooLarge { what: &'static str, words: u64 },
+    FunctionWordsTooLarge { what: &'static str, words: u64 },
     LayoutTooLarge { words: u64 },
     Verification(RejectReason),
     Internal(&'static str),
@@ -61,6 +62,11 @@ impl fmt::Display for LowerErrorKind {
             LowerErrorKind::EntryWordsTooLarge { what, words } => write!(
                 f,
                 "entry {what} needs {words} stack words; vm-isa-1 allows at most {}",
+                u16::MAX
+            ),
+            LowerErrorKind::FunctionWordsTooLarge { what, words } => write!(
+                f,
+                "function {what} needs {words} stack words; vm-isa-1 allows at most {}",
                 u16::MAX
             ),
             LowerErrorKind::LayoutTooLarge { words } => write!(

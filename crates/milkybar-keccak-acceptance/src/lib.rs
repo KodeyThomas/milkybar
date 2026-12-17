@@ -4,18 +4,23 @@
 //! `conformance/vectors/upstream/keccak/ShortMsgKAT_256.txt` and the
 //! `keccak_256` rows of `conformance/vectors/generated/hashes.vec` above the
 //! KAT's 255-byte ceiling; the source under test is `lib/lang/keccak.mb`, used
-//! verbatim. Today only the reference-interpreter arm runs. The compiled arm,
-//! the ABI assumptions it rests on and the record it must produce are specified
-//! in `README.md`; no code here claims a compiled execution path exists.
+//! verbatim. Both the reference-interpreter arm and the compiled arm run the
+//! same vectors under separately recorded units (`fuel` vs `vm-isa-1` gas).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
+use std::process::Command;
 
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, call_function, compile, ir};
+use milkybar_lower::{EntryShape, Lowered, lower_program_with_shape};
+use milkybar_vm::{Outcome as VmOutcome, Profile, TrapKind as VmTrapKind};
 
 /// The source entry the vectors are run against.
 pub const ENTRY: &str = "keccak_256";
+/// The single `bytes` parameter of the entry function.
+pub const ENTRY_MESSAGE_PARAM: &str = "msg";
 
 /// Upstream vector file, relative to the repository root.
 pub const KAT_PATH: &str = "conformance/vectors/upstream/keccak/ShortMsgKAT_256.txt";
@@ -321,6 +326,27 @@ pub fn run_vectors_through_tests(
     Ok(run)
 }
 
+fn digest_from_values(items: &[Value]) -> Result<[u8; 32], String> {
+    if items.len() != 32 {
+        return Err(format!(
+            "{ENTRY} returned {} element(s), expected 32",
+            items.len()
+        ));
+    }
+    let mut digest = [0u8; 32];
+    for (i, item) in items.iter().enumerate() {
+        let Value::Int(value) = item else {
+            return Err(format!("element {i} is not an integer: {item:?}"));
+        };
+        let word = value
+            .to_u64()
+            .ok_or_else(|| format!("element {i} does not fit u64"))?;
+        digest[i] =
+            u8::try_from(word).map_err(|_| format!("element {i} = {word} is outside u8"))?;
+    }
+    Ok(digest)
+}
+
 /// Call the entry directly and decode its `[u8; 32]` result.
 pub fn run_interpreter(
     program: &ir::Program,
@@ -328,32 +354,228 @@ pub fn run_interpreter(
     opts: &InterpOptions,
 ) -> Result<[u8; 32], String> {
     match call_function(program, ENTRY, vec![Value::Bytes(message.to_vec())], opts) {
-        Ok(Value::Array(items)) => {
-            if items.len() != 32 {
-                return Err(format!(
-                    "{ENTRY} returned {} element(s), expected 32",
-                    items.len()
-                ));
-            }
-            let mut digest = [0u8; 32];
-            for (i, item) in items.iter().enumerate() {
-                let Value::Int(value) = item else {
-                    return Err(format!("element {i} is not an integer: {item:?}"));
-                };
-                let word = value
-                    .to_u64()
-                    .ok_or_else(|| format!("element {i} does not fit u64"))?;
-                digest[i] = u8::try_from(word)
-                    .map_err(|_| format!("element {i} = {word} is outside u8"))?;
-            }
-            Ok(digest)
-        }
+        Ok(Value::Array(items)) => digest_from_values(&items),
         Ok(other) => Err(format!(
             "{ENTRY} returned {other:?}, expected a 32-element array"
         )),
         Err(CallFailure::Exit(outcome)) => Err(format!("{ENTRY} exited: {outcome:?}")),
         Err(other) => Err(format!("{ENTRY} call failed: {other:?}")),
     }
+}
+
+/// Declared VM profile for the compiled arm.
+///
+/// This uses the reference VM's existing default caps; it introduces no limit
+/// change. Gas is `vm-isa-1` gas and is never compared with interpreter fuel.
+pub fn compiled_profile() -> Profile {
+    Profile::default_profile()
+}
+
+/// Commit checked out for this harness run, or `unknown` when git is not
+/// available next to the manifest.
+pub fn head_sha() -> String {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let repo_root = PathBuf::from(manifest_dir)
+        .parent()
+        .and_then(|crates| crates.parent())
+        .map(PathBuf::from);
+    let Some(repo_root) = repo_root else {
+        return "unknown".to_string();
+    };
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo_root)
+        .args(["rev-parse", "HEAD"])
+        .output();
+    match output {
+        Ok(output) if output.status.success() => {
+            String::from_utf8_lossy(&output.stdout).trim().to_string()
+        }
+        _ => "unknown".to_string(),
+    }
+}
+
+/// One lowered artifact used by the compiled runner, keyed by the `bytes`
+/// message-word capacity it was lowered for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledArtifact {
+    pub message_words: u64,
+    pub nargs: u16,
+    pub artifact_hash: [u8; 32],
+    pub artifact_len: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CompiledResult {
+    Match,
+    Mismatch { got: [u8; 32] },
+    Malformed { detail: String },
+    Reject { output: Vec<u8> },
+    Unknown { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledCaseOutcome {
+    pub index: usize,
+    pub message_len: usize,
+    pub gas_used: u64,
+    pub result: CompiledResult,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompiledRun {
+    pub head_sha: String,
+    pub profile_record: String,
+    pub artifacts: Vec<CompiledArtifact>,
+    pub cases: Vec<CompiledCaseOutcome>,
+    pub gas_total: u64,
+    pub gas_max: u64,
+}
+
+impl CompiledRun {
+    pub fn gas_max_case(&self) -> Option<&CompiledCaseOutcome> {
+        self.cases.iter().max_by_key(|case| case.gas_used)
+    }
+
+    pub fn matched_count(&self) -> usize {
+        self.cases
+            .iter()
+            .filter(|case| matches!(case.result, CompiledResult::Match))
+            .count()
+    }
+
+    pub fn failure_count(&self) -> usize {
+        self.cases
+            .iter()
+            .filter(|case| {
+                matches!(
+                    case.result,
+                    CompiledResult::Mismatch { .. }
+                        | CompiledResult::Malformed { .. }
+                        | CompiledResult::Reject { .. }
+                )
+            })
+            .count()
+    }
+
+    pub fn unknown_count(&self) -> usize {
+        self.cases
+            .iter()
+            .filter(|case| matches!(case.result, CompiledResult::Unknown { .. }))
+            .count()
+    }
+
+    pub fn all_matched(&self) -> bool {
+        self.matched_count() == self.cases.len()
+    }
+}
+
+/// Lower `keccak_256` per needed message-word capacity, run every vector, and
+/// classify outcomes without comparing gas to interpreter fuel.
+///
+/// A successful execution is matched or mismatched on the 32 digest bytes; a
+/// top-level `REVERT` is a failed run (`Reject`), never a pass; every sticky
+/// `Trap` or `OutOfGas` is `Unknown` with its reason and is neither a pass nor
+/// a KAT mismatch.
+pub fn run_compiled_vectors(
+    program: &ir::Program,
+    cases: &[HashCase],
+    profile: &Profile,
+) -> Result<CompiledRun, String> {
+    let mut by_words: BTreeMap<u64, Lowered> = BTreeMap::new();
+    for case in cases {
+        let words = case.message.len().div_ceil(32) as u64;
+        if by_words.contains_key(&words) {
+            continue;
+        }
+        let shape = EntryShape::new().with_bytes_arg(ENTRY_MESSAGE_PARAM, words);
+        let lowered = lower_program_with_shape(program, ENTRY, profile, &shape).map_err(
+            |errors| {
+                let first = errors
+                    .first()
+                    .map(|error| error.to_string())
+                    .unwrap_or_default();
+                format!(
+                    "lowering {ENTRY} for {words} message words failed ({} error(s)); first: {first}",
+                    errors.len()
+                )
+            },
+        )?;
+        by_words.insert(words, lowered);
+    }
+    let artifacts: Vec<CompiledArtifact> = by_words
+        .iter()
+        .map(|(words, lowered)| CompiledArtifact {
+            message_words: *words,
+            nargs: lowered.manifest.nargs,
+            artifact_hash: lowered.artifact.artifact_hash(),
+            artifact_len: lowered.bytes.len(),
+        })
+        .collect();
+    let mut run = CompiledRun {
+        head_sha: head_sha(),
+        profile_record: profile.record(),
+        artifacts,
+        cases: Vec::with_capacity(cases.len()),
+        gas_total: 0,
+        gas_max: 0,
+    };
+    for (index, case) in cases.iter().enumerate() {
+        let words = case.message.len().div_ceil(32) as u64;
+        let lowered = by_words
+            .get(&words)
+            .ok_or_else(|| format!("missing artifact for {words} message words"))?;
+        let args = lowered
+            .manifest
+            .encode_args(&[Value::Bytes(case.message.clone())])
+            .map_err(|error| format!("case {index}: argument encoding failed: {error}"))?;
+        let outcome = lowered
+            .artifact
+            .execute(lowered.entry, &args, profile)
+            .map_err(|error| format!("case {index}: host execute failed: {error}"))?;
+        let gas_used = outcome.gas_used();
+        run.gas_total = run.gas_total.saturating_add(gas_used);
+        run.gas_max = run.gas_max.max(gas_used);
+        let result = match outcome {
+            VmOutcome::Success { output, .. } => match lowered.manifest.decode_result(&output) {
+                Ok(Value::Array(items)) => match digest_from_values(&items) {
+                    Ok(got) if got == case.digest => CompiledResult::Match,
+                    Ok(got) => CompiledResult::Mismatch { got },
+                    Err(detail) => CompiledResult::Malformed { detail },
+                },
+                Ok(other) => CompiledResult::Malformed {
+                    detail: format!("decoded {other:?}, expected a 32-element digest array"),
+                },
+                Err(error) => CompiledResult::Malformed {
+                    detail: format!("result decode failed: {error}"),
+                },
+            },
+            VmOutcome::Revert { output, .. } => CompiledResult::Reject { output },
+            VmOutcome::Trap { kind, pc, .. } => CompiledResult::Unknown {
+                reason: match kind {
+                    VmTrapKind::User(reason) => format!("Trap User({reason}) at pc {pc}"),
+                    other => format!("Trap {other} at pc {pc}"),
+                },
+            },
+            VmOutcome::OutOfGas { .. } => CompiledResult::Unknown {
+                reason: format!("OutOfGas under profile {}", profile.name.as_str()),
+            },
+        };
+        run.cases.push(CompiledCaseOutcome {
+            index,
+            message_len: case.message.len(),
+            gas_used,
+            result,
+        });
+    }
+    if run.cases.len() != cases.len() {
+        return Err(format!(
+            "compiled runner produced {} outcome(s) for {} case(s)",
+            run.cases.len(),
+            cases.len()
+        ));
+    }
+    Ok(run)
 }
 
 /// Describe the first difference between an expected and an actual digest, or
