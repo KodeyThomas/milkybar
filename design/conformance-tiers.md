@@ -4,9 +4,12 @@
 decision 2026-12-17: tier A now; tier B for curves and hashes.** This document
 specifies the minimal conformance harness contract, its exact pass criteria,
 and how conformance results must be printed as assumptions/obligations in
-verdicts. It does not add a security claim or a proof: passing vectors and
-sampled obligations is evidence about the tested inputs only (North Star
-§1.4/§3.2).
+verdicts. The implemented floor runs the tier B vector suites against the
+independent reference oracle and records `tier=B`; the tier A obligations
+(Section 2) are executed by a library adapter's harness, not by this reference
+run — see the tier scope note below. It does not add a security claim or a
+proof: passing vectors and sampled obligations is evidence about the tested
+inputs only (North Star §1.4/§3.2).
 
 The floor lives in `conformance/` and is deliberately independent of the
 Milkybar language and runtime:
@@ -36,6 +39,15 @@ A future Milkybar user library is tested by implementing an adapter for the
 same `ConformanceOracle` trait (or a language-side equivalent exposing the
 same canonical encodings) and running the same manifest/vector files. The
 current oracle is the independent reference, not the library under test.
+
+**Tier scope.** Tier A (Section 2) is an obligation on the *library adapter*:
+its determinism, group/scalar laws, and signature tamper corpus are checked by
+the adapter's harness against the library under test. The reference floor in
+this repository does not execute tier A obligations, so its result record
+prints `tier=B` with `tier_a=adapter-obligation`, `library_hash=unavailable`
+and `model_hash=unavailable`. A library adapter may print `tier=A+B` only when
+its own tier A obligations ran and passed in the same result. Neither tier is a
+proof (Section 5).
 
 ## 1. Terms and outcome rules
 
@@ -67,8 +79,10 @@ current oracle is the independent reference, not the library under test.
 
 Tier A is the minimum conformance gate for any user library, including
 libraries for which no public vector suite exists. It combines the library's
-author-supplied vectors/tests with internal-consistency obligations. It does
-not require external network access or a public-vector dependency.
+author-supplied vectors/tests with internal-consistency obligations, and is
+executed by the library adapter's harness against the library under test (not
+by the reference floor; see the tier scope note). It does not require external
+network access or a public-vector dependency.
 
 ### A.1 Required checks
 
@@ -90,7 +104,9 @@ not require external network access or a public-vector dependency.
 3. **Curve/group libraries.** Sampled identity and closure; commutativity and
    associativity; inverse (`P + (-P) = identity`); scalar laws
    `(a+b)P = aP + bP`, `a(bP) = (ab)P`; zero/one scalar edges; generator
-   order (`q*G = identity`, `(q-1)*G = -G`); canonical scalar range `[0,q)`;
+   order (`(q-1)*G = -G`, and `q*G = identity` only where the scalar interface
+   accepts the non-canonical `q`, which the reference trait rejects by policy);
+   canonical scalar range `[0,q)`;
    encode/decode round-trip; canonical decode rejects wrong lengths,
    out-of-field/off-curve encodings, non-canonical encodings, identity
    encodings where policy forbids public keys, and (when cofactor `h > 1`)
@@ -135,9 +151,12 @@ sampled suite, not a proof of the library body or model.
 ## 3. Tier B — public vector suites for curves and hashes
 
 Per the owner decision of 2026-12-17, tier B is required **now for hashes and
-curves** in scope, in addition to tier A. Other user library classes (e.g.
-optional signature schemes) start at tier A; if they claim public-vector
-conformance, tier B applies to them with the same rules.
+curves** in scope, in addition to tier A, for a library adapter. Signature
+vectors ride with their curve families — secp256k1 ECDSA and BIP-340 with
+secp256k1, Ed25519 with Ed25519 — so a curve library claiming tier B also
+covers the signature suites for that curve. Other user library classes start
+at tier A; if they claim public-vector conformance, tier B applies with the
+same rules.
 
 Tier B uses the pinned public suites and the fixed-seed differential vectors
 in `conformance/vectors/`:
@@ -166,10 +185,12 @@ via `scripts/check-conformance.sh`.
    and boundary lengths, SHAKE variable output lengths, and permutation state
    lane order). Zero mismatches.
 3. **secp256k1 ECDSA/Schnorr/ECDH.** Declared policies:
-   - ECDSA: strict DER parsing; canonical SEC1 public keys; both low-S and
-     high-S valid ECDSA signatures are accepted (high-S is normalised to
-     low-S for verification); deterministic RFC 6979 signing. Every
-     Wycheproof `valid`/`invalid` result must match.
+   - ECDSA: strict DER parsing; canonical SEC1 public keys; **signing emits
+     low-S** (deterministic RFC 6979 with low-S normalisation, so a signer
+     that emits high-S fails the exact-signature vectors); verification
+     accepts both low-S and high-S valid signatures (high-S is normalised to
+     low-S for verification). Every Wycheproof `valid`/`invalid` result must
+     match.
    - BIP-340: 32-byte x-only keys, 64-byte `r || s` signatures, 32-byte
      auxiliary randomness for signing, variable-length messages as in the
      official CSV. Every CSV verify result and every sign/public-key row with
@@ -205,7 +226,8 @@ via `scripts/check-conformance.sh`.
 
 A library claiming tier B (required for hashes and curves) passes only when:
 
-- tier A passes;
+- tier A passes for the library under test (the adapter's harness; the
+  reference floor does not run tier A);
 - all required public suites for its family are present in the manifest and
   run through an adapter; **all** vectors match under the declared policies
   with **0 mismatches** and **0 skipped/aborted**;
@@ -218,10 +240,12 @@ At the current snapshot `scripts/check-conformance.sh` verifies the reference
 oracle against the vectors: manifest 18 files/0 mismatches; suite reports
 (including generated reproducibility) total 4237 vectors/4269 checks/
 0 mismatches (18 manifest entries + 4219 vector cases); result record with
-`manifest_sha256`/`suites_sha256` and `library_hash`/`model_hash` marked
-unavailable; exit 0. A future Milkybar library adapter must produce the same
-0 mismatches against the same files. Passing is evidence over tested inputs,
-not a proof of the library body, model or security.
+`tier=B`, `tier_a=adapter-obligation`, `manifest_sha256`/`suites_sha256` and
+`library_hash`/`model_hash` marked unavailable, with counts pinned to the
+floor above; exit 0. A future Milkybar library adapter must produce the same
+0 mismatches against the same files and additionally pass tier A. Passing is
+evidence over tested inputs, not a proof of the library body, model or
+security.
 
 ## 4. Printing conformance as assumptions and obligations in verdicts
 
@@ -237,7 +261,8 @@ Each library/conformance result must carry:
 ```text
 library_hash      content hash of the library source/bytecode
 model_hash        hash of the declared model/configuration and parameters
-tier              A, or A+B for public-vector families
+tier              B for the reference floor (tier B vectors only), A+B for a
+                  library adapter that ran and passed tier A too
 manifest_sha256   hash of the loaded vector manifest/content set
 suites            [(name, sha256, vectors_checked, checks, mismatches, policy)]
 tier_a            passed/total obligations (internal consistency + declared vectors)
@@ -253,18 +278,22 @@ line per suite with `policy:` and (for generated suites) `seed:` lines beneath
 it, then the suite-independent record:
 
 ```text
-conformance: result tier=A+B manifest_sha256=<sha256 of MANIFEST.sha256> suites_sha256=<sha256 over every suite name, hash and count> suites=16 vectors=4237 checks=4269 mismatches=0
-conformance: record library_hash=unavailable model_hash=unavailable note=reference-oracle-only
+conformance: result tier=B manifest_sha256=<sha256 of MANIFEST.sha256> suites_sha256=<sha256 over every suite name, hash, counts, policy and seed> suites=16 vectors=4237 checks=4269 mismatches=0
+conformance: record tier=B tier_a=adapter-obligation library_hash=unavailable model_hash=unavailable note=reference-oracle-only
 ```
 
 `manifest_sha256` is the SHA-256 of `conformance/vectors/MANIFEST.sha256` and
-`suites_sha256` covers each suite's name, content hash and counts, so any
-vector or count change alters the printed result. `library_hash` and
-`model_hash` print as `unavailable` because this run exercises only the
-independent reference oracle; a library adapter must supply them. The runner
-fails when the result line is missing, when its `manifest_sha256` disagrees
-with the manifest on disk, when a suite prints no policy, or when the six
-generated seed lines are absent.
+`suites_sha256` covers each suite's name, content hash, counts, declared policy
+and fixed seed, so a vector, count, policy or seed change alters the printed
+result. `library_hash` and `model_hash` print as `unavailable` because this run
+exercises only the independent reference oracle; a library adapter must supply
+them and print `tier=A+B`. The runner fails when the result line is missing,
+when its `manifest_sha256` disagrees with the manifest on disk, when the
+recorded counts or `suites_sha256` differ from the pinned floor and fingerprint
+(`expected_vectors=4237`, `expected_checks=4269`,
+`expected_suites_sha256=04b4bfec…` in the script, so an offsetting per-suite
+change fails too), when a suite prints no policy, or when the six generated
+seed lines are absent.
 
 ### 4.2 Verdict/assumption line behavior
 
@@ -317,7 +346,14 @@ generated seed lines are absent.
 Out of scope for this floor: proving library bodies or models; compiler/VM
 correctness; gas/performance targets (MILK-15/M5 measure those separately);
 Wycheproof-style suites not listed above unless added with provenance/licence
-pins; cryptographic hardness assumptions. The Rust oracle is a reference
-implementation for vector agreement, not trusted-core code and not a
-production dependency; it is confined to `[dev-dependencies]` in the
-standalone `conformance/` workspace.
+pins; cryptographic hardness assumptions.
+
+Known coverage limits of the current vector set, to close when a library that
+needs them is onboarded: Keccak-256 has only the ≤255-byte `ShortMsgKAT`
+(no external 3+-block KAT), so a multi-block Keccak-256 bug could pass; ECDSA
+signing is anchored by the reference oracle's RFC 6979 output rather than an
+external RFC 6979 KAT; Ed25519ctx/ph, SHA-2/SHA-512, bit-oriented and Monte
+Carlo suites are declared out of scope in `conformance/vectors/PROVENANCE.md`.
+The Rust oracle is a reference implementation for vector agreement, not
+trusted-core code and not a production dependency; it is confined to
+`[dev-dependencies]` in the standalone `conformance/` workspace.

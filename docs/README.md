@@ -4,7 +4,7 @@ This folder is a static documentation site built with VitePress 1.6.4 and `vitep
 
 ## Commands
 
-Node.js 20 or newer is required. The lockfile pins VitePress, the Mermaid plugin and Mermaid; there are no other direct dependencies.
+Node.js 20 or newer is required. The lockfile pins VitePress, the Mermaid plugin and Mermaid. Mermaid stays on 11 because `vitepress-plugin-mermaid@2.0.17` declares `mermaid` 10 or 11; the latest plugin has no release for Mermaid 13. The `overrides` entry pins `katex` 0.19.1, past the prototype-pollution advisory that Mermaid 11's own `^0.16.47` range would leave unresolved. Revisit both pins when the plugin supports Mermaid 13.
 
 ```sh
 cd docs
