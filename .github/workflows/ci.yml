@@ -59,6 +59,19 @@ jobs:
       - run: scripts/check-examples.sh
       - run: scripts/check-lang-examples.sh
 
+  lang-libs:
+    name: language libraries against conformance vectors
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # 496 conformance vectors through the reference interpreter. The runner
+      # raises the per-test budget for headroom; the heaviest current vector is
+      # 7.45M fuel against the 10M default (see scripts/check-lang-libs.sh).
+      - run: cargo build --release --locked -p milkybar-cli
+      - run: scripts/check-lang-libs.sh target/release/milkybar
+
   conformance:
     name: conformance vectors and oracles
     runs-on: ubuntu-latest

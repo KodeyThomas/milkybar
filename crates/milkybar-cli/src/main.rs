@@ -6,7 +6,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]\n       milkybar lang <check|run|ir> <file.mb>"
+            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]"
         );
         process::exit(1);
     }
@@ -32,7 +32,31 @@ fn main() {
                 process::exit(1);
             }
         };
-        lang_cmd(action, path, &source);
+        let mut options = milkybar_lang::InterpOptions::default();
+        let mut rest = args[4..].iter();
+        while let Some(flag) = rest.next() {
+            if !matches!(flag.as_str(), "--fuel" | "--mem" | "--depth") {
+                eprintln!("error: unknown `lang` option '{flag}' (expected --fuel, --mem, or --depth)");
+                process::exit(2);
+            }
+            if action != "run" {
+                eprintln!("error: `{flag}` only applies to `milkybar lang run`");
+                process::exit(2);
+            }
+            let value = match rest.next().and_then(|v| v.parse::<u64>().ok()) {
+                Some(v) if v > 0 => v,
+                _ => {
+                    eprintln!("error: `{flag}` needs a positive integer value");
+                    process::exit(2);
+                }
+            };
+            match flag.as_str() {
+                "--fuel" => options.fuel = value,
+                "--mem" => options.mem_bytes = value,
+                _ => options.call_depth = value.min(u32::MAX as u64) as u32,
+            }
+        }
+        lang_cmd(action, path, &source, &options);
         return;
     }
 
@@ -306,7 +330,12 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
 /// front end (`crates/milkybar-lang`). `check` type-checks, `ir` prints the typed
 /// IR, `run` executes the `test` blocks under the reference interpreter. No
 /// bytecode is produced; that milestone is gated on the machine-model comparison.
-fn lang_cmd(action: &str, path: &str, source: &str) {
+fn lang_cmd(
+    action: &str,
+    path: &str,
+    source: &str,
+    options: &milkybar_lang::InterpOptions,
+) {
     let program = match milkybar_lang::compile(source) {
         Ok(p) => p,
         Err(diags) => {
@@ -328,7 +357,7 @@ fn lang_cmd(action: &str, path: &str, source: &str) {
         }
         "ir" => print!("{}", milkybar_lang::pretty_program(&program)),
         "run" => {
-            let results = milkybar_lang::run_tests(&program, &milkybar_lang::InterpOptions::default());
+            let results = milkybar_lang::run_tests(&program, options);
             if results.is_empty() {
                 println!("ok: no `test` blocks to run");
                 return;
