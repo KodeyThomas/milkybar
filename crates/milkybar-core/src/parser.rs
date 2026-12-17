@@ -148,7 +148,9 @@ impl<'tok> Parser<'tok> {
                         ),
                         self.peek().span,
                     )
-                    .with_help("expected `group`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`"));
+                    .with_help(
+                        "expected `group`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`",
+                    ));
                 }
             }
         }
@@ -166,7 +168,6 @@ impl<'tok> Parser<'tok> {
             span: start.merge(end),
         })
     }
-
 
     fn expect_word(&mut self, word: &str) -> Result<Span, Diagnostic> {
         match self.peek_kind() {
@@ -288,7 +289,11 @@ impl<'tok> Parser<'tok> {
                 } else {
                     false
                 };
-                GoalKind::Secrecy { owner, var, forward }
+                GoalKind::Secrecy {
+                    owner,
+                    var,
+                    forward,
+                }
             }
             "agreement" => {
                 let verifier = self.expect_ident()?;
@@ -308,7 +313,12 @@ impl<'tok> Parser<'tok> {
                 } else {
                     true
                 };
-                GoalKind::Agreement { verifier, peer, vars, injective }
+                GoalKind::Agreement {
+                    verifier,
+                    peer,
+                    vars,
+                    injective,
+                }
             }
             "soundness" => {
                 let verifier = self.expect_ident()?;
@@ -316,7 +326,11 @@ impl<'tok> Parser<'tok> {
                 self.expect(&TokenKind::FatArrow)?;
                 self.expect(&TokenKind::Knows)?;
                 let (owner, var) = self.parse_qualified()?;
-                GoalKind::Soundness { verifier, owner, var }
+                GoalKind::Soundness {
+                    verifier,
+                    owner,
+                    var,
+                }
             }
             "zero_knowledge" => {
                 let (owner, var) = self.parse_qualified()?;
@@ -594,7 +608,9 @@ impl<'tok> Parser<'tok> {
                         ),
                         self.peek().span,
                     )
-                    .with_help("expected a binding (`let`/`nonce`/`secret`/`public`) or `assert`"));
+                    .with_help(
+                        "expected a binding (`let`/`nonce`/`secret`/`public`) or `assert`",
+                    ));
                 }
             }
         }

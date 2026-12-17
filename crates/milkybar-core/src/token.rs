@@ -37,24 +37,24 @@ pub enum TokenKind {
     String(String),
 
     // Punctuation
-    LBrace,    // {
-    RBrace,    // }
-    LParen,    // (
-    RParen,    // )
-    Semi,      // ;
-    Colon,     // :
-    Comma,     // ,
-    Dot,       // .
+    LBrace, // {
+    RBrace, // }
+    LParen, // (
+    RParen, // )
+    Semi,   // ;
+    Colon,  // :
+    Comma,  // ,
+    Dot,    // .
 
     // Operators
-    Arrow,     // ->
-    FatArrow,  // =>
-    Eq,        // =
-    EqEq,      // ==
-    BangEq,    // !=
-    Plus,      // +
-    Minus,     // -
-    Star,      // *
+    Arrow,    // ->
+    FatArrow, // =>
+    Eq,       // =
+    EqEq,     // ==
+    BangEq,   // !=
+    Plus,     // +
+    Minus,    // -
+    Star,     // *
 
     Eof,
 }
