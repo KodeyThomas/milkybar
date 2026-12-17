@@ -19,6 +19,8 @@ and keeps S1/S2/S3/S4 as comparison/differential references only.
 | S1 | `src/s1_interp.rs` tree-walking typed-AST interpreter, fuel `const FUEL` | Interpreter baseline + reference semantics for differential tests |
 | S2 | `src/s2_vm.rs` typed register bytecode VM, fuel `const FUEL` | Register-VM comparison and compiler differential reference |
 | S2b | `src/s2b_vm.rs` + `src/s2b_compiler.rs` 256-bit EVM-style stack VM | Primary candidate: 256-bit words, validated immediate jumps, bounded sparse memory, gas metering, resource profiles; pure bytecode. Optional `precompiles_evidence` variant is labeled separately and excluded from the recommendation |
+| S2b_opt | `src/s2b_opt.rs` (peephole pass over validated S2b bytecode) | Fair stack-VM optimization point: fused decoded superinstructions (push+op, push+load/store, load+op, push+load+op, dup+op, swap+store), cached top-of-stack, precomputed per-instruction gas, basic-block gas prepayment with exact slow-path fallback; same locked-down feature set, no precompiles; **gas_used is bit-identical to S2b pure on all measured workloads** |
+| S2r | `src/s2r.rs` (+ shared static layout from `s2b_compiler`) | Fair 256-bit register VM: same 256-bit words, gas weights, memory/profile/trap/validator discipline and no precompiles; compiler allocates scalar locals, scalar parameters and expression temporaries to a fixed per-frame register file; arrays and function ABI stay in the same static linear-memory layout |
 | S3 | `src/s3_transpile.rs` toy AST -> Rust source (`core_code` unchecked + `core_checked` fuel-injected), rustc cdylib, content-addressed cache, dlopen | Transpile-to-Rust comparison: runtime, compile time, binary size, per-call overhead |
 | S4 | `src/s4_jit.rs` optional Cranelift JIT (`--features s4`) | Comparison-only ambient-JIT prototype (production excludes JIT). Supports u8/u32/u64/bool and arrays, rejects u256, no fuel/gas metering |
 
@@ -71,7 +73,9 @@ Notes:
   a resource trap instead of aborting the host. There is no paging/swapping;
   profiles above host RAM must be refused/UNKNOWN by a driver.
 - `ExecResult` from `run_with_profile` reports `peak_stack_words`,
-  `peak_call_frames`, `peak_memory_bytes` high-water marks. Every result CSV
+  `peak_call_frames`, `peak_memory_bytes` high-water marks. For S2r the same
+  `max_stack_words` profile field bounds the per-frame register file, and
+  `peak_stack_words` reports max register-file words per frame. Every result CSV
   records `profile=default`; production verdicts/certificates must record the
   complete profile and replay under it, and exceeding any limit is `UNKNOWN`,
   never `HOLDS` (see `design/compile-vs-interpret-analysis.md`).
@@ -114,6 +118,13 @@ cargo run --release --offline --bin bench -- diff --programs 128 --inputs 5 --ou
 
 # Standalone cold/warm S3 compile measurement (also run by `bench`)
 cargo run --release --offline --bin bench -- s3 --out results
+
+# Fair stack-vs-register comparison (fresh same-build base S2b + S2b_opt + S2r):
+# timings, counters, native workload checks, profile/trap/gas equivalence
+cargo run --release --offline --features s4 --bin bench -- fair --out results
+
+# Fair differential: 128 programs x 5 inputs across S1/S2b/S3-native-transpiled/S2b_opt/S2r
+cargo run --release --offline --features s4 --bin bench -- fairdiff --programs 128 --inputs 5 --out results
 ```
 
 `--fast` on `bench` skips the full 10^5 W3 rows. Machine info used for the
@@ -134,16 +145,29 @@ checked-in results is in `results/environment.csv` (Apple M5 Pro, 18 cores,
 | `directed_equivalence.csv` | 15 directed semantic cases with hand-computed expected outcomes/traps across S1/S2/S2b/S3. |
 | `precompile_equivalence.csv` | Evidence-only precompile differential counts/gas vs pure bytecode on randomized + KAT inputs. |
 | `environment.csv` | Host/rustc/cargo/time metadata. |
+| `fair_timings.csv` | Fresh apples-to-apples stack-base / optimized-stack / 256-bit-register timings on W1_perm, W2_modmul, W2_scalarmult and W3_chain (n=100 sample), same tuned U256/memory/gas/build. |
+| `fair_counters.csv` | Bytecode bytes (actual bytes for S2b; encoded-size model for new VMs), static memory, module instruction count, steps, steps/unit, gas, gas/unit and high-water marks for all three fair tiers incl. SLH_proxy. |
+| `fair_correctness.csv` | Native vector matches, all-tier agreement, profile validation, optimized-stack exact base-gas checks, researcher-profile execution (all true). |
+| `fair_differential.csv` + `fair_differential_summary.csv` | 640-run differential outcomes across S1, S2b, S3 native-transpiled oracle, optimized stack and 256-bit register (0 mismatches, 125 traps, 0 S3 errors). |
+| `fair_environment.csv` | Host/toolchain metadata for the fair run. |
 
 ## Test/evidence coverage in the spike
 
-- `cargo test --release --offline --features s4`: 17 tests covering U256
+- `cargo test --release --offline --features s4`: 23 tests covering U256
   parse/shift/rotate/mod arithmetic, W1/W2/W3 vectors on S1/S2/S2b/S3/S4,
   S2b validator rejections and VM limits (gas, memory cap, call depth, stack
   profile bound, ADDMOD/MULMOD), directed edge cases with expected values/traps,
   random precompile equivalence (61 Keccak states incl. KAT SHA3-256("abc") and
-  156 fp_mul pairs, 0 mismatches), and a 24-program × 3-input differential smoke
-  test.
+  156 fp_mul pairs, 0 mismatches), a 24-program × 3-input differential smoke
+  test, optimized-stack/register native vectors and gas equality, low-gas
+  OutOfGas/trap parity, and fair workload + 4×2 differential smoke tests.
+- Last fair comparison run: fresh same-build S2b/S2b_opt/S2r timings and
+  counters in `results/fair_*.csv`; workload vectors match native on all three
+  tiers, S2b_opt `gas_used` equals S2b pure exactly on all measured workloads,
+  and both new VMs validate under default and researcher-large profiles.
+- Fair differential run: 128 programs × 5 inputs = **640 runs** across S1, S2b,
+  S3 native-transpiled Rust, S2b_opt and S2r: **125 traps, 0 mismatches, 0 S3
+  errors** (`results/fair_differential_summary.csv`).
 - Last full differential run: 128 programs × 5 inputs = **640 runs**, 125 trap
   outcomes, **0 mismatches**, 0 S3 compile errors (see
   `results/differential_summary.csv` and raw outcomes in
@@ -187,8 +211,18 @@ checked-in results is in `results/environment.csv` (Apple M5 Pro, 18 cores,
 - **Precompile gas constants** (200 / 60) are arbitrary spike values, not
   derived; the precompile template requires a derivation or equality to
   reference bytecode gas before adoption.
-- Existing repo files were not modified except adding the required
-  `design/compile-vs-interpret-analysis.md`.
+- **Fair VMs are prototype instruction-stream designs:** S2b_opt and S2r
+  validate decoded instruction streams and compute bytecode size with an
+  explicit encoded-size model (opcode family encodes sub-op/immediate width;
+  register operands 1 byte when <=256 registers else 2); no standalone
+  byte-stream encoder/decoder is implemented yet. S2b_opt's superinstructions
+  assume an expanded opcode table for fused operations; register semantics are
+  not covered by the stack-height analysis (the compiler's allocator/ABI setup
+  is trusted, while the verifier checks register bounds, call/return ABI, jump
+  targets, reachability and gas metadata).
+- Existing repo files outside the spike were modified only by updating
+  `design/compile-vs-interpret-analysis.md`; the shared U256/memory/gas helpers
+  were tuned for the fair comparison.
 
 ## Layout
 
@@ -200,7 +234,10 @@ experiments/compile-spike/
   src/s1_interp.rs      S1
   src/s2_vm.rs          S2
   src/s2b_vm.rs         S2b VM, validator, memory, resource profiles
-  src/s2b_compiler.rs   toy AST -> S2b bytecode
+  src/s2b_compiler.rs   toy AST -> S2b bytecode + shared static layout pass
+  src/s2b_opt.rs        optimized 256-bit stack VM (peephole superinstructions, cached top, block gas)
+  src/s2r.rs            256-bit register VM (compiler register allocation, verifier, interpreter)
+  src/fair.rs           fair stack-vs-register benchmark/correctness/differential harness
   src/s3_transpile.rs   S3 Rust generation, rustc cdylib, cache, FFI
   src/s4_jit.rs         S4 Cranelift JIT prototype (`--features s4`)
   src/diffgen.rs        random typed program generator + differential harness

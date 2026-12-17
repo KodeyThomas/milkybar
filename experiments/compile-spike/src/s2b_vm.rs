@@ -225,15 +225,15 @@ impl S2bModule {
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug)]
-struct Decoded {
-    off: usize,
-    op: u8,
-    size: usize,
-    jump_target: Option<u32>,
-    call_fid: Option<u16>,
+pub(crate) struct Decoded {
+    pub(crate) off: usize,
+    pub(crate) op: u8,
+    pub(crate) size: usize,
+    pub(crate) jump_target: Option<u32>,
+    pub(crate) call_fid: Option<u16>,
 }
 
-fn decode_function(module: &S2bModule, code: &[u8]) -> Result<Vec<Decoded>, String> {
+pub(crate) fn decode_function(module: &S2bModule, code: &[u8]) -> Result<Vec<Decoded>, String> {
     let mut out = Vec::new();
     let mut i = 0usize;
     while i < code.len() {
@@ -497,7 +497,7 @@ const PAGE_MASK: usize = PAGE_SIZE - 1;
 /// untouched address space; touching a page allocates it fallibly (allocation
 /// failure is a resource trap, not a host abort). No paging/swapping is done:
 /// physical memory demand is bounded by touched pages and the profile cap.
-struct Memory {
+pub(crate) struct Memory {
     pages: Vec<Option<Vec<u8>>>,
     words: usize,
     max_bytes: usize,
@@ -505,11 +505,11 @@ struct Memory {
 }
 
 impl Memory {
-    fn new(max_bytes: usize) -> Memory {
+    pub(crate) fn new(max_bytes: usize) -> Memory {
         Memory { pages: Vec::new(), words: 0, max_bytes, prewrite_end: 0 }
     }
 
-    fn ensure_page(&mut self, p: usize) -> Result<&mut Vec<u8>, Trap> {
+    pub(crate) fn ensure_page(&mut self, p: usize) -> Result<&mut Vec<u8>, Trap> {
         if self.pages.len() <= p {
             self.pages.resize_with(p + 1, || None);
         }
@@ -524,7 +524,7 @@ impl Memory {
 
     /// Write host-supplied parameter bytes without charging gas or declaring
     /// the memory size; the bytes are visible once expansion covers them.
-    fn prewrite(&mut self, off: usize, bytes: &[u8]) -> Result<(), Trap> {
+    pub(crate) fn prewrite(&mut self, off: usize, bytes: &[u8]) -> Result<(), Trap> {
         let end = off.checked_add(bytes.len()).ok_or(Trap::MemoryOutOfBounds)?;
         if end > self.max_bytes {
             return Err(Trap::MemoryOutOfBounds);
@@ -536,7 +536,7 @@ impl Memory {
     }
 
     #[inline]
-    fn ensure<const GAS: bool>(&mut self, addr: usize, size: usize, gas: &mut u64) -> Result<(), Trap> {
+    pub(crate) fn ensure<const GAS: bool>(&mut self, addr: usize, size: usize, gas: &mut u64) -> Result<(), Trap> {
         let end = addr.checked_add(size).ok_or(Trap::MemoryOutOfBounds)?;
         if end > self.max_bytes {
             return Err(Trap::MemoryOutOfBounds);
@@ -556,7 +556,7 @@ impl Memory {
     }
 
     #[inline]
-    fn read_byte(&self, i: usize) -> u8 {
+    pub(crate) fn read_byte(&self, i: usize) -> u8 {
         let p = i >> PAGE_BITS;
         match self.pages.get(p) {
             Some(Some(page)) => page[i & PAGE_MASK],
@@ -564,7 +564,7 @@ impl Memory {
         }
     }
 
-    fn read_bytes(&self, addr: usize, out: &mut [u8]) {
+    pub(crate) fn read_bytes(&self, addr: usize, out: &mut [u8]) {
         let n = out.len();
         if n == 0 {
             return;
@@ -583,7 +583,7 @@ impl Memory {
         }
     }
 
-    fn write_bytes(&mut self, addr: usize, bytes: &[u8]) -> Result<(), Trap> {
+    pub(crate) fn write_bytes(&mut self, addr: usize, bytes: &[u8]) -> Result<(), Trap> {
         let n = bytes.len();
         if n == 0 {
             return Ok(());
@@ -604,42 +604,78 @@ impl Memory {
     }
 
     #[inline]
-    fn write_byte(&mut self, addr: usize, b: u8) -> Result<(), Trap> {
+    pub(crate) fn write_byte(&mut self, addr: usize, b: u8) -> Result<(), Trap> {
         self.write_bytes(addr, &[b])
     }
 
-    fn load_word(&self, addr: usize) -> U256 {
+    pub(crate) fn load_word(&self, addr: usize) -> U256 {
         let mut b = [0u8; 32];
         self.read_bytes(addr, &mut b);
         U256::from_le_bytes(&b)
     }
 
-    fn store_word(&mut self, addr: usize, v: U256) -> Result<(), Trap> {
+    pub(crate) fn store_word(&mut self, addr: usize, v: U256) -> Result<(), Trap> {
         self.write_bytes(addr, &v.to_le_bytes())
     }
 
-    fn load_u64(&self, addr: usize) -> u64 {
+    pub(crate) fn load_u64(&self, addr: usize) -> u64 {
         let mut b = [0u8; 8];
         self.read_bytes(addr, &mut b);
         u64::from_le_bytes(b)
     }
 
-    fn load_u32(&self, addr: usize) -> u32 {
+    pub(crate) fn load_u32(&self, addr: usize) -> u32 {
         let mut b = [0u8; 4];
         self.read_bytes(addr, &mut b);
         u32::from_le_bytes(b)
     }
 
-    fn store_u64(&mut self, addr: usize, v: u64) -> Result<(), Trap> {
+    pub(crate) fn store_u64(&mut self, addr: usize, v: u64) -> Result<(), Trap> {
         self.write_bytes(addr, &v.to_le_bytes())
     }
 
-    fn store_u32(&mut self, addr: usize, v: u32) -> Result<(), Trap> {
+    pub(crate) fn store_u32(&mut self, addr: usize, v: u32) -> Result<(), Trap> {
         self.write_bytes(addr, &v.to_le_bytes())
+    }
+
+    /// Gas cost of expanding logical memory to cover `addr..addr+size`,
+    /// without changing memory. Bounds failures match `ensure`. Used by the
+    /// optimized stack VM's basic-block gas prepayment path.
+    #[inline]
+    pub(crate) fn expansion_cost(&self, addr: usize, size: usize) -> Result<u64, Trap> {
+        let end = addr.checked_add(size).ok_or(Trap::MemoryOutOfBounds)?;
+        if end > self.max_bytes {
+            return Err(Trap::MemoryOutOfBounds);
+        }
+        let nw = (end + 31) / 32;
+        if nw > self.words {
+            Ok(mem_cost(nw) - mem_cost(self.words))
+        } else {
+            Ok(0)
+        }
+    }
+
+    /// Commit an expansion whose bounds were already checked by
+    /// `expansion_cost`. No-op if the bytes were already covered.
+    #[inline]
+    pub(crate) fn apply_expansion(&mut self, addr: usize, size: usize) {
+        let end = addr + size;
+        let nw = (end + 31) / 32;
+        if nw > self.words {
+            self.words = nw;
+        }
+    }
+
+    pub(crate) fn logical_words(&self) -> usize {
+        self.words
+    }
+
+    pub(crate) fn prewrite_end(&self) -> usize {
+        self.prewrite_end
     }
 }
 
-fn addr_of(v: U256) -> Result<usize, Trap> {
+pub(crate) fn addr_of(v: U256) -> Result<usize, Trap> {
     if v.0[1] != 0 || v.0[2] != 0 || v.0[3] != 0 {
         return Err(Trap::MemoryOutOfBounds);
     }
@@ -674,7 +710,7 @@ pub struct ExecResult {
     pub peak_memory_bytes: usize,
 }
 
-fn val_to_u256(v: &Val) -> Result<U256, Trap> {
+pub(crate) fn val_to_u256(v: &Val) -> Result<U256, Trap> {
     match v {
         Val::U8(x) => Ok(U256::from_u64(*x as u64)),
         Val::U32(x) => Ok(U256::from_u64(*x as u64)),
@@ -1080,7 +1116,7 @@ fn run_inner<const GAS: bool, const PEAKS: bool>(
     })
 }
 
-fn shift_amount(b: U256) -> usize {
+pub(crate) fn shift_amount(b: U256) -> usize {
     if b.0[1] != 0 || b.0[2] != 0 || b.0[3] != 0 || b.0[0] >= 256 {
         256
     } else {
@@ -1088,39 +1124,107 @@ fn shift_amount(b: U256) -> usize {
     }
 }
 
-fn shl_bits(a: U256, k: u32) -> U256 {
+pub(crate) fn shl_bits(a: U256, k: u32) -> U256 {
     if k == 0 {
         return a;
     }
     if k >= 256 {
         return U256::ZERO;
     }
-    let limb = (k / 64) as usize;
-    let bit = k % 64;
+    let limb = (k >> 6) as usize;
+    let bit = k & 63;
+    let x = a.0;
     let mut r = [0u64; 4];
-    for i in limb..4 {
-        let src = i - limb;
-        r[i] = a.0[src] << bit;
-        if bit != 0 && src > 0 {
-            r[i] |= a.0[src - 1] >> (64 - bit);
+    if bit == 0 {
+        match limb {
+            1 => {
+                r[1] = x[0];
+                r[2] = x[1];
+                r[3] = x[2];
+            }
+            2 => {
+                r[2] = x[0];
+                r[3] = x[1];
+            }
+            3 => {
+                r[3] = x[0];
+            }
+            _ => {}
+        }
+        return U256(r);
+    }
+    let inv = 64 - bit;
+    match limb {
+        0 => {
+            r[0] = x[0] << bit;
+            r[1] = (x[1] << bit) | (x[0] >> inv);
+            r[2] = (x[2] << bit) | (x[1] >> inv);
+            r[3] = (x[3] << bit) | (x[2] >> inv);
+        }
+        1 => {
+            r[1] = x[0] << bit;
+            r[2] = (x[1] << bit) | (x[0] >> inv);
+            r[3] = (x[2] << bit) | (x[1] >> inv);
+        }
+        2 => {
+            r[2] = x[0] << bit;
+            r[3] = (x[1] << bit) | (x[0] >> inv);
+        }
+        _ => {
+            r[3] = x[0] << bit;
         }
     }
     U256(r)
 }
 
-fn shr_bits(a: U256, k: u32) -> U256 {
+pub(crate) fn shr_bits(a: U256, k: u32) -> U256 {
     if k == 0 {
         return a;
     }
-    let limb = (k / 64) as usize;
-    let bit = k % 64;
+    if k >= 256 {
+        return U256::ZERO;
+    }
+    let limb = (k >> 6) as usize;
+    let bit = k & 63;
+    let x = a.0;
     let mut r = [0u64; 4];
-    for i in 0..4 {
-        if i + limb < 4 {
-            r[i] = a.0[i + limb] >> bit;
-            if bit != 0 && i + limb + 1 < 4 {
-                r[i] |= a.0[i + limb + 1] << (64 - bit);
+    if bit == 0 {
+        match limb {
+            1 => {
+                r[0] = x[1];
+                r[1] = x[2];
+                r[2] = x[3];
             }
+            2 => {
+                r[0] = x[2];
+                r[1] = x[3];
+            }
+            3 => {
+                r[0] = x[3];
+            }
+            _ => {}
+        }
+        return U256(r);
+    }
+    let inv = 64 - bit;
+    match limb {
+        0 => {
+            r[0] = (x[0] >> bit) | (x[1] << inv);
+            r[1] = (x[1] >> bit) | (x[2] << inv);
+            r[2] = (x[2] >> bit) | (x[3] << inv);
+            r[3] = x[3] >> bit;
+        }
+        1 => {
+            r[0] = (x[1] >> bit) | (x[2] << inv);
+            r[1] = (x[2] >> bit) | (x[3] << inv);
+            r[2] = x[3] >> bit;
+        }
+        2 => {
+            r[0] = (x[2] >> bit) | (x[3] << inv);
+            r[1] = x[3] >> bit;
+        }
+        _ => {
+            r[0] = x[3] >> bit;
         }
     }
     U256(r)
