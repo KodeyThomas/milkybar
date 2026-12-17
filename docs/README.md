@@ -40,8 +40,9 @@ docs/
   functions.md                   reusable idioms today + "Coming: fn macros" box (not on main)
   results.md                     verdicts, bounds, attacker model, known limits
   project.md                     Rust crates, ADJUDICATION_LOG gates, contributing/tests
-  examples/                      overview + 17 runnable protocols with captured outputs and
-                                 a guide to reading ATTACK transcripts
+  examples/                      overview table of 22 runnable examples with captured outputs
+                                 (19 on example pages, plus the intro tour and 2 results
+                                 protocols) and a guide to reading ATTACK transcripts
   DEPLOY.md                      exact Vercel import steps
   vercel.json                    static deployment settings (framework vitepress, output .vitepress/dist)
 ```

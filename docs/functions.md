@@ -39,7 +39,7 @@ protocol SchnorrFS {
 }
 ```
 
-`check` accepts it; `attack` reports secrecy and soundness `HOLDS` within the printed 1-session, active, 16-configuration exhaustive bounds:
+`check` accepts it; `attack` reports secrecy `HOLDS` within the printed 1-session, active, 16-configuration exhaustive bounds, and soundness `HOLDS` under the separate two-session rewind check (soundness verdicts do not print a bounds line):
 
 ```text expected command="attack examples/goals/schnorr_fiat_shamir.mb" exit="0"
 protocol SchnorrFS

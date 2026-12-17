@@ -158,6 +158,6 @@ protocol Schnorr
         session 1 [respond] Prover -> Verifier: s  <honest>
 ```
 
-Secrecy of `x` and soundness hold within the printed bounds (2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive). Agreement fails because the transcript is malleable: the attacker can deliver `R + G` and `s + 1`, which still satisfy `s*G == R + c*X`, so the verifier accepts values no prover session sent. The transcript shows exactly which slot was tampered with.
+Secrecy of `x` holds within the printed bounds (2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive), and soundness holds under the separate two-session rewind check (which does not use those bounds and checks only the honest session's acceptance; see [Understanding results](/results#known-limits)). Agreement fails because the transcript is malleable: the attacker can deliver `R + G` and `s + 1`, which still satisfy `s*G == R + c*X`, so the verifier accepts values no prover session sent. The transcript shows exactly which slot was tampered with.
 
 Next: [How the language works](/how-it-works) explains the pipeline, protocol anatomy, Schnorr's message flow, the label lattice, the attack engine, verdicts and exit codes in diagrams.

@@ -229,7 +229,7 @@ protocol ChaumPedersen {
 }
 ```
 
-`check` accepts it. `attack` reports secrecy and soundness `HOLDS` and agreement `ATTACK`:
+`check` accepts it. `attack` reports secrecy `HOLDS` (bounded search), soundness `HOLDS` (rewind check) and agreement `ATTACK`:
 
 ```text expected command="attack examples/docs/chaum_pedersen.mb" exit="1"
 protocol ChaumPedersen

@@ -1,6 +1,6 @@
 # Project: architecture and contributing
 
-Milkybar is a Cargo workspace with two crates, a small example suite, a differential corpus branch, design/review records, and this documentation site.
+Milkybar is a Cargo workspace with two crates, a small example suite, a differential corpus, design/review records, and this documentation site.
 
 ## Repository layout
 
@@ -20,7 +20,9 @@ crates/milkybar-cli/
   src/main.rs                  the `milkybar` binary: lex, parse, check, run, attack
 examples/                      tutorial/basic protocols and `bad_*` analyzer examples
 examples/goals/                protocols with goals, threats and golden verdicts
-examples/docs/                 protocols used by the docs site (adapted from the corpus branch)
+examples/corpus/               differential protocol corpus with RESULTS.md and ground truth
+scripts/check-corpus.sh        advisory corpus-vs-ground-truth comparison (not in CI)
+examples/docs/                 protocols used by the docs site (adapted from examples/corpus/)
 scripts/check-examples.sh      example suite: check/run/attack against expected.txt
 scripts/check-docs.sh          documentation truthfulness checker
 design/                        Gate 1 design and review transcripts

@@ -43,6 +43,11 @@
   height: auto;
 }
 
+.mb-mermaid p {
+  margin: 0;
+  line-height: inherit;
+}
+
 .mb-callout {
   margin: 24px 0;
   padding: 16px 20px;
