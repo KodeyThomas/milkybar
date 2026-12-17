@@ -15,31 +15,35 @@ hero:
       text: How the language works
       link: /how-it-works
 features:
-  - title: Security intent is syntax
-    details: secret, nonce, public, let, knows and reveal are part of the language, not comments. check rejects unlabelled leaks and unsafe nonce reuse before anything runs.
-  - title: Real cryptography
-    details: run plays every role over Ristretto255 and SHA-256. You can tamper with or drop a message to watch an assertion fail.
-  - title: Attacks with transcripts
-    details: attack runs a symbolic and concrete twin of each session, tries attacker strategies per message slot, and reports a trace with every ATTACK verdict.
+  - title: Labels in the language
+    details: secret, nonce, public, let, knows and reveal are syntax, not comments. check rejects unlabelled leaks and unsafe nonce reuse before anything runs.
+  - title: Runs real values
+    details: run plays every role over Ristretto255 and SHA-256. You can tamper with or drop a message and watch an assertion fail.
+  - title: Attack traces
+    details: attack runs a symbolic and concrete twin of each session, tries attacker strategies on every message slot, and prints a trace for each ATTACK verdict.
 ---
 
-## What Milkybar is
+## What Milkybar does
 
-Milkybar is a command-line tool and Rust library for writing cryptographic protocols in a small domain-specific language and asking three questions about them:
+Milkybar is a command-line tool and Rust library for writing cryptographic protocols in a small DSL and asking three questions about them.
 
-- **`milkybar check`** — do the protocol's labels, names, types and nonce use hold together? It rejects an unmasked secret sent on the wire, a nonce reused in two linear responses, a role using a value it does not have, and similar static mistakes.
-- **`milkybar run`** — executes the protocol once with real Ristretto255 points, scalars and SHA-256 hashes. It prints every delivered message and whether each `verify` assertion passed. You can corrupt (`--tamper`) or drop (`--drop`) messages to see what breaks.
-- **`milkybar attack`** — searches an active (or passive) network attacker across several sessions, checks the goals declared with `goal ...;`, and prints a transcript for each attack it finds.
+- `milkybar check` checks labels, names, types and nonce use. It rejects an unmasked secret sent on the wire, a nonce reused in two linear responses, a role using a value it does not have, and similar static mistakes.
+- `milkybar run` executes one session with real Ristretto255 points, scalars and SHA-256 hashes. It prints every delivered message and whether each `verify` assertion passed. `--tamper` and `--drop` corrupt or drop a chosen message so you can see what breaks.
+- `milkybar attack` searches an active or passive network attacker across several sessions, checks the goals declared with `goal ...;`, and prints a transcript for each attack it finds.
 
 Every `.mb` file is one protocol. The language has explicit labels (`secret`, `nonce`, `public`, `let`), pre-shared values (`knows Role.Var`), intentional openings (`reveal A -> B: v`), algebraic expressions over `Scalar` and `Point`, SHA-256 hashing (`hash`, `hash_scalar`), `inv`, protocol-scoped `fn` helper macros (Stage S1), roles, steps, `verify` assertions, a `threat` block and `goal` declarations.
 
-## What Milkybar is NOT
+The tool on `main` is native Rust with one group, Ristretto255, and one hash, SHA-256. The compiled VM, user libraries, declared models and evaluations are design only. [Execution layer](/execution-layer) draws the boundary, [Roadmap](/roadmap) lists R0 to R4, [Target architecture](/architecture/) describes the layers, and [RFCs](/rfcs/) holds the design records.
 
-- **It is not a theorem prover.** `HOLDS` means "no attack was found within the printed bounds" — the session count, network mode, per-slot strategies and number of configurations. It is not a proof of security.
-- **It is not a symbolic protocol verifier with unbounded sessions.** Searches are bounded and, once the budget is exceeded, sampled; a sampled search returns `UNKNOWN`, never `HOLDS`.
-- **It is not a cryptographic library or implementation generator.** It only knows one group (`Ristretto255`) and SHA-256 hashes. There are no signature, encryption, MAC or pairing primitives built in, although protocols can use group and hash operations to model things like ElGamal, Pedersen commitments, DLEQ proofs and MAC-like tags.
-- **It does not break SHA-256 or discrete log.** The attack model is a generic group plus a random oracle.
-- **It is not finished.** `zero_knowledge` and `never { ... }` goals parse and report `UNSUPPORTED`; `fn` helper macros are Stage S1 only (pure expressions, no recursion or `random`/`hash_scalar` bodies, not allowed in `verify` or `goal never`); sessions run sequentially, and multi-generator protocols alias all generators to one basepoint. See [Understanding results](/results#known-limits).
+## Limits
+
+`HOLDS` means no attack was found within the printed bounds: session count, network mode, per-slot strategies and number of configurations. It is bounded-search evidence, not a proof of security. A sampled search returns `UNKNOWN`, never `HOLDS`.
+
+The analyzer checks dataflow and nonce hygiene, not cryptographic properties. The runtime and attack model know only Ristretto255 and SHA-256. There are no built-in signature, encryption, MAC or pairing primitives, though protocols can build ElGamal, Pedersen commitments, DLEQ proofs and MAC-like tags from group and hash operations. The model cannot break SHA-256 or discrete log.
+
+No user-defined primitive, curve or hash can be declared or executed today. `HOLDS` applies only to the fixed Ristretto255 and SHA-256 built-ins; model-relative verdicts for user libraries are future design, not current behaviour.
+
+`zero_knowledge` and `never { ... }` goals parse and report `UNSUPPORTED`. `fn` helper macros are Stage S1: pure expressions with no recursion or `random`/`hash_scalar` bodies, not allowed in `verify` or `goal never`. Sessions run sequentially, and every `group` declaration aliases the same Ristretto255 basepoint. See [Understanding results](/results#known-limits).
 
 ## Install and build
 
@@ -113,13 +117,13 @@ protocol Schnorr {
 }
 ```
 
-Static analysis accepts it:
+`check` accepts the protocol:
 
 ```text expected command="check examples/schnorr.mb" exit="0"
 ok: `Schnorr` passes static analysis
 ```
 
-`run` executes the three messages over real Ristretto255 and SHA-256. The hex values change on every run:
+`run` executes the three messages over Ristretto255 and SHA-256. Fresh randomness changes the hex values on every run:
 
 ```text expected command="run examples/schnorr.mb" exit="0"
 protocol Schnorr
@@ -129,7 +133,7 @@ protocol Schnorr
   verify Verifier line 37: PASS
 ```
 
-Corrupting the response `s` (the simulator adds 1 to a `Scalar`) makes the verifier's assertion fail, and `run` exits 1:
+Adding 1 to the response `s` with `--tamper s` makes the verifier's assertion fail, so `run` exits 1:
 
 ```text expected command="run examples/schnorr.mb --tamper s" exit="1"
 protocol Schnorr
@@ -160,6 +164,6 @@ protocol Schnorr
         session 1 [respond] Prover -> Verifier: s  <honest>
 ```
 
-Secrecy of `x` holds within the printed bounds (2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive), and soundness holds under the separate two-session rewind check (which does not use those bounds and checks only the honest session's acceptance; see [Understanding results](/results#known-limits)). Agreement fails because the transcript is malleable: the attacker can deliver `R + G` and `s + 1`, which still satisfy `s*G == R + c*X`, so the verifier accepts values no prover session sent. The transcript shows exactly which slot was tampered with.
+Secrecy of `x` holds within those printed bounds: 2 sessions, active network, 5 strategies per slot, 8000 configurations, exhaustive. Soundness holds under the separate two-session rewind check, which does not use those bounds and checks only honest session 0 acceptance; [Understanding results](/results#known-limits) lists the rest of its limits. Agreement fails because the transcript is malleable: the attacker can deliver `R + G` and `s + 1`, which still satisfy `s*G == R + c*X`, so the verifier accepts values no prover session sent. The trace names the tampered slots.
 
-Next: [How the language works](/how-it-works) explains the pipeline, protocol anatomy, Schnorr's message flow, the label lattice, the attack engine, verdicts and exit codes in diagrams.
+Next: [How the language works](/how-it-works) covers the pipeline, protocol anatomy, Schnorr's message flow, the label lattice, the attack engine, verdicts and exit codes with diagrams.

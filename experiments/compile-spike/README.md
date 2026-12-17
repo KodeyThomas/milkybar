@@ -95,6 +95,21 @@ recommendation. The future proposal process/template is in
 [`spec/precompile-proposal-template.md`](spec/precompile-proposal-template.md).
 The VM spec is in [`spec/s2b-vm.md`](spec/s2b-vm.md).
 
+The measured precompile-candidate study is in
+[`../../design/precompile-candidates.md`](../../design/precompile-candidates.md).
+It adds study-gated candidate opcodes and harnesses (`bench cand`) on
+`S2b_opt` gas on: scalar width-64 ALU (`L64_ALU`), lane-array vector ops
+(`LANE_VEC`), 32-bit limb add/sub-with-carry (`LIMB32_ADDSUB`), widening
+64x64 multiply (`MUL64_128`), existing wide `MULMOD` compiler lowering
+(`WIDE_MULMOD_OPCODE`), bulk byte copy (`MEMCOPY`), and combined sets, with
+the two existing evidence precompiles measured as algorithm-sized upper
+bounds. Fair `S2b_opt` still rejects precompile/candidate modules and the
+base opcode set is unchanged. Raw evidence is in
+`results/precompile_{timings,counters,correctness,environment}.csv`; the
+study reported 761/761 correctness checks passing and does not claim a
+measured low-level set reaches the Keccak R1 bar (see the design doc for the
+full honest verdict and the filled proposal template for the top candidate).
+
 ## Reproduce
 
 From `experiments/compile-spike/` (offline flags assume deps are cached; drop
@@ -125,6 +140,10 @@ cargo run --release --offline --features s4 --bin bench -- fair --out results
 
 # Fair differential: 128 programs x 5 inputs across S1/S2b/S3-native-transpiled/S2b_opt/S2r
 cargo run --release --offline --features s4 --bin bench -- fairdiff --programs 128 --inputs 5 --out results
+
+# Precompile candidate study on S2b_opt (gas on): timings, counters, correctness,
+# differential/boundary/trap checks. Study-only candidate opcodes; fair path untouched.
+cargo run --release --offline --features s4 --bin bench -- cand --out results
 ```
 
 `--fast` on `bench` skips the full 10^5 W3 rows. Machine info used for the
@@ -150,17 +169,22 @@ checked-in results is in `results/environment.csv` (Apple M5 Pro, 18 cores,
 | `fair_correctness.csv` | Native vector matches, all-tier agreement, profile validation, optimized-stack exact base-gas checks, researcher-profile execution (all true). |
 | `fair_differential.csv` + `fair_differential_summary.csv` | 640-run differential outcomes across S1, S2b, S3 native-transpiled oracle, optimized stack and 256-bit register (0 mismatches, 125 traps, 0 S3 errors). |
 | `fair_environment.csv` | Host/toolchain metadata for the fair run. |
+| `precompile_timings.csv` | S2b_opt gas-on candidate-study medians/rates/speedups for low-level candidates, combinations and algorithm upper bounds on W1_perm, W2_modmul, W2_scalarmult and W3_chain. |
+| `precompile_counters.csv` | Per-candidate/workload bytecode bytes, static memory, instructions, steps, gas, gas/unit and profile high-water marks. |
+| `precompile_correctness.csv` | Study correctness rows: workload native matches, profile validations, random/boundary differential checks, scalar ops, VPERM trap/domain tests, OOG/replay and fair-gating checks (761/761 true). |
+| `precompile_environment.csv` | Host/toolchain metadata for the precompile candidate study run. |
 
 ## Test/evidence coverage in the spike
 
-- `cargo test --release --offline --features s4`: 23 tests covering U256
+- `cargo test --release --offline --features s4`: 26 tests covering U256
   parse/shift/rotate/mod arithmetic, W1/W2/W3 vectors on S1/S2/S2b/S3/S4,
   S2b validator rejections and VM limits (gas, memory cap, call depth, stack
   profile bound, ADDMOD/MULMOD), directed edge cases with expected values/traps,
   random precompile equivalence (61 Keccak states incl. KAT SHA3-256("abc") and
   156 fp_mul pairs, 0 mismatches), a 24-program × 3-input differential smoke
   test, optimized-stack/register native vectors and gas equality, low-gas
-  OutOfGas/trap parity, and fair workload + 4×2 differential smoke tests.
+  OutOfGas/trap parity, fair workload + 4×2 differential smoke tests, and the
+  precompile-candidate study correctness/trap/differential tests.
 - Last fair comparison run: fresh same-build S2b/S2b_opt/S2r timings and
   counters in `results/fair_*.csv`; workload vectors match native on all three
   tiers, S2b_opt `gas_used` equals S2b pure exactly on all measured workloads,
@@ -238,6 +262,8 @@ experiments/compile-spike/
   src/s2b_opt.rs        optimized 256-bit stack VM (peephole superinstructions, cached top, block gas)
   src/s2r.rs            256-bit register VM (compiler register allocation, verifier, interpreter)
   src/fair.rs           fair stack-vs-register benchmark/correctness/differential harness
+  src/precompile_study.rs precompile candidate study compiler/variants/correctness/benchmark harness
+  programs/study/       study-gated candidate workload variants (lane-vec Keccak, limb32/mul64 W2)
   src/s3_transpile.rs   S3 Rust generation, rustc cdylib, cache, FFI
   src/s4_jit.rs         S4 Cranelift JIT prototype (`--features s4`)
   src/diffgen.rs        random typed program generator + differential harness
