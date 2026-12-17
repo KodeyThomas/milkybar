@@ -207,9 +207,27 @@ pub struct GoalDecl {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum GoalKind {
-    Secrecy { owner: Ident, var: Ident, forward: bool },
-    Agreement { verifier: Ident, peer: Ident, vars: Vec<Ident>, injective: bool },
-    Soundness { verifier: Ident, owner: Ident, var: Ident },
-    ZeroKnowledge { owner: Ident, var: Ident },
-    Never { expr: Expr },
+    Secrecy {
+        owner: Ident,
+        var: Ident,
+        forward: bool,
+    },
+    Agreement {
+        verifier: Ident,
+        peer: Ident,
+        vars: Vec<Ident>,
+        injective: bool,
+    },
+    Soundness {
+        verifier: Ident,
+        owner: Ident,
+        var: Ident,
+    },
+    ZeroKnowledge {
+        owner: Ident,
+        var: Ident,
+    },
+    Never {
+        expr: Expr,
+    },
 }

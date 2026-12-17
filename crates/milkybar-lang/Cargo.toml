@@ -1,0 +1,8 @@
+[package]
+name = "milkybar-lang"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "VM-independent front end of the Milkybar implementation tier: lexer, parser, type checker, typed IR, pretty-printer, and reference interpreter."
+
+[dependencies]

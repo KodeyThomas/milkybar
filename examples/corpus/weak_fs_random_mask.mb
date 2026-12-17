@@ -1,0 +1,38 @@
+// Ground truth (derived by hand):
+//   The challenge is `hash_scalar("hpr", X) + r` where `r` is a prover random that is
+//   sent on the wire. X is public and r is the attacker's own value, so the attacker
+//   computes c = H(X) + r itself and answers with s = 0, R = -c*X.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK.
+//   Engine contract: never HOLDS. The forger cannot yet place the wire addend inside
+//   the coefficient it derives, so the engine reports UNKNOWN with a note rather than
+//   claiming the extractor's HOLDS on a challenge the attacker controls.
+//   Expected engine: check accepts; soundness UNKNOWN (never HOLDS).
+protocol WeakFsRandomMask {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let r = random(Scalar);
+            let c = hash_scalar("hpr", X) + r;
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s, r;
+    }
+
+    verify Verifier {
+        assert s * G == R + (hash_scalar("hpr", X) + r) * X;
+    }
+
+    goal soundness Verifier accepts => knows Prover.x;
+}

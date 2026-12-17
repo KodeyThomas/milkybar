@@ -260,3 +260,12 @@ generator_basis_sum_leak.mb | attack | secrecy Alice.D | ATTACK
 generator_basis_difference_leak.mb | check | accept
 generator_basis_difference_leak.mb | run | pass
 generator_basis_difference_leak.mb | attack | secrecy Alice.D | ATTACK
+weak_fs_random_mask.mb | check | accept
+weak_fs_random_mask.mb | run | pass
+weak_fs_random_mask.mb | attack | soundness Verifier accepts => knows Prover.x | UNKNOWN
+vacuous_verify_commuted_tautology.mb | check | accept
+vacuous_verify_commuted_tautology.mb | run | pass
+vacuous_verify_commuted_tautology.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+weak_fs_statement_not_bound_random.mb | check | accept
+weak_fs_statement_not_bound_random.mb | run | pass
+weak_fs_statement_not_bound_random.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK

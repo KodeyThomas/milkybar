@@ -30,6 +30,7 @@ export default withMermaid(
   defineConfig({
     title: 'Milkybar',
     srcExclude: ['README.md', 'DEPLOY.md'],
+    cleanUrls: true,
     description: 'Write a cryptographic protocol down. Milkybar runs it, then attacks it.',
     lang: 'en-GB',
     head: [

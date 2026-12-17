@@ -532,12 +532,18 @@ pub fn mem_cost(words: usize) -> u64 {
     3 * w + (w * w) / 512
 }
 
-const PAGE_BITS: usize = 12;
-const PAGE_SIZE: usize = 1 << PAGE_BITS;
-const PAGE_MASK: usize = PAGE_SIZE - 1;
+// Page granularity of the sparse memory backend. Implementation detail: it
+// changes only how much address space a touched page allocates, never gas,
+// logical memory size or outcomes. This branch uses 16 KiB so a whole
+// program's static frame stays in one page, which lets the lane kernels work
+// directly on page bytes; the 4 KiB configuration is a rebuild of this
+// constant alone (see design/keccak-lane-opt-ceiling.md).
+pub(crate) const PAGE_BITS: usize = 14;
+pub(crate) const PAGE_SIZE: usize = 1 << PAGE_BITS;
+pub(crate) const PAGE_MASK: usize = PAGE_SIZE - 1;
 
-/// Logically contiguous, byte-addressed linear memory backed by sparse 4 KiB
-/// zero pages. Expanding the logical size is charged by gas and never allocates
+/// Logically contiguous, byte-addressed linear memory backed by sparse
+/// zero pages of `PAGE_SIZE` bytes. Expanding the logical size is charged by gas and never allocates
 /// untouched address space; touching a page allocates it fallibly (allocation
 /// failure is a resource trap, not a host abort). No paging/swapping is done:
 /// physical memory demand is bounded by touched pages and the profile cap.
@@ -564,6 +570,18 @@ impl Memory {
             self.pages[p] = Some(v);
         }
         Ok(self.pages[p].as_mut().unwrap())
+    }
+
+    /// Page index holding `addr..addr+len` when that range lies inside a single
+    /// page; `None` when it spans a page boundary. Reads of an unallocated page
+    /// return zeros, so callers must materialise the page before writing.
+    #[inline]
+    pub(crate) fn single_page(&self, addr: usize, len: usize) -> Option<usize> {
+        let p = addr >> PAGE_BITS;
+        if (addr & PAGE_MASK).checked_add(len)? > PAGE_SIZE {
+            return None;
+        }
+        Some(p)
     }
 
     /// Write host-supplied parameter bytes without charging gas or declaring

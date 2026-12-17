@@ -2996,6 +2996,75 @@ fn kod33_interactive_challenge_still_holds() {
     );
 }
 
+/// A challenge that hashes only the statement and is dressed up in arithmetic
+/// (`hash_scalar("wc", X) + 1`) is forgeable; the gate used to fall back to
+/// `Pass` for any shape it did not recognise and print a false HOLDS.
+#[test]
+fn kod33_wrapped_challenge_is_read_as_a_weak_challenge() {
+    let src = include_str!("../../../examples/corpus/weak_fs_wrapped_challenge.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a challenge that never hashes R cannot reach the extractor"
+    );
+}
+
+/// `let c0 = hash_scalar("ac", X); let c = c0;` hides a statement-only challenge
+/// behind an alias. Resolving one binding only was not enough.
+#[test]
+fn kod33_alias_chain_does_not_hide_a_weak_challenge() {
+    let src = include_str!("../../../examples/corpus/weak_fs_alias_challenge.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "an alias must not turn a weak challenge into a sound one"
+    );
+}
+
+/// `assert R + G == R + G` reads the commitment but never the response, so it
+/// constrains nothing; treating it as a real verification equation printed HOLDS.
+#[test]
+fn kod33_tautological_verify_is_vacuous() {
+    let src = include_str!("../../../examples/corpus/vacuous_verify_tautology.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a verify block that never reads the response is vacuous"
+    );
+}
+
+/// `c = hash_scalar("snbr", R) + r` binds the commitment but not the statement,
+/// and the verifier holds no trusted copy: the attacker picks the statement.
+#[test]
+fn kod33_statement_not_bound_hash_challenge_forges() {
+    let src = include_str!("../../../examples/corpus/weak_fs_statement_not_bound_random.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a challenge that binds no statement must not reach the extractor"
+    );
+}
+
+/// `c = hash_scalar("hpr", X) + r` with a prover random on the wire is under the
+/// attacker's control, so the extractor must not claim `HOLDS` for it.
+#[test]
+fn kod33_hash_plus_owner_random_is_not_a_challenge() {
+    let src = include_str!("../../../examples/corpus/weak_fs_random_mask.mb");
+    let r = attack_report(src);
+    assert!(
+        !is_holds(only(&r)),
+        "a challenge the attacker can steer must never be HOLDS: {:?}",
+        only(&r)
+    );
+}
+
+/// `assert R + s*G == s*G + R` is a tautology in a different order; recognising
+/// only literally identical sides left it as a real verification equation.
+#[test]
+fn kod33_commuted_tautology_is_vacuous() {
+    let src = include_str!("../../../examples/corpus/vacuous_verify_commuted_tautology.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "a commuted tautology constrains nothing"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // KOD-36: declared generators are distinct (no aliasing)
 // ---------------------------------------------------------------------------
@@ -3095,40 +3164,6 @@ fn kod36_two_generator_dleq_stays_malleable() {
         is_attack(&agreement.verdict),
         "the coordinated (R1+G, R2+H, s+1) attack must still be found: {:?}",
         agreement.verdict
-    );
-}
-
-/// A challenge that hashes only the statement and is dressed up in arithmetic
-/// (`hash_scalar("wc", X) + 1`) is forgeable; the gate used to fall back to
-/// `Pass` for any shape it did not recognise and print a false HOLDS.
-#[test]
-fn kod33_wrapped_challenge_is_read_as_a_weak_challenge() {
-    let src = include_str!("../../../examples/corpus/weak_fs_wrapped_challenge.mb");
-    assert!(
-        is_attack(only(&attack_report(src))),
-        "a challenge that never hashes R cannot reach the extractor"
-    );
-}
-
-/// `let c0 = hash_scalar("ac", X); let c = c0;` hides a statement-only challenge
-/// behind an alias. Resolving one binding only was not enough.
-#[test]
-fn kod33_alias_chain_does_not_hide_a_weak_challenge() {
-    let src = include_str!("../../../examples/corpus/weak_fs_alias_challenge.mb");
-    assert!(
-        is_attack(only(&attack_report(src))),
-        "an alias must not turn a weak challenge into a sound one"
-    );
-}
-
-/// `assert R + G == R + G` reads the commitment but never the response, so it
-/// constrains nothing; treating it as a real verification equation printed HOLDS.
-#[test]
-fn kod33_tautological_verify_is_vacuous() {
-    let src = include_str!("../../../examples/corpus/vacuous_verify_tautology.mb");
-    assert!(
-        is_attack(only(&attack_report(src))),
-        "a verify block that never reads the response is vacuous"
     );
 }
 
