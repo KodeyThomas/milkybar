@@ -255,15 +255,18 @@ fn printed_paths_reject_control_and_verdict_tokens() {
         set_str(c, &["inputs", "protocol_sources", "0", "path"], "HOLDS.mb");
     });
     expect_code(&cert, ErrorCode::Path);
-    let cert = mutated(|c| {
-        set_str(c, &["check", "goal", "declaration", "path"], "bad\u{1b}.mb");
-        set_str(
-            c,
-            &["inputs", "protocol_sources", "0", "path"],
-            "bad\u{1b}.mb",
-        );
-    });
-    expect_code(&cert, ErrorCode::Path);
+    for bad in [
+        "bad\u{1b}.mb",
+        "examples/checks/bad\u{009b}.mb",
+        "examples/checks/bad\u{0080}.mb",
+        "bad\u{007f}.mb",
+    ] {
+        let cert = mutated(|c| {
+            set_str(c, &["check", "goal", "declaration", "path"], bad);
+            set_str(c, &["inputs", "protocol_sources", "0", "path"], bad);
+        });
+        expect_code(&cert, ErrorCode::Path);
+    }
 }
 
 #[test]

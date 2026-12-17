@@ -16,7 +16,7 @@ pub fn is_valid_relative_path(path: &str) -> bool {
         || path.starts_with('/')
         || path.contains('\\')
         || path.contains('\0')
-        || path.bytes().any(|b| b < 0x20 || b == 0x7f)
+        || path.chars().any(char::is_control)
         || contains_verdict_token(path)
     {
         return false;
