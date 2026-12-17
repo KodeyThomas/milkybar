@@ -1,0 +1,43 @@
+// Ground truth (derived by hand):
+//   Weak Fiat-Shamir variant: the "challenge" is a constant hash of a fixed public tag
+//   and constant payload, c = hash_scalar("weak-fs-constant", 0), independent of the
+//   statement X and commitment R.
+//   Expected verdict — secrecy Prover.x: HOLDS. The single response s = k + c*x is masked
+//     by fresh nonce k; c is public and one equation in two unknowns (k, x) does not
+//     determine x.
+//   Expected verdict — soundness Verifier accepts => knows Prover.x: ATTACK. With c a
+//     public constant, any party can forge for any statement X: pick any scalar s, set
+//     R = s*G - c*X; then s*G == R + c*X verifies without knowing x, and two accepting
+//     transcripts with the same constant challenge do not yield an extractor.
+//   Expected engine: check accepts; secrecy HOLDS; soundness HOLDS is a false HOLDS
+//   (rewind oracle treats the reprogrammed hash as fresh challenge and extracts x, missing
+//   that the challenge is not bound to X/R).
+protocol WeakFSConstantChallenge {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            let c = hash_scalar("weak-fs-constant", 0);
+            nonce k = random(Scalar);
+            let R = k * G;
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("weak-fs-constant", 0) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}

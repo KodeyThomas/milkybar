@@ -109,3 +109,131 @@ trap_two_fresh_nonces.mb | attack | secrecy Prover.x | HOLDS
 weak_fiat_shamir.mb | check | accept
 weak_fiat_shamir.mb | attack | secrecy Prover.x | HOLDS
 weak_fiat_shamir.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+
+# --- Round 2 (new protocols: MILK-18) ---
+# `run` expectations are optional: pass = honest execution exits 0, fail = nonzero.
+# UNSUPPORTED and VACUOUS are expected diagnostics for inexpressible/vacuous goals
+# (not HOLDS/ATTACK security verdicts); the checker compares them like other labels.
+
+multiple_generators_distinct.mb | check | accept
+multiple_generators_distinct.mb | run | pass
+multiple_generators_distinct.mb | attack | agreement Bob accepts with Alice on {X} | HOLDS
+
+multiple_generators_mask_trap.mb | check | accept
+multiple_generators_mask_trap.mb | run | pass
+multiple_generators_mask_trap.mb | attack | secrecy Alice.x | HOLDS
+
+or_proof_hvzk_inexpressible.mb | check | accept
+or_proof_hvzk_inexpressible.mb | run | pass
+or_proof_hvzk_inexpressible.mb | attack | secrecy Prover.x1 | HOLDS
+or_proof_hvzk_inexpressible.mb | attack | secrecy Other.x0 | HOLDS
+or_proof_hvzk_inexpressible.mb | attack | zero_knowledge Prover.x1 | UNSUPPORTED
+or_proof_hvzk_inexpressible.mb | attack | never { .. } | UNSUPPORTED
+
+interleaving_dual_confirmation.mb | check | accept
+interleaving_dual_confirmation.mb | run | pass
+interleaving_dual_confirmation.mb | attack | agreement Bob accepts with Alice on {c, n1, t1, n2, t2} | ATTACK
+
+weak_fs_constant_challenge.mb | check | accept
+weak_fs_constant_challenge.mb | run | pass
+weak_fs_constant_challenge.mb | attack | secrecy Prover.x | HOLDS
+weak_fs_constant_challenge.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+
+weak_fs_challenge_before_commit.mb | check | accept
+weak_fs_challenge_before_commit.mb | run | pass
+weak_fs_challenge_before_commit.mb | attack | secrecy Prover.x | HOLDS
+weak_fs_challenge_before_commit.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+
+weak_fs_missing_message_binding.mb | check | accept
+weak_fs_missing_message_binding.mb | run | pass
+weak_fs_missing_message_binding.mb | attack | secrecy Prover.x | HOLDS
+weak_fs_missing_message_binding.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
+weak_fs_missing_message_binding.mb | attack | agreement Verifier accepts with Prover on {m, R, s} | ATTACK
+
+vacuous_empty_verify.mb | check | accept
+vacuous_empty_verify.mb | run | pass
+vacuous_empty_verify.mb | attack | agreement Bob accepts with Alice on {m} | ATTACK
+
+vacuous_corrupt_goal.mb | check | accept
+vacuous_corrupt_goal.mb | run | pass
+vacuous_corrupt_goal.mb | attack | secrecy Prover.x | VACUOUS
+vacuous_corrupt_goal.mb | attack | agreement Verifier accepts with Prover on {R, s} | VACUOUS
+
+replay_fs_verifier_nonce_ok.mb | check | accept
+replay_fs_verifier_nonce_ok.mb | run | pass
+replay_fs_verifier_nonce_ok.mb | attack | secrecy Prover.x | HOLDS
+replay_fs_verifier_nonce_ok.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
+replay_fs_verifier_nonce_ok.mb | attack | agreement Verifier accepts with Prover on {n, R, s} | HOLDS
+
+reflection_tag_confirmation.mb | check | accept
+reflection_tag_confirmation.mb | run | pass
+reflection_tag_confirmation.mb | attack | secrecy Alice.a | HOLDS
+reflection_tag_confirmation.mb | attack | secrecy Bob.b | HOLDS
+reflection_tag_confirmation.mb | attack | secrecy Alice.K_a | HOLDS
+reflection_tag_confirmation.mb | attack | agreement Bob accepts with Alice on {cB, tA} | ATTACK
+
+reflection_role_bound_fix_ok.mb | check | accept
+reflection_role_bound_fix_ok.mb | run | pass
+reflection_role_bound_fix_ok.mb | attack | secrecy Alice.a | HOLDS
+reflection_role_bound_fix_ok.mb | attack | secrecy Bob.b | HOLDS
+reflection_role_bound_fix_ok.mb | attack | secrecy Alice.K_a | HOLDS
+reflection_role_bound_fix_ok.mb | attack | secrecy Bob.K_b | HOLDS
+reflection_role_bound_fix_ok.mb | attack | agreement Alice accepts with Bob on {cA, cB, tB} | HOLDS
+reflection_role_bound_fix_ok.mb | attack | agreement Bob accepts with Alice on {cA, cB, tA} | HOLDS
+
+pedersen_commitment_rerandomize.mb | check | accept
+pedersen_commitment_rerandomize.mb | run | pass
+pedersen_commitment_rerandomize.mb | attack | secrecy Alice.x | ATTACK
+pedersen_commitment_rerandomize.mb | attack | secrecy Alice.r | ATTACK
+pedersen_commitment_rerandomize.mb | attack | agreement Bob accepts with Alice on {C, x, r} | ATTACK
+
+commit_reveal_trusted_ok.mb | check | accept
+commit_reveal_trusted_ok.mb | run | pass
+commit_reveal_trusted_ok.mb | attack | secrecy Alice.choice | ATTACK
+commit_reveal_trusted_ok.mb | attack | secrecy Alice.blind | ATTACK
+commit_reveal_trusted_ok.mb | attack | agreement Bob accepts with Alice on {commitment, choice, blind} | HOLDS
+
+key_confusion_unknown_key_share.mb | check | accept
+key_confusion_unknown_key_share.mb | run | pass
+key_confusion_unknown_key_share.mb | attack | secrecy Alice.a | HOLDS
+key_confusion_unknown_key_share.mb | attack | secrecy Bob.b | HOLDS
+key_confusion_unknown_key_share.mb | attack | secrecy Alice.K_a | HOLDS
+key_confusion_unknown_key_share.mb | attack | secrecy Bob.K_b | ATTACK
+key_confusion_unknown_key_share.mb | attack | agreement Bob accepts with Alice on {A, B, tA} | ATTACK
+
+kex_identity_point_attack.mb | check | accept
+kex_identity_point_attack.mb | run | pass
+kex_identity_point_attack.mb | attack | secrecy Alice.a | HOLDS
+kex_identity_point_attack.mb | attack | secrecy Bob.b | HOLDS
+kex_identity_point_attack.mb | attack | secrecy Alice.K_a | ATTACK
+kex_identity_point_attack.mb | attack | secrecy Bob.K_b | ATTACK
+kex_identity_point_attack.mb | attack | agreement Bob accepts with Alice on {A, B, tA} | ATTACK
+
+kex_static_auth_fix_ok.mb | check | accept
+kex_static_auth_fix_ok.mb | run | pass
+kex_static_auth_fix_ok.mb | attack | secrecy Alice.a | HOLDS
+kex_static_auth_fix_ok.mb | attack | secrecy Bob.b | HOLDS
+kex_static_auth_fix_ok.mb | attack | secrecy Alice.K_a | HOLDS
+kex_static_auth_fix_ok.mb | attack | secrecy Bob.K_b | HOLDS
+kex_static_auth_fix_ok.mb | attack | secrecy Alice.S_a | HOLDS
+kex_static_auth_fix_ok.mb | attack | secrecy Bob.S_b | HOLDS
+kex_static_auth_fix_ok.mb | attack | agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b} | HOLDS
+kex_static_auth_fix_ok.mb | attack | agreement Bob accepts with Alice on {EA, EB, tag_a} | HOLDS
+
+nonce_reuse_cross_session_role.mb | check | reject
+nonce_reuse_cross_session_role.mb | attack | secrecy Prover.x | ATTACK
+
+nonce_deterministic_reuse.mb | check | reject
+nonce_deterministic_reuse.mb | attack | secrecy Prover.x | ATTACK
+
+nonce_fixed_zero.mb | check | reject
+nonce_fixed_zero.mb | attack | secrecy Prover.x | ATTACK
+
+linear_secret_relation_leak.mb | check | reject
+linear_secret_relation_leak.mb | attack | secrecy Alice.x | ATTACK
+linear_secret_relation_leak.mb | attack | secrecy Alice.y | ATTACK
+
+blind_otp_secure.mb | check | accept
+blind_otp_secure.mb | run | pass
+blind_otp_secure.mb | attack | secrecy Alice.x | HOLDS
+blind_otp_secure.mb | attack | secrecy Alice.r | HOLDS

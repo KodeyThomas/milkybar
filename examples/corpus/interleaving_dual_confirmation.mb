@@ -1,0 +1,65 @@
+// Ground truth (derived by hand):
+//   Static-static DH gives shared key K_a = Hscalar("ic-key", a*B) = K_b = Hscalar("ic-key", b*A).
+//   Bob sends a fresh challenge c; Alice answers with two independent confirmations
+//   (n1, t1 = H("ic-tag", c, n1, K)) and (n2, t2 = H("ic-tag", c, n2, K)) using fresh
+//   random scalars n1, n2. Bob accepts only if both tags verify against his c.
+//   Expected verdict — agreement Bob accepts with Alice on { c, n1, t1, n2, t2 }: ATTACK
+//     by splicing two concurrent Alice sessions that both answer the same Bob challenge c0.
+//     In a real interleaved execution the attacker starts Bob session 0 and two Alice
+//     sessions; Bob0's challenge c0 is delivered to Alice0 and to Alice1 (instead of Bob1's
+//     distinct challenge). Alice0 produces (n1_0, t1_0, n2_0, t2_0); Alice1 produces
+//     (n1_1, t1_1, n2_1, t2_1); all four tags are valid for c0 and K. The attacker delivers
+//     (c=c0, n1_0, t1_0, n2_1, t2_1) to Bob0: both hash assertions hold, so Bob0 accepts,
+//     but Alice0 holds n2_0/t2_0 != n2_1/t2_1 and Alice1 holds n1_1/t1_1 != n1_0/t1_0;
+//     no Alice session ran with the accepted tuple.
+//   Model limitation: Milkybar runs sessions sequentially and only substitutes per-slot
+//     wire values (Honest/Replay earlier/Chosen/Offset/Identity). Session 0 cannot see
+//     Alice1's future values, so the splice into Bob0 is not representable; with
+//     sessions=2 and 5 slots there are 4^5*5^5 = 3,200,000 configurations > 20000 budget,
+//     so the sampled search is non-exhaustive and expected to return UNKNOWN.
+// Expected engine: check accepts; agreement UNKNOWN (ground truth ATTACK; class (a)
+//   expressiveness/sequential-session limit, not a false HOLDS).
+protocol InterleavingDualConfirmation {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+        knows Bob.B;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+        knows Alice.A;
+    }
+
+    step key {
+        Alice { let K_a = hash_scalar("ic-key", a * B); }
+        Bob { let K_b = hash_scalar("ic-key", b * A); }
+    }
+
+    step challenge {
+        Bob { let c = random(Scalar); }
+        Bob -> Alice: c;
+    }
+
+    step respond {
+        Alice {
+            let n1 = random(Scalar);
+            let t1 = hash("ic-tag", c, n1, K_a);
+            let n2 = random(Scalar);
+            let t2 = hash("ic-tag", c, n2, K_a);
+        }
+        reveal Alice -> Bob: n1, t1, n2, t2;
+    }
+
+    verify Bob {
+        assert t1 == hash("ic-tag", c, n1, K_b);
+        assert t2 == hash("ic-tag", c, n2, K_b);
+    }
+
+    threat { sessions Alice = 2, Bob = 2; network active; }
+
+    goal agreement Bob accepts with Alice on { c, n1, t1, n2, t2 };
+}
