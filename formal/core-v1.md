@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | Spec version | `fsc-1.0.0` |
-| Baseline | `main` at `c3d88c1250a2ba76bc8b6ce7ec99dacdd9c32e9b` |
+| Baseline | `main` at `17c1a76395c36e3caa73b568c9049bd5ed30c808` |
 | Status | Normative description of the fragment implemented on the baseline. Not a mechanized proof, audit or completeness claim. |
 | Rule registry | [`rules.json`](rules.json) |
 | Consistency check | `python3 formal/check-rules.py` |
@@ -591,14 +591,19 @@ State = (Γ, ρ, W, C)
 
 Initialization:
 
-1. For every `group G = Ristretto255;`, `Γ(G) = B`, where `B` is the single
-   Ristretto255 basepoint. Every declared group aliases the same point.
+1. For every `group G = Ristretto255;`, `Γ(G) = generator_point(index, G)`. The
+   first declared group is the Ristretto255 basepoint `B`. Each later group is a
+   distinct point derived by SHA-512 hash-to-group over a fixed domain prefix,
+   the declaration index, the curve name and the generator name. Consequently
+   `G ≠ H` for distinct declarations with overwhelming probability, and the
+   discrete logs of the derived points are unknown.
 2. Every declared role has `ρ(R) = ∅`.
 3. A group whose curve is not `Ristretto255` aborts the run.
 
-**Code.** `runtime.rs::run`, `::Runtime`, `::RunReport`.
+**Code.** `runtime.rs::run`, `::Runtime`, `::RunReport`, `::generator_point`.
 **Tests.** `runtime::tests::schnorr_verifies`,
-`runtime::tests::commit_reveal_verifies`.
+`runtime::tests::commit_reveal_verifies`,
+`attack_deriv_tests::kod36_distinct_generators_are_not_aliased`.
 
 ### FSC-CM-02. Role-level initialization fixpoint
 
@@ -774,8 +779,8 @@ within the printed bounds. Its side conditions are:
 1. the strategy menu was exhaustive, not sampled;
 2. no product-closure cut and no secrecy constant-delivery cap cut applies to
    this goal;
-3. for `soundness`, the extractor derived the witness and the derivation was
-   confirmed against concrete values;
+3. for `soundness`, the soundness gate passed, the extractor derived the witness
+   and the derivation was confirmed against concrete values;
 4. for `agreement`, every examined configuration found no violation under
    FSC-VER-04; a cut in the best-effort derivation search is a note only and
    does not block `Holds`;
@@ -790,7 +795,8 @@ introduces.
 **Code.** `attack.rs::attack`.
 **Tests.** `attack::tests::schnorr_secrecy_and_soundness_hold`,
 `attack::tests::a_cut_product_closure_downgrades_holds_to_unknown`,
-`attack_deriv_tests::b4_out_of_fragment_and_budget_cuts_keep_menu_verdict`.
+`attack_deriv_tests::b4_out_of_fragment_and_budget_cuts_keep_menu_verdict`,
+`attack_deriv_tests::kod33_bound_challenge_still_holds`.
 
 ### FSC-VER-03. Attack for secrecy
 
@@ -832,8 +838,28 @@ does not produce `Attack`.
 
 ### FSC-VER-05. Attack for soundness
 
-`Attack` for `soundness V accepts => knows P.w` asserts that the extractor run
-found no derivation of the witness:
+The soundness path first classifies the proof structure with a gate:
+
+```
+SoundnessGate =
+    Pass
+  | VacuousVerify
+  | ChallengeNotBoundToCommitment
+  | CommitmentUnknown
+  | StatementNotBound
+  | ChallengeUnreadable
+  | ConstantChallenge
+```
+
+`Attack` is produced by one of two paths.
+
+**(A) Gate failure.** When the gate is not `Pass`, the engine attempts to forge a
+concrete accepting transcript that does not need the witness. `Attack` requires
+that forged transcript and its confirmation. If no forger succeeds, the verdict
+is `Unknown`. A gate failure never yields `Holds`.
+
+**(B) Gate pass.** When the gate is `Pass`, `Attack` asserts that the rewind
+extractor found no derivation of the witness:
 
 1. the first session is accepted by `V`;
 2. the run has two sessions that share `P`'s `random(...)` draws, and every
@@ -842,15 +868,20 @@ found no derivation of the witness:
 4. the extractor's closure is complete, so the non-derivability is not a budget
    artifact.
 
-The code does not check that the second session is accepted by `V`, and it does
-not check that the attacker-chosen challenge differs from the first. The printed
-summary's "two accepting transcripts that ... differ in its challenge" is
-stronger than the checked condition; see gap G-8. If the closure is truncated,
-or the honest run is not accepted, the verdict is `Unknown`, never `Attack`.
+On path B the code does not check that the second session is accepted by `V`,
+and it does not check that the attacker-chosen challenge differs from the first.
+The printed summary's "two accepting transcripts that ... differ in its
+challenge" is stronger than the checked condition; see gap G-8. If the closure is
+truncated, or the honest run is not accepted, the verdict is `Unknown`, never
+`Attack`.
 
-**Code.** `attack.rs::attack`.
-**Tests.** `attack::tests::schnorr_secrecy_and_soundness_hold`,
-`attack::tests::proof_without_challenge_is_not_sound`.
+**Code.** `attack.rs::attack`, `::analyze_soundness`, `::forge_soundness`,
+`::SoundnessGate`.
+**Tests.** `attack_deriv_tests::kod33_vacuous_verify_is_attack`,
+`attack_deriv_tests::kod33_wrapped_challenge_is_read_as_a_weak_challenge`,
+`attack_deriv_tests::kod33_bound_challenge_still_holds`,
+`attack::tests::proof_without_challenge_is_not_sound`,
+`attack::tests::schnorr_secrecy_and_soundness_hold`.
 
 ### FSC-VER-06. Unknown
 
@@ -861,8 +892,9 @@ or the honest run is not accepted, the verdict is `Unknown`, never `Attack`.
 2. the product closure or secrecy constant-delivery pass for this goal was cut;
 3. symbolic derivability was not confirmed against concrete values, or no
    derivation was available;
-4. the soundness run had no accepting honest session, no extractor target, or a
-   truncated extractor closure.
+4. the soundness gate declined and no forger confirmed an attack, the honest
+   session was not accepted, there was no extractor target, or the extractor
+   closure was truncated.
 
 `Unknown` is never treated as `Holds` by the command. The product-closure cut is
 tracked per goal. The secrecy constant-delivery pass has a single shared cap
@@ -947,8 +979,8 @@ not gaps in the implementation; they are limits on what this document claims.
 
 | ID | Boundary | Authority / anchor |
 |---|---|---|
-| FSC-BND-01 | Symbolic value representation, scalar product closure, strategy menu, derivation search, work accounting and closure caps. This document states verdict obligations only. | `SPEC.md` §Attack Semantics and §Closure caps; `attack.rs::in_fragment`, `::MAX_ATTACK_WORK` |
-| FSC-BND-02 | Cryptographic assumptions: discrete-log hardness, hash behaviour, Ristretto255, SHA-256 and OS randomness. No hardness or random-oracle result is proved here. | `SPEC.md` §Values and Primitives; `runtime.rs::hash_values` |
+| FSC-BND-01 | Symbolic value representation, scalar product closure, strategy menu, derivation search, soundness gate and forger, work accounting and closure caps. This document states verdict obligations only. | `SPEC.md` §Attack Semantics and §Closure caps; `attack.rs::in_fragment`, `::MAX_ATTACK_WORK`, `::SoundnessGate` |
+| FSC-BND-02 | Cryptographic assumptions: discrete-log hardness, hash behaviour, Ristretto255, SHA-256/SHA-512 and OS randomness, including the hash-to-group derivation of later generators. No hardness or random-oracle result is proved here. | `SPEC.md` §Values and Primitives; `runtime.rs::hash_values`, `::generator_point` |
 | FSC-BND-03 | Gas, traps, memory/stack profiles and the `vm-isa-1` machine. The VM is a separate reference implementation, not wired into the verdict path. | `design/vm-isa-spec.md`; `milkybar-vm/src/profile.rs::Profile`, `outcome.rs::Outcome` |
 | FSC-BND-04 | Benchmarks, corpus acceptance, ProVerif cross-checks and conformance vectors. These are empirical results about particular runs, not semantic rules. | `design/conformance-tiers.md`, `conformance/README.md`, `scripts/check-conformance.sh` |
 | FSC-BND-05 | The zero-knowledge checker. `Simulatable` is a finite shape/replay/statistical check, not a proof. It is not reachable from the CLI on the baseline; `zero_knowledge` goals are `Unsupported`. | `zk.rs::check_zero_knowledge`, `::ZkVerdict`; `SPEC.md` |
@@ -991,7 +1023,7 @@ Rule IDs are `FSC-<FAMILY>-<NN>`. They are stable across versions. A retired rul
 stays in the registry with `"status": "retired"` and `"retired_in": "<version>"`
 so that old review comments and PR references still resolve. Retired IDs are
 never reused. The baseline for this document is
-`c3d88c1250a2ba76bc8b6ce7ec99dacdd9c32e9b`.
+`17c1a76395c36e3caa73b568c9049bd5ed30c808`.
 
 ### 8.3 Deferred gaps
 
@@ -1053,7 +1085,7 @@ does not mean every branch has a negative test.
 | G-5 | `fn` macro expansion is outside the fragment (BND-06). | Rules for hygienic substitution and expansion bounds are absent. | Add a separate expansion calculus and a preservation argument for the expanded AST. |
 | G-6 | Several negative paths have no dedicated test: reserved names (FSC-WF-01), send endpoint restrictions (FSC-WF-04), knows restrictions (FSC-WF-06), nonce direct randomness (FSC-TYP-06). | The rules are code-traced, not test-traced on the baseline. | Add focused analyzer tests; each test becomes a registry anchor without a spec version bump if the rule statement is unchanged. |
 | G-7 | No mechanization. | The rules are pen-and-paper. | Encode CM and the verdict obligations in a proof assistant or a property-based executable model. |
-| G-8 | The soundness `Attack` path checks the first session's acceptance but not the second session's acceptance, and it does not check that its attacker-chosen challenge differs from the first (FSC-VER-05). | The printed summary claims two accepting transcripts with different challenges; the checked condition is weaker. Collision probability is about `1/|F|`, but the claim should not be read as checked. | Decide whether to check both sessions and challenge distinctness, or weaken the printed summary in a separate owner-approved change. This document does not change either. |
+| G-8 | On the gate-pass soundness path, the `Attack` check verifies the first session's acceptance but not the second session's acceptance, and it does not check that its attacker-chosen challenge differs from the first (FSC-VER-05). | The printed summary claims two accepting transcripts with different challenges; the checked condition is weaker. Collision probability is about `1/|F|`, but the claim should not be read as checked. | Decide whether to check both sessions and challenge distinctness, or weaken the printed summary in a separate owner-approved change. This document does not change either. |
 | G-9 | `threat { leak R.v after step S; }` parses the step qualifier but the attack engine exposes `v` from the start. The qualifier has no temporal effect (FSC-VER-09). | A leak is stronger than the source text suggests; a goal can be `Attack` earlier than the written timing intends. | Enforce the timing or reject/validate the qualifier in a separate change; this document records the current behavior only. |
 
 ### 9.2 Rule families to formalize next

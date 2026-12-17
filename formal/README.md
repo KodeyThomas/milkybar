@@ -1,6 +1,6 @@
 # Formal semantic core
 
-Spec version: `fsc-1.0.0` (baseline `main` at `c3d88c1250a2ba76bc8b6ce7ec99dacdd9c32e9b`)
+Spec version: `fsc-1.0.0` (baseline `main` at `17c1a76395c36e3caa73b568c9049bd5ed30c808`)
 
 This directory holds a precise description of the Milkybar semantic core that is
 implemented on `main`, with stable rule IDs, code anchors and test anchors. It is
