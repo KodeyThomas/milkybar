@@ -6,9 +6,10 @@ VM-independent front end (`milkybar-lang`) to the reference `vm-isa-1` VM
 validates the typed IR, emits bytecode through the VM's host-side assembler,
 and returns a verified artifact plus the metadata a harness needs.
 
-This is an intermediate R2 step, not the M5 compiler. It deliberately covers a
-scalar, control-flow slice so the contract in `design/lang-subset.md` §7.3 is
-exercised end to end before aggregates and the Keccak-256 path are attempted.
+This is an intermediate R2 step, not the M5 compiler. It covers the scalar and
+local-array slice so the contract in `design/lang-subset.md` §7.3 is exercised
+end to end before bytes, structs, aggregate ABI and the Keccak-256 path are
+attempted.
 
 ## Supported slice
 
@@ -18,15 +19,28 @@ exercised end to end before aggregates and the Keccak-256 path are attempted.
 - `let` and `let mut` scalar locals with block scoping and shadowing,
   assignment to a local, `return`, `assert`, `if`/`else`, nested blocks, and
   bounded `for i in a..b` loops (bounds evaluated once, counter immutable).
+- Fixed-size arrays whose elements are scalars (`[u8; 4]`, `[u64; 25]`,
+  `[u256; 2]`, `[bool; 3]`, ...) as locals and temporaries:
+  - array literals `[e₁, ..., eₙ]`, evaluated left to right;
+  - repeats `[e; N]`, with `e` evaluated exactly once and copied `N` times,
+    including `N = 0`;
+  - whole-array initialization (`let b = a`) and assignment (`b = a`) with
+    value semantics;
+  - indexed reads `a[i]` and writes `a[i] = e`;
+  - `len(a)` and `len([...])`;
+  - traversal by bounded `for` loops, including nested and callee-local
+    arrays.
 - Integer `+ - * / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`.
 - Scalar `const`/`table` values folded by the front end.
 
 Everything else is rejected with a span before any bytecode is emitted:
-`bytes`, arrays, structs, `field`/index/slice/`len`, aggregate literals and
-constants, indexed or field assignment targets, and unit-valued expressions
-other than a unit-returning call used as a discarded statement or as the value
-of a unit function's `return`.
+aggregate parameters and results (there is no aggregate ABI in this slice;
+entries and calls stay scalar), `bytes`, structs, field/slice/`len(bytes)`,
+aggregate constants, arrays whose elements are themselves aggregates, indexed
+assignment through a non-local base, and unit-valued expressions other than a
+unit-returning call used as a discarded statement or as the value of a unit
+function's `return`.
 The rule is width-typed: every narrower integer result is masked with `PUSH` +
 `AND`; `u256` is not. Division by zero is left to the VM's total `DIV`/`MOD`
 semantics. `&&`/`||` use `JUMPI` so the right operand is not evaluated when
@@ -35,6 +49,28 @@ the result is decided.
 Only the transitive call graph of the selected entry is lowered. An unused
 function or `test` block cannot block a supported entry, and is not lowered
 either.
+
+## Array layout and bounds
+
+An array local reserves `N` consecutive 32-byte words in its frame; each
+scalar element occupies one word. An array-valued expression leaves its base
+byte address on the stack, but that address never crosses a call boundary,
+a return, or a whole-array copy: those paths copy the words, so no reference
+aliases a source array. Temporaries for literals and repeats are separate
+regions per expression site.
+
+An index is compared with the static length using the VM's unsigned `LT`
+before any memory access, and an out-of-bounds index executes
+`TRAP TRAP_INDEX_OUT_OF_BOUNDS` (reason `2`). That is a sticky execution-wide
+failure — never a `REVERT`, never convertible to a rejection (language spec
+§4.3). The trap's `pc` is recorded in the source map against the exact index
+span, so `Lowered::span_at(pc)` resolves it. A repeat fill runs as a small
+runtime loop; the emitted code does not grow with `N`.
+
+The static frame layout must fit in `MAX_LAYOUT_WORDS` (`u64::MAX / 32`)
+words so every byte offset fits in a `u64`. Any admissible profile caps memory
+far below that; a larger layout is a pre-emission `LayoutTooLarge` diagnostic,
+not a panic.
 
 ## Entry convention
 
@@ -46,10 +82,10 @@ unchanged, and returns the single scalar result as one 32-byte big-endian word
 `Lowered::source_entry` is the source function index. `Lowered::functions`
 lists every VM function in table order; the wrapper is the final entry with
 `is_wrapper = true`, so every `source_map` function index resolves. This
-wrapper is a harness convention, not part of the ISA. A caller must supply arguments whose
-values already inhabit the declared parameter types; the VM has no typed
-argument check, so passing an out-of-range word for `u8` or `bool` is outside
-this ABI, just as it is outside `call_function`.
+wrapper is a harness convention, not part of the ISA. A caller must supply
+arguments whose values already inhabit the declared parameter types; the VM
+has no typed argument check, so passing an out-of-range word for `u8` or `bool`
+is outside this ABI, just as it is outside `call_function`.
 
 ## Rejections and source map
 
@@ -61,35 +97,33 @@ re-emitted by the caller from `RETURNDATA*` bytes, so tags survive any call
 depth. Sticky traps are never converted.
 
 `Lowered::source_map` records statement-granular bytecode `pc` values against
-source spans; `SourcePos::function` indexes `Lowered::functions`, and `pc` is
-derived from the function's `entry_pc` plus the emitter's offset and is
-checked to fall inside the function region. Traps with an interior `pc` map to
-the enclosing statement, which is sufficient for this slice;
-expression-granular mapping is future work.
+source spans, plus the exact `TRAP` pc of every bounds check.
+`SourcePos::function` indexes `Lowered::functions`, and `pc` is derived from
+the function's `entry_pc` plus the emitter's offset and is checked to fall
+inside the function region. `Lowered::span_at(pc)` resolves a trap to its
+recorded span, or to the nearest preceding entry in the same function;
+expression-granular mapping beyond trap sites is future work.
 
 ## Costs
 
 Lowering verifies against the caller's `Profile`; there is no default. Locals
-occupy compiler-assigned 32-byte slots in per-frame linear memory, so gas and
-memory are deterministic but not comparable to the reference interpreter's
-reference schedule (language spec §5.4). The interpreter remains the semantic
-oracle, not a gas oracle. An `assert` tag occupies 32 bytes of frame memory,
-so a profile that cannot expand even that much reports a sticky
-`MemoryLimit`, never an accept and never a fabricated rejection.
+and array temporaries occupy compiler-assigned 32-byte slots in per-frame
+linear memory, so gas and memory are deterministic but not comparable to the
+reference interpreter's reference schedule (language spec §5.4). The compiler
+does not emit `MEXPAND`; accesses and copies expand memory as needed. The
+interpreter remains the semantic oracle, not a gas oracle.
 
 ## Remaining R2 lowering steps
 
-1. Aggregate values: per-frame static layouts, `MEXPAND`/`MCOPY` copy-in and
-   copy-out, field/index reads and writes, array/struct/bytes literals, repeat,
-   slice and `len`; bounds checks lower to sticky `TRAP`, never `REVERT`.
+1. The rest of the aggregates: `bytes`, structs, nested aggregates, slices,
+   and the copy-in/copy-out rules that need a typed aggregate ABI.
 2. `test` drivers: lower each `test` block to a zero-argument entry and add a
    `run_tests`-versus-VM differential, so existing `.mb` test suites run
    compiled.
 3. A manifest/ABI: select an entry, type and encode arguments, and encode the
    result beyond the single-word wrapper convention; decide how a rejection
-   tag is reported to the verdict layer.
-4. Expression-granular source maps and a trap-pc-to-span path that does not
-   depend on the current statement-level approximation.
+   tag and a bounds trap code are reported to the verdict layer.
+4. Expression-granular source maps beyond the recorded trap sites.
 5. A compiled cost model and profile selection policy once compiled and
    interpreted gas need to be reported side by side.
 6. The rest of R2: a user-written Keccak-256, one game with a replayable
@@ -120,12 +154,11 @@ so a profile that cannot expand even that much reports a sticky
 cargo test -p milkybar-lower
 ```
 
-`tests/differential.rs` compares compiled results, normal rejections and
-rejection spans against the reference interpreter over edge and deterministic
-grids: narrow arithmetic and casts, comparisons, short-circuit booleans,
-calls and argument order, assert tags through nested calls, bounded and nested
-loops, unit entries and unit-call positions, scalar constants, and `u256`.
-`tests/rejections.rs` covers each unsupported construct, unit-valued calls in
-operand position, the missing entry and the profile failure path;
-`tests/artifact.rs` covers determinism, the function-list coverage of the VM
-table, source-map bounds and the wrapper's top-entry shape.
+`tests/arrays.rs` differential-checks array construction, repeats, whole-array
+copies, value semantics, indexed reads and writes, `len`, evaluation order,
+sticky bounds traps (including their exact source span), callee-local arrays
+and a benign 25-lane traversal against the reference interpreter.
+`tests/differential.rs` covers the scalar slice, `tests/rejections.rs` every
+unsupported class and the layout guard, and `tests/artifact.rs` determinism,
+function-list/source-map coherence, the wrapper shape and re-verification of
+the exposed bytes.
