@@ -823,6 +823,10 @@ struct Know<'a> {
     ),
     /// First declared generator atom, the base for `z * G` point rows.
     gen0: Option<usize>,
+    /// Every declared generator atom. Each one has its own concrete point, so the
+    /// point span must carry a row per generator: otherwise `X + H` looks
+    /// underivable even though the attacker knows both `X` and `H`.
+    generators: Vec<usize>,
     sc_vals: Vec<Scalar>,
     names: Vec<String>,
     /// The pairwise-product closure was cut by a budget, so `derivable` can
@@ -908,6 +912,7 @@ impl<'a> Know<'a> {
             truncated: false,
             pt_truncated: std::cell::Cell::new(false),
             gen0: None,
+            generators: Vec::new(),
             budget,
         }
     }
@@ -1022,7 +1027,21 @@ impl<'a> Know<'a> {
             };
             let mut pt: Vec<(String, Poly, RistrettoPoint)> =
                 vec![("G".into(), gen0_poly.clone(), RISTRETTO_BASEPOINT_POINT)];
-            let mut point_terms = 1usize;
+            for g in &self.generators {
+                if Some(*g) == self.gen0 {
+                    continue;
+                }
+                let Value::Point(q) = self.atoms[*g].val else {
+                    continue;
+                };
+                let name = if *track {
+                    self.atoms[*g].label.clone()
+                } else {
+                    String::new()
+                };
+                pt.push((name, Poly::atom(*g), q));
+            }
+            let mut point_terms = pt.len();
             let mut term_budget = MAX_PRODUCT_TERMS;
             let mut cut = false;
             for (n, p, v) in sc {
@@ -4357,6 +4376,7 @@ fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng>(
 ) -> Know<'a> {
     let mut k = Know::new_with_budget(&run.ctx.atoms, budget);
     k.gen0 = run.ctx.gen0;
+    k.generators = run.ctx.generators.values().copied().collect();
     for w in &run.wires {
         k.add(&w.var, &w.sent);
         k.add(&w.var, &w.delivered);

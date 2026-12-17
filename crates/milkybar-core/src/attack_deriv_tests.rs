@@ -3058,6 +3058,28 @@ fn kod36_two_generator_mask_keeps_the_secret() {
     );
 }
 
+/// A point secret that mixes the statement with a second generator is public
+/// (`D = X + H`), but the point span carried no row for `H` and printed HOLDS.
+#[test]
+fn kod36_points_over_a_second_generator_are_derivable() {
+    let src = include_str!("../../../examples/corpus/generator_basis_sum_leak.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "X + H is a public point, not a secret"
+    );
+}
+
+/// `D = G - H` involves no secret at all, and it must not become a false HOLDS
+/// once the generators are distinct.
+#[test]
+fn kod36_generator_difference_is_public() {
+    let src = include_str!("../../../examples/corpus/generator_basis_difference_leak.mb");
+    assert!(
+        is_attack(only(&attack_report(src))),
+        "G - H is computable from the public declarations"
+    );
+}
+
 /// The `+G` offset on a point must add the generator that value is expressed
 /// over, so a two-generator DLEQ stays malleable (`R1+G`, `R2+H`, `s+1`).
 #[test]

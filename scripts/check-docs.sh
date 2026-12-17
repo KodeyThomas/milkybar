@@ -25,6 +25,15 @@ if ! command -v python3 >/dev/null 2>&1; then
     exit 1
 fi
 
+# A committed conflict marker means a bad merge shipped; it is cheap to catch here
+# and it broke a release once (README.md).
+markers=$(git grep -nE '^(<<<<<<< |>>>>>>> |=======$)' -- '*.md' '*.rs' '*.mb' '*.json' '*.sh' '*.yml' 2>/dev/null || true)
+if [ -n "$markers" ]; then
+    echo "FAIL conflict markers committed:" >&2
+    echo "$markers" >&2
+    exit 1
+fi
+
 python3 - "$bin" <<'PY'
 import difflib
 import json
