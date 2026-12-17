@@ -262,12 +262,20 @@ vectors and self-tests. With `decode_strict` all five torsion tests pass,
 aborts and 0 skipped, exits 0, and the record prints `tier_a=complete
 tier_b=incomplete`.
 
-The generated suites fit the interpreter's defaults (the heaviest is 7.45M fuel
-and 53 MiB of charged allocation against the default 10M / 64 MiB), but the
-runner raises the budget to `--fuel 2000000000 --mem 268435456` anyway, so a
-suite that does more than one point operation per test, or a signature suite
-built on these libraries, does not hit a limit for the wrong reason. Override
-with `LANG_LIBS_FUEL`, `LANG_LIBS_MEM` and `LANG_LIBS_PUBLIC_MEM`.
+The four default generated vector suites fit the interpreter's defaults: their
+heaviest vector tests are 7.45M fuel (`secp256k1_arith#87`) and 53.0 MiB of
+charged allocation (`hashes#207`) against the default 10M / 64 MiB. The tier A
+law suites do not fit those defaults: their per-test maxima are 19,018,252 fuel
+(`tier_a_secp_scalar_composition#0`) and 101,253,888 B of charged allocation,
+96.6 MiB (`tier_a_hash_determinism#7`; tests `#3`..`#7` exceed 64 MiB, and the
+composed scalar-law tests, `tier_a_ed_torsion_cofactor#4`, and hash `#6`/`#7`
+exceed 10M fuel). Running a tier
+A suite directly under the interpreter defaults hits `OutOfGas` or
+`MemoryLimit`. The runner therefore raises the budget to `--fuel 2000000000
+--mem 268435456` for all generated suites, including `--tier-a`, so a suite
+that does several point operations per test, or a signature suite built on
+these libraries, does not hit a limit for the wrong reason. Override with
+`LANG_LIBS_FUEL`, `LANG_LIBS_MEM` and `LANG_LIBS_PUBLIC_MEM`.
 
 ## What is not here
 
