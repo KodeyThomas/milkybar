@@ -42,4 +42,4 @@ Open the printed local URL and check:
 - `/` shows syntax-highlighted `milkybar` code blocks using the custom TextMate grammar.
 - `/examples/` pages show captured outputs; the root `scripts/check-docs.sh` verifies complete protocol blocks and captured outputs against the real `milkybar` binary.
 
-If you prefer to configure the project manually instead of relying on `vercel.json`, the same three values are: Root Directory `docs`, Build Command `npm run build`, Output Directory `.vitepress/dist`; leave Install Command as `npm ci` (or `npm install`) and Framework Preset as VitePress.
+If you prefer to configure the project manually instead of relying on `vercel.json`, the same values are: Root Directory `docs`, Build Command `npm run build`, Output Directory `.vitepress/dist`, Clean URLs **on**; leave Install Command as `npm ci` (or `npm install`) and Framework Preset as VitePress. Clean URLs is not optional: the build emits extension-less links, so a project without it serves a 404 for every page except the root.
