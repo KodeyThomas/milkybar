@@ -459,11 +459,12 @@ fn eres_bad() -> ERes {
     return ERes { ok: false, p: identity() };
 }
 
-// RFC 8032 section 5.1.3 decoding with strict rules: exactly 32 bytes; y (bit
-// 255 cleared) must be < p; the recovered x must satisfy the curve equation;
-// re-encoding the result must reproduce the input bytes (this is what rejects
-// the sign bit set on x = 0). Small-order points are accepted; torsion policy
-// belongs to signature verification.
+// RFC 8032 section 5.1.3 arithmetic decoding with canonical-only rules:
+// exactly 32 bytes; y (bit 255 cleared) must be < p; the recovered x must
+// satisfy the curve equation; re-encoding the result must reproduce the input
+// bytes (this is what rejects the sign bit set on x = 0). Small-order and
+// mixed-order canonical points are accepted here; consumers that require
+// prime-order subgroup membership use `decode_strict` below.
 fn decode(b: bytes) -> ERes {
     if len(b) != 32u64 {
         return eres_bad();
@@ -508,6 +509,26 @@ fn decode(b: bytes) -> ERes {
         }
     }
     return ERes { ok: true, p: EPoint { x: x, y: y, z: 1u256, t: fe_mul(x, y) } };
+}
+
+// Strict decode for prime-order-subgroup consumers (design/conformance-tiers.md
+// Section 2 A.1.3): canonical RFC 8032 decode plus rejection of the identity
+// and of any point outside the prime-order subgroup <B>. The curve group order
+// is 8*L with gcd(L, 8) = 1, so [L]P is the identity exactly when P has no
+// torsion component; rejecting the identity as well leaves order L. The
+// arithmetic `decode` above remains the full-curve entry used by the vectors.
+fn decode_strict(b: bytes) -> ERes {
+    let d = decode(b);
+    if d.ok == false {
+        return eres_bad();
+    }
+    if epoint_eq(d.p, identity()) {
+        return eres_bad();
+    }
+    if epoint_eq(emul(L, d.p), identity()) == false {
+        return eres_bad();
+    }
+    return d;
 }
 
 // k * p with the declared-rejection rules of the conformance interface: the
@@ -674,6 +695,29 @@ test "decode rejects non-canonical and malformed input" {
     assert(decode(b"\xec\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff").ok == false);
     // y = p with the sign bit set is non-canonical too.
     assert(decode(b"\xed\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff").ok == false);
+}
+
+test "decode_strict accepts prime-order points and rejects the identity" {
+    let benc = b"\x58\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66\x66";
+    let db = decode_strict(benc);
+    assert(db.ok);
+    assert(epoint_eq(db.p, B));
+    let idenc = b"\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    assert(decode(idenc).ok);
+    assert(decode_strict(idenc).ok == false);
+    assert(decode_strict(b"").ok == false);
+}
+
+test "decode_strict rejects an order-2 point" {
+    let t2 = b"\xec\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x7f";
+    assert(decode(t2).ok);
+    assert(decode_strict(t2).ok == false);
+}
+
+test "decode_strict rejects an order-4 point" {
+    let t4 = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x80";
+    assert(decode(t4).ok);
+    assert(decode_strict(t4).ok == false);
 }
 
 // ---- differential tests: Montgomery multiplication against double-and-add ------

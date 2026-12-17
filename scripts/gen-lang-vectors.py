@@ -21,6 +21,15 @@ Each public source file is verified against conformance/vectors/MANIFEST.sha256
 before it is parsed; the vectors themselves are never copied into this
 repository.
 
+With `--tier-a` (or `--suite tier_a_...`) it also generates the tier A law
+suites from design/conformance-tiers.md Section 2: hash determinism, group
+commutativity and associativity, scalar composition a(bP) = (ab)P for both
+curves, (a+b)B for Ed25519, and the Ed25519 torsion/cofactor checks. Their
+expected values come from the independent Python oracles in this file (hashlib,
+pure-Python Keccak-f[1600], secp256k1 and Ed25519 arithmetic), sampled from the
+fixed seed string TIER_A_SEED; the library sources are not used to compute an
+expected value.
+
 The generator writes one `.mb` file per suite into the output directory
 (default target/lang-vectors/). Each file is the library source
 (lib/lang/keccak.mb, lib/lang/secp256k1.mb or lib/lang/ed25519.mb) verbatim,
@@ -33,7 +42,7 @@ hex, a hash mismatch against the manifest, or a vector file whose data-line or
 record count differs from the pinned count.
 
 Usage:
-    scripts/gen-lang-vectors.py [--out DIR] [--suite NAME]... [--public] [--tamper SUITE#INDEX]
+    scripts/gen-lang-vectors.py [--out DIR] [--suite NAME]... [--public] [--tier-a] [--tamper SUITE#INDEX]
 
 `--tamper keccak_f#3` flips one bit of the expected value of that vector in
 the generated file. It exists to show the harness is not vacuous: the
@@ -44,6 +53,7 @@ Python 3, standard library only.
 
 import argparse
 import hashlib
+import math
 import os
 import sys
 
@@ -334,6 +344,594 @@ def curve_compare(curve, var, expr, expected):
                 "assert(enc_eq(encode(%s, false), %s));" % (var, bytes_lit(expected, "    "))]
     return ["let %s = %s;" % (var, expr),
             "assert(eq32(encode(%s), %s));" % (var, bytes_lit(expected, "    "))]
+
+
+
+# ============================================================ tier A law suites
+#
+# Every expected value below is computed by the independent Python oracle in
+# this file (hashlib for SHA3-256/SHAKE256, a pure-Python Keccak-f[1600] for
+# Keccak-256 and the permutation, and pure-Python secp256k1/Ed25519 arithmetic),
+# not by lib/lang/*.mb. The sampled inputs come from the fixed seed string
+# TIER_A_SEED. Suites are generated only with `--tier-a` (or `--suite NAME`).
+
+TIER_A_SEED = "milkybar-tier-a-laws-v1"
+TIER_A_ED_ID_ENC = b"\x01" + b"\x00" * 31
+
+_KECCAK_RC = [
+    0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
+    0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+    0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
+    0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
+    0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
+    0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+]
+_KECCAK_ROT = {
+    (0, 0): 0, (1, 0): 1, (2, 0): 62, (3, 0): 28, (4, 0): 27,
+    (0, 1): 36, (1, 1): 44, (2, 1): 6, (3, 1): 55, (4, 1): 20,
+    (0, 2): 3, (1, 2): 10, (2, 2): 43, (3, 2): 25, (4, 2): 39,
+    (0, 3): 41, (1, 3): 45, (2, 3): 15, (3, 3): 21, (4, 3): 8,
+    (0, 4): 18, (1, 4): 2, (2, 4): 61, (3, 4): 56, (4, 4): 14,
+}
+_U64_MASK = (1 << 64) - 1
+
+
+def _rot64(v, n):
+    if n == 0:
+        return v
+    return ((v << n) | (v >> (64 - n))) & _U64_MASK
+
+
+def keccak_f_lanes(state):
+    """Keccak-f[1600] on 25 u64 lanes, lane index i = x + 5*y."""
+    s = list(state)
+    for rnd in range(24):
+        c = [s[x] ^ s[x + 5] ^ s[x + 10] ^ s[x + 15] ^ s[x + 20] for x in range(5)]
+        d = [c[(x - 1) % 5] ^ _rot64(c[(x + 1) % 5], 1) for x in range(5)]
+        for x in range(5):
+            for y in range(5):
+                s[x + 5 * y] ^= d[x]
+        b = [0] * 25
+        for x in range(5):
+            for y in range(5):
+                nx, ny = y, (2 * x + 3 * y) % 5
+                b[nx + 5 * ny] = _rot64(s[x + 5 * y], _KECCAK_ROT[(x, y)])
+        for x in range(5):
+            for y in range(5):
+                s[x + 5 * y] = b[x + 5 * y] ^ (((~b[(x + 1) % 5 + 5 * y]) & _U64_MASK)
+                                               & b[(x + 2) % 5 + 5 * y])
+        s[0] ^= _KECCAK_RC[rnd]
+    return s
+
+
+def keccak_f_bytes(data):
+    """Apply Keccak-f[1600] to a 200-byte little-endian state."""
+    if len(data) != 200:
+        raise GenError("keccak_f_bytes needs 200 bytes")
+    lanes = [int.from_bytes(data[8 * i:8 * i + 8], "little") for i in range(25)]
+    out = keccak_f_lanes(lanes)
+    return b"".join(lane.to_bytes(8, "little") for lane in out)
+
+
+def keccak_sponge(msg, suffix, out_len):
+    """FIPS 202 sponge with rate 136 bytes and the given domain suffix."""
+    rate = 136
+    padded = bytearray(msg)
+    padded.append(suffix)
+    while len(padded) % rate != 0:
+        padded.append(0)
+    padded[-1] |= 0x80
+    state = [0] * 25
+    for off in range(0, len(padded), rate):
+        block = padded[off:off + rate]
+        for i in range(rate // 8):
+            state[i] ^= int.from_bytes(block[8 * i:8 * i + 8], "little")
+        state = keccak_f_lanes(state)
+    out = b""
+    while len(out) < out_len:
+        out += b"".join(state[i].to_bytes(8, "little") for i in range(rate // 8))
+        if len(out) < out_len:
+            state = keccak_f_lanes(state)
+    return out[:out_len]
+
+
+def seeded_bytes(label, n):
+    """Deterministic bytes from the fixed tier A seed (SHA-256 counter mode)."""
+    out = b""
+    counter = 0
+    while len(out) < n:
+        msg = "%s|%s|%d" % (TIER_A_SEED, label, counter)
+        out += hashlib.sha256(msg.encode("utf-8")).digest()
+        counter += 1
+    return out[:n]
+
+
+def seeded_scalar(label, modulus):
+    """Deterministic nonzero scalar in [1, modulus - 1]."""
+    raw = seeded_bytes(label, 64)
+    return int.from_bytes(raw, "big") % (modulus - 1) + 1
+
+
+# ---- secp256k1 reference arithmetic (affine, Python big integers) ----
+
+SECP_P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+SECP_GX = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798
+SECP_GY = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8
+SECP_G = (SECP_GX, SECP_GY)
+
+
+def secp_add(p, q):
+    if p is None:
+        return q
+    if q is None:
+        return p
+    x1, y1 = p
+    x2, y2 = q
+    if x1 == x2:
+        if (y1 + y2) % SECP_P == 0:
+            return None
+        lam = (3 * x1 * x1) * pow(2 * y1, SECP_P - 2, SECP_P) % SECP_P
+    else:
+        lam = (y2 - y1) * pow((x2 - x1) % SECP_P, SECP_P - 2, SECP_P) % SECP_P
+    x3 = (lam * lam - x1 - x2) % SECP_P
+    y3 = (lam * (x1 - x3) - y1) % SECP_P
+    return (x3, y3)
+
+
+def secp_mul(k, p=SECP_G):
+    r = None
+    a = p
+    while k:
+        if k & 1:
+            r = secp_add(r, a)
+        a = secp_add(a, a)
+        k >>= 1
+    return r
+
+
+def secp_enc(p):
+    if p is None:
+        return b"\x00"
+    return b"\x04" + p[0].to_bytes(32, "big") + p[1].to_bytes(32, "big")
+
+
+# ---- Ed25519 reference arithmetic (affine twisted Edwards, a = -1) ----
+
+ED_P = 2**255 - 19
+ED_L = 2**252 + 27742317777372353535851937790883648493
+ED_D = (-121665 * pow(121666, ED_P - 2, ED_P)) % ED_P
+ED_BX = 0x216936D3CD6E53FEC0A4E231FDD6DC5C692CC7609525A7B2C9562D608F25D51A
+ED_BY = 0x6666666666666666666666666666666666666666666666666666666666666658
+ED_B = (ED_BX, ED_BY)
+ED_ID = (0, 1)
+
+
+def ed_add(p, q):
+    x1, y1 = p
+    x2, y2 = q
+    den1 = (1 + ED_D * x1 * x2 * y1 * y2) % ED_P
+    den2 = (1 - ED_D * x1 * x2 * y1 * y2) % ED_P
+    x3 = (x1 * y2 + x2 * y1) * pow(den1, ED_P - 2, ED_P) % ED_P
+    y3 = (y1 * y2 + x1 * x2) * pow(den2, ED_P - 2, ED_P) % ED_P
+    return (x3, y3)
+
+
+def ed_mul(k, p=ED_B):
+    r = ED_ID
+    a = p
+    while k:
+        if k & 1:
+            r = ed_add(r, a)
+        a = ed_add(a, a)
+        k >>= 1
+    return r
+
+
+def ed_enc(p):
+    x, y = p
+    b = bytearray(y.to_bytes(32, "little"))
+    b[31] |= (x & 1) << 7
+    return bytes(b)
+
+
+def _ed_sqrt(a):
+    a %= ED_P
+    if a == 0:
+        return 0
+    x = pow(a, (ED_P + 3) // 8, ED_P)
+    if x * x % ED_P != a:
+        x = x * pow(2, (ED_P - 1) // 4, ED_P) % ED_P
+    if x * x % ED_P != a:
+        raise GenError("tier-a oracle: no square root")
+    return x
+
+
+def ed_torsion_points():
+    """Return (T2 order 2, T4 order 4, T8 order 8) pure torsion points."""
+    t8 = None
+    for xv in range(1, 300):
+        num = (1 + xv * xv) % ED_P
+        den = (1 - ED_D * xv * xv) % ED_P
+        y2 = num * pow(den, ED_P - 2, ED_P) % ED_P
+        try:
+            yv = _ed_sqrt(y2)
+        except GenError:
+            continue
+        cand = (xv, yv)
+        if (-xv * xv + yv * yv - 1 - ED_D * xv * xv * yv * yv) % ED_P != 0:
+            continue
+        t = ed_mul(ED_L, cand)
+        if t != ED_ID and ed_mul(4, t) != ED_ID:
+            t8 = t
+            break
+    if t8 is None:
+        raise GenError("tier-a oracle: no order-8 torsion point found")
+    t4 = ed_mul(2, t8)
+    t2 = ed_mul(4, t8)
+    if ed_mul(2, t2) != ED_ID or ed_mul(4, t4) != ED_ID or ed_mul(4, t8) == ED_ID:
+        raise GenError("tier-a oracle: torsion orders wrong")
+    return t2, t4, t8
+
+
+def tier_a_selfcheck():
+    """Fail generation if the independent Python oracles are inconsistent."""
+    keccak_empty = bytes([197, 210, 70, 1, 134, 247, 35, 60, 146, 126, 125, 178, 220,
+                          199, 3, 192, 229, 0, 182, 83, 202, 130, 39, 59, 123, 250,
+                          216, 4, 93, 133, 164, 112])
+    if keccak_sponge(b"", 0x01, 32) != keccak_empty:
+        raise GenError("tier-a oracle: keccak_256 empty mismatch")
+    if keccak_sponge(b"", 0x06, 32) != hashlib.sha3_256(b"").digest():
+        raise GenError("tier-a oracle: sha3_256 sponge mismatch")
+    if keccak_sponge(b"", 0x1F, 32) != hashlib.shake_256(b"").digest(32):
+        raise GenError("tier-a oracle: shake256 sponge mismatch")
+    if secp_mul(SECP_N) is not None or secp_mul(SECP_N - 1) != (SECP_GX, (SECP_P - SECP_GY) % SECP_P):
+        raise GenError("tier-a oracle: secp256k1 order mismatch")
+    if ed_enc(ED_B).hex() != "58" + "66" * 31 or ed_mul(ED_L) != ED_ID:
+        raise GenError("tier-a oracle: ed25519 base point/order mismatch")
+    t2, t4, t8 = ed_torsion_points()
+    if ed_enc(t2).hex() != "ec" + "ff" * 30 + "7f" or ed_enc(t4).hex() != "00" * 31 + "80":
+        raise GenError("tier-a oracle: torsion encodings mismatch known values")
+    if math.gcd(ED_L, 8) != 1:
+        raise GenError("tier-a oracle: gcd(L, 8) != 1")
+    if not t8:
+        raise GenError("tier-a oracle: empty torsion point")
+
+
+def tier_a_hash_tests(tamper):
+    tests = []
+    lengths = [0, 1, 135, 136, 137, 271, 272, 273]
+    for idx, n in enumerate(lengths):
+        msg = seeded_bytes("hash-msg-%d" % n, n)
+        sha = hashlib.sha3_256(msg).digest()
+        kec = keccak_sponge(msg, 0x01, 32)
+        shk = hashlib.shake_256(msg).digest(32)
+        tp = tamper == idx
+        want_sha = flip(sha) if tp else sha
+        want_kec = flip(kec) if tp else kec
+        want_shk = flip(shk) if tp else shk
+        body = [
+            "let m = %s;" % bytes_lit(msg),
+            "let a1 = sha3_256(m);",
+            "let a2 = sha3_256(m);",
+            "assert(eq32(a1, %s));" % bytes_lit(want_sha),
+            "assert(eq32(a2, %s));" % bytes_lit(want_sha),
+            "assert(eq32(a1, %s) == false);" % bytes_lit(kec),
+            "let k1 = keccak_256(m);",
+            "let k2 = keccak_256(m);",
+            "assert(eq32(k1, %s));" % bytes_lit(want_kec),
+            "assert(eq32(k2, %s));" % bytes_lit(want_kec),
+            "let s1 = shake256(m, 32u64);",
+            "let s2 = shake256(m, 32u64);",
+            "assert(eq_prefix512(s1, 32u64, %s));" % bytes_lit(want_shk),
+            "assert(eq_prefix512(s2, 32u64, %s));" % bytes_lit(want_shk),
+            "assert(eq_prefix512(s1, 32u64, %s) == false);" % bytes_lit(sha),
+        ]
+        tests.append(("sha3_256/keccak_256/shake256 len=%d repeated" % n, body))
+    states = [
+        ("all-zero", bytes(200)),
+        ("all-one", b"\xff" * 200),
+        ("structured", bytes((i * 13 + 7) & 0xFF for i in range(200))),
+        ("seeded-nonzero", seeded_bytes("perm-state", 200)),
+    ]
+    base = len(lengths)
+    for j, (label, st) in enumerate(states):
+        if label == "seeded-nonzero" and not any(st):
+            raise GenError("tier-a oracle: seeded permutation state is all zero")
+        expected = keccak_f_bytes(st)
+        want = flip(expected) if tamper == base + j else expected
+        body = [
+            "let st = load_state(%s);" % bytes_lit(st),
+            "let o1 = store_state(keccak_f(st));",
+            "let o2 = store_state(keccak_f(st));",
+            "assert(eq200(o1, %s));" % bytes_lit(want),
+            "assert(eq200(o2, %s));" % bytes_lit(want),
+        ]
+        tests.append(("keccak_f %s repeated" % label, body))
+    return tests
+
+
+def tier_a_secp_commutativity_tests(tamper):
+    tests = []
+    for i in range(2):
+        a = seeded_scalar("secp-comm-a-%d" % i, SECP_N)
+        b = seeded_scalar("secp-comm-b-%d" % i, SECP_N)
+        p = secp_mul(a)
+        q = secp_mul(b)
+        r = secp_add(p, q)
+        want = flip(secp_enc(r)) if tamper == i else secp_enc(r)
+        body = [
+            "let pa = decode(%s);" % bytes_lit(secp_enc(p)),
+            "assert(pa.ok);",
+            "let pb = decode(%s);" % bytes_lit(secp_enc(q)),
+            "assert(pb.ok);",
+            "let r1 = padd(pa.p, pb.p);",
+            "let r2 = padd(pb.p, pa.p);",
+            "assert(enc_eq(encode(r1, false), %s));" % bytes_lit(want),
+            "assert(enc_eq(encode(r2, false), %s));" % bytes_lit(want),
+        ]
+        tests.append(("sample %d: P=[a]G Q=[b]G padd(P,Q)=padd(Q,P)" % i, body))
+    return tests
+
+
+def tier_a_secp_associativity_tests(tamper):
+    tests = []
+    for i in range(2):
+        a = seeded_scalar("secp-assoc-a-%d" % i, SECP_N)
+        b = seeded_scalar("secp-assoc-b-%d" % i, SECP_N)
+        c = seeded_scalar("secp-assoc-c-%d" % i, SECP_N)
+        p, q, r = secp_mul(a), secp_mul(b), secp_mul(c)
+        want_pt = secp_add(secp_add(p, q), r)
+        want = flip(secp_enc(want_pt)) if tamper == i else secp_enc(want_pt)
+        body = [
+            "let pa = decode(%s);" % bytes_lit(secp_enc(p)),
+            "assert(pa.ok);",
+            "let pb = decode(%s);" % bytes_lit(secp_enc(q)),
+            "assert(pb.ok);",
+            "let pc = decode(%s);" % bytes_lit(secp_enc(r)),
+            "assert(pc.ok);",
+            "let left = padd(padd(pa.p, pb.p), pc.p);",
+            "let right = padd(pa.p, padd(pb.p, pc.p));",
+            "assert(enc_eq(encode(left, false), %s));" % bytes_lit(want),
+            "assert(enc_eq(encode(right, false), %s));" % bytes_lit(want),
+        ]
+        tests.append(("sample %d: padd(padd(P,Q),R)=padd(P,padd(Q,R))" % i, body))
+    return tests
+
+
+def tier_a_secp_scalar_composition_tests(tamper):
+    a = seeded_scalar("secp-comp-a", SECP_N)
+    b = seeded_scalar("secp-comp-b", SECP_N)
+    ab = (a * b) % SECP_N
+    k = seeded_scalar("secp-comp-point", SECP_N)
+    p = secp_mul(k)
+    expected = secp_enc(secp_mul(ab, p))
+    want = flip(expected) if tamper == 0 else expected
+    body = [
+        "let p = decode(%s);" % bytes_lit(secp_enc(p)),
+        "assert(p.ok);",
+        "let bp = pmul(%s, p.p);" % u256_lit(b),
+        "let abp = pmul(%s, bp);" % u256_lit(a),
+        "let s = smul(%s, %s);" % (u256_lit(a), u256_lit(b)),
+        "assert(s.ok);",
+        "assert(s.v == %s);" % u256_lit(ab),
+        "assert(enc_eq(encode(abp, false), %s));" % bytes_lit(want),
+        "let abP = pmul(s.v, p.p);",
+        "assert(enc_eq(encode(abP, false), %s));" % bytes_lit(want),
+    ]
+    return [("sample 0: a(bP)=(ab)P", body)]
+
+
+def tier_a_ed_commutativity_tests(tamper):
+    tests = []
+    for i in range(2):
+        a = seeded_scalar("ed-comm-a-%d" % i, ED_L)
+        b = seeded_scalar("ed-comm-b-%d" % i, ED_L)
+        p = ed_mul(a, ED_B)
+        q = ed_mul(b, ED_B)
+        r = ed_add(p, q)
+        want = flip(ed_enc(r)) if tamper == i else ed_enc(r)
+        body = [
+            "let pa = decode(%s);" % bytes_lit(ed_enc(p)),
+            "assert(pa.ok);",
+            "let pb = decode(%s);" % bytes_lit(ed_enc(q)),
+            "assert(pb.ok);",
+            "let r1 = eadd(pa.p, pb.p);",
+            "let r2 = eadd(pb.p, pa.p);",
+            "assert(eq32(encode(r1), %s));" % bytes_lit(want),
+            "assert(eq32(encode(r2), %s));" % bytes_lit(want),
+        ]
+        tests.append(("sample %d: P=[a]B Q=[b]B eadd(P,Q)=eadd(Q,P)" % i, body))
+    return tests
+
+
+def tier_a_ed_associativity_tests(tamper):
+    tests = []
+    for i in range(2):
+        a = seeded_scalar("ed-assoc-a-%d" % i, ED_L)
+        b = seeded_scalar("ed-assoc-b-%d" % i, ED_L)
+        c = seeded_scalar("ed-assoc-c-%d" % i, ED_L)
+        p, q, r = ed_mul(a, ED_B), ed_mul(b, ED_B), ed_mul(c, ED_B)
+        want_pt = ed_add(ed_add(p, q), r)
+        want = flip(ed_enc(want_pt)) if tamper == i else ed_enc(want_pt)
+        body = [
+            "let pa = decode(%s);" % bytes_lit(ed_enc(p)),
+            "assert(pa.ok);",
+            "let pb = decode(%s);" % bytes_lit(ed_enc(q)),
+            "assert(pb.ok);",
+            "let pc = decode(%s);" % bytes_lit(ed_enc(r)),
+            "assert(pc.ok);",
+            "let left = eadd(eadd(pa.p, pb.p), pc.p);",
+            "let right = eadd(pa.p, eadd(pb.p, pc.p));",
+            "assert(eq32(encode(left), %s));" % bytes_lit(want),
+            "assert(eq32(encode(right), %s));" % bytes_lit(want),
+        ]
+        tests.append(("sample %d: eadd(eadd(P,Q),R)=eadd(P,eadd(Q,R))" % i, body))
+    return tests
+
+
+def tier_a_ed_scalar_composition_tests(tamper):
+    a = seeded_scalar("ed-comp-a", ED_L)
+    b = seeded_scalar("ed-comp-b", ED_L)
+    ab = (a * b) % ED_L
+    k = seeded_scalar("ed-comp-point", ED_L)
+    p = ed_mul(k, ED_B)
+    expected = ed_enc(ed_mul(ab, p))
+    want = flip(expected) if tamper == 0 else expected
+    body = [
+        "let p = decode(%s);" % bytes_lit(ed_enc(p)),
+        "assert(p.ok);",
+        "let bp = emul(%s, p.p);" % u256_lit(b),
+        "let abp = emul(%s, bp);" % u256_lit(a),
+        "let s = smul(%s, %s);" % (u256_lit(a), u256_lit(b)),
+        "assert(s.ok);",
+        "assert(s.v == %s);" % u256_lit(ab),
+        "assert(eq32(encode(abp), %s));" % bytes_lit(want),
+        "let abP = emul(s.v, p.p);",
+        "assert(eq32(encode(abP), %s));" % bytes_lit(want),
+    ]
+    return [("sample 0: a(bP)=(ab)P", body)]
+
+
+def tier_a_ed_scalar_add_tests(tamper):
+    tests = []
+    cases = [
+        ("sample 0", seeded_scalar("ed-add-a-0", ED_L), seeded_scalar("ed-add-b-0", ED_L)),
+        ("sample 1 wrap", seeded_scalar("ed-add-a-1", ED_L), ED_L - 1),
+    ]
+    for i, (label, a, b) in enumerate(cases):
+        total = (a + b) % ED_L
+        if total == 0:
+            raise GenError("tier-a oracle: (a+b)B sample has zero scalar")
+        expected = ed_enc(ed_mul(total, ED_B))
+        want = flip(expected) if tamper == i else expected
+        body = [
+            "let s = sadd(%s, %s);" % (u256_lit(a), u256_lit(b)),
+            "assert(s.ok);",
+            "assert(s.v == %s);" % u256_lit(total),
+            "let left = eadd(emul(%s, B), emul(%s, B));" % (u256_lit(a), u256_lit(b)),
+            "let right = emul(s.v, B);",
+            "assert(eq32(encode(left), %s));" % bytes_lit(want),
+            "assert(eq32(encode(right), %s));" % bytes_lit(want),
+        ]
+        tests.append(("%s: (a+b)B=aB+bB" % label, body))
+    return tests
+
+
+def tier_a_ed_torsion_tests(tamper):
+    t2, t4, t8 = ed_torsion_points()
+    tests = []
+    # Subgroup/torsion criterion (conformance-tiers.md Section 2 A.1.3 and
+    # North Star Section 2.1): with cofactor h = 8, strict canonical decode
+    # (`decode_strict` in ed25519.mb) must reject pure torsion candidates whose
+    # order divides h and mixed P+T candidates. The arithmetic `decode` keeps
+    # accepting full-curve canonical points for the existing vector suite.
+    for idx, (label, tpt) in enumerate([
+        ("order-2", t2), ("order-4", t4), ("order-8", t8),
+    ]):
+        if tamper == idx:
+            raise GenError("--tamper needs a non-rejection vector")
+        enc = ed_enc(tpt)
+        body = [
+            "let d = decode_strict(%s);" % bytes_lit(enc),
+            "assert(d.ok == false);",
+        ]
+        tests.append(("pure torsion %s rejected by decode_strict" % label, body))
+
+    # Mixed point P+T with P in the prime-order subgroup.
+    if tamper == 3:
+        raise GenError("--tamper needs a non-rejection vector")
+    k2 = seeded_scalar("ed-torsion-mixed-k", ED_L)
+    p2 = ed_mul(k2, ED_B)
+    mixed = ed_add(p2, t8)
+    if mixed[0] == 0:
+        k2 = (k2 % (ED_L - 1)) + 1
+        p2 = ed_mul(k2, ED_B)
+        mixed = ed_add(p2, t8)
+    enc_m = ed_enc(mixed)
+    body = [
+        "let d = decode_strict(%s);" % bytes_lit(enc_m),
+        "assert(d.ok == false);",
+    ]
+    tests.append(("mixed P+T rejected by decode_strict", body))
+
+    # Prime-order point: q*decode(b) == identity for an accepted decode.
+    # L & 7 == 5 is L mod 8, and gcd(8, 5) = 1, i.e. gcd(q, h) = 1 for h = 8;
+    # the generator also asserts math.gcd(L, 8) == 1 independently.
+    k = seeded_scalar("ed-torsion-prime-k", ED_L)
+    p = ed_mul(k, ED_B)
+    enc_p = ed_enc(p)
+    want_rt = flip(enc_p) if tamper == 4 else enc_p
+    body = [
+        "assert((L & 7u256) == 5u256);",
+        "let d = decode_strict(%s);" % bytes_lit(enc_p),
+        "assert(d.ok);",
+        "assert(eq32(encode(d.p), %s));" % bytes_lit(want_rt),
+        "let qP = emul(%s, d.p);" % u256_lit(ED_L),
+        "assert(eq32(encode(qP), %s));" % bytes_lit(TIER_A_ED_ID_ENC),
+    ]
+    tests.append(("gcd(q,h)=1 and prime-order decode_strict: q*decode(b)=identity", body))
+    return tests
+
+
+# name -> (library file, pinned test count, policy string, test builder)
+TIER_A_SUITES = {
+    "tier_a_hash_determinism": (
+        "keccak.mb", 12,
+        "repeated-calls-exact-expected;len=0,1,135,136,137,271,272,273;perm-edge-states",
+        tier_a_hash_tests,
+    ),
+    "tier_a_secp_commutativity": (
+        "secp256k1.mb", 2, "SEC1-canonical-strict-decode", tier_a_secp_commutativity_tests,
+    ),
+    "tier_a_secp_associativity": (
+        "secp256k1.mb", 2, "SEC1-canonical-strict-decode", tier_a_secp_associativity_tests,
+    ),
+    "tier_a_secp_scalar_composition": (
+        "secp256k1.mb", 1, "SEC1-canonical-strict-decode;canonical-scalar", tier_a_secp_scalar_composition_tests,
+    ),
+    "tier_a_ed_commutativity": (
+        "ed25519.mb", 2, "RFC8032-canonical-full-curve-decode", tier_a_ed_commutativity_tests,
+    ),
+    "tier_a_ed_associativity": (
+        "ed25519.mb", 2, "RFC8032-canonical-full-curve-decode", tier_a_ed_associativity_tests,
+    ),
+    "tier_a_ed_scalar_composition": (
+        "ed25519.mb", 1, "RFC8032-canonical-full-curve-decode;canonical-scalar", tier_a_ed_scalar_composition_tests,
+    ),
+    "tier_a_ed_scalar_add": (
+        "ed25519.mb", 2, "RFC8032-canonical-full-curve-decode;canonical-scalar", tier_a_ed_scalar_add_tests,
+    ),
+    "tier_a_ed_torsion_cofactor": (
+        "ed25519.mb", 5, "require-subgroup-rejection;gcd(q,h)=gcd(L,8)=1;h=8;q*decode=identity",
+        tier_a_ed_torsion_tests,
+    ),
+}
+
+
+def build_tier_a_suite(name, tamper_index):
+    lib_file, expected_count, policy, gen = TIER_A_SUITES[name]
+    if tamper_index is not None and not (0 <= tamper_index < expected_count):
+        raise GenError("--tamper index %d out of range for %s" % (tamper_index, name))
+    tier_a_selfcheck()
+    lib_path = os.path.join(LIB_DIR, lib_file)
+    if not os.path.isfile(lib_path):
+        raise GenError("missing library %s" % lib_path)
+    with open(lib_path, "r", encoding="utf-8") as fh:
+        lib_src = fh.read()
+    tests = gen(tamper_index)
+    if len(tests) != expected_count:
+        raise GenError("%s: built %d tests, expected %d" % (name, len(tests), expected_count))
+    out = [
+        lib_src.rstrip("\n") + "\n",
+        "// ===== tier-a law vectors: %s (independent Python oracle, seed %s) =====\n"
+        % (name, TIER_A_SEED),
+        "// policy: %s\n" % policy,
+    ]
+    for index, (desc, body) in enumerate(tests):
+        out.append(block("%s#%d" % (name, index),
+                         "tier-a law %s: %s" % (name, desc), body))
+    return "\n".join(out), len(tests)
 
 
 # ------------------------------------------------------ pinned public suites
@@ -650,10 +1248,13 @@ def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--out", default=os.path.join(ROOT, "target", "lang-vectors"),
                     help="output directory (default: target/lang-vectors)")
-    ap.add_argument("--suite", action="append", choices=sorted(set(SUITES) | set(PUBLIC_SUITES)),
+    all_names = set(SUITES) | set(PUBLIC_SUITES) | set(TIER_A_SUITES)
+    ap.add_argument("--suite", action="append", choices=sorted(all_names),
                     help="suite to generate (repeatable; default: the four generated suites)")
     ap.add_argument("--public", action="store_true",
                     help="also generate the pinned public hash suites")
+    ap.add_argument("--tier-a", action="store_true",
+                    help="also generate the tier A law suites (independent Python oracle)")
     ap.add_argument("--tamper", metavar="SUITE#INDEX",
                     help="flip one bit of the expected value of one vector (non-vacuity check)")
     args = ap.parse_args(argv)
@@ -666,13 +1267,17 @@ def main(argv):
         except ValueError:
             print("gen-lang-vectors: --tamper must look like SUITE#INDEX", file=sys.stderr)
             return 2
-        if tamper_suite not in SUITES and tamper_suite not in PUBLIC_SUITES:
+        if tamper_suite not in SUITES and tamper_suite not in PUBLIC_SUITES and tamper_suite not in TIER_A_SUITES:
             print("gen-lang-vectors: unknown suite %r in --tamper" % tamper_suite, file=sys.stderr)
             return 2
 
     suites = list(args.suite) if args.suite else list(SUITES)
     if args.public:
         for name in PUBLIC_SUITES:
+            if name not in suites:
+                suites.append(name)
+    if args.tier_a:
+        for name in TIER_A_SUITES:
             if name not in suites:
                 suites.append(name)
     if tamper_suite is not None and tamper_suite not in suites:
@@ -684,6 +1289,9 @@ def main(argv):
             if name in PUBLIC_SUITES:
                 text, count = build_public_suite(name, tamper_index if name == tamper_suite else None)
                 source = " source=conformance/vectors/%s" % PUBLIC_SUITES[name][0]
+            elif name in TIER_A_SUITES:
+                text, count = build_tier_a_suite(name, tamper_index if name == tamper_suite else None)
+                source = " oracle=python-independent seed=%s" % TIER_A_SEED
             else:
                 text, count = build_suite(name, tamper_index if name == tamper_suite else None)
                 source = ""

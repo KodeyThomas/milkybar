@@ -4,15 +4,27 @@ Real library code in the implementation subset (`design/lang-subset.md`,
 `lang-subset-1`), built on the two programs in `examples/lang/`. The original
 three libraries are checked by `scripts/check-lang-libs.sh` against the
 generated conformance vectors under `conformance/vectors/generated/`; with
-`--public`, Keccak is also checked against the pinned public hash vectors.
-The signature libraries added on top (`sha256.mb`, `sha512.mb`,
-`ecdsa_secp256k1.mb`, `bip340.mb`, `ed25519_sig.mb`) are checked by
-`scripts/check-lang-signatures.py` against RFC 8032 section 7.1 and focused
+`--public`, Keccak is also checked against the pinned public hash vectors
+(NIST CAVP SHA3-256 and SHAKE256, the Keccak team `ShortMsgKAT_256`, and the
+XKCP Keccak-f[1600] examples). With `--tier-a`, the harness also runs the nine
+declared tier A law suites from `design/conformance-tiers.md` §2 (hash
+determinism, group commutativity and associativity, scalar composition
+`a(bP) = (ab)P` for both curves, `(a+b)B` for Ed25519, and Ed25519
+torsion/cofactor checks), with every expected value computed by an independent
+Python oracle from the fixed seed `milkybar-tier-a-laws-v1`. The curve and
+signature public suites, the signature generated suites, and signature tier A
+obligations are not run. The signature libraries added on top (`sha256.mb`,
+`sha512.mb`, `ecdsa_secp256k1.mb`, `bip340.mb`, `ed25519_sig.mb`) are checked
+by `scripts/check-lang-signatures.py` against RFC 8032 section 7.1 and focused
 subsets of the pinned Wycheproof, BIP-340 and generated signature vectors.
-Those runs are **partial coverage** of `design/conformance-tiers.md`: the full
-public suite and tier A law obligations are not run; what is covered is listed
-below and in `design/lang-library-costs.md` §2.1 (which records the earlier
-default run).
+Those runs are **partial coverage** of `design/conformance-tiers.md`; `tier_b`
+stays incomplete in all cases, and the signature runner does not execute tier A
+law obligations. `ed25519.mb` exposes both the arithmetic `decode` (full-curve
+canonical encodings, used by the existing vector suite) and `decode_strict`
+(identity, small-order and mixed-order encodings rejected per Section 2
+A.1.3); with `--tier-a` all nine base-library law obligations can pass and the
+record prints `tier_a=complete` while `tier_b` stays `incomplete`. What is and
+is not covered is listed below and in `design/lang-library-costs.md` §2.1.
 
 These files are libraries, not protocol files and not examples. The subset has
 no modules or imports, so a consumer includes library files verbatim at the
@@ -31,7 +43,7 @@ Ed25519:  ed25519.mb    sha512.mb  ed25519_sig.mb
 |---|---|
 | `keccak.mb` | Keccak-f[1600] on a flat `[u64; 25]` state, byte-level load/store, and the sponge: `sha3_256`, `keccak_256`, `shake256` |
 | `secp256k1.mb` | field and scalar arithmetic, affine and Jacobian group arithmetic, SEC1 encode/decode with canonical-only rules |
-| `ed25519.mb` | field and scalar arithmetic, extended-coordinate Edwards arithmetic, RFC 8032 encode/decode with the strict rules |
+| `ed25519.mb` | field and scalar arithmetic, extended-coordinate Edwards arithmetic, RFC 8032 encode/decode with the strict rules, plus `decode_strict` for prime-order subgroup consumers |
 | `sha256.mb` | streaming SHA-256 and HMAC-SHA-256 with a 32-byte key (`sha256_msg`, `sha256_hmac32_1/2/4`) |
 | `sha512.mb` | streaming SHA-512 (`sha512_msg`, state update/final) |
 | `ecdsa_secp256k1.mb` | ECDSA secp256k1/SHA-256: public key, deterministic RFC 6979 low-S signing, strict DER parsing, low/high-S verification |
@@ -40,11 +52,17 @@ Ed25519:  ed25519.mb    sha512.mb  ed25519_sig.mb
 
 Every file also has self-tests that run standalone (`milkybar lang run`), so
 `milkybar lang run lib/lang/sha256.mb` is a quick smoke test. The base curve
-self-tests fit the interpreter default budget; the signature self-tests need
-raised `--fuel`/`--mem` (an ECDSA verify is two scalar multiplications and a
-strict Ed25519 verify is four `emul` calls), which the signature runner sets.
-The base vector run is `scripts/check-lang-libs.sh` and the signature runner
-is `scripts/check-lang-signatures.py`; neither is a tier A+B gate.
+self-tests fit the interpreter default budget; the tier A law suites need a
+raised budget (the runner sets it, see below), and the signature self-tests
+need raised `--fuel`/`--mem` (an ECDSA verify is two scalar multiplications and
+a strict Ed25519 verify is four `emul` calls), which the signature runner sets.
+The base vector run is `scripts/check-lang-libs.sh` (with `--tier-a` for the
+nine law suites) and the signature runner is `scripts/check-lang-signatures.py`;
+neither is a tier A+B gate. With `--tier-a` the base harness record shows
+`tier_a=complete` only when every declared law obligation passes all
+materialized tests with 0 mismatches, 0 aborts and 0 skipped; `tier_b` stays
+incomplete.
+
 
 ## Interface
 
@@ -131,15 +149,25 @@ fn epoint_eq(a: EPoint, b: EPoint) -> bool
 fn from_le32(b: [u8; 32]) -> u256
 fn to_le32(v: u256) -> [u8; 32]
 fn encode(p: EPoint) -> [u8; 32]
-fn decode(b: bytes) -> ERes
+fn decode(b: bytes) -> ERes                   // canonical arithmetic decode; full-curve points accepted
+fn decode_strict(b: bytes) -> ERes            // canonical decode that rejects identity, torsion and mixed-order points
 fn emul_checked(k: u256, b: bytes) -> ERes    // canonical k < L and decodable b, else ok = false
 ```
 
-`decode` enforces the strict rules: exactly 32 bytes, `y < P` after clearing
-bit 255, a recovered `x` that satisfies the curve equation, and a re-encoding
-that reproduces the input (which rejects a set sign bit when `x = 0`).
-Small-order points are accepted by `decode`; the torsion policy is applied by
-`ed25519_sig.mb` verification.
+`decode` enforces the RFC 8032 canonical arithmetic rules: exactly 32 bytes,
+`y < P` after clearing bit 255, a recovered `x` that satisfies the curve
+equation, and a re-encoding that reproduces the input (which rejects a set
+sign bit when `x = 0`). Small-order and mixed-order canonical points are
+accepted by `decode`; the existing vector suite exercises that entry, and
+`ed25519_sig.mb` verification applies its own subgroup check.
+
+`decode_strict` applies `decode` and then rejects the identity and any point
+outside the prime-order subgroup `<B>`: the curve group order is `8*L` with
+`gcd(L, 8) = 1`, so `[L]P == identity` exactly when `P` has no torsion
+component, and rejecting the identity as well leaves order `L`. It is the
+entry for consumers that require prime-order canonical encodings per
+`design/conformance-tiers.md` §2 A.1.3 (public keys and verification); the
+tier A torsion/cofactor tests call `decode_strict`.
 
 ### sha256.mb / sha512.mb
 
@@ -224,14 +252,18 @@ verification: canonical 32-byte point encodings for the public key and `R`
 is `8L`, so small-order and mixed-order points are rejected), and the RFC 8032
 equation `S*B == R + k*A`.
 
+
 ## Conformance run
 
 ```sh
 scripts/check-lang-libs.sh                 # self-tests + four generated suites (~4 s)
 scripts/check-lang-libs.sh --public        # also every pinned public hash vector (~24 s)
-scripts/check-lang-libs.sh --public --negative  # also the harness negative control
+scripts/check-lang-libs.sh --tier-a        # also the nine declared tier A law suites (opt-in, ~9 s)
+scripts/check-lang-libs.sh --tier-a --negative  # tier A negative control (assertion mismatch)
+scripts/check-lang-libs.sh --public --negative  # public hash negative control
 scripts/gen-lang-vectors.py                # only regenerate target/lang-vectors/*.mb
 scripts/gen-lang-vectors.py --public       # also the public-suite files
+scripts/gen-lang-vectors.py --tier-a       # also the tier A law suites
 scripts/gen-lang-vectors.py --tamper secp256k1_arith#40   # non-vacuity check
 ```
 
@@ -244,11 +276,18 @@ asserts the library reports `ok == false`; a positive vector asserts both
 
 The runner prints per suite `vectors / passed / failed / aborted / checks /
 materialized / asserts / sha256 / policy / fuel`, a final record line with the
-manifest hash, a library content hash and an explicit `coverage=partial
-tier_a=incomplete tier_b=incomplete` label, and the list of suites and
-obligations it did not run. `LANG_LIBS_TAMPER=<suite>#<index>` flips one
-expected value and the run must fail; that is how the harness is shown not to
-be vacuous.
+manifest hash, a library content hash, explicit `coverage=partial`,
+`tier_a=<complete|incomplete>` and `tier_b=incomplete` labels, tier A counts
+(declared / executed / skipped / aborted / mismatched / obligations / seed),
+and the list of suites and obligations it did not run. Without `--tier-a`
+every tier A law suite prints `status=skipped reason=not-requested` with its
+full declared count and the record carries `tier_a=incomplete
+tier_a_status=skipped`. With `--tier-a` the record shows `tier_a=complete`
+only when all nine declared obligations executed every materialized test with
+0 mismatches, 0 aborts and 0 skipped; otherwise `tier_a=incomplete` and
+`tier_a_status=failed`. `tier_b` stays `incomplete` in every case.
+`LANG_LIBS_TAMPER=<suite>#<index>` flips one expected value and the run must
+fail; that is how the harness is shown not to be vacuous.
 
 ### Pinned public hash suites
 
@@ -273,9 +312,10 @@ short of the declared vectors fails even if every executed block passed.
 Without `--public` every public suite prints `status=skipped
 reason=not-requested` with its full declared count, and the record line carries
 `public_hash_vectors=skipped`. A complete `--public` run records
-`public_hash_vectors=complete` and `public_vectors=2114`; `tier_b` stays
-`incomplete` because the curve and signature suites are not run, and `tier_a`
-stays `incomplete` because the hash determinism law is not run.
+`public_hash_vectors=complete` and `public_vectors=2114`. `tier_b` stays
+`incomplete` because the curve and signature public suites are not run;
+`tier_a` is reported separately from the tier A law suites below and is not
+affected by `--public`.
 
 The charged-allocation budget for these suites is 2 GiB
 (`LANG_LIBS_PUBLIC_MEM`): the charged footprint grows quadratically with
@@ -283,21 +323,69 @@ message size, and the largest NIST long message (13,836 bytes) charges 755 MB
 while peak resident memory stays near 22 MiB. The byte counts are model
 accounting, not host allocation.
 
-`--negative` generates one public suite with `--tamper <suite>#<index>`
-(default `sha3_256_short#0`) and requires exactly that vector to be reported
-as an assertion mismatch, every other declared vector to pass, no trap or
-resource abort anywhere in the suite, and a non-zero exit. It prints
+`--negative` generates one suite with `--tamper <suite>#<index>` (default
+`sha3_256_short#0`, or `tier_a_hash_determinism#0` when `--tier-a` is set;
+`LANG_LIBS_NEGATIVE` accepts either a public hash suite or a `tier_a_...` law
+suite) and requires exactly that vector to be reported as an assertion
+mismatch, every other declared vector to pass, no trap or resource abort
+anywhere in the suite, and a non-zero exit. It prints
 `negative-control=detected` or fails the run. That is the control that the
 generated assertions read the vector's expected value rather than passing
 vacuously; a resource abort on the selected vector is reported as not
 detected, not as a detection.
 
-The generated suites fit the interpreter's defaults (the heaviest is 7.45M fuel
-and 53 MiB of charged allocation against the default 10M / 64 MiB), but the
-runner raises the budget to `--fuel 2000000000 --mem 268435456` anyway, so a
-suite that does more than one point operation per test, or a signature suite
-built on these libraries, does not hit a limit for the wrong reason. Override
-with `LANG_LIBS_FUEL`, `LANG_LIBS_MEM` and `LANG_LIBS_PUBLIC_MEM`.
+### Tier A law suites (opt-in `--tier-a`)
+
+`--tier-a` generates and runs nine suites, one per declared obligation, with
+29 tests total. Expected values and sampled inputs are produced by an
+independent Python oracle in `scripts/gen-lang-vectors.py`: `hashlib` for
+SHA3-256 and SHAKE256, a pure-Python Keccak-f[1600] sponge for Keccak-256 and
+the permutation, and pure-Python affine secp256k1 and Ed25519 arithmetic. The
+oracle self-checks known constants (Keccak-256 empty digest, `N*G = infinity`,
+`L*B = identity`, the order-2/order-4 torsion encodings, `gcd(L, 8) = 1`)
+before emitting a suite; the library under test supplies no expected value.
+Inputs are derived deterministically by SHA-256 counter mode from the recorded
+seed string `milkybar-tier-a-laws-v1`. Every suite line carries
+`executed/mismatched/aborted/skipped/extra`, materialized block and assertion
+counts, the seed, policy and summed fuel, and is reported as executed (with
+count), skipped (with full declared count) or aborted (with count) distinctly.
+
+| Suite | Tests | Obligation |
+|---|---|---|
+| `tier_a_hash_determinism` | 12 | Repeated `sha3_256`, `keccak_256` and 32-byte `shake256` calls on lengths 0, 1, 135, 136, 137, 271, 272, 273 agree with each other and with the independent expected digest; domain outputs are distinct; `keccak_f` repeated on all-zero, all-one, structured and seeded-nonzero 200-byte states matches exact expected state |
+| `tier_a_secp_commutativity` | 2 | sampled `padd(P, Q) = padd(Q, P)` with independent expected point |
+| `tier_a_secp_associativity` | 2 | sampled `padd(padd(P, Q), R) = padd(P, padd(Q, R))` |
+| `tier_a_secp_scalar_composition` | 1 | sampled `a(bP) = (ab)P`; `smul(a, b)` matches the scalar product |
+| `tier_a_ed_commutativity` | 2 | sampled `eadd(P, Q) = eadd(Q, P)` with independent expected point |
+| `tier_a_ed_associativity` | 2 | sampled `eadd(eadd(P, Q), R) = eadd(P, eadd(Q, R))` |
+| `tier_a_ed_scalar_composition` | 1 | sampled `a(bP) = (ab)P`; `smul(a, b)` matches the scalar product |
+| `tier_a_ed_scalar_add` | 2 | sampled `(a+b)B = aB + bB` for `sadd(a, b)`, including a case where `a + b >= L` |
+| `tier_a_ed_torsion_cofactor` | 5 | `h = 8`, `gcd(L, 8) = 1`; pure torsion candidates of order 2, 4 and 8 and a mixed `P+T` point must be rejected by `decode_strict` (`d.ok == false`); a prime-order `decode_strict` is accepted and has `q*decode(b) = identity`; `(L & 7) == 5` checks `L mod 8` and therefore `gcd(8, L mod 8) = 1` |
+
+The Ed25519 torsion suite enforces the Section 2 A.1.3 requirement that
+canonical decode reject subgroup/torsion candidates when cofactor `h > 1`,
+using the `decode_strict` entry; the generator independently checks
+`gcd(L, 8) = 1` before emitting. The arithmetic `decode` keeps its documented
+full-curve behaviour and remains covered by the existing `ed25519_arith`
+vectors and self-tests. With `decode_strict` all five torsion tests pass,
+`--tier-a` reports 9/9 obligations and 29/29 tests with 0 mismatches, 0
+aborts and 0 skipped, exits 0, and the record prints `tier_a=complete
+tier_b=incomplete`.
+
+The four default generated vector suites fit the interpreter's defaults: their
+heaviest vector tests are 7.45M fuel (`secp256k1_arith#87`) and 53.0 MiB of
+charged allocation (`hashes#207`) against the default 10M / 64 MiB. The tier A
+law suites do not fit those defaults: their per-test maxima are 19,018,252 fuel
+(`tier_a_secp_scalar_composition#0`) and 101,253,888 B of charged allocation,
+96.6 MiB (`tier_a_hash_determinism#7`; tests `#3`..`#7` exceed 64 MiB, and the
+composed scalar-law tests, `tier_a_ed_torsion_cofactor#4`, and hash `#6`/`#7`
+exceed 10M fuel). Running a tier
+A suite directly under the interpreter defaults hits `OutOfGas` or
+`MemoryLimit`. The runner therefore raises the budget to `--fuel 2000000000
+--mem 268435456` for all generated suites, including `--tier-a`, so a suite
+that does several point operations per test, or a signature suite built on
+these libraries, does not hit a limit for the wrong reason. Override with
+`LANG_LIBS_FUEL`, `LANG_LIBS_MEM` and `LANG_LIBS_PUBLIC_MEM`.
 
 ## Signature conformance run
 
@@ -333,10 +421,14 @@ The selected Wycheproof and generated `tcId`/line subsets are listed in
 `scripts/check-lang-signatures.py`. This is a focused subset run, not the full
 tier B suite: the remaining Wycheproof ECDSA/Ed25519 rows, BIP-340 sign rows
 2, 16, 17, 18, and the full generated signature suites are not run by this
-runner. `scripts/check-lang-libs.sh` and `scripts/gen-lang-vectors.py` are
-owned by a separate change and are not modified here; `check-lang-libs.sh`
-still runs only the three base libraries and reports `coverage=partial
-tier_a=incomplete tier_b=incomplete`.
+runner. `scripts/check-lang-libs.sh` and `scripts/gen-lang-vectors.py` are the
+base-runner path: they run the three base libraries (with `--public`, also the
+pinned public hash vectors) and, with the opt-in `--tier-a`, the nine tier A
+law suites; the base record reports `tier_a=complete` only when all nine
+obligations pass with 0 mismatches, 0 aborts and 0 skipped, leaves `tier_a`
+incomplete otherwise, and always keeps `tier_b=incomplete`. The signature
+suites are run only by `scripts/check-lang-signatures.py`, not by the base
+runner.
 
 ### Language-subset gaps hit by the signature libraries
 
@@ -369,8 +461,12 @@ These add to `design/lang-library-costs.md` §5:
 The full public signature suites are not run: Wycheproof ECDSA (476 vectors),
 Wycheproof Ed25519 (210), all BIP-340 sign rows, and the complete generated
 signature suites are only sampled by `scripts/check-lang-signatures.py`. No
-tier A hash determinism law, curve law obligations, signature tamper laws,
-or full manifest re-verification beyond the per-file pins the runners check.
+signature tier A obligations are run. The base tier A law suites check hash
+determinism, curve laws, and Ed25519 subgroup rejection through `decode_strict`
+(the arithmetic `decode` intentionally accepts full-curve canonical points and
+stays covered by the existing vectors); `tier_a=complete` covers those declared
+hash and group law obligations only, not signature-library obligations. There
+is no full manifest re-verification beyond the per-file pins the runners check.
 No SHA-2 CAVP vectors, no SHA-256 HMAC keys other than 32 bytes, no SHAKE
 beyond 512 bytes per call, no Ed25519ctx/ph, no ECDH adapter here, no field
 inversion by Fermat outside the exponentiation loop, and no constant-time
