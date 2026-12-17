@@ -237,3 +237,11 @@ blind_otp_secure.mb | check | accept
 blind_otp_secure.mb | run | pass
 blind_otp_secure.mb | attack | secrecy Alice.x | HOLDS
 blind_otp_secure.mb | attack | secrecy Alice.r | HOLDS
+
+# --- Review round 3 (MILK-27): a decoy wire is not the commitment ---
+# fs_challenge_binds_decoy: the challenge hashes the statement and an unrelated
+# attacker-chosen scalar z, omitting the commitment, so a forger picks z and sends
+# R = -c*X, s = 0.
+
+fs_challenge_binds_decoy.mb | check | accept
+fs_challenge_binds_decoy.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK

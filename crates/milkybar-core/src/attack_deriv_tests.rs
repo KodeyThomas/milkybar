@@ -2559,3 +2559,34 @@ fn kod33_interactive_challenge_still_holds() {
         only(&r)
     );
 }
+
+/// A challenge that hashes the statement and a decoy wire — but not the
+/// commitment — must not reach the extractor: the decoy is attacker-chosen, so
+/// `R = -c*X, s = 0` is accepted with no witness.
+#[test]
+fn kod33_challenge_binding_a_decoy_wire_forges() {
+    let r = attack_report(
+        r#"protocol DecoyFS {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier {}
+            step prove {
+                Prover {
+                    nonce k = random(Scalar);
+                    let z = random(Scalar);
+                    let R = k * G;
+                    let c = hash_scalar("decoy-fs", X, z);
+                    let s = k + c * x;
+                }
+                Prover -> Verifier: X, z, R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("decoy-fs", X, z) * X; }
+            goal soundness Verifier accepts => knows Prover.x;
+        }"#,
+    );
+    assert!(
+        is_attack(only(&r)),
+        "a decoy wire is not the commitment, so this must not be HOLDS: {:?}",
+        only(&r)
+    );
+}

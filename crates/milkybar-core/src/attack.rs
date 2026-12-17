@@ -3941,9 +3941,12 @@ enum SoundnessGate {
     Pass,
     /// The verifier's `verify` block accepts without constraining the proof.
     VacuousVerify,
-    /// The Fiat-Shamir challenge does not bind the commitment (a constant, or
-    /// computed only from the statement before the commitment exists).
+    /// The Fiat-Shamir challenge does not bind the commitment (a constant,
+    /// computed only from the statement, or computed from an unrelated wire).
     ChallengeNotBoundToCommitment,
+    /// The owner's commitment could not be identified, so there is nothing to
+    /// show the challenge binds. Default-deny: never `HOLDS`.
+    CommitmentUnknown,
     /// The Fiat-Shamir challenge does not bind the statement, and the verifier
     /// does not hold a trusted copy of it.
     StatementNotBound,
@@ -3956,6 +3959,8 @@ impl SoundnessGate {
             SoundnessGate::VacuousVerify => "the verifier's verify block does not constrain the proof",
             SoundnessGate::ChallengeNotBoundToCommitment =>
                 "the Fiat-Shamir challenge does not bind the commitment",
+            SoundnessGate::CommitmentUnknown =>
+                "the owner's commitment could not be identified",
             SoundnessGate::StatementNotBound =>
                 "the Fiat-Shamir challenge does not bind the statement and the verifier does not hold it",
         }
@@ -4137,21 +4142,6 @@ fn find_binding_value<'a>(proto: &'a Protocol, owner: &str, name: &str) -> Optio
     None
 }
 
-fn owner_wire_vars(proto: &Protocol, owner: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for st in &proto.steps {
-        for it in &st.items {
-            if let StepItem::Send(sd) = it {
-                if sd.from.name == owner {
-                    for v in &sd.vars {
-                        out.insert(v.name.clone());
-                    }
-                }
-            }
-        }
-    }
-    out
-}
 
 /// (slot index, wire variable, sender) in delivery order.
 fn owner_wire_slots(proto: &Protocol) -> Vec<(usize, String, String)> {
@@ -4200,12 +4190,23 @@ fn find_commitment(proto: &Protocol, owner: &str, nonce: &str) -> Option<String>
 /// resolve. Only the statement and integer literals are supported; anything
 /// else (wire values, hashes) is outside the forger's fragment and yields
 /// `None`, which degrades the soundness goal to `UNKNOWN`.
-fn hash_arg_atom(e: &Expr, owner: &str, statement: &str) -> Option<DAtom> {
+fn hash_arg_atom(
+    e: &Expr,
+    owner: &str,
+    statement: &str,
+    slots: &[(usize, String, String)],
+) -> Option<DAtom> {
     match &e.kind {
         ExprKind::Int(n) => Some(DAtom::Const(Scalar::from(*n))),
         ExprKind::Ident(n) if n == statement => {
             Some(DAtom::Item(ItemPath::Public { role: owner.to_string(), var: n.clone() }))
         }
+        // A wire value the forger leaves untouched: the payload is then exactly
+        // what the verifier will hash. Anything else (a value the forger also
+        // rewrites) would make the challenge unknown, and the confirmed-transcript
+        // check below rejects the result rather than guessing.
+        ExprKind::Ident(n) => slot_index(slots, owner, n)
+            .map(|slot| DAtom::Item(ItemPath::Wire { slot })),
         _ => None,
     }
 }
@@ -4221,7 +4222,7 @@ fn classify_challenge(
     challenge: &Expr,
     statement_vars: &[String],
     trusted: bool,
-    response: &str,
+    commitment: Option<&str>,
 ) -> (SoundnessGate, Option<(String, Vec<Expr>)>) {
     // Resolve an identifier challenge to its binding value, when there is one.
     let resolved: Option<&Expr> = match &challenge.kind {
@@ -4251,10 +4252,13 @@ fn classify_challenge(
     if refs.is_empty() {
         return (SoundnessGate::ChallengeNotBoundToCommitment, Some((tag, payload)));
     }
-    let wire_vars = owner_wire_vars(proto, owner);
-    let commitment_ref = refs
-        .iter()
-        .any(|n| wire_vars.contains(n) && !statement_vars.contains(n) && n != response);
+    // The challenge must hash the commitment the owner actually built from its
+    // nonce. Any other owner wire (a decoy scalar, say) binds nothing the
+    // verifier's equation depends on, so it cannot discharge this precondition.
+    let Some(commitment) = commitment else {
+        return (SoundnessGate::CommitmentUnknown, Some((tag, payload)));
+    };
+    let commitment_ref = refs.contains(commitment);
     let statement_ref = refs.iter().any(|n| statement_vars.contains(n));
     if !commitment_ref {
         return (SoundnessGate::ChallengeNotBoundToCommitment, Some((tag, payload)));
@@ -4316,8 +4320,14 @@ fn analyze_soundness(proto: &Protocol, verifier: &str, owner: &str, witness: &st
     }
 
     if shape.gate != SoundnessGate::VacuousVerify {
-        let (gate, hash) =
-            classify_challenge(proto, owner, challenge_expr, &statement_vars, trusted, &response_var);
+        let (gate, hash) = classify_challenge(
+            proto,
+            owner,
+            challenge_expr,
+            &statement_vars,
+            trusted,
+            shape.commitment.as_deref(),
+        );
         shape.gate = gate;
         shape.challenge_hash = hash;
     }
@@ -4367,7 +4377,7 @@ fn forge_soundness<R: RngCore + CryptoRng>(
             let (tag, payload) = shape.challenge_hash.as_ref()?;
             let mut arg_atoms = Vec::with_capacity(payload.len());
             for a in payload {
-                arg_atoms.push(hash_arg_atom(a, owner, statement)?);
+                arg_atoms.push(hash_arg_atom(a, owner, statement, &slots)?);
             }
             let hash_atom = DAtom::HashScalar { tag: tag.clone(), args: arg_atoms };
             let point_atom = DAtom::Mul(
@@ -4387,7 +4397,7 @@ fn forge_soundness<R: RngCore + CryptoRng>(
                 "the Fiat-Shamir challenge does not bind the commitment, so a forger makes {verifier} accept without knowing {owner}.{witness} (confirmed against concrete values)"
             );
         }
-        SoundnessGate::Pass => return None,
+        SoundnessGate::Pass | SoundnessGate::CommitmentUnknown => return None,
     }
     let run = simulate(proto, rng, 1, &config, None, None).ok()?;
     if !run.accepted[0].contains(verifier) {
