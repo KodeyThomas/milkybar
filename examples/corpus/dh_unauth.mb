@@ -1,0 +1,41 @@
+// Ground truth (derived by hand):
+//   Unauthenticated ephemeral Diffie-Hellman: A = a*G, B = b*G,
+//   shared_a = H("dh-unauth", a*B), shared_b = H("dh-unauth", b*A).
+//   secrecy Alice.a / Bob.b: HOLDS. Only points A, B are sent; DLP protects a and b.
+//   secrecy Alice.shared_a: ATTACK. An active attacker replaces Bob's wire B with a
+//     chosen B' = b'*G whose scalar b' it knows; Alice computes H(a*B') and the attacker
+//     obtains a*B' = b'*A from the observed A = a*G, so the shared key is derived.
+// Expected milkybar: check accepts; secrecy a HOLDS, secrecy b HOLDS, secrecy shared_a ATTACK.
+protocol DHUnauth {
+    group G = Ristretto255;
+
+    role Alice {
+        secret a = random(Scalar);
+        public A = a * G;
+    }
+
+    role Bob {
+        secret b = random(Scalar);
+        public B = b * G;
+    }
+
+    step exchange {
+        Alice -> Bob: A;
+        Bob -> Alice: B;
+    }
+
+    step derive {
+        Alice { let shared_a = hash("dh-unauth", a * B); }
+        Bob { let shared_b = hash("dh-unauth", b * A); }
+    }
+
+    verify {
+        assert Alice.shared_a == Bob.shared_b;
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+
+    goal secrecy Alice.a;
+    goal secrecy Bob.b;
+    goal secrecy Alice.shared_a;
+}
