@@ -1,12 +1,16 @@
 # Milkybar implementation-tier libraries: Keccak, secp256k1, Ed25519
 
 Real library code in the implementation subset (`design/lang-subset.md`,
-`lang-subset-1`), built on the two programs in `examples/lang/` and checked
+`lang-subset-1`), built on the two programs in `examples/lang/`, and checked
 against the generated conformance vectors under
-`conformance/vectors/generated/`. That check is **partial coverage** of
-`design/conformance-tiers.md`: the pinned public suites, the signature suites
-and several tier A group/hash law obligations are not run. What is and is not
-covered is listed in `design/lang-library-costs.md` §2.1.
+`conformance/vectors/generated/`. With `--public`, the Keccak library is also
+checked against every pinned public hash vector under
+`conformance/vectors/upstream/`: NIST CAVP SHA3-256 and SHAKE256, the Keccak
+team `ShortMsgKAT_256`, and the XKCP Keccak-f[1600] examples. The curve and
+signature public suites, the signature generated suites, and several tier A
+group/hash law obligations are not run. That check is **partial coverage** of
+`design/conformance-tiers.md`; what is and is not covered is listed in
+`design/lang-library-costs.md` §2.1 (which records the earlier default run).
 
 These files are libraries, not protocol files and not examples. The subset has
 no modules or imports, so a consumer includes one of these files verbatim at
@@ -121,8 +125,11 @@ signature verification, which is not implemented here.
 ## Conformance run
 
 ```sh
-scripts/check-lang-libs.sh            # everything: self-tests + four suites
-scripts/gen-lang-vectors.py           # only regenerate target/lang-vectors/*.mb
+scripts/check-lang-libs.sh                 # self-tests + four generated suites (~4 s)
+scripts/check-lang-libs.sh --public        # also every pinned public hash vector (~24 s)
+scripts/check-lang-libs.sh --public --negative  # also the harness negative control
+scripts/gen-lang-vectors.py                # only regenerate target/lang-vectors/*.mb
+scripts/gen-lang-vectors.py --public       # also the public-suite files
 scripts/gen-lang-vectors.py --tamper secp256k1_arith#40   # non-vacuity check
 ```
 
@@ -133,27 +140,72 @@ asserts the library reports `ok == false`; a positive vector asserts both
 `ok == true` and the exact value, so an implementation that always returns
 "invalid" fails as loudly as one that returns a wrong number.
 
-The runner prints per suite `vectors / passed / failed / aborted / sha256 /
-policy / fuel`, a final record line with the manifest hash, a library content
-hash and an explicit `coverage=partial tier_a=incomplete tier_b=incomplete`
-label, and the list of suites and obligations it did not run. `LANG_LIBS_TAMPER=<suite>#<index>` flips one expected value and
-the run must fail; that is how the harness is shown not to be vacuous.
+The runner prints per suite `vectors / passed / failed / aborted / checks /
+materialized / asserts / sha256 / policy / fuel`, a final record line with the
+manifest hash, a library content hash and an explicit `coverage=partial
+tier_a=incomplete tier_b=incomplete` label, and the list of suites and
+obligations it did not run. `LANG_LIBS_TAMPER=<suite>#<index>` flips one
+expected value and the run must fail; that is how the harness is shown not to
+be vacuous.
 
-The current vectors fit the interpreter's defaults (the heaviest is 7.45M fuel
+### Pinned public hash suites
+
+`--public` reads the pinned upstream files in place, after verifying each one
+against `conformance/vectors/MANIFEST.sha256`; no vector is copied into this
+repository. The 2,114 hash vectors are the SHA3-256 ShortMsg+LongMsg set (237),
+the SHAKE256 ShortMsg+LongMsg+VariableOut set (1,619), Keccak-256
+`ShortMsgKAT_256` (256), and the two XKCP Keccak-f[1600] input/final-state
+examples. Each suite line reports, distinctly:
+
+```text
+lang-vectors-public: <suite> status=ok|failed|skipped declared=N materialized=N
+  asserts=N executed=N mismatched=N aborted=N skipped=N extra=N
+  source=upstream/... source_sha256=<pin> policy=...
+```
+
+`materialized` counts the `test "<suite>#<n>"` blocks the generator emitted and
+`asserts` counts the assertions in them; a run whose blocks or assertions fall
+short of the declared vectors fails even if every executed block passed.
+`executed` counts `ok:` lines, `mismatched` counts assertions that failed, and
+`aborted` counts traps, resource exhaustion and vectors with no result line.
+Without `--public` every public suite prints `status=skipped
+reason=not-requested` with its full declared count, and the record line carries
+`public_hash_vectors=skipped`. A complete `--public` run records
+`public_hash_vectors=complete` and `public_vectors=2114`; `tier_b` stays
+`incomplete` because the curve and signature suites are not run, and `tier_a`
+stays `incomplete` because the hash determinism law is not run.
+
+The charged-allocation budget for these suites is 2 GiB
+(`LANG_LIBS_PUBLIC_MEM`): the charged footprint grows quadratically with
+message size, and the largest NIST long message (13,836 bytes) charges 755 MB
+while peak resident memory stays near 22 MiB. The byte counts are model
+accounting, not host allocation.
+
+`--negative` generates one public suite with `--tamper <suite>#<index>`
+(default `sha3_256_short#0`) and requires the run to report exactly that
+vector as failed, every other declared vector as passed, and a non-zero exit.
+It prints `negative-control=detected` or fails the run. That is the control
+that the generated assertions read the vector's expected value rather than
+passing vacuously.
+
+The generated suites fit the interpreter's defaults (the heaviest is 7.45M fuel
 and 53 MiB of charged allocation against the default 10M / 64 MiB), but the
 runner raises the budget to `--fuel 2000000000 --mem 268435456` anyway, so a
 suite that does more than one point operation per test, or a signature suite
 built on these libraries, does not hit a limit for the wrong reason. Override
-with `LANG_LIBS_FUEL` and `LANG_LIBS_MEM`.
+with `LANG_LIBS_FUEL`, `LANG_LIBS_MEM` and `LANG_LIBS_PUBLIC_MEM`.
 
 ## What is not here
 
 No signature schemes (ECDSA, BIP-340, Ed25519 sign/verify), so the
-`secp256k1_sign.vec` and `ed25519_sign.vec` suites are not run. No SHA-2, no
-SHAKE beyond 512 bytes per call, no field inversion by Fermat outside the
-exponentiation loop, no constant-time claim of any kind: the double-and-add
-loops and the Montgomery limb code are ordinary variable-time code, and
-nothing in this directory is side-channel hardened.
+`secp256k1_sign.vec` and `ed25519_sign.vec` suites and the Wycheproof,
+BIP-340 and RFC 8032 public suites are not run. No tier A hash law
+(determinism of repeated calls on the same input), no curve law obligations,
+and no manifest re-verification beyond the per-file pins the generator checks.
+No SHA-2, no SHAKE beyond 512 bytes per call, no field inversion by Fermat
+outside the exponentiation loop, no constant-time claim of any kind: the
+double-and-add loops and the Montgomery limb code are ordinary variable-time
+code, and nothing in this directory is side-channel hardened.
 
 Costs and the language gaps hit while writing this code are in
 [`design/lang-library-costs.md`](../../design/lang-library-costs.md).
