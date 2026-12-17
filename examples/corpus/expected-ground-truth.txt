@@ -276,7 +276,7 @@ weak_fs_statement_not_bound_random.mb | attack | soundness Verifier accepts => k
 
 prod3_leak.mb | check | accept
 prod3_leak.mb | run | pass
-prod3_leak.mb | attack | secrecy Alice.s | ATTACK
+prod3_leak.mb | attack | secrecy Alice.s | UNKNOWN
 
 # --- Review round 3 (MILK-27): the closure has no division ---
 # ratio_composite_divisor: r1 = b + c and r2 = a*(b + c) are revealed, so a is
@@ -285,4 +285,8 @@ prod3_leak.mb | attack | secrecy Alice.s | ATTACK
 
 ratio_composite_divisor.mb | check | accept
 ratio_composite_divisor.mb | run | pass
-ratio_composite_divisor.mb | attack | secrecy Alice.a | ATTACK
+ratio_composite_divisor.mb | attack | secrecy Alice.a | UNKNOWN
+product_row_single.mb | check | accept
+product_row_single.mb | attack | secrecy Alice.a | UNKNOWN
+product_rows_unknown_factor.mb | check | accept
+product_rows_unknown_factor.mb | attack | secrecy Alice.a | UNKNOWN

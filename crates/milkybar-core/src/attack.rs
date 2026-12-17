@@ -4461,17 +4461,117 @@ fn targets<R: RngCore + CryptoRng>(
     out
 }
 
+/// Ask whether the affine closure can be trusted for this target. `HOLDS` is a
+/// claim that the attacker's span is complete, and the span is only complete for
+/// affine rows (`design/false-holds-root-causes.md` §3.1). Two shapes fall outside
+/// it, and both are reported rather than guessed at:
+///
+/// * the target is a product of three or more unknown factors, which one round of
+///   pairwise products cannot reach (`prod3_leak`);
+/// * a row is a product of the target and another row, so the attacker would
+///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
+fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
+    let t = know.reduce(target);
+    let degree =
+        t.0.keys()
+            .map(|m| m.0.iter().map(|(_, e)| *e).sum::<u32>())
+            .max()
+            .unwrap_or(0);
+    if degree >= 3 {
+        return Some(format!(
+            "the target is degree {degree} in attacker-unknown values, and the closure forms only one round of pairwise products"
+        ));
+    }
+    // §3.1's row condition: every observed scalar row must reduce to degree <= 1.
+    // A product row that is not the target-times-a-row shape still leaves the span
+    // unable to reach products the attacker can actually form.
+    for (name, row, _) in &know.scalars {
+        let row = know.reduce(row);
+        let row_degree = row
+            .0
+            .keys()
+            .map(|m| m.0.iter().map(|(_, e)| *e).sum::<u32>())
+            .max()
+            .unwrap_or(0);
+        if row_degree > 1 {
+            return Some(format!(
+                "the observed scalar row `{name}` is degree {row_degree} in attacker-unknown values, and the span is complete only for affine rows"
+            ));
+        }
+    }
+    let target_atoms: Vec<usize> =
+        t.0.keys()
+            .flat_map(|m| m.0.iter().map(|(a, _)| *a))
+            .collect();
+    if target_atoms.is_empty() {
+        return None;
+    }
+    for (_, row, _) in &know.scalars {
+        let p = know.reduce(row);
+        for atom in &target_atoms {
+            let Some(quotient) = divide_by_atom(&p, *atom) else {
+                continue;
+            };
+            let quotient = know.reduce(&quotient);
+            if quotient.0.is_empty() {
+                continue;
+            }
+            if know.scalars.iter().any(|(_, other, _)| {
+                let other = know.reduce(other);
+                !other.0.is_empty() && other == quotient
+            }) {
+                return Some(
+                    "a row is this target times another observed row, so recovering it needs a quotient of two observed rows, which the closure never forms"
+                        .into(),
+                );
+            }
+        }
+    }
+    None
+}
+
+/// `p / atom` when the atom divides every term with exponent one, which is what a
+/// product row such as `r2 = a*(b + c)` looks like after expansion.
+fn divide_by_atom(p: &Poly, atom: usize) -> Option<Poly> {
+    let mut out = Poly::default();
+    for (m, c) in &p.0 {
+        let mut rest = Mono(Vec::new());
+        let mut seen = false;
+        for (a, e) in &m.0 {
+            if *a == atom {
+                if *e != 1 {
+                    return None;
+                }
+                seen = true;
+            } else {
+                rest = rest.mul(&Mono(vec![(*a, *e)]));
+            }
+        }
+        if !seen {
+            return None;
+        }
+        out.add_term(rest, *c);
+    }
+    (!out.0.is_empty()).then_some(out)
+}
+
 fn check_secrecy<R: RngCore + CryptoRng>(
     run: &RunData<'_, R>,
     spec: &KnowledgeSpec<'_>,
     owner: &str,
     var: &str,
     budget: WorkBudget,
-) -> (Option<Verdict>, bool) {
+) -> (Option<Verdict>, bool, Option<String>) {
     if budget.exhausted() {
-        return (None, true);
+        return (None, true, None);
     }
     let mut know = build_knowledge_with_budget(run, spec, budget);
+    let gap = targets(run, owner, var)
+        .iter()
+        .find_map(|(_, t)| match &t.sym {
+            Sym::Scalar(p) => fragment_gap(&know, p),
+            _ => None,
+        });
     for (name, t) in targets(run, owner, var) {
         if know.derivable(&t.sym) {
             match know.explain(&t) {
@@ -4485,6 +4585,7 @@ fn check_secrecy<R: RngCore + CryptoRng>(
                             derivation: Vec::new(),
                         }),
                         know.is_truncated(),
+                        gap.clone(),
                     );
                 }
                 Some((how, false)) => {
@@ -4493,6 +4594,7 @@ fn check_secrecy<R: RngCore + CryptoRng>(
                             "{name} looked derivable ({how}) but failed the concrete check"
                         ))),
                         know.is_truncated(),
+                        gap.clone(),
                     );
                 }
                 None => {
@@ -4501,12 +4603,13 @@ fn check_secrecy<R: RngCore + CryptoRng>(
                             "{name} looked derivable but has no derivation to confirm"
                         ))),
                         know.is_truncated(),
+                        gap.clone(),
                     );
                 }
             }
         }
     }
-    (None, know.is_truncated())
+    (None, know.is_truncated(), gap)
 }
 
 fn check_agreement<R: RngCore + CryptoRng>(
@@ -5829,6 +5932,7 @@ pub fn attack<R: RngCore + CryptoRng>(
 
     let mut menu_explored = 0usize;
     let mut product_cut = vec![false; proto.goals.len()];
+    let mut fragment_cut: Vec<Option<String>> = vec![None; proto.goals.len()];
     for idx in 0..configs {
         if results
             .iter()
@@ -5882,10 +5986,13 @@ pub fn attack<R: RngCore + CryptoRng>(
                         leaks: &settings.leaks,
                         forward: *forward,
                     };
-                    let (found, cut) =
+                    let (found, cut, gap) =
                         check_secrecy(&run, &spec, &owner.name, &var.name, goal_work[i].clone());
                     if cut {
                         product_cut[i] = true;
+                    }
+                    if found.is_none() && gap.is_some() {
+                        fragment_cut[i] = gap;
                     }
                     found
                 }
@@ -5980,7 +6087,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                             leaks: &settings.leaks,
                             forward: *forward,
                         };
-                        let (found, cut) = check_secrecy(
+                        let (found, cut, gap) = check_secrecy(
                             &run,
                             &spec,
                             &owner.name,
@@ -5989,6 +6096,9 @@ pub fn attack<R: RngCore + CryptoRng>(
                         );
                         if cut {
                             product_cut[i] = true;
+                        }
+                        if found.is_none() && gap.is_some() {
+                            fragment_cut[i] = gap;
                         }
                         if let Some(found) = found {
                             match found {
@@ -6329,7 +6439,8 @@ pub fn attack<R: RngCore + CryptoRng>(
         .zip(results)
         .zip(&deriv_state)
         .zip(&product_cut)
-        .map(|(((g, r), st), cut)| GoalResult {
+        .zip(&fragment_cut)
+        .map(|((((g, r), st), cut), fragment)| GoalResult {
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
@@ -6338,6 +6449,11 @@ pub fn attack<R: RngCore + CryptoRng>(
                     return Verdict::Unknown(format!(
                         "no attack found, but the scalar product closure hit its budget ({}): {menu_bounds}",
                         product_bounds()
+                    ));
+                }
+                if let Some(why) = fragment {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the affine closure cannot be shown complete for this goal: {why}: {menu_bounds}"
                     ));
                 }
                 if secrecy_extra_cap_hit && matches!(g.kind, GoalKind::Secrecy { .. }) {
