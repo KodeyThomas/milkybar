@@ -3271,6 +3271,83 @@ fn supported_agreement_holds_are_unchanged() {
     }
 }
 
+/// The reflection branch fires only for tags from distinct roles whose payloads
+/// have no distinguishing literal. Same-label tags separated by a direction
+/// literal, and two tags from the same role, keep their agreement `HOLDS`.
+#[test]
+fn reflection_gate_requires_distinct_roles_and_direction_literal() {
+    for src in [
+        r#"protocol SameLabelPayloadDirection {
+            group G = Ristretto255;
+            role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; }
+            role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+            step key {
+                Alice { let K_a = hash_scalar("rbf-key", a * B); }
+                Bob { let K_b = hash_scalar("rbf-key", b * A); }
+            }
+            step hello_a { Alice { let cA = random(Scalar); } Alice -> Bob: cA; }
+            step hello_b { Bob { let cB = random(Scalar); } Bob -> Alice: cB; }
+            step confirm_b {
+                Bob { let tB = hash("rbf-tag", "bob-to-alice", cA, cB, K_b); }
+                reveal Bob -> Alice: tB;
+            }
+            step confirm_a {
+                Alice {
+                    assert tB == hash("rbf-tag", "bob-to-alice", cA, cB, K_a);
+                    let tA = hash("rbf-tag", "alice-to-bob", cA, cB, K_a);
+                }
+                reveal Alice -> Bob: tA;
+            }
+            verify Alice { assert tB == hash("rbf-tag", "bob-to-alice", cA, cB, K_a); }
+            verify Bob { assert tA == hash("rbf-tag", "alice-to-bob", cA, cB, K_b); }
+            threat { sessions Alice = 1, Bob = 1; network active; }
+            goal agreement Alice accepts with Bob on { cA, cB, tB };
+            goal agreement Bob accepts with Alice on { cA, cB, tA };
+        }"#,
+        r#"protocol SameRoleTwoTags {
+            group G = Ristretto255;
+            role Alice { secret a = random(Scalar); public A = a * G; knows Bob.B; }
+            role Bob { secret b = random(Scalar); public B = b * G; knows Alice.A; }
+            step exchange {
+                Alice { nonce ea = random(Scalar); let EA = ea * G; }
+                Bob { nonce eb = random(Scalar); let EB = eb * G; }
+                Alice -> Bob: EA;
+                Bob -> Alice: EB;
+            }
+            step key {
+                Alice { let K_a = hash_scalar("k", a * B); }
+                Bob { let K_b = hash_scalar("k", b * A); }
+            }
+            step mac {
+                Alice {
+                    let t1 = hash("mac", EA, EB, K_a);
+                    let t2 = hash("mac", EA, EB, t1, K_a);
+                }
+                reveal Alice -> Bob: t1, t2;
+            }
+            verify Bob {
+                assert t1 == hash("mac", EA, EB, K_b);
+                assert t2 == hash("mac", EA, EB, t1, K_b);
+            }
+            threat { sessions Alice = 1, Bob = 1; network active; }
+            goal agreement Bob accepts with Alice on { EA, EB, t1, t2 };
+        }"#,
+    ] {
+        let r = attack_report(src);
+        let agreements: Vec<_> = r
+            .results
+            .iter()
+            .filter(|x| x.goal.starts_with("agreement"))
+            .collect();
+        assert!(!agreements.is_empty());
+        assert!(
+            agreements.iter().all(|x| is_holds(&x.verdict)),
+            "the reflection branch must not fire on role- or direction-separated tags: {:?}",
+            agreements.iter().map(|x| &x.verdict).collect::<Vec<_>>()
+        );
+    }
+}
+
 /// A degree-2 observed scalar row puts the goal outside the affine fragment even
 /// when the target's own degree is 1, so the span cannot be called complete.
 #[test]

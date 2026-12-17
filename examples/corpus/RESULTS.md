@@ -329,9 +329,10 @@ search and no trace generation. Three shapes are named:
 - a wire-delivered tuple hash whose inputs are computable from the wire
   (`commit_reveal.mb` — the attacker chooses the opening values and replaces the
   commitment with `H(u,v)`; the menu cannot synthesise the hash);
-- two wire tags under the same hash label without direction separation
-  (`reflection_tag_confirmation.mb` — the menu cannot copy Bob's `tB` from the
-  Bob->Alice wire onto the Alice->Bob `tA` wire);
+- two wire tags from distinct roles under the same hash label with no
+  distinguishing payload literal or role qualifier (`reflection_tag_confirmation.mb`
+  — the menu cannot copy Bob's `tB` from the Bob->Alice wire onto the Alice->Bob
+  `tA` wire);
 - a verifier's acceptance depends on a public value received on the wire without
   `knows` (`key_confusion_unknown_key_share.mb` — the menu cannot substitute `A`
   and synthesise the matching tag).

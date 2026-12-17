@@ -4508,6 +4508,31 @@ fn resolve_hash_tag<'a>(
     }
 }
 
+/// Whether the payloads of two same-label tags have no distinguishing literal
+/// or role qualifier at the same argument position. A differing literal such as
+/// a direction string separates the tags even though their label matches.
+fn tag_payloads_lack_direction_separation(a: &Expr, b: &Expr) -> bool {
+    let (Some((_, a_args)), Some((_, b_args))) = (hash_call_parts(a), hash_call_parts(b)) else {
+        return false;
+    };
+    if a_args.len() != b_args.len() {
+        return false;
+    }
+    !a_args
+        .iter()
+        .zip(b_args)
+        .any(|(x, y)| match (&x.kind, &y.kind) {
+            (ExprKind::String(l), ExprKind::String(r)) => l != r,
+            (ExprKind::Int(l), ExprKind::Int(r)) => l != r,
+            (ExprKind::Bool(l), ExprKind::Bool(r)) => l != r,
+            (
+                ExprKind::Qualified { role: lr, var: lv },
+                ExprKind::Qualified { role: rr, var: rv },
+            ) => lr.name != rr.name || lv.name != rv.name,
+            _ => false,
+        })
+}
+
 /// Every variable name that is sent on a wire, plainly or with `reveal`.
 fn wire_sent_names(proto: &Protocol) -> BTreeSet<&str> {
     let mut out = BTreeSet::new();
@@ -4688,8 +4713,9 @@ fn expand_binding_refs(proto: &Protocol, role: &str, names: &mut BTreeSet<String
 ///   would have to move that value onto a different wire;
 /// * a wire-delivered tuple hash is computable from wire values, so the menu
 ///   cannot synthesise an attacker-chosen hash on that wire;
-/// * two wire tags share a hash label without direction separation, so the menu
-///   cannot copy a tag from one wire onto another (reflection);
+/// * two wire tags from distinct roles share a hash label and a payload with no
+///   distinguishing literal or role qualifier, so the menu cannot copy a tag
+///   from one role's wire onto another (reflection);
 /// * the verifier's acceptance depends on a public value delivered on the wire
 ///   without `knows`, so the menu cannot substitute that value and synthesise the
 ///   matching tag (unknown key share).
@@ -4753,7 +4779,7 @@ fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
             ));
         }
     }
-    let mut tags_by_label: BTreeMap<&str, Vec<(&str, &str)>> = BTreeMap::new();
+    let mut tags_by_label: BTreeMap<&str, Vec<(&str, &str, &Expr)>> = BTreeMap::new();
     for (owner, b) in &bindings {
         if !wire_sent.contains(b.name.name.as_str()) {
             continue;
@@ -4766,21 +4792,29 @@ fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
             tags_by_label
                 .entry(label)
                 .or_default()
-                .push((*owner, b.name.name.as_str()));
+                .push((*owner, b.name.name.as_str(), hash));
         }
     }
     for (label, tags) in &tags_by_label {
-        let mut distinct = tags.clone();
-        distinct.sort_unstable();
-        distinct.dedup();
-        if distinct.len() < 2 || !tags.iter().any(|(_, name)| tuple.contains(name)) {
-            continue;
+        let mut sorted = tags.clone();
+        sorted.sort_unstable_by_key(|(owner, name, _)| (*owner, *name));
+        for i in 0..sorted.len() {
+            let (role_a, name_a, expr_a) = sorted[i];
+            for (role_b, name_b, expr_b) in sorted.iter().skip(i + 1) {
+                if role_a == *role_b {
+                    continue;
+                }
+                if !tuple.contains(name_a) && !tuple.contains(*name_b) {
+                    continue;
+                }
+                if !tag_payloads_lack_direction_separation(expr_a, expr_b) {
+                    continue;
+                }
+                return Some(format!(
+                    "wire tags `{name_a}` ({role_a}) and `{name_b}` ({role_b}) share the hash label `{label}`; without direction separation the modelled menu cannot copy a tag from one wire onto another (reflection)"
+                ));
+            }
         }
-        let (first_role, first) = distinct[0];
-        let (second_role, second) = distinct[1];
-        return Some(format!(
-            "wire tags `{first}` ({first_role}) and `{second}` ({second_role}) share the hash label `{label}`; without direction separation the modelled menu cannot copy a tag from one wire onto another (reflection)"
-        ));
     }
     let tuple_has_tag = bindings.iter().any(|(owner, b)| {
         if !tuple.contains(b.name.name.as_str()) {
