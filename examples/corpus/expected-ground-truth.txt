@@ -286,3 +286,7 @@ prod3_leak.mb | attack | secrecy Alice.s | UNKNOWN
 ratio_composite_divisor.mb | check | accept
 ratio_composite_divisor.mb | run | pass
 ratio_composite_divisor.mb | attack | secrecy Alice.a | UNKNOWN
+product_row_single.mb | check | accept
+product_row_single.mb | attack | secrecy Alice.a | UNKNOWN
+product_rows_unknown_factor.mb | check | accept
+product_rows_unknown_factor.mb | attack | secrecy Alice.a | UNKNOWN

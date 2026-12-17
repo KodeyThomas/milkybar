@@ -4472,18 +4472,37 @@ fn targets<R: RngCore + CryptoRng>(
 ///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
 fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
     let t = know.reduce(target);
-    let degree = t
-        .0
-        .keys()
-        .map(|m| m.0.iter().map(|(_, e)| *e).sum::<u32>())
-        .max()
-        .unwrap_or(0);
+    let degree =
+        t.0.keys()
+            .map(|m| m.0.iter().map(|(_, e)| *e).sum::<u32>())
+            .max()
+            .unwrap_or(0);
     if degree >= 3 {
         return Some(format!(
             "the target is degree {degree} in attacker-unknown values, and the closure forms only one round of pairwise products"
         ));
     }
-    let target_atoms: Vec<usize> = t.0.keys().flat_map(|m| m.0.iter().map(|(a, _)| *a)).collect();
+    // §3.1's row condition: every observed scalar row must reduce to degree <= 1.
+    // A product row that is not the target-times-a-row shape still leaves the span
+    // unable to reach products the attacker can actually form.
+    for (name, row, _) in &know.scalars {
+        let row = know.reduce(row);
+        let row_degree = row
+            .0
+            .keys()
+            .map(|m| m.0.iter().map(|(_, e)| *e).sum::<u32>())
+            .max()
+            .unwrap_or(0);
+        if row_degree > 1 {
+            return Some(format!(
+                "the observed scalar row `{name}` is degree {row_degree} in attacker-unknown values, and the span is complete only for affine rows"
+            ));
+        }
+    }
+    let target_atoms: Vec<usize> =
+        t.0.keys()
+            .flat_map(|m| m.0.iter().map(|(a, _)| *a))
+            .collect();
     if target_atoms.is_empty() {
         return None;
     }

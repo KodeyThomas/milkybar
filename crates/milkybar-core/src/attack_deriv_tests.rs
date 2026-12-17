@@ -3167,6 +3167,23 @@ fn kod36_two_generator_dleq_stays_malleable() {
     );
 }
 
+/// A degree-2 observed scalar row puts the goal outside the affine fragment even
+/// when the target's own degree is 1, so the span cannot be called complete.
+#[test]
+fn kod52_product_row_outside_the_fragment_is_unknown() {
+    for src in [
+        include_str!("../../../examples/corpus/product_row_single.mb"),
+        include_str!("../../../examples/corpus/product_rows_unknown_factor.mb"),
+    ] {
+        let r = attack_report(src);
+        assert!(
+            matches!(only(&r), Verdict::Unknown(_)),
+            "a degree-2 row must not yield HOLDS: {:?}",
+            only(&r)
+        );
+    }
+}
+
 /// A degree-6 product target is outside the affine fragment: the closure forms one
 /// round of pairwise products, so the goal must be `UNKNOWN`, never `HOLDS`.
 #[test]
