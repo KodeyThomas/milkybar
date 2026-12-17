@@ -576,8 +576,10 @@ def ed_torsion_points():
 
 def tier_a_selfcheck():
     """Fail generation if the independent Python oracles are inconsistent."""
-    if keccak_sponge(b"", 0x01, 32).hex() != (
-            "c5d2460186f7233c927e7db2dcc703c0e500b653ca82273b7bfad8045d85a470"):
+    keccak_empty = bytes([197, 210, 70, 1, 134, 247, 35, 60, 146, 126, 125, 178, 220,
+                          199, 3, 192, 229, 0, 182, 83, 202, 130, 39, 59, 123, 250,
+                          216, 4, 93, 133, 164, 112])
+    if keccak_sponge(b"", 0x01, 32) != keccak_empty:
         raise GenError("tier-a oracle: keccak_256 empty mismatch")
     if keccak_sponge(b"", 0x06, 32) != hashlib.sha3_256(b"").digest():
         raise GenError("tier-a oracle: sha3_256 sponge mismatch")
