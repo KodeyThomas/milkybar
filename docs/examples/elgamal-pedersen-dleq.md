@@ -9,8 +9,8 @@ These three examples use group arithmetic built from `Scalar`, `Point`, `*`, `+`
 ```milkybar complete
 // ElGamal-style encryption of M = m*G under Bob's public key B = b*G.
 // Adapted from examples/corpus/elgamal_exchange.mb; protocol body unchanged.
-// Engine note: agreement reads HOLDS because the attack search changes one wire
-// at a time and does not try the coordinated pair (C1 + G, C2 + B).
+// Engine note: agreement reads HOLDS because point Offset only adds G (not B) and
+// Chosen gives an independent fresh point, so (C1 + G, C2 + B) is never formed.
 protocol ElGamalExchange {
     group G = Ristretto255;
 
@@ -68,7 +68,7 @@ protocol ElGamalExchange
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
 ```
 
-**This agreement `HOLDS` is a known engine limit, not a security guarantee.** ElGamal ciphertexts are rerandomisable: an active attacker can replace `C1` with `C1 + G` and `C2` with `C2 + B` (both group combinations of values it has seen or that are public), and Bob then computes `(C2 + B) - b*(C1 + G) = C2 - b*C1 + B - b*G = M`, so he accepts values that differ from Alice's session. The attack engine changes one wire slot independently at a time with `Honest`/`Replay`/`Chosen`/`Offset`/`Identity`, so it never tries the coordinated pair `(C1 + G, C2 + B)`. See [Known limits](/results#known-limits) and the corpus notes in the source header.
+**This agreement `HOLDS` is a known engine limit, not a security guarantee.** ElGamal ciphertexts are rerandomisable: an active attacker can replace `C1` with `C1 + G` and `C2` with `C2 + B` (both group combinations of values it has seen or that are public), and Bob then computes `(C2 + B) - b*(C1 + G) = C2 - b*C1 + B - b*G = M`, so he accepts values that differ from Alice's session. The engine applies one option to every wire slot together in each run, so it can change several messages at once; the gap is the point option set. `Offset` adds only `G` (so it can form `C1 + G` but not `C2 + B`), `Identity` sends the identity point (not `M`), and `Chosen` invents an independent fresh point rather than `C2 + B` or `M`, so neither `(C1 + G, C2 + B)` nor the simpler `(C1' = 0, C2' = M)` is ever delivered. See [Known limits](/results#known-limits) and the source header.
 
 ## Pedersen hiding
 
@@ -166,7 +166,7 @@ protocol PedersenOpening
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
 ```
 
-The agreement `HOLDS` verdict is bounded by the same generator-aliasing and per-wire-search limits: because `G` and `H` alias the same basepoint in concrete runs, the alternative opening `(x+1, r-1)` would also satisfy `C == x*G + r*H`, but the attack engine replaces one wire value at a time and never tries that coordinated pair. Treat the agreement result as "no break found within 1 session, active network, 16 exhaustive configurations", not as a proof of binding.
+The agreement `HOLDS` verdict is bounded by the same generator-aliasing and option-set limits: because `G` and `H` alias the same basepoint in concrete runs, the alternative opening `(x+1, r-1)` would also satisfy `C == x*G + r*H`. The engine can change both `x` and `r` in one configuration, but scalar `Offset` only adds `+1` (there is no `-1` offset), `Identity` sends `0`, and `Chosen` picks independent fresh scalars, so `(x+1, r-1)` is never formed. Treat the agreement result as "no break found within 1 session, active network, 16 exhaustive configurations", not as a proof of binding.
 
 ## Chaum-Pedersen DLEQ
 

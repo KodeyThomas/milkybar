@@ -1,7 +1,7 @@
 // ElGamal-style encryption of M = m*G under Bob's public key B = b*G.
 // Adapted from examples/corpus/elgamal_exchange.mb; protocol body unchanged.
-// Engine note: agreement reads HOLDS because the attack search changes one wire
-// at a time and does not try the coordinated pair (C1 + G, C2 + B).
+// Engine note: agreement reads HOLDS because point Offset only adds G (not B) and
+// Chosen gives an independent fresh point, so (C1 + G, C2 + B) is never formed.
 protocol ElGamalExchange {
     group G = Ristretto255;
 

@@ -74,7 +74,7 @@ protocol Schnorr
 
 - `secrecy Prover.x  HOLDS` — the active search over 2 sessions (5 strategies per slot, 8000 configurations, exhaustive) could not derive `x` from `R`, `c`, `s`.
 - `soundness Verifier accepts => knows Prover.x  HOLDS` — the rewind extractor recovers `x` as a linear combination of the two `s` responses (same nonce, two challenges).
-- `agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK` — the transcript is malleable. The hand-written `verify` assertion is linear, so delivering `R + G` and `s + 1` instead of `R` and `s` still satisfies `s*G == R + c*X`; the verifier accepts values no prover session sent. The trace marks both tampered slots `<TAMPERED (+1 / +G)>`; note that changing `R` and `s` in the same session is a pair the per-slot search happens to find here because both offsets are the same `+1` option.
+- `agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK` — the transcript is malleable. The hand-written `verify` assertion is linear, so delivering `R + G` and `s + 1` instead of `R` and `s` still satisfies `s*G == R + c*X`; the verifier accepts values no prover session sent. The trace marks both tampered slots `<TAMPERED (+1 / +G)>`; one configuration applies the `Offset` option to both slots in the same session (each slot's option is chosen independently and applied together), which is why this pair is found.
 - The secrecy and soundness `HOLDS` verdicts are bounded-search results, not proofs.
 
 ## Fiat-Shamir (non-interactive) Schnorr
