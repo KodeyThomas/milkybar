@@ -8,6 +8,28 @@
 
 Milkybar is a small Rust DSL and command-line tool for cryptographic protocols. You describe roles, messages, secrets, nonces and the goals you care about in one `.mb` file; `check` rejects static mistakes, `run` executes the protocol over real Ristretto255 and SHA-256, and `attack` searches a bounded attacker model for counterexamples and prints a transcript. It is a research tool for finding mistakes and getting honest, bounded evidence — not a theorem prover or a substitute for a security proof.
 
+## What it is becoming
+
+**Direction only — not on `main`.** Today's tool has one built-in group, opaque hashes and a bounded attack engine. The owner's direction is a compiled language where **any cryptographic primitive is library code written in the language** — elliptic curves, hashes, bignum, signature schemes — protocols using those primitives are still analysed and attacked against declared models, and **evaluations are programs too** (games, experiments and attacks written and run much like you would in Rust). Design record: [PR #8](https://github.com/KodeyThomas/milkybar/pull/8) (`design/north-star-user-defined-curves-and-slh-dsa.md`). None of this is implemented on `main` today.
+
+- **Compiled language targeting a locked-down VM.** Protocol and library code compile ahead-of-time to bytecode for a deterministic, EVM-style 256-bit stack VM with named resource profiles and **no initial precompiles**. Every primitive must be expressible in ordinary bytecode; any future precompile is a reviewed, one-at-a-time proposal.
+- **User-defined primitives as libraries.** A Turing-complete implementation tier under gas, memory and call budgets covers curves (first target P-256), bignum/modular arithmetic, hash models (Keccak-256), signature models (EUF-CMA/SUF-CMA), KAT/vector obligations and an optional FIPS 205 example library — with no scheme-specific code in the core.
+- **Total protocol layer, small trusted core.** Protocols stay finite and analysable while library bodies live in the gas-bounded tier. A small trusted core, in the spirit of Lean's kernel, owns verdicts, bytecode verification and certificates; compiler correctness remains a printed, reviewed trusted-core assumption.
+- **Evaluations as programs.** `game`/`experiment` constructs with typed adversary modules, isolated oracle capabilities, deterministic seeds and gas, statistical results with confidence intervals, fuzzers, cost counters and replayable `ATTACK` certificates, alongside the built-in attack engine behind a common evaluator interface.
+- **Model-relative, honest verdicts.** Results that depend on user-declared models print their assumptions, obligations/KAT counts, bounds, resource profile and seed — labelled **model-relative**, never a bare `HOLDS` or a proof. Gas exhaustion or a trap maps to `UNKNOWN`/non-accept, never a pass.
+
+```mermaid
+flowchart LR
+  P["protocol + goals<br/>(total, finite)"] --> C["canonical IR<br/>+ model declarations"]
+  L["user libraries<br/>curves · hashes · signatures<br/>(Turing-complete, gas-bounded)"] --> C
+  E["games · experiments · adversaries"] --> C
+  C --> V["compiler + bytecode verifier"]
+  V --> VM["locked-down 256-bit stack VM<br/>resource profiles · no initial precompiles"]
+  VM --> R["model-relative verdicts<br/>ATTACK certificates · UNKNOWN"]
+```
+
+*Direction sketch, not the current architecture; today's pipeline is [below](#how-it-fits-together).*
+
 ## 60-second quickstart
 
 Rust stable is required (edition 2024).
@@ -194,9 +216,7 @@ Nothing in this section is on `main` yet. The first three items are open work; t
 
 **Direction (design only):**
 
-- **Compiled language targeting a locked-down VM.** The decided direction is an ahead-of-time compiled language whose production path runs on a deterministic, locked-down EVM-style 256-bit stack VM with named resource profiles and no initial precompiles. The current AST evaluator stays as the pre-M5 reference path until the compiler/VM pipeline lands (milestone M5).
-- **User-defined curves and primitives.** Closed model declarations for groups, hashes and signatures, sandboxed libraries, bignum/modular integers, the first user-defined curve (P-256) and an optional FIPS 205 example library (M3, M7–M11). Claims are meant to be model-relative and printed with their assumptions.
-- **Evaluations as programs.** `game`/`experiment` constructs with typed adversary modules, isolated oracle capabilities, deterministic seeds and gas, statistical results with confidence intervals, fuzzers and replayable certificates, with the built-in attack engine behind a common evaluator interface (M6).
+The north-star design targets milestones M1–M11: M1 is the S1 `fn` macro work (PR #11, in progress); later milestones cover model declarations and libraries (M3), the Turing-complete implementation tier (M4), the compiled locked-down stack VM with no initial precompiles (M5), evaluations as programs (M6), bignum (M7), user-defined group and signature models with a P-256 curve library and an optional FIPS 205 example (M8–M11). The earlier `design-user-primitives` sketches are explicitly not approved for implementation. See [What it is becoming](#what-it-is-becoming) and [PR #8](https://github.com/KodeyThomas/milkybar/pull/8).
 
 ## Contributing and testing
 
