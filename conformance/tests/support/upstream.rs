@@ -299,8 +299,9 @@ fn parse_hash_json(vectors_dir: &Path, relative: &str) -> Value {
 fn check_ecdsa_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("wycheproof-secp256k1-ecdsa-sha256");
     report.files = vec!["upstream/wycheproof/ecdsa_secp256k1_sha256_test.json".to_string()];
-    report.policy =
-        Some("strict DER; canonical SEC1 keys; low-S and high-S valid signatures accepted");
+    report.policy = Some(
+        "strict DER; canonical SEC1 keys; low-S RFC 6979 signing; low-S and high-S verification accepted",
+    );
     let root = parse_hash_json(
         vectors_dir,
         "upstream/wycheproof/ecdsa_secp256k1_sha256_test.json",

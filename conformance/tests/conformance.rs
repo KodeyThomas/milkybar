@@ -5,9 +5,11 @@
 //! The test prints one line per suite with its content hash, policy and (for
 //! generated suites) fixed seed, then the auditable result record required by
 //! `design/conformance-tiers.md` §4.1: `manifest_sha256`, `suites_sha256` and
-//! the total counts. `library_hash` and `model_hash` print as `unavailable`
-//! because this run exercises only the independent reference oracle; a library
-//! adapter must supply them.
+//! the total counts. The record prints `tier=B` because this run checks tier B
+//! vector suites against the independent reference oracle and does not execute
+//! the tier A law/determinism/tamper obligations, which belong to a library
+//! adapter's harness; `library_hash` and `model_hash` print as `unavailable`
+//! for the same reason.
 
 #[path = "support/mod.rs"]
 mod support;
@@ -37,11 +39,11 @@ fn conformance_floor_agrees() {
     let suites_sha256 = support::suites_sha256(&manifest_sha256, &reports);
 
     println!(
-        "conformance: result tier=A+B manifest_sha256={manifest_sha256} suites_sha256={suites_sha256} suites={} vectors={total_vectors} checks={total_checks} mismatches={total_mismatches}",
+        "conformance: result tier=B manifest_sha256={manifest_sha256} suites_sha256={suites_sha256} suites={} vectors={total_vectors} checks={total_checks} mismatches={total_mismatches}",
         reports.len()
     );
     println!(
-        "conformance: record library_hash=unavailable model_hash=unavailable note=reference-oracle-only"
+        "conformance: record tier=B tier_a=adapter-obligation library_hash=unavailable model_hash=unavailable note=reference-oracle-only"
     );
     println!(
         "conformance: total vectors={total_vectors} checks={total_checks} mismatches={total_mismatches}"

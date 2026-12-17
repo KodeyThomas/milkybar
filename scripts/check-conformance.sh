@@ -8,7 +8,9 @@
 #   * require the printed suite reports and total to have zero mismatches;
 #   * require the auditable result record (manifest_sha256, suites_sha256,
 #     per-suite policy and fixed seeds) and check its manifest hash against
-#     the manifest on disk.
+#     the manifest on disk;
+#   * require the recorded counts to equal the pinned floor below, so a suite
+#     cannot shrink or disappear while still passing.
 #
 # Run from anywhere; the repository root is derived from this script's path.
 set -euo pipefail
@@ -17,6 +19,16 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 vectors_dir=conformance/vectors
 manifest="$vectors_dir/MANIFEST.sha256"
+
+# Pinned size and fingerprint of the committed vector set (16 suites).
+# `expected_suites_sha256` covers every suite's name, content hash, counts,
+# declared policy and fixed seed, so an offsetting change (one suite shrinking
+# while another grows) fails even when the totals match. Update all three, in
+# the same commit that intentionally changes the vectors or a suite's declared
+# policy, from the record the runner prints.
+expected_vectors=4237
+expected_checks=4269
+expected_suites_sha256=04b4bfec5db1b1efa2b0b6b6eb021ef0bf9edbc55e816a944d94dede43fc5396
 
 if [ ! -f "$manifest" ]; then
     echo "error: missing $manifest" >&2
@@ -102,12 +114,18 @@ if ! grep -Eq '^conformance: total vectors=[0-9]+ checks=[0-9]+ mismatches=0$' "
     echo "FAIL: conformance total did not report 0 mismatches" >&2
     exit 1
 fi
-if ! grep -Eq "^conformance: result tier=A\\+B manifest_sha256=${manifest_sha} suites_sha256=[0-9a-f]{64} suites=[0-9]+ vectors=[0-9]+ checks=[0-9]+ mismatches=0$" "$output"; then
-    echo "FAIL: conformance result record is missing, or its manifest_sha256 does not match $manifest" >&2
+if ! grep -Eq "^conformance: result tier=B manifest_sha256=${manifest_sha} suites_sha256=[0-9a-f]{64} suites=16 vectors=${expected_vectors} checks=${expected_checks} mismatches=0$" "$output"; then
+    echo "FAIL: conformance result record is missing, disagrees with $manifest, or reports counts other than the pinned floor" >&2
+    echo "      expected vectors=${expected_vectors} checks=${expected_checks}; update expected_* in scripts/check-conformance.sh only with an intentional vector change" >&2
     exit 1
 fi
-if ! grep -Eq '^conformance: record library_hash=unavailable model_hash=unavailable note=reference-oracle-only$' "$output"; then
-    echo "FAIL: conformance result record is missing the library/model hash fields" >&2
+if ! grep -Fq "suites_sha256=${expected_suites_sha256} " "$output"; then
+    echo "FAIL: conformance suites_sha256 does not match the pinned fingerprint" >&2
+    echo "      expected ${expected_suites_sha256}; a suite changed name, content, count, policy or seed" >&2
+    exit 1
+fi
+if ! grep -Eq '^conformance: record tier=B tier_a=adapter-obligation library_hash=unavailable model_hash=unavailable note=reference-oracle-only$' "$output"; then
+    echo "FAIL: conformance result record is missing its tier or library/model hash fields" >&2
     exit 1
 fi
 if ! grep -Eq '^  policy: .+' "$output"; then

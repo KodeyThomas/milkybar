@@ -28,7 +28,8 @@
 //!   (including `01 00...00` for the identity); `point_decode` rejects every
 //!   non-canonical encoding. `point_encode` always returns that 32-byte form.
 //! * Signature encodings: `Secp256k1EcdsaSha256` uses strict DER signatures
-//!   (the verify policy accepts both low-S and high-S valid ECDSA signatures)
+//!   (signing emits low-S: deterministic RFC 6979 with low-S normalisation;
+//!   the verify policy accepts both low-S and high-S valid ECDSA signatures)
 //!   and canonical SEC1 compressed or uncompressed public keys; `sign` is
 //!   deterministic RFC 6979. `Secp256k1Bip340` uses 32-byte x-only public keys,
 //!   arbitrary-length messages (32 bytes in Taproot use; the official vectors
