@@ -241,10 +241,10 @@ protocol ChaumPedersen
   note: derivation search not applied for `agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}`: the protocol declares multiple generators (2); they are not distinguished by the single-basepoint symbolic model
   line 51: secrecy Prover.x  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
-  line 52: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 52: soundness Verifier accepts => knows Prover.x  UNKNOWN
+      soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript
   line 53: agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s}  ATTACK
-      Verifier (session 0) accepted with {X = Point(<hex>), Y = Point(<hex>), R1 = Point(<hex>), R2 = Point(<hex>), c = Scalar(<hex>), s = Scalar(<hex>)} but no Prover session ran with those values
+      Verifier (session 0) accepted with {X = Point(0e27c6ac0cc6939fba001d63fca04c1bf75aeafaa92786e302a78775bb001370), Y = Point(3eee420fa7c97a45d76b2d46f40f7498198b416454e8cacf53345d18fc16944d), R1 = Point(0eba0e35cd3029644f902aa2f50d82f9e886d6b570bcc8d2c639de85f69e5540), R2 = Point(30b073c7fa59720e10c517043e6816eb6590df726ad3d03bec566b2a8bb32319), c = Scalar(605e6fce960dfd2c8de807881b8e22f16250469648e93f4056a12beca53a720e), s = Scalar(d3e4d355038dcd68d97fd950593075e624930c5a38bc44d11a6696457499ce06)} but no Prover session ran with those values
         session 0 [commit] Prover -> Verifier: R1  <TAMPERED (+1 / +G)>
         session 0 [commit] Prover -> Verifier: R2  <TAMPERED (+1 / +G)>
         session 0 [challenge] Verifier -> Prover: c  <honest>

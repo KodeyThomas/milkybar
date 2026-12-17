@@ -84,8 +84,8 @@ protocol SchnorrFS {
 protocol SchnorrFS
   line 28: secrecy Prover.x  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
-  line 29: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 29: soundness Verifier accepts => knows Prover.x  UNKNOWN
+      soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript
 ```
 
 The same pattern is used for login-style replay authentication in `examples/docs/replay_fiat_shamir.mb`, where two sessions expose that a Fiat-Shamir transcript can be replayed: `agreement` is `ATTACK`. If the challenge omits the statement (`hash_scalar("weak-fs", R)`), the proof is forgeable but the rewind-only soundness checker still reports `HOLDS` — see [Weak Fiat-Shamir and soundness](/examples/fiat-shamir-limits). Omitting a domain tag separation or reusing one tag across protocols is not checked by `check`; pick a distinct string literal.

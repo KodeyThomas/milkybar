@@ -150,10 +150,10 @@ Now run the version with goals and a threat model, `examples/goals/schnorr.mb`:
 protocol Schnorr
   line 42: secrecy Prover.x  HOLDS
       no attack found within bounds: 2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
-  line 43: soundness Verifier accepts => knows Prover.x  HOLDS
-      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 43: soundness Verifier accepts => knows Prover.x  UNKNOWN
+      soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript
   line 44: agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK
-      Verifier (session 0) accepted with {X = Point(<hex>), R = Point(<hex>), c = Scalar(<hex>), s = Scalar(<hex>)} but no Prover session ran with those values; a derivation search independently confirmed a forgery for the same goal: R' = R + Prover.X, c' = c + 1
+      Verifier (session 0) accepted with {X = Point(386fed7d99088d5912b432c703ea403a416ae8ed89a7643bfb7708b86568bc03), R = Point(201ce6f8b9eb8221f6c71ca420d1eb0b5d3d1953a7160a6db98a180d5c042b72), c = Scalar(d47d20192a9b00cad976746606a48e575e00f111427020510628f02eb9b5cd06), s = Scalar(7923d58dbb4bd601d34630446d12b177df2521a940424fb78099e0786e43c00c)} but no Prover session ran with those values; a derivation search independently confirmed a forgery for the same goal: R' = R + Prover.X, c' = c + 1
         attacker derivation: R' = R + Prover.X
         attacker derivation: c' = c + 1
         session 0 [commit] Prover -> Verifier: R  <TAMPERED (+1 / +G)>
