@@ -888,12 +888,11 @@ fn build_role_types(
                             .and_then(|m| m.get(&var.name))
                             .copied()
                         {
-                            if t != StaticTy::Unknown {
-                                let entry = envs
-                                    .get_mut(&send.to.name)
-                                    .unwrap()
-                                    .entry(var.name.clone())
-                                    .or_insert(StaticTy::Unknown);
+                            if t != StaticTy::Unknown
+                                && let Some(dest) = envs.get_mut(&send.to.name)
+                            {
+                                let entry =
+                                    dest.entry(var.name.clone()).or_insert(StaticTy::Unknown);
                                 if *entry == StaticTy::Unknown {
                                     *entry = t;
                                     changed = true;
@@ -3518,6 +3517,13 @@ mod tests {
             }
         "#;
         let proto = parse_proto(src);
+        assert!(matches!(check(&proto), ZkVerdict::NotApplicable { .. }));
+    }
+
+    #[test]
+    fn undeclared_send_target_does_not_panic() {
+        let src = SCHNORR_BASE.replace("Prover -> Verifier: R;", "Prover -> Ghost: R;");
+        let proto = parse_proto(&src);
         assert!(matches!(check(&proto), ZkVerdict::NotApplicable { .. }));
     }
 
