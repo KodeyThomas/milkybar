@@ -196,12 +196,19 @@ crates/milkybar-core/src/        library crate (edition 2024)
   runtime.rs                     `milkybar run`: Ristretto255, SHA-256, faults, assertions
   attack.rs                      `milkybar attack`: symbolic/concrete twin search and goals
   attack_linalg_tests.rs         linear-algebra tests for the symbolic engine
-crates/milkybar-cli/src/main.rs  the `milkybar` binary (lex, parse, check, run, attack)
+crates/milkybar-lang/src/        implementation-tier front end (VM-independent, no core deps)
+  lexer.rs parser.rs check.rs    tokens, parser, type checker, IR lowering
+  ir.rs pretty.rs                typed structured IR and its pretty-printer
+  interpret.rs                   reference interpreter: fuel, memory, outcome taxonomy
+  u256.rs                        256-bit unsigned integer carrier
+crates/milkybar-cli/src/main.rs  the `milkybar` binary (lex, parse, check, run, attack, lang)
 examples/                        tutorial protocols and `bad_*` analyzer examples
 examples/goals/                  protocols with `threat`/`goal` blocks and expected verdicts
+examples/lang/                   implementation-tier programs (Keccak-f, 256-bit modmul)
 examples/corpus/                 differential protocol corpus with RESULTS.md
 examples/docs/                   protocols used by the docs site
 scripts/check-examples.sh        example suite run by CI
+scripts/check-lang-examples.sh   implementation-tier example suite run by CI
 scripts/check-docs.sh            docs truthfulness checker (runs real commands in docs/)
 docs/                            VitePress documentation site
 design/, ADJUDICATION_LOG.md     design notes and adversarial review records
@@ -211,12 +218,13 @@ SPEC.md                          v1 language specification
 
 ## Roadmap
 
-Protocol-scoped `fn` helper macros (Stage S1, PR #11) are on `main`; see the feature tour and [Writing helper functions](docs/functions.md). Nothing else in this section is on `main` yet. The two open items below are open work; the rest is the owner's design direction, not an implementation commitment. Design docs: [PR #8](https://github.com/KodeyThomas/milkybar/pull/8) (`design/north-star-user-defined-curves-and-slh-dsa.md`) and the earlier sketches on the `design-user-primitives` branch (`design/phase3-user-defined-primitives.md`, explicitly not approved for implementation).
+Protocol-scoped `fn` helper macros (Stage S1, PR #11) are on `main`; see the feature tour and [Writing helper functions](docs/functions.md). Nothing else in this section is on `main` yet. The open items below are open work; the rest is the owner's design direction, not an implementation commitment. Design docs: [PR #8](https://github.com/KodeyThomas/milkybar/pull/8) (`design/north-star-user-defined-curves-and-slh-dsa.md`) and the earlier sketches on the `design-user-primitives` branch (`design/phase3-user-defined-primitives.md`, explicitly not approved for implementation).
 
 **In progress (not merged):**
 
 - **ZK simulator checker (PR #7)** — an honest-verifier simulator check for a narrow textbook sigma-protocol shape; `zero_knowledge` remains `UNSUPPORTED` on `main`.
 - **A1 attacker terms (in review)** — broader symbolic attacker derivations with multi-generator soundness guards and bounded closure search.
+- **Implementation-tier front end (`crates/milkybar-lang`, in review)** — a separate, VM-independent language for the M2/M4 implementation tier: `u8`..`u256` with defined overflow/division/shift semantics, `bool`, `bytes`, fixed arrays, structs, functions with call-by-value, bounded `for` loops, constants/tables, a typed structured IR with source spans, a pretty-printer, and a fuel-metered reference interpreter with `Reject`/`Trap`/`OutOfGas` outcomes. It produces **no bytecode** (that is gated on the R1 machine-model comparison) and does not touch the protocol language. Spec: `design/lang-subset.md`; examples: `examples/lang/`. Try `milkybar lang run examples/lang/keccak_f.mb`.
 
 **Direction (design only):**
 
@@ -236,7 +244,8 @@ shellcheck scripts/*.sh
 
 - **Examples suite.** `scripts/check-examples.sh` runs `check` on `examples/*.mb` and `examples/goals/*.mb` (every `bad_*` must be rejected and every other protocol accepted), `run` on every non-`bad_*` protocol, and `attack` against the golden verdict rows in `examples/goals/expected.txt`. If a verdict change is intentional, record it with `UPDATE_GOLDEN=1 scripts/check-examples.sh` and inspect the diff.
 - **Docs truthfulness.** `scripts/check-docs.sh` checks every complete protocol in `docs/**/*.md` and re-runs every captured output block, normalising 64-character hex values and checking exit codes. Build the release binary first.
-- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the example suite, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
+- **Implementation-tier examples.** `scripts/check-lang-examples.sh` type-checks and runs every program in `examples/lang/` (Keccak-f[1600] and 256-bit modular multiplication against known vectors) through `milkybar lang`. The crate's own tests (`cargo test -p milkybar-lang`) also read those files, so they cannot rot.
+- **CI.** `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, the protocol example suite, the implementation-tier example suite, and a separate docs job that builds the VitePress site and runs `scripts/check-docs.sh`. `rustfmt` and `clippy` run as advisory (`continue-on-error`) jobs while the tree is being cleaned up.
 - **Docs site.** Built with VitePress (Node 20+); see [docs/README.md](docs/README.md) and [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## License

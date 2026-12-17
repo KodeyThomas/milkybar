@@ -1,0 +1,1654 @@
+//! Name resolution, type checking, constant folding, and IR lowering.
+//!
+//! The checker is deliberately conservative: every name must resolve, every
+//! expression must type-check, recursion is rejected (the subset is
+//! non-recursive; general recursion is fuel-gated later per the North Star),
+//! and non-`()` functions must return on all paths. Errors carry precise
+//! spans and, where helpful, the expected vs actual type.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::{self, BinOp, UnOp};
+use crate::ir::{self, ConstValue};
+use crate::span::{Diagnostic, Span};
+use crate::types::{Bits, Type};
+use crate::u256::U256;
+
+pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
+    Checker::new(ast).run()
+}
+
+/// A binding visible to the checker: its resolved type and mutability.
+#[derive(Debug, Clone)]
+struct LocalInfo {
+    ty: Type,
+    mutable: bool,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Scope {
+    frames: Vec<HashMap<String, LocalInfo>>,
+}
+
+impl Scope {
+    fn push(&mut self) {
+        self.frames.push(HashMap::new());
+    }
+
+    fn pop(&mut self) {
+        self.frames.pop();
+    }
+
+    fn declare(&mut self, name: &str, info: LocalInfo) -> bool {
+        if let Some(top) = self.frames.last_mut() {
+            if top.contains_key(name) {
+                return false;
+            }
+            top.insert(name.to_string(), info);
+            true
+        } else {
+            self.push();
+            let ok = self.declare(name, info);
+            debug_assert!(ok);
+            ok
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<&LocalInfo> {
+        self.frames.iter().rev().find_map(|f| f.get(name))
+    }
+}
+
+/// Borrowed checker context for expression checking: the visible scope and the
+/// call-graph edges collected while walking the body.
+struct ExprFlow<'s> {
+    scope: &'s Scope,
+    edges: &'s mut Vec<String>,
+}
+
+struct Checker<'a> {
+    ast: &'a ast::Program,
+    errors: Vec<Diagnostic>,
+
+    structs: Vec<ir::StructDef>,
+    struct_ids: HashMap<String, usize>,
+
+    consts: Vec<ir::ConstDef>,
+    const_ids: HashMap<String, usize>,
+
+    // fn name -> (param types, return type)
+    fn_sigs: HashMap<String, (Vec<Type>, Type)>,
+    fn_spans: HashMap<String, Span>,
+    fn_bodies: HashMap<String, (Vec<ast::Param>, ast::Type, &'a ast::Block)>,
+
+    /// Names claimed at top level (one namespace across structs/consts/fns).
+    top_names: HashSet<String>,
+
+    /// call graph edges for the recursion check.
+    call_edges: HashMap<String, Vec<String>>,
+}
+
+impl<'a> Checker<'a> {
+    fn new(ast: &'a ast::Program) -> Self {
+        Self {
+            ast,
+            errors: Vec::new(),
+            structs: Vec::new(),
+            struct_ids: HashMap::new(),
+            consts: Vec::new(),
+            const_ids: HashMap::new(),
+            fn_sigs: HashMap::new(),
+            fn_spans: HashMap::new(),
+            fn_bodies: HashMap::new(),
+            top_names: HashSet::new(),
+            call_edges: HashMap::new(),
+        }
+    }
+
+    fn run(mut self) -> Result<ir::Program, Vec<Diagnostic>> {
+        self.declare_items();
+        self.check_struct_cycles();
+        self.eval_consts();
+        let funcs = self.check_functions();
+        self.check_recursion();
+        let tests = self.check_tests();
+
+        if self.errors.is_empty() {
+            Ok(ir::Program {
+                structs: self.structs,
+                consts: self.consts,
+                funcs,
+                tests,
+            })
+        } else {
+            Err(self.errors)
+        }
+    }
+
+    // ---- item declaration ------------------------------------------------
+
+    fn declare_items(&mut self) {
+        // Register struct names first so types can reference them.
+        for s in &self.ast.structs {
+            if !self.claim_top(&s.name, s.span) {
+                continue;
+            }
+            let id = self.structs.len();
+            self.struct_ids.insert(s.name.clone(), id);
+            // Placeholder; field types resolved below.
+            self.structs.push(ir::StructDef {
+                name: s.name.clone(),
+                fields: Vec::new(),
+            });
+        }
+        // Resolve field types.
+        for (idx, s) in self.ast.structs.iter().enumerate() {
+            let mut fields = Vec::new();
+            for (fname, fty, fspan) in &s.fields {
+                if let Some(t) = self.resolve_type(fty, *fspan) {
+                    fields.push((fname.clone(), t));
+                }
+            }
+            self.structs[idx].fields = fields;
+        }
+
+        // Const names (values are folded after all names are known so a const
+        // may only reference earlier consts, enforced in fold order).
+        for c in &self.ast.consts {
+            if !self.claim_top(&c.name, c.span) {
+                continue;
+            }
+            let id = self.consts.len();
+            self.const_ids.insert(c.name.clone(), id);
+        }
+
+        // Function signatures.
+        for f in &self.ast.funcs {
+            if !self.claim_top(&f.name, f.span) {
+                continue;
+            }
+            let mut params = Vec::new();
+            for p in &f.params {
+                if let Some(t) = self.resolve_type(&p.ty, p.span) {
+                    params.push(t);
+                }
+            }
+            let ret = self.resolve_type(&f.ret, f.span).unwrap_or(Type::Unit);
+            self.fn_sigs
+                .insert(f.name.clone(), (params.clone(), ret.clone()));
+            self.fn_spans.insert(f.name.clone(), f.span);
+            self.fn_bodies
+                .insert(f.name.clone(), (f.params.clone(), f.ret.clone(), &f.body));
+        }
+    }
+
+    fn claim_top(&mut self, name: &str, span: Span) -> bool {
+        if self.top_names.contains(name) {
+            self.errors.push(Diagnostic::error(
+                format!("duplicate definition of `{name}`"),
+                span,
+            ));
+            false
+        } else {
+            self.top_names.insert(name.to_string());
+            true
+        }
+    }
+
+    fn check_struct_cycles(&mut self) {
+        // A struct may not contain itself by value (infinite size). Build the
+        // containment graph and detect any cycle.
+        let n = self.structs.len();
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (i, s) in self.structs.iter().enumerate() {
+            for (_, t) in &s.fields {
+                let mut stack = vec![t.clone()];
+                while let Some(ty) = stack.pop() {
+                    match ty {
+                        Type::Struct(j) => edges[i].push(j),
+                        Type::Array(elem, _) => stack.push(*elem),
+                        _ => {}
+                    }
+                }
+            }
+        }
+        // DFS cycle detection.
+        let mut color = vec![0u8; n]; // 0 unvisited, 1 visiting, 2 done
+        let mut has_cycle = false;
+        fn dfs(v: usize, edges: &[Vec<usize>], color: &mut [u8]) -> bool {
+            color[v] = 1;
+            for &u in &edges[v] {
+                if color[u] == 1 {
+                    return true;
+                }
+                if color[u] == 0 && dfs(u, edges, color) {
+                    return true;
+                }
+            }
+            color[v] = 2;
+            false
+        }
+        for v in 0..n {
+            if color[v] == 0 && dfs(v, &edges, &mut color) {
+                has_cycle = true;
+            }
+        }
+        if has_cycle {
+            let names: Vec<String> = self.structs.iter().map(|s| s.name.clone()).collect();
+            self.errors.push(Diagnostic::error(
+                format!(
+                    "recursive struct type (a struct cannot contain itself by value): {}",
+                    names.join(", ")
+                ),
+                self.ast
+                    .structs
+                    .first()
+                    .map(|s| s.span)
+                    .unwrap_or(Span::new(0, 0)),
+            ));
+        }
+    }
+
+    // ---- types -----------------------------------------------------------
+
+    fn resolve_type(&mut self, t: &ast::Type, span: Span) -> Option<Type> {
+        match t {
+            ast::Type::U8 => Some(Type::U(Bits::B8)),
+            ast::Type::U16 => Some(Type::U(Bits::B16)),
+            ast::Type::U32 => Some(Type::U(Bits::B32)),
+            ast::Type::U64 => Some(Type::U(Bits::B64)),
+            ast::Type::U128 => Some(Type::U(Bits::B128)),
+            ast::Type::U256 => Some(Type::U(Bits::B256)),
+            ast::Type::Bool => Some(Type::Bool),
+            ast::Type::Bytes => Some(Type::Bytes),
+            ast::Type::Unit => Some(Type::Unit),
+            ast::Type::Array(elem, n) => {
+                let e = self.resolve_type(elem, span)?;
+                Some(Type::Array(Box::new(e), *n))
+            }
+            ast::Type::Named(name) => match self.struct_ids.get(name) {
+                Some(&id) => Some(Type::Struct(id)),
+                None => {
+                    self.errors
+                        .push(Diagnostic::error(format!("unknown type `{name}`"), span));
+                    None
+                }
+            },
+        }
+    }
+
+    fn type_str(&self, t: &Type) -> String {
+        match t {
+            Type::Struct(id) => self.structs[*id].name.clone(),
+            other => other.to_string(),
+        }
+    }
+
+    fn type_mismatch(&mut self, expected: &Type, actual: &Type, span: Span) {
+        self.errors.push(Diagnostic::error(
+            format!(
+                "type mismatch: expected `{}`, found `{}`",
+                self.type_str(expected),
+                self.type_str(actual)
+            ),
+            span,
+        ));
+    }
+
+    // ---- constants -------------------------------------------------------
+
+    fn eval_consts(&mut self) {
+        for c in &self.ast.consts {
+            let Some(ty) = self.resolve_type(&c.ty, c.span) else {
+                continue;
+            };
+            if let Some(v) = self.eval_const(&c.value)
+                && let Some(v) = self.validate_const(v, &ty, &c.name, c.span)
+            {
+                self.consts.push(ir::ConstDef {
+                    name: c.name.clone(),
+                    ty,
+                    value: v,
+                    span: c.span,
+                });
+            }
+        }
+    }
+
+    /// Range-check and structurally validate a folded constant against its
+    /// declared type (including integer widths).
+    fn validate_const(
+        &mut self,
+        v: ConstValue,
+        ty: &Type,
+        name: &str,
+        span: Span,
+    ) -> Option<ConstValue> {
+        match (&v, ty) {
+            (ConstValue::Int(x), Type::U(b)) => {
+                let max = U256::mask(b.width());
+                if *x > max {
+                    self.errors.push(Diagnostic::error(
+                        format!(
+                            "constant `{name}` value {} does not fit `{}`",
+                            x.to_hex(),
+                            self.type_str(ty)
+                        ),
+                        span,
+                    ));
+                    return None;
+                }
+                Some(v)
+            }
+            (ConstValue::Bool(_), Type::Bool)
+            | (ConstValue::Bytes(_), Type::Bytes)
+            | (ConstValue::Unit, Type::Unit) => Some(v),
+            (ConstValue::Array(items), Type::Array(elem, n)) => {
+                if items.len() as u64 != *n {
+                    self.const_mismatch(name, ty, span);
+                    return None;
+                }
+                let mut out = Vec::with_capacity(items.len());
+                for item in items.iter() {
+                    out.push(self.validate_const(item.clone(), elem, name, span)?);
+                }
+                Some(ConstValue::Array(out))
+            }
+            (ConstValue::Struct(items), Type::Struct(id)) => {
+                if items.len() != self.structs[*id].fields.len() {
+                    self.const_mismatch(name, ty, span);
+                    return None;
+                }
+                let field_types: Vec<Type> = self.structs[*id]
+                    .fields
+                    .iter()
+                    .map(|(_, t)| t.clone())
+                    .collect();
+                let mut out = Vec::with_capacity(items.len());
+                for (item, fty) in items.iter().zip(&field_types) {
+                    out.push(self.validate_const(item.clone(), fty, name, span)?);
+                }
+                Some(ConstValue::Struct(out))
+            }
+            _ => {
+                self.const_mismatch(name, ty, span);
+                None
+            }
+        }
+    }
+
+    fn const_mismatch(&mut self, name: &str, ty: &Type, span: Span) {
+        self.errors.push(Diagnostic::error(
+            format!(
+                "constant `{name}` does not match its declared type `{}`",
+                self.type_str(ty)
+            ),
+            span,
+        ));
+    }
+
+    fn eval_const(&mut self, e: &ast::Expr) -> Option<ConstValue> {
+        match e {
+            ast::Expr::Int { value, .. } => Some(ConstValue::Int(*value)),
+            ast::Expr::Bool { value, .. } => Some(ConstValue::Bool(*value)),
+            ast::Expr::Bytes { value, .. } => Some(ConstValue::Bytes(value.clone())),
+            ast::Expr::Unit { .. } => Some(ConstValue::Unit),
+            ast::Expr::Local { name, span } => match self.lookup_const_value(name) {
+                Some(v) => Some(v),
+                None => {
+                    self.errors.push(Diagnostic::error(
+                        format!(
+                            "`{name}` is not a constant in scope here (constants may only reference constants declared earlier)"
+                        ),
+                        *span,
+                    ));
+                    None
+                }
+            },
+            ast::Expr::Unary { op, operand, span } => {
+                let v = self.eval_const(operand)?;
+                self.eval_const_unary(*op, v, *span)
+            }
+            ast::Expr::Binary { op, lhs, rhs, span } => {
+                let l = self.eval_const(lhs)?;
+                let r = self.eval_const(rhs)?;
+                self.eval_const_binary(*op, l, r, *span)
+            }
+            ast::Expr::Cast { value, ty, span } => {
+                let v = self.eval_const(value)?;
+                let t = self.resolve_type(ty, *span)?;
+                match (v, &t) {
+                    (ConstValue::Int(x), Type::U(b)) => {
+                        Some(ConstValue::Int(x.truncate(b.width())))
+                    }
+                    _ => {
+                        self.errors.push(Diagnostic::error(
+                            "cast in a constant must be between integer types",
+                            *span,
+                        ));
+                        None
+                    }
+                }
+            }
+            ast::Expr::StructLit { name, fields, span } => {
+                let id = *self.struct_ids.get(name)?;
+                let sdef = self.structs[id].clone();
+                let mut ordered: Vec<Option<ConstValue>> = vec![None; sdef.fields.len()];
+                for (fname, fexpr) in fields {
+                    let Some(idx) = sdef.fields.iter().position(|(n, _)| n == fname) else {
+                        self.errors.push(Diagnostic::error(
+                            format!("unknown field `{fname}` in struct `{name}`"),
+                            *span,
+                        ));
+                        return None;
+                    };
+                    if let Some(v) = self.eval_const(fexpr) {
+                        ordered[idx] = Some(v);
+                    }
+                }
+                if ordered.iter().any(|o| o.is_none()) {
+                    self.errors.push(Diagnostic::error(
+                        format!("struct literal `{name}` is missing fields"),
+                        *span,
+                    ));
+                    return None;
+                }
+                Some(ConstValue::Struct(
+                    ordered.into_iter().map(|o| o.unwrap()).collect(),
+                ))
+            }
+            ast::Expr::ArrayLit { elements, .. } => {
+                let mut items = Vec::with_capacity(elements.len());
+                for el in elements {
+                    items.push(self.eval_const(el)?);
+                }
+                Some(ConstValue::Array(items))
+            }
+            ast::Expr::ArrayRepeat { element, count, .. } => {
+                let v = self.eval_const(element)?;
+                Some(ConstValue::Array(vec![v; *count as usize]))
+            }
+            ast::Expr::Index { base, index, span } => {
+                let b = self.eval_const(base)?;
+                let i = self.eval_const(index)?;
+                let (ConstValue::Int(ix), ConstValue::Array(items)) = (&i, &b) else {
+                    self.errors.push(Diagnostic::error(
+                        "constant index requires an integer index into a constant array",
+                        *span,
+                    ));
+                    return None;
+                };
+                let Some(ix) = ix.to_u64() else {
+                    self.errors
+                        .push(Diagnostic::error("constant index does not fit u64", *span));
+                    return None;
+                };
+                match items.get(ix as usize) {
+                    Some(v) => Some(v.clone()),
+                    None => {
+                        self.errors.push(Diagnostic::error(
+                            format!("constant index {ix} out of bounds (length {})", items.len()),
+                            *span,
+                        ));
+                        None
+                    }
+                }
+            }
+            ast::Expr::Len { target, .. } => {
+                let t = self.eval_const(target)?;
+                match t {
+                    ConstValue::Array(items) => {
+                        Some(ConstValue::Int(U256::from_u64(items.len() as u64)))
+                    }
+                    ConstValue::Bytes(b) => Some(ConstValue::Int(U256::from_u64(b.len() as u64))),
+                    _ => None,
+                }
+            }
+            ast::Expr::Slice {
+                target,
+                lo,
+                hi,
+                span,
+            } => {
+                let t = self.eval_const(target)?;
+                let l = self.eval_const(lo)?;
+                let h = self.eval_const(hi)?;
+                let (ConstValue::Int(l), ConstValue::Int(h), ConstValue::Bytes(b)) = (&l, &h, &t)
+                else {
+                    self.errors.push(Diagnostic::error(
+                        "constant slice requires integer bounds into constant bytes",
+                        *span,
+                    ));
+                    return None;
+                };
+                let (Some(l), Some(h)) = (l.to_u64(), h.to_u64()) else {
+                    return None;
+                };
+                if l > h || h > b.len() as u64 {
+                    self.errors
+                        .push(Diagnostic::error("constant slice out of bounds", *span));
+                    return None;
+                }
+                Some(ConstValue::Bytes(b[l as usize..h as usize].to_vec()))
+            }
+            ast::Expr::Field { span, .. } => {
+                self.errors.push(Diagnostic::error(
+                    "field access is not allowed in a constant",
+                    *span,
+                ));
+                None
+            }
+            ast::Expr::Call { name, span, .. } => {
+                self.errors.push(Diagnostic::error(
+                    format!("function call `{name}()` is not allowed in a constant"),
+                    *span,
+                ));
+                None
+            }
+        }
+    }
+
+    fn lookup_const_value(&self, name: &str) -> Option<ConstValue> {
+        self.consts
+            .iter()
+            .find(|c| c.name == name)
+            .map(|c| c.value.clone())
+    }
+
+    fn eval_const_unary(&mut self, op: UnOp, v: ConstValue, span: Span) -> Option<ConstValue> {
+        match (op, v) {
+            (UnOp::Not, ConstValue::Bool(b)) => Some(ConstValue::Bool(!b)),
+            (UnOp::BitNot, ConstValue::Int(x)) => Some(ConstValue::Int(x.complement())),
+            _ => {
+                self.errors.push(Diagnostic::error(
+                    "invalid unary operator for constant operand type",
+                    span,
+                ));
+                None
+            }
+        }
+    }
+
+    fn eval_const_binary(
+        &mut self,
+        op: BinOp,
+        l: ConstValue,
+        r: ConstValue,
+        span: Span,
+    ) -> Option<ConstValue> {
+        use ConstValue::*;
+        match (op, l, r) {
+            (BinOp::Add, Int(a), Int(b)) => Some(Int(a.wrapping_add(b))),
+            (BinOp::Sub, Int(a), Int(b)) => Some(Int(a.wrapping_sub(b))),
+            (BinOp::Mul, Int(a), Int(b)) => Some(Int(a.wrapping_mul(b))),
+            (BinOp::Div, Int(a), Int(b)) => Some(Int(a.div_rem(b).0)),
+            (BinOp::Rem, Int(a), Int(b)) => Some(Int(a.div_rem(b).1)),
+            (BinOp::Shl, Int(a), Int(b)) => {
+                Some(Int(a.wrapping_shl(b.to_u64().unwrap_or(256) as u32)))
+            }
+            (BinOp::Shr, Int(a), Int(b)) => {
+                Some(Int(a.wrapping_shr(b.to_u64().unwrap_or(256) as u32)))
+            }
+            (BinOp::BitAnd, Int(a), Int(b)) => Some(Int(a.and_bits(b))),
+            (BinOp::BitOr, Int(a), Int(b)) => Some(Int(a.or_bits(b))),
+            (BinOp::BitXor, Int(a), Int(b)) => Some(Int(a.xor_bits(b))),
+            (BinOp::Eq, Int(a), Int(b)) => Some(Bool(a == b)),
+            (BinOp::Ne, Int(a), Int(b)) => Some(Bool(a != b)),
+            (BinOp::Lt, Int(a), Int(b)) => Some(Bool(a < b)),
+            (BinOp::Le, Int(a), Int(b)) => Some(Bool(a <= b)),
+            (BinOp::Gt, Int(a), Int(b)) => Some(Bool(a > b)),
+            (BinOp::Ge, Int(a), Int(b)) => Some(Bool(a >= b)),
+            (BinOp::Eq, Bool(a), Bool(b)) => Some(Bool(a == b)),
+            (BinOp::Ne, Bool(a), Bool(b)) => Some(Bool(a != b)),
+            (BinOp::And, Bool(a), Bool(b)) => Some(Bool(a && b)),
+            (BinOp::Or, Bool(a), Bool(b)) => Some(Bool(a || b)),
+            (BinOp::Eq, Bytes(a), Bytes(b)) => Some(Bool(a == b)),
+            (BinOp::Ne, Bytes(a), Bytes(b)) => Some(Bool(a != b)),
+            (BinOp::Add, Bytes(a), Bytes(b)) => {
+                let mut c = a;
+                c.extend(b);
+                Some(Bytes(c))
+            }
+            _ => {
+                self.errors.push(Diagnostic::error(
+                    "unsupported or mismatched operator in constant expression",
+                    span,
+                ));
+                None
+            }
+        }
+    }
+
+    // ---- functions -------------------------------------------------------
+
+    fn check_functions(&mut self) -> Vec<ir::FuncDef> {
+        let mut out = Vec::new();
+        for f in &self.ast.funcs {
+            let Some((param_types, ret)) = self.fn_sigs.get(&f.name).cloned() else {
+                continue;
+            };
+            let mut scope = Scope::default();
+            scope.push();
+            for (p, t) in f.params.iter().zip(&param_types) {
+                if !scope.declare(
+                    &p.name,
+                    LocalInfo {
+                        ty: t.clone(),
+                        mutable: false,
+                    },
+                ) {
+                    self.errors.push(Diagnostic::error(
+                        format!("duplicate parameter name `{}`", p.name),
+                        p.span,
+                    ));
+                }
+            }
+            let mut edges = Vec::new();
+            let body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
+            if !ret.is_unit() && !block_returns(&body) {
+                self.errors.push(Diagnostic::error(
+                    format!(
+                        "function `{}` must return a value of type `{}` on all paths",
+                        f.name,
+                        self.type_str(&ret)
+                    ),
+                    f.span,
+                ));
+            }
+            self.call_edges.insert(f.name.clone(), edges);
+            out.push(ir::FuncDef {
+                name: f.name.clone(),
+                params: f
+                    .params
+                    .iter()
+                    .zip(&param_types)
+                    .map(|(p, t)| (p.name.clone(), t.clone()))
+                    .collect(),
+                ret,
+                body,
+                span: f.span,
+            });
+        }
+        out
+    }
+
+    fn check_tests(&mut self) -> Vec<ir::TestDef> {
+        let mut out = Vec::new();
+        for t in &self.ast.tests {
+            let mut scope = Scope::default();
+            scope.push();
+            let mut edges = Vec::new();
+            let body = self.check_block(&t.body, &Type::Unit, &mut scope, &mut edges);
+            out.push(ir::TestDef {
+                name: t.name.clone(),
+                body,
+                span: t.span,
+            });
+        }
+        out
+    }
+
+    fn check_block(
+        &mut self,
+        block: &ast::Block,
+        ret_ty: &Type,
+        scope: &mut Scope,
+        edges: &mut Vec<String>,
+    ) -> ir::Block {
+        scope.push();
+        let mut stmts = Vec::new();
+        for s in &block.stmts {
+            if let Some(stmt) = self.check_stmt(s, ret_ty, scope, edges) {
+                stmts.push(stmt);
+            }
+        }
+        scope.pop();
+        ir::Block {
+            stmts,
+            span: block.span,
+        }
+    }
+
+    fn check_stmt(
+        &mut self,
+        stmt: &ast::Stmt,
+        ret_ty: &Type,
+        scope: &mut Scope,
+        edges: &mut Vec<String>,
+    ) -> Option<ir::Stmt> {
+        match stmt {
+            ast::Stmt::Let {
+                name,
+                mutable,
+                ty,
+                value,
+                span,
+            } => {
+                let declared = match ty {
+                    Some(t) => Some(self.resolve_type(t, *span)?),
+                    None => None,
+                };
+                let value = self.check_expr(value, declared.clone(), scope, edges)?;
+                let vty = ir::expr_type(&value);
+                let final_ty = declared.unwrap_or(vty);
+                if !scope.declare(
+                    name,
+                    LocalInfo {
+                        ty: final_ty.clone(),
+                        mutable: *mutable,
+                    },
+                ) {
+                    self.errors.push(Diagnostic::error(
+                        format!("`{name}` is already defined in this scope"),
+                        *span,
+                    ));
+                }
+                Some(ir::Stmt::Let {
+                    name: name.clone(),
+                    mutable: *mutable,
+                    ty: final_ty,
+                    value,
+                    span: *span,
+                })
+            }
+            ast::Stmt::Assign { place, value, span } => {
+                let (place, pty) = self.check_place(place, scope, edges)?;
+                let value = self.check_expr(value, Some(pty.clone()), scope, edges)?;
+                Some(ir::Stmt::Assign {
+                    place,
+                    value,
+                    span: *span,
+                })
+            }
+            ast::Stmt::Expr(e) => {
+                let checked = self.check_expr(e, None, scope, edges)?;
+                if matches!(checked, ir::Expr::Call { .. }) {
+                    Some(ir::Stmt::Call(checked))
+                } else {
+                    self.errors.push(Diagnostic::error(
+                        "expression has no effect; only a function call is a valid statement",
+                        e.span(),
+                    ));
+                    None
+                }
+            }
+            ast::Stmt::Block(b) => {
+                let body = self.check_block(b, ret_ty, scope, edges);
+                Some(ir::Stmt::Block(body))
+            }
+            ast::Stmt::If {
+                cond,
+                then,
+                els,
+                span,
+            } => {
+                let cond = self.check_expr(cond, Some(Type::Bool), scope, edges)?;
+                let then = self.check_block(then, ret_ty, scope, edges);
+                let els = match els {
+                    Some(e) => Some(Box::new(self.check_stmt(e, ret_ty, scope, edges)?)),
+                    None => None,
+                };
+                Some(ir::Stmt::If {
+                    cond,
+                    then,
+                    els,
+                    span: *span,
+                })
+            }
+            ast::Stmt::For {
+                var,
+                start,
+                end,
+                body,
+                span,
+            } => {
+                // Learn the width from whichever bound is concrete so that
+                // `for i in 0..n` works for any integer width.
+                let (start, end) = if is_untyped_int_literal(start) && !is_untyped_int_literal(end)
+                {
+                    let end = self.check_expr(end, None, scope, edges)?;
+                    let et = ir::expr_type(&end);
+                    if !et.is_int() {
+                        self.errors.push(Diagnostic::error(
+                            "loop bounds must be unsigned integers",
+                            end.span(),
+                        ));
+                        return None;
+                    }
+                    let start = self.check_expr(start, Some(et), scope, edges)?;
+                    (start, end)
+                } else {
+                    let start = self.check_expr(start, None, scope, edges)?;
+                    let st = ir::expr_type(&start);
+                    if !st.is_int() {
+                        self.errors.push(Diagnostic::error(
+                            "loop bounds must be unsigned integers",
+                            start.span(),
+                        ));
+                        return None;
+                    }
+                    let end = self.check_expr(end, Some(st.clone()), scope, edges)?;
+                    (start, end)
+                };
+                let st = ir::expr_type(&start);
+                scope.push();
+                scope.declare(
+                    var,
+                    LocalInfo {
+                        ty: st.clone(),
+                        mutable: false,
+                    },
+                );
+                let body = self.check_block(body, ret_ty, scope, edges);
+                scope.pop();
+                Some(ir::Stmt::For {
+                    var: var.clone(),
+                    ty: st,
+                    start,
+                    end,
+                    body,
+                    span: *span,
+                })
+            }
+            ast::Stmt::Return { value, span } => {
+                let value = match value {
+                    Some(v) => Some(self.check_expr(v, Some(ret_ty.clone()), scope, edges)?),
+                    None => {
+                        if !ret_ty.is_unit() {
+                            self.errors.push(Diagnostic::error(
+                                format!(
+                                    "`return;` in a function returning `{}`",
+                                    self.type_str(ret_ty)
+                                ),
+                                *span,
+                            ));
+                        }
+                        None
+                    }
+                };
+                Some(ir::Stmt::Return { value, span: *span })
+            }
+            ast::Stmt::Assert { cond, span } => {
+                let cond = self.check_expr(cond, Some(Type::Bool), scope, edges)?;
+                Some(ir::Stmt::Assert { cond, span: *span })
+            }
+        }
+    }
+
+    /// Check an assignment target, returning the resolved place and its type.
+    fn check_place(
+        &mut self,
+        place: &ast::Place,
+        scope: &Scope,
+        edges: &mut Vec<String>,
+    ) -> Option<(ir::Place, Type)> {
+        match place {
+            ast::Place::Local { name, span } => {
+                let Some(info) = scope.lookup(name) else {
+                    self.errors.push(Diagnostic::error(
+                        format!("unknown variable `{name}`"),
+                        *span,
+                    ));
+                    return None;
+                };
+                if !info.mutable {
+                    self.errors.push(Diagnostic::error(
+                        format!(
+                            "cannot assign to immutable variable `{name}` (declare it `let mut`)"
+                        ),
+                        *span,
+                    ));
+                    return None;
+                }
+                Some((ir::Place::Local { name: name.clone() }, info.ty.clone()))
+            }
+            ast::Place::Index { base, index, span } => {
+                let (base, bty) = self.check_place(base, scope, edges)?;
+                let elem = match &bty {
+                    Type::Array(elem, _) => (**elem).clone(),
+                    Type::Bytes => Type::U(Bits::B8),
+                    _ => {
+                        self.errors.push(Diagnostic::error(
+                            format!("cannot index into `{}`", self.type_str(&bty)),
+                            *span,
+                        ));
+                        return None;
+                    }
+                };
+                let index = self.check_expr(index, None, scope, edges)?;
+                if !ir::expr_type(&index).is_int() {
+                    self.errors.push(Diagnostic::error(
+                        "index must be an unsigned integer",
+                        index.span(),
+                    ));
+                    return None;
+                }
+                Some((
+                    ir::Place::Index {
+                        base: Box::new(base),
+                        index,
+                    },
+                    elem,
+                ))
+            }
+            ast::Place::Field { base, field, span } => {
+                let (base, bty) = self.check_place(base, scope, edges)?;
+                let Type::Struct(id) = &bty else {
+                    self.errors.push(Diagnostic::error(
+                        format!("cannot access field on `{}`", self.type_str(&bty)),
+                        *span,
+                    ));
+                    return None;
+                };
+                let sdef = &self.structs[*id];
+                let Some(idx) = sdef.field(field) else {
+                    self.errors.push(Diagnostic::error(
+                        format!("no field `{field}` on struct `{}`", sdef.name),
+                        *span,
+                    ));
+                    return None;
+                };
+                Some((
+                    ir::Place::Field {
+                        base: Box::new(base),
+                        field: idx,
+                        field_name: field.clone(),
+                    },
+                    sdef.fields[idx].1.clone(),
+                ))
+            }
+        }
+    }
+
+    // ---- expressions -----------------------------------------------------
+
+    fn check_expr(
+        &mut self,
+        e: &ast::Expr,
+        expected: Option<Type>,
+        scope: &Scope,
+        edges: &mut Vec<String>,
+    ) -> Option<ir::Expr> {
+        let node = match e {
+            ast::Expr::Int { value, ty, span } => {
+                self.check_int(*value, ty.as_ref(), expected.clone(), *span)?
+            }
+            ast::Expr::Bool { value, span } => ir::Expr::Bool {
+                value: *value,
+                span: *span,
+            },
+            ast::Expr::Bytes { value, span } => ir::Expr::Bytes {
+                value: value.clone(),
+                span: *span,
+            },
+            ast::Expr::Unit { span } => ir::Expr::Unit { span: *span },
+            ast::Expr::Local { name, span } => {
+                if let Some(info) = scope.lookup(name) {
+                    ir::Expr::Local {
+                        name: name.clone(),
+                        ty: info.ty.clone(),
+                        span: *span,
+                    }
+                } else if self.const_ids.contains_key(name) {
+                    let ty = self
+                        .consts
+                        .iter()
+                        .find(|c| &c.name == name)
+                        .map(|c| c.ty.clone())
+                        .unwrap_or(Type::Unit);
+                    ir::Expr::Const {
+                        name: name.clone(),
+                        ty,
+                        span: *span,
+                    }
+                } else {
+                    self.errors.push(Diagnostic::error(
+                        format!("unknown variable or constant `{name}`"),
+                        *span,
+                    ));
+                    return None;
+                }
+            }
+            ast::Expr::Unary { op, operand, span } => {
+                let operand = self.check_expr(operand, expected.clone(), scope, edges)?;
+                let oty = ir::expr_type(&operand);
+                let ty = match (op, &oty) {
+                    (UnOp::Not, Type::Bool) => Type::Bool,
+                    (UnOp::Not, _) => {
+                        self.errors
+                            .push(Diagnostic::error("`!` requires a `bool` operand", *span));
+                        Type::Bool
+                    }
+                    (UnOp::BitNot, Type::U(_)) => oty.clone(),
+                    (UnOp::BitNot, _) => {
+                        self.errors
+                            .push(Diagnostic::error("`~` requires an integer operand", *span));
+                        Type::U(Bits::B64)
+                    }
+                };
+                ir::Expr::Unary {
+                    op: *op,
+                    operand: Box::new(operand),
+                    ty,
+                    span: *span,
+                }
+            }
+            ast::Expr::Binary { op, lhs, rhs, span } => {
+                let flow = ExprFlow { scope, edges };
+                self.check_binary(*op, lhs, rhs, *span, expected.clone(), flow)?
+            }
+            ast::Expr::Call { name, args, span } => {
+                let Some((params, ret)) = self.fn_sigs.get(name).cloned() else {
+                    self.errors.push(Diagnostic::error(
+                        format!("unknown function `{name}`"),
+                        *span,
+                    ));
+                    return None;
+                };
+                if args.len() != params.len() {
+                    self.errors.push(Diagnostic::error(
+                        format!(
+                            "`{name}` expects {} argument(s), found {}",
+                            params.len(),
+                            args.len()
+                        ),
+                        *span,
+                    ));
+                    return None;
+                }
+                let mut checked = Vec::with_capacity(args.len());
+                for (a, p) in args.iter().zip(&params) {
+                    checked.push(self.check_expr(a, Some(p.clone()), scope, edges)?);
+                }
+                edges.push(name.clone());
+                ir::Expr::Call {
+                    name: name.clone(),
+                    args: checked,
+                    ret,
+                    span: *span,
+                }
+            }
+            ast::Expr::Field { base, field, span } => {
+                let base = self.check_expr(base, None, scope, edges)?;
+                let bty = ir::expr_type(&base);
+                let Type::Struct(id) = &bty else {
+                    self.errors.push(Diagnostic::error(
+                        format!("cannot access field on `{}`", self.type_str(&bty)),
+                        *span,
+                    ));
+                    return None;
+                };
+                let sdef = &self.structs[*id];
+                let Some(idx) = sdef.field(field) else {
+                    self.errors.push(Diagnostic::error(
+                        format!("no field `{field}` on struct `{}`", sdef.name),
+                        *span,
+                    ));
+                    return None;
+                };
+                ir::Expr::Field {
+                    base: Box::new(base),
+                    field: idx,
+                    field_name: field.clone(),
+                    ty: sdef.fields[idx].1.clone(),
+                    span: *span,
+                }
+            }
+            ast::Expr::Index { base, index, span } => {
+                let base = self.check_expr(base, None, scope, edges)?;
+                let bty = ir::expr_type(&base);
+                let index = self.check_expr(index, None, scope, edges)?;
+                if !ir::expr_type(&index).is_int() {
+                    self.errors.push(Diagnostic::error(
+                        "index must be an unsigned integer",
+                        index.span(),
+                    ));
+                    return None;
+                }
+                let ty = match &bty {
+                    Type::Array(elem, _) => (**elem).clone(),
+                    Type::Bytes => Type::U(Bits::B8),
+                    _ => {
+                        self.errors.push(Diagnostic::error(
+                            format!("cannot index into `{}`", self.type_str(&bty)),
+                            *span,
+                        ));
+                        return None;
+                    }
+                };
+                ir::Expr::Index {
+                    base: Box::new(base),
+                    index: Box::new(index),
+                    ty,
+                    span: *span,
+                }
+            }
+            ast::Expr::Len { target, span } => {
+                let target = self.check_expr(target, None, scope, edges)?;
+                let tty = ir::expr_type(&target);
+                match &tty {
+                    Type::Bytes | Type::Array(_, _) => {}
+                    _ => {
+                        self.errors.push(Diagnostic::error(
+                            format!(
+                                "`len` requires bytes or an array, found `{}`",
+                                self.type_str(&tty)
+                            ),
+                            *span,
+                        ));
+                    }
+                }
+                ir::Expr::Len {
+                    target: Box::new(target),
+                    span: *span,
+                }
+            }
+            ast::Expr::Cast { value, ty, span } => {
+                let value = self.check_expr(value, None, scope, edges)?;
+                let vty = ir::expr_type(&value);
+                if !vty.is_int() {
+                    self.errors.push(Diagnostic::error(
+                        "`as` can only cast between unsigned integer types",
+                        *span,
+                    ));
+                    return None;
+                }
+                let t = self.resolve_type(ty, *span)?;
+                if !t.is_int() {
+                    self.errors.push(Diagnostic::error(
+                        "cast target must be an unsigned integer type",
+                        *span,
+                    ));
+                    return None;
+                }
+                ir::Expr::Cast {
+                    value: Box::new(value),
+                    ty: t,
+                    span: *span,
+                }
+            }
+            ast::Expr::StructLit { name, fields, span } => {
+                let Some(&id) = self.struct_ids.get(name) else {
+                    self.errors
+                        .push(Diagnostic::error(format!("unknown struct `{name}`"), *span));
+                    return None;
+                };
+                let sdef = self.structs[id].clone();
+                let mut ordered: Vec<Option<(String, ir::Expr)>> = vec![None; sdef.fields.len()];
+                let mut seen = HashSet::new();
+                for (fname, fexpr) in fields {
+                    let Some(idx) = sdef.field(fname) else {
+                        self.errors.push(Diagnostic::error(
+                            format!("no field `{fname}` on struct `{name}`"),
+                            *span,
+                        ));
+                        continue;
+                    };
+                    if !seen.insert(idx) {
+                        self.errors.push(Diagnostic::error(
+                            format!("field `{fname}` specified more than once"),
+                            *span,
+                        ));
+                        continue;
+                    }
+                    let fty = sdef.fields[idx].1.clone();
+                    if let Some(v) = self.check_expr(fexpr, Some(fty), scope, edges) {
+                        ordered[idx] = Some((fname.clone(), v));
+                    }
+                }
+                if ordered.iter().any(|o| o.is_none()) {
+                    let missing: Vec<&str> = sdef
+                        .fields
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| ordered[*i].is_none())
+                        .map(|(_, (n, _))| n.as_str())
+                        .collect();
+                    self.errors.push(Diagnostic::error(
+                        format!(
+                            "struct literal `{name}` is missing field(s): {}",
+                            missing.join(", ")
+                        ),
+                        *span,
+                    ));
+                    return None;
+                }
+                ir::Expr::StructLit {
+                    name: name.clone(),
+                    id,
+                    fields: ordered.into_iter().map(|o| o.unwrap()).collect(),
+                    span: *span,
+                }
+            }
+            ast::Expr::ArrayLit { elements, span } => match &expected {
+                Some(Type::Array(elem, n)) => {
+                    if elements.len() as u64 != *n {
+                        self.errors.push(Diagnostic::error(
+                            format!(
+                                "array literal has {} element(s), expected {}",
+                                elements.len(),
+                                n
+                            ),
+                            *span,
+                        ));
+                    }
+                    let mut checked = Vec::with_capacity(elements.len());
+                    for el in elements {
+                        checked.push(self.check_expr(el, Some((**elem).clone()), scope, edges)?);
+                    }
+                    ir::Expr::ArrayLit {
+                        elements: checked,
+                        elem_ty: (**elem).clone(),
+                        len: *n,
+                        span: *span,
+                    }
+                }
+                _ => {
+                    if elements.is_empty() {
+                        self.errors.push(Diagnostic::error(
+                                "cannot infer the element type of an empty array literal (add a type annotation)",
+                                *span,
+                            ));
+                        return None;
+                    }
+                    let first = self.check_expr(&elements[0], None, scope, edges)?;
+                    let et = ir::expr_type(&first);
+                    let mut checked = vec![first];
+                    for el in &elements[1..] {
+                        checked.push(self.check_expr(el, Some(et.clone()), scope, edges)?);
+                    }
+                    let len = elements.len() as u64;
+                    ir::Expr::ArrayLit {
+                        elements: checked,
+                        elem_ty: et,
+                        len,
+                        span: *span,
+                    }
+                }
+            },
+            ast::Expr::ArrayRepeat {
+                element,
+                count,
+                span,
+            } => {
+                let elem_ty = match &expected {
+                    Some(Type::Array(elem, n)) => {
+                        if *n != *count {
+                            self.errors.push(Diagnostic::error(
+                                format!("array repeat has count {count}, expected {n}"),
+                                *span,
+                            ));
+                        }
+                        (**elem).clone()
+                    }
+                    _ => {
+                        let e = self.check_expr(element, None, scope, edges)?;
+                        ir::expr_type(&e)
+                    }
+                };
+                let element = self.check_expr(element, Some(elem_ty.clone()), scope, edges)?;
+                ir::Expr::ArrayRepeat {
+                    element: Box::new(element),
+                    count: *count,
+                    elem_ty,
+                    span: *span,
+                }
+            }
+            ast::Expr::Slice {
+                target,
+                lo,
+                hi,
+                span,
+            } => {
+                let target = self.check_expr(target, None, scope, edges)?;
+                let tty = ir::expr_type(&target);
+                if tty != Type::Bytes {
+                    self.errors.push(Diagnostic::error(
+                        format!("slicing requires `bytes`, found `{}`", self.type_str(&tty)),
+                        *span,
+                    ));
+                }
+                let lo = self.check_expr(lo, None, scope, edges)?;
+                let hi = self.check_expr(hi, None, scope, edges)?;
+                for b in [&lo, &hi] {
+                    if !ir::expr_type(b).is_int() {
+                        self.errors.push(Diagnostic::error(
+                            "slice bounds must be unsigned integers",
+                            b.span(),
+                        ));
+                    }
+                }
+                ir::Expr::Slice {
+                    target: Box::new(target),
+                    lo: Box::new(lo),
+                    hi: Box::new(hi),
+                    span: *span,
+                }
+            }
+        };
+
+        if let Some(exp) = expected {
+            let actual = ir::expr_type(&node);
+            if actual != exp {
+                self.type_mismatch(&exp, &actual, e.span());
+            }
+        }
+        Some(node)
+    }
+
+    fn check_int(
+        &mut self,
+        value: U256,
+        suffix_ty: Option<&ast::Type>,
+        expected: Option<Type>,
+        span: Span,
+    ) -> Option<ir::Expr> {
+        let ty = if let Some(s) = suffix_ty {
+            self.resolve_type(s, span)?
+        } else {
+            match &expected {
+                Some(t) if t.is_int() => t.clone(),
+                _ => Type::U(Bits::B64),
+            }
+        };
+        let Some(bits) = ty.int_bits() else {
+            self.errors.push(Diagnostic::error(
+                "integer literal used where an integer type is required",
+                span,
+            ));
+            return None;
+        };
+        let max = U256::mask(bits);
+        if value > max {
+            self.errors.push(
+                Diagnostic::error(
+                    format!(
+                        "integer literal {} does not fit `{}`",
+                        value.to_hex(),
+                        self.type_str(&ty)
+                    ),
+                    span,
+                )
+                .with_help("use a wider type or an explicit width suffix such as `u256`"),
+            );
+            return None;
+        }
+        Some(ir::Expr::Int { value, ty, span })
+    }
+
+    fn check_binary(
+        &mut self,
+        op: BinOp,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+        span: Span,
+        expected: Option<Type>,
+        flow: ExprFlow<'_>,
+    ) -> Option<ir::Expr> {
+        let scope = flow.scope;
+        let edges = flow.edges;
+        match op {
+            BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
+            | BinOp::Div
+            | BinOp::Rem
+            | BinOp::BitAnd
+            | BinOp::BitOr
+            | BinOp::BitXor => {
+                // `+` doubles as bytes concatenation.
+                if op == BinOp::Add
+                    && let Some(Type::Bytes) = &expected
+                {
+                    let l = self.check_expr(lhs, Some(Type::Bytes), scope, edges)?;
+                    let r = self.check_expr(rhs, Some(Type::Bytes), scope, edges)?;
+                    return Some(ir::Expr::Binary {
+                        op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        ty: Type::Bytes,
+                        span,
+                    });
+                }
+                // If the left operand is an untyped integer literal and the
+                // right is not, learn the width from the right so `1 + x`
+                // type-checks for any integer width.
+                if is_untyped_int_literal(lhs) && !is_untyped_int_literal(rhs) {
+                    let r = self.check_expr(rhs, None, scope, edges)?;
+                    let rt = ir::expr_type(&r);
+                    if op == BinOp::Add && rt == Type::Bytes {
+                        let l = self.check_expr(lhs, Some(Type::Bytes), scope, edges)?;
+                        return Some(ir::Expr::Binary {
+                            op,
+                            lhs: Box::new(l),
+                            rhs: Box::new(r),
+                            ty: Type::Bytes,
+                            span,
+                        });
+                    }
+                    if !rt.is_int() {
+                        self.errors.push(Diagnostic::error(
+                            "arithmetic and bitwise operators require unsigned integer operands",
+                            span,
+                        ));
+                        return None;
+                    }
+                    let l = self.check_expr(lhs, Some(rt.clone()), scope, edges)?;
+                    return Some(ir::Expr::Binary {
+                        op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        ty: rt,
+                        span,
+                    });
+                }
+                let lhs_expected = expected.clone().filter(|t| t.is_int());
+                let l = self.check_expr(lhs, lhs_expected, scope, edges)?;
+                let lt = ir::expr_type(&l);
+                if op == BinOp::Add && lt == Type::Bytes {
+                    let r = self.check_expr(rhs, Some(Type::Bytes), scope, edges)?;
+                    return Some(ir::Expr::Binary {
+                        op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        ty: Type::Bytes,
+                        span,
+                    });
+                }
+                if !lt.is_int() {
+                    self.errors.push(Diagnostic::error(
+                        "arithmetic and bitwise operators require unsigned integer operands",
+                        span,
+                    ));
+                    return None;
+                }
+                let r = self.check_expr(rhs, Some(lt.clone()), scope, edges)?;
+                let rt = ir::expr_type(&r);
+                if rt != lt {
+                    self.type_mismatch(&lt, &rt, rhs.span());
+                }
+                Some(ir::Expr::Binary {
+                    op,
+                    lhs: Box::new(l),
+                    rhs: Box::new(r),
+                    ty: lt,
+                    span,
+                })
+            }
+            BinOp::Shl | BinOp::Shr => {
+                let lhs_expected = expected.clone().filter(|t| t.is_int());
+                let l = self.check_expr(lhs, lhs_expected, scope, edges)?;
+                let lt = ir::expr_type(&l);
+                if !lt.is_int() {
+                    self.errors.push(Diagnostic::error(
+                        "shift left operand must be an integer",
+                        span,
+                    ));
+                    return None;
+                }
+                let r = self.check_expr(rhs, None, scope, edges)?;
+                if !ir::expr_type(&r).is_int() {
+                    self.errors
+                        .push(Diagnostic::error("shift amount must be an integer", span));
+                    return None;
+                }
+                Some(ir::Expr::Binary {
+                    op,
+                    lhs: Box::new(l),
+                    rhs: Box::new(r),
+                    ty: lt,
+                    span,
+                })
+            }
+            BinOp::And | BinOp::Or => {
+                let l = self.check_expr(lhs, Some(Type::Bool), scope, edges)?;
+                let r = self.check_expr(rhs, Some(Type::Bool), scope, edges)?;
+                Some(ir::Expr::Binary {
+                    op,
+                    lhs: Box::new(l),
+                    rhs: Box::new(r),
+                    ty: Type::Bool,
+                    span,
+                })
+            }
+            BinOp::Eq | BinOp::Ne => {
+                if is_untyped_int_literal(lhs) {
+                    let r = self.check_expr(rhs, None, scope, edges)?;
+                    let rt = ir::expr_type(&r);
+                    if !rt.is_equatable() {
+                        self.errors.push(Diagnostic::error(
+                            format!("`{}` does not support equality", self.type_str(&rt)),
+                            span,
+                        ));
+                        return None;
+                    }
+                    let l = self.check_expr(lhs, Some(rt), scope, edges)?;
+                    Some(ir::Expr::Binary {
+                        op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        ty: Type::Bool,
+                        span,
+                    })
+                } else {
+                    let l = self.check_expr(lhs, None, scope, edges)?;
+                    let lt = ir::expr_type(&l);
+                    if !lt.is_equatable() {
+                        self.errors.push(Diagnostic::error(
+                            format!("`{}` does not support equality", self.type_str(&lt)),
+                            span,
+                        ));
+                        return None;
+                    }
+                    let r = self.check_expr(rhs, Some(lt), scope, edges)?;
+                    Some(ir::Expr::Binary {
+                        op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        ty: Type::Bool,
+                        span,
+                    })
+                }
+            }
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                if is_untyped_int_literal(lhs) {
+                    let r = self.check_expr(rhs, None, scope, edges)?;
+                    let rt = ir::expr_type(&r);
+                    if !rt.is_int() {
+                        self.errors.push(Diagnostic::error(
+                            "comparison requires integer operands",
+                            span,
+                        ));
+                        return None;
+                    }
+                    let l = self.check_expr(lhs, Some(rt), scope, edges)?;
+                    Some(ir::Expr::Binary {
+                        op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        ty: Type::Bool,
+                        span,
+                    })
+                } else {
+                    let l = self.check_expr(lhs, None, scope, edges)?;
+                    let lt = ir::expr_type(&l);
+                    if !lt.is_int() {
+                        self.errors.push(Diagnostic::error(
+                            "comparison requires integer operands",
+                            span,
+                        ));
+                        return None;
+                    }
+                    let r = self.check_expr(rhs, Some(lt), scope, edges)?;
+                    Some(ir::Expr::Binary {
+                        op,
+                        lhs: Box::new(l),
+                        rhs: Box::new(r),
+                        ty: Type::Bool,
+                        span,
+                    })
+                }
+            }
+        }
+    }
+
+    // ---- recursion -------------------------------------------------------
+
+    fn check_recursion(&mut self) {
+        // Detect cycles in the call graph (recursion is not in the subset).
+        let names: Vec<String> = self.call_edges.keys().cloned().collect();
+        let mut visiting = HashSet::new();
+        let mut done = HashSet::new();
+        for name in names {
+            if self.dfs_call(&name, &mut visiting, &mut done) {
+                break;
+            }
+        }
+    }
+
+    fn dfs_call(
+        &mut self,
+        name: &str,
+        visiting: &mut HashSet<String>,
+        done: &mut HashSet<String>,
+    ) -> bool {
+        if done.contains(name) {
+            return false;
+        }
+        if visiting.contains(name) {
+            self.errors.push(Diagnostic::error(
+                format!("recursion is not supported in this subset (function `{name}` is part of a recursive call cycle)"),
+                self.fn_spans.get(name).copied().unwrap_or(Span::new(0, 0)),
+            ).with_help("the North Star admits general recursion only when fuel-gated; recursion is deferred to the Turing-complete tier"));
+            return true;
+        }
+        visiting.insert(name.to_string());
+        for callee in self.call_edges.get(name).cloned().unwrap_or_default() {
+            if self.dfs_call(&callee, visiting, done) {
+                return true;
+            }
+        }
+        visiting.remove(name);
+        done.insert(name.to_string());
+        false
+    }
+}
+
+fn is_untyped_int_literal(e: &ast::Expr) -> bool {
+    matches!(e, ast::Expr::Int { ty: None, .. })
+}
+
+fn block_returns(b: &ir::Block) -> bool {
+    b.stmts.iter().any(stmt_returns)
+}
+
+fn stmt_returns(s: &ir::Stmt) -> bool {
+    match s {
+        ir::Stmt::Return { .. } => true,
+        ir::Stmt::If { then, els, .. } => {
+            block_returns(then) && els.as_deref().map(stmt_returns).unwrap_or(false)
+        }
+        ir::Stmt::Block(b) => block_returns(b),
+        _ => false,
+    }
+}

@@ -5,11 +5,35 @@ use std::process;
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        eprintln!("Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]");
+        eprintln!("Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]\n       milkybar lang <check|run|ir> <file.mb>");
         process::exit(1);
     }
 
     let cmd = args[1].as_str();
+
+    // `milkybar lang <check|run|ir> <file.mb>` drives the VM-independent
+    // implementation-tier front end in `milkybar-lang`. It shares no code with
+    // the protocol pipeline below, so it dispatches before the file is read.
+    if cmd == "lang" {
+        let Some(action) = args.get(2) else {
+            eprintln!("error: usage: milkybar lang <check|run|ir> <file.mb>");
+            process::exit(2);
+        };
+        let Some(path) = args.get(3) else {
+            eprintln!("error: usage: milkybar lang <check|run|ir> <file.mb>");
+            process::exit(2);
+        };
+        let source = match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(err) => {
+                eprintln!("error: failed to read {path}: {err}");
+                process::exit(1);
+            }
+        };
+        lang_cmd(action, path, &source);
+        return;
+    }
+
     let path = &args[2];
     let source = match fs::read_to_string(path) {
         Ok(s) => s,
@@ -241,5 +265,73 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
     }
     if report.has_attack() {
         process::exit(1);
+    }
+}
+
+/// `milkybar lang <check|run|ir> <file.mb>`: the VM-independent implementation-tier
+/// front end (`crates/milkybar-lang`). `check` type-checks, `ir` prints the typed
+/// IR, `run` executes the `test` blocks under the reference interpreter. No
+/// bytecode is produced; that milestone is gated on the machine-model comparison.
+fn lang_cmd(action: &str, path: &str, source: &str) {
+    let program = match milkybar_lang::compile(source) {
+        Ok(p) => p,
+        Err(diags) => {
+            for d in &diags {
+                eprint!("{}", d.render(path, source));
+            }
+            eprintln!("\n{} error(s)", diags.len());
+            process::exit(1);
+        }
+    };
+
+    match action {
+        "check" => {
+            println!(
+                "ok: typed IR built ({} function(s), {} test(s))",
+                program.funcs.len(),
+                program.tests.len()
+            );
+        }
+        "ir" => print!("{}", milkybar_lang::pretty_program(&program)),
+        "run" => {
+            let results = milkybar_lang::run_tests(&program, &milkybar_lang::InterpOptions::default());
+            if results.is_empty() {
+                println!("ok: no `test` blocks to run");
+                return;
+            }
+            let mut failures = 0usize;
+            for t in &results {
+                let line = match t.outcome.span() {
+                    Some(span) => span.line_col(source).0,
+                    None => 0,
+                };
+                match &t.outcome {
+                    milkybar_lang::Outcome::Ok { fuel_used, mem_used } => println!(
+                        "ok: {} (fuel {fuel_used}, allocated {mem_used} B)",
+                        t.name
+                    ),
+                    milkybar_lang::Outcome::Reject { .. } => {
+                        failures += 1;
+                        println!("FAIL {} (assert failed at line {line})", t.name);
+                    }
+                    milkybar_lang::Outcome::Trap { kind, .. } => {
+                        failures += 1;
+                        println!("FAIL {} (sticky trap {} at line {line})", t.name, kind.name());
+                    }
+                    milkybar_lang::Outcome::OutOfGas { fuel_used, .. } => {
+                        failures += 1;
+                        println!("FAIL {} (sticky OutOfGas after fuel {fuel_used})", t.name);
+                    }
+                }
+            }
+            if failures > 0 {
+                eprintln!("{failures} test(s) failed");
+                process::exit(1);
+            }
+        }
+        other => {
+            eprintln!("error: unknown `lang` action '{other}' (expected check, run, or ir)");
+            process::exit(2);
+        }
     }
 }

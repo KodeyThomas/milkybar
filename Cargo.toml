@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/milkybar-core",
+    "crates/milkybar-lang",
     "crates/milkybar-cli",
 ]
 
