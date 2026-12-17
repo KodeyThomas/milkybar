@@ -32,7 +32,7 @@ flowchart LR
 
 ## 60-second quickstart
 
-Rust stable is required (edition 2024).
+Rust 1.85 or newer is required (edition 2024).
 
 ```sh
 git clone https://github.com/KodeyThomas/milkybar.git
@@ -179,9 +179,10 @@ flowchart LR
   PARSE --> RUN["run<br/>runtime.rs"]
   PARSE --> ATTACK["attack<br/>attack.rs"]
   CHECK -.->|"static errors stop run unless --unchecked"| RUN
+  CHECK -.->|"static errors printed as a note"| ATTACK
 ```
 
-`attack` evaluates every expression twice in lockstep: symbolically as polynomials and opaque hashes, and concretely as real Ristretto255 and SHA-256 values. An attack is only reported after a concrete run confirms it. `milkybar lex` and `milkybar parse` are available as debugging commands. See [How the language works](https://milkybar-docs.vercel.app/how-it-works.html) for diagrams of the pipeline, labels, attack engine, verdict flow and exit codes.
+`attack` also runs the analyzer, but only prints its error count as a note before searching. `attack` evaluates every expression twice in lockstep: symbolically as polynomials and opaque hashes, and concretely as real Ristretto255 and SHA-256 values. An attack is only reported after a concrete run confirms it. `milkybar lex` and `milkybar parse` are available as debugging commands. See [How the language works](https://milkybar-docs.vercel.app/how-it-works.html) for diagrams of the pipeline, labels, attack engine, verdict flow and exit codes.
 
 ## Project layout
 
@@ -212,7 +213,7 @@ Nothing in this section is on `main` yet. The first three items are open work; t
 
 - **`fn` macros (PR #11, Stage S1)** — hygienic, call-by-value `fn` helpers expanded before analysis, runtime and attack.
 - **ZK simulator checker (PR #7)** — an honest-verifier simulator check for a narrow textbook sigma-protocol shape; `zero_knowledge` remains `UNSUPPORTED` on `main`.
-- **A1 attacker terms (`a1-attacker-terms` branch)** — broader symbolic attacker derivations with multi-generator soundness guards and bounded closure search.
+- **A1 attacker terms (in review)** — broader symbolic attacker derivations with multi-generator soundness guards and bounded closure search.
 
 **Direction (design only):**
 
