@@ -119,7 +119,7 @@ error: secret `shared` cannot be sent without `reveal`
 protocol BadEcdhLeak
   note: the static analyzer reports 1 error(s); run `milkybar check` for details
   line 27: secrecy Alice.a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 28: secrecy Alice.shared  ATTACK
       adversary derives Alice.shared (session 0): group combination of {shared} (confirmed against concrete values)
         session 0 [exchange] Alice -> Bob: A  <honest>
@@ -240,18 +240,20 @@ warning: sending a deterministic hash of a secret without nonce blinding — dic
 
 ```text expected command="attack examples/docs/dh_mac_hash.mb" exit="0"
 protocol DHMacHash
+  note: derivation search not applied for `agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}`: another role `Bob` has a verify block
+  note: derivation search not applied for `agreement Bob accepts with Alice on {EA, EB, tag_a}`: another role `Alice` has a verify block
   line 75: secrecy Alice.a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 76: secrecy Bob.b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 77: secrecy Alice.K_a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 78: secrecy Bob.K_b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 79: secrecy Alice.S_a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 80: secrecy Bob.S_b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 81: agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
   line 82: agreement Bob accepts with Alice on {EA, EB, tag_a}  HOLDS

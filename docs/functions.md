@@ -83,7 +83,7 @@ protocol SchnorrFS {
 ```text expected command="attack examples/goals/schnorr_fiat_shamir.mb" exit="0"
 protocol SchnorrFS
   line 28: secrecy Prover.x  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 29: soundness Verifier accepts => knows Prover.x  HOLDS
       rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
 ```
@@ -289,18 +289,20 @@ warning: sending a deterministic hash of a secret without nonce blinding — dic
 
 ```text expected command="attack examples/docs/dh_mac_hash.mb" exit="0"
 protocol DHMacHash
+  note: derivation search not applied for `agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}`: another role `Bob` has a verify block
+  note: derivation search not applied for `agreement Bob accepts with Alice on {EA, EB, tag_a}`: another role `Alice` has a verify block
   line 75: secrecy Alice.a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 76: secrecy Bob.b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 77: secrecy Alice.K_a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 78: secrecy Bob.K_b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 79: secrecy Alice.S_a  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 80: secrecy Bob.S_b  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 81: agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
   line 82: agreement Bob accepts with Alice on {EA, EB, tag_a}  HOLDS

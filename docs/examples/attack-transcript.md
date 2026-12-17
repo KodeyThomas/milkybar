@@ -58,7 +58,8 @@ protocol Echo {
 ```text expected command="attack examples/goals/unbound_echo.mb" exit="1"
 protocol Echo
   line 17: agreement Bob accepts with Alice on {m}  ATTACK
-      Bob (session 0) accepted with {m = Scalar(ff10f3c48b1d9140af31e8537d34c9d7de751aef479834acdeac41351a915d01)} but no Alice session ran with those values
+      Bob (session 0) accepted with {m = Scalar(<hex>)} but no Alice session ran with those values; a derivation search independently confirmed a forgery for the same goal: m' = m + 1
+        attacker derivation: m' = m + 1
         session 0 [send] Alice -> Bob: m  <ATTACKER-CHOSEN value>
 ```
 
