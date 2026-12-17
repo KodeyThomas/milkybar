@@ -114,7 +114,7 @@ protocol PedersenHiding
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 4 configuration(s) (exhaustive)
 ```
 
-`secrecy Alice.x` and `secrecy Alice.r` are `HOLDS` in the symbolic generic-group model; the wire only carries `C`. In concrete runs `H` is mapped to the same basepoint as `G`, so a real Pedersen binding proof over independent generators is not exercised by `run` or `attack`; hiding of the scalar witnesses is still what the secrecy check asks.
+`secrecy Alice.x` and `secrecy Alice.r` are `HOLDS` in the symbolic prime-order group model over one Ristretto255 basepoint; the wire only carries `C`. In concrete runs `H` is mapped to the same basepoint as `G`, so a real Pedersen binding proof over independent generators is not exercised by `run` or `attack`; hiding of the scalar witnesses is still what the secrecy check asks.
 
 ## Pedersen opening
 
