@@ -1,6 +1,6 @@
 {
-  "spec_version": "fsc-1.1.0",
-  "baseline_sha": "898fddb20859029d48407c6c4d8f3d2264eee59d",
+  "spec_version": "fsc-1.2.0",
+  "baseline_sha": "09bd5198545dddd959d14273fa5987cc23d8d8b7",
   "families": {
     "SYN": "Surface and abstract syntax",
     "WF": "Program well-formedness and name resolution",
@@ -1088,7 +1088,7 @@
       "family": "VER",
       "title": "Holds is bounded-search evidence",
       "status": "covered",
-      "statement": "Holds asserts only that no attack was found by the procedures that ran, under the side conditions below; where a summary prints bounds, the claim is limited to those bounds, and soundness prints none. For secrecy it requires an exhaustive menu, no scalar-product-closure cut, no affine-closure fragment gap (target degree >= 3 in unknown values, an observed scalar row above degree 1, or a ratio-composite divisor), no secrecy constant-delivery cap hit, a complete closure and no derived target. For agreement it requires an exhaustive menu, no agreement coverage gap (no agreement tuple variable is a plain binding copy of a received wire that the delivery menu cannot move to another wire), and no violation in every examined configuration; a derivation-search cut is a note only. For soundness it requires a passing gate, the two-session facts (both honest and attacker-programmed sessions are accepted by the verifier; when the response names a nonce binding both sessions share it; the challenge is a named binding with different values in the two sessions), and a confirmed extractor derivation. Soundness does not depend on menu sampling, session count or menu budget.",
+      "statement": "Holds asserts only that no attack was found by the procedures that ran, under the side conditions below; where a summary prints bounds, the claim is limited to those bounds, and soundness prints none. For secrecy it requires an exhaustive menu, no scalar-product-closure cut, no affine-closure fragment gap (target degree >= 3 in unknown values, an observed scalar row above degree 1, or a ratio-composite divisor), no secrecy constant-delivery cap hit, a complete closure and no derived target. For agreement it requires an exhaustive menu, no agreement coverage gap and no violation in every examined configuration; a derivation-search cut is a note only. The coverage predicate reports a gap when a tuple variable is a plain binding copy of a received wire the delivery menu cannot move to another wire; a wire-delivered tuple value is a hash or hash_scalar tag over values attacker-computable from wire values, generators and public bindings; two wire tags from distinct roles, at least one an agreement tuple variable, share a hash label and the same payload arity with no argument position where two string, integer or boolean literals differ or two role-qualified bindings differ (reflection); or a tuple hash's verifier acceptance references, directly or through bindings, a public value owned by another role, delivered on the wire to the verifier and not trusted with knows (unknown key share). For soundness it requires a passing gate, the two-session facts (both honest and attacker-programmed sessions are accepted by the verifier; when the response names a nonce binding both sessions share it; the challenge is a named binding with different values in the two sessions), and a confirmed extractor derivation. Soundness does not depend on menu sampling, session count or menu budget.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
@@ -1161,6 +1161,21 @@
           "kind": "unit",
           "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
           "name": "r9_b1_multi_goal_sessions_do_not_starve_soundness"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "agreement_hash_tag_gaps_are_not_holds"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "supported_agreement_holds_are_unchanged"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "reflection_gate_requires_distinct_roles_and_direction_literal"
         }
       ]
     },
@@ -1303,7 +1318,7 @@
       "family": "VER",
       "title": "Unknown",
       "status": "covered",
-      "statement": "Unknown is required when any of the following holds. For menu-decided goals (secrecy, agreement): (1) the strategy menu was sampled because the configuration product exceeded the budget; (2) for secrecy, the scalar product closure or secrecy constant-delivery pass for the goal was cut, the affine closure cannot be shown complete for the goal (target degree >= 3 in attacker-unknown values, an observed scalar row above degree 1, or a ratio-composite divisor), symbolic derivability was not confirmed against concrete values, or no derivation was available; (3) for agreement, the agreement coverage predicate finds a tuple variable that is a plain binding copy of a received wire the delivery menu cannot move to another wire, and no concrete attack was found. For soundness (which does not use the menu): (4) the soundness gate declined and no forger confirmed an attack; (5) the honest first session was not accepted, the attacker-programmed second session was not accepted, the response names no challenge binding to compare, a named response nonce differs between sessions, the challenge is not a named binding or repeats between sessions, there was no extractor target, the extractor closure was truncated, or symbolic derivability failed concrete confirmation or had no derivation to confirm. Unknown is never treated as Holds by the command. The product-closure and affine-fragment cuts are tracked per goal, and the agreement coverage gap is computed per agreement goal. The secrecy constant-delivery pass has a single shared cap (min(--budget, 512) deliveries), so hitting it can leave several unresolved secrecy goals Unknown together; that is a shared resource, not a per-goal independence claim. Soundness is unaffected by the menu budget, the configured session count and the network mode.",
+      "statement": "Unknown is required when any of the following holds. For menu-decided goals (secrecy, agreement): (1) the strategy menu was sampled because the configuration product exceeded the budget; (2) for secrecy, the scalar product closure or secrecy constant-delivery pass for the goal was cut, the affine closure cannot be shown complete for the goal (target degree >= 3 in attacker-unknown values, an observed scalar row above degree 1, or a ratio-composite divisor), symbolic derivability was not confirmed against concrete values, or no derivation was available; (3) for agreement, the agreement coverage predicate finds a gap (FSC-VER-02: a tuple variable is a plain binding copy of a received wire the menu cannot move to another wire; a wire-delivered tuple hash is computable from wire values; two wire tags from distinct roles, at least one an agreement tuple variable, share a hash label and payload arity with no direction-separating literal or role-qualified argument; or a tuple hash's verifier acceptance depends on a public value delivered on the wire from another role without knows), and no concrete attack was found. For soundness (which does not use the menu): (4) the soundness gate declined and no forger confirmed an attack; (5) the honest first session was not accepted, the attacker-programmed second session was not accepted, the response names no challenge binding to compare, a named response nonce differs between sessions, the challenge is not a named binding or repeats between sessions, there was no extractor target, the extractor closure was truncated, or symbolic derivability failed concrete confirmation or had no derivation to confirm. Unknown is never treated as Holds by the command. The product-closure and affine-fragment cuts are tracked per goal, and the agreement coverage gap is computed per agreement goal. The secrecy constant-delivery pass has a single shared cap (min(--budget, 512) deliveries), so hitting it can leave several unresolved secrecy goals Unknown together; that is a shared resource, not a per-goal independence claim. Soundness is unaffected by the menu budget, the configured session count and the network mode.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
@@ -1367,6 +1382,36 @@
           "kind": "unit",
           "file": "crates/milkybar-core/src/attack.rs",
           "name": "fiat_shamir_extractor_needs_programmed_oracle"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "agreement_hash_tag_gaps_are_not_holds"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "supported_agreement_holds_are_unchanged"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "reflection_gate_requires_distinct_roles_and_direction_literal"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "b7_step_level_hash_is_seen_as_nonlinear"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r2_b1_nested_hash_is_out_of_fragment"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r2_b2_prover_side_hash_or_inv_is_out_of_fragment"
         }
       ]
     },
@@ -1426,7 +1471,7 @@
       "family": "VER",
       "title": "Threat model parameters",
       "status": "covered",
-      "statement": "The menu session count is max(1, max n) over sessions entries, each n in 1..=8, with every role running in every menu session; soundness always uses two sessions. Passive restricts each menu slot to honest delivery and skips the secrecy constant pass; active permits the menu. The soundness extractor is independent of network mode, session count and menu budget. corrupt R exposes R's role-level and per-session values. leak R.v exposes v; after-step timing is parsed but not enforced. secrecy forward exposes every role-level binding of every role.",
+      "statement": "The menu session count is max(1, max n) over sessions entries, each n in 1..=8, with every role running in every menu session; soundness always uses two sessions. Passive restricts each menu slot to honest delivery and skips the secrecy constant pass; active permits the menu. The soundness extractor is independent of network mode, session count and menu budget. corrupt R exposes R's role-level and per-session values. leak R.v exposes v from the start in the knowledge basis; the after-step qualifier is parsed but does not delay exposure there, while the derivation search treats a named-step leak as out of fragment, stops with a note and does not use the leak. secrecy forward exposes every role-level binding of every role.",
       "code": [
         {
           "file": "crates/milkybar-core/src/attack.rs",
@@ -1459,6 +1504,11 @@
         {
           "kind": "script",
           "file": "design/spec-conformance.sh"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-core/src/attack_deriv_tests.rs",
+          "name": "r2_b4_leak_after_step_is_out_of_fragment"
         }
       ]
     },
@@ -2379,7 +2429,7 @@
       "family": "LOW",
       "title": "Supported slice, entry shapes and reachable-graph validation",
       "status": "covered",
-      "statement": "lower_program and lower_program_with_shape resolve entry, walk only the transitive call graph and validate every reachable function with the entry shape before any bytecode is emitted; unsupported reachable constructs are reported together with source spans, and unused functions or test blocks are ignored. Supported: scalar parameters and results of u8..u256 or bool (result may be ()); direct calls between functions with scalar parameters and scalar or unit results; entry parameters and results may also be bytes (via EntryShape capacities) and fixed byte arrays [u8; N] (a bytes parameter needs a declared message-word capacity k and consumes k+1 entry words; a bytes result needs a declared capacity r; a missing shape is MissingEntryCapacity and invalid or oversized shapes are InvalidEntryShape or EntryWordsTooLarge); scalar locals, assignment, return, assert, if/else, nested blocks and bounded for loops; fixed-size arrays of scalars as locals or temporaries (literals, repeats, whole-array copies, indexed reads and writes, len); bytes literals, len(bytes) and read-only bytes indexing; scalar constants, unsigned integer operators, casts and comparisons, and short-circuit &&/||. Rejected with spans: aggregate parameters or results on internal (non-entry) calls including bytes, fixed arrays and structs; bytes locals, copies, writes, slices, concatenation and equality; structs, field access, aggregate constants, arrays of aggregates, indexed assignment through a non-local base or bytes value, unit-valued calls outside statement or unit-return positions, unknown entries/functions/constants, and layouts above MAX_LAYOUT_WORDS. lower_program uses an empty EntryShape and therefore rejects entries with bytes parameters or results as MissingEntryCapacity.",
+      "statement": "lower_program and lower_program_with_shape resolve entry, walk only the transitive call graph and validate every reachable function with the entry shape before any bytecode is emitted; unsupported reachable constructs are reported together with source spans, and unused functions or test blocks are ignored. Supported: scalar parameters and results of u8..u256 or bool (result may be ()); direct calls between functions with scalar, flat scalar-array [T; N], bytes or unit results and matching scalar, array or bytes arguments; entry parameters and results of scalars plus the manifest ABI types bytes (via EntryShape capacities: a bytes parameter needs a declared message-word capacity k and consumes k+1 entry words; a bytes result needs a declared capacity r; a missing shape is MissingEntryCapacity; invalid or oversized shapes are InvalidEntryShape or EntryWordsTooLarge) and fixed byte arrays [u8; N] (non-byte arrays such as [u64; 4] are not entry types); scalar and bytes locals, assignment, return, assert, if/else, nested blocks and bounded for loops; fixed-size arrays of scalars as locals, parameters, results, call arguments and temporaries (literals, repeats, whole-array copies, indexed reads and writes, len); bytes literals, parameters, results, locals, copies and value assignments, len(bytes) and read-only bytes indexing; scalar constants, flat scalar-array constants, unsigned integer operators, casts, comparisons and short-circuit &&/||. Rejected with spans: structs and field access; nested arrays, arrays of aggregates and arrays of bytes; bytes slices, concatenation, equality and indexed writes; non-scalar aggregate constants; indexed assignment through a non-local base or bytes value; unit-valued calls outside statement or unit-return positions; unknown entries/functions/constants; frame layouts above MAX_LAYOUT_WORDS; and internal (non-entry) function signatures above u16::MAX stack words (FunctionWordsTooLarge). lower_program uses an empty EntryShape and therefore rejects entries with bytes parameters or results as MissingEntryCapacity.",
       "code": [
         {
           "file": "crates/milkybar-lower/src/lib.rs",
@@ -2400,6 +2450,14 @@
         {
           "file": "crates/milkybar-lower/src/validate.rs",
           "symbol": "check_stmt"
+        },
+        {
+          "file": "crates/milkybar-lower/src/validate.rs",
+          "symbol": "check_const_value"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "FunctionSig"
         },
         {
           "file": "crates/milkybar-lower/src/abi.rs",
@@ -2426,6 +2484,31 @@
           "kind": "integration",
           "file": "crates/milkybar-lower/tests/rejections.rs",
           "name": "array_return_type_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "nested_array_local_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "array_of_bytes_local_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "array_of_structs_local_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "array_constant_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/rejections.rs",
+          "name": "struct_parameter_and_field_are_rejected"
         },
         {
           "kind": "integration",
@@ -2461,6 +2544,46 @@
           "kind": "integration",
           "file": "crates/milkybar-lower/tests/abi.rs",
           "name": "lowering_rejects_missing_shape_and_internal_aggregates_with_spans"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/abi.rs",
+          "name": "entry_fixed_byte_array_over_packed_word_limit_is_rejected"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-lower/src/abi.rs",
+          "name": "entry_fixed_bytes_word_limit_boundary"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "internal_signature_over_word_limit_is_rejected"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "name": "internal_signature_word_limit_boundary"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "internal_array_arguments_and_returns_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "bytes_locals_and_internal_bytes_calls_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "aggregate_constants_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "keccak_library_keccak_256_lowers_and_matches_interpreter"
         }
       ],
       "docs": [
@@ -2590,7 +2713,7 @@
       "family": "LOW",
       "title": "Array and bytes layout, value semantics and sticky trap reasons",
       "status": "covered",
-      "statement": "A fixed-size scalar array local or temporary reserves N consecutive 32-byte words in its frame layout, one word per scalar element; allocation rejects a layout above MAX_LAYOUT_WORDS with LayoutTooLarge before any artifact is returned. Array literals evaluate elements left to right and store them; repeats evaluate the element once (including length 0) and fill the remaining words with a runtime loop so code size does not grow with N; whole-array reads, assignments and copies copy words rather than aliasing; arrays cannot be parameters or results on internal calls (fixed byte arrays are entry-only), and an array base address is not passed into or returned from a callee, though it can remain on the caller's operand stack while an index expression is evaluated. A bytes value in frame memory is a length word followed by packed data bytes in memory order; bytes literals construct this layout, len(bytes) loads the length word, and b[i] checks the index against that dynamic length and reads one byte with MLOAD8; entry bytes arguments are copied into this layout by the entry prologue, and bytes remains read-only in this slice. Entry [u8; N] parameters are unpacked into element words and [u8; N] results are packed by the source entry. Array indexed reads and writes, and bytes indexed reads, compare the index with the static or dynamic length using unsigned LT before the indexed element access: a bytes read first MLOADs the header length word (and evaluating a bytes-literal base stores its layout), then compares before the element MLOAD8; out-of-bounds executes TRAP with reason TRAP_INDEX_OUT_OF_BOUNDS (2), which is sticky and never a REVERT, mapped to the index-expression span. A bytes entry result longer than 32 * capacity_words executes sticky TRAP TRAP_ENTRY_BYTES_OVERFLOW (3) before copying, never a truncation, with its span recorded in the source map. len(array) returns the static word count.",
+      "statement": "A fixed-size scalar array local or temporary reserves N consecutive 32-byte words in its frame layout, one word per scalar element; allocation rejects a layout above MAX_LAYOUT_WORDS with LayoutTooLarge before any artifact is returned. Array literals evaluate elements left to right and store them; repeats evaluate the element once (including length 0) and fill the remaining words with a runtime loop so code size does not grow with N; whole-array reads, assignments and copies copy words rather than aliasing. A flat scalar-array parameter or result crosses an internal call as N element words on the VM stack; the callee prologue copies them into its own frame and a returned array is materialized in a fresh caller temporary or local, so no array base address crosses a call, return or whole-array copy. Flat scalar-array constants are materialized into a fresh frame region on each read, so assigning one to a mutable local does not alias it. A bytes value in frame memory is a length word followed by packed data bytes in memory order with a static capacity of K message words (32*K bytes), occupying 1+K frame words; K is the program-wide maximum over entry bytes parameter and result capacities and every reachable bytes literal's ceil(len/32) (internal_bytes_capacity). bytes literals construct this layout, len(bytes) loads the length word, and b[i] checks the index against that dynamic length and reads one byte with MLOAD8. Entry bytes arguments are copied into this layout by the entry prologue; entry [u8; N] parameters are unpacked into element words and [u8; N] results are packed by the source entry. bytes locals, initialization and assignment copy the length and packed data into the destination slot (copy_bytes_value_into); an internal bytes parameter or result travels as K packed data words plus a length word on top, copied by the callee prologue into its own 1+K-word slot and materialized by the caller; bytes remains read-only (slices, concatenation, equality and indexed writes are rejected). Array indexed reads and writes, and bytes indexed reads, compare the index with the static or dynamic length using unsigned LT before the indexed element access: a bytes read first MLOADs the header length word (and evaluating a bytes-literal base stores its layout), then compares before the element MLOAD8; out-of-bounds executes TRAP with reason TRAP_INDEX_OUT_OF_BOUNDS (2), which is sticky and never a REVERT, mapped to the index-expression span. A bytes value longer than its capacity (32*K bytes for internal slots and calls, or the declared entry result word capacity) executes sticky TRAP TRAP_ENTRY_BYTES_OVERFLOW (3) before the copy, argument packing or return, never a truncation, with its span recorded in the source map. len(array) returns the static word count.",
       "code": [
         {
           "file": "crates/milkybar-lower/src/emit.rs",
@@ -2614,7 +2737,31 @@
         },
         {
           "file": "crates/milkybar-lower/src/emit.rs",
-          "symbol": "encode_entry_result"
+          "symbol": "copy_bytes_value_into"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "push_array_arg_words"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "push_bytes_arg_words"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "function_prologue"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "push_const_scalar"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "encode_return_value"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "internal_bytes_capacity"
         },
         {
           "file": "crates/milkybar-lower/src/lib.rs",
@@ -2695,6 +2842,26 @@
           "kind": "integration",
           "file": "crates/milkybar-lower/tests/abi.rs",
           "name": "bytes_literals_support_len_and_index_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/differential.rs",
+          "name": "calls_and_argument_order_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "internal_array_arguments_and_returns_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "bytes_locals_and_internal_bytes_calls_differential"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "aggregate_constants_differential"
         }
       ],
       "docs": [
@@ -2754,7 +2921,7 @@
       "family": "LOW",
       "title": "Entry wrapper, entry ABI manifest and verified artifact output",
       "status": "covered",
-      "statement": "The VM function table lists reachable source functions in source order followed by one synthetic wrapper at Lowered::entry with nrets == 0; Lowered::source_entry is the selected source function's VM index. The wrapper's nargs equals the entry ABI's total word count; it calls the source entry using those initial stack words (the source entry consumes the same ABI words in its prologue), re-emits a callee REVERT unchanged through return data, and on success encodes the result: STOP for unit, one 32-byte big-endian word for a scalar, packed ceil(N/32) words stored in memory order with RETURN(0, N) for [u8; N], or for bytes the source entry returns capacity_words packed data words plus a length word over RET while the wrapper stores the data words at offset 0 and the length word in a separate slot, then emits RETURN(0, length) so the returned bytes are exactly the first length data bytes (not the length word). Lowered::manifest binds symbol, function_index (wrapper), source_function, nargs, nrets (0), per-argument name/type/layout/first_word/words, result type/layout/stack_words, rejection_tags and artifact_hash; Manifest::rejection_tag and rejection_tag_from_output resolve tags. Manifest::encode_args validates typed values and encodes initial stack words (scalar one word; [u8; N] packed words zero-padded in the last word's low bytes; bytes ceil(len/32) message words followed by a length word), rejecting arity, type, range and bytes word-count mismatches; Manifest::decode_result checks exact unit/scalar/fixed-array output lengths, scalar ranges and bytes capacity. Because a bytes parameter's word count varies with input length while VM nargs is static, EntryShape specialize artifacts to a declared message-word capacity (with_bytes_arg(name, k)) or result capacity (with_bytes_result(r)): one artifact serves all lengths in a word-count class (k = 1 serves 1..=32, k = 0 serves length 0) and encode_args rejects mismatched lengths. EntryShape is the only entry specialization; no VM/ISA change is made. Lowering builds through the VM assembler and verify with top_entry = Some(wrapper), exposing the exact verified bytes; a profile too small for the generated stack fails verification as a LowerError.",
+      "statement": "The VM function table lists reachable source functions in source order followed by one synthetic wrapper at Lowered::entry with nrets == 0; Lowered::source_entry is the selected source function's VM index. The wrapper's nargs equals the entry ABI's total word count; it calls the source entry using those initial stack words (the source entry consumes the same ABI words in its prologue), re-emits a callee REVERT unchanged through return data, and on success encodes the result: STOP for unit, one 32-byte big-endian word for a scalar, packed ceil(N/32) words stored in memory order with RETURN(0, N) for [u8; N], or for bytes the source entry returns capacity_words packed data words plus a length word over RET while the wrapper stores the data words at offset 0 and the length word in a separate slot, then emits RETURN(0, length) so the returned bytes are exactly the first length data bytes (not the length word). Lowered::manifest binds symbol, function_index (wrapper), source_function, nargs, nrets (0), per-argument name/type/layout/first_word/words, result type/layout/stack_words, rejection_tags and artifact_hash; Manifest::rejection_tag and rejection_tag_from_output resolve tags. Manifest::encode_args validates typed values and encodes initial stack words (scalar one word; [u8; N] packed words zero-padded in the last word's low bytes; bytes ceil(len/32) message words followed by a length word), rejecting arity, type, range and bytes word-count mismatches; Manifest::decode_result checks exact unit/scalar/fixed-array output lengths, scalar ranges and bytes capacity. Because a bytes parameter's word count varies with input length while VM nargs is static, EntryShape specialize artifacts to a declared message-word capacity (with_bytes_arg(name, k)) or result capacity (with_bytes_result(r)): one artifact serves all lengths in a word-count class (k = 1 serves 1..=32, k = 0 serves length 0) and encode_args rejects mismatched lengths. EntryShape is the only entry specialization; no VM/ISA change is made. Only non-entry functions are planned with the internal stack-word convention; the source entry has no internal FunctionSig and its nargs/nrets come from entry_plan and RetConv::entry_ret, so a fixed byte array entry larger than u16::MAX elements is valid while its packed word count ceil(N/32) fits u16::MAX (EntryWordsTooLarge guards entry words; FunctionWordsTooLarge guards internal signature words). Lowering builds through the VM assembler and verify with top_entry = Some(wrapper), exposing the exact verified bytes; a profile too small for the generated stack fails verification as a LowerError.",
       "code": [
         {
           "file": "crates/milkybar-lower/src/emit.rs",
@@ -2766,7 +2933,15 @@
         },
         {
           "file": "crates/milkybar-lower/src/emit.rs",
-          "symbol": "encode_entry_result"
+          "symbol": "encode_return_value"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "FunctionSig"
+        },
+        {
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "symbol": "RetConv"
         },
         {
           "file": "crates/milkybar-lower/src/abi.rs",
@@ -2843,6 +3018,36 @@
           "kind": "integration",
           "file": "crates/milkybar-lower/tests/rejections.rs",
           "name": "a_profile_below_the_generated_stack_fails_verification"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/abi.rs",
+          "name": "entry_fixed_byte_arrays_over_65535_elements_use_packed_words"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/abi.rs",
+          "name": "entry_fixed_byte_array_over_packed_word_limit_is_rejected"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-lower/src/abi.rs",
+          "name": "entry_fixed_bytes_word_limit_boundary"
+        },
+        {
+          "kind": "unit",
+          "file": "crates/milkybar-lower/src/emit.rs",
+          "name": "internal_signature_word_limit_boundary"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "internal_signature_over_word_limit_is_rejected"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-lower/tests/internal.rs",
+          "name": "keccak_library_keccak_256_lowers_and_matches_interpreter"
         }
       ],
       "docs": [
@@ -2855,7 +3060,7 @@
       "family": "LOW",
       "title": "Deterministic emission and source map",
       "status": "covered",
-      "statement": "For the same IR, entry, profile and EntryShape, lowering produces identical bytes, artifact hash, rejection tags, source map and manifest. Lowered::source_map records function and statement starts, call and repeat sites, every bounds TRAP pc and every TRAP_ENTRY_BYTES_OVERFLOW site as (function, pc, span), sorted by function and pc and checked to lie inside the corresponding VM function region; its function index indexes Lowered::functions. span_at(pc) resolves to the recorded or nearest preceding entry in the same function, so a bounds or overflow trap resolves exactly to its recorded span. Lowered::rejection_tags (mirrored in the manifest) maps unique tags to function names and spans in deterministic assignment order; Manifest::rejection_tag and rejection_tag_from_output decode returned words and REVERT outputs.",
+      "statement": "For the same IR, entry, profile and EntryShape, lowering produces identical bytes, artifact hash, rejection tags, source map and manifest. Lowered::source_map records function and statement starts, call and repeat sites, every bounds TRAP pc and every TRAP_ENTRY_BYTES_OVERFLOW site (entry result, bytes copy, bytes argument packing and bytes return) as (function, pc, span), sorted by function and pc and checked to lie inside the corresponding VM function region; its function index indexes Lowered::functions. span_at(pc) resolves to the recorded or nearest preceding entry in the same function, so a bounds or overflow trap resolves exactly to its recorded span. Lowered::rejection_tags (mirrored in the manifest) maps unique tags to function names and spans in deterministic assignment order; Manifest::rejection_tag and rejection_tag_from_output decode returned words and REVERT outputs.",
       "code": [
         {
           "file": "crates/milkybar-lower/src/emit.rs",
@@ -2994,13 +3199,53 @@
       "family": "BND",
       "title": "Empirical and corpus evidence",
       "status": "boundary",
-      "statement": "Benchmark numbers, corpus acceptance results, ProVerif cross-checks and conformance vectors are empirical evidence about particular runs. They are not semantic rules and this specification makes no claim that they generalize.",
-      "code": [],
-      "tests": [],
+      "statement": "Benchmark numbers, corpus acceptance results, ProVerif cross-checks, conformance vectors and the compiled Keccak-256 acceptance arm (milkybar-keccak-acceptance: configured lowering and reference-VM execution of the pinned 256 KAT and 8 multi-block vectors at a printed head and default VM profile) are empirical evidence about particular runs. They are not semantic rules, not a proof of lowering correctness or compiled/interpreter equivalence, and this specification makes no claim that they generalize; compiled gas is not comparable to interpreter fuel.",
+      "code": [
+        {
+          "file": "crates/milkybar-keccak-acceptance/src/lib.rs",
+          "symbol": "run_compiled_vectors"
+        },
+        {
+          "file": "crates/milkybar-keccak-acceptance/src/lib.rs",
+          "symbol": "CompiledResult"
+        },
+        {
+          "file": "crates/milkybar-keccak-acceptance/src/lib.rs",
+          "symbol": "compiled_profile"
+        }
+      ],
+      "tests": [
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-keccak-acceptance/tests/keccak_256.rs",
+          "name": "compiled_arm_matches_every_short_msg_kat_vector"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-keccak-acceptance/tests/keccak_256.rs",
+          "name": "compiled_arm_matches_multi_block_rows"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-keccak-acceptance/tests/keccak_256.rs",
+          "name": "compiled_arm_classifies_a_small_gas_profile_as_unknown"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-keccak-acceptance/tests/keccak_256.rs",
+          "name": "compiled_reject_is_reported_as_a_failure_not_a_pass"
+        },
+        {
+          "kind": "integration",
+          "file": "crates/milkybar-keccak-acceptance/tests/keccak_256.rs",
+          "name": "compiled_trap_is_reported_as_unknown_not_a_pass_or_mismatch"
+        }
+      ],
       "docs": [
         "design/conformance-tiers.md",
         "conformance/README.md",
-        "scripts/check-conformance.sh"
+        "scripts/check-conformance.sh",
+        "crates/milkybar-keccak-acceptance/README.md"
       ]
     },
     {
@@ -3063,7 +3308,7 @@
       "family": "BND",
       "title": "Lowering outside the supported slice",
       "status": "boundary",
-      "statement": "FSC-LOW-01..07 cover the merged scalar, local-array and entry aggregate ABI slice (bytes and fixed byte arrays at the entry boundary, EntryShape per-word-count specialization, manifest and codecs, TRAP reasons 2 and 3) and its cited differential tests. This document does not formalize aggregate parameters or results across internal calls (bytes, fixed arrays, structs) or their value-copy calling convention, bytes locals/copies/slices/concatenation/equality/mutation, structs and fields, slices, aggregate constants, arrays of aggregates, test drivers, a CLI surface, a compiled cost model, the Keccak path, or a proof of compiled/interpreter equivalence beyond the cited differential tests. Compiled gas and memory are deterministic but are not a replacement for the interpreter as semantic oracle.",
+      "statement": "FSC-LOW-01..07 cover the merged scalar, flat scalar-array, bytes-value, internal aggregate call, aggregate-constant and entry aggregate ABI slice (bytes and fixed byte arrays at the entry boundary, EntryShape per-word-count specialization, manifest and codecs, TRAP reasons 2 and 3) and its cited differential tests. This document does not formalize structured aggregates (structs and fields, nested arrays and arrays of aggregates), bytes slices, concatenation, equality and indexed mutation, non-scalar aggregate constants, test drivers, a CLI surface, a compiled cost model, the Keccak path decision beyond the empirical compiled acceptance arm (BND-04), or a proof of compiled/interpreter equivalence beyond the cited differential tests. Compiled gas and memory are deterministic but are not a replacement for the interpreter as semantic oracle.",
       "code": [
         {
           "file": "crates/milkybar-lower/src/lib.rs",
