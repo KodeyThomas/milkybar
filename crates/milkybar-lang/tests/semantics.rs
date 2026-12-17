@@ -1149,14 +1149,54 @@ fn huge_constant_is_rejected_without_allocating() {
     // billion-element table from exhausting the host.
     let err = compile_errors("const A: [u8; 2000000000] = [0u8; 2000000000];");
     assert!(err.contains("too large to fold"), "{err}");
-    // Just over the budget also fails, and just under it succeeds.
+    // The boundary is exact: a repeat charges its element, its container and
+    // every copy, so `[0u8; N]` costs N + 2 words. One word over the budget is
+    // rejected and the largest that fits is accepted and evaluated.
+    let budget = milkybar_lang::check::MAX_CONST_WORDS;
     let over = format!(
         "const A: [u8; {}] = [0u8; {}];\nfn f() -> u8 {{ return 1u8; }}",
-        milkybar_lang::check::MAX_CONST_WORDS + 1,
-        milkybar_lang::check::MAX_CONST_WORDS + 1
+        budget - 1,
+        budget - 1
     );
     let err = compile_errors(&over);
     assert!(err.contains("too large to fold"), "{err}");
+    let fits = format!(
+        "const A: [u8; {}] = [0u8; {}];\ntest \"t\" {{ assert(A[{}] == 0u8); }}",
+        budget - 2,
+        budget - 2,
+        budget - 3
+    );
+    assert_tests_pass(&fits);
+}
+
+#[test]
+fn a_repeat_whose_count_overflows_the_budget_is_a_diagnostic() {
+    // The footprint of `[0u8; u64::MAX]` overflows `u64`; saturating the
+    // multiplication wrapped the charge to zero and then tried to allocate the
+    // whole repeat (a `capacity overflow` panic). It must be a diagnostic.
+    for count in ["18446744073709551615", "9223372036854775808", "4294967296"] {
+        let src = format!("const A: [u8; 1] = [0u8; {count}];");
+        let err = compile_errors(&src);
+        assert!(err.contains("too large to fold"), "{count}: {err}");
+        let src = format!("const A: [[u8; 2]; {count}] = [[0u8, 0u8]; {count}];");
+        let err = compile_errors(&src);
+        assert!(err.contains("too large to fold"), "{count}: {err}");
+    }
+}
+
+#[test]
+fn projecting_out_of_a_budget_filling_constant_charges_the_result_only() {
+    // `len(A)` and `A[i]` need the shape and one element, not a copy of the
+    // table, so they must not be rejected for needing the table's whole
+    // footprint a second time.
+    let src = format!(
+        "const A: [u8; {}] = [0u8; {}];\nconst N: u64 = len(A);\nconst F: u8 = A[3];\n\
+         test \"t\" {{ assert(N == {}u64); assert(F == 0u8); }}",
+        milkybar_lang::check::MAX_CONST_WORDS - 6,
+        milkybar_lang::check::MAX_CONST_WORDS - 6,
+        milkybar_lang::check::MAX_CONST_WORDS - 6
+    );
+    assert_tests_pass(&src);
 }
 
 // ---- harness API errors are not resource traps ----------------------------

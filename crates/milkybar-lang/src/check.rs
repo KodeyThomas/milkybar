@@ -633,14 +633,26 @@ impl<'a> Checker<'a> {
                     _ => None,
                 };
                 let v = self.eval_const(element, elem_expected.as_ref())?;
-                let words = 1 + const_words(&v).saturating_mul(*count);
+                // Checked, not saturating: a count whose footprint overflows
+                // `u64` must be rejected, never wrapped into a small charge
+                // that then allocates the whole repeat.
+                let words = const_words(&v)
+                    .checked_mul(*count)
+                    .and_then(|w| w.checked_add(1));
+                let Some(words) = words else {
+                    self.errors.push(Diagnostic::error(
+                        "constant is too large to fold (element count overflows the compile-time budget)",
+                        *span,
+                    ));
+                    return None;
+                };
                 self.charge_const_size(words, *span)?;
+                // The charge above bounds `count` well below `usize::MAX`.
                 Some(ConstValue::Array(vec![v; *count as usize]))
             }
             ast::Expr::Index { base, index, span } => {
-                let b = self.eval_const(base, None)?;
                 let i = self.eval_const(index, None)?;
-                let (ConstValue::Int(ix, _), ConstValue::Array(items)) = (&i, &b) else {
+                let ConstValue::Int(ix, _) = &i else {
                     self.errors.push(Diagnostic::error(
                         "constant index requires an integer index into a constant array",
                         *span,
@@ -650,6 +662,36 @@ impl<'a> Checker<'a> {
                 let Some(ix) = ix.to_u64() else {
                     self.errors
                         .push(Diagnostic::error("constant index does not fit u64", *span));
+                    return None;
+                };
+                // Projecting out of a bare constant reference charges only the
+                // element that is retained, not a discarded copy of the table.
+                let mut projected = None;
+                let mut table_len = None;
+                if let ast::Expr::Local { name, .. } = base.as_ref()
+                    && let Some(def) = self.consts.iter().find(|c| &c.name == name)
+                    && let ConstValue::Array(items) = &def.value
+                {
+                    table_len = Some(items.len() as u64);
+                    projected = items.get(ix as usize).cloned();
+                }
+                if let Some(v) = projected {
+                    self.charge_const_size(const_words(&v), *span)?;
+                    return Some(v);
+                }
+                if let Some(len) = table_len {
+                    self.errors.push(Diagnostic::error(
+                        format!("constant index {ix} out of bounds (length {len})"),
+                        *span,
+                    ));
+                    return None;
+                }
+                let b = self.eval_const(base, None)?;
+                let ConstValue::Array(items) = &b else {
+                    self.errors.push(Diagnostic::error(
+                        "constant index requires an integer index into a constant array",
+                        *span,
+                    ));
                     return None;
                 };
                 match items.get(ix as usize) {
@@ -667,6 +709,11 @@ impl<'a> Checker<'a> {
                 }
             }
             ast::Expr::Len { target, span } => {
+                // `len` needs the shape, not a copy of the value.
+                if let Some(n) = self.const_ref_len(target) {
+                    self.charge_const_size(1, *span)?;
+                    return Some(ConstValue::Int(U256::from_u64(n), Bits::B64));
+                }
                 let t = self.eval_const(target, None)?;
                 match t {
                     ConstValue::Array(items) => Some(ConstValue::Int(
@@ -732,13 +779,33 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// The length of a bare constant reference, taken from the folded value so
+    /// no copy of it is needed.
+    fn const_ref_len(&self, e: &ast::Expr) -> Option<u64> {
+        match e {
+            ast::Expr::Local { name, .. } => {
+                self.consts
+                    .iter()
+                    .find(|c| &c.name == name)
+                    .and_then(|c| match (&c.value, &c.ty) {
+                        (ConstValue::Array(items), _) => Some(items.len() as u64),
+                        (ConstValue::Bytes(b), _) => Some(b.len() as u64),
+                        _ => None,
+                    })
+            }
+            _ => None,
+        }
+    }
+
     /// Charge folded constant storage against the compile-time budget.
     fn charge_const_size(&mut self, words: u64, span: Span) -> Option<()> {
         if words > self.const_budget_words {
             self.errors.push(Diagnostic::error(
                 format!(
-                    "constant is too large to fold (needs {words} words, {} remain of the {} word compile-time budget)",
-                    self.const_budget_words, MAX_CONST_WORDS
+                    "constant is too large to fold (needs {words} word{}, {} remain of the {} word compile-time budget)",
+                    if words == 1 { "" } else { "s" },
+                    self.const_budget_words,
+                    MAX_CONST_WORDS
                 ),
                 span,
             ));
