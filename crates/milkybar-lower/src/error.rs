@@ -1,0 +1,70 @@
+//! Lowering diagnostics.
+
+use std::fmt;
+
+use milkybar_lang::span::Span;
+use milkybar_lang::types::Type;
+use milkybar_vm::verifier::RejectReason;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LowerError {
+    pub span: Span,
+    pub kind: LowerErrorKind,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LowerErrorKind {
+    UnknownEntry(String),
+    UnknownFunction(String),
+    UnknownConstant(String),
+    UnsupportedType { what: &'static str, ty: Type },
+    UnsupportedExpression(&'static str),
+    UnsupportedPlace(&'static str),
+    TooManyParameters(usize),
+    Verification(RejectReason),
+    Internal(&'static str),
+}
+
+impl fmt::Display for LowerErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LowerErrorKind::UnknownEntry(name) => {
+                write!(f, "entry function `{name}` not found")
+            }
+            LowerErrorKind::UnknownFunction(name) => write!(f, "unknown function `{name}`"),
+            LowerErrorKind::UnknownConstant(name) => write!(f, "unknown constant `{name}`"),
+            LowerErrorKind::UnsupportedType { what, ty } => {
+                write!(f, "unsupported {what} `{ty}`")
+            }
+            LowerErrorKind::UnsupportedExpression(what) => {
+                write!(f, "unsupported expression: {what}")
+            }
+            LowerErrorKind::UnsupportedPlace(what) => {
+                write!(f, "unsupported assignment target: {what}")
+            }
+            LowerErrorKind::TooManyParameters(count) => write!(
+                f,
+                "function has {count} parameters; vm-isa-1 allows at most {}",
+                u16::MAX
+            ),
+            LowerErrorKind::Verification(reason) => {
+                write!(f, "lowered artifact failed verification: {reason}")
+            }
+            LowerErrorKind::Internal(message) => {
+                write!(f, "internal lowering invariant: {message}")
+            }
+        }
+    }
+}
+
+impl fmt::Display for LowerError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} at bytes {}..{}",
+            self.kind, self.span.start, self.span.end
+        )
+    }
+}
+
+impl std::error::Error for LowerError {}

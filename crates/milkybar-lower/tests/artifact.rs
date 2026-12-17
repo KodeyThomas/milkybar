@@ -1,0 +1,143 @@
+//! Artifact shape, determinism and source-map checks.
+
+use milkybar_lang::compile;
+use milkybar_lang::ir::Program;
+use milkybar_lower::{Lowered, lower_program};
+use milkybar_vm::Profile;
+use milkybar_vm::u256::U256 as VmU256;
+
+fn profile() -> Profile {
+    Profile::researcher(1_000_000)
+}
+
+fn compile_ok(source: &str) -> Program {
+    match compile(source) {
+        Ok(program) => program,
+        Err(diagnostics) => {
+            let rendered: Vec<String> = diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.render("<test>", source))
+                .collect();
+            panic!("compile failed:\n{}", rendered.join("\n"));
+        }
+    }
+}
+
+fn lower_ok(program: &Program, entry: &str) -> Lowered {
+    match lower_program(program, entry, &profile()) {
+        Ok(lowered) => lowered,
+        Err(errors) => panic!("lowering failed: {errors:?}"),
+    }
+}
+
+const SOURCE: &str = r#"
+fn step(a: u64) -> u64 {
+    assert(a != 0u64);
+    return a + 1u64;
+}
+fn entry(a: u64) -> u64 {
+    return step(step(a));
+}
+"#;
+
+#[test]
+fn lowering_is_deterministic() {
+    let program = compile_ok(SOURCE);
+    let first = lower_ok(&program, "entry");
+    let second = lower_ok(&program, "entry");
+    assert_eq!(first.bytes, second.bytes);
+    assert_eq!(
+        first.artifact.artifact_hash(),
+        second.artifact.artifact_hash()
+    );
+    assert_eq!(first.rejection_tags, second.rejection_tags);
+    assert_eq!(first.source_map, second.source_map);
+}
+
+#[test]
+fn wrapper_is_the_zero_result_entry() {
+    let program = compile_ok(SOURCE);
+    let lowered = lower_ok(&program, "entry");
+    assert_eq!(lowered.entry, lowered.functions.len());
+    assert_eq!(lowered.artifact.funcs()[lowered.entry].nrets, 0);
+    assert_eq!(lowered.artifact.funcs()[lowered.source_entry].nrets, 1);
+    assert_eq!(lowered.function("entry").unwrap().nrets, 1);
+    assert_eq!(lowered.function("step").unwrap().nargs, 1);
+}
+
+#[test]
+fn source_map_entries_are_sorted_and_inside_their_regions() {
+    let program = compile_ok(SOURCE);
+    let lowered = lower_ok(&program, "entry");
+    assert!(!lowered.source_map.is_empty());
+    for window in lowered.source_map.windows(2) {
+        let left = (window[0].function, window[0].pc);
+        let right = (window[1].function, window[1].pc);
+        assert!(
+            left <= right,
+            "source map is not sorted: {left:?} > {right:?}"
+        );
+    }
+    for pos in &lowered.source_map {
+        let func = &lowered.artifact.funcs()[pos.function];
+        assert!(
+            pos.pc >= func.entry_pc,
+            "pc {} before function {} entry {}",
+            pos.pc,
+            pos.function,
+            func.entry_pc
+        );
+        assert!(
+            pos.pc < lowered.artifact.region_end(pos.function),
+            "pc {} outside function {} region",
+            pos.pc,
+            pos.function
+        );
+    }
+}
+
+#[test]
+fn assert_tags_have_source_map_entries() {
+    let program = compile_ok(SOURCE);
+    let lowered = lower_ok(&program, "entry");
+    assert_eq!(lowered.rejection_tags.len(), 1);
+    let tag = &lowered.rejection_tags[0];
+    let vm_index = lowered.function(&tag.function).unwrap().vm_index;
+    assert!(
+        lowered
+            .source_map
+            .iter()
+            .any(|pos| pos.function == vm_index && pos.span == tag.span)
+    );
+    let word = VmU256::from_u64(tag.tag);
+    assert_eq!(lowered.rejection_tag(word), Some(tag));
+    assert!(
+        lowered
+            .rejection_tag(VmU256::from_u64(tag.tag + 1))
+            .is_none()
+    );
+}
+
+#[test]
+fn exposed_bytes_are_the_verified_artifact() {
+    let program = compile_ok(SOURCE);
+    let lowered = lower_ok(&program, "entry");
+    let reverified = milkybar_vm::verify(&lowered.bytes, &profile(), Some(lowered.entry))
+        .expect("exposed bytes re-verify");
+    assert_eq!(reverified.artifact_hash(), lowered.artifact.artifact_hash());
+}
+
+#[test]
+fn functions_are_in_source_order() {
+    let program = compile_ok(SOURCE);
+    let lowered = lower_ok(&program, "entry");
+    let names: Vec<&str> = lowered
+        .functions
+        .iter()
+        .map(|func| func.name.as_str())
+        .collect();
+    assert_eq!(names, ["step", "entry"]);
+    for (index, func) in lowered.functions.iter().enumerate() {
+        assert_eq!(func.vm_index, index);
+    }
+}
