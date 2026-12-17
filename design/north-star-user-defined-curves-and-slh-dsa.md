@@ -202,12 +202,13 @@ Ristretto ℓ), concrete `Value::Point` becoming a curve-tagged handle dispatche
 semantics; protocols using `Scalar` without a group remain on legacy implicit ℓ with a printed compatibility note.
 
 The model is a **printed assumption**: every report states q, cofactor, primality-check method (e.g., declared prime + Miller-Rabin bases passed; not a proof), generator/encoding, obligation results, vector
-counts/hashes, library content hash. `--strict` refuses model-relative `HOLDS` from user-declared models. **Concrete obligations (checked; failure blocks HOLDS/gates `check`):** sampled identity/closure and
-associativity/commutativity/inverse properties on special edges (identity, G, random multiples, known small-order points); on-curve membership; generator non-identity and `q*G == identity`; scalar-mul consistency
-`(a+b)*P == a*P+b*P`, `a*(b*P) == (a*b)*P`; encoding injectivity/round-trip `decode(encode(P)) == P` and forward/reverse encoding rules; canonical decode rejects wrong lengths, out-of-field x≥p (when encoding
-metadata declares p), invalid y/off-curve, non-canonical sign/compression, identity encodings per policy, and (h>1) checked `gcd(q,h) == 1` plus every derived pure/mixed torsion candidate (`valid_encoding` false;
-`q*decode(b) == identity` for every accepted point; fixtures with `gcd(q,h)>1` rejected); scalar canonicality/range `[0,q)`. Sampling/vectors are spot checks, not proofs: a curve with a rare bug or a false
-declaration that passes obligations can still yield a model-relative `HOLDS`; hence assumptions are printed and `--strict`/review exist.
+counts/hashes, library content hash. `--strict` refuses positive user-model verdicts (`ModelRelativeHolds`/`ModelRelativeSimulatable`) unless explicit `--allow-user-model-holds` opt-in is passed; any `check` error
+blocks both. **Concrete obligations (checked; failure blocks HOLDS/gates `check`):** sampled identity/closure and associativity/commutativity/inverse properties on special edges (identity, G, random multiples,
+known small-order points); on-curve membership; generator non-identity and `q*G == identity`; scalar-mul consistency `(a+b)*P == a*P+b*P`, `a*(b*P) == (a*b)*P`; encoding injectivity/round-trip `decode(encode(P)) ==
+P` and forward/reverse encoding rules; canonical decode rejects wrong lengths, out-of-field x≥p (when encoding metadata declares p), invalid y/off-curve, non-canonical sign/compression, identity encodings per
+policy, and (h>1) checked `gcd(q,h) == 1` plus every derived pure/mixed torsion candidate (`valid_encoding` false; `q*decode(b) == identity` for every accepted point; fixtures with `gcd(q,h)>1` rejected); scalar
+canonicality/range `[0,q)`. Sampling/vectors are spot checks, not proofs: a curve with a rare bug or a false declaration that passes obligations can still yield a model-relative `HOLDS`; hence assumptions are
+printed and `--strict`/review exist.
 
 ### 2.2 Concrete level: the attacker runs the user's code
 
@@ -242,11 +243,12 @@ divide by `val=None` scalars) → closed models only, explicit concrete-value ke
 UNKNOWN; (b) **oracle programming** for Bytes-valued modelled oracles (U2.1, B2-R2/B1-R3, both-session acceptance since `attack.rs:1386` only checks `accepted[0]`) → M3 gate: table keyed by structured concrete
 arguments + symbolic consistency, frozen longterm answers, commitment-nonce set scoped to actual commitment bindings, no reprogramming of constant/commitment-independent queries; (c) **`try_reduce`/conversion
 invertibility** (U2.2/B3-R2: `try_reduce(encode(x))=x`, `try_reduce(frame(x))=(8193+2^72 x) mod ℓ`; forward-only is false) → `try_reduce`, scalar `encode`, `compress`, `frame` absent from M2; any exposure needs
-explicit reverse-deduction rules for every constructor it may receive and challenge reduction restricted to a direct modelled one-way/random-oracle call with a proven rule; curve point `encode`/`decode` use only
-the closed bijection/subgroup rules of §2.1; (d) **key blinders** (U3.3/B4-R2: no Revealed state, alias leak via `secret_deps`, simultaneous nonce+key) → no keyed-MAC/AEAD model until redesigned; (e) **confluence**
-(U4.2/B5-R2: disjoint-head pairs order-dependent) → S4 equations deferred/unused; closed models avoid rewrite systems; (f) **repeat/len declassification** (review B7, U2.4: `len(repeat(...secret...))` public) → no
-`len`/repeat in protocol layer, helpers confined, modelled fn has fixed `output_bytes`, secret-dependent loops/indices/allocation rejected; (g) `Sym::Bool` has no payload (`attack.rs:91`), so oracle tables use
-concrete structured values, not `Sym` alone; (h) partial/trap functions must not abort/kill the attack (U2.3), and session abort must not skip delivery (MILK-11 corpus).
+explicit reverse-deduction rules for every constructor it may receive and challenge reduction restricted to a direct modelled `random_oracle` call with a proven rule (`one_way` outputs have no collision-free
+opaque-term rule: equality/verify/agreement checks relying on injectivity admit collisions or return `UNKNOWN`, never `HOLDS`); curve point `encode`/`decode` use only the closed bijection/subgroup rules of §2.1;
+(d) **key blinders** (U3.3/B4-R2: no Revealed state, alias leak via `secret_deps`, simultaneous nonce+key) → no keyed-MAC/AEAD model until redesigned; (e) **confluence** (U4.2/B5-R2: disjoint-head pairs
+order-dependent) → S4 equations deferred/unused; closed models avoid rewrite systems; (f) **repeat/len declassification** (review B7, U2.4: `len(repeat(...secret...))` public) → no `len`/repeat in protocol layer,
+helpers confined, modelled fn has fixed `output_bytes`, secret-dependent loops/indices/allocation rejected; (g) `Sym::Bool` has no payload (`attack.rs:91`), so oracle tables use concrete structured values, not
+`Sym` alone; (h) partial/trap functions must not abort/kill the attack (U2.3), and session abort must not skip delivery (MILK-11 corpus).
 
 ## 3. Signatures
 
@@ -285,11 +287,10 @@ values. The abstract engine gives the attacker exactly these closed rules (not a
    invariants of rule 6 hold (their violation invalidates this rule). Signatures do not compose on new messages and hash properties imply no forgery rules unless declared. Symbolic verification of unsigned-message
    terms rejects; undecided evaluation is `UNKNOWN`, not accept. EUF-CMA asserts neither byte uniqueness nor non-malleability on already-signed messages (rule 4).
 4. **Same-message re-encoding/malleability (`euf_cma`):** `suf_cma` or `unique_signatures = true` disables attacker `AltSig` derivation: no distinct attacker-derived valid signature is derivable on an observed
-   `(m,ctx)`, and obligation (8) tests declared transforms. `suf_cma` disables only adversarial derivation, not repeated honest randomized signatures (rule 1). `unique_signatures = true` is a user-asserted extra
-   assumption legal with `euf_cma` or `suf_cma`, printed, requiring `deterministic = true`; it asserts at most one valid byte string per `(pk,m,ctx)`. Otherwise (`euf_cma` with `unique_signatures = false`), from an
-   observed `Sig(sk,m,ctx,p)` the attacker derives `AltSig(sk,m,ctx,p')` for each declared `alternate_encodings` form (e.g., ECDSA `(r,s)->(r,q-s)`); with an empty list, at least one opaque symbolic `AltSig`
-   witness is still admitted. `AltSig` verifies for the same `(pk,m,ctx)` but is a distinct wire byte string, so signature-byte goals see it; concrete search instantiates declared forms from transforms/tamper
-   corpus, and an empty/uninstantiable witness yields `UNKNOWN`, never `HOLDS`.
+   `(m,ctx)`, and obligation (8) tests declared transforms. `suf_cma` disables only adversarial derivation, not repeated honest randomized signatures (rule 1). `unique_signatures = true` is a printed user assertion
+   legal with `euf_cma` or `suf_cma`, requiring `deterministic = true`; it asserts at most one valid byte string per `(pk,m,ctx)`. Otherwise (`euf_cma`, `unique_signatures = false`), observing `Sig(sk,m,ctx,p)`
+   derives `AltSig(sk,m,ctx,p')`: one generic opaque symbolic witness is always admitted, plus a concrete transform for each declared `alternate_encodings` form (e.g., ECDSA `(r,s)->(r,q-s)`). The declared list is
+   never exhaustive; concrete search instantiates declared forms, while the generic witness keeps any non-refuted signature-byte agreement goal `UNKNOWN`, never `HOLDS`, empty or non-empty.
 5. **Attacker keys:** attacker may generate its own keypair and sign arbitrary messages under it; a public-key wire slot may be replaced by a valid attacker public key (attacker knows its sk), finding
    rogue-key/accept-any-key bugs without forging the honest key.
 6. **State:** `stateless` permits re-signing identical messages/contexts; bounded `lifetime=N` (declared per-scheme caps) makes usage beyond N a signature-model violation. `stateful` requires explicit/linear state
@@ -301,8 +302,14 @@ values. The abstract engine gives the attacker exactly these closed rules (not a
    attacks visible.
 8. **Hash dependence:** scheme declarations reference assumed hash models with mandatory `output_bytes = n` for Bytes-valued functions (bits = 8n, e.g., `random_oracle(output_bytes=32)`,
    `collision_resistant(output_bytes=32)`, `one_way(output_bytes=32)`), printed with the signature assumption along with declared level (`euf_cma`/`suf_cma`), state, lengths, domain tag, lifetime,
-   `unique_signatures`, `alternate_encodings`, and hash models. `collision_resistant` and `one_way` are not hiding/random-oracle models and allow no programming/reverse deduction (§6 M3); the reduction from hashes
-   to EUF-CMA/SUF-CMA is the **user's claim**, not checked or proved by Milkybar.
+   `unique_signatures`, `alternate_encodings`, and hash models. `collision_resistant` permits collision-free opaque-term equality (no attacker collision) but is not hiding/random-oracle and allows no
+   programming/reverse deduction; `one_way` is a printed scheme assumption only, granting neither collision-free/injective equality nor hiding/programming (equality/verify/agreement/soundness checks relying on its
+   injectivity admit a collision candidate or return `UNKNOWN`, never `HOLDS`; §6 M3); challenge reduction is `random_oracle`-only; the reduction from hashes to EUF-CMA/SUF-CMA is the **user's claim**, not checked
+   or proved by Milkybar.
+
+**Signing does not hide the message.** `euf_cma`/`suf_cma` are unforgeability assumptions only, never message secrecy: `sign(sk,m,ctx)` masks only `sk` and internal signer state/nonce, not `m` or `ctx`. Taint of
+`m`/`ctx` propagates to the returned signature in `check` (sending a signature over a secret message needs explicit declassification or a declared hiding model, else rejected), and observing `Sig(sk,m,ctx,p)` in
+the abstract attacker exposes `m`/`ctx` in `Know`, not concealing them; `sk`/state/nonce stay hidden.
 
 **Why the engine does not symbolically unfold hypertrees:** `Sym` has only linear scalar polynomials, points-times-G, and opaque Bytes/Bool/Str (`attack.rs:87-93`), with no bitvectors/words; user byte-level code is
 never symbolically executed. Hypertree structure is concrete library code for tests/obligations and concrete verifier behavior; abstractly a signature is one unforgeable term with declared provenance/context.
@@ -316,9 +323,10 @@ flips, truncation/extension, zero/max signatures, wrong message/context/key/leng
 checks enforced; (6) cross-context/cross-key rejection when a domain tag is declared; (7) stateful consumption/rollback tests (same serialized state signed twice) must fail/reject—success invalidates the model and
 makes affected goals `UNKNOWN`, never `HOLDS`; (8) `suf_cma` requires rejecting attacker-derived transforms on already-signed messages while still accepting distinct honest randomized signing outputs as oracle
 outputs (not demanding equal bytes); `unique_signatures = true` (requires `deterministic = true`) asserts rejection of declared transforms and at most one accepted byte string per `(pk,m,ctx)`; under `euf_cma` with
-`unique_signatures = false`, rule-4 alternatives are admitted and empty `alternate_encodings` makes signature-byte agreement goals `UNKNOWN`, never `HOLDS` (not applicable when `suf_cma`/`unique_signatures = true`
-disables rule 4). All runs are under gas and a recorded resource profile; failures/gas exhaustion/traps make the run inconclusive/failed and block `HOLDS` as `UNKNOWN` (outcome/limit reported, never a passing
-assumption or `HOLDS`); tests never prove EUF-CMA/SUF-CMA, non-malleability, parameter soundness, or body/model agreement.
+`unique_signatures = false`, rule-4 alternatives are admitted (declared concrete forms plus the always-present generic opaque witness), and any non-refuted signature-byte agreement goal is `UNKNOWN`, never `HOLDS`,
+whether `alternate_encodings` is empty or non-empty; this does not apply when `suf_cma`/`unique_signatures = true` disables rule 4. Message secrecy is never implied by `euf_cma`/`suf_cma`: signing masks only
+`sk`/state/nonce and propagates `m`/`ctx` taint. All runs are under gas and a recorded resource profile; failures/gas exhaustion/traps make the run inconclusive/failed and block `HOLDS` as `UNKNOWN` (outcome/limit
+reported, never a passing assumption or `HOLDS`); tests never prove EUF-CMA/SUF-CMA, non-malleability, parameter soundness, or body/model agreement.
 
 **Conformance evidence: options and recommendation (owner is unsure).**
 - **Option A — minimal library suite (recommended minimum when no public vectors exist):** declared author-supplied test vectors for each parameter set and edge cases, sign-verify round-trips over seeded inputs,
@@ -362,10 +370,10 @@ game euf_cma(S: Signature, A: Adversary, cfg: Config) -> ExperimentResult {
   replayable by the trusted checker. Exhausting gas/trapping aborts one fuzz iteration without yielding a witness; report aborted iterations/fuel and never treat an aborted campaign as a pass or a witness (campaign
   remains inconclusive for `HOLDS`).
 - **Common evaluator interface and verdict labels:** the built-in symbolic+concrete attack engine becomes one `Evaluator` beside `run`, test/vector runners, games, fuzzers, and user evaluators. All return one
-  `Verdict` record with explicit kind: `Attack { certificate }`, `ModelRelativeHolds { assumptions, bounds, gas }`, `ModelRelativeSimulatable { simulator, assumptions, bounds, gas }`, `Empirical { estimate, ci,
-  trials, aborted_trials, seed, gas, game_definition_hash }`, `Unknown { reason }`, or `Error`. Every verdict/certificate records the named resource profile and effective stack/call/memory/gas limits; replay uses
-  the same profile; a mismatch rejects the certificate or yields `UNKNOWN`. Verdict construction/reporting rules live in the trusted core; user code cannot mint `HOLDS`/`ATTACK`/`Simulatable` tokens. User
-  evaluations are labelled empirical/model-relative — never `HOLDS`-as-proof — with trial count, aborted count, CI, seed, game hash, assumptions, and bounds. `ATTACK` requires a concrete replayable certificate
+  `Verdict` record with explicit kind: `Attack { certificate }`, `ModelRelativeHolds { assumptions, bounds, gas, seed }`, `ModelRelativeSimulatable { simulator, assumptions, bounds, gas, seed }`, `Empirical {
+  estimate, ci, trials, aborted_trials, seed, gas, game_definition_hash }`, `Unknown { reason }`, or `Error`. Every verdict/certificate records the named resource profile and effective stack/call/memory/gas limits;
+  replay uses the same profile; a mismatch rejects the certificate or yields `UNKNOWN`. Verdict construction/reporting rules live in the trusted core; user code cannot mint `HOLDS`/`ATTACK`/`Simulatable` tokens.
+  User evaluations are labelled empirical/model-relative — never `HOLDS`-as-proof — with trial count, aborted count, CI, seed, game hash, assumptions, and bounds. `ATTACK` requires a concrete replayable certificate
   validated by the trusted checker (§7); `OutOfGas`/`Trap` map to non-accept in verification, aborted/inconclusive evaluations, or rejected certificates, and any goal whose analysis aborts is `UNKNOWN`, never
   `HOLDS`.
 
@@ -376,18 +384,19 @@ default-deny honest-verifier ZK checker for the textbook 3-move sigma shape: two
 the verify equation for the commitment, rewrites a simulator, and runs 128 honest and simulated executions checking wire/verify structure, correlation and nonce reuse (`zk.rs:1-102,66-72`). It returns
 `Simulatable`/`NotSimulatable`/`NotApplicable` and explicitly disclaims computational indistinguishability, simulation soundness, extractability, malicious-verifier ZK, and Fiat-Shamir security (`zk.rs:44-52`).
 
-**Under this design the symbolic simulator stays on the total protocol layer.** Recipe matching and simulator construction consume canonical protocol IR plus closed model declarations in the trusted checker, never
+**Under this design the symbolic simulator stays on the total protocol layer.** Recipe matching and simulator construction read canonical protocol IR and closed model declarations in the trusted checker, never
 Turing-complete library code; after M5 the AST walker is not a verdict-authority path (the §1.5 pre-M5 reference exception applies until M5). For a user-defined curve it relies on that curve's declared group model
-and encoding/subgroup assumptions (§2.1): this is a printed, model-relative assumption, never hardcoded Ristretto or textbook parameters. Missing or failed curve obligations, undeclared shapes, or unsupported
-recipes give `UNKNOWN`/`NotApplicable`, never a pass. The symbolic result is reported as `ModelRelativeSimulatable { simulator, assumptions, bounds, gas }` with printed model/hash/gas context; it is not a proof of
-zero knowledge.
+and encoding/subgroup assumptions (§2.1): a printed, model-relative assumption, never hardcoded Ristretto or textbook parameters. Missing/failed curve obligations, undeclared shapes or unsupported recipes give
+`UNKNOWN`/`NotApplicable`, never a pass. The symbolic result is `ModelRelativeSimulatable { simulator, assumptions, bounds, gas, seed }` with printed model/hash/gas/profile; it is not proof of zero knowledge. As a
+positive verdict it requires a passing `check` and passing model/curve obligations: a `check` error or failed/aborted obligation yields `UNKNOWN`/`NotApplicable`, never a pass; under `--strict`, user-declared
+models require `--allow-user-model-holds` opt-in (same gate as `ModelRelativeHolds`) or are refused. The 128-trial concrete check is **not** part of this verdict's basis: only symbolic recipe matching and declared
+obligations support `ModelRelativeSimulatable`; concrete trials are separate `Empirical` diagnostics (§4).
 
 **Simulators/distinguishers as evaluation programs.** Concrete simulator/distinguisher trials, statistical checks, and adversarial experiments are ordinary `game`/`experiment` programs in the implementation tier
 compiled to bytecode, with deterministic seeds, printed `aborted_trials`, confidence intervals, and `Empirical` verdicts — never `Simulatable` or `HOLDS`. `TRIALS = 128` is a finite sanity check, not proof. **Gas
 exhaustion or a trap on any compiled concrete simulation/verification path yields `Unknown { reason: OutOfGas | Trap }` — never `Simulatable`, `HOLDS`, or a pass.** Out of scope: computational
 indistinguishability/simulation-soundness/extractability proofs, soundness, malicious/aborting-verifier ZK, Fiat-Shamir/non-interactive transforms, arbitrary protocol shapes outside explicit closed model rules,
-side channels/fault/timing attacks, and universal security claims. This matches §4's evaluator contract: symbolic models yield model-relative verdicts with printed assumptions; concrete runs yield empirical results
-or replayable certificates; fuel exhaustion is `UNKNOWN`.
+side channels/fault/timing attacks, and universal security claims. This matches §4's evaluator contract; fuel exhaustion is `UNKNOWN`.
 
 ## 5. "And more": next primitives, what each needs, ranked by cost
 
@@ -412,8 +421,8 @@ or replayable certificates; fuel exhaustion is `UNKNOWN`.
 model/parameterised field). S3 narrows to closed model declarations (M3 hash, M8 group, M10 signature); generic abstract-primitive symbols/U3.1–U3.2 stay unexposed until a resolved amendment. S4 equations are
 **deferred/withdrawn from the north-star path** (closed models replace rewrite systems; U4.1–U4.5 must close before any revisit). S5 native re-expression/differential gates land in M3/M5/M8; automatic vector-match
 substitution stays withdrawn, and precompiles are future per-PR proposals (§1.5), not in M5's initial set. S6 library files start in M3; modules/imports continue in M4. Every construct joins the guarded set:
-protocols using it cannot print `HOLDS` while `check` reports an Error, and existing no-new-construct examples stay byte-identical in diagnostics/verdicts. Each milestone is gated by an independent adversarial
-review; listed 10 attack classes are a minimum checklist, not an upper bound.
+protocols using it cannot print `HOLDS` or `ModelRelativeSimulatable` while `check` reports an Error, and existing no-new-construct examples stay byte-identical in diagnostics/verdicts. Each milestone is gated by
+an independent adversarial review; listed 10 attack classes are a minimum checklist, not an upper bound.
 
 **M1 — S1 hygienic non-recursive `fn` macro (built; size S).** Deliverable: S1 spec/implementation branch. Obligations: Part A/S1 checks, no downstream semantic change, expansion bounds, gate. **Review attacks
 (10):** (1) bypass expansion via raw parser/entrypoint; (2) macro duplication of `hash_scalar`/assert oracle programming; (3) `random` smuggling through args; (4) secret/nonce laundering via `fn`; (5) unused-param
@@ -428,16 +437,18 @@ semantics; (3) nontermination/loop or stack blowup in total fragment; (4) uninit
 expected); (7) vector parser traversal/trailing garbage/parameter mismatch; (8) nondeterminism or fuel-accounting mismatch; (9) test mutating harness/fuel/global state; (10) panic/unwrap on malformed program/input.
 
 **M3 — S2/S6: model declarations, assumptions, libraries, external vectors, modelled hash in attack (size L).** Deliverable: closed `model` clause for pure hashes with mandatory `output_bytes = n` for Bytes-valued
-functions (bits = 8n): `random_oracle` only has oracle/programming rules (U2.1); `collision_resistant` and `one_way` have closed non-hiding, non-programmable rules for obligations/assumption printing and opaque
-terms only — no reverse deduction, no `try_reduce`/cross-type conversions, and they never mask secret payloads in `check`. M3 immediately emits `HOLDS (model-relative: assuming <models>, bounds <bounds>,
-obligations/KATs <n/n>, ...)` (and assumption lines), not bare `HOLDS`; this precedes M6's common evaluator interface but must use the final model-relative wording. M3 verdicts come from the explicitly labelled
-existing AST reference attack engine (pre-M5 authority); M5 replaces it with canonical-IR/verified-bytecode analysis, and no M3 verdict claims compiled-code execution. Also: assumption records/lines, `use` library
-files (sandboxed relative paths, cycle/name-collision rejection, content hash), ACVP/KAT `.rsp`/JSON and Wycheproof adapters, attack integration for modelled Bytes-valued hashes. Must close U2.1 (oracle-as-function
-table keyed by structured concrete argument values, frozen longterm, commitment-scoped fork nonces, no constant/commitment-independent reprogramming, both sessions accepted), U2.3 (role-local stuck/trap → UNKNOWN),
-U2.4/U2.5 label/length rules and `--strict`/assumption printing, plus S1 review's session-1 acceptance and `Sym::Bool` issues. **Review attacks:** (1) symbolic oracle key (`d*inv(d)` vs 1) splitting equal concrete
-inputs; (2) reprogramming constant/commitment-independent queries or longterm answers; (3) session-1 acceptance unchecked; (4) body declassifying secret via `len`/repeat/slice/loop bound, or
-`collision_resistant`/`one_way` treated as hiding/random oracle; (5) helper called directly from protocol expression; (6) library swap/path traversal/cycle/name collision; (7) vacuous/mismatched/ignored negative
-vectors; (8) trap/out-of-gas aborting or falsely accepting; (9) `check`-error protocol still printing HOLDS; (10) assumption hidden/not printed/`--strict` bypass or bare HOLDS without model-relative marker.
+functions (bits = 8n): `random_oracle` only has oracle/programming rules (U2.1); `collision_resistant` has closed non-hiding, non-programmable rules for obligations/assumption printing and collision-free opaque
+terms, no reverse deduction, no `try_reduce`/cross-type conversions, and never masks secret payloads in `check`; `one_way` is printed for scheme assumptions only, grants no collision-free/injective equality or
+opaque-term rule, and a protocol hash used in equality/verify/agreement must declare `collision_resistant` or `random_oracle` (a `one_way`-only use yields `UNKNOWN`, never `HOLDS`); challenge reduction is
+`random_oracle`-only. M3 immediately emits `HOLDS (model-relative: assuming <models>, bounds <bounds>, obligations/KATs <n/n>, ...)` (and assumption lines), not bare `HOLDS`; this precedes M6's common evaluator
+interface but must use the final model-relative wording. M3 verdicts come from the explicitly labelled existing AST reference attack engine (pre-M5 authority); M5 replaces it with canonical-IR/verified-bytecode
+analysis, and no M3 verdict claims compiled-code execution. Also: assumption records/lines, `use` library files (sandboxed relative paths, cycle/name-collision rejection, content hash), ACVP/KAT `.rsp`/JSON and
+Wycheproof adapters, attack integration for modelled Bytes-valued hashes. Must close U2.1 (oracle-as-function table keyed by structured concrete argument values, frozen longterm, commitment-scoped fork nonces, no
+constant/commitment-independent reprogramming, both sessions accepted), U2.3 (role-local stuck/trap → UNKNOWN), U2.4/U2.5 label/length rules and `--strict`/assumption printing, plus S1 review's session-1 acceptance
+and `Sym::Bool` issues. **Review attacks:** (1) symbolic oracle key (`d*inv(d)` vs 1) splitting equal concrete inputs; (2) reprogramming constant/commitment-independent queries or longterm answers; (3) session-1
+acceptance unchecked; (4) body declassifying secret via `len`/repeat/slice/loop bound, or `collision_resistant`/`one_way` treated as hiding/random oracle or `one_way` as collision-free; (5) helper called directly
+from protocol expression; (6) library swap/path traversal/cycle/name collision; (7) vacuous/mismatched/ignored negative vectors; (8) trap/out-of-gas aborting or falsely accepting; (9) `check`-error protocol still
+printing HOLDS or ModelRelativeSimulatable; (10) assumption hidden/not printed/`--strict` or `check`-error gate bypass or bare HOLDS without model-relative marker.
 
 **M4 — Turing-complete implementation tier + systems features (size L; may split M4a fuel/aliasing, M4b structs/enums/generics/closures).** Deliverable: `while`, general recursion, mutable arrays/structs/enums,
 pattern matching, checked bounds, module/type/const parameters, closures, deterministic seeded `Rng`, sandboxed vector IO, gas/memory/depth accounting/report diagnostics (host-reported, not library-readable); label
@@ -499,15 +510,17 @@ cases (P+P, P+(-P), P+0); (6) scalar-mul edges (0,1,q−1,q,q+1) and reduction m
 obligations with rare bug; (10) obligation/vectors ignored or wrong curve/parameters.
 
 **M10 — User-declared signature model and abstract attack rules (size M/L).** Deliverable: closed `signature` model state machine/declaration (`euf_cma`/`suf_cma`, `unique_signatures` (requires
-`deterministic=true`), `alternate_encodings`, stateless/stateful, deterministic, lengths, context tag, optional lifetime, hash assumptions), abstract rules (honest terms/provenance, signing oracle including
-distinct randomized honest outputs, no forgery, same-message AltSig, attacker keys, reuse checks, state linearity, domain), obligation/tamper/length/roundtrip/determinism runner, assumptions/model-relative
-printing, `--strict`; validated on a tiny user-written signature fixture and generic protocol tests. No scheme-specific stdlib code. Obligations: rules not derivable from opaque-deps atoms; undecided → UNKNOWN;
-observing a signature never leaks key; attacker keys don't forge honest signatures; `suf_cma` vs `unique_signatures` vs randomized honest signing distinguished per §3.1/§3.2 (empty `alternate_encodings` agreement →
-UNKNOWN never HOLDS); verify-oracle decoding invalid/unknown → Stuck/UNKNOWN; declared-state reuse/rollback/cap exhaustion invalidates unforgeability and forces affected goals UNKNOWN, never HOLDS; tests gate.
-**Review attacks:** (1) signature term lets attacker derive sk or new sigs; (2) deps-style forward rule makes signature from message alone; (3) replay/AltSig malleability across message/context/key/role unmodeled;
-(4) signing oracle unlimited/out-of-bounds or query replay mis-scoped; (5) stateful state reuse/rollback hidden or double-consumed (and mistakenly reported HOLDS); (6) attacker key substitution treated as honest;
-(7) domain tag omitted/ignored or cross-context test vacuous; (8) malformed-sig bypass confirmation accepts without concrete verify replay; (9) determinism/length test skipped, randomized sign uses ambient
-randomness, or honest randomized signatures wrongly collapsed/required equal; (10) HOLDS printed without assumption/hash/KAT count or `suf_cma` conflated with `unique_signatures`.
+`deterministic=true`), `alternate_encodings`, stateless/stateful, deterministic, lengths, context tag, optional lifetime, hash assumptions), message-secrecy taint (sign masks only `sk`/state/nonce; `m`/`ctx` labels
+propagate), abstract rules (honest terms/provenance, signing oracle including distinct randomized outputs, no forgery, same-message AltSig with always-present generic witness plus declared forms, attacker keys,
+reuse checks, state linearity, domain), obligation/tamper/length/roundtrip/determinism runner, assumption/model-relative printing, `--strict`/`check`-error gate for both model-relative verdicts; validated on a tiny
+fixture and generic protocol tests. No scheme-specific stdlib code. Obligations: rules not derivable from opaque-deps atoms; undecided → UNKNOWN; observing a signature never leaks key (exposes message/context;
+signing a secret message taints it unless declassified); attacker keys don't forge honest signatures; `suf_cma` vs `unique_signatures` vs randomized honest signing distinguished per §3.1/§3.2 (under `euf_cma` with
+`unique_signatures = false`, signature-byte agreement is UNKNOWN, never HOLDS, empty or non-empty `alternate_encodings`); verify-oracle decoding invalid/unknown → Stuck/UNKNOWN; state reuse/rollback/cap exhaustion
+invalidates unforgeability and forces affected goals UNKNOWN, never HOLDS; tests gate. **Review attacks:** (1) signature term derives sk/new sigs or treats unforgeability as message-hiding/ignores `m`/`ctx` taint;
+(2) deps-style forward rule makes signature from message alone; (3) replay/AltSig malleability unmodeled or declared `alternate_encodings` treated as exhaustive; (4) signing oracle unlimited/out-of-bounds or query
+replay mis-scoped; (5) stateful reuse/rollback hidden or double-consumed (and mistakenly HOLDS); (6) attacker key substitution treated as honest; (7) domain tag omitted/ignored or cross-context test vacuous; (8)
+malformed-sig bypass confirmation accepts without concrete verify replay; (9) determinism/length test skipped, randomized sign uses ambient randomness, or honest randomized signatures wrongly collapsed/required
+equal; (10) HOLDS printed without assumption/hash/KAT count, `suf_cma` conflated with `unique_signatures`, or `--strict`/check gate bypassed for `ModelRelativeSimulatable`.
 
 **M11 (optional) — FIPS 205 example library (optional public-vector reference; size L/XL; may split into parameter-set slices).** Deliverable: a pure Milkybar user library for FIPS 205 SHAKE instances (extend
 Keccak to SHAKE256, ADRS byte helpers, WOTS+, FORS, hypertree, sign/verify/keygen, parameterised generic/module params, constant tables, bounded loops, explicit deterministic/hedged RNG stream), optional ACVP/KAT
@@ -570,9 +583,10 @@ FIPS 205 stays optional and no external scheme is a conformance dependency; (vi)
 
 ## 9. Open questions for the owner (four, each with recommendation)
 
-1. **How should verdicts resting on user declarations and empirical experiments read?** *Recommendation:* always print `HOLDS (model-relative: assuming <models>, bounds <bounds>, gas <gas>, obligations <n/n>, KATs
-   <n/n>, library <hash>)` and label games/fuzzers/statistics `EMPIRICAL (estimate, CI, trials, aborted_trials, seed, gas, game_definition_hash; exact §4 schema)` — never bare HOLDS; make `--strict` default in CI:
-   only vetted/built-in models may HOLDS, and user-model HOLDS require explicit `--allow-user-model-holds` opt-in (otherwise refused).
+1. **How should verdicts resting on user declarations and empirical experiments read?** *Recommendation:* always print `HOLDS (model-relative: assuming <models>, bounds <bounds>, gas <gas>, profile <profile>, seed
+   <seed>, obligations <n/n>, KATs <n/n>, library <hash>)` and label games/fuzzers/statistics `EMPIRICAL (estimate, CI, trials, aborted_trials, seed, gas, game_definition_hash; exact §4 schema)` — never bare HOLDS;
+   make `--strict` default in CI: only vetted/built-in models may print positive model-relative verdicts (`ModelRelativeHolds`/`ModelRelativeSimulatable`), user-model positives require `--allow-user-model-holds`
+   opt-in (else refused), and any `check` error blocks both.
 2. **Confirm the Turing-complete tier semantics and recursion approach.** *Recommendation:* accept loops + general recursion uniformly in the implementation tier under deterministic gas (no totality checker/escape
    hatch), with total protocol/macro layers, conservative label rejection of secret-dependent control/index/gas/allocation, and `OutOfGas`/`Trap` mapping to non-accept/UNKNOWN/rejected certificate. (Ask because it
    gives up implementation termination/exhaustive-input guarantees for generality and one uniform fuel story.)
