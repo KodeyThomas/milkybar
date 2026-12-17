@@ -125,8 +125,19 @@
       "date": "2026-12-17"
     },
     {
-      "file": "design/false-holds-root-causes.md",
+      "file": "design/default-deny-unknown.md",
       "number": 12,
+      "title": "Default-deny UNKNOWN: HOLDS only where the search is complete",
+      "short_title": "Default-deny UNKNOWN",
+      "status": "proposed",
+      "owner_thread": "MILK-38",
+      "linear_issue": "KOD-53",
+      "pr": 32,
+      "date": "2026-12-17"
+    },
+    {
+      "file": "design/false-holds-root-causes.md",
+      "number": 14,
       "title": "False HOLDS: root causes and a completeness-based verdict discipline",
       "short_title": "False-HOLDS root causes",
       "status": "draft",

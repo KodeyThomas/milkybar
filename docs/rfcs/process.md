@@ -24,10 +24,13 @@ The docs build scans `design/*.md` and generates the [RFC index](/rfcs/) and one
 
 | Status | Meaning |
 |---|---|
-| `draft` | Under discussion or review; not approved for implementation |
+| `draft` | Being written; not yet ready for review |
+| `proposed` | Written and open for review or waiting on an owner decision; not approved and not implemented |
 | `accepted` | Approved in review, not yet merged to `main` |
 | `merged` | Approved and on `main` |
 | `superseded` | Replaced by a later RFC; kept for history with a link to the replacement |
+
+Use `draft` while the document is still being written, and `proposed` once it is complete enough to review or to put to the owner. A `proposed` RFC can still change after review.
 
 Acceptance is merge to `main`. A closed pull request without merge is not accepted. When a later RFC replaces one, update the old entry to `superseded` and add `superseded_by` with the replacing file.
 

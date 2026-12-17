@@ -5,7 +5,9 @@ use std::process;
 fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
-        eprintln!("Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]");
+        eprintln!(
+            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]"
+        );
         process::exit(1);
     }
 
@@ -134,24 +136,40 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
         }
     }
 
-    let report = match milkybar_core::runtime::run(&ast, &options, &mut milkybar_core::runtime::OsRng) {
-        Ok(r) => r,
-        Err(d) => {
-            eprint!("{}", d.render(path, source));
-            process::exit(1);
-        }
-    };
+    let report =
+        match milkybar_core::runtime::run(&ast, &options, &mut milkybar_core::runtime::OsRng) {
+            Ok(r) => r,
+            Err(d) => {
+                eprint!("{}", d.render(path, source));
+                process::exit(1);
+            }
+        };
 
     println!("protocol {}", ast.name.name);
     for m in &report.wire {
         let kind = if m.revealed { "reveal" } else { "send" };
         match &m.delivered {
-            None => println!("  [{}] {} -> {} {kind} {}: DROPPED", m.step, m.from, m.to, m.var),
+            None => println!(
+                "  [{}] {} -> {} {kind} {}: DROPPED",
+                m.step, m.from, m.to, m.var
+            ),
             Some(d) if *d != m.sent => println!(
                 "  [{}] {} -> {} {kind} {}: {}  (TAMPERED, sent {})",
-                m.step, m.from, m.to, m.var, d.display(), m.sent.display()
+                m.step,
+                m.from,
+                m.to,
+                m.var,
+                d.display(),
+                m.sent.display()
             ),
-            Some(d) => println!("  [{}] {} -> {} {kind} {}: {}", m.step, m.from, m.to, m.var, d.display()),
+            Some(d) => println!(
+                "  [{}] {} -> {} {kind} {}: {}",
+                m.step,
+                m.from,
+                m.to,
+                m.var,
+                d.display()
+            ),
         }
     }
     if trace {
@@ -165,7 +183,11 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
     let mut failed = 0;
     for c in &report.checks {
         let (line, _) = c.span.line_col(source);
-        println!("  {} line {line}: {}", c.scope, if c.passed { "PASS" } else { "FAIL" });
+        println!(
+            "  {} line {line}: {}",
+            c.scope,
+            if c.passed { "PASS" } else { "FAIL" }
+        );
         if !c.passed {
             failed += 1;
         }
@@ -182,7 +204,10 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
     let mut options = AttackOptions::default();
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
-        match (flag.as_str(), it.next().and_then(|v| v.parse::<usize>().ok())) {
+        match (
+            flag.as_str(),
+            it.next().and_then(|v| v.parse::<usize>().ok()),
+        ) {
             ("--budget", Some(n)) if n > 0 => options.budget = n,
             _ => {
                 eprintln!("error: usage: milkybar attack <file.mb> [--budget N]");
@@ -206,17 +231,20 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         .filter(|d| d.severity == milkybar_core::span::Severity::Error)
         .count();
 
-    let report = match milkybar_core::attack::attack(&ast, &options, &mut milkybar_core::runtime::OsRng) {
-        Ok(r) => r,
-        Err(d) => {
-            eprint!("{}", d.render(path, source));
-            process::exit(2);
-        }
-    };
+    let report =
+        match milkybar_core::attack::attack(&ast, &options, &mut milkybar_core::runtime::OsRng) {
+            Ok(r) => r,
+            Err(d) => {
+                eprint!("{}", d.render(path, source));
+                process::exit(2);
+            }
+        };
 
     println!("protocol {}", ast.name.name);
     if static_errors > 0 {
-        println!("  note: the static analyzer reports {static_errors} error(s); run `milkybar check` for details");
+        println!(
+            "  note: the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
+        );
     }
     for n in &report.notes {
         println!("  note: {n}");
@@ -225,7 +253,11 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         let (line, _) = r.span.line_col(source);
         match &r.verdict {
             Verdict::Holds(m) => println!("  line {line}: {}  HOLDS\n      {m}", r.goal),
-            Verdict::Attack { summary, trace, derivation } => {
+            Verdict::Attack {
+                summary,
+                trace,
+                derivation,
+            } => {
                 println!("  line {line}: {}  ATTACK\n      {summary}", r.goal);
                 for d in derivation {
                     println!("        attacker derivation: {d}");
@@ -235,7 +267,9 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
                 }
             }
             Verdict::Unknown(m) => println!("  line {line}: {}  UNKNOWN\n      {m}", r.goal),
-            Verdict::Unsupported(m) => println!("  line {line}: {}  UNSUPPORTED\n      {m}", r.goal),
+            Verdict::Unsupported(m) => {
+                println!("  line {line}: {}  UNSUPPORTED\n      {m}", r.goal)
+            }
             Verdict::Vacuous(m) => println!("  line {line}: {}  VACUOUS\n      {m}", r.goal),
         }
     }

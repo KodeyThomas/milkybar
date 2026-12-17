@@ -148,7 +148,17 @@ separate, flagged PR; `attack`/`run` can guard independently.
 ## 3. Completeness discipline (owner-approved)
 
 `HOLDS` may be printed only for a goal whose search is **provably complete for a
-stated fragment**. Everywhere else the verdict is `UNKNOWN` with exact bounds.
+stated fragment**, *within one session with fresh per-session randomness*.
+Everywhere else the verdict is `UNKNOWN` with exact bounds.
+
+The session qualifier is not decoration. A role-level `nonce` or `secret` that is
+reused across sessions is outside the fragment: `StaticNonceSchnorr` (role-level
+`secret k = random(Scalar)` used as the nonce, two sessions) prints `HOLDS` for
+`secrecy Prover.x` because one session's menu cannot subtract two equations, while
+two runs of the protocol leak `x` from `s1 - s2 = (c1 - c2)*x`. Until the search
+models cross-session row subtraction, a single-session `HOLDS` says only that no
+attack exists inside one session, so the fragment must be read that way or the
+goal is `UNKNOWN`.
 
 ### 3.1 The per-goal predicate
 

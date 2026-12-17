@@ -221,8 +221,11 @@ impl<'src> Lexer<'src> {
                         tokens.push(Token::new(TokenKind::BangEq, Span::new(start, self.pos)));
                     } else {
                         diagnostics.push(
-                            Diagnostic::error("unexpected character `!`", Span::new(start, self.pos))
-                                .with_help("did you mean `!=`?"),
+                            Diagnostic::error(
+                                "unexpected character `!`",
+                                Span::new(start, self.pos),
+                            )
+                            .with_help("did you mean `!=`?"),
                         );
                     }
                 }

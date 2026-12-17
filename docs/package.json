@@ -18,5 +18,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "overrides": {
+    "katex": "0.19.1"
   }
 }
