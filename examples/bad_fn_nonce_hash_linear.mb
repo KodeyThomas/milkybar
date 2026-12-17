@@ -1,0 +1,32 @@
+// Expected: REJECTED by static analyzer after expansion (B1: a nonce passed
+// through a `fn` into `hash(...)` is still a direct nonce blinder, so hashing
+// it after it was linearly consumed is nonce reuse).
+protocol BadFnNonceHashLinear {
+    group G = Ristretto255;
+
+    fn id(x: Scalar) -> Scalar {
+        x
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        secret dummy = random(Scalar);
+    }
+    role Bob {}
+
+    step s1 {
+        Alice {
+            nonce k1 = random(Scalar);
+            nonce blind = random(Scalar);
+            let sig = k1 + x;
+        }
+        Alice -> Bob: sig;
+    }
+
+    step s2 {
+        Alice {
+            let c = hash("t", id(k1), dummy, blind);
+        }
+        Alice -> Bob: c;
+    }
+}

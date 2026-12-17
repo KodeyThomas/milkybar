@@ -1,0 +1,29 @@
+// Expected: ACCEPTED (a named derived macro result passed to a `fn` that hashes
+// it stays the revealed committed binding; no spurious A-2/B-11 warning).
+protocol FnMacroCommitNamedArg {
+    fn tweak(m: Scalar) -> Scalar {
+        m + 1
+    }
+
+    fn commit_msg(m: Scalar, r: Scalar) -> Bytes {
+        hash("c", m, r)
+    }
+
+    role A {
+        secret x = random(Scalar);
+    }
+    role B {}
+
+    step commit {
+        A {
+            nonce r = random(Scalar);
+            let y = tweak(x);
+            let cm = commit_msg(y, r);
+        }
+        A -> B: cm;
+    }
+
+    step open {
+        reveal A -> B: y, r;
+    }
+}

@@ -1,0 +1,11 @@
+// Expected: REJECTED by static analyzer after expansion (B2: `inv(0)` passed
+// through a `fn` parameter must still be rejected statically).
+protocol BadFnInvZeroParam {
+    fn my_inv(x: Scalar) -> Scalar {
+        inv(x)
+    }
+
+    role Alice {
+        let y = my_inv(0);
+    }
+}

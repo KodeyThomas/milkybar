@@ -1,0 +1,186 @@
+# Schnorr proofs
+
+Schnorr is the running example: a prover convinces a verifier that it knows the discrete log `x` of public key `X = x*G` without sending `x`.
+
+## Interactive Schnorr
+
+`examples/goals/schnorr.mb` adds a threat model (two sessions, active network) and three goals to the basic `examples/schnorr.mb`:
+
+```milkybar complete
+// Interactive Schnorr Proof of Knowledge
+protocol Schnorr {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step commit {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Prover -> Verifier: R;
+    }
+
+    step challenge {
+        Verifier {
+            let c = random(Scalar);
+        }
+        Verifier -> Prover: c;
+    }
+
+    step respond {
+        Prover {
+            let s = k + c * x;
+        }
+        Prover -> Verifier: s;
+    }
+
+    verify Verifier {
+        assert s * G == R + c * X;
+    }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+```
+
+`check` accepts it, `run` prints three wire messages and `verify Verifier line 37: PASS`. `attack` reports:
+
+```text expected command="attack examples/goals/schnorr.mb" exit="1"
+protocol Schnorr
+  line 42: secrecy Prover.x  HOLDS
+      no attack found within bounds: 2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive)
+  line 43: soundness Verifier accepts => knows Prover.x  HOLDS
+      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 44: agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK
+      Verifier (session 0) accepted with {X = Point(8c7abdecaa205587e2765c7d5d9379159be04d8b66c09400aec0dfbb5e75e05c), R = Point(9a9f472797eac158711c9324c8e3753e9a3c879b254a30aeb0f78c1c84754659), c = Scalar(03089b22eb697ab2559c51d2cff96100f301fe66217d13468d96c07fb90aa30f), s = Scalar(30f93c434ac62d9bc2b058d9662ab7cbe54a4afa3641ce159ca4c60403aeb500)} but no Prover session ran with those values
+        session 0 [commit] Prover -> Verifier: R  <TAMPERED (+1 / +G)>
+        session 0 [challenge] Verifier -> Prover: c  <honest>
+        session 0 [respond] Prover -> Verifier: s  <TAMPERED (+1 / +G)>
+        session 1 [commit] Prover -> Verifier: R  <honest>
+        session 1 [challenge] Verifier -> Prover: c  <honest>
+        session 1 [respond] Prover -> Verifier: s  <honest>
+```
+
+- `secrecy Prover.x  HOLDS` — the active search over 2 sessions (5 strategies per slot, 8000 configurations, exhaustive) could not derive `x` from `R`, `c`, `s`.
+- `soundness Verifier accepts => knows Prover.x  HOLDS` — the rewind extractor recovers `x` as a linear combination of the two `s` responses (same nonce, two challenges).
+- `agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK` — the transcript is malleable. The hand-written `verify` assertion is linear, so delivering `R + G` and `s + 1` instead of `R` and `s` still satisfies `s*G == R + c*X`; the verifier accepts values no prover session sent. The trace marks both tampered slots `<TAMPERED (+1 / +G)>`; one configuration applies the `Offset` option to both slots in the same session (each slot's option is chosen independently and applied together), which is why this pair is found.
+- The secrecy `HOLDS` is a bounded-search result and the soundness `HOLDS` comes from the two-session rewind check; neither is a proof.
+
+## Fiat-Shamir (non-interactive) Schnorr
+
+`examples/goals/schnorr_fiat_shamir.mb` replaces the verifier's challenge with `hash_scalar("schnorr-fs", X, R)`, binding both the statement `X` and the commitment `R`:
+
+```milkybar complete
+// Non-interactive Schnorr: the challenge is a hash of the statement and commitment.
+protocol SchnorrFS {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step prove {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("schnorr-fs", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("schnorr-fs", X, R) * X;
+    }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+}
+```
+
+`attack examples/goals/schnorr_fiat_shamir.mb` exits 0:
+
+```text expected command="attack examples/goals/schnorr_fiat_shamir.mb" exit="0"
+protocol SchnorrFS
+  line 28: secrecy Prover.x  HOLDS
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+  line 29: soundness Verifier accepts => knows Prover.x  HOLDS
+      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+```
+
+Secrecy holds within the printed 1-session, active, 16-configuration exhaustive bounds, and the rewind extractor programs `hash_scalar` as a fresh challenge in the second transcript and recovers `x` from `{s, s}`. Because there is no verifier role randomness and only one session, agreement is not a goal here; with two sessions the same proof can be replayed — see the next example.
+
+## Replayable Fiat-Shamir
+
+`examples/docs/replay_fiat_shamir.mb` declares two sessions and asks for injective agreement on `{X, R, s}`:
+
+```milkybar complete
+// Fiat-Shamir authentication across two sessions.
+// Adapted from examples/corpus/replay_fiat_shamir.mb; protocol body unchanged.
+// Fiat-Shamir transcripts are publicly replayable: session 0's (R, s) is accepted
+// again in session 1, so injective agreement fails.
+protocol ReplayFiatShamir {
+    group G = Ristretto255;
+
+    role Prover {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role Verifier {
+        knows Prover.X;
+    }
+
+    step auth {
+        Prover {
+            nonce k = random(Scalar);
+            let R = k * G;
+            let c = hash_scalar("auth-fs-login-corpus", X, R);
+            let s = k + c * x;
+        }
+        Prover -> Verifier: R, s;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("auth-fs-login-corpus", X, R) * X;
+    }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, s };
+}
+```
+
+```text expected command="attack examples/docs/replay_fiat_shamir.mb" exit="1"
+protocol ReplayFiatShamir
+  line 33: secrecy Prover.x  HOLDS
+      no attack found within bounds: 2 session(s), active network, 5 input strategies/slot, 400 configuration(s) (exhaustive)
+  line 34: soundness Verifier accepts => knows Prover.x  HOLDS
+      rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
+  line 35: agreement Verifier accepts with Prover on {X, R, s}  ATTACK
+      Verifier (session 0) accepted with {X = Point(7ec2fb4020a11d4fe79651f9b7ad1e4498efdd6cdfaf62cdc7e25a013bcb0279), R = Point(f851c6ca46f8c0bd1e8f904aab41aa469ccb395e79f1d8f733bc944851b2c652), s = Scalar(e8c9eaac20dfd5c860e75ec63c4252e8c8324eee94d922d87383a06496fbb806)} but no distinct Prover session ran with those values
+        session 0 [auth] Prover -> Verifier: R  <honest>
+        session 0 [auth] Prover -> Verifier: s  <honest>
+        session 1 [auth] Prover -> Verifier: R  <REPLAYED from session 0>
+        session 1 [auth] Prover -> Verifier: s  <REPLAYED from session 0>
+```
+
+Secrecy still `HOLDS` within the printed bounds and soundness `HOLDS` under the separate rewind check, but agreement fails: session 0's honest `(R, s)` is replayed into session 1 (`<REPLAYED from session 0>`), so the verifier accepts twice while only one prover session ran with those values. The injective matching check notices there is no distinct prover session for the second acceptance (`no distinct Prover session ran with those values`). This is why Fiat-Shamir proofs need freshness (a nonce or session transcript) when used for authentication.
