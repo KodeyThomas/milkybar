@@ -6,6 +6,7 @@ members = [
     "crates/milkybar-cli",
     "crates/milkybar-vm",
     "crates/milkybar-lower",
+    "crates/milkybar-keccak-acceptance",
 ]
 
 [workspace.package]
