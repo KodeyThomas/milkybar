@@ -141,6 +141,7 @@ protocol Schnorr {
   It exits 1. In the same way, reusing a `nonce` across two linear responses is rejected with a key-recovery diagnostic.
 - **`run` executes one session over real cryptography.** It prints every delivered wire value and each `verify` assertion. Adding `--tamper VAR` or `--drop VAR` corrupts or drops a wire value; `milkybar run examples/schnorr.mb --tamper s` exits 1 with `verify Verifier line 37: FAIL`. `--unchecked` runs a protocol that has static errors, and `--trace` prints the role environments at the end.
 - **`attack` tests declared goals.** For `examples/goals/schnorr.mb` it reports secrecy `HOLDS` within the printed bounds, soundness `HOLDS` under the separate rewind check, and agreement `ATTACK`: the proof is malleable, so an attacker can deliver `R + G` and `s + 1` and the verifier still accepts values no prover session sent.
+- **`fn` helper macros.** Protocol-scoped `fn name(p: Type, ...) -> Type { let ...; expr }` helpers expand hygienically and call-by-value before analysis, runtime and attack (Stage S1). Calls are allowed in role-level and step bindings, step `assert` expressions, and other `fn` bodies, but not in `verify` or `goal never`. Bodies are pure expressions (no `random`, `hash_scalar`, `secret`/`public`/`nonce`, `reveal`, `assert`, capture or recursion) and arguments evaluate once. See [Writing helper functions](docs/functions.md).
 
 ## Reading a verdict
 
@@ -165,7 +166,7 @@ protocol Schnorr {
 - **Attacker options are limited.** Each wire slot gets one option per configuration: `Honest`, `Replay(j)`, `Chosen`, `Offset` (`+1` for scalars, `+G` for points) or `Identity`. There are known gaps (`Offset` cannot add another public point, `Chosen` is independent rather than a combination), so a missed attack can report `HOLDS`.
 - **Soundness is rewind-only.** The extractor checks only that honest session 0 is accepted by the verifier; it does not check session 1 acceptance or whether `verify` actually constrains a cheating prover. A vacuous `verify { assert true; }` or constant challenge can report `HOLDS`, and OR-proofs cannot be expressed.
 - **Some goals are parsed only.** `zero_knowledge` and `never { ... }` always report `UNSUPPORTED`. Static analysis is local dataflow, not a theorem prover, and global `verify { ... }` blocks are evaluated by `run` but ignored by `attack`'s acceptance check.
-- **Language limits on `main`.** No `fn` macros, loops, conditionals or imports; one protocol per file; `leak ... after step` parses but ignores the step timing; integer literals are unsigned 64-bit values mapped to `Scalar`, and strings are hash tags only.
+- **Language limits.** No loops, conditionals or imports; one protocol per file. Protocol-scoped `fn` helper macros are pure expression macros only: no recursion or `random`/`hash_scalar`/`secret`/`public`/`nonce`/`reveal`/`assert` in bodies, no calls in `verify` or `goal never`, and expansion is capped at depth 32 and 8192 emitted AST nodes. `leak ... after step` parses but ignores the step timing; integer literals are unsigned 64-bit values mapped to `Scalar`, and strings are hash tags only.
 
 Full details and examples are in [Understanding results](https://milkybar-docs.vercel.app/results.html).
 
@@ -175,20 +176,21 @@ Full details and examples are in [Understanding results](https://milkybar-docs.v
 flowchart LR
   SRC[".mb source"] --> LEX["lexer.rs<br/>tokens + byte spans"]
   LEX --> PARSE["parser.rs<br/>AST"]
-  PARSE --> CHECK["check<br/>analyzer.rs"]
-  PARSE --> RUN["run<br/>runtime.rs"]
-  PARSE --> ATTACK["attack<br/>attack.rs"]
+  PARSE --> EXPAND["expand.rs<br/>hygienic fn macro expansion"]
+  EXPAND --> CHECK["check<br/>analyzer.rs"]
+  EXPAND --> RUN["run<br/>runtime.rs"]
+  EXPAND --> ATTACK["attack<br/>attack.rs"]
   CHECK -.->|"static errors stop run unless --unchecked"| RUN
   CHECK -.->|"static errors printed as a note"| ATTACK
 ```
 
-`attack` also runs the analyzer, but only prints its error count as a note before searching. `attack` evaluates every expression twice in lockstep: symbolically as polynomials and opaque hashes, and concretely as real Ristretto255 and SHA-256 values. An attack is only reported after a concrete run confirms it. `milkybar lex` and `milkybar parse` are available as debugging commands. See [How the language works](https://milkybar-docs.vercel.app/how-it-works.html) for diagrams of the pipeline, labels, attack engine, verdict flow and exit codes.
+The parser builds the AST and `expand.rs` validates and expands protocol-scoped `fn` helper macros before analysis, runtime or attack. `attack` also runs the analyzer, but only prints its error count as a note before searching. `attack` evaluates every expression twice in lockstep: symbolically as polynomials and opaque hashes, and concretely as real Ristretto255 and SHA-256 values. An attack is only reported after a concrete run confirms it. `milkybar lex` and `milkybar parse` are available as debugging commands. See [How the language works](https://milkybar-docs.vercel.app/how-it-works.html) for diagrams of the pipeline, labels, attack engine, verdict flow and exit codes.
 
 ## Project layout
 
 ```text
 crates/milkybar-core/src/        library crate (edition 2024)
-  lexer.rs parser.rs ast.rs      front end: tokens, recursive-descent parser, AST
+  lexer.rs parser.rs expand.rs ast.rs   front end: tokens, parser, fn macro expansion, AST
   analyzer.rs                    `milkybar check`: label, masking and nonce analysis
   runtime.rs                     `milkybar run`: Ristretto255, SHA-256, faults, assertions
   attack.rs                      `milkybar attack`: symbolic/concrete twin search and goals
@@ -207,17 +209,16 @@ SPEC.md                          v1 language specification
 
 ## Roadmap
 
-Nothing in this section is on `main` yet. The first three items are open work; the rest is the owner's design direction, not an implementation commitment. Design docs: [PR #8](https://github.com/KodeyThomas/milkybar/pull/8) (`design/north-star-user-defined-curves-and-slh-dsa.md`) and the earlier sketches on the `design-user-primitives` branch (`design/phase3-user-defined-primitives.md`, explicitly not approved for implementation).
+Protocol-scoped `fn` helper macros (Stage S1, PR #11) are on `main`; see the feature tour and [Writing helper functions](docs/functions.md). Nothing else in this section is on `main` yet. The two open items below are open work; the rest is the owner's design direction, not an implementation commitment. Design docs: [PR #8](https://github.com/KodeyThomas/milkybar/pull/8) (`design/north-star-user-defined-curves-and-slh-dsa.md`) and the earlier sketches on the `design-user-primitives` branch (`design/phase3-user-defined-primitives.md`, explicitly not approved for implementation).
 
 **In progress (not merged):**
 
-- **`fn` macros (PR #11, Stage S1)** — hygienic, call-by-value `fn` helpers expanded before analysis, runtime and attack.
 - **ZK simulator checker (PR #7)** — an honest-verifier simulator check for a narrow textbook sigma-protocol shape; `zero_knowledge` remains `UNSUPPORTED` on `main`.
 - **A1 attacker terms (in review)** — broader symbolic attacker derivations with multi-generator soundness guards and bounded closure search.
 
 **Direction (design only):**
 
-The north-star design targets milestones M1–M11: M1 is the S1 `fn` macro work (PR #11, in progress); later milestones cover model declarations and libraries (M3), the Turing-complete implementation tier (M4), the compiled locked-down stack VM with no initial precompiles (M5), evaluations as programs (M6), bignum (M7), user-defined group and signature models with a P-256 curve library and an optional FIPS 205 example (M8–M11). The earlier `design-user-primitives` sketches are explicitly not approved for implementation. See [What it is becoming](#what-it-is-becoming) and [PR #8](https://github.com/KodeyThomas/milkybar/pull/8).
+The north-star design targets milestones M1–M11: M1 is the S1 `fn` macro work (PR #11, now on `main`); later milestones cover model declarations and libraries (M3), the Turing-complete implementation tier (M4), the compiled locked-down stack VM with no initial precompiles (M5), evaluations as programs (M6), bignum (M7), user-defined group and signature models with a P-256 curve library and an optional FIPS 205 example (M8–M11). The earlier `design-user-primitives` sketches are explicitly not approved for implementation. See [What it is becoming](#what-it-is-becoming) and [PR #8](https://github.com/KodeyThomas/milkybar/pull/8).
 
 ## Contributing and testing
 
