@@ -796,14 +796,19 @@ impl Space {
         }
         let mut v = vec![Scalar::ZERO; self.monos.len()];
         for (m, c) in &p.0 {
-            match self.monos.get(m) {
-                Some(i) => v[*i] = *c,
-                None => return None,
-            }
+            let i = self.monos.get(m)?;
+            v[*i] = *c;
         }
         self.echelon.solve(v)
     }
 }
+
+type PtInputs = (
+    Vec<(String, Poly, Scalar)>,
+    usize,
+    Vec<(String, Poly, RistrettoPoint)>,
+    bool,
+);
 
 struct Know<'a> {
     atoms: &'a [Atom],
@@ -815,12 +820,7 @@ struct Know<'a> {
     pt_space: std::cell::OnceCell<Space>,
     pt_vals: std::cell::OnceCell<Vec<RistrettoPoint>>,
     pt_names: std::cell::OnceCell<Vec<String>>,
-    pt_inputs: (
-        Vec<(String, Poly, Scalar)>,
-        usize,
-        Vec<(String, Poly, RistrettoPoint)>,
-        bool,
-    ),
+    pt_inputs: PtInputs,
     /// First declared generator atom, the base for `z * G` point rows.
     gen0: Option<usize>,
     /// Every declared generator atom. Each one has its own concrete point, so the
@@ -1168,11 +1168,11 @@ impl<'a> Know<'a> {
                 if self.known.contains(&i) {
                     continue;
                 }
-                if let Some(deps) = &atom.deps {
-                    if deps.iter().all(|d| self.derivable(d)) {
-                        self.known.insert(i);
-                        changed = true;
-                    }
+                if let Some(deps) = &atom.deps
+                    && deps.iter().all(|d| self.derivable(d))
+                {
+                    self.known.insert(i);
+                    changed = true;
                 }
             }
             if !changed {
@@ -1468,6 +1468,7 @@ fn placeholder_for_type<R: RngCore + CryptoRng>(
 /// A type-only template for a delivery whose nominal sender aborted before
 /// producing the value. The attacker can still choose a value of the wire's
 /// type; never use another role's private state as that value.
+#[allow(clippy::too_many_arguments)]
 fn aborted_sender_template<R: RngCore + CryptoRng>(
     ctx: &mut Ctx<'_, R>,
     proto: &Protocol,
@@ -1538,12 +1539,11 @@ fn aborted_sender_template<R: RngCore + CryptoRng>(
             continue;
         }
         for it in &r.items {
-            if let RoleItem::Binding(b) = it {
-                if b.name.name == var {
-                    if let Some(t) = expr_value_type(env, &gens, &HashMap::new(), &b.value) {
-                        return Some(placeholder_for_type(ctx, &label, t));
-                    }
-                }
+            if let RoleItem::Binding(b) = it
+                && b.name.name == var
+                && let Some(t) = expr_value_type(env, &gens, &HashMap::new(), &b.value)
+            {
+                return Some(placeholder_for_type(ctx, &label, t));
             }
         }
     }
@@ -1708,20 +1708,22 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                 LocalStmt::Binding(b) => {
                                     let cache_key = (role.clone(), b.name.name.clone());
                                     let rewinding = rewind == Some(role.as_str());
-                                    if rewinding && s > 0 && is_random_call(&b.value) {
-                                        if let Some(d) = random_cache.get(&cache_key) {
-                                            senv.get_mut(&role)
-                                                .unwrap()
-                                                .insert(b.name.name.clone(), d.clone());
-                                            if let Some(set) = spub.get_mut(&role) {
-                                                if b.kind == BindingKind::Public {
-                                                    set.insert(b.name.name.clone());
-                                                } else {
-                                                    set.remove(&b.name.name);
-                                                }
+                                    if rewinding
+                                        && s > 0
+                                        && is_random_call(&b.value)
+                                        && let Some(d) = random_cache.get(&cache_key)
+                                    {
+                                        senv.get_mut(&role)
+                                            .unwrap()
+                                            .insert(b.name.name.clone(), d.clone());
+                                        if let Some(set) = spub.get_mut(&role) {
+                                            if b.kind == BindingKind::Public {
+                                                set.insert(b.name.name.clone());
+                                            } else {
+                                                set.remove(&b.name.name);
                                             }
-                                            continue;
                                         }
+                                        continue;
                                     }
                                     ctx.label = format!("{role}.{}#{s}", b.name.name);
                                     ctx.program_oracle = rewinding && s > 0;
@@ -1848,10 +1850,8 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                 });
                                 d
                             } else {
-                                if marked {
-                                    if let Sym::Bytes(id) = &sent.sym {
-                                        bytes_atoms.push(*id);
-                                    }
+                                if marked && let Sym::Bytes(id) = &sent.sym {
+                                    bytes_atoms.push(*id);
                                 }
                                 match &opt {
                                     // A derived delivery that cannot be rebuilt is a
@@ -2210,16 +2210,16 @@ fn scalar_small_int(s: &Scalar) -> Option<i128> {
     if *s == Scalar::ZERO {
         return Some(0);
     }
-    if let Some(mag) = positive_small_int(s) {
-        if mag <= i128::MAX as u128 {
-            return Some(mag as i128);
-        }
+    if let Some(mag) = positive_small_int(s)
+        && mag <= i128::MAX as u128
+    {
+        return Some(mag as i128);
     }
     let neg = -*s;
-    if let Some(mag) = positive_small_int(&neg) {
-        if mag <= i128::MAX as u128 {
-            return Some(-(mag as i128));
-        }
+    if let Some(mag) = positive_small_int(&neg)
+        && mag <= i128::MAX as u128
+    {
+        return Some(-(mag as i128));
     }
     None
 }
@@ -2232,10 +2232,10 @@ fn ratio_coef(c: &Scalar) -> Option<(i128, i128)> {
         return Some((0, 1));
     }
     for q in 1..=1024u64 {
-        if let Some(p) = scalar_small_int(&(*c * Scalar::from(q))) {
-            if p != 0 {
-                return Some((p, q as i128));
-            }
+        if let Some(p) = scalar_small_int(&(*c * Scalar::from(q)))
+            && p != 0
+        {
+            return Some((p, q as i128));
         }
     }
     None
@@ -2550,13 +2550,10 @@ fn solution_score(sol: &[Scalar]) -> usize {
         if *x == Scalar::ZERO {
             continue;
         }
-        match ratio_coef(x) {
-            Some((p, q)) => {
-                let mag = p.unsigned_abs().max(q as u128).max(1);
-                let bits = 128usize.saturating_sub(mag.leading_zeros() as usize);
-                score = score.saturating_add(1000usize.saturating_sub(bits.min(1000)));
-            }
-            None => {}
+        if let Some((p, q)) = ratio_coef(x) {
+            let mag = p.unsigned_abs().max(q as u128).max(1);
+            let bits = 128usize.saturating_sub(mag.leading_zeros() as usize);
+            score = score.saturating_add(1000usize.saturating_sub(bits.min(1000)));
         }
     }
     score
@@ -2789,7 +2786,7 @@ fn build_basis(
     base_poly: Option<Poly>,
     free_atoms: &BTreeSet<usize>,
     budget: &WorkBudget,
-    gen0: Option<usize>,
+    _gen0: Option<usize>,
 ) -> (Vec<Bench>, bool, bool, bool) {
     // The search runs in the stripped ring where the anchor generator is `1`.
     let gen0_poly = Poly::constant(Scalar::ONE);
@@ -3108,15 +3105,12 @@ fn expr_degree_raw(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u3
                 BinaryOp::Eq | BinaryOp::Neq => 3,
             }
         }
-        ExprKind::Call { callee, args } => {
+        ExprKind::Call { callee, args }
             if callee.name == "random"
                 && args.len() == 1
-                && matches!(&args[0].kind, ExprKind::Ident(t) if t == "Scalar")
-            {
-                1
-            } else {
-                3
-            }
+                && matches!(&args[0].kind, ExprKind::Ident(t) if t == "Scalar") =>
+        {
+            1
         }
         _ => 3,
     }
@@ -3264,13 +3258,13 @@ fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
     // syntactic degree pass, so the whole protocol is out of fragment.
     for r in &proto.roles {
         for it in &r.items {
-            if let RoleItem::Binding(b) = it {
-                if gens.contains(&b.name.name) {
-                    return Err(format!(
-                        "a binding named `{}` in role `{}` shadows the generator",
-                        b.name.name, r.name.name
-                    ));
-                }
+            if let RoleItem::Binding(b) = it
+                && gens.contains(&b.name.name)
+            {
+                return Err(format!(
+                    "a binding named `{}` in role `{}` shadows the generator",
+                    b.name.name, r.name.name
+                ));
             }
         }
     }
@@ -3278,13 +3272,13 @@ fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
         for it in &st.items {
             if let StepItem::RoleBlock(rb) = it {
                 for s in &rb.stmts {
-                    if let LocalStmt::Binding(b) = s {
-                        if gens.contains(&b.name.name) {
-                            return Err(format!(
-                                "a binding named `{}` in step `{}` shadows the generator",
-                                b.name.name, st.name.name
-                            ));
-                        }
+                    if let LocalStmt::Binding(b) = s
+                        && gens.contains(&b.name.name)
+                    {
+                        return Err(format!(
+                            "a binding named `{}` in step `{}` shadows the generator",
+                            b.name.name, st.name.name
+                        ));
                     }
                 }
             }
@@ -3816,8 +3810,8 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     let mut dim = 0usize;
     for ai in 0..asserts.len() {
         for m in constant[ai].0.keys() {
-            if !mono_ids.contains_key(&(ai, m.clone())) {
-                mono_ids.insert((ai, m.clone()), dim);
+            if let std::collections::hash_map::Entry::Vacant(e) = mono_ids.entry((ai, m.clone())) {
+                e.insert(dim);
                 dim = dim.saturating_add(1);
             }
         }
@@ -3832,8 +3826,10 @@ fn derive_for_session<R: RngCore + CryptoRng>(
                     );
                 };
                 for m in prod.0.keys() {
-                    if !mono_ids.contains_key(&(ai, m.clone())) {
-                        mono_ids.insert((ai, m.clone()), dim);
+                    if let std::collections::hash_map::Entry::Vacant(e) =
+                        mono_ids.entry((ai, m.clone()))
+                    {
+                        e.insert(dim);
                         dim = dim.saturating_add(1);
                     }
                 }
@@ -3856,13 +3852,13 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         );
     }
     let mut columns: Vec<Vec<Scalar>> = vec![vec![Scalar::ZERO; dim]; nvars];
-    for ai in 0..asserts.len() {
-        for u in 0..ucount {
-            if coef[ai][u].0.is_empty() {
+    for (ai, coef_ai) in coef.iter().enumerate() {
+        for (u, coef_aiu) in coef_ai.iter().enumerate() {
+            if coef_aiu.0.is_empty() {
                 continue;
             }
             for (j, b) in basis[u].iter().enumerate() {
-                let Some(prod) = poly_mul_bounded(&b.poly, &coef[ai][u]) else {
+                let Some(prod) = poly_mul_bounded(&b.poly, coef_aiu) else {
                     return DerivOutcome::BudgetCut(
                         "the acceptance condition is too large to solve".into(),
                     );
@@ -3877,8 +3873,8 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         }
     }
     let mut target_vec = vec![Scalar::ZERO; dim];
-    for ai in 0..asserts.len() {
-        for (m, c) in &constant[ai].0 {
+    for (ai, constant_ai) in constant.iter().enumerate() {
+        for (m, c) in &constant_ai.0 {
             if let Some(i) = mono_ids.get(&(ai, m.clone())) {
                 target_vec[*i] -= c;
             }
@@ -4452,24 +4448,15 @@ fn targets<R: RngCore + CryptoRng>(
         out.push((format!("{owner}.{var}"), d.clone()));
     }
     for (s, senv) in run.envs.iter().enumerate() {
-        if let Some(d) = senv.get(owner).and_then(|e| e.get(var)) {
-            if !out.iter().any(|(_, t)| t.sym == d.sym) {
-                out.push((format!("{owner}.{var} (session {s})"), d.clone()));
-            }
+        if let Some(d) = senv.get(owner).and_then(|e| e.get(var))
+            && !out.iter().any(|(_, t)| t.sym == d.sym)
+        {
+            out.push((format!("{owner}.{var} (session {s})"), d.clone()));
         }
     }
     out
 }
 
-/// Ask whether the affine closure can be trusted for this target. `HOLDS` is a
-/// claim that the attacker's span is complete, and the span is only complete for
-/// affine rows (`design/false-holds-root-causes.md` §3.1). Two shapes fall outside
-/// it, and both are reported rather than guessed at:
-///
-/// * the target is a product of three or more unknown factors, which one round of
-///   pairwise products cannot reach (`prod3_leak`);
-/// * a row is a product of the target and another row, so the attacker would
-///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
 /// The delivery menu copies a value only on its own slot (`Replay`) or replaces it
 /// outright (`Chosen`, `Offset`, `Identity`), so an agreement goal whose tuple holds
 /// a plain copy of a received wire is outside what the search covers: the attacker
@@ -4517,6 +4504,15 @@ fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
     None
 }
 
+/// Ask whether the affine closure can be trusted for this target. `HOLDS` is a
+/// claim that the attacker's span is complete, and the span is only complete for
+/// affine rows (`design/false-holds-root-causes.md` §3.1). Two shapes fall outside
+/// it, and both are reported rather than guessed at:
+///
+/// * the target is a product of three or more unknown factors, which one round of
+///   pairwise products cannot reach (`prod3_leak`);
+/// * a row is a product of the target and another row, so the attacker would
+///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
 fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
     let t = know.reduce(target);
     let degree =
@@ -4757,10 +4753,10 @@ fn shadowed_generator_binding(proto: &Protocol) -> Option<&BindingStmt> {
         .collect();
     for r in &proto.roles {
         for it in &r.items {
-            if let RoleItem::Binding(b) = it {
-                if gens.contains(b.name.name.as_str()) {
-                    return Some(b);
-                }
+            if let RoleItem::Binding(b) = it
+                && gens.contains(b.name.name.as_str())
+            {
+                return Some(b);
             }
         }
     }
@@ -4768,10 +4764,10 @@ fn shadowed_generator_binding(proto: &Protocol) -> Option<&BindingStmt> {
         for it in &st.items {
             if let StepItem::RoleBlock(rb) = it {
                 for s in &rb.stmts {
-                    if let LocalStmt::Binding(b) = s {
-                        if gens.contains(b.name.name.as_str()) {
-                            return Some(b);
-                        }
+                    if let LocalStmt::Binding(b) = s
+                        && gens.contains(b.name.name.as_str())
+                    {
+                        return Some(b);
                     }
                 }
             }
@@ -4906,15 +4902,15 @@ fn mul_cofactor<'a>(e: &'a Expr, witness: &str) -> Option<&'a Expr> {
         right,
     } = &e.kind
     {
-        if let ExprKind::Ident(n) = &left.kind {
-            if n == witness {
-                return Some(right);
-            }
+        if let ExprKind::Ident(n) = &left.kind
+            && n == witness
+        {
+            return Some(right);
         }
-        if let ExprKind::Ident(n) = &right.kind {
-            if n == witness {
-                return Some(left);
-            }
+        if let ExprKind::Ident(n) = &right.kind
+            && n == witness
+        {
+            return Some(left);
         }
     }
     None
@@ -5085,10 +5081,11 @@ fn verifier_trusts(proto: &Protocol, verifier: &str, owner: &str, statement: &st
             continue;
         }
         for it in &r.items {
-            if let RoleItem::Knows(k) = it {
-                if k.owner.name == owner && k.var.name == statement {
-                    return true;
-                }
+            if let RoleItem::Knows(k) = it
+                && k.owner.name == owner
+                && k.var.name == statement
+            {
+                return true;
             }
         }
     }
@@ -5332,10 +5329,10 @@ fn find_binding_value<'a>(proto: &'a Protocol, owner: &str, name: &str) -> Optio
                     continue;
                 }
                 for s in &rb.stmts {
-                    if let LocalStmt::Binding(b) = s {
-                        if b.name.name == name {
-                            return Some(&b.value);
-                        }
+                    if let LocalStmt::Binding(b) = s
+                        && b.name.name == name
+                    {
+                        return Some(&b.value);
                     }
                 }
             }
@@ -5346,30 +5343,14 @@ fn find_binding_value<'a>(proto: &'a Protocol, owner: &str, name: &str) -> Optio
             continue;
         }
         for it in &r.items {
-            if let RoleItem::Binding(b) = it {
-                if b.name.name == name {
-                    return Some(&b.value);
-                }
+            if let RoleItem::Binding(b) = it
+                && b.name.name == name
+            {
+                return Some(&b.value);
             }
         }
     }
     None
-}
-
-fn owner_wire_vars(proto: &Protocol, owner: &str) -> BTreeSet<String> {
-    let mut out = BTreeSet::new();
-    for st in &proto.steps {
-        for it in &st.items {
-            if let StepItem::Send(sd) = it {
-                if sd.from.name == owner {
-                    for v in &sd.vars {
-                        out.insert(v.name.clone());
-                    }
-                }
-            }
-        }
-    }
-    out
 }
 
 /// (slot index, wire variable, sender) in delivery order.
@@ -5461,7 +5442,7 @@ fn classify_challenge(
     challenge: &Expr,
     statement_vars: &[String],
     trusted: bool,
-    response: &str,
+    _response: &str,
     commitment: Option<&str>,
 ) -> (SoundnessGate, Option<ChallengeForm>) {
     // Resolve the challenge through its binding chain first: `let c = c0` must not
@@ -5638,7 +5619,7 @@ fn two_session_facts(
     owner: &str,
     witness: &str,
 ) -> Result<(), String> {
-    if !run.accepted[1].contains(&verifier.to_string()) {
+    if !run.accepted[1].contains(verifier) {
         return Err(format!(
             "the attacker-programmed session is not accepted by {verifier}, so there is no second accepting transcript"
         ));
@@ -5658,11 +5639,7 @@ fn two_session_facts(
                 let LocalStmt::Binding(b) = s else { continue };
                 if expr_references(&b.value, witness) {
                     let (nonce, challenge) = response_parts(&b.value, witness);
-                    response = Some((
-                        b.name.name.clone(),
-                        nonce,
-                        challenge.and_then(|c| ident_name(c)),
-                    ));
+                    response = Some((b.name.name.clone(), nonce, challenge.and_then(ident_name)));
                     break 'steps;
                 }
             }
@@ -5885,21 +5862,20 @@ pub fn attack<R: RngCore + CryptoRng>(
             }
             _ => None,
         };
-        if let Some(v) = needs_verify {
-            if !proto
+        if let Some(v) = needs_verify
+            && !proto
                 .verifies
                 .iter()
                 .any(|d| d.role.as_ref().is_some_and(|r| r.name == v.name))
-            {
-                return Err(Diagnostic::error(
-                    format!(
-                        "`{}` has no `verify {}` block, so it has no acceptance condition",
-                        v.name, v.name
-                    ),
-                    v.span,
-                )
-                .with_help("a role accepts when every assert in its `verify` block holds"));
-            }
+        {
+            return Err(Diagnostic::error(
+                format!(
+                    "`{}` has no `verify {}` block, so it has no acceptance condition",
+                    v.name, v.name
+                ),
+                v.span,
+            )
+            .with_help("a role accepts when every assert in its `verify` block holds"));
         }
     }
 
@@ -6091,15 +6067,15 @@ pub fn attack<R: RngCore + CryptoRng>(
         if idx > 0 {
             if exhaustive {
                 let mut n = idx;
-                for k in 0..total_slots {
+                for (k, slot) in config.iter_mut().enumerate() {
                     let opts = options_for(k / nslots.max(1), settings.passive);
-                    config[k] = opts[n % opts.len()].clone();
+                    *slot = opts[n % opts.len()].clone();
                     n /= opts.len();
                 }
             } else {
-                for k in 0..total_slots {
+                for (k, slot) in config.iter_mut().enumerate() {
                     let opts = options_for(k / nslots.max(1), settings.passive);
-                    config[k] = opts[(rng.next_u64() as usize) % opts.len()].clone();
+                    *slot = opts[(rng.next_u64() as usize) % opts.len()].clone();
                 }
             }
         }
