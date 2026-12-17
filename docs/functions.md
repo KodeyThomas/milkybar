@@ -176,7 +176,7 @@ protocol PedersenHiding
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 4 configuration(s) (exhaustive)
 ```
 
-The full opening version is `examples/docs/pedersen_opening.mb`, which adds `knows Alice.C`, `reveal Alice -> Bob: x, r;` and a Bob assertion `C == x*G + r*H`; there both secrecy goals are `ATTACK` because of the reveal, while agreement `HOLDS`. Remember the engine limitation: both `group G` and `group H` declarations alias the same Ristretto255 basepoint, so this is a single-generator commitment in concrete runs and the binding guarantee of independent generators is not tested.
+The full opening version is `examples/docs/pedersen_opening.mb`, which adds `knows Alice.C`, `reveal Alice -> Bob: x, r;` and a Bob assertion `C == x*G + r*H`; there both secrecy goals are `ATTACK` because of the reveal, while agreement `HOLDS`. `group G` is the Ristretto255 basepoint and `group H` an independent derived point, so the two-generator binding is exercised rather than collapsed into one generator.
 
 ## MAC-like tag
 

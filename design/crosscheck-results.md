@@ -279,9 +279,10 @@ knowledge soundness.
   `reflection_symmetric`). Two-generator protocols (`chaum_pedersen`, `okamoto`,
   `pedersen_hiding`, `pedersen_opening`) use independent coordinate
   constructors `ptG`/`ptH`, matching the intended independent-generator model
-  and ground truth; note the Milkybar engine aliases declared generators to the
-  same Ristretto255 basepoint (documented engine bug in RESULTS.md), which the
-  ProVerif model deliberately does not reproduce.
+  and ground truth. Milkybar used to alias declared generators to one
+  Ristretto255 basepoint (the engine bug recorded in RESULTS.md); KOD-36 made
+  each further generator an independent derived point, so both sides now model
+  the same two-generator protocol.
 - **Hashes.** `hash`/`hash_scalar` are opaque constructors with no inverse,
   modelling a random oracle / Dolev-Yao hash. This is faithful for the dominant
   symbolic-history/collision-free properties here; it does not model

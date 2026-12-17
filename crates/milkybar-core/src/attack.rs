@@ -175,7 +175,13 @@ impl WorkBudget {
 struct Ctx<'a, R: RngCore + CryptoRng> {
     rng: &'a mut R,
     atoms: Vec<Atom>,
-    generators: BTreeSet<String>,
+    /// Declared generators, each a distinct symbolic atom holding its concrete
+    /// point. Aliasing them to one basepoint would silently turn `G - H` into the
+    /// identity and make distinct generators indistinguishable.
+    generators: BTreeMap<String, usize>,
+    /// The first declared generator: the canonical base for an attacker-chosen or
+    /// unconstrained point, exactly as concrete `z * G` uses the basepoint.
+    gen0: Option<usize>,
     label: String,
     program_oracle: bool,
     /// Atoms standing for a delivered value the derivation search is solving
@@ -216,16 +222,62 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         }
     }
 
+    fn generator(&self, name: &str) -> Option<Dual> {
+        let id = *self.generators.get(name)?;
+        Some(Dual {
+            sym: Sym::Point(Poly::atom(id)),
+            val: self.atoms[id].val.clone(),
+        })
+    }
+
+    /// Turn a scalar polynomial into the point it denotes relative to the first
+    /// declared generator: `z * G0`. Attacker-chosen and unconstrained points are
+    /// `z * G` concretely, so their symbolic form is `z` times the basepoint.
+    fn point_of_scalar(&self, p: &Poly) -> Poly {
+        match self.gen0 {
+            Some(g) => p.mul(&Poly::atom(g)),
+            None => p.clone(),
+        }
+    }
+
+    /// The generator a point value is expressed over: the only generator atom in
+    /// its monomials, or the basepoint when it mixes generators or is the identity.
+    /// Returns the atom id and its concrete point.
+    fn offset_generator(&self, p: &Poly) -> (usize, RistrettoPoint) {
+        let mut seen: Option<usize> = None;
+        let mut mixed = false;
+        for m in p.0.keys() {
+            for (a, _) in &m.0 {
+                if self.generators.values().any(|g| g == a) {
+                    match seen {
+                        None => seen = Some(*a),
+                        Some(s) if s == *a => {}
+                        Some(_) => mixed = true,
+                    }
+                }
+            }
+        }
+        let id = if mixed { self.gen0 } else { seen.or(self.gen0) };
+        match id {
+            Some(id) => (id, self.generator_point_of(id)),
+            None => (0, RISTRETTO_BASEPOINT_POINT),
+        }
+    }
+
+    fn generator_point_of(&self, id: usize) -> RistrettoPoint {
+        match self.atoms.get(id).map(|a| a.val.clone()) {
+            Some(Value::Point(p)) => p,
+            _ => RISTRETTO_BASEPOINT_POINT,
+        }
+    }
+
     fn eval(&mut self, env: &Env, e: &Expr) -> Result<Dual, Ev> {
         match &e.kind {
             ExprKind::Ident(n) => {
                 if let Some(d) = env.get(n) {
                     Ok(d.clone())
-                } else if self.generators.contains(n) {
-                    Ok(Dual {
-                        sym: Sym::Point(Poly::constant(Scalar::ONE)),
-                        val: Value::Point(RISTRETTO_BASEPOINT_POINT),
-                    })
+                } else if let Some(d) = self.generator(n) {
+                    Ok(d)
                 } else {
                     Err(Ev::Unbound)
                 }
@@ -401,7 +453,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         self.markers.insert(id);
         let dual = if point {
             Dual {
-                sym: Sym::Point(Poly::atom(id)),
+                sym: Sym::Point(self.point_of_scalar(&Poly::atom(id))),
                 val: Value::Point(s * RISTRETTO_BASEPOINT_POINT),
             }
         } else {
@@ -445,8 +497,8 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
             ExprKind::Ident(n) => {
                 if let Some(d) = env.get(n) {
                     Ok(d.sym.clone())
-                } else if self.generators.contains(n) {
-                    Ok(Sym::Point(Poly::constant(Scalar::ONE)))
+                } else if let Some(d) = self.generator(n) {
+                    Ok(d.sym)
                 } else {
                     Err(Ev::Unbound)
                 }
@@ -769,6 +821,8 @@ struct Know<'a> {
         Vec<(String, Poly, RistrettoPoint)>,
         bool,
     ),
+    /// First declared generator atom, the base for `z * G` point rows.
+    gen0: Option<usize>,
     sc_vals: Vec<Scalar>,
     names: Vec<String>,
     /// The pairwise-product closure was cut by a budget, so `derivable` can
@@ -853,6 +907,7 @@ impl<'a> Know<'a> {
             names: Vec::new(),
             truncated: false,
             pt_truncated: std::cell::Cell::new(false),
+            gen0: None,
             budget,
         }
     }
@@ -883,7 +938,10 @@ impl<'a> Know<'a> {
             let mut rest = Vec::new();
             for (a, e) in &m.0 {
                 if self.known.contains(a) {
+                    // Only a scalar can be folded into the coefficient; a known
+                    // atom of another type (a generator, say) stays a factor.
                     let Value::Scalar(v) = self.atoms[*a].val else {
+                        rest.push((*a, *e));
                         continue;
                     };
                     let mut base = v;
@@ -955,11 +1013,15 @@ impl<'a> Know<'a> {
                 return Space::build_bounded(&[], self.pt_inputs.3, self.budget.clone()).0;
             }
             let (sc, singles, reduced_pts, track) = &self.pt_inputs;
-            let mut pt: Vec<(String, Poly, RistrettoPoint)> = vec![(
-                "G".into(),
-                Poly::constant(Scalar::ONE),
-                RISTRETTO_BASEPOINT_POINT,
-            )];
+            // The first declared generator is the anchor row; every scalar row
+            // becomes `p * G0`. For a single-generator protocol this is the same
+            // span as before, shifted by the basepoint monomial.
+            let gen0_poly = match self.gen0 {
+                Some(g) => Poly::atom(g),
+                None => Poly::constant(Scalar::ONE),
+            };
+            let mut pt: Vec<(String, Poly, RistrettoPoint)> =
+                vec![("G".into(), gen0_poly.clone(), RISTRETTO_BASEPOINT_POINT)];
             let mut point_terms = 1usize;
             let mut term_budget = MAX_PRODUCT_TERMS;
             let mut cut = false;
@@ -979,7 +1041,7 @@ impl<'a> Know<'a> {
                     } else {
                         String::new()
                     },
-                    p.clone(),
+                    p.mul(&gen0_poly),
                     v * RISTRETTO_BASEPOINT_POINT,
                 ));
             }
@@ -1406,7 +1468,7 @@ fn aborted_sender_template<R: RngCore + CryptoRng>(
     {
         return Some(placeholder_for_type(ctx, &label, t));
     }
-    let gens = ctx.generators.clone();
+    let gens: BTreeSet<String> = ctx.generators.keys().cloned().collect();
     // Prefer the current step's binding before the send; an earlier value of
     // the same name in `env` may have a different (stale) type.
     for st in &proto.steps {
@@ -1483,14 +1545,28 @@ fn simulate<'a, R: RngCore + CryptoRng>(
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
 ) -> Result<RunData<'a, R>, String> {
+    let mut atoms_seed: Vec<Atom> = Vec::new();
+    // One atom per declared generator, each holding its concrete point. The
+    // first declared group is the Ristretto255 basepoint, matching `run`.
+    let mut generator_atoms: BTreeMap<String, usize> = BTreeMap::new();
+    let mut gen0 = None;
+    for (index, g) in proto.groups.iter().enumerate() {
+        let id = atoms_seed.len();
+        atoms_seed.push(Atom {
+            label: format!("generator:{}", g.generator.name),
+            val: Value::Point(crate::runtime::generator_point(index, g)),
+            deps: None,
+            attacker: false,
+            key: None,
+        });
+        generator_atoms.insert(g.generator.name.clone(), id);
+        gen0.get_or_insert(id);
+    }
     let mut ctx = Ctx {
         rng,
-        atoms: Vec::new(),
-        generators: proto
-            .groups
-            .iter()
-            .map(|g| g.generator.name.clone())
-            .collect(),
+        atoms: atoms_seed,
+        generators: generator_atoms,
+        gen0,
         label: String::new(),
         program_oracle: false,
         markers: BTreeSet::new(),
@@ -1762,7 +1838,8 @@ fn simulate<'a, R: RngCore + CryptoRng>(
                                     // A derived delivery that cannot be rebuilt is a
                                     // defect, never a quiet fall back to honest.
                                     Opt::Derived(d) => {
-                                        resolve_deriv(d, &sent, k, &wires, &longterm)
+                                        let g0 = ctx.gen0;
+                                        resolve_deriv(d, &sent, k, &wires, &longterm, g0)
                                             .ok_or("a derived delivery could not be replayed")?
                                     }
                                     other => apply_opt(
@@ -1927,7 +2004,7 @@ fn apply_opt<R: RngCore + CryptoRng>(
                     unreachable!()
                 };
                 Dual {
-                    sym: Sym::Point(p),
+                    sym: Sym::Point(ctx.point_of_scalar(&p)),
                     val: Value::Point(s * RISTRETTO_BASEPOINT_POINT),
                 }
             }
@@ -1943,10 +2020,16 @@ fn apply_opt<R: RngCore + CryptoRng>(
                 sym: Sym::Scalar(p.add(&Poly::constant(Scalar::ONE))),
                 val: Value::Scalar(s + Scalar::ONE),
             },
-            (Sym::Point(p), Value::Point(q)) => Dual {
-                sym: Sym::Point(p.add(&Poly::constant(Scalar::ONE))),
-                val: Value::Point(q + RISTRETTO_BASEPOINT_POINT),
-            },
+            (Sym::Point(p), Value::Point(q)) => {
+                // Add the generator the value is expressed over, so `R + H` stays
+                // the matching offset for an `H`-commitment. A value mixing
+                // generators falls back to the basepoint, as before.
+                let (g, at) = ctx.offset_generator(p);
+                Dual {
+                    sym: Sym::Point(p.add(&Poly::atom(g))),
+                    val: Value::Point(q + at),
+                }
+            }
             (_, Value::Bytes(b)) => {
                 let mut b = b.clone();
                 if b.is_empty() {
@@ -2286,6 +2369,7 @@ fn atom_dual(
     cur_slot: usize,
     wires: &[Wire],
     longterm: &BTreeMap<String, Env>,
+    gen0: Option<usize>,
 ) -> Option<Dual> {
     match atom {
         DAtom::One => Some(Dual {
@@ -2293,15 +2377,18 @@ fn atom_dual(
             val: Value::Scalar(Scalar::ONE),
         }),
         DAtom::Gen => Some(Dual {
-            sym: Sym::Point(Poly::constant(Scalar::ONE)),
+            sym: Sym::Point(match gen0 {
+                Some(g) => Poly::atom(g),
+                None => Poly::constant(Scalar::ONE),
+            }),
             val: Value::Point(RISTRETTO_BASEPOINT_POINT),
         }),
         DAtom::Base => Some(base.clone()),
         DAtom::Item(ItemPath::Wire { slot }) if *slot == cur_slot => Some(base.clone()),
         DAtom::Item(p) => resolve_path(p, wires, longterm),
         DAtom::Mul(a, b) => {
-            let x = atom_dual(a, base, cur_slot, wires, longterm)?;
-            let y = atom_dual(b, base, cur_slot, wires, longterm)?;
+            let x = atom_dual(a, base, cur_slot, wires, longterm, gen0)?;
+            let y = atom_dual(b, base, cur_slot, wires, longterm, gen0)?;
             mul_duals(&x, &y)
         }
         DAtom::Const(s) => Some(Dual {
@@ -2311,7 +2398,7 @@ fn atom_dual(
         DAtom::HashScalar { tag, args } => {
             let mut vals = Vec::with_capacity(args.len());
             for a in args {
-                vals.push(atom_dual(a, base, cur_slot, wires, longterm)?.val);
+                vals.push(atom_dual(a, base, cur_slot, wires, longterm, gen0)?.val);
             }
             match hash_values(true, tag, &vals) {
                 Value::Scalar(s) => Some(Dual {
@@ -2333,11 +2420,12 @@ fn resolve_deriv(
     cur_slot: usize,
     wires: &[Wire],
     longterm: &BTreeMap<String, Env>,
+    gen0: Option<usize>,
 ) -> Option<Dual> {
     let mut acc: Option<Dual> = None;
     for t in &d.terms {
         let scaled = scale_dual(
-            &atom_dual(&t.atom, base, cur_slot, wires, longterm)?,
+            &atom_dual(&t.atom, base, cur_slot, wires, longterm, gen0)?,
             &t.coef,
         )?;
         acc = Some(match acc {
@@ -2546,6 +2634,41 @@ fn product_bounds() -> String {
     )
 }
 
+/// Strip the anchor generator from a polynomial, turning a point into the scalar
+/// polynomial that names it relative to that generator. Returns `None` when the
+/// polynomial is not uniformly one generator deep (an identity point or a value
+/// mixing generators), where the linear attacker model does not apply.
+fn strip_gen0(p: &Poly, gen0: Option<usize>) -> Option<Poly> {
+    let Some(g) = gen0 else {
+        return Some(p.clone());
+    };
+    let hits =
+        p.0.keys()
+            .filter(|m| m.0.iter().any(|(a, _)| *a == g))
+            .count();
+    if hits == 0 {
+        return Some(p.clone());
+    }
+    if hits != p.0.len() {
+        return None;
+    }
+    let mut out = Poly::default();
+    for (m, c) in &p.0 {
+        let mut rest = Vec::with_capacity(m.0.len());
+        for (a, e) in &m.0 {
+            if *a == g {
+                if *e != 1 {
+                    return None;
+                }
+            } else {
+                rest.push((*a, *e));
+            }
+        }
+        out.add_term(Mono(rest), *c);
+    }
+    Some(out)
+}
+
 fn poly_has(p: &Poly, atoms: &BTreeSet<usize>) -> bool {
     p.0.keys()
         .any(|m| m.0.iter().any(|(a, _)| atoms.contains(a)))
@@ -2647,7 +2770,10 @@ fn build_basis(
     base_poly: Option<Poly>,
     free_atoms: &BTreeSet<usize>,
     budget: &WorkBudget,
+    gen0: Option<usize>,
 ) -> (Vec<Bench>, bool, bool, bool) {
+    // The search runs in the stripped ring where the anchor generator is `1`.
+    let gen0_poly = Poly::constant(Scalar::ONE);
     let mut total_items = 0usize;
     let mut usable: Vec<usize> = Vec::new();
     for (i, it) in items.iter().enumerate() {
@@ -2699,7 +2825,7 @@ fn build_basis(
         }
         b.push(Bench {
             atom: DAtom::Gen,
-            poly: Poly::constant(Scalar::ONE),
+            poly: gen0_poly,
         });
         for &p in &points {
             if b.len() >= MAX_DERIV_BASIS {
@@ -3301,29 +3427,56 @@ fn derive_for_session<R: RngCore + CryptoRng>(
         Ok(r) => r,
         Err(_) => return DerivOutcome::Stopped("the session could not be replayed".into()),
     };
+    let probe_gen0 = probe.ctx.gen0;
     let Some(trace) = probe.solve.as_ref() else {
         return DerivOutcome::Stopped("the acceptance condition could not be read".into());
     };
-    if probe.wires.len() > MAX_DERIV_WIRES || trace.asserts.len() > MAX_DERIV_WIRES {
-        return DerivOutcome::BudgetCut(
-            "the session has more wires or asserts than the search budget".into(),
-        );
+    // The derivation search treats a point as the scalar naming it relative to
+    // the anchor generator. Every point polynomial here carries that generator
+    // exactly once, so strip it and solve the scalar problem unchanged; a value
+    // that mixes generators or is the identity is outside the search.
+    let mut stripped_asserts: Vec<Poly> = Vec::with_capacity(trace.asserts.len());
+    for p in &trace.asserts {
+        match strip_gen0(p, probe_gen0) {
+            Some(q) => stripped_asserts.push(q),
+            None => {
+                return DerivOutcome::Stopped(
+                    "an assert compares values over different generators".into(),
+                );
+            }
+        }
     }
-    if !trace.algebraic {
-        return DerivOutcome::Stopped(
-            "an assert in `verify { .. }` is not an equality of scalars or points".into(),
-        );
-    }
-    if trace.asserts.is_empty() {
-        return DerivOutcome::Stopped("the verifier has no `verify` assert to solve".into());
-    }
-    if trace.slots.is_empty() {
-        return DerivOutcome::Stopped("the verifier has no message to rewrite".into());
-    }
-    if trace.step_asserts {
-        return DerivOutcome::Stopped(
-            "a role asserts inside a step, so acceptance is not only `verify { .. }`".into(),
-        );
+    let mut stripped_sent: Vec<Poly> = Vec::with_capacity(trace.slots.len());
+    for slot in &trace.slots {
+        match strip_gen0(&slot.sent, probe_gen0) {
+            Some(q) => stripped_sent.push(q),
+            None => {
+                return DerivOutcome::Stopped(
+                    "a delivered point is not over a single generator".into(),
+                );
+            }
+        }
+        if probe.wires.len() > MAX_DERIV_WIRES || stripped_asserts.len() > MAX_DERIV_WIRES {
+            return DerivOutcome::BudgetCut(
+                "the session has more wires or asserts than the search budget".into(),
+            );
+        }
+        if !trace.algebraic {
+            return DerivOutcome::Stopped(
+                "an assert in `verify { .. }` is not an equality of scalars or points".into(),
+            );
+        }
+        if stripped_asserts.is_empty() {
+            return DerivOutcome::Stopped("the verifier has no `verify` assert to solve".into());
+        }
+        if trace.slots.is_empty() {
+            return DerivOutcome::Stopped("the verifier has no message to rewrite".into());
+        }
+        if trace.step_asserts {
+            return DerivOutcome::Stopped(
+                "a role asserts inside a step, so acceptance is not only `verify { .. }`".into(),
+            );
+        }
     }
 
     // Values the attacker has from the threat model and from the wire.
@@ -3342,7 +3495,10 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     for w in &probe.wires {
         let (poly, is_point) = match &w.sent.sym {
             Sym::Scalar(p) => (p.clone(), false),
-            Sym::Point(p) => (p.clone(), true),
+            Sym::Point(p) => match strip_gen0(p, probe_gen0) {
+                Some(q) => (q, true),
+                None => continue,
+            },
             _ => continue,
         };
         items.push(SolverItem {
@@ -3371,7 +3527,10 @@ fn derive_for_session<R: RngCore + CryptoRng>(
             }
             let (poly, is_point) = match &d.sym {
                 Sym::Scalar(p) => (p.clone(), false),
-                Sym::Point(p) => (p.clone(), true),
+                Sym::Point(p) => match strip_gen0(p, probe_gen0) {
+                    Some(q) => (q, true),
+                    None => continue,
+                },
                 _ => continue,
             };
             items.push(SolverItem {
@@ -3454,27 +3613,23 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     if trace.bytes_atoms.iter().any(|a| closure.contains(a)) {
         return DerivOutcome::Stopped("a Bytes message reaches the acceptance condition".into());
     }
-    if trace
-        .asserts
+    if stripped_asserts
         .iter()
         .any(|p| poly_has(p, &probe.ctx.marker_deps))
-        || trace
-            .slots
+        || stripped_sent
             .iter()
-            .any(|sl| poly_has(&sl.sent, &probe.ctx.marker_deps))
+            .any(|p| poly_has(p, &probe.ctx.marker_deps))
     {
         return DerivOutcome::Stopped(
             "the acceptance condition hashes or inverts a delivered value".into(),
         );
     }
-    if trace
-        .asserts
+    if stripped_asserts
         .iter()
         .any(|p| !marker_linear_poly(p, &probe.ctx.markers))
-        || trace
-            .slots
+        || stripped_sent
             .iter()
-            .any(|sl| !marker_linear_poly(&sl.sent, &probe.ctx.markers))
+            .any(|p| !marker_linear_poly(p, &probe.ctx.markers))
     {
         return DerivOutcome::Stopped("the protocol multiplies delivered values".into());
     }
@@ -3486,7 +3641,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     let mut honest: Vec<Poly> = Vec::new();
     let mut deltas: Vec<usize> = Vec::new();
     for (u, slot) in trace.slots.iter().enumerate() {
-        let h = match subst_poly(&slot.sent, &subst) {
+        let h = match subst_poly(&stripped_sent[u], &subst) {
             Some(h) => h,
             None => {
                 return DerivOutcome::BudgetCut(
@@ -3501,7 +3656,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
     }
     let free_atoms: BTreeSet<usize> = deltas.iter().copied().collect();
     let mut asserts: Vec<Poly> = Vec::new();
-    for p in &trace.asserts {
+    for p in &stripped_asserts {
         match subst_poly(p, &subst) {
             Some(q) => asserts.push(q),
             None => {
@@ -3597,6 +3752,7 @@ fn derive_for_session<R: RngCore + CryptoRng>(
             base_poly,
             &free_atoms,
             &budget,
+            probe_gen0,
         );
         if budget.exhausted() {
             return DerivOutcome::BudgetCut(
@@ -4200,6 +4356,7 @@ fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng>(
     budget: WorkBudget,
 ) -> Know<'a> {
     let mut k = Know::new_with_budget(&run.ctx.atoms, budget);
+    k.gen0 = run.ctx.gen0;
     for w in &run.wires {
         k.add(&w.var, &w.sent);
         k.add(&w.var, &w.delivered);
@@ -4677,6 +4834,22 @@ fn find_binding_value<'a>(proto: &'a Protocol, owner: &str, name: &str) -> Optio
     None
 }
 
+fn owner_wire_vars(proto: &Protocol, owner: &str) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for st in &proto.steps {
+        for it in &st.items {
+            if let StepItem::Send(sd) = it {
+                if sd.from.name == owner {
+                    for v in &sd.vars {
+                        out.insert(v.name.clone());
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// (slot index, wire variable, sender) in delivery order.
 fn owner_wire_slots(proto: &Protocol) -> Vec<(usize, String, String)> {
     let mut v = Vec::new();
@@ -4759,12 +4932,14 @@ fn hash_arg_atom(
 /// rewind extractor would report a false `HOLDS`. Also returns the challenge's
 /// tag and payload when it is a `hash_scalar` call, so the forger can recompute
 /// it concretely.
+#[allow(clippy::too_many_arguments)]
 fn classify_challenge(
     proto: &Protocol,
     owner: &str,
     challenge: &Expr,
     statement_vars: &[String],
     trusted: bool,
+    response: &str,
     commitment: Option<&str>,
 ) -> (SoundnessGate, Option<(String, Vec<Expr>)>) {
     // Resolve an identifier challenge to its binding value, when there is one.
@@ -4884,6 +5059,7 @@ fn analyze_soundness(
             challenge_expr,
             &statement_vars,
             trusted,
+            &response_var,
             shape.commitment.as_deref(),
         );
         shape.gate = gate;

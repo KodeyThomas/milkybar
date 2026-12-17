@@ -245,3 +245,10 @@ blind_otp_secure.mb | attack | secrecy Alice.r | HOLDS
 
 fs_challenge_binds_decoy.mb | check | accept
 fs_challenge_binds_decoy.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK
+
+# ratio_composite_divisor: a = r2 * inv(r1), so the secrecy closure needs a
+# quotient condition as well as a degree bound (MILK-27 round 2).
+
+ratio_composite_divisor.mb | check | accept
+ratio_composite_divisor.mb | run | pass
+ratio_composite_divisor.mb | attack | secrecy Alice.a | ATTACK
