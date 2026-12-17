@@ -725,7 +725,15 @@ impl<'p> Machine<'p> {
                 let count = usize::try_from(*count)
                     .map_err(|_| Control::Trap(TrapKind::MemoryLimit, *span))?;
                 self.alloc(words, *span)?;
-                Ok(Value::Array(vec![one; count]))
+                // Even with a profile that allows the logical footprint, the
+                // host allocation can exceed `isize::MAX`; reserve fallibly so
+                // an impossible repeat traps instead of aborting the process.
+                let mut out: Vec<Value> = Vec::new();
+                if out.try_reserve_exact(count).is_err() {
+                    return Err(Control::Trap(TrapKind::MemoryLimit, *span));
+                }
+                out.resize(count, one);
+                Ok(Value::Array(out))
             }
             ir::Expr::Slice {
                 target,
@@ -746,10 +754,13 @@ impl<'p> Machine<'p> {
                 if !l.fits_u64() || !h.fits_u64() {
                     return Err(Control::Trap(TrapKind::SliceOutOfBounds, *span));
                 }
-                let (l, h) = (l.as_u64() as usize, h.as_u64() as usize);
-                if l > h || h > b.len() {
+                // Compare in `u64` before converting: a host `usize` narrowing
+                // must never turn an out-of-range bound into an in-range one.
+                let (l, h) = (l.as_u64(), h.as_u64());
+                if l > h || h > b.len() as u64 {
                     return Err(Control::Trap(TrapKind::SliceOutOfBounds, *span));
                 }
+                let (l, h) = (l as usize, h as usize);
                 let out = b[l..h].to_vec();
                 self.alloc(1 + out.len().div_ceil(32) as u64, *span)?;
                 Ok(Value::Bytes(out))

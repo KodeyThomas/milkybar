@@ -1205,6 +1205,53 @@ fn runtime_repeat_that_cannot_be_represented_traps() {
 }
 
 #[test]
+fn slice_bounds_are_compared_before_any_host_narrowing() {
+    // A bound that does not fit a 32-bit `usize` must be out of bounds, not
+    // truncated into a small in-range slice (§6.4: no host-width dependence).
+    let results = run_ok(
+        r#"
+        fn f() -> u64 {
+            let b = b"abcdef";
+            let s = b[4294967297u64..4294967299u64];
+            return len(s);
+        }
+
+        test "huge slice bounds" { assert(f() == 0u64); }
+    "#,
+    );
+    match &results[0].1 {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "SliceOutOfBounds"),
+        other => panic!("expected a slice trap, got {other:?}"),
+    }
+}
+
+#[test]
+fn repeat_reserves_fallibly_under_a_permissive_profile() {
+    // A profile that allows the logical footprint must still trap rather than
+    // abort when the host cannot reserve the allocation.
+    // 5e17 elements is ~1e18 words: inside a `u64::MAX` memory profile and
+    // inside a `u64::MAX` fuel budget, but far past `isize::MAX` bytes on the
+    // host, so only the fallible reservation can stop it.
+    let src = r#"
+        fn f() -> [[u8; 1]; 500000000000000000] {
+            return [[0u8; 1]; 500000000000000000];
+        }
+        test "impossible repeat" { let a = f(); assert(len(a) == 0u64); }
+    "#;
+    let program = compile(src).unwrap();
+    let opts = InterpOptions {
+        mem_bytes: u64::MAX,
+        fuel: u64::MAX,
+        ..InterpOptions::default()
+    };
+    let results = run_tests(&program, &opts);
+    match &results[0].outcome {
+        Outcome::Trap { kind, .. } => assert_eq!(kind.name(), "MemoryLimit"),
+        other => panic!("expected a MemoryLimit trap, got {other:?}"),
+    }
+}
+
+#[test]
 fn huge_index_is_out_of_bounds() {
     // An index that does not fit `usize` must be out of bounds on every host,
     // not truncated into an in-bounds element on a 32-bit one.
