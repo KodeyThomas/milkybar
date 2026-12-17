@@ -1299,6 +1299,16 @@ pub fn check_generated_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
         let path = generated_dir.join(file.name);
         let committed = fs::read_to_string(&path)
             .unwrap_or_else(|err| panic!("cannot read {}: {err}", path.display()));
+        let seed_line = committed
+            .lines()
+            .find_map(|line| line.strip_prefix("# seed: 0x"))
+            .unwrap_or_else(|| panic!("{}: missing fixed seed header", file.name));
+        let seed = u64::from_str_radix(seed_line.trim(), 16).expect("hex seed");
+        report.files = vec![format!("generated/{}", file.name)];
+        report.seed = Some(seed);
+        report.policy = Some(
+            "fixed-seed differential vectors, re-emitted byte-identically; expected values from the reference oracle",
+        );
         report.check(committed == file.content, || {
             format!(
                 "{}: committed file differs from fixed-seed generator output (re-run conformance/examples/emit_generated_vectors.rs)",

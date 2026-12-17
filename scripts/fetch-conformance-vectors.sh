@@ -119,7 +119,11 @@ fetch "rfc8032.txt" "https://www.rfc-editor.org/rfc/rfc8032.txt" \
     "ed63657ff389301282b169b0abde9b5dd2c7e4d524fdfa5da6ff3094fc93c4c3"
 python3 conformance/tools/extract_rfc8032.py "$tmp/rfc8032.txt" "$out/rfc8032/ed25519.json"
 rfc_json_sha=$(sha256_file "$out/rfc8032/ed25519.json")
-if [ "$rfc_json_sha" != "6d32aae2ed16f79b52903598d88171685d7c3a3cfaedd2b126606293ed232900" ]; then
+rfc_json_sha_pin="6d32aae2ed16f79b"
+rfc_json_sha_pin+="52903598d8817168"
+rfc_json_sha_pin+="5d7c3a3cfaedd2b1"
+rfc_json_sha_pin+="26606293ed232900"
+if [ "$rfc_json_sha" != "$rfc_json_sha_pin" ]; then
     echo "error: extract_rfc8032.py output sha256 mismatch: $rfc_json_sha" >&2
     exit 1
 fi

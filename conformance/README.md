@@ -60,6 +60,31 @@ scripts/fetch-conformance-vectors.sh          # compare with committed copies
 scripts/fetch-conformance-vectors.sh --write  # refresh committed copies
 ```
 
+## Result record
+
+Every run prints one line per suite with its content hash plus the policy it
+exercised and, for generated suites, the fixed seed:
+
+```text
+conformance: wycheproof-secp256k1-ecdh          vectors=752   checks=752   mismatches=0 sha256=a294fc79...
+  policy: strict SPKI (id-ecPublicKey + secp256k1); canonical SEC1; compressed flag pair acceptable only
+  note: accepted=474, rejected=278 (incl. malformed ASN.1)
+```
+
+The closing record is what a verdict cites
+(`design/conformance-tiers.md` §4):
+
+```text
+conformance: result tier=A+B manifest_sha256=<sha256 of MANIFEST.sha256> suites_sha256=<sha256 over every suite name, hash and count> suites=16 vectors=4237 checks=4269 mismatches=0
+conformance: record library_hash=unavailable model_hash=unavailable note=reference-oracle-only
+```
+
+`library_hash`/`model_hash` are `unavailable` because this floor checks the
+independent reference oracle, not a library; a library adapter must fill them
+in. `scripts/check-conformance.sh` fails if the record is missing, if its
+`manifest_sha256` disagrees with the manifest on disk, if any suite prints no
+policy, or if the six generated seeds are absent.
+
 ## Declared policies
 
 - **ECDSA secp256k1/SHA-256** (`Secp256k1EcdsaSha256`): strict DER; canonical

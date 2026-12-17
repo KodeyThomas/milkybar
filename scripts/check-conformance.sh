@@ -5,7 +5,10 @@
 #   * run the release conformance test (--locked) which checks every public
 #     upstream vector, every fixed-seed generated vector and every manifest
 #     hash against the independent reference oracle;
-#   * require the printed suite reports and total to have zero mismatches.
+#   * require the printed suite reports and total to have zero mismatches;
+#   * require the auditable result record (manifest_sha256, suites_sha256,
+#     per-suite policy and fixed seeds) and check its manifest hash against
+#     the manifest on disk.
 #
 # Run from anywhere; the repository root is derived from this script's path.
 set -euo pipefail
@@ -79,7 +82,9 @@ if ! cmp -s "$manifest_list" "$actual_list"; then
     diff -u "$manifest_list" "$actual_list" >&2 || true
     exit 1
 fi
+manifest_sha=$(sha256_file "$manifest")
 echo "conformance: manifest: $manifest_files files verified, 0 mismatches"
+echo "conformance: manifest_sha256 $manifest_sha"
 
 output="$tmpdir/test.out"
 
@@ -95,6 +100,22 @@ if grep -Eq '^conformance: .*mismatches=[1-9][0-9]*$' "$output"; then
 fi
 if ! grep -Eq '^conformance: total vectors=[0-9]+ checks=[0-9]+ mismatches=0$' "$output"; then
     echo "FAIL: conformance total did not report 0 mismatches" >&2
+    exit 1
+fi
+if ! grep -Eq "^conformance: result tier=A\\+B manifest_sha256=${manifest_sha} suites_sha256=[0-9a-f]{64} suites=[0-9]+ vectors=[0-9]+ checks=[0-9]+ mismatches=0$" "$output"; then
+    echo "FAIL: conformance result record is missing, or its manifest_sha256 does not match $manifest" >&2
+    exit 1
+fi
+if ! grep -Eq '^conformance: record library_hash=unavailable model_hash=unavailable note=reference-oracle-only$' "$output"; then
+    echo "FAIL: conformance result record is missing the library/model hash fields" >&2
+    exit 1
+fi
+if ! grep -Eq '^  policy: .+' "$output"; then
+    echo "FAIL: no suite printed a declared policy" >&2
+    exit 1
+fi
+if [ "$(grep -Ec '^  seed: 0x[0-9a-f]{16}$' "$output")" -lt 6 ]; then
+    echo "FAIL: generated suites did not print their fixed seeds" >&2
     exit 1
 fi
 

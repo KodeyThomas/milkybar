@@ -217,7 +217,9 @@ A library claiming tier B (required for hashes and curves) passes only when:
 At the current snapshot `scripts/check-conformance.sh` verifies the reference
 oracle against the vectors: manifest 18 files/0 mismatches; suite reports
 (including generated reproducibility) total 4237 vectors/4269 checks/
-0 mismatches (18 manifest entries + 4219 vector cases); exit 0. A future Milkybar library adapter must produce the same
+0 mismatches (18 manifest entries + 4219 vector cases); result record with
+`manifest_sha256`/`suites_sha256` and `library_hash`/`model_hash` marked
+unavailable; exit 0. A future Milkybar library adapter must produce the same
 0 mismatches against the same files. Passing is evidence over tested inputs,
 not a proof of the library body, model or security.
 
@@ -244,6 +246,25 @@ policies          declared policy annotations (incl. every Wycheproof acceptable
 seed              fixed seed(s) for generated/differential vectors
 profile/gas       resource profile and effective limits (verdict/replay context)
 ```
+
+The reference floor prints this record now. `scripts/check-conformance.sh` emits
+one `conformance: <suite> vectors=… checks=… mismatches=0 sha256=<content hash>`
+line per suite with `policy:` and (for generated suites) `seed:` lines beneath
+it, then the suite-independent record:
+
+```text
+conformance: result tier=A+B manifest_sha256=<sha256 of MANIFEST.sha256> suites_sha256=<sha256 over every suite name, hash and count> suites=16 vectors=4237 checks=4269 mismatches=0
+conformance: record library_hash=unavailable model_hash=unavailable note=reference-oracle-only
+```
+
+`manifest_sha256` is the SHA-256 of `conformance/vectors/MANIFEST.sha256` and
+`suites_sha256` covers each suite's name, content hash and counts, so any
+vector or count change alters the printed result. `library_hash` and
+`model_hash` print as `unavailable` because this run exercises only the
+independent reference oracle; a library adapter must supply them. The runner
+fails when the result line is missing, when its `manifest_sha256` disagrees
+with the manifest on disk, when a suite prints no policy, or when the six
+generated seed lines are absent.
 
 ### 4.2 Verdict/assumption line behavior
 

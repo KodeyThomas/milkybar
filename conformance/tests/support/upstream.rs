@@ -26,6 +26,11 @@ fn parse_nist_hash_rsp(
     suite_name: &'static str,
 ) -> SuiteReport {
     let mut report = SuiteReport::new(suite_name);
+    report.files = vec![
+        "upstream/nist/SHA3_256ShortMsg.rsp".to_string(),
+        "upstream/nist/SHA3_256LongMsg.rsp".to_string(),
+    ];
+    report.policy = Some("FIPS 202 SHA3-256, byte-oriented CAVP vectors");
     let mut len_bits: Option<usize> = None;
     let mut msg_hex: Option<String> = None;
     for raw in text.lines() {
@@ -79,6 +84,12 @@ fn parse_nist_shake_rsp(
     suite_name: &'static str,
 ) -> SuiteReport {
     let mut report = SuiteReport::new(suite_name);
+    report.files = vec![
+        "upstream/nist/SHAKE256ShortMsg.rsp".to_string(),
+        "upstream/nist/SHAKE256LongMsg.rsp".to_string(),
+        "upstream/nist/SHAKE256VariableOut.rsp".to_string(),
+    ];
+    report.policy = Some("FIPS 202 SHAKE256, fixed and variable output lengths");
     let mut header_out_bits: Option<usize> = None;
     let mut len_bits: Option<usize> = None;
     let mut msg_hex: Option<String> = None;
@@ -169,6 +180,8 @@ fn parse_nist_shake_rsp(
 
 fn parse_xkcp_keccakf(oracle: &ReferenceOracle, text: &str) -> SuiteReport {
     let mut report = SuiteReport::new("xkcp-keccak-f-1600");
+    report.files = vec!["upstream/xkcp/KeccakF-1600-IntermediateValues.txt".to_string()];
+    report.policy = Some("Keccak-f[1600] permutation, lane order x + 5y little-endian");
     let mut pairs: Vec<([u8; 200], [u8; 200])> = Vec::new();
     let mut pending_input: Option<[u8; 200]> = None;
     let mut mode: Option<u8> = None;
@@ -232,6 +245,8 @@ fn parse_xkcp_keccakf(oracle: &ReferenceOracle, text: &str) -> SuiteReport {
 
 fn parse_keccak_kat(oracle: &ReferenceOracle, text: &str) -> SuiteReport {
     let mut report = SuiteReport::new("keccak-team-keccak256-kat");
+    report.files = vec!["upstream/keccak/ShortMsgKAT_256.txt".to_string()];
+    report.policy = Some("original Keccak-256 padding (suffix 0x01), rate 136 bytes");
     let mut len_bits: Option<usize> = None;
     let mut msg: Option<String> = None;
     for raw in text.lines() {
@@ -283,6 +298,9 @@ fn parse_hash_json(vectors_dir: &Path, relative: &str) -> Value {
 
 fn check_ecdsa_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("wycheproof-secp256k1-ecdsa-sha256");
+    report.files = vec!["upstream/wycheproof/ecdsa_secp256k1_sha256_test.json".to_string()];
+    report.policy =
+        Some("strict DER; canonical SEC1 keys; low-S and high-S valid signatures accepted");
     let root = parse_hash_json(
         vectors_dir,
         "upstream/wycheproof/ecdsa_secp256k1_sha256_test.json",
@@ -320,10 +338,7 @@ fn check_ecdsa_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> Suite
         }
     }
     if acceptable == 0 {
-        report.note = Some(
-            "policy: strict DER; valid ECDSA signatures accepted including high-S; invalid/wrong-encoding rejected"
-                .to_string(),
-        );
+        report.note = Some("valid high-S signatures included; invalid rows rejected".to_string());
     }
     report
 }
@@ -405,6 +420,10 @@ fn parse_secp256k1_scalar_hex(text: &str) -> Option<[u8; 32]> {
 
 fn check_ecdh_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("wycheproof-secp256k1-ecdh");
+    report.files = vec!["upstream/wycheproof/ecdh_secp256k1_test.json".to_string()];
+    report.policy = Some(
+        "strict SPKI (id-ecPublicKey + secp256k1); canonical SEC1; compressed flag pair acceptable only",
+    );
     let root = parse_hash_json(vectors_dir, "upstream/wycheproof/ecdh_secp256k1_test.json");
     let n_bytes = hex::decode(SECP256K1_N_HEX).expect("n");
     let n_array: [u8; 32] = n_bytes.as_slice().try_into().expect("32-byte n");
@@ -487,13 +506,15 @@ fn check_ecdh_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteR
         }
     }
     report.note = Some(format!(
-        "policy: strict secp256k1 SPKI + canonical SEC1; valid/accepted={accepted}, rejected={rejected} (incl. malformed ASN.1)"
+        "accepted={accepted}, rejected={rejected} (incl. malformed ASN.1)"
     ));
     report
 }
 
 fn check_ed25519_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("wycheproof-ed25519");
+    report.files = vec!["upstream/wycheproof/ed25519_test.json".to_string()];
+    report.policy = Some("strict canonical encodings, S < L, prime-order non-identity pk and R");
     let root = parse_hash_json(vectors_dir, "upstream/wycheproof/ed25519_test.json");
     let mut acceptable = 0usize;
     for group in root["testGroups"].as_array().expect("groups") {
@@ -533,13 +554,16 @@ fn check_ed25519_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> Sui
         }
     }
     report.note = Some(format!(
-        "policy: strict RFC 8032 canonical encodings + S<L + prime-order (torsion-free, non-identity) pk/R; acceptable={acceptable} rejected"
+        "Wycheproof acceptable={acceptable}, all expected rejected under the strict policy"
     ));
     report
 }
 
 fn check_bip340(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("bip340-schnorr");
+    report.files = vec!["upstream/bip340/test-vectors.csv".to_string()];
+    report.policy =
+        Some("x-only keys, 64-byte r||s, 32-byte aux randomness, variable-length messages");
     let text = read_vectors(vectors_dir, "upstream/bip340/test-vectors.csv");
     let mut sign_checks = 0usize;
     for (line_no, raw) in text.lines().enumerate() {
@@ -600,6 +624,8 @@ fn check_bip340(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
 
 fn check_rfc8032(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("rfc8032-ed25519-sign-verify");
+    report.files = vec!["upstream/rfc8032/ed25519.json".to_string()];
+    report.policy = Some("RFC 8032 section 7.1 Ed25519 sign/verify, exact signatures");
     let root = parse_hash_json(vectors_dir, "upstream/rfc8032/ed25519.json");
     for vector in root["vectors"].as_array().expect("vectors") {
         report.vectors += 1;
@@ -629,6 +655,8 @@ fn check_rfc8032(oracle: &ReferenceOracle, vectors_dir: &Path) -> SuiteReport {
 
 fn check_manifest(vectors_dir: &Path) -> SuiteReport {
     let mut report = SuiteReport::new("vector-manifest-sha256");
+    report.files = vec!["MANIFEST.sha256".to_string()];
+    report.policy = Some("sha256 pin for every committed upstream and generated vector file");
     let manifest = read_vectors(vectors_dir, "MANIFEST.sha256");
     for raw in manifest.lines() {
         let line = raw.trim();
