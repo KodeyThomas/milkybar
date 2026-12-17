@@ -2345,6 +2345,7 @@ fn build_simulator_protocol(
     Protocol {
         name: proto.name.clone(),
         groups: proto.groups.clone(),
+        fns: Vec::new(),
         roles: vec![prover_role, verifier_role],
         steps,
         verifies: proto.verifies.clone(),
