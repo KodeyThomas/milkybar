@@ -3320,6 +3320,28 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
     }
 
     let r = attack_report(
+        r#"protocol AliasNestedInvHidesForgery {
+            group G = Ristretto255;
+            role Verifier {}
+            role Prover {}
+            step s1 { Verifier { let c = random(Scalar); } Verifier -> Prover: c; }
+            step s2 {
+                Prover { let a = 2 * inv(c + 1); let ic = a; let d = random(Scalar); let e = 4 * d + 2; }
+                Prover -> Verifier: ic, d, e;
+            }
+            verify Verifier { assert ic == 2 * inv(c + 1); assert e == 4 * d + 2; }
+            goal agreement Verifier accepts with Prover on { c, ic, d, e };
+        }"#,
+    );
+    match only(&r) {
+        Verdict::Unknown(why) => assert!(
+            why.contains("expression containing `inv`") && why.contains("computable from the wire"),
+            "{why}"
+        ),
+        other => panic!("an aliased nested wire-computable inverse must be UNKNOWN: {other:?}"),
+    }
+
+    let r = attack_report(
         r#"protocol SecretInvAgreement {
             group G = Ristretto255;
             role Alice { secret x = random(Scalar); public X = x * G; }
@@ -3350,6 +3372,38 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
         "a nested inverse of a role secret is not wire-computable: {:?}",
         only(&r)
     );
+}
+
+/// A wire-delivered alias to a role-level `public` binding holding a hash or
+/// inverse of a secret derivation is not wire-computable; the gate must not
+/// treat the public label as proof that the call inputs are attacker-known.
+#[test]
+fn public_hash_and_inv_generation_aliases_hold() {
+    for src in [
+        r#"protocol PublicHashGenAlias {
+            group G = Ristretto255;
+            role Alice { secret x = random(Scalar); public h = hash("t", x * G); }
+            role Bob { knows Alice.h; }
+            step s { Alice { let y = h; } reveal Alice -> Bob: y; }
+            verify Bob { assert y == h; }
+            goal agreement Bob accepts with Alice on { y };
+        }"#,
+        r#"protocol PublicInvGenAlias {
+            group G = Ristretto255;
+            role Alice { secret x = random(Scalar); public h = inv(hash_scalar("t", x * G)); }
+            role Bob { knows Alice.h; }
+            step s { Alice { let y = h; } reveal Alice -> Bob: y; }
+            verify Bob { assert y == h; }
+            goal agreement Bob accepts with Alice on { y };
+        }"#,
+    ] {
+        let r = attack_report(src);
+        assert!(
+            is_holds(only(&r)),
+            "a public hash/inverse of a secret derivation must stay HOLDS: {:?}",
+            only(&r)
+        );
+    }
 }
 
 /// A wire-computable `hash_scalar` nested inside arithmetic is matched by the
