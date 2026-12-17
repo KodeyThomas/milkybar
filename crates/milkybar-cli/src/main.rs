@@ -225,8 +225,11 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         let (line, _) = r.span.line_col(source);
         match &r.verdict {
             Verdict::Holds(m) => println!("  line {line}: {}  HOLDS\n      {m}", r.goal),
-            Verdict::Attack { summary, trace } => {
+            Verdict::Attack { summary, trace, derivation } => {
                 println!("  line {line}: {}  ATTACK\n      {summary}", r.goal);
+                for d in derivation {
+                    println!("        attacker derivation: {d}");
+                }
                 for t in trace {
                     println!("        {t}");
                 }

@@ -145,11 +145,13 @@ Now run the version with goals and a threat model, `examples/goals/schnorr.mb`:
 ```text expected command="attack examples/goals/schnorr.mb" exit="1"
 protocol Schnorr
   line 42: secrecy Prover.x  HOLDS
-      no attack found within bounds: 2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive)
+      no attack found within bounds: 2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 43: soundness Verifier accepts => knows Prover.x  HOLDS
       rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
   line 44: agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK
-      Verifier (session 0) accepted with {X = Point(8c7abdecaa205587e2765c7d5d9379159be04d8b66c09400aec0dfbb5e75e05c), R = Point(9a9f472797eac158711c9324c8e3753e9a3c879b254a30aeb0f78c1c84754659), c = Scalar(03089b22eb697ab2559c51d2cff96100f301fe66217d13468d96c07fb90aa30f), s = Scalar(30f93c434ac62d9bc2b058d9662ab7cbe54a4afa3641ce159ca4c60403aeb500)} but no Prover session ran with those values
+      Verifier (session 0) accepted with {X = Point(<hex>), R = Point(<hex>), c = Scalar(<hex>), s = Scalar(<hex>)} but no Prover session ran with those values; a derivation search independently confirmed a forgery for the same goal: R' = R + Prover.X, c' = c + 1
+        attacker derivation: R' = R + Prover.X
+        attacker derivation: c' = c + 1
         session 0 [commit] Prover -> Verifier: R  <TAMPERED (+1 / +G)>
         session 0 [challenge] Verifier -> Prover: c  <honest>
         session 0 [respond] Prover -> Verifier: s  <TAMPERED (+1 / +G)>

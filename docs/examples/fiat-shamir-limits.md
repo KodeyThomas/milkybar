@@ -47,7 +47,7 @@ This protocol is **forgeable**: an attacker without a witness can pick any point
 ```text expected command="attack examples/docs/weak_fiat_shamir.mb" exit="0"
 protocol WeakFiatShamir
   line 31: secrecy Prover.x  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 32: soundness Verifier accepts => knows Prover.x  HOLDS
       rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
 ```
@@ -148,7 +148,7 @@ protocol ConstantChallenge {
 ```text expected command="attack examples/docs/constant_challenge.mb" exit="0"
 protocol ConstantChallenge
   line 32: secrecy Prover.x  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 33: soundness Verifier accepts => knows Prover.x  HOLDS
       rewinding extractor recovers Prover.x: linear combination of {s, s} (confirmed against concrete values)
 ```
