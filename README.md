@@ -2,6 +2,8 @@
 
 Write a cryptographic protocol down. Milkybar runs it, then attacks it.
 
+[![CI](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml/badge.svg)](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml)
+
 ```
 $ milkybar attack examples/goals/bad_nonce_reuse.mb
 protocol BadNonceReuse
@@ -129,6 +131,7 @@ crates/milkybar-core/src/
   attack.rs                     `attack`
 crates/milkybar-cli/            the `milkybar` binary
 examples/                       protocols; examples/goals/ carry goals and threats
+scripts/check-examples.sh       the example suite CI runs
 design/, ADJUDICATION_LOG.md    design notes and review records for the analyzer
 ```
 
@@ -138,5 +141,17 @@ Early research tool. The static analyzer went through an adversarial review
 gate, recorded in `ADJUDICATION_LOG.md`; the attack engine is being put through
 the same one. Next: `zero_knowledge` checking, interleaving inside a session,
 more primitives (signatures, encryption).
+
+## Continuous integration
+
+`.github/workflows/ci.yml` builds and tests in release mode with `--locked`, then
+runs `scripts/check-examples.sh`: `check` must reject every `bad_*` protocol and
+accept the rest, `run` must succeed on the good ones, and `attack` must report
+the verdicts recorded in `examples/goals/expected.txt`. `rustfmt` and `clippy`
+run alongside it as advisory warnings until the tree is formatted and
+warning-free. If a verdict change is intended, record it with
+`UPDATE_GOLDEN=1 scripts/check-examples.sh`.
+
+## License
 
 MIT licensed.

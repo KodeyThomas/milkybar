@@ -1,0 +1,111 @@
+# Hand-derived ground truth for examples/corpus (what the protocol *should* satisfy),
+# not a snapshot of the current engine output. Format:
+#   <file> | check | accept|reject
+#   <file> | attack | <goal description as printed by `milkybar attack`> | HOLDS|ATTACK
+# Check expectations: accept means `milkybar check` exits 0 (warnings allowed); reject
+# means the static analyzer must report an error. AWAY from intended bugs the protocols
+# are written in the existing language; no verdict below was tuned to the engine.
+blinding_inv.mb | check | accept
+blinding_inv.mb | attack | secrecy Alice.m | HOLDS
+blinding_inv.mb | attack | secrecy Alice.r | HOLDS
+blinding_inv.mb | attack | agreement Alice accepts with Bob on {M, blinded, echoed} | ATTACK
+
+chaum_pedersen.mb | check | accept
+chaum_pedersen.mb | attack | secrecy Prover.x | HOLDS
+chaum_pedersen.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
+chaum_pedersen.mb | attack | agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s} | ATTACK
+
+commit_reveal.mb | check | accept
+commit_reveal.mb | attack | secrecy Alice.choice | ATTACK
+commit_reveal.mb | attack | secrecy Alice.blind | ATTACK
+commit_reveal.mb | attack | agreement Bob accepts with Alice on {commitment, choice, blind} | ATTACK
+
+dh_mac_hash.mb | check | accept
+dh_mac_hash.mb | attack | secrecy Alice.a | HOLDS
+dh_mac_hash.mb | attack | secrecy Bob.b | HOLDS
+dh_mac_hash.mb | attack | secrecy Alice.K_a | HOLDS
+dh_mac_hash.mb | attack | secrecy Bob.K_b | HOLDS
+dh_mac_hash.mb | attack | secrecy Alice.S_a | HOLDS
+dh_mac_hash.mb | attack | secrecy Bob.S_b | HOLDS
+dh_mac_hash.mb | attack | agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b} | HOLDS
+dh_mac_hash.mb | attack | agreement Bob accepts with Alice on {EA, EB, tag_a} | HOLDS
+
+dh_static_key.mb | check | accept
+dh_static_key.mb | attack | secrecy Alice.a | HOLDS
+dh_static_key.mb | attack | secrecy Bob.b | HOLDS
+dh_static_key.mb | attack | secrecy Alice.shared_a | HOLDS
+dh_static_key.mb | attack | secrecy Alice.shared_a forward | ATTACK
+
+dh_unauth.mb | check | accept
+dh_unauth.mb | attack | secrecy Alice.a | HOLDS
+dh_unauth.mb | attack | secrecy Bob.b | HOLDS
+dh_unauth.mb | attack | secrecy Alice.shared_a | ATTACK
+
+elgamal_exchange.mb | check | accept
+elgamal_exchange.mb | attack | secrecy Alice.m | HOLDS
+elgamal_exchange.mb | attack | secrecy Alice.r | HOLDS
+elgamal_exchange.mb | attack | secrecy Bob.b | HOLDS
+elgamal_exchange.mb | attack | agreement Bob accepts with Alice on {M, C1, C2} | ATTACK
+
+nonce_bias_two_equations.mb | check | reject
+nonce_bias_two_equations.mb | attack | secrecy Prover.x | ATTACK
+
+nonce_reuse.mb | check | reject
+nonce_reuse.mb | attack | secrecy Prover.x | ATTACK
+
+okamoto.mb | check | accept
+okamoto.mb | attack | secrecy Prover.x | HOLDS
+okamoto.mb | attack | secrecy Prover.y | HOLDS
+okamoto.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
+okamoto.mb | attack | agreement Verifier accepts with Prover on {X, R, c, s1, s2} | ATTACK
+
+or_proof.mb | check | accept
+or_proof.mb | attack | secrecy Prover.x1 | HOLDS
+or_proof.mb | attack | secrecy Other.x0 | HOLDS
+or_proof.mb | attack | soundness Verifier accepts => knows Prover.x1 | ATTACK
+
+pedersen_hiding.mb | check | accept
+pedersen_hiding.mb | attack | secrecy Alice.x | HOLDS
+pedersen_hiding.mb | attack | secrecy Alice.r | HOLDS
+
+pedersen_opening.mb | check | accept
+pedersen_opening.mb | attack | secrecy Alice.x | ATTACK
+pedersen_opening.mb | attack | secrecy Alice.r | ATTACK
+pedersen_opening.mb | attack | agreement Bob accepts with Alice on {C, x, r} | HOLDS
+
+reflection_symmetric.mb | check | accept
+reflection_symmetric.mb | attack | secrecy Alice.a | HOLDS
+reflection_symmetric.mb | attack | secrecy Bob.b | HOLDS
+reflection_symmetric.mb | attack | secrecy Alice.K_a | HOLDS
+reflection_symmetric.mb | attack | agreement Bob accepts with Alice on {cA, rA} | ATTACK
+
+replay_fiat_shamir.mb | check | accept
+replay_fiat_shamir.mb | attack | secrecy Prover.x | HOLDS
+replay_fiat_shamir.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
+replay_fiat_shamir.mb | attack | agreement Verifier accepts with Prover on {X, R, s} | ATTACK
+
+schnorr_fiat_shamir.mb | check | accept
+schnorr_fiat_shamir.mb | attack | secrecy Prover.x | HOLDS
+schnorr_fiat_shamir.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
+
+schnorr_interactive.mb | check | accept
+schnorr_interactive.mb | attack | secrecy Prover.x | HOLDS
+schnorr_interactive.mb | attack | soundness Verifier accepts => knows Prover.x | HOLDS
+schnorr_interactive.mb | attack | agreement Verifier accepts with Prover on {X, R, c, s} | ATTACK
+
+trap_nonce_point_reuse.mb | check | accept
+trap_nonce_point_reuse.mb | attack | secrecy Alice.k | HOLDS
+
+trap_point_dlog.mb | check | accept
+trap_point_dlog.mb | attack | secrecy Alice.x | HOLDS
+
+trap_salted_commit.mb | check | accept
+trap_salted_commit.mb | attack | secrecy Alice.choice | HOLDS
+trap_salted_commit.mb | attack | secrecy Alice.salt | HOLDS
+
+trap_two_fresh_nonces.mb | check | accept
+trap_two_fresh_nonces.mb | attack | secrecy Prover.x | HOLDS
+
+weak_fiat_shamir.mb | check | accept
+weak_fiat_shamir.mb | attack | secrecy Prover.x | HOLDS
+weak_fiat_shamir.mb | attack | soundness Verifier accepts => knows Prover.x | ATTACK

@@ -1,0 +1,23 @@
+examples/goals/bad_ecdh_leak.mb
+secrecy Alice.a  HOLDS
+secrecy Alice.shared  ATTACK
+examples/goals/bad_mask_cancel.mb
+secrecy Alice.x  ATTACK
+examples/goals/bad_nonce_reuse.mb
+secrecy Prover.x  ATTACK
+examples/goals/commit_reveal.mb
+secrecy Alice.choice  ATTACK
+examples/goals/diffie_hellman.mb
+secrecy Alice.shared_a  ATTACK
+secrecy Alice.shared_a forward  ATTACK
+examples/goals/schnorr.mb
+secrecy Prover.x  HOLDS
+soundness Verifier accepts => knows Prover.x  HOLDS
+agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK
+examples/goals/schnorr_fiat_shamir.mb
+secrecy Prover.x  HOLDS
+soundness Verifier accepts => knows Prover.x  HOLDS
+examples/goals/unbound_echo.mb
+agreement Bob accepts with Alice on {m}  ATTACK
+examples/goals/unsound_no_challenge.mb
+soundness Verifier accepts => knows Prover.x  ATTACK
