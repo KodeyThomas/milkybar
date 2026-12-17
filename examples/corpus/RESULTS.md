@@ -108,10 +108,12 @@ Round 1 (already documented below, listed here so all P0s are at the top):
 All 22 new files were run with `milkybar check`, `milkybar attack` (default budget) and
 `milkybar run` (default, and noted where static check rejects first). The extended
 `scripts/check-corpus.sh` now also compares optional `run` expectations and labels
-attack mismatches `P0-FALSE-HOLDS` / `FALSE-ATTACK`. Current script summary on this
-tree: 14 mismatch lines (6 round-1 P0 + 4 new P0, all four new P0 class (b) engine
-bugs, + 1 false ATTACK + 3 other: run, UNKNOWN, check), i.e. 8 new mismatches across
-the 22 new protocols.
+attack mismatches `P0-FALSE-HOLDS` / `FALSE-ATTACK`. Script summary at round-2 time:
+14 mismatch lines (6 round-1 P0 + 4 new P0, all four new P0 class (b) engine bugs, +
+1 false ATTACK + 3 other: run, UNKNOWN, check), i.e. 8 new mismatches across the 22
+new protocols. After the KOD-33 soundness gate (`#26`) the summary is **10 mismatch
+lines** (5 P0 false-HOLDS, 1 false-ATTACK, 4 other): the three weak-Fiat-Shamir
+soundness P0s are fixed.
 
 ### Round 2 mismatch details
 
