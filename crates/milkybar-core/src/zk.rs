@@ -1357,7 +1357,7 @@ fn poly_det(matrix: &[Vec<ScalarPoly>]) -> Option<ScalarPoly> {
         let mut minor = Vec::with_capacity(n - 1);
         for row in matrix.iter().skip(1) {
             let mut sub = Vec::with_capacity(n - 1);
-            for (c, item) in row.iter().enumerate() {
+            for (c, item) in row.iter().take(n).enumerate() {
                 if c != j {
                     sub.push(item.clone());
                 }
