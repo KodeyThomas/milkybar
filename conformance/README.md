@@ -87,9 +87,10 @@ tamper obligations belong to a library adapter's harness
 `model_hash` are `unavailable` for the same reason; an adapter that also passes
 tier A prints `tier=A+B` with real hashes. `scripts/check-conformance.sh` fails
 if the record is missing, if its `manifest_sha256` disagrees with the manifest
-on disk, if the counts differ from the pinned floor (`expected_vectors=4237`,
-`expected_checks=4269`), if any suite prints no policy, or if the six generated
-seeds are absent.
+on disk, if the counts or `suites_sha256` differ from the pinned floor and
+fingerprint (`expected_vectors=4237`, `expected_checks=4269`,
+`expected_suites_sha256`), if any suite prints no policy, or if the six
+generated seeds are absent.
 
 ## Declared policies
 

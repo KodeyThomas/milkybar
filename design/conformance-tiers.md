@@ -289,9 +289,11 @@ result. `library_hash` and `model_hash` print as `unavailable` because this run
 exercises only the independent reference oracle; a library adapter must supply
 them and print `tier=A+B`. The runner fails when the result line is missing,
 when its `manifest_sha256` disagrees with the manifest on disk, when the
-recorded counts differ from the pinned floor (`expected_vectors=4237`,
-`expected_checks=4269` in the script), when a suite prints no policy, or when
-the six generated seed lines are absent.
+recorded counts or `suites_sha256` differ from the pinned floor and fingerprint
+(`expected_vectors=4237`, `expected_checks=4269`,
+`expected_suites_sha256=04b4bfec…` in the script, so an offsetting per-suite
+change fails too), when a suite prints no policy, or when the six generated
+seed lines are absent.
 
 ### 4.2 Verdict/assumption line behavior
 
