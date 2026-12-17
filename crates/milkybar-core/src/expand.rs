@@ -180,7 +180,10 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
         for p in &f.params {
             if fn_map.contains_key(&p.name.name) {
                 diags.push(Diagnostic::error(
-                    format!("`fn` parameter `{}` shadows `fn {}`", p.name.name, p.name.name),
+                    format!(
+                        "`fn` parameter `{}` shadows `fn {}`",
+                        p.name.name, p.name.name
+                    ),
                     p.name.span,
                 ));
             }
@@ -274,7 +277,10 @@ fn check_no_fn_shadowing_in_protocol(
                 RoleItem::Knows(k) => {
                     if fn_map.contains_key(&k.var.name) {
                         diags.push(Diagnostic::error(
-                            format!("`knows` target `{}` shadows `fn {}`", k.var.name, k.var.name),
+                            format!(
+                                "`knows` target `{}` shadows `fn {}`",
+                                k.var.name, k.var.name
+                            ),
                             k.var.span,
                         ));
                     }
@@ -286,13 +292,13 @@ fn check_no_fn_shadowing_in_protocol(
         for item in &step.items {
             if let StepItem::RoleBlock(rb) = item {
                 for stmt in &rb.stmts {
-                    if let LocalStmt::Binding(b) = stmt {
-                        if fn_map.contains_key(&b.name.name) {
-                            diags.push(Diagnostic::error(
-                                format!("binding `{}` shadows `fn {}`", b.name.name, b.name.name),
-                                b.name.span,
-                            ));
-                        }
+                    if let LocalStmt::Binding(b) = stmt
+                        && fn_map.contains_key(&b.name.name)
+                    {
+                        diags.push(Diagnostic::error(
+                            format!("binding `{}` shadows `fn {}`", b.name.name, b.name.name),
+                            b.name.span,
+                        ));
                     }
                 }
             }
@@ -303,10 +309,10 @@ fn check_no_fn_shadowing_in_protocol(
 fn collect_fn_callees(expr: &Expr, fn_map: &HashMap<String, usize>, out: &mut Vec<usize>) {
     match &expr.kind {
         ExprKind::Call { callee, args } => {
-            if let Some(&idx) = fn_map.get(&callee.name) {
-                if !out.contains(&idx) {
-                    out.push(idx);
-                }
+            if let Some(&idx) = fn_map.get(&callee.name)
+                && !out.contains(&idx)
+            {
+                out.push(idx);
             }
             for a in args {
                 collect_fn_callees(a, fn_map, out);
@@ -325,11 +331,7 @@ fn collect_fn_callees(expr: &Expr, fn_map: &HashMap<String, usize>, out: &mut Ve
     }
 }
 
-fn check_acyclic(
-    fns: &[FnDecl],
-    fn_map: &HashMap<String, usize>,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn check_acyclic(fns: &[FnDecl], fn_map: &HashMap<String, usize>, diags: &mut Vec<Diagnostic>) {
     let mut adj: Vec<Vec<usize>> = Vec::with_capacity(fns.len());
     for f in fns {
         let mut callees = Vec::new();
@@ -357,8 +359,10 @@ fn check_acyclic(
         for &v in &adj[u] {
             if state[v] == 1 {
                 if let Some(pos) = stack.iter().position(|&x| x == v) {
-                    let mut names: Vec<&str> =
-                        stack[pos..].iter().map(|&i| fns[i].name.name.as_str()).collect();
+                    let mut names: Vec<&str> = stack[pos..]
+                        .iter()
+                        .map(|&i| fns[i].name.name.as_str())
+                        .collect();
                     names.push(fns[v].name.name.as_str());
                     diags.push(Diagnostic::error(
                         format!("recursive `fn` call cycle: `{}`", names.join(" -> ")),
@@ -398,17 +402,17 @@ fn check_fn_body(
         let bound_ty = if let Some(ann) = &l.ty {
             match FnTy::from_name(&ann.name) {
                 Some(ann_ty) => {
-                    if let Some(inf) = inferred {
-                        if inf != ann_ty {
-                            diags.push(Diagnostic::error(
-                                format!(
-                                    "type annotation `{}` conflicts with inferred type `{}`",
-                                    ann_ty.as_str(),
-                                    inf.as_str()
-                                ),
-                                ann.span,
-                            ));
-                        }
+                    if let Some(inf) = inferred
+                        && inf != ann_ty
+                    {
+                        diags.push(Diagnostic::error(
+                            format!(
+                                "type annotation `{}` conflicts with inferred type `{}`",
+                                ann_ty.as_str(),
+                                inf.as_str()
+                            ),
+                            ann.span,
+                        ));
                     }
                     Some(ann_ty)
                 }
@@ -430,18 +434,18 @@ fn check_fn_body(
         local_tys.insert(l.name.name.clone(), bound_ty);
     }
 
-    if let Some(body_ty) = check_fn_expr(&f.body, &local_tys, generators, fn_map, sigs, diags) {
-        if body_ty != sig.ret {
-            diags.push(Diagnostic::error(
-                format!(
-                    "`fn {}` declared return type `{}` but body has type `{}`",
-                    f.name.name,
-                    sig.ret.as_str(),
-                    body_ty.as_str()
-                ),
-                f.body.span,
-            ));
-        }
+    if let Some(body_ty) = check_fn_expr(&f.body, &local_tys, generators, fn_map, sigs, diags)
+        && body_ty != sig.ret
+    {
+        diags.push(Diagnostic::error(
+            format!(
+                "`fn {}` declared return type `{}` but body has type `{}`",
+                f.name.name,
+                sig.ret.as_str(),
+                body_ty.as_str()
+            ),
+            f.body.span,
+        ));
     }
 }
 
@@ -1027,7 +1031,7 @@ impl Expander {
 
                 // 2. Bind each argument once to a fresh hygienic `let` with parameter type annotation.
                 let mut body_env: HashMap<String, String> = HashMap::new();
-                for (param, arg_expr) in decl.params.iter().zip(exp_args.into_iter()) {
+                for (param, arg_expr) in decl.params.iter().zip(exp_args) {
                     self.bump_nodes(1, call_span)?;
                     let fresh = self.fresh_name();
                     let arg_span = arg_expr.span;
@@ -1072,13 +1076,8 @@ impl Expander {
                 }
 
                 // 4. Expand the result expression and bind it with the declared return type.
-                let res_exp = self.expand_expr(
-                    &decl.body,
-                    Some(&body_env),
-                    hoisted,
-                    depth + 1,
-                    in_assert,
-                )?;
+                let res_exp =
+                    self.expand_expr(&decl.body, Some(&body_env), hoisted, depth + 1, in_assert)?;
                 self.bump_nodes(1, call_span)?;
                 let ret_fresh = self.fresh_name();
                 hoisted.push(BindingStmt {
@@ -1118,7 +1117,10 @@ mod tests {
         match &expr.kind {
             ExprKind::Call { callee, args } => {
                 let here = usize::from(callee.name == name);
-                here + args.iter().map(|a| count_callee_in_expr(a, name)).sum::<usize>()
+                here + args
+                    .iter()
+                    .map(|a| count_callee_in_expr(a, name))
+                    .sum::<usize>()
             }
             ExprKind::Unary { expr, .. } => count_callee_in_expr(expr, name),
             ExprKind::Binary { left, right, .. } => {
@@ -1185,7 +1187,10 @@ mod tests {
             }
         "#;
         let proto = parse_str(src).expect("should parse and expand");
-        assert!(proto.fns.is_empty(), "proto.fns must be cleared after expansion");
+        assert!(
+            proto.fns.is_empty(),
+            "proto.fns must be cleared after expansion"
+        );
         assert_eq!(count_callee_in_proto(&proto, "shifted"), 0);
         assert_eq!(count_callee_in_proto(&proto, "pubkey"), 0);
         assert_eq!(count_callee_in_proto(&proto, "two_g"), 0);
@@ -1299,7 +1304,8 @@ mod tests {
         "#;
         let errs = parse_str(bad_capture).unwrap_err();
         assert!(
-            errs.iter().any(|d| d.message.contains("free identifier `x`")),
+            errs.iter()
+                .any(|d| d.message.contains("free identifier `x`")),
             "expected free identifier error, got {errs:?}"
         );
     }
@@ -1318,7 +1324,9 @@ mod tests {
         let proto = parse_str(src).expect("expands");
         let diags = analyzer::analyze(&proto);
         assert!(
-            diags.iter().any(|d| d.severity == Severity::Error && d.message.contains("Point")),
+            diags
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.message.contains("Point")),
             "expected type mismatch for unused param `b: Point`, got {diags:?}"
         );
         // Even `--unchecked` runtime must reject the ill-typed unused argument.
@@ -1339,7 +1347,8 @@ mod tests {
         "#;
         let errs = parse_str(direct).unwrap_err();
         assert!(
-            errs.iter().any(|d| d.message.contains("cycle") && d.message.contains("f -> f")),
+            errs.iter()
+                .any(|d| d.message.contains("cycle") && d.message.contains("f -> f")),
             "expected direct cycle error, got {errs:?}"
         );
 
@@ -1569,7 +1578,9 @@ mod tests {
         let proto = parse_str(launder).expect("expands");
         let diags = analyzer::analyze(&proto);
         assert!(
-            diags.iter().any(|d| d.severity == Severity::Error && d.message.contains("public")),
+            diags
+                .iter()
+                .any(|d| d.severity == Severity::Error && d.message.contains("public")),
             "expected strict public error, got {diags:?}"
         );
 
@@ -1629,7 +1640,9 @@ mod tests {
         let proto = parse_str(low_entropy).expect("expands");
         let diags = analyzer::analyze(&proto);
         assert!(
-            diags.iter().any(|d| d.severity == Severity::Warning && d.message.contains("A-2")),
+            diags
+                .iter()
+                .any(|d| d.severity == Severity::Warning && d.message.contains("A-2")),
             "expected A-2 warning, got {diags:?}"
         );
     }
@@ -1901,13 +1914,18 @@ mod tests {
             }
         "#;
         let diags = assert_macro_matches_hand(double_macro, double_hand);
-        assert_eq!(diags.len(), 2, "expected one error and one warning: {diags:?}");
-        assert!(diags
-            .iter()
-            .any(|(sev, msg)| *sev == 0 && msg.contains("already hash-blinded in a different commitment")));
-        assert!(diags
-            .iter()
-            .any(|(sev, msg)| *sev == 1 && msg.contains("never revealed")));
+        assert_eq!(
+            diags.len(),
+            2,
+            "expected one error and one warning: {diags:?}"
+        );
+        assert!(diags.iter().any(|(sev, msg)| *sev == 0
+            && msg.contains("already hash-blinded in a different commitment")));
+        assert!(
+            diags
+                .iter()
+                .any(|(sev, msg)| *sev == 1 && msg.contains("never revealed"))
+        );
 
         // A fn body local `let rr = r` must not launder the nonce either.
         let local_alias = r#"
@@ -2356,10 +2374,8 @@ mod tests {
                 step o { reveal A -> B: x, r; }
             }
         "#;
-        let diags = assert_macro_matches_hand(
-            commit_inline_reveal_x_macro,
-            commit_inline_reveal_x_hand,
-        );
+        let diags =
+            assert_macro_matches_hand(commit_inline_reveal_x_macro, commit_inline_reveal_x_hand);
         assert!(
             diags.is_empty(),
             "inline commit_msg(tweak(x), r) commits x like hand hash(x + 1): {diags:?}"
@@ -2380,7 +2396,11 @@ mod tests {
             1,
             "expected a single caller type-annotation error, got {diags:?}"
         );
-        assert!(errors[0].message.contains("conflicts with the inferred type"));
+        assert!(
+            errors[0]
+                .message
+                .contains("conflicts with the inferred type")
+        );
         assert!(
             !diags.iter().any(|d| d.message.contains("`*` is valid")),
             "body type error must not cascade: {diags:?}"
@@ -2398,11 +2418,26 @@ mod tests {
 
         // These must fail during parse/expand:
         for (name, src) in [
-            ("bad_fn_recursion.mb", include_str!("../../../examples/bad_fn_recursion.mb")),
-            ("bad_fn_random.mb", include_str!("../../../examples/bad_fn_random.mb")),
-            ("bad_fn_hash_scalar.mb", include_str!("../../../examples/bad_fn_hash_scalar.mb")),
-            ("bad_fn_arity.mb", include_str!("../../../examples/bad_fn_arity.mb")),
-            ("bad_fn_capture.mb", include_str!("../../../examples/bad_fn_capture.mb")),
+            (
+                "bad_fn_recursion.mb",
+                include_str!("../../../examples/bad_fn_recursion.mb"),
+            ),
+            (
+                "bad_fn_random.mb",
+                include_str!("../../../examples/bad_fn_random.mb"),
+            ),
+            (
+                "bad_fn_hash_scalar.mb",
+                include_str!("../../../examples/bad_fn_hash_scalar.mb"),
+            ),
+            (
+                "bad_fn_arity.mb",
+                include_str!("../../../examples/bad_fn_arity.mb"),
+            ),
+            (
+                "bad_fn_capture.mb",
+                include_str!("../../../examples/bad_fn_capture.mb"),
+            ),
         ] {
             assert!(
                 parse_str(src).is_err(),
@@ -2413,14 +2448,46 @@ mod tests {
         // These positive regression examples must expand, analyze with the expected
         // diagnostics, and run:
         for (name, src, expected_warnings) in [
-            ("fn_macro_assert_dlog.mb", include_str!("../../../examples/fn_macro_assert_dlog.mb"), 0),
-            ("fn_macro_hash_secret_tweak.mb", include_str!("../../../examples/fn_macro_hash_secret_tweak.mb"), 0),
-            ("fn_macro_hash_dlog_gen.mb", include_str!("../../../examples/fn_macro_hash_dlog_gen.mb"), 0),
-            ("fn_macro_nonce_hash_blind.mb", include_str!("../../../examples/fn_macro_nonce_hash_blind.mb"), 0),
-            ("fn_macro_named_result_reveal.mb", include_str!("../../../examples/fn_macro_named_result_reveal.mb"), 0),
-            ("fn_macro_commit_named_arg.mb", include_str!("../../../examples/fn_macro_commit_named_arg.mb"), 0),
-            ("fn_macro_combine_alias.mb", include_str!("../../../examples/fn_macro_combine_alias.mb"), 0),
-            ("fn_macro_named_result_unrevealed.mb", include_str!("../../../examples/fn_macro_named_result_unrevealed.mb"), 1),
+            (
+                "fn_macro_assert_dlog.mb",
+                include_str!("../../../examples/fn_macro_assert_dlog.mb"),
+                0,
+            ),
+            (
+                "fn_macro_hash_secret_tweak.mb",
+                include_str!("../../../examples/fn_macro_hash_secret_tweak.mb"),
+                0,
+            ),
+            (
+                "fn_macro_hash_dlog_gen.mb",
+                include_str!("../../../examples/fn_macro_hash_dlog_gen.mb"),
+                0,
+            ),
+            (
+                "fn_macro_nonce_hash_blind.mb",
+                include_str!("../../../examples/fn_macro_nonce_hash_blind.mb"),
+                0,
+            ),
+            (
+                "fn_macro_named_result_reveal.mb",
+                include_str!("../../../examples/fn_macro_named_result_reveal.mb"),
+                0,
+            ),
+            (
+                "fn_macro_commit_named_arg.mb",
+                include_str!("../../../examples/fn_macro_commit_named_arg.mb"),
+                0,
+            ),
+            (
+                "fn_macro_combine_alias.mb",
+                include_str!("../../../examples/fn_macro_combine_alias.mb"),
+                0,
+            ),
+            (
+                "fn_macro_named_result_unrevealed.mb",
+                include_str!("../../../examples/fn_macro_named_result_unrevealed.mb"),
+                1,
+            ),
         ] {
             let proto = parse_str(src).unwrap_or_else(|e| panic!("{name} should expand: {e:?}"));
             let diags = analyzer::analyze(&proto);
@@ -2444,13 +2511,34 @@ mod tests {
 
         // These expand cleanly and MUST be rejected by analyzer::analyze:
         for (name, src) in [
-            ("bad_fn_type_mismatch.mb", include_str!("../../../examples/bad_fn_type_mismatch.mb")),
-            ("bad_fn_nonce_reuse.mb", include_str!("../../../examples/bad_fn_nonce_reuse.mb")),
-            ("bad_fn_nonce_hash_linear.mb", include_str!("../../../examples/bad_fn_nonce_hash_linear.mb")),
-            ("bad_fn_nonce_hash_blinded.mb", include_str!("../../../examples/bad_fn_nonce_hash_blinded.mb")),
-            ("bad_fn_nonce_hash_revealed.mb", include_str!("../../../examples/bad_fn_nonce_hash_revealed.mb")),
-            ("bad_fn_nonce_hash_double.mb", include_str!("../../../examples/bad_fn_nonce_hash_double.mb")),
-            ("bad_fn_inv_zero_param.mb", include_str!("../../../examples/bad_fn_inv_zero_param.mb")),
+            (
+                "bad_fn_type_mismatch.mb",
+                include_str!("../../../examples/bad_fn_type_mismatch.mb"),
+            ),
+            (
+                "bad_fn_nonce_reuse.mb",
+                include_str!("../../../examples/bad_fn_nonce_reuse.mb"),
+            ),
+            (
+                "bad_fn_nonce_hash_linear.mb",
+                include_str!("../../../examples/bad_fn_nonce_hash_linear.mb"),
+            ),
+            (
+                "bad_fn_nonce_hash_blinded.mb",
+                include_str!("../../../examples/bad_fn_nonce_hash_blinded.mb"),
+            ),
+            (
+                "bad_fn_nonce_hash_revealed.mb",
+                include_str!("../../../examples/bad_fn_nonce_hash_revealed.mb"),
+            ),
+            (
+                "bad_fn_nonce_hash_double.mb",
+                include_str!("../../../examples/bad_fn_nonce_hash_double.mb"),
+            ),
+            (
+                "bad_fn_inv_zero_param.mb",
+                include_str!("../../../examples/bad_fn_inv_zero_param.mb"),
+            ),
         ] {
             let p = parse_str(src).unwrap_or_else(|e| panic!("{name} should expand: {e:?}"));
             let diags = analyzer::analyze(&p);
