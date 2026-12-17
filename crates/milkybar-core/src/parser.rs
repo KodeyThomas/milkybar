@@ -3,14 +3,26 @@ use crate::lexer::lex;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 
-/// Convenience entrypoint: lex + parse Milkybar source into a `Protocol` AST.
+/// Convenience entrypoint: lex + parse + expand Milkybar source into a `Protocol` AST.
 pub fn parse_str(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
-    let tokens = lex(source)?;
-    parse(&tokens).map_err(|diag| vec![diag])
+    let raw = parse_str_raw(source)?;
+    crate::expand::expand(raw)
 }
 
-/// Parse a token slice (ending with `TokenKind::Eof`) into a `Protocol`.
+/// Lex + parse Milkybar source without running macro expansion.
+fn parse_str_raw(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
+    let tokens = lex(source)?;
+    parse_raw(&tokens).map_err(|diag| vec![diag])
+}
+
+/// Parse a token slice (ending with `TokenKind::Eof`) and expand `fn` macros into a `Protocol`.
 pub fn parse(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
+    let raw = parse_raw(tokens)?;
+    crate::expand::expand(raw).map_err(|mut diags| diags.remove(0))
+}
+
+/// Parse a token slice (ending with `TokenKind::Eof`) without running macro expansion.
+fn parse_raw(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     let mut parser = Parser::new(tokens);
     let protocol = parser.parse_protocol()?;
     parser.expect(&TokenKind::Eof)?;
@@ -106,6 +118,7 @@ impl<'tok> Parser<'tok> {
         self.expect(&TokenKind::LBrace)?;
 
         let mut groups = Vec::new();
+        let mut fns = Vec::new();
         let mut roles = Vec::new();
         let mut steps = Vec::new();
         let mut verifies = Vec::new();
@@ -115,6 +128,7 @@ impl<'tok> Parser<'tok> {
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             match self.peek_kind() {
                 TokenKind::Group => groups.push(self.parse_group_decl()?),
+                TokenKind::Fn => fns.push(self.parse_fn_decl()?),
                 TokenKind::Role => roles.push(self.parse_role_decl()?),
                 TokenKind::Step => steps.push(self.parse_step_decl()?),
                 TokenKind::Verify => verifies.push(self.parse_verify_decl()?),
@@ -134,7 +148,7 @@ impl<'tok> Parser<'tok> {
                         ),
                         self.peek().span,
                     )
-                    .with_help("expected `group`, `role`, `step`, `verify`, `threat`, or `goal`"));
+                    .with_help("expected `group`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`"));
                 }
             }
         }
@@ -143,6 +157,7 @@ impl<'tok> Parser<'tok> {
         Ok(Protocol {
             name,
             groups,
+            fns,
             roles,
             steps,
             verifies,
@@ -336,6 +351,104 @@ impl<'tok> Parser<'tok> {
         Ok(GroupDecl {
             generator,
             curve,
+            span: start.merge(end),
+        })
+    }
+
+    fn parse_fn_decl(&mut self) -> Result<FnDecl, Diagnostic> {
+        let start = self.expect(&TokenKind::Fn)?;
+        let name = self.expect_ident()?;
+        self.expect(&TokenKind::LParen)?;
+
+        let mut params = Vec::new();
+        if !self.check(&TokenKind::RParen) {
+            loop {
+                let pname = self.expect_ident()?;
+                self.expect(&TokenKind::Colon)?;
+                let pty = self.expect_ident()?;
+                let pspan = pname.span.merge(pty.span);
+                params.push(FnParam {
+                    name: pname,
+                    ty: pty,
+                    span: pspan,
+                });
+                if self.match_kind(&TokenKind::Comma).is_none() {
+                    break;
+                }
+                if self.check(&TokenKind::RParen) {
+                    break;
+                }
+            }
+        }
+        self.expect(&TokenKind::RParen)?;
+        self.expect(&TokenKind::Arrow)?;
+        let ret_ty = self.expect_ident()?;
+        self.expect(&TokenKind::LBrace)?;
+
+        let mut lets = Vec::new();
+        loop {
+            match self.peek_kind() {
+                TokenKind::Let => {
+                    let lstart = self.advance().span;
+                    let lname = self.expect_ident()?;
+                    let lty = if self.match_kind(&TokenKind::Colon).is_some() {
+                        Some(self.expect_ident()?)
+                    } else {
+                        None
+                    };
+                    self.expect(&TokenKind::Eq)?;
+                    let value = self.parse_expr()?;
+                    let lend = self.expect(&TokenKind::Semi)?;
+                    lets.push(FnLetStmt {
+                        name: lname,
+                        ty: lty,
+                        value,
+                        span: lstart.merge(lend),
+                    });
+                }
+                TokenKind::Secret | TokenKind::Public | TokenKind::Nonce => {
+                    return Err(Diagnostic::error(
+                        "`secret`, `public`, and `nonce` bindings are not allowed inside a `fn` body in S1; only `let` is allowed",
+                        self.peek().span,
+                    ));
+                }
+                TokenKind::Reveal => {
+                    return Err(Diagnostic::error(
+                        "`reveal` is not allowed inside a `fn` body in S1",
+                        self.peek().span,
+                    ));
+                }
+                TokenKind::Assert => {
+                    return Err(Diagnostic::error(
+                        "`assert` is not allowed inside a `fn` body in S1",
+                        self.peek().span,
+                    ));
+                }
+                TokenKind::RBrace => {
+                    return Err(Diagnostic::error(
+                        "`fn` body must end with a result expression",
+                        self.peek().span,
+                    ));
+                }
+                _ => break,
+            }
+        }
+
+        let body = self.parse_expr()?;
+        if self.check(&TokenKind::Semi) {
+            return Err(Diagnostic::error(
+                "`fn` body must end with a result expression (omit trailing `;`)",
+                self.peek().span,
+            ));
+        }
+        let end = self.expect(&TokenKind::RBrace)?;
+
+        Ok(FnDecl {
+            name,
+            params,
+            ret_ty,
+            lets,
+            body,
             span: start.merge(end),
         })
     }

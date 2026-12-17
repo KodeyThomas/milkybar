@@ -1,0 +1,14 @@
+// Expected: REJECTED at declaration (`hash_scalar` is forbidden inside a `fn` body in S1).
+protocol BadFnHashScalar {
+    group G = Ristretto255;
+
+    fn challenge(X: Point, R: Point) -> Scalar {
+        hash_scalar("fs-v1", X, R)
+    }
+
+    role Alice {
+        secret x = random(Scalar);
+        public X = x * G;
+        let c = challenge(X, X);
+    }
+}

@@ -328,6 +328,82 @@ impl<'a> Ctx<'a> {
         flow.ty == Ty::Error || flow.base == BaseLabel::Error
     }
 
+    /// True for a hoisted `let $fn_N = ...` binding emitted by macro expansion.
+    /// Source code cannot spell names beginning with `$`, so this cannot collide
+    /// with a user binding.
+    fn is_expansion_binding(&self, binding_id: usize) -> bool {
+        let binding = &self.bindings[binding_id];
+        binding.kind == BindingKind::Let
+            && binding.synthetic == SyntheticTag::Normal
+            && binding.name.starts_with("$fn_")
+            && binding.source.is_some()
+    }
+
+    /// Follow bare-identifier aliases introduced by expansion (`let $fn_N = <ident>`)
+    /// back to the first non-synthetic binding, or the first binding whose RHS is
+    /// not a bare identifier. User-written aliases are deliberately not followed.
+    fn expansion_alias_root(&self, binding_id: usize) -> usize {
+        let mut current = binding_id;
+        let mut seen = BTreeSet::new();
+        while seen.insert(current) {
+            if !self.is_expansion_binding(current) {
+                break;
+            }
+            let Some(source) = self.bindings[current].source.as_ref() else {
+                break;
+            };
+            let ExprKind::Ident(name) = &source.value.kind else {
+                break;
+            };
+            let role = self.bindings[current].role;
+            let Some(&target) = self.roles[role].scope.get(name) else {
+                break;
+            };
+            if target == current {
+                break;
+            }
+            current = target;
+        }
+        current
+    }
+
+    /// Literal-zero check for `inv` that additionally looks through expansion
+    /// bindings, so `my_inv(0)` (hoisted to `$fn_0 = 0; inv($fn_0)`) behaves like
+    /// hand-expanded `inv(0)`. User-written aliases stay conservative, matching
+    /// the analyzer's existing literal-only `inv(0)` rule.
+    fn is_zero_literal_through_expansion(&self, expr: &Expr, role_idx: usize) -> bool {
+        let mut seen = BTreeSet::new();
+        self.is_zero_literal_through_expansion_inner(expr, role_idx, &mut seen)
+    }
+
+    fn is_zero_literal_through_expansion_inner(
+        &self,
+        expr: &Expr,
+        role_idx: usize,
+        seen: &mut BTreeSet<usize>,
+    ) -> bool {
+        match &expr.kind {
+            ExprKind::Int(0) => true,
+            ExprKind::Unary {
+                op: UnaryOp::Neg,
+                expr: inner,
+            } => self.is_zero_literal_through_expansion_inner(inner, role_idx, seen),
+            ExprKind::Ident(name) => {
+                let Some(&binding_id) = self.roles[role_idx].scope.get(name) else {
+                    return false;
+                };
+                if !self.is_expansion_binding(binding_id) || !seen.insert(binding_id) {
+                    return false;
+                }
+                let Some(source) = self.bindings[binding_id].source.as_ref() else {
+                    return false;
+                };
+                self.is_zero_literal_through_expansion_inner(&source.value, role_idx, seen)
+            }
+            _ => false,
+        }
+    }
+
     fn alloc_nonce(&mut self) -> NonceId {
         self.nonces.push(NonceState::Unused);
         self.nonces.len() - 1
@@ -778,12 +854,47 @@ impl<'a> Ctx<'a> {
                 return;
             }
         };
-        for stmt in &rb.stmts {
-            match stmt {
+        let stmts = &rb.stmts;
+        let mut idx = 0;
+        while idx < stmts.len() {
+            match &stmts[idx] {
                 ast::LocalStmt::Binding(b) => {
+                    if b.kind == BindingKind::Let && b.name.name.starts_with("$fn_") {
+                        let mut end = idx;
+                        while end < stmts.len() {
+                            match &stmts[end] {
+                                ast::LocalStmt::Binding(next)
+                                    if next.kind == BindingKind::Let
+                                        && next.name.name.starts_with("$fn_") =>
+                                {
+                                    end += 1;
+                                }
+                                _ => break,
+                            }
+                        }
+                        // Hoisted bindings for a `LocalStmt::Assert` are part of the
+                        // assertion expression; evaluate them with DLog warnings suppressed
+                        // just like the inline hand-expanded expression.
+                        if matches!(stmts.get(end), Some(ast::LocalStmt::Assert(_))) {
+                            let previous = self.dlog_warnings_disabled;
+                            self.dlog_warnings_disabled = true;
+                            for stmt in &stmts[idx..end] {
+                                if let ast::LocalStmt::Binding(next) = stmt {
+                                    self.register_binding(role_idx, next, "step");
+                                }
+                            }
+                            self.dlog_warnings_disabled = previous;
+                            idx = end;
+                            continue;
+                        }
+                    }
                     self.register_binding(role_idx, b, "step");
+                    idx += 1;
                 }
-                ast::LocalStmt::Assert(a) => self.check_local_assert(role_idx, a),
+                ast::LocalStmt::Assert(a) => {
+                    self.check_local_assert(role_idx, a);
+                    idx += 1;
+                }
             }
         }
     }
@@ -1085,6 +1196,7 @@ impl<'a> Ctx<'a> {
                     ),
                     ann.span,
                 );
+                *flow = Flow::poison();
             }
         }
     }
@@ -1417,12 +1529,24 @@ impl<'a> Ctx<'a> {
     /// stored flow has genuine secret content. Identity aliases (`let y = x`)
     /// are normalized to the binding they alias, so hashing an alias tracks the
     /// underlying secret; derived bindings (`let z = x + y`) remain their own
-    /// committed binding.
+    /// committed binding. Expansion bindings (`$fn_N`) are transparent: record the
+    /// underlying user secret bindings instead of the unnameable hygienic binding.
     fn collect_secret_binding_ids(
         &self,
         expr: &Expr,
         role_idx: usize,
         out: &mut Vec<usize>,
+    ) {
+        let mut seen_expansion = BTreeSet::new();
+        self.collect_secret_binding_ids_inner(expr, role_idx, out, &mut seen_expansion);
+    }
+
+    fn collect_secret_binding_ids_inner(
+        &self,
+        expr: &Expr,
+        role_idx: usize,
+        out: &mut Vec<usize>,
+        seen_expansion: &mut BTreeSet<usize>,
     ) {
         match &expr.kind {
             ExprKind::Ident(name) => {
@@ -1433,15 +1557,30 @@ impl<'a> Ctx<'a> {
                         .as_ref()
                         .map(|f| f.has_secret_term)
                         .unwrap_or(false);
-                    if has_secret && !out.contains(&root) {
-                        out.push(root);
+                    if has_secret {
+                        if self.is_expansion_binding(root) {
+                            if seen_expansion.insert(root) {
+                                if let Some(source) = &self.bindings[root].source {
+                                    self.collect_secret_binding_ids_inner(
+                                        &source.value,
+                                        role_idx,
+                                        out,
+                                        seen_expansion,
+                                    );
+                                }
+                            }
+                            return;
+                        }
+                        if !out.contains(&root) {
+                            out.push(root);
+                        }
                     }
                 }
             }
             ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => {}
             ExprKind::Qualified { .. } => {}
             ExprKind::Unary { expr, .. } => {
-                self.collect_secret_binding_ids(expr, role_idx, out);
+                self.collect_secret_binding_ids_inner(expr, role_idx, out, seen_expansion);
             }
             ExprKind::Binary {
                 op: crate::ast::BinaryOp::Mul,
@@ -1455,17 +1594,17 @@ impl<'a> Ctx<'a> {
                 let left_is_gen = self.expr_has_generator_flow(left, role_idx);
                 let right_is_gen = self.expr_has_generator_flow(right, role_idx);
                 if !left_is_gen && !right_is_gen {
-                    self.collect_secret_binding_ids(left, role_idx, out);
-                    self.collect_secret_binding_ids(right, role_idx, out);
+                    self.collect_secret_binding_ids_inner(left, role_idx, out, seen_expansion);
+                    self.collect_secret_binding_ids_inner(right, role_idx, out, seen_expansion);
                 }
             }
             ExprKind::Binary { left, right, .. } => {
-                self.collect_secret_binding_ids(left, role_idx, out);
-                self.collect_secret_binding_ids(right, role_idx, out);
+                self.collect_secret_binding_ids_inner(left, role_idx, out, seen_expansion);
+                self.collect_secret_binding_ids_inner(right, role_idx, out, seen_expansion);
             }
             ExprKind::Call { args, .. } => {
                 for arg in args {
-                    self.collect_secret_binding_ids(arg, role_idx, out);
+                    self.collect_secret_binding_ids_inner(arg, role_idx, out, seen_expansion);
                 }
             }
         }
@@ -1570,20 +1709,9 @@ impl<'a> Ctx<'a> {
             );
             return Flow::poison();
         }
-        // static inv(0) check — unroll arbitrary unary Neg layers
-        let mut rest = &args[0].kind;
-        loop {
-            match rest {
-                ExprKind::Int(0) => break,
-                ExprKind::Unary {
-                    op: UnaryOp::Neg,
-                    expr: e,
-                } => rest = &e.kind,
-                _ => break,
-            }
-        }
-        let is_zero_literal = matches!(rest, ExprKind::Int(0));
-        if is_zero_literal {
+        // static inv(0) check — unroll arbitrary unary Neg layers (and look through
+        // expansion bindings so `my_inv(0)` matches hand-expanded `inv(0)`)
+        if self.is_zero_literal_through_expansion(&args[0], role_idx) {
             self.error(
                 "inv(0) is not allowed (division by zero in the group)",
                 args[0].span,
@@ -1693,7 +1821,8 @@ impl<'a> Ctx<'a> {
             // direct nonce binding?
             if let ExprKind::Ident(var_name) = &arg.kind {
                 if let Some(&binding_id) = self.roles[role_idx].scope.get(var_name) {
-                    let binding = &self.bindings[binding_id];
+                    let direct_id = self.expansion_alias_root(binding_id);
+                    let binding = &self.bindings[direct_id];
                     if binding.kind == BindingKind::Nonce {
                         if let Some(nonce_id) = binding
                             .flow
