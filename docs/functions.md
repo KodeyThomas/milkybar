@@ -303,10 +303,10 @@ protocol DHMacHash
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 80: secrecy Bob.S_b  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
-  line 81: agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
-  line 82: agreement Bob accepts with Alice on {EA, EB, tag_a}  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+  line 81: agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}  UNKNOWN
+      no attack found, but the derivation search does not cover this protocol (another role `Bob` has a verify block) and the per-slot menu cannot synthesise an attacker-computed delivery: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+  line 82: agreement Bob accepts with Alice on {EA, EB, tag_a}  UNKNOWN
+      no attack found, but the derivation search does not cover this protocol (another role `Alice` has a verify block) and the per-slot menu cannot synthesise an attacker-computed delivery: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
 ```
 
 The `reveal` keyword is needed only to satisfy the static analyzer's send rule for deterministic hashes of secrets; every wire value is visible to the attacker anyway, and the tags stay unlinkable to the keys in the symbolic model because `hash`/`hash_scalar` are opaque atoms whose payloads (including `K_a`/`K_b`) are not derivable.

@@ -167,8 +167,8 @@ protocol PedersenOpening
       adversary derives Alice.r: linear combination of {r} (confirmed against concrete values)
         session 0 [open] Alice -> Bob: x (reveal)  <honest>
         session 0 [open] Alice -> Bob: r (reveal)  <honest>
-  line 30: agreement Bob accepts with Alice on {C, x, r}  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
+  line 30: agreement Bob accepts with Alice on {C, x, r}  UNKNOWN
+      no attack found, but the derivation search does not cover this protocol (the protocol declares multiple generators (2); they are not distinguished by the single-basepoint symbolic model) and the per-slot menu cannot synthesise an attacker-computed delivery: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)
 ```
 
 The agreement `HOLDS` verdict is bounded by the option-set limits: the alternative opening `(x+1, r-1)` would also satisfy `C == x*G + r*H`. The engine can change both `x` and `r` in one configuration, but scalar `Offset` only adds `+1` (there is no `-1` offset), `Identity` sends `0`, and `Chosen` picks independent fresh scalars, so `(x+1, r-1)` is never formed. Treat the agreement result as "no break found within 1 session, active network, 16 exhaustive configurations", not as a proof of binding.
