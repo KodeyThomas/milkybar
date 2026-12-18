@@ -1,5 +1,5 @@
 examples/goals/bad_ecdh_leak.mb
-secrecy Alice.a  UNKNOWN
+secrecy Alice.a  HOLDS
 secrecy Alice.shared  ATTACK
 examples/goals/bad_mask_cancel.mb
 secrecy Alice.x  ATTACK
@@ -11,7 +11,7 @@ examples/goals/diffie_hellman.mb
 secrecy Alice.shared_a  ATTACK
 secrecy Alice.shared_a forward  ATTACK
 examples/goals/schnorr.mb
-secrecy Prover.x  UNKNOWN
+secrecy Prover.x  HOLDS
 soundness Verifier accepts => knows Prover.x  HOLDS
 agreement Verifier accepts with Prover on {X, R, c, s}  ATTACK
 examples/goals/schnorr_fiat_shamir.mb

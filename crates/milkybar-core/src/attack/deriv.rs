@@ -26,6 +26,8 @@ pub(super) enum DAtom {
     /// The constants 1 and G.
     One,
     Gen,
+    /// A declared generator by name, for a constant point over several.
+    Generator(String),
     /// The value of the message being rewritten, before the attacker touched it.
     Base,
     Item(ItemPath),
@@ -50,6 +52,7 @@ impl DAtom {
         match self {
             DAtom::One => "1".into(),
             DAtom::Gen => gen_name.to_string(),
+            DAtom::Generator(g) => g.clone(),
             DAtom::Base => base.to_string(),
             DAtom::Item(p) => lookup_name(names, p),
             DAtom::Mul(a, b) => {
@@ -96,6 +99,16 @@ pub(super) struct Deriv {
 impl Deriv {
     pub(super) fn describe(&self) -> String {
         self.text.clone()
+    }
+
+    /// A constant delivery, built from literals and generators alone.
+    pub(super) fn is_constant(&self) -> bool {
+        self.terms.iter().all(|t| {
+            matches!(
+                t.atom,
+                DAtom::One | DAtom::Gen | DAtom::Generator(_) | DAtom::Const(_)
+            )
+        })
     }
 }
 
@@ -290,14 +303,15 @@ fn mul_duals(a: &Dual, b: &Dual) -> Option<Dual> {
     }
 }
 
-fn atom_dual(
+fn atom_dual<R: RngCore + CryptoRng>(
     atom: &DAtom,
     base: &Dual,
     cur_slot: usize,
     wires: &[Wire],
     longterm: &BTreeMap<String, Env>,
-    gen0: Option<usize>,
+    ctx: &Ctx<'_, R>,
 ) -> Option<Dual> {
+    let gen0 = ctx.gen0;
     match atom {
         DAtom::One => Some(Dual {
             sym: Sym::Scalar(Poly::constant(Scalar::ONE)),
@@ -310,12 +324,19 @@ fn atom_dual(
             }),
             val: Value::Point(RISTRETTO_BASEPOINT_POINT),
         }),
+        DAtom::Generator(g) => {
+            let id = *ctx.generators.get(g)?;
+            Some(Dual {
+                sym: Sym::Point(Poly::atom(id)),
+                val: ctx.atoms[id].val.clone(),
+            })
+        }
         DAtom::Base => Some(base.clone()),
         DAtom::Item(ItemPath::Wire { slot }) if *slot == cur_slot => Some(base.clone()),
         DAtom::Item(p) => resolve_path(p, wires, longterm),
         DAtom::Mul(a, b) => {
-            let x = atom_dual(a, base, cur_slot, wires, longterm, gen0)?;
-            let y = atom_dual(b, base, cur_slot, wires, longterm, gen0)?;
+            let x = atom_dual(a, base, cur_slot, wires, longterm, ctx)?;
+            let y = atom_dual(b, base, cur_slot, wires, longterm, ctx)?;
             mul_duals(&x, &y)
         }
         DAtom::Const(s) => Some(Dual {
@@ -325,7 +346,7 @@ fn atom_dual(
         DAtom::HashScalar { tag, args } => {
             let mut vals = Vec::with_capacity(args.len());
             for a in args {
-                vals.push(atom_dual(a, base, cur_slot, wires, longterm, gen0)?.val);
+                vals.push(atom_dual(a, base, cur_slot, wires, longterm, ctx)?.val);
             }
             match hash_values(true, tag, &vals) {
                 Value::Scalar(s) => Some(Dual {
@@ -350,7 +371,6 @@ pub(super) fn resolve_deriv<R: RngCore + CryptoRng>(
     longterm: &BTreeMap<String, Env>,
     ctx: &mut Ctx<'_, R>,
 ) -> Option<Dual> {
-    let gen0 = ctx.gen0;
     let acc = match d.terms.as_slice() {
         [
             DerivTerm {
@@ -360,13 +380,13 @@ pub(super) fn resolve_deriv<R: RngCore + CryptoRng>(
         ] => return Some(ctx.opaque(format!("forced#{cur_slot}"), v.clone())),
         // A whole copy needs no scaling, so it can carry Bytes as well.
         [DerivTerm { atom, coef }] if *coef == Scalar::ONE => {
-            atom_dual(atom, base, cur_slot, wires, longterm, gen0)?
+            atom_dual(atom, base, cur_slot, wires, longterm, ctx)?
         }
         terms => {
             let mut acc: Option<Dual> = None;
             for t in terms {
                 let scaled = scale_dual(
-                    &atom_dual(&t.atom, base, cur_slot, wires, longterm, gen0)?,
+                    &atom_dual(&t.atom, base, cur_slot, wires, longterm, ctx)?,
                     &t.coef,
                 )?;
                 acc = Some(match acc {

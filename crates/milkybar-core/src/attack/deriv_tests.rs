@@ -2393,14 +2393,12 @@ fn r6_b1_multi_generator_secrecy_paths_are_disabled() {
         goal secrecy Alice.key;
     }"#;
     let r = attack_report(point_src);
-    // Delivering `P' = 2*H` makes `C = key`, an attack the per-slot search
-    // never tries; the old HOLDS here was false. It must not be claimed.
-    assert!(
-        is_secrecy_gap(only(&r)),
-        "multi-generator point secrecy must not be HOLDS: {:?}",
-        only(&r)
-    );
-    assert!(!r.has_attack());
+    // Delivering `P' = 2*H` makes `C = key`: the delivery search finds it over
+    // the second generator, never as an aliased `2*G`.
+    let Verdict::Attack { derivation, .. } = only(&r) else {
+        panic!("multi-generator point secrecy is an attack: {:?}", only(&r))
+    };
+    assert_eq!(derivation, &["P' = 2*H"]);
 }
 
 /// Advisory: an aborted sender's rebinding through a local temporary must keep
