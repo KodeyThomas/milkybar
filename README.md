@@ -5,7 +5,7 @@
 Write a cryptographic protocol down; Milkybar checks it, runs it, then attacks it.
 
 ```sh
-cargo build --release --locked   # Rust 1.95+
+cargo build --release --locked   # Rust 1.88+
 target/release/milkybar check  examples/schnorr.mb        # static label / nonce analysis
 target/release/milkybar run    examples/schnorr.mb        # one session over Ristretto255 + SHA-256
 target/release/milkybar attack examples/goals/schnorr.mb  # bounded attacker search
