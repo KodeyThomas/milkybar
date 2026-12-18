@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Lower every standalone lib/lang library, every examples/lang program and every signature bundle
+# listed in lib/lang/README.md, and run its `test` blocks on the interpreter and on the VM
+# (`milkybar lower run-tests`). Exit 1 on any disagreement, lowering error or failing test.
+# --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
+# Usage: scripts/check-lower-libs.sh [--gas-report] [milkybar-binary]
+set -euo pipefail
+export LC_ALL=C
+
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+
+gas_report=0
+if [ "${1:-}" = "--gas-report" ]; then
+    gas_report=1
+    shift
+fi
+bin=${1:-${MILKYBAR_BIN:-}}
+if [ -z "$bin" ]; then
+    for candidate in target/release/milkybar target/debug/milkybar; do
+        if [ -x "$candidate" ]; then
+            bin=$candidate
+            break
+        fi
+    done
+fi
+if [ -z "$bin" ]; then
+    echo "FAIL no milkybar binary; run: cargo build --release" >&2
+    exit 1
+fi
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Signature tests need far more than the default budgets; neither run is a performance claim.
+budget=(--profile researcher --gas 1000000000000 --fuel 20000000000 --interp-mem 2147483648)
+
+# Drop top-level `test "..." { ... }` blocks; in lib/lang they close with `}` in column 0.
+strip_tests() { awk '/^test "/ { skip = 1 } !skip { print } skip && /^}$/ { skip = 0 }' "$1"; }
+
+failures=0
+check() {
+    local label=$1 file=$2 out
+    if out=$("$bin" lower run-tests "$file" "${budget[@]}" 2>&1); then
+        echo "ok $label: $(grep '^differential:' <<<"$out")"
+    else
+        echo "FAIL $label"
+        grep -vE '^(ok|profile|interpreter profile):' <<<"$out" || true
+        failures=$((failures + 1))
+    fi
+}
+
+# Bundles: `NAME:  first.mb  ...  last.mb` lines in the README's text block; the last file keeps its tests.
+bundles=$(awk '/^```text/ { on = 1; next } /^```/ { on = 0 } on && /\.mb/' lib/lang/README.md)
+tails=$(awk '{ print $NF }' <<<"$bundles")
+for lib in lib/lang/*.mb; do
+    if ! grep -qx "$(basename "$lib")" <<<"$tails"; then
+        check "$lib" "$lib"
+    fi
+done
+for example in examples/lang/*.mb; do
+    check "$example" "$example"
+done
+while read -r name files; do
+    read -ra parts <<<"$files"
+    last=$((${#parts[@]} - 1))
+    program="$work/${name%:}.mb"
+    for part in "${parts[@]:0:last}"; do
+        strip_tests "lib/lang/$part"
+    done >"$program"
+    cat "lib/lang/${parts[last]}" >>"$program"
+    check "bundle ${name%:} (${parts[*]})" "$program"
+done <<<"$bundles"
+
+if [ "$gas_report" = 1 ]; then
+    { strip_tests lib/lang/ed25519.mb; echo 'fn emul_x(k: u256) -> u256 { return emul(k, B).x; }'; } >"$work/emul.mb"
+    { strip_tests lib/lang/sha256.mb; echo 'fn digest(m: bytes) -> [u8; 32] { return sha256_final(sha256_update_bytes(sha256_init(), m)); }'; } >"$work/sha.mb"
+    scalar=0x$(printf 'f%.0s' {1..63})
+    message=0x$(printf '61%.0s' {1..64})
+    for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2"; do
+        read -ra args <<<"$run"
+        gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:4}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
+        echo "gas ${args[0]}: ${gas:?no gas reported}"
+    done
+fi
+
+if [ "$failures" -ne 0 ]; then
+    echo "$failures lowering check(s) failed"
+    exit 1
+fi
+echo "all lowering checks agree"
