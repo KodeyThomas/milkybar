@@ -24,7 +24,7 @@ fn verdict<'a>(r: &'a AttackReport, prefix: &str) -> &'a Verdict {
     &r.results
         .iter()
         .find(|g| g.goal.starts_with(prefix))
-        .unwrap_or_else(|| panic!("no goal {prefix}"))
+        .unwrap_or_else(|| panic!("{prefix}"))
         .verdict
 }
 
@@ -41,8 +41,6 @@ fn schnorr_secrecy_and_soundness_hold() {
     let r = run_example("schnorr");
     assert!(r.exhaustive);
     assert!(is_holds(verdict(&r, "secrecy")));
-    // Soundness fails closed: the rewind pair's second transcript is not
-    // accepted, so the goal is UNKNOWN rather than an unjustified HOLDS.
     assert!(!is_attack(verdict(&r, "soundness")));
     assert!(matches!(verdict(&r, "soundness"), Verdict::Unknown(_)));
 }
@@ -106,8 +104,6 @@ fn revealed_values_are_not_secret() {
 fn fiat_shamir_extractor_needs_programmed_oracle() {
     let r = run_example("schnorr_fiat_shamir");
     assert!(is_holds(verdict(&r, "secrecy")));
-    // The programmed session is not accepted by the verifier, so no second
-    // accepting transcript is established: fail closed, never HOLDS.
     assert!(!is_attack(verdict(&r, "soundness")));
     assert!(matches!(verdict(&r, "soundness"), Verdict::Unknown(_)));
 }
@@ -157,20 +153,10 @@ fn schnorr_agreement_attack_names_a_derivation() {
         panic!("expected attack")
     };
     let joined = derivation.join(", ");
-    assert!(
-        joined.contains("R' = "),
-        "the report must name how R was built: {joined}"
-    );
-    assert!(
-        derivation.iter().all(|d| d.contains("' = ")),
-        "every derivation must be of the form x' = ..: {joined}"
-    );
+    assert!(joined.contains("R' = "), "{joined}");
+    assert!(derivation.iter().all(|d| d.contains("' = ")), "{joined}");
 }
 
-/// The verifier checks `s * G == R + 5 * X` while the prover answers with
-/// `s = k + 3 * x`, so no menu option (honest, replay, fresh, offset,
-/// identity) makes it accept. The only way in is a commitment of the
-/// attacker's own making: `R' = R - 2 * X`.
 #[test]
 fn a_commitment_outside_the_menu_is_derived() {
     let src = r#"protocol Forge {
@@ -197,22 +183,11 @@ fn a_commitment_outside_the_menu_is_derived() {
         panic!("expected the derivation search to forge an acceptance")
     };
     let joined = derivation.join(", ");
-    assert!(
-        joined.contains("X"),
-        "the forgery must use the public key: {joined}"
-    );
-    assert!(
-        joined.contains("R' = R"),
-        "the forged commitment must be named: {joined}"
-    );
-    assert!(
-        trace.iter().any(|l| l.contains("DERIVED")),
-        "the trace must show the derived delivery: {trace:?}"
-    );
+    assert!(joined.contains("X"), "{joined}");
+    assert!(joined.contains("R' = R"), "{joined}");
+    assert!(trace.iter().any(|l| l.contains("DERIVED")), "{trace:?}");
 }
 
-/// Several asserts at once: the derivation has to satisfy them jointly, not
-/// one at a time.
 #[test]
 fn derivations_satisfy_several_asserts_together() {
     let src = r#"protocol TwoRounds {
@@ -242,13 +217,11 @@ fn derivations_satisfy_several_asserts_together() {
     };
     assert!(
         !derivation.is_empty() && derivation.iter().all(|d| d.contains("' = ")),
-        "one derivation must satisfy both asserts: {derivation:?}"
+        "{derivation:?}"
     );
     assert!(is_attack(verdict(&r, "agreement")));
 }
 
-/// A hash of a delivered value is outside the linear model, so the search
-/// must decline rather than guess: no attack is invented for Fiat-Shamir.
 #[test]
 fn nonlinear_acceptance_gets_no_invented_derivation() {
     let src = r#"protocol FSHash {
@@ -269,35 +242,26 @@ fn nonlinear_acceptance_gets_no_invented_derivation() {
     }"#;
     let proto = crate::parser::parse_str(src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
-    assert!(
-        !r.has_attack(),
-        "a hashed transcript must not yield a forged acceptance"
-    );
+    assert!(!r.has_attack());
     assert!(
         r.notes
             .iter()
             .any(|n| n.contains("derivation search not applied")),
-        "the report must say the derivation search did not apply: {:?}",
+        "{:?}",
         r.notes
     );
-    // Fiat-Shamir Schnorr really holds, but nothing synthesised a hashed
-    // delivery, so the menu's miss is not a HOLDS.
     match verdict(&r, "agreement") {
         Verdict::Unknown(msg) => {
             assert!(
                 msg.contains("derivation search does not cover this protocol"),
                 "{msg}"
             );
-            assert!(
-                !msg.contains("plus a best-effort"),
-                "the search did not run: {msg}"
-            );
+            assert!(!msg.contains("plus a best-effort"), "{msg}");
         }
-        other => panic!("an out-of-fragment agreement miss must be UNKNOWN: {other:?}"),
+        other => panic!("{other:?}"),
     }
 }
 
-/// A product closure that was cut short must never leave a goal at HOLDS.
 #[test]
 fn a_cut_product_closure_downgrades_holds_to_unknown() {
     let mut src = String::from(
@@ -316,15 +280,12 @@ fn a_cut_product_closure_downgrades_holds_to_unknown() {
     let proto = crate::parser::parse_str(&src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
     assert!(r.exhaustive);
-    assert!(
-        matches!(r.results[0].verdict, Verdict::Unknown(_)),
-        "a cut product closure must not report HOLDS"
-    );
+    assert!(matches!(r.results[0].verdict, Verdict::Unknown(_)));
     assert!(
         r.notes
             .iter()
             .any(|n| n.contains("product closure hit its budget")),
-        "the report must name the cap: {:?}",
+        "{:?}",
         r.notes
     );
 }
@@ -336,21 +297,25 @@ fn the_product_closure_reports_when_it_is_cut() {
         sc.push((format!("s{i}"), Poly::atom(i + 1), Scalar::ONE));
     }
     let singles = sc.len();
-    assert!(
-        !push_products(&mut sc, singles, false, &WorkBudget::unlimited()),
-        "a small closure is complete"
-    );
-    assert!(sc.len() > singles, "and it does add products");
+    assert!(!push_products(
+        &mut sc,
+        singles,
+        false,
+        &WorkBudget::unlimited()
+    ));
+    assert!(sc.len() > singles);
 
     let mut sc = vec![("1".to_string(), Poly::constant(Scalar::ONE), Scalar::ONE)];
     for i in 0..=MAX_PRODUCT_SINGLES {
         sc.push((format!("s{i}"), Poly::atom(i + 1), Scalar::ONE));
     }
     let singles = sc.len();
-    assert!(
-        push_products(&mut sc, singles, false, &WorkBudget::unlimited()),
-        "an oversized closure must say so"
-    );
+    assert!(push_products(
+        &mut sc,
+        singles,
+        false,
+        &WorkBudget::unlimited()
+    ));
 }
 
 fn report_of(src: &str) -> AttackReport {
@@ -358,7 +323,6 @@ fn report_of(src: &str) -> AttackReport {
     attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack")
 }
 
-/// `s = inv(x)` on the wire: the attacker inverts it. Formerly a false HOLDS.
 #[test]
 fn an_observed_inverse_is_inverted() {
     let r = report_of(
@@ -367,19 +331,15 @@ fn an_observed_inverse_is_inverted() {
           threat { network active; } goal secrecy A.x; }",
     );
     let Verdict::Attack { summary, .. } = verdict(&r, "secrecy A.x") else {
-        panic!("expected attack: {:?}", r.results)
+        panic!("{:?}", r.results)
     };
     assert!(
         summary.contains("confirmed against concrete values"),
         "{summary}"
     );
-    assert!(
-        summary.contains("inversion step"),
-        "the explanation must say an inversion was used: {summary}"
-    );
+    assert!(summary.contains("inversion step"), "{summary}");
 }
 
-/// `s = inv(x) + c` with `c` on the wire: `inv(x) = s - c`, then invert.
 #[test]
 fn an_inverse_behind_a_public_offset_is_inverted() {
     let r = report_of(
@@ -390,7 +350,6 @@ fn an_inverse_behind_a_public_offset_is_inverted() {
     assert!(is_attack(verdict(&r, "secrecy A.x")), "{:?}", r.results);
 }
 
-/// `s = inv(x + k)` with `k` on the wire: `x = inv(s) - k`.
 #[test]
 fn an_inverse_of_a_sum_is_inverted() {
     let r = report_of(
@@ -401,8 +360,6 @@ fn an_inverse_of_a_sum_is_inverted() {
     assert!(is_attack(verdict(&r, "secrecy A.x")), "{:?}", r.results);
 }
 
-/// `inv(x) + r` next to `x + r` gives a quadratic in `x` the span cannot
-/// see. The closure is not complete there, so the goal is UNKNOWN.
 #[test]
 fn an_underived_inverse_in_an_observed_row_is_not_holds() {
     let r = report_of(
@@ -412,9 +369,8 @@ fn an_underived_inverse_in_an_observed_row_is_not_holds() {
     );
     match verdict(&r, "secrecy A.x") {
         Verdict::Unknown(why) => assert!(why.contains("inv(..)"), "{why}"),
-        other => panic!("expected UNKNOWN: {other:?}"),
+        other => panic!("{other:?}"),
     }
-    // `inv(x) * (x * G)` is `G`: the target itself hides the identity.
     let r = report_of(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step one { A { let T = inv(x) * (x * G); } }
@@ -427,8 +383,6 @@ fn an_underived_inverse_in_an_observed_row_is_not_holds() {
     );
 }
 
-/// The verifier checks `t == inv(m)` on wire values; any `m'` with `inv(m')`
-/// forges it. The menu cannot compute `inv(m')`, so the goal is not HOLDS.
 #[test]
 fn an_inverse_tag_agreement_is_not_holds() {
     let r = report_of(
@@ -444,9 +398,6 @@ fn an_inverse_tag_agreement_is_not_holds() {
     }
 }
 
-/// Unauthenticated DH then a keyed hash tag: the attacker delivers
-/// `Ap' = z*G` and computes the tag under `z*Bp`. Both the step-assert
-/// variant and the plain one must not be HOLDS.
 #[test]
 fn a_hash_tag_under_an_unauthenticated_dh_key_is_not_holds() {
     for src in [
@@ -468,9 +419,6 @@ fn a_hash_tag_under_an_unauthenticated_dh_key_is_not_holds() {
     }
 }
 
-/// Protocols with no `inv` and no hash keep their HOLDS: the secrecy gate
-/// never fires without an `inv` atom, and a passive network's menu is the
-/// whole attacker even outside the derivation search's fragment.
 #[test]
 fn inv_free_and_passive_holds_are_unchanged() {
     let r = report_of(
@@ -491,10 +439,6 @@ fn inv_free_and_passive_holds_are_unchanged() {
     assert!(is_holds(verdict(&run_example("schnorr"), "secrecy")));
 }
 
-/// The inversion deduction and the `inv` gate only act on `inv` atoms, so no
-/// secrecy verdict of an `inv`-free corpus protocol may move. Every such
-/// verdict must equal the hand-derived ground truth, except the recorded
-/// pre-existing UNKNOWN in `replay_fs_verifier_nonce_ok.mb`.
 #[test]
 fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
     let dir = format!("{}/../../examples/corpus", env!("CARGO_MANIFEST_DIR"));
@@ -525,7 +469,7 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
                 .results
                 .iter()
                 .find(|g| g.goal == goal)
-                .unwrap_or_else(|| panic!("{file}: no goal {goal}"))
+                .unwrap_or_else(|| panic!("{file} {goal}"))
                 .verdict;
             let got = match got {
                 Verdict::Holds(_) => "HOLDS",
@@ -539,11 +483,11 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
             } else {
                 want.as_str()
             };
-            assert_eq!(got, want, "{file}: {goal}");
+            assert_eq!(got, want, "{file} {goal}");
             checked += 1;
         }
     }
-    assert!(checked > 20, "only {checked} secrecy goals checked");
+    assert!(checked > 20, "{checked}");
 }
 
 #[test]
