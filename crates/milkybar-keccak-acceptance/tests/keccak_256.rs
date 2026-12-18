@@ -1,16 +1,10 @@
-//! The reference-interpreter and compiled arms of the Keccak-256 acceptance
-//! gate, run over the pinned upstream KAT and multi-block rows.
-//!
-//! This is not a protocol check and does not produce a verdict: a pass says
-//! `lib/lang/keccak.mb` computes Keccak-256 on these inputs under the recorded
-//! profile. Interpreter fuel and compiled `vm-isa-1` gas are reported
-//! separately and are never compared.
+//! Both arms of the Keccak-256 acceptance gate, with negative controls.
 
 use milkybar_keccak_acceptance::{
     AcceptanceRun, CompiledResult, CompiledRun, DECLARED_CALL_DEPTH, DECLARED_FUEL,
     DECLARED_MEM_BYTES, HashCase, KAT_PATH, compile_library, compiled_profile, declared_options,
-    first_mismatch, head_sha, hex, load_kat, load_multi_block_keccak, run_compiled_vectors,
-    run_interpreter, run_vectors_through_tests,
+    first_mismatch, hex, load_kat, load_multi_block_keccak, run_compiled_vectors, run_interpreter,
+    run_vectors_through_tests,
 };
 use milkybar_lang::{InterpOptions, compile};
 use milkybar_vm::Profile;
@@ -158,8 +152,9 @@ fn repeated_calls_agree_and_match_the_kat() {
     }
 }
 
-#[test]
-fn tampered_digest_is_reported_as_a_failure_not_a_pass() {
+/// KAT cases at lengths 0, 1, 135, 136 and 255, and a copy with one digest
+/// bit flipped at the returned index.
+fn tampered_subset() -> (Vec<HashCase>, Vec<HashCase>, usize) {
     let cases = load_kat().expect("pinned KAT parses");
     let subset: Vec<HashCase> = [0usize, 1, 135, 136, 255]
         .iter()
@@ -174,6 +169,12 @@ fn tampered_digest_is_reported_as_a_failure_not_a_pass() {
     let flipped = 3;
     let mut tampered = subset.clone();
     tampered[flipped].digest[0] ^= 0x80;
+    (subset, tampered, flipped)
+}
+
+#[test]
+fn tampered_digest_is_reported_as_a_failure_not_a_pass() {
+    let (subset, tampered, flipped) = tampered_subset();
 
     let run = run_vectors_through_tests(&tampered, &declared_options()).expect("suite compiles");
     assert_eq!(run.cases.len(), subset.len() - 1, "good cases still pass");
@@ -242,13 +243,12 @@ fn compiled_record_line(label: &str, run: &CompiledRun, case_count: usize) -> St
         })
         .collect();
     format!(
-        "keccak-256 acceptance ({label}): {}/{} vectors, gas total {} max {} at len {}; head {}; profile {}; artifacts [{}]",
+        "keccak-256 acceptance ({label}): {}/{} vectors, gas total {} max {} at len {}; profile {}; artifacts [{}]",
         run.matched_count(),
         case_count,
         run.gas_total,
         run.gas_max,
         worst.message_len,
-        run.head_sha,
         run.profile_record,
         hashes.join("; ")
     )
@@ -261,7 +261,6 @@ fn compiled_arm_matches_every_short_msg_kat_vector() {
     let profile = compiled_profile();
     let run = run_compiled_vectors(&program, &cases, &profile).expect("compiled KAT runs");
     assert_eq!(run.profile_record, profile.record());
-    assert_eq!(run.head_sha, head_sha());
     assert_eq!(run.cases.len(), cases.len());
     assert_eq!(
         run.failure_count(),
@@ -312,20 +311,7 @@ fn compiled_arm_matches_multi_block_rows() {
 
 #[test]
 fn compiled_tampered_digest_is_reported_as_a_failure_not_a_pass() {
-    let cases = load_kat().expect("pinned KAT parses");
-    let subset: Vec<HashCase> = [0usize, 1, 135, 136, 255]
-        .iter()
-        .map(|len| {
-            cases
-                .iter()
-                .find(|c| c.message.len() == *len)
-                .cloned()
-                .expect("KAT covers every length")
-        })
-        .collect();
-    let flipped = 3;
-    let mut tampered = subset.clone();
-    tampered[flipped].digest[0] ^= 0x80;
+    let (subset, tampered, flipped) = tampered_subset();
     let program = compile_library().expect("library compiles");
     let run = run_compiled_vectors(&program, &tampered, &compiled_profile())
         .expect("compiled tamper control runs");
