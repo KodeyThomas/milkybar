@@ -1,8 +1,11 @@
 # GuardRails false positives in pinned public conformance data.
 #
-# Every value in this file is a published RFC 8032 section 7.1 test-vector
-# seed, public key or signature. They are public test data, not credentials,
-# and the HexHighEntropyString detector reports them as hard-coded secrets.
-# The suppression is file-wide, so anything else added to this JSON would not
-# be scanned; keep this file limited to RFC 8032 test-vector values.
+# Every value in these files is a published test vector: RFC 8032 section 7.1
+# seeds, public keys and signatures, and RFC 9496 appendix A ristretto255
+# encodings, invalid encodings and hash-to-group inputs and outputs. They are
+# public test data, not credentials, and the HexHighEntropyString detector
+# reports them as hard-coded secrets. The suppression is file-wide, so anything
+# else added to these JSON files would not be scanned; keep them limited to
+# their RFC's test-vector values.
 conformance/vectors/upstream/rfc8032/ed25519.json
+conformance/vectors/upstream/rfc9496/ristretto255.json
