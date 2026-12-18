@@ -569,3 +569,23 @@ fn goals_syntax_roundtrips_through_parser() {
     assert_eq!(t.leaks[0].after_step.as_ref().unwrap().name, "s");
     assert_eq!(p.goals.len(), 3);
 }
+
+/// A derivation search that stopped early (here on a product of two
+/// delivered values) is no evidence of agreement: delivering `a + 1` and
+/// `P + b*G` is accepted, so the verdict must not be HOLDS.
+#[test]
+fn stopped_derivation_search_is_not_holds() {
+    let r = run_src(
+        r#"protocol MulForge { group G = Ristretto255;
+          role Prover { secret x = random(Scalar); public X = x * G; }
+          role Verifier { knows Prover.X; }
+          step send {
+            Prover { let a = random(Scalar); let b = random(Scalar); let P = a * b * G - G; }
+            Prover -> Verifier: a; Prover -> Verifier: b; Prover -> Verifier: P;
+          }
+          verify Verifier { assert a * b * G == P + G; }
+          threat { sessions Prover = 1, Verifier = 1; network active; }
+          goal agreement Verifier accepts with Prover on { a, b, P }; }"#,
+    );
+    assert!(!is_holds(verdict(&r, "agreement")), "{:?}", r.results);
+}
