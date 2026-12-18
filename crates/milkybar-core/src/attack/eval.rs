@@ -1,12 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
-use curve25519_dalek::ristretto::RistrettoPoint;
-use curve25519_dalek::scalar::Scalar;
 use rand_core::{CryptoRng, RngCore};
 
+use super::Scalar;
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym, poly_mul_bounded};
 use crate::ast::{BinaryOp, Expr, ExprKind, Ident};
+use crate::group::{Elem, Field, Fq};
 use crate::runtime::{Value, apply_binary, hash_values};
 
 pub(super) struct Ctx<'a, R: RngCore + CryptoRng> {
@@ -45,7 +44,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     }
 
     pub(super) fn fresh_scalar(&mut self, label: String, attacker: bool) -> Dual {
-        let s = Scalar::random(self.rng);
+        let s = Fq::from(Scalar::random(self.rng));
         let id = self.new_atom(label, Value::Scalar(s), attacker);
         Dual {
             sym: Sym::Scalar(Poly::atom(id)),
@@ -94,7 +93,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     /// The generator a point value is expressed over: the only generator atom in
     /// its monomials, or the basepoint when it mixes generators or is the identity.
     /// Returns the atom id and its concrete point.
-    pub(super) fn offset_generator(&self, p: &Poly) -> (usize, RistrettoPoint) {
+    pub(super) fn offset_generator(&self, p: &Poly) -> (usize, Elem) {
         let mut seen: Option<usize> = None;
         let mut mixed = false;
         for m in p.0.keys() {
@@ -111,14 +110,14 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         let id = if mixed { self.gen0 } else { seen.or(self.gen0) };
         match id {
             Some(id) => (id, self.generator_point_of(id)),
-            None => (0, RISTRETTO_BASEPOINT_POINT),
+            None => (0, Scalar::generator().into()),
         }
     }
 
-    fn generator_point_of(&self, id: usize) -> RistrettoPoint {
+    fn generator_point_of(&self, id: usize) -> Elem {
         match self.atoms.get(id).map(|a| a.val.clone()) {
             Some(Value::Point(p)) => p,
-            _ => RISTRETTO_BASEPOINT_POINT,
+            _ => Scalar::generator().into(),
         }
     }
 
@@ -140,7 +139,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
             ExprKind::Qualified { .. } => Err(Ev::fatal("qualified reference in local scope")),
             ExprKind::Int(n) => Ok(Dual {
                 sym: Sym::Scalar(Poly::constant(Scalar::from(*n))),
-                val: Value::Scalar(Scalar::from(*n)),
+                val: Value::Scalar(Scalar::from(*n).into()),
             }),
             ExprKind::String(s) => Ok(Dual {
                 sym: Sym::Str(s.clone()),
@@ -253,7 +252,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                 }
                 let a = self.eval(env, &args[0])?;
                 match a.val {
-                    Value::Scalar(s) if s != Scalar::ZERO => {
+                    Value::Scalar(s) if !s.is_zero() => {
                         let val = Value::Scalar(s.invert());
                         let id = self.intern(true, "\0inv", vec![a.sym], val.clone());
                         Ok(Dual {
@@ -305,17 +304,17 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     /// A delivered value the derivation search is free to choose.
     pub(super) fn marker(&mut self, point: bool, slot: usize) -> (Dual, usize) {
         let s = Scalar::random(self.rng);
-        let id = self.new_atom(format!("derived#{slot}"), Value::Scalar(s), false);
+        let id = self.new_atom(format!("derived#{slot}"), Value::Scalar(s.into()), false);
         self.markers.insert(id);
         let dual = if point {
             Dual {
                 sym: Sym::Point(self.point_of_scalar(&Poly::atom(id))),
-                val: Value::Point(s * RISTRETTO_BASEPOINT_POINT),
+                val: Value::Point((Scalar::generator() * s).into()),
             }
         } else {
             Dual {
                 sym: Sym::Scalar(Poly::atom(id)),
-                val: Value::Scalar(s),
+                val: Value::Scalar(s.into()),
             }
         };
         (dual, id)
@@ -362,7 +361,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     fn intern_sym(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>) -> usize {
         let dependent = syms.iter().any(|s| self.sym_has_marker(s));
         let placeholder = if to_scalar {
-            Value::Scalar(Scalar::ZERO)
+            Value::Scalar(Scalar::ZERO.into())
         } else {
             Value::Bytes(Vec::new())
         };

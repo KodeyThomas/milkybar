@@ -9,7 +9,7 @@
 mod field;
 mod profile;
 
-pub use field::{Elem, Fq};
+pub use field::{Elem, Field, Fq};
 pub use profile::{Domain, Profile, require_legacy};
 
 /// A group in the catalog.

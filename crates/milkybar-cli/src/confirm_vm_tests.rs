@@ -76,7 +76,7 @@ fn a_wrong_secret_is_not_reproduced() {
     let Value::Scalar(s) = value else {
         panic!("a scalar secret")
     };
-    *s += *s;
+    *s = *s + *s;
     let replay = lowered.replay(&profile, &trace).to_string();
     assert!(
         replay.starts_with("NOT reproduced on vm-isa-1: role Alice, ")

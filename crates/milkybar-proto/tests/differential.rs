@@ -8,10 +8,9 @@ mod common;
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar;
 use milkybar_core::ast::Protocol;
+use milkybar_core::group::{Elem, Fq, GroupId};
 use milkybar_core::runtime::{self, Fault, Replay, RunOptions, RunReport, Value};
 use milkybar_lang::InterpOptions;
 use milkybar_proto::artifact::{self, Vm};
@@ -66,8 +65,8 @@ impl CryptoRng for Recorder {}
 
 fn encode(v: &Value) -> Vec<u8> {
     match v {
-        Value::Scalar(s) => s.as_bytes().to_vec(),
-        Value::Point(p) => p.compress().as_bytes().to_vec(),
+        Value::Scalar(s) => s.to_bytes().to_vec(),
+        Value::Point(p) => p.encode().expect("a Ristretto255 point encodes"),
         Value::Bytes(b) => b.clone(),
         Value::Bool(b) => vec![*b as u8],
         Value::Str(s) => panic!("string {s:?} on the wire"),
@@ -76,13 +75,11 @@ fn encode(v: &Value) -> Vec<u8> {
 
 fn decode(ty: Ty, b: &[u8]) -> Option<Value> {
     match ty {
-        Ty::Scalar => {
-            Option::from(Scalar::from_canonical_bytes(b.try_into().ok()?)).map(Value::Scalar)
-        }
+        Ty::Scalar => Fq::from_canonical(GroupId::Ristretto255, b).map(Value::Scalar),
         Ty::Point => CompressedRistretto::from_slice(b)
             .ok()?
             .decompress()
-            .map(Value::Point),
+            .map(|p| Value::Point(p.into())),
         Ty::Bytes => Some(Value::Bytes(b.to_vec())),
         Ty::Bool => (b[0] <= 1).then_some(Value::Bool(b[0] == 1)),
     }
@@ -91,8 +88,8 @@ fn decode(ty: Ty, b: &[u8]) -> Option<Value> {
 /// The runtime's `--tamper` corruption, applied to a wire encoding.
 fn corrupt(ty: Ty, b: &[u8]) -> Vec<u8> {
     encode(&match decode(ty, b).expect("honest wire value decodes") {
-        Value::Scalar(s) => Value::Scalar(s + Scalar::ONE),
-        Value::Point(p) => Value::Point(p + RISTRETTO_BASEPOINT_POINT),
+        Value::Scalar(s) => Value::Scalar(s + Fq::one(s.group())),
+        Value::Point(p) => Value::Point(p + Elem::generator(p.group())),
         Value::Bytes(mut b) => {
             b[0] ^= 1;
             Value::Bytes(b)
@@ -303,7 +300,7 @@ impl Case<'_> {
                 Some(_) => format!("{}.{}#0", d.role, d.var),
             };
             let value = match d.ty {
-                Ty::Scalar => Value::Scalar(Scalar::from_bytes_mod_order_wide(raw)),
+                Ty::Scalar => Value::Scalar(Fq::from_wide(GroupId::Ristretto255, raw)),
                 _ => Value::Bytes(raw[..32].to_vec()),
             };
             (label, value)

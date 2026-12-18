@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 
 use milkybar_core::attack::{AttackClaim, AttackOptions, AttackTrace, Verdict, attack};
+use milkybar_core::group::Fq;
 use milkybar_core::runtime::{OsRng, Replay, ReplayReport, Value, replay};
 
 fn replay_trace(proto: &milkybar_core::ast::Protocol, trace: &AttackTrace) -> ReplayReport {
@@ -147,7 +148,7 @@ fn a_corrupted_trace_does_not_replay() {
     assert_eq!(check(&trace, &replay_trace(&proto, &trace)), Ok(()));
     let (label, value) = trace.draws[0].clone();
     trace.draws[0].1 = match value {
-        Value::Scalar(s) => Value::Scalar(s + curve25519_dalek::scalar::Scalar::ONE),
+        Value::Scalar(s) => Value::Scalar(s + Fq::one(s.group())),
         other => other,
     };
     assert!(

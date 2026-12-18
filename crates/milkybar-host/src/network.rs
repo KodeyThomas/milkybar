@@ -91,11 +91,12 @@ fn corrupt(ty: Ty, b: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A runtime value's wire encoding (`None` for a string, which never travels).
+/// A runtime value's wire encoding (`None` for a string, which never travels, or a
+/// point the group's encoding cannot represent).
 pub fn wire_bytes(v: &Value) -> Option<Vec<u8>> {
     Some(match v {
         Value::Scalar(s) => s.to_bytes().to_vec(),
-        Value::Point(p) => p.compress().to_bytes().to_vec(),
+        Value::Point(p) => p.encode()?,
         Value::Bytes(b) => b.clone(),
         Value::Bool(b) => vec![*b as u8],
         Value::Str(_) => return None,

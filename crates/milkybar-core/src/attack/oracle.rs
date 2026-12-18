@@ -4,11 +4,11 @@
 //! verifier's assert compares it with, and the delivery is kept only when the
 //! attacker's knowledge before that slot already derives the value.
 
-use curve25519_dalek::scalar::Scalar;
 use std::mem::discriminant;
 
 use rand_core::{CryptoRng, RngCore};
 
+use super::Scalar;
 use super::Verdict;
 use super::algebra::Dual;
 use super::budget::WorkBudget;

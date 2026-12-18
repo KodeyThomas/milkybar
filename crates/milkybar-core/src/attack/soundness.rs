@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use curve25519_dalek::scalar::Scalar;
 use rand_core::{CryptoRng, RngCore};
 
+use super::Scalar;
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath, scalar_small_int};
 use super::report::{attack_trace, trace_of};
 use super::sim::{Opt, RunData, derived_terms_allowed, send_slots, simulate};

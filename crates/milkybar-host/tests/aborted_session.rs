@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use curve25519_dalek::scalar::Scalar;
 use milkybar_core::attack::{AttackClaim, AttackTrace};
+use milkybar_core::group::{Fq, GroupId};
 use milkybar_core::runtime::{Replay, Value, replay};
 use milkybar_host::{Delivery, Host, Network, SplitMix64, TraceDraws};
 use milkybar_proto::drive::Abort;
@@ -34,7 +34,7 @@ struct Forge<'a>(&'a Generated);
 impl Network for Forge<'_> {
     fn deliver(&mut self, session: usize, message: usize, sent: &[u8]) -> Delivery {
         match session == 0 && self.0.messages[message].var == "s" {
-            true => Delivery::Deliver(Scalar::from(7u64).to_bytes().to_vec()),
+            true => Delivery::Deliver(Fq::from_u64(GroupId::Ristretto255, 7).to_bytes().to_vec()),
             false => Delivery::Deliver(sent.to_vec()),
         }
     }
@@ -47,12 +47,12 @@ fn a_stopped_role_takes_no_later_draws() {
     let mut scalar = || {
         let mut wide = [0u8; 64];
         rng.fill_bytes(&mut wide);
-        Value::Scalar(Scalar::from_bytes_mod_order_wide(&wide))
+        Value::Scalar(Fq::from_wide(GroupId::Ristretto255, &wide))
     };
     // Every draw but `B.n#0`: B stops at its assert in session 0, before drawing `n`.
     let labels = ["A.x", "A.k#0", "A.t#0", "A.k#1", "B.n#1", "A.t#1"];
     let draws: Vec<(String, Value)> = labels.iter().map(|l| (l.to_string(), scalar())).collect();
-    let forged = Value::Scalar(Scalar::from(7u64));
+    let forged = Value::Scalar(Fq::from_u64(GroupId::Ristretto255, 7));
     let report = replay(
         &proto,
         &Replay {
@@ -98,7 +98,7 @@ fn a_stopped_role_takes_no_later_draws() {
         let ours = run.sessions[1].sent[*i].as_deref().unwrap();
         let expected = match &w.sent {
             Value::Scalar(s) => s.to_bytes().to_vec(),
-            Value::Point(p) => p.compress().to_bytes().to_vec(),
+            Value::Point(p) => p.encode().unwrap(),
             other => panic!("unexpected {other:?}"),
         };
         assert_eq!(ours, &expected[..], "session 1 `{}`", w.var);

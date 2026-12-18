@@ -12,10 +12,11 @@ use curve25519_dalek::{RistrettoPoint, Scalar as RScalar};
 use k256::elliptic_curve::bigint::U512;
 use k256::elliptic_curve::ops::Reduce;
 use k256::elliptic_curve::sec1::ToEncodedPoint;
-use k256::elliptic_curve::{Field, PrimeField};
+use k256::elliptic_curve::{Field as _, PrimeField};
 use k256::{ProjectivePoint, Scalar as KScalar};
 use rand_core::{CryptoRng, RngCore};
-use std::ops::{Add, Mul, Neg, Sub};
+use std::fmt::Debug;
+use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 /// An element of the scalar field Z_q of a catalog group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -239,6 +240,113 @@ impl Neg for Elem {
     }
 }
 
+/// A catalog group's scalar field as its raw library type, for hot loops that
+/// are generic over the group and monomorphised once per group: `Fq` pays its
+/// dispatch on every operation (about +7% on mul and +22% on add, #119).
+/// [`Fq`] and [`Elem`] stay the boundary types; `from_fq`, `from_elem` and
+/// `Into` convert.
+pub trait Field:
+    Copy
+    + Eq
+    + Debug
+    + Into<Fq>
+    + Add<Output = Self>
+    + Sub<Output = Self>
+    + Mul<Output = Self>
+    + Neg<Output = Self>
+    + AddAssign
+    + SubAssign
+    + MulAssign
+    + 'static
+{
+    type Point: Copy + Eq + Debug + Into<Elem> + AddAssign + Mul<Self, Output = Self::Point>;
+
+    const ZERO: Self;
+    const ONE: Self;
+
+    /// The multiplicative inverse, with `invert(0) == 0` as [`Fq::invert`].
+    fn invert(&self) -> Self;
+    fn generator() -> Self::Point;
+    fn identity() -> Self::Point;
+    /// The raw scalar; panics on a scalar of another group.
+    fn from_fq(x: Fq) -> Self;
+    /// The raw point; panics on a point of another group.
+    fn from_elem(p: Elem) -> Self::Point;
+}
+
+macro_rules! field {
+    ($variant:ident, $scalar:ty, $point:ty, $invert:expr, $generator:expr, $identity:expr) => {
+        impl From<$scalar> for Fq {
+            #[inline]
+            fn from(x: $scalar) -> Fq {
+                Fq::$variant(x)
+            }
+        }
+
+        impl From<$point> for Elem {
+            #[inline]
+            fn from(p: $point) -> Elem {
+                Elem::$variant(p)
+            }
+        }
+
+        impl Field for $scalar {
+            type Point = $point;
+
+            const ZERO: Self = <$scalar>::ZERO;
+            const ONE: Self = <$scalar>::ONE;
+
+            #[inline]
+            fn invert(&self) -> Self {
+                $invert(self)
+            }
+
+            #[inline]
+            fn generator() -> $point {
+                $generator
+            }
+
+            #[inline]
+            fn identity() -> $point {
+                $identity
+            }
+
+            #[inline]
+            fn from_fq(x: Fq) -> Self {
+                match x {
+                    Fq::$variant(a) => a,
+                    _ => mixed(),
+                }
+            }
+
+            #[inline]
+            fn from_elem(p: Elem) -> $point {
+                match p {
+                    Elem::$variant(a) => a,
+                    _ => mixed(),
+                }
+            }
+        }
+    };
+}
+
+field!(
+    Ristretto255,
+    RScalar,
+    RistrettoPoint,
+    RScalar::invert,
+    RISTRETTO_BASEPOINT_POINT,
+    RistrettoPoint::identity()
+);
+field!(
+    Secp256k1,
+    KScalar,
+    ProjectivePoint,
+    |a: &KScalar| a.invert().unwrap_or(KScalar::ZERO),
+    ProjectivePoint::GENERATOR,
+    ProjectivePoint::IDENTITY
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -418,6 +526,36 @@ mod tests {
     #[should_panic(expected = "different groups")]
     fn mixing_groups_in_scalar_mul_panics() {
         let _ = Fq::one(GroupId::Secp256k1) * Elem::generator(GroupId::Ristretto255);
+    }
+
+    /// The raw [`Field`] types compute exactly what `Fq` and `Elem` do.
+    #[test]
+    fn field_matches_fq() {
+        fn check<F: Field>(g: GroupId) {
+            let xs = Seeded(40).scalars(g, 1_000);
+            assert_eq!(F::ZERO.into(), Fq::zero(g));
+            assert_eq!(F::ONE.into(), Fq::one(g));
+            assert_eq!(F::generator().into(), Elem::generator(g));
+            assert_eq!(F::identity().into(), Elem::identity(g));
+            for (&a, &b) in xs.iter().zip(xs.iter().rev()) {
+                let (ra, rb) = (F::from_fq(a), F::from_fq(b));
+                assert_eq!((ra + rb).into(), a + b);
+                assert_eq!((ra - rb).into(), a - b);
+                assert_eq!((ra * rb).into(), a * b);
+                assert_eq!((-ra).into(), -a);
+                assert_eq!(ra.invert().into(), a.invert());
+            }
+            let p = xs[7] * Elem::generator(g);
+            assert_eq!((F::from_elem(p) * F::from_fq(xs[9])).into(), p * xs[9]);
+        }
+        check::<RScalar>(GroupId::Ristretto255);
+        check::<KScalar>(GroupId::Secp256k1);
+    }
+
+    #[test]
+    #[should_panic(expected = "different groups")]
+    fn field_refuses_another_group() {
+        let _ = RScalar::from_fq(Fq::one(GroupId::Secp256k1));
     }
 
     /// Enum dispatch against raw dalek scalars. Run with

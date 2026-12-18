@@ -1,19 +1,19 @@
 use std::collections::HashMap;
 
-use curve25519_dalek::scalar::Scalar;
-
+use super::Scalar;
 use super::algebra::{Mono, Poly};
 use super::budget::{MAX_KNOW_CELLS, WorkBudget};
+use crate::group::Field;
 
-pub(super) struct Echelon {
-    pub(super) rows: Vec<(usize, Vec<Scalar>, Vec<Scalar>)>,
+pub(super) struct Echelon<F: Field = Scalar> {
+    pub(super) rows: Vec<(usize, Vec<F>, Vec<F>)>,
     nb: usize,
     track: bool,
     budget: WorkBudget,
     pub(super) truncated: bool,
 }
 
-impl Echelon {
+impl<F: Field> Echelon<F> {
     #[cfg(test)]
     pub(super) fn new(nb: usize, track: bool) -> Self {
         Echelon {
@@ -35,7 +35,7 @@ impl Echelon {
         }
     }
 
-    pub(super) fn insert(&mut self, mut v: Vec<Scalar>, b: usize) -> Option<Vec<Scalar>> {
+    pub(super) fn insert(&mut self, mut v: Vec<F>, b: usize) -> Option<Vec<F>> {
         if self.truncated {
             return None;
         }
@@ -44,8 +44,8 @@ impl Echelon {
             return None;
         }
         let mut combo = if self.track {
-            let mut c = vec![Scalar::ZERO; self.nb];
-            c[b] = Scalar::ONE;
+            let mut c = vec![F::ZERO; self.nb];
+            c[b] = F::ONE;
             c
         } else {
             Vec::new()
@@ -57,7 +57,7 @@ impl Echelon {
         let mut budget_ok = true;
         for (pivot, rv, rc) in &self.rows {
             let f = v[*pivot];
-            if f != Scalar::ZERO {
+            if f != F::ZERO {
                 let cost = v.len().saturating_add(combo.len());
                 if !self.budget.charge(cost) {
                     budget_ok = false;
@@ -75,7 +75,7 @@ impl Echelon {
             self.truncated = true;
             return None;
         }
-        match v.iter().position(|x| *x != Scalar::ZERO) {
+        match v.iter().position(|x| *x != F::ZERO) {
             Some(p) => {
                 let norm_cost = v.len().saturating_add(combo.len()).saturating_add(1);
                 if !self.budget.charge(norm_cost) {
@@ -99,15 +99,15 @@ impl Echelon {
         }
     }
 
-    pub(super) fn solve(&self, mut t: Vec<Scalar>) -> Option<Vec<Scalar>> {
+    pub(super) fn solve(&self, mut t: Vec<F>) -> Option<Vec<F>> {
         let coef_len = if self.track { self.nb } else { 0 };
         if !self.budget.charge(self.rows.len().saturating_add(coef_len)) {
             return None;
         }
-        let mut coef = vec![Scalar::ZERO; coef_len];
+        let mut coef = vec![F::ZERO; coef_len];
         for (pivot, rv, rc) in &self.rows {
             let f = t[*pivot];
-            if f != Scalar::ZERO {
+            if f != F::ZERO {
                 if !self.budget.charge(t.len().saturating_add(coef.len())) {
                     return None;
                 }
@@ -119,22 +119,26 @@ impl Echelon {
                 }
             }
         }
-        t.iter().all(|x| *x == Scalar::ZERO).then_some(coef)
+        t.iter().all(|x| *x == F::ZERO).then_some(coef)
     }
 }
 
-pub(super) struct Space {
-    pub(super) echelon: Echelon,
+pub(super) struct Space<F: Field = Scalar> {
+    pub(super) echelon: Echelon<F>,
     pub(super) monos: HashMap<Mono, usize>,
 }
 
-impl Space {
+impl<F: Field> Space<F> {
     #[cfg(test)]
-    pub(super) fn build(polys: &[Poly], track: bool) -> Space {
+    pub(super) fn build(polys: &[Poly<F>], track: bool) -> Self {
         Space::build_bounded(polys, track, WorkBudget::unlimited()).0
     }
 
-    pub(super) fn build_bounded(polys: &[Poly], track: bool, budget: WorkBudget) -> (Space, bool) {
+    pub(super) fn build_bounded(
+        polys: &[Poly<F>],
+        track: bool,
+        budget: WorkBudget,
+    ) -> (Self, bool) {
         let empty = |truncated| {
             (
                 Space {
@@ -183,7 +187,7 @@ impl Space {
             if echelon.truncated {
                 break;
             }
-            let mut v = vec![Scalar::ZERO; monos.len()];
+            let mut v = vec![F::ZERO; monos.len()];
             for (m, c) in &p.0 {
                 v[monos[m]] = *c;
             }
@@ -193,11 +197,11 @@ impl Space {
         (Space { echelon, monos }, truncated)
     }
 
-    pub(super) fn query(&self, p: &Poly) -> Option<Vec<Scalar>> {
+    pub(super) fn query(&self, p: &Poly<F>) -> Option<Vec<F>> {
         if !self.echelon.budget.charge(self.monos.len()) {
             return None;
         }
-        let mut v = vec![Scalar::ZERO; self.monos.len()];
+        let mut v = vec![F::ZERO; self.monos.len()];
         for (m, c) in &p.0 {
             let i = self.monos.get(m)?;
             v[*i] = *c;
