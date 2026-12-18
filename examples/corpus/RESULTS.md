@@ -10,41 +10,69 @@ named for that section. Ground truth for every protocol is hand-derived (attack 
 security argument shown in the `.mb` header and summarised in
 `examples/corpus/expected-ground-truth.txt`).
 
-The R0 integrated acceptance run below is the `3f9f2cb5` baseline record (binary
-SHA-256, default budget 20000, every gate count and every UNKNOWN/out-of-model row
-with its printed reason). At that baseline R0 was not accepted: the corpus had 15
-mismatches including 3 P0 false `HOLDS`. The agreement hash-tag coverage gate added
-after it closes those three rows (engine `UNKNOWN`, ground truth unchanged), so on
-the current tree the corpus has 15 mismatches with 0 P0 false-HOLDS and 0
-false-ATTACK. The round sections after the result block are historical records at
-their stated baselines; where they describe engine behaviour before a later fix, the
-later gate section is authoritative.
+The R0 integrated acceptance run below is the `fbf78a33` record (binary SHA-256,
+default budget 20000, every gate count and every UNKNOWN/out-of-model row with
+its printed reason, and the diff against the earlier `3f9f2cb5` run). R0 is
+accepted on the bounded corpus, with advisories: at `fbf78a33` the corpus has
+15 conservative `UNKNOWN`/mismatch rows, 0 P0 false `HOLDS` and 0 false
+`ATTACK`s. That is evidence over the recorded 57-file corpus only; open
+advisories are listed in the result block (#36 held, KOD-39/40/41 backlog, ZK
+not wired into `attack`). Outside the corpus, `ProverInvHidesForgery` reported
+menu `HOLDS` with an out-of-fragment `inv` note at `fbf78a33` and reports
+`UNKNOWN` as of #60 (`9c4c3405`) under the agreement hash-tag and inverse
+coverage gate. The earlier `3f9f2cb5` baseline was
+not accepted and had 3 P0 false `HOLDS`; the agreement hash-tag coverage gate
+closed those three rows to `UNKNOWN` with ground truth unchanged. The round
+sections after the result block are historical records at their stated
+baselines; where they describe engine behaviour before a later fix, the later
+gate section is authoritative. The release test counts and gate counts in the
+result block are scoped to the `fbf78a33` acceptance run; later merged tests on
+`main` are not part of that record.
 
 Round-2 baseline: `main` at `e3cd973` (`cargo build --release --locked`, corpus branch
 changes only examples/docs, no Rust sources); default attack budget 20000. Round-1
 baseline: `80f20b6a9`.
 
-## R0 integrated acceptance run — 2026-12-17 (read-only)
+## R0 integrated acceptance run — 2026-12-17 at `fbf78a33` (read-only)
 
-This run checks the recorded corpus, goals golden set, ProVerif cross-check and
-SPEC scripts at one exact head. A green corpus would not show that no false
-`HOLDS` exists elsewhere: the searches are bounded, the corpus is a sample, and
-`UNKNOWN` is not evidence of absence. This run is not green: it has 15 corpus
-mismatches, including 3 P0 false `HOLDS`.
+R0 is accepted on the bounded corpus, with advisories. On the 57-file /
+220-expectation corpus at `fbf78a33` the run records **15 conservative
+`UNKNOWN`/mismatch rows, 0 P0 false `HOLDS`, 0 false `ATTACK`s**, and 3 of the
+15 mismatches are the former P0 rows now reporting `UNKNOWN` against unchanged
+`ATTACK` ground truth. A green corpus would not prove that no false `HOLDS`
+exists elsewhere: the searches are bounded, the corpus is a sample, and
+`UNKNOWN` is not evidence of absence. This run is not green: the corpus gate
+exits 1 on the 15 recorded mismatches.
 
-**Subject.** `origin/main` at `3f9f2cb553953b1723a27059fdef9fe3b9620030`
-(base = head; includes #30 generator identity, #42 KOD-52 fail-closed, #46
-agreement coverage gate and #48 G-8 soundness gate; #36 is held and not
-included). Detached worktree, read-only source. `rustc 1.100.1
-(20ddd0171 2026-11-25)`, `cargo 1.100.1 (3acc79c0f 2026-11-05)`, `Darwin 25.6.0
-arm64`.
+Open advisories:
+
+- #36 is held and not included.
+- KOD-39, KOD-40 and KOD-41 are backlog.
+- The ZK simulator checker in `crates/milkybar-core/src/zk.rs` is not wired
+  into `attack`; `goal zero_knowledge` remains `UNSUPPORTED`.
+
+Outside the 57-file corpus, the scenario `ProverInvHidesForgery` in
+`crates/milkybar-core/src/attack_deriv_tests.rs` reported menu `HOLDS` with an
+out-of-fragment `inv` note at `fbf78a33` (the test asserted that behaviour
+then). As of #60 (`9c4c3405`) on current `main` it reports `UNKNOWN` under the
+agreement hash-tag and inverse coverage gate, because its goal tuple holds a
+wire-computable inverse the delivery menu cannot cover, and the test asserts
+that `UNKNOWN`.
+
+**Subject.** `origin/main` at `fbf78a33bc1846d17dfd814c832c893cca75692b`
+(base = head; includes #55 agreement hash-tag coverage gate, #54 docs sync,
+#50 tier A law suites, #51 formal spec, #52 signature libraries, #53 lowering;
+#36 is held and not included). Detached worktree, read-only source. `rustc
+1.100.1 (20ddd0171 2026-11-25)`, `cargo 1.100.1 (3acc79c0f 2026-11-05)`,
+`Darwin 25.6.0 arm64`.
 
 **Build (one release build).** `CARGO_BUILD_JOBS=4` `cargo build --workspace
 --all-targets --release --locked` exited 0 in a separate target directory;
 binary `target/release/milkybar` SHA-256
-`3eacf12804cbc972c76831851ad8b6f1c66d277327bf97af5c54067d6aa094e1`. Three
-compiler warnings in `milkybar-core`. No source, expectation or `RESULTS.md`
-file was edited.
+`461713d23341c90163abf6d3dc31f01893dca045e047254653728c8543f4c169`. Three
+compiler warnings in `milkybar-core`. No source or expectation file was edited
+by the run; `git diff 3f9f2cb5..HEAD -- examples/corpus/expected-ground-truth.txt
+examples/goals/expected.txt` is empty.
 
 **Attack settings.** `scripts/check-corpus.sh` passes no `--budget`; the binary
 default is 20000 (`AttackOptions::default`). Per-fixture sessions and network
@@ -55,70 +83,94 @@ budget.
 
 | Gate | Command | Result |
 |---|---|---|
-| Release tests | `cargo test --workspace --release --locked -- --test-threads=2` | **exit 0**: 28 test binaries `ok`, 524 passed (290 core), 0 failed, 0 ignored; 34.2 s |
+| Release tests | `cargo test --workspace --release --locked -- --test-threads=2` | **exit 0**: 29 test binaries `ok`, **538 passed** (293 core), 0 failed, 0 ignored; 38.4 s |
 | Examples + golden goals | `MILKYBAR_BIN=… scripts/check-examples.sh` | **exit 0** `examples ok`; 39 files checked (`examples/*.mb`, `examples/goals/*.mb`), 9 golden protocol blocks / 14 verdict rows, including 2 expected `UNKNOWN` soundness rows; 3.9 s |
-| Differential corpus | `MILKYBAR_BIN=… scripts/check-corpus.sh` | **exit 1**: 57 files, 220 expectations; **15 mismatches** (P0 false-HOLDS **3**, false-ATTACK **0**, other 12); 38.7 s |
-| Docs truthfulness | `MILKYBAR_BIN=… scripts/check-docs.sh` | **exit 0** `docs ok`; 29 complete protocol blocks, 37 expected output blocks; 4.6 s |
-| SPEC conformance | `MILKYBAR_BIN=… design/spec-conformance.sh` | **exit 1**; 86 `ok`, **2 FAIL** out of 88 checks; 30.8 s (details below) |
-| ProVerif cross-check | `CROSSCHECK_CI=1 PROVERIF_BIN=…/proverif2.05/proverif MILKYBAR_BIN=… scripts/crosscheck.sh` | **exit 0**, `Result: PASS`, `Table vs design/crosscheck-results.md: MATCH`; ProVerif 2.05; 29.5 s |
-| Conformance floor | `scripts/check-conformance.sh` | Not run locally (one-build limit); conformance sources are unchanged since previously verified `f2396703` and the `conformance vectors and oracles` CI check on `3f9f2cb5` is `completed/success` |
+| Differential corpus | `MILKYBAR_BIN=… scripts/check-corpus.sh` | **exit 1**: 57 files, 220 expectations; **15 mismatches** (P0 false-HOLDS **0**, false-ATTACK **0**, other 15); 39.5 s |
+| Docs truthfulness | `MILKYBAR_BIN=… scripts/check-docs.sh` | **exit 0** `docs ok`; 29 complete protocol blocks, 37 expected output blocks; 4.7 s |
+| SPEC conformance | `MILKYBAR_BIN=… design/spec-conformance.sh` | **exit 0**; **90/90** checks `ok`, `ALL CONFORMANCE CHECKS PASSED`; 32.8 s |
+| ProVerif cross-check | `CROSSCHECK_CI=1 PROVERIF_BIN=…/proverif2.05/proverif MILKYBAR_BIN=… scripts/crosscheck.sh` | **exit 0**, `Result: PASS`, `Table vs design/crosscheck-results.md: MATCH`, `P0 false-HOLDS vs ground truth: 0`; ProVerif 2.05; 29.9 s |
+| Conformance floor | `CARGO_TARGET_DIR=<cached conformance target> scripts/check-conformance.sh` | **exit 0** `conformance ok`; manifest 18 files verified; 16 suites, `tier=B`, 4237 vectors / 4269 checks, 0 mismatches; 1.8 s |
 
-**Aborted rows: 0.** Every corpus `check`/`attack`/`run` command completed with
-its expected exit class; cross-check ran live (strict mode, no fallback) and
-ProVerif returned true/false for every query; no panics, missing binaries or
-timeouts. The two SPEC check failures are assertion mismatches, not aborts.
+**Aborted rows: 0.** Every corpus `check`/`attack`/`run` command finished with
+its expected exit class; strict cross-check ran live with real ProVerif answers;
+no panics, missing binaries or timeouts. The corpus exit 1 is the 15 recorded
+mismatches, not an abort.
 
-**MILK-1 report verified:** 15 mismatches / P0 3 / false-ATTACK 0. The earlier
-read-only preparation quoted 53 files / 210 expectations; the head now has 57
-files / 220 expectations. PR #48's body quoted 14 mismatches; this run measured
-15 (the extra row is `replay_fs_verifier_nonce_ok.mb` secrecy `UNKNOWN`).
+**MILK-1 reported counts verified:** 15 mismatches / 0 P0 false-HOLDS / 0
+false-ATTACK (same 15 rows as the `3f9f2cb5` run; `expected-ground-truth.txt`
+unchanged). Also verified at `fbf78a33`: the known out-of-corpus scenario
+`ProverInvHidesForgery` in `crates/milkybar-core/src/attack_deriv_tests.rs`
+reported menu `HOLDS` with an out-of-fragment `inv` note (the test asserted this
+at that head); it is not one of the 57 corpus files. As of #60 (`9c4c3405`) it
+reports `UNKNOWN` under the agreement hash-tag and inverse coverage gate.
 
-### P0 false `HOLDS` — 3 rows, block R0
+### Diff vs the `3f9f2cb5` run
 
-| Fixture | Goal | Ground truth | Engine | Owner |
-|---|---|---|---|---|
-| `commit_reveal.mb` | `agreement Bob accepts with Alice on {commitment, choice, blind}` | ATTACK | **HOLDS** | MILK-31, KOD-37 (In Progress); #36 held. ProVerif faithful `ATTACK` confirms |
-| `reflection_tag_confirmation.mb` | `agreement Bob accepts with Alice on {cB, tA}` | ATTACK | **HOLDS** | MILK-31, KOD-37; #36 held (needs hash synthesis / reflection) |
-| `key_confusion_unknown_key_share.mb` | `agreement Bob accepts with Alice on {A, B, tA}` | ATTACK | **HOLDS** | MILK-31, KOD-37; #36 held (needs attacker hash synthesis) |
+| Area | `3f9f2cb5` | `fbf78a33` | Why |
+|---|---|---|---|
+| Corpus mismatches | 15 | 15 | `expected-ground-truth.txt` unchanged |
+| P0 false `HOLDS` / false `ATTACK`s | 3 / 0 | **0 / 0** | #55 agreement hash-tag coverage gate |
+| Other mismatches | 12 | 15 | the 3 former P0 rows became `UNKNOWN` mismatches |
+| Rows changed | `commit_reveal`, `reflection_tag_confirmation`, `key_confusion_unknown_key_share` agreements were `HOLDS` (P0) | all three `UNKNOWN` with printed hash-tag coverage reasons | #55 defensive verdict boundary; ground truth ATTACK unchanged |
+| Tests | 28 targets / 524 passed (290 core) | 29 targets / 538 passed (293 core) | new #50/#51/#52/#53 tests and #55 tests |
+| `design/spec-conformance.sh` | exit 1, 86 ok + 2 FAIL | **exit 0, 90/90 ok** | #54 updated the two stale probes and added two checks |
+| Cross-check | P0 1, `Milkybar≠GT` 9, MATCH | P0 0, `Milkybar≠GT` 10, MATCH | `commit_reveal` joins Milkybar≠GT as `UNKNOWN`; doc/table updated |
+| Docs/README/RESULTS prose | stale claims ("ten known false HOLDS", aliasing, tier A+B, 44 protocols/5 P0 remain) | updated to the current tree's 0 P0 / 15 mismatches and tier B; this refresh records acceptance on the bounded corpus with advisories | #54 docs sync and this refresh |
+| Conformance floor | 4237 / 4269 / 0 (not run locally) | 4237 / 4269 / 0, exit 0 | unchanged conformance sources, cached independent target |
+| Examples / docs counts | 39 files, 9 goals / 14 rows; 29 / 37 blocks | same | unchanged |
 
-`commit_reveal` is the only P0 in the 31-file cross-check manifest; the other
-two are round-2 fixtures outside that manifest. `blinding_inv.mb` agreement is
-no longer a false `HOLDS` (it is now `UNKNOWN`, a non-P0 mismatch below).
-No other false `HOLDS` or false `ATTACK` appears in the recorded sets.
+### Remaining 15 mismatches, classified
 
-### The other 12 mismatches
+All fifteen are conservative `UNKNOWN` or analyzer-accept mismatches against
+hand ground truth; none is a false `HOLDS` or false `ATTACK`.
 
-| Fixture | Goal | Expected | Engine | Classification / printed reason |
-|---|---|---|---|---|
-| `nonce_reuse_cross_session_role.mb` | `check` | reject | accept | `MISMATCH … check: ground truth reject, engine accept`; analyzer single-run limit, owner KOD-39 backlog / MILK-31 engine |
-| see the UNKNOWN table below for the other 11 rows | | | | |
+| # | Fixture | Goal | Expected | Engine | Classification / owner |
+|---|---|---|---|---|---|
+| 1 | `commit_reveal.mb` | agreement `{commitment, choice, blind}` | ATTACK | UNKNOWN | Former P0 closed fail-closed by #55; 31-file cross-check P0 0; MILK-31 / KOD-37 (In Progress) |
+| 2 | `reflection_tag_confirmation.mb` | agreement `{cB, tA}` | ATTACK | UNKNOWN | Former P0 closed fail-closed by #55; MILK-31 / KOD-37 |
+| 3 | `key_confusion_unknown_key_share.mb` | agreement `{A, B, tA}` | ATTACK | UNKNOWN | Former P0 closed fail-closed by #55; MILK-31 / KOD-37 |
+| 4 | `blinding_inv.mb` | agreement `{M, blinded, echoed}` | ATTACK | UNKNOWN | #46 coverage gate; full attack in held #36; MILK-31 / KOD-37 |
+| 5 | `chaum_pedersen.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | #48 G-8 fail-closed rewind; MILK-31 / KOD-33 follow-up |
+| 6 | `okamoto.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same; MILK-31 / KOD-33 follow-up |
+| 7 | `or_proof.mb` | soundness `… knows Prover.x1` | ATTACK | UNKNOWN | same; hand truth ATTACK; KOD-39 backlog / MILK-31 |
+| 8 | `replay_fiat_shamir.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same; MILK-31 / KOD-33 follow-up |
+| 9 | `schnorr_fiat_shamir.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same; MILK-31 / KOD-33 follow-up |
+| 10 | `schnorr_interactive.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same; MILK-31 / KOD-33 follow-up |
+| 11 | `weak_fs_missing_message_binding.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same; MILK-31 / KOD-33 follow-up |
+| 12 | `replay_fs_verifier_nonce_ok.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same; MILK-31 / KOD-33 follow-up |
+| 13 | `replay_fs_verifier_nonce_ok.mb` | secrecy `Prover.x` | HOLDS | UNKNOWN | scalar product-closure cap; MILK-31 closure-budget follow-up (no separate KOD key) |
+| 14 | `interleaving_dual_confirmation.mb` | agreement `{c, n1, t1, n2, t2}` | ATTACK | UNKNOWN | sampled 20000 configs + derivation search declined (`hash` in verify); KOD-39 backlog / MILK-31 |
+| 15 | `nonce_reuse_cross_session_role.mb` | `check` | reject | accept | analyzer single-run limit; KOD-39 backlog (unassigned) / MILK-31 |
 
-### Every `UNKNOWN` row and its printed reason
+### Every `UNKNOWN` row with its printed reason
 
 `matches expectation` means it equals the committed `expected-ground-truth.txt`
-or `examples/goals/expected.txt`; it is still not a pass against hand ground
-truth unless stated.
+or `examples/goals/expected.txt`; it is not a pass against hand ground truth
+unless stated. Corpus rows: 19; goals rows: 2.
 
-| Fixture | Goal | Expected | Engine | Printed reason (abridged to the verdict note) | Classification / owner |
+| Fixture | Goal | Expected | Engine | Printed verdict note | Classification / owner |
 |---|---|---|---|---|---|
-| `blinding_inv.mb` | `agreement Alice accepts with Bob on {M, blinded, echoed}` | ATTACK | UNKNOWN | `no attack found, but the search does not cover this goal: echoed is a plain copy of the received wire value blinded, and delivering a captured value on a different wire is not part of the modelled menu: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)` | mismatch; KOD-37 / MILK-31; #46 merged gate, #36 held |
-| `chaum_pedersen.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; KOD-33 follow-up / MILK-31 (#48 G-8) |
-| `okamoto.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
-| `or_proof.mb` | `soundness Verifier accepts => knows Prover.x1` | ATTACK | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-39 backlog / MILK-31 (hand truth ATTACK; ProVerif gap) |
-| `replay_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
-| `schnorr_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
-| `schnorr_interactive.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
-| `weak_fs_missing_message_binding.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
-| `replay_fs_verifier_nonce_ok.mb` | `soundness Verifier accepts => knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier` | mismatch; KOD-33 follow-up / MILK-31 |
-| `replay_fs_verifier_nonce_ok.mb` | `secrecy Prover.x` | HOLDS | UNKNOWN | `no attack found, but the scalar product closure hit its budget (14 observed scalar rows, 400000 product terms, 500000 matrix cells, 100000000 work units per attack call shared across active goals)` | mismatch; MILK-31 closure-budget follow-up (no separate KOD key) |
-| `interleaving_dual_confirmation.mb` | `agreement Bob accepts with Alice on {c, n1, t1, n2, t2}` | ATTACK | UNKNOWN | `no attack found, but the search was sampled: 2 session(s), active network, 5 input strategies/slot, 20000 configuration(s) (random sample)`; separate note: derivation search not applied (`hash` in `verify`) | mismatch; KOD-39 backlog / MILK-31 |
-| `weak_fs_random_mask.mb` | `soundness Verifier accepts => knows Prover.x` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `soundness declined: the Fiat-Shamir challenge does not bind the commitment; no forger could construct a confirming transcript` | matches expectation; accepted fail-closed under KOD-33 |
-| `prod3_leak.mb` | `secrecy Alice.s` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the target is degree 6 in attacker-unknown values, and the closure forms only one round of pairwise products: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive)` | matches expectation; KOD-52 fail-closed (Done) |
-| `ratio_composite_divisor.mb` | `secrecy Alice.a` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r2 is degree 2 in attacker-unknown values, and the span is complete only for affine rows` | matches expectation; KOD-52 fail-closed (Done) |
-| `product_row_single.mb` | `secrecy Alice.a` | UNKNOWN | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r1 is degree 2 in attacker-unknown values, and the span is complete only for affine rows` | matches expectation; KOD-52 fail-closed (Done) |
-| `product_rows_unknown_factor.mb` | `secrecy Alice.a` | UNKNOWN | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r1 is degree 2 in attacker-unknown values, and the span is complete only for affine rows` | matches expectation; KOD-52 fail-closed (Done) |
-| `examples/goals/schnorr.mb` | `soundness Verifier accepts => knows Prover.x` | UNKNOWN (golden; hand truth HOLDS) | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | matches golden (`examples ok`); KOD-33 follow-up / MILK-31; cross-check marks Milkybar≠GT |
-| `examples/goals/schnorr_fiat_shamir.mb` | `soundness Verifier accepts => knows Prover.x` | UNKNOWN (golden; hand truth HOLDS) | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | matches golden; KOD-33 follow-up / MILK-31; cross-check marks Milkybar≠GT |
+| `commit_reveal.mb` | agreement `{commitment, choice, blind}` | ATTACK | UNKNOWN | `no attack found, but the search does not cover this goal: commitment is a wire-delivered commit-corpus hash over values computable from the wire; synthesising an attacker-chosen hash on that wire is not part of the modelled menu: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive)` | mismatch (former P0); #55; MILK-31 / KOD-37 |
+| `reflection_tag_confirmation.mb` | agreement `{cB, tA}` | ATTACK | UNKNOWN | `no attack found, but the search does not cover this goal: wire tags tA (Alice) and tB (Bob) share the hash label rt-confirm; without direction separation the modelled menu cannot copy a tag from one wire onto another (reflection): 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive)` | mismatch (former P0); #55; MILK-31 / KOD-37 |
+| `key_confusion_unknown_key_share.mb` | agreement `{A, B, tA}` | ATTACK | UNKNOWN | `no attack found, but the search does not cover this goal: Bob's acceptance depends on A, a public value received from Alice on the wire without knows; substituting that wire value and synthesising the matching tag is not part of the modelled menu: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)` | mismatch (former P0); #55; MILK-31 / KOD-37 |
+| `blinding_inv.mb` | agreement `{M, blinded, echoed}` | ATTACK | UNKNOWN | `no attack found, but the search does not cover this goal: echoed is a plain copy of the received wire value blinded, and delivering a captured value on a different wire is not part of the modelled menu: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)` | mismatch; #46; KOD-37 / MILK-31 |
+| `chaum_pedersen.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; #48; KOD-33 follow-up / MILK-31 |
+| `okamoto.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; #48; KOD-33 follow-up / MILK-31 |
+| `or_proof.mb` | soundness `… knows Prover.x1` | ATTACK | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; #48; KOD-39 backlog / MILK-31 |
+| `replay_fiat_shamir.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; #48; KOD-33 follow-up / MILK-31 |
+| `schnorr_fiat_shamir.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; #48; KOD-33 follow-up / MILK-31 |
+| `schnorr_interactive.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; #48; KOD-33 follow-up / MILK-31 |
+| `weak_fs_missing_message_binding.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; #48; KOD-33 follow-up / MILK-31 |
+| `replay_fs_verifier_nonce_ok.mb` | soundness `… knows Prover.x` | HOLDS | UNKNOWN | same `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | mismatch; #48; KOD-33 follow-up / MILK-31 |
+| `replay_fs_verifier_nonce_ok.mb` | secrecy `Prover.x` | HOLDS | UNKNOWN | `no attack found, but the scalar product closure hit its budget (14 observed scalar rows, 400000 product terms, 500000 matrix cells, 100000000 work units per attack call shared across active goals): 2 session(s), active network, 5 input strategies/slot, 8000 configuration(s) (exhaustive)` | mismatch; closure budget follow-up / MILK-31 |
+| `interleaving_dual_confirmation.mb` | agreement `{c, n1, t1, n2, t2}` | ATTACK | UNKNOWN | `no attack found, but the search was sampled: 2 session(s), active network, 5 input strategies/slot, 20000 configuration(s) (random sample)`; note: derivation search not applied (`hash` in `verify`) | mismatch; KOD-39 backlog / MILK-31 |
+| `weak_fs_random_mask.mb` | soundness `… knows Prover.x` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `soundness declined: the Fiat-Shamir challenge does not bind the commitment; no forger could construct a confirming transcript` | matches expectation; KOD-33 fail-closed |
+| `prod3_leak.mb` | secrecy `Alice.s` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the target is degree 6 in attacker-unknown values, and the closure forms only one round of pairwise products: 1 session(s), active network, 4 input strategies/slot, 64 configuration(s) (exhaustive)` | matches expectation; KOD-52 fail-closed (Done) |
+| `ratio_composite_divisor.mb` | secrecy `Alice.a` | UNKNOWN (expectation; hand truth ATTACK) | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r2 is degree 2 in attacker-unknown values, and the span is complete only for affine rows: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)` | matches expectation; KOD-52 fail-closed (Done) |
+| `product_row_single.mb` | secrecy `Alice.a` | UNKNOWN | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r1 is degree 2 in attacker-unknown values, and the span is complete only for affine rows: 1 session(s), active network, 4 input strategies/slot, 4 configuration(s) (exhaustive)` | matches expectation; KOD-52 fail-closed (Done) |
+| `product_rows_unknown_factor.mb` | secrecy `Alice.a` | UNKNOWN | UNKNOWN | `no attack found, but the affine closure cannot be shown complete for this goal: the observed scalar row r1 is degree 2 in attacker-unknown values, and the span is complete only for affine rows: 1 session(s), active network, 4 input strategies/slot, 16 configuration(s) (exhaustive)` | matches expectation; KOD-52 fail-closed (Done) |
+| `examples/goals/schnorr.mb` | soundness `… knows Prover.x` | UNKNOWN (golden; hand truth HOLDS) | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | matches golden; cross-check marks Milkybar≠GT; KOD-33 follow-up / MILK-31 |
+| `examples/goals/schnorr_fiat_shamir.mb` | soundness `… knows Prover.x` | UNKNOWN (golden; hand truth HOLDS) | UNKNOWN | `soundness declined: the attacker-programmed session is not accepted by Verifier, so there is no second accepting transcript` | matches golden; cross-check marks Milkybar≠GT; KOD-33 follow-up / MILK-31 |
 
 ### Out-of-model rows (expected diagnostics, not security verdicts)
 
@@ -129,54 +181,40 @@ truth unless stated.
 | `vacuous_corrupt_goal.mb` | `secrecy Prover.x` | VACUOUS | `Prover is corrupted by the threat model` |
 | `vacuous_corrupt_goal.mb` | `agreement Verifier accepts with Prover on {R, s}` | VACUOUS | `a corrupted role takes part in the goal` |
 
-These match their expectations and are not counted as passes or aborted rows.
+These match expectations, are not counted as passes, and no row aborted.
 
-### ProVerif cross-check drift
+### Cross-check and advisory scope
 
-No drift. `CROSSCHECK_CI=1` exited 0 with `Result: PASS` and `Table vs
-design/crosscheck-results.md: MATCH`; the table is already the baseline for
-`3f9f2cb5` (committed by recent engine PRs). It covers the 31-file cross-check
-manifest (75 Milkybar goals):
+`CROSSCHECK_CI=1` strict run exited 0: `P0 false-HOLDS vs ground truth: 0`,
+`ProVerif faithful/proxy rows: 69/69 agree with ground truth; 0 disagree`,
+`Modelling-gap rows: 6`, `Milkybar HOLDS vs ProVerif ATTACK on faithful/proxy
+rows: 0 (known baseline 0; new 0)`, `Table vs design/crosscheck-results.md:
+MATCH`, `Result: PASS`. Ten rows are `Milkybar≠GT` against the unchanged hand
+ground truth: `commit_reveal` and `blinding_inv` agreement, and eight soundness
+rows (`chaum_pedersen`, `okamoto`, `or_proof`, `replay_fiat_shamir`,
+`schnorr_fiat_shamir`, `schnorr_interactive`, `examples/goals/schnorr` and
+`examples/goals/schnorr_fiat_shamir`); all are recorded in the committed table
+and no false HOLDS appears in the 31-file manifest. ProVerif still confirms the
+ground-truth `ATTACK` for `commit_reveal`, which Milkybar now reports only as
+`UNKNOWN`.
 
-- ProVerif faithful/proxy rows: 69/69 agree with ground truth; 0 disagree.
-- Modelling-gap rows: 6 (not counted as ProVerif verdicts).
-- P0 false `HOLDS` in this subset: **1**, `commit_reveal.mb` agreement, confirmed
-  by faithful ProVerif `ATTACK` (known baseline; no new HOLDS-vs-ProVerif-ATTACK
-  contradiction).
-- 9 table rows are marked `Milkybar≠GT`: `blinding_inv` agreement; `chaum_pedersen`,
-  `okamoto`, `replay_fiat_shamir`, `schnorr_fiat_shamir`,
-  `schnorr_interactive` soundness; `or_proof` soundness; and `goals/schnorr`,
-  `goals/schnorr_fiat_shamir` soundness. These are the `UNKNOWN` gaps above
-  that are in the manifest. They are recorded in the committed table and do
-  not make the strict job fail.
-- Prose caveat in `design/crosscheck-results.md`: the committed table matches;
-  the earlier prose claiming no other verdict disagreed with ground truth and
-  that one false-HOLDS remained for the full corpus was reconciled in the docs
-  sync after this acceptance run.
-
-### SPEC and documentation checks at acceptance (reconciled after the run)
-
-At the `3f9f2cb5` baseline before this docs sync, `design/spec-conformance.sh`
-(88 checks) reported 86 ok and 2 FAIL on stale assertions, not engine aborts:
-`soundness holds by extraction for schnorr` still expected the pre-G-8 extractor
-claim while `examples/goals/schnorr.mb` reports soundness `UNKNOWN`
-(`soundness declined: the attacker-programmed session is not accepted by
-Verifier...`), and `every group declaration aliases the same basepoint` still
-expected the alias probe (`d = G - H`, `z = 0*G`, `assert d == z`) to PASS while
-#30 gives generators distinct identities. The prose baselines also still
-described pre-fix behaviour (ten known false `HOLDS`, default-deny `UNKNOWN`
-not on `main`, generator aliasing, `tier A+B`, 44 protocols and 5 P0 rows).
-
-This follow-up reconciles them without changing engine behaviour: the schnorr
-soundness check asserts the current `UNKNOWN` decline, the generator probe
-asserts distinct identities, `SPEC.md`, the listed docs and this corpus prose
-match current `main`, and R0 remains not accepted with the 3 P0 false `HOLDS`
-above.
+**What zero P0 on the corpus proves and does not prove.** It proves that at
+`fbf78a33`, none of the 57 recorded corpus files has an engine `HOLDS` where
+hand ground truth says `ATTACK`, and no false `ATTACK` appears; the three
+previously P0 agreement goals are now explicit `UNKNOWN` mismatches with named
+coverage gaps, not silent passes. It does **not** prove that no false `HOLDS`
+exists elsewhere. The corpus is a sample, the searches are bounded and many
+searches are sampled, and at `fbf78a33` the known advisory `ProverInvHidesForgery`
+fixture reported menu `HOLDS` for an out-of-fragment `inv` protocol (as of #60,
+`9c4c3405`, it reports `UNKNOWN`). A green record
+elsewhere would still be evidence over tested inputs only, not a proof.
 
 **Coverage statement.** This is evidence over 57 corpus files, 220 corpus
-expectations, 9 goals protocols / 14 golden rows, 75 cross-check rows and 88
-SPEC checks at `3f9f2cb5`. It is not proof that no false `HOLDS` exists anywhere
-else; bounded search and a sampled corpus cannot show absence.
+expectations, 9 goals protocols / 14 golden rows, 75 cross-check rows and 90
+SPEC checks at `fbf78a33`. It is not proof that no false `HOLDS` exists anywhere
+else; bounded search and a sampled corpus cannot show absence. At `fbf78a33`,
+`ProverInvHidesForgery` reported menu `HOLDS` outside the corpus; as of #60
+(`9c4c3405`) it reports `UNKNOWN`.
 
 Classification key used for round-2 mismatches (this round's brief):
 
@@ -204,13 +242,16 @@ false `HOLDS`: five are fixed to `ATTACK` by KOD-33 and A1 (`weak_fiat_shamir.mb
 `weak_fs_constant_challenge.mb`, `weak_fs_challenge_before_commit.mb`,
 `elgamal_exchange.mb`, `reflection_symmetric.mb`), and two report `UNKNOWN` mismatches
 (`blinding_inv.mb` agreement under the agreement coverage gate, `or_proof.mb` soundness
-under the strict two-session soundness check). **At that baseline 3 P0 false HOLDS
-remain** in the 57-file corpus, listed in the R0 result block above:
-`commit_reveal.mb` agreement, `reflection_tag_confirmation.mb` agreement and
-`key_confusion_unknown_key_share.mb` agreement (all MILK-31/KOD-37, #36 held). **On
-this tree the agreement hash-tag coverage gate below closes those three rows too: they
-report `UNKNOWN` against unchanged `ATTACK` ground truth, and the corpus summary is
-15 mismatches with 0 P0 false-HOLDS and 0 false-ATTACK.** No P0 false-HOLDS remains.
+under the strict two-session soundness check). At the `3f9f2cb5` baseline, 3 P0
+false `HOLDS` remained in the 57-file corpus: `commit_reveal.mb` agreement,
+`reflection_tag_confirmation.mb` agreement and
+`key_confusion_unknown_key_share.mb` agreement (all MILK-31/KOD-37, #36 held).
+At `fbf78a33` the agreement hash-tag coverage gate closed those three rows to
+`UNKNOWN` against unchanged `ATTACK` ground truth; they are listed in the R0
+result block above, and the corpus summary is 15 mismatches with 0 P0
+false-HOLDS and 0 false-ATTACK. That is a bounded result over the recorded
+57-file corpus, not absence of false `HOLDS` elsewhere; see the open advisories
+in the result block.
 
 Round 3 additions (fixtures `prod3_leak.mb` and `ratio_composite_divisor.mb`, found
 reviewing the default-deny design — KOD-52). Both are ground truth `ATTACK` and both
@@ -348,7 +389,7 @@ search and no trace generation. Four shapes are named:
 The ground-truth column is unchanged: those three rows stay `ATTACK` in
 `expected-ground-truth.txt` and are recorded as `MISMATCH` (engine `UNKNOWN`, ground
 truth as derived by hand), not as a change to what the protocols guarantee. They
-leave the P0 false-HOLDS class; the corpus summary on the current engine is 15
+leave the P0 false-HOLDS class; the corpus summary at `fbf78a33` is 15
 mismatches with 0 P0 false-HOLDS and 0 false-ATTACK. Supported agreement `HOLDS`
 are pinned by tests and unchanged: `commit_reveal_trusted_ok`, `dh_mac_hash`,
 `kex_static_auth_fix_ok`, `multiple_generators_distinct`, `pedersen_opening`,

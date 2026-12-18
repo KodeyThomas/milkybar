@@ -106,6 +106,8 @@ For secrecy, an attack reports how the target was derived, as a linear or group 
 
 The model cannot break SHA-256 or discrete log, interleave steps of two sessions, or search arbitrary attacker programs. Every configuration applies one option to every slot, so several wires can change together. Coverage is limited by the option set (`Honest`, same-slot `Replay`, independent fresh `Chosen`, `+1`/`+G` `Offset`, zero/identity), not by a one-wire-at-a-time restriction. The gaps are listed below.
 
+R0 is accepted on the bounded corpus, with advisories: the acceptance run at `fbf78a33` records 0 P0 false `HOLDS` and 0 false `ATTACK`s on the 57-file / 220-expectation corpus, with 15 conservative `UNKNOWN`/mismatch rows listed in `examples/corpus/RESULTS.md`. Open advisories: #36 is held, KOD-39/40/41 are backlog, and the ZK simulator checker is not wired into `attack`. Outside the corpus, `ProverInvHidesForgery` reported menu `HOLDS` at `fbf78a33` and reports `UNKNOWN` as of #60 (`9c4c3405`) under the agreement hash-tag and inverse coverage gate. This is evidence over the recorded corpus, not absence of false `HOLDS` elsewhere.
+
 ## Known limits
 
 These limits matter before you trust a result. The first five also appear in `README.md`; the rest are current code behaviours that matter in practice.

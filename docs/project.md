@@ -18,8 +18,8 @@ crates/milkybar-cli/src/main.rs the milkybar binary: lex, parse, check, run, att
 crates/milkybar-lang/          implementation-tier language: lexer, parser, checker, typed IR,
                                reference interpreter (spec: design/lang-subset.md)
 crates/milkybar-vm/            vm-isa-1 reference VM, verifier, profiles and gas (MILK-39)
-crates/milkybar-lower/         typed-IR to vm-isa-1 bytecode lowering slice
-crates/milkybar-keccak-acceptance/ Keccak-256 acceptance gate and compiled-arm contract
+crates/milkybar-lower/         typed-IR to vm-isa-1 bytecode lowering slice (entry/internal aggregates, bytes locals)
+crates/milkybar-keccak-acceptance/ Keccak-256 acceptance gate: interpreter and compiled reference-VM arms
 examples/                       tutorial protocols and bad_* analyzer examples
 examples/goals/                 protocols with threat/goal blocks and golden verdicts
 examples/corpus/                57-file differential corpus with RESULTS.md and ground truth
@@ -27,6 +27,7 @@ examples/docs/                  protocols used by this documentation site
 examples/lang/                  implementation-tier programs (Keccak-f, 256-bit modmul)
 examples/checks/                model-check example fixture (PairedEcho)
 examples/crosscheck/            ProVerif translations of corpus and goal protocols
+formal/                         formal semantic core specification (fsc-1.1.0) and rule checker
 conformance/                    standalone conformance floor: pinned vectors, reference oracles,
                                 records tier=B (own Cargo workspace and lockfile)
 experiments/compile-spike/      standalone stack/register VM and compiler measurement spike
@@ -37,9 +38,10 @@ scripts/check-conformance.sh    offline vector manifest and oracle-vs-vector che
 scripts/fetch-conformance-vectors.sh  re-fetch pinned public vector sources
 scripts/check-lang-examples.sh  type-check and run examples/lang/*.mb
 scripts/check-lang-libs.sh      library conformance run over conformance/vectors/generated/
+scripts/check-lang-signatures.py signature library vectors (ECDSA, BIP-340, Ed25519)
 scripts/gen-lang-vectors.py     generate one test per vector for the libraries
 lib/lang/                       implementation-tier libraries (Keccak sponge, secp256k1,
-                                Ed25519; costs and gaps: design/lang-library-costs.md)
+                                Ed25519, SHA-2, signatures; costs and gaps: design/lang-library-costs.md)
 scripts/crosscheck.sh           advisory ProVerif comparison
 design/*.md                     merged design documents rendered under docs/rfcs/
 design/rfcs.json                RFC metadata manifest
@@ -88,7 +90,7 @@ Use release builds. Attack tests are much slower in a debug build.
 
 `scripts/check-docs.sh` scans `docs/**/*.md`. Every `milkybar complete` fence is run through `milkybar check`; `check-fail` blocks must fail. Every `text expected command="..." exit="N"` block is run and diffed against the page after replacing 64-character hex values with `<hex>`, and the exit code must match. The script also checks that `design/rfcs.json` lists every `design/*.md` file and every listed file exists. Run it after building `target/release/milkybar`.
 
-`scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the oracle-versus-vector checks in the separate `conformance` workspace. It reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches on `main`, and its record prints `tier=B` because it checks the reference oracle, not a library; tier A is the library adapter's obligation and tier B is required for hashes and curves.
+`scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the oracle-versus-vector checks in the separate `conformance` workspace. It reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches on `main`, and its record prints `tier=B` because it checks the reference oracle, not a library; tier A is the library adapter's obligation and tier B is required for hashes and curves. `scripts/check-lang-libs.sh --tier-a` adds nine opt-in tier A law suites for the base libraries. `scripts/check-lang-signatures.py` has a bounded default run (RFC 8032 section 7.1, all 19 BIP-340 rows including all eight secret-key sign/key rows, focused subsets of the pinned Wycheproof and generated signature vectors) and an opt-in `--tier-b` that runs the full pinned public signature suites (476 Wycheproof ECDSA, 210 Wycheproof Ed25519, 19 BIP-340, 5 RFC 8032). The 752-row Wycheproof ECDH secp256k1 suite is skipped for lack of an SPKI/ECDH adapter, generated signature files remain sampled, and signature tier A obligations are not run, so tier B remains incomplete; curve public suites outside the hash/arithmetic paths are outstanding.
 
 `.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, `scripts/check-examples.sh`, `scripts/check-lang-examples.sh`, the language-library vectors in `scripts/check-lang-libs.sh` and the conformance job. A separate docs job builds the binary once, runs `npm ci` and `npm run build` in `docs/`, then runs `scripts/check-docs.sh`. `rustfmt` and `clippy` are blocking: `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` run on every pull request and fail it on any finding.
 
