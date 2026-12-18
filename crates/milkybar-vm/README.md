@@ -10,8 +10,9 @@ dependencies.
 
 ## Design: general cryptographic precompiles (`vm-isa-2`)
 
-Status: proposal for owner review (plan workstream WS11, decision D6). Nothing
-below is implemented; `vm-isa-1` and `mb-vm-gas-v1` are unchanged.
+Status: approved by the owner on 2026-12-18 (plan workstream WS11, decision
+D6; section 12 lists the decisions). Implementation follows the milestones
+in section 11.
 
 The owner decided on 2026-12-18 that the VM gets precompiles for field and
 group operations, and that they must be general: parameterised by modulus and
@@ -158,7 +159,7 @@ Memory is expanded and charged as for `MCOPY`.
   internal and never observable.
 - **Widths:** 256 is required and is the only width `lib/lang` uses. 384 and
   512 are reserved in `mode` and specified identically, but are implemented
-  only when a use case and an oracle exist (open decision 4).
+  only when a use case and an oracle exist (decision 4).
 
 Error behaviour is deterministic and never a trap: any invalid operand (a
 non-canonical element, an invalid descriptor, an off-curve point for an op
@@ -326,7 +327,7 @@ an idle reference machine. A calibration harness in the precompile test crate
 re-measures `k` and every `t`; a non-gating CI job fails if any op's gas falls
 below `k * t`, which would let a program buy wall time below the bytecode
 rate. `mb-vm-gas-v2` is frozen once published; changing a value needs schedule
-3. Repricing `MULMOD` for version 2 artifacts is open decision 6.
+3. Schedule 2 reprices `MULMOD` for version 2 artifacts (decision 6).
 
 ### 7. Verifier rules
 
@@ -349,7 +350,7 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
 
 The precompiles live in `crates/milkybar-vm/src/precompile/` (`field.rs`,
 `curve.rs`, `msm.rs`, `hash.rs`, `table.rs`), behind the opcode table. Three
-backend options, for the owner (decision 1):
+backend options were considered; the owner chose A (decision 1):
 
 - **A. In-tree, zero dependencies (recommended).** Const-generic limb arrays
   (`[u64; 4 | 6 | 8]`), CIOS Montgomery, constant-time safegcd inversion and
@@ -488,28 +489,19 @@ Each is one small PR from `main`.
    schedule frozen, then the owner decides when `--isa 2` becomes the default.
 10. **Later, by decision:** 384 and 512 bits, fast paths.
 
-### 12. Open decisions for the owner
+### 12. Decisions (2026-12-18)
 
-1. **Backend dependencies:** A (zero dependencies, recommended), B
-   (`crypto-bigint` in `milkybar-vm`) or C (dalek and k256 fast paths). And
-   whether a separate test crate may depend on k256 as an oracle.
-2. **S0 first?** Exposing the existing `MULMOD`/`ADDMOD` through a language
-   intrinsic needs no ISA change and gives 17x now, but its division is
-   variable time on the host. Do it as a stopgap, or go straight to
-   `vm-isa-2`?
-3. **Error model:** status 0 for every invalid operand (recommended,
-   attacker-supplied descriptors become ordinary rejections), or `TRAP`
-   (`UNKNOWN`) for invalid descriptors, which only a buggy program produces
-   while the catalog is closed (D11).
-4. **Widths:** 256 only for now (recommended; no workload or in-tree oracle
-   needs more), or 384/512 in M2 with new pinned vectors (for example
-   Wycheproof P-384) added to `conformance/`.
-5. **Hash ops:** in scope (M7, recommended: they are most of what remains in
-   signature bundles after S2) or left to `lib/lang`.
-6. **`MULMOD` in schedule 2:** keep 8 gas (identical to v1) or reprice for
-   version 2 artifacts to match its measured cost; version 1 artifacts are
-   unaffected either way.
-7. **Language binding:** `prims.mb` reference bodies plus `target_isa()` as
-   above, or dedicated intrinsic syntax in `milkybar-lang`.
-8. **Default ISA:** when `milkybar compile` and `lower` switch their default
-   to `--isa 2`, and whether held-out and corpus checks then run both ISAs.
+The owner approved every recommendation:
+
+1. **Backend:** A, in-tree with zero dependencies. dalek and k256 are used
+   only as oracles, in a separate test crate.
+2. **No `MULMOD` stopgap:** the roles go straight to `vm-isa-2`.
+3. **Error model:** every invalid operand gives status 0 and a zeroed
+   output; no op traps on its data.
+4. **Widths:** 256 bits only. 384 and 512 stay reserved in `mode`.
+5. **Hash ops:** in scope, at M7.
+6. **`MULMOD`:** repriced in schedule 2 only; version 1 artifacts keep 8 gas.
+7. **Language binding:** `prims.mb` reference bodies, `--isa 1|2` and
+   `target_isa()`.
+8. **Default ISA:** `--isa 2` becomes the default once the full differential
+   and constant-time suites pass.
