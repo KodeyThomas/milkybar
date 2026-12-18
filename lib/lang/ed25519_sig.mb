@@ -187,10 +187,8 @@ fn ed25519_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     s = sha512_update_bytes(s, msg);
     let h = sha512_final(s);
     let k = ed25519_mod_l_64(h);
-    let left = emul(s_val, B);
-    let ka = emul_vartime(k, pkd.p);
-    let right = eadd(rd.p, ka);
-    return epoint_eq(left, right);
+    // s * B == R + k * A, as R == s * B + k * (-A).
+    return epoint_eq(emul_double_vartime(s_val, k, eneg(pkd.p)), rd.p);
 }
 
 // ---- self-tests (run with raised --fuel/--mem; each verify is 4 emul) --------
