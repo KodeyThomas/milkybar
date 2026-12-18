@@ -1,19 +1,19 @@
-//! Property tests for the attack engine's linear algebra: `Poly`, `Echelon`,
-//! `Space` and `Know`.
-//!
-//! A false `derivable` is a false ATTACK, a false `not derivable` is a false
-//! HOLDS, so the algebra is checked from both sides: every claimed derivation is
-//! recombined with concrete field values, and every `Space` membership answer is
-//! cross-checked against an independent rank computation written here.
-//!
-//! Determinism: the engine's `OsRng` is replaced by a seeded SplitMix64, so a
-//! failure reproduces from the seed literal in the test.
-
-use super::*;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::RistrettoPoint;
 use curve25519_dalek::scalar::Scalar;
+use curve25519_dalek::traits::Identity;
+use rand_core::{CryptoRng, RngCore};
+
+use super::algebra::{Atom, Dual, Env, Ev, Mono, Poly, Sym};
+use super::budget::{MAX_KNOW_CELLS, WorkBudget};
+use super::eval::Ctx;
+use super::know::Know;
+use super::linalg::{Echelon, Space};
+use crate::ast::{Expr, ExprKind, Ident};
+use crate::runtime::{Value, hash_values};
+use crate::span::Span;
 
 // ---------------------------------------------------------------------------
 // Deterministic RNG (SplitMix64) standing in for `OsRng`

@@ -1,14 +1,27 @@
-//! Regression tests for the review of A1 (`agy-review-a1.txt`, findings B1..B13).
-//!
-//! Every test is a minimal protocol from the reviews. The rule enforced here is
-//! that the derivation search is a best-effort attack finder: it may only report
-//! an attack it replayed concretely on the target session and it never turns a
-//! goal into `HOLDS`. On an active network an agreement goal whose protocol is
-//! outside the search's fragment is `UNKNOWN`, not the menu's `HOLDS`: nothing
-//! synthesises an attacker-computed delivery there.
+use std::collections::BTreeSet;
 
-use super::*;
+use curve25519_dalek::scalar::Scalar;
 use rand_core::OsRng;
+
+use super::algebra::Poly;
+use super::attack;
+use super::budget::MAX_KNOW_CELLS;
+use super::budget::WorkBudget;
+use super::deriv::DAtom;
+use super::deriv::Deriv;
+use super::deriv::DerivTerm;
+use super::deriv::ItemPath;
+use super::fragment::in_fragment;
+use super::goals::agreement_violated_target;
+use super::know::KnowledgeSpec;
+use super::know::build_knowledge;
+use super::linalg::Space;
+use super::search::prettify;
+use super::search::solution_score;
+use super::sim::Opt;
+use super::sim::send_slots;
+use super::sim::simulate;
+use super::{AttackOptions, AttackReport, Verdict};
 
 fn report(src: &str) -> AttackReport {
     let proto = crate::parser::parse_str(src).expect("parse");
@@ -2181,7 +2194,7 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
     assert_unknown_out_of_fragment(only(&r));
     assert_no_complete_claim(&r);
 
-    let pedersen = include_str!("../../../examples/corpus/pedersen_opening.mb");
+    let pedersen = include_str!("../../../../examples/corpus/pedersen_opening.mb");
     let r = attack_report(pedersen);
     let agreement = r
         .results
@@ -2203,7 +2216,7 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
         r.notes
     );
 
-    let chaum = include_str!("../../../examples/corpus/chaum_pedersen.mb");
+    let chaum = include_str!("../../../../examples/corpus/chaum_pedersen.mb");
     let r = attack_report(chaum);
     let agreement = r
         .results
@@ -2726,17 +2739,17 @@ fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
     let cases: [(&str, &str, &str); 3] = [
         (
             "schnorr_interactive",
-            include_str!("../../../examples/corpus/schnorr_interactive.mb"),
+            include_str!("../../../../examples/corpus/schnorr_interactive.mb"),
             "sessions Prover = 1, Verifier = 1;",
         ),
         (
             "replay_fiat_shamir",
-            include_str!("../../../examples/corpus/replay_fiat_shamir.mb"),
+            include_str!("../../../../examples/corpus/replay_fiat_shamir.mb"),
             "sessions Prover = 2, Verifier = 2;",
         ),
         (
             "chaum_pedersen",
-            include_str!("../../../examples/corpus/chaum_pedersen.mb"),
+            include_str!("../../../../examples/corpus/chaum_pedersen.mb"),
             "sessions Prover = 1, Verifier = 1;",
         ),
     ];
@@ -2992,7 +3005,7 @@ fn kod33_interactive_challenge_fails_closed() {
 /// `Pass` for any shape it did not recognise and print a false HOLDS.
 #[test]
 fn kod33_wrapped_challenge_is_read_as_a_weak_challenge() {
-    let src = include_str!("../../../examples/corpus/weak_fs_wrapped_challenge.mb");
+    let src = include_str!("../../../../examples/corpus/weak_fs_wrapped_challenge.mb");
     assert!(
         is_attack(only(&attack_report(src))),
         "a challenge that never hashes R cannot reach the extractor"
@@ -3003,7 +3016,7 @@ fn kod33_wrapped_challenge_is_read_as_a_weak_challenge() {
 /// behind an alias. Resolving one binding only was not enough.
 #[test]
 fn kod33_alias_chain_does_not_hide_a_weak_challenge() {
-    let src = include_str!("../../../examples/corpus/weak_fs_alias_challenge.mb");
+    let src = include_str!("../../../../examples/corpus/weak_fs_alias_challenge.mb");
     assert!(
         is_attack(only(&attack_report(src))),
         "an alias must not turn a weak challenge into a sound one"
@@ -3014,7 +3027,7 @@ fn kod33_alias_chain_does_not_hide_a_weak_challenge() {
 /// constrains nothing; treating it as a real verification equation printed HOLDS.
 #[test]
 fn kod33_tautological_verify_is_vacuous() {
-    let src = include_str!("../../../examples/corpus/vacuous_verify_tautology.mb");
+    let src = include_str!("../../../../examples/corpus/vacuous_verify_tautology.mb");
     assert!(
         is_attack(only(&attack_report(src))),
         "a verify block that never reads the response is vacuous"
@@ -3025,7 +3038,7 @@ fn kod33_tautological_verify_is_vacuous() {
 /// and the verifier holds no trusted copy: the attacker picks the statement.
 #[test]
 fn kod33_statement_not_bound_hash_challenge_forges() {
-    let src = include_str!("../../../examples/corpus/weak_fs_statement_not_bound_random.mb");
+    let src = include_str!("../../../../examples/corpus/weak_fs_statement_not_bound_random.mb");
     assert!(
         is_attack(only(&attack_report(src))),
         "a challenge that binds no statement must not reach the extractor"
@@ -3036,7 +3049,7 @@ fn kod33_statement_not_bound_hash_challenge_forges() {
 /// attacker's control, so the extractor must not claim `HOLDS` for it.
 #[test]
 fn kod33_hash_plus_owner_random_is_not_a_challenge() {
-    let src = include_str!("../../../examples/corpus/weak_fs_random_mask.mb");
+    let src = include_str!("../../../../examples/corpus/weak_fs_random_mask.mb");
     let r = attack_report(src);
     assert!(
         !is_holds(only(&r)),
@@ -3049,7 +3062,7 @@ fn kod33_hash_plus_owner_random_is_not_a_challenge() {
 /// only literally identical sides left it as a real verification equation.
 #[test]
 fn kod33_commuted_tautology_is_vacuous() {
-    let src = include_str!("../../../examples/corpus/vacuous_verify_commuted_tautology.mb");
+    let src = include_str!("../../../../examples/corpus/vacuous_verify_commuted_tautology.mb");
     assert!(
         is_attack(only(&attack_report(src))),
         "a commuted tautology constrains nothing"
@@ -3122,7 +3135,7 @@ fn kod36_two_generator_mask_keeps_the_secret() {
 /// (`D = X + H`), but the point span carried no row for `H` and printed HOLDS.
 #[test]
 fn kod36_points_over_a_second_generator_are_derivable() {
-    let src = include_str!("../../../examples/corpus/generator_basis_sum_leak.mb");
+    let src = include_str!("../../../../examples/corpus/generator_basis_sum_leak.mb");
     assert!(
         is_attack(only(&attack_report(src))),
         "X + H is a public point, not a secret"
@@ -3133,7 +3146,7 @@ fn kod36_points_over_a_second_generator_are_derivable() {
 /// once the generators are distinct.
 #[test]
 fn kod36_generator_difference_is_public() {
-    let src = include_str!("../../../examples/corpus/generator_basis_difference_leak.mb");
+    let src = include_str!("../../../../examples/corpus/generator_basis_difference_leak.mb");
     assert!(
         is_attack(only(&attack_report(src))),
         "G - H is computable from the public declarations"
@@ -3144,7 +3157,7 @@ fn kod36_generator_difference_is_public() {
 /// over, so a two-generator DLEQ stays malleable (`R1+G`, `R2+H`, `s+1`).
 #[test]
 fn kod36_two_generator_dleq_stays_malleable() {
-    let src = include_str!("../../../examples/corpus/chaum_pedersen.mb");
+    let src = include_str!("../../../../examples/corpus/chaum_pedersen.mb");
     let r = attack_report(src);
     let agreement = r
         .results
@@ -3162,7 +3175,7 @@ fn kod36_two_generator_dleq_stays_malleable() {
 /// outside what the delivery menu covers. The gate must say `UNKNOWN`, not `HOLDS`.
 #[test]
 fn blinding_reflection_coverage_is_not_holds() {
-    let src = include_str!("../../../examples/corpus/blinding_inv.mb");
+    let src = include_str!("../../../../examples/corpus/blinding_inv.mb");
     let r = attack_report(src);
     let agreement = r
         .results
@@ -3181,7 +3194,7 @@ fn blinding_reflection_coverage_is_not_holds() {
 /// that reason instead.
 #[test]
 fn agreement_without_a_wire_copy_is_unchanged() {
-    let src = include_str!("../../../examples/corpus/dh_mac_hash.mb");
+    let src = include_str!("../../../../examples/corpus/dh_mac_hash.mb");
     let r = attack_report(src);
     for x in r.results.iter().filter(|x| x.goal.starts_with("agreement")) {
         assert_unknown_out_of_fragment(&x.verdict);
@@ -3200,15 +3213,15 @@ fn agreement_without_a_wire_copy_is_unchanged() {
 fn agreement_hash_tag_gaps_are_not_holds() {
     for (src, needle) in [
         (
-            include_str!("../../../examples/corpus/commit_reveal.mb"),
+            include_str!("../../../../examples/corpus/commit_reveal.mb"),
             "commitment",
         ),
         (
-            include_str!("../../../examples/corpus/reflection_tag_confirmation.mb"),
+            include_str!("../../../../examples/corpus/reflection_tag_confirmation.mb"),
             "rt-confirm",
         ),
         (
-            include_str!("../../../examples/corpus/key_confusion_unknown_key_share.mb"),
+            include_str!("../../../../examples/corpus/key_confusion_unknown_key_share.mb"),
             "knows",
         ),
     ] {
@@ -3234,13 +3247,13 @@ fn agreement_hash_tag_gaps_are_not_holds() {
 #[test]
 fn supported_agreement_holds_are_unchanged() {
     for src in [
-        include_str!("../../../examples/corpus/commit_reveal_trusted_ok.mb"),
-        include_str!("../../../examples/corpus/dh_mac_hash.mb"),
-        include_str!("../../../examples/corpus/kex_static_auth_fix_ok.mb"),
-        include_str!("../../../examples/corpus/multiple_generators_distinct.mb"),
-        include_str!("../../../examples/corpus/pedersen_opening.mb"),
-        include_str!("../../../examples/corpus/reflection_role_bound_fix_ok.mb"),
-        include_str!("../../../examples/corpus/replay_fs_verifier_nonce_ok.mb"),
+        include_str!("../../../../examples/corpus/commit_reveal_trusted_ok.mb"),
+        include_str!("../../../../examples/corpus/dh_mac_hash.mb"),
+        include_str!("../../../../examples/corpus/kex_static_auth_fix_ok.mb"),
+        include_str!("../../../../examples/corpus/multiple_generators_distinct.mb"),
+        include_str!("../../../../examples/corpus/pedersen_opening.mb"),
+        include_str!("../../../../examples/corpus/reflection_role_bound_fix_ok.mb"),
+        include_str!("../../../../examples/corpus/replay_fs_verifier_nonce_ok.mb"),
     ] {
         let r = attack_report(src);
         let agreements: Vec<_> = r
@@ -3505,8 +3518,8 @@ fn reflection_gate_requires_distinct_roles_and_direction_literal() {
 #[test]
 fn kod52_product_row_outside_the_fragment_is_unknown() {
     for src in [
-        include_str!("../../../examples/corpus/product_row_single.mb"),
-        include_str!("../../../examples/corpus/product_rows_unknown_factor.mb"),
+        include_str!("../../../../examples/corpus/product_row_single.mb"),
+        include_str!("../../../../examples/corpus/product_rows_unknown_factor.mb"),
     ] {
         let r = attack_report(src);
         assert!(
@@ -3521,7 +3534,7 @@ fn kod52_product_row_outside_the_fragment_is_unknown() {
 /// round of pairwise products, so the goal must be `UNKNOWN`, never `HOLDS`.
 #[test]
 fn kod52_product_target_outside_the_fragment_is_unknown() {
-    let src = include_str!("../../../examples/corpus/prod3_leak.mb");
+    let src = include_str!("../../../../examples/corpus/prod3_leak.mb");
     let r = attack_report(src);
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
@@ -3534,7 +3547,7 @@ fn kod52_product_target_outside_the_fragment_is_unknown() {
 /// closure never forms; that has to fail closed too.
 #[test]
 fn kod52_quotient_target_outside_the_fragment_is_unknown() {
-    let src = include_str!("../../../examples/corpus/ratio_composite_divisor.mb");
+    let src = include_str!("../../../../examples/corpus/ratio_composite_divisor.mb");
     let r = attack_report(src);
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
@@ -3546,7 +3559,7 @@ fn kod52_quotient_target_outside_the_fragment_is_unknown() {
 /// The gate must not fire on the affine protocols whose secrecy really does hold.
 #[test]
 fn kod52_affine_secrecy_still_holds() {
-    let src = include_str!("../../../examples/corpus/schnorr_fiat_shamir.mb");
+    let src = include_str!("../../../../examples/corpus/schnorr_fiat_shamir.mb");
     let r = attack_report(src);
     let secrecy = r
         .results
