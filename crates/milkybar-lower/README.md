@@ -293,6 +293,23 @@ under the given profile and refuses a sidecar whose `artifact_sha256` differs),
 and `run-tests` prints the per-block differential. The `milkybar lang run`
 interpreter path is unchanged.
 
+`milkybar lower ct <file.mb> --entry NAME --profile P --secret-arg NAME...
+[--arg NAME=VALUE]... [--samples N] [--seed N]` is a dynamic leak checker. It
+fixes the public arguments, runs the entry on edge-case then seeded-random
+secret values, and compares three channels through the VM observer: the
+executed `(function, pc, opcode)` sequence with every branch direction, the
+frame-memory access sequence,
+and total gas. The first divergence is reported with its source line and the
+secret values that caused it (`LEAK`, exit 1). Agreement over all samples is
+`NO LEAK OBSERVED` (exit 0); that is evidence, not a proof. A sample that traps
+or runs out of gas makes the result `UNKNOWN` (exit 3). Channels are hashed in
+1024-event blocks, so a run keeps one word per block rather than its trace. A
+divergence is located by re-running the two inputs and capturing only the first
+differing block.
+`examples/lang/modmul256_ct.mb` is the constant-time counterpart of
+`modmul256.mb`: the branchy version leaks at its `if bit == 1u256` line, and the
+masked one shows no leak.
+
 ## Missing interfaces
 
 - `ir::FuncDef` keeps the function span but not parameter spans, so an

@@ -1,0 +1,188 @@
+//! CLI checks for `milkybar lower ct`: secret-dependent branches and memory addresses are
+//! reported at their source line, constant-time code is not, and failed runs are UNKNOWN.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+const P256: &str = "0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFF";
+
+/// Runs `milkybar lower ct` from the repository root; returns (exit code, stdout + stderr).
+fn ct(args: &[&str]) -> (i32, String) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
+        .current_dir(root)
+        .args(["lower", "ct"])
+        .args(args)
+        .output()
+        .expect("run milkybar");
+    let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
+    (out.status.code().expect("exit code"), text.into_owned())
+}
+
+/// Writes `source` to a fresh temporary `.mb` file.
+fn source(name: &str, source: &str) -> PathBuf {
+    let path = std::env::temp_dir().join(format!("milkybar-ct-{}-{name}.mb", std::process::id()));
+    std::fs::write(&path, source).expect("write source");
+    path
+}
+
+fn ct_source(path: &Path, extra: &[&str]) -> (i32, String) {
+    let path = path.to_str().expect("utf-8 path");
+    let mut args = vec![
+        path,
+        "--entry",
+        "f",
+        "--profile",
+        "default",
+        "--secret-arg",
+        "s",
+    ];
+    args.extend(extra);
+    let result = ct(&args);
+    std::fs::remove_file(path).ok();
+    result
+}
+
+#[test]
+fn branchy_mulmod_leaks_at_its_secret_branch() {
+    let (code, out) = ct(&[
+        "examples/lang/modmul256.mb",
+        "--entry",
+        "mulmod",
+        "--profile",
+        "default",
+        "--secret-arg",
+        "b",
+        "--arg",
+        "a=0x05",
+        "--arg",
+        &format!("m={P256}"),
+    ]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("LEAK (control flow)"), "{out}");
+    assert!(
+        out.contains("in mulmod at line 32: if bit == 1u256 {"),
+        "{out}"
+    );
+    assert!(
+        out.contains("secret b = 0x0 (sample 0) vs 0x1 (sample 1)"),
+        "{out}"
+    );
+}
+
+#[test]
+fn constant_time_mulmod_shows_no_leak() {
+    let (code, out) = ct(&[
+        "examples/lang/modmul256_ct.mb",
+        "--entry",
+        "mulmod",
+        "--profile",
+        "default",
+        "--secret-arg",
+        "a",
+        "--secret-arg",
+        "b",
+        "--arg",
+        &format!("m={P256}"),
+        "--samples",
+        "12",
+        "--seed",
+        "42",
+    ]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("NO LEAK OBSERVED over 12 samples"), "{out}");
+    assert!(out.contains("samples: 12; seed: 0x2a"), "{out}");
+}
+
+#[test]
+fn secret_array_index_leaks_through_memory_addresses() {
+    let path = source(
+        "table",
+        "fn f(s: u64) -> u64 {\n    let t: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];\n    return t[s & 7u64];\n}\n",
+    );
+    let (code, out) = ct_source(&path, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("LEAK (memory address)"), "{out}");
+    assert!(out.contains("in f at line 3: return t[s & 7u64];"), "{out}");
+}
+
+#[test]
+fn a_trapping_sample_is_unknown_not_clean() {
+    let path = source(
+        "trap",
+        "fn f(s: u64) -> u64 {\n    let t: [u64; 2] = [1, 2];\n    return t[s - 1u64];\n}\n",
+    );
+    let (code, out) = ct_source(&path, &[]);
+    assert_eq!(code, 3, "{out}");
+    assert!(out.contains("UNKNOWN: sample 0 did not complete"), "{out}");
+}
+
+#[test]
+fn usage_errors_exit_2() {
+    let cases: [&[&str]; 4] = [
+        &[
+            "examples/lang/modmul256.mb",
+            "--entry",
+            "mulmod",
+            "--profile",
+            "default",
+        ],
+        &[
+            "examples/lang/modmul256.mb",
+            "--entry",
+            "mulmod",
+            "--profile",
+            "default",
+            "--secret-arg",
+            "z",
+        ],
+        &[
+            "examples/lang/modmul256.mb",
+            "--entry",
+            "mulmod",
+            "--profile",
+            "default",
+            "--secret-arg",
+            "b",
+            "--arg",
+            "0x05",
+        ],
+        &[
+            "examples/lang/modmul256.mb",
+            "--entry",
+            "mulmod",
+            "--profile",
+            "default",
+            "--secret-arg",
+            "b",
+            "--arg",
+            "b=0x01",
+        ],
+    ];
+    for args in cases {
+        let (code, out) = ct(args);
+        assert_eq!(code, 2, "{args:?}: {out}");
+    }
+    let (code, out) = Command::new(env!("CARGO_BIN_EXE_milkybar"))
+        .args([
+            "lower",
+            "run",
+            "x.mb",
+            "--entry",
+            "f",
+            "--profile",
+            "default",
+            "--seed",
+            "1",
+        ])
+        .output()
+        .map(|o| {
+            (
+                o.status.code(),
+                String::from_utf8_lossy(&o.stderr).into_owned(),
+            )
+        })
+        .expect("run milkybar");
+    assert_eq!(code, Some(2), "{out}");
+    assert!(out.contains("only apply to `lower ct`"), "{out}");
+}
