@@ -94,63 +94,48 @@ fn mulmod_ref(a: u256, b: u256, m: u256) -> u256 {
     return r;
 }
 
-// CIOS Montgomery multiply: a * b * 2^-256 mod m for a, b < m, n0 = -m^-1 mod 2^64.
-// Limbs live in u128 so partial products fit; unrolled because array reads copy.
+// Montgomery multiply: a * b * 2^-256 mod m for a, b < m, n0 = -m^-1 mod 2^64. Each of the
+// four rounds adds a * b[i] and q * m in one pass (q chosen so the low limb cancels) and
+// shifts down a limb. Limbs are held in u256 words: a limb is below 2^64 and a carry below
+// 2^66, so a column t[j] + a[j] * b[i] + q * m[j] + c stays below 2^130 with no masking
+// between the two products. Unrolled because array reads copy.
 fn mont_mul(a: u256, b: u256, m: u256, n0: u64) -> u256 {
-    let mask: u128 = 0xFFFFFFFFFFFFFFFFu128;
-    let a0 = (a as u128) & mask;
-    let a1 = ((a >> 64u64) as u128) & mask;
-    let a2 = ((a >> 128u64) as u128) & mask;
-    let a3 = ((a >> 192u64) as u128) & mask;
-    let m0 = (m as u128) & mask;
-    let m1 = ((m >> 64u64) as u128) & mask;
-    let m2 = ((m >> 128u64) as u128) & mask;
-    let m3 = ((m >> 192u64) as u128) & mask;
-    let n0w = n0 as u128;
-    let mut t0: u128 = 0u128;
-    let mut t1: u128 = 0u128;
-    let mut t2: u128 = 0u128;
-    let mut t3: u128 = 0u128;
-    let mut t4: u128 = 0u128;
+    let mask: u256 = 0xFFFFFFFFFFFFFFFFu256;
+    let a0 = a & mask;
+    let a1 = (a >> 64u64) & mask;
+    let a2 = (a >> 128u64) & mask;
+    let a3 = a >> 192u64;
+    let m0 = m & mask;
+    let m1 = (m >> 64u64) & mask;
+    let m2 = (m >> 128u64) & mask;
+    let m3 = m >> 192u64;
+    let n0w = n0 as u256;
+    let mut t0: u256 = 0u256;
+    let mut t1: u256 = 0u256;
+    let mut t2: u256 = 0u256;
+    let mut t3: u256 = 0u256;
+    let mut t4: u256 = 0u256;
     for i in 0..4u64 {
-        let bi = ((b >> (64u64 * i)) as u128) & mask;
-        // t += a * b[i]
-        let mut s = t0 + a0 * bi;
-        t0 = s & mask;
-        let mut c = s >> 64u64;
-        s = t1 + a1 * bi + c;
-        t1 = s & mask;
-        c = s >> 64u64;
-        s = t2 + a2 * bi + c;
-        t2 = s & mask;
-        c = s >> 64u64;
-        s = t3 + a3 * bi + c;
-        t3 = s & mask;
-        c = s >> 64u64;
-        s = t4 + c;
-        t4 = s & mask;
-        let t5 = s >> 64u64;
-        // t = (t + q * m) / 2^64 with q chosen so the low limb cancels
-        let q = (t0 * n0w) & mask;
-        s = t0 + q * m0;
-        c = s >> 64u64;
-        s = t1 + q * m1 + c;
+        let bi = (b >> (64u64 * i)) & mask;
+        let u = t0 + a0 * bi;
+        let q = ((u & mask) * n0w) & mask;
+        let mut c = (u + q * m0) >> 64u64;
+        let mut s = t1 + a1 * bi + q * m1 + c;
         t0 = s & mask;
         c = s >> 64u64;
-        s = t2 + q * m2 + c;
+        s = t2 + a2 * bi + q * m2 + c;
         t1 = s & mask;
         c = s >> 64u64;
-        s = t3 + q * m3 + c;
+        s = t3 + a3 * bi + q * m3 + c;
         t2 = s & mask;
         c = s >> 64u64;
         s = t4 + c;
         t3 = s & mask;
-        c = s >> 64u64;
-        t4 = t5 + c;
+        t4 = s >> 64u64;
     }
     // t4:r < 2m; subtract m unless t4 == 0 and r < m.
-    let r = (t0 as u256) | ((t1 as u256) << 64u64) | ((t2 as u256) << 128u64) | ((t3 as u256) << 192u64);
-    return r - (m & ~(borrow_mask(r, m) & ((t4 as u256) - 1u256)));
+    let r = t0 | (t1 << 64u64) | (t2 << 128u64) | (t3 << 192u64);
+    return r - (m & ~(borrow_mask(r, m) & (t4 - 1u256)));
 }
 
 // (a * b) mod m through two Montgomery multiplications: mont(mont(a, b), R^2)
@@ -170,8 +155,15 @@ fn mulmod(a: u256, b: u256, m: u256) -> u256 {
     return mulmod_ref(a, b, m);
 }
 
-// a^e mod m, square-and-multiply from the low bit.
+// a^e mod m, square-and-multiply from the low bit. For m = P or N it stays in the
+// Montgomery domain: one Montgomery multiplication per step, converting only at the ends.
 fn powmod(a: u256, e: u256, m: u256) -> u256 {
+    if m == P {
+        return mont_pow(a, e, P, P_N0, P_R2);
+    }
+    if m == N {
+        return mont_pow(a, e, N, N_N0, N_R2);
+    }
     let mut r: u256 = 1u256;
     let mut x = a % m;
     for i in 0..256u64 {
@@ -181,6 +173,18 @@ fn powmod(a: u256, e: u256, m: u256) -> u256 {
         x = mulmod(x, x, m);
     }
     return r;
+}
+
+fn mont_pow(a: u256, e: u256, m: u256, n0: u64, r2: u256) -> u256 {
+    let mut r = mont_mul(1u256, r2, m, n0);
+    let mut x = mont_mul(a % m, r2, m, n0);
+    for i in 0..256u64 {
+        if ((e >> i) & 1u256) == 1u256 {
+            r = mont_mul(r, x, m, n0);
+        }
+        x = mont_mul(x, x, m, n0);
+    }
+    return mont_mul(r, 1u256, m, n0);
 }
 
 // ---- field F_p: unchecked helpers on reduced operands ------------------------
@@ -198,7 +202,64 @@ fn fe_mul(a: u256, b: u256) -> u256 {
 }
 
 fn fe_inv(a: u256) -> u256 {
-    return powmod(a, P - 2u256, P);
+    let z = fm_in(a);
+    let c = fm_pow223(z);
+    let mut t = fm_mul(fm_sqr_n(c.x223, 23u64), c.x22);
+    t = fm_mul(fm_sqr_n(t, 5u64), z);
+    t = fm_mul(fm_sqr_n(t, 3u64), c.x2);
+    return fm_out(fm_mul(fm_sqr_n(t, 2u64), z));
+}
+
+// a^((p + 1) / 4), a square root of a when one exists.
+fn fe_pow_sqrt(a: u256) -> u256 {
+    let c = fm_pow223(fm_in(a));
+    let t = fm_mul(fm_sqr_n(c.x223, 23u64), c.x22);
+    return fm_out(fm_sqr_n(fm_mul(fm_sqr_n(t, 6u64), c.x2), 2u64));
+}
+
+// Montgomery-domain helpers for the fixed addition chains below: values are x * 2^256 mod P,
+// so a product costs one Montgomery multiplication instead of the two of `fe_mul`.
+fn fm_in(a: u256) -> u256 {
+    return mont_mul(a % P, P_R2, P, P_N0);
+}
+
+fn fm_out(a: u256) -> u256 {
+    return mont_mul(a, 1u256, P, P_N0);
+}
+
+fn fm_mul(a: u256, b: u256) -> u256 {
+    return mont_mul(a, b, P, P_N0);
+}
+
+// x^(2^n): n squarings.
+fn fm_sqr_n(x: u256, n: u64) -> u256 {
+    let mut r = x;
+    for i in 0..n {
+        r = fm_mul(r, r);
+    }
+    return r;
+}
+
+struct Pow223 {
+    x2: u256,
+    x22: u256,
+    x223: u256,
+}
+
+// x^(2^k - 1) for k = 2, 22 and 223, x in the Montgomery domain: the libsecp256k1 addition
+// chain, 222 squarings and 11 multiplications. Fixed, so constant-time in x.
+fn fm_pow223(x: u256) -> Pow223 {
+    let x2 = fm_mul(fm_mul(x, x), x);
+    let x3 = fm_mul(fm_mul(x2, x2), x);
+    let x6 = fm_mul(fm_sqr_n(x3, 3u64), x3);
+    let x9 = fm_mul(fm_sqr_n(x6, 3u64), x3);
+    let x11 = fm_mul(fm_sqr_n(x9, 2u64), x2);
+    let x22 = fm_mul(fm_sqr_n(x11, 11u64), x11);
+    let x44 = fm_mul(fm_sqr_n(x22, 22u64), x22);
+    let x88 = fm_mul(fm_sqr_n(x44, 44u64), x44);
+    let x176 = fm_mul(fm_sqr_n(x88, 88u64), x88);
+    let x220 = fm_mul(fm_sqr_n(x176, 44u64), x44);
+    return Pow223 { x2: x2, x22: x22, x223: fm_mul(fm_sqr_n(x220, 3u64), x3) };
 }
 
 // ---- field F_p: checked API ---------------------------------------------------
@@ -266,7 +327,7 @@ fn fsqrt(a: u256) -> FRes {
     if a >= P {
         return fres_bad();
     }
-    let r = powmod(a, (P + 1u256) / 4u256, P);
+    let r = fe_pow_sqrt(a);
     if fe_mul(r, r) != a {
         return fres_bad();
     }
@@ -540,7 +601,7 @@ fn pmul_vartime(k: u256, p: Point) -> Point {
     return pmul_double_vartime(0u256, k, p);
 }
 
-// Affine form; infinity has Z = 0, whose "inverse" powmod returns as 0: x = y = 0, as in INF.
+// Affine form; infinity has Z = 0, whose "inverse" `fe_inv` returns as 0: x = y = 0, as in INF.
 fn pto_affine(r: PPoint) -> Point {
     let zi = fe_inv(r.z);
     return Point { x: fe_mul(r.x, zi), y: fe_mul(r.y, zi), inf: r.z == 0u256 };
@@ -651,6 +712,7 @@ fn enc_put32(e: Enc, off: u64, v: u256) -> Enc {
 
 fn encode(p: Point, compressed: bool) -> Enc {
     let mut e = Enc { len: 1u64, b: [0u8; 65] };
+    // Branches on a secret point only when it is infinity, which every protocol rejects.
     if p.inf {
         return e;
     }

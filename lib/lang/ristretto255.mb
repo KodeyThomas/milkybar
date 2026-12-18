@@ -47,7 +47,7 @@ fn rist_abs(x: u256) -> u256 {
 fn rist_sqrt_ratio_mask(u: u256, v: u256) -> RistSqrt {
     let v3 = fe_mul(fe_mul(v, v), v);
     let v7 = fe_mul(fe_mul(v3, v3), v);
-    let r = fe_mul(fe_mul(u, v3), powmod(fe_mul(u, v7), (P - 5u256) / 8u256, P));
+    let r = fe_mul(fe_mul(u, v3), fe_pow_p58(fe_mul(u, v7)));
     let check = fe_mul(v, fe_mul(r, r));
     let mu = fe_sub(0u256, u);
     let flipped = ct_eq_mask(check, mu);

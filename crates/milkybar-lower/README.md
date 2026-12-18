@@ -291,9 +291,9 @@ interpreter remains the semantic oracle, not a gas oracle.
 Measured under `vm-isa-1` and `mb-vm-gas-v1` with no precompiles
 (`scripts/check-lower-libs.sh --gas-report`): one Ed25519 scalar
 multiplication `emul(k, B)` by the base point's fixed-base table costs
-5,890,787 gas for every scalar (constant-time; `emul(k, P)` for another point
-takes the generic window, about 33M), and SHA-256 of a 64-byte message costs
-522,204 gas. A full Ed25519 key, sign and verify test costs about 272M gas.
+3,665,123 gas for every scalar (constant-time; `emul(k, P)` for another point
+takes the generic window, about 19M), and SHA-256 of a 64-byte message costs
+522,204 gas. A full Ed25519 key, sign and verify test costs about 121M gas.
 
 ## Library coverage
 
