@@ -54,6 +54,10 @@ pub(super) const MAX_PRODUCT_TERMS: usize = 400_000;
 pub(super) const MAX_KNOW_CELLS: usize = 500_000;
 pub(super) const MAX_ATTACK_WORK: usize = 100_000_000;
 pub(super) const MAX_SECRECY_EXTRA: usize = 512;
+/// Quotient rows `a / b` of observed scalar rows the closure adds per goal, and
+/// the reduction steps each exact division may take.
+pub(super) const MAX_QUOTIENT_ROWS: usize = 16;
+pub(super) const MAX_QUOTIENT_STEPS: usize = 64;
 
 pub(super) const MAX_DERIV_BASIS: usize = 128;
 pub(super) const MAX_DERIV_VARS: usize = 512;

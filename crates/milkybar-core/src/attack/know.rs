@@ -7,7 +7,10 @@ use curve25519_dalek::traits::Identity;
 use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Atom, Dual, Mono, Poly, Sym};
-use super::budget::{MAX_KNOW_CELLS, MAX_PRODUCT_SINGLES, MAX_PRODUCT_TERMS, WorkBudget};
+use super::budget::{
+    MAX_KNOW_CELLS, MAX_PRODUCT_SINGLES, MAX_PRODUCT_TERMS, MAX_QUOTIENT_ROWS, MAX_QUOTIENT_STEPS,
+    WorkBudget,
+};
 use super::linalg::Space;
 use super::sim::RunData;
 use crate::runtime::Value;
@@ -47,6 +50,8 @@ pub(super) struct Know<'a> {
     /// `inv` atoms whose argument has already been added as a scalar row because
     /// the atom's value became derivable (`p = 1 / inv(p)`).
     inverted: BTreeSet<usize>,
+    /// Quotient rows added by `divide_rows`.
+    quotients: usize,
 }
 
 /// Name prefix of a scalar row recovered by inverting a derivable `inv` value,
@@ -136,6 +141,7 @@ impl<'a> Know<'a> {
             generators: Vec::new(),
             budget,
             inverted: BTreeSet::new(),
+            quotients: 0,
         }
     }
 
@@ -397,7 +403,7 @@ impl<'a> Know<'a> {
                     changed = true;
                 }
             }
-            if self.invert_known_inv_atoms() {
+            if self.invert_known_inv_atoms() || self.divide_rows() {
                 changed = true;
             }
             if !changed {
@@ -452,6 +458,54 @@ impl<'a> Know<'a> {
             };
             self.scalars.push((name, arg.clone(), v.invert()));
             added = true;
+        }
+        added
+    }
+
+    /// The quotient deduction: the attacker can divide one observed scalar by
+    /// another with a nonzero value, but the span only forms sums and products.
+    /// When the divisor's polynomial divides the dividend's exactly (`x^3 / x^2`,
+    /// `a*(b + c) / (b + c)`), the quotient is a polynomial row with value
+    /// `va / vb`. At most `MAX_QUOTIENT_ROWS` rows are added; a refused budget
+    /// charge marks the closure truncated. Adding rows only grows the attacker,
+    /// and every derivation is still confirmed on concrete values.
+    fn divide_rows(&mut self) -> bool {
+        let rows: Vec<(String, Poly, Scalar)> = self
+            .scalars
+            .iter()
+            .map(|(n, p, v)| (n.clone(), self.reduce(p), *v))
+            .collect();
+        let mut added = false;
+        for (na, a, va) in &rows {
+            for (nb, b, vb) in &rows {
+                if self.quotients >= MAX_QUOTIENT_ROWS {
+                    return added;
+                }
+                if *vb == Scalar::ZERO || b.degree() == 0 || a.degree() <= b.degree() {
+                    continue;
+                }
+                if !self
+                    .budget
+                    .charge(a.0.len() * b.0.len() * MAX_QUOTIENT_STEPS)
+                {
+                    self.truncated = true;
+                    return added;
+                }
+                let Some(q) = a.exact_div(b, MAX_QUOTIENT_STEPS) else {
+                    continue;
+                };
+                if rows
+                    .iter()
+                    .chain(&self.scalars)
+                    .any(|x| self.reduce(&x.1) == q)
+                {
+                    continue;
+                }
+                self.scalars
+                    .push((format!("({na})/({nb})"), q, va * vb.invert()));
+                self.quotients += 1;
+                added = true;
+            }
         }
         added
     }
