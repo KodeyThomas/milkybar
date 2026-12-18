@@ -34,6 +34,8 @@ pub const G_F_ADD: u64 = 8;
 /// `F_MUL`, `F_SQR` at 256 bits: `ceil(1.5 * 0.32 gas/ns * 80 ns)`, most of
 /// it computing `2^512 mod m` for an arbitrary modulus.
 pub const G_F_MUL: u64 = 39;
+/// `F_INV`, `F_POW` at 256 bits: `F_POW` measured 5.9 µs; `F_INV` is faster.
+pub const G_F_EXP: u64 = 2_900;
 
 /// `C_mem(w) = 3*w + floor(w*w/512)`.
 pub fn c_mem(words: u64) -> u64 {

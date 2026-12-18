@@ -5,7 +5,7 @@
 
 mod field;
 
-use crate::gas::{G_F_ADD, G_F_MUL};
+use crate::gas::{G_F_ADD, G_F_EXP, G_F_MUL};
 use crate::opcode::Info;
 use crate::u256::U256;
 use field::Field;
@@ -15,6 +15,8 @@ pub const F_SUB: u8 = 0x02;
 pub const F_NEG: u8 = 0x03;
 pub const F_MUL: u8 = 0x04;
 pub const F_SQR: u8 = 0x05;
+pub const F_INV: u8 = 0x06;
+pub const F_POW: u8 = 0x07;
 
 /// `mode` for a field op at 256 bits: width 0, shape 0.
 pub const FIELD_256: u8 = 0;
@@ -29,6 +31,8 @@ fn spec(op: u8, mode: u8) -> Option<(usize, u64)> {
         (F_NEG, FIELD_256) => Some((2, G_F_ADD)),
         (F_MUL, FIELD_256) => Some((3, G_F_MUL)),
         (F_SQR, FIELD_256) => Some((2, G_F_MUL)),
+        (F_INV, FIELD_256) => Some((2, G_F_EXP)),
+        (F_POW, FIELD_256) => Some((3, G_F_EXP)),
         _ => None,
     }
 }
@@ -55,7 +59,11 @@ pub fn run(op: u8, words: &[U256]) -> (U256, bool) {
     let Some(f) = Field::new(m) else {
         return (U256::ZERO, false);
     };
-    let ok = xs.iter().fold(u64::MAX, |ok, x| ok & f.canonical(x.0));
+    // Every input is an element except `F_POW`'s exponent, which is any word.
+    let elements = if op == F_POW { &xs[..1] } else { xs };
+    let mut ok = elements
+        .iter()
+        .fold(u64::MAX, |ok, x| ok & f.canonical(x.0));
     let (a, b) = (xs[0].0, xs.get(1).map_or([0; 4], |x| x.0));
     let r = match op {
         F_ADD => f.add(a, b),
@@ -63,6 +71,12 @@ pub fn run(op: u8, words: &[U256]) -> (U256, bool) {
         F_NEG => f.neg(a),
         F_MUL => f.mul(a, b),
         F_SQR => f.mul(a, a),
+        F_INV => {
+            let (r, unit) = f.inv(a);
+            ok &= unit;
+            r
+        }
+        F_POW => f.pow(a, b),
         _ => unreachable!("unassigned precompile {op:#04x}"),
     };
     (U256(r.map(|l| l & ok)), ok & 1 == 1)
