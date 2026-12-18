@@ -1,0 +1,238 @@
+//! CLI checks for `milkybar lower exec`: a compiled artifact plus its sidecar manifest
+//! reproduces `lower run` exactly, and every inconsistency fails closed.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+const SECP_P: &str = "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f";
+const ALL_ONES: &str = "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .expect("repository root")
+}
+
+fn run(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_milkybar"))
+        .current_dir(repo_root())
+        .args(args)
+        .output()
+        .expect("run milkybar")
+}
+
+fn text(output: &Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    )
+}
+
+fn temp_path(name: &str) -> PathBuf {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    std::env::temp_dir().join(format!(
+        "milkybar-lower-exec-{}-{name}-{nanos}",
+        std::process::id()
+    ))
+}
+
+/// The outcome block of a `run`/`exec` report: everything from `outcome:` on.
+fn outcome_block(output: &Output) -> String {
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let start = stdout.find("outcome:").expect("outcome line");
+    stdout[start..].to_string()
+}
+
+fn compile(source: &str, entry: &str, artifact: &Path) {
+    let out = run(&[
+        "lower",
+        "compile",
+        source,
+        "--entry",
+        entry,
+        "--profile",
+        "default",
+        "--out",
+        artifact.to_str().expect("utf8"),
+    ]);
+    assert!(out.status.success(), "{}", text(&out));
+    assert!(text(&out).contains(".manifest.json"), "{}", text(&out));
+}
+
+fn assert_exec_matches_run(source: &str, entry: &str, artifact: &Path, args: &[&str]) {
+    let mut run_args = vec![
+        "lower",
+        "run",
+        source,
+        "--entry",
+        entry,
+        "--profile",
+        "default",
+    ];
+    let mut exec_args = vec![
+        "lower",
+        "exec",
+        artifact.to_str().expect("utf8"),
+        "--profile",
+        "default",
+    ];
+    for arg in args {
+        run_args.extend(["--arg", arg]);
+        exec_args.extend(["--arg", arg]);
+    }
+    let ran = run(&run_args);
+    let executed = run(&exec_args);
+    assert_eq!(
+        ran.status.code(),
+        executed.status.code(),
+        "run: {}\nexec: {}",
+        text(&ran),
+        text(&executed)
+    );
+    assert_eq!(outcome_block(&ran), outcome_block(&executed));
+}
+
+fn cleanup(artifact: &Path) {
+    let _ = std::fs::remove_file(artifact);
+    let _ = std::fs::remove_file(format!("{}.manifest.json", artifact.display()));
+}
+
+#[test]
+fn exec_reproduces_run_result_and_gas_for_mulmod() {
+    let artifact = temp_path("mulmod.mbvm");
+    compile("examples/lang/modmul256.mb", "mulmod", &artifact);
+    for b in ["0x01", ALL_ONES] {
+        assert_exec_matches_run(
+            "examples/lang/modmul256.mb",
+            "mulmod",
+            &artifact,
+            &["0x05", b, SECP_P],
+        );
+    }
+    let out = run(&[
+        "lower",
+        "exec",
+        artifact.to_str().expect("utf8"),
+        "--profile",
+        "default",
+        "--arg",
+        "0x05",
+        "--arg",
+        ALL_ONES,
+        "--arg",
+        SECP_P,
+    ]);
+    let all = text(&out);
+    assert!(out.status.success(), "{all}");
+    assert!(all.contains("gas_used: 157392"), "{all}");
+    assert!(all.contains("source: examples/lang/modmul256.mb"), "{all}");
+    assert!(!all.contains("HOLDS") && !all.contains("ATTACK"), "{all}");
+    cleanup(&artifact);
+}
+
+#[test]
+fn exec_reports_rejection_and_trap_lines_like_run() {
+    let source = temp_path("reject.mb");
+    std::fs::write(
+        &source,
+        "fn f(x: u8) -> u8 {\n    assert(x != 0u8);\n    return x;\n}\n",
+    )
+    .expect("write source");
+    let source = source.to_str().expect("utf8").to_string();
+    let artifact = temp_path("reject.mbvm");
+    compile(&source, "f", &artifact);
+    assert_exec_matches_run(&source, "f", &artifact, &["0"]);
+    assert_exec_matches_run(&source, "f", &artifact, &["7"]);
+    cleanup(&artifact);
+    let _ = std::fs::remove_file(&source);
+
+    let artifact = temp_path("trap.mbvm");
+    compile("examples/lang/keccak_flat.mb", "zero_state_lane", &artifact);
+    assert_exec_matches_run(
+        "examples/lang/keccak_flat.mb",
+        "zero_state_lane",
+        &artifact,
+        &["25"],
+    );
+    let out = run(&[
+        "lower",
+        "exec",
+        artifact.to_str().expect("utf8"),
+        "--profile",
+        "default",
+        "--arg",
+        "25",
+    ]);
+    assert!(text(&out).contains("trap_site: "), "{}", text(&out));
+    cleanup(&artifact);
+}
+
+#[test]
+fn exec_fails_closed_on_missing_or_mismatched_manifest() {
+    let artifact = temp_path("mismatch.mbvm");
+    compile("examples/lang/modmul256.mb", "mulmod", &artifact);
+    let manifest = format!("{}.manifest.json", artifact.display());
+    let exec = |extra: &[&str]| {
+        let mut args = vec![
+            "lower",
+            "exec",
+            artifact.to_str().expect("utf8"),
+            "--profile",
+            "default",
+        ];
+        args.extend_from_slice(extra);
+        run(&args)
+    };
+
+    // Wrong argument count is a usage error.
+    let out = exec(&["--arg", "1"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+
+    // Shape flags belong to the manifest.
+    let out = exec(&["--entry", "mulmod"]);
+    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+
+    // A manifest for a different artifact is refused.
+    let original = std::fs::read_to_string(&manifest).expect("manifest");
+    let hash_at = original.find("\"artifact_sha256\":\"").expect("hash field") + 19;
+    let mut tampered = original.clone();
+    let flipped = if &original[hash_at..hash_at + 1] == "0" {
+        "1"
+    } else {
+        "0"
+    };
+    tampered.replace_range(hash_at..hash_at + 1, flipped);
+    std::fs::write(&manifest, &tampered).expect("write manifest");
+    let out = exec(&["--arg", "1", "--arg", "2", "--arg", "3"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("does not match manifest"),
+        "{}",
+        text(&out)
+    );
+    assert!(!text(&out).contains("outcome:"), "{}", text(&out));
+
+    // A malformed manifest is refused.
+    std::fs::write(&manifest, "{\"format\":").expect("write manifest");
+    let out = exec(&["--arg", "1", "--arg", "2", "--arg", "3"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(text(&out).contains("malformed manifest"), "{}", text(&out));
+
+    // A missing manifest is refused.
+    std::fs::remove_file(&manifest).expect("remove manifest");
+    let out = exec(&["--arg", "1", "--arg", "2", "--arg", "3"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("failed to read manifest"),
+        "{}",
+        text(&out)
+    );
+
+    cleanup(&artifact);
+}

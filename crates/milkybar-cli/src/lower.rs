@@ -1,4 +1,4 @@
-//! `milkybar lower <compile|run|run-tests>`: lower to `vm-isa-1` and run on the reference VM.
+//! `milkybar lower <compile|run|run-tests|exec>`: lower to `vm-isa-1` and run on the reference VM.
 //! Requires an explicit `--profile`; reports execution outcomes only, never a protocol verdict.
 
 use std::fs;
@@ -8,18 +8,18 @@ use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, Type, U256};
 use milkybar_lower::{
     ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
-    LowerError, LowerErrorKind, Lowered, ResultLayout, run_tests_differential,
+    LowerError, LowerErrorKind, Lowered, Manifest, RejectTag, ResultLayout, run_tests_differential,
 };
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 pub fn usage() -> &'static str {
-    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
+    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
 }
 
-struct Parsed {
+pub(crate) struct Parsed {
     action: String,
-    path: String,
+    pub(crate) path: String,
     entry: Option<String>,
     profile: Option<String>,
     gas: Option<u64>,
@@ -29,7 +29,7 @@ struct Parsed {
     allow_over_hard_cap: bool,
     bytes_args: Vec<(String, u64)>,
     bytes_result: Option<u64>,
-    values: Vec<String>,
+    pub(crate) values: Vec<String>,
     out: Option<String>,
     fuel: Option<u64>,
     interp_mem: Option<u64>,
@@ -64,18 +64,21 @@ fn parse_positive_u64(flag: &str, raw: Option<&String>) -> u64 {
 
 fn parse_args(args: &[String]) -> Parsed {
     let Some(action) = args.get(2) else {
-        fail_usage("missing `lower` action (expected compile, run, or run-tests)");
+        fail_usage("missing `lower` action (expected compile, run, run-tests, or exec)");
     };
     if matches!(action.as_str(), "--help" | "-h" | "help") {
         println!("{}", usage());
         process::exit(0);
     }
-    if !matches!(action.as_str(), "compile" | "run" | "run-tests") {
+    if !matches!(action.as_str(), "compile" | "run" | "run-tests" | "exec") {
         fail_usage(&format!(
-            "unknown `lower` action '{action}' (expected compile, run, or run-tests)"
+            "unknown `lower` action '{action}' (expected compile, run, run-tests, or exec)"
         ));
     }
     let Some(path) = args.get(3) else {
+        if action == "exec" {
+            fail_usage("missing artifact file");
+        }
         fail_usage("missing source file");
     };
     let mut parsed = Parsed {
@@ -199,6 +202,25 @@ fn validate_action(parsed: &Parsed) {
                 );
             }
         }
+        "exec" => {
+            if parsed.entry.is_some()
+                || !parsed.bytes_args.is_empty()
+                || parsed.bytes_result.is_some()
+            {
+                fail_usage(
+                    "`--entry`, `--bytes-arg` and `--bytes-result` do not apply to `lower exec`; the manifest fixes them",
+                );
+            }
+            if parsed.out.is_some() {
+                fail_usage("`--out` only applies to `lower compile`");
+            }
+            if parsed.fuel.is_some() || parsed.interp_mem.is_some() || parsed.interp_depth.is_some()
+            {
+                fail_usage(
+                    "`--fuel`, `--interp-mem`, and `--interp-depth` only apply to `lower run-tests`",
+                );
+            }
+        }
         "run-tests" => {
             if parsed.entry.is_some() {
                 fail_usage("`--entry` does not apply to `lower run-tests`");
@@ -305,7 +327,7 @@ fn parse_int(raw: &str, what: &str) -> Result<U256, String> {
     })
 }
 
-fn hex_of(bytes: &[u8]) -> String {
+pub(crate) fn hex_of(bytes: &[u8]) -> String {
     let digits: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     format!("0x{digits}")
 }
@@ -424,6 +446,10 @@ pub fn lower_main(args: &[String]) {
     let parsed = parse_args(args);
     validate_action(&parsed);
     let profile = build_profile(&parsed);
+    if parsed.action == "exec" {
+        crate::exec::lower_exec(&parsed, &profile);
+        return;
+    }
 
     let source = crate::read_source(&parsed.path);
     let program = compile_source(&parsed.path, &source);
@@ -481,8 +507,15 @@ fn lower_compile(
         eprintln!("error: failed to write artifact {out}: {err}");
         process::exit(1);
     }
+    let manifest_path = crate::exec::sidecar_path(out);
+    let manifest = crate::exec::sidecar_json(&lowered, source, &parsed.path);
+    if let Err(err) = fs::write(&manifest_path, manifest) {
+        eprintln!("error: failed to write manifest {manifest_path}: {err}");
+        process::exit(1);
+    }
     println!("{}", summary_header(&lowered, entry, profile));
     println!("wrote: {out}");
+    println!("wrote: {manifest_path}");
 }
 
 fn summary_header(lowered: &Lowered, entry: &str, profile: &Profile) -> String {
@@ -504,38 +537,7 @@ fn lower_run(
 ) {
     let entry = parsed.entry.as_deref().expect("validated entry");
     let lowered = run_lower(program, source, entry, parsed, profile);
-    if parsed.values.len() != lowered.manifest.args.len() {
-        let signature: Vec<String> = lowered
-            .manifest
-            .args
-            .iter()
-            .map(|arg| format!("{}: {}", arg.name, arg.ty))
-            .collect();
-        eprintln!(
-            "error: entry `{entry}` takes {} argument(s) [{}], got {} --arg value(s)",
-            lowered.manifest.args.len(),
-            signature.join(", "),
-            parsed.values.len()
-        );
-        process::exit(2);
-    }
-    let mut values = Vec::with_capacity(parsed.values.len());
-    for (spec, raw) in lowered.manifest.args.iter().zip(&parsed.values) {
-        match parse_arg(spec, raw) {
-            Ok(value) => values.push(value),
-            Err(message) => {
-                eprintln!("error: {message}");
-                process::exit(2);
-            }
-        }
-    }
-    let args = match lowered.manifest.encode_args(&values) {
-        Ok(words) => words,
-        Err(error) => {
-            eprintln!("error: argument encoding failed: {error}");
-            process::exit(2);
-        }
-    };
+    let args = encode_cli_args(&lowered.manifest, entry, &parsed.values);
     println!("{}", summary_header(&lowered, entry, profile));
     let outcome = match lowered.artifact.execute(lowered.entry, &args, profile) {
         Ok(outcome) => outcome,
@@ -544,17 +546,97 @@ fn lower_run(
             process::exit(1);
         }
     };
+    let sites = LoweredSites {
+        lowered: &lowered,
+        source,
+    };
+    let code = report_outcome(outcome, &lowered.manifest, &sites, profile);
+    if code != 0 {
+        process::exit(code);
+    }
+}
+
+/// Parse and encode `--arg` values against an entry manifest; exits 2 on a mismatch.
+pub(crate) fn encode_cli_args(
+    manifest: &Manifest,
+    entry: &str,
+    raw_values: &[String],
+) -> Vec<milkybar_vm::U256> {
+    if raw_values.len() != manifest.args.len() {
+        let signature: Vec<String> = manifest
+            .args
+            .iter()
+            .map(|arg| format!("{}: {}", arg.name, arg.ty))
+            .collect();
+        eprintln!(
+            "error: entry `{entry}` takes {} argument(s) [{}], got {} --arg value(s)",
+            manifest.args.len(),
+            signature.join(", "),
+            raw_values.len()
+        );
+        process::exit(2);
+    }
+    let mut values = Vec::with_capacity(raw_values.len());
+    for (spec, raw) in manifest.args.iter().zip(raw_values) {
+        match parse_arg(spec, raw) {
+            Ok(value) => values.push(value),
+            Err(message) => {
+                eprintln!("error: {message}");
+                process::exit(2);
+            }
+        }
+    }
+    match manifest.encode_args(&values) {
+        Ok(words) => words,
+        Err(error) => {
+            eprintln!("error: argument encoding failed: {error}");
+            process::exit(2);
+        }
+    }
+}
+
+/// Source-site lookups for outcome reports: from a fresh lowering (`run`) or from a
+/// sidecar manifest (`exec`).
+pub(crate) trait ReportSites {
+    /// Source line of an `assert` rejection tag.
+    fn reject_line(&self, tag: &RejectTag) -> usize;
+    /// Function name and source line of a trap pc.
+    fn trap_site(&self, pc: u32) -> Option<(String, usize)>;
+}
+
+struct LoweredSites<'a> {
+    lowered: &'a Lowered,
+    source: &'a str,
+}
+
+impl ReportSites for LoweredSites<'_> {
+    fn reject_line(&self, tag: &RejectTag) -> usize {
+        tag.span.line_col(self.source).0
+    }
+
+    fn trap_site(&self, pc: u32) -> Option<(String, usize)> {
+        let span = self.lowered.span_at(pc)?;
+        let line = span.line_col(self.source).0;
+        let site = function_at(self.lowered, pc).unwrap_or("<unknown>");
+        Some((site.to_string(), line))
+    }
+}
+
+/// Print an execution outcome in the `lower run` format; returns the process exit code.
+pub(crate) fn report_outcome(
+    outcome: VmOutcome,
+    manifest: &Manifest,
+    sites: &dyn ReportSites,
+    profile: &Profile,
+) -> i32 {
     let gas_used = outcome.gas_used();
     let mut exit_code = 0;
     match outcome {
         VmOutcome::Success { output, .. } => {
             println!("outcome: RETURN");
             println!("class: RETURN");
-            match lowered.manifest.decode_result(&output) {
-                Ok(value) => println!(
-                    "result: {}",
-                    format_value(&lowered.manifest.result.layout, &value)
-                ),
+            match manifest.decode_result(&output) {
+                Ok(value) => println!("result: {}", format_value(&manifest.result.layout, &value)),
                 Err(error) => {
                     println!("result: <decode failed: {error}>");
                     exit_code = 1;
@@ -565,9 +647,9 @@ fn lower_run(
             exit_code = 1;
             println!("outcome: REVERT");
             println!("class: REJECTION");
-            match lowered.manifest.rejection_tag_from_output(&output) {
+            match manifest.rejection_tag_from_output(&output) {
                 Some(tag) => {
-                    let line = tag.span.line_col(source).0;
+                    let line = sites.reject_line(tag);
                     println!(
                         "rejection: assert in {} at line {line} (tag {})",
                         tag.function, tag.tag
@@ -585,9 +667,7 @@ fn lower_run(
             println!("outcome: TRAP {kind} at pc {pc}");
             println!("class: UNKNOWN");
             println!("exhaustion: {exhaustion}");
-            if let Some(span) = lowered.span_at(pc) {
-                let line = span.line_col(source).0;
-                let site = function_at(&lowered, pc).unwrap_or("<unknown>");
+            if let Some((site, line)) = sites.trap_site(pc) {
                 println!("trap_site: {site} line {line}");
             }
         }
@@ -600,9 +680,7 @@ fn lower_run(
     }
     println!("gas_used: {gas_used}");
     println!("gas_limit: {}", profile.gas_limit);
-    if exit_code != 0 {
-        process::exit(exit_code);
-    }
+    exit_code
 }
 
 fn describe_compiled(outcome: &CompiledTestOutcome, source: &str) -> String {
