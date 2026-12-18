@@ -1,25 +1,6 @@
-// secp256k1: field, scalar and group arithmetic, SEC1 encoding and decoding,
-// written in the Milkybar implementation subset (lang-subset-1).
-//
-// Curve: y^2 = x^3 + 7 over F_p, p = 2^256 - 2^32 - 977, group order n,
-// cofactor 1. The subset has no 512-bit product, so multiplication is done on
-// four 64-bit limbs: `mont_mul` is a CIOS Montgomery multiply whose partial
-// products fit a u128, and `mulmod_mont` converts with R^2. The double-and-add
-// form from examples/lang/modmul256.mb is kept as `mulmod_ref`/`fmul_ref` and
-// the self-tests check the two against each other. Scalar multiplication uses
-// Jacobian coordinates (one inversion at the end).
-//
-// Conventions
-//  * Field and scalar functions (`fadd` ... `sinv`) take u256 values and return
-//    `FRes`. `ok == false` is a declared rejection: an input was not canonical
-//    (`>= P` for field, `>= N` for scalar), or the operation is undefined
-//    (inverse of zero, square root of a non-residue). `v` is 0 when `ok` is
-//    false. Inputs `>= P`/`>= N` are rejected, never wrapped.
-//  * Points are affine (`Point { x, y, inf }`); `inf = true` is the point at
-//    infinity and `x`, `y` are then ignored (kept 0). `padd`, `pneg` and `pmul`
-//    assume their point arguments are on the curve (use `decode`, which checks).
-//  * Byte encodings follow SEC1: infinity `00`, compressed `02|03 || x`,
-//    uncompressed `04 || x || y`, big-endian 32-byte coordinates.
+// secp256k1 field, scalar and group arithmetic with SEC1 encode/decode (canonical only).
+// Fallible ops return `FRes`; `ok == false` means non-canonical input or undefined op, never a wrap.
+// Points are affine; `padd`/`pneg`/`pmul` assume on-curve input (use `decode`).
 
 struct FRes {
     ok: bool,
@@ -99,12 +80,8 @@ fn mulmod_ref(a: u256, b: u256, m: u256) -> u256 {
     return r;
 }
 
-// Montgomery multiplication (CIOS, 4 x 64-bit limbs): returns a * b * 2^-256
-// mod m for a, b < m, m odd, n0 = -m^-1 mod 2^64. Limbs are held in u128
-// variables below 2^64 so that every partial product t + a*b + c <= 2^128 - 1
-// fits without a wide multiply. Unrolled by hand: the reference interpreter
-// charges a whole-array copy for every array element read, so limb arrays
-// would cost more than the arithmetic.
+// CIOS Montgomery multiply: a * b * 2^-256 mod m for a, b < m, n0 = -m^-1 mod 2^64.
+// Limbs live in u128 so partial products fit; unrolled because array reads copy.
 fn mont_mul(a: u256, b: u256, m: u256, n0: u64) -> u256 {
     let mask: u128 = 0xFFFFFFFFFFFFFFFFu128;
     let a0 = (a as u128) & mask;
@@ -170,11 +147,7 @@ fn mulmod_mont(a: u256, b: u256, m: u256, n0: u64, r2: u256) -> u256 {
     return mont_mul(mont_mul(a, b, m, n0), r2, m, n0);
 }
 
-// (a * b) mod m for m = P or m = N (reduced operands), by Montgomery
-// multiplication. This is what `fe_mul` and `powmod` use. Any other modulus
-// falls back to the double-and-add reference rather than being treated as N:
-// the Montgomery constants are per-modulus, so a silent fall-through would
-// return a wrong answer for a third modulus.
+// (a * b) mod m by Montgomery for m = P or N; any other modulus uses the reference path.
 fn mulmod(a: u256, b: u256, m: u256) -> u256 {
     if m == P {
         return mulmod_mont(a, b, P, P_N0, P_R2);
@@ -276,9 +249,7 @@ fn finv(a: u256) -> FRes {
     return FRes { ok: true, v: fe_inv(a) };
 }
 
-// Square root: r = a^((p+1)/4), accepted only if r^2 == a (p = 3 mod 4). The
-// returned root is the one this exponentiation produces (not normalised to a
-// parity). A non-residue gives `ok = false`.
+// Square root r = a^((p+1)/4), checked by r^2 == a; a non-residue gives `ok = false`.
 fn fsqrt(a: u256) -> FRes {
     if a >= P {
         return fres_bad();
@@ -470,9 +441,7 @@ fn jto_affine(j: JPoint) -> Point {
     return Point { x: fe_mul(j.x, zi2), y: fe_mul(fe_mul(j.y, zi2), zi), inf: false };
 }
 
-// k * p by MSB-first double-and-add over all 256 bits of k (any 256-bit k is
-// accepted, k = 0 gives infinity). One field inversion for the final
-// conversion to affine.
+// k * p by MSB-first Jacobian double-and-add over all 256 bits; k = 0 gives infinity.
 fn pmul(k: u256, p: Point) -> Point {
     if p.inf {
         return INF;
@@ -487,10 +456,7 @@ fn pmul(k: u256, p: Point) -> Point {
     return jto_affine(r);
 }
 
-// k * p with the declared-rejection rules of the conformance interface: the
-// scalar must be canonical (`< N`) and the point encoding must decode. `pmul`
-// itself accepts any 256-bit k; this wrapper is what a consumer that takes a
-// scalar and an encoded point should call.
+// k * p for a canonical scalar (< N) and a decodable point encoding.
 fn pmul_checked(k: u256, b: bytes) -> PRes {
     if scalar_canonical(k) == false {
         return pres_bad();
@@ -557,10 +523,7 @@ fn pres_bad() -> PRes {
     return PRes { ok: false, p: INF };
 }
 
-// SEC1 decoding with canonical-only rules: `00` is infinity; `02|03 || x`
-// (33 bytes) decompresses with the requested y parity; `04 || x || y` (65
-// bytes) must be on the curve. Hybrid prefixes (06/07), wrong lengths, x or y
-// >= P, non-residue x and off-curve points are all `ok = false`.
+// Canonical SEC1 decode: `00`, `02|03 || x`, on-curve `04 || x || y`; everything else `ok = false`.
 fn decode(b: bytes) -> PRes {
     let n = len(b);
     if n == 1u64 {
@@ -754,9 +717,7 @@ test "decode rejects non-canonical and malformed input" {
 
 // ---- differential tests: Montgomery multiplication against double-and-add ------
 
-// A spread of operands: zero, one, small, around 2^64/2^128/2^192/2^255, the
-// modulus boundary, and arbitrary full-width values. Values >= the modulus are
-// rejected identically by both variants, which is also compared.
+// Operand spread around limb and modulus boundaries; both variants must agree, rejections included.
 table SPREAD: [u256; 14] = [
     0u256, 1u256, 2u256, 0xFFFFFFFFFFFFFFFFu256,
     0x10000000000000000u256, 0x100000000000000000000000000000001u256,
