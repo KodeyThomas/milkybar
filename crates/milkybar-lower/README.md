@@ -84,8 +84,7 @@ regions per expression site.
 An index is compared with the static length using the VM's unsigned `LT`
 before any memory access, and an out-of-bounds index executes
 `TRAP TRAP_INDEX_OUT_OF_BOUNDS` (reason `2`). That is a sticky execution-wide
-failure — never a `REVERT`, never convertible to a rejection (language spec
-§4.3). The trap's `pc` is recorded in the source map against the exact
+failure — never a `REVERT`, never convertible to a rejection. The trap's `pc` is recorded in the source map against the exact
 expression span, so `Lowered::span_at(pc)` resolves it. A repeat fill runs as
 a small runtime loop; the emitted code does not grow with `N`.
 
@@ -214,7 +213,7 @@ The alternative without per-shape artifacts would be a fixed maximum-word
 wrapper with a padded encoding (not the contract's exact `nargs` formula) or a
 VM change. The per-word-count artifact scheme needs no VM or ISA change and
 leaves the acceptance contract's per-invocation formula intact; it is the
-recorded decision for the Keccak acceptance slice (see `reports/MILK-62.md`).
+recorded decision for the Keccak acceptance slice.
 
 Only non-entry functions are planned with the internal stack-word convention.
 The source entry's `nargs` and result words come from the entry plan and its
@@ -246,7 +245,7 @@ sites is future work.
 Lowering verifies against the caller's `Profile`; there is no default. Locals
 and array temporaries occupy compiler-assigned 32-byte slots in per-frame
 linear memory, so gas and memory are deterministic but not comparable to the
-reference interpreter's reference schedule (language spec §5.4). The compiler
+reference interpreter's fuel and memory accounting. The compiler
 does not emit `MEXPAND`; accesses and copies expand memory as needed. The
 interpreter remains the semantic oracle, not a gas oracle.
 

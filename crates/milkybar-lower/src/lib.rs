@@ -35,8 +35,8 @@
 //! evaluates its element exactly once, whole-array assignments copy their
 //! words, and an index is checked against the static length before any memory
 //! access. An out-of-bounds index is a sticky `TRAP`
-//! ([`TRAP_INDEX_OUT_OF_BOUNDS`]) and never a `REVERT`, matching language spec
-//! §4.3. [`Lowered::span_at`] resolves the trap pc back to the index span.
+//! ([`TRAP_INDEX_OUT_OF_BOUNDS`]) and never a `REVERT`, as in the
+//! interpreter. [`Lowered::span_at`] resolves the trap pc back to the index span.
 //!
 //! `bytes` values are a length word followed by packed data with a static
 //! capacity `K` derived from entry capacities and reachable bytes literals.
@@ -82,7 +82,7 @@
 //! built-in default. Locals and array temporaries live in per-frame linear
 //! memory at compiler-assigned 32-byte slots, so compiled memory use and gas
 //! are deterministic but need not equal the reference interpreter's
-//! accounting (language spec §5.4). The interpreter remains the semantic
+//! accounting. The interpreter remains the semantic
 //! oracle, not a gas oracle.
 //!
 //! `test` blocks are lowered by [`lower_test_drivers`] as independent
@@ -120,7 +120,7 @@ pub use error::{LowerError, LowerErrorKind};
 pub const TRAP_MISSING_RETURN: u8 = 0x01;
 
 /// `TRAP` reason for an array index outside `0..N`. Sticky, never converted
-/// to a rejection (language spec §4.3 and §7.3).
+/// to a rejection.
 pub const TRAP_INDEX_OUT_OF_BOUNDS: u8 = 0x02;
 
 /// `TRAP` reason for a `bytes` entry result longer than the capacity declared
