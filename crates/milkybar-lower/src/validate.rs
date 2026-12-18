@@ -21,7 +21,7 @@ use milkybar_lang::types::Type;
 
 use crate::abi::{EntryShape, entry_plan};
 use crate::error::{LowerError, LowerErrorKind};
-use crate::{aggregate_words, is_scalar, scalar_array_words};
+use crate::{aggregate_words, is_scalar};
 
 /// Where an expression sits. A unit-valued call produces no operand word, so
 /// it is only legal as a discarded statement or as the value of a unit
@@ -343,7 +343,7 @@ fn check_place(
         },
         Place::Index { base, index } => {
             let dest = match check_place(program, scopes, base, fallback, calls, errors) {
-                Some(Type::Array(elem, _)) if is_scalar(&elem) => Some(*elem),
+                Some(Type::Array(elem, _)) => Some(*elem),
                 Some(base_ty) => {
                     let what = match base_ty {
                         Type::Bytes => "bytes index write",
@@ -421,7 +421,7 @@ fn check_expr(
             }
         }
         Expr::Const { name, ty, span } => {
-            if !is_scalar(ty) && scalar_array_words(ty).is_none() {
+            if mode_of(program, ty).is_none_or(|m| m == ValueMode::Bytes) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -431,7 +431,7 @@ fn check_expr(
                 });
             }
             match program.const_by_name(name) {
-                Some(def) => check_const_value(def, *span, errors),
+                Some(def) => check_const_value(program, def, *span, errors),
                 None => errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnknownConstant(name.clone()),
@@ -569,8 +569,8 @@ fn check_expr(
             span,
         } => {
             let base_ty = ir::expr_type(base);
-            if scalar_array_words(&base_ty).is_some() {
-                if !is_scalar(ty) {
+            if matches!(base_ty, Type::Array(..)) {
+                if mode_of(program, ty) != Some(mode) {
                     errors.push(LowerError {
                         span: *span,
                         kind: LowerErrorKind::UnsupportedType {
@@ -579,22 +579,9 @@ fn check_expr(
                         },
                     });
                 }
-                check_expr(
-                    program,
-                    base,
-                    ValueMode::Aggregate,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
-                check_expr(
-                    program,
-                    index,
-                    ValueMode::Scalar,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
+                for (operand, mode) in [(base, ValueMode::Aggregate), (index, ValueMode::Scalar)] {
+                    check_expr(program, operand, mode, ExprPosition::Operand, calls, errors);
+                }
             } else if base_ty == Type::Bytes {
                 if !is_scalar(ty) {
                     errors.push(LowerError {
@@ -630,7 +617,7 @@ fn check_expr(
         }
         Expr::Len { target, span } => {
             let target_ty = ir::expr_type(target);
-            if scalar_array_words(&target_ty).is_some() {
+            if matches!(target_ty, Type::Array(..)) {
                 check_expr(
                     program,
                     target,
@@ -679,12 +666,7 @@ fn check_expr(
                 check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
             }
         }
-        Expr::ArrayLit {
-            elements,
-            elem_ty,
-            span,
-            ..
-        } => {
+        Expr::ArrayLit { elem_ty, span, .. } | Expr::ArrayRepeat { elem_ty, span, .. } => {
             if mode == ValueMode::Scalar {
                 errors.push(LowerError {
                     span: *span,
@@ -694,7 +676,8 @@ fn check_expr(
                 });
                 return;
             }
-            if !is_scalar(elem_ty) {
+            let Some(elem_mode) = mode_of(program, elem_ty).filter(|m| *m != ValueMode::Bytes)
+            else {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -703,51 +686,22 @@ fn check_expr(
                     },
                 });
                 return;
-            }
+            };
+            let elements = match expr {
+                Expr::ArrayLit { elements, .. } => elements.iter().collect(),
+                Expr::ArrayRepeat { element, .. } => vec![&**element],
+                _ => unreachable!("matched an array expression"),
+            };
             for element in elements {
                 check_expr(
                     program,
                     element,
-                    ValueMode::Scalar,
+                    elem_mode,
                     ExprPosition::Operand,
                     calls,
                     errors,
                 );
             }
-        }
-        Expr::ArrayRepeat {
-            element,
-            elem_ty,
-            span,
-            ..
-        } => {
-            if mode == ValueMode::Scalar {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression(
-                        "aggregate value in scalar position",
-                    ),
-                });
-                return;
-            }
-            if !is_scalar(elem_ty) {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "array element type",
-                        ty: elem_ty.clone(),
-                    },
-                });
-                return;
-            }
-            check_expr(
-                program,
-                element,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
         }
         Expr::Slice { span, .. } => errors.push(LowerError {
             span: *span,
@@ -756,15 +710,13 @@ fn check_expr(
     }
 }
 
-fn check_const_value(def: &ir::ConstDef, span: Span, errors: &mut Vec<LowerError>) {
-    let supported = match (&def.value, &def.ty) {
-        (ir::ConstValue::Int(..), Type::U(_)) | (ir::ConstValue::Bool(_), Type::Bool) => true,
-        (ir::ConstValue::Array(items), Type::Array(elem, len)) if is_scalar(elem) => {
-            items.len() as u64 == *len && items.iter().all(|item| const_scalar_matches(item, elem))
-        }
-        _ => false,
-    };
-    if !supported {
+fn check_const_value(
+    program: &ir::Program,
+    def: &ir::ConstDef,
+    span: Span,
+    errors: &mut Vec<LowerError>,
+) {
+    if !const_matches(program, &def.value, &def.ty) {
         errors.push(LowerError {
             span,
             kind: LowerErrorKind::UnsupportedType {
@@ -775,9 +727,22 @@ fn check_const_value(def: &ir::ConstDef, span: Span, errors: &mut Vec<LowerError
     }
 }
 
-fn const_scalar_matches(value: &ir::ConstValue, ty: &Type) -> bool {
-    matches!(
-        (value, ty),
-        (ir::ConstValue::Int(..), Type::U(_)) | (ir::ConstValue::Bool(_), Type::Bool)
-    )
+/// Whether a folded constant has exactly the shape of its flat-layout type.
+fn const_matches(program: &ir::Program, value: &ir::ConstValue, ty: &Type) -> bool {
+    use ir::ConstValue as C;
+    match (value, ty) {
+        (C::Int(..), Type::U(_)) | (C::Bool(_), Type::Bool) => true,
+        (C::Array(items), Type::Array(elem, len)) => {
+            items.len() as u64 == *len
+                && items.iter().all(|item| const_matches(program, item, elem))
+        }
+        (C::Struct(items), Type::Struct(id)) => program.structs.get(*id).is_some_and(|def| {
+            items.len() == def.fields.len()
+                && items
+                    .iter()
+                    .zip(&def.fields)
+                    .all(|(item, (_, ty))| const_matches(program, item, ty))
+        }),
+        _ => false,
+    }
 }

@@ -288,29 +288,21 @@ pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {
     }
 }
 
-/// The word count of a fixed-size array whose elements are scalars. `None`
-/// for every other type, including arrays of aggregates.
-pub(crate) fn scalar_array_words(ty: &Type) -> Option<u64> {
-    match ty {
-        Type::Array(elem, len) if is_scalar(elem) => Some(*len),
-        _ => None,
-    }
-}
-
-/// Words in the flat layout of `ty`: one per scalar, `N` for a scalar array,
-/// and the concatenation of the fields for a struct. `None` for `bytes`, unit,
-/// arrays of aggregates, and structs containing any of those.
+/// Words in the flat layout of `ty`: one per scalar, `N` element layouts for
+/// `[T; N]`, and the concatenation of the fields for a struct. `None` for
+/// `bytes`, unit, and any aggregate containing them.
 fn flat_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
     match ty {
         Type::Struct(id) => (structs.get(*id)?.fields.iter()).try_fold(0u64, |sum, (_, field)| {
             sum.checked_add(flat_words(field, structs)?)
         }),
+        Type::Array(elem, len) => flat_words(elem, structs)?.checked_mul(*len),
         _ if is_scalar(ty) => Some(1),
-        _ => scalar_array_words(ty),
+        _ => None,
     }
 }
 
-/// Words of a value-copied aggregate (a scalar array or a flat struct), which
+/// Words of a value-copied aggregate (an array or struct with a flat layout), which
 /// an expression carries as the byte address of its words. `None` otherwise.
 pub(crate) fn aggregate_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
     if is_scalar(ty) {

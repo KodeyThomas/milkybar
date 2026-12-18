@@ -51,61 +51,9 @@ fn has_expression(errors: &[LowerError], what: &str) -> bool {
 }
 
 #[test]
-fn array_parameter_is_rejected() {
-    let source = "fn g(a: [[u8; 2]; 2]) -> u8 { return 1u8; }
-fn f() -> u8 { return g([[1u8, 2u8], [3u8, 4u8]]); }";
-    let errors = reject(source, "f");
-    assert!(has_type(&errors, "parameter type"));
-    assert!(errors.iter().any(|error| {
-        matches!(
-            &error.kind,
-            LowerErrorKind::UnsupportedType {
-                what: "parameter type",
-                ty: Type::Array(..)
-            }
-        )
-    }));
-    assert!(
-        !has_expression(&errors, "array or bytes index"),
-        "indexing a supported array is no longer itself a rejection: {errors:?}"
-    );
-    let g_start = source.find("fn g").expect("callee");
-    let g_end = source
-        .find(
-            "
-fn f",
-        )
-        .expect("callee end");
-    assert!(errors.iter().any(|error| {
-        error.span.start >= g_start
-            && error.span.end <= g_end
-            && matches!(
-                error.kind,
-                LowerErrorKind::UnsupportedType {
-                    what: "parameter type",
-                    ..
-                }
-            )
-    }));
-}
-#[test]
 fn array_local_literal_and_index_are_supported() {
     let program = compile_ok("fn f() -> u8 { let a = [1u8, 2u8]; return a[0]; }");
     lower_program(&program, "f", &profile()).expect("local scalar arrays are in the slice");
-}
-
-#[test]
-fn nested_array_local_is_rejected() {
-    let errors = reject(
-        "fn f() -> u8 { let a = [[1u8, 2u8], [3u8, 4u8]]; return a[0][0]; }",
-        "f",
-    );
-    assert!(has_type(&errors, "local type"));
-    assert!(has_expression(
-        &errors,
-        "aggregate value in scalar position"
-    ));
-    assert!(has_expression(&errors, "array or bytes index"));
 }
 
 #[test]
@@ -119,69 +67,6 @@ fn array_of_bytes_local_is_rejected() {
         &errors,
         "aggregate value in scalar position"
     ));
-    assert!(has_expression(&errors, "len"));
-}
-
-#[test]
-fn array_of_structs_local_is_rejected() {
-    let errors = reject(
-        "struct S { x: u8 }\nfn f() -> u64 { let a = [S { x: 1u8 }]; return len(a); }",
-        "f",
-    );
-    assert!(has_type(&errors, "local type"));
-    assert!(has_expression(
-        &errors,
-        "aggregate value in scalar position"
-    ));
-    assert!(has_expression(&errors, "len"));
-}
-
-#[test]
-fn array_return_type_is_rejected() {
-    let source = "fn g() -> [[u8; 2]; 2] { return [[1u8, 2u8], [3u8, 4u8]]; }
-fn f() -> u8 { let a = g(); return a[0][0]; }";
-    let errors = reject(source, "f");
-    assert!(has_type(&errors, "return type"));
-    let g_start = source.find("fn g").expect("callee");
-    let g_end = source
-        .find(
-            "
-fn f",
-        )
-        .expect("callee end");
-    assert!(errors.iter().any(|error| {
-        error.span.start >= g_start
-            && error.span.end <= g_end
-            && matches!(
-                error.kind,
-                LowerErrorKind::UnsupportedType {
-                    what: "return type",
-                    ..
-                }
-            )
-    }));
-}
-#[test]
-fn array_constant_is_rejected() {
-    let errors = reject(
-        "const A: [[u8; 2]; 2] = [[1u8, 2u8], [3u8, 4u8]];\nfn f() -> u8 { let x = A; return 1u8; }",
-        "f",
-    );
-    assert!(has_type(&errors, "local type"));
-}
-
-#[test]
-fn nested_index_assignment_is_rejected() {
-    let errors = reject(
-        "fn f() -> u8 { let mut a = [[1u8, 2u8], [3u8, 4u8]]; a[0][0] = 5u8; return a[1][1]; }",
-        "f",
-    );
-    assert!(errors.iter().any(|error| {
-        matches!(
-            &error.kind,
-            LowerErrorKind::UnsupportedPlace("indexed base")
-        )
-    }));
 }
 
 #[test]
@@ -198,22 +83,22 @@ fn layout_overflow_is_rejected_without_panicking() {
 }
 
 #[test]
-fn structs_outside_the_flat_layout_are_rejected() {
-    let source = "struct B { len: u64, data: bytes }\nstruct P { x: u8 }
+fn aggregates_containing_bytes_are_rejected() {
+    let source = "struct B { len: u64, data: bytes }
 fn g(b: B) -> u64 { return b.len; }
-fn h(ps: [P; 2]) -> u8 { return ps[0].x; }
-fn f() -> u64 { return g(B { len: 1u64, data: b\"a\" }) + (h([P { x: 1u8 }, P { x: 2u8 }]) as u64); }";
+fn h(bs: [bytes; 2]) -> u64 { return len(bs); }
+fn f() -> u64 { return g(B { len: 1u64, data: b\"a\" }) + h([b\"x\", b\"y\"]); }";
     let errors = reject(source, "f");
-    let rejected = |name: &str| {
+    let parameter = |pred: fn(&Type) -> bool| {
         errors.iter().any(|error| {
-            matches!(&error.kind, LowerErrorKind::UnsupportedType { what: "parameter type", ty } if match (name, ty) {
-                ("B", Type::Struct(_)) => true,
-                ("[P; 2]", Type::Array(elem, 2)) => matches!(**elem, Type::Struct(_)),
-                _ => false,
-            })
+            matches!(&error.kind, LowerErrorKind::UnsupportedType { what: "parameter type", ty } if pred(ty))
         })
     };
-    assert!(rejected("B") && rejected("[P; 2]"), "{errors:?}");
+    assert!(parameter(|ty| matches!(ty, Type::Struct(_))), "{errors:?}");
+    assert!(
+        parameter(|ty| matches!(ty, Type::Array(elem, 2) if **elem == Type::Bytes)),
+        "{errors:?}"
+    );
     assert!(has_type(&errors, "struct type"), "{errors:?}");
 }
 
