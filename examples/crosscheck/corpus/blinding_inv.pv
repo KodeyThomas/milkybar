@@ -1,7 +1,7 @@
 (* Cross-check of examples/corpus/blinding_inv.mb in ProVerif 2.05.
    Algebraic-group model: one generator; point = pt(exponent), public group ops by
    destructors; p_unscale(r, r*P) = P models multiplication by inv(r). No scalar
-   associativity/distributivity is assumed (see design/crosscheck-results.md).
+   associativity/distributivity is assumed (see examples/crosscheck/results.md).
    Faithfulness: secrecy goals faithful; agreement injective agreement over the
    model; the P+G/saved-P substitution and direct reflection are both expressible. *)
 type scalar.

@@ -94,8 +94,8 @@ are recorded engine `UNKNOWN` gaps against ground truth, not drift. The full
   are reported without failing.
 - **CI wiring.** `.github/workflows/crosscheck.yml` is advisory (not a required
   check). It runs `scripts/crosscheck.sh` with `CROSSCHECK_CI=1` on pull
-  requests touching `crates/**`, `examples/**` or `design/crosscheck*` (and on
-  changes to the script/workflow), and nightly. ProVerif 2.05 is built from the
+  requests touching `crates/**`, `examples/**`, `scripts/crosscheck.sh` or the
+  workflow itself, and nightly. ProVerif 2.05 is built from the
   official INRIA tarball with a pinned SHA-256 and cached; the workflow writes
   the full report to the step summary.
 - **Milkybar** verdicts in the table below were re-run live at `fbf78a33` with

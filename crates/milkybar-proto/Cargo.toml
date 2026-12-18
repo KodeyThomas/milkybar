@@ -2,6 +2,7 @@
 name = "milkybar-proto"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Protocol-to-implementation-language generator: one set of pure step entries per role"
 

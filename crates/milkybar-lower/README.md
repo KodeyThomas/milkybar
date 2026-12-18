@@ -1,12 +1,12 @@
 # milkybar-lower
 
 The typed-IR-to-bytecode lowering slice: it connects the VM-independent front
-end (`milkybar-lang`) to the reference `vm-isa-1` VM (`milkybar-vm`). Neither
-crate is modified. The crate depends on both, validates the typed IR, emits
-bytecode through the VM's host-side assembler, and returns a verified artifact
-plus the metadata a harness needs.
+end (`milkybar-lang`) to the reference `vm-isa-1` VM (`milkybar-vm`). The crate
+depends on both, validates the typed IR, emits bytecode through the VM's
+host-side assembler, and returns a verified artifact plus the metadata a
+harness needs.
 
-This is an intermediate R2 step, not the M5 compiler. It covers scalars, flat
+It lowers a slice of the language, not all of it. It covers scalars, flat
 aggregates (arrays and structs nested to any depth, see "Aggregates") as
 locals, constants, parameters and results with value-copy semantics, `bytes`
 locals and copies, and the entry aggregate ABI with a manifest. `lib/lang/keccak.mb` `keccak_256` lowers
@@ -215,8 +215,9 @@ returns a `Value`. Out-of-range words passed directly to
 
 ### Static `nargs` conflict and proposal
 
-The acceptance README's contract says an entry with a `bytes` parameter takes
-`nargs = ceil(len / 32) + 1` words, which varies with the input length. A
+The Keccak acceptance contract (`crates/milkybar-keccak-acceptance`) expects
+an entry with a `bytes` parameter to take `nargs = ceil(len / 32) + 1` words,
+which varies with the input length. A
 `vm-isa-1` function table entry has one static `nargs`, verified against the
 entry stack height and checked by `execute` against `args.len()`. One artifact
 therefore cannot accept every message length without changing the VM/ISA.
@@ -300,7 +301,8 @@ verify test costs about 418M gas.
 every `examples/lang` program and every signature bundle listed in
 `lib/lang/README.md` (the files concatenated with all but the last stripped of
 tests), runs each `test` block on the interpreter and on the VM, and fails on
-any disagreement or lowering error. CI runs it on every push.
+any disagreement or lowering error. CI runs it on every pull request and every
+push to `main`.
 
 `tests/fuzz.rs` generates 256 seeded programs (four test blocks each) over
 structs, nested arrays, `bytes` concatenation, slices, indexed writes and
@@ -310,7 +312,7 @@ each occur, so the generator cannot drift into exercising only one path. A
 flipped `bytes` bounds check or a wrong slice length is caught within the
 first ten seeds.
 
-## Remaining R2 lowering steps
+## Remaining lowering work
 
 1. Expression-granular source maps beyond the recorded trap sites.
 2. A compiled cost model and profile selection policy once compiled and
@@ -318,9 +320,6 @@ first ten seeds.
    lowers and runs, and the compiled acceptance arm records gas under the VM
    default profile, but those units are kept separate from interpreter fuel and
    no performance claim is made.
-3. The rest of R2: one game with a replayable `ATTACK` certificate and one
-   model-relative protocol check. None of that is in this slice, and the
-   Keccak path and ISA freeze remain owner decisions.
 
 ## Test drivers and CLI
 

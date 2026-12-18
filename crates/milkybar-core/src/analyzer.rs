@@ -1,8 +1,7 @@
 //! Phase 1 — static analyzer: Role & Knowledge Check, Strict Algebraic Type Check,
 //! and Security Flow & Affine [Nonce Hygiene Check.
 //!
-//! See `design/phase1-analyzer-design.md` for the (agy-approved) v3 design:
-//! per-role knowledge isolation, poison sentinels (`Ty::Error`, `BaseLabel::Error`),
+//! Design: per-role knowledge isolation, poison sentinels (`Ty::Error`, `BaseLabel::Error`),
 //! affine `i64` nonce coefficient tracking with `residue_nonce_deps`, strict
 //! `public` RHS check, hash-masking with direct-nonce-arg + `committed_secrets`,
 //! and the nonce lifecycle `Unused → HashBlinded | LinearlyConsumed → Revealed`.

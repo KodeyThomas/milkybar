@@ -2,7 +2,7 @@
    MODELLING GAP: recovering x from s1=k+c1*x and s2=2k+1+c2*x needs
    distributivity, associativity and cancellation over the field. ProVerif's
    equational theory cannot express associativity/distributivity consistently
-   (see design/crosscheck-results.md). This file models the honest protocol
+   (see examples/crosscheck/results.md). This file models the honest protocol
    over the weak commutative-group fragment; the query below is expected to
    HOLDS and is NOT a faithful ProVerif verdict on the goal. *)
 type scalar.
