@@ -7,6 +7,7 @@ mod ct;
 mod exec;
 mod json;
 mod lower;
+mod vm_run;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -19,6 +20,9 @@ fn main() {
     }
 
     let cmd = args[1].as_str();
+    if cmd == "vm-run" {
+        return vm_run::vm_run_main(&args);
+    }
     if cmd == "compile" {
         return compile::compile_main(&args);
     }
