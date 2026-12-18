@@ -54,12 +54,13 @@ this 31-file manifest.
 | 3 | `examples/corpus/blinding_inv.mb` | `agreement Alice accepts with Bob on {M, blinded, echoed}` | UNKNOWN (**was** HOLDS) | ATTACK | ATTACK | **Was Milkybar wrong (P0); now a mismatch against ground truth.** ProVerif finds the active reflection/echo attack: the attacker echoes Alice's own `blinded` value back to Alice (`U=inv(r)*(r*M)=M`) with no Bob session; the ground-truth `P+G` substitution to Bob with saved `P` returned to Alice also breaks the same agreement. The agreement coverage gate reports `UNKNOWN` because the tuple holds a plain copy of a received wire the delivery menu cannot move. |
 | 4 | `examples/corpus/or_proof.mb` | `soundness Verifier accepts => knows Prover.x1` | UNKNOWN (**was** HOLDS) | N/A (gap) | ATTACK | **Was Milkybar wrong relative to ground truth (P0 vs GT); now a mismatch.** The single-secret goal is false (OR proof soundness is disjunctive); Milkybar's rewinding checker always uses the honest Prover role with `x1` and cannot quantify over a prover strategy knowing only `x0`. The strict two-session check now requires a second accepting transcript the rewind model does not produce, so the engine reports `UNKNOWN`. ProVerif cannot express knowledge extraction/rewinding or the disjunction; marked a modelling gap. |
 
-No Milkybar false ATTACK was found. In this 31-file manifest 10 rows are
-`Milkybar≠GT` in the table below: `commit_reveal` and `blinding_inv` agreement and
-eight soundness rows (`chaum_pedersen`, `okamoto`, `or_proof`, `replay_fiat_shamir`,
-`schnorr_fiat_shamir`, `schnorr_interactive` and the two goals protocols). They
-are recorded engine `UNKNOWN` gaps against ground truth, not drift. The full
-57-file corpus has 15 mismatches at `fbf78a33` (0 P0 false `HOLDS`, 0 false
+No Milkybar false ATTACK was found. In this 31-file manifest 6 rows are
+`Milkybar≠GT` in the table below, all engine `UNKNOWN` gaps against ground truth
+rather than drift. Four are the hashed Diffie-Hellman keys `K_a`, `K_b`, `S_a` and
+`S_b` in `dh_mac_hash`: the secrecy delivery search proves only scalar targets, and
+hash outputs need a point-level argument. The other two are `or_proof` soundness
+and `pedersen_opening` agreement. The full
+57-file corpus has 14 mismatches at `97909732` (0 P0 false `HOLDS`, 0 false
 `ATTACK`); every row and reason is in `examples/corpus/RESULTS.md`.
 
 ## Method and tools
@@ -130,10 +131,10 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/commit_reveal.mb` | agreement Bob accepts with Alice on {commitment, choice, blind} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | secrecy Alice.a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | secrecy Bob.b | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/dh_mac_hash.mb` | secrecy Alice.K_a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/dh_mac_hash.mb` | secrecy Bob.K_b | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/dh_mac_hash.mb` | secrecy Alice.S_a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/dh_mac_hash.mb` | secrecy Bob.S_b | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
+| `examples/corpus/dh_mac_hash.mb` | secrecy Alice.K_a | UNKNOWN | HOLDS | HOLDS | faithful | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/dh_mac_hash.mb` | secrecy Bob.K_b | UNKNOWN | HOLDS | HOLDS | faithful | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/dh_mac_hash.mb` | secrecy Alice.S_a | UNKNOWN | HOLDS | HOLDS | faithful | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/dh_mac_hash.mb` | secrecy Bob.S_b | UNKNOWN | HOLDS | HOLDS | faithful | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b} | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | agreement Bob accepts with Alice on {EA, EB, tag_a} | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_static_key.mb` | secrecy Alice.a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
