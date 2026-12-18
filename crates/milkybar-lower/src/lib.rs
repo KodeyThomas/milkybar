@@ -127,6 +127,10 @@ pub const TRAP_INDEX_OUT_OF_BOUNDS: u8 = 0x02;
 /// in [`EntryShape`]. Sticky, never converted to a rejection or a truncation.
 pub const TRAP_ENTRY_BYTES_OVERFLOW: u8 = 0x03;
 
+/// `TRAP` reason for a `bytes` slice `b[lo..hi]` with `lo > hi` or
+/// `hi > len(b)`. Sticky, never converted to a rejection.
+pub const TRAP_SLICE_OUT_OF_BOUNDS: u8 = 0x04;
+
 /// Upper bound on the static per-frame word count. Every memory offset is a
 /// `u64` byte address, so the layout must fit in `u64::MAX / 32` words. Any
 /// admissible profile caps memory long before this; a program that exceeds

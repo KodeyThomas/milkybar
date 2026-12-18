@@ -178,12 +178,10 @@ fn exhaustion_agrees_only_when_both_sides_exhaust() {
 #[test]
 fn unsupported_test_is_a_lowering_error_not_a_pass() {
     let source = r#"
-        test "bytes concat is outside the slice" {
-            let mut m = b"";
-            for i in 0..3u64 {
-                m = m + b"a";
-            }
-            assert(len(m) == 3u64);
+        struct Msg { body: bytes }
+        test "a struct with a bytes field is outside the slice" {
+            let m = Msg { body: b"abc" };
+            assert(len(m.body) == 3u64);
         }
     "#;
     let program = compile_ok(source);

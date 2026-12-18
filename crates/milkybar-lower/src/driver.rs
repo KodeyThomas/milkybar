@@ -26,7 +26,8 @@ use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 use crate::{
-    EntryShape, LowerError, Lowered, RejectTag, TRAP_INDEX_OUT_OF_BOUNDS, lower_program_with_shape,
+    EntryShape, LowerError, Lowered, RejectTag, TRAP_INDEX_OUT_OF_BOUNDS, TRAP_SLICE_OUT_OF_BOUNDS,
+    lower_program_with_shape,
 };
 
 /// Prefix for the synthetic zero-argument function emitted for a `test` block.
@@ -388,17 +389,18 @@ fn judge(
             Err("compiled REVERT did not carry a resolvable rejection tag".to_string())
         }
         (
-            InterpTestOutcome::Trap {
-                kind: InterpTrapKind::IndexOutOfBounds,
-                span,
-                ..
-            },
+            InterpTestOutcome::Trap { kind, span, .. },
             CompiledTestOutcome::Trap {
-                kind: VmTrapKind::User(TRAP_INDEX_OUT_OF_BOUNDS),
+                kind: VmTrapKind::User(reason),
                 span: Some(vm_span),
                 ..
             },
-        ) => {
+        ) if matches!(
+            (kind, *reason),
+            (InterpTrapKind::IndexOutOfBounds, TRAP_INDEX_OUT_OF_BOUNDS)
+                | (InterpTrapKind::SliceOutOfBounds, TRAP_SLICE_OUT_OF_BOUNDS)
+        ) =>
+        {
             if vm_span == span {
                 Ok(())
             } else {

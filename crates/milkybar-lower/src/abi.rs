@@ -38,6 +38,7 @@ pub(crate) fn ceil_words(len: u64) -> u64 {
 pub struct EntryShape {
     bytes_arg_words: BTreeMap<String, u64>,
     bytes_result_words: Option<u64>,
+    bytes_capacity_words: u64,
 }
 
 impl EntryShape {
@@ -53,6 +54,18 @@ impl EntryShape {
     pub fn with_bytes_result(mut self, capacity_words: u64) -> EntryShape {
         self.bytes_result_words = Some(capacity_words);
         self
+    }
+
+    /// Raises the program-wide `bytes` capacity `K` to at least `words`, for
+    /// programs that concatenate computed values beyond what their literals
+    /// bound. A value that still outgrows `K` traps; it is never truncated.
+    pub fn with_bytes_capacity(mut self, words: u64) -> EntryShape {
+        self.bytes_capacity_words = words;
+        self
+    }
+
+    pub fn bytes_capacity_words(&self) -> u64 {
+        self.bytes_capacity_words
     }
 
     pub fn bytes_arg_words(&self) -> &BTreeMap<String, u64> {

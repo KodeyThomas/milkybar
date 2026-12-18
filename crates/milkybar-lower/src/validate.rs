@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt};
 use milkybar_lang::span::Span;
-use milkybar_lang::types::Type;
+use milkybar_lang::types::{Bits, Type};
 
 use crate::abi::{EntryShape, entry_plan};
 use crate::error::{LowerError, LowerErrorKind};
@@ -344,14 +344,11 @@ fn check_place(
         Place::Index { base, index } => {
             let dest = match check_place(program, scopes, base, fallback, calls, errors) {
                 Some(Type::Array(elem, _)) => Some(*elem),
-                Some(base_ty) => {
-                    let what = match base_ty {
-                        Type::Bytes => "bytes index write",
-                        _ => "indexed base",
-                    };
+                Some(Type::Bytes) => Some(Type::U(Bits::B8)),
+                Some(_) => {
                     errors.push(LowerError {
                         span: index.span(),
-                        kind: LowerErrorKind::UnsupportedPlace(what),
+                        kind: LowerErrorKind::UnsupportedPlace("indexed base"),
                     });
                     None
                 }
@@ -466,14 +463,15 @@ fn check_expr(
             ty,
             span,
         } => {
-            // `==`/`!=` compare aggregates word by word; other operators take scalars.
-            let operands = match mode_of(program, &ir::expr_type(lhs)) {
-                Some(ValueMode::Aggregate) if matches!(op, BinOp::Eq | BinOp::Ne) => {
-                    ValueMode::Aggregate
-                }
+            // `==`/`!=` also compare aggregates and `bytes`, and `+` concatenates
+            // `bytes`; every other operator takes scalars.
+            let operands = match (op, mode_of(program, &ir::expr_type(lhs))) {
+                (BinOp::Eq | BinOp::Ne, Some(mode)) => mode,
+                (BinOp::Add, Some(ValueMode::Bytes)) => ValueMode::Bytes,
                 _ => ValueMode::Scalar,
             };
-            if !is_scalar(ty) {
+            let concat = *op == BinOp::Add && *ty == Type::Bytes;
+            if !(is_scalar(ty) || concat && mode == ValueMode::Bytes) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -703,10 +701,28 @@ fn check_expr(
                 );
             }
         }
-        Expr::Slice { span, .. } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("bytes slice"),
-        }),
+        Expr::Slice {
+            target,
+            lo,
+            hi,
+            span,
+        } => {
+            if mode != ValueMode::Bytes {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedExpression(
+                        "bytes value in a non-bytes position",
+                    ),
+                });
+            }
+            for (operand, mode) in [
+                (target, ValueMode::Bytes),
+                (lo, ValueMode::Scalar),
+                (hi, ValueMode::Scalar),
+            ] {
+                check_expr(program, operand, mode, ExprPosition::Operand, calls, errors);
+            }
+        }
     }
 }
 
