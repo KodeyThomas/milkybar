@@ -92,7 +92,7 @@ while IFS= read -r file; do
     "$bin" attack "$path" >"$tmp/attack.out" 2>&1
     attack_rc=$?
     set -e
-    if [ "$attack_rc" -ne 0 ] && [ "$attack_rc" -ne 1 ]; then
+    if [ "$attack_rc" -eq 1 ] || [ "$attack_rc" -gt 3 ]; then
         echo "MISMATCH $file: attack exited $attack_rc" >>"$tmp/report"
         continue
     fi

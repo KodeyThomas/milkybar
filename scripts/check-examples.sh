@@ -49,7 +49,7 @@ for file in examples/goals/*.mb; do
     report=$("$bin" attack "$file" 2>&1)
     code=$?
     set -e
-    if [ "$code" -ne 0 ] && [ "$code" -ne 1 ]; then
+    if [ "$code" -eq 1 ] || [ "$code" -gt 3 ]; then
         echo "FAIL attack exited $code on $file"
         failures=$((failures + 1))
     fi
