@@ -7,6 +7,24 @@ const RIST_INVSQRT_A_MINUS_D: u256 = 0x786C8905CFAFFCA216C27B91FE01D8409D2F16175
 const RIST_ONE_MINUS_D_SQ: u256 = 0x029072A8B2B3E0D79994ABDDBE70DFE42C81A138CD5E350FE27C09C1945FC176u256;
 const RIST_D_MINUS_ONE_SQ: u256 = 0x5968B37AF66C22414CDCD32F529B4EEBD29E4A2CB01E199931AD5AAA44ED4D20u256;
 
+// Little-endian value of b[0..32] (callers check the length).
+fn rist_le(b: bytes) -> u256 {
+    let mut v: u256 = 0u256;
+    for i in 0..32u64 {
+        v = v | ((b[i] as u256) << (8u64 * i));
+    }
+    return v;
+}
+
+// Little-endian value of b[off..off + 32].
+fn rist_le_at(b: [u8; 64], off: u64) -> u256 {
+    let mut v: u256 = 0u256;
+    for i in 0..32u64 {
+        v = v | ((b[off + i] as u256) << (8u64 * i));
+    }
+    return v;
+}
+
 fn rist_is_neg(x: u256) -> bool {
     return (x & 1u256) == 1u256;
 }
@@ -36,10 +54,7 @@ fn rist_decode(b: bytes) -> ERes {
     if len(b) != 32u64 {
         return eres_bad();
     }
-    let mut s: u256 = 0u256;
-    for i in 0..32u64 {
-        s = s | ((b[i] as u256) << (8u64 * i));
-    }
+    let s = rist_le(b);
     if s >= P || rist_is_neg(s) {
         return eres_bad();
     }
@@ -88,11 +103,7 @@ fn rist_eq(a: EPoint, b: EPoint) -> bool {
 
 // RFC 9496 4.3.4 MAP on b[off..off + 32]: top bit masked, reduced mod p.
 fn rist_map(b: [u8; 64], off: u64) -> EPoint {
-    let mut t: u256 = 0u256;
-    for i in 0..32u64 {
-        t = t | ((b[off + i] as u256) << (8u64 * i));
-    }
-    t = (t & ((1u256 << 255u64) - 1u256)) % P;
+    let t = (rist_le_at(b, off) & ((1u256 << 255u64) - 1u256)) % P;
     let r = fe_mul(SQRTM1, fe_mul(t, t));
     let u = fe_mul(fe_add(r, 1u256), RIST_ONE_MINUS_D_SQ);
     let v = fe_mul(fe_sub(P - 1u256, fe_mul(r, D)), fe_add(r, D));
