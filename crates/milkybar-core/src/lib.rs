@@ -7,4 +7,3 @@ pub mod parser;
 pub mod runtime;
 pub mod span;
 pub mod token;
-pub mod zk;
