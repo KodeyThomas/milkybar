@@ -835,6 +835,27 @@ struct Know<'a> {
     /// Point-span construction hit its row/term budget.
     pt_truncated: std::cell::Cell<bool>,
     budget: WorkBudget,
+    /// `inv` atoms whose argument has already been added as a scalar row because
+    /// the atom's value became derivable (`p = 1 / inv(p)`).
+    inverted: BTreeSet<usize>,
+}
+
+/// Name prefix of a scalar row recovered by inverting a derivable `inv` value,
+/// so an explanation that uses one can say an inversion step was taken.
+const INVERSION_ROW: &str = "1/inv(..)";
+
+/// The explanation suffix for a derivation that used an inversion row.
+fn inversion_note(terms: &[String]) -> &'static str {
+    if terms.iter().any(|t| t.contains(INVERSION_ROW)) {
+        ", where `1/inv(..)` is an inversion step: the attacker derives the value of an inv(p) from its observations and inverts it to recover p"
+    } else {
+        ""
+    }
+}
+
+/// Whether an atom is an interned `inv(p)` result.
+fn is_inv_atom(a: &Atom) -> bool {
+    matches!(&a.key, Some((true, tag, _)) if tag == "\0inv")
 }
 
 /// Bounds on the pairwise-product closure of the attacker's scalar knowledge.
@@ -914,6 +935,7 @@ impl<'a> Know<'a> {
             gen0: None,
             generators: Vec::new(),
             budget,
+            inverted: BTreeSet::new(),
         }
     }
 
@@ -1175,10 +1197,63 @@ impl<'a> Know<'a> {
                     changed = true;
                 }
             }
+            if self.invert_known_inv_atoms() {
+                changed = true;
+            }
             if !changed {
                 break;
             }
         }
+    }
+
+    /// The inversion deduction: once the value of an `inv(p)` atom is derivable,
+    /// the attacker can invert it, so `p` itself becomes a known scalar row whose
+    /// concrete value is the inverse of the atom's concrete value. Returns true
+    /// when a row was added. `inv(0)` never produces an atom (the participant
+    /// aborts), and an atom with a zero or non-scalar value (a symbolic-only
+    /// placeholder) is skipped rather than inverted. Each row is charged to the
+    /// goal's work budget; a refused charge marks the closure truncated.
+    fn invert_known_inv_atoms(&mut self) -> bool {
+        let mut added = false;
+        for (i, atom) in self.atoms.iter().enumerate() {
+            if !self.known.contains(&i) || self.inverted.contains(&i) || !is_inv_atom(atom) {
+                continue;
+            }
+            let Some(deps) = &atom.deps else {
+                continue;
+            };
+            let [Sym::Scalar(arg)] = deps.as_slice() else {
+                continue;
+            };
+            let Value::Scalar(v) = atom.val else {
+                continue;
+            };
+            if v == Scalar::ZERO {
+                continue;
+            }
+            if !self.budget.charge(arg.0.len().max(1)) {
+                self.truncated = true;
+                return added;
+            }
+            self.inverted.insert(i);
+            if self.scalars.iter().any(|x| &x.1 == arg) {
+                continue;
+            }
+            // Name the row after an observation the inverted value came from, so
+            // the printed derivation points at something on the wire.
+            let source = self
+                .scalars
+                .iter()
+                .find(|(_, p, _)| p.0.keys().any(|m| m.0.iter().any(|(a, _)| *a == i)))
+                .map(|(n, _, _)| n.clone());
+            let name = match source {
+                Some(n) => format!("{INVERSION_ROW} in {n}"),
+                None => INVERSION_ROW.to_string(),
+            };
+            self.scalars.push((name, arg.clone(), v.invert()));
+            added = true;
+        }
+        added
     }
 
     fn explain(&mut self, target: &Dual) -> Option<(String, bool)> {
@@ -1210,7 +1285,11 @@ impl<'a> Know<'a> {
                     }
                 }
                 Some((
-                    format!("linear combination of {{{}}}", terms.join(", ")),
+                    format!(
+                        "linear combination of {{{}}}{}",
+                        terms.join(", "),
+                        inversion_note(&terms)
+                    ),
                     sum == *tv,
                 ))
             }
@@ -1226,7 +1305,11 @@ impl<'a> Know<'a> {
                     }
                 }
                 Some((
-                    format!("group combination of {{{}}}", terms.join(", ")),
+                    format!(
+                        "group combination of {{{}}}{}",
+                        terms.join(", "),
+                        inversion_note(&terms)
+                    ),
                     sum == *tv,
                 ))
             }
@@ -4992,6 +5075,45 @@ fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
     None
 }
 
+/// Ask whether an `inv` atom leaves the closure possibly incomplete for this
+/// target. The closure treats `inv(p)` as an opaque value and, once that value is
+/// derivable, inverts it to learn `p`. Every other algebraic relation between
+/// `inv(p)` and `p` (`p * inv(p) = 1`, or `inv(p) + r` next to `p + r`, which
+/// gives a quadratic in `p`) is invisible to the span. So when an `inv` atom
+/// whose value the attacker has not derived still occurs in an observed scalar
+/// or point row, or in the target itself, the span is not shown complete and a
+/// failed derivation is not evidence of secrecy. An `inv` atom the attacker has
+/// derived is folded into the coefficients by `reduce` and does not count, and a
+/// protocol without `inv` never reaches this gate.
+fn inv_gap(know: &Know, target: &Sym) -> Option<String> {
+    let unknown_inv = |p: &Poly| {
+        know.reduce(p).0.keys().any(|m| {
+            m.0.iter()
+                .any(|(a, _)| is_inv_atom(&know.atoms[*a]) && !know.known.contains(a))
+        })
+    };
+    if let Sym::Scalar(t) | Sym::Point(t) = target
+        && unknown_inv(t)
+    {
+        return Some(
+            "the target contains an inv(..) of values the attacker does not know, and the closure does not model identities such as p * inv(p) = 1".into(),
+        );
+    }
+    let rows = know
+        .scalars
+        .iter()
+        .map(|(n, p, _)| (n, p))
+        .chain(know.points.iter().map(|(n, p, _)| (n, p)));
+    for (name, row) in rows {
+        if unknown_inv(row) {
+            return Some(format!(
+                "the observed row `{name}` contains an inv(..) of values the attacker does not know; the closure inverts a derivable inv value but does not model other algebraic relations between inv(p) and p"
+            ));
+        }
+    }
+    None
+}
+
 /// `p / atom` when the atom divides every term with exponent one, which is what a
 /// product row such as `r2 = a*(b + c)` looks like after expansion.
 fn divide_by_atom(p: &Poly, atom: usize) -> Option<Poly> {
@@ -5028,12 +5150,13 @@ fn check_secrecy<R: RngCore + CryptoRng>(
         return (None, true, None);
     }
     let mut know = build_knowledge_with_budget(run, spec, budget);
-    let gap = targets(run, owner, var)
-        .iter()
-        .find_map(|(_, t)| match &t.sym {
+    let gap = targets(run, owner, var).iter().find_map(|(_, t)| {
+        let affine = match &t.sym {
             Sym::Scalar(p) => fragment_gap(&know, p),
             _ => None,
-        });
+        };
+        affine.or_else(|| inv_gap(&know, &t.sym))
+    });
     for (name, t) in targets(run, owner, var) {
         if know.derivable(&t.sym) {
             match know.explain(&t) {
@@ -7000,6 +7123,23 @@ pub fn attack<R: RngCore + CryptoRng>(
                         "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
                     ));
                 }
+                // The per-slot menu only replays, replaces or offsets one wire value
+                // at a time; it never computes a delivery from other values. Inside
+                // the derivation-search fragment that synthesis is attempted; outside
+                // it (a hash, hash_scalar or inv the verifier's acceptance may depend
+                // on, a step assert, several verify roles, a corrupt role or a leak,
+                // several generators, ...) nothing synthesises an attacker-computed
+                // delivery, so a menu miss is not evidence of agreement. A passive
+                // network is the exception: every delivery is honest, so the menu's
+                // single honest strategy per slot is the whole attacker.
+                if matches!(g.kind, GoalKind::Agreement { .. })
+                    && !settings.passive
+                    && let DerivState::NotApplicable(why) = st
+                {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the derivation search does not cover this protocol ({why}) and the per-slot menu cannot synthesise an attacker-computed delivery: {menu_bounds}"
+                    ));
+                }
                 if secrecy_extra_cap_hit && matches!(g.kind, GoalKind::Secrecy { .. }) {
                     return Verdict::Unknown(format!(
                         "no attack found, but the secrecy constant-delivery search hit its budget ({secrecy_cap} deliveries): {menu_bounds}"
@@ -7318,10 +7458,12 @@ mod tests {
             "the report must say the derivation search did not apply: {:?}",
             r.notes
         );
+        // Fiat-Shamir Schnorr really holds, but nothing synthesised a hashed
+        // delivery, so the menu's miss is not a HOLDS.
         match verdict(&r, "agreement") {
-            Verdict::Holds(msg) => {
+            Verdict::Unknown(msg) => {
                 assert!(
-                    !msg.contains("complete for its whitelisted fragment"),
+                    msg.contains("derivation search does not cover this protocol"),
                     "{msg}"
                 );
                 assert!(
@@ -7329,7 +7471,7 @@ mod tests {
                     "the search did not run: {msg}"
                 );
             }
-            other => panic!("out-of-fragment note keeps the menu HOLDS verdict: {other:?}"),
+            other => panic!("an out-of-fragment agreement miss must be UNKNOWN: {other:?}"),
         }
     }
 
@@ -7387,6 +7529,199 @@ mod tests {
             push_products(&mut sc, singles, false, &WorkBudget::unlimited()),
             "an oversized closure must say so"
         );
+    }
+
+    fn report_of(src: &str) -> AttackReport {
+        let proto = crate::parser::parse_str(src).expect("parse");
+        attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack")
+    }
+
+    /// `s = inv(x)` on the wire: the attacker inverts it. Formerly a false HOLDS.
+    #[test]
+    fn an_observed_inverse_is_inverted() {
+        let r = report_of(
+            "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+              step one { A { let s = inv(x); } A -> B: s; }
+              threat { network active; } goal secrecy A.x; }",
+        );
+        let Verdict::Attack { summary, .. } = verdict(&r, "secrecy A.x") else {
+            panic!("expected attack: {:?}", r.results)
+        };
+        assert!(
+            summary.contains("confirmed against concrete values"),
+            "{summary}"
+        );
+        assert!(
+            summary.contains("inversion step"),
+            "the explanation must say an inversion was used: {summary}"
+        );
+    }
+
+    /// `s = inv(x) + c` with `c` on the wire: `inv(x) = s - c`, then invert.
+    #[test]
+    fn an_inverse_behind_a_public_offset_is_inverted() {
+        let r = report_of(
+            "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+              step one { A { let c = random(Scalar); let s = inv(x) + c; } A -> B: c; A -> B: s; }
+              threat { network active; } goal secrecy A.x; }",
+        );
+        assert!(is_attack(verdict(&r, "secrecy A.x")), "{:?}", r.results);
+    }
+
+    /// `s = inv(x + k)` with `k` on the wire: `x = inv(s) - k`.
+    #[test]
+    fn an_inverse_of_a_sum_is_inverted() {
+        let r = report_of(
+            "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+              step one { A { let k = random(Scalar); let s = inv(x + k); } A -> B: k; A -> B: s; }
+              threat { network active; } goal secrecy A.x; }",
+        );
+        assert!(is_attack(verdict(&r, "secrecy A.x")), "{:?}", r.results);
+    }
+
+    /// `inv(x) + r` next to `x + r` gives a quadratic in `x` the span cannot
+    /// see. The closure is not complete there, so the goal is UNKNOWN.
+    #[test]
+    fn an_underived_inverse_in_an_observed_row_is_not_holds() {
+        let r = report_of(
+            "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+              step one { A { let r = random(Scalar); let s = inv(x) + r; let t = x + r; } A -> B: s; A -> B: t; }
+              threat { network active; } goal secrecy A.x; }",
+        );
+        match verdict(&r, "secrecy A.x") {
+            Verdict::Unknown(why) => assert!(why.contains("inv(..)"), "{why}"),
+            other => panic!("expected UNKNOWN: {other:?}"),
+        }
+        // `inv(x) * (x * G)` is `G`: the target itself hides the identity.
+        let r = report_of(
+            "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+              step one { A { let T = inv(x) * (x * G); } }
+              threat { network active; } goal secrecy A.T; }",
+        );
+        assert!(
+            matches!(verdict(&r, "secrecy A.T"), Verdict::Unknown(_)),
+            "{:?}",
+            r.results
+        );
+    }
+
+    /// The verifier checks `t == inv(m)` on wire values; any `m'` with `inv(m')`
+    /// forges it. The menu cannot compute `inv(m')`, so the goal is not HOLDS.
+    #[test]
+    fn an_inverse_tag_agreement_is_not_holds() {
+        let r = report_of(
+            "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+              step s { A { let m = random(Scalar); let t = inv(m); } A -> B: m; A -> B: t; }
+              verify B { assert t == inv(m); }
+              threat { network active; } goal agreement B accepts with A on { m }; }",
+        );
+        let v = verdict(&r, "agreement");
+        assert!(!is_holds(v), "{v:?}");
+        if let Verdict::Unknown(why) = v {
+            assert!(why.contains("derivation search does not cover"), "{why}");
+        }
+    }
+
+    /// Unauthenticated DH then a keyed hash tag: the attacker delivers
+    /// `Ap' = z*G` and computes the tag under `z*Bp`. Both the step-assert
+    /// variant and the plain one must not be HOLDS.
+    #[test]
+    fn a_hash_tag_under_an_unauthenticated_dh_key_is_not_holds() {
+        for src in [
+            "protocol P { group G = Ristretto255; role A { secret a = random(Scalar); } role B { secret b = random(Scalar); }
+              step ex { A { let Ap = a * G; } B { let Bp = b * G; } A -> B: Ap; B -> A: Bp; }
+              step msg { A { let m = random(Scalar); let t = hash(\"mac\", a * Bp, m); } A -> B: m; reveal A -> B: t; }
+              step chk { B { assert Ap != 0 * G; } }
+              verify B { assert t == hash(\"mac\", b * Ap, m); }
+              threat { network active; } goal agreement B accepts with A on { m }; }",
+            "protocol P { group G = Ristretto255; role A { secret a = random(Scalar); } role B { secret b = random(Scalar); }
+              step ex { A { let Ap = a * G; } B { let Bp = b * G; } A -> B: Ap; B -> A: Bp; }
+              step msg { A { let m = random(Scalar); let t = hash(\"mac\", a * Bp, Ap, Bp, m); } A -> B: m; reveal A -> B: t; }
+              verify B { assert t == hash(\"mac\", b * Ap, Ap, Bp, m); }
+              threat { network active; } goal agreement B accepts with A on { m }; }",
+        ] {
+            let r = report_of(src);
+            let v = verdict(&r, "agreement");
+            assert!(!is_holds(v), "{v:?}");
+        }
+    }
+
+    /// Protocols with no `inv` and no hash keep their HOLDS: the secrecy gate
+    /// never fires without an `inv` atom, and a passive network's menu is the
+    /// whole attacker even outside the derivation search's fragment.
+    #[test]
+    fn inv_free_and_passive_holds_are_unchanged() {
+        let r = report_of(
+            "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+              step one { A { let X = x * G; } A -> B: X; }
+              threat { network active; } goal secrecy A.x; }",
+        );
+        assert!(is_holds(verdict(&r, "secrecy A.x")), "{:?}", r.results);
+        let r = report_of(
+            "protocol P { group G = Ristretto255;
+              role Prover { secret x = random(Scalar); public X = x * G; } role Verifier { knows Prover.X; }
+              step prove { Prover { nonce k = random(Scalar); let R = k * G; let c = hash_scalar(\"fs\", X, R); let s = k + c * x; }
+                Prover -> Verifier: R, s; }
+              verify Verifier { assert s * G == R + hash_scalar(\"fs\", X, R) * X; }
+              threat { network passive; } goal agreement Verifier accepts with Prover on { R, s }; }",
+        );
+        assert!(is_holds(verdict(&r, "agreement")), "{:?}", r.results);
+        assert!(is_holds(verdict(&run_example("schnorr"), "secrecy")));
+    }
+
+    /// The inversion deduction and the `inv` gate only act on `inv` atoms, so no
+    /// secrecy verdict of an `inv`-free corpus protocol may move. Every such
+    /// verdict must equal the hand-derived ground truth, except the recorded
+    /// pre-existing UNKNOWN in `replay_fs_verifier_nonce_ok.mb`.
+    #[test]
+    fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
+        let dir = format!("{}/../../examples/corpus", env!("CARGO_MANIFEST_DIR"));
+        let truth = std::fs::read_to_string(format!("{dir}/expected-ground-truth.txt")).unwrap();
+        let mut by_file: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for line in truth.lines() {
+            let f: Vec<&str> = line.split('|').map(str::trim).collect();
+            if line.trim_start().starts_with('#') || f.len() != 4 || f[1] != "attack" {
+                continue;
+            }
+            if f[2].starts_with("secrecy ") {
+                by_file
+                    .entry(f[0].to_string())
+                    .or_default()
+                    .push((f[2].to_string(), f[3].to_string()));
+            }
+        }
+        let known_open = [("replay_fs_verifier_nonce_ok.mb", "secrecy Prover.x")];
+        let mut checked = 0;
+        for (file, goals) in by_file {
+            let src = std::fs::read_to_string(format!("{dir}/{file}")).unwrap();
+            if src.contains("inv(") {
+                continue;
+            }
+            let r = report_of(&src);
+            for (goal, want) in goals {
+                let got = &r
+                    .results
+                    .iter()
+                    .find(|g| g.goal == goal)
+                    .unwrap_or_else(|| panic!("{file}: no goal {goal}"))
+                    .verdict;
+                let got = match got {
+                    Verdict::Holds(_) => "HOLDS",
+                    Verdict::Attack { .. } => "ATTACK",
+                    Verdict::Unknown(_) => "UNKNOWN",
+                    Verdict::Unsupported(_) => "UNSUPPORTED",
+                    Verdict::Vacuous(_) => "VACUOUS",
+                };
+                let want = if known_open.contains(&(file.as_str(), goal.as_str())) {
+                    "UNKNOWN"
+                } else {
+                    want.as_str()
+                };
+                assert_eq!(got, want, "{file}: {goal}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 20, "only {checked} secrecy goals checked");
     }
 
     #[test]

@@ -254,10 +254,10 @@ protocol DHMacHash
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
   line 80: secrecy Bob.S_b  HOLDS
       no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive), plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)
-  line 81: agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
-  line 82: agreement Bob accepts with Alice on {EA, EB, tag_a}  HOLDS
-      no attack found within bounds: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+  line 81: agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b}  UNKNOWN
+      no attack found, but the derivation search does not cover this protocol (another role `Bob` has a verify block) and the per-slot menu cannot synthesise an attacker-computed delivery: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
+  line 82: agreement Bob accepts with Alice on {EA, EB, tag_a}  UNKNOWN
+      no attack found, but the derivation search does not cover this protocol (another role `Alice` has a verify block) and the per-slot menu cannot synthesise an attacker-computed delivery: 1 session(s), active network, 4 input strategies/slot, 256 configuration(s) (exhaustive)
 ```
 
 Each tag binds both ephemeral public values and the previous tag in its hash input, and the receiver recomputes the tag and asserts equality before deriving the session key. The secrecy of `K_a`, `K_b`, `S_a` and `S_b` holds in the symbolic random-oracle model because the input points are not derivable into the shared secret `a*b*G` without discrete log; all `HOLDS` verdicts remain bounded, not proofs.

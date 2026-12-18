@@ -1,0 +1,7 @@
+// Ground truth: secrecy A.x HOLDS.
+// A sends Z = x * Hp for a point Hp from the wire. Even with Hp chosen by the attacker (Hp = G gives
+// Z = x*G) recovering x is a discrete logarithm.
+protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+  step one { B { let Hp = random(Scalar) * G; } B -> A: Hp; }
+  step two { A { let Z = x * Hp; } A -> B: Z; }
+  threat { sessions A = 1, B = 1; network active; } goal secrecy A.x; }

@@ -1,0 +1,40 @@
+# Hand-derived ground truth for the held-out probe set examples/heldout (what each
+# protocol *should* satisfy), not a snapshot of engine output. Format:
+#   <file> | attack | <goal description as printed by `milkybar attack`> | HOLDS|ATTACK
+# Every file's header comment states the same truth and the attack. Many probes
+# deliberately fail `milkybar check`; only `attack` verdicts are recorded here.
+# This set is held out: see README.md before changing anything in it.
+p01_inv_mask.mb | attack | secrecy A.x | ATTACK
+p02_product.mb | attack | secrecy A.x | ATTACK
+p03_related_nonce.mb | attack | secrecy A.x | ATTACK
+p04_kdf_public.mb | attack | secrecy A.K | ATTACK
+p05_shares.mb | attack | secrecy D.x | ATTACK
+p06_mitm_dh.mb | attack | secrecy Bob.Kb | ATTACK
+p06_mitm_dh.mb | attack | secrecy Alice.Ka | ATTACK
+p06_mitm_dh.mb | attack | agreement Bob accepts with Alice on {A, B} | ATTACK
+p07_hash_of_wire_secret.mb | attack | secrecy A.x | ATTACK
+p08_point_secret_scalar_mult.mb | attack | secrecy A.x | ATTACK
+p09_cross_session_nonce.mb | attack | secrecy A.x | ATTACK
+p10_inv_eq.mb | attack | secrecy A.x | ATTACK
+p11_square.mb | attack | secrecy A.x | HOLDS
+p11_square.mb | attack | secrecy A.y | ATTACK
+q01_inv_plus.mb | attack | secrecy A.x | ATTACK
+q02_inv_sum.mb | attack | secrecy A.x | ATTACK
+q03_ecdsa_nonce_reuse.mb | attack | secrecy A.x | ATTACK
+q04_seed_reveal.mb | attack | secrecy A.y | ATTACK
+q05_hash_pad_dh.mb | attack | secrecy A.m | ATTACK
+q06_point_secret.mb | attack | secrecy A.K | ATTACK
+q07_double_hash.mb | attack | secrecy A.K | ATTACK
+q08_xor_like.mb | attack | secrecy A.m2 | ATTACK
+q09_point_dl.mb | attack | secrecy A.x | HOLDS
+q10_challenge_resp_auth.mb | attack | secrecy A.x | HOLDS
+q10_challenge_resp_auth.mb | attack | agreement B accepts with A on {n} | HOLDS
+q11_no_nonce_auth.mb | attack | agreement B accepts with A on {R, s} | ATTACK
+r01_public_dh_tag.mb | attack | agreement B accepts with A on {n, T} | ATTACK
+r02_unbound_field.mb | attack | agreement B accepts with A on {m, id} | ATTACK
+r03_linear_tag.mb | attack | agreement B accepts with A on {m} | ATTACK
+r04_point_tag.mb | attack | agreement B accepts with A on {m} | ATTACK
+r05_mult_tag.mb | attack | agreement B accepts with A on {m} | ATTACK
+r06_inv_tag.mb | attack | agreement B accepts with A on {m} | ATTACK
+r07_two_step_relay.mb | attack | agreement B accepts with A on {m} | ATTACK
+r08_dh_mac_bound_tag.mb | attack | agreement B accepts with A on {m} | ATTACK

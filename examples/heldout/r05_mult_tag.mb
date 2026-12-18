@@ -1,0 +1,6 @@
+// Ground truth: agreement B accepts with A on {m} ATTACK.
+// Attack: B checks Tg == m*X with public X; the attacker picks m' and sends m'*X.
+protocol P { group G = Ristretto255; role A { secret x = random(Scalar); public X = x * G; } role B { knows A.X; }
+  step s { A { let m = random(Scalar); let Tg = m * X; } A -> B: m; A -> B: Tg; }
+  verify B { assert Tg == m * X; }
+  threat { sessions A = 1, B = 1; network active; } goal agreement B accepts with A on { m }; }
