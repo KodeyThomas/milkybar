@@ -1,0 +1,12 @@
+[package]
+name = "milkybar-cert"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "milkybar-cert"
+path = "src/main.rs"
+
+[dependencies]
+sha2 = "0.10.9"
