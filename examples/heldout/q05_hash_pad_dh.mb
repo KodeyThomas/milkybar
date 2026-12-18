@@ -1,0 +1,7 @@
+// Ground truth: secrecy A.m ATTACK.
+// Attack: Bp is unauthenticated; the attacker delivers Bp' = z*G, so a*Bp' + Bp' = z*Ap + z*G and
+// m = c - hash_scalar("pad", z*Ap + z*G).
+protocol P { group G = Ristretto255; role A { secret a = random(Scalar); secret m = random(Scalar); } role B { secret b = random(Scalar); }
+  step one { A { let Ap = a * G; } B { let Bp = b * G; } A -> B: Ap; B -> A: Bp; }
+  step two { A { let c = m + hash_scalar("pad", a * Bp + Bp); } A -> B: c; }
+  threat { sessions A = 1, B = 1; network active; } goal secrecy A.m; }

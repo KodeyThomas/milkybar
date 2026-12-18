@@ -1,0 +1,8 @@
+// Ground truth: secrecy A.x ATTACK.
+// Attack: ECDSA-like s_i = inv(k) * (m_i + r*x) with one k: inv(k) = (s1 - s2) / (m1 - m2), then
+// x = (s1 * k - m1) / r.
+protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
+  step one { A { nonce k = random(Scalar); let r = hash_scalar("r", k * G); let m1 = random(Scalar); let m2 = random(Scalar);
+     let s1 = inv(k) * (m1 + r * x); let s2 = inv(k) * (m2 + r * x); }
+     A -> B: r; A -> B: m1; A -> B: m2; A -> B: s1; A -> B: s2; }
+  threat { sessions A = 1, B = 1; network active; } goal secrecy A.x; }

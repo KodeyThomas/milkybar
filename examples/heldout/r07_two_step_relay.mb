@@ -1,0 +1,9 @@
+// Ground truth: agreement B accepts with A on {m} ATTACK.
+// Attack: unauthenticated DH then a keyed hash tag. The attacker delivers Ap' = z*G (not the identity,
+// so B's step assert passes), picks m' and sends t' = hash("mac", z*Bp, m'), which equals B's b*Ap'.
+protocol P { group G = Ristretto255; role A { secret a = random(Scalar); } role B { secret b = random(Scalar); }
+  step ex { A { let Ap = a * G; } B { let Bp = b * G; } A -> B: Ap; B -> A: Bp; }
+  step msg { A { let m = random(Scalar); let t = hash("mac", a * Bp, m); } A -> B: m; reveal A -> B: t; }
+  step chk { B { assert Ap != 0 * G; } }
+  verify B { assert t == hash("mac", b * Ap, m); }
+  threat { sessions A = 1, B = 1; network active; } goal agreement B accepts with A on { m }; }

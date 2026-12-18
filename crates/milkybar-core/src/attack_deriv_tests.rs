@@ -2,8 +2,10 @@
 //!
 //! Every test is a minimal protocol from the reviews. The rule enforced here is
 //! that the derivation search is a best-effort attack finder: it may only report
-//! an attack it replayed concretely on the target session, it never turns a
-//! goal into `HOLDS`, and out-of-fragment searches are notes, not downgrades.
+//! an attack it replayed concretely on the target session and it never turns a
+//! goal into `HOLDS`. On an active network an agreement goal whose protocol is
+//! outside the search's fragment is `UNKNOWN`, not the menu's `HOLDS`: nothing
+//! synthesises an attacker-computed delivery there.
 
 use super::*;
 use rand_core::OsRng;
@@ -177,11 +179,9 @@ fn b4_out_of_fragment_and_budget_cuts_keep_menu_verdict() {
         }"#,
     );
     assert_out_of_fragment(&r, &["degree above 2"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment keeps the menu verdict: {:?}",
-        only(&r)
-    );
+    // Truth is ATTACK (`R' = R + G`, `s' = s + 2`), which neither the menu nor
+    // the declined search finds: the goal must not be HOLDS.
+    assert_unknown_out_of_fragment(only(&r));
 
     // An in-fragment protocol that really hits the basis budget with no forgery
     // available: more public scalars than the basis can carry.
@@ -301,8 +301,9 @@ fn b7_step_level_hash_is_seen_as_nonlinear() {
     }
 }
 
-/// B8a: any `Bytes` message puts the protocol out of fragment; the search is
-/// not applied and the menu verdict stands with a note.
+/// B8a: any `Bytes` message puts the protocol out of fragment, so the search is
+/// not applied. The forgery `R' = R - 2X` exists (truth ATTACK), so the goal is
+/// `UNKNOWN`, never the menu's `HOLDS`.
 #[test]
 fn b8a_unused_bytes_is_out_of_fragment() {
     let r = attack_report(
@@ -319,15 +320,12 @@ fn b8a_unused_bytes_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["Bytes"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// B8b: any `Bytes` message anywhere in the protocol puts it out of fragment
-/// by the whitelist; the search is not applied and the note says so.
+/// by the whitelist; the search is not applied, the note says so, and the missed
+/// `R' = R - 2X` forgery leaves the goal `UNKNOWN`.
 #[test]
 fn b8b_a_reachable_bytes_message_is_out_of_fragment() {
     let r = attack_report(
@@ -349,11 +347,7 @@ fn b8b_a_reachable_bytes_message_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["Bytes"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// B9: `s * G` — a seen scalar times the generator — belongs in the span.
@@ -403,7 +397,9 @@ fn b10_a_public_value_survives_a_later_wire_with_the_same_name() {
 }
 
 /// B11a: a corrupted role in the threat model is outside the derivation
-/// whitelist, so the search is not applied and the note says why.
+/// whitelist, so the search is not applied and the note says why. The attacker
+/// knows the corrupt `h` and can deliver `m' = h` (truth ATTACK), so the goal is
+/// `UNKNOWN`.
 #[test]
 fn b11a_corrupt_threat_model_is_out_of_fragment() {
     let r = attack_report(
@@ -423,11 +419,7 @@ fn b11a_corrupt_threat_model_is_out_of_fragment() {
         "a corrupted role is not used by the derivation search"
     );
     assert_out_of_fragment(&r, &["corrupt"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// B11b: a secrecy goal must not claim a derivation search it never ran.
@@ -554,6 +546,7 @@ fn a_product_of_seen_scalars_times_the_generator_is_in_the_span() {
 }
 
 /// An acceptance condition with a `!=` assert is outside the linear fragment.
+/// `R' = R - 2X` still forges it (truth ATTACK), so the goal is `UNKNOWN`.
 #[test]
 fn a_non_equality_assert_is_out_of_fragment() {
     let r = attack_report(
@@ -567,14 +560,11 @@ fn a_non_equality_assert_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["not an equality"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// An assert inside a step is part of acceptance and is not modelled.
+/// `R' = R - 2X` still forges it (truth ATTACK), so the goal is `UNKNOWN`.
 #[test]
 fn a_step_level_assert_is_out_of_fragment() {
     let r = attack_report(
@@ -592,11 +582,7 @@ fn a_step_level_assert_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["asserts inside a step"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// B13: `inv()` with no argument must not panic.
@@ -703,6 +689,18 @@ fn assert_out_of_fragment(r: &AttackReport, needles: &[&str]) {
     }
 }
 
+/// An out-of-fragment agreement goal on an active network that the menu did not
+/// break is `UNKNOWN`, with the declined derivation search as the reason.
+fn assert_unknown_out_of_fragment(v: &Verdict) {
+    match v {
+        Verdict::Unknown(why) => assert!(
+            why.contains("derivation search does not cover this protocol"),
+            "{why}"
+        ),
+        other => panic!("an out-of-fragment agreement miss must be UNKNOWN: {other:?}"),
+    }
+}
+
 fn assert_no_complete_claim(r: &AttackReport) {
     let dump = format!("{r:?}");
     assert!(
@@ -778,11 +776,7 @@ fn r2_b1_nested_hash_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// R2-B2: a sender-side hash/inv of a delivered value used to escape the
@@ -902,11 +896,7 @@ fn r2_b4_leak_after_step_is_out_of_fragment() {
         only(&r)
     );
     assert_out_of_fragment(&r, &["leak"]);
-    assert!(
-        is_holds(only(&r)),
-        "out-of-fragment note keeps menu HOLDS: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// R2-B5: coefficients larger than the old ratio table printed as `0`. Every
@@ -1268,11 +1258,9 @@ fn r3_b3_generator_shadowing_is_rejected_fast() {
     assert!(why.contains("shadows the generator"), "{why}");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("menu report");
     assert_out_of_fragment(&r, &["shadows the generator"]);
-    assert!(
-        is_holds(only(&r)),
-        "the menu verdict stands out of fragment: {:?}",
-        only(&r)
-    );
+    // The attacker reads the scalar `G` off the wire and delivers `m' = G^3`
+    // (truth ATTACK); the menu misses it, so the goal must be UNKNOWN.
+    assert_unknown_out_of_fragment(only(&r));
     assert_no_complete_claim(&r);
 
     let mut dos = String::from(
@@ -1600,9 +1588,9 @@ fn r3_big_denominator_and_u64_max_render_exactly() {
     );
 }
 
-/// Reviewer protocol 12: an out-of-fragment agreement goal keeps the menu
-/// HOLDS with a note, and the secrecy extra runs no longer inflate the menu
-/// configuration count.
+/// Reviewer protocol 12: an out-of-fragment agreement goal is UNKNOWN with a
+/// note (Fiat-Shamir Schnorr really holds, so this is a downgrade, not a fix),
+/// and the secrecy extra runs no longer inflate the menu configuration count.
 #[test]
 fn r3_secrecy_and_out_of_fragment_agreement() {
     let r = attack_report(
@@ -1625,11 +1613,7 @@ fn r3_secrecy_and_out_of_fragment_agreement() {
         "{:?}",
         r.results[0].verdict
     );
-    assert!(
-        is_holds(&r.results[1].verdict),
-        "{:?}",
-        r.results[1].verdict
-    );
+    assert_unknown_out_of_fragment(&r.results[1].verdict);
     assert!(
         r.notes
             .iter()
@@ -1637,7 +1621,7 @@ fn r3_secrecy_and_out_of_fragment_agreement() {
         "{:?}",
         r.notes
     );
-    if let Verdict::Holds(msg) = &r.results[1].verdict {
+    if let Verdict::Unknown(msg) = &r.results[1].verdict {
         assert!(
             msg.contains("16 configuration(s)"),
             "menu count must not include secrecy extras: {msg}"
@@ -1661,7 +1645,9 @@ fn r3_secrecy_and_out_of_fragment_agreement() {
 }
 
 /// Reviewer protocol 13: two verify blocks refuse derivation for both goals
-/// with clear notes, and the menu attack on V2 is still reported.
+/// with clear notes, and the menu attack on V2 is still reported. V1 is forged
+/// by delivering the public `X` as `R` (truth ATTACK), which the menu misses, so
+/// V1 is UNKNOWN.
 #[test]
 fn r3_two_verifiers() {
     let r = attack_report(
@@ -1682,11 +1668,7 @@ fn r3_two_verifiers() {
         }"#,
     );
     assert_eq!(r.results.len(), 2);
-    assert!(
-        is_holds(&r.results[0].verdict),
-        "{:?}",
-        r.results[0].verdict
-    );
+    assert_unknown_out_of_fragment(&r.results[0].verdict);
     assert!(
         is_attack(&r.results[1].verdict),
         "{:?}",
@@ -1749,7 +1731,8 @@ fn r3_degree3_through_knows_is_out_of_fragment() {
     assert!(why.contains("degree above 2"), "{why}");
     let r = attack_report(src);
     assert_out_of_fragment(&r, &["degree above 2"]);
-    assert!(is_holds(only(&r)), "{:?}", only(&r));
+    // `Y` is public, so delivering `m' = Y` forges acceptance (truth ATTACK).
+    assert_unknown_out_of_fragment(only(&r));
     assert_no_complete_claim(&r);
 }
 
@@ -2192,11 +2175,10 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
     assert!(why.contains("multiple generators"), "{why}");
     let r = attack_report(src);
     assert_out_of_fragment(&r, &["multiple generators"]);
-    assert!(
-        is_holds(only(&r)),
-        "Pedersen binding must not turn into a false ATTACK: {:?}",
-        only(&r)
-    );
+    // Pedersen binding really holds: the goal must not become a false ATTACK,
+    // and without a derivation search it is UNKNOWN rather than HOLDS.
+    assert!(!is_attack(only(&r)), "{:?}", only(&r));
+    assert_unknown_out_of_fragment(only(&r));
     assert_no_complete_claim(&r);
 
     let pedersen = include_str!("../../../examples/corpus/pedersen_opening.mb");
@@ -2207,10 +2189,11 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
         .find(|x| x.goal.starts_with("agreement"))
         .expect("agreement goal");
     assert!(
-        is_holds(&agreement.verdict),
-        "pedersen_opening agreement must stay HOLDS: {:?}",
+        !is_attack(&agreement.verdict),
+        "pedersen_opening agreement must not become a false ATTACK: {:?}",
         agreement.verdict
     );
+    assert_unknown_out_of_fragment(&agreement.verdict);
     assert!(
         r.notes
             .iter()
@@ -3098,12 +3081,12 @@ fn kod36_distinct_generators_are_not_aliased() {
         "assert G != H must pass once generators are distinct: {:?}",
         run.checks
     );
+    // Both roles hold the same public `X`, so the goal really holds; with two
+    // generators the derivation search is declined and the goal is UNKNOWN, but
+    // an honest `G != H` must never turn it into an ATTACK.
     let r = attack_report(src);
-    assert!(
-        is_holds(only(&r)),
-        "agreement must not be vacuous: {:?}",
-        only(&r)
-    );
+    assert!(!is_attack(only(&r)), "{:?}", only(&r));
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// A two-generator mask `x + Hscalar(x*(G-H))` keeps `x`: with `G == H` the mask
@@ -3193,18 +3176,19 @@ fn blinding_reflection_coverage_is_not_holds() {
     );
 }
 
-/// A protocol with no plain wire copy keeps its agreement verdict untouched.
+/// A protocol with no plain wire copy is not caught by the wire-copy gate. Its
+/// hash-tag acceptance is outside the derivation search, so it is UNKNOWN for
+/// that reason instead.
 #[test]
 fn agreement_without_a_wire_copy_is_unchanged() {
     let src = include_str!("../../../examples/corpus/dh_mac_hash.mb");
     let r = attack_report(src);
-    assert!(
-        r.results
-            .iter()
-            .filter(|x| x.goal.starts_with("agreement"))
-            .all(|x| is_holds(&x.verdict)),
-        "the gate must not fire on a protocol with no echoed wire"
-    );
+    for x in r.results.iter().filter(|x| x.goal.starts_with("agreement")) {
+        assert_unknown_out_of_fragment(&x.verdict);
+        if let Verdict::Unknown(why) = &x.verdict {
+            assert!(!why.contains("plain copy"), "{why}");
+        }
+    }
 }
 
 /// An agreement tuple holding a hash tag over wire-delivered values is outside
@@ -3242,8 +3226,11 @@ fn agreement_hash_tag_gaps_are_not_holds() {
 }
 
 /// The hash-tag gate is a boundary, not a ban on tags: a pinned commitment,
-/// direction-separated MAC tags, a pinned key exchange and linear acceptance
-/// goals keep their `HOLDS`.
+/// direction-separated MAC tags, a pinned key exchange and the two-generator
+/// goals are not caught by any per-pattern coverage gate. They all really hold,
+/// so they must never be ATTACK; each is outside the derivation search's
+/// fragment (hash, several generators or a `!=` assert), so it is `UNKNOWN` by
+/// the general out-of-fragment rule rather than `HOLDS`.
 #[test]
 fn supported_agreement_holds_are_unchanged() {
     for src in [
@@ -3262,17 +3249,24 @@ fn supported_agreement_holds_are_unchanged() {
             .filter(|x| x.goal.starts_with("agreement"))
             .collect();
         assert!(!agreements.is_empty());
-        assert!(
-            agreements.iter().all(|x| is_holds(&x.verdict)),
-            "the gate must not fire on supported agreement HOLDS: {:?}",
-            agreements.iter().map(|x| &x.verdict).collect::<Vec<_>>()
-        );
+        for x in &agreements {
+            assert!(!is_attack(&x.verdict), "{:?}", x.verdict);
+            assert_unknown_out_of_fragment(&x.verdict);
+            if let Verdict::Unknown(why) = &x.verdict {
+                assert!(
+                    !why.contains("the search does not cover this goal"),
+                    "no per-pattern coverage gate may fire: {why}"
+                );
+            }
+        }
     }
 }
 
 /// The inverse branch returns `UNKNOWN` for a wire-delivered tuple `inv` over
 /// attacker-computable values (`ProverInvHidesForgery`), but an inverse of a
-/// role secret is not wire-computable and keeps its menu `HOLDS`.
+/// role secret is not wire-computable: the inverse branch does not fire there,
+/// and the goal (which really holds) is `UNKNOWN` only by the general
+/// out-of-fragment rule.
 #[test]
 fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
     let r = attack_report(
@@ -3351,11 +3345,7 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
             goal agreement Bob accepts with Alice on { X, ix };
         }"#,
     );
-    assert!(
-        is_holds(only(&r)),
-        "an inverse of a role secret is not wire-computable: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 
     let r = attack_report(
         r#"protocol SecretNestedInvAgreement {
@@ -3367,16 +3357,14 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
             goal agreement Bob accepts with Alice on { X, ix };
         }"#,
     );
-    assert!(
-        is_holds(only(&r)),
-        "a nested inverse of a role secret is not wire-computable: {:?}",
-        only(&r)
-    );
+    assert_unknown_out_of_fragment(only(&r));
 }
 
 /// A wire-delivered alias to a role-level `public` binding holding a hash or
 /// inverse of a secret derivation is not wire-computable; the gate must not
-/// treat the public label as proof that the call inputs are attacker-known.
+/// treat the public label as proof that the call inputs are attacker-known. The
+/// goals really hold; they are `UNKNOWN` only by the general out-of-fragment
+/// rule.
 #[test]
 fn public_hash_and_inv_generation_aliases_hold() {
     for src in [
@@ -3398,11 +3386,7 @@ fn public_hash_and_inv_generation_aliases_hold() {
         }"#,
     ] {
         let r = attack_report(src);
-        assert!(
-            is_holds(only(&r)),
-            "a public hash/inverse of a secret derivation must stay HOLDS: {:?}",
-            only(&r)
-        );
+        assert_unknown_out_of_fragment(only(&r));
     }
 }
 
@@ -3436,7 +3420,8 @@ fn nested_hash_gap_is_unknown_not_holds() {
 
 /// The reflection branch fires only for tags from distinct roles whose payloads
 /// have no distinguishing literal. Same-label tags separated by a direction
-/// literal, and two tags from the same role, keep their agreement `HOLDS`.
+/// literal, and two tags from the same role, do not trip it; those goals hold,
+/// and are `UNKNOWN` only by the general out-of-fragment rule.
 #[test]
 fn reflection_gate_requires_distinct_roles_and_direction_literal() {
     for src in [
@@ -3503,11 +3488,15 @@ fn reflection_gate_requires_distinct_roles_and_direction_literal() {
             .filter(|x| x.goal.starts_with("agreement"))
             .collect();
         assert!(!agreements.is_empty());
-        assert!(
-            agreements.iter().all(|x| is_holds(&x.verdict)),
-            "the reflection branch must not fire on role- or direction-separated tags: {:?}",
-            agreements.iter().map(|x| &x.verdict).collect::<Vec<_>>()
-        );
+        for x in &agreements {
+            assert_unknown_out_of_fragment(&x.verdict);
+            if let Verdict::Unknown(why) = &x.verdict {
+                assert!(
+                    !why.contains("reflection"),
+                    "the reflection branch must not fire on role- or direction-separated tags: {why}"
+                );
+            }
+        }
     }
 }
 

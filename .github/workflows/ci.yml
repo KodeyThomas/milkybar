@@ -60,6 +60,7 @@ jobs:
         run: cargo run --release --locked -p milkybar-cert -- check certs/paired_echo.cert.json --root certs/paired_echo.inputs --expect-digest "$(cat certs/paired_echo.cert.json.sha256)"
       - run: shellcheck scripts/*.sh
       - run: scripts/check-examples.sh
+      - run: scripts/check-heldout.sh
       - run: scripts/check-lang-examples.sh
 
   lang-libs:
