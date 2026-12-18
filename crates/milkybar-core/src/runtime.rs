@@ -161,7 +161,16 @@ pub fn run<R: RngCore + CryptoRng>(
 ) -> Result<RunReport, Diagnostic> {
     let mut rt = Runtime::new(proto, rng)?;
     let mut report = RunReport::default();
-    rt.init_roles(proto).map_err(unwrap_fatal)?;
+    let setup = rt.init_roles(proto).map_err(unwrap_fatal)?;
+    // As a send: a `knows` import the encoding cannot carry is an error.
+    let unencodable_import = setup
+        .imports
+        .iter()
+        .find(|(_, owner, var, ..)| !encodable_in(&rt.envs, owner, var));
+    if let Some((_, _, var, _, span)) = unencodable_import {
+        let msg = unencodable(rt.profile, &format!("the `knows` import `{var}`"));
+        return Err(Diagnostic::error(msg, *span));
+    }
 
     for step in &proto.steps {
         for item in &step.items {
@@ -260,7 +269,8 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             .push_back(value.clone());
     }
     rt.forced = Some(forced);
-    rt.init_roles(proto).map_err(unwrap_fatal)?;
+    let setup = rt.init_roles(proto).map_err(unwrap_fatal)?;
+    let longterm_aborted = setup.aborted(|owner, var| encodable_in(&rt.envs, owner, var));
     let state = |envs: &BTreeMap<String, Env>| -> BTreeMap<String, BTreeMap<String, Value>> {
         envs.iter()
             .map(|(role, env)| (role.clone(), env.clone().into_iter().collect()))
@@ -281,7 +291,7 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
     for s in 0..plan.sessions {
         rt.envs = longterm.clone();
         rt.session = Some(s);
-        let mut aborted: BTreeSet<String> = BTreeSet::new();
+        let mut aborted = longterm_aborted.clone();
         let mut slot = s * sends_per_session;
         for step in &proto.steps {
             for item in &step.items {
@@ -425,12 +435,14 @@ impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
 }
 
 impl<R: RngCore + CryptoRng> Runtime<'_, R> {
-    fn init_roles(&mut self, proto: &Protocol) -> EvalResult<()> {
+    fn init_roles(&mut self, proto: &Protocol) -> EvalResult<Setup> {
+        let mut setup = Setup::default();
         let mut pending: Vec<(&str, &RoleItem)> = proto
             .roles
             .iter()
             .flat_map(|r| r.items.iter().map(move |i| (r.name.name.as_str(), i)))
             .collect();
+        let mut pass = 0;
         while !pending.is_empty() {
             let before = pending.len();
             let mut next = Vec::new();
@@ -446,7 +458,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                     RoleItem::Binding(b) => self.bind(role, b),
                 };
                 match res {
-                    Ok(()) => {}
+                    Ok(()) => setup.record(role, item, pass),
                     Err(EvalError::Unbound(..)) => {
                         blocked.push(role.to_string());
                         next.push((role, item));
@@ -463,8 +475,9 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 return fatal("circular or unresolved role-level dependency", span);
             }
             pending = next;
+            pass += 1;
         }
-        Ok(())
+        Ok(setup)
     }
 
     fn import(&mut self, role: &str, k: &KnowsStmt) -> EvalResult<()> {
@@ -695,6 +708,65 @@ pub(crate) fn apply_binary(
     span: Span,
 ) -> Result<Value, Diagnostic> {
     binary(op, l, r, span).map_err(unwrap_fatal)
+}
+
+/// Whether `owner.var` (bound) survives the group's wire codec.
+fn encodable_in(envs: &BTreeMap<String, Env>, owner: &str, var: &str) -> bool {
+    envs[owner][var].transmit().is_some()
+}
+
+/// Role-level resolution as generated code runs it (`milkybar-proto`): a role's items of one
+/// pass of the fixed point form one setup entry, which exports at its end every value another
+/// role imports from it. An export the group cannot encode reverts that entry, so its role is
+/// aborted; so is a role that imports from an entry that reverted (or never ran).
+#[derive(Debug, Default)]
+pub(crate) struct Setup {
+    /// The pass that bound each `(role, var)`.
+    bound: HashMap<(String, String), usize>,
+    /// `(importer, owner, var, pass, span)` of each `knows`.
+    pub(crate) imports: Vec<(String, String, String, usize, Span)>,
+}
+
+impl Setup {
+    pub(crate) fn record(&mut self, role: &str, item: &RoleItem, pass: usize) {
+        let name = match item {
+            RoleItem::Knows(k) => {
+                let (owner, var) = (k.owner.name.clone(), k.var.name.clone());
+                self.imports.push((role.into(), owner, var, pass, k.span));
+                &k.var.name
+            }
+            RoleItem::Binding(b) => &b.name.name,
+        };
+        self.bound.insert((role.into(), name.clone()), pass);
+    }
+
+    /// The roles aborted at role level, given which imported values have an encoding.
+    pub(crate) fn aborted(&self, encodable: impl Fn(&str, &str) -> bool) -> BTreeSet<String> {
+        // Each failing role's first failing pass; lowering one reports a change.
+        fn fails(fail: &mut BTreeMap<String, usize>, role: &str, pass: usize) -> bool {
+            if fail.get(role).is_some_and(|&at| at <= pass) {
+                return false;
+            }
+            fail.insert(role.to_string(), pass);
+            true
+        }
+        let mut fail = BTreeMap::new();
+        loop {
+            let mut changed = false;
+            for (role, owner, var, pass, _) in &self.imports {
+                let at = self.bound[&(owner.clone(), var.clone())];
+                if !encodable(owner, var) {
+                    changed |= fails(&mut fail, owner, at);
+                }
+                if fail.get(owner).is_some_and(|&f| f <= at) {
+                    changed |= fails(&mut fail, role, *pass);
+                }
+            }
+            if !changed {
+                return fail.into_keys().collect();
+            }
+        }
+    }
 }
 
 /// Why `what`, a value with no encoding (the secp256k1 identity), cannot be

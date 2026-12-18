@@ -7,7 +7,7 @@ use super::deriv::{Deriv, resolve_deriv};
 use super::eval::Ctx;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 use crate::group::{Field, GroupId};
-use crate::runtime::{Value, generator};
+use crate::runtime::{Setup, Value, generator};
 use crate::span::{Diagnostic, Span};
 
 #[derive(Clone, Debug)]
@@ -433,6 +433,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
         .iter()
         .flat_map(|r| r.items.iter().map(move |i| (r.name.name.as_str(), i)))
         .collect();
+    let (mut setup, mut pass) = (Setup::default(), 0);
     while !pending.is_empty() {
         let before = pending.len();
         let mut next = Vec::new();
@@ -466,7 +467,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
                 }
             };
             match res {
-                Ok(()) => {}
+                Ok(()) => setup.record(role, item, pass),
                 Err(Ev::Unbound) => {
                     blocked.insert(role);
                     next.push((role, item));
@@ -478,7 +479,10 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
             return Err("unresolved role-level dependency".into());
         }
         pending = next;
+        pass += 1;
     }
+    // A `knows` import the encoding cannot carry aborts its owner, as in a replay.
+    let longterm_aborted = setup.aborted(|owner, var| encodable::<F>(&longterm[owner][var].val));
 
     let nslots = send_slots(proto).len();
     let mut envs: Vec<BTreeMap<String, Env<F>>> = Vec::new();
@@ -495,7 +499,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     for s in 0..sessions {
         let mut senv = longterm.clone();
         let mut spub = role_publics.clone();
-        let mut aborted: BTreeSet<String> = BTreeSet::new();
+        let mut aborted = longterm_aborted.clone();
         let mut slot = 0usize;
         for step in &proto.steps {
             for item in &step.items {

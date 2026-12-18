@@ -546,3 +546,44 @@ fn secp256k1_identity_is_the_senders_revert() {
         }
     }
 }
+
+/// Over secp256k1 a `knows` import of the identity aborts the owner and blocks the importer,
+/// in the runtime's replay (`run` refuses it, as a send) and in the generated code on the
+/// interpreter and the VM.
+#[test]
+fn secp256k1_knows_of_the_identity_aborts_the_owner() {
+    let src = "protocol T { group G = Secp256k1 encoding sec1_compressed hash sha256; \
+               role A { secret a = random(Scalar); let Z = a * G - a * G; } role B { knows A.Z; } \
+               role C { secret c = random(Scalar); } \
+               step s { C { let d = c; } C -> B: d; } \
+               verify B { assert true; } verify C { assert true; } }";
+    let proto = milkybar_core::parser::parse_str(src).unwrap();
+    let err = runtime::run(&proto, &RunOptions::default(), &mut Recorder::new(1)).unwrap_err();
+    assert!(err.message.contains("cannot encode"), "{}", err.message);
+    let scalar = |n| Value::Scalar(Fq::from_u64(GroupId::Secp256k1, n));
+    let plan = Replay {
+        sessions: 1,
+        draws: vec![("A.a".into(), scalar(3)), ("C.c".into(), scalar(4))],
+        deliveries: BTreeMap::new(),
+    };
+    let replay = runtime::replay(&proto, &plan).unwrap();
+    assert_eq!(replay.accepted[0], BTreeSet::from(["C".to_string()]));
+
+    let g = milkybar_proto::generate(&proto).unwrap();
+    let profile = Profile::researcher(1 << 40);
+    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let interp = Interp::new(&g, InterpOptions::default()).unwrap();
+    let execs: [Box<dyn Executor>; 2] = [Box::new(interp), Box::new(Vm::new(&artifacts, profile))];
+    let (mut a, mut c) = ([0u8; 64], [0u8; 64]);
+    (a[47], c[47]) = (3, 4);
+    for mut exec in execs {
+        let s = drive::run(&g, exec.as_mut(), &[a, c], &mut |_, b| Some(b.to_vec())).unwrap();
+        assert!(
+            matches!(&s.aborted[0], Some(Abort::Rejected(site)) if site.kind == AssertKind::Encode(Some(0))),
+            "{:?}",
+            s.aborted
+        );
+        assert!(matches!(s.aborted[1], Some(Abort::Blocked(_))));
+        assert_eq!(s.accepted, [false, false, true]);
+    }
+}

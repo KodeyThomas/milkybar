@@ -639,3 +639,21 @@ fn a_sent_step_local_value_does_not_hide_a_same_named_secret() {
     );
     assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
 }
+
+/// Over secp256k1 a `knows` import of the identity, which has no encoding, aborts its owner and
+/// the importer in every simulated session, as in a replay and in the generated code.
+#[test]
+fn knows_of_the_identity_aborts_owner_and_importer_in_the_simulation() {
+    let src = "protocol T { group G = Secp256k1 encoding sec1_compressed hash sha256; \
+               role A { let Z = G - G; } role B { knows A.Z; } \
+               role C { secret c = random(Scalar); } \
+               step s { C { let d = c; } C -> B: d; } \
+               verify B { assert true; } verify C { assert true; } }";
+    let proto = crate::parser::parse_str(src).unwrap();
+    let mut rng = OsRng;
+    let run = super::sim::simulate::<_, k256::Scalar>(&proto, &mut rng, 2, &[], None, None)
+        .expect("simulates");
+    let both = ["A".to_string(), "B".to_string()].into();
+    assert_eq!(run.aborted, [&both, &both].map(Clone::clone));
+    assert!(run.accepted.iter().all(|a| *a == ["C".to_string()].into()));
+}
