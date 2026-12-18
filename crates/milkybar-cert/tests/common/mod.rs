@@ -17,20 +17,45 @@ pub fn repo_root() -> PathBuf {
         .expect("repo root")
 }
 
+/// Repository-relative directory holding the pinned inputs of the committed
+/// golden certificate: the `Cargo.lock` snapshot from the certificate's
+/// `engine.source_commit` plus copies of every other file the certificate
+/// references. Golden tests check against this root, not the live repository,
+/// so dependency changes in this workspace do not invalidate the golden record.
+pub const GOLDEN_INPUTS: &str = "certs/paired_echo.inputs";
+
+/// Files under [`GOLDEN_INPUTS`] that the certificate references, other than
+/// the pinned `Cargo.lock`. These must stay byte-identical to the live
+/// repository copies.
+pub const GOLDEN_LIVE_INPUTS: [&str; 4] = [
+    "examples/checks/paired_echo.mb",
+    "models/legacy-v1.json",
+    "models/legacy-v1/evidence.json",
+    "models/legacy-v1/review.json",
+];
+
+pub fn input_root() -> PathBuf {
+    repo_root().join(GOLDEN_INPUTS)
+}
+
+pub fn golden_cert_path() -> PathBuf {
+    repo_root().join("certs/paired_echo.cert.json")
+}
+
 pub fn cert_value() -> Value {
-    let bytes = fs::read(repo_root().join("certs/paired_echo.cert.json")).expect("committed cert");
+    let bytes = fs::read(golden_cert_path()).expect("committed cert");
     parse_strict_canonical(&bytes).expect("canonical cert")
 }
 
 pub fn expect_code(cert: &Value, code: ErrorCode) {
-    let err = check_certificate_value(cert, &repo_root()).expect_err("expected rejection");
+    let err = check_certificate_value(cert, &input_root()).expect_err("expected rejection");
     assert_eq!(err.code, code, "unexpected error: {err}");
 }
 
 pub fn expect_file_code(bytes: &[u8], code: ErrorCode) -> Error {
     let path = unique_path("cert.json");
     fs::write(&path, bytes).expect("write cert");
-    let result = check_certificate(&path, &repo_root(), None);
+    let result = check_certificate(&path, &input_root(), None);
     let _ = fs::remove_file(&path);
     let err = result.expect_err("expected rejection");
     assert_eq!(err.code, code, "unexpected error: {err}");
@@ -104,15 +129,9 @@ impl TempRoot {
         let path = unique_path(&format!("root-{tag}"));
         fs::create_dir_all(path.join("examples/checks")).unwrap();
         fs::create_dir_all(path.join("models/legacy-v1")).unwrap();
-        let repo = repo_root();
-        for rel in [
-            "Cargo.lock",
-            "examples/checks/paired_echo.mb",
-            "models/legacy-v1.json",
-            "models/legacy-v1/evidence.json",
-            "models/legacy-v1/review.json",
-        ] {
-            fs::copy(repo.join(rel), path.join(rel)).unwrap();
+        let inputs = input_root();
+        for rel in std::iter::once("Cargo.lock").chain(GOLDEN_LIVE_INPUTS) {
+            fs::copy(inputs.join(rel), path.join(rel)).unwrap();
         }
         Self { path }
     }

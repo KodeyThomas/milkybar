@@ -24,7 +24,9 @@ cargo run --release --locked -p milkybar-record -- \
 The recorder prints the goal identity, scope summary, and certificate digest. It
 writes the certificate to `--out` and the detached digest (`0x` plus 64
 lowercase hex digits, newline-terminated) to `<out>.sha256`. It refuses to write
-either file when a gate fails.
+either file when a gate fails. When re-recording the committed golden
+certificate, also refresh its pinned input root `certs/paired_echo.inputs/`
+(see `certs/README.md`).
 
 ## Deterministic RNG (`sha256-ctr-drbg-v1`)
 

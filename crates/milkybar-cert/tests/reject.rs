@@ -3,7 +3,8 @@ mod common;
 use std::fs;
 
 use common::{
-    TempRoot, cert_value, expect_code, expect_file_code, get, repo_root, set, set_bool, set_str,
+    TempRoot, cert_value, expect_code, expect_file_code, get, golden_cert_path, input_root,
+    repo_root, set, set_bool, set_str,
 };
 use milkybar_cert::digest::{hex_of_digest, sha256_bytes, sha256_hex, source_bundle_digest};
 use milkybar_cert::error::ErrorCode;
@@ -193,7 +194,7 @@ fn rebuild_source_binding(
 #[test]
 fn goal_shape_rejects_comments_inside_slice() {
     let root = TempRoot::new("shape");
-    let original = fs::read(repo_root().join("examples/checks/paired_echo.mb")).unwrap();
+    let original = fs::read(input_root().join("examples/checks/paired_echo.mb")).unwrap();
     let text = "goal secrecy Initiator.n; //;";
     let source = String::from_utf8(original).unwrap();
     let source = source.replace("goal secrecy Initiator.n;", text);
@@ -209,7 +210,7 @@ fn goal_shape_rejects_comments_inside_slice() {
 #[test]
 fn span_splitting_utf8_is_rejected() {
     let root = TempRoot::new("utf8span");
-    let original = fs::read(repo_root().join("examples/checks/paired_echo.mb")).unwrap();
+    let original = fs::read(input_root().join("examples/checks/paired_echo.mb")).unwrap();
     let mut bytes = "é".as_bytes().to_vec();
     bytes.extend_from_slice(&original);
     let text = "goal secrecy Initiator.n;";
@@ -223,7 +224,7 @@ fn span_splitting_utf8_is_rejected() {
 
 #[test]
 fn goal_grammar_rejects_verdict_words_and_control_escapes() {
-    let original = fs::read(repo_root().join("examples/checks/paired_echo.mb")).unwrap();
+    let original = fs::read(input_root().join("examples/checks/paired_echo.mb")).unwrap();
     for (tag, text) in [
         ("no-dot-attack", "goal secrecy ATTACK;"),
         ("no-dot-holds", "goal secrecy HOLDS;"),
@@ -429,16 +430,16 @@ fn evidence_self_and_hash_rejections() {
 
 fn root_with_modified_record(tag: &str, mutate: impl FnOnce(&mut Value)) -> (TempRoot, Value) {
     let root = TempRoot::new(tag);
-    let repo = repo_root();
+    let inputs = input_root();
     let mut record =
-        parse_strict_canonical(&fs::read(repo.join("models/legacy-v1/review.json")).unwrap())
+        parse_strict_canonical(&fs::read(inputs.join("models/legacy-v1/review.json")).unwrap())
             .unwrap();
     mutate(&mut record);
     let record_bytes = to_canonical_bytes(&record);
     root.write("models/legacy-v1/review.json", &record_bytes);
     let record_hash = sha256_hex(&record_bytes);
     let mut manifest =
-        parse_strict_canonical(&fs::read(repo.join("models/legacy-v1/evidence.json")).unwrap())
+        parse_strict_canonical(&fs::read(inputs.join("models/legacy-v1/evidence.json")).unwrap())
             .unwrap();
     set_str(&mut manifest, &["entries", "0", "sha256"], &record_hash);
     let manifest_bytes = to_canonical_bytes(&manifest);
@@ -501,9 +502,9 @@ fn evidence_result_rejections() {
 #[test]
 fn manifest_without_model_review_is_rejected() {
     let root = TempRoot::new("noreview");
-    let repo = repo_root();
+    let inputs = input_root();
     let mut manifest =
-        parse_strict_canonical(&fs::read(repo.join("models/legacy-v1/evidence.json")).unwrap())
+        parse_strict_canonical(&fs::read(inputs.join("models/legacy-v1/evidence.json")).unwrap())
             .unwrap();
     set_str(&mut manifest, &["entries", "0", "kind"], "sample-check");
     let manifest_bytes = to_canonical_bytes(&manifest);
@@ -522,16 +523,16 @@ fn manifest_without_model_review_is_rejected() {
 
 #[test]
 fn evidence_directory_must_be_exactly_covered() {
-    let repo_cert = repo_root().join("certs/paired_echo.cert.json");
+    let golden_cert = golden_cert_path();
     let root = TempRoot::new("extraevidence");
     root.write("models/legacy-v1/extra.json", b"{}");
-    let err = check_certificate(&repo_cert, &root.path, None).unwrap_err();
+    let err = check_certificate(&golden_cert, &root.path, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::EvidenceHash, "{err}");
 
     let root = TempRoot::new("extramanifestentry");
-    let repo = repo_root();
+    let inputs = input_root();
     let mut manifest =
-        parse_strict_canonical(&fs::read(repo.join("models/legacy-v1/evidence.json")).unwrap())
+        parse_strict_canonical(&fs::read(inputs.join("models/legacy-v1/evidence.json")).unwrap())
             .unwrap();
     let entries = match &mut manifest {
         Value::Object(map) => match map.get_mut("entries").unwrap() {
@@ -561,18 +562,18 @@ fn evidence_directory_must_be_exactly_covered() {
 
 #[test]
 fn tampered_referenced_files_are_rejected() {
-    let repo = repo_root();
-    let cert_path = repo.join("certs/paired_echo.cert.json");
+    let inputs = input_root();
+    let cert_path = golden_cert_path();
 
     let root = TempRoot::new("badsource");
-    let mut source = fs::read(repo.join("examples/checks/paired_echo.mb")).unwrap();
+    let mut source = fs::read(inputs.join("examples/checks/paired_echo.mb")).unwrap();
     source.push(b'\n');
     root.write("examples/checks/paired_echo.mb", &source);
     let err = check_certificate(&cert_path, &root.path, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::SourceHash, "{err}");
 
     let root = TempRoot::new("badmodel");
-    let mut model = fs::read(repo.join("models/legacy-v1.json")).unwrap();
+    let mut model = fs::read(inputs.join("models/legacy-v1.json")).unwrap();
     let pos = model.iter().position(|b| *b == b'e').unwrap();
     model[pos] = b'f';
     root.write("models/legacy-v1.json", &model);
@@ -580,21 +581,21 @@ fn tampered_referenced_files_are_rejected() {
     assert_eq!(err.code, ErrorCode::ModelHash, "{err}");
 
     let root = TempRoot::new("badevidence");
-    let mut review = fs::read(repo.join("models/legacy-v1/review.json")).unwrap();
+    let mut review = fs::read(inputs.join("models/legacy-v1/review.json")).unwrap();
     review.push(b' ');
     root.write("models/legacy-v1/review.json", &review);
     let err = check_certificate(&cert_path, &root.path, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::EvidenceHash, "{err}");
 
     let root = TempRoot::new("badmanifest");
-    let mut manifest = fs::read(repo.join("models/legacy-v1/evidence.json")).unwrap();
+    let mut manifest = fs::read(inputs.join("models/legacy-v1/evidence.json")).unwrap();
     manifest.push(b' ');
     root.write("models/legacy-v1/evidence.json", &manifest);
     let err = check_certificate(&cert_path, &root.path, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::EvidenceHash, "{err}");
 
     let root = TempRoot::new("badlock");
-    let mut lock = fs::read(repo.join("Cargo.lock")).unwrap();
+    let mut lock = fs::read(inputs.join("Cargo.lock")).unwrap();
     lock.push(b'\n');
     root.write("Cargo.lock", &lock);
     let err = check_certificate(&cert_path, &root.path, None).unwrap_err();
@@ -608,7 +609,7 @@ fn tampered_referenced_files_are_rejected() {
 
 #[test]
 fn certificate_file_json_and_size_rejections() {
-    let valid = fs::read(repo_root().join("certs/paired_echo.cert.json")).unwrap();
+    let valid = fs::read(golden_cert_path()).unwrap();
 
     let mut bom = vec![0xEF, 0xBB, 0xBF];
     bom.extend_from_slice(&valid);
@@ -656,7 +657,7 @@ fn certificate_file_json_and_size_rejections() {
 fn missing_certificate_is_io_error() {
     let err = check_certificate(
         &repo_root().join("certs/does-not-exist.json"),
-        &repo_root(),
+        &input_root(),
         None,
     )
     .unwrap_err();

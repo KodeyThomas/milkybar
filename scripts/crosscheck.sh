@@ -82,7 +82,7 @@ safe_name() {
 }
 
 # ---- Run ProVerif on every unique translation file. ----
-awk -F'\t' '!/^[[:space:]]*#/ && NF {print $3}' "$manifest" | sort -u > "$tmp/pvs"
+awk -F'\t' '!/^[[:space:]]*#/ && NF {print $3}' "$manifest" | LC_ALL=C sort -u > "$tmp/pvs"
 while IFS= read -r pv; do
     [ -n "$pv" ] || continue
     out="$tmp/pv/$(safe_name "$pv").out"
@@ -107,7 +107,7 @@ while IFS= read -r pv; do
 done < "$tmp/pvs"
 
 # ---- Optionally run Milkybar on every unique source .mb file. ----
-awk -F'\t' '!/^[[:space:]]*#/ && NF {print $1}' "$manifest" | sort -u > "$tmp/sources"
+awk -F'\t' '!/^[[:space:]]*#/ && NF {print $1}' "$manifest" | LC_ALL=C sort -u > "$tmp/sources"
 if [ "$have_mb" -eq 1 ]; then
     while IFS= read -r src; do
         [ -n "$src" ] || continue

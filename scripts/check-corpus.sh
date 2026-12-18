@@ -64,7 +64,7 @@ awk -F'|' '
 ' "$expected" >"$tmp/expected"
 
 # Unique files referenced by the expectations.
-cut -d'|' -f1 "$tmp/expected" | sort -u >"$tmp/files"
+cut -d'|' -f1 "$tmp/expected" | LC_ALL=C sort -u >"$tmp/files"
 
 : >"$tmp/actual"
 : >"$tmp/report"

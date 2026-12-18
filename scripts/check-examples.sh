@@ -13,6 +13,10 @@
 #   UPDATE_GOLDEN=1 scripts/check-examples.sh
 set -euo pipefail
 
+# Byte-order collation so the examples/goals/*.mb glob, and hence the block
+# order in expected.txt, is the same on every platform and locale.
+export LC_ALL=C
+
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 bin=${MILKYBAR_BIN:-target/release/milkybar}

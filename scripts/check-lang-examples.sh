@@ -5,6 +5,9 @@
 # Defaults to target/release/milkybar, falling back to target/debug/milkybar.
 set -euo pipefail
 
+# Byte-order collation so the examples/lang/*.mb glob order is platform-independent.
+export LC_ALL=C
+
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 
