@@ -277,7 +277,7 @@ impl Gen<'_> {
         ops: &[Op],
     ) {
         let verify = e.kind == EntryKind::Verify;
-        let rand_len = 64 * e.draws.len();
+        let rand_len = DRAW_LEN * e.draws.len();
         let total = len + e.outbox_len;
         let mut params = Vec::new();
         if e.takes_state {
@@ -305,7 +305,7 @@ impl Gen<'_> {
             out.line(format!("    let mut out: [u8; {total}] = [0u8; {total}];"));
         }
         for k in 0..e.draws.len() {
-            out.copy(&format!("rnd_{k}"), 64, "rand", 64 * k);
+            out.copy(&format!("rnd_{k}"), DRAW_LEN, "rand", DRAW_LEN * k);
         }
         let (mut inbox, mut outbox) = (e.inbox.iter(), e.outbox.iter());
         for op in ops {

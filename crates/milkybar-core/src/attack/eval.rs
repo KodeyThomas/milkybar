@@ -321,6 +321,33 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         (dual, id)
     }
 
+    /// A delivered value left fully unknown, standing concretely for the honest
+    /// value `sent` so every assert passes as in the honest run: a scalar or
+    /// bytes is one marker, a point `d1*G1 + .. + dn*Gn` has a marker per
+    /// generator. Returns the first marker.
+    pub(super) fn generic_marker(&mut self, sent: &Dual, slot: usize) -> (Dual, usize) {
+        let first = self.atoms.len();
+        let marker = |ctx: &mut Self| {
+            let id = ctx.new_atom(format!("derived#{slot}"), sent.val.clone(), false);
+            ctx.markers.insert(id);
+            id
+        };
+        let sym = match &sent.sym {
+            Sym::Point(_) if !self.generators.is_empty() => {
+                let gens: Vec<usize> = self.generators.values().copied().collect();
+                Sym::Point(gens.iter().fold(Poly::default(), |acc, g| {
+                    acc.add(&Poly::atom(marker(self)).mul(&Poly::atom(*g)))
+                }))
+            }
+            Sym::Point(_) => Sym::Point(Poly::atom(marker(self))),
+            Sym::Bytes(_) => Sym::Bytes(marker(self)),
+            Sym::Scalar(_) => Sym::Scalar(Poly::atom(marker(self))),
+            other => other.clone(),
+        };
+        let val = sent.val.clone();
+        (Dual { sym, val }, first)
+    }
+
     fn sym_has_marker(&self, s: &Sym) -> bool {
         match s {
             Sym::Scalar(p) | Sym::Point(p) => p.0.keys().any(|m| {

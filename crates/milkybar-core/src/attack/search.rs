@@ -411,6 +411,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     let plan = MarkerPlan {
         session: target,
         role: verifier.to_string(),
+        generic: false,
     };
     let honest_config: Vec<Opt> = (0..sessions * send_slots(proto).len())
         .map(|_| Opt::Honest)

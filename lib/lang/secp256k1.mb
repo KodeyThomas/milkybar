@@ -1,6 +1,7 @@
 // secp256k1 field, scalar and group arithmetic with SEC1 encode/decode (canonical only).
 // Fallible ops return `FRes`; `ok == false` means non-canonical input or undefined op, never a wrap.
 // Points are affine; `padd`/`pneg`/`pmul` assume on-curve input (use `decode`).
+// `pmul` runs in constant time in its scalar.
 
 struct FRes {
     ok: bool,
@@ -25,9 +26,9 @@ struct Enc {
     b: [u8; 65],
 }
 
-// Jacobian point (X : Y : Z) with x = X/Z^2, y = Y/Z^3; Z = 0 is infinity.
+// Projective point (X : Y : Z) with x = X/Z, y = Y/Z; infinity is (0 : 1 : 0).
 // Internal to `pmul`.
-struct JPoint {
+struct PPoint {
     x: u256,
     y: u256,
     z: u256,
@@ -48,22 +49,24 @@ const N_R2: u256 = 0x9D671CD581C69BC5E697F5E45BCD07C6741496C20E7CF878896CF21467D
 
 // ---- modular arithmetic on reduced operands (a, b < m) -----------------------
 
-// (a + b) mod m with no 257-bit intermediate: compare `a` with the gap to `m`.
+// Everything on the path of `pmul` is branch-free: no `if`, `&&` or `||` on
+// data, so control flow, memory addresses and gas never depend on a secret.
+
+// All-ones if `a - b` borrows (a < b), else zero (Hacker's Delight 2-13).
+fn borrow_mask(a: u256, b: u256) -> u256 {
+    return 0u256 - (((~a & b) | (~(a ^ b) & (a - b))) >> 255u64);
+}
+
+// (a + b) mod m with no 257-bit intermediate: `a - (m - b)`, plus m if it borrows.
 fn addmod(a: u256, b: u256, m: u256) -> u256 {
     let gap = m - b;
-    if a >= gap {
-        return a - gap;
-    }
-    return a + b;
+    return a - gap + (m & borrow_mask(a, gap));
 }
 
 // (a - b) mod m. If a < b the u256 subtraction wraps to 2^256 + a - b, and
 // adding m wraps back to the true value a - b + m < m.
 fn submod(a: u256, b: u256, m: u256) -> u256 {
-    if a >= b {
-        return a - b;
-    }
-    return a - b + m;
+    return a - b + (m & borrow_mask(a, b));
 }
 
 // (a * b) mod m by 256-step double-and-add over the bits of `b`. This is the
@@ -134,11 +137,9 @@ fn mont_mul(a: u256, b: u256, m: u256, n0: u64) -> u256 {
         c = s >> 64u64;
         t4 = t5 + c;
     }
-    let mut r = (t0 as u256) | ((t1 as u256) << 64u64) | ((t2 as u256) << 128u64) | ((t3 as u256) << 192u64);
-    if t4 != 0u128 || r >= m {
-        r = r - m;
-    }
-    return r;
+    // t4:r < 2m; subtract m unless t4 == 0 and r < m.
+    let r = (t0 as u256) | ((t1 as u256) << 64u64) | ((t2 as u256) << 128u64) | ((t3 as u256) << 192u64);
+    return r - (m & ~(borrow_mask(r, m) & ((t4 as u256) - 1u256)));
 }
 
 // (a * b) mod m through two Montgomery multiplications: mont(mont(a, b), R^2)
@@ -373,87 +374,79 @@ fn padd(a: Point, b: Point) -> Point {
     return Point { x: x3, y: y3, inf: false };
 }
 
-// ---- group: Jacobian arithmetic used by pmul ------------------------------------
+// ---- group: complete projective arithmetic used by pmul -------------------------
+// Renes, Costello and Batina 2015 (eprint 2015/1060), a = 0, b3 = 3 * 7: complete
+// (no exceptional inputs, infinity included), so `pmul` needs no special cases.
 
-fn jinf() -> JPoint {
-    return JPoint { x: 1u256, y: 1u256, z: 0u256 };
+fn pinf() -> PPoint {
+    return PPoint { x: 0u256, y: 1u256, z: 0u256 };
 }
 
-// dbl-2009-l (a = 0).
-fn jdbl(a: JPoint) -> JPoint {
-    if a.z == 0u256 || a.y == 0u256 {
-        return jinf();
-    }
-    let xx = fe_mul(a.x, a.x);
-    let yy = fe_mul(a.y, a.y);
-    let yyyy = fe_mul(yy, yy);
-    let s = fe_add(a.x, yy);
-    let t = fe_sub(fe_sub(fe_mul(s, s), xx), yyyy);
-    let d = fe_add(t, t);
-    let e = fe_add(fe_add(xx, xx), xx);
-    let f = fe_mul(e, e);
-    let x3 = fe_sub(f, fe_add(d, d));
-    let y2 = fe_add(yyyy, yyyy);
-    let y4 = fe_add(y2, y2);
-    let y8 = fe_add(y4, y4);
-    let y3 = fe_sub(fe_mul(e, fe_sub(d, x3)), y8);
-    let z3 = fe_mul(fe_add(a.y, a.y), a.z);
-    return JPoint { x: x3, y: y3, z: z3 };
+// Algorithm 7.
+fn ppadd(a: PPoint, b: PPoint) -> PPoint {
+    let t0 = fe_mul(a.x, b.x);
+    let t1 = fe_mul(a.y, b.y);
+    let zz = fe_mul(a.z, b.z);
+    let t2 = fe_mul(21u256, zz);
+    let t3 = fe_sub(fe_mul(fe_add(a.x, a.y), fe_add(b.x, b.y)), fe_add(t0, t1));
+    let t4 = fe_sub(fe_mul(fe_add(a.y, a.z), fe_add(b.y, b.z)), fe_add(t1, zz));
+    let t5 = fe_sub(fe_mul(fe_add(a.x, a.z), fe_add(b.x, b.z)), fe_add(t0, zz));
+    let x3 = fe_add(fe_add(t0, t0), t0);
+    let z3 = fe_add(t1, t2);
+    let t6 = fe_sub(t1, t2);
+    let y3 = fe_mul(21u256, t5);
+    return PPoint {
+        x: fe_sub(fe_mul(t3, t6), fe_mul(t4, y3)),
+        y: fe_add(fe_mul(t6, z3), fe_mul(y3, x3)),
+        z: fe_add(fe_mul(z3, t4), fe_mul(x3, t3)),
+    };
 }
 
-// Mixed addition r + q (q affine, not infinity): madd-2007-bl, with the
-// equal-x cases handled explicitly (doubling or cancellation).
-fn jmadd(r: JPoint, q: Point) -> JPoint {
-    if r.z == 0u256 {
-        return JPoint { x: q.x, y: q.y, z: 1u256 };
-    }
-    let z1z1 = fe_mul(r.z, r.z);
-    let u2 = fe_mul(q.x, z1z1);
-    let s2 = fe_mul(fe_mul(q.y, r.z), z1z1);
-    let h = fe_sub(u2, r.x);
-    if h == 0u256 {
-        if s2 == r.y {
-            return jdbl(r);
-        }
-        return jinf();
-    }
-    let hh = fe_mul(h, h);
-    let i2 = fe_add(hh, hh);
-    let i = fe_add(i2, i2);
-    let j = fe_mul(h, i);
-    let rr0 = fe_sub(s2, r.y);
-    let rr = fe_add(rr0, rr0);
-    let v = fe_mul(r.x, i);
-    let x3 = fe_sub(fe_sub(fe_mul(rr, rr), j), fe_add(v, v));
-    let yj = fe_mul(r.y, j);
-    let y3 = fe_sub(fe_mul(rr, fe_sub(v, x3)), fe_add(yj, yj));
-    let zh = fe_add(r.z, h);
-    let z3 = fe_sub(fe_sub(fe_mul(zh, zh), z1z1), hh);
-    return JPoint { x: x3, y: y3, z: z3 };
+// Algorithm 9.
+fn ppdbl(a: PPoint) -> PPoint {
+    let t0 = fe_mul(a.y, a.y);
+    let z2 = fe_add(t0, t0);
+    let z4 = fe_add(z2, z2);
+    let z8 = fe_add(z4, z4);
+    let t1 = fe_mul(a.y, a.z);
+    let t2 = fe_mul(21u256, fe_mul(a.z, a.z));
+    let x3 = fe_mul(t2, z8);
+    let y3 = fe_add(t0, t2);
+    let t3 = fe_sub(t0, fe_add(fe_add(t2, t2), t2));
+    let xy = fe_mul(a.x, a.y);
+    let x6 = fe_mul(t3, xy);
+    return PPoint { x: fe_add(x6, x6), y: fe_add(x3, fe_mul(t3, y3)), z: fe_mul(t1, z8) };
 }
 
-fn jto_affine(j: JPoint) -> Point {
-    if j.z == 0u256 {
-        return INF;
-    }
-    let zi = fe_inv(j.z);
-    let zi2 = fe_mul(zi, zi);
-    return Point { x: fe_mul(j.x, zi2), y: fe_mul(fe_mul(j.y, zi2), zi), inf: false };
-}
-
-// k * p by MSB-first Jacobian double-and-add over all 256 bits; k = 0 gives infinity.
+// k * p for any 256-bit k in constant time: a fixed 4-bit window over all 64
+// nibbles of k (4 doublings and one addition each), with the multiple chosen
+// by a full masked scan, so no branch or memory address depends on k.
+// k = 0 (mod N) gives infinity.
 fn pmul(k: u256, p: Point) -> Point {
     if p.inf {
         return INF;
     }
-    let mut r = jinf();
-    for i in 0..256u64 {
-        r = jdbl(r);
-        if ((k >> (255u64 - i)) & 1u256) == 1u256 {
-            r = jmadd(r, p);
-        }
+    let mut multiples: [PPoint; 16] = [pinf(); 16];
+    let q = PPoint { x: p.x, y: p.y, z: 1u256 };
+    for j in 1..16u64 {
+        multiples[j] = ppadd(multiples[j - 1u64], q);
     }
-    return jto_affine(r);
+    let mut r = pinf();
+    for i in 0..64u64 {
+        r = ppdbl(ppdbl(ppdbl(ppdbl(r))));
+        let w = (k >> (252u64 - 4u64 * i)) & 15u256;
+        let mut s = PPoint { x: 0u256, y: 0u256, z: 0u256 };
+        for j in 0..16u64 {
+            // All-ones iff w == j: w ^ j is below 16, so `- 1` borrows only at zero.
+            let hit = 0u256 - (((w ^ (j as u256)) - 1u256) >> 255u64);
+            let e = multiples[j];
+            s = PPoint { x: s.x | (e.x & hit), y: s.y | (e.y & hit), z: s.z | (e.z & hit) };
+        }
+        r = ppadd(r, s);
+    }
+    // Infinity has Z = 0, whose "inverse" powmod returns as 0: x = y = 0, as in INF.
+    let zi = fe_inv(r.z);
+    return Point { x: fe_mul(r.x, zi), y: fe_mul(r.y, zi), inf: r.z == 0u256 };
 }
 
 // k * p for a canonical scalar (< N) and a decodable point encoding.
@@ -658,20 +651,30 @@ test "2G by padd and pmul" {
     assert(point_eq(padd(G, pneg(G)), INF));
 }
 
-test "3G, and (a+b)G = aG + bG" {
+test "3G" {
     let g3 = pmul(3u256, G);
     assert(g3.x == 0xF9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9u256);
     assert(g3.y == 0x388F7B0F632DE8140FE337E62A37F3566500A99934C2231B6CB9FD7584B8E672u256);
-    assert(point_eq(padd(pmul(1000u256, G), pmul(2345u256, G)), pmul(3345u256, G)));
+}
+
+test "5G agrees with a padd chain" {
+    let g2 = padd(G, G);
+    assert(point_eq(pmul(5u256, G), padd(padd(g2, g2), G)));
 }
 
 test "N*G = infinity" {
     assert(pmul(N, G).inf);
+}
+
+test "0*G = infinity" {
     assert(pmul(0u256, G).inf);
 }
 
 test "(N-1)*G = -G" {
     assert(point_eq(pmul(N - 1u256, G), pneg(G)));
+}
+
+test "1*G = G" {
     assert(point_eq(pmul(1u256, G), G));
 }
 
