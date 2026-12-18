@@ -1,10 +1,7 @@
-//! Bytecode container and verifier, spec §3 and §7.
-//!
-//! Verification is the only way to obtain an executable artifact: every
-//! check here runs before any instruction executes, and a rejected artifact
-//! never runs.
+//! Container decoding and static verification: the only way to obtain an
+//! executable artifact.
 
-use crate::opcode::{self, insn_len, is_terminal};
+use crate::opcode::{self, is_terminal};
 use crate::profile::{MAX_ARTIFACT_BYTES, MAX_CODE_BYTES, MAX_FUNC_COUNT, Profile};
 
 pub const MAGIC: [u8; 4] = *b"MBVM";
@@ -25,7 +22,7 @@ pub struct FuncMeta {
 pub struct VerifiedArtifact {
     code: Vec<u8>,
     funcs: Vec<FuncMeta>,
-    /// Exclusive end of each function region, derived from the function table.
+    /// Exclusive end of each function region.
     region_end: Vec<u32>,
     isa_version: u16,
     gas_schedule_id: u32,
@@ -155,23 +152,13 @@ impl std::fmt::Display for RejectReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use RejectReason::*;
         match self {
-            ArtifactTooShort => write!(f, "ArtifactTooShort"),
-            ArtifactTooLarge => write!(f, "ArtifactTooLarge"),
-            BadMagic => write!(f, "BadMagic"),
-            BadIsaVersion(v) => write!(f, "BadIsaVersion({v})"),
             BadFlags(v) => write!(f, "BadFlags({v:#06x})"),
-            UnknownGasSchedule(v) => write!(f, "UnknownGasSchedule({v})"),
-            NonZeroReservedHeader => write!(f, "NonZeroReservedHeader"),
-            CodeLenOutOfRange(v) => write!(f, "CodeLenOutOfRange({v})"),
-            FuncCountOutOfRange(v) => write!(f, "FuncCountOutOfRange({v})"),
             LengthMismatch { expected, actual } => {
                 write!(f, "LengthMismatch({expected} expected, {actual} actual)")
             }
-            NonZeroReservedEntry(i) => write!(f, "NonZeroReservedEntry({i})"),
             EntryPcOutOfRange { func, entry_pc } => {
                 write!(f, "EntryPcOutOfRange(func {func}, {entry_pc})")
             }
-            FunctionZeroEntryNotZero => write!(f, "FunctionZeroEntryNotZero"),
             EntryPcNotIncreasing { func } => write!(f, "EntryPcNotIncreasing(func {func})"),
             EntryPcNotBoundary { func, entry_pc } => {
                 write!(f, "EntryPcNotBoundary(func {func}, {entry_pc})")
@@ -250,10 +237,11 @@ impl std::fmt::Display for RejectReason {
                 f,
                 "DeclaredMaxStackMismatch(func {func}, declared {declared}, computed {computed})"
             ),
-            TopLevelEntryOutOfRange(i) => write!(f, "TopLevelEntryOutOfRange({i})"),
             TopLevelEntryReturnsValues { func, nrets } => {
                 write!(f, "TopLevelEntryReturnsValues(func {func}, nrets {nrets})")
             }
+            // Unit and tuple variants print exactly as their `Debug` form.
+            other => write!(f, "{other:?}"),
         }
     }
 }
@@ -266,11 +254,6 @@ fn be_u16(b: &[u8]) -> u16 {
 
 fn be_u32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
-}
-
-/// SHA-256 of the artifact bytes, used as the artifact identity in reports.
-fn artifact_hash(bytes: &[u8]) -> [u8; 32] {
-    crate::sha256::digest(bytes)
 }
 
 /// Verifies `bytes` against `profile`. `top_entry`, when given, is the
@@ -374,7 +357,9 @@ pub fn verify(
     let mut pc = 0usize;
     while pc < code_len {
         let op = code[pc];
-        let len = insn_len(op).ok_or(RejectReason::InvalidOpcode { pc: pc as u32, op })?;
+        let len = opcode::info(op)
+            .ok_or(RejectReason::InvalidOpcode { pc: pc as u32, op })?
+            .len;
         if pc + len > code_len {
             return Err(RejectReason::TruncatedInstruction { pc: pc as u32 });
         }
@@ -432,8 +417,7 @@ pub fn verify(
             }
             pc += len_at[pc] as usize;
         }
-        // The last instruction of a region must be terminal or JUMP: no
-        // fallthrough out of the region.
+        // No fallthrough out of a region.
         let mut last = start;
         while last + (len_at[last] as usize) < end {
             last += len_at[last] as usize;
@@ -509,7 +493,8 @@ pub fn verify(
                 }
                 0
             } else {
-                let needed = opcode::min_height(op)
+                let (needed, pushes) = opcode::info(op)
+                    .and_then(|i| i.stack)
                     .ok_or(RejectReason::InvalidOpcode { pc: pc as u32, op })?;
                 if h < needed {
                     return Err(RejectReason::StackUnderflow {
@@ -519,7 +504,7 @@ pub fn verify(
                         needed,
                     });
                 }
-                stack_after(op, h)
+                h - needed + pushes
             };
             max_height = max_height.max(after).max(h);
             let next = pc + len;
@@ -537,7 +522,7 @@ pub fn verify(
                 Ok(())
             };
             match op {
-                opcode::STOP | opcode::RETURN | opcode::REVERT | opcode::TRAP | opcode::RET => {}
+                _ if is_terminal(op) => {}
                 opcode::JUMP => {
                     let target = be_u32(&code[pc + 1..pc + 5]) as usize;
                     push(target)?;
@@ -589,28 +574,8 @@ pub fn verify(
         isa_version,
         gas_schedule_id,
         profile_stack_limit: profile.stack_words_per_frame,
-        artifact_hash: artifact_hash(bytes),
+        artifact_hash: crate::sha256::digest(bytes),
     })
-}
-
-/// Post-instruction stack height for a non-call, non-return opcode. The
-/// caller has already checked the minimum height, so subtraction cannot
-/// underflow.
-fn stack_after(op: u8, h: u64) -> u64 {
-    match op {
-        opcode::POP => h - 1,
-        opcode::DUP1..=opcode::DUP16 => h + 1,
-        opcode::SWAP1..=opcode::SWAP16 => h,
-        opcode::MLOAD | opcode::MLOAD8 | opcode::ISZERO | opcode::NOT => h,
-        opcode::MSTORE | opcode::MSTORE8 => h - 2,
-        opcode::MEXPAND | opcode::JUMPI => h - 1,
-        opcode::MCOPY | opcode::RETURNDATACOPY => h - 3,
-        opcode::RETURN | opcode::REVERT => h - 2,
-        opcode::ADDMOD | opcode::MULMOD => h - 2,
-        opcode::STOP | opcode::JUMPDEST | opcode::JUMP | opcode::TRAP => h,
-        opcode::PUSH0 | opcode::PUSH1..=opcode::PUSH32 | opcode::RETURNDATASIZE => h + 1,
-        _ => h - 1,
-    }
 }
 
 impl VerifiedArtifact {

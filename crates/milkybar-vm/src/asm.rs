@@ -1,12 +1,9 @@
-//! Host-side assembler for tests, benchmarks and future compiler output.
-//!
-//! This is tooling, not part of the trusted semantic surface: it emits
-//! candidate bytecode, and only the verifier decides whether the result is
-//! executable.
+//! Untrusted assembler: emits candidate bytecode that only the verifier can
+//! admit.
 
 use std::collections::HashMap;
 
-use crate::opcode::{self, PUSH0, PUSH1, PUSH32};
+use crate::opcode::{self, PUSH0, PUSH1};
 use crate::profile::Profile;
 use crate::u256::U256;
 use crate::verifier::{RejectReason, VerifiedArtifact, verify};
@@ -15,11 +12,22 @@ use crate::verifier::{RejectReason, VerifiedArtifact, verify};
 enum Item {
     Op(u8),
     Push(Vec<u8>),
-    Jump(String),
-    JumpI(String),
+    Jump(u8, String),
     Call(u32),
     Trap(u8),
     Label(String),
+}
+
+impl Item {
+    fn len(&self) -> u32 {
+        match self {
+            Item::Label(_) => 0,
+            Item::Op(_) => 1,
+            Item::Push(b) => 1 + b.len() as u32,
+            Item::Jump(..) | Item::Call(_) => 5,
+            Item::Trap(_) => 2,
+        }
+    }
 }
 
 #[derive(Clone, Default)]
@@ -27,12 +35,35 @@ pub struct FuncAsm {
     pub nargs: u16,
     pub nrets: u16,
     items: Vec<Item>,
+    len: u32,
 }
 
 impl FuncAsm {
-    pub fn op(&mut self, op: u8) -> &mut Self {
-        self.items.push(Item::Op(op));
+    pub fn new(nargs: u16, nrets: u16) -> FuncAsm {
+        FuncAsm {
+            nargs,
+            nrets,
+            ..FuncAsm::default()
+        }
+    }
+
+    /// Encoded length so far: the pc offset of the next instruction.
+    pub fn len(&self) -> u32 {
+        self.len
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    fn add(&mut self, item: Item) -> &mut Self {
+        self.len += item.len();
+        self.items.push(item);
         self
+    }
+
+    pub fn op(&mut self, op: u8) -> &mut Self {
+        self.add(Item::Op(op))
     }
 
     /// `PUSHn` with `bytes.len()` immediate bytes (1..=32).
@@ -41,8 +72,7 @@ impl FuncAsm {
             !bytes.is_empty() && bytes.len() <= 32,
             "PUSHn needs 1..=32 bytes"
         );
-        self.items.push(Item::Push(bytes.to_vec()));
-        self
+        self.add(Item::Push(bytes.to_vec()))
     }
 
     /// Shortest `PUSH` for `v`, `PUSH0` for zero.
@@ -61,45 +91,24 @@ impl FuncAsm {
 
     /// Emits a `JUMPDEST` and records `name` at its offset.
     pub fn label(&mut self, name: &str) -> &mut Self {
-        self.items.push(Item::Label(name.to_string()));
-        self.items.push(Item::Op(opcode::JUMPDEST));
-        self
+        self.add(Item::Label(name.to_string()));
+        self.op(opcode::JUMPDEST)
     }
 
     pub fn jump(&mut self, label: &str) -> &mut Self {
-        self.items.push(Item::Jump(label.to_string()));
-        self
+        self.add(Item::Jump(opcode::JUMP, label.to_string()))
     }
 
     pub fn jumpi(&mut self, label: &str) -> &mut Self {
-        self.items.push(Item::JumpI(label.to_string()));
-        self
+        self.add(Item::Jump(opcode::JUMPI, label.to_string()))
     }
 
     pub fn call(&mut self, func: u32) -> &mut Self {
-        self.items.push(Item::Call(func));
-        self
+        self.add(Item::Call(func))
     }
 
     pub fn trap(&mut self, reason: u8) -> &mut Self {
-        self.items.push(Item::Trap(reason));
-        self
-    }
-
-    fn item_len(item: &Item) -> u32 {
-        match item {
-            Item::Op(_) | Item::Label(_) => match item {
-                Item::Label(_) => 0,
-                _ => 1,
-            },
-            Item::Push(b) => 1 + b.len() as u32,
-            Item::Jump(_) | Item::JumpI(_) | Item::Call(_) => 5,
-            Item::Trap(_) => 2,
-        }
-    }
-
-    fn code_len(&self) -> u32 {
-        self.items.iter().map(FuncAsm::item_len).sum()
+        self.add(Item::Trap(reason))
     }
 }
 
@@ -116,20 +125,12 @@ impl Program {
     }
 
     pub fn func(&mut self, nargs: u16, nrets: u16) -> &mut FuncAsm {
-        self.funcs.push(FuncAsm {
-            nargs,
-            nrets,
-            items: Vec::new(),
-        });
+        self.push_func(FuncAsm::new(nargs, nrets));
         self.funcs.last_mut().unwrap()
     }
 
-    pub fn func_mut(&mut self, index: usize) -> &mut FuncAsm {
-        &mut self.funcs[index]
-    }
-
-    pub fn func_count(&self) -> usize {
-        self.funcs.len()
+    pub fn push_func(&mut self, func: FuncAsm) {
+        self.funcs.push(func);
     }
 
     fn bases(&self) -> Vec<u32> {
@@ -137,16 +138,16 @@ impl Program {
         let mut off = 0u32;
         for f in &self.funcs {
             bases.push(off);
-            off += f.code_len();
+            off += f.len;
         }
         bases
     }
 
     /// Emits the container with the given per-function `declared_max_stack`.
-    pub fn assemble_with_declared(&self, declared: &[u32]) -> Vec<u8> {
+    fn assemble_with_declared(&self, declared: &[u32]) -> Vec<u8> {
         assert_eq!(declared.len(), self.funcs.len());
         let bases = self.bases();
-        let code_len: u32 = self.funcs.iter().map(FuncAsm::code_len).sum();
+        let code_len: u32 = self.funcs.iter().map(|f| f.len).sum();
 
         let mut code = Vec::with_capacity(code_len as usize);
         for (fi, f) in self.funcs.iter().enumerate() {
@@ -156,7 +157,7 @@ impl Program {
                 if let Item::Label(name) = item {
                     labels.insert(name.as_str(), off);
                 }
-                off += FuncAsm::item_len(item);
+                off += item.len();
             }
             for item in &f.items {
                 match item {
@@ -166,15 +167,11 @@ impl Program {
                         code.push(PUSH1 + bytes.len() as u8 - 1);
                         code.extend_from_slice(bytes);
                     }
-                    Item::Jump(label) | Item::JumpI(label) => {
+                    Item::Jump(op, label) => {
                         let target = *labels
                             .get(label.as_str())
                             .unwrap_or_else(|| panic!("undefined label {label}"));
-                        code.push(if matches!(item, Item::Jump(_)) {
-                            opcode::JUMP
-                        } else {
-                            opcode::JUMPI
-                        });
+                        code.push(*op);
                         code.extend_from_slice(&target.to_be_bytes());
                     }
                     Item::Call(idx) => {
@@ -189,7 +186,6 @@ impl Program {
             }
         }
         debug_assert_eq!(code.len(), code_len as usize);
-        let _ = PUSH32;
 
         let mut out = Vec::with_capacity(24 + 16 * self.funcs.len() + code.len());
         out.extend_from_slice(&crate::verifier::MAGIC);
@@ -217,11 +213,20 @@ impl Program {
         profile: &Profile,
         top_entry: Option<usize>,
     ) -> Result<VerifiedArtifact, RejectReason> {
+        self.build_with_bytes(profile, top_entry).map(|(_, a)| a)
+    }
+
+    /// [`Program::build`], also returning the exact verified bytes.
+    pub fn build_with_bytes(
+        &self,
+        profile: &Profile,
+        top_entry: Option<usize>,
+    ) -> Result<(Vec<u8>, VerifiedArtifact), RejectReason> {
         let mut declared = vec![0u32; self.funcs.len()];
         for _ in 0..=self.funcs.len() {
             let bytes = self.assemble_with_declared(&declared);
             match verify(&bytes, profile, top_entry) {
-                Ok(a) => return Ok(a),
+                Ok(a) => return Ok((bytes, a)),
                 Err(RejectReason::DeclaredMaxStackMismatch { func, computed, .. }) => {
                     declared[func] = computed as u32
                 }
