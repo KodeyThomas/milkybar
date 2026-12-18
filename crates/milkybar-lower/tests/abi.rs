@@ -1,128 +1,30 @@
-//! Differential checks for the entry aggregate ABI and manifest.
-//!
-//! The reference interpreter is the oracle for typed values, normal
-//! rejections and sticky bounds traps. Compiled gas and memory are not
-//! compared.
+//! The entry ABI and manifest: aggregate arguments and results against the
+//! reference interpreter, and codec rejections.
 
+mod support;
+
+use milkybar_lang::Type;
 use milkybar_lang::ir::Program;
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_lang::value::Value;
-use milkybar_lang::{
-    CallFailure, InterpOptions, Outcome as LangOutcome, TrapKind as LangTrapKind, Type,
-    call_function, compile,
-};
 use milkybar_lower::{
     ArgLayout, DecodeError, EncodeError, EntryShape, LowerErrorKind, Lowered, ResultLayout,
-    TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS, lower_program, lower_program_with_shape,
+    TRAP_ENTRY_BYTES_OVERFLOW, lower_program, lower_program_with_shape,
 };
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, OutcomeClass, Profile, TrapKind as VmTrapKind};
+use support::{byte_array, compile_ok, int, lower};
 
 fn profile() -> Profile {
     Profile::researcher(10_000_000)
 }
 
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("compile failed:\n{}", rendered.join("\n"));
-        }
-    }
-}
-
 fn lower_ok(program: &Program, entry: &str, shape: &EntryShape) -> Lowered {
-    match lower_program_with_shape(program, entry, &profile(), shape) {
-        Ok(lowered) => lowered,
-        Err(errors) => panic!("lowering failed: {errors:?}"),
-    }
-}
-
-fn byte_array(bytes: &[u8]) -> Value {
-    Value::Array(
-        bytes
-            .iter()
-            .map(|byte| Value::Int(LangU256::from_u64(u64::from(*byte))))
-            .collect(),
-    )
+    lower(program, entry, &profile(), shape)
 }
 
 fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value]) {
-    let manifest = &lowered.manifest;
-    assert_eq!(manifest.symbol, entry);
-    assert_eq!(manifest.function_index, lowered.entry);
-    assert_eq!(manifest.source_function, lowered.source_entry);
-    assert_eq!(manifest.nrets, 0);
-    assert_eq!(
-        manifest.nargs,
-        lowered.artifact.funcs()[lowered.entry].nargs
-    );
-    assert_eq!(
-        manifest.nargs,
-        lowered.artifact.funcs()[lowered.source_entry].nargs
-    );
-
-    let words = manifest
-        .encode_args(args)
-        .unwrap_or_else(|error| panic!("encoding failed for {entry}: {error}"));
-    assert_eq!(words.len(), manifest.nargs as usize);
-    let executed = match lowered.artifact.execute(lowered.entry, &words, &profile()) {
-        Ok(outcome) => outcome,
-        Err(error) => panic!("host error for {entry}: {error}"),
-    };
-    let interpreted = call_function(program, entry, args.to_vec(), &InterpOptions::default());
-
-    match (interpreted, executed) {
-        (Ok(expected), VmOutcome::Success { output, .. }) => {
-            let decoded = manifest
-                .decode_result(&output)
-                .unwrap_or_else(|error| panic!("result decode failed for {entry}: {error}"));
-            assert_eq!(
-                decoded, expected,
-                "result mismatch for {entry} with {args:?}"
-            );
-        }
-        (
-            Err(CallFailure::Exit(LangOutcome::Reject { span, .. })),
-            VmOutcome::Revert { output, .. },
-        ) => {
-            let tag = manifest
-                .rejection_tag_from_output(&output)
-                .unwrap_or_else(|| {
-                    panic!("compiled rejection tag missing for {entry}: {output:?}")
-                });
-            assert_eq!(tag.span, span, "rejection site mismatch for {entry}");
-            assert!(
-                manifest
-                    .rejection_tags
-                    .iter()
-                    .any(|candidate| candidate.tag == tag.tag)
-            );
-        }
-        (
-            Err(CallFailure::Exit(LangOutcome::Trap { kind, span, .. })),
-            VmOutcome::Trap {
-                kind: VmTrapKind::User(reason),
-                pc,
-                ..
-            },
-        ) => {
-            assert_eq!(kind, LangTrapKind::IndexOutOfBounds);
-            assert_eq!(reason, TRAP_INDEX_OUT_OF_BOUNDS);
-            assert_eq!(
-                lowered.span_at(pc),
-                Some(span),
-                "trap site mismatch for {entry} with {args:?}"
-            );
-        }
-        (other_interp, other_vm) => {
-            panic!("outcome mismatch for {entry}: {other_interp:?} vs {other_vm:?}");
-        }
-    }
+    support::check(lowered, program, entry, args, &profile());
 }
 
 #[test]
@@ -245,11 +147,7 @@ fn flipped(i: u64, msg: bytes) -> u64 {
         assert_eq!(manifest.args[2].words, 1);
         assert_eq!(manifest.nargs as usize, 1 + msg.len().div_ceil(32) + 1 + 1);
         for i in [0u64, 1, 2, 15, 16, 100] {
-            let args = [
-                Value::Int(LangU256::from_u64(i)),
-                Value::Bytes(msg.to_vec()),
-                byte_array(&tail),
-            ];
+            let args = [int(i, 64), Value::Bytes(msg.to_vec()), byte_array(&tail)];
             check(&lowered, &program, "probe", &args);
         }
     }
@@ -258,10 +156,7 @@ fn flipped(i: u64, msg: bytes) -> u64 {
         let shape = EntryShape::new().with_bytes_arg("msg", msg.len().div_ceil(32) as u64);
         let lowered = lower_ok(&program, "flipped", &shape);
         for i in [0u64, 1, 2, 3, 9] {
-            let args = [
-                Value::Int(LangU256::from_u64(i)),
-                Value::Bytes(msg.to_vec()),
-            ];
+            let args = [int(i, 64), Value::Bytes(msg.to_vec())];
             check(&lowered, &program, "flipped", &args);
         }
     }
@@ -471,19 +366,12 @@ fn at_prefixed(i: u64, msg: bytes) -> u8 { return msg[i]; }
     let msg = Value::Bytes(b"hello".to_vec());
     for entry in ["at", "at_prefixed"] {
         let lowered = lower_ok(&program, entry, &shape);
-        for i in [0u64, 1, 4] {
+        // In bounds, then sticky traps at the index site.
+        for i in [0u64, 1, 4, 5, 6, 64, u64::MAX] {
             let args = if entry == "at" {
-                vec![msg.clone(), Value::Int(LangU256::from_u64(i))]
+                vec![msg.clone(), int(i, 64)]
             } else {
-                vec![Value::Int(LangU256::from_u64(i)), msg.clone()]
-            };
-            check(&lowered, &program, entry, &args);
-        }
-        for i in [5u64, 6, 64, u64::MAX] {
-            let args = if entry == "at" {
-                vec![msg.clone(), Value::Int(LangU256::from_u64(i))]
-            } else {
-                vec![Value::Int(LangU256::from_u64(i)), msg.clone()]
+                vec![int(i, 64), msg.clone()]
             };
             check(&lowered, &program, entry, &args);
         }
@@ -509,30 +397,12 @@ fn lit_mix(i: u64) -> u64 {
 
     let lowered = lower_ok(&program, "lit_mix", &shape);
     for i in [0u64, 1, 3, 4, 9] {
-        check(
-            &lowered,
-            &program,
-            "lit_mix",
-            &[Value::Int(LangU256::from_u64(i))],
-        );
+        check(&lowered, &program, "lit_mix", &[int(i, 64)]);
     }
 
     let lowered = lower_ok(&program, "lit_at", &shape);
-    for i in [0u64, 4] {
-        check(
-            &lowered,
-            &program,
-            "lit_at",
-            &[Value::Int(LangU256::from_u64(i))],
-        );
-    }
-    for i in [5u64, 6, u64::MAX] {
-        check(
-            &lowered,
-            &program,
-            "lit_at",
-            &[Value::Int(LangU256::from_u64(i))],
-        );
+    for i in [0u64, 4, 5, 6, u64::MAX] {
+        check(&lowered, &program, "lit_at", &[int(i, 64)]);
     }
 }
 
