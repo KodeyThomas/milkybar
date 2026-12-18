@@ -315,7 +315,15 @@ pub(super) fn special_soundness(
         let names: BTreeSet<&str> = args
             .iter()
             .map(|a| match &a.kind {
-                ExprKind::Ident(n) if once(verifier, n) => Some(Some(n.as_str())),
+                // Delivered, imported or freshly drawn by the verifier: any
+                // other verifier binding could alias a response.
+                ExprKind::Ident(n)
+                    if once(verifier, n)
+                        && step_binding(proto, verifier, n)
+                            .is_none_or(|(_, v)| is_random_scalar(v)) =>
+                {
+                    Some(Some(n.as_str()))
+                }
                 ExprKind::Int(_) | ExprKind::String(_) => Some(None),
                 _ => None,
             })

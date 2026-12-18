@@ -123,7 +123,7 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/blinding_inv.mb` | secrecy Alice.r | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/blinding_inv.mb` | agreement Alice accepts with Bob on {M, blinded, echoed} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/chaum_pedersen.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/chaum_pedersen.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/corpus/commit_reveal.mb` | secrecy Alice.choice | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/commit_reveal.mb` | secrecy Alice.blind | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
@@ -151,7 +151,7 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/nonce_reuse.mb` | secrecy Prover.x | ATTACK | ATTACK | ATTACK | faithful-destructor | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/okamoto.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/okamoto.mb` | secrecy Prover.y | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/okamoto.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/okamoto.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/okamoto.mb` | agreement Verifier accepts with Prover on {X, R, c, s1, s2} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/corpus/or_proof.mb` | secrecy Prover.x1 | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/or_proof.mb` | secrecy Other.x0 | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
@@ -166,12 +166,12 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/reflection_symmetric.mb` | secrecy Alice.K_a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/reflection_symmetric.mb` | agreement Bob accepts with Alice on {cA, rA} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/replay_fiat_shamir.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/replay_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/replay_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/replay_fiat_shamir.mb` | agreement Verifier accepts with Prover on {X, R, s} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/schnorr_fiat_shamir.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/schnorr_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/schnorr_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/schnorr_interactive.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/schnorr_interactive.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/schnorr_interactive.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/schnorr_interactive.mb` | agreement Verifier accepts with Prover on {X, R, c, s} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/corpus/trap_nonce_point_reuse.mb` | secrecy Alice.k | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/trap_point_dlog.mb` | secrecy Alice.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
@@ -188,10 +188,10 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/goals/diffie_hellman.mb` | secrecy Alice.shared_a | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/goals/diffie_hellman.mb` | secrecy Alice.shared_a forward | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/goals/schnorr.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/goals/schnorr.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/goals/schnorr.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/goals/schnorr.mb` | agreement Verifier accepts with Prover on {X, R, c, s} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/goals/schnorr_fiat_shamir.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/goals/schnorr_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/goals/schnorr_fiat_shamir.mb` | soundness Verifier accepts => knows Prover.x | HOLDS | HOLDS | HOLDS | proxy | Milkybar=GT; ProVerif=GT |
 | `examples/goals/unbound_echo.mb` | agreement Bob accepts with Alice on {m} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/goals/unsound_no_challenge.mb` | soundness Verifier accepts => knows Prover.x | ATTACK | ATTACK | ATTACK | proxy | Milkybar=GT; ProVerif=GT |
 

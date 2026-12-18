@@ -192,6 +192,20 @@ fn fiat_shamir_mutants_are_not_holds() {
                 ("P -> V: R, s;", "P -> V: R, c, s;"),
                 ("hash_scalar(\"t\", X, R) * X", "c * X"),
             ],
+            // The verifier hashes a value it computed itself. Only delivered,
+            // imported or freshly drawn names are trusted, since a computed
+            // one could alias a response, which the fork would then fix too.
+            &[
+                (
+                    "P -> V: R, s; }",
+                    "P -> V: R, s; } step check { V { let z = R; } }",
+                ),
+                (
+                    "let c = hash_scalar(\"t\", X, R);",
+                    "let c = hash_scalar(\"t\", X, R, R);",
+                ),
+                (r#"("t", X, R) * X"#, r#"("t", X, R, z) * X"#),
+            ],
             // Statement on a wire, hashed or not.
             &[("knows P.X; ", ""), ("P -> V: R, s;", "P -> V: X, R, s;")],
             &[
