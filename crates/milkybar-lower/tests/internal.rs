@@ -1,37 +1,24 @@
 //! Differential checks for internal aggregate calls, bytes locals, aggregate
 //! constants, and the unchanged `lib/lang/keccak.mb` entry.
 
+mod support;
+
 use std::collections::HashMap;
 
 use milkybar_lang::ir::Program;
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, call_function, compile};
+use milkybar_lang::{InterpOptions, call_function};
 use milkybar_lower::{EntryShape, Lowered, lower_program_with_shape};
 use milkybar_vm::Profile;
+use support::compile_ok;
 
 fn profile() -> Profile {
     Profile::researcher(1_000_000_000)
 }
 
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("compile failed:\n{}", rendered.join("\n"));
-        }
-    }
-}
-
 fn lower_ok(program: &Program, entry: &str, shape: &EntryShape) -> Lowered {
-    match lower_program_with_shape(program, entry, &profile(), shape) {
-        Ok(lowered) => lowered,
-        Err(errors) => panic!("lowering failed: {errors:?}"),
-    }
+    support::lower(program, entry, &profile(), shape)
 }
 
 fn digest_of_value(value: Value) -> [u8; 32] {

@@ -1,109 +1,22 @@
-//! Differential checks against the reference interpreter.
-//!
-//! The interpreter is the semantic oracle for concrete values and normal
-//! rejections; compiled gas and memory are deliberately not compared (language
-//! spec §5.4).
+//! Scalar programs against the reference interpreter.
 
-use milkybar_lang::ir::Program;
-use milkybar_lang::u256::U256 as LangU256;
+mod support;
+
 use milkybar_lang::value::Value;
-use milkybar_lang::{CallFailure, InterpOptions, Outcome as LangOutcome, call_function, compile};
-use milkybar_lower::{Lowered, lower_program};
-use milkybar_vm::Outcome as VmOutcome;
+use milkybar_lower::EntryShape;
 use milkybar_vm::Profile;
-use milkybar_vm::u256::U256 as VmU256;
+use support::*;
 
 fn profile() -> Profile {
     Profile::researcher(10_000_000)
 }
 
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("compile failed:\n{}", rendered.join("\n"));
-        }
-    }
-}
-
-fn lower_ok(program: &Program, entry: &str) -> Lowered {
-    match lower_program(program, entry, &profile()) {
-        Ok(lowered) => lowered,
-        Err(errors) => panic!("lowering failed: {errors:?}"),
-    }
-}
-
-fn narrow_arg(value: u64, bits: u32) -> Value {
-    Value::Int(LangU256::from_u64(value).truncate(bits))
-}
-
-fn wide_arg(limbs: [u64; 4]) -> Value {
-    Value::Int(LangU256 { limbs })
-}
-
-fn u128_arg(value: u128) -> Value {
-    Value::Int(LangU256::from_u128(value))
-}
-
-fn word(value: u64) -> VmU256 {
-    VmU256::from_u64(value)
-}
-
-fn wide_word(limbs: [u64; 4]) -> VmU256 {
-    VmU256(limbs)
-}
-
-fn u128_word(value: u128) -> VmU256 {
-    VmU256::from_u128(value)
-}
-
-fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value], vm_args: &[VmU256]) {
-    let interpreted = call_function(program, entry, args.to_vec(), &InterpOptions::default());
-    let executed = match lowered.artifact.execute(lowered.entry, vm_args, &profile()) {
-        Ok(outcome) => outcome,
-        Err(error) => panic!("host error for {entry}: {error}"),
-    };
-
-    match (interpreted, executed) {
-        (Ok(Value::Int(expected)), VmOutcome::Success { output, .. }) => {
-            assert_eq!(output.len(), 32, "a scalar result is one word");
-            let got = VmU256::from_be_slice(&output);
-            assert_eq!(
-                got.0, expected.limbs,
-                "integer mismatch for {entry} with {args:?}"
-            );
-        }
-        (Ok(Value::Bool(expected)), VmOutcome::Success { output, .. }) => {
-            assert_eq!(output.len(), 32, "a bool result is one word");
-            let got = VmU256::from_be_slice(&output);
-            assert_eq!(got, word(u64::from(expected)), "bool mismatch for {entry}");
-        }
-        (Ok(Value::Unit), VmOutcome::Success { output, .. }) => {
-            assert!(output.is_empty(), "a unit result has empty output");
-        }
-        (
-            Err(CallFailure::Exit(LangOutcome::Reject { span, .. })),
-            VmOutcome::Revert { output, .. },
-        ) => {
-            assert_eq!(output.len(), 32, "a rejection is one tag word");
-            let tag_word = VmU256::from_be_slice(&output);
-            let tag = lowered
-                .rejection_tag(tag_word)
-                .expect("compiled rejection tag");
-            assert_eq!(tag.span, span, "rejection site mismatch for {entry}");
-        }
-        (other_interp, other_vm) => {
-            panic!("outcome mismatch for {entry}: {other_interp:?} vs {other_vm:?}");
-        }
-    }
+fn run(source: &str, rows: &[(&str, Vec<Vec<Value>>)]) {
+    support::run(source, &profile(), rows);
 }
 
 #[test]
-fn mix_u64_differential() {
+fn integer_arithmetic_differential() {
     let source = r#"
 fn mix(a: u64, b: u64) -> u64 {
     let c = a * 3u64 + b;
@@ -113,10 +26,33 @@ fn mix(a: u64, b: u64) -> u64 {
         return c + 7u64;
     }
 }
+fn narrow(a: u8, b: u8) -> u8 {
+    let s = a + b;
+    let p = a * b;
+    let d = s - p;
+    let n = ~d;
+    let q = (n ^ s) + (a << 3u8);
+    let r = q / (b | 1u8);
+    let sat = (a << 8u8) + (a >> 8u8);
+    return (r % 251u8) + (a >> 2u8) + sat;
+}
+fn divmix(a: u32, b: u32) -> u64 {
+    let q = (a / b) as u64;
+    let r = (a % b) as u64;
+    return (q << 32u64) + r;
+}
+fn cmp(a: u8, b: u8) -> u8 {
+    let mut out: u8 = 0u8;
+    if a < b { out = out + 1u8; }
+    if a <= b { out = out + 2u8; }
+    if a > b { out = out + 4u8; }
+    if a >= b { out = out + 8u8; }
+    if a == b { out = out + 16u8; }
+    if a != b { out = out + 32u8; }
+    return out;
+}
 "#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "mix");
-    let values = [
+    let mix = [
         0,
         1,
         2,
@@ -141,66 +77,20 @@ fn mix(a: u64, b: u64) -> u64 {
         u32::MAX as u64,
         u64::MAX,
     ];
-    for &a in &values {
-        for &b in &values {
-            check(
-                &lowered,
-                &program,
-                "mix",
-                &[narrow_arg(a, 64), narrow_arg(b, 64)],
-                &[word(a), word(b)],
-            );
-        }
-    }
-}
-
-#[test]
-fn narrow_u8_differential() {
-    let source = r#"
-fn narrow(a: u8, b: u8) -> u8 {
-    let s = a + b;
-    let p = a * b;
-    let d = s - p;
-    let n = ~d;
-    let q = (n ^ s) + (a << 3u8);
-    let r = q / (b | 1u8);
-    let sat = (a << 8u8) + (a >> 8u8);
-    return (r % 251u8) + (a >> 2u8) + sat;
-}
-"#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "narrow");
-    let values = [
+    let narrow = [
         0, 1, 2, 3, 7, 8, 15, 16, 31, 32, 63, 64, 127, 128, 200, 254, 255,
     ];
-    for &a in &values {
-        for &b in &values {
-            let args = [narrow_arg(a, 8), narrow_arg(b, 8)];
-            let vm_args = [word(a), word(b)];
-            check(&lowered, &program, "narrow", &args, &vm_args);
-        }
-    }
-}
-
-#[test]
-fn divmix_u32_differential() {
-    let source = r#"
-fn divmix(a: u32, b: u32) -> u64 {
-    let q = (a / b) as u64;
-    let r = (a % b) as u64;
-    return (q << 32u64) + r;
-}
-"#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "divmix");
-    let values: [u64; 10] = [0, 1, 2, 3, 10, 255, 256, 65_535, 65_536, u32::MAX as u64];
-    for &a in &values {
-        for &b in &values {
-            let args = [narrow_arg(a, 32), narrow_arg(b, 32)];
-            let vm_args = [word(a), word(b)];
-            check(&lowered, &program, "divmix", &args, &vm_args);
-        }
-    }
+    let divmix = [0, 1, 2, 3, 10, 255, 256, 65_535, 65_536, u32::MAX as u64];
+    let cmp = [0, 1, 2, 3, 7, 8, 63, 64, 127, 128, 200, 254, 255];
+    run(
+        source,
+        &[
+            ("mix", pairs(&mix, 64)),
+            ("narrow", pairs(&narrow, 8)),
+            ("divmix", pairs(&divmix, 32)),
+            ("cmp", pairs(&cmp, 8)),
+        ],
+    );
 }
 
 #[test]
@@ -212,66 +102,24 @@ fn u128_ops(a: u128, b: u128) -> u128 {
     return (a * b) + (a << 64u128) + (b >> 65u128);
 }
 "#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "cast64");
-    for value in [0u64, 1, 2, 255, 256, 65_535, 65_536, u64::MAX] {
-        check(
-            &lowered,
-            &program,
-            "cast64",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
-    }
-    let lowered = lower_ok(&program, "cast128");
-    let u128_values: [u128; 6] = [0, 1, 0xFFFF, 1 << 64, 1 << 127, u128::MAX];
-    for value in u128_values {
-        check(
-            &lowered,
-            &program,
-            "cast128",
-            &[u128_arg(value)],
-            &[u128_word(value)],
-        );
-    }
-    let lowered = lower_ok(&program, "u128_ops");
-    for a in u128_values {
-        for b in u128_values {
-            check(
-                &lowered,
-                &program,
-                "u128_ops",
-                &[u128_arg(a), u128_arg(b)],
-                &[u128_word(a), u128_word(b)],
-            );
+    let values: [u128; 6] = [0, 1, 0xFFFF, 1 << 64, 1 << 127, u128::MAX];
+    let mut ops = Vec::new();
+    for a in values {
+        for b in values {
+            ops.push(vec![int128(a), int128(b)]);
         }
     }
-}
-
-#[test]
-fn comparison_and_mutable_local_differential() {
-    let source = r#"
-fn cmp(a: u8, b: u8) -> u8 {
-    let mut out: u8 = 0u8;
-    if a < b { out = out + 1u8; }
-    if a <= b { out = out + 2u8; }
-    if a > b { out = out + 4u8; }
-    if a >= b { out = out + 8u8; }
-    if a == b { out = out + 16u8; }
-    if a != b { out = out + 32u8; }
-    return out;
-}
-"#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "cmp");
-    let values = [0, 1, 2, 3, 7, 8, 63, 64, 127, 128, 200, 254, 255];
-    for &a in &values {
-        for &b in &values {
-            let args = [narrow_arg(a, 8), narrow_arg(b, 8)];
-            let vm_args = [word(a), word(b)];
-            check(&lowered, &program, "cmp", &args, &vm_args);
-        }
-    }
+    run(
+        source,
+        &[
+            (
+                "cast64",
+                singles([0, 1, 2, 255, 256, 65_535, 65_536, u64::MAX], 64),
+            ),
+            ("cast128", values.iter().map(|v| vec![int128(*v)]).collect()),
+            ("u128_ops", ops),
+        ],
+    );
 }
 
 #[test]
@@ -287,61 +135,12 @@ fn or_false(a: bool) -> bool { return a || always_false(); }
 fn not_gate(a: bool) -> bool { return !a; }
 fn eq_gate(a: bool, b: bool) -> bool { return a == b; }
 "#;
-    let program = compile_ok(source);
-    for (entry, value) in [("and_gate", false), ("and_gate", true)] {
-        let lowered = lower_ok(&program, entry);
-        check(
-            &lowered,
-            &program,
-            entry,
-            &[Value::Bool(value)],
-            &[word(u64::from(value))],
-        );
-    }
-    for entry in ["and_true", "or_false"] {
-        for value in [false, true] {
-            let lowered = lower_ok(&program, entry);
-            check(
-                &lowered,
-                &program,
-                entry,
-                &[Value::Bool(value)],
-                &[word(u64::from(value))],
-            );
-        }
-    }
-    for (entry, value) in [("or_short", false), ("or_short", true)] {
-        let lowered = lower_ok(&program, entry);
-        check(
-            &lowered,
-            &program,
-            entry,
-            &[Value::Bool(value)],
-            &[word(u64::from(value))],
-        );
-    }
-    for value in [false, true] {
-        let lowered = lower_ok(&program, "not_gate");
-        check(
-            &lowered,
-            &program,
-            "not_gate",
-            &[Value::Bool(value)],
-            &[word(u64::from(value))],
-        );
-    }
-    let lowered = lower_ok(&program, "eq_gate");
-    for a in [false, true] {
-        for b in [false, true] {
-            check(
-                &lowered,
-                &program,
-                "eq_gate",
-                &[Value::Bool(a), Value::Bool(b)],
-                &[word(u64::from(a)), word(u64::from(b))],
-            );
-        }
-    }
+    let rows: Vec<_> = ["and_gate", "and_true", "or_short", "or_false", "not_gate"]
+        .into_iter()
+        .map(|entry| (entry, bools(1)))
+        .chain([("eq_gate", bools(2))])
+        .collect();
+    run(source, &rows);
 }
 
 #[test]
@@ -354,32 +153,15 @@ fn tag_a() -> u64 { assert(false); return 1u64; }
 fn tag_b() -> u64 { assert(false); return 2u64; }
 fn first_rejects() -> u64 { return tag_a() + tag_b(); }
 "#;
-    let program = compile_ok(source);
     let values = [0, 1, 2, 7, 64, 255, 256, u64::MAX];
-    let lowered = lower_ok(&program, "swapsub");
-    for &a in &values {
-        for &b in &values {
-            check(
-                &lowered,
-                &program,
-                "swapsub",
-                &[narrow_arg(a, 64), narrow_arg(b, 64)],
-                &[word(a), word(b)],
-            );
-        }
-    }
-    let lowered = lower_ok(&program, "chain");
-    for &a in &values {
-        check(
-            &lowered,
-            &program,
-            "chain",
-            &[narrow_arg(a, 64)],
-            &[word(a)],
-        );
-    }
-    let lowered = lower_ok(&program, "first_rejects");
-    check(&lowered, &program, "first_rejects", &[], &[]);
+    run(
+        source,
+        &[
+            ("swapsub", pairs(&values, 64)),
+            ("chain", singles(values, 64)),
+            ("first_rejects", vec![vec![]]),
+        ],
+    );
 }
 
 #[test]
@@ -393,28 +175,17 @@ fn check(a: u64) -> u64 {
 fn entry(a: u64) -> u64 { return check(a); }
 "#;
     let program = compile_ok(source);
-    let lowered = lower_ok(&program, "entry");
-    assert_eq!(lowered.rejection_tags.len(), 2);
-    assert_eq!(lowered.rejection_tags[0].tag, 1);
-    assert_eq!(lowered.rejection_tags[1].tag, 2);
-    assert!(
-        lowered
-            .rejection_tags
-            .iter()
-            .all(|tag| tag.function == "check")
+    let lowered = lower(&program, "entry", &profile(), &EntryShape::new());
+    let tags: Vec<_> = lowered
+        .rejection_tags
+        .iter()
+        .map(|t| (t.tag, t.function.as_str()))
+        .collect();
+    assert_eq!(tags, [(1, "check"), (2, "check")]);
+    run(
+        source,
+        &[("entry", singles((0..=105).chain([u64::MAX]), 64))],
     );
-
-    let mut values: Vec<u64> = (0..=105).collect();
-    values.push(u64::MAX);
-    for value in values {
-        check(
-            &lowered,
-            &program,
-            "entry",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
-    }
 }
 
 #[test]
@@ -445,31 +216,13 @@ fn nested(n: u8) -> u8 {
     return out;
 }
 "#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "sum");
-    for n in 0..=255u64 {
-        check(&lowered, &program, "sum", &[narrow_arg(n, 8)], &[word(n)]);
-    }
-    let lowered = lower_ok(&program, "find");
-    for n in 0..=255u64 {
-        check(&lowered, &program, "find", &[narrow_arg(n, 8)], &[word(n)]);
-    }
-    let lowered = lower_ok(&program, "nested");
-    for n in 0..=20u64 {
-        check(
-            &lowered,
-            &program,
-            "nested",
-            &[narrow_arg(n, 8)],
-            &[word(n)],
-        );
-    }
-    check(
-        &lowered,
-        &program,
-        "nested",
-        &[narrow_arg(255, 8)],
-        &[word(255)],
+    run(
+        source,
+        &[
+            ("sum", singles(0..=255, 8)),
+            ("find", singles(0..=255, 8)),
+            ("nested", singles((0..=20).chain([255]), 8)),
+        ],
     );
 }
 
@@ -505,128 +258,46 @@ fn guarded(a: u64) -> u64 {
     return a;
 }
 "#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "shadow");
-    for value in [0u64, 1, 2, 5, 100, u64::MAX] {
-        check(
-            &lowered,
-            &program,
-            "shadow",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
-    }
-    let lowered = lower_ok(&program, "classify");
-    for value in 0..=255u64 {
-        check(
-            &lowered,
-            &program,
-            "classify",
-            &[narrow_arg(value, 8)],
-            &[word(value)],
-        );
-    }
-    let lowered = lower_ok(&program, "first");
-    for value in 0..=255u64 {
-        check(
-            &lowered,
-            &program,
-            "first",
-            &[narrow_arg(value, 8)],
-            &[word(value)],
-        );
-    }
-    let lowered = lower_ok(&program, "discard");
-    for value in [0u64, 1, 2, 100, u64::MAX] {
-        check(
-            &lowered,
-            &program,
-            "discard",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
-    }
-    let lowered = lower_ok(&program, "caller");
-    for value in [0u64, 1, 2, 100] {
-        check(
-            &lowered,
-            &program,
-            "caller",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
-    }
-    let lowered = lower_ok(&program, "guarded");
-    for value in [0u64, 1, 5, 9, 10, 11, 100] {
-        check(
-            &lowered,
-            &program,
-            "guarded",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
-    }
+    run(
+        source,
+        &[
+            ("shadow", singles([0, 1, 2, 5, 100, u64::MAX], 64)),
+            ("classify", singles(0..=255, 8)),
+            ("first", singles(0..=255, 8)),
+            ("discard", singles([0, 1, 2, 100, u64::MAX], 64)),
+            ("caller", singles([0, 1, 2, 100], 64)),
+            ("guarded", singles([0, 1, 5, 9, 10, 11, 100], 64)),
+        ],
+    );
 }
 
 #[test]
-fn unit_call_positions_are_preserved() {
-    let source = r#"
-fn g() -> () { return; }
-fn as_statement() -> u64 { g(); return 1u64; }
-fn as_return() -> () { return g(); }
-"#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "as_statement");
-    check(&lowered, &program, "as_statement", &[], &[]);
-    let lowered = lower_ok(&program, "as_return");
-    check(&lowered, &program, "as_return", &[], &[]);
-}
-
-#[test]
-fn unit_entry_differential() {
-    let source = r#"
-fn run(a: u64) -> () {
-    assert(a > 0u64);
-}
-"#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "run");
-    for value in [0u64, 1, 2, 100] {
-        check(
-            &lowered,
-            &program,
-            "run",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
-    }
-}
-
-#[test]
-fn scalar_constants_differential() {
+fn unit_calls_entries_and_constants_differential() {
     let source = r#"
 const K: u64 = 0xFFFFFFFFFFFFFFFFu64;
 const B: bool = true;
 const K8: u8 = 200u8 + 100u8;
+fn g() -> () { return; }
+fn as_statement() -> u64 { g(); return 1u64; }
+fn as_return() -> () { return g(); }
+fn run(a: u64) -> () {
+    assert(a > 0u64);
+}
 fn konst(a: u64) -> u64 { return a & K; }
 fn konst_bool() -> bool { return B; }
 fn konst8() -> u8 { return K8; }
 "#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "konst");
-    for value in [0u64, 1, 255, u64::MAX] {
-        check(
-            &lowered,
-            &program,
-            "konst",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
-    }
-    let lowered = lower_ok(&program, "konst_bool");
-    check(&lowered, &program, "konst_bool", &[], &[]);
-    let lowered = lower_ok(&program, "konst8");
-    check(&lowered, &program, "konst8", &[], &[]);
+    run(
+        source,
+        &[
+            ("as_statement", vec![vec![]]),
+            ("as_return", vec![vec![]]),
+            ("run", singles([0, 1, 2, 100], 64)),
+            ("konst", singles([0, 1, 255, u64::MAX], 64)),
+            ("konst_bool", vec![vec![]]),
+            ("konst8", vec![vec![]]),
+        ],
+    );
 }
 
 #[test]
@@ -640,8 +311,6 @@ fn wide_shift(a: u256) -> u256 {
     return (a << 256u256) + (a >> 256u256);
 }
 "#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "wide");
     let values: [[u64; 4]; 7] = [
         [0, 0, 0, 0],
         [1, 0, 0, 0],
@@ -651,25 +320,20 @@ fn wide_shift(a: u256) -> u256 {
         [0, 0, 0, 1 << 63],
         [u64::MAX; 4],
     ];
+    let mut both = Vec::new();
     for a in values {
         for b in values {
-            check(
-                &lowered,
-                &program,
-                "wide",
-                &[wide_arg(a), wide_arg(b)],
-                &[wide_word(a), wide_word(b)],
-            );
+            both.push(vec![wide(a), wide(b)]);
         }
     }
-    let lowered = lower_ok(&program, "wide_shift");
-    for value in values {
-        check(
-            &lowered,
-            &program,
-            "wide_shift",
-            &[wide_arg(value)],
-            &[wide_word(value)],
-        );
-    }
+    run(
+        source,
+        &[
+            ("wide", both),
+            (
+                "wide_shift",
+                values.iter().map(|v| vec![wide(*v)]).collect(),
+            ),
+        ],
+    );
 }
