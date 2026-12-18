@@ -6,9 +6,9 @@
 set -euo pipefail
 
 soundness_only=0
-case "${1:-}" in
-    "") ;;
-    --soundness-only) soundness_only=1 ;;
+case "$#:${1:-}" in
+    0:) ;;
+    1:--soundness-only) soundness_only=1 ;;
     *) echo "usage: $0 [--soundness-only]" >&2; exit 2 ;;
 esac
 
