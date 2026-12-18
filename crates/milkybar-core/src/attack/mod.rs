@@ -29,6 +29,7 @@ mod linalg_tests;
 mod oracle_tests;
 #[cfg(test)]
 mod quotient_tests;
+#[cfg(test)]
 mod special_tests;
 #[cfg(test)]
 mod tests;

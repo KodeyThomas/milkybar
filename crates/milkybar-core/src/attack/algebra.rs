@@ -127,7 +127,10 @@ impl Poly {
             rest = rest.sub(&t.mul(o));
             q = q.add(&t);
         }
-        None
+        lead(&rest)
+            .is_none()
+            .then_some(q)
+            .filter(|q| q.mul(o) == *self)
     }
 
     pub(super) fn scale(&self, k: &Scalar) -> Poly {

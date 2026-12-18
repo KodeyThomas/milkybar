@@ -31,6 +31,10 @@ fn exact_division() {
     assert_eq!(div(&x.mul(&x).mul(&x), &x.mul(&x)), Some(x.clone()));
     assert_eq!(div(&f.mul(&g).add(&x), &g), None);
     assert_eq!(div(&x, &Poly::atom(1)), None);
+    // (x + 1)^2 / (x + 1) takes exactly two reductions; two steps suffice.
+    let x1 = x.add(&Poly::constant(Scalar::ONE));
+    assert_eq!(x1.mul(&x1).exact_div(&x1, 2), Some(x1.clone()));
+    assert_eq!(x1.mul(&x1).exact_div(&x1, 1), None);
 }
 
 fn secrecy(rows: &str, target: &str) -> Verdict {
