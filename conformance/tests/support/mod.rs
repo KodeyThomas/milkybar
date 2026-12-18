@@ -6,6 +6,7 @@
 pub mod generated;
 pub mod hex;
 pub mod oracle;
+pub mod ristretto;
 pub mod upstream;
 
 use std::fs;

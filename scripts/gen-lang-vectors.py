@@ -11,6 +11,7 @@ Usage:
 
 import argparse
 import hashlib
+import json
 import math
 import os
 import sys
@@ -19,12 +20,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VEC_DIR = os.path.join(ROOT, "conformance", "vectors", "generated")
 LIB_DIR = os.path.join(ROOT, "lib", "lang")
 
-# SUITE name -> (vector file, library file, pinned data-line count, curve tag)
+# SUITE name -> (vector file under generated/, library file(s), pinned data-line count, curve tag)
+RISTRETTO_LIBS = ("ed25519.mb", "ristretto255.mb")
 SUITES = {
     "keccak_f": ("keccak_f.vec", "keccak.mb", 64, "keccak"),
     "hashes": ("hashes.vec", "keccak.mb", 208, "keccak"),
     "secp256k1_arith": ("secp256k1_arith.vec", "secp256k1.mb", 115, "secp"),
     "ed25519_arith": ("ed25519_arith.vec", "ed25519.mb", 109, "ed"),
+    "ristretto255": ("ristretto255.vec", RISTRETTO_LIBS, 800, "rist"),
+    "rfc9496": ("../upstream/rfc9496/ristretto255.json", RISTRETTO_LIBS, 77, "rist"),
 }
 
 # Public pinned suites: name -> (path relative to conformance/vectors/,
@@ -294,6 +298,54 @@ def gen_arith(curve, cols, where, tamper):
         return body
 
     raise GenError("%s: unknown op %r" % (where, kind))
+
+
+def le_lit(token, where):
+    return u256_lit(int.from_bytes(hex32(token, where), "little"))
+
+
+def gen_rist(cols, where, tamper):
+    """ristretto255.vec and RFC 9496 lines: decode | add | mul | from_uniform | sqrt_ratio."""
+    op, args, want = cols[0], cols[1:-1], cols[-1]
+    if tamper and want == "ERR":
+        raise GenError("%s: --tamper needs a non-ERR vector" % where)
+    if op == "sqrt_ratio" and len(args) == 3:
+        r = int.from_bytes(hex32(want, where), "little") ^ int(tamper)
+        return ["let r = rist_sqrt_ratio(%s, %s);" % (le_lit(args[0], where), le_lit(args[1], where)),
+                "assert(r.ok == %s);" % ("true" if args[2] == "1" else "false"),
+                "assert(r.v == %s);" % u256_lit(r)]
+    if op == "from_uniform" and len(args) == 1:
+        b = hex_bytes(args[0], where)
+        if len(b) != 64:
+            raise GenError("%s: from_uniform input must be 64 bytes" % where)
+        body, expr = [], "rist_from_uniform([%s])" % ", ".join("0x%02xu8" % c for c in b)
+    elif (op, len(args)) in (("decode", 1), ("add", 2), ("mul", 2)):
+        points = args[1:] if op == "mul" else args
+        body = ["let p%d = rist_decode(%s);" % (i, bytes_lit(hex32(a, where), "    ")) for i, a in enumerate(points)]
+        if want == "ERR":
+            if op != "decode":
+                raise GenError("%s: only decode may expect ERR" % where)
+            return body + ["assert(!p0.ok);"]
+        body += ["assert(p%d.ok);" % i for i in range(len(points))]
+        expr = {"decode": "p0.p", "add": "eadd(p0.p, p1.p)"}.get(op) or "emul(%s, p0.p)" % le_lit(args[0], where)
+    else:
+        raise GenError("%s: bad ristretto255 line %r" % (where, op))
+    expected = hex32(want, where)
+    if tamper:
+        expected = flip(expected)
+    return body + ["assert(eq32(rist_encode(%s), %s));" % (expr, bytes_lit(expected, "    "))]
+
+
+def rfc9496_lines(path):
+    """RFC 9496 appendix A as ristretto255.vec lines (B[k] = k * B[1] = B[k-1] + B[1])."""
+    with open(path, "r", encoding="utf-8") as fh:
+        d = json.load(fh)
+    m = d["multiples"]
+    return (["mul %s %s %s" % (k.to_bytes(32, "little").hex(), m[1], e) for k, e in enumerate(m)]
+            + ["add %s %s %s" % (m[k - 1], m[1], m[k]) for k in range(1, len(m))]
+            + ["decode %s ERR" % e for e in d["invalid"]]
+            + ["from_uniform %s %s" % ("".join(u["input"]), u["output"]) for u in d["uniform"]]
+            + ["sqrt_ratio %s %s %d %s" % (r["u"], r["v"], r["was_square"], r["r"]) for r in d["sqrt_ratio_m1"]])
 
 
 def curve_compare(curve, var, expr, expected):
@@ -1161,22 +1213,23 @@ def build_public_suite(name, tamper_index):
 def build_suite(name, tamper_index):
     vec_file, lib_file, expected_count, tag = SUITES[name]
     vec_path = os.path.join(VEC_DIR, vec_file)
-    lib_path = os.path.join(LIB_DIR, lib_file)
-    if not os.path.isfile(vec_path):
-        raise GenError("missing vector file %s" % vec_path)
-    if not os.path.isfile(lib_path):
-        raise GenError("missing library %s" % lib_path)
-    lines = data_lines(vec_path)
+    lib_paths = [os.path.join(LIB_DIR, f) for f in ((lib_file,) if isinstance(lib_file, str) else lib_file)]
+    for path in [vec_path] + lib_paths:
+        if not os.path.isfile(path):
+            raise GenError("missing %s" % path)
+    lines = rfc9496_lines(vec_path) if vec_file.endswith(".json") else data_lines(vec_path)
     if len(lines) != expected_count:
         raise GenError("%s: expected %d data lines, found %d" % (vec_file, expected_count, len(lines)))
-    with open(lib_path, "r", encoding="utf-8") as fh:
-        lib_src = fh.read()
+    lib_src = ""
+    for path in lib_paths:
+        with open(path, "r", encoding="utf-8") as fh:
+            lib_src += fh.read().rstrip("\n") + "\n\n"
     if tamper_index is not None and not (0 <= tamper_index < len(lines)):
         raise GenError("--tamper index %d out of range for %s" % (tamper_index, name))
 
     curve = Curve(tag) if tag in ("secp", "ed") else None
     out = [lib_src.rstrip("\n") + "\n",
-           "// ===== generated vectors: %s (from conformance/vectors/generated/%s) =====\n" % (name, vec_file)]
+           "// ===== generated vectors: %s (from %s) =====\n" % (name, os.path.relpath(vec_path, ROOT))]
     for index, line in enumerate(lines):
         where = "%s:%d" % (vec_file, index)
         cols = line.split()
@@ -1185,6 +1238,8 @@ def build_suite(name, tamper_index):
             body = gen_keccak_f(cols, where, tamper)
         elif name == "hashes":
             body = gen_hash(cols, where, tamper)
+        elif tag == "rist":
+            body = gen_rist(cols, where, tamper)
         else:
             body = gen_arith(curve, cols, where, tamper)
         desc = " ".join(cols[:2]) if cols[0] in ("field", "scalar") else cols[0]
@@ -1198,7 +1253,7 @@ def main(argv):
                     help="output directory (default: target/lang-vectors)")
     all_names = set(SUITES) | set(PUBLIC_SUITES) | set(TIER_A_SUITES)
     ap.add_argument("--suite", action="append", choices=sorted(all_names),
-                    help="suite to generate (repeatable; default: the four generated suites)")
+                    help="suite to generate (repeatable; default: the generated suites)")
     ap.add_argument("--public", action="store_true",
                     help="also generate the pinned public hash suites")
     ap.add_argument("--tier-a", action="store_true",

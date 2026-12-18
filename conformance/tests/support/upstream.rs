@@ -726,5 +726,6 @@ pub fn check_upstream_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
         check_ed25519_wycheproof(&oracle, vectors_dir),
         check_bip340(&oracle, vectors_dir),
         check_rfc8032(&oracle, vectors_dir),
+        super::ristretto::check_rfc9496(vectors_dir),
     ]
 }

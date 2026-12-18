@@ -9,9 +9,9 @@ vectors_dir=conformance/vectors
 manifest="$vectors_dir/MANIFEST.sha256"
 
 # Update together, only with an intentional vector or policy change.
-expected_vectors=4237
-expected_checks=4269
-expected_suites_sha256=04b4bfec5db1b1efa2b0b6b6eb021ef0bf9edbc55e816a944d94dede43fc5396
+expected_vectors=5095
+expected_checks=5128
+expected_suites_sha256=9e73ce04b831b1c6744f0ac104b7ee8c762f119301258c484412a0f473010fb2
 
 if [ ! -f "$manifest" ]; then
     echo "error: missing $manifest" >&2
@@ -93,7 +93,7 @@ if ! grep -Eq '^conformance: total vectors=[0-9]+ checks=[0-9]+ mismatches=0$' "
     echo "FAIL: conformance total did not report 0 mismatches" >&2
     exit 1
 fi
-if ! grep -Eq "^conformance: result tier=B manifest_sha256=${manifest_sha} suites_sha256=[0-9a-f]{64} suites=16 vectors=${expected_vectors} checks=${expected_checks} mismatches=0$" "$output"; then
+if ! grep -Eq "^conformance: result tier=B manifest_sha256=${manifest_sha} suites_sha256=[0-9a-f]{64} suites=18 vectors=${expected_vectors} checks=${expected_checks} mismatches=0$" "$output"; then
     echo "FAIL: conformance result record is missing, disagrees with $manifest, or reports counts other than the pinned floor" >&2
     echo "      expected vectors=${expected_vectors} checks=${expected_checks}; update expected_* in scripts/check-conformance.sh only with an intentional vector change" >&2
     exit 1

@@ -33,7 +33,7 @@ sha256_file() {
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 out="$tmp/out"
-mkdir -p "$out/nist" "$out/xkcp" "$out/keccak" "$out/wycheproof" "$out/bip340" "$out/rfc8032"
+mkdir -p "$out/nist" "$out/xkcp" "$out/keccak" "$out/wycheproof" "$out/bip340" "$out/rfc8032" "$out/rfc9496"
 
 # fetch <dest> <url> <sha256>
 fetch() {
@@ -89,12 +89,15 @@ if [ "$rfc_json_sha" != "$rfc_json_sha_pin" ]; then
     echo "error: extract_rfc8032.py output sha256 mismatch: $rfc_json_sha" >&2
     exit 1
 fi
+fetch "$tmp/rfc9496.txt" "https://www.rfc-editor.org/rfc/rfc9496.txt" \
+    "d875c6e703827da487eae8f0656fd25e4a278f1dcb0f06041669adad27c03ff3"
+python3 conformance/tools/extract_rfc9496.py "$tmp/rfc9496.txt" "$out/rfc9496/ristretto255.json"
 
 for rel in nist/SHA3_256ShortMsg.rsp nist/SHA3_256LongMsg.rsp nist/SHAKE256ShortMsg.rsp \
     nist/SHAKE256LongMsg.rsp nist/SHAKE256VariableOut.rsp xkcp/KeccakF-1600-IntermediateValues.txt \
     keccak/ShortMsgKAT_256.txt wycheproof/ecdh_secp256k1_test.json \
     wycheproof/ecdsa_secp256k1_sha256_test.json wycheproof/ed25519_test.json \
-    bip340/test-vectors.csv rfc8032/ed25519.json; do
+    bip340/test-vectors.csv rfc8032/ed25519.json rfc9496/ristretto255.json; do
     dst="conformance/vectors/upstream/$rel"
     if [ "$write" -eq 1 ]; then
         mkdir -p "$(dirname "$dst")"
