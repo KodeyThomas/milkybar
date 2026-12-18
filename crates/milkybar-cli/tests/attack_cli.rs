@@ -54,6 +54,7 @@ fn usage_and_parse_errors_exit_1() {
     let file = "examples/goals/schnorr_fiat_shamir.mb";
     assert_eq!(code(&attack(&[file, "--budget"])), 1);
     assert_eq!(code(&attack(&[file, "--nope"])), 1);
+    assert_eq!(code(&attack(&[file, "--json", "--confirm-vm"])), 1);
     assert_eq!(code(&attack(&["examples/no-such-file.mb"])), 1);
     let broken = schnorr_with_goals("broken", "    goal goal;\n");
     assert_eq!(code(&attack(&[broken.to_str().unwrap()])), 1);
@@ -108,4 +109,40 @@ fn an_unseeded_run_prints_a_seed_that_reproduces_it() {
         code(&attack(&["examples/goals/schnorr.mb", "--seed", "0x12"])),
         1
     );
+}
+
+/// `--json` reports the same goals and verdicts as the text report, one object per line.
+#[test]
+fn json_matches_the_text_report() {
+    let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    for file in ["bad_nonce_reuse", "schnorr", "unbound_echo"] {
+        let file = format!("examples/goals/{file}.mb");
+        let text = attack(&[&file, "--seed", seed, "--budget", "4"]);
+        let json = attack(&[&file, "--seed", seed, "--budget", "4", "--json"]);
+        assert_eq!(code(&text), code(&json));
+        let field = |line: &str, key: &str| {
+            let rest = &line[line.find(&format!("\"{key}\":\"")).unwrap() + key.len() + 4..];
+            rest[..rest.find('"').unwrap()].to_string()
+        };
+        let from_json: Vec<String> = String::from_utf8(json.stdout)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                assert!(l.starts_with('{') && l.ends_with('}'));
+                assert_eq!(
+                    l.contains("\"attack_trace\""),
+                    field(l, "verdict") == "ATTACK"
+                );
+                format!("{}  {}", field(l, "goal"), field(l, "verdict"))
+            })
+            .collect();
+        let from_text: Vec<String> = String::from_utf8(text.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.trim_start().strip_prefix("line "))
+            .map(|l| l.split_once(": ").unwrap().1.to_string())
+            .collect();
+        assert!(!from_json.is_empty());
+        assert_eq!(from_json, from_text, "{file}");
+    }
 }

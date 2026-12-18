@@ -1,0 +1,164 @@
+//! `milkybar attack --json`: one JSON object per goal. Values use the text form
+//! of `Value::display`, as in the human-readable report.
+
+use milkybar_core::attack::{AttackClaim, AttackTrace, GoalResult, Verdict, WireAction};
+use milkybar_core::runtime::Value;
+
+use crate::json::Json;
+
+fn num(n: usize) -> Json {
+    Json::Num(n as u64)
+}
+
+fn value(v: &Value) -> Json {
+    v.display().into()
+}
+
+fn named(values: &[(String, Value)]) -> Json {
+    values
+        .iter()
+        .map(|(name, v)| Json::obj([("name", name.as_str().into()), ("value", value(v))]))
+        .collect()
+}
+
+pub(crate) fn goal(line: usize, r: &GoalResult) -> Json {
+    let (verdict, reason) = match &r.verdict {
+        Verdict::Holds(m) => ("HOLDS", m),
+        Verdict::Attack { summary, .. } => ("ATTACK", summary),
+        Verdict::Unknown(m) => ("UNKNOWN", m),
+        Verdict::Unsupported(m) => ("UNSUPPORTED", m),
+        Verdict::Vacuous(m) => ("VACUOUS", m),
+    };
+    let mut out = Json::obj([
+        ("goal", r.goal.as_str().into()),
+        ("line", num(line)),
+        ("verdict", verdict.into()),
+        ("reason", reason.as_str().into()),
+    ]);
+    if let (
+        Verdict::Attack {
+            derivation,
+            attack_trace,
+            ..
+        },
+        Json::Obj(map),
+    ) = (&r.verdict, &mut out)
+    {
+        map.insert(
+            "derivation".into(),
+            derivation.iter().map(String::as_str).collect(),
+        );
+        map.insert("attack_trace".into(), trace(attack_trace));
+    }
+    out
+}
+
+fn trace(t: &AttackTrace) -> Json {
+    let wires = t.wires.iter().map(|w| {
+        let action = match &w.action {
+            WireAction::Honest => Json::obj([("kind", "honest".into())]),
+            WireAction::Replay { from_session } => Json::obj([
+                ("kind", "replay".into()),
+                ("from_session", num(*from_session)),
+            ]),
+            WireAction::Chosen => Json::obj([("kind", "chosen".into())]),
+            WireAction::Offset => Json::obj([("kind", "offset".into())]),
+            WireAction::Identity => Json::obj([("kind", "identity".into())]),
+            WireAction::Derived { description } => Json::obj([
+                ("kind", "derived".into()),
+                ("description", description.as_str().into()),
+            ]),
+        };
+        Json::obj([
+            ("session", num(w.session)),
+            ("slot", num(w.slot)),
+            ("step", w.step.as_str().into()),
+            ("from", w.from.as_str().into()),
+            ("to", w.to.as_str().into()),
+            ("var", w.var.as_str().into()),
+            ("reveal", Json::Bool(w.reveal)),
+            ("action", action),
+            ("sent", value(&w.sent)),
+            ("delivered", w.delivered.as_ref().map_or(Json::Null, value)),
+        ])
+    });
+    let claim = match &t.claim {
+        AttackClaim::SecrecyDerived {
+            owner,
+            var,
+            session,
+            value: v,
+        } => Json::obj([
+            ("kind", "secrecy_derived".into()),
+            ("owner", owner.as_str().into()),
+            ("var", var.as_str().into()),
+            ("session", session.map(|s| s as u64).into()),
+            ("value", value(v)),
+        ]),
+        AttackClaim::AgreementViolated {
+            verifier,
+            peer,
+            session,
+            injective,
+            values,
+        } => Json::obj([
+            ("kind", "agreement_violated".into()),
+            ("verifier", verifier.as_str().into()),
+            ("peer", peer.as_str().into()),
+            ("session", num(*session)),
+            ("injective", Json::Bool(*injective)),
+            ("values", named(values)),
+        ]),
+        AttackClaim::SoundnessForged { verifier, session } => Json::obj([
+            ("kind", "soundness_forged".into()),
+            ("verifier", verifier.as_str().into()),
+            ("session", num(*session)),
+        ]),
+        AttackClaim::NoExtractor {
+            verifier,
+            owner,
+            var,
+        } => Json::obj([
+            ("kind", "no_extractor".into()),
+            ("verifier", verifier.as_str().into()),
+            ("owner", owner.as_str().into()),
+            ("var", var.as_str().into()),
+        ]),
+    };
+    Json::obj([
+        ("sessions", num(t.sessions)),
+        ("draws", named(&t.draws)),
+        ("wires", Json::Arr(wires.collect())),
+        ("claim", claim),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use milkybar_core::attack::{AttackOptions, attack};
+    use milkybar_record::Sha256CtrDrbg;
+
+    use crate::json::Json;
+
+    #[test]
+    fn an_attack_carries_its_trace() {
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/goals/bad_nonce_reuse.mb"
+        );
+        let source = std::fs::read_to_string(path).unwrap();
+        let ast = milkybar_core::parser::parse_str(&source).unwrap();
+        let mut rng = Sha256CtrDrbg::new([7; 32]);
+        let report = attack(&ast, &AttackOptions::default(), &mut rng).unwrap();
+        let r = &report.results[0];
+        let json = Json::parse(&super::goal(40, r).to_string()).unwrap();
+        assert_eq!(json.get("verdict").unwrap().str(), Ok("ATTACK"));
+        assert_eq!(json.get("goal").unwrap().str(), Ok("secrecy Prover.x"));
+        assert_eq!(json.get("line").unwrap().num(), Ok(40));
+        let trace = json.get("attack_trace").unwrap();
+        let claim = trace.get("claim").unwrap();
+        assert_eq!(claim.get("kind").unwrap().str(), Ok("secrecy_derived"));
+        assert_eq!(claim.get("session").unwrap(), &Json::Null);
+        assert_eq!(trace.get("wires").unwrap().arr().unwrap().len(), 5);
+    }
+}
