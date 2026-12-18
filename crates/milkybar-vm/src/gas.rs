@@ -1,7 +1,5 @@
-//! Gas schedule `mb-vm-gas-v1` (`gas_schedule_id = 1`), spec §5.1.
-//!
-//! Every constant here is an unmeasured default carried verbatim from the
-//! specification; changing any value requires a new schedule id.
+//! Gas schedule `mb-vm-gas-v1` (`gas_schedule_id = 1`). Changing any value
+//! requires a new schedule id.
 
 use crate::u256::U256;
 
@@ -53,9 +51,4 @@ pub fn copy_gas(len: u64) -> u64 {
 pub fn exp_byte_len(exp: U256) -> u64 {
     let bits = exp.bit_len() as u64;
     bits.div_ceil(8)
-}
-
-/// `10 + 50 * byte_len(exp)`.
-pub fn exp_gas(exp: U256) -> u64 {
-    G_EXP_BASE + G_EXP_BYTE * exp_byte_len(exp)
 }
