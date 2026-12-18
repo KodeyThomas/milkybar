@@ -140,6 +140,7 @@ impl Poly {
         }
         match lead(&rest) {
             None => Ok((q.mul(o) == *self).then_some(q)),
+            Some((m, _)) if m.div(&om).is_none() => Ok(None),
             Some(_) => Err(StepsCut),
         }
     }

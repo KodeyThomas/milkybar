@@ -35,6 +35,10 @@ fn exact_division() {
     let x1 = x.add(&Poly::constant(Scalar::ONE));
     assert_eq!(x1.mul(&x1).exact_div(&x1, 2), Ok(Some(x1.clone())));
     assert_eq!(x1.mul(&x1).exact_div(&x1, 1), Err(StepsCut));
+    // x^2 + 1 = x * x + 1: one step leaves 1, which x cannot divide, so the
+    // division is settled as inexact even with no steps left.
+    let sq1 = x.mul(&x).add(&Poly::constant(Scalar::ONE));
+    assert_eq!(sq1.exact_div(&x, 1), Ok(None));
 }
 
 fn secrecy(rows: &str, target: &str) -> Verdict {
