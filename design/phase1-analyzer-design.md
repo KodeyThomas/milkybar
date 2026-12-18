@@ -1,7 +1,7 @@
 # Phase 1 — Analyzer Design: Ty + SecLabel
 
-Date: 2026-12-16 (v3 — revised after agy Gate 1 attempt-2 rejection 2026-12-16; full rejection saved at `design/gate1-attempt2-rejection-2026-12-16.txt`).
-Status: RE-SUBMITTED FOR ADJUDICATION (attempt 3).
+Date: 2026-12-16 (v3, revised after the Gate 1 attempt-2 rejection).
+Status: Merged as RFC-0001; approved at Gate 1 attempt 3 (2026-12-16).
 
 ## Scope
 Static analysis of the v1 .mb grammar (`SPEC.md`). Three passes, collecting all
