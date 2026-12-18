@@ -144,6 +144,15 @@ fn goal_on_unknown_variable_is_an_error() {
 }
 
 #[test]
+fn malformed_hash_call_is_reported_at_the_call() {
+    let src = "protocol T { group G = Ristretto255; role A { secret x = random(Scalar); public P = x * G; let c = hash_scalar(P, x); } goal secrecy A.x; }";
+    let proto = crate::parser::parse_str(src).unwrap();
+    let err = attack(&proto, &AttackOptions::default(), &mut OsRng).unwrap_err();
+    assert_eq!(err.message, "hash expects a string tag");
+    assert_eq!(&src[err.span.start..err.span.end], "hash_scalar(P, x)");
+}
+
+#[test]
 fn agreement_needs_a_verify_block() {
     let src = "protocol T { role A { let m = random(Scalar); } role B {} step s { A -> B: m; } goal agreement B accepts with A on { m }; }";
     let proto = crate::parser::parse_str(src).unwrap();

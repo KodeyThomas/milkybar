@@ -11,6 +11,7 @@ use super::deriv::{Deriv, resolve_deriv};
 use super::eval::Ctx;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 use crate::runtime::Value;
+use crate::span::{Diagnostic, Span};
 
 #[derive(Clone, Debug)]
 pub(super) enum Opt {
@@ -311,6 +312,38 @@ pub(super) fn derived_terms_allowed(proto: &Protocol) -> bool {
     proto.groups.len() <= 1
 }
 
+/// Why a symbolic run could not be completed: a malformed protocol
+/// expression (located when the evaluator knows where) or an unresolvable
+/// configuration.
+#[derive(Debug)]
+pub(super) struct SimError {
+    pub(super) message: String,
+    pub(super) span: Option<Span>,
+}
+
+impl SimError {
+    /// A diagnostic at the failing expression, or at `fallback` when the
+    /// failure has no source location.
+    pub(super) fn diagnostic(self, fallback: Span) -> Diagnostic {
+        Diagnostic::error(self.message, self.span.unwrap_or(fallback))
+    }
+}
+
+impl<T: Into<String>> From<T> for SimError {
+    fn from(message: T) -> SimError {
+        SimError {
+            message: message.into(),
+            span: None,
+        }
+    }
+}
+
+impl std::fmt::Display for SimError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
 pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &'a mut R,
@@ -318,7 +351,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
     config: &[Opt],
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
-) -> Result<RunData<'a, R>, String> {
+) -> Result<RunData<'a, R>, SimError> {
     let mut atoms_seed: Vec<Atom> = Vec::new();
     // One atom per declared generator, each holding its concrete point. The
     // first declared group is the Ristretto255 basepoint, matching `run`.
@@ -419,7 +452,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                     blocked.insert(role);
                     next.push((role, item));
                 }
-                Err(Ev::Fatal(m)) => return Err(m),
+                Err(Ev::Fatal(message, span)) => return Err(SimError { message, span }),
             }
         }
         if next.len() == before {
@@ -453,7 +486,8 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                             return Err(format!(
                                 "unknown role `{role}` in step `{}`",
                                 step.name.name
-                            ));
+                            )
+                            .into());
                         }
                         if aborted.contains(&role) {
                             continue;
@@ -504,7 +538,9 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                                             aborted.insert(role.clone());
                                             break;
                                         }
-                                        Err(Ev::Fatal(m)) => return Err(m),
+                                        Err(Ev::Fatal(message, span)) => {
+                                            return Err(SimError { message, span });
+                                        }
                                     }
                                 }
                                 LocalStmt::Assert(a) => {
@@ -521,7 +557,9 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                                             aborted.insert(role.clone());
                                             break;
                                         }
-                                        Err(Ev::Fatal(m)) => return Err(m),
+                                        Err(Ev::Fatal(message, span)) => {
+                                            return Err(SimError { message, span });
+                                        }
                                     }
                                 }
                             }
@@ -532,13 +570,15 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                             return Err(format!(
                                 "unknown role `{}` in step `{}`",
                                 sd.from.name, step.name.name
-                            ));
+                            )
+                            .into());
                         }
                         if !senv.contains_key(&sd.to.name) {
                             return Err(format!(
                                 "unknown role `{}` in step `{}`",
                                 sd.to.name, step.name.name
-                            ));
+                            )
+                            .into());
                         }
                         for var in &sd.vars {
                             let k = s * nslots + slot;
@@ -666,7 +706,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
         for v in &proto.verifies {
             let Some(role) = &v.role else { continue };
             if !senv.contains_key(&role.name) {
-                return Err(format!("unknown role `{}` in `verify` block", role.name));
+                return Err(format!("unknown role `{}` in `verify` block", role.name).into());
             }
             roles_with_verify.insert(role.name.as_str());
             if aborted.contains(&role.name) {
@@ -682,7 +722,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                     Ok(_) | Err(Ev::Unbound) => {
                         failed.insert(role.name.as_str());
                     }
-                    Err(Ev::Fatal(m)) => return Err(m),
+                    Err(Ev::Fatal(message, span)) => return Err(SimError { message, span }),
                 }
             }
         }
@@ -694,7 +734,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
 
         if let Some(plan) = markers.filter(|p| p.session == s) {
             if !senv.contains_key(&plan.role) {
-                return Err(format!("unknown role `{}` in marker plan", plan.role));
+                return Err(format!("unknown role `{}` in marker plan", plan.role).into());
             }
             let mut asserts = Vec::new();
             let mut algebraic = true;

@@ -4,6 +4,7 @@ use curve25519_dalek::scalar::Scalar;
 
 use super::budget::{MAX_POLY_PAIRS, MAX_SUBST_TERMS};
 use crate::runtime::Value;
+use crate::span::Span;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub(super) struct Mono(pub(super) Vec<(usize, u32)>);
@@ -110,7 +111,23 @@ pub(super) struct Atom {
 
 pub(super) enum Ev {
     Unbound,
-    Fatal(String),
+    /// A malformed protocol expression. The span is that of the innermost
+    /// expression whose evaluation raised it, filled in by `Ctx::eval`.
+    Fatal(String, Option<Span>),
+}
+
+impl Ev {
+    pub(super) fn fatal(message: impl Into<String>) -> Ev {
+        Ev::Fatal(message.into(), None)
+    }
+
+    /// Attach `span` to a fatal error that has none yet; inner spans win.
+    pub(super) fn at(self, span: Span) -> Ev {
+        match self {
+            Ev::Fatal(message, None) => Ev::Fatal(message, Some(span)),
+            other => other,
+        }
+    }
 }
 
 pub(super) type Env = HashMap<String, Dual>;

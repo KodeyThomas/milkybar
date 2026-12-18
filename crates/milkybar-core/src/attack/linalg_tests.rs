@@ -1014,7 +1014,7 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
 fn eval_expr(ctx: &mut Ctx<'_, SeededRng>, env: &Env, e: &Expr) -> Dual {
     match ctx.eval(env, e) {
         Ok(d) => d,
-        Err(Ev::Fatal(m)) => panic!("eval failed: {m}"),
+        Err(Ev::Fatal(m, _)) => panic!("eval failed: {m}"),
         Err(Ev::Unbound) => panic!("eval produced an unbound value"),
     }
 }
