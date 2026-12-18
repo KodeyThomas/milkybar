@@ -12,4 +12,5 @@ path = "src/main.rs"
 milkybar-core = { path = "../milkybar-core" }
 milkybar-lang = { path = "../milkybar-lang" }
 milkybar-lower = { path = "../milkybar-lower" }
+milkybar-proto = { path = "../milkybar-proto" }
 milkybar-vm = { path = "../milkybar-vm" }
