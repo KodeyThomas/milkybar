@@ -201,10 +201,12 @@ name = "milkybar-cli"
 version = "0.1.0"
 dependencies = [
  "milkybar-core",
+ "milkybar-host",
  "milkybar-lang",
  "milkybar-lower",
  "milkybar-proto",
  "milkybar-vm",
+ "rand_core",
 ]
 
 [[package]]
