@@ -1,7 +1,7 @@
 # milkybar-cli
 
-The `milkybar` binary. `milkybar` with no arguments prints the usage of every
-subcommand.
+The `milkybar` binary. `milkybar --help` prints the usage of every subcommand and
+`milkybar <command> --help` (or `-h`, or `milkybar help <command>`) explains one.
 
 ## Seeds
 
@@ -34,6 +34,7 @@ as `Scalar(<hex>)`. Exit codes are the same as without `--json`.
 | 1 | Usage, read, parse or model error; no verdicts were reached. |
 | 2 | At least one goal is `ATTACK`. |
 | 3 | No goal is `ATTACK`, but at least one is `UNKNOWN` or `UNSUPPORTED`, or the protocol has no goals. |
+| 4 | `--confirm-vm` could not reproduce a reported attack on the lowered VM roles. |
 
 `ATTACK` takes precedence over `UNKNOWN`, so a CI gate can treat 2 as "broken"
 and 3 as "not decided". `VACUOUS` exits 0: the protocol's own threat model

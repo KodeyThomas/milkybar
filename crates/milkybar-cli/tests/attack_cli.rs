@@ -146,3 +146,27 @@ fn json_matches_the_text_report() {
         assert_eq!(from_json, from_text, "{file}");
     }
 }
+
+#[test]
+fn every_subcommand_has_help() {
+    for cmd in [
+        "lex", "parse", "check", "run", "vm-run", "attack", "lang", "compile", "lower",
+    ] {
+        for flag in ["--help", "-h"] {
+            let out = milkybar(&[cmd, flag]);
+            assert_eq!(code(&out), 0, "{cmd} {flag}");
+            let text = String::from_utf8(out.stdout).unwrap();
+            assert!(
+                text.starts_with(&format!("Usage: milkybar {cmd} ")),
+                "{cmd}: {text}"
+            );
+        }
+        assert_eq!(
+            milkybar(&["help", cmd]).stdout,
+            milkybar(&[cmd, "--help"]).stdout
+        );
+    }
+    let all = String::from_utf8(milkybar(&["--help"]).stdout).unwrap();
+    assert!(all.contains("milkybar attack ") && all.contains("milkybar lower ct "));
+    assert_eq!(code(&milkybar(&[])), 1);
+}

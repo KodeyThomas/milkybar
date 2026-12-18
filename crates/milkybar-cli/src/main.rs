@@ -15,17 +15,97 @@ mod json;
 mod lower;
 mod vm_run;
 
+/// Help for each subcommand: its usage line, then what it does. `lower` has its own.
+const HELP: &[(&str, &str)] = &[
+    ("lex", "milkybar lex <file.mb>\n  Print the tokens of a protocol."),
+    ("parse", "milkybar parse <file.mb>\n  Print the syntax tree of a protocol."),
+    (
+        "check",
+        "milkybar check <file.mb>\n  Run the static analyzer. Exits 1 on any error.",
+    ),
+    (
+        "run",
+        "milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace] [--seed HEX]
+  Run the protocol on concrete values and check every assert. Exits 1 if one fails.
+  --tamper VAR   corrupt every message carrying VAR
+  --drop VAR     drop every message carrying VAR
+  --unchecked    run despite static errors
+  --trace        print each role's bindings
+  --seed HEX     0x plus 64 hex digits; the seed used is printed to stderr",
+    ),
+    (
+        "vm-run",
+        "milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--tamper VAR]... [--drop VAR]... [--seed N] [--unchecked] [--trace]
+  `milkybar run` on the lowered roles, one session on the VM, printing the same lines.",
+    ),
+    (
+        "attack",
+        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N]]
+  Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an
+  error, 2 on any ATTACK, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), and 4 when
+  --confirm-vm cannot reproduce an attack on the VM.
+  --budget N     attacker configurations to search (default 20000)
+  --seed HEX     0x plus 64 hex digits; the seed used is printed to stderr
+  --json         one JSON object per goal (see crates/milkybar-cli/README.md)
+  --confirm-vm   replay each attack on the lowered roles (--profile, --gas as for vm-run)",
+    ),
+    (
+        "lang",
+        "milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]
+  Type-check an implementation-language file, run its `test` blocks or print its IR.
+  The limits apply to `run`.",
+    ),
+    (
+        "compile",
+        "milkybar compile <file.mb> (--profile <default|researcher> [--gas N] | --emit-source-only) --out DIR
+  Generate the implementation of every role and lower each entry to a verified artifact.",
+    ),
+];
+
+fn help(cmd: &str) -> Option<String> {
+    match cmd {
+        "lower" => Some(lower::usage().to_string()),
+        _ => HELP
+            .iter()
+            .find(|(name, _)| *name == cmd)
+            .map(|(_, text)| format!("Usage: {text}")),
+    }
+}
+
+fn usage() -> String {
+    let lines: Vec<&str> = HELP
+        .iter()
+        .filter_map(|(_, text)| text.lines().next())
+        .collect();
+    format!(
+        "Usage: {}\n{}\nRun `milkybar <command> --help` for details.",
+        lines.join("\n       "),
+        lower::usage().replacen("Usage:", "      ", 1)
+    )
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
+    let cmd = args.get(1).map_or("", String::as_str);
+    if matches!(cmd, "-h" | "--help" | "help") {
+        let topic = args.get(2).map_or("", String::as_str);
+        println!("{}", help(topic).unwrap_or_else(usage));
+        return;
+    }
+    if args
+        .iter()
+        .skip(2)
+        .any(|a| matches!(a.as_str(), "-h" | "--help"))
+        && let Some(text) = help(cmd)
+    {
+        println!("{text}");
+        return;
+    }
     if args.len() < 3 {
-        eprintln!(
-            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N]]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace] [--seed HEX]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]\n{}",
-            lower::usage()
-        );
+        eprintln!("{}", usage());
         process::exit(1);
     }
 
-    let cmd = args[1].as_str();
     if cmd == "vm-run" {
         return vm_run::vm_run_main(&args);
     }
