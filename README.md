@@ -5,7 +5,7 @@
 Write a cryptographic protocol down; Milkybar checks it, runs it, then attacks it.
 
 ```sh
-cargo build --release --locked   # Rust 1.85+
+cargo build --release --locked   # Rust 1.88+
 target/release/milkybar check  examples/schnorr.mb        # static label / nonce analysis
 target/release/milkybar run    examples/schnorr.mb        # one session over Ristretto255 + SHA-256
 target/release/milkybar attack examples/goals/schnorr.mb  # bounded attacker search
@@ -62,13 +62,14 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 
 ## Implementation tier
 
-`milkybar lang` type-checks and interprets a 256-bit implementation language. `milkybar lower` compiles it to bytecode for the `vm-isa-1` stack VM. Library code (Keccak, SHA-2, secp256k1, Ed25519, ECDSA, BIP-340) lives in `lib/lang/` and is checked against pinned public vectors in `conformance/`.
+`milkybar lang` type-checks and interprets a 256-bit implementation language. `milkybar lower` compiles a slice of it to bytecode for the `vm-isa-1` stack VM, and `milkybar compile` turns a protocol into bytecode artifacts, one per role entry. Library code (Keccak, SHA-2, secp256k1, Ed25519, Ristretto255, ECDSA, ECDH, BIP-340) lives in `lib/lang/`. `scripts/check-lang-libs.sh` and `scripts/check-lang-signatures.py` run it against the pinned public and generated vectors in `conformance/vectors/`; `conformance/` checks the same vectors against independent reference crates.
 
 | Path | Contents |
 |---|---|
 | `crates/milkybar-core` | Protocol front end, analyzer, runtime, attack engine |
 | `crates/milkybar-lang` | Implementation language and reference interpreter |
 | `crates/milkybar-lower`, `crates/milkybar-vm` | Typed IR to bytecode, and the VM |
+| `crates/milkybar-proto` | Protocol to implementation-language source and bytecode |
 | `crates/milkybar-cert`, `crates/milkybar-record` | Offline model-check certificates |
 | `examples/` | Protocols. `goals/`, `corpus/` and `heldout/` carry expected verdicts. |
 
@@ -76,7 +77,7 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 
 ```sh
 cargo test --workspace --release --locked
-scripts/check-examples.sh && scripts/check-heldout.sh && scripts/check-corpus.sh
+scripts/check-examples.sh && scripts/check-heldout.sh && scripts/check-corpus.sh --soundness-only
 scripts/check-lang-examples.sh && scripts/check-lang-libs.sh && scripts/check-conformance.sh
 ```
 

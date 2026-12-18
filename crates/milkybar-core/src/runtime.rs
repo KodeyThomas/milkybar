@@ -601,31 +601,29 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
         span: Span,
     ) -> EvalResult<Value> {
         match callee.name.as_str() {
-            "random" => match args {
-                [
+            "random" => {
+                let [
                     Expr {
                         kind: ExprKind::Ident(t),
                         ..
                     },
-                ] if let Some(draw) = self.forced_draw(t, span) => draw,
-                [
-                    Expr {
-                        kind: ExprKind::Ident(t),
-                        ..
-                    },
-                ] if t == "Scalar" => Ok(Value::Scalar(Scalar::random(self.rng))),
-                [
-                    Expr {
-                        kind: ExprKind::Ident(t),
-                        ..
-                    },
-                ] if t == "Bytes" => {
-                    let mut b = vec![0u8; 32];
-                    self.rng.fill_bytes(&mut b);
-                    Ok(Value::Bytes(b))
+                ] = args
+                else {
+                    return fatal("random expects `Scalar` or `Bytes`", span);
+                };
+                if let Some(draw) = self.forced_draw(t, span) {
+                    return draw;
                 }
-                _ => fatal("random expects `Scalar` or `Bytes`", span),
-            },
+                match t.as_str() {
+                    "Scalar" => Ok(Value::Scalar(Scalar::random(self.rng))),
+                    "Bytes" => {
+                        let mut b = vec![0u8; 32];
+                        self.rng.fill_bytes(&mut b);
+                        Ok(Value::Bytes(b))
+                    }
+                    _ => fatal("random expects `Scalar` or `Bytes`", span),
+                }
+            }
             "inv" => match args {
                 [a] => match self.eval(role, a)? {
                     Value::Scalar(s) if s != Scalar::ZERO => Ok(Value::Scalar(s.invert())),
