@@ -1,5 +1,7 @@
 // ECDH over secp256k1 (include secp256k1.mb first): strict DER SPKI (id-ecPublicKey +
-// secp256k1), canonical non-identity SEC1 point, scalar in [1, N-1]; returns x of [d]P. Variable-time.
+// secp256k1), canonical non-identity SEC1 point, scalar in [1, N-1]; returns x of [d]P.
+// Constant-time in the scalar and the shared point; only the public key and the scalar's length
+// (both public) shape control flow.
 
 struct EcdhRes {
     ok: bool,
@@ -138,32 +140,27 @@ fn ecdh_shared(public_der: bytes, scalar: bytes) -> EcdhRes {
     if len(scalar) != 32u64 {
         return ecdh_res_bad();
     }
-    let d = be_at(scalar, 0u64);
-    if d == 0u256 || d >= N {
-        return ecdh_res_bad();
-    }
     let key = ecdh_spki_point(public_der);
     if key.ok == false {
         return ecdh_res_bad();
     }
+    // Branch-free from here: an out-of-range d is multiplied anyway and masked out. [d]P is
+    // infinity (x = y = 0) iff d = 0 mod N; a finite point has y != 0 (no 2-torsion).
+    let d = be_at(scalar, 0u64);
     let prod = pmul(d, key.p);
-    if prod.inf {
-        return ecdh_res_bad();
-    }
-    return EcdhRes { ok: true, b: to_be32(prod.x) };
+    let ok = ~(ct_eq_mask(d, 0u256) | ~borrow_mask(d, N) | ct_eq_mask(prod.y, 0u256));
+    return EcdhRes { ok: ok != 0u256, b: to_be32(prod.x & ok) };
 }
 
 fn ecdh_eq(r: EcdhRes, want: bytes) -> bool {
     if r.ok == false || len(want) != 32u64 {
         return false;
     }
-    let mut eq = true;
+    let mut diff: u8 = 0u8;
     for i in 0..32u64 {
-        if r.b[i] != want[i] {
-            eq = false;
-        }
+        diff = diff | (r.b[i] ^ want[i]);
     }
-    return eq;
+    return diff == 0u8;
 }
 
 // ---- self-tests (run with raised --fuel/--mem; one scalar multiplication each) ---

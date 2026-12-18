@@ -57,6 +57,12 @@ fn borrow_mask(a: u256, b: u256) -> u256 {
     return 0u256 - (((~a & b) | (~(a ^ b) & (a - b))) >> 255u64);
 }
 
+// All-ones if a == b, else zero: a ^ b has its top bit or its negation's set unless zero.
+fn ct_eq_mask(a: u256, b: u256) -> u256 {
+    let x = a ^ b;
+    return ((x | (0u256 - x)) >> 255u64) - 1u256;
+}
+
 // (a + b) mod m with no 257-bit intermediate: `a - (m - b)`, plus m if it borrows.
 fn addmod(a: u256, b: u256, m: u256) -> u256 {
     let gap = m - b;
