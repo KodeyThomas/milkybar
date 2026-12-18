@@ -1,0 +1,492 @@
+//! Scalars and points of a catalog group, as enums over the `curve25519-dalek`
+//! and `k256` types (plan WS9 design item 5).
+//!
+//! Every operation dispatches on the variant. Both operands of a binary
+//! operation always come from the same group, because a protocol declares
+//! exactly one; mixing them is a bug and panics rather than computing nonsense.
+
+use super::{GroupId, GroupSpec};
+use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
+use curve25519_dalek::traits::Identity;
+use curve25519_dalek::{RistrettoPoint, Scalar as RScalar};
+use k256::elliptic_curve::bigint::U512;
+use k256::elliptic_curve::ops::Reduce;
+use k256::elliptic_curve::sec1::ToEncodedPoint;
+use k256::elliptic_curve::{Field, PrimeField};
+use k256::{ProjectivePoint, Scalar as KScalar};
+use rand_core::{CryptoRng, RngCore};
+use std::ops::{Add, Mul, Neg, Sub};
+
+/// An element of the scalar field Z_q of a catalog group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fq {
+    Ristretto255(RScalar),
+    Secp256k1(KScalar),
+}
+
+/// An element of a catalog group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Elem {
+    Ristretto255(RistrettoPoint),
+    Secp256k1(ProjectivePoint),
+}
+
+#[cold]
+#[inline(never)]
+fn mixed() -> ! {
+    panic!("operands from different groups")
+}
+
+impl Fq {
+    #[inline]
+    pub fn zero(g: GroupId) -> Self {
+        Self::from_u64(g, 0)
+    }
+
+    #[inline]
+    pub fn one(g: GroupId) -> Self {
+        Self::from_u64(g, 1)
+    }
+
+    #[inline]
+    pub fn from_u64(g: GroupId, n: u64) -> Self {
+        match g {
+            GroupId::Ristretto255 => Self::Ristretto255(RScalar::from(n)),
+            GroupId::Secp256k1 => Self::Secp256k1(KScalar::from(n)),
+        }
+    }
+
+    pub fn random<R: RngCore + CryptoRng>(g: GroupId, rng: &mut R) -> Self {
+        match g {
+            GroupId::Ristretto255 => Self::Ristretto255(RScalar::random(rng)),
+            GroupId::Secp256k1 => Self::Secp256k1(KScalar::random(rng)),
+        }
+    }
+
+    /// Reduces exactly [`GroupSpec::wide_len`] bytes mod q, read in the byte
+    /// order of the group's scalar encoding.
+    pub fn from_wide(g: GroupId, bytes: &[u8]) -> Self {
+        assert_eq!(bytes.len(), g.spec().wide_len, "wide input length");
+        match g {
+            GroupId::Ristretto255 => Self::Ristretto255(RScalar::from_bytes_mod_order_wide(
+                bytes.try_into().unwrap(),
+            )),
+            GroupId::Secp256k1 => {
+                let mut be = [0u8; 64];
+                be[64 - bytes.len()..].copy_from_slice(bytes);
+                Self::Secp256k1(KScalar::reduce(U512::from_be_slice(&be)))
+            }
+        }
+    }
+
+    /// Decodes a canonical scalar: exactly 32 bytes, below q, in the byte order
+    /// of the group's scalar encoding.
+    pub fn from_canonical(g: GroupId, bytes: &[u8]) -> Option<Self> {
+        let bytes: [u8; 32] = bytes.try_into().ok()?;
+        match g {
+            GroupId::Ristretto255 => {
+                Option::from(RScalar::from_canonical_bytes(bytes)).map(Self::Ristretto255)
+            }
+            GroupId::Secp256k1 => {
+                Option::from(KScalar::from_repr(bytes.into())).map(Self::Secp256k1)
+            }
+        }
+    }
+
+    /// The canonical 32-byte encoding; inverse of [`Fq::from_canonical`].
+    pub fn to_bytes(&self) -> [u8; 32] {
+        match self {
+            Self::Ristretto255(a) => a.to_bytes(),
+            Self::Secp256k1(a) => a.to_bytes().into(),
+        }
+    }
+
+    #[inline]
+    pub fn group(&self) -> GroupId {
+        match self {
+            Self::Ristretto255(_) => GroupId::Ristretto255,
+            Self::Secp256k1(_) => GroupId::Secp256k1,
+        }
+    }
+
+    pub fn spec(&self) -> &'static GroupSpec {
+        self.group().spec()
+    }
+
+    #[inline]
+    pub fn is_zero(&self) -> bool {
+        match self {
+            Self::Ristretto255(a) => *a == RScalar::ZERO,
+            Self::Secp256k1(a) => bool::from(a.is_zero()),
+        }
+    }
+
+    /// The multiplicative inverse, with `invert(0) == 0` as in dalek, so results
+    /// over Ristretto255 stay identical to the dalek-based engine.
+    #[inline]
+    pub fn invert(&self) -> Self {
+        match self {
+            Self::Ristretto255(a) => Self::Ristretto255(a.invert()),
+            Self::Secp256k1(a) => Self::Secp256k1(a.invert().unwrap_or(KScalar::ZERO)),
+        }
+    }
+
+    /// The multiplicative inverse, or `None` for zero.
+    #[inline]
+    pub fn checked_invert(&self) -> Option<Self> {
+        (!self.is_zero()).then(|| self.invert())
+    }
+}
+
+impl Elem {
+    #[inline]
+    pub fn identity(g: GroupId) -> Self {
+        match g {
+            GroupId::Ristretto255 => Self::Ristretto255(RistrettoPoint::identity()),
+            GroupId::Secp256k1 => Self::Secp256k1(ProjectivePoint::IDENTITY),
+        }
+    }
+
+    /// The group's standard generator, as pinned in the catalog.
+    #[inline]
+    pub fn generator(g: GroupId) -> Self {
+        match g {
+            GroupId::Ristretto255 => Self::Ristretto255(RISTRETTO_BASEPOINT_POINT),
+            GroupId::Secp256k1 => Self::Secp256k1(ProjectivePoint::GENERATOR),
+        }
+    }
+
+    #[inline]
+    pub fn group(&self) -> GroupId {
+        match self {
+            Self::Ristretto255(_) => GroupId::Ristretto255,
+            Self::Secp256k1(_) => GroupId::Secp256k1,
+        }
+    }
+
+    #[inline]
+    pub fn is_identity(&self) -> bool {
+        *self == Self::identity(self.group())
+    }
+
+    /// The point in the group's canonical wire encoding, or `None` if the
+    /// encoding cannot represent it (the secp256k1 identity, decision D10).
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::Ristretto255(p) => Some(p.compress().as_bytes().to_vec()),
+            Self::Secp256k1(p) => (!self.is_identity())
+                .then(|| p.to_affine().to_encoded_point(true).as_bytes().to_vec()),
+        }
+    }
+}
+
+macro_rules! binop {
+    ($trait:ident, $method:ident, $lhs:ident, $rhs:ident => $out:ident) => {
+        impl $trait<$rhs> for $lhs {
+            type Output = $out;
+
+            #[inline]
+            fn $method(self, rhs: $rhs) -> $out {
+                match (self, rhs) {
+                    ($lhs::Ristretto255(a), $rhs::Ristretto255(b)) => {
+                        $out::Ristretto255(a.$method(b))
+                    }
+                    ($lhs::Secp256k1(a), $rhs::Secp256k1(b)) => $out::Secp256k1(a.$method(b)),
+                    _ => mixed(),
+                }
+            }
+        }
+    };
+}
+
+binop!(Add, add, Fq, Fq => Fq);
+binop!(Sub, sub, Fq, Fq => Fq);
+binop!(Mul, mul, Fq, Fq => Fq);
+binop!(Add, add, Elem, Elem => Elem);
+binop!(Sub, sub, Elem, Elem => Elem);
+binop!(Mul, mul, Elem, Fq => Elem);
+
+impl Mul<Elem> for Fq {
+    type Output = Elem;
+
+    #[inline]
+    fn mul(self, rhs: Elem) -> Elem {
+        rhs * self
+    }
+}
+
+impl Neg for Fq {
+    type Output = Fq;
+
+    #[inline]
+    fn neg(self) -> Fq {
+        match self {
+            Self::Ristretto255(a) => Self::Ristretto255(-a),
+            Self::Secp256k1(a) => Self::Secp256k1(-a),
+        }
+    }
+}
+
+impl Neg for Elem {
+    type Output = Elem;
+
+    #[inline]
+    fn neg(self) -> Elem {
+        match self {
+            Self::Ristretto255(a) => Self::Ristretto255(-a),
+            Self::Secp256k1(a) => Self::Secp256k1(-a),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use k256::elliptic_curve::bigint::modular::runtime_mod::{DynResidue, DynResidueParams};
+    use k256::elliptic_curve::bigint::{Encoding, NonZero, U256};
+
+    const GROUPS: [GroupId; 2] = [GroupId::Ristretto255, GroupId::Secp256k1];
+
+    /// SplitMix64: a fixed, dependency-free source of test inputs.
+    struct Seeded(u64);
+
+    impl Seeded {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let z = (self.0 ^ (self.0 >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            let z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            z ^ (z >> 31)
+        }
+
+        fn bytes<const N: usize>(&mut self) -> [u8; N] {
+            std::array::from_fn(|_| self.next() as u8)
+        }
+
+        /// Uniform-ish scalars plus the edge cases 0, 1, -1 and 2 up front.
+        fn scalars(&mut self, g: GroupId, n: usize) -> Vec<Fq> {
+            let one = Fq::one(g);
+            let edges = [Fq::zero(g), one, -one, one + one];
+            let wide = g.spec().wide_len;
+            let rest = (edges.len()..n).map(|_| Fq::from_wide(g, &self.bytes::<64>()[..wide]));
+            edges.into_iter().chain(rest).collect()
+        }
+    }
+
+    #[test]
+    fn ristretto255_matches_dalek() {
+        assert_eq!(RScalar::ZERO.invert(), RScalar::ZERO, "dalek's convention");
+        let mut rng = Seeded(1);
+        let raw = |x: Fq| match x {
+            Fq::Ristretto255(a) => a,
+            Fq::Secp256k1(_) => unreachable!(),
+        };
+        let xs = rng.scalars(GroupId::Ristretto255, 10_000);
+        for (&a, &b) in xs.iter().zip(xs.iter().rev()) {
+            let (ra, rb) = (raw(a), raw(b));
+            assert_eq!(raw(a + b), ra + rb);
+            assert_eq!(raw(a - b), ra - rb);
+            assert_eq!(raw(a * b), ra * rb);
+            assert_eq!(raw(-a), -ra);
+            assert_eq!(raw(a.invert()), ra.invert());
+            assert_eq!(a.is_zero(), ra == RScalar::ZERO);
+            assert_eq!(a.to_bytes(), ra.to_bytes());
+            assert_eq!(
+                Fq::from_canonical(GroupId::Ristretto255, &a.to_bytes()),
+                Some(a)
+            );
+        }
+        let wide: [u8; 64] = rng.bytes();
+        assert_eq!(
+            raw(Fq::from_wide(GroupId::Ristretto255, &wide)),
+            RScalar::from_bytes_mod_order_wide(&wide)
+        );
+    }
+
+    #[test]
+    fn secp256k1_matches_k256() {
+        let mut rng = Seeded(2);
+        let raw = |x: Fq| match x {
+            Fq::Secp256k1(a) => a,
+            Fq::Ristretto255(_) => unreachable!(),
+        };
+        let xs = rng.scalars(GroupId::Secp256k1, 10_000);
+        for (&a, &b) in xs.iter().zip(xs.iter().rev()) {
+            let (ka, kb) = (raw(a), raw(b));
+            assert_eq!(raw(a + b), ka + kb);
+            assert_eq!(raw(a - b), ka - kb);
+            assert_eq!(raw(a * b), ka * kb);
+            assert_eq!(raw(-a), -ka);
+            assert_eq!(raw(a.invert()), ka.invert().unwrap_or(KScalar::ZERO));
+            assert_eq!(a.to_bytes(), <[u8; 32]>::from(ka.to_bytes()));
+            assert_eq!(
+                Fq::from_canonical(GroupId::Secp256k1, &a.to_bytes()),
+                Some(a)
+            );
+        }
+    }
+
+    /// Both variants against plain modular arithmetic mod the catalog's pinned
+    /// order: ties the arithmetic to the constants and to each other.
+    #[test]
+    fn field_ops_match_bigint_oracle() {
+        for (seed, g) in GROUPS.into_iter().enumerate() {
+            let mut rng = Seeded(10 + seed as u64);
+            let spec = g.spec();
+            let q = U256::from_be_bytes(spec.order);
+            let params = DynResidueParams::new(&q);
+            let to_be = |x: Fq| {
+                let mut b = x.to_bytes();
+                if g == GroupId::Ristretto255 {
+                    b.reverse();
+                }
+                U256::from_be_bytes(b)
+            };
+            let res = |x: Fq| DynResidue::new(&to_be(x), params);
+            let xs = rng.scalars(g, 2_000);
+            for (&a, &b) in xs.iter().zip(xs.iter().rev()) {
+                assert_eq!(res(a + b), res(a).add(&res(b)));
+                assert_eq!(res(a - b), res(a).sub(&res(b)));
+                assert_eq!(res(a * b), res(a).mul(&res(b)));
+                assert_eq!(res(-a), res(a).neg());
+                match a.checked_invert() {
+                    Some(inv) => assert_eq!(res(a * inv), DynResidue::one(params)),
+                    None => assert!(a.is_zero() && a.invert().is_zero()),
+                }
+            }
+            // q - 1 decodes, q does not.
+            let q_minus_1 = q.wrapping_sub(&U256::ONE);
+            assert_eq!(to_be(-Fq::one(g)), q_minus_1);
+            let mut q_bytes = spec.order;
+            if g == GroupId::Ristretto255 {
+                q_bytes.reverse();
+            }
+            assert_eq!(Fq::from_canonical(g, &q_bytes), None);
+            assert_eq!(Fq::from_canonical(g, &q_bytes[1..]), None);
+            // from_wide is reduction of the wide integer mod q.
+            let wide: [u8; 64] = rng.bytes();
+            let wide = &wide[..spec.wide_len];
+            let mut be = [0u8; 64];
+            be[64 - wide.len()..].copy_from_slice(wide);
+            if g == GroupId::Ristretto255 {
+                be.reverse();
+            }
+            let modulus = NonZero::new(U512::from((q, U256::ZERO))).unwrap();
+            let (_, low) = U512::from_be_slice(&be).rem(&modulus).split();
+            assert_eq!(to_be(Fq::from_wide(g, wide)), low);
+        }
+    }
+
+    #[test]
+    fn group_laws_and_encodings() {
+        for (seed, g) in GROUPS.into_iter().enumerate() {
+            let mut rng = Seeded(20 + seed as u64);
+            let base = Elem::generator(g);
+            assert_eq!(base.encode().as_deref(), Some(g.spec().generator));
+            assert_eq!(-Fq::one(g) * base, -base);
+            assert!(Elem::identity(g).is_identity());
+            assert_eq!(Fq::zero(g) * base, Elem::identity(g));
+            assert_eq!(
+                Elem::identity(g).encode().is_some(),
+                g.spec().encodings[0].spec().encodes_identity
+            );
+            let xs = rng.scalars(g, 64);
+            for (&a, &b) in xs.iter().zip(xs.iter().rev()) {
+                assert_eq!(a * base + b * base, (a + b) * base);
+                assert_eq!(a * base - b * base, (a - b) * base);
+                assert_eq!(a * (b * base), (a * b) * base);
+                assert_eq!(base * a, a * base);
+            }
+        }
+        let k = KScalar::from(7u64);
+        let p = Fq::from_u64(GroupId::Secp256k1, 7) * Elem::generator(GroupId::Secp256k1);
+        let expected = (ProjectivePoint::GENERATOR * k)
+            .to_affine()
+            .to_encoded_point(true);
+        assert_eq!(p.encode().as_deref(), Some(expected.as_bytes()));
+        let r = Fq::from_u64(GroupId::Ristretto255, 7) * Elem::generator(GroupId::Ristretto255);
+        let expected = (RISTRETTO_BASEPOINT_POINT * RScalar::from(7u64)).compress();
+        assert_eq!(r.encode().as_deref(), Some(&expected.as_bytes()[..]));
+    }
+
+    #[test]
+    #[should_panic(expected = "different groups")]
+    fn mixing_groups_panics() {
+        let _ = Fq::one(GroupId::Ristretto255) + Fq::one(GroupId::Secp256k1);
+    }
+
+    #[test]
+    #[should_panic(expected = "different groups")]
+    fn mixing_groups_in_scalar_mul_panics() {
+        let _ = Fq::one(GroupId::Secp256k1) * Elem::generator(GroupId::Ristretto255);
+    }
+
+    /// Enum dispatch against raw dalek scalars. Run with
+    /// `cargo test --release -p milkybar-core dispatch_overhead -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "benchmark; run in release with --nocapture"]
+    fn dispatch_overhead() {
+        use std::hint::black_box;
+        use std::time::Instant;
+        fn time(f: impl Fn()) -> f64 {
+            (0..5)
+                .map(|_| {
+                    let t = Instant::now();
+                    f();
+                    t.elapsed().as_secs_f64()
+                })
+                .fold(f64::INFINITY, f64::min)
+        }
+        let g = GroupId::Ristretto255;
+        let xs = Seeded(30).scalars(g, 1_000);
+        let raws: Vec<RScalar> = xs
+            .iter()
+            .map(|x| match x {
+                Fq::Ristretto255(a) => *a,
+                Fq::Secp256k1(_) => unreachable!(),
+            })
+            .collect();
+        let reps = 200;
+        let report = |op: &str, fq: f64, raw: f64| {
+            println!(
+                "{op:>6}: Fq {fq:.4}s, dalek {raw:.4}s, overhead {:+.1}%",
+                (fq / raw - 1.0) * 100.0
+            );
+        };
+        let fq = time(|| {
+            for _ in 0..reps {
+                black_box(xs.iter().fold(Fq::one(g), |acc, &x| black_box(acc * x)));
+            }
+        });
+        let raw = time(|| {
+            for _ in 0..reps {
+                black_box(raws.iter().fold(RScalar::ONE, |acc, &x| black_box(acc * x)));
+            }
+        });
+        report("mul", fq, raw);
+        let fq = time(|| {
+            for _ in 0..reps {
+                black_box(xs.iter().fold(Fq::zero(g), |acc, &x| black_box(acc + x)));
+            }
+        });
+        let raw = time(|| {
+            for _ in 0..reps {
+                black_box(
+                    raws.iter()
+                        .fold(RScalar::ZERO, |acc, &x| black_box(acc + x)),
+                );
+            }
+        });
+        report("add", fq, raw);
+        let fq = time(|| {
+            for x in &xs[..200] {
+                black_box(black_box(*x).invert());
+            }
+        });
+        let raw = time(|| {
+            for x in &raws[..200] {
+                black_box(black_box(*x).invert());
+            }
+        });
+        report("invert", fq, raw);
+    }
+}

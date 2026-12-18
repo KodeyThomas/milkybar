@@ -6,6 +6,10 @@
 //! agreement with `curve25519-dalek` and `k256`). Names not in the catalog are
 //! refused; a few common ones are refused with a reason, see [`refusal`].
 
+mod field;
+
+pub use field::{Elem, Fq};
+
 /// A group in the catalog.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GroupId {
