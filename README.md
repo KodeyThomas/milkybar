@@ -46,7 +46,7 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 | Verdict | Meaning |
 |---|---|
 | `ATTACK` | A breaking run was found and confirmed on concrete values. Exit code 1. |
-| `HOLDS` | No attack within the printed bounds, from a search that covers the protocol. Not a proof. |
+| `HOLDS` | No attack within the printed bounds. Not a proof; see Limits for what the search does not cover. |
 | `UNKNOWN` | The search was cut short or does not cover the goal. Never read it as `HOLDS`. |
 | `UNSUPPORTED` | The goal is parsed but not checked (`zero_knowledge`, `never`). |
 | `VACUOUS` | The goal involves a corrupted role. |
@@ -54,8 +54,9 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 ## Limits
 
 - **Model.** One group (Ristretto255) and a random-oracle hash. `hash` and `inv` are opaque atoms. Sessions run sequentially.
-- **Search.** The attacker is a per-slot menu (honest, replay, chosen, offset, identity) plus a linear derivation search for single-generator protocols. Outside that fragment an agreement goal gets an oracle search: a wire to the verifier carries a copy of an earlier wire, or the value the verifier's assert expects when the attacker can derive it before that slot. A miss there reports `UNKNOWN`.
+- **Search.** The attacker is a per-slot menu (honest, replay, chosen, offset, identity) plus a linear derivation search for single-generator protocols. Outside that fragment an agreement goal gets an oracle search: a wire to the verifier carries a copy of an earlier wire, or the value the verifier's assert expects when the attacker can derive it before that slot. A miss there, or a derivation search that stopped early (for example on a product of delivered values), reports `UNKNOWN`.
 - **Algebra.** The attacker's scalar knowledge is the span of what it observed, one round of pairwise products, inverses of derivable `inv(..)` values and up to 16 exact quotients of one observed row by another (`x*x*x / (x*x)`). Square roots and other non-rational steps are not modelled, so a degree-2 row keeps secrecy `UNKNOWN`.
+- **Secrecy gap.** Secrecy is decided over runs whose deliveries come from the menu and one-slot constants. A delivery chosen in relation to other wires (for example `u = 2*v + 3` cancelling a mask `k*(u - 2*v - 3)`) is not searched, so a secrecy `HOLDS` can be wrong for protocols where a delivered value multiplies a hidden one.
 - **Soundness.** `HOLDS` only by special soundness: every verifier assert reads `s1*B1 + .. + sn*Bn == R + c*Y` over distinct generators, with `R` and the `sj` from the prover, `Y` its long-term statement imported with `knows`, and `c` the verifier's fresh random drawn after `R` arrives or its own `hash_scalar` over every `R` (random-oracle model). Several generators assume no one knows a discrete-log relation between them. Anything else is a forged-transcript `ATTACK` or `UNKNOWN`.
 - **Language.** No loops, conditionals or imports, and one protocol per file.
 

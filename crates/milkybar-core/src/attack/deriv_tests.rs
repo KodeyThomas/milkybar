@@ -158,9 +158,9 @@ fn b3b_a_dependent_basis_row_does_not_mask_the_forgery() {
 
 /// B4: a protocol whose expressions exceed the fragment's degree bound is an
 /// out-of-fragment note; a derivation budget cut inside an in-fragment
-/// protocol is also a note, leaving the menu's HOLDS intact.
+/// protocol is a note too, and leaves the goal UNKNOWN.
 #[test]
-fn b4_out_of_fragment_and_budget_cuts_keep_menu_verdict() {
+fn b4_out_of_fragment_and_budget_cuts_are_unknown() {
     let r = attack_report(
         r#"protocol TruncatedBasis {
             group G = Ristretto255;
@@ -208,14 +208,7 @@ fn b4_out_of_fragment_and_budget_cuts_keep_menu_verdict() {
          verify Verifier { assert m == p0; } goal agreement Verifier accepts with Prover on { m }; }",
     );
     let r = attack_report(&src);
-    assert!(
-        is_holds(only(&r)),
-        "BigBasis keeps main's HOLDS verdict: {:?}",
-        only(&r)
-    );
-    if let Verdict::Holds(msg) = only(&r) {
-        assert!(msg.contains("plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions"), "{msg}");
-    }
+    assert_stopped_unknown(only(&r));
     assert!(
         r.notes.iter().any(
             |n| n.contains("hit a budget") && (n.contains("too large") || n.contains("budget"))
@@ -469,10 +462,17 @@ fn b11b_secrecy_does_not_claim_a_derivation_search() {
     }
 }
 
+fn assert_stopped_unknown(v: &Verdict) {
+    assert!(
+        matches!(v, Verdict::Unknown(m) if m.contains("derivation search stopped early")),
+        "a cut-short derivation search leaves the goal UNKNOWN: {v:?}"
+    );
+}
+
 /// B11c: a message computed from an earlier delivery cannot be scaled freely;
-/// that limitation is a note now, not a downgrade of the menu HOLDS.
+/// the search stops with a note, and the menu alone is no evidence of HOLDS.
 #[test]
-fn b11c_tampering_a_message_to_the_prover_is_stopped_as_a_note() {
+fn b11c_tampering_a_message_to_the_prover_is_stopped_with_a_note() {
     let r = attack_report(
         r#"protocol TamperProver {
             group G = Ristretto255;
@@ -484,21 +484,7 @@ fn b11c_tampering_a_message_to_the_prover_is_stopped_as_a_note() {
             goal agreement Verifier accepts with Prover on { c, s };
         }"#,
     );
-    assert!(
-        is_holds(only(&r)),
-        "menu verdict stands when the best-effort search stops: {:?}",
-        only(&r)
-    );
-    if let Verdict::Holds(msg) = only(&r) {
-        assert!(
-            msg.contains("plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions"),
-            "a ran search must use the exact best-effort phrase: {msg}"
-        );
-        assert!(
-            !msg.contains("complete for its whitelisted fragment"),
-            "{msg}"
-        );
-    }
+    assert_stopped_unknown(only(&r));
     assert!(
         r.notes
             .iter()
@@ -1908,11 +1894,11 @@ fn r4_b2_knows_shadowing_does_not_leak_secrets() {
     assert!(is_holds(only(&r)));
 }
 
-/// R4-B3: a best-effort derivation budget cut is a note, never a weaker
-/// verdict than the exhaustive menu's HOLDS; replay and basis caps and the
+/// R4-B3: a best-effort derivation budget cut is a note and leaves the goal
+/// UNKNOWN, since the menu alone is no evidence; replay and basis caps and the
 /// non-budget/budget priority are all covered.
 #[test]
-fn r4_b3_budget_cuts_are_notes_and_do_not_weaken_main() {
+fn r4_b3_budget_cuts_are_notes_and_unknown() {
     let r = attack_report(
         r#"protocol ReplayBudgetWeakerThanMain {
             group G = Ristretto255;
@@ -1923,14 +1909,7 @@ fn r4_b3_budget_cuts_are_notes_and_do_not_weaken_main() {
             goal agreement Verifier accepts with Prover on { p };
         }"#,
     );
-    assert!(
-        is_holds(only(&r)),
-        "ReplayBudget must match main's HOLDS: {:?}",
-        only(&r)
-    );
-    if let Verdict::Holds(msg) = only(&r) {
-        assert!(msg.contains("plus a best-effort (non-exhaustive) derivation search for linear acceptance conditions"), "{msg}");
-    }
+    assert_stopped_unknown(only(&r));
     assert!(
         r.notes
             .iter()
@@ -1957,11 +1936,7 @@ fn r4_b3_budget_cuts_are_notes_and_do_not_weaken_main() {
             goal agreement Verifier accepts with Prover on { m };
         }"#,
     );
-    assert!(
-        is_holds(only(&r)),
-        "PointBasis must match main's HOLDS: {:?}",
-        only(&r)
-    );
+    assert_stopped_unknown(only(&r));
     assert!(
         r.notes
             .iter()
@@ -1982,11 +1957,7 @@ fn r4_b3_budget_cuts_are_notes_and_do_not_weaken_main() {
             goal agreement Verifier accepts with Prover on { c, s };
         }"#,
     );
-    assert!(
-        is_holds(only(&r)),
-        "menu verdict stands after budget cut: {:?}",
-        only(&r)
-    );
+    assert_stopped_unknown(only(&r));
     assert!(
         r.notes
             .iter()
@@ -2263,8 +2234,8 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
     assert_out_of_fragment(&r, &["multiple generators"]);
 }
 
-/// R5-B2: a secrecy goal hitting the scalar product closure budget must leave
-/// an unrelated agreement goal at HOLDS; the cut is tracked per goal.
+/// R5-B2: a secrecy goal hitting the scalar product closure budget must not
+/// leak that cut into an unrelated agreement goal; the cut is tracked per goal.
 #[test]
 fn r5_b2_product_cut_is_tracked_per_goal() {
     let mut src = String::from(
@@ -2299,8 +2270,8 @@ fn r5_b2_product_cut_is_tracked_per_goal() {
         r.results[1].goal
     );
     assert!(
-        is_holds(&r.results[1].verdict),
-        "an unrelated agreement goal must stay HOLDS: {:?}",
+        !matches!(&r.results[1].verdict, Verdict::Unknown(m) if m.contains("product closure")),
+        "an unrelated agreement goal must not inherit the product cut: {:?}",
         r.results[1].verdict
     );
     let cut_notes: Vec<&String> = r
