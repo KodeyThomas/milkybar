@@ -273,9 +273,7 @@ fn ecdsa_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     }
     let u1 = smul(z_mod, w.v);
     let u2 = smul(der.r, w.v);
-    let p1 = pmul(u1.v, G);
-    let p2 = pmul_vartime(u2.v, key.p);
-    let pt = padd(p1, p2);
+    let pt = pmul_double_vartime(u1.v, u2.v, key.p);
     if pt.inf {
         return false;
     }

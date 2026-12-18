@@ -176,9 +176,7 @@ fn bip340_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
         return false;
     }
     let e = bip340_challenge(r_arr, pk_arr, msg);
-    let left = pmul(s, G);
-    let right = pmul_vartime(e, lifted.p);
-    let rp = padd(left, pneg(right));
+    let rp = pmul_double_vartime(s, e, pneg(lifted.p));
     if rp.inf {
         return false;
     }
