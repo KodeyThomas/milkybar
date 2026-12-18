@@ -1,3 +1,5 @@
+use super::bind::tag_binding;
+use super::goals::Agreement;
 use super::tests::{is_holds, run_file, run_src, verdict};
 
 /// MAC and commitment tags that bind the agreed values hold: a static DH key
@@ -46,4 +48,27 @@ fn tags_that_do_not_bind_are_not_holds() {
         let r = run_src(&src);
         assert!(!is_holds(verdict(&r, "agreement")), "{to}: {:?}", r.results);
     }
+}
+
+/// A `knows` import that a wire to the verifier can overwrite is not pinned,
+/// even when the oracle search is capped before it finds the forgery.
+#[test]
+fn overwritable_imports_are_not_pinned() {
+    let path = format!(
+        "{}/../../examples/corpus/commit_reveal_trusted_ok.mb",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let src = std::fs::read_to_string(path).unwrap();
+    let vars = ["commitment", "choice", "blind"].map(String::from);
+    let goal = Agreement {
+        verifier: "Bob",
+        peer: "Alice",
+        vars: &vars,
+        injective: false,
+    };
+    let binding = |src: &str| tag_binding(&crate::parser::parse_str(src).expect("parse"), &goal);
+    assert!(binding(&src).is_some());
+    let overwritten = src.replace("choice, blind;", "choice, blind, commitment;");
+    assert_ne!(overwritten, src);
+    assert!(binding(&overwritten).is_none());
 }

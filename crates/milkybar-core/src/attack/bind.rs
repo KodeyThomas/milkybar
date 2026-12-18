@@ -186,7 +186,9 @@ pub(super) fn tag_binding(proto: &Protocol, goal: &Agreement<'_>) -> Option<TagB
                     same_expr(a, b) && encoded_var(proto, a) == Some(v.as_str()) && once(v)
                 })
         });
-        let pinned = verifier_trusts(proto, verifier, peer, tag);
+        // A `knows` import is pinned only if no wire to the verifier can
+        // overwrite it under the same name.
+        let pinned = verifier_trusts(proto, verifier, peer, tag) && !wire_delivered_to(proto, verifier, tag);
         let from_peer_only = wire_delivered_to(proto, verifier, tag)
             && proto.steps.iter().flat_map(|st| &st.items).all(|it| match it {
                 StepItem::Send(sd) if sd.to.name == verifier => {
