@@ -5,11 +5,14 @@ use std::fmt::{self, Write};
 use milkybar_core::span::Span;
 use milkybar_lower::LoweredSet;
 use milkybar_vm::Profile;
+use milkybar_vm::gas::GAS_SCHEDULE_ID;
+use milkybar_vm::verifier::ISA_VERSION;
+use sha2::{Digest, Sha256};
 
 use crate::artifact::Artifacts;
-use crate::{AssertKind, Channel, Entry, EntryKind, Generated, Ty};
+use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty};
 
-pub const FORMAT: &str = "milkybar-proto-manifest-2";
+pub const FORMAT: &str = "milkybar-proto-manifest-3";
 
 /// Where `milkybar compile` writes a role's artifact (`None`: the global `verify`), relative to
 /// the output directory. Role names hold no `.`, so the two never collide.
@@ -21,7 +24,7 @@ pub fn artifact_path(g: &Generated, role: Option<&str>) -> String {
 }
 
 enum J {
-    Num(usize),
+    Num(u64),
     Str(String),
     Bool(bool),
     Null,
@@ -31,6 +34,12 @@ enum J {
 
 impl From<usize> for J {
     fn from(n: usize) -> J {
+        J::Num(n as u64)
+    }
+}
+
+impl From<u64> for J {
+    fn from(n: u64) -> J {
         J::Num(n)
     }
 }
@@ -151,7 +160,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
                     AssertKind::Decode(m) => ("decode", Some(m)),
                 };
                 Some(J::Obj(vec![
-                    ("tag", J::Num(t.tag as usize)),
+                    ("tag", t.tag.into()),
                     ("kind", kind.into()),
                     ("line", line(site.span).into()),
                     ("message", message.into()),
@@ -181,7 +190,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("inbox", J::Arr(e.inbox.iter().map(slot).collect())),
             ("outbox_len", e.outbox_len.into()),
             ("outbox", J::Arr(e.outbox.iter().map(slot).collect())),
-            ("rand_len", (64 * e.draws.len()).into()),
+            ("rand_len", (DRAW_LEN * e.draws.len()).into()),
             ("draws", J::Arr(e.draws.iter().map(|&d| d.into()).collect())),
         ];
         fields.extend(lowered(&e.symbol));
@@ -217,6 +226,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("to", m.to.as_str().into()),
             ("var", m.var.as_str().into()),
             ("type", ty(m.ty)),
+            ("encoding", m.ty.encoding().into()),
             ("len", m.ty.wire_len().into()),
             ("channel", channel.into()),
             ("step", step.into()),
@@ -253,10 +263,34 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
     let json = J::Obj(vec![
         ("format", FORMAT.into()),
         ("protocol", g.protocol.as_str().into()),
-        ("isa", "vm-isa-1".into()),
-        ("gas_schedule", "mb-vm-gas-v1".into()),
-        ("profile", profile.name.as_str().into()),
-        ("bytes_capacity_words", (g.bytes_capacity as usize).into()),
+        ("source_sha256", J::Str(hex(&Sha256::digest(source)))),
+        ("isa", J::Str(format!("vm-isa-{ISA_VERSION}"))),
+        (
+            "gas_schedule",
+            J::Str(format!("mb-vm-gas-v{GAS_SCHEDULE_ID}")),
+        ),
+        (
+            "profile",
+            J::Obj(vec![
+                ("name", profile.name.as_str().into()),
+                ("gas_limit", profile.gas_limit.into()),
+                (
+                    "stack_words_per_frame",
+                    profile.stack_words_per_frame.into(),
+                ),
+                ("call_depth", profile.call_depth.into()),
+                ("memory_bytes", profile.memory_bytes.into()),
+            ]),
+        ),
+        ("bytes_capacity_words", g.bytes_capacity.into()),
+        (
+            "randomness",
+            J::Obj(vec![
+                ("draw_len", DRAW_LEN.into()),
+                ("Scalar", "wide-reduce-le64".into()),
+                ("Bytes", "first-32".into()),
+            ]),
+        ),
         ("roles", J::Arr(roles.collect())),
         ("messages", J::Arr(messages.collect())),
         ("draws", J::Arr(draws.collect())),
