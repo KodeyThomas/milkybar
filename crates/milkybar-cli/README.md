@@ -10,7 +10,9 @@ counter-mode DRBG (`Sha256CtrDrbg` in `milkybar-record`). `--seed HEX` (`0x`
 plus 64 lowercase hex digits, the same format as `milkybar-record --seed`)
 fixes it, so two runs with one seed print the same output. Without `--seed`
 the seed comes from the OS. Either way it is printed to stderr as
-`seed: 0x...`, so any run can be repeated.
+`seed: 0x...`, so any run can be repeated. `vm-run --seed` takes the same hex
+seed and draws the same values as `run`, so their outputs diff cleanly. It
+also still takes a decimal seed for its older `SplitMix64` stream.
 
 ## `milkybar attack --json`
 
@@ -41,3 +43,11 @@ and 3 as "not decided". `VACUOUS` exits 0: the protocol's own threat model
 corrupts a role the goal depends on, so the goal claims nothing and there is
 nothing left to decide; the verdict is still printed. A protocol with no goals
 exits 3, because nothing was verified.
+
+## `milkybar check`
+
+Prints the analyzer's errors and warnings to stderr and exits 1 on any error.
+It also prints informational `note:`s, such as the one saying a legacy
+`group G = Ristretto255;` is an exact alias of
+`Ristretto255 encoding ristretto255 hash sha256`. Notes never count toward the
+warning total or the exit status.

@@ -1,4 +1,4 @@
-//! `milkybar vm-run <file.mb> --profile P [--gas N] [--tamper VAR]... [--drop VAR]... [--seed N]
+//! `milkybar vm-run <file.mb> --profile P [--gas N] [--tamper VAR]... [--drop VAR]... [--seed S]
 //! [--unchecked] [--trace]`: `milkybar run` on the lowered roles, one session on the VM through
 //! `milkybar-host`, printing the same lines so the two can be diffed.
 
@@ -8,10 +8,11 @@ use std::process;
 use milkybar_core::runtime::{Fault, OsRng};
 use milkybar_core::span::Severity;
 use milkybar_host::{FaultNetwork, Host, RngDraws, SplitMix64};
+use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
 
-const USAGE: &str = "usage: milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--tamper VAR]... [--drop VAR]... [--seed N] [--unchecked] [--trace]";
+const USAGE: &str = "usage: milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--tamper VAR]... [--drop VAR]... [--seed HEX|N] [--unchecked] [--trace]";
 
 fn fail(message: &str, code: i32) -> ! {
     eprintln!("error: {message}");
@@ -26,6 +27,17 @@ fn usage(message: &str) -> ! {
 fn number(flag: &str, raw: &str) -> u64 {
     raw.parse()
         .unwrap_or_else(|_| usage(&format!("{flag} needs a non-negative integer, got `{raw}`")))
+}
+
+/// `0x` plus 64 hex digits seeds the DRBG `run` and `attack` use, so `run --seed` with the same
+/// seed draws the same values; a decimal number seeds `SplitMix64`, as it always has.
+fn seeded(raw: &str) -> Box<dyn RngCore> {
+    if raw.starts_with("0x") {
+        let seed = parse_seed_arg(raw).unwrap_or_else(|e| usage(&format!("--seed: {e}")));
+        Box::new(Sha256CtrDrbg::new(seed))
+    } else {
+        Box::new(SplitMix64(number("--seed", raw)))
+    }
 }
 
 pub fn vm_run_main(args: &[String]) {
@@ -43,7 +55,7 @@ pub fn vm_run_main(args: &[String]) {
         match flag.as_str() {
             "--profile" => name = Some(value().as_str()),
             "--gas" => gas = Some(number(flag, value())),
-            "--seed" => seed = Some(number(flag, value())),
+            "--seed" => seed = Some(seeded(value())),
             "--tamper" => faults.push(Fault::Tamper(value().clone())),
             "--drop" => faults.push(Fault::Drop(value().clone())),
             "--unchecked" => unchecked = true,
@@ -95,10 +107,7 @@ pub fn vm_run_main(args: &[String]) {
         messages: &g.messages,
         faults,
     };
-    let mut rng: Box<dyn RngCore> = match seed {
-        Some(seed) => Box::new(SplitMix64(seed)),
-        None => Box::new(OsRng),
-    };
+    let mut rng = seed.unwrap_or_else(|| Box::new(OsRng));
     let run = host
         .run(&mut RngDraws(rng.as_mut()), &mut net)
         .unwrap_or_else(|u| {

@@ -92,13 +92,14 @@ milkybar vm-run examples/schnorr.mb --profile default --seed 5 --tamper s
 milkybar vm-run FILE --profile researcher --gas N [--drop VAR]... [--trace] [--unchecked]
 ```
 
-`milkybar vm-run` runs one session through `FaultNetwork`, drawing from
-`SplitMix64(seed)` (or the OS RNG without `--seed`), and prints
+`milkybar vm-run` runs one session through `FaultNetwork` and prints
 `host_output` on stdout; `--trace` also lists each entry's gas on stderr.
+`--seed 0x<64 hex digits>` draws from the same DRBG as `milkybar run --seed`,
+so the two print byte-for-byte the same output for one seed. A decimal
+`--seed N` draws from `SplitMix64(N)`, as before. Without `--seed` it draws
+from the OS RNG.
 Exit codes: 0 every check passed, 1 a check failed, a role stopped or a
-message was dropped, 3 UNKNOWN (the reason on stderr). For a byte-for-byte
-diff against `milkybar run`, that command must draw from the same
-`SplitMix64(seed)`.
+message was dropped, 3 UNKNOWN (the reason on stderr).
 
 `report::host_output` prints a host run as `milkybar run` does
 (`report::runtime_output` is the runtime's side): the wire values, with

@@ -141,6 +141,11 @@ fn main() {
         "parse" => println!("{:#?}", parse_or_exit(path, &source)),
         "check" => {
             let ast = parse_or_exit(path, &source);
+            // Informational: never counted, never affects the exit status.
+            for n in milkybar_core::analyzer::alias_notes(&ast) {
+                let r = n.render(path, &source);
+                eprint!("note: {}", r.strip_prefix("warning: ").unwrap_or(&r));
+            }
             let diags = milkybar_core::analyzer::analyze(&ast);
             if diags.is_empty() {
                 println!("ok: `{}` passes static analysis", ast.name.name);
