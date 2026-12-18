@@ -20,7 +20,7 @@ fn profile() -> Profile {
     }
 }
 
-const OPS: [u8; 7] = [F_ADD, F_SUB, F_NEG, F_MUL, F_SQR, F_INV, F_POW];
+const OPS: [u8; 8] = [F_ADD, F_SUB, F_NEG, F_MUL, F_SQR, F_INV, F_POW, F_SQRT];
 
 fn arity(op: u8) -> usize {
     inputs(op, FIELD_256).expect("assigned")
@@ -111,6 +111,11 @@ fn field_ops_compute_modulo_m() {
         (F_POW, vec![U256::ZERO, U256::ZERO, n(13)], U256::ONE),
         (F_POW, vec![n(2), top, n(13)], n(8)),
         (F_POW, vec![n(2), pm1, p], U256::ONE),
+        (F_SQRT, vec![n(4), n(2), n(13)], n(2)),
+        (F_SQRT, vec![n(10), n(2), n(13)], n(6)),
+        (F_SQRT, vec![U256::ZERO, n(2), n(13)], U256::ZERO),
+        (F_SQRT, vec![n(2), n(3), n(17)], n(6)),
+        (F_SQRT, vec![n(4), n(2), p], n(2)),
     ];
     for (op, args, want) in cases {
         assert_eq!(eval(op, &args), (want, true), "op {op} on {args:?}");
@@ -147,6 +152,10 @@ fn invalid_operands_give_status_zero_and_a_zeroed_result() {
     // No inverse of zero or of a non-unit modulo a composite.
     for (a, m) in [(0, 13), (5, 15), (3, 15)] {
         assert_eq!(eval(F_INV, &[n(a), n(m)]), (U256::ZERO, false));
+    }
+    // No root of a non-residue, nor with a residue (or zero) as `z`.
+    for (a, z) in [(2, 2), (4, 3), (4, 1), (4, 0)] {
+        assert_eq!(eval(F_SQRT, &[n(a), n(z), n(13)]), (U256::ZERO, false));
     }
 }
 
@@ -278,6 +287,30 @@ fn gas_and_events_cover_the_op_and_its_operand_ranges() {
         "the first MSTORE, then the op"
     );
     assert!(matches!(out, Outcome::Success { gas_used, .. } if gas_used > G_F_ADD + expansion));
+}
+
+#[test]
+fn f_sqrt_charges_16_s_squared_for_the_public_two_adicity() {
+    let art = field_program(F_SQRT);
+    // 2-adicity of m - 1: 2 for 13, 4 for 17, 0 extra for an invalid modulus.
+    for (m, extra) in [(13, 16 * 4), (17, 16 * 16), (14, 0)] {
+        let mut rec = TraceRecorder::new(usize::MAX);
+        art.execute_observed(0, &[n(4), n(3), n(m)], &profile(), &mut rec)
+            .unwrap();
+        let at = rec
+            .events
+            .iter()
+            .position(|e| matches!(e, Event::Precompile { .. }))
+            .unwrap();
+        let charged: Vec<u64> = rec.events[at..at + 6]
+            .iter()
+            .filter_map(|e| match *e {
+                Event::DynamicGas { amount, .. } => Some(amount),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(charged, if extra == 0 { vec![] } else { vec![extra] });
+    }
 }
 
 #[test]

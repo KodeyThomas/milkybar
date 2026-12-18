@@ -107,33 +107,50 @@ impl Field {
         (v, eq(b, [1, 0, 0, 0]))
     }
 
-    /// `a^e mod m`, `0^0 = 1`: a 4-bit fixed window over all 256 bits of `e`,
-    /// each table entry chosen by a masked scan of all 16.
+    /// The largest `s` with `2^s` dividing `m - 1`; public.
+    pub fn two_adicity(&self) -> u32 {
+        let m1 = sub(self.m, [1, 0, 0, 0]).0;
+        let i = m1.iter().position(|&l| l != 0).expect("m >= 3");
+        64 * i as u32 + m1[i].trailing_zeros()
+    }
+
+    /// `a^e mod m`, `0^0 = 1`.
     pub fn pow(&self, a: Limbs, e: Limbs) -> Limbs {
         let mont = Mont::new(self);
-        let one = mont.mul(mont.r2, [1, 0, 0, 0]);
-        let mut table = [one; 16];
-        table[1] = mont.mul(a, mont.r2);
-        for i in 2..16 {
-            table[i] = mont.mul(table[i - 1], table[1]);
-        }
-        let mut x = one;
-        for w in (0..64).rev() {
-            for _ in 0..4 {
-                x = mont.mul(x, x);
+        mont.from(mont.pow(mont.to(a), e))
+    }
+
+    /// The even square root of `a` and an all-ones mask when it exists and
+    /// `z` passes Euler's criterion: constant-time Tonelli-Shanks
+    /// (RFC 9380, appendix I.4) with the public 2-adicity `s` of `m - 1`.
+    pub fn sqrt(&self, a: Limbs, z: Limbs) -> (Limbs, u64) {
+        let mont = Mont::new(self);
+        let (a, one) = (mont.to(a), mont.to([1, 0, 0, 0]));
+        let m1 = sub(self.m, [1, 0, 0, 0]).0;
+        let s = self.two_adicity();
+        let q = U256(m1).shift_right(s).0;
+        // `c = z^q`; Euler's criterion `z^((m-1)/2) = -1` is `c` squared
+        // `s - 1` times.
+        let mut c = mont.pow(mont.to(z), q);
+        let euler = (1..s).fold(c, |x, _| mont.mul(x, x));
+        let ok = eq(euler, mont.to(m1));
+        let mut r = mont.pow(a, U256(q).shift_right(1).0);
+        let mut t = mont.mul(mont.mul(r, r), a);
+        r = mont.mul(r, a);
+        let mut b = t;
+        for i in (2..=s).rev() {
+            for _ in 2..i {
+                b = mont.mul(b, b);
             }
-            let digit = (e[w / 16] >> (4 * (w % 16))) & 15;
-            // `i ^ digit` is below 16, so `- 1` borrows into bit 63 iff it is 0.
-            let t = (0..16).fold([0; 4], |t, i| {
-                select(
-                    mask((i ^ digit).wrapping_sub(1) >> 63),
-                    table[i as usize],
-                    t,
-                )
-            });
-            x = mont.mul(x, t);
+            let e = eq(b, one);
+            r = select(e, r, mont.mul(r, c));
+            c = mont.mul(c, c);
+            t = select(e, t, mont.mul(t, c));
+            b = t;
         }
-        mont.mul(x, [1, 0, 0, 0])
+        let ok = ok & eq(mont.mul(r, r), a);
+        let r = mont.from(r);
+        (select(mask(r[0] & 1), self.neg(r), r), ok)
     }
 
     /// `a * b mod m` as two Montgomery products: `a b R^-1`, then times
@@ -165,6 +182,44 @@ impl<'a> Mont<'a> {
             inv: inv.wrapping_neg(),
             r2,
         }
+    }
+
+    /// `x R mod m`, the Montgomery form of `x < m`.
+    fn to(&self, x: Limbs) -> Limbs {
+        self.mul(x, self.r2)
+    }
+
+    /// `x R^-1 mod m`, out of Montgomery form.
+    fn from(&self, x: Limbs) -> Limbs {
+        self.mul(x, [1, 0, 0, 0])
+    }
+
+    /// `x^e` in Montgomery form: a 4-bit fixed window over all 256 bits of
+    /// `e`, each table entry chosen by a masked scan of all 16.
+    fn pow(&self, x: Limbs, e: Limbs) -> Limbs {
+        let one = self.to([1, 0, 0, 0]);
+        let mut table = [one; 16];
+        table[1] = x;
+        for i in 2..16 {
+            table[i] = self.mul(table[i - 1], table[1]);
+        }
+        let mut acc = one;
+        for w in (0..64).rev() {
+            for _ in 0..4 {
+                acc = self.mul(acc, acc);
+            }
+            let digit = (e[w / 16] >> (4 * (w % 16))) & 15;
+            // `i ^ digit` is below 16, so `- 1` borrows into bit 63 iff it is 0.
+            let t = (0..16).fold([0; 4], |t, i| {
+                select(
+                    mask((i ^ digit).wrapping_sub(1) >> 63),
+                    table[i as usize],
+                    t,
+                )
+            });
+            acc = self.mul(acc, t);
+        }
+        acc
     }
 
     /// CIOS Montgomery product `a b R^-1 mod m` for `a, b < m`.

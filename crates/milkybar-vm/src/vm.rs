@@ -727,7 +727,8 @@ impl<O: Observer> Machine<'_, O> {
 
     /// `XOP op mode`: pops `dst` and the input offsets, expands memory over
     /// every operand as `MCOPY` does, then reads the inputs and writes the
-    /// result and status. The op's static `gas` is already charged.
+    /// result and status. The op's static `gas` is already charged; any
+    /// dynamic part, from the public descriptor, follows the reads.
     fn precompile(&mut self, pc: u32, gas: u64) -> Result<(), Outcome> {
         let (op, mode) = (self.code[pc as usize + 1], self.code[pc as usize + 2]);
         let n = precompile::inputs(op, mode).expect("verified precompile");
@@ -755,6 +756,7 @@ impl<O: Observer> Machine<'_, O> {
             self.mem_read(off, 32);
             *word = self.read_word(off);
         }
+        self.charge_dynamic(pc, precompile::dynamic_gas(op, &inputs[..n]))?;
         let (result, ok) = precompile::run(op, &inputs[..n]);
         let d = dst.as_u64().unwrap() as usize;
         self.mem_write(d, 32);
