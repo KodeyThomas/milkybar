@@ -57,7 +57,7 @@ jobs:
             exit 1
           fi
       - name: Offline model-check certificate
-        run: cargo run --release --locked -p milkybar-cert -- check certs/paired_echo.cert.json --root . --expect-digest "$(cat certs/paired_echo.cert.json.sha256)"
+        run: cargo run --release --locked -p milkybar-cert -- check certs/paired_echo.cert.json --root certs/paired_echo.inputs --expect-digest "$(cat certs/paired_echo.cert.json.sha256)"
       - run: shellcheck scripts/*.sh
       - run: scripts/check-examples.sh
       - run: scripts/check-lang-examples.sh
