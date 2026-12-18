@@ -2,7 +2,6 @@ use std::collections::{BTreeSet, HashMap};
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::Scalar;
 use super::algebra::{
     Mono, Poly, Sym, atom_closure, marker_linear_poly, poly_has, poly_mul_bounded, strip_gen0,
     subst_poly,
@@ -17,21 +16,22 @@ use super::know::KnowledgeSpec;
 use super::linalg::Echelon;
 use super::sim::{MarkerPlan, Opt, derived_terms_allowed, send_slots, simulate};
 use crate::ast::{BindingKind, LocalStmt, Protocol, StepItem};
+use crate::group::Field;
 
 /// One value the attacker could quote by name in a derivation.
-struct SolverItem {
+struct SolverItem<F: Field> {
     path: ItemPath,
     name: String,
     is_point: bool,
-    poly: Poly,
+    poly: Poly<F>,
     /// Slot index at which the attacker learns this value.
     avail: usize,
 }
 
 /// One element of a span the attacker can use as a basis vector.
-struct Bench {
-    atom: DAtom,
-    poly: Poly,
+struct Bench<F: Field> {
+    atom: DAtom<F>,
+    poly: Poly<F>,
 }
 
 /// How far the best-effort derivation attack finder got for one goal.
@@ -55,9 +55,9 @@ pub(super) enum DerivState {
 
 /// What the best-effort derivation search found for one goal.
 #[derive(Clone, Debug)]
-pub(super) enum DerivOutcome {
+pub(super) enum DerivOutcome<F: Field> {
     /// A concretely replayed and confirmed attack on the target session.
-    Found(Vec<(usize, Opt)>, Vec<String>),
+    Found(Vec<(usize, Opt<F>)>, Vec<String>),
     /// The candidate space was tried and nothing was confirmed. This is never
     /// treated as proof that no attack exists.
     NoAttack,
@@ -67,7 +67,7 @@ pub(super) enum DerivOutcome {
     Stopped(String),
 }
 
-fn no_attack_outcome(restricted: Option<(String, bool)>) -> DerivOutcome {
+fn no_attack_outcome<F: Field>(restricted: Option<(String, bool)>) -> DerivOutcome<F> {
     match restricted {
         Some((why, true)) => DerivOutcome::BudgetCut(why),
         Some((why, false)) => DerivOutcome::Stopped(why),
@@ -77,15 +77,15 @@ fn no_attack_outcome(restricted: Option<(String, bool)>) -> DerivOutcome {
 
 /// Field coefficients come out of elimination arbitrarily; rescale a solution so
 /// that the derivation reads in small integers where it can.
-pub(super) fn prettify(sol: &[Scalar]) -> Vec<Scalar> {
-    let Some(first) = sol.iter().find(|x| **x != Scalar::ZERO) else {
+pub(super) fn prettify<F: Field>(sol: &[F]) -> Vec<F> {
+    let Some(first) = sol.iter().find(|x| **x != F::ZERO) else {
         return sol.to_vec();
     };
     let mut best = sol.to_vec();
     let mut best_score = solution_score(&best);
     for k in [1u64, 2, 3, 4, 6, 8] {
-        let lambda = Scalar::from(k) * first.invert();
-        let scaled: Vec<Scalar> = sol.iter().map(|x| *x * lambda).collect();
+        let lambda = F::from(k) * first.invert();
+        let scaled: Vec<F> = sol.iter().map(|x| *x * lambda).collect();
         let score = solution_score(&scaled);
         if score > best_score {
             best = scaled;
@@ -95,10 +95,10 @@ pub(super) fn prettify(sol: &[Scalar]) -> Vec<Scalar> {
     best
 }
 
-pub(super) fn solution_score(sol: &[Scalar]) -> usize {
+pub(super) fn solution_score<F: Field>(sol: &[F]) -> usize {
     let mut score = 0usize;
     for x in sol {
-        if *x == Scalar::ZERO {
+        if *x == F::ZERO {
             continue;
         }
         if let Some((p, q)) = ratio_coef(x) {
@@ -114,17 +114,17 @@ pub(super) fn solution_score(sol: &[Scalar]) -> usize {
 /// budgets. Returns the basis, whether some known item was skipped because it
 /// depends on a delivered value, whether a budget cut the span, and whether it
 /// exceeded the size the solver can carry.
-fn build_basis(
-    items: &[SolverItem],
+fn build_basis<F: Field>(
+    items: &[SolverItem<F>],
     limit: usize,
     point: bool,
-    base_poly: Option<Poly>,
+    base_poly: Option<Poly<F>>,
     free_atoms: &BTreeSet<usize>,
     budget: &WorkBudget,
     _gen0: Option<usize>,
-) -> (Vec<Bench>, bool, bool, bool) {
+) -> (Vec<Bench<F>>, bool, bool, bool) {
     // The search runs in the stripped ring where the anchor generator is `1`.
-    let gen0_poly = Poly::constant(Scalar::ONE);
+    let gen0_poly = Poly::constant(F::ONE);
     let mut total_items = 0usize;
     let mut usable: Vec<usize> = Vec::new();
     for (i, it) in items.iter().enumerate() {
@@ -154,7 +154,7 @@ fn build_basis(
         .saturating_mul(scalars.len().saturating_add(1))
         / 2;
 
-    let mut b: Vec<Bench> = Vec::new();
+    let mut b: Vec<Bench<F>> = Vec::new();
     let mut product_cost = 0usize;
 
     if scalars.len() > MAX_DERIV_BASIS
@@ -317,7 +317,7 @@ fn build_basis(
         }
         b.push(Bench {
             atom: DAtom::One,
-            poly: Poly::constant(Scalar::ONE),
+            poly: Poly::constant(F::ONE),
         });
         for &s in &scalars {
             if b.len() >= MAX_DERIV_BASIS {
@@ -388,7 +388,7 @@ fn build_basis(
 /// substituted in delivery order so that a message computed from an earlier
 /// delivered value stays a value of the perturbations, not of the unknowns.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
+pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
     rng: &mut R,
     sessions: usize,
@@ -399,7 +399,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     injective: bool,
     target: usize,
     budget: WorkBudget,
-) -> DerivOutcome {
+) -> DerivOutcome<F> {
     if budget.exhausted() {
         return DerivOutcome::BudgetCut("the goal's work budget was exhausted".into());
     }
@@ -413,7 +413,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         role: verifier.to_string(),
         generic: false,
     };
-    let honest_config: Vec<Opt> = (0..sessions * send_slots(proto).len())
+    let honest_config: Vec<Opt<F>> = (0..sessions * send_slots(proto).len())
         .map(|_| Opt::Honest)
         .collect();
     let probe = match simulate(proto, rng, sessions, &honest_config, None, Some(&plan)) {
@@ -428,7 +428,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     // the anchor generator. Every point polynomial here carries that generator
     // exactly once, so strip it and solve the scalar problem unchanged; a value
     // that mixes generators or is the identity is outside the search.
-    let mut stripped_asserts: Vec<Poly> = Vec::with_capacity(trace.asserts.len());
+    let mut stripped_asserts: Vec<Poly<F>> = Vec::with_capacity(trace.asserts.len());
     for p in &trace.asserts {
         match strip_gen0(p, probe_gen0) {
             Some(q) => stripped_asserts.push(q),
@@ -439,7 +439,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
             }
         }
     }
-    let mut stripped_sent: Vec<Poly> = Vec::with_capacity(trace.slots.len());
+    let mut stripped_sent: Vec<Poly<F>> = Vec::with_capacity(trace.slots.len());
     for slot in &trace.slots {
         match strip_gen0(&slot.sent, probe_gen0) {
             Some(q) => stripped_sent.push(q),
@@ -484,7 +484,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         Some((_, true)) => {}
         _ => *slot = Some((why.to_string(), true)),
     };
-    let mut items: Vec<SolverItem> = Vec::new();
+    let mut items: Vec<SolverItem<F>> = Vec::new();
     for w in &probe.wires {
         let (poly, is_point) = match &w.sent.sym {
             Sym::Scalar(p) => (p.clone(), false),
@@ -630,8 +630,8 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     // Substitute each delivered value by the honest message plus a perturbation,
     // in delivery order, so that downstream messages follow along.
     let delta_base = probe.ctx.atoms.len();
-    let mut subst: HashMap<usize, Poly> = HashMap::new();
-    let mut honest: Vec<Poly> = Vec::new();
+    let mut subst: HashMap<usize, Poly<F>> = HashMap::new();
+    let mut honest: Vec<Poly<F>> = Vec::new();
     let mut deltas: Vec<usize> = Vec::new();
     for (u, slot) in trace.slots.iter().enumerate() {
         let h = match subst_poly(&stripped_sent[u], &subst) {
@@ -648,7 +648,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         deltas.push(d);
     }
     let free_atoms: BTreeSet<usize> = deltas.iter().copied().collect();
-    let mut asserts: Vec<Poly> = Vec::new();
+    let mut asserts: Vec<Poly<F>> = Vec::new();
     for p in &stripped_asserts {
         match subst_poly(p, &subst) {
             Some(q) => asserts.push(q),
@@ -701,8 +701,8 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     // Split every assert into the part that does not involve a delivered value
     // and the coefficient of each one.
     let ucount = deltas.len();
-    let mut coef: Vec<Vec<Poly>> = vec![vec![Poly::default(); ucount]; asserts.len()];
-    let mut constant: Vec<Poly> = vec![Poly::default(); asserts.len()];
+    let mut coef: Vec<Vec<Poly<F>>> = vec![vec![Poly::default(); ucount]; asserts.len()];
+    let mut constant: Vec<Poly<F>> = vec![Poly::default(); asserts.len()];
     for (ai, p) in asserts.iter().enumerate() {
         for (m, c) in &p.0 {
             let mut marker = None;
@@ -727,7 +727,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     // The span of each unknown. `Base` is the intercepted message itself, which
     // the attacker holds, so it may be scaled — but only when it does not already
     // depend on an earlier delivered value, or the system would go quadratic.
-    let mut basis: Vec<Vec<Bench>> = Vec::new();
+    let mut basis: Vec<Vec<Bench<F>>> = Vec::new();
     for (u, slot) in trace.slots.iter().enumerate() {
         let base_poly = if poly_has(&honest[u], &free_atoms) {
             set_non_budget(
@@ -831,7 +831,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
             "the goal's work budget was exhausted solving the system".into(),
         );
     }
-    let mut columns: Vec<Vec<Scalar>> = vec![vec![Scalar::ZERO; dim]; nvars];
+    let mut columns: Vec<Vec<F>> = vec![vec![F::ZERO; dim]; nvars];
     for (ai, coef_ai) in coef.iter().enumerate() {
         for (u, coef_aiu) in coef_ai.iter().enumerate() {
             if coef_aiu.0.is_empty() {
@@ -846,17 +846,17 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
                 let col = &mut columns[var_ids[u][j]];
                 for (m, c) in &prod.0 {
                     if let Some(i) = mono_ids.get(&(ai, m.clone())) {
-                        col[*i] += c;
+                        col[*i] += *c;
                     }
                 }
             }
         }
     }
-    let mut target_vec = vec![Scalar::ZERO; dim];
+    let mut target_vec = vec![F::ZERO; dim];
     for (ai, constant_ai) in constant.iter().enumerate() {
         for (m, c) in &constant_ai.0 {
             if let Some(i) = mono_ids.get(&(ai, m.clone())) {
-                target_vec[*i] -= c;
+                target_vec[*i] -= *c;
             }
         }
     }
@@ -864,7 +864,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     // The full solution set is one particular point plus the null space, which
     // elimination hands back as a certificate whenever a column is dependent.
     let mut ech = Echelon::new_with_budget(nvars, true, budget.clone());
-    let mut null: Vec<Vec<Scalar>> = Vec::new();
+    let mut null: Vec<Vec<F>> = Vec::new();
     for (v, col) in columns.iter().enumerate() {
         if let Some(cert) = ech.insert(col.clone(), v) {
             null.push(cert);
@@ -873,11 +873,11 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     if ech.truncated {
         return DerivOutcome::BudgetCut("the linear system exceeds the goal's work budget".into());
     }
-    let inhomogeneous = target_vec.iter().any(|x| *x != Scalar::ZERO);
+    let inhomogeneous = target_vec.iter().any(|x| *x != F::ZERO);
     let particular = if inhomogeneous {
         ech.solve(target_vec)
     } else {
-        Some(vec![Scalar::ZERO; nvars])
+        Some(vec![F::ZERO; nvars])
     };
     if particular.is_none() && budget.exhausted() {
         return DerivOutcome::BudgetCut(
@@ -914,20 +914,20 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     let on_unknowns: Vec<usize> = (0..ucount)
         .filter(|u| on_markers.contains(&trace.slots[*u].marker))
         .collect();
-    let delta_poly = |sol: &[Scalar], u: usize| -> Poly {
+    let delta_poly = |sol: &[F], u: usize| -> Poly<F> {
         let mut p = Poly::default();
         for (j, b) in basis[u].iter().enumerate() {
             let a = sol[var_ids[u][j]];
-            if a != Scalar::ZERO {
+            if a != F::ZERO {
                 p = p.add(&b.poly.scale(&a));
             }
         }
         p
     };
 
-    let mut raw_candidates: Vec<Vec<Scalar>> = Vec::new();
+    let mut raw_candidates: Vec<Vec<F>> = Vec::new();
     let max_raw_candidates = MAX_DERIV_VARS.saturating_mul(8);
-    fn add_candidate(raw: &mut Vec<Vec<Scalar>>, max: usize, c: Vec<Scalar>) -> bool {
+    fn add_candidate<F: Field>(raw: &mut Vec<Vec<F>>, max: usize, c: Vec<F>) -> bool {
         if raw.len() >= max {
             return false;
         }
@@ -937,16 +937,16 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         raw.push(c);
         true
     }
-    fn add_scaled(
-        raw: &mut Vec<Vec<Scalar>>,
+    fn add_scaled<F: Field>(
+        raw: &mut Vec<Vec<F>>,
         max: usize,
-        base: &[Scalar],
-        dir: &[Scalar],
-        k: Scalar,
+        base: &[F],
+        dir: &[F],
+        k: F,
     ) -> bool {
         let mut c = base.to_vec();
         for (i, x) in dir.iter().enumerate() {
-            if *x != Scalar::ZERO {
+            if *x != F::ZERO {
                 c[i] += *x * k;
             }
         }
@@ -957,12 +957,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         particular_idx = Some(raw_candidates.len());
         add_candidate(&mut raw_candidates, max_raw_candidates, particular.clone());
         'outer: for n in &null {
-            for k in [
-                Scalar::ONE,
-                Scalar::from(2u64),
-                -Scalar::ONE,
-                Scalar::from(3u64),
-            ] {
+            for k in [F::ONE, F::from(2u64), -F::ONE, F::from(3u64)] {
                 if !add_scaled(&mut raw_candidates, max_raw_candidates, &particular, n, k) {
                     break 'outer;
                 }
@@ -985,14 +980,9 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
             }
         }
     } else {
-        let zero = vec![Scalar::ZERO; nvars];
+        let zero = vec![F::ZERO; nvars];
         'outer: for n in &null {
-            for k in [
-                Scalar::ONE,
-                Scalar::from(2u64),
-                -Scalar::ONE,
-                Scalar::from(3u64),
-            ] {
+            for k in [F::ONE, F::from(2u64), -F::ONE, F::from(3u64)] {
                 if !add_scaled(&mut raw_candidates, max_raw_candidates, &zero, n, k) {
                     break 'outer;
                 }
@@ -1004,7 +994,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         if null.len() <= 8 {
             'outer: for i in 0..null.len() {
                 for j in (i + 1)..null.len() {
-                    let mut c = vec![Scalar::ZERO; nvars];
+                    let mut c = vec![F::ZERO; nvars];
                     for (t, x) in null[i].iter().enumerate() {
                         c[t] += *x;
                     }
@@ -1018,11 +1008,11 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
             }
         }
     }
-    let mut viable: Vec<(u8, usize, Vec<Scalar>)> = raw_candidates
+    let mut viable: Vec<(u8, usize, Vec<F>)> = raw_candidates
         .into_iter()
         .enumerate()
         .map(|(idx, c)| {
-            let cost = c.iter().filter(|x| **x != Scalar::ZERO).count();
+            let cost = c.iter().filter(|x| **x != F::ZERO).count();
             let priority = if Some(idx) == particular_idx {
                 0
             } else if on_unknowns.iter().any(|u| !delta_poly(&c, *u).0.is_empty()) {
@@ -1052,14 +1042,14 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     let mut concrete_failures = 0usize;
     for (_, _, sol) in viable {
         let mut config = honest_config.clone();
-        let mut changed: Vec<(usize, Opt)> = Vec::new();
+        let mut changed: Vec<(usize, Opt<F>)> = Vec::new();
         let mut text = Vec::new();
         for (u, slot) in trace.slots.iter().enumerate() {
-            let mut base_coef = Scalar::ONE;
-            let mut rest: Vec<DerivTerm> = Vec::new();
+            let mut base_coef = F::ONE;
+            let mut rest: Vec<DerivTerm<F>> = Vec::new();
             for (j, b) in basis[u].iter().enumerate() {
                 let a = sol[var_ids[u][j]];
-                if a == Scalar::ZERO {
+                if a == F::ZERO {
                     continue;
                 }
                 match &b.atom {
@@ -1073,11 +1063,11 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
                     }),
                 }
             }
-            if base_coef == Scalar::ONE && rest.is_empty() {
+            if base_coef == F::ONE && rest.is_empty() {
                 continue; // nothing changes on this message
             }
             let mut terms = Vec::new();
-            if base_coef == Scalar::ZERO && rest.is_empty() {
+            if base_coef == F::ZERO && rest.is_empty() {
                 // The attacker sends zero here.
                 let atom = if slot.is_point {
                     DAtom::Gen
@@ -1086,10 +1076,10 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
                 };
                 terms.push(DerivTerm {
                     atom,
-                    coef: Scalar::ZERO,
+                    coef: F::ZERO,
                 });
             } else {
-                if base_coef != Scalar::ZERO {
+                if base_coef != F::ZERO {
                     terms.push(DerivTerm {
                         atom: DAtom::Base,
                         coef: base_coef,

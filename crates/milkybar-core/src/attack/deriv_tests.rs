@@ -623,7 +623,7 @@ fn a_derived_delivery_never_falls_back_to_honest() {
     // Slot 999 does not exist in this protocol, so the derivation cannot resolve.
     let config = vec![Opt::Derived(d)];
     let mut rng = OsRng;
-    let res = simulate(&proto, &mut rng, 1, &config, None, None);
+    let res = simulate::<_, Scalar>(&proto, &mut rng, 1, &config, None, None);
     assert!(
         res.is_err(),
         "an unresolvable derivation must be an error, not a quiet fallback"
@@ -646,7 +646,7 @@ fn a_plain_run_has_no_markers() {
     )
     .expect("parse");
     let mut rng = OsRng;
-    let run = simulate(&proto, &mut rng, 1, &[], None, None).expect("run");
+    let run = simulate::<_, Scalar>(&proto, &mut rng, 1, &[], None, None).expect("run");
     assert!(run.ctx.markers.is_empty());
     assert!(run.solve.is_none());
 }
@@ -1309,7 +1309,8 @@ fn r3_b4_confirmation_checks_only_the_target_session() {
     let proto = crate::parser::parse_str(src).expect("parse");
     let mut rng = OsRng;
     let honest =
-        simulate(&proto, &mut rng, 2, &[Opt::Honest, Opt::Honest], None, None).expect("run");
+        simulate::<_, Scalar>(&proto, &mut rng, 2, &[Opt::Honest, Opt::Honest], None, None)
+            .expect("run");
     assert!(agreement_violated_target(
         &honest,
         "Verifier",
@@ -1332,7 +1333,7 @@ fn r3_b4_confirmation_checks_only_the_target_session() {
         ],
         text: "m' = m + 1".into(),
     };
-    let repaired = simulate(
+    let repaired = simulate::<_, Scalar>(
         &proto,
         &mut rng,
         2,
@@ -1373,7 +1374,7 @@ fn r3_b4_confirmation_checks_only_the_target_session() {
         ],
         text: "m' = m + 2".into(),
     };
-    let forged = simulate(
+    let forged = simulate::<_, Scalar>(
         &proto,
         &mut rng,
         2,
@@ -1443,7 +1444,7 @@ fn r3_b5_public_shadowing_does_not_leak_secrets() {
     }"#;
     let proto = crate::parser::parse_str(executed).expect("parse");
     let mut rng = OsRng;
-    let run = simulate(&proto, &mut rng, 1, &[], None, None).expect("run");
+    let run = simulate::<_, Scalar>(&proto, &mut rng, 1, &[], None, None).expect("run");
     let spec = KnowledgeSpec {
         corrupt: &BTreeSet::new(),
         leaks: &[],
@@ -1778,7 +1779,7 @@ fn r4_b1_injective_target_confirmation_branches() {
         text: "c' = c + 1".into(),
     };
     config[0] = Opt::Derived(d1);
-    let run = simulate(&proto, &mut rng, 3, &config, None, None).expect("run");
+    let run = simulate::<_, Scalar>(&proto, &mut rng, 3, &config, None, None).expect("run");
     for (s, accepted) in run.accepted.iter().enumerate() {
         assert!(accepted.contains("Verifier"), "session {s} accepts");
     }
@@ -1817,7 +1818,7 @@ fn r4_b1_injective_target_confirmation_branches() {
         goal agreement Verifier accepts with Prover on { tag };
     }"#;
     let proto = crate::parser::parse_str(conflict_src).expect("parse");
-    let mut run = simulate(&proto, &mut rng, 2, &[], None, None).expect("run");
+    let mut run = simulate::<_, Scalar>(&proto, &mut rng, 2, &[], None, None).expect("run");
     let p0_tag = run.envs[0]["Prover"]["tag"].clone();
     for s in 0..2 {
         assert!(run.accepted[s].contains("Verifier"));
@@ -1852,7 +1853,7 @@ fn r4_b2_knows_shadowing_does_not_leak_secrets() {
     }"#;
     let proto = crate::parser::parse_str(src).expect("parse");
     let mut rng = OsRng;
-    let run = simulate(&proto, &mut rng, 1, &[], None, None).expect("run");
+    let run = simulate::<_, Scalar>(&proto, &mut rng, 1, &[], None, None).expect("run");
     assert!(
         !run.role_publics
             .get("Helper")
@@ -1994,7 +1995,7 @@ fn r4_aborted_sender_still_delivers_attacker_values() {
 //     the attacker replays rA_0 (Opt::Replay(0)) to Bob, who accepts {cA_0, rA_0} a second
 //     time although only Alice session 0 ran with those values, violating injective
 //     agreement. The configuration [Honest,Honest,Honest,Replay(0),Honest,Replay(0)] is
-//     in the enumerated 8000, but attack.rs simulate() checks
+//     in the enumerated 8000, but attack.rs simulate::<_, Scalar>() checks
 //     `if aborted.contains(&sd.from.name) { continue; }` BEFORE applying delivery, so it
 //     drops the replayed rA_0 delivery because nominal sender Alice aborted: an engine
 //     bug in attack.rs, not a model limit (agy verified in a temp copy that allowing

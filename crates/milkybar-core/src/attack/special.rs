@@ -42,6 +42,7 @@ use super::syntax::{same_expr, shadowed_generator_binding, verifier_trusts};
 use crate::ast::{
     BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem, UnaryOp,
 };
+use crate::group::Field;
 use crate::runtime::Value;
 
 /// One signed term `factor * point` (or a bare `point`) of a point equation.
@@ -216,9 +217,9 @@ fn is_random_scalar(e: &Expr) -> bool {
 /// `None` when any condition of the module's rule fails. `run` is an honest
 /// run; every one of its sessions must accept, as a check that the shape read
 /// here is the one that runs.
-pub(super) fn special_soundness(
+pub(super) fn special_soundness<F: Field>(
     proto: &Protocol,
-    run: &RunData<'_, impl RngCore + CryptoRng>,
+    run: &RunData<'_, impl RngCore + CryptoRng, F>,
     verifier: &str,
     owner: &str,
     witness: &str,

@@ -13,7 +13,8 @@ use super::know::Know;
 use super::linalg::{Echelon, Space};
 use crate::ast::{Expr, ExprKind, Ident};
 use crate::group::Field;
-use crate::runtime::{Value, hash_values};
+use crate::group::Profile;
+use crate::runtime::{Value, hash};
 use crate::span::Span;
 
 // ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ impl CryptoRng for SeededRng {}
 
 /// A random polynomial in atoms `0..atoms` with `terms` monomials of one or two
 /// factors, so that squares and mixed terms both appear.
-fn rand_poly(rng: &mut SeededRng, atoms: usize, terms: usize) -> Poly {
+fn rand_poly(rng: &mut SeededRng, atoms: usize, terms: usize) -> Poly<Scalar> {
     let mut p = Poly::default();
     for _ in 0..terms {
         let factors = 1 + rng.below(2);
@@ -92,11 +93,11 @@ fn rand_poly(rng: &mut SeededRng, atoms: usize, terms: usize) -> Poly {
     p
 }
 
-fn scaled(p: &Poly, c: Scalar) -> Poly {
+fn scaled(p: &Poly<Scalar>, c: Scalar) -> Poly<Scalar> {
     p.mul(&Poly::constant(c))
 }
 
-fn linear_combination(basis: &[Poly], coefs: &[Scalar]) -> Poly {
+fn linear_combination(basis: &[Poly<Scalar>], coefs: &[Scalar]) -> Poly<Scalar> {
     let mut out = Poly::default();
     for (c, p) in coefs.iter().zip(basis) {
         out = out.add(&scaled(p, *c));
@@ -109,7 +110,7 @@ fn random_coefs(rng: &mut SeededRng, n: usize) -> Vec<Scalar> {
 }
 
 /// Canonical form: no zero coefficients, monomials sorted with positive exponents.
-fn canonical(p: &Poly) -> bool {
+fn canonical(p: &Poly<Scalar>) -> bool {
     p.0.iter().all(|(m, c)| {
         *c != Scalar::ZERO
             && m.0.iter().all(|(_, e)| *e > 0)
@@ -121,14 +122,14 @@ fn canonical(p: &Poly) -> bool {
 // Concrete evaluation, used to confirm symbolic results against real scalars
 // ---------------------------------------------------------------------------
 
-fn scalar_value(atoms: &[Atom], id: usize) -> Scalar {
+fn scalar_value(atoms: &[Atom<Scalar>], id: usize) -> Scalar {
     match atoms[id].val {
         Value::Scalar(s) => Scalar::from_fq(s),
         _ => panic!("atom {id} ({}) is not a scalar", atoms[id].label),
     }
 }
 
-fn eval(p: &Poly, atoms: &[Atom]) -> Scalar {
+fn eval(p: &Poly<Scalar>, atoms: &[Atom<Scalar>]) -> Scalar {
     let mut sum = Scalar::ZERO;
     for (m, c) in &p.0 {
         let mut term = *c;
@@ -143,7 +144,7 @@ fn eval(p: &Poly, atoms: &[Atom]) -> Scalar {
     sum
 }
 
-fn eval_point(p: &Poly, atoms: &[Atom]) -> RistrettoPoint {
+fn eval_point(p: &Poly<Scalar>, atoms: &[Atom<Scalar>]) -> RistrettoPoint {
     eval(p, atoms) * RISTRETTO_BASEPOINT_POINT
 }
 
@@ -151,7 +152,7 @@ fn eval_point(p: &Poly, atoms: &[Atom]) -> RistrettoPoint {
 // An independent Gaussian elimination, used to cross-check `Space`
 // ---------------------------------------------------------------------------
 
-fn monomials(polys: &[&Poly]) -> Vec<Mono> {
+fn monomials(polys: &[&Poly<Scalar>]) -> Vec<Mono> {
     let mut set = BTreeSet::new();
     for p in polys {
         for m in p.0.keys() {
@@ -161,7 +162,7 @@ fn monomials(polys: &[&Poly]) -> Vec<Mono> {
     set.into_iter().collect()
 }
 
-fn coordinates(p: &Poly, monos: &[Mono]) -> Vec<Scalar> {
+fn coordinates(p: &Poly<Scalar>, monos: &[Mono]) -> Vec<Scalar> {
     monos
         .iter()
         .map(|m| p.0.get(m).copied().unwrap_or(Scalar::ZERO))
@@ -194,8 +195,8 @@ fn rank(mut rows: Vec<Vec<Scalar>>, cols: usize) -> usize {
 }
 
 /// Reference membership test: `t` is in the span of `basis` iff it adds no rank.
-fn in_span(basis: &[Poly], t: &Poly) -> bool {
-    let mut all: Vec<&Poly> = basis.iter().collect();
+fn in_span(basis: &[Poly<Scalar>], t: &Poly<Scalar>) -> bool {
+    let mut all: Vec<&Poly<Scalar>> = basis.iter().collect();
     all.push(t);
     let monos = monomials(&all);
     let rows: Vec<Vec<Scalar>> = basis.iter().map(|p| coordinates(p, &monos)).collect();
@@ -205,7 +206,7 @@ fn in_span(basis: &[Poly], t: &Poly) -> bool {
     rank(with_target, monos.len()) == base_rank
 }
 
-fn recombine(basis: &[Poly], coefs: &[Scalar]) -> Poly {
+fn recombine(basis: &[Poly<Scalar>], coefs: &[Scalar]) -> Poly<Scalar> {
     linear_combination(basis, coefs)
 }
 
@@ -213,7 +214,7 @@ fn recombine(basis: &[Poly], coefs: &[Scalar]) -> Poly {
 // Atom / Know scaffolding
 // ---------------------------------------------------------------------------
 
-fn scalar_atom(atoms: &mut Vec<Atom>, label: &str, v: Scalar, attacker: bool) -> usize {
+fn scalar_atom(atoms: &mut Vec<Atom<Scalar>>, label: &str, v: Scalar, attacker: bool) -> usize {
     atoms.push(Atom {
         label: label.to_string(),
         val: Value::Scalar(v.into()),
@@ -225,8 +226,13 @@ fn scalar_atom(atoms: &mut Vec<Atom>, label: &str, v: Scalar, attacker: bool) ->
 }
 
 /// Mirrors `Ctx::intern` for `hash_scalar(...)`: an opaque atom depending on its args.
-fn hash_scalar_atom(atoms: &mut Vec<Atom>, tag: &str, deps: Vec<Sym>, args: &[Value]) -> usize {
-    let val = hash_values(true, tag, args);
+fn hash_scalar_atom(
+    atoms: &mut Vec<Atom<Scalar>>,
+    tag: &str,
+    deps: Vec<Sym<Scalar>>,
+    args: &[Value],
+) -> usize {
+    let val = hash(Profile::LEGACY, true, tag, args).unwrap();
     atoms.push(Atom {
         label: format!("{tag}(..)"),
         val,
@@ -237,8 +243,13 @@ fn hash_scalar_atom(atoms: &mut Vec<Atom>, tag: &str, deps: Vec<Sym>, args: &[Va
     atoms.len() - 1
 }
 
-fn hash_bytes_atom(atoms: &mut Vec<Atom>, tag: &str, deps: Vec<Sym>, args: &[Value]) -> usize {
-    let val = hash_values(false, tag, args);
+fn hash_bytes_atom(
+    atoms: &mut Vec<Atom<Scalar>>,
+    tag: &str,
+    deps: Vec<Sym<Scalar>>,
+    args: &[Value],
+) -> usize {
+    let val = hash(Profile::LEGACY, false, tag, args).unwrap();
     atoms.push(Atom {
         label: format!("{tag}(..)"),
         val,
@@ -249,7 +260,7 @@ fn hash_bytes_atom(atoms: &mut Vec<Atom>, tag: &str, deps: Vec<Sym>, args: &[Val
     atoms.len() - 1
 }
 
-fn scalar_dual(atoms: &[Atom], p: Poly) -> Dual {
+fn scalar_dual(atoms: &[Atom<Scalar>], p: Poly<Scalar>) -> Dual<Scalar> {
     let val = Value::Scalar(eval(&p, atoms).into());
     Dual {
         sym: Sym::Scalar(p),
@@ -257,7 +268,7 @@ fn scalar_dual(atoms: &[Atom], p: Poly) -> Dual {
     }
 }
 
-fn point_dual(atoms: &[Atom], p: Poly) -> Dual {
+fn point_dual(atoms: &[Atom<Scalar>], p: Poly<Scalar>) -> Dual<Scalar> {
     let val = Value::Point(eval_point(&p, atoms).into());
     Dual {
         sym: Sym::Point(p),
@@ -265,11 +276,11 @@ fn point_dual(atoms: &[Atom], p: Poly) -> Dual {
     }
 }
 
-fn scalar_sym(id: usize) -> Sym {
+fn scalar_sym(id: usize) -> Sym<Scalar> {
     Sym::Scalar(Poly::atom(id))
 }
 
-fn know_with<'a>(atoms: &'a [Atom], values: &[(&str, Dual)]) -> Know<'a> {
+fn know_with<'a>(atoms: &'a [Atom<Scalar>], values: &[(&str, Dual<Scalar>)]) -> Know<'a, Scalar> {
     let mut k = Know::new(atoms);
     for (name, d) in values {
         k.add(name, d);
@@ -281,8 +292,8 @@ fn know_with<'a>(atoms: &'a [Atom], values: &[(&str, Dual)]) -> Know<'a> {
 /// Reproduces `Know::explain`'s coefficient computation and hands back the
 /// coefficients, the concrete row values, and the row names they index.
 fn tracked_scalar_coefficients(
-    k: &mut Know<'_>,
-    target: &Poly,
+    k: &mut Know<'_, Scalar>,
+    target: &Poly<Scalar>,
 ) -> (Vec<Scalar>, Vec<Scalar>, Vec<String>) {
     k.known = k
         .atoms
@@ -424,7 +435,7 @@ fn space_query_recombines_exactly_for_span_targets() {
     let mut rng = SeededRng::new(0xD3_B1);
     for trial in 0..40 {
         let n = 1 + rng.below(5);
-        let basis: Vec<Poly> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
+        let basis: Vec<Poly<Scalar>> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
         let space = Space::build(&basis, true);
 
         let coefs = random_coefs(&mut rng, n);
@@ -452,7 +463,7 @@ fn space_query_agrees_with_independent_rank() {
     let mut misses = 0;
     for trial in 0..120 {
         let n = 1 + rng.below(6);
-        let mut basis: Vec<Poly> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
+        let mut basis: Vec<Poly<Scalar>> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
         // Mix in dependent rows, duplicates and a zero row the way `Know` does.
         let extra = match rng.below(3) {
             0 => {
@@ -500,7 +511,7 @@ fn space_query_without_tracking_still_decides_membership() {
     let mut rng = SeededRng::new(0xD3_B3);
     for trial in 0..40 {
         let n = 1 + rng.below(4);
-        let basis: Vec<Poly> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
+        let basis: Vec<Poly<Scalar>> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
         let space = Space::build(&basis, false);
         let target = if rng.below(2) == 0 {
             let coefs = random_coefs(&mut rng, n);
@@ -599,7 +610,7 @@ fn dependent_rows_never_change_the_span() {
     let mut rng = SeededRng::new(0xD3_C1);
     for trial in 0..40 {
         let n = 1 + rng.below(4);
-        let base: Vec<Poly> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
+        let base: Vec<Poly<Scalar>> = (0..n).map(|_| rand_poly(&mut rng, 4, 3)).collect();
         let mut extended = base.clone();
         for _ in 0..1 + rng.below(3) {
             let coefs = random_coefs(&mut rng, n);
@@ -658,7 +669,11 @@ fn duplicate_rows_leave_their_coefficient_slot_empty() {
 // ---------------------------------------------------------------------------
 
 /// s1 = k + c1*x, s2 = k + c2*x, with x and k unknown to the attacker.
-fn nonce_reuse_scene(seed: u64, c1: Scalar, c2: Scalar) -> (Vec<Atom>, usize, usize, Poly, Poly) {
+fn nonce_reuse_scene(
+    seed: u64,
+    c1: Scalar,
+    c2: Scalar,
+) -> (Vec<Atom<Scalar>>, usize, usize, Poly<Scalar>, Poly<Scalar>) {
     let mut rng = SeededRng::new(seed);
     let mut atoms = Vec::new();
     let x = scalar_atom(&mut atoms, "x", rng.scalar(), false);
@@ -988,8 +1003,9 @@ fn a_hash_becomes_derivable_once_its_inputs_are_known() {
 #[test]
 fn hashing_same_inputs_interns_to_the_same_atom() {
     let mut rng = SeededRng::new(0xD3_E3);
-    let mut ctx: Ctx<'_, SeededRng> = Ctx {
+    let mut ctx: Ctx<'_, SeededRng, Scalar> = Ctx {
         rng: &mut rng,
+        profile: Profile::LEGACY,
         atoms: Vec::new(),
         generators: BTreeMap::new(),
         gen0: None,
@@ -1001,7 +1017,7 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
     };
     let xval = Scalar::from(9u64);
     let x = scalar_atom(&mut ctx.atoms, "x", xval, false);
-    let mut env: Env = HashMap::new();
+    let mut env: Env<Scalar> = HashMap::new();
     env.insert(
         "x".to_string(),
         Dual {
@@ -1038,7 +1054,7 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
     assert_ne!(first.sym, other.sym, "the tag is part of the interning key");
 }
 
-fn eval_expr(ctx: &mut Ctx<'_, SeededRng>, env: &Env, e: &Expr) -> Dual {
+fn eval_expr(ctx: &mut Ctx<'_, SeededRng, Scalar>, env: &Env<Scalar>, e: &Expr) -> Dual<Scalar> {
     match ctx.eval(env, e) {
         Ok(d) => d,
         Err(Ev::Fatal(m, _)) => panic!("eval failed: {m}"),
@@ -1238,7 +1254,7 @@ fn every_derivation_confirms_against_the_concrete_values() {
             p
         };
 
-        let rows: Vec<Poly> = (0..4).map(|_| random_form(&mut rng, &ids)).collect();
+        let rows: Vec<Poly<Scalar>> = (0..4).map(|_| random_form(&mut rng, &ids)).collect();
         let mut know = Know::new(&atoms);
         for (i, p) in rows.iter().enumerate() {
             know.add(&format!("r{i}"), &scalar_dual(&atoms, p.clone()));

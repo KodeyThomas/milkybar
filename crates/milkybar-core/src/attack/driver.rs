@@ -21,6 +21,7 @@ use super::special::special_soundness;
 use super::syntax::{role_exists, shadowed_generator_binding};
 use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::{GoalKind, Protocol, RoleItem, StepItem};
+use crate::group::{Field, GroupId};
 use crate::runtime::Value;
 use crate::span::Diagnostic;
 
@@ -31,12 +32,23 @@ struct Settings {
     leaks: Vec<(String, String)>,
 }
 
+/// Run the bounded attacker search, monomorphised over the protocol's group.
 pub fn attack<R: RngCore + CryptoRng>(
     proto: &Protocol,
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
-    crate::group::require_legacy(proto, "attack")?;
+    match proto.group_profile()?.group {
+        GroupId::Ristretto255 => attack_in::<R, curve25519_dalek::Scalar>(proto, options, rng),
+        GroupId::Secp256k1 => attack_in::<R, k256::Scalar>(proto, options, rng),
+    }
+}
+
+fn attack_in<R: RngCore + CryptoRng, F: Field>(
+    proto: &Protocol,
+    options: &AttackOptions,
+    rng: &mut R,
+) -> Result<AttackReport, Diagnostic> {
     let mut settings = Settings {
         sessions: 1,
         passive: false,
@@ -136,7 +148,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     let nslots = slots.len();
     let total_slots = nslots * settings.sessions;
     let radices: Vec<usize> = (0..total_slots)
-        .map(|k| options_for(k / nslots.max(1), settings.passive).len())
+        .map(|k| options_for::<F>(k / nslots.max(1), settings.passive).len())
         .collect();
     let mut total: u128 = 1;
     for r in &radices {
@@ -158,7 +170,7 @@ pub fn attack<R: RngCore + CryptoRng>(
 
     // validate goal variables against an honest baseline run
     {
-        let base = match simulate(proto, rng, settings.sessions, &[], None, None) {
+        let base = match simulate::<_, F>(proto, rng, settings.sessions, &[], None, None) {
             Ok(run) => run,
             Err(mut err) => {
                 if let Some(b) = shadowed_generator_binding(proto) {
@@ -309,7 +321,7 @@ pub fn attack<R: RngCore + CryptoRng>(
         {
             break;
         }
-        let mut config = vec![Opt::Honest; total_slots];
+        let mut config = vec![Opt::<F>::Honest; total_slots];
         if idx > 0 {
             if exhaustive {
                 let mut n = idx;
@@ -403,7 +415,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     };
     if !settings.passive && derived_terms_allowed(proto) && pending_secrecy(&results) {
         let constants = secrecy_constants(proto);
-        let honest_config = vec![Opt::Honest; total_slots];
+        let honest_config = vec![Opt::<F>::Honest; total_slots];
         if let Ok(honest) = simulate(proto, rng, settings.sessions, &honest_config, None, None) {
             let slot_info: Vec<(usize, String, bool)> = honest
                 .wires
@@ -432,7 +444,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                     }
                     attempts += 1;
                     let d = constant_deriv(&var, is_point, *c, &gen_name);
-                    let mut config = vec![Opt::Honest; total_slots];
+                    let mut config = vec![Opt::<F>::Honest; total_slots];
                     config[k] = Opt::Derived(d.clone());
                     let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
                     else {
@@ -531,7 +543,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                 if results[i].is_some() {
                     break;
                 }
-                let mut config = vec![Opt::Honest; total_slots];
+                let mut config = vec![Opt::<F>::Honest; total_slots];
                 for (k, d) in &c {
                     if let Some(slot) = config.get_mut(*k) {
                         *slot = Opt::Derived(d.clone());
@@ -620,7 +632,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                 goal_work[i].clone(),
             ) {
                 DerivOutcome::Found(deliveries, text) => {
-                    let mut config = vec![Opt::Honest; total_slots];
+                    let mut config = vec![Opt::<F>::Honest; total_slots];
                     for (k, opt) in deliveries {
                         if k < config.len() {
                             config[k] = opt;
@@ -777,7 +789,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             },
             budget: goal_work[i].clone(),
         };
-        results[i] = oracle.attack(rng, options.budget.min(MAX_ORACLE_CONFIGS));
+        results[i] = oracle.attack::<_, F>(rng, options.budget.min(MAX_ORACLE_CONFIGS));
     }
 
     for (i, g) in proto.goals.iter().enumerate() {
@@ -801,7 +813,7 @@ pub fn attack<R: RngCore + CryptoRng>(
         // must bind commitment and statement. Otherwise try to forge a
         // transcript the verifier accepts without the witness, and never let
         // the extractor report HOLDS on a weak challenge.
-        let shape = analyze_soundness(proto, &verifier.name, &owner.name, &var.name);
+        let shape = analyze_soundness::<F>(proto, &verifier.name, &owner.name, &var.name);
         if shape.gate != SoundnessGate::Pass {
             match forge_soundness(proto, rng, &verifier.name, &owner.name, &var.name, &shape) {
                 Some(attack) => {
@@ -816,14 +828,14 @@ pub fn attack<R: RngCore + CryptoRng>(
             }
             continue;
         }
-        let honest = simulate(proto, rng, settings.sessions, &[], None, None)
+        let honest = simulate::<_, F>(proto, rng, settings.sessions, &[], None, None)
             .map_err(|err| err.diagnostic(proto.span))?;
         if let Some(why) = special_soundness(proto, &honest, &verifier.name, &owner.name, &var.name)
         {
             results[i] = Some(Verdict::Holds(why));
             continue;
         }
-        let config: Vec<Opt> = (0..2 * nslots)
+        let config: Vec<Opt<F>> = (0..2 * nslots)
             .map(|k| {
                 if k >= nslots && slots[k - nslots].1 == owner.name {
                     Opt::Chosen

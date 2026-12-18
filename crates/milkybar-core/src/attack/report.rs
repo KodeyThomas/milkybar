@@ -3,6 +3,7 @@ use rand_core::{CryptoRng, RngCore};
 use super::sim::{Opt, RunData};
 use super::{AttackClaim, AttackTrace, WireAction, WireEvent};
 use crate::ast::{GoalDecl, GoalKind};
+use crate::group::Field;
 use crate::runtime::Value;
 
 pub(super) fn describe(g: &GoalDecl) -> String {
@@ -51,7 +52,7 @@ pub(super) fn describe(g: &GoalDecl) -> String {
     }
 }
 
-pub(super) fn trace_of<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<String> {
+pub(super) fn trace_of<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>) -> Vec<String> {
     run.wires
         .iter()
         .map(|w| {
@@ -80,8 +81,8 @@ pub(super) fn trace_of<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<Stri
 }
 
 /// The structured, replayable form of a confirming run.
-pub(super) fn attack_trace<R: RngCore + CryptoRng>(
-    run: &RunData<'_, R>,
+pub(super) fn attack_trace<R: RngCore + CryptoRng, F: Field>(
+    run: &RunData<'_, R, F>,
     claim: AttackClaim,
 ) -> Box<AttackTrace> {
     let wires = run

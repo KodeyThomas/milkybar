@@ -5,7 +5,7 @@ use super::algebra::{Poly, StepsCut};
 use super::budget::MAX_QUOTIENT_STEPS;
 use super::tests::{is_attack, is_holds, run_src, verdict};
 
-fn poly(terms: &[(&[(usize, u32)], u64)]) -> Poly {
+fn poly(terms: &[(&[(usize, u32)], u64)]) -> Poly<Scalar> {
     let mut p = Poly::default();
     for (m, c) in terms {
         let mut t = Poly::constant(Scalar::from(*c));
@@ -21,7 +21,7 @@ fn poly(terms: &[(&[(usize, u32)], u64)]) -> Poly {
 /// order, and refuses a divisor that leaves a remainder.
 #[test]
 fn exact_division() {
-    let div = |a: &Poly, b: &Poly| a.exact_div(b, MAX_QUOTIENT_STEPS).unwrap();
+    let div = |a: &Poly<Scalar>, b: &Poly<Scalar>| a.exact_div(b, MAX_QUOTIENT_STEPS).unwrap();
     // (x0 + 2*x1*x2 + 3) * (x2^2 + x0*x1) for both atom orders of the factors.
     let f = poly(&[(&[(0, 1)], 1), (&[(1, 1), (2, 1)], 2), (&[], 3)]);
     let g = poly(&[(&[(2, 2)], 1), (&[(0, 1), (1, 1)], 1)]);

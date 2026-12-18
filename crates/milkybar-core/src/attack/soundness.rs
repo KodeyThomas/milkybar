@@ -2,10 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::Scalar;
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath, scalar_small_int};
 use super::report::{attack_trace, trace_of};
-use super::sim::{Opt, RunData, derived_terms_allowed, send_slots, simulate};
+use super::sim::{Opt, RunData, derived_terms_allowed, identity_encodable, send_slots, simulate};
 use super::syntax::{
     expr_references, expr_refs, find_binding_value, ident_name, same_expr, verifier_trusts,
 };
@@ -13,11 +12,12 @@ use super::{AttackClaim, Verdict};
 use crate::ast::{
     BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem, UnaryOp,
 };
+use crate::group::Field;
 
 /// Why a soundness goal's proof structure fails the rewind extractor's
 /// preconditions. `Pass` means the extractor's `HOLDS` is meaningful.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum SoundnessGate {
+pub(super) enum SoundnessGate<F: Field> {
     Pass,
     /// The verifier's `verify` block accepts without constraining the proof.
     VacuousVerify,
@@ -36,10 +36,10 @@ pub(super) enum SoundnessGate {
     ChallengeUnreadable,
     /// The challenge is a constant, so it is known before the commitment and a
     /// forger can satisfy the verification equation.
-    ConstantChallenge(Scalar),
+    ConstantChallenge(F),
 }
 
-impl SoundnessGate {
+impl<F: Field> SoundnessGate<F> {
     pub(super) fn reason(&self) -> &'static str {
         match self {
             SoundnessGate::Pass => "soundness preconditions pass",
@@ -65,8 +65,8 @@ impl SoundnessGate {
 
 /// The pieces of a Schnorr-style soundness goal needed to detect a weak
 /// challenge and to forge a transcript when one exists.
-pub(super) struct SoundnessShape {
-    pub(super) gate: SoundnessGate,
+pub(super) struct SoundnessShape<F: Field> {
+    pub(super) gate: SoundnessGate<F>,
     /// Owner's public statement bound to the witness (`X` in `public X = x*G`).
     statement: Option<String>,
     /// The response the owner sends (`s` in `s = k + c*x`).
@@ -77,16 +77,16 @@ pub(super) struct SoundnessShape {
     challenge: Option<String>,
     /// The challenge as a linear form over one Fiat-Shamir hash plus a constant.
     /// Used by the forger to rebuild the challenge exactly.
-    challenge_form: Option<ChallengeForm>,
+    challenge_form: Option<ChallengeForm<F>>,
 }
 
 /// `c = hash_coef * hash_scalar(tag, payload) + constant`. A bare hash call is
 /// `hash_coef = 1, constant = 0`; a constant challenge has no hash term.
 #[derive(Debug, Clone)]
-struct ChallengeForm {
+struct ChallengeForm<F: Field> {
     hash: Option<(String, Vec<Expr>)>,
-    hash_coef: Scalar,
-    constant: Scalar,
+    hash_coef: F,
+    constant: F,
 }
 
 /// The non-witness operand of `witness * x` (or `x * witness`), i.e. the
@@ -332,41 +332,41 @@ fn single_hash_call(
 /// Read a challenge as `k * hash_scalar(tag, ...) + n` for constants `k`, `n`.
 /// Anything else — two different hashes, a point, an unbound variable — is not
 /// readable, and the caller declines to `UNKNOWN` rather than assume it sound.
-fn linear_challenge(
+fn linear_challenge<F: Field>(
     proto: &Protocol,
     owner: &str,
     e: &Expr,
     depth: usize,
-) -> Option<ChallengeForm> {
+) -> Option<ChallengeForm<F>> {
     if depth > 16 {
         return None;
     }
-    let const_form = |c: Scalar| ChallengeForm {
+    let const_form = |c: F| ChallengeForm {
         hash: None,
-        hash_coef: Scalar::ZERO,
+        hash_coef: F::ZERO,
         constant: c,
     };
     match &e.kind {
         ExprKind::Ident(n) => {
             let value = find_binding_value(proto, owner, n)?;
-            linear_challenge(proto, owner, value, depth + 1)
+            linear_challenge::<F>(proto, owner, value, depth + 1)
         }
-        ExprKind::Int(n) => Some(const_form(Scalar::from(*n))),
+        ExprKind::Int(n) => Some(const_form(F::from(*n))),
         ExprKind::Call { callee, args } if callee.name == "hash_scalar" && !args.is_empty() => {
             let ExprKind::String(tag) = &args[0].kind else {
                 return None;
             };
             Some(ChallengeForm {
                 hash: Some((tag.clone(), args[1..].to_vec())),
-                hash_coef: Scalar::ONE,
-                constant: Scalar::ZERO,
+                hash_coef: F::ONE,
+                constant: F::ZERO,
             })
         }
         ExprKind::Unary {
             op: UnaryOp::Neg,
             expr,
         } => {
-            let inner = linear_challenge(proto, owner, expr, depth + 1)?;
+            let inner = linear_challenge::<F>(proto, owner, expr, depth + 1)?;
             Some(ChallengeForm {
                 hash: inner.hash,
                 hash_coef: -inner.hash_coef,
@@ -377,11 +377,11 @@ fn linear_challenge(
             // `e - e` is zero even when `e` is not constant: that is what a
             // call-by-value macro such as `fn zero(c) { c - c }` leaves behind.
             if *op == BinaryOp::Sub && same_expr(left, right) {
-                return Some(const_form(Scalar::ZERO));
+                return Some(const_form(F::ZERO));
             }
-            let l = linear_challenge(proto, owner, left, depth + 1)?;
-            let r = linear_challenge(proto, owner, right, depth + 1)?;
-            let scale = |f: &ChallengeForm, k: Scalar| ChallengeForm {
+            let l = linear_challenge::<F>(proto, owner, left, depth + 1)?;
+            let r = linear_challenge::<F>(proto, owner, right, depth + 1)?;
+            let scale = |f: &ChallengeForm<F>, k: F| ChallengeForm {
                 hash: f.hash.clone(),
                 hash_coef: f.hash_coef * k,
                 constant: f.constant * k,
@@ -514,14 +514,14 @@ fn find_commitment(proto: &Protocol, owner: &str, nonce: &str) -> Option<String>
 /// resolve. Only the statement and integer literals are supported; anything
 /// else (wire values, hashes) is outside the forger's fragment and yields
 /// `None`, which degrades the soundness goal to `UNKNOWN`.
-fn hash_arg_atom(
+fn hash_arg_atom<F: Field>(
     e: &Expr,
     owner: &str,
     statement: &str,
     slots: &[(usize, String, String)],
-) -> Option<DAtom> {
+) -> Option<DAtom<F>> {
     match &e.kind {
-        ExprKind::Int(n) => Some(DAtom::Const(Scalar::from(*n))),
+        ExprKind::Int(n) => Some(DAtom::Const(F::from(*n))),
         ExprKind::Ident(n) if n == statement => Some(DAtom::Item(ItemPath::Public {
             role: owner.to_string(),
             var: n.clone(),
@@ -543,7 +543,7 @@ fn hash_arg_atom(
 /// tag and payload when it is a `hash_scalar` call, so the forger can recompute
 /// it concretely.
 #[allow(clippy::too_many_arguments)]
-fn classify_challenge(
+fn classify_challenge<F: Field>(
     proto: &Protocol,
     owner: &str,
     challenge: &Expr,
@@ -551,7 +551,7 @@ fn classify_challenge(
     trusted: bool,
     _response: &str,
     commitment: Option<&str>,
-) -> (SoundnessGate, Option<ChallengeForm>) {
+) -> (SoundnessGate<F>, Option<ChallengeForm<F>>) {
     // Resolve the challenge through its binding chain first: `let c = c0` must not
     // hide what `c0` hashes, or a weak challenge reaches the extractor through an
     // alias.
@@ -570,7 +570,7 @@ fn classify_challenge(
     if owner_receives(proto, owner, resolved) {
         return (SoundnessGate::Pass, None);
     }
-    let Some(form) = linear_challenge(proto, owner, challenge, 0) else {
+    let Some(form) = linear_challenge::<F>(proto, owner, challenge, 0) else {
         // Not a form this check can read linearly. If it still contains exactly one
         // hash call, classify that hash by name: a payload that binds the commitment
         // stays with the rewind extractor (an OR-proof branch simulation, say), and
@@ -587,8 +587,8 @@ fn classify_challenge(
         let binds_statement = refs.iter().any(|n| statement_vars.contains(n));
         let form = ChallengeForm {
             hash: Some((tag, payload)),
-            hash_coef: Scalar::ONE,
-            constant: Scalar::ZERO,
+            hash_coef: F::ONE,
+            constant: F::ZERO,
         };
         return if !binds_commitment {
             (SoundnessGate::ChallengeNotBoundToCommitment, Some(form))
@@ -628,12 +628,12 @@ fn classify_challenge(
     (SoundnessGate::Pass, Some(form))
 }
 
-pub(super) fn analyze_soundness(
+pub(super) fn analyze_soundness<F: Field>(
     proto: &Protocol,
     verifier: &str,
     owner: &str,
     witness: &str,
-) -> SoundnessShape {
+) -> SoundnessShape<F> {
     let mut shape = SoundnessShape {
         gate: SoundnessGate::Pass,
         statement: None,
@@ -719,9 +719,9 @@ pub(super) fn analyze_soundness(
 /// already produced: both sessions accept, the challenge differs, and the nonce the
 /// response uses is the one session 1 replayed. `Err` names the missing fact; the
 /// caller reports `UNKNOWN` rather than claiming an extractor that is not there.
-pub(super) fn two_session_facts(
+pub(super) fn two_session_facts<F: Field>(
     proto: &Protocol,
-    run: &RunData<'_, impl RngCore + CryptoRng>,
+    run: &RunData<'_, impl RngCore + CryptoRng, F>,
     verifier: &str,
     owner: &str,
     witness: &str,
@@ -801,27 +801,34 @@ pub(super) fn two_session_facts(
 /// Construct and concretely confirm a transcript the verifier accepts without
 /// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
 /// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
-pub(super) fn forge_soundness<R: RngCore + CryptoRng>(
+pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
     rng: &mut R,
     verifier: &str,
     owner: &str,
     witness: &str,
-    shape: &SoundnessShape,
+    shape: &SoundnessShape<F>,
 ) -> Option<Verdict> {
     if !derived_terms_allowed(proto) {
         return None;
     }
     let slots = owner_wire_slots(proto);
     let nslots = send_slots(proto).len();
-    let mut config: Vec<Opt> = vec![Opt::Honest; nslots];
+    let mut config: Vec<Opt<F>> = vec![Opt::Honest; nslots];
     let mut derivation: Vec<String> = Vec::new();
     let summary: String;
     match shape.gate {
         SoundnessGate::VacuousVerify | SoundnessGate::StatementNotBound => {
+            // A vacuous verify block accepts anything, so where the identity
+            // has no encoding the forger sends chosen values instead.
+            let opt = if shape.gate == SoundnessGate::VacuousVerify && !identity_encodable::<F>() {
+                Opt::Chosen
+            } else {
+                Opt::Identity
+            };
             for (k, _var, from) in &slots {
                 if from == owner {
-                    config[*k] = Opt::Identity;
+                    config[*k] = opt.clone();
                 }
             }
             summary = if shape.gate == SoundnessGate::VacuousVerify {
@@ -845,7 +852,7 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng>(
             });
             let mut terms = Vec::new();
             if let Some((tag, payload)) = &form.hash
-                && form.hash_coef != Scalar::ZERO
+                && form.hash_coef != F::ZERO
             {
                 let mut arg_atoms = Vec::with_capacity(payload.len());
                 for a in payload {
@@ -862,17 +869,17 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng>(
                     coef: -form.hash_coef,
                 });
             }
-            if form.constant != Scalar::ZERO || terms.is_empty() {
+            if form.constant != F::ZERO || terms.is_empty() {
                 terms.push(DerivTerm {
                     atom: statement_atom,
                     coef: -form.constant,
                 });
             }
             let mut shown = Vec::new();
-            if form.hash.is_some() && form.hash_coef != Scalar::ZERO {
+            if form.hash.is_some() && form.hash_coef != F::ZERO {
                 shown.push("c".to_string());
             }
-            if form.constant != Scalar::ZERO || shown.is_empty() {
+            if form.constant != F::ZERO || shown.is_empty() {
                 shown.push(
                     scalar_small_int(&form.constant)
                         .map(|v| v.to_string())
@@ -893,7 +900,7 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng>(
             config[slot_index(&slots, owner, commitment)?] = Opt::Derived(deriv);
             config[slot_index(&slots, owner, response)?] = Opt::Identity;
             derivation = vec![format!("{response}' = 0"), text];
-            summary = if form.hash.is_some() && form.hash_coef != Scalar::ZERO {
+            summary = if form.hash.is_some() && form.hash_coef != F::ZERO {
                 format!(
                     "the Fiat-Shamir challenge does not bind the commitment, so a forger makes {verifier} accept without knowing {owner}.{witness} (confirmed against concrete values)"
                 )

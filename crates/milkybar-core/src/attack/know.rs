@@ -2,7 +2,6 @@ use std::collections::BTreeSet;
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::Scalar;
 use super::algebra::{Atom, Dual, Mono, Poly, Sym};
 use super::budget::{
     MAX_KNOW_CELLS, MAX_PRODUCT_SINGLES, MAX_PRODUCT_TERMS, MAX_QUOTIENT_ROWS, MAX_QUOTIENT_STEPS,
@@ -22,7 +21,7 @@ type PtInputs<F> = (
     bool,
 );
 
-pub(super) struct Know<'a, F: Field = Scalar> {
+pub(super) struct Know<'a, F: Field> {
     pub(super) atoms: &'a [Atom<F>],
     pub(super) scalars: Vec<Row<F, F>>,
     pub(super) points: Vec<Row<F, F::Point>>,
@@ -601,18 +600,18 @@ pub(super) struct KnowledgeSpec<'p> {
 }
 
 #[cfg(test)]
-pub(super) fn build_knowledge<'a, R: RngCore + CryptoRng>(
-    run: &'a RunData<'_, R>,
+pub(super) fn build_knowledge<'a, R: RngCore + CryptoRng, F: Field>(
+    run: &'a RunData<'_, R, F>,
     spec: &KnowledgeSpec<'_>,
-) -> Know<'a> {
+) -> Know<'a, F> {
     build_knowledge_with_budget(run, spec, WorkBudget::unlimited())
 }
 
-pub(super) fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng>(
-    run: &'a RunData<'_, R>,
+pub(super) fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng, F: Field>(
+    run: &'a RunData<'_, R, F>,
     spec: &KnowledgeSpec<'_>,
     budget: WorkBudget,
-) -> Know<'a> {
+) -> Know<'a, F> {
     build_knowledge_until(run, spec, None, budget)
 }
 
@@ -620,12 +619,12 @@ pub(super) fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng>(
 /// global slot: earlier wires, role-level public and corrupted values, and its
 /// own choices. Leaks, forward compromise and session-level values are left out
 /// of the timed view, which under-approximates it.
-pub(super) fn build_knowledge_until<'a, R: RngCore + CryptoRng>(
-    run: &'a RunData<'_, R>,
+pub(super) fn build_knowledge_until<'a, R: RngCore + CryptoRng, F: Field>(
+    run: &'a RunData<'_, R, F>,
     spec: &KnowledgeSpec<'_>,
     before: Option<usize>,
     budget: WorkBudget,
-) -> Know<'a> {
+) -> Know<'a, F> {
     let mut k = Know::new_with_budget(&run.ctx.atoms, budget);
     k.gen0 = run.ctx.gen0;
     k.generators = run.ctx.generators.values().copied().collect();

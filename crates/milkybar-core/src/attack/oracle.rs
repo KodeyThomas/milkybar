@@ -8,7 +8,6 @@ use std::mem::discriminant;
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::Scalar;
 use super::Verdict;
 use super::algebra::Dual;
 use super::budget::WorkBudget;
@@ -17,6 +16,7 @@ use super::goals::{Agreement, check_agreement};
 use super::know::{KnowledgeSpec, build_knowledge_until};
 use super::sim::{Opt, options_for, simulate};
 use crate::ast::{BinaryOp, Expr, ExprKind, Protocol, StepItem};
+use crate::group::Field;
 use crate::runtime::Value;
 
 /// A recording RNG: rewinding it replays the same draws, so a run can be
@@ -117,7 +117,7 @@ impl Oracle<'_> {
     /// value its assert expects. A run is reported only when it violates the
     /// goal and every such value is derivable from what the attacker held before
     /// its slot, confirmed against the concrete value.
-    pub(super) fn attack<R: RngCore + CryptoRng>(
+    pub(super) fn attack<R: RngCore + CryptoRng, F: Field>(
         &self,
         rng: &mut R,
         max_configs: usize,
@@ -132,7 +132,7 @@ impl Oracle<'_> {
             log: Vec::new(),
             pos: 0,
         };
-        let honest = vec![Opt::Honest; self.sessions * nslots];
+        let honest = vec![Opt::<F>::Honest; self.sessions * nslots];
         let sent: Vec<Option<Value>> = {
             let run = simulate(self.proto, &mut tape, self.sessions, &honest, None, None).ok()?;
             (0..honest.len())
@@ -148,9 +148,9 @@ impl Oracle<'_> {
         // with the same type. Offset is left out: its Bytes form is an attacker
         // atom built from the honest value, which the timed knowledge would
         // treat as known before that value exists.
-        let menus: Vec<Vec<Option<Opt>>> = (0..honest.len())
+        let menus: Vec<Vec<Option<Opt<F>>>> = (0..honest.len())
             .map(|k| {
-                let mut opts: Vec<Option<Opt>> = options_for(k / nslots, false)
+                let mut opts: Vec<Option<Opt<F>>> = options_for(k / nslots, false)
                     .into_iter()
                     .filter(|o| !matches!(o, Opt::Offset))
                     .map(Some)
@@ -203,10 +203,10 @@ impl Oracle<'_> {
         None
     }
 
-    fn try_config<R: RngCore + CryptoRng>(
+    fn try_config<R: RngCore + CryptoRng, F: Field>(
         &self,
         tape: &mut Tape<'_, R>,
-        choice: &[Option<Opt>],
+        choice: &[Option<Opt<F>>],
         oracle: &[(usize, &str, &Expr)],
     ) -> Option<Verdict> {
         let (verifier, nslots) = (self.goal.verifier, choice.len() / self.sessions);
@@ -216,7 +216,7 @@ impl Oracle<'_> {
         // expects.
         for _ in 0..3 {
             tape.pos = 0;
-            let mut config: Vec<Opt> = choice
+            let mut config: Vec<Opt<F>> = choice
                 .iter()
                 .map(|c| c.clone().unwrap_or(Opt::Honest))
                 .collect();
@@ -226,7 +226,7 @@ impl Oracle<'_> {
                 }
             }
             let mut run = simulate(self.proto, tape, self.sessions, &config, None, None).ok()?;
-            let expected: Vec<Dual> = oracle
+            let expected: Vec<Dual<F>> = oracle
                 .iter()
                 .map(|(k, _, e)| run.ctx.eval(run.envs[k / nslots].get(verifier)?, e).ok())
                 .collect::<Option<_>>()?;
@@ -284,23 +284,23 @@ impl Oracle<'_> {
     }
 }
 
-fn copy(var: &str, point: bool, slot: usize, from: &str) -> Opt {
+fn copy<F: Field>(var: &str, point: bool, slot: usize, from: &str) -> Opt<F> {
     Opt::Derived(Deriv {
         point,
         terms: vec![DerivTerm {
             atom: DAtom::Item(ItemPath::Wire { slot }),
-            coef: Scalar::ONE,
+            coef: F::ONE,
         }],
         text: format!("{var}' = {from}, copied from its own wire"),
     })
 }
 
-fn forced(var: &str, verifier: &str, val: &Value) -> Opt {
+fn forced<F: Field>(var: &str, verifier: &str, val: &Value) -> Opt<F> {
     Opt::Derived(Deriv {
         point: matches!(val, Value::Point(_)),
         terms: vec![DerivTerm {
             atom: DAtom::Forced(val.clone()),
-            coef: Scalar::ONE,
+            coef: F::ONE,
         }],
         text: format!("{var}' = the value {verifier}'s verify compares {var} with"),
     })
@@ -308,13 +308,17 @@ fn forced(var: &str, verifier: &str, val: &Value) -> Opt {
 
 /// Up to `cap` menu configurations, fewest non-honest wires first; each
 /// menu's first option is `Honest`, and wires are varied in `order`.
-fn by_deviations(menus: &[Vec<Option<Opt>>], order: &[usize], cap: usize) -> Vec<Vec<Option<Opt>>> {
-    fn pick(
-        menus: &[Vec<Option<Opt>>],
+fn by_deviations<F: Field>(
+    menus: &[Vec<Option<Opt<F>>>],
+    order: &[usize],
+    cap: usize,
+) -> Vec<Vec<Option<Opt<F>>>> {
+    fn pick<F: Field>(
+        menus: &[Vec<Option<Opt<F>>>],
         rest: &[usize],
         left: usize,
-        choice: &mut Vec<Option<Opt>>,
-        out: &mut Vec<Vec<Option<Opt>>>,
+        choice: &mut Vec<Option<Opt<F>>>,
+        out: &mut Vec<Vec<Option<Opt<F>>>>,
         cap: usize,
     ) {
         if left == 0 {
@@ -333,7 +337,7 @@ fn by_deviations(menus: &[Vec<Option<Opt>>], order: &[usize], cap: usize) -> Vec
         }
     }
     let mut out = Vec::new();
-    let mut choice: Vec<Option<Opt>> = menus.iter().map(|m| m[0].clone()).collect();
+    let mut choice: Vec<Option<Opt<F>>> = menus.iter().map(|m| m[0].clone()).collect();
     for deviations in 1..=order.len() {
         pick(menus, order, deviations, &mut choice, &mut out, cap);
     }

@@ -2,14 +2,13 @@ use std::collections::BTreeMap;
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::Scalar;
 use super::algebra::{Dual, Env, Poly, Sym};
 use super::eval::Ctx;
 use super::sim::Wire;
 use super::syntax::protocol_literals;
 use crate::ast::Protocol;
 use crate::group::{Field, Fq};
-use crate::runtime::{Value, hash_values};
+use crate::runtime::{Value, hash};
 
 /// Where a term of a derivation comes from: a value that exists in any run of
 /// the same protocol at the same point.
@@ -22,7 +21,7 @@ pub(super) enum ItemPath {
 }
 
 #[derive(Clone, Debug)]
-pub(super) enum DAtom {
+pub(super) enum DAtom<F: Field> {
     /// The constants 1 and G.
     One,
     Gen,
@@ -32,22 +31,22 @@ pub(super) enum DAtom {
     Base,
     Item(ItemPath),
     /// Product of two seen values (scalar × scalar, or scalar × point).
-    Mul(Box<DAtom>, Box<DAtom>),
+    Mul(Box<DAtom<F>>, Box<DAtom<F>>),
     /// A literal scalar (used by the soundness forger for hash payloads).
-    Const(Scalar),
+    Const(F),
     /// `hash_scalar(tag, args...)` recomputed concretely when the delivery is
     /// resolved. Only the soundness forger builds this, so it never enters the
     /// agreement derivation search.
     HashScalar {
         tag: String,
-        args: Vec<DAtom>,
+        args: Vec<DAtom<F>>,
     },
     /// A concrete value delivered whole, as the only term of a derivation. The
     /// oracle search justifies it from the attacker's knowledge separately.
     Forced(Value),
 }
 
-impl DAtom {
+impl<F: Field> DAtom<F> {
     fn name(&self, names: &[(ItemPath, String)], base: &str, gen_name: &str) -> String {
         match self {
             DAtom::One => "1".into(),
@@ -83,20 +82,20 @@ fn lookup_name(names: &[(ItemPath, String)], path: &ItemPath) -> String {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct DerivTerm {
-    pub(super) atom: DAtom,
-    pub(super) coef: Scalar,
+pub(super) struct DerivTerm<F: Field> {
+    pub(super) atom: DAtom<F>,
+    pub(super) coef: F,
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Deriv {
+pub(super) struct Deriv<F: Field> {
     pub(super) point: bool,
-    pub(super) terms: Vec<DerivTerm>,
+    pub(super) terms: Vec<DerivTerm<F>>,
     /// The derivation rendered as `R' = R + 1*G`.
     pub(super) text: String,
 }
 
-impl Deriv {
+impl<F: Field> Deriv<F> {
     pub(super) fn describe(&self) -> String {
         self.text.clone()
     }
@@ -112,8 +111,8 @@ impl Deriv {
     }
 }
 
-fn positive_small_int(s: &Scalar) -> Option<u128> {
-    let b = s.as_bytes();
+fn positive_small_int<F: Field>(s: &F) -> Option<u128> {
+    let b = s.to_le_bytes();
     if b[16..].iter().any(|x| *x != 0) {
         return None;
     }
@@ -127,8 +126,8 @@ fn positive_small_int(s: &Scalar) -> Option<u128> {
 /// The scalar as a signed integer when it is exactly one that fits in i128.
 /// Field elements are residues; anything larger falls back to an exact decimal
 /// rendering rather than being approximated.
-pub(super) fn scalar_small_int(s: &Scalar) -> Option<i128> {
-    if *s == Scalar::ZERO {
+pub(super) fn scalar_small_int<F: Field>(s: &F) -> Option<i128> {
+    if *s == F::ZERO {
         return Some(0);
     }
     if let Some(mag) = positive_small_int(s)
@@ -148,12 +147,12 @@ pub(super) fn scalar_small_int(s: &Scalar) -> Option<i128> {
 /// Write a coefficient as an exact rational `p/q` when it is one with a
 /// denominator up to 1024; otherwise the caller renders the exact decimal
 /// field element. Never lossy.
-pub(super) fn ratio_coef(c: &Scalar) -> Option<(i128, i128)> {
-    if *c == Scalar::ZERO {
+pub(super) fn ratio_coef<F: Field>(c: &F) -> Option<(i128, i128)> {
+    if *c == F::ZERO {
         return Some((0, 1));
     }
     for q in 1..=1024u64 {
-        if let Some(p) = scalar_small_int(&(*c * Scalar::from(q)))
+        if let Some(p) = scalar_small_int(&(*c * F::from(q)))
             && p != 0
         {
             return Some((p, q as i128));
@@ -165,8 +164,8 @@ pub(super) fn ratio_coef(c: &Scalar) -> Option<(i128, i128)> {
 /// Canonical decimal integer of a scalar (its residue in 0..p), exact for any
 /// size. Used when no small rational representation exists, so a receipt never
 /// loses a coefficient.
-fn scalar_decimal(c: &Scalar) -> String {
-    let mut bytes = *c.as_bytes();
+fn scalar_decimal<F: Field>(c: &F) -> String {
+    let mut bytes = c.to_le_bytes();
     let mut digits: Vec<u8> = Vec::new();
     loop {
         if bytes.iter().all(|b| *b == 0) {
@@ -188,7 +187,7 @@ fn scalar_decimal(c: &Scalar) -> String {
 }
 
 /// Exact scalar literal, used when no small rational representation exists.
-fn scalar_literal(c: &Scalar) -> String {
+fn scalar_literal<F: Field>(c: &F) -> String {
     match ratio_coef(c) {
         Some((p, 1)) => p.to_string(),
         Some((p, q)) => format!("{p}/{q}"),
@@ -199,9 +198,9 @@ fn scalar_literal(c: &Scalar) -> String {
 /// `R' = R + 1*G`, `s' = s + 1`, ... — the attacker's receipt. Every
 /// coefficient is exact: small rationals print as `p/q`, everything else as
 /// the exact decimal field element.
-pub(super) fn render_deriv(
+pub(super) fn render_deriv<F: Field>(
     var: &str,
-    terms: &[DerivTerm],
+    terms: &[DerivTerm<F>],
     names: &[(ItemPath, String)],
     gen_name: &str,
 ) -> String {
@@ -247,7 +246,11 @@ pub(super) fn render_deriv(
     format!("{var}' = {out}")
 }
 
-fn resolve_path(path: &ItemPath, wires: &[Wire], longterm: &BTreeMap<String, Env>) -> Option<Dual> {
+fn resolve_path<F: Field>(
+    path: &ItemPath,
+    wires: &[Wire<F>],
+    longterm: &BTreeMap<String, Env<F>>,
+) -> Option<Dual<F>> {
     match path {
         ItemPath::Wire { slot } => wires
             .iter()
@@ -257,21 +260,21 @@ fn resolve_path(path: &ItemPath, wires: &[Wire], longterm: &BTreeMap<String, Env
     }
 }
 
-fn scale_dual(d: &Dual, coef: &Scalar) -> Option<Dual> {
+fn scale_dual<F: Field>(d: &Dual<F>, coef: &F) -> Option<Dual<F>> {
     match (&d.sym, &d.val) {
         (Sym::Scalar(p), Value::Scalar(s)) => Some(Dual {
             sym: Sym::Scalar(p.scale(coef)),
-            val: Value::Scalar(Fq::from(*coef) * *s),
+            val: Value::Scalar(Into::<Fq>::into(*coef) * *s),
         }),
         (Sym::Point(p), Value::Point(q)) => Some(Dual {
             sym: Sym::Point(p.scale(coef)),
-            val: Value::Point(Fq::from(*coef) * *q),
+            val: Value::Point(Into::<Fq>::into(*coef) * *q),
         }),
         _ => None,
     }
 }
 
-fn add_duals(a: &Dual, b: &Dual) -> Option<Dual> {
+fn add_duals<F: Field>(a: &Dual<F>, b: &Dual<F>) -> Option<Dual<F>> {
     match (&a.sym, &b.sym, &a.val, &b.val) {
         (Sym::Scalar(x), Sym::Scalar(y), Value::Scalar(p), Value::Scalar(q)) => Some(Dual {
             sym: Sym::Scalar(x.add(y)),
@@ -285,7 +288,7 @@ fn add_duals(a: &Dual, b: &Dual) -> Option<Dual> {
     }
 }
 
-fn mul_duals(a: &Dual, b: &Dual) -> Option<Dual> {
+fn mul_duals<F: Field>(a: &Dual<F>, b: &Dual<F>) -> Option<Dual<F>> {
     match (&a.sym, &b.sym, &a.val, &b.val) {
         (Sym::Scalar(x), Sym::Scalar(y), Value::Scalar(p), Value::Scalar(q)) => Some(Dual {
             sym: Sym::Scalar(x.mul(y)),
@@ -303,26 +306,26 @@ fn mul_duals(a: &Dual, b: &Dual) -> Option<Dual> {
     }
 }
 
-fn atom_dual<R: RngCore + CryptoRng>(
-    atom: &DAtom,
-    base: &Dual,
+fn atom_dual<R: RngCore + CryptoRng, F: Field>(
+    atom: &DAtom<F>,
+    base: &Dual<F>,
     cur_slot: usize,
-    wires: &[Wire],
-    longterm: &BTreeMap<String, Env>,
-    ctx: &Ctx<'_, R>,
-) -> Option<Dual> {
+    wires: &[Wire<F>],
+    longterm: &BTreeMap<String, Env<F>>,
+    ctx: &Ctx<'_, R, F>,
+) -> Option<Dual<F>> {
     let gen0 = ctx.gen0;
     match atom {
         DAtom::One => Some(Dual {
-            sym: Sym::Scalar(Poly::constant(Scalar::ONE)),
-            val: Value::Scalar(Scalar::ONE.into()),
+            sym: Sym::Scalar(Poly::constant(F::ONE)),
+            val: Value::Scalar(F::ONE.into()),
         }),
         DAtom::Gen => Some(Dual {
             sym: Sym::Point(match gen0 {
                 Some(g) => Poly::atom(g),
-                None => Poly::constant(Scalar::ONE),
+                None => Poly::constant(F::ONE),
             }),
-            val: Value::Point(Scalar::generator().into()),
+            val: Value::Point(F::generator().into()),
         }),
         DAtom::Generator(g) => {
             let id = *ctx.generators.get(g)?;
@@ -348,9 +351,9 @@ fn atom_dual<R: RngCore + CryptoRng>(
             for a in args {
                 vals.push(atom_dual(a, base, cur_slot, wires, longterm, ctx)?.val);
             }
-            match hash_values(true, tag, &vals) {
+            match hash(ctx.profile, true, tag, &vals)? {
                 Value::Scalar(s) => Some(Dual {
-                    sym: Sym::Scalar(Poly::constant(Scalar::from_fq(s))),
+                    sym: Sym::Scalar(Poly::constant(F::from_fq(s))),
                     val: Value::Scalar(s),
                 }),
                 _ => None,
@@ -363,14 +366,14 @@ fn atom_dual<R: RngCore + CryptoRng>(
 /// Rebuild a derived delivery from the values a run has produced so far. A
 /// failure here is a bug in the search, never a quiet fallback: the caller turns
 /// it into an error.
-pub(super) fn resolve_deriv<R: RngCore + CryptoRng>(
-    d: &Deriv,
-    base: &Dual,
+pub(super) fn resolve_deriv<R: RngCore + CryptoRng, F: Field>(
+    d: &Deriv<F>,
+    base: &Dual<F>,
     cur_slot: usize,
-    wires: &[Wire],
-    longterm: &BTreeMap<String, Env>,
-    ctx: &mut Ctx<'_, R>,
-) -> Option<Dual> {
+    wires: &[Wire<F>],
+    longterm: &BTreeMap<String, Env<F>>,
+    ctx: &mut Ctx<'_, R, F>,
+) -> Option<Dual<F>> {
     let acc = match d.terms.as_slice() {
         [
             DerivTerm {
@@ -379,11 +382,11 @@ pub(super) fn resolve_deriv<R: RngCore + CryptoRng>(
             },
         ] => return Some(ctx.opaque(format!("forced#{cur_slot}"), v.clone())),
         // A whole copy needs no scaling, so it can carry Bytes as well.
-        [DerivTerm { atom, coef }] if *coef == Scalar::ONE => {
+        [DerivTerm { atom, coef }] if *coef == F::ONE => {
             atom_dual(atom, base, cur_slot, wires, longterm, ctx)?
         }
         terms => {
-            let mut acc: Option<Dual> = None;
+            let mut acc: Option<Dual<F>> = None;
             for t in terms {
                 let scaled = scale_dual(
                     &atom_dual(&t.atom, base, cur_slot, wires, longterm, ctx)?,
@@ -406,32 +409,32 @@ pub(super) fn resolve_deriv<R: RngCore + CryptoRng>(
 
 /// Constants tried as attacker deliveries for secrecy: small integers, a few
 /// reciprocals, and integer literals the protocol mentions (up to a fixed cap).
-pub(super) fn secrecy_constants(proto: &Protocol) -> Vec<Scalar> {
-    let mut out: Vec<Scalar> = Vec::new();
-    let mut push = |s: Scalar| {
+pub(super) fn secrecy_constants<F: Field>(proto: &Protocol) -> Vec<F> {
+    let mut out: Vec<F> = Vec::new();
+    let mut push = |s: F| {
         if out.len() < 64 && !out.contains(&s) {
             out.push(s);
         }
     };
     for i in 0..=8u64 {
-        push(Scalar::from(i));
+        push(F::from(i));
         if i > 0 {
-            push(-Scalar::from(i));
+            push(-F::from(i));
         }
     }
     for (p, q) in [(1u64, 2u64), (1, 3), (2, 3), (1, 4), (3, 4), (1, 5), (1, 8)] {
-        let v = Scalar::from(p) * Scalar::from(q).invert();
+        let v = F::from(p) * F::from(q).invert();
         push(v);
         push(-v);
     }
     for n in protocol_literals(proto).into_iter().take(16) {
-        push(Scalar::from(n));
-        push(-Scalar::from(n));
+        push(F::from(n));
+        push(-F::from(n));
     }
     out
 }
 
-pub(super) fn constant_deriv(var: &str, point: bool, c: Scalar, gen_name: &str) -> Deriv {
+pub(super) fn constant_deriv<F: Field>(var: &str, point: bool, c: F, gen_name: &str) -> Deriv<F> {
     let atom = if point { DAtom::Gen } else { DAtom::One };
     let terms = vec![DerivTerm { atom, coef: c }];
     let text = render_deriv(var, &terms, &[], gen_name);
