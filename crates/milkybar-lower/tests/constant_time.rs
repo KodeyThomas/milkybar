@@ -1,7 +1,8 @@
-//! The `lib/lang` scalar multiplications (`emul`, `pmul`), Ristretto255 encoding and ECDH
-//! run in constant time on the VM: for scalars such as 1, order - 1 and a random one, the
-//! whole observed trace (every executed pc and opcode with its gas, every branch direction
-//! and memory access) digests to the same value, so gas is equal too.
+//! The `lib/lang` scalar multiplications (`emul`, `pmul`, by the generator's table and by the
+//! generic window), Ristretto255 encoding and ECDH run in constant time on the VM: for scalars
+//! such as 1, order - 1 and a random one, the whole observed trace (every executed pc and
+//! opcode with its gas, every branch direction and memory access) digests to the same value,
+//! so gas is equal too.
 
 use milkybar_lang::u256::U256;
 use milkybar_lang::value::Value;
@@ -55,6 +56,37 @@ fn ed25519_emul_trace_is_independent_of_the_scalar() {
         &[
             "1",
             "1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EC",
+            "07B2D1E6A0C35F4A95D8E7C3B1A2F6E9D0C4B8A7F6E5D4C3B2A1F0E9D8C7B6A5",
+        ],
+    );
+}
+
+#[test]
+fn ed25519_emul_generic_window_trace_is_independent_of_the_scalar() {
+    // 2B in other coordinates than `B`, so `emul` takes the generic window, not `emul_base`.
+    assert_constant_time(
+        &["ed25519.mb"],
+        "fn secret_mul(k: u256) -> u256 {
+            let b2 = EPoint { x: fe_add(BX, BX), y: fe_add(BY, BY), z: 2u256, t: fe_add(BT, BT) };
+            return emul(k, b2).x;
+        }",
+        &[
+            "1",
+            "1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EC",
+            "07B2D1E6A0C35F4A95D8E7C3B1A2F6E9D0C4B8A7F6E5D4C3B2A1F0E9D8C7B6A5",
+        ],
+    );
+}
+
+#[test]
+fn secp256k1_pmul_generic_window_trace_is_independent_of_the_scalar() {
+    // A point other than G, so `pmul` takes the generic window, not `pmul_base`.
+    assert_constant_time(
+        &["secp256k1.mb"],
+        "fn secret_mul(k: u256) -> u256 { return pmul(k, pmul(2u256, G)).y; }",
+        &[
+            "1",
+            "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364140",
             "07B2D1E6A0C35F4A95D8E7C3B1A2F6E9D0C4B8A7F6E5D4C3B2A1F0E9D8C7B6A5",
         ],
     );
