@@ -20,63 +20,13 @@ fn main() {
         return;
     }
 
-    // `milkybar lang <check|run|ir> <file.mb>` drives the VM-independent
-    // implementation-tier front end in `milkybar-lang`. It shares no code with
-    // the protocol pipeline below, so it dispatches before the file is read.
     if cmd == "lang" {
-        let Some(action) = args.get(2) else {
-            eprintln!("error: usage: milkybar lang <check|run|ir> <file.mb>");
-            process::exit(2);
-        };
-        let Some(path) = args.get(3) else {
-            eprintln!("error: usage: milkybar lang <check|run|ir> <file.mb>");
-            process::exit(2);
-        };
-        let source = match fs::read_to_string(path) {
-            Ok(s) => s,
-            Err(err) => {
-                eprintln!("error: failed to read {path}: {err}");
-                process::exit(1);
-            }
-        };
-        let mut options = milkybar_lang::InterpOptions::default();
-        let mut rest = args[4..].iter();
-        while let Some(flag) = rest.next() {
-            if !matches!(flag.as_str(), "--fuel" | "--mem" | "--depth") {
-                eprintln!(
-                    "error: unknown `lang` option '{flag}' (expected --fuel, --mem, or --depth)"
-                );
-                process::exit(2);
-            }
-            if action != "run" {
-                eprintln!("error: `{flag}` only applies to `milkybar lang run`");
-                process::exit(2);
-            }
-            let value = match rest.next().and_then(|v| v.parse::<u64>().ok()) {
-                Some(v) if v > 0 => v,
-                _ => {
-                    eprintln!("error: `{flag}` needs a positive integer value");
-                    process::exit(2);
-                }
-            };
-            match flag.as_str() {
-                "--fuel" => options.fuel = value,
-                "--mem" => options.mem_bytes = value,
-                _ => options.call_depth = value.min(u32::MAX as u64) as u32,
-            }
-        }
-        lang_cmd(action, path, &source, &options);
+        lang_main(&args);
         return;
     }
 
     let path = &args[2];
-    let source = match fs::read_to_string(path) {
-        Ok(s) => s,
-        Err(err) => {
-            eprintln!("error: failed to read {path}: {err}");
-            process::exit(1);
-        }
-    };
+    let source = read_source(path);
 
     match cmd {
         "lex" => match milkybar_core::lexer::lex(&source) {
@@ -86,50 +36,30 @@ fn main() {
                     println!("{line:>3}:{col:<3} {:?}", tok.kind);
                 }
             }
-            Err(diags) => {
-                for d in diags {
-                    eprint!("{}", d.render(path, &source));
-                }
-                process::exit(1);
-            }
+            Err(diags) => exit_with(&diags, path, &source),
         },
-        "parse" => match milkybar_core::parser::parse_str(&source) {
-            Ok(ast) => println!("{ast:#?}"),
-            Err(diags) => {
-                for d in diags {
+        "parse" => println!("{:#?}", parse_or_exit(path, &source)),
+        "check" => {
+            let ast = parse_or_exit(path, &source);
+            let diags = milkybar_core::analyzer::analyze(&ast);
+            if diags.is_empty() {
+                println!("ok: `{}` passes static analysis", ast.name.name);
+            } else {
+                let mut errors = 0usize;
+                let mut warnings = 0usize;
+                for d in &diags {
                     eprint!("{}", d.render(path, &source));
-                }
-                process::exit(1);
-            }
-        },
-        "check" => match milkybar_core::parser::parse_str(&source) {
-            Ok(ast) => {
-                let diags = milkybar_core::analyzer::analyze(&ast);
-                if diags.is_empty() {
-                    println!("ok: `{}` passes static analysis", ast.name.name);
-                } else {
-                    let mut errors = 0usize;
-                    let mut warnings = 0usize;
-                    for d in &diags {
-                        eprint!("{}", d.render(path, &source));
-                        match d.severity {
-                            milkybar_core::span::Severity::Error => errors += 1,
-                            milkybar_core::span::Severity::Warning => warnings += 1,
-                        }
-                    }
-                    eprintln!("\n{errors} error(s), {warnings} warning(s)");
-                    if errors > 0 {
-                        process::exit(1);
+                    match d.severity {
+                        milkybar_core::span::Severity::Error => errors += 1,
+                        milkybar_core::span::Severity::Warning => warnings += 1,
                     }
                 }
-            }
-            Err(diags) => {
-                for d in diags {
-                    eprint!("{}", d.render(path, &source));
+                eprintln!("\n{errors} error(s), {warnings} warning(s)");
+                if errors > 0 {
+                    process::exit(1);
                 }
-                process::exit(1);
             }
-        },
+        }
         "run" => run_cmd(path, &source, &args[3..]),
         "attack" => attack_cmd(path, &source, &args[3..]),
         other => {
@@ -137,6 +67,24 @@ fn main() {
             process::exit(1);
         }
     }
+}
+
+fn read_source(path: &str) -> String {
+    fs::read_to_string(path).unwrap_or_else(|err| {
+        eprintln!("error: failed to read {path}: {err}");
+        process::exit(1);
+    })
+}
+
+fn exit_with(diags: &[milkybar_core::span::Diagnostic], path: &str, source: &str) -> ! {
+    for d in diags {
+        eprint!("{}", d.render(path, source));
+    }
+    process::exit(1);
+}
+
+fn parse_or_exit(path: &str, source: &str) -> milkybar_core::ast::Protocol {
+    milkybar_core::parser::parse_str(source).unwrap_or_else(|d| exit_with(&d, path, source))
 }
 
 fn run_cmd(path: &str, source: &str, flags: &[String]) {
@@ -168,15 +116,7 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
         }
     }
 
-    let ast = match milkybar_core::parser::parse_str(source) {
-        Ok(ast) => ast,
-        Err(diags) => {
-            for d in diags {
-                eprint!("{}", d.render(path, source));
-            }
-            process::exit(1);
-        }
-    };
+    let ast = parse_or_exit(path, source);
 
     if !unchecked {
         let diags = milkybar_core::analyzer::analyze(&ast);
@@ -273,15 +213,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         }
     }
 
-    let ast = match milkybar_core::parser::parse_str(source) {
-        Ok(ast) => ast,
-        Err(diags) => {
-            for d in diags {
-                eprint!("{}", d.render(path, source));
-            }
-            process::exit(1);
-        }
-    };
+    let ast = parse_or_exit(path, source);
 
     let static_errors = milkybar_core::analyzer::analyze(&ast)
         .iter()
@@ -335,21 +267,44 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
     }
 }
 
-/// `milkybar lang <check|run|ir> <file.mb>`: the VM-independent implementation-tier
-/// front end (`crates/milkybar-lang`). `check` type-checks, `ir` prints the typed
-/// IR, `run` executes the `test` blocks under the reference interpreter. No
-/// bytecode is produced; that milestone is gated on the machine-model comparison.
-fn lang_cmd(action: &str, path: &str, source: &str, options: &milkybar_lang::InterpOptions) {
-    let program = match milkybar_lang::compile(source) {
-        Ok(p) => p,
-        Err(diags) => {
-            for d in &diags {
-                eprint!("{}", d.render(path, source));
-            }
-            eprintln!("\n{} error(s)", diags.len());
-            process::exit(1);
-        }
+/// `milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]`.
+fn lang_main(args: &[String]) {
+    let usage = || -> ! {
+        eprintln!("error: usage: milkybar lang <check|run|ir> <file.mb>");
+        process::exit(2);
     };
+    let Some(action) = args.get(2) else { usage() };
+    let Some(path) = args.get(3) else { usage() };
+    let source = read_source(path);
+    let mut options = milkybar_lang::InterpOptions::default();
+    let mut rest = args[4..].iter();
+    while let Some(flag) = rest.next() {
+        if !matches!(flag.as_str(), "--fuel" | "--mem" | "--depth") {
+            eprintln!("error: unknown `lang` option '{flag}' (expected --fuel, --mem, or --depth)");
+            process::exit(2);
+        }
+        if action != "run" {
+            eprintln!("error: `{flag}` only applies to `milkybar lang run`");
+            process::exit(2);
+        }
+        let value = match rest.next().and_then(|v| v.parse::<u64>().ok()) {
+            Some(v) if v > 0 => v,
+            _ => {
+                eprintln!("error: `{flag}` needs a positive integer value");
+                process::exit(2);
+            }
+        };
+        match flag.as_str() {
+            "--fuel" => options.fuel = value,
+            "--mem" => options.mem_bytes = value,
+            _ => options.call_depth = value.min(u32::MAX as u64) as u32,
+        }
+    }
+    lang_cmd(action, path, &source, &options);
+}
+
+fn lang_cmd(action: &str, path: &str, source: &str, options: &milkybar_lang::InterpOptions) {
+    let program = lower::compile_source(path, source);
 
     match action {
         "check" => {
