@@ -203,12 +203,12 @@ fn validate_action(parsed: &Parsed) {
             }
         }
         "exec" => {
-            if parsed.entry.is_some() {
-                fail_usage("`--entry` does not apply to `lower exec`; the manifest selects it");
-            }
-            if !parsed.bytes_args.is_empty() || parsed.bytes_result.is_some() {
+            if parsed.entry.is_some()
+                || !parsed.bytes_args.is_empty()
+                || parsed.bytes_result.is_some()
+            {
                 fail_usage(
-                    "`--bytes-arg` and `--bytes-result` do not apply to `lower exec`; the manifest fixes the shape",
+                    "`--entry`, `--bytes-arg` and `--bytes-result` do not apply to `lower exec`; the manifest fixes them",
                 );
             }
             if parsed.out.is_some() {

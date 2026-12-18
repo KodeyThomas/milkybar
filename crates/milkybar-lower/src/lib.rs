@@ -250,6 +250,30 @@ pub fn lower_program_with_shape(
     emit::lower(program, entry, profile, &reachable, shape)
 }
 
+/// The typed argument and result layout lowering assigns to an entry with
+/// this signature and shape. Function indices, rejection tags and the artifact
+/// hash are left empty for the caller to fill in; used to run a stored
+/// artifact without its source.
+pub fn entry_manifest(
+    symbol: &str,
+    params: &[(String, Type)],
+    ret: &Type,
+    shape: &EntryShape,
+) -> Result<Manifest, Vec<LowerError>> {
+    let span = Span::new(0, 0);
+    let signature = ir::FuncDef {
+        name: symbol.to_string(),
+        params: params.to_vec(),
+        ret: ret.clone(),
+        body: ir::Block {
+            stmts: Vec::new(),
+            span,
+        },
+        span,
+    };
+    Ok(abi::entry_plan(&signature, shape)?.manifest(symbol, 0, 0, Vec::new(), [0; 32]))
+}
+
 /// Whether `ty` is one of the scalar types the VM carries in a stack word.
 pub(crate) fn is_scalar(ty: &Type) -> bool {
     matches!(ty, Type::U(_) | Type::Bool)

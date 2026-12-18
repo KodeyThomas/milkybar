@@ -3,6 +3,7 @@ use std::fs;
 use std::process;
 
 mod exec;
+mod json;
 mod lower;
 
 fn main() {
