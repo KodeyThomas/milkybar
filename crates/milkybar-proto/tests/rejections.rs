@@ -177,15 +177,16 @@ fn generated_names_collide() {
 }
 
 #[test]
-fn non_legacy_group_profile() {
+fn secp256k1_profile_uses_its_backend() {
     let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
-    let src = format!("protocol T {{ {line} role A {{ secret x = random(Scalar); }} }}");
-    let proto = milkybar_core::parser::parse_str(&src).expect("parses");
-    let d = milkybar_proto::generate(&proto).expect_err("secp256k1");
-    assert!(
-        d.message.ends_with("is not yet supported in proto"),
-        "{}",
-        d.message
+    let src = format!(
+        "protocol T {{ {line} role A {{ secret x = random(Scalar); let X = x * G; }} \
+         role B {{ knows A.X; }} }}"
     );
-    assert_eq!(&src[d.span.start..d.span.end], line);
+    let proto = milkybar_core::parser::parse_str(&src).expect("parses");
+    let g = milkybar_proto::generate(&proto).expect("secp256k1 generates");
+    assert!(std::ptr::eq(g.backend, &milkybar_proto::SECP256K1));
+    assert_eq!(g.roles[0].state_len, 32 + 65);
+    assert_eq!(g.roles[0].entries[0].outbox_len, 33);
+    assert!(g.program().contains("mbg_encodable(st.v_X)"));
 }

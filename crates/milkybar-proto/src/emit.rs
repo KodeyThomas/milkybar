@@ -49,43 +49,47 @@ impl Out {
         ));
     }
 
-    /// A fresh local holding `arr[off..off + 32]`.
-    fn get(&mut self, arr: &str, off: usize) -> String {
+    /// A fresh local holding `arr[off..off + width]`.
+    fn get(&mut self, arr: &str, off: usize, width: usize) -> String {
         let r = self.fresh("r");
-        self.copy(&r, 32, arr, off);
+        self.copy(&r, width, arr, off);
         r
     }
 
-    /// Copy the 32 bytes of `value` into `arr[off..off + 32]`.
-    fn put(&mut self, arr: &str, off: usize, value: String) {
+    /// Copy the `width` bytes of `value` into `arr[off..off + width]`.
+    fn put(&mut self, arr: &str, off: usize, value: String, width: usize) {
         let w = self.fresh("w");
         self.line(format!("    let {w} = {value};"));
         self.line(format!(
-            "    for i in 0..32u64 {{ {arr}[{off}u64 + i] = {w}[i]; }}"
+            "    for i in 0..{width}u64 {{ {arr}[{off}u64 + i] = {w}[i]; }}"
         ));
     }
 
     /// Store `value` of type `ty` at `arr[off..]`, in its state (`state`) or wire encoding.
-    fn store(&mut self, arr: &str, off: usize, value: &str, ty: Ty, state: bool) {
+    fn store(&mut self, b: &Backend, arr: &str, off: usize, value: &str, ty: Ty, state: bool) {
         match ty {
-            Ty::Scalar => self.put(arr, off, format!("to_le32({value})")),
+            Ty::Scalar => self.put(arr, off, format!("mbg_scalar_encode({value})"), 32),
             Ty::Point if state => {
-                for (i, c) in ["x", "y", "z", "t"].iter().enumerate() {
-                    self.put(arr, off + 32 * i, format!("to_le32({value}.{c})"));
+                for (i, c) in b.coords.iter().enumerate() {
+                    self.put(arr, off + 32 * i, format!("{}({value}.{c})", b.word.0), 32);
+                }
+                if let Some(f) = b.flag {
+                    let at = off + 32 * b.coords.len();
+                    self.line(format!("    if {value}.{f} {{ {arr}[{at}u64] = 1u8; }}"));
                 }
             }
-            Ty::Point => self.put(arr, off, format!("rist_encode({value})")),
-            Ty::Bytes => self.put(arr, off, value.to_string()),
+            Ty::Point => self.put(arr, off, format!("mbg_encode({value})"), b.point_len),
+            Ty::Bytes => self.put(arr, off, value.to_string(), 32),
             Ty::Bool => self.line(format!("    if {value} {{ {arr}[{off}u64] = 1u8; }}")),
         }
     }
 
     /// `let mut {dst}` holding the role state serialised in `arr` (all zero when `arr` is
     /// `None`). State is trusted, so nothing is checked.
-    fn load(&mut self, dst: &str, role: &str, state: &[Var], arr: Option<&str>) {
+    fn load(&mut self, b: &Backend, dst: &str, role: &str, state: &[Var], arr: Option<&str>) {
         let zero = |ty| match ty {
             Ty::Scalar => "0u256",
-            Ty::Point => "identity()",
+            Ty::Point => b.identity,
             Ty::Bytes => "[0u8; 32]",
             Ty::Bool => "false",
         };
@@ -110,11 +114,16 @@ impl Out {
             let f = format!("{dst}.{}", field(&v.name));
             match v.ty {
                 Ty::Point => {
-                    for (i, c) in ["x", "y", "z", "t"].iter().enumerate() {
-                        read(self, v.offset + 32 * i, format!("{f}.{c} = from_le32({w})"));
+                    for (i, c) in b.coords.iter().enumerate() {
+                        let to = format!("{f}.{c} = {}({w})", b.word.1);
+                        read(self, v.offset + 32 * i, to);
+                    }
+                    if let Some(flag) = b.flag {
+                        let at = v.offset + 32 * b.coords.len();
+                        self.line(format!("    {f}.{flag} = {arr}[{at}u64] == 1u8;"));
                     }
                 }
-                Ty::Scalar => read(self, v.offset, format!("{f} = from_le32({w})")),
+                Ty::Scalar => read(self, v.offset, format!("{f} = mbg_scalar_from32({w})")),
                 Ty::Bytes => read(self, v.offset, format!("{f} = {w}")),
                 Ty::Bool => self.line(format!("    {f} = {arr}[{}u64] == 1u8;", v.offset)),
             }
@@ -126,7 +135,7 @@ impl Gen<'_> {
     pub(crate) fn emit(
         self,
         consts: String,
-        global: Option<Vec<(String, Span)>>,
+        global: Option<Vec<(String, Span, AssertKind)>>,
     ) -> Result<Generated, Diagnostic> {
         let mut out = Out::default();
         for l in [
@@ -148,7 +157,7 @@ impl Gen<'_> {
                     ty: *ty,
                     offset,
                 });
-                offset += ty.state_len();
+                offset += self.backend.state_len(*ty);
             }
             if offset == 0 && !r.entries.is_empty() {
                 return Err(Diagnostic::error(
@@ -177,10 +186,11 @@ impl Gen<'_> {
             out.line(format!("fn {symbol}({}) -> () {{", params.join(", ")));
             for &r in &self.referenced {
                 let (n, state) = (&roles[r].name, &roles[r].state);
-                out.load(&format!("st_{n}"), n, state, Some(&format!("state_{n}")));
+                let arr = format!("state_{n}");
+                out.load(self.backend, &format!("st_{n}"), n, state, Some(&arr));
             }
-            for (code, span) in &asserts {
-                out.assert(code, *span, AssertKind::Protocol);
+            for (code, span, kind) in &asserts {
+                out.assert(code, *span, *kind);
             }
             out.line("}");
             GlobalVerify {
@@ -188,7 +198,7 @@ impl Gen<'_> {
                 roles: self.referenced.iter().copied().collect(),
             }
         });
-        emit_helpers(&mut out);
+        emit_helpers(&mut out, self.backend);
         self.unique_names(&out.text)?;
 
         let mut schedule: Vec<(_, Call)> = self
@@ -213,6 +223,7 @@ impl Gen<'_> {
             asserts: out.asserts,
             source: out.text,
             bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
+            backend: self.backend,
         })
     }
 
@@ -221,7 +232,7 @@ impl Gen<'_> {
     /// library's.
     fn unique_names(&self, source: &str) -> Result<(), Diagnostic> {
         let mut count = HashMap::new();
-        for line in prelude().lines().chain(source.lines()) {
+        for line in self.backend.prelude().lines().chain(source.lines()) {
             if let Some(rest) = ["fn ", "struct ", "const "]
                 .iter()
                 .find_map(|k| line.strip_prefix(k))
@@ -259,7 +270,11 @@ impl Gen<'_> {
         out.line(format!("// ---- role {n}: {len}-byte state ----"));
         out.line(format!("struct {n}_State {{"));
         for v in state {
-            out.line(format!("    {}: {},", field(&v.name), v.ty.lang()));
+            out.line(format!(
+                "    {}: {},",
+                field(&v.name),
+                self.backend.lang(v.ty)
+            ));
         }
         out.line("}");
         for b in &r.entries {
@@ -300,7 +315,13 @@ impl Gen<'_> {
             e.symbol,
             params.join(", ")
         ));
-        out.load("st", role, state, e.takes_state.then_some("state"));
+        out.load(
+            self.backend,
+            "st",
+            role,
+            state,
+            e.takes_state.then_some("state"),
+        );
         if !verify {
             out.line(format!("    let mut out: [u8; {total}] = [0u8; {total}];"));
         }
@@ -320,13 +341,26 @@ impl Gen<'_> {
                     let slot = outbox.next().expect("one slot per send");
                     let msg = &self.messages[*m];
                     let value = format!("st.{}", field(&msg.var));
-                    out.store("out", len + slot.offset, &value, msg.ty, false);
+                    if msg.ty == Ty::Point && !self.backend.encodes_identity {
+                        let kind = AssertKind::Encode(Some(*m));
+                        let check = format!("mbg_encodable({value})");
+                        out.assert(&check, self.message_spans[*m], kind);
+                    }
+                    out.store(
+                        self.backend,
+                        "out",
+                        len + slot.offset,
+                        &value,
+                        msg.ty,
+                        false,
+                    );
                 }
             }
         }
         if !verify {
             for v in state {
                 out.store(
+                    self.backend,
                     "out",
                     v.offset,
                     &format!("st.{}", field(&v.name)),
@@ -349,14 +383,14 @@ impl Gen<'_> {
         let dst = format!("st.{}", field(&msg.var));
         let off = slot.offset;
         let d = out.fresh("d");
-        let raw = out.get("msgs", off);
+        let raw = out.get("msgs", off, self.backend.wire_len(msg.ty));
         match msg.ty {
             Ty::Scalar | Ty::Point => {
                 let (decode, part) = match msg.ty {
-                    Ty::Scalar => ("mb_scalar_decode", "v"),
-                    _ => ("rist_decode", "p"),
+                    Ty::Scalar => ("mb_scalar_decode(mb_bytes32", "v"),
+                    _ => ("mbg_decode(mbg_wire_bytes", "p"),
                 };
-                out.line(format!("    let {d} = {decode}(mb_bytes32({raw}));"));
+                out.line(format!("    let {d} = {decode}({raw}));"));
                 out.assert(&format!("{d}.ok"), span, kind);
                 out.line(format!("    {dst} = {d}.{part};"));
             }
@@ -369,7 +403,7 @@ impl Gen<'_> {
     }
 }
 
-fn emit_helpers(out: &mut Out) {
+fn emit_helpers(out: &mut Out, b: &Backend) {
     out.line("");
     out.line("// ---- helpers ----");
     for l in [
@@ -380,19 +414,54 @@ fn emit_helpers(out: &mut Out) {
         "        let past = 1u64;",
         "        return guard[past] as u256;",
         "    }",
-        "    return powmod(a, L - 2u256, L);",
+        "    return powmod(a, MBG_Q - 2u256, MBG_Q);",
         "}",
         "",
-        "// The wire encoding of a point held in state (`x, y, z, t`, each 32 bytes LE).",
-        "fn mbp_point_wire(b: [u8; 128]) -> [u8; 32] {",
-        "    let mut c: [u256; 4] = [0u256; 4];",
-        "    for j in 0..4u64 {",
-        "        let mut w: [u8; 32] = [0u8; 32];",
-        "        for i in 0..32u64 { w[i] = b[32u64 * j + i]; }",
-        "        c[j] = from_le32(w);",
-        "    }",
-        "    return rist_encode(EPoint { x: c[0u64], y: c[1u64], z: c[2u64], t: c[3u64] });",
-        "}",
+    ] {
+        out.line(l);
+    }
+    let (state, wire, n) = (b.state_len(Ty::Point), b.point_len, b.coords.len());
+    let fields: Vec<String> = b
+        .coords
+        .iter()
+        .enumerate()
+        .map(|(i, c)| format!("{c}: c[{i}u64]"))
+        .chain(b.flag.map(|f| format!("{f}: false")))
+        .collect();
+    let none = match b.flag {
+        Some(_) => "; all zero for the identity, which has none",
+        None => "",
+    };
+    out.line(format!(
+        "// The wire encoding of a point held in state (`{}`, each 32 bytes){none}.",
+        b.coords.join(", ")
+    ));
+    out.line(format!(
+        "fn mbp_point_wire(b: [u8; {state}]) -> [u8; {wire}] {{"
+    ));
+    if b.flag.is_some() {
+        let at = 32 * n;
+        out.line(format!(
+            "    if b[{at}u64] == 1u8 {{ return [0u8; {wire}]; }}"
+        ));
+    }
+    for l in [
+        format!("    let mut c: [u256; {n}] = [0u256; {n}];"),
+        format!("    for j in 0..{n}u64 {{"),
+        "        let mut w: [u8; 32] = [0u8; 32];".into(),
+        "        for i in 0..32u64 { w[i] = b[32u64 * j + i]; }".into(),
+        format!("        c[j] = {}(w);", b.word.1),
+        "    }".into(),
+        format!(
+            "    return mbg_encode({} {{ {} }});",
+            b.point,
+            fields.join(", ")
+        ),
+        "}".into(),
+    ] {
+        out.line(l);
+    }
+    for l in [
         "",
         "// `random(Bytes)`: the first 32 bytes of a 64-byte draw.",
         "fn mbp_first32(r: [u8; 64]) -> [u8; 32] {",

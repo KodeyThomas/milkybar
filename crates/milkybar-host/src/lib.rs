@@ -260,7 +260,7 @@ impl<'a> Host<'a> {
                 for slot in &e.outbox {
                     let m = &self.g.messages[slot.message];
                     let at = role.state_len + slot.offset;
-                    let bytes = &output[at..at + m.ty.wire_len()];
+                    let bytes = &output[at..at + self.g.backend.wire_len(m.ty)];
                     s.sent[slot.message] = Some(bytes.to_vec());
                     s.delivered[slot.message] = match (&m.channel, session) {
                         (Channel::Wire { .. }, Some(session)) => {

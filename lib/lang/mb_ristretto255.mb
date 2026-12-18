@@ -33,13 +33,22 @@ fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
     return mb_scalar_wide(rist_le_at(b, 0u64), rist_le_at(b, 32u64));
 }
 
-// Every point encodes.
 fn mbg_encode(p: EPoint) -> [u8; 32] {
     return rist_encode(p);
 }
 
 fn mbg_decode(b: bytes) -> ERes {
     return rist_decode(b);
+}
+
+// Every point encodes.
+fn mbg_encodable(p: EPoint) -> bool {
+    return true;
+}
+
+// The bytes of a wire point, for `mbg_decode`.
+fn mbg_wire_bytes(b: [u8; 32]) -> bytes {
+    return mb_bytes32(b);
 }
 
 fn mbg_point_bytes(p: EPoint) -> bytes {

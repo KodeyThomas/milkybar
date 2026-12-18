@@ -69,8 +69,8 @@ fn mbx_lax_point(b: bytes) -> ERes {
 ";
         reroute(
             g,
-            "rist_decode(mb_bytes32(",
-            "mbx_lax_point(mb_bytes32(",
+            "mbg_decode(mbg_wire_bytes(",
+            "mbx_lax_point(mbg_wire_bytes(",
             def,
         )
     });

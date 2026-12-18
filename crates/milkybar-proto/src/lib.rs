@@ -10,52 +10,182 @@ pub mod manifest;
 
 use std::sync::OnceLock;
 
+use milkybar_core::group::{Domain, EncodingId, GroupId, HashId, Profile};
 use milkybar_core::span::Span;
 
 pub use generate::generate;
 
-/// The `lib/lang` bundle the generated code is appended to, in include order.
-pub const LIBRARIES: [(&str, &str); 6] = [
-    ("ed25519.mb", include_str!("../../../lib/lang/ed25519.mb")),
-    ("sha256.mb", include_str!("../../../lib/lang/sha256.mb")),
-    ("sha512.mb", include_str!("../../../lib/lang/sha512.mb")),
-    (
-        "ristretto255.mb",
-        include_str!("../../../lib/lang/ristretto255.mb"),
-    ),
-    (
-        "mb_ristretto255.mb",
-        include_str!("../../../lib/lang/mb_ristretto255.mb"),
-    ),
-    (
-        "mb_protocol.mb",
-        include_str!("../../../lib/lang/mb_protocol.mb"),
-    ),
-];
-
-/// Bytes of `rand` each `random(...)` takes: dalek's `Scalar::random` reduces 64 bytes.
+/// Bytes of `rand` each `random(...)` takes: a slot of 64, of which `random(Scalar)` reduces the
+/// group's wide length (64 bytes for Ristretto255, the first 48 for secp256k1) and
+/// `random(Bytes)` takes the first 32.
 pub const DRAW_LEN: usize = 64;
 
-/// The library bundle with its `test` blocks removed (they open with `test "` and close with `}`
-/// in column 0, as `scripts/check-lower-libs.sh` assumes).
-pub fn prelude() -> &'static str {
-    static PRELUDE: OnceLock<String> = OnceLock::new();
-    PRELUDE.get_or_init(|| {
-        let mut out = String::new();
-        for (name, text) in LIBRARIES {
-            out.push_str(&format!("// ---- lib/lang/{name} ----\n"));
-            let mut skip = false;
-            for line in text.lines() {
-                skip |= line.starts_with("test \"");
-                if !skip {
-                    out.push_str(line);
-                    out.push('\n');
+macro_rules! libs {
+    ($($name:literal),*) => {
+        &[$(($name, include_str!(concat!("../../../lib/lang/", $name)))),*]
+    };
+}
+
+/// What the generated code needs from a group profile: its `lib/lang` bundle, whose adapter
+/// (`mb_ristretto255.mb` or `mb_secp256k1.mb`) defines the `mbg_*` names the code calls, and the
+/// point type's code and encodings.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Backend {
+    pub profile: Profile,
+    /// The bundle the generated code is appended to, in include order.
+    pub libraries: &'static [(&'static str, &'static str)],
+    /// The adapter's point type, its standard generator and its identity, as code.
+    point: &'static str,
+    base: &'static str,
+    identity: &'static str,
+    /// The point's coordinates kept in state, each a 32-byte word written by `word.0` and read by
+    /// `word.1`, then its one-byte flag field, if it has one.
+    coords: &'static [&'static str],
+    flag: Option<&'static str>,
+    word: (&'static str, &'static str),
+    /// Bytes of a point's wire encoding; whether every point has one.
+    point_len: usize,
+    encodes_identity: bool,
+    scalar_encoding: &'static str,
+    point_encoding: &'static str,
+    /// How a draw becomes a `Scalar`.
+    pub scalar_draw: &'static str,
+}
+
+pub static RISTRETTO255: Backend = Backend {
+    profile: Profile::LEGACY,
+    libraries: libs!(
+        "ed25519.mb",
+        "sha256.mb",
+        "sha512.mb",
+        "ristretto255.mb",
+        "mb_ristretto255.mb",
+        "mb_protocol.mb"
+    ),
+    point: "EPoint",
+    base: "B",
+    identity: "identity()",
+    coords: &["x", "y", "z", "t"],
+    flag: None,
+    word: ("to_le32", "from_le32"),
+    point_len: 32,
+    encodes_identity: true,
+    scalar_encoding: "scalar-le32",
+    point_encoding: "point-ristretto255",
+    scalar_draw: "wide-reduce-le64",
+};
+
+pub static SECP256K1: Backend = Backend {
+    profile: Profile {
+        group: GroupId::Secp256k1,
+        encoding: EncodingId::Sec1Compressed,
+        hash: HashId::Sha256,
+    },
+    libraries: libs!(
+        "secp256k1.mb",
+        "sha256.mb",
+        "mb_secp256k1.mb",
+        "mb_protocol.mb"
+    ),
+    point: "Point",
+    base: "G",
+    identity: "INF",
+    coords: &["x", "y"],
+    flag: Some("inf"),
+    word: ("to_be32", "from_be32"),
+    point_len: 33,
+    encodes_identity: false,
+    scalar_encoding: "scalar-be32",
+    point_encoding: "point-sec1-compressed",
+    scalar_draw: "wide-reduce-be48",
+};
+
+impl Backend {
+    /// The backend of a profile, if the generator supports it.
+    pub fn of(profile: Profile) -> Option<&'static Backend> {
+        [&RISTRETTO255, &SECP256K1]
+            .into_iter()
+            .find(|b| b.profile == profile)
+    }
+
+    /// The library bundle with its `test` blocks removed (they open with `test "` and close with
+    /// `}` in column 0, as `scripts/check-lower-libs.sh` assumes).
+    pub fn prelude(&'static self) -> &'static str {
+        static PRELUDES: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
+        let slot = usize::from(!std::ptr::eq(self, &RISTRETTO255));
+        PRELUDES[slot].get_or_init(|| {
+            let mut out = String::new();
+            for (name, text) in self.libraries {
+                out.push_str(&format!("// ---- lib/lang/{name} ----\n"));
+                let mut skip = false;
+                for line in text.lines() {
+                    skip |= line.starts_with("test \"");
+                    if !skip {
+                        out.push_str(line);
+                        out.push('\n');
+                    }
+                    skip &= line != "}";
                 }
-                skip &= line != "}";
             }
+            out
+        })
+    }
+
+    /// The manifest's name for [`Backend::wire_len`]'s encoding.
+    pub fn encoding(&self, ty: Ty) -> &'static str {
+        match ty {
+            Ty::Scalar => self.scalar_encoding,
+            Ty::Point => self.point_encoding,
+            Ty::Bytes => "bytes32",
+            Ty::Bool => "bool-u8",
         }
-        out
-    })
+    }
+
+    /// Bytes on the wire: a canonical scalar, a point encoding, raw bytes, `0`/`1`.
+    pub fn wire_len(&self, ty: Ty) -> usize {
+        match ty {
+            Ty::Point => self.point_len,
+            Ty::Bool => 1,
+            _ => 32,
+        }
+    }
+
+    /// Bytes in serialised state: as on the wire, except a point keeps its coordinates (and
+    /// flag), so loading state never re-decodes a point.
+    pub fn state_len(&self, ty: Ty) -> usize {
+        match ty {
+            Ty::Point => 32 * self.coords.len() + usize::from(self.flag.is_some()),
+            t => self.wire_len(t),
+        }
+    }
+
+    /// Bytes of the `hash` domain prefix (`milkybar-v1`, or `milkybar-v2` and the three ids).
+    fn domain_len(&self) -> usize {
+        let p = self.profile;
+        let ids = [
+            p.group.spec().name,
+            p.encoding.spec().name,
+            p.hash.spec().name,
+        ];
+        match p.domain() {
+            Domain::V1 => 11,
+            Domain::V2 => 11 + ids.iter().map(|id| 4 + id.len()).sum::<usize>(),
+        }
+    }
+
+    fn lang(&self, ty: Ty) -> &'static str {
+        match ty {
+            Ty::Scalar => "u256",
+            Ty::Point => self.point,
+            Ty::Bytes => "[u8; 32]",
+            Ty::Bool => "bool",
+        }
+    }
+}
+
+/// The legacy profile's prelude, [`RISTRETTO255`]'s.
+pub fn prelude() -> &'static str {
+    RISTRETTO255.prelude()
 }
 
 /// A protocol value type and its encodings. Every `Bytes` value is a 32-byte digest or draw.
@@ -74,42 +204,6 @@ impl Ty {
             Ty::Point => "Point",
             Ty::Bytes => "Bytes",
             Ty::Bool => "Bool",
-        }
-    }
-
-    /// The manifest's name for [`Ty::wire_len`]'s encoding.
-    pub fn encoding(self) -> &'static str {
-        match self {
-            Ty::Scalar => "scalar-le32",
-            Ty::Point => "point-ristretto255",
-            Ty::Bytes => "bytes32",
-            Ty::Bool => "bool-u8",
-        }
-    }
-
-    /// Bytes on the wire: canonical scalar LE, Ristretto encoding, raw bytes, `0`/`1`.
-    pub fn wire_len(self) -> usize {
-        match self {
-            Ty::Bool => 1,
-            _ => 32,
-        }
-    }
-
-    /// Bytes in serialised state: as on the wire, except a point keeps its extended coordinates
-    /// `x, y, z, t` (each 32 bytes LE), so loading state never re-decodes a point.
-    pub fn state_len(self) -> usize {
-        match self {
-            Ty::Point => 128,
-            t => t.wire_len(),
-        }
-    }
-
-    fn lang(self) -> &'static str {
-        match self {
-            Ty::Scalar => "u256",
-            Ty::Point => "EPoint",
-            Ty::Bytes => "[u8; 32]",
-            Ty::Bool => "bool",
         }
     }
 }
@@ -211,6 +305,10 @@ pub enum AssertKind {
     /// A malformed incoming encoding of this message (non-canonical scalar, invalid point, bool
     /// other than `0`/`1`); the span is the protocol `send` or `knows` statement.
     Decode(usize),
+    /// A point with no encoding (the secp256k1 identity) that the role would send, as this
+    /// message (the span is the `send` or `knows` statement), or hash (`None`; the span is the
+    /// hashed argument).
+    Encode(Option<usize>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,17 +341,18 @@ pub struct Generated {
     /// Words of `bytes` capacity the lowering needs: the longest hash input, which the program
     /// builds by concatenating computed values (see the `milkybar-lower` README).
     pub bytes_capacity: u64,
+    pub backend: &'static Backend,
 }
 
 impl Generated {
     /// The complete, self-contained implementation-language program.
     pub fn program(&self) -> String {
-        format!("{}{}", prelude(), self.source)
+        format!("{}{}", self.backend.prelude(), self.source)
     }
 
     /// The protocol assertion behind a rejection at `line` of [`Generated::program`].
     pub fn assert_at(&self, program_line: usize) -> Option<&AssertSite> {
-        let line = program_line.checked_sub(prelude().lines().count())?;
+        let line = program_line.checked_sub(self.backend.prelude().lines().count())?;
         self.asserts.iter().find(|a| a.line == line)
     }
 }

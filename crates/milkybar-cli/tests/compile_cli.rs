@@ -143,7 +143,8 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
     );
     let manifest = std::fs::read_to_string(dir.join("Schnorr.manifest.json")).unwrap();
     for needle in [
-        "\"format\": \"milkybar-proto-manifest-3\"",
+        "\"format\": \"milkybar-proto-manifest-4\"",
+        "\"group\": { \"group\": \"Ristretto255\", \"encoding\": \"ristretto255\", \"hash\": \"sha256\" }",
         "\"source_sha256\": \"98ccfbabbd82277fe56f7ba3e87da43f1e25328e46870a8786c6108bb040bf8c\"",
         "\"isa\": \"vm-isa-1\"",
         "\"gas_schedule\": \"mb-vm-gas-v1\"",

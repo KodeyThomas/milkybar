@@ -58,13 +58,22 @@ fn mbg_decode(b: bytes) -> PRes {
     return decode(b);
 }
 
-fn mbg_point_bytes(p: Point) -> bytes {
-    let e = mbg_encode(p);
-    let mut b = mb_bytes32(to_be32(0u256)) + b"\x00";
+// The identity has no encoding.
+fn mbg_encodable(p: Point) -> bool {
+    return !p.inf;
+}
+
+// The bytes of a wire point, for `mbg_decode`.
+fn mbg_wire_bytes(b: [u8; 33]) -> bytes {
+    let mut out = mb_bytes32(to_be32(0u256)) + b"\x00";
     for i in 0..33u64 {
-        b[i] = e[i];
+        out[i] = b[i];
     }
-    return b;
+    return out;
+}
+
+fn mbg_point_bytes(p: Point) -> bytes {
+    return mbg_wire_bytes(mbg_encode(p));
 }
 
 fn mbg_item_point(p: Point) -> bytes {

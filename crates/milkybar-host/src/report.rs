@@ -187,7 +187,7 @@ pub fn host_output(
             let mut vars: Vec<_> = role.state.iter().collect();
             vars.sort_by(|a, b| a.name.cmp(&b.name));
             for v in vars {
-                let raw = &state[v.offset..v.offset + v.ty.state_len()];
+                let raw = &state[v.offset..v.offset + g.backend.state_len(v.ty)];
                 let wire = match v.ty {
                     Ty::Point => interp
                         .call("mbp_point_wire", &[raw])

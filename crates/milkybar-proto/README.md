@@ -13,9 +13,24 @@ milkybar compile examples/schnorr.mb --emit-source-only --out DIR   # source onl
 
 `generate(&Protocol) -> Generated` returns the generated code, the per-role
 layouts, the messages, the draws and a call schedule. `Generated::program()` is
-the self-contained program: the `lib/lang` bundle `ed25519.mb sha256.mb
-sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb` with its `test` blocks removed,
-followed by the generated code. `milkybar compile` refuses a protocol with static errors
+the self-contained program: the `lib/lang` bundle of the protocol's group
+profile with its `test` blocks removed, followed by the generated code.
+
+The group profile selects a `Backend` (`Generated::backend`), which supplies the
+bundle, the point type and the encoding lengths. The generated code calls
+only the adapter's `mbg_*`/`MBG_*` names, so it reads the same for every
+group (see `lib/lang/README.md`):
+
+| Profile | Bundle | Domain |
+|---|---|---|
+| `Ristretto255` (legacy) | `ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb` | `milkybar-v1` |
+| `Secp256k1 encoding sec1_compressed hash sha256` | `secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb` | `milkybar-v2` |
+
+`tests/differential.rs` runs both: the legacy examples, and the secp256k1
+twin of each (every `= Ristretto255;` becomes the secp256k1 profile) together
+with `examples/groups/`. `milkybar vm-run`, `milkybar fuzz` and attack
+confirmation on the VM (`milkybar-host`) still refuse every profile but the
+legacy one. `milkybar compile` refuses a protocol with static errors
 (it runs the analyzer and prints its diagnostics, as `milkybar run` does, but
 has no `--unchecked`), refuses to write a program that does not type-check,
 then lowers every role (see "Artifacts and manifest").
@@ -24,19 +39,25 @@ then lowers every role (see "Artifacts and manifest").
 
 | Protocol | Implementation | Wire (32 bytes unless noted) | State |
 |---|---|---|---|
-| `Scalar` | `u256`, always `< L` | canonical little-endian | as wire |
-| `Point` | `EPoint` | Ristretto255 encoding | `x, y, z, t`, each 32 bytes LE (128 bytes) |
+| `Scalar` | `u256`, always `< MBG_Q` | canonical; little-endian (Ristretto255) or big-endian (secp256k1) | as wire |
+| `Point` | `EPoint` / `Point` | Ristretto255 encoding / 33-byte `02\|03 \|\| x` | `x, y, z, t`, each 32 bytes LE (128 bytes) / `x, y` 32 bytes BE each, then `inf` as a byte (65 bytes) |
 | `Bytes` | `[u8; 32]` | raw (every `Bytes` is a digest or a draw) | as wire |
 | `Bool` | `bool` | 1 byte, `0` or `1` | as wire |
 
-Arithmetic is `addmod`/`submod`/`mulmod` mod `L`, `eadd`/`eneg`/`emul`, point
-equality `rist_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
-with `mb_item_*` payloads, and `inv` through `mbp_inv`. The first declared
-generator is `B`; each further one is an `EPoint` constant the generator
-computes once with the reference interpreter from `mbg_generator`, the runtime's
-construction. Points stay in extended coordinates in state so loading a state
-never re-decodes; `mbp_point_wire` turns a 128-byte state point into its wire
-encoding.
+Arithmetic is `addmod`/`submod`/`mulmod` mod `MBG_Q`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
+equality `mbg_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
+with `mb_item_*`/`mbg_item_point` payloads, and `inv` through `mbp_inv`. The first declared
+generator is the group's standard one (`B` or `G`); each further one is a point constant the
+generator computes once with the reference interpreter from `mbg_generator`, the runtime's
+construction. Points stay in coordinates in state so loading a state
+never re-decodes; `mbp_point_wire` turns a state point into its wire
+encoding (all zero for the secp256k1 identity, which has none).
+
+The secp256k1 identity has no encoding. A role that would send it, or hash it,
+`REVERT`s on a generated `assert(mbg_encodable(..))`
+(`AssertKind::Encode`), which is where the runtime's replay aborts that role.
+A `knows` import also travels in the wire encoding, so on secp256k1 importing
+the identity reverts the owner, whereas the runtime carries the identity.
 
 ## Entries
 
@@ -90,13 +111,15 @@ Every protocol `assert` is a `milkybar-lang` `assert`, so a failed check is a
 `REVERT`. A malformed incoming encoding (non-canonical scalar, invalid point,
 bool byte above 1) is also an `assert`, never a trap. `Generated::asserts`
 maps each generated `assert` line to its protocol span: the `assert`, or the
-`send`/`knows` statement for a decode (`AssertKind::Decode(message)`);
+`send`/`knows` statement for a decode (`AssertKind::Decode(message)`), the
+statement or hashed argument for an encode (`AssertKind::Encode`);
 `Generated::assert_at` resolves a line of the full program. `inv(0)`, a runtime
 error in the protocol tier, traps instead.
 
 The generator fails closed. It rejects, with the span of the construct:
 
-- a group other than Ristretto255, duplicate roles or generators;
+- a group profile without a backend (both declarable profiles have one),
+  duplicate roles or generators;
 - a `Bool` hash item (type tag 4: not in `mb_protocol.mb`), a string anywhere
   but as the literal tag of `hash`/`hash_scalar`;
 - `Role.var` outside a global `verify` block, an unbound name, a send of a
@@ -174,15 +197,16 @@ hold no `.`, so the paths never collide), one `milkybar lower exec` sidecar
 per entry, `<artifact>.<entry>.manifest.json` (so each entry also runs on its
 own: `milkybar lower exec DIR/Prover.mbvm --entry Prover_setup ...`), and the
 protocol manifest `DIR/<Protocol>.manifest.json`
-(`milkybar-proto-manifest-3`):
+(`milkybar-proto-manifest-4`):
 
 - `source_sha256` of the protocol text; `isa` and `gas_schedule`, named from
   `milkybar_vm`'s `ISA_VERSION` and `GAS_SCHEDULE_ID`; the full `profile`
   (`name`, `gas_limit`, `stack_words_per_frame`, `call_depth`,
-  `memory_bytes`), so `--gas N` is reproducible; `bytes_capacity_words`;
+  `memory_bytes`), so `--gas N` is reproducible; `group` (`group`,
+  `encoding`, `hash` ids of the profile); `bytes_capacity_words`;
 - `randomness`: `draw_len` (64) and how a draw becomes a value, `Scalar`
-  `wide-reduce-le64` (the 64 bytes little-endian mod l) and `Bytes`
-  `first-32`; an entry's `rand` is its `draws` slots in order (see
+  `wide-reduce-le64` (the 64 bytes little-endian mod l) or `wide-reduce-be48`
+  (the first 48 bytes big-endian mod n), and `Bytes` `first-32`; an entry's `rand` is its `draws` slots in order (see
   Randomness);
 - `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`),
   `artifact`, `artifact_sha256` (absent for a role without entries) and
@@ -191,7 +215,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `type`, `offset`, `len`; the outbox follows the state in the result),
   `rand_len`, `draws`, the VM `function_index`, `nargs`, `args` (`name`,
   `type`, `first_word`, `words`), `result` (its type), and `rejections`, the
-  `assert`s of that entry (`tag`, `kind` `assert` or `decode`, protocol
+  `assert`s of that entry (`tag`, `kind` `assert`, `decode` or `encode`, protocol
   `line`, `message`); tags are unique within the artifact;
 - `messages` (`from`, `to`, `var`, `type`, `encoding`, `len`, `channel`
   `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order),
@@ -200,8 +224,9 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `global_verify` (`symbol`, `roles`, its artifact and entry fields).
 
 A message is one value with no length or type tag; its `encoding` fixes the
-bytes: `scalar-le32` (canonical, 32 bytes little-endian), `point-ristretto255`
-(the 32-byte Ristretto encoding), `bytes32` (32 raw bytes) or `bool-u8` (one
+bytes: `scalar-le32` (canonical, 32 bytes little-endian), `scalar-be32` (the
+same, big-endian), `point-ristretto255` (the 32-byte Ristretto encoding),
+`point-sec1-compressed` (33 bytes, `02`/`03` || x), `bytes32` (32 raw bytes) or `bool-u8` (one
 byte, `0` or `1`). A wire block is its messages concatenated in the entry's
 `inbox`/`outbox` order.
 
