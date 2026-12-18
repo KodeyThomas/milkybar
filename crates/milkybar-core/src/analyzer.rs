@@ -40,13 +40,17 @@ pub type NonceId = usize;
 // Static types & flows
 // ---------------------------------------------------------------------------
 
+/// A string is never a value: `compile` (milkybar-proto) has no encoding for one, so `check` and
+/// `run` refuse it too rather than accept protocols `compile` rejects.
+const STRING_ONLY_AS_TAG: &str =
+    "a string literal is only allowed as the tag (first argument) of `hash`/`hash_scalar`";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Ty {
     Scalar,
     Point,
     Bytes,
     Bool,
-    String,
     Error,
 }
 
@@ -57,7 +61,6 @@ impl Ty {
             Ty::Point => "Point",
             Ty::Bytes => "Bytes",
             Ty::Bool => "Bool",
-            Ty::String => "String",
             Ty::Error => "Error",
         }
     }
@@ -68,7 +71,6 @@ impl Ty {
             "Point" => Some(Ty::Point),
             "Bytes" => Some(Ty::Bytes),
             "Bool" => Some(Ty::Bool),
-            "String" => None, // String is not a valid type annotation in v1
             _ => None,
         }
     }
@@ -1301,7 +1303,10 @@ impl<'a> Ctx<'a> {
     fn expr_flow(&mut self, expr: &Expr, role_idx: usize) -> Flow {
         match &expr.kind {
             ExprKind::Int(_) => Flow::public(Ty::Scalar),
-            ExprKind::String(_) => Flow::public(Ty::String),
+            ExprKind::String(_) => {
+                self.error(STRING_ONLY_AS_TAG, expr.span);
+                Flow::poison()
+            }
             ExprKind::Bool(_) => Flow::public(Ty::Bool),
             ExprKind::Ident(name) => {
                 // global generator?
@@ -1437,7 +1442,7 @@ impl<'a> Ctx<'a> {
                 }
             }
             BinaryOp::Eq | BinaryOp::Neq => {
-                if lf.ty == rf.ty && lf.ty != Ty::Error && lf.ty != Ty::String {
+                if lf.ty == rf.ty && lf.ty != Ty::Error {
                     Ty::Bool
                 } else {
                     self.error(
@@ -2146,15 +2151,6 @@ impl<'a> Ctx<'a> {
         // Resolve binding flow — lazily
         let flow = self.ensure_flow(binding_id);
 
-        // String is not sendable — Pass 2 error
-        if flow.ty == Ty::String {
-            self.error(
-                format!("`{name}` is `String`-typed — String values are not sendable in v1"),
-                v.span,
-            );
-            return;
-        }
-
         // Branch 1: Public
         if flow.is_public() {
             if is_reveal {
@@ -2590,7 +2586,10 @@ impl<'a> Ctx<'a> {
     fn expr_flow_global(&mut self, expr: &Expr) -> Flow {
         match &expr.kind {
             ExprKind::Int(_) => Flow::public(Ty::Scalar),
-            ExprKind::String(_) => Flow::public(Ty::String),
+            ExprKind::String(_) => {
+                self.error(STRING_ONLY_AS_TAG, expr.span);
+                Flow::poison()
+            }
             ExprKind::Bool(_) => Flow::public(Ty::Bool),
             ExprKind::Ident(name) => {
                 if let Some(&gen_binding) = self.group_generator_by_name.get(name) {
@@ -3282,7 +3281,7 @@ mod tests {
 
     #[test]
     fn imp5_type_annotations_checked() {
-        let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x: Point = random(Scalar);\n    let tag: String = \"hello\";\n  }\n  role Bob {}\n}\n";
+        let src = "protocol T {\n  group G = Ristretto255;\n  role Alice {\n    secret x: Point = random(Scalar);\n    let tag: String = 1;\n  }\n  role Bob {}\n}\n";
         let ast = parse_str(src).unwrap();
         let diags = analyze(&ast);
         assert!(

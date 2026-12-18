@@ -137,3 +137,30 @@ fn unbound_name_in_global_verify() {
         "x",
     );
 }
+
+/// `check` and `run` refuse the values the generator has no encoding for, at the same span, so
+/// `run` and `compile` agree on which protocols are valid.
+#[test]
+fn analyzer_rejects_what_the_generator_cannot_encode() {
+    for body in [
+        r#"role A { let b = true; let h = hash("t", b); }"#,
+        r#"role A { secret x = random(Scalar); let h = hash_scalar("t", "s", x); }"#,
+        r#"role A { let s = "x"; }"#,
+        r#"role A { } role B { } step a { A { let s = "x"; } A -> B: s; }"#,
+        r#"role A { secret x = random(Scalar); } verify A { assert "x" == "x"; }"#,
+    ] {
+        let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
+        let proto = milkybar_core::parser::parse_str(&src).expect("parses");
+        let rejected = milkybar_proto::generate(&proto).expect_err(body).span;
+        let errors = milkybar_core::analyzer::analyze(&proto)
+            .into_iter()
+            .filter(|d| d.severity == milkybar_core::span::Severity::Error);
+        assert!(
+            errors
+                .map(|d| d.span)
+                .any(|s| (s.start, s.end) == (rejected.start, rejected.end)),
+            "{body}: the analyzer accepts `{}`",
+            &src[rejected.start..rejected.end]
+        );
+    }
+}
