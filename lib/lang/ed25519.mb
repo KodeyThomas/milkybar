@@ -421,14 +421,62 @@ fn emul(k: u256, p: EPoint) -> EPoint {
     return r;
 }
 
-// k * p by MSB-first double-and-add: branches on the bits of k, so only for
-// public scalars (verification, subgroup checks). Same group element as `emul`.
+// Width-5 NAF of k: 257 digits, least significant first, each in {0, +-1, +-3, ..., +-15}
+// and stored + 16 (16 is zero). At most one digit in any 5 consecutive is nonzero. Branches
+// on k: public scalars only.
+fn wnaf5(k: u256) -> [u64; 257] {
+    let mut out: [u64; 257] = [16u64; 257];
+    let mut d = k;
+    let mut carry: u256 = 0u256;
+    for i in 0..257u64 {
+        if (d & 1u256) == 1u256 {
+            let z = d & 31u256;
+            if z >= 16u256 {
+                // Digit z - 32: add 32 - z, which may carry into bit 256.
+                let s = d + (32u256 - z);
+                if s < d {
+                    carry = 1u256;
+                }
+                d = s;
+                out[i] = (z - 16u256) as u64;
+            } else {
+                d = d - z;
+                out[i] = (z + 16u256) as u64;
+            }
+        }
+        d = (d >> 1u64) | (carry << 255u64);
+        carry = 0u256;
+    }
+    return out;
+}
+
+// k * p by width-5 wNAF over the odd multiples p, 3p, ..., 15p: about 256 doublings and 43
+// additions. Branches on k, so only for public scalars (verification, subgroup checks). Same
+// group element as `emul`. The base point takes the cheaper `emul_base`.
 fn emul_vartime(k: u256, p: EPoint) -> EPoint {
+    if p.x == BX && p.y == BY && p.z == 1u256 && p.t == BT {
+        return emul_base(k);
+    }
+    let naf = wnaf5(k);
+    let p2 = edbl(p);
+    let mut odd: [EPoint; 8] = [p; 8];
+    for j in 1..8u64 {
+        odd[j] = eadd(odd[j - 1u64], p2);
+    }
     let mut r = identity();
-    for i in 0..256u64 {
-        r = edbl(r);
-        if ((k >> (255u64 - i)) & 1u256) == 1u256 {
-            r = eadd(r, p);
+    let mut started = false;
+    for n in 0..257u64 {
+        if started {
+            r = edbl(r);
+        }
+        let dg = naf[256u64 - n];
+        if dg > 16u64 {
+            r = eadd(r, odd[(dg - 17u64) / 2u64]);
+            started = true;
+        }
+        if dg < 16u64 {
+            r = eadd(r, eneg(odd[(15u64 - dg) / 2u64]));
+            started = true;
         }
     }
     return r;
@@ -1894,16 +1942,30 @@ test "fixed-base table rows 56..64" {
     assert(ed_base_rows_ok(56u64, 64u64));
 }
 
+// B scaled to Z = 2: the same point in other coordinates, so `emul` and `emul_vartime` take
+// their generic paths on it.
+fn b_generic() -> EPoint {
+    return EPoint { x: fe_add(BX, BX), y: fe_add(BY, BY), z: 2u256, t: fe_add(BT, BT) };
+}
+
 test "emul_base agrees with the generic window on B" {
-    // 2B's coordinates differ from B's, so `emul` takes the generic path on it.
     let k = 0x0ED5C0FFEE0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF012345u256;
-    let b2 = EPoint { x: fe_add(BX, BX), y: fe_add(BY, BY), z: 2u256, t: fe_add(BT, BT) };
-    assert(epoint_eq(emul_base(k), emul(k, b2)));
+    assert(epoint_eq(emul_base(k), emul(k, b_generic())));
+}
+
+test "emul_vartime: the wNAF carry past bit 255" {
+    let k = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFu256;
+    assert(epoint_eq(emul_vartime(k, b_generic()), emul(k, b_generic())));
+}
+
+test "emul_vartime: L * P = identity, (L - 1) * P = -P" {
+    assert(epoint_eq(emul_vartime(L, b_generic()), identity()));
+    assert(epoint_eq(emul_vartime(L - 1u256, b_generic()), eneg(b_generic())));
 }
 
 test "emul_vartime agrees with emul" {
     let k = 0x1000000000000000000000000000000000000000000000000000000000C0FFEEu256;
-    assert(epoint_eq(emul_vartime(k, B), emul(k, B)));
+    assert(epoint_eq(emul_vartime(k, b_generic()), emul_base(k)));
 }
 
 test "encode/decode round trip of the base point" {

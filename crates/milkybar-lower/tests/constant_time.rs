@@ -63,12 +63,11 @@ fn ed25519_emul_trace_is_independent_of_the_scalar() {
 
 #[test]
 fn ed25519_emul_generic_window_trace_is_independent_of_the_scalar() {
-    // 2B in other coordinates than `B`, so `emul` takes the generic window, not `emul_base`.
+    // B scaled to Z = 2: other coordinates than `B`, so `emul` takes the generic window.
     assert_constant_time(
         &["ed25519.mb"],
         "fn secret_mul(k: u256) -> u256 {
-            let b2 = EPoint { x: fe_add(BX, BX), y: fe_add(BY, BY), z: 2u256, t: fe_add(BT, BT) };
-            return emul(k, b2).x;
+            return emul(k, b_generic()).x;
         }",
         &[
             "1",
