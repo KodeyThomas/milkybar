@@ -101,7 +101,7 @@ mod validate;
 
 use milkybar_lang::ir;
 use milkybar_lang::span::Span;
-use milkybar_lang::types::{Bits, Type};
+use milkybar_lang::types::{Bits, StructDef, Type};
 use milkybar_vm::{Profile, U256, VerifiedArtifact};
 
 pub use abi::{
@@ -295,4 +295,36 @@ pub(crate) fn scalar_array_words(ty: &Type) -> Option<u64> {
         Type::Array(elem, len) if is_scalar(elem) => Some(*len),
         _ => None,
     }
+}
+
+/// Words in the flat layout of `ty`: one per scalar, `N` for a scalar array,
+/// and the concatenation of the fields for a struct. `None` for `bytes`, unit,
+/// arrays of aggregates, and structs containing any of those.
+fn flat_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
+    match ty {
+        Type::Struct(id) => (structs.get(*id)?.fields.iter()).try_fold(0u64, |sum, (_, field)| {
+            sum.checked_add(flat_words(field, structs)?)
+        }),
+        _ if is_scalar(ty) => Some(1),
+        _ => scalar_array_words(ty),
+    }
+}
+
+/// Words of a value-copied aggregate (a scalar array or a flat struct), which
+/// an expression carries as the byte address of its words. `None` otherwise.
+pub(crate) fn aggregate_words(ty: &Type, structs: &[StructDef]) -> Option<u64> {
+    if is_scalar(ty) {
+        None
+    } else {
+        flat_words(ty, structs)
+    }
+}
+
+/// Word offset and type of field `field` of struct `id` in its flat layout.
+pub(crate) fn field_layout(structs: &[StructDef], id: usize, field: usize) -> Option<(u64, &Type)> {
+    let fields = &structs.get(id)?.fields;
+    let offset = fields[..field].iter().try_fold(0u64, |sum, (_, ty)| {
+        sum.checked_add(flat_words(ty, structs)?)
+    })?;
+    Some((offset, &fields.get(field)?.1))
 }

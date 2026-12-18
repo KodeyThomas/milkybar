@@ -7,20 +7,21 @@
 //! Types are checked by position. Scalar positions (operands, conditions,
 //! indices, loop bounds, call arguments and array elements) accept only
 //! `u8..u256` and `bool`. Aggregate positions (a local's initializer, a
-//! whole-array assignment, an index base and a `len` target) accept only a
-//! fixed-size array whose elements are scalars. This keeps aggregate values
-//! out of operations that are only defined on scalars; the front end accepts
-//! array equality, for example, but this slice does not lower it.
+//! whole-value assignment, an index or field base, a `len` target and the
+//! operands of `==`/`!=` on aggregates) accept a fixed-size array whose
+//! elements are scalars, or a struct whose fields are scalars or such
+//! aggregates. This keeps aggregate values out of operations that are only
+//! defined on scalars.
 
 use std::collections::{HashMap, HashSet};
 
-use milkybar_lang::ir::{self, Expr, Place, Stmt};
+use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 
 use crate::abi::{EntryShape, entry_plan};
 use crate::error::{LowerError, LowerErrorKind};
-use crate::{is_scalar, scalar_array_words};
+use crate::{aggregate_words, is_scalar, scalar_array_words};
 
 /// Where an expression sits. A unit-valued call produces no operand word, so
 /// it is only legal as a discarded statement or as the value of a unit
@@ -39,6 +40,17 @@ enum ValueMode {
     Scalar,
     Aggregate,
     Bytes,
+}
+
+/// The value mode of `ty`, or `None` for a type no position supports.
+fn mode_of(program: &ir::Program, ty: &Type) -> Option<ValueMode> {
+    if is_scalar(ty) {
+        Some(ValueMode::Scalar)
+    } else if *ty == Type::Bytes {
+        Some(ValueMode::Bytes)
+    } else {
+        aggregate_words(ty, &program.structs).map(|_| ValueMode::Aggregate)
+    }
 }
 
 struct Scopes {
@@ -104,7 +116,7 @@ pub(crate) fn reachable_functions(
                 errors.append(&mut plan_errors);
             }
         } else {
-            check_signature(func, &mut errors);
+            check_signature(program, func, &mut errors);
         }
 
         let mut scopes = Scopes::new();
@@ -141,7 +153,7 @@ pub(crate) fn reachable_functions(
     Ok(reachable)
 }
 
-fn check_signature(func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
+fn check_signature(program: &ir::Program, func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
     if func.params.len() > u16::MAX as usize {
         errors.push(LowerError {
             span: func.span,
@@ -149,7 +161,7 @@ fn check_signature(func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
         });
     }
     for (_, ty) in &func.params {
-        if !is_scalar(ty) && scalar_array_words(ty).is_none() && *ty != Type::Bytes {
+        if mode_of(program, ty).is_none() {
             errors.push(LowerError {
                 span: func.span,
                 kind: LowerErrorKind::UnsupportedType {
@@ -159,11 +171,7 @@ fn check_signature(func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
             });
         }
     }
-    if !is_scalar(&func.ret)
-        && !func.ret.is_unit()
-        && scalar_array_words(&func.ret).is_none()
-        && func.ret != Type::Bytes
-    {
+    if !func.ret.is_unit() && mode_of(program, &func.ret).is_none() {
         errors.push(LowerError {
             span: func.span,
             kind: LowerErrorKind::UnsupportedType {
@@ -205,32 +213,23 @@ fn check_stmt(
             span,
             ..
         } => {
-            let mode = if scalar_array_words(ty).is_some() {
-                ValueMode::Aggregate
-            } else if *ty == Type::Bytes {
-                ValueMode::Bytes
-            } else {
-                if !is_scalar(ty) {
-                    errors.push(LowerError {
-                        span: *span,
-                        kind: LowerErrorKind::UnsupportedType {
-                            what: "local type",
-                            ty: ty.clone(),
-                        },
-                    });
-                }
+            let mode = mode_of(program, ty).unwrap_or_else(|| {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedType {
+                        what: "local type",
+                        ty: ty.clone(),
+                    },
+                });
                 ValueMode::Scalar
-            };
+            });
             check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
             scopes.declare(name, ty.clone());
         }
         Stmt::Assign { place, value, span } => {
             let dest = check_place(program, scopes, place, *span, calls, errors);
-            let mode = match &dest {
-                Some(ty) if scalar_array_words(ty).is_some() => ValueMode::Aggregate,
-                Some(ty) if *ty == Type::Bytes => ValueMode::Bytes,
-                _ => ValueMode::Scalar,
-            };
+            let mode = dest.and_then(|ty| mode_of(program, &ty));
+            let mode = mode.unwrap_or(ValueMode::Scalar);
             check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
         }
         Stmt::Call(expr) => {
@@ -305,15 +304,7 @@ fn check_stmt(
                 } else {
                     ExprPosition::Operand
                 };
-                let mode = if is_scalar(ret_ty) {
-                    ValueMode::Scalar
-                } else if scalar_array_words(ret_ty).is_some() {
-                    ValueMode::Aggregate
-                } else if *ret_ty == Type::Bytes {
-                    ValueMode::Bytes
-                } else {
-                    ValueMode::Scalar
-                };
+                let mode = mode_of(program, ret_ty).unwrap_or(ValueMode::Scalar);
                 check_expr(program, value, mode, position, calls, errors);
             }
         }
@@ -350,43 +341,21 @@ fn check_place(
                 None
             }
         },
-        Place::Index { base, index, .. } => {
-            let dest = match &**base {
-                Place::Local { name } => {
-                    let ty = scopes.lookup(name).cloned();
-                    match ty {
-                        Some(Type::Array(elem, _)) if is_scalar(&elem) => Some((*elem).clone()),
-                        Some(Type::Bytes) => {
-                            errors.push(LowerError {
-                                span: index.span(),
-                                kind: LowerErrorKind::UnsupportedPlace("bytes index write"),
-                            });
-                            None
-                        }
-                        Some(_) => {
-                            errors.push(LowerError {
-                                span: index.span(),
-                                kind: LowerErrorKind::UnsupportedPlace("indexed base"),
-                            });
-                            None
-                        }
-                        None => {
-                            errors.push(LowerError {
-                                span: index.span(),
-                                kind: LowerErrorKind::Internal("assignment to an undeclared local"),
-                            });
-                            None
-                        }
-                    }
-                }
-                _ => {
+        Place::Index { base, index } => {
+            let dest = match check_place(program, scopes, base, fallback, calls, errors) {
+                Some(Type::Array(elem, _)) if is_scalar(&elem) => Some(*elem),
+                Some(base_ty) => {
+                    let what = match base_ty {
+                        Type::Bytes => "bytes index write",
+                        _ => "indexed base",
+                    };
                     errors.push(LowerError {
                         span: index.span(),
-                        kind: LowerErrorKind::UnsupportedPlace("indexed base"),
+                        kind: LowerErrorKind::UnsupportedPlace(what),
                     });
-                    check_place(program, scopes, base, fallback, calls, errors);
                     None
                 }
+                None => None,
             };
             check_expr(
                 program,
@@ -398,13 +367,11 @@ fn check_place(
             );
             dest
         }
-        Place::Field { base, .. } => {
-            errors.push(LowerError {
-                span: fallback,
-                kind: LowerErrorKind::UnsupportedPlace("field place"),
-            });
-            check_place(program, scopes, base, fallback, calls, errors);
-            None
+        Place::Field { base, field, .. } => {
+            match check_place(program, scopes, base, fallback, calls, errors)? {
+                Type::Struct(id) => Some(program.structs[id].fields[*field].1.clone()),
+                _ => None,
+            }
         }
     }
 }
@@ -443,12 +410,7 @@ fn check_expr(
             kind: LowerErrorKind::UnsupportedExpression("unit literal"),
         }),
         Expr::Local { ty, span, .. } => {
-            let supported = match mode {
-                ValueMode::Scalar => is_scalar(ty),
-                ValueMode::Aggregate => scalar_array_words(ty).is_some(),
-                ValueMode::Bytes => *ty == Type::Bytes,
-            };
-            if !supported {
+            if mode_of(program, ty) != Some(mode) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -498,8 +460,19 @@ fn check_expr(
             );
         }
         Expr::Binary {
-            lhs, rhs, ty, span, ..
+            op,
+            lhs,
+            rhs,
+            ty,
+            span,
         } => {
+            // `==`/`!=` compare aggregates word by word; other operators take scalars.
+            let operands = match mode_of(program, &ir::expr_type(lhs)) {
+                Some(ValueMode::Aggregate) if matches!(op, BinOp::Eq | BinOp::Ne) => {
+                    ValueMode::Aggregate
+                }
+                _ => ValueMode::Scalar,
+            };
             if !is_scalar(ty) {
                 errors.push(LowerError {
                     span: *span,
@@ -509,22 +482,16 @@ fn check_expr(
                     },
                 });
             }
-            check_expr(
-                program,
-                lhs,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-            check_expr(
-                program,
-                rhs,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
+            for operand in [lhs, rhs] {
+                check_expr(
+                    program,
+                    operand,
+                    operands,
+                    ExprPosition::Operand,
+                    calls,
+                    errors,
+                );
+            }
         }
         Expr::Call {
             name,
@@ -532,11 +499,7 @@ fn check_expr(
             ret,
             span,
         } => {
-            if !is_scalar(ret)
-                && !ret.is_unit()
-                && scalar_array_words(ret).is_none()
-                && *ret != Type::Bytes
-            {
+            if !ret.is_unit() && mode_of(program, ret).is_none() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -554,16 +517,7 @@ fn check_expr(
                 });
             }
             for arg in args {
-                let arg_ty = ir::expr_type(arg);
-                let mode = if is_scalar(&arg_ty) {
-                    ValueMode::Scalar
-                } else if scalar_array_words(&arg_ty).is_some() {
-                    ValueMode::Aggregate
-                } else if arg_ty == Type::Bytes {
-                    ValueMode::Bytes
-                } else {
-                    ValueMode::Scalar
-                };
+                let mode = mode_of(program, &ir::expr_type(arg)).unwrap_or(ValueMode::Scalar);
                 check_expr(program, arg, mode, ExprPosition::Operand, calls, errors);
             }
             calls.push((name.clone(), *span));
@@ -589,10 +543,25 @@ fn check_expr(
                 errors,
             );
         }
-        Expr::Field { span, .. } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("field access"),
-        }),
+        Expr::Field { base, ty, span, .. } => {
+            check_expr(
+                program,
+                base,
+                ValueMode::Aggregate,
+                ExprPosition::Operand,
+                calls,
+                errors,
+            );
+            if mode_of(program, ty) != Some(mode) {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedType {
+                        what: "field type",
+                        ty: ty.clone(),
+                    },
+                });
+            }
+        }
         Expr::Index {
             base,
             index,
@@ -686,10 +655,30 @@ fn check_expr(
                 });
             }
         }
-        Expr::StructLit { span, .. } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("struct literal"),
-        }),
+        Expr::StructLit {
+            id, fields, span, ..
+        } => {
+            if aggregate_words(&Type::Struct(*id), &program.structs).is_none() {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedType {
+                        what: "struct type",
+                        ty: Type::Struct(*id),
+                    },
+                });
+            } else if mode != ValueMode::Aggregate {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedExpression(
+                        "aggregate value in scalar position",
+                    ),
+                });
+            }
+            for (_, _, value) in fields {
+                let mode = mode_of(program, &ir::expr_type(value)).unwrap_or(ValueMode::Scalar);
+                check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
+            }
+        }
         Expr::ArrayLit {
             elements,
             elem_ty,

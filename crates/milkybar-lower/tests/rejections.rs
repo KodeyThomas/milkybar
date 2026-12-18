@@ -162,38 +162,6 @@ fn f",
     }));
 }
 #[test]
-fn aggregate_equality_is_rejected() {
-    let source = "fn f() -> bool { let a = [1u8, 2u8]; let b = [1u8, 2u8]; return a == b; }";
-    let errors = reject(source, "f");
-    assert_eq!(
-        errors.len(),
-        2,
-        "both aggregate operands must be diagnosed: {errors:?}"
-    );
-    for error in &errors {
-        assert!(matches!(
-            &error.kind,
-            LowerErrorKind::UnsupportedType {
-                what: "local type",
-                ..
-            }
-        ));
-        assert!(
-            !matches!(error.kind, LowerErrorKind::Verification(_)),
-            "the rejection must happen before emission"
-        );
-    }
-    let start = source.find("a == b").expect("the equality expression");
-    for error in &errors {
-        assert!(
-            error.span.start >= start && error.span.end <= start + "a == b".len(),
-            "diagnostic span {:?} must be inside the equality expression",
-            error.span
-        );
-    }
-}
-
-#[test]
 fn array_constant_is_rejected() {
     let errors = reject(
         "const A: [[u8; 2]; 2] = [[1u8, 2u8], [3u8, 4u8]];\nfn f() -> u8 { let x = A; return 1u8; }",
@@ -230,19 +198,23 @@ fn layout_overflow_is_rejected_without_panicking() {
 }
 
 #[test]
-fn struct_parameter_and_field_are_rejected() {
-    let errors = reject("struct S { x: u8 }\nfn f(s: S) -> u8 { return s.x; }", "f");
-    assert!(has_type(&errors, "parameter type"));
-    assert!(has_expression(&errors, "field access"));
-    assert!(errors.iter().any(|error| {
-        matches!(
-            &error.kind,
-            LowerErrorKind::UnsupportedType {
-                what: "parameter type",
-                ty: Type::Struct(_)
-            }
-        )
-    }));
+fn structs_outside_the_flat_layout_are_rejected() {
+    let source = "struct B { len: u64, data: bytes }\nstruct P { x: u8 }
+fn g(b: B) -> u64 { return b.len; }
+fn h(ps: [P; 2]) -> u8 { return ps[0].x; }
+fn f() -> u64 { return g(B { len: 1u64, data: b\"a\" }) + (h([P { x: 1u8 }, P { x: 2u8 }]) as u64); }";
+    let errors = reject(source, "f");
+    let rejected = |name: &str| {
+        errors.iter().any(|error| {
+            matches!(&error.kind, LowerErrorKind::UnsupportedType { what: "parameter type", ty } if match (name, ty) {
+                ("B", Type::Struct(_)) => true,
+                ("[P; 2]", Type::Array(elem, 2)) => matches!(**elem, Type::Struct(_)),
+                _ => false,
+            })
+        })
+    };
+    assert!(rejected("B") && rejected("[P; 2]"), "{errors:?}");
+    assert!(has_type(&errors, "struct type"), "{errors:?}");
 }
 
 #[test]

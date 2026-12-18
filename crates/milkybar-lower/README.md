@@ -7,8 +7,8 @@ bytecode through the VM's host-side assembler, and returns a verified artifact
 plus the metadata a harness needs.
 
 This is an intermediate R2 step, not the M5 compiler. It covers scalars, local
-scalar arrays, aggregate parameters and results across internal calls (flat
-scalar arrays and `bytes` over the stack with value-copy semantics), `bytes`
+scalar arrays and structs, aggregate parameters and results across internal
+calls (flat aggregates and `bytes` over the stack with value-copy semantics), `bytes`
 locals and copies, scalar and flat scalar-array constants, and the entry
 aggregate ABI with a manifest. `lib/lang/keccak.mb` `keccak_256` lowers
 unchanged and runs through the compiled acceptance arm.
@@ -17,12 +17,14 @@ unchanged and runs through the compiled acceptance arm.
 
 - Parameters and results of `u8`, `u16`, `u32`, `u64`, `u128`, `u256` or
   `bool`; a result may also be `()`.
-- Non-entry functions may take and return flat scalar arrays `[T; N]` and
-  `bytes`, using the internal calling convention described below. Entry
+- Non-entry functions may take and return flat aggregates (scalar arrays
+  `[T; N]` and structs, see "Structs") and `bytes`, using the internal calling
+  convention described below. Entry
   functions use scalars plus the manifest ABI types: `bytes` and fixed byte
   arrays `[u8; N]` (see "Entry ABI and manifest"); `[u64; 4]` and other
-  non-byte arrays are not entry types. Structs, nested arrays, and arrays whose
-  elements are aggregates are rejected.
+  non-byte arrays are not entry types. Struct entry parameters, structs with a
+  `bytes` field, nested arrays, and arrays whose elements are aggregates are
+  rejected.
 - `bytes` entry parameters and results need an `EntryShape` with a declared
   word capacity; `lower_program` uses an empty shape and rejects them with
   `MissingEntryCapacity`.
@@ -58,9 +60,9 @@ unchanged and runs through the compiled acceptance arm.
   the constant.
 
 Everything else is rejected with a span before any bytecode is emitted:
-structs, nested arrays and arrays of aggregates, `bytes` slices, concatenation,
-equality and indexed writes, non-scalar aggregate constants, field access,
-`len` of unsupported types, indexed assignment through a non-local base, and
+structs with a `bytes` field, nested arrays and arrays of aggregates, `bytes`
+slices, concatenation, equality and indexed writes, struct and nested aggregate
+constants, `len` of unsupported types, and
 unit-valued expressions other than a unit-returning call used as a discarded
 statement or as the value of a unit function's `return`.
 The rule is width-typed: every narrower integer result is masked with `PUSH` +
@@ -102,6 +104,22 @@ value longer than `K` words cannot arise from the supported operations, and
 the defensive overflow path is a sticky `TRAP TRAP_ENTRY_BYTES_OVERFLOW`
 (reason `3`).
 
+## Structs
+
+A struct whose fields are scalars, scalar arrays or such structs has a flat
+layout: the concatenation of its fields' words in declaration order, so
+`struct Key { ok: bool, b: [u8; 32] }` is 33 words. Like an array, a struct
+value is carried as the byte address of its words and copied on every
+initialization, assignment, call and return. Supported: literals (fields
+evaluated in source order into their declared slots), field reads through any
+base (`f().p.x`), field and indexed writes through field chains
+(`s.p.x = e`, `s.k.b[i] = e`), whole-struct copies, struct parameters and
+results across internal calls, and `==`/`!=` on structs and scalar arrays,
+which compare word by word (every scalar word is stored masked, so equal values
+have equal words). An assignment evaluates the value, then the place's index
+expressions from the outermost in, and bounds-checks innermost first, matching
+the interpreter.
+
 ## Internal calling convention
 
 Internal functions keep the VM's stack argument and result channels without a
@@ -111,10 +129,10 @@ that the caller materializes in its own frame. No frame address crosses a call
 boundary, so the copy rules give value semantics.
 
 - A scalar is one word.
-- A flat scalar array `[T; N]` is `N` element words, one per element. The
-  caller pushes the elements; the callee stores them into its local array.
-  Returning a flat array pushes its `N` element words, and the caller stores
-  them into a fresh array temporary or local.
+- A flat aggregate is its words in layout order: `N` for `[T; N]`, the
+  concatenated fields for a struct. The caller pushes the words; the callee
+  stores them into its own slot. Returning one pushes its words, and the caller
+  stores them into a fresh temporary or local.
 - A `bytes` value is `K` packed data words followed by its byte length word on
   top, where `K` is the program-wide capacity above. The callee stores the
   length and packed words into its own `1 + K`-word slot. Returning `bytes`
