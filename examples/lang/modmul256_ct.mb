@@ -1,0 +1,62 @@
+// Constant-time 256-bit modular multiplication: the same double-and-add as
+// `modmul256.mb`, with every secret-dependent `if` replaced by a mask select.
+// Control flow, memory addresses and gas depend only on the loop bounds, so
+// `milkybar lower ct ... --entry mulmod --secret-arg b` observes no leak.
+
+const P: u256 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFFFFu256;
+
+// (x + y) mod m for `x, y < m`, branch-free. With `gap = m - y`, the result
+// is `x - gap` unless that subtraction borrows, in which case it is `x + y`.
+// The borrow bit of `x - gap` is the top bit of
+// `(~x & gap) | (~(x ^ gap) & (x - gap))` (Hacker's Delight 2-13).
+fn addmod(x: u256, y: u256, m: u256) -> u256 {
+    let gap = m - y;
+    let d = x - gap;
+    let borrow = ((~x & gap) | (~(x ^ gap) & d)) >> 255u64;
+    return d + (m & (0u256 - borrow));
+}
+
+// (a * b) mod m by 256-step double-and-add over every bit of `b`.
+fn mulmod(a: u256, b: u256, m: u256) -> u256 {
+    let mut r: u256 = 0u256;
+    let mut x = a % m;
+    for i in 0..256u64 {
+        let mask = 0u256 - ((b >> i) & 1u256);
+        let sum = addmod(r, x, m);
+        r = (sum & mask) | (r & ~mask);
+        x = addmod(x, x, m);
+    }
+    return r;
+}
+
+test "mulmod matches reference (p-1)^2 mod p = 1" {
+    let a = P - 1u256;
+    assert(mulmod(a, a, P) == 1u256);
+}
+
+test "mulmod identity and small cases" {
+    assert(mulmod(0u256, 0u256, P) == 0u256);
+    assert(mulmod(1u256, P - 2u256, P) == P - 2u256);
+    assert(addmod(P - 1u256, 1u256, P) == 0u256);
+    assert(addmod(P - 1u256, P - 1u256, P) == P - 2u256);
+    assert(addmod(0u256, 0u256, P) == 0u256);
+}
+
+test "mulmod mixed 128-bit halves" {
+    let a = 0x0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEFu256;
+    let b = 0xFEDCBA9876543210FEDCBA9876543210FEDCBA9876543210FEDCBA9876543210u256;
+    assert(mulmod(a, b, P) == 0x75E0FB4DFBE38A54F2F1809043CD2B48A801BD52C02492164D2810A05C7A8411u256);
+}
+
+test "mulmod of 2^200 squares into the top of the field" {
+    let a = 0x0000000000000100000000000000000000000000000000000000000000000000u256;
+    assert(mulmod(a, a, P) == 0xFFFEFFFF00000001000000000002000000020000FFFFFFFFFFFEFFFFFFFEFFFFu256);
+}
+
+test "mulmod is not constant" {
+    let a = mulmod(3u256, 5u256, P);
+    let b = mulmod(7u256, 11u256, P);
+    assert(a == 15u256);
+    assert(b == 77u256);
+    assert(a != b);
+}

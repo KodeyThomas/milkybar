@@ -1,4 +1,4 @@
-//! `milkybar lower <compile|run|run-tests|exec>`: lower to `vm-isa-1` and run on the reference VM.
+//! `milkybar lower <compile|run|run-tests|exec|ct>`: lower to `vm-isa-1` and run on the reference VM.
 //! Requires an explicit `--profile`; reports execution outcomes only, never a protocol verdict.
 
 use std::fs;
@@ -14,7 +14,7 @@ use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 pub fn usage() -> &'static str {
-    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
+    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --secret-arg NAME... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
 }
 
 pub(crate) struct Parsed {
@@ -34,6 +34,9 @@ pub(crate) struct Parsed {
     fuel: Option<u64>,
     interp_mem: Option<u64>,
     interp_depth: Option<u32>,
+    pub(crate) secret_args: Vec<String>,
+    pub(crate) samples: Option<usize>,
+    pub(crate) seed: Option<u64>,
 }
 
 fn fail_usage(message: &str) -> ! {
@@ -64,15 +67,18 @@ fn parse_positive_u64(flag: &str, raw: Option<&String>) -> u64 {
 
 fn parse_args(args: &[String]) -> Parsed {
     let Some(action) = args.get(2) else {
-        fail_usage("missing `lower` action (expected compile, run, run-tests, or exec)");
+        fail_usage("missing `lower` action (expected compile, run, run-tests, exec, or ct)");
     };
     if matches!(action.as_str(), "--help" | "-h" | "help") {
         println!("{}", usage());
         process::exit(0);
     }
-    if !matches!(action.as_str(), "compile" | "run" | "run-tests" | "exec") {
+    if !matches!(
+        action.as_str(),
+        "compile" | "run" | "run-tests" | "exec" | "ct"
+    ) {
         fail_usage(&format!(
-            "unknown `lower` action '{action}' (expected compile, run, run-tests, or exec)"
+            "unknown `lower` action '{action}' (expected compile, run, run-tests, exec, or ct)"
         ));
     }
     let Some(path) = args.get(3) else {
@@ -98,6 +104,9 @@ fn parse_args(args: &[String]) -> Parsed {
         fuel: None,
         interp_mem: None,
         interp_depth: None,
+        secret_args: Vec::new(),
+        samples: None,
+        seed: None,
     };
     let mut rest = args[4..].iter();
     while let Some(flag) = rest.next() {
@@ -163,6 +172,16 @@ fn parse_args(args: &[String]) -> Parsed {
                 let v = parse_positive_u64("--interp-depth", rest.next());
                 parsed.interp_depth = Some(v.min(u32::MAX as u64) as u32);
             }
+            "--secret-arg" => {
+                let Some(value) = rest.next() else {
+                    fail_usage("--secret-arg needs a parameter name");
+                };
+                parsed.secret_args.push(value.clone());
+            }
+            "--samples" => {
+                parsed.samples = Some(parse_positive_u64("--samples", rest.next()) as usize);
+            }
+            "--seed" => parsed.seed = Some(parse_u64("--seed", rest.next())),
             other => fail_usage(&format!("unknown `lower` option '{other}'")),
         }
     }
@@ -170,7 +189,24 @@ fn parse_args(args: &[String]) -> Parsed {
 }
 
 fn validate_action(parsed: &Parsed) {
+    let ct_flags =
+        !parsed.secret_args.is_empty() || parsed.samples.is_some() || parsed.seed.is_some();
+    if ct_flags && parsed.action != "ct" {
+        fail_usage("`--secret-arg`, `--samples` and `--seed` only apply to `lower ct`");
+    }
     match parsed.action.as_str() {
+        "ct" => {
+            if parsed.entry.is_none() || parsed.secret_args.is_empty() {
+                fail_usage("`lower ct` needs --entry NAME and at least one --secret-arg NAME");
+            }
+            if parsed.out.is_some()
+                || parsed.fuel.is_some()
+                || parsed.interp_mem.is_some()
+                || parsed.interp_depth.is_some()
+            {
+                fail_usage("`lower ct` takes no --out, --fuel, --interp-mem or --interp-depth");
+            }
+        }
         "compile" => {
             if parsed.entry.is_none() {
                 fail_usage("`lower compile` needs --entry NAME");
@@ -332,7 +368,7 @@ pub(crate) fn hex_of(bytes: &[u8]) -> String {
     format!("0x{digits}")
 }
 
-fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
+pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
     let what = format!("argument `{}`", spec.name);
     match &spec.layout {
         ArgLayout::Scalar { ty } => match ty {
@@ -421,7 +457,7 @@ fn format_value(layout: &ResultLayout, value: &Value) -> String {
     }
 }
 
-fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
+pub(crate) fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
     lowered.functions.iter().find_map(|func| {
         let start = lowered.artifact.funcs()[func.vm_index].entry_pc;
         let end = lowered.artifact.region_end(func.vm_index);
@@ -458,6 +494,11 @@ pub fn lower_main(args: &[String]) {
         "compile" => lower_compile(&parsed, &source, &program, &profile),
         "run" => lower_run(&parsed, &source, &program, &profile),
         "run-tests" => lower_run_tests(&parsed, &source, &program, &profile),
+        "ct" => {
+            let entry = parsed.entry.as_deref().expect("validated entry");
+            let lowered = run_lower(&program, &source, entry, &parsed, &profile);
+            crate::ct::lower_ct(&parsed, &source, &lowered, &profile);
+        }
         _ => unreachable!(),
     }
 }
