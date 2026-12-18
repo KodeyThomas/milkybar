@@ -416,11 +416,11 @@ pub(super) fn secrecy_coverage_gap(proto: &Protocol) -> Option<String> {
 }
 
 /// Whether `e`, evaluated by `owner`, depends on a value of `owner` the
-/// attacker cannot compute: a secret, a nonce or an unsent local `random`
-/// draw. The walk stops at values `owner` itself sends or declares public, and
-/// at names `owner` does not bind (received or imported values). Names are
-/// resolved within `owner` only, so a same-named value of another role never
-/// makes a hidden one look known.
+/// attacker may be unable to compute: a secret, a nonce or a local `random`
+/// draw, sent or not, since a sent draw under the same name in another step
+/// does not make this one known. Every binding of `owner` with a referenced
+/// name counts, so neither shadowing nor a same-named value of another role
+/// hides one; names `owner` does not bind (received or imported) stop the walk.
 fn hidden_in(proto: &Protocol, owner: &str, e: &Expr) -> bool {
     fn draws(e: &Expr) -> bool {
         match &e.kind {
@@ -430,29 +430,27 @@ fn hidden_in(proto: &Protocol, owner: &str, e: &Expr) -> bool {
             _ => false,
         }
     }
-    let sent_by_owner = |name: &str| {
-        proto.steps.iter().flat_map(|st| &st.items).any(|it| {
-            matches!(it, StepItem::Send(sd) if sd.from.name == owner && sd.vars.iter().any(|v| v.name == name))
-        })
-    };
-    if draws(e) {
-        return true;
-    }
+    let bindings = bindings_with_owner(proto);
     let mut stack = BTreeSet::new();
     expr_refs(e, &mut stack);
     let mut seen = BTreeSet::new();
+    if draws(e) {
+        return true;
+    }
     while let Some(name) = stack.pop_first() {
-        if !seen.insert(name.clone()) || sent_by_owner(&name) {
+        if !seen.insert(name.clone()) {
             continue;
         }
-        let Some(b) = role_binding(proto, owner, &name) else {
-            continue;
-        };
-        match b.kind {
-            BindingKind::Secret | BindingKind::Nonce => return true,
-            BindingKind::Public => {}
-            BindingKind::Let if draws(&b.value) => return true,
-            BindingKind::Let => expr_refs(&b.value, &mut stack),
+        for (_, b) in bindings
+            .iter()
+            .filter(|(o, b)| *o == owner && b.name.name == name)
+        {
+            match b.kind {
+                BindingKind::Secret | BindingKind::Nonce => return true,
+                BindingKind::Let if draws(&b.value) => return true,
+                BindingKind::Let => expr_refs(&b.value, &mut stack),
+                BindingKind::Public => {}
+            }
         }
     }
     false

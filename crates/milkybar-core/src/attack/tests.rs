@@ -643,3 +643,20 @@ fn same_named_values_of_other_roles_do_not_hide_the_secrecy_gap() {
     );
     assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
 }
+
+/// A step-local `k` the server sends in a later step must not make its
+/// role-level secret `k`, used earlier, look known and hide the gap.
+#[test]
+fn a_sent_step_local_value_does_not_hide_a_same_named_secret() {
+    let r = run_src(
+        r#"protocol SecCompShadow { group G = Ristretto255;
+          role Server { secret x = random(Scalar); public X = x * G; secret k = random(Scalar); }
+          role Client { knows Server.X; }
+          step ask { Client { let u = random(Scalar); let v = random(Scalar); } Client -> Server: u; Client -> Server: v; }
+          step answer { Server { let r = k * (u - 2 * v - 3) + x; } reveal Server -> Client: r; }
+          step bye { Server { let k = random(Scalar); } Server -> Client: k; }
+          threat { sessions Server = 1, Client = 1; network active; }
+          goal secrecy Server.x; }"#,
+    );
+    assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
+}
