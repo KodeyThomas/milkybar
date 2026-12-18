@@ -7,6 +7,7 @@ use super::budget::{
     MAX_ATTACK_WORK, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget, product_bounds,
 };
 use super::coverage::agreement_coverage_gap;
+use super::delivery::delivery_facts;
 use super::deriv::{constant_deriv, secrecy_constants};
 use super::fragment::in_fragment;
 use super::goals::{Agreement, agreement_violated_target, check_agreement, check_secrecy, targets};
@@ -496,6 +497,80 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
+    // Deliveries as unknowns: a generic run, where every delivered value is a
+    // marker, yields related constant deliveries the menu never tries (each
+    // reported only once a concrete run derives the target) and proves secrecy
+    // for the masked shape (`delivery::masked`).
+    let mut masked = vec![false; proto.goals.len()];
+    let pending: Vec<(usize, &str, &str, bool)> = proto
+        .goals
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| results[*i].is_none())
+        .filter_map(|(i, g)| match &g.kind {
+            GoalKind::Secrecy {
+                owner,
+                var,
+                forward,
+            } => Some((i, owner.name.as_str(), var.name.as_str(), *forward)),
+            _ => None,
+        })
+        .collect();
+    if !settings.passive && !pending.is_empty() {
+        let own_view = settings.corrupt.is_empty() && settings.leaks.is_empty();
+        let goals: Vec<(&str, &str, bool)> = pending
+            .iter()
+            .map(|(_, owner, var, forward)| (*owner, *var, own_view && !forward))
+            .collect();
+        let budgets: Vec<WorkBudget> = pending.iter().map(|p| goal_work[p.0].clone()).collect();
+        let facts = delivery_facts(proto, rng, settings.sessions, &goals, &budgets);
+        for (&(i, owner, var, forward), f) in pending.iter().zip(facts) {
+            masked[i] = f.masked;
+            for c in f.candidates {
+                if results[i].is_some() {
+                    break;
+                }
+                let mut config = vec![Opt::Honest; total_slots];
+                for (k, d) in &c {
+                    if let Some(slot) = config.get_mut(*k) {
+                        *slot = Opt::Derived(d.clone());
+                    }
+                }
+                let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                    continue;
+                };
+                let spec = KnowledgeSpec {
+                    corrupt: &settings.corrupt,
+                    leaks: &settings.leaks,
+                    forward,
+                };
+                let (found, cut, gap) =
+                    check_secrecy(&run, &spec, owner, var, goal_work[i].clone());
+                product_cut[i] |= cut;
+                if found.is_none() && gap.is_some() {
+                    fragment_cut[i] = gap;
+                }
+                results[i] = found.map(|v| match v {
+                    Verdict::Attack {
+                        summary,
+                        trace,
+                        attack_trace,
+                        ..
+                    } => {
+                        let how: Vec<String> = c.iter().map(|(_, d)| d.describe()).collect();
+                        Verdict::Attack {
+                            summary: format!("{summary}; attacker delivered {}", how.join(", ")),
+                            trace,
+                            derivation: how,
+                            attack_trace,
+                        }
+                    }
+                    other => other,
+                });
+            }
+        }
+    }
+
     // Best-effort derivation-based attack finder: for each agreement goal, try
     // to solve the verifier's acceptance condition for messages drawn from the
     // span of what the attacker knows, then replay each candidate concretely.
@@ -944,6 +1019,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                 }
                 if matches!(g.kind, GoalKind::Secrecy { .. })
                     && !settings.passive
+                    && !masked[i]
                     && let Some(why) = super::coverage::secrecy_coverage_gap(proto)
                 {
                     return Verdict::Unknown(format!(
@@ -964,6 +1040,11 @@ pub fn attack<R: RngCore + CryptoRng>(
                 if methods_secrecy {
                     bounds.push_str(
                         ", plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)",
+                    );
+                }
+                if masked[i] {
+                    bounds.push_str(
+                        ", and every scalar the attacker observes carries a fresh draw of its own, so no choice of deliveries reveals the target",
                     );
                 }
                 if matches!(

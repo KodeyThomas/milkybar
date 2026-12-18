@@ -4,6 +4,7 @@ mod algebra;
 mod bind;
 mod budget;
 mod coverage;
+mod delivery;
 mod deriv;
 mod driver;
 mod eval;
@@ -21,6 +22,8 @@ mod syntax;
 
 #[cfg(test)]
 mod bind_tests;
+#[cfg(test)]
+mod delivery_tests;
 #[cfg(test)]
 mod deriv_tests;
 #[cfg(test)]

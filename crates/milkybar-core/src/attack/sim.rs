@@ -63,6 +63,8 @@ pub(super) struct RunData<'a, R: RngCore + CryptoRng> {
     pub(super) session_publics: Vec<BTreeMap<String, BTreeSet<String>>>,
     pub(super) wires: Vec<Wire>,
     pub(super) accepted: Vec<BTreeSet<String>>,
+    /// Roles that aborted in each session.
+    pub(super) aborted: Vec<BTreeSet<String>>,
     pub(super) solve: Option<SolveTrace>,
 }
 
@@ -103,6 +105,9 @@ pub(super) struct MarkerPlan {
     /// Whose `verify` block is the acceptance condition (asserts are collected
     /// for this role only).
     pub(super) role: String,
+    /// Mark every session's deliveries instead, each concretely the honest
+    /// value so no role aborts, and a point spanning every generator.
+    pub(super) generic: bool,
 }
 
 /// One delivered value the marker run left as an unknown.
@@ -467,6 +472,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
     let mut session_publics: Vec<BTreeMap<String, BTreeSet<String>>> = Vec::new();
     let mut wires: Vec<Wire> = Vec::new();
     let mut accepted: Vec<BTreeSet<String>> = Vec::new();
+    let mut aborted_roles: Vec<BTreeSet<String>> = Vec::new();
     let mut random_cache: HashMap<(String, String), Dual> = HashMap::new();
     let mut marked_slots: Vec<MarkedSlot> = Vec::new();
     let mut bytes_atoms: Vec<usize> = Vec::new();
@@ -585,7 +591,10 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                             let k = s * nslots + slot;
                             slot += 1;
                             let opt = config.get(k).cloned().unwrap_or(Opt::Honest);
-                            if matches!(&opt, Opt::Derived(_)) && !derived_terms_allowed(proto) {
+                            if let Opt::Derived(d) = &opt
+                                && !d.is_constant()
+                                && !derived_terms_allowed(proto)
+                            {
                                 return Err(
                                     "derived attacker terms are disabled for protocols with multiple generators".into(),
                                 );
@@ -628,12 +637,17 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                             } else {
                                 (bound_sent.expect("bound sender value"), false)
                             };
-                            let marked =
-                                markers.is_some_and(|m| m.session == s) && !aborted_delivery;
+                            let generic = markers.is_some_and(|m| m.generic);
+                            let marked = markers.is_some_and(|m| generic || m.session == s)
+                                && !aborted_delivery;
                             let algebraic = matches!(sent.sym, Sym::Scalar(_) | Sym::Point(_));
                             let delivered = if marked && algebraic {
                                 let point = matches!(sent.val, Value::Point(_));
-                                let (d, atom) = ctx.marker(point, k);
+                                let (d, atom) = if generic {
+                                    ctx.generic_marker(&sent, k)
+                                } else {
+                                    ctx.marker(point, k)
+                                };
                                 let (Sym::Scalar(p) | Sym::Point(p)) = &sent.sym else {
                                     unreachable!()
                                 };
@@ -645,6 +659,8 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                                     sent: p.clone(),
                                 });
                                 d
+                            } else if generic && marked && matches!(sent.sym, Sym::Bytes(_)) {
+                                ctx.generic_marker(&sent, k).0
                             } else {
                                 if marked && let Sym::Bytes(id) = &sent.sym {
                                     bytes_atoms.push(*id);
@@ -772,6 +788,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
         }
 
         accepted.push(acc);
+        aborted_roles.push(aborted);
         envs.push(senv);
         session_publics.push(spub);
     }
@@ -784,6 +801,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
         session_publics,
         wires,
         accepted,
+        aborted: aborted_roles,
         solve,
     })
 }
