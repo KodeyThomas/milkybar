@@ -109,6 +109,10 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     }
 
     pub(super) fn eval(&mut self, env: &Env, e: &Expr) -> Result<Dual, Ev> {
+        self.eval_at(env, e).map_err(|err| err.at(e.span))
+    }
+
+    fn eval_at(&mut self, env: &Env, e: &Expr) -> Result<Dual, Ev> {
         match &e.kind {
             ExprKind::Ident(n) => {
                 if let Some(d) = env.get(n) {
@@ -119,9 +123,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     Err(Ev::Unbound)
                 }
             }
-            ExprKind::Qualified { .. } => {
-                Err(Ev::Fatal("qualified reference in local scope".into()))
-            }
+            ExprKind::Qualified { .. } => Err(Ev::fatal("qualified reference in local scope")),
             ExprKind::Int(n) => Ok(Dual {
                 sym: Sym::Scalar(Poly::constant(Scalar::from(*n))),
                 val: Value::Scalar(Scalar::from(*n)),
@@ -145,14 +147,14 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                         sym: Sym::Point(p.neg()),
                         val: Value::Point(-q),
                     }),
-                    _ => Err(Ev::Fatal("cannot negate".into())),
+                    _ => Err(Ev::fatal("cannot negate")),
                 }
             }
             ExprKind::Binary { op, left, right } => {
                 let l = self.eval(env, left)?;
                 let r = self.eval(env, right)?;
                 let val = apply_binary(*op, l.val.clone(), r.val.clone(), e.span)
-                    .map_err(|d| Ev::Fatal(d.message))?;
+                    .map_err(|d| Ev::Fatal(d.message, Some(d.span)))?;
                 let sym = match (op, &l.sym, &r.sym) {
                     (BinaryOp::Add, Sym::Scalar(a), Sym::Scalar(b)) => Sym::Scalar(a.add(b)),
                     (BinaryOp::Add, Sym::Point(a), Sym::Point(b)) => Sym::Point(a.add(b)),
@@ -160,17 +162,17 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     (BinaryOp::Sub, Sym::Point(a), Sym::Point(b)) => Sym::Point(a.sub(b)),
                     (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => {
                         Sym::Scalar(poly_mul_bounded(a, b).ok_or_else(|| {
-                            Ev::Fatal("symbolic expression exceeded the product budget".into())
+                            Ev::fatal("symbolic expression exceeded the product budget")
                         })?)
                     }
                     (BinaryOp::Mul, Sym::Scalar(a), Sym::Point(b))
                     | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => {
                         Sym::Point(poly_mul_bounded(a, b).ok_or_else(|| {
-                            Ev::Fatal("symbolic expression exceeded the product budget".into())
+                            Ev::fatal("symbolic expression exceeded the product budget")
                         })?)
                     }
                     (BinaryOp::Eq | BinaryOp::Neq, _, _) => Sym::Bool,
-                    _ => return Err(Ev::Fatal("ill-typed expression".into())),
+                    _ => return Err(Ev::fatal("ill-typed expression")),
                 };
                 Ok(Dual { sym, val })
             }
@@ -226,11 +228,11 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     let label = self.label.clone();
                     Ok(self.fresh_bytes(label, false, b))
                 }
-                _ => Err(Ev::Fatal("random expects Scalar or Bytes".into())),
+                _ => Err(Ev::fatal("random expects Scalar or Bytes")),
             },
             "inv" => {
                 if args.len() != 1 {
-                    return Err(Ev::Fatal("inv expects exactly one argument".into()));
+                    return Err(Ev::fatal("inv expects exactly one argument"));
                 }
                 let a = self.eval(env, &args[0])?;
                 match a.val {
@@ -246,7 +248,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     // participant (Unbound) rather than aborting the whole
                     // attack run with a fatal engine error.
                     Value::Scalar(_) => Err(Ev::Unbound),
-                    _ => Err(Ev::Fatal("inv of non-scalar".into())),
+                    _ => Err(Ev::fatal("inv of non-scalar")),
                 }
             }
             name @ ("hash" | "hash_scalar") => {
@@ -262,7 +264,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     payload,
                 )) = duals.split_first()
                 else {
-                    return Err(Ev::Fatal("hash expects a string tag".into()));
+                    return Err(Ev::fatal("hash expects a string tag"));
                 };
                 let to_scalar = name == "hash_scalar";
                 let vals: Vec<Value> = payload.iter().map(|d| d.val.clone()).collect();
@@ -279,7 +281,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                 };
                 Ok(Dual { sym, val })
             }
-            other => Err(Ev::Fatal(format!("unknown function `{other}`"))),
+            other => Err(Ev::fatal(format!("unknown function `{other}`"))),
         }
     }
 
@@ -330,6 +332,10 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     /// Symbolic-only evaluation: the same algebra as `eval`, but it never needs
     /// concrete values, so unknown delivered values can flow through it.
     pub(super) fn eval_sym(&mut self, env: &Env, e: &Expr) -> Result<Sym, Ev> {
+        self.eval_sym_at(env, e).map_err(|err| err.at(e.span))
+    }
+
+    fn eval_sym_at(&mut self, env: &Env, e: &Expr) -> Result<Sym, Ev> {
         match &e.kind {
             ExprKind::Ident(n) => {
                 if let Some(d) = env.get(n) {
@@ -340,16 +346,14 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     Err(Ev::Unbound)
                 }
             }
-            ExprKind::Qualified { .. } => {
-                Err(Ev::Fatal("qualified reference in local scope".into()))
-            }
+            ExprKind::Qualified { .. } => Err(Ev::fatal("qualified reference in local scope")),
             ExprKind::Int(n) => Ok(Sym::Scalar(Poly::constant(Scalar::from(*n)))),
             ExprKind::String(s) => Ok(Sym::Str(s.clone())),
             ExprKind::Bool(_) => Ok(Sym::Bool),
             ExprKind::Unary { expr, .. } => match self.eval_sym(env, expr)? {
                 Sym::Scalar(p) => Ok(Sym::Scalar(p.neg())),
                 Sym::Point(p) => Ok(Sym::Point(p.neg())),
-                _ => Err(Ev::Fatal("cannot negate".into())),
+                _ => Err(Ev::fatal("cannot negate")),
             },
             ExprKind::Binary { op, left, right } => {
                 let l = self.eval_sym(env, left)?;
@@ -361,17 +365,17 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     (BinaryOp::Sub, Sym::Point(a), Sym::Point(b)) => Ok(Sym::Point(a.sub(b))),
                     (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => {
                         Ok(Sym::Scalar(poly_mul_bounded(a, b).ok_or_else(|| {
-                            Ev::Fatal("symbolic expression exceeded the product budget".into())
+                            Ev::fatal("symbolic expression exceeded the product budget")
                         })?))
                     }
                     (BinaryOp::Mul, Sym::Scalar(a), Sym::Point(b))
                     | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => {
                         Ok(Sym::Point(poly_mul_bounded(a, b).ok_or_else(|| {
-                            Ev::Fatal("symbolic expression exceeded the product budget".into())
+                            Ev::fatal("symbolic expression exceeded the product budget")
                         })?))
                     }
                     (BinaryOp::Eq | BinaryOp::Neq, _, _) => Ok(Sym::Bool),
-                    _ => Err(Ev::Fatal("ill-typed expression".into())),
+                    _ => Err(Ev::fatal("ill-typed expression")),
                 }
             }
             ExprKind::Call { callee, args } => self.call_sym(env, callee, args),
@@ -401,22 +405,22 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     let label = self.label.clone();
                     Ok(self.fresh_bytes(label, false, b).sym)
                 }
-                _ => Err(Ev::Fatal("random expects Scalar or Bytes".into())),
+                _ => Err(Ev::fatal("random expects Scalar or Bytes")),
             },
-            "inv" if args.len() != 1 => Err(Ev::Fatal("inv expects exactly one argument".into())),
+            "inv" if args.len() != 1 => Err(Ev::fatal("inv expects exactly one argument")),
             "inv" => match self.eval_sym(env, &args[0])? {
                 Sym::Scalar(p) => {
                     let id = self.intern_sym(true, "\0inv", vec![Sym::Scalar(p)]);
                     Ok(Sym::Scalar(Poly::atom(id)))
                 }
-                _ => Err(Ev::Fatal("inv of a non-scalar".into())),
+                _ => Err(Ev::fatal("inv of a non-scalar")),
             },
             name @ ("hash" | "hash_scalar") => {
                 let Some(first) = args.first() else {
-                    return Err(Ev::Fatal("hash expects a string tag".into()));
+                    return Err(Ev::fatal("hash expects a string tag"));
                 };
                 let Sym::Str(tag) = self.eval_sym(env, first)? else {
-                    return Err(Ev::Fatal("hash expects a string tag".into()));
+                    return Err(Ev::fatal("hash expects a string tag"));
                 };
                 let mut syms = Vec::new();
                 for a in &args[1..] {
@@ -430,7 +434,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     Sym::Bytes(id)
                 })
             }
-            other => Err(Ev::Fatal(format!("unknown function `{other}`"))),
+            other => Err(Ev::fatal(format!("unknown function `{other}`"))),
         }
     }
 }

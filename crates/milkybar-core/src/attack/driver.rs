@@ -153,16 +153,13 @@ pub fn attack<R: RngCore + CryptoRng>(
     {
         let base = match simulate(proto, rng, settings.sessions, &[], None, None) {
             Ok(run) => run,
-            Err(m) => {
-                let msg = if let Some(b) = shadowed_generator_binding(proto) {
-                    format!(
-                        "binding `{}` shadows the generator `{}` ({m})",
-                        b.name.name, b.name.name
-                    )
-                } else {
-                    m
-                };
-                return Err(Diagnostic::error(msg, proto.span));
+            Err(mut err) => {
+                if let Some(b) = shadowed_generator_binding(proto) {
+                    let name = &b.name.name;
+                    err.message =
+                        format!("binding `{name}` shadows the generator `{name}` ({err})");
+                }
+                return Err(err.diagnostic(proto.span));
             }
         };
         for g in &proto.goals {
@@ -294,7 +291,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             }
         }
         let run = simulate(proto, rng, settings.sessions, &config, None, None)
-            .map_err(|m| Diagnostic::error(m, proto.span))?;
+            .map_err(|err| err.diagnostic(proto.span))?;
         menu_explored += 1;
         for (i, g) in proto.goals.iter().enumerate() {
             if results[i].is_some() {
@@ -646,7 +643,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             })
             .collect();
         let run = simulate(proto, rng, 2, &config, Some(&owner.name), None)
-            .map_err(|m| Diagnostic::error(m, proto.span))?;
+            .map_err(|err| err.diagnostic(proto.span))?;
         if !run.accepted[0].contains(&verifier.name) {
             results[i] = Some(Verdict::Unknown(format!(
                 "the honest run is not accepted by {}; nothing to extract from",
