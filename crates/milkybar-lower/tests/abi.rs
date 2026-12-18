@@ -777,11 +777,12 @@ fn gate(a: u8, b: bytes, c: [u8; 4]) -> [u8; 3] {
 #[test]
 fn lowering_rejects_missing_shape_and_internal_aggregates_with_spans() {
     let source = r#"
-fn callee(a: [[u8; 2]; 2]) -> [[u8; 2]; 2] {
+struct B { n: u64, data: bytes }
+fn callee(a: B) -> B {
     return a;
 }
 fn entry(msg: bytes) -> u64 {
-    let a: [[u8; 2]; 2] = [[1u8, 2u8], [3u8, 4u8]];
+    let a = B { n: 1u64, data: msg };
     let b = callee(a);
     return len(msg) + 0u64;
 }
@@ -799,14 +800,14 @@ fn entry(msg: bytes) -> u64 {
         &error.kind,
         LowerErrorKind::UnsupportedType {
             what: "parameter type",
-            ty: Type::Array(_, 2)
+            ty: Type::Struct(_)
         }
     )));
     assert!(errors.iter().any(|error| matches!(
         &error.kind,
         LowerErrorKind::UnsupportedType {
             what: "return type",
-            ty: Type::Array(_, 2)
+            ty: Type::Struct(_)
         }
     )));
     for error in &errors {

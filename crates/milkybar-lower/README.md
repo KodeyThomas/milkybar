@@ -6,43 +6,37 @@ crate is modified. The crate depends on both, validates the typed IR, emits
 bytecode through the VM's host-side assembler, and returns a verified artifact
 plus the metadata a harness needs.
 
-This is an intermediate R2 step, not the M5 compiler. It covers scalars, local
-scalar arrays and structs, aggregate parameters and results across internal
-calls (flat aggregates and `bytes` over the stack with value-copy semantics), `bytes`
-locals and copies, scalar and flat scalar-array constants, and the entry
-aggregate ABI with a manifest. `lib/lang/keccak.mb` `keccak_256` lowers
+This is an intermediate R2 step, not the M5 compiler. It covers scalars, flat
+aggregates (arrays and structs nested to any depth, see "Aggregates") as
+locals, constants, parameters and results with value-copy semantics, `bytes`
+locals and copies, and the entry aggregate ABI with a manifest. `lib/lang/keccak.mb` `keccak_256` lowers
 unchanged and runs through the compiled acceptance arm.
 
 ## Supported slice
 
 - Parameters and results of `u8`, `u16`, `u32`, `u64`, `u128`, `u256` or
   `bool`; a result may also be `()`.
-- Non-entry functions may take and return flat aggregates (scalar arrays
-  `[T; N]` and structs, see "Structs") and `bytes`, using the internal calling
-  convention described below. Entry
-  functions use scalars plus the manifest ABI types: `bytes` and fixed byte
-  arrays `[u8; N]` (see "Entry ABI and manifest"); `[u64; 4]` and other
-  non-byte arrays are not entry types. Struct entry parameters, structs with a
-  `bytes` field, nested arrays, and arrays whose elements are aggregates are
-  rejected.
+- Non-entry functions may take and return flat aggregates and `bytes`, using
+  the internal calling convention described below. Entry functions use scalars
+  plus the manifest ABI types: `bytes` and fixed byte arrays `[u8; N]` (see
+  "Entry ABI and manifest"); other arrays and structs are not entry types.
 - `bytes` entry parameters and results need an `EntryShape` with a declared
   word capacity; `lower_program` uses an empty shape and rejects them with
   `MissingEntryCapacity`.
 - Direct calls between functions (the front end already rejects recursion),
-  with scalar, flat scalar-array, `bytes`, or unit results, including
-  array-typed and `bytes` call arguments.
+  with scalar, aggregate, `bytes`, or unit results and arguments.
 - `let` and `let mut` scalar locals with block scoping and shadowing,
   assignment to a local, `return`, `assert`, `if`/`else`, nested blocks, and
   bounded `for i in a..b` loops (bounds evaluated once, counter immutable).
-- Fixed-size arrays whose elements are scalars (`[u8; 4]`, `[u64; 25]`,
-  `[u256; 2]`, `[bool; 3]`, ...) as locals, parameters, results, call
-  arguments and temporaries:
+- Fixed-size arrays (`[u8; 4]`, `[u64; 25]`, `[[u8; 2]; 2]`, `[Point; 3]`,
+  ...) as locals, parameters, results, call arguments and temporaries:
   - array literals `[e₁, ..., eₙ]`, evaluated left to right;
   - repeats `[e; N]`, with `e` evaluated once and copied `N` times,
     including `N = 0`;
   - whole-array initialization (`let b = a`) and assignment (`b = a`) with
     value semantics;
-  - indexed reads `a[i]` and writes `a[i] = e`;
+  - indexed reads `a[i]`, `a[i][j]`, `ps[i].x` and writes through any place
+    (`a[i][j] = e`, `ps[i].x = e`, `s.f[i] = e`);
   - `len(a)` and `len([...])`;
   - traversal by bounded `for` loops, including nested and callee-local
     arrays.
@@ -54,16 +48,14 @@ unchanged and runs through the compiled acceptance arm.
   spans.
 - Integer `+ - * / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`.
-- Scalar `const`/`table` values and flat scalar-array constants (`[u64; 24]`,
-  `[u32; 25]`, ...) folded by the front end. A constant array seen as a value
-  is materialized on read, so assigning it to a mutable local does not alias
-  the constant.
+- Scalar and aggregate `const`/`table` values (`[u64; 24]`, a struct
+  generator point, `[[u8; 2]; 2]`, ...) folded by the front end. An aggregate
+  constant seen as a value is materialized on read, so assigning it to a
+  mutable local does not alias the constant.
 
 Everything else is rejected with a span before any bytecode is emitted:
-structs with a `bytes` field, nested arrays and arrays of aggregates, `bytes`
-slices, concatenation, equality and indexed writes, struct and nested aggregate
-constants, `len` of unsupported types, and
-unit-valued expressions other than a unit-returning call used as a discarded
+aggregates containing `bytes`, `bytes` slices, concatenation, equality and
+indexed writes, `len` of unsupported types, and unit-valued expressions other than a unit-returning call used as a discarded
 statement or as the value of a unit function's `return`.
 The rule is width-typed: every narrower integer result is masked with `PUSH` +
 `AND`; `u256` is not. Division by zero is left to the VM's total `DIV`/`MOD`
@@ -76,8 +68,9 @@ either.
 
 ## Array layout and bounds
 
-An array local reserves `N` consecutive 32-byte words in its frame; each
-scalar element occupies one word. An array-valued expression leaves its base
+An array local reserves `N` element layouts of consecutive 32-byte words in
+its frame; a scalar element occupies one word, an aggregate element its own
+flat layout. An array-valued expression leaves its base
 byte address on the stack, but that address never crosses a call boundary,
 a return, or a whole-array copy: those paths copy the words, so no reference
 aliases a source array. Temporaries for literals and repeats are separate
@@ -104,17 +97,19 @@ value longer than `K` words cannot arise from the supported operations, and
 the defensive overflow path is a sticky `TRAP TRAP_ENTRY_BYTES_OVERFLOW`
 (reason `3`).
 
-## Structs
+## Aggregates
 
-A struct whose fields are scalars, scalar arrays or such structs has a flat
-layout: the concatenation of its fields' words in declaration order, so
-`struct Key { ok: bool, b: [u8; 32] }` is 33 words. Like an array, a struct
-value is carried as the byte address of its words and copied on every
-initialization, assignment, call and return. Supported: literals (fields
-evaluated in source order into their declared slots), field reads through any
-base (`f().p.x`), field and indexed writes through field chains
-(`s.p.x = e`, `s.k.b[i] = e`), whole-struct copies, struct parameters and
-results across internal calls, and `==`/`!=` on structs and scalar arrays,
+Arrays and structs built from scalars, arrays and structs have a flat layout:
+a scalar is one word, `[T; N]` is `N` layouts of `T`, and a struct is its
+fields' layouts concatenated in declaration order, so `struct Key { ok: bool,
+b: [u8; 32] }` is 33 words and `[[u8; 2]; 3]` is 6. An aggregate value is
+carried as the byte address of its words and copied on every initialization,
+assignment, call and return; indexing scales by the element's word count.
+Supported: struct literals (fields evaluated in source order into their
+declared slots), field reads and indexing through any base (`f().p.x`,
+`t[i].x`), writes through any place (`s.p.x = e`, `a[i][j] = e`), whole-value
+copies, aggregate parameters and results across internal calls, aggregate
+constants written word by word on read, and `==`/`!=` on aggregates,
 which compare word by word (every scalar word is stored masked, so equal values
 have equal words). An assignment evaluates the value, then the place's index
 expressions from the outermost in, and bounds-checks innermost first, matching
@@ -269,16 +264,14 @@ interpreter remains the semantic oracle, not a gas oracle.
 
 ## Remaining R2 lowering steps
 
-1. Structs and nested aggregates, including aggregate constants beyond flat
-   scalar arrays.
-2. `bytes` slices, concatenation, equality and mutation (`b[i] = e`).
-3. Expression-granular source maps beyond the recorded trap sites.
-4. A compiled cost model and profile selection policy once compiled and
+1. `bytes` slices, concatenation, equality and mutation (`b[i] = e`).
+2. Expression-granular source maps beyond the recorded trap sites.
+3. A compiled cost model and profile selection policy once compiled and
    interpreted gas need to be reported side by side. `lib/lang/keccak.mb`
    lowers and runs, and the compiled acceptance arm records gas under the VM
    default profile, but those units are kept separate from interpreter fuel and
    no performance claim is made.
-5. The rest of R2: one game with a replayable `ATTACK` certificate and one
+4. The rest of R2: one game with a replayable `ATTACK` certificate and one
    model-relative protocol check. None of that is in this slice, and the
    Keccak path and ISA freeze remain owner decisions.
 

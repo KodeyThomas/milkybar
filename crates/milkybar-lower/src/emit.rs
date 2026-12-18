@@ -26,7 +26,7 @@ use crate::{
     Lowered, LoweredFunction, RejectTag, SourcePos, TRAP_ENTRY_BYTES_OVERFLOW,
     TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN,
 };
-use crate::{aggregate_words, field_layout, is_scalar, scalar_array_words};
+use crate::{aggregate_words, field_layout, is_scalar};
 
 /// The opcode module names only the endpoints of the `DUP` and `SWAP` ranges.
 const DUP2: u8 = opcode::DUP1 + 1;
@@ -1229,37 +1229,16 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::UnknownConstant(name.clone()),
                     });
                 };
-                match (&def.value, ty) {
-                    (ir::ConstValue::Int(value, _), Type::U(bits)) => {
-                        self.push_u256(VmU256(value.truncate(bits.width()).limbs));
-                        Ok(())
-                    }
-                    (ir::ConstValue::Bool(value), Type::Bool) => {
-                        self.push_u64(u64::from(*value));
-                        Ok(())
-                    }
-                    (ir::ConstValue::Array(items), Type::Array(elem, len)) if is_scalar(elem) => {
-                        if items.len() as u64 != *len {
-                            return Err(LowerError {
-                                span: *span,
-                                kind: LowerErrorKind::Internal("constant array length mismatch"),
-                            });
-                        }
-                        let base = self.alloc_words(*len, *span)?;
-                        for (i, item) in items.iter().enumerate() {
-                            self.push_const_scalar(item, elem, *span)?;
-                            self.push_u64(self.byte_offset(base + i as u64));
-                            self.op(opcode::MSTORE);
-                        }
+                // A constant aggregate is materialized on read, so a mutable
+                // copy never aliases the constant.
+                match self.words(ty) {
+                    None => self.push_const_scalar(&def.value, ty, *span),
+                    Some(words) => {
+                        let base = self.alloc_words(words, *span)?;
+                        self.store_const(&def.value, ty, base, *span)?;
                         self.push_u64(self.byte_offset(base));
                         Ok(())
                     }
-                    _ => Err(LowerError {
-                        span: *span,
-                        kind: LowerErrorKind::Internal(
-                            "constant value does not match its resolved type",
-                        ),
-                    }),
                 }
             }
             Expr::Unary {
@@ -1333,20 +1312,16 @@ impl<'a> FuncEmitter<'a> {
                 span,
             } => {
                 let base_ty = ir::expr_type(base);
-                if let Some(len) = scalar_array_words(&base_ty) {
-                    if !is_scalar(ty) {
-                        return Err(LowerError {
-                            span: *span,
-                            kind: LowerErrorKind::Internal("index result is not a scalar"),
-                        });
-                    }
+                if let Type::Array(elem, len) = &base_ty {
                     self.eval_expr(base)?;
                     self.eval_expr(index)?;
-                    self.bounds_check_read(len, *span);
-                    self.push_u64(32);
+                    self.bounds_check_read(*len, *span);
+                    self.push_u64(32 * self.stride(elem));
                     self.op(opcode::MUL);
                     self.op(opcode::ADD);
-                    self.op(opcode::MLOAD);
+                    if is_scalar(ty) {
+                        self.op(opcode::MLOAD);
+                    }
                     Ok(())
                 } else if base_ty == Type::Bytes {
                     if !is_scalar(ty) {
@@ -1369,7 +1344,7 @@ impl<'a> FuncEmitter<'a> {
             }
             Expr::Len { target, span } => {
                 let target_ty = ir::expr_type(target);
-                if let Some(len) = scalar_array_words(&target_ty) {
+                if let Type::Array(_, len) = target_ty {
                     self.eval_expr(target)?;
                     self.op(opcode::POP);
                     self.push_u64(len);
@@ -1394,12 +1369,8 @@ impl<'a> FuncEmitter<'a> {
                     let Some((offset, ty)) = field_layout(structs, *id, *field) else {
                         return Err(unsupported(*span, "struct literal"));
                     };
-                    let words = aggregate_words(ty, structs);
                     self.eval_expr(value)?;
-                    match words {
-                        Some(words) => self.copy_words(base + offset, words),
-                        None => self.store_slot(base + offset),
-                    }
+                    self.store_value(base + offset, ty);
                 }
                 self.push_u64(self.byte_offset(base));
                 Ok(())
@@ -1410,20 +1381,17 @@ impl<'a> FuncEmitter<'a> {
                 len,
                 span,
             } => {
-                if !is_scalar(elem_ty) {
-                    return Err(unsupported(*span, "array element type"));
-                }
                 if elements.len() as u64 != *len {
                     return Err(LowerError {
                         span: *span,
                         kind: LowerErrorKind::Internal("array literal length mismatch"),
                     });
                 }
-                let base = self.alloc_words(*len, *span)?;
+                let stride = self.stride(elem_ty);
+                let base = self.alloc_words(len * stride, *span)?;
                 for (i, element) in elements.iter().enumerate() {
                     self.eval_expr(element)?;
-                    self.push_u64(self.byte_offset(base + i as u64));
-                    self.op(opcode::MSTORE);
+                    self.store_value(base + i as u64 * stride, elem_ty);
                 }
                 self.push_u64(self.byte_offset(base));
                 Ok(())
@@ -1434,53 +1402,46 @@ impl<'a> FuncEmitter<'a> {
                 elem_ty,
                 span,
             } => {
-                if !is_scalar(elem_ty) {
-                    return Err(unsupported(*span, "array element type"));
-                }
-                let base = self.alloc_words(*count, *span)?;
+                let stride = self.stride(elem_ty);
+                let base = self.alloc_words(count * stride, *span)?;
                 self.eval_expr(element)?;
                 if *count == 0 {
                     self.op(opcode::POP);
-                    self.push_u64(self.byte_offset(base));
-                    return Ok(());
+                } else {
+                    self.store_value(base, elem_ty);
                 }
-                self.push_u64(self.byte_offset(base));
-                self.op(opcode::MSTORE);
-                if *count == 1 {
+                if *count > 1 {
+                    // `[e; N]` evaluates `e` once; copy element 0 into 1..N with a
+                    // runtime loop so the emitted code does not grow with N.
+                    let counter = self.alloc_words(1, *span)?;
+                    self.push_u64(1);
+                    self.store_slot(counter);
+                    let head = self.fresh();
+                    let done = self.fresh();
+                    self.label(&head);
+                    // Exit when `counter >= count`.
+                    self.load_slot(counter);
+                    self.push_u64(*count);
+                    self.op(opcode::SWAP1);
+                    self.op(opcode::LT);
+                    self.op(opcode::ISZERO);
+                    self.jumpi(&done);
+                    self.push_u64(32 * stride);
                     self.push_u64(self.byte_offset(base));
-                    return Ok(());
+                    self.load_slot(counter);
+                    self.push_u64(32 * stride);
+                    self.op(opcode::MUL);
+                    self.push_u64(self.byte_offset(base));
+                    self.op(opcode::ADD);
+                    self.record(*span);
+                    self.op(opcode::MCOPY);
+                    self.load_slot(counter);
+                    self.push_u64(1);
+                    self.op(opcode::ADD);
+                    self.store_slot(counter);
+                    self.jump(&head);
+                    self.label(&done);
                 }
-                // `[e; N]` evaluates `e` once and copies the value N times.
-                // Word 0 already holds it; fill 1..N with a runtime loop so
-                // the emitted code does not grow with N.
-                let counter = self.alloc_words(1, *span)?;
-                self.push_u64(1);
-                self.store_slot(counter);
-                let head = self.fresh();
-                let done = self.fresh();
-                self.label(&head);
-                // Exit when `counter >= count`.
-                self.load_slot(counter);
-                self.push_u64(*count);
-                self.op(opcode::SWAP1);
-                self.op(opcode::LT);
-                self.op(opcode::ISZERO);
-                self.jumpi(&done);
-                self.push_u64(self.byte_offset(base));
-                self.op(opcode::MLOAD);
-                self.load_slot(counter);
-                self.push_u64(32);
-                self.op(opcode::MUL);
-                self.push_u64(self.byte_offset(base));
-                self.op(opcode::ADD);
-                self.record(*span);
-                self.op(opcode::MSTORE);
-                self.load_slot(counter);
-                self.push_u64(1);
-                self.op(opcode::ADD);
-                self.store_slot(counter);
-                self.jump(&head);
-                self.label(&done);
                 self.push_u64(self.byte_offset(base));
                 Ok(())
             }
@@ -1881,6 +1842,52 @@ impl<'a> FuncEmitter<'a> {
         aggregate_words(ty, &self.program().structs)
     }
 
+    /// Words of one array element of type `ty`.
+    fn stride(&self, ty: &Type) -> u64 {
+        self.words(ty).unwrap_or(1)
+    }
+
+    /// Stores the value on top of the stack, a scalar or an aggregate's
+    /// address, into the slot at word `dst`.
+    fn store_value(&mut self, dst: u64, ty: &Type) {
+        match self.words(ty) {
+            Some(words) => self.copy_words(dst, words),
+            None => self.store_slot(dst),
+        }
+    }
+
+    /// Writes a folded constant of flat-layout type `ty` into the slot at word `dst`.
+    fn store_const(
+        &mut self,
+        value: &ir::ConstValue,
+        ty: &Type,
+        dst: u64,
+        span: Span,
+    ) -> Result<(), LowerError> {
+        match (value, ty) {
+            (ir::ConstValue::Array(items), Type::Array(elem, _)) => {
+                let stride = self.stride(elem);
+                for (i, item) in items.iter().enumerate() {
+                    self.store_const(item, elem, dst + i as u64 * stride, span)?;
+                }
+            }
+            (ir::ConstValue::Struct(items), Type::Struct(id)) => {
+                for (field, item) in items.iter().enumerate() {
+                    let Some((offset, ty)) = field_layout(&self.program().structs, *id, field)
+                    else {
+                        return Err(unsupported(span, "constant struct"));
+                    };
+                    self.store_const(item, ty, dst + offset, span)?;
+                }
+            }
+            _ => {
+                self.push_const_scalar(value, ty, span)?;
+                self.store_slot(dst);
+            }
+        }
+        Ok(())
+    }
+
     /// Adds field `field`'s byte offset to the struct address on top of the
     /// stack and returns the field's type.
     fn field_offset(
@@ -1937,7 +1944,7 @@ impl<'a> FuncEmitter<'a> {
                 };
                 self.op(opcode::SWAP1);
                 self.bounds_check_write(len, index.span());
-                self.push_u64(32);
+                self.push_u64(32 * self.stride(&elem));
                 self.op(opcode::MUL);
                 self.op(opcode::ADD);
                 Ok(*elem)

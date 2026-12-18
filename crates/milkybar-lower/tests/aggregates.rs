@@ -1,0 +1,177 @@
+//! Differential checks for structs and nested aggregates: every `test` block
+//! runs on the interpreter (the semantic oracle) and as a lowered driver on the
+//! VM, and the outcome classes, rejection sites and trap sites must agree. Gas
+//! and memory are not compared.
+
+use milkybar_lang::{InterpOptions, compile};
+use milkybar_lower::{CompiledTestOutcome as Out, run_tests_differential};
+use milkybar_vm::Profile;
+
+const STRUCTS: &str = r#"
+struct Point { x: u256, y: u256 }
+struct Key { ok: bool, b: [u8; 4] }
+struct Pair { p: Point, k: Key, n: u64 }
+
+fn point(x: u256, y: u256) -> Point { return Point { y: y, x: x }; }
+fn swap(p: Point) -> Point { return Point { x: p.y, y: p.x }; }
+fn bad() -> Key { return Key { ok: false, b: [0u8; 4] }; }
+fn sum(k: Key) -> u64 {
+    let mut s = 0u64;
+    for i in 0..4u64 { s = s + (k.b[i] as u64); }
+    return s;
+}
+fn mutate(p: Pair) -> u64 {
+    let mut q = p;
+    q.p.x = 99u256;
+    q.k.b[3] = 7u8;
+    return q.n;
+}
+fn reject(v: u64) -> u64 { assert(false); return v; }
+
+test "literal and field reads" {
+    let p = point(1u256, 2u256);
+    assert(p.x == 1u256 && p.y == 2u256);
+    assert(swap(p).x == 2u256);
+    assert(point(5u256, 6u256).y == 6u256);
+}
+
+test "nested fields and array fields" {
+    let pair = Pair { n: 3u64, p: point(4u256, 5u256), k: Key { ok: true, b: [1u8, 2u8, 3u8, 4u8] } };
+    assert(pair.p.y == 5u256);
+    assert(pair.k.b[2] == 3u8 && len(pair.k.b) == 4u64);
+    assert(sum(pair.k) == 10u64);
+    assert(!bad().ok && bad().b[1] == 0u8);
+}
+
+test "field writes have value semantics" {
+    let mut pair = Pair { p: point(1u256, 2u256), k: bad(), n: 8u64 };
+    let copy = pair;
+    pair.p.x = 10u256;
+    pair.k.b[1] = 9u8;
+    pair.k.ok = true;
+    assert(copy.p.x == 1u256 && copy.k.b[1] == 0u8 && !copy.k.ok);
+    assert(pair.p.x == 10u256 && pair.k.b[1] == 9u8 && pair.k.ok);
+    assert(mutate(pair) == 8u64 && pair.p.x == 10u256 && pair.k.b[3] == 0u8);
+    pair.p = swap(pair.p);
+    assert(pair.p.x == 2u256 && pair.p.y == 10u256);
+    pair.k = copy.k;
+    assert(pair.k.b[1] == 0u8);
+}
+
+test "struct and array equality" {
+    let a = point(1u256, 2u256);
+    let b = swap(swap(a));
+    assert(a == b);
+    assert(a != swap(a));
+    assert(bad() == Key { ok: false, b: [0u8; 4] });
+    assert(bad().b != [0u8, 0u8, 1u8, 0u8]);
+}
+
+test "literal fields evaluate in source order" {
+    let p = Point { y: reject(1u64) as u256, x: reject(2u64) as u256 };
+    assert(p.x == 0u256);
+}
+
+test "an out-of-bounds field write traps" {
+    let mut k = bad();
+    let i = 4u64;
+    k.b[i] = 1u8;
+}
+"#;
+
+const NESTED: &str = r#"
+struct P { x: u64, inf: bool }
+struct Curve { g: P, pts: [P; 3], rows: [[u8; 2]; 2] }
+
+const G: P = P { x: 7u64, inf: false };
+const TABLE: [P; 3] = [P { x: 1u64, inf: false }, P { x: 2u64, inf: false }, P { x: 0u64, inf: true }];
+const GRID: [[u8; 2]; 2] = [[1u8, 2u8], [3u8, 4u8]];
+
+fn grid() -> [[u8; 2]; 2] { return [[5u8, 6u8], [7u8, 8u8]]; }
+fn total(t: [P; 3]) -> u64 {
+    let mut s = 0u64;
+    for i in 0..3u64 { if !t[i].inf { s = s + t[i].x; } }
+    return s;
+}
+fn curve() -> Curve { return Curve { g: G, pts: TABLE, rows: GRID }; }
+fn reject(v: u64) -> u64 { assert(false); return v; }
+
+test "nested arrays" {
+    let mut a = grid();
+    assert(a[1][0] == 7u8 && len(a) == 2u64 && len(a[0]) == 2u64);
+    let row = a[1];
+    a[1][1] = 9u8;
+    assert(row[1] == 8u8 && a[1][1] == 9u8);
+    a[0] = row;
+    assert(a[0][0] == 7u8 && a == [[7u8, 8u8], [7u8, 9u8]]);
+}
+
+test "arrays of structs and repeats" {
+    let mut ps = [P { x: 3u64, inf: false }; 3];
+    ps[1].x = 4u64;
+    ps[2] = P { x: 0u64, inf: true };
+    assert(total(ps) == 7u64 && ps[0].x == 3u64);
+    let mut rows = [[0u64; 2]; 3];
+    rows[2][1] = 5u64;
+    assert(rows[2][1] == 5u64 && rows[0][1] == 0u64);
+}
+
+test "aggregate constants are copied on read" {
+    let mut t = TABLE;
+    t[0].x = 100u64;
+    assert(TABLE[0].x == 1u64 && t[0].x == 100u64);
+    assert(G.x == 7u64 && GRID[1][1] == 4u8 && total(TABLE) == 3u64);
+    let mut c = curve();
+    c.pts[2].inf = false;
+    c.rows[0][1] = 0u8;
+    assert(total(c.pts) == 3u64 && c.rows[0] == [1u8, 0u8] && curve().rows == GRID);
+}
+
+test "nested writes evaluate the outer index first" {
+    let mut a = GRID;
+    a[reject(0u64)][reject(1u64)] = 1u8;
+}
+
+test "nested writes check the inner index first" {
+    let mut a = GRID;
+    let i = 2u64;
+    let j = 5u64;
+    a[i][j] = 1u8;
+}
+"#;
+
+/// Runs every `test` block of `source` both ways and returns the compiled outcomes.
+fn differential(source: &str) -> Vec<Out> {
+    let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
+    let report = run_tests_differential(
+        &program,
+        &Profile::default_profile(),
+        &InterpOptions::default(),
+    );
+    for run in &report.tests {
+        assert!(run.agreed(), "{}: {:?}", run.name, run.verdict);
+    }
+    report.tests.into_iter().map(|run| run.compiled).collect()
+}
+
+#[test]
+fn structs_agree_with_the_interpreter() {
+    let out = differential(STRUCTS);
+    assert_eq!(out.len(), 6);
+    assert!(out[..4].iter().all(Out::is_return), "{out:?}");
+    assert!(
+        matches!(out[4], Out::Reject { .. }) && matches!(out[5], Out::Trap { .. }),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn nested_aggregates_agree_with_the_interpreter() {
+    let out = differential(NESTED);
+    assert_eq!(out.len(), 5);
+    assert!(out[..3].iter().all(Out::is_return), "{out:?}");
+    assert!(
+        matches!(out[3], Out::Reject { .. }) && matches!(out[4], Out::Trap { .. }),
+        "{out:?}"
+    );
+}
