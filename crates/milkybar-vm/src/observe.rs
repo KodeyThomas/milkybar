@@ -35,6 +35,15 @@ pub enum Event {
     Ret,
     /// Gas charged beyond the static cost: memory expansion, copy or `EXP` bytes.
     DynamicGas { pc: u32, amount: u64 },
+    /// A `vm-isa-2` precompile ran, charged `gas` statically. `digest` is 0
+    /// for a constant-time op.
+    Precompile {
+        pc: u32,
+        op: u8,
+        mode: u8,
+        gas: u64,
+        digest: u64,
+    },
 }
 
 impl Event {
@@ -67,6 +76,13 @@ impl Event {
             Event::Call { target } => put(4, &[target as u64]),
             Event::Ret => put(5, &[]),
             Event::DynamicGas { pc, amount } => put(6, &[pc.into(), amount]),
+            Event::Precompile {
+                pc,
+                op,
+                mode,
+                gas,
+                digest,
+            } => put(7, &[pc.into(), op.into(), mode.into(), gas, digest]),
         }
     }
 }

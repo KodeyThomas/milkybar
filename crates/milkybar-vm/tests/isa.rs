@@ -1,10 +1,11 @@
 //! ISA versioning: `vm-isa-1` pairs with schedule 1 and `vm-isa-2` with schedule 2, which
-//! adds the `XOP` prefix (no precompile assigned yet) and reprices `MULMOD`.
+//! adds the `XOP` precompile prefix and reprices `MULMOD`.
 
 mod support;
 
 use milkybar_vm::gas::{G_MID, G_MULMOD_V2};
 use milkybar_vm::opcode::*;
+use milkybar_vm::precompile::{F_ADD, F_MUL};
 use milkybar_vm::{HostError, Outcome, Profile, RejectReason, verify};
 use support::{execute, return_top, single};
 
@@ -107,19 +108,27 @@ fn schedule_2_reprices_only_mulmod_and_runs_under_its_own_profile() {
 }
 
 #[test]
-fn xop_is_invalid_in_v1_and_names_no_precompile_in_v2() {
-    let code = [XOP, 0x04, 0x00, STOP];
-    let v1 = verify(&raw(&code, 0), &profile(1), None).unwrap_err();
+fn xop_is_invalid_in_v1_and_checks_op_and_mode_in_v2() {
+    let v1 = verify(&raw(&[XOP, F_MUL, 0, STOP], 0), &profile(1), None).unwrap_err();
     assert_eq!(v1, RejectReason::InvalidOpcode { pc: 0, op: XOP });
-    let v2 = verify(&declare(raw(&code, 0), 2, 2), &profile(2), None).unwrap_err();
-    assert_eq!(
-        v2,
-        RejectReason::InvalidPrecompile {
-            pc: 0,
-            op: 0x04,
-            mode: 0
-        }
-    );
+    // Unassigned ops; widths 384, 512 and reserved; curve shapes; reserved bits.
+    for (op, mode) in [(0, 0), (0x09, 0), (0x7F, 0), (F_MUL, 1), (F_MUL, 2)]
+        .into_iter()
+        .chain([
+            (F_MUL, 3),
+            (F_ADD, 4),
+            (F_ADD, 8),
+            (F_ADD, 0x10),
+            (F_ADD, 0x80),
+        ])
+    {
+        let code = [XOP, op, mode, STOP];
+        let v2 = verify(&declare(raw(&code, 0), 2, 2), &profile(2), None);
+        assert_eq!(
+            v2.unwrap_err(),
+            RejectReason::InvalidPrecompile { pc: 0, op, mode }
+        );
+    }
     let short = verify(
         &declare(raw(&[STOP, XOP, 0x04], 0), 2, 2),
         &profile(2),

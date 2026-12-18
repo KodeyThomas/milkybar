@@ -7,6 +7,7 @@ use crate::gas::{self, memexp};
 use crate::observe::{Event, NoObserver, Observer};
 use crate::opcode::{self, Isa};
 use crate::outcome::{Outcome, TrapKind};
+use crate::precompile;
 use crate::profile::{AdmissionError, FRAME_OVERHEAD_BYTES, Profile, ProfileError};
 use crate::u256::U256;
 use crate::verifier::{FuncMeta, VerifiedArtifact};
@@ -290,6 +291,16 @@ impl<O: Observer> Machine<'_, O> {
         if pc as usize + info.len > self.code.len() {
             trap_at!(self, TrapKind::InvalidOpcode, pc);
         }
+        let info = match op {
+            opcode::XOP => {
+                let at = pc as usize;
+                match precompile::info(self.code[at + 1], self.code[at + 2]) {
+                    Some(info) => info,
+                    None => trap_at!(self, TrapKind::InvalidOpcode, pc),
+                }
+            }
+            _ => info,
+        };
         // Defensive: verified code never underflows.
         if let Some((needed, _)) = info.stack
             && self.height() < needed
@@ -708,8 +719,48 @@ impl<O: Observer> Machine<'_, O> {
                     self.set_pc(pc + 1);
                 }
             }
+            opcode::XOP => self.precompile(pc, info.gas)?,
             _ => trap_at!(self, TrapKind::InvalidOpcode, pc),
         }
+        Ok(())
+    }
+
+    /// `XOP op mode`: pops `dst` and the input offsets, expands memory over
+    /// every operand as `MCOPY` does, then reads the inputs and writes the
+    /// result and status. The op's static `gas` is already charged.
+    fn precompile(&mut self, pc: u32, gas: u64) -> Result<(), Outcome> {
+        let (op, mode) = (self.code[pc as usize + 1], self.code[pc as usize + 2]);
+        let n = precompile::inputs(op, mode).expect("verified precompile");
+        let dst = self.pop();
+        let mut offsets = [U256::ZERO; precompile::MAX_INPUTS];
+        offsets[..n].iter_mut().for_each(|o| *o = self.pop());
+        let mut end = self.end_offset(dst, 32, pc)?;
+        for &offset in &offsets[..n] {
+            end = end.max(self.end_offset(offset, 32, pc)?);
+        }
+        let fi = self.top();
+        let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
+        self.charge_dynamic(pc, mem_gas)?;
+        self.commit_mem(fi, new_size);
+        self.obs.event(Event::Precompile {
+            pc,
+            op,
+            mode,
+            gas,
+            digest: 0,
+        });
+        let words = offsets.map(|o| o.as_u64().unwrap() as usize);
+        let mut inputs = [U256::ZERO; precompile::MAX_INPUTS];
+        for (word, &off) in inputs.iter_mut().zip(&words).take(n) {
+            self.mem_read(off, 32);
+            *word = self.read_word(off);
+        }
+        let (result, ok) = precompile::run(op, &inputs[..n]);
+        let d = dst.as_u64().unwrap() as usize;
+        self.mem_write(d, 32);
+        self.write_word(d, result);
+        self.push(U256::from_u64(ok.into()));
+        self.set_pc(pc + 3);
         Ok(())
     }
 

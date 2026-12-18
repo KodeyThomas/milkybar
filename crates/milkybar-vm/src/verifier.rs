@@ -2,6 +2,7 @@
 //! executable artifact.
 
 use crate::opcode::{self, Isa, is_terminal};
+use crate::precompile;
 use crate::profile::{MAX_ARTIFACT_BYTES, MAX_CODE_BYTES, MAX_FUNC_COUNT, Profile};
 
 pub const MAGIC: [u8; 4] = *b"MBVM";
@@ -384,7 +385,7 @@ pub fn verify(
         if pc + len > code_len {
             return Err(RejectReason::TruncatedInstruction { pc: pc as u32 });
         }
-        if op == opcode::XOP {
+        if op == opcode::XOP && precompile::info(code[pc + 1], code[pc + 2]).is_none() {
             return Err(RejectReason::InvalidPrecompile {
                 pc: pc as u32,
                 op: code[pc + 1],
@@ -521,8 +522,11 @@ pub fn verify(
                 }
                 0
             } else {
-                let (needed, pushes) = isa
-                    .info(op)
+                let info = match op {
+                    opcode::XOP => precompile::info(code[pc + 1], code[pc + 2]),
+                    _ => isa.info(op),
+                };
+                let (needed, pushes) = info
                     .and_then(|i| i.stack)
                     .ok_or(RejectReason::InvalidOpcode { pc: pc as u32, op })?;
                 if h < needed {

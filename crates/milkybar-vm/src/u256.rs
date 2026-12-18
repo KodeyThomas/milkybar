@@ -154,6 +154,13 @@ impl U256 {
     }
 
     /// `self^exp mod 2^256`, `0^0 = 1`.
+    /// `2^512 mod m` for a public `m > 1`; variable time in `m`.
+    pub(crate) fn pow2_512_mod(m: U256) -> U256 {
+        let (_, r) = divrem(&[u64::MAX; 8], &m.0);
+        let r = U256([r[0], r[1], r[2], r[3]]).wrapping_add(U256::ONE);
+        if r == m { U256::ZERO } else { r }
+    }
+
     pub fn wrapping_pow(self, exp: U256) -> U256 {
         let mut result = U256::ONE;
         let mut base = self;

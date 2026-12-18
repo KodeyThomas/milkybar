@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use crate::opcode::{self, PUSH0, PUSH1};
+use crate::opcode::{self, Isa, PUSH0, PUSH1};
 use crate::profile::Profile;
 use crate::u256::U256;
 use crate::verifier::{RejectReason, VerifiedArtifact, verify};
@@ -15,6 +15,7 @@ enum Item {
     Jump(u8, String),
     Call(u32),
     Trap(u8),
+    Xop(u8, u8),
     Label(String),
 }
 
@@ -26,6 +27,7 @@ impl Item {
             Item::Push(b) => 1 + b.len() as u32,
             Item::Jump(..) | Item::Call(_) => 5,
             Item::Trap(_) => 2,
+            Item::Xop(..) => 3,
         }
     }
 }
@@ -110,18 +112,39 @@ impl FuncAsm {
     pub fn trap(&mut self, reason: u8) -> &mut Self {
         self.add(Item::Trap(reason))
     }
+
+    /// `XOP op mode`, valid only in a `vm-isa-2` program.
+    pub fn xop(&mut self, op: u8, mode: u8) -> &mut Self {
+        self.add(Item::Xop(op, mode))
+    }
 }
 
 /// A multi-function program. Functions are laid out in declaration order, so
 /// `entry_pc` is strictly increasing and function 0 starts at 0.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Program {
     funcs: Vec<FuncAsm>,
+    isa: Isa,
+}
+
+impl Default for Program {
+    fn default() -> Program {
+        Program::new()
+    }
 }
 
 impl Program {
+    /// A `vm-isa-1` program.
     pub fn new() -> Program {
-        Program { funcs: Vec::new() }
+        Program::with_isa(Isa::V1)
+    }
+
+    /// A program declaring `isa` and its gas schedule.
+    pub fn with_isa(isa: Isa) -> Program {
+        Program {
+            funcs: Vec::new(),
+            isa,
+        }
     }
 
     pub fn func(&mut self, nargs: u16, nrets: u16) -> &mut FuncAsm {
@@ -182,6 +205,7 @@ impl Program {
                         code.push(opcode::TRAP);
                         code.push(*reason);
                     }
+                    Item::Xop(op, mode) => code.extend_from_slice(&[opcode::XOP, *op, *mode]),
                 }
             }
         }
@@ -189,9 +213,9 @@ impl Program {
 
         let mut out = Vec::with_capacity(24 + 16 * self.funcs.len() + code.len());
         out.extend_from_slice(&crate::verifier::MAGIC);
-        out.extend_from_slice(&crate::verifier::ISA_VERSION.to_be_bytes());
+        out.extend_from_slice(&self.isa.version().to_be_bytes());
         out.extend_from_slice(&0u16.to_be_bytes());
-        out.extend_from_slice(&crate::gas::GAS_SCHEDULE_ID.to_be_bytes());
+        out.extend_from_slice(&self.isa.gas_schedule_id().to_be_bytes());
         out.extend_from_slice(&code_len.to_be_bytes());
         out.extend_from_slice(&(self.funcs.len() as u32).to_be_bytes());
         out.extend_from_slice(&0u32.to_be_bytes());
