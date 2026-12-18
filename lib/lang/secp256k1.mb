@@ -448,6 +448,72 @@ fn ppdbl(a: PPoint) -> PPoint {
     return PPoint { x: fe_add(x6, x6), y: fe_add(x3, fe_mul(t3, y3)), z: fe_mul(t1, z8) };
 }
 
+// Width-5 NAF of k: 257 digits, least significant first, each in {0, +-1, +-3, ..., +-15}
+// and stored + 16 (16 is zero). At most one digit in any 5 consecutive is nonzero. Branches
+// on k: public scalars only.
+fn wnaf5(k: u256) -> [u64; 257] {
+    let mut out: [u64; 257] = [16u64; 257];
+    let mut d = k;
+    let mut carry: u256 = 0u256;
+    for i in 0..257u64 {
+        if (d & 1u256) == 1u256 {
+            let z = d & 31u256;
+            if z >= 16u256 {
+                // Digit z - 32: add 32 - z, which may carry into bit 256.
+                let s = d + (32u256 - z);
+                if s < d {
+                    carry = 1u256;
+                }
+                d = s;
+                out[i] = (z - 16u256) as u64;
+            } else {
+                d = d - z;
+                out[i] = (z + 16u256) as u64;
+            }
+        }
+        d = (d >> 1u64) | (carry << 255u64);
+        carry = 0u256;
+    }
+    return out;
+}
+
+// k * p by width-5 wNAF over the odd multiples p, 3p, ..., 15p (complete projective formulas):
+// about 256 doublings and 43 additions. Branches on k, so only for public scalars
+// (verification). Same point as `pmul`. The generator takes the cheaper `pmul_base`.
+fn pmul_vartime(k: u256, p: Point) -> Point {
+    if p.inf {
+        return INF;
+    }
+    if p.x == GX && p.y == GY {
+        return pmul_base(k);
+    }
+    let naf = wnaf5(k);
+    let q = PPoint { x: p.x, y: p.y, z: 1u256 };
+    let q2 = ppdbl(q);
+    let mut odd: [PPoint; 8] = [q; 8];
+    for j in 1..8u64 {
+        odd[j] = ppadd(odd[j - 1u64], q2);
+    }
+    let mut r = pinf();
+    let mut started = false;
+    for n in 0..257u64 {
+        if started {
+            r = ppdbl(r);
+        }
+        let dg = naf[256u64 - n];
+        if dg > 16u64 {
+            r = ppadd(r, odd[(dg - 17u64) / 2u64]);
+            started = true;
+        }
+        if dg < 16u64 {
+            let e = odd[(15u64 - dg) / 2u64];
+            r = ppadd(r, PPoint { x: e.x, y: fe_sub(0u256, e.y), z: e.z });
+            started = true;
+        }
+    }
+    return pto_affine(r);
+}
+
 // Affine form; infinity has Z = 0, whose "inverse" powmod returns as 0: x = y = 0, as in INF.
 fn pto_affine(r: PPoint) -> Point {
     let zi = fe_inv(r.z);
@@ -1936,13 +2002,30 @@ test "fixed-base table rows 56..64" {
 }
 
 test "the generic window: (N-1) * 2G = -2G" {
-    // `pmul` on G itself takes `pmul_base`; 2G takes the generic window.
-    let g2 = Point {
+    assert(point_eq(pmul(N - 1u256, g2_generic()), pneg(g2_generic())));
+}
+
+// 2G: `pmul` and `pmul_vartime` take their generic paths on it.
+fn g2_generic() -> Point {
+    return Point {
         x: 0xC6047F9441ED7D6D3045406E95C07CD85C778E4B8CEF3CA7ABAC09B95C709EE5u256,
         y: 0x1AE168FEA63DC339A3C58419466CEAEEF7F632653266D0E1236431A950CFE52Au256,
         inf: false,
     };
-    assert(point_eq(pmul(N - 1u256, g2), pneg(g2)));
+}
+
+test "pmul_vartime: the wNAF carry past bit 255" {
+    // k = 2^256 - 1, so k * 2G = (2 (k - N) mod N) * G.
+    let k = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFu256;
+    assert(point_eq(pmul_vartime(k, g2_generic()), pmul_base(sadd(k - N, k - N).v)));
+}
+
+test "pmul_vartime: N * P = infinity" {
+    assert(pmul_vartime(N, g2_generic()).inf);
+}
+
+test "pmul_vartime: (N - 1) * P = -P" {
+    assert(point_eq(pmul_vartime(N - 1u256, g2_generic()), pneg(g2_generic())));
 }
 
 test "N*G = infinity" {

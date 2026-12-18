@@ -152,7 +152,7 @@ fn ed25519_prime_order(p: EPoint) -> bool {
     if epoint_eq(p, identity()) {
         return false;
     }
-    let lp = emul(L, p);
+    let lp = emul_vartime(L, p);
     return epoint_eq(lp, identity());
 }
 
@@ -188,7 +188,7 @@ fn ed25519_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     let h = sha512_final(s);
     let k = ed25519_mod_l_64(h);
     let left = emul(s_val, B);
-    let ka = emul(k, pkd.p);
+    let ka = emul_vartime(k, pkd.p);
     let right = eadd(rd.p, ka);
     return epoint_eq(left, right);
 }
