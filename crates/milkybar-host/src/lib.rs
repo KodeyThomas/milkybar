@@ -71,6 +71,8 @@ pub struct Unknown {
     /// 1-based line of [`Generated::program`] (the `<Protocol>.mb` `milkybar compile` writes).
     pub line: Option<usize>,
     pub reason: String,
+    /// Out of gas or a profile-limit trap.
+    pub exhausted: bool,
 }
 
 impl std::fmt::Display for Unknown {
@@ -376,9 +378,13 @@ impl<'a> Host<'a> {
             Outcome::Trap { pc, .. } => {
                 let mut unknown = self.unknown(&step, step.outcome.to_string());
                 unknown.line = span_at(set, *pc).map(|span| span.line_col(source).0);
+                unknown.exhausted = step.outcome.is_exhaustion();
                 Err(unknown)
             }
-            Outcome::OutOfGas { .. } => Err(self.unknown(&step, step.outcome.to_string())),
+            Outcome::OutOfGas { .. } => Err(Unknown {
+                exhausted: true,
+                ..self.unknown(&step, step.outcome.to_string())
+            }),
         }
     }
 
@@ -391,6 +397,7 @@ impl<'a> Host<'a> {
             session: step.session,
             line: None,
             reason,
+            exhausted: false,
         }
     }
 }
@@ -424,6 +431,7 @@ impl Rand<'_> {
                     session,
                     line: None,
                     reason,
+                    exhausted: false,
                 })?;
             }
         }

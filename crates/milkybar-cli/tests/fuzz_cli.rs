@@ -62,3 +62,29 @@ fn usage_errors_exit_1() {
     let o = run(&["fuzz", "examples/schnorr.mb", "--role", "Nobody"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
 }
+
+#[test]
+fn a_finding_exits_2() {
+    let path = std::env::temp_dir().join(format!("milkybar-fuzz-{}.mb", std::process::id()));
+    let src = "protocol Timing {
+        group G = Ristretto255;
+        role A { secret a = random(Scalar); public X = a * G; }
+        role B { knows A.X; secret b = random(Scalar); }
+        step s { A { let u = a * G; let v = u + G; } A -> B: u, v; }
+        verify B { assert b * u == b * X; assert b * v == b * X + b * G; }
+    }";
+    std::fs::write(&path, src).unwrap();
+    let file = path.to_str().unwrap();
+    let o = run(&[
+        "fuzz",
+        file,
+        "--role",
+        "B",
+        "--iterations",
+        "120",
+        "--unchecked",
+    ]);
+    std::fs::remove_file(&path).ok();
+    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert!(stdout(&o).contains("timing signal"), "{}", stdout(&o));
+}

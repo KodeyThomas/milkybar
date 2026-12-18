@@ -45,7 +45,7 @@ fn a_decode_without_the_canonical_scalar_check() {
             "fn mbx_lax_scalar(b: bytes) -> FRes {\n    return FRes { ok: true, v: rist_le(b) % L };\n}\n",
         )
     });
-    let classes = [Class::Divergence];
+    let classes = [Class::Malleability, Class::Divergence];
     assert!(found(&r, &classes, "respond.s"), "{r:#?}");
 }
 
@@ -74,7 +74,7 @@ fn mbx_lax_point(b: bytes) -> ERes {
             def,
         )
     });
-    let classes = [Class::Divergence];
+    let classes = [Class::Malleability, Class::Divergence];
     assert!(found(&r, &classes, "commit.R"), "{r:#?}");
 }
 
@@ -98,6 +98,57 @@ fn mbx_indexed_scalar(b: bytes) -> FRes {
         )
     });
     assert!(found(&r, &[Class::Crash], "respond.s"), "{r:#?}");
+}
+
+#[test]
+fn a_loop_bounded_by_an_attacker_byte() {
+    let r = fuzz(SCHNORR, "Verifier", BUDGET, |g| {
+        let def = "
+fn mbx_slow_scalar(b: bytes) -> FRes {
+    let mut acc = 0u64;
+    for i in 0..(b[31u64] as u64) * 4000u64 {
+        acc = acc + i;
+    }
+    return mb_scalar_decode(b);
+}
+";
+        reroute(
+            g,
+            "mb_scalar_decode(mb_bytes32(",
+            "mbx_slow_scalar(mb_bytes32(",
+            def,
+        )
+    });
+    assert!(found(&r, &[Class::Exhaustion], "respond.s"), "{r:#?}");
+}
+
+#[test]
+fn rejection_gas_tells_which_secret_check_failed() {
+    let src = "protocol Timing {
+        group G = Ristretto255;
+        role A { secret a = random(Scalar); public X = a * G; }
+        role B { knows A.X; secret b = random(Scalar); }
+        step s {
+            A { let u = a * G; let v = u + G; }
+            A -> B: u, v;
+        }
+        verify B {
+            assert b * u == b * X;
+            assert b * v == b * X + b * G;
+        }
+    }";
+    let r = fuzz(src, "B", BUDGET, |_| {});
+    let timing: Vec<_> = r
+        .findings
+        .iter()
+        .filter(|f| f.class == Class::Timing)
+        .collect();
+    assert!(
+        timing
+            .iter()
+            .any(|f| f.summary.contains("which secret-dependent check failed")),
+        "{r:#?}"
+    );
 }
 
 #[test]
@@ -131,7 +182,7 @@ fn a_run_is_a_function_of_its_seed() {
         let trials = f.trials(&cases);
         trials
             .iter()
-            .map(|t| (t.accepted, t.dalek, t.verdict.is_some()))
+            .map(|t| (t.accepted, t.dalek, t.verdict.is_some(), t.rejection))
             .collect::<Vec<_>>()
     };
     assert_eq!(outcomes(&a), outcomes(&b));

@@ -104,6 +104,9 @@ pub fn fuzz_main(args: &[String]) {
             "  dalek runtime: {}",
             t.dalek.map_or("no verdict", |a| says(a))
         );
+        if let Some((line, gas)) = t.rejection {
+            println!("  verify rejects at generated line {line} with {gas} gas");
+        }
         match t.verdict {
             Some(v) => {
                 println!("  {}: {}", v.class.name(), v.summary);
