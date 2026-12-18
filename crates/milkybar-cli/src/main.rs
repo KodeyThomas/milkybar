@@ -248,6 +248,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
                 summary,
                 trace,
                 derivation,
+                ..
             } => {
                 println!("  line {line}: {}  ATTACK\n      {summary}", r.goal);
                 for d in derivation {

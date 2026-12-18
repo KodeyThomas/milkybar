@@ -171,6 +171,7 @@ fn verdict_key(verdict: &Verdict) -> (&'static str, String) {
             summary,
             trace,
             derivation,
+            ..
         } => (
             "Attack",
             format!(

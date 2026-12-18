@@ -3,13 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use curve25519_dalek::scalar::Scalar;
 use rand_core::{CryptoRng, RngCore};
 
-use super::Verdict;
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath, scalar_small_int};
-use super::report::trace_of;
+use super::report::{attack_trace, trace_of};
 use super::sim::{Opt, RunData, derived_terms_allowed, send_slots, simulate};
 use super::syntax::{
     expr_references, expr_refs, find_binding_value, ident_name, same_expr, verifier_trusts,
 };
+use super::{AttackClaim, Verdict};
 use crate::ast::{
     BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem, UnaryOp,
 };
@@ -915,5 +915,12 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng>(
         summary,
         trace: trace_of(&run),
         derivation,
+        attack_trace: attack_trace(
+            &run,
+            AttackClaim::SoundnessForged {
+                verifier: verifier.to_string(),
+                session: 0,
+            },
+        ),
     })
 }

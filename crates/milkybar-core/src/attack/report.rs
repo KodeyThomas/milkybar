@@ -1,6 +1,7 @@
 use rand_core::{CryptoRng, RngCore};
 
 use super::sim::{Opt, RunData};
+use super::{AttackClaim, AttackTrace, WireAction, WireEvent};
 use crate::ast::{GoalDecl, GoalKind};
 use crate::runtime::Value;
 
@@ -76,4 +77,42 @@ pub(super) fn trace_of<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<Stri
             )
         })
         .collect()
+}
+
+/// The structured, replayable form of a confirming run.
+pub(super) fn attack_trace<R: RngCore + CryptoRng>(
+    run: &RunData<'_, R>,
+    claim: AttackClaim,
+) -> Box<AttackTrace> {
+    let wires = run
+        .wires
+        .iter()
+        .map(|w| WireEvent {
+            session: w.session,
+            slot: w.slot_index,
+            step: w.step.clone(),
+            from: w.from.clone(),
+            to: w.to.clone(),
+            var: w.var.clone(),
+            reveal: w.reveal,
+            action: match &w.opt {
+                Opt::Honest => WireAction::Honest,
+                Opt::Replay(j) => WireAction::Replay { from_session: *j },
+                Opt::Chosen => WireAction::Chosen,
+                Opt::Offset => WireAction::Offset,
+                Opt::Identity => WireAction::Identity,
+                Opt::Derived(d) => WireAction::Derived {
+                    description: d.describe(),
+                },
+            },
+            sent: w.sent.val.clone(),
+            delivered: Some(w.delivered.val.clone()),
+        })
+        .collect();
+    Box::new(AttackTrace {
+        sessions: run.envs.len(),
+        draws: run.ctx.draws.clone(),
+        wires,
+        claim,
+    })
 }

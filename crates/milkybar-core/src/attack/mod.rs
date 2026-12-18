@@ -23,6 +23,7 @@ mod linalg_tests;
 #[cfg(test)]
 mod tests;
 
+use crate::runtime::Value;
 use crate::span::Span;
 
 pub use driver::attack;
@@ -34,10 +35,84 @@ pub enum Verdict {
         summary: String,
         trace: Vec<String>,
         derivation: Vec<String>,
+        /// The confirming run, structured for replay.
+        attack_trace: Box<AttackTrace>,
     },
     Unknown(String),
     Unsupported(String),
     Vacuous(String),
+}
+
+/// A concrete attack run. Sessions run one after another, `0..sessions`, on
+/// top of role-level bindings evaluated once and shared by every session.
+#[derive(Debug, Clone)]
+pub struct AttackTrace {
+    pub sessions: usize,
+    /// Every honest `random(...)` value the run drew, in draw order, labelled
+    /// `Role.var` for a role-level binding and `Role.var#s` in session `s`.
+    pub draws: Vec<(String, Value)>,
+    pub wires: Vec<WireEvent>,
+    pub claim: AttackClaim,
+}
+
+/// One message on the wire. `slot` is the send's position in the whole run:
+/// `session * sends_per_session + position within the session`.
+#[derive(Debug, Clone)]
+pub struct WireEvent {
+    pub session: usize,
+    pub slot: usize,
+    pub step: String,
+    pub from: String,
+    pub to: String,
+    pub var: String,
+    pub reveal: bool,
+    pub action: WireAction,
+    pub sent: Value,
+    /// What the receiver got; `None` for a dropped message.
+    pub delivered: Option<Value>,
+}
+
+/// How the attacker handled a message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WireAction {
+    Honest,
+    Replay { from_session: usize },
+    Chosen,
+    Offset,
+    Identity,
+    Derived { description: String },
+}
+
+/// What the run demonstrates.
+#[derive(Debug, Clone)]
+pub enum AttackClaim {
+    /// The attacker derives `owner.var`, whose concrete value is `value`;
+    /// `session` is `None` for a role-level binding.
+    SecrecyDerived {
+        owner: String,
+        var: String,
+        session: Option<usize>,
+        value: Value,
+    },
+    /// `verifier` accepts in `session` holding `values`, but no (distinct, when
+    /// `injective`) `peer` session ran with them.
+    AgreementViolated {
+        verifier: String,
+        peer: String,
+        session: usize,
+        injective: bool,
+        values: Vec<(String, Value)>,
+    },
+    /// `verifier` accepts in `session` though no one who knows the witness took part.
+    SoundnessForged { verifier: String, session: usize },
+    /// Two accepting transcripts of a rewound `owner` do not determine
+    /// `owner.var`, so no extractor exists. The run uses a programmed hash
+    /// oracle, which the concrete runtime does not model.
+    NoExtractor {
+        verifier: String,
+        owner: String,
+        var: String,
+    },
 }
 
 #[derive(Debug, Clone)]

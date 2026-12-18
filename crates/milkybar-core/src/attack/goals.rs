@@ -1,11 +1,11 @@
 use rand_core::{CryptoRng, RngCore};
 
-use super::Verdict;
 use super::algebra::{Dual, Mono, Poly, Sym};
 use super::budget::WorkBudget;
 use super::know::{Know, KnowledgeSpec, build_knowledge_with_budget, is_inv_atom};
-use super::report::trace_of;
+use super::report::{attack_trace, trace_of};
 use super::sim::RunData;
+use super::{AttackClaim, Verdict};
 
 fn max_matching(adj: &[Vec<usize>], sess: usize) -> usize {
     fn aug(
@@ -101,20 +101,22 @@ pub(super) fn agreement_violated_target<R: RngCore + CryptoRng>(
     max_matching(&remaining, sess) == full_max
 }
 
+/// Each distinct value `owner.var` takes, named, with its session (`None` for
+/// the role-level binding).
 pub(super) fn targets<R: RngCore + CryptoRng>(
     run: &RunData<'_, R>,
     owner: &str,
     var: &str,
-) -> Vec<(String, Dual)> {
-    let mut out: Vec<(String, Dual)> = Vec::new();
+) -> Vec<(String, Option<usize>, Dual)> {
+    let mut out: Vec<(String, Option<usize>, Dual)> = Vec::new();
     if let Some(d) = run.longterm.get(owner).and_then(|e| e.get(var)) {
-        out.push((format!("{owner}.{var}"), d.clone()));
+        out.push((format!("{owner}.{var}"), None, d.clone()));
     }
     for (s, senv) in run.envs.iter().enumerate() {
         if let Some(d) = senv.get(owner).and_then(|e| e.get(var))
-            && !out.iter().any(|(_, t)| t.sym == d.sym)
+            && !out.iter().any(|(_, _, t)| t.sym == d.sym)
         {
-            out.push((format!("{owner}.{var} (session {s})"), d.clone()));
+            out.push((format!("{owner}.{var} (session {s})"), Some(s), d.clone()));
         }
     }
     out
@@ -264,14 +266,14 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng>(
         return (None, true, None);
     }
     let mut know = build_knowledge_with_budget(run, spec, budget);
-    let gap = targets(run, owner, var).iter().find_map(|(_, t)| {
+    let gap = targets(run, owner, var).iter().find_map(|(_, _, t)| {
         let affine = match &t.sym {
             Sym::Scalar(p) => fragment_gap(&know, p),
             _ => None,
         };
         affine.or_else(|| inv_gap(&know, &t.sym))
     });
-    for (name, t) in targets(run, owner, var) {
+    for (name, session, t) in targets(run, owner, var) {
         if know.derivable(&t.sym) {
             match know.explain(&t) {
                 Some((how, true)) => {
@@ -282,6 +284,15 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng>(
                             ),
                             trace: trace_of(run),
                             derivation: Vec::new(),
+                            attack_trace: attack_trace(
+                                run,
+                                AttackClaim::SecrecyDerived {
+                                    owner: owner.to_string(),
+                                    var: var.to_string(),
+                                    session,
+                                    value: t.val.clone(),
+                                },
+                            ),
                         }),
                         know.is_truncated(),
                         gap.clone(),
@@ -375,6 +386,10 @@ pub(super) fn check_agreement<R: RngCore + CryptoRng>(
             format!("{n} = {d}")
         })
         .collect();
+    let values = vars
+        .iter()
+        .filter_map(|n| Some((n.clone(), run.envs[vs][verifier].get(n)?.val.clone())))
+        .collect();
     Some(Verdict::Attack {
         summary: format!(
             "{verifier} (session {vs}) accepted with {{{}}} but {}{peer} session ran with those values",
@@ -387,5 +402,15 @@ pub(super) fn check_agreement<R: RngCore + CryptoRng>(
         ),
         trace: trace_of(run),
         derivation: Vec::new(),
+        attack_trace: attack_trace(
+            run,
+            AttackClaim::AgreementViolated {
+                verifier: verifier.to_string(),
+                peer: peer.to_string(),
+                session: vs,
+                injective,
+                values,
+            },
+        ),
     })
 }

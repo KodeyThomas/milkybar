@@ -378,6 +378,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
         program_oracle: false,
         markers: BTreeSet::new(),
         marker_deps: BTreeSet::new(),
+        draws: Vec::new(),
     };
     let mut longterm: BTreeMap<String, Env> = proto
         .roles
