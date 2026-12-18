@@ -53,12 +53,28 @@ or `Delivery::Drop` for each wire message; `knows` imports never reach it.
   trace never saw.
 - `RecordingNetwork` wraps any network and logs every decision.
 
-`Draws` supplies each `random(...)` as a 64-byte slot, asked for the
-role-level draws once and then per session, in `Generated::draws` order:
-`RngDraws` fills 64 bytes for a scalar and 32 for bytes, one call each, as the
-runtime does, so the same RNG gives the runtime's values; `TraceDraws` takes
-an `AttackTrace`'s labelled draws and fails on a missing one. `SplitMix64` is
-a seeded, non-cryptographic RNG for reproducible runs.
+`Draws` supplies each `random(...)` as a 64-byte slot, for the role-level
+setup or a session. The two runtimes differ after a role stops, and each
+source follows its own:
+
+- `RngDraws` is eager (`Draws::whole_session`), like `milkybar run`, which
+  never stops a role and draws for every binding. At the start of the setup
+  and of each session it draws every binding in `Generated::draws` order: 64
+  bytes for a scalar, 32 for bytes, one `fill_bytes` call each. The same RNG
+  therefore gives the runtime's values, and a stopped role shifts no other
+  value. `SplitMix64` is a seeded, non-cryptographic RNG for reproducible
+  runs.
+- `TraceDraws` is lazy, like `runtime::replay`, which evaluates no binding of a
+  stopped role. It takes an `AttackTrace`'s labelled draws (`Role.var`,
+  `Role.var#s`) only when the entry holding them runs. An entry gets all its
+  draws as an argument before it runs, so a missing draw reads as zeros. That
+  is accepted only if the entry then stops at an `assert` on a line before the
+  one that first reads the draw. Otherwise the run is `Unknown`. A present
+  draw is taken even if the entry stops before reading it, which matters only
+  if a role binds the same name twice in one session.
+
+`tests/aborted_session.rs` covers this: in session 0 a role stops at an
+`assert` before drawing, and session 1 still matches `runtime::replay`.
 
 ## Mirroring `milkybar run`
 

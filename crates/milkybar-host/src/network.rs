@@ -203,18 +203,32 @@ impl<N: Network> Network for RecordingNetwork<N> {
     }
 }
 
-/// The value of each `random(...)` draw as a 64-byte slot (a `Bytes` draw uses the first 32).
-/// The host asks for the role-level draws (`session` `None`) once, then each session's step
-/// draws, each time in [`Generated::draws`] order, which is the runtime's evaluation order.
+/// The value of each `random(...)` draw as a 64-byte slot (a `Bytes` draw uses the first 32),
+/// for the role-level setup (`session` `None`) or a session.
+///
+/// By default the host asks for a draw only when the entry holding it runs, in that entry's
+/// order, as `runtime::replay` evaluates only the bindings of roles that have not stopped.
 pub trait Draws {
     fn draw(&mut self, session: Option<usize>, index: usize, d: &Draw) -> Result<[u8; 64], String>;
+
+    /// Ask for every draw of the setup and of each session at its start, executed or not, in
+    /// [`Generated::draws`] order (the runtime's evaluation order), as `milkybar run`, which
+    /// never stops a role, draws for every binding. A stopped role then shifts no other value.
+    fn whole_session(&self) -> bool {
+        false
+    }
 }
 
-/// Draws from an RNG exactly as the runtime does: 64 bytes for a scalar, 32 for bytes, one
-/// `fill_bytes` call each. Under the same RNG a single session sees the runtime's values.
+/// Draws from an RNG exactly as `milkybar run` does: every binding of a session, in the runtime's
+/// order, 64 bytes for a scalar and 32 for bytes, one `fill_bytes` call each. Under the same RNG
+/// a single session sees the runtime's values, even after the host stops a role.
 pub struct RngDraws<'a>(pub &'a mut dyn RngCore);
 
 impl Draws for RngDraws<'_> {
+    fn whole_session(&self) -> bool {
+        true
+    }
+
     fn draw(&mut self, _: Option<usize>, _: usize, d: &Draw) -> Result<[u8; 64], String> {
         let mut slot = [0u8; 64];
         let len = if d.ty == Ty::Scalar { 64 } else { 32 };
@@ -224,7 +238,8 @@ impl Draws for RngDraws<'_> {
 }
 
 /// The draws of an [`AttackTrace`], by label: `Role.var` at role level, `Role.var#s` in session
-/// `s`, consumed in order. A missing draw is an error, never a fresh value.
+/// `s`, consumed in order, and only for entries that run, as `runtime::replay` forces them. A
+/// missing draw is an error, never a fresh value.
 pub struct TraceDraws(HashMap<String, VecDeque<Value>>);
 
 impl TraceDraws {

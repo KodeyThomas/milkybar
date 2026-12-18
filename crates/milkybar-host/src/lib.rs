@@ -107,6 +107,8 @@ pub struct Host<'a> {
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
     /// The entry holding each generated `assert`, by [`AssertSite::line`].
     assert_entry: HashMap<usize, &'a str>,
+    /// Per entry, the [`Generated::source`] line that first reads each of its draws.
+    draw_lines: HashMap<&'a str, Vec<Option<usize>>>,
 }
 
 impl<'a> Host<'a> {
@@ -134,6 +136,7 @@ impl<'a> Host<'a> {
             sessions: 1,
             entries,
             assert_entry,
+            draw_lines: draw_lines(g),
         }
     }
 
@@ -147,7 +150,12 @@ impl<'a> Host<'a> {
     pub fn run(&self, draws: &mut dyn Draws, net: &mut dyn Network) -> Result<Run, Unknown> {
         let (g, n) = (self.g, self.g.roles.len());
         let mut run = Run::default();
-        let mut slots = vec![[0u8; 64]; g.draws.len()];
+        let mut rand = Rand {
+            g,
+            eager: draws.whole_session(),
+            draws,
+            slots: vec![[0u8; 64]; g.draws.len()],
+        };
         let mut setup = Session {
             states: vec![None; n],
             sent: vec![None; g.messages.len()],
@@ -156,31 +164,17 @@ impl<'a> Host<'a> {
             accepted: vec![false; n],
             global: None,
         };
-        let draw = |slots: &mut [[u8; 64]], draws: &mut dyn Draws, session: Option<usize>| {
-            for (i, d) in g.draws.iter().enumerate() {
-                if d.step.is_some() == session.is_some() {
-                    slots[i] = draws.draw(session, i, d).map_err(|reason| Unknown {
-                        role: d.role.clone(),
-                        symbol: format!("random {}", d.var),
-                        session,
-                        line: None,
-                        reason,
-                    })?;
-                }
-            }
-            Ok(())
-        };
         let is_setup =
             |c: &&Call| matches!(g.roles[c.role].entries[c.entry].kind, EntryKind::Setup(_));
-        draw(&mut slots, draws, None)?;
+        rand.begin(None)?;
         for call in g.schedule.iter().filter(is_setup) {
-            self.call(None, call, &slots, &mut setup, net, &mut run)?;
+            self.call(None, call, &mut rand, &mut setup, net, &mut run)?;
         }
         for s in 0..self.sessions {
-            draw(&mut slots, draws, Some(s))?;
+            rand.begin(Some(s))?;
             let mut session = setup.clone();
             for call in g.schedule.iter().filter(|c| !is_setup(c)) {
-                self.call(Some(s), call, &slots, &mut session, net, &mut run)?;
+                self.call(Some(s), call, &mut rand, &mut session, net, &mut run)?;
             }
             self.global(s, &mut session, &mut run)?;
             run.sessions.push(session);
@@ -193,7 +187,7 @@ impl<'a> Host<'a> {
         &self,
         session: Option<usize>,
         call: &Call,
-        slots: &[[u8; 64]],
+        rand: &mut Rand,
         s: &mut Session,
         net: &mut dyn Network,
         run: &mut Run,
@@ -214,7 +208,7 @@ impl<'a> Host<'a> {
             .iter()
             .flat_map(|m| s.delivered[m.message].clone().unwrap_or_default())
             .collect();
-        let rand: Vec<u8> = e.draws.iter().flat_map(|&d| slots[d]).collect();
+        let (rand, missing) = rand.take(session, &e.draws);
         let state = s.states[call.role].clone().unwrap_or_default();
         let args = [
             (e.takes_state, &state[..]),
@@ -223,6 +217,15 @@ impl<'a> Host<'a> {
         ];
         let args: Vec<&[u8]> = args.iter().filter(|a| a.0).map(|a| a.1).collect();
         let step = self.execute(session, Some(call.role), &e.symbol, &args)?;
+        // A draw the source lacks is fine only if the entry stopped at an `assert` before reading
+        // it, as `runtime::replay` stops a role before its later bindings.
+        if let Some((k, reason)) = missing {
+            let read = self.draw_lines.get(e.symbol.as_str()).and_then(|l| l[k]);
+            let stopped_before = |site: &AssertSite| read.is_some_and(|line| site.line < line);
+            if !step.rejected.as_ref().is_some_and(stopped_before) {
+                return Err(self.unknown(&step, reason));
+            }
+        }
         match (&step.outcome, &step.rejected) {
             (_, Some(site)) => s.aborted[call.role] = Some(Abort::Rejected(site.clone())),
             _ if e.kind == EntryKind::Verify => s.accepted[call.role] = true,
@@ -342,6 +345,93 @@ impl<'a> Host<'a> {
             reason,
         }
     }
+}
+
+/// The draws of a run. An eager source ([`Draws::whole_session`]) gives every draw of a session
+/// at its start, in [`Generated::draws`] order; otherwise each draw is taken when its entry runs,
+/// so a binding a stopped role never reaches takes nothing.
+struct Rand<'a> {
+    g: &'a Generated,
+    draws: &'a mut dyn Draws,
+    eager: bool,
+    slots: Vec<[u8; 64]>,
+}
+
+impl Rand<'_> {
+    fn get(&mut self, session: Option<usize>, i: usize) -> Result<[u8; 64], String> {
+        self.draws.draw(session, i, &self.g.draws[i])
+    }
+
+    /// Start the setup (`None`) or a session: an eager source gives all its draws now.
+    fn begin(&mut self, session: Option<usize>) -> Result<(), Unknown> {
+        if !self.eager {
+            return Ok(());
+        }
+        for i in 0..self.g.draws.len() {
+            let d = &self.g.draws[i];
+            if d.step.is_some() == session.is_some() {
+                self.slots[i] = self.get(session, i).map_err(|reason| Unknown {
+                    role: d.role.clone(),
+                    symbol: format!("random {}", d.var),
+                    session,
+                    line: None,
+                    reason,
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The `rand` argument of an entry that is about to run and, from a lazy source, its first
+    /// missing draw (position in the entry, reason), which reads as zeros.
+    fn take(
+        &mut self,
+        session: Option<usize>,
+        draws: &[usize],
+    ) -> (Vec<u8>, Option<(usize, String)>) {
+        let mut missing = None;
+        if !self.eager {
+            for (k, &i) in draws.iter().enumerate() {
+                self.slots[i] = self.get(session, i).unwrap_or_else(|reason| {
+                    missing.get_or_insert((k, reason));
+                    [0; 64]
+                });
+            }
+        }
+        (draws.iter().flat_map(|&i| self.slots[i]).collect(), missing)
+    }
+}
+
+/// Per entry, the line of [`Generated::source`] that first reads each draw: the generated code
+/// copies draw `k` into `rnd_k` at the top of the entry and reads it where the binding is.
+fn draw_lines(g: &Generated) -> HashMap<&str, Vec<Option<usize>>> {
+    let lines: Vec<&str> = g.source.lines().collect();
+    let reads = |line: &str, name: &str| {
+        !line.contains("let mut rnd_")
+            && !line.contains("= rand[")
+            && line
+                .match_indices(name)
+                .any(|(at, _)| !line[at + name.len()..].starts_with(|c: char| c.is_ascii_digit()))
+    };
+    let entries = g.roles.iter().flat_map(|r| &r.entries);
+    entries
+        .map(|e| {
+            let head = format!("fn {}(", e.symbol);
+            let start = lines.iter().position(|l| l.starts_with(&head));
+            let first_read = |k: usize| {
+                let name = format!("rnd_{k}");
+                let at = lines[start? + 1..]
+                    .iter()
+                    .take_while(|l| !l.starts_with('}'))
+                    .position(|l| reads(l, &name))?;
+                Some(start? + 2 + at)
+            };
+            (
+                e.symbol.as_str(),
+                (0..e.draws.len()).map(first_read).collect(),
+            )
+        })
+        .collect()
 }
 
 /// The source span recorded at a trap `pc`, or the nearest one before it in the same function
