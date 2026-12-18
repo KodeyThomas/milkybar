@@ -283,11 +283,16 @@ outside the slice returns its lowering errors and never counts as agreement or
 pass.
 
 The CLI surface lives in `crates/milkybar-cli` as `milkybar lower compile`,
-`lower run` and `lower run-tests` (see `docs/lower.md`): `compile` writes the verified
-`MBVM` container, `run` lowers and executes a named entry on typed arguments
-under an explicit `--profile` (printing the profile record, outcome class and
-gas), and `run-tests` prints the per-block differential. The `milkybar lang
-run` interpreter path is unchanged.
+`lower run`, `lower exec` and `lower run-tests`: `compile` writes the verified
+`MBVM` container plus a sidecar `<artifact>.manifest.json` (entry index, typed
+argument and result layout, rejection tags with source lines, function regions
+and a pc-to-line source map), `run` lowers and executes a named entry on typed
+arguments under an explicit `--profile` (printing the profile record, outcome
+class and gas), `exec` runs a compiled artifact from its sidecar without the
+source and prints the same outcome block as `run` (it re-verifies the artifact
+under the given profile and refuses a sidecar whose `artifact_sha256` differs),
+and `run-tests` prints the per-block differential. The `milkybar lang run`
+interpreter path is unchanged.
 
 ## Missing interfaces
 

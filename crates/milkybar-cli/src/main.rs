@@ -2,6 +2,7 @@ use std::env;
 use std::fs;
 use std::process;
 
+mod exec;
 mod lower;
 
 fn main() {
