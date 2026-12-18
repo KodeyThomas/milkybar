@@ -1,25 +1,5 @@
-// Ed25519 sign/verify in the Milkybar implementation subset (lang-subset-1),
-// on top of ed25519.mb and sha512.mb.
-//
-// Include order (no imports in the subset):
-//     ed25519.mb  sha512.mb  ed25519_sig.mb
-//
-// Policy (matching conformance/README.md and design/conformance-tiers.md):
-//  * RFC 8032 deterministic signing: h = SHA-512(seed); a is h[0..32] clamped
-//    (a[0] &= 248, a[31] &= 127, a[31] |= 64), little-endian; prefix is
-//    h[32..64]; A = encode(a*B); r = SHA-512(prefix || msg) mod L;
-//    R = encode(r*B); k = SHA-512(R || A || msg) mod L;
-//    S = (r + k*(a mod L)) mod L; signature = R || S.
-//  * Strict verification: pk and R must be canonical 32-byte encodings
-//    (ed25519.mb's `decode`, which rejects non-canonical y and negative-zero
-//    sign bits), S < L, both pk and R must be non-identity prime-order points
-//    (P != identity and L*P == identity; L is prime and the group order is 8L,
-//    so this rejects small-order and mixed-order points), and the RFC 8032
-//    verification equation S*B == R + k*A must hold.
-//  * SHA-512 is provided by sha512.mb; its streaming state avoids needing a
-//    [u8; 32] -> bytes conversion for the prefix, R, and public-key pieces.
-//
-// No constant-time or security claims: variable-time code throughout.
+// Ed25519 RFC 8032 key/sign/verify (include ed25519.mb, sha512.mb first). Verify requires canonical
+// pk and R, S < L, non-identity prime-order pk and R, and S*B == R + k*A. Variable-time.
 
 struct Ed25519Key {
     ok: bool,
@@ -91,9 +71,7 @@ fn ed25519_prefix32(h: [u8; 64]) -> [u8; 32] {
     return out;
 }
 
-// Reduce a 64-byte little-endian integer modulo L by processing bits MSB
-// first; the running remainder is < L < 2^253, so shift-and-subtract never
-// overflows u256 and needs at most one subtraction per bit.
+// 64-byte little-endian integer mod L, MSB-first shift-and-subtract (remainder < 2^253).
 fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
     let mut rem: u256 = 0u256;
     for i in 0..64u64 {

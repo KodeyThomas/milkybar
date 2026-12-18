@@ -1,19 +1,6 @@
 #!/usr/bin/env bash
-# Held-out regression check for `milkybar attack`.
-#
-# Runs `milkybar attack` on every protocol in examples/heldout and compares each
-# goal with the hand-derived truth in examples/heldout/expected-ground-truth.txt
-# (format: `<file> | attack | <goal as printed> | HOLDS|ATTACK`).
-#
-# Policy:
-#   * FALSE-HOLDS  (truth ATTACK, engine HOLDS)  fails the check;
-#   * FALSE-ATTACK (truth HOLDS, engine ATTACK)  fails the check;
-#   * OPEN         (engine UNKNOWN where the truth is definite) is reported and
-#     counted, but does not fail;
-#   * a missing goal, an unlisted goal, an unlisted or missing file, or an attack
-#     run that crashes fails the check.
-# See examples/heldout/README.md: a failure here is fixed by a general engine
-# change, never by a gate for one file or by editing the set.
+# Compare `milkybar attack` on examples/heldout with expected-ground-truth.txt.
+# False HOLDS/ATTACK, missing or unlisted goals and crashes fail; UNKNOWN is reported as open.
 set -euo pipefail
 export LC_ALL=C
 
@@ -35,7 +22,6 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Normalised expectations: "<file>|<goal>|<verdict>", sorted.
 awk -F'|' '
     /^[[:space:]]*#/ { next }
     /^[[:space:]]*$/ { next }
@@ -56,7 +42,6 @@ failures=0
 : >"$tmp/actual"
 : >"$tmp/report"
 
-# Every protocol in the directory must be listed, and every listed file must exist.
 find "$dir" -maxdepth 1 -name '*.mb' -exec basename {} \; | sort >"$tmp/files"
 cut -d'|' -f1 "$tmp/expected" | sort -u >"$tmp/listed"
 while IFS= read -r file; do
@@ -78,7 +63,6 @@ while IFS= read -r file; do
         failures=$((failures + 1))
         continue
     fi
-    # Goal lines look like:  "  line 12: secrecy Alice.x  HOLDS"
     sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
         "$tmp/attack.out" | while IFS='|' read -r goal verdict; do
         goal=${goal%"${goal##*[![:space:]]}"}
@@ -111,7 +95,6 @@ while IFS='|' read -r file goal want; do
     fi
 done <"$tmp/expected"
 
-# Engine goals absent from the ground truth keep the set in sync.
 while IFS='|' read -r file goal verdict; do
     echo "FAIL $file \"$goal\": engine reported $verdict, but the goal is not in expected-ground-truth.txt" >>"$tmp/report"
     failures=$((failures + 1))

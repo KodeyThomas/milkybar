@@ -1,15 +1,4 @@
-// SHA-256 and HMAC-SHA-256 (32-byte key) in the Milkybar implementation
-// subset (lang-subset-1), used by the ECDSA and BIP-340 libraries.
-//
-// The streaming state carries `h` (eight 32-bit words), a 64-byte partial
-// block, the buffered byte count, and the total byte count for the padding
-// length field. `sha256_hmac32_*` pre-compresses the 64-byte ipad/opad block
-// and reuses the same streaming state for the inner and outer messages; the
-// key is always 32 bytes (RFC 6979 uses fixed 32-byte K/V and BIP-340 uses
-// tagged hashes over 32-byte pieces), so no key-hashing path is needed.
-//
-// Lengths are counted in bytes as u64; the bit-length multiply wraps only for
-// messages above 2^61 bytes, which the interpreter cannot hold in memory.
+// Streaming SHA-256 and HMAC-SHA-256 with a fixed 32-byte key.
 
 struct Sha256State {
     h: [u32; 8],

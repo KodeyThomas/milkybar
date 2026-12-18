@@ -1,15 +1,5 @@
-//! Offline conformance floor check: validate the committed vector manifest,
-//! public upstream vector suites, and fixed-seed generated differential
-//! vectors against the reference oracle.
-//!
-//! The test prints one line per suite with its content hash, policy and (for
-//! generated suites) fixed seed, then the auditable result record required by
-//! `design/conformance-tiers.md` §4.1: `manifest_sha256`, `suites_sha256` and
-//! the total counts. The record prints `tier=B` because this run checks tier B
-//! vector suites against the independent reference oracle and does not execute
-//! the tier A law/determinism/tamper obligations, which belong to a library
-//! adapter's harness; `library_hash` and `model_hash` print as `unavailable`
-//! for the same reason.
+//! Check the manifest, public suites and fixed-seed generated vectors against the reference oracle,
+//! then print the result record. It is `tier=B`: tier A obligations belong to a library adapter.
 
 #[path = "support/mod.rs"]
 mod support;

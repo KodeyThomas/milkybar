@@ -1,7 +1,4 @@
-//! End-to-end tests over the subset: compile + interpret real programs,
-//! including the Keccak-f[1600] and 256-bit modmul libraries in
-//! `examples/lang/`, checked against published / independently computed
-//! vectors.
+//! Compile and interpret the `examples/lang/` programs against independent vectors.
 
 use std::path::PathBuf;
 
@@ -44,8 +41,6 @@ fn assert_all_ok(src: &str) {
 
 #[test]
 fn keccak_f_vectors() {
-    // Two fully-asserted 25-lane vectors (zero state from FIPS 202, plus a
-    // distinct pattern state) inside the example file itself.
     let src = load_example("keccak_f.mb");
     assert_all_ok(&src);
 }

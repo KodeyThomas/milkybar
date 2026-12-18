@@ -1,12 +1,4 @@
-//! Typed intermediate representation with source spans.
-//!
-//! The IR is **structured** (nested control-flow trees), not SSA. See
-//! `design/lang-subset.md` §"Typed IR" for the rationale: the reference
-//! interpreter is a tree walker, spans stay attached to the exact source
-//! node that produced them, the pretty-printer is a near-inverse of the
-//! checker, and the future VM lowering converts these trees to basic blocks
-//! with validated jumps (SSA is a compiler-internal form, not the canonical
-//! IR). Every node carries a resolved [`Type`] and a [`Span`].
+//! Structured (non-SSA) typed IR; every node carries a resolved [`Type`] and a [`Span`].
 
 use crate::span::Span;
 use crate::u256::U256;
@@ -40,11 +32,7 @@ pub struct ConstDef {
     pub span: Span,
 }
 
-/// A fully evaluated compile-time constant (scalar or aggregate).
-///
-/// Integer values carry their width: folding is width-typed exactly as the
-/// interpreter is (§4.1), so an operand's width must survive nesting rather
-/// than be re-derived from the syntax that produced it.
+/// A folded constant; integers keep their width so folding matches the interpreter.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConstValue {
     Int(U256, crate::types::Bits),
@@ -223,9 +211,7 @@ pub enum Expr {
     StructLit {
         name: String,
         id: usize,
-        /// Field expressions in **source order**, each paired with its
-        /// declaration slot. Evaluation follows the source order (§7.3); the
-        /// slot only says where the value is stored in the finished struct.
+        /// Field expressions in source order (evaluation order), each with its declaration slot.
         fields: Vec<(usize, String, Expr)>,
         span: Span,
     },

@@ -36,16 +36,21 @@ impl Bits {
         }
     }
 
+    const ALL: [Bits; 6] = [
+        Bits::B8,
+        Bits::B16,
+        Bits::B32,
+        Bits::B64,
+        Bits::B128,
+        Bits::B256,
+    ];
+
     pub fn from_width(w: u32) -> Option<Bits> {
-        match w {
-            8 => Some(Bits::B8),
-            16 => Some(Bits::B16),
-            32 => Some(Bits::B32),
-            64 => Some(Bits::B64),
-            128 => Some(Bits::B128),
-            256 => Some(Bits::B256),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|b| b.width() == w)
+    }
+
+    pub fn from_name(s: &str) -> Option<Bits> {
+        Self::ALL.into_iter().find(|b| b.name() == s)
     }
 }
 
@@ -92,16 +97,7 @@ impl Type {
         }
     }
 
-    /// Static array length, if this is an array.
-    pub fn array_len(&self) -> Option<u64> {
-        match self {
-            Type::Array(_, n) => Some(*n),
-            _ => None,
-        }
-    }
-
-    /// Memory footprint in 32-byte words (one word per scalar; aggregates sum
-    /// their elements; `bytes` rounds its length up to whole words).
+    /// Footprint in 32-byte words; `bytes` rounds up to whole words.
     pub fn words(&self) -> u64 {
         match self {
             Type::U(_) | Type::Bool | Type::Unit => 1,

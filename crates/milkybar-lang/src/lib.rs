@@ -1,10 +1,5 @@
-//! Milkybar implementation-tier front end (VM-independent).
-//!
-//! Pipeline: `compile` (lex -> parse -> check) produces a typed structured
-//! IR; `pretty` renders it; `interpret` runs the reference interpreter over
-//! `test` blocks. No bytecode codegen lives in this crate — that belongs to
-//! the future compiled pipeline (`design/vm-isa-spec.md`), whose lowering
-//! contract is documented in `design/lang-subset.md`.
+//! Implementation-tier front end: `compile` (lex, parse, check) to typed IR, `pretty`, and the
+//! reference interpreter.
 
 pub mod ast;
 pub mod check;

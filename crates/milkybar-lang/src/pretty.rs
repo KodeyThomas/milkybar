@@ -1,9 +1,4 @@
-//! Canonical pretty-printer for the typed IR.
-//!
-//! Output is deterministic (no addresses, no iteration over hash maps) and is
-//! meant for human review and for diffing against expected IR snapshots. Types
-//! are shown on `let`/`for`/signatures and on expressions where they are not
-//! obvious; every statement carries a `/* @line:col */` source span.
+//! Deterministic pretty-printer for the typed IR; every statement carries a `/* @line:col */` span.
 
 use std::fmt::Write;
 
