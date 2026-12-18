@@ -91,7 +91,7 @@ Use release builds. Attack tests are much slower in a debug build.
 
 `scripts/check-conformance.sh` verifies `conformance/vectors/MANIFEST.sha256` offline and runs the oracle-versus-vector checks in the separate `conformance` workspace. It reports 16 suites, 4,237 vectors and 4,269 checks with 0 mismatches on `main`, and its record prints `tier=B` because it checks the reference oracle, not a library; tier A is the library adapter's obligation and tier B is required for hashes and curves.
 
-`.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, `scripts/check-examples.sh`, `scripts/check-lang-examples.sh`, the language-library vectors in `scripts/check-lang-libs.sh` and the conformance job. A separate docs job builds the binary once, runs `npm ci` and `npm run build` in `docs/`, then runs `scripts/check-docs.sh`. `rustfmt` and `clippy` are advisory while the tree is cleaned up; R0 tracks making them blocking.
+`.github/workflows/ci.yml` runs the release build, release tests, `shellcheck`, `scripts/check-examples.sh`, `scripts/check-lang-examples.sh`, the language-library vectors in `scripts/check-lang-libs.sh` and the conformance job. A separate docs job builds the binary once, runs `npm ci` and `npm run build` in `docs/`, then runs `scripts/check-docs.sh`. `rustfmt` and `clippy` are blocking: `cargo fmt --all -- --check` and `cargo clippy --workspace --all-targets -- -D warnings` run on every pull request and fail it on any finding.
 
 ## Documentation site
 
