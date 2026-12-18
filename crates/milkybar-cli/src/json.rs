@@ -1,4 +1,5 @@
-//! Minimal JSON for CLI sidecar files: null, unsigned integers, strings, arrays and objects.
+//! Minimal JSON for CLI output and sidecar files: null, booleans, unsigned integers, strings,
+//! arrays and objects.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -6,6 +7,7 @@ use std::fmt;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Json {
     Null,
+    Bool(bool),
     Num(u64),
     Str(String),
     Arr(Vec<Json>),
@@ -101,6 +103,7 @@ impl fmt::Display for Json {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Json::Null => f.write_str("null"),
+            Json::Bool(b) => write!(f, "{b}"),
             Json::Num(n) => write!(f, "{n}"),
             Json::Str(s) => {
                 f.write_str("\"")?;
@@ -185,6 +188,14 @@ impl Parser<'_> {
             Some(b'n') if self.bytes[self.pos..].starts_with(b"null") => {
                 self.pos += 4;
                 Ok(Json::Null)
+            }
+            Some(b't') if self.bytes[self.pos..].starts_with(b"true") => {
+                self.pos += 4;
+                Ok(Json::Bool(true))
+            }
+            Some(b'f') if self.bytes[self.pos..].starts_with(b"false") => {
+                self.pos += 5;
+                Ok(Json::Bool(false))
             }
             Some(b'0'..=b'9') => {
                 let start = self.pos;
@@ -276,7 +287,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_rejects_junk() {
-        let text = r#"{"a":[1,null,{"b":"x\"y\\z\u0001"}],"c":"d"}"#;
+        let text = r#"{"a":[1,null,true,{"b":"x\"y\\z\u0001"}],"c":false}"#;
         assert_eq!(Json::parse(text).expect("parse").to_string(), text);
         assert_eq!(
             Json::parse(" { \"k\" : [ ] } ").expect("whitespace"),

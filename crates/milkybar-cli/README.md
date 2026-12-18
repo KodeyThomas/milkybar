@@ -12,6 +12,20 @@ fixes it, so two runs with one seed print the same output. Without `--seed`
 the seed comes from the OS. Either way it is printed to stderr as
 `seed: 0x...`, so any run can be repeated.
 
+## `milkybar attack --json`
+
+Prints one JSON object per goal and line, in goal order; notes and the seed go
+to stderr. Every object has `goal`, `line`, `verdict` (`HOLDS`, `ATTACK`,
+`UNKNOWN`, `UNSUPPORTED` or `VACUOUS`) and `reason` (the text printed under the
+verdict). An `ATTACK` also has `derivation` (strings) and `attack_trace`:
+`sessions`, `draws` (`name`, `value`), `wires` (`session`, `slot`, `step`,
+`from`, `to`, `var`, `reveal`, `action`, `sent`, `delivered`, which is `null`
+for a dropped message) and `claim`. `action` and `claim` carry a `kind`
+(`honest`, `replay`, `chosen`, `offset`, `identity`, `derived`;
+`secrecy_derived`, `agreement_violated`, `soundness_forged`, `no_extractor`)
+and that variant's fields. Values are strings in the text report's form, such
+as `Scalar(<hex>)`. Exit codes are the same as without `--json`.
+
 ## `milkybar attack` exit codes
 
 | Code | Meaning |

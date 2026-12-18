@@ -5,6 +5,7 @@ use std::process;
 use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
 use rand_core::RngCore;
 
+mod attack_json;
 mod compile;
 mod confirm_vm;
 mod ct;
@@ -17,7 +18,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N] [--seed HEX] [--confirm-vm [--profile P] [--gas N]]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace] [--seed HEX]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]\n{}",
+            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N]]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace] [--seed HEX]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]\n{}",
             lower::usage()
         );
         process::exit(1);
@@ -235,24 +236,32 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
 
     let usage = || -> ! {
         eprintln!(
-            "error: usage: milkybar attack <file.mb> [--budget N] [--seed HEX] [--confirm-vm [--profile P] [--gas N]]"
+            "error: usage: milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N]]"
         );
         process::exit(1);
     };
     let mut options = AttackOptions::default();
     let (mut vm, flags) = confirm_vm::ConfirmVm::from_flags(flags);
     let mut seed = None;
+    let mut json = false;
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
-        let Some(value) = it.next() else { usage() };
         match flag.as_str() {
-            "--budget" => match value.parse() {
-                Ok(n) if n > 0 => options.budget = n,
+            "--json" => json = true,
+            "--budget" => match it.next().and_then(|v| v.parse().ok()) {
+                Some(n) if n > 0 => options.budget = n,
                 _ => usage(),
             },
-            "--seed" => seed = Some(parse_seed_arg(value).unwrap_or_else(|_| usage())),
+            "--seed" => match it.next().map(|v| parse_seed_arg(v)) {
+                Some(Ok(s)) => seed = Some(s),
+                _ => usage(),
+            },
             _ => usage(),
         }
+    }
+    // JSON mode does not replay attacks, so it must not silently drop `--confirm-vm`.
+    if json && vm.is_some() {
+        usage();
     }
 
     let ast = parse_or_exit(path, source);
@@ -270,6 +279,18 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         }
     };
 
+    if json {
+        if static_errors > 0 {
+            eprintln!("note: the static analyzer reports {static_errors} error(s)");
+        }
+        for n in &report.notes {
+            eprintln!("note: {n}");
+        }
+        for r in &report.results {
+            println!("{}", attack_json::goal(r.span.line_col(source).0, r));
+        }
+        attack_exit(&report);
+    }
     println!("protocol {}", ast.name.name);
     if static_errors > 0 {
         println!(
@@ -309,16 +330,23 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
     if let Some(vm) = &vm {
         vm.exit_if_not_reproduced();
     }
+    attack_exit(&report);
+}
+
+/// Exit 0 when every goal HOLDS or is VACUOUS, 2 on any ATTACK, else 3.
+fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
+    use milkybar_core::attack::Verdict;
+
     let undecided = report.results.is_empty()
         || report
             .results
             .iter()
             .any(|r| matches!(r.verdict, Verdict::Unknown(_) | Verdict::Unsupported(_)));
-    match (report.has_attack(), undecided) {
-        (true, _) => process::exit(2),
-        (false, true) => process::exit(3),
-        (false, false) => {}
-    }
+    process::exit(match (report.has_attack(), undecided) {
+        (true, _) => 2,
+        (false, true) => 3,
+        (false, false) => 0,
+    })
 }
 
 /// `milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]`.
