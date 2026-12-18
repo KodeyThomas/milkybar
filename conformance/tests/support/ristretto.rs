@@ -126,6 +126,15 @@ pub fn check_file(text: &str, report: &mut SuiteReport) {
     }
 }
 
+/// A JSON array of strings.
+fn strs(v: &Value) -> Vec<String> {
+    let items = v.as_array().expect("JSON array");
+    items
+        .iter()
+        .map(|s| s.as_str().expect("JSON string").to_string())
+        .collect()
+}
+
 /// RFC 9496 appendix A.1 to A.3. A.4 (SQRT_RATIO_M1) has no public dalek counterpart and is
 /// exercised only by the library suite.
 pub fn check_rfc9496(vectors_dir: &Path) -> SuiteReport {
@@ -137,21 +146,13 @@ pub fn check_rfc9496(vectors_dir: &Path) -> SuiteReport {
     );
     let text = std::fs::read_to_string(vectors_dir.join(relative)).expect("read RFC 9496 vectors");
     let root: Value = serde_json::from_str(&text).expect("RFC 9496 JSON");
-    let strs = |key: &str| -> Vec<String> {
-        root[key]
-            .as_array()
-            .expect(key)
-            .iter()
-            .map(|v| v.as_str().expect(key).to_string())
-            .collect()
-    };
     let mut sum = RistrettoPoint::default();
-    for (i, want) in strs("multiples").iter().enumerate() {
+    for (i, want) in strs(&root["multiples"]).iter().enumerate() {
         report.vectors += 1;
         report.check(encode(sum) == *want, || format!("RFC 9496 B[{i}] mismatch"));
         sum += RISTRETTO_BASEPOINT_POINT;
     }
-    for bad in strs("invalid") {
+    for bad in strs(&root["invalid"]) {
         report.vectors += 1;
         report.check(decode(&bad).is_none(), || {
             format!("RFC 9496 invalid encoding {bad} accepted")
@@ -159,7 +160,8 @@ pub fn check_rfc9496(vectors_dir: &Path) -> SuiteReport {
     }
     for v in root["uniform"].as_array().expect("uniform") {
         report.vectors += 1;
-        let got = expected("from_uniform", &[v["input"].as_str().expect("input")]);
+        let input: String = strs(&v["input"]).concat();
+        let got = expected("from_uniform", &[&input]);
         report.check(got.as_deref() == v["output"].as_str(), || {
             "RFC 9496 A.3 mismatch".to_string()
         });

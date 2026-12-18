@@ -344,7 +344,7 @@ def rfc9496_lines(path):
     return (["mul %s %s %s" % (k.to_bytes(32, "little").hex(), m[1], e) for k, e in enumerate(m)]
             + ["add %s %s %s" % (m[k - 1], m[1], m[k]) for k in range(1, len(m))]
             + ["decode %s ERR" % e for e in d["invalid"]]
-            + ["from_uniform %(input)s %(output)s" % u for u in d["uniform"]]
+            + ["from_uniform %s %s" % ("".join(u["input"]), u["output"]) for u in d["uniform"]]
             + ["sqrt_ratio %s %s %d %s" % (r["u"], r["v"], r["was_square"], r["r"]) for r in d["sqrt_ratio_m1"]])
 
 

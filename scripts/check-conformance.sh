@@ -11,7 +11,7 @@ manifest="$vectors_dir/MANIFEST.sha256"
 # Update together, only with an intentional vector or policy change.
 expected_vectors=5095
 expected_checks=5128
-expected_suites_sha256=7485b9b6a830ce171dc6feaf50634ad7d69252286b4bd5112fa8024aedbf177b
+expected_suites_sha256=9e73ce04b831b1c6744f0ac104b7ee8c762f119301258c484412a0f473010fb2
 
 if [ ! -f "$manifest" ]; then
     echo "error: missing $manifest" >&2

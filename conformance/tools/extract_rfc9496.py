@@ -40,7 +40,7 @@ def main(argv):
         if kind == "I":
             if len(value) != 128:
                 raise SystemExit("A.3 input is not 64 bytes")
-            inputs.append(value)
+            inputs.append([value[:64], value[64:]])  # halves, as printed in the RFC
         else:
             uniform += [{"input": i, "output": hex32(value)} for i in inputs]
             inputs = []
