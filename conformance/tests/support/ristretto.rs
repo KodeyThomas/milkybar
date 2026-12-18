@@ -109,23 +109,6 @@ pub fn generate() -> String {
     lines.join("\n") + "\n"
 }
 
-/// Recompute every data line's last column with [`expected`].
-pub fn check_file(text: &str, report: &mut SuiteReport) {
-    for (n, line) in text
-        .lines()
-        .enumerate()
-        .filter(|(_, l)| !l.is_empty() && !l.starts_with('#'))
-    {
-        report.vectors += 1;
-        let cols: Vec<&str> = line.split_whitespace().collect();
-        let ok = cols.len() >= 2
-            && expected(cols[0], &cols[1..cols.len() - 1]).as_deref() == Some(cols[cols.len() - 1]);
-        report.check(ok, || {
-            format!("ristretto255.vec:{}: mismatch or bad line", n + 1)
-        });
-    }
-}
-
 /// A JSON array of strings.
 fn strs(v: &Value) -> Vec<String> {
     let items = v.as_array().expect("JSON array");

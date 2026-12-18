@@ -6,6 +6,7 @@
 pub mod generated;
 pub mod hex;
 pub mod oracle;
+pub mod protocol;
 pub mod ristretto;
 pub mod upstream;
 
@@ -119,6 +120,25 @@ impl SuiteReport {
         for failure in &self.failures {
             println!("  mismatch: {failure}");
         }
+    }
+}
+
+/// Check a vector file whose data lines are `<op> <args>... <expected>` against `expected`.
+pub fn check_lines(
+    file: &str,
+    text: &str,
+    report: &mut SuiteReport,
+    expected: fn(&str, &[&str]) -> Option<String>,
+) {
+    let data = text.lines().enumerate();
+    for (n, line) in data.filter(|(_, l)| !l.trim().is_empty() && !l.starts_with('#')) {
+        report.vectors += 1;
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        let ok = match cols.as_slice() {
+            [op, args @ .., want] => expected(op, args).as_deref() == Some(*want),
+            _ => false,
+        };
+        report.check(ok, || format!("{file}:{}: mismatch or bad line", n + 1));
     }
 }
 

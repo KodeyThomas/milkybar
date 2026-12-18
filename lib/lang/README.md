@@ -8,8 +8,11 @@ ECDH:     secp256k1.mb  ecdh_secp256k1.mb
 BIP-340:  secp256k1.mb  sha256.mb  bip340.mb
 Ed25519:  ed25519.mb    sha512.mb  ed25519_sig.mb
 Ristretto255: ed25519.mb  ristretto255.mb
+Protocol:  ed25519.mb  sha256.mb  sha512.mb  ristretto255.mb  mb_protocol.mb
 ```
+
+`mb_protocol.mb` reproduces the protocol runtime byte for byte: `mb_hash_bytes`/`mb_hash_scalar` (`hash`/`hash_scalar`; the payload is the concatenation of `mb_item_scalar`/`mb_item_point`/`mb_item_bytes` in argument order), `mb_generator` (declared generators), `mb_scalar_from_wide` (`random(Scalar)`) and `mb_scalar_decode` (canonical scalars).
 
 Fallible operations return a struct with an `ok` flag. Each file has standalone self-tests (`milkybar lang run lib/lang/sha256.mb`; signature files need raised `--fuel`/`--mem`).
 
-`scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1`, `ed25519` and `ristretto255` against the conformance vectors (RFC 9496 appendix A included); `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library and bundle above through the bytecode compiler against the interpreter.
+`scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1`, `ed25519`, `ristretto255` and `mb_protocol` against the conformance vectors (RFC 9496 appendix A included; `mb_protocol` vectors come from running the protocol runtime); `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library and bundle above through the bytecode compiler against the interpreter.
