@@ -1,46 +1,29 @@
-//! Acceptance harness for end-to-end Keccak-256.
-//!
-//! The vectors are the pinned upstream known-answer suite in
-//! `conformance/vectors/upstream/keccak/ShortMsgKAT_256.txt` and the
-//! `keccak_256` rows of `conformance/vectors/generated/hashes.vec` above the
-//! KAT's 255-byte ceiling; the source under test is `lib/lang/keccak.mb`, used
-//! verbatim. Both the reference-interpreter arm and the compiled arm run the
-//! same vectors under separately recorded units (`fuel` vs `vm-isa-1` gas).
+//! Keccak-256 acceptance: `lib/lang/keccak.mb`, verbatim, run through the
+//! reference interpreter and the compiled VM arm over the pinned upstream KAT
+//! and the multi-block rows of the generated hash vectors.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::PathBuf;
-use std::process::Command;
 
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, call_function, compile, ir};
 use milkybar_lower::{EntryShape, Lowered, lower_program_with_shape};
 use milkybar_vm::{Outcome as VmOutcome, Profile, TrapKind as VmTrapKind};
 
-/// The source entry the vectors are run against.
 pub const ENTRY: &str = "keccak_256";
-/// The single `bytes` parameter of the entry function.
 pub const ENTRY_MESSAGE_PARAM: &str = "msg";
 
-/// Upstream vector file, relative to the repository root.
 pub const KAT_PATH: &str = "conformance/vectors/upstream/keccak/ShortMsgKAT_256.txt";
 
-/// Generated hash vector file, relative to the repository root.
 pub const GENERATED_HASHES_PATH: &str = "conformance/vectors/generated/hashes.vec";
 
 /// The KAT's largest message; multi-block cases are those above it.
 pub const SHORT_MSG_KAT_MAX_BYTES: usize = 255;
 
-/// Library source under test, relative to the repository root.
 pub const LIBRARY_PATH: &str = "lib/lang/keccak.mb";
 
-/// Declared reference-interpreter profile for the acceptance run.
-///
-/// These are the reference defaults of `design/lang-subset.md` §6.3, named here
-/// so an acceptance record states them instead of inheriting whatever the crate
-/// defaults happen to be. Fuel is the interpreter's model-relative schedule,
-/// not VM gas. `declared_profile_is_the_interpreter_default` fails if the
-/// crate defaults move without this declaration moving too.
+/// Declared interpreter profile; a test pins it to the interpreter defaults.
 pub const DECLARED_FUEL: u64 = 10_000_000;
 pub const DECLARED_MEM_BYTES: u64 = 64 * 1024 * 1024;
 pub const DECLARED_CALL_DEPTH: u32 = 256;
@@ -57,9 +40,13 @@ pub fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-pub fn library_source() -> Result<String, String> {
-    let path = repo_root().join(LIBRARY_PATH);
+fn read(relative: &str) -> Result<String, String> {
+    let path = repo_root().join(relative);
     std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))
+}
+
+pub fn library_source() -> Result<String, String> {
+    read(LIBRARY_PATH)
 }
 
 pub fn compile_library() -> Result<ir::Program, String> {
@@ -76,9 +63,8 @@ pub fn compile_library() -> Result<ir::Program, String> {
     })
 }
 
-/// One message/digest vector. The KAT's `Len` is in bits and always a whole
-/// number of bytes here; the parser applies it to `Msg`, because the file
-/// writes `Msg = 00` for `Len = 0`.
+/// One message/digest vector. The KAT's `Len` (bits) truncates `Msg`, which
+/// reads `00` for `Len = 0`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashCase {
     pub message: Vec<u8>,
@@ -86,9 +72,7 @@ pub struct HashCase {
 }
 
 pub fn load_kat() -> Result<Vec<HashCase>, String> {
-    let path = repo_root().join(KAT_PATH);
-    let text =
-        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text = read(KAT_PATH)?;
     let mut cases = Vec::new();
     let mut len_bits = None;
     let mut message = None;
@@ -162,12 +146,9 @@ fn take_block(
     }
 }
 
-/// `keccak_256` rows of the generated hash suite longer than the KAT's
-/// 255-byte ceiling: the multi-block coverage the KAT cannot provide.
+/// `keccak_256` rows of the generated hashes longer than the KAT's 255 bytes.
 pub fn load_multi_block_keccak() -> Result<Vec<HashCase>, String> {
-    let path = repo_root().join(GENERATED_HASHES_PATH);
-    let text =
-        std::fs::read_to_string(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+    let text = read(GENERATED_HASHES_PATH)?;
     let mut cases = Vec::new();
     for (i, line) in text.lines().enumerate() {
         let line = line.trim();
@@ -216,7 +197,7 @@ fn parse_hex(s: &str) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-/// Per-vector actual usage from one interpreter run of the generated suite.
+/// Per-vector interpreter usage.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaseOutcome {
     pub index: usize,
@@ -249,14 +230,8 @@ impl AcceptanceRun {
     }
 }
 
-/// Run `keccak_256` over `cases` as one generated `test` block per vector
-/// appended to the library source.
-///
-/// `run_tests` is the only public interpreter entry point that reports
-/// per-invocation `fuel_used`/`mem_used`; the digest assertion lives in the
-/// generated block, which is how the library's own self-tests run. A digest
-/// mismatch therefore arrives as a `Reject` for the named case; callers use
-/// [`run_interpreter`] to turn that into a byte-level diff.
+/// Runs each vector as a generated `test` block appended to the library, so
+/// usage is reported per case; a wrong digest arrives as a `Reject`.
 pub fn run_vectors_through_tests(
     cases: &[HashCase],
     opts: &InterpOptions,
@@ -363,40 +338,12 @@ pub fn run_interpreter(
     }
 }
 
-/// Declared VM profile for the compiled arm.
-///
-/// This uses the reference VM's existing default caps; it introduces no limit
-/// change. Gas is `vm-isa-1` gas and is never compared with interpreter fuel.
+/// VM profile for the compiled arm. Gas is never compared with fuel.
 pub fn compiled_profile() -> Profile {
     Profile::default_profile()
 }
 
-/// Commit checked out for this harness run, or `unknown` when git is not
-/// available next to the manifest.
-pub fn head_sha() -> String {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let repo_root = PathBuf::from(manifest_dir)
-        .parent()
-        .and_then(|crates| crates.parent())
-        .map(PathBuf::from);
-    let Some(repo_root) = repo_root else {
-        return "unknown".to_string();
-    };
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["rev-parse", "HEAD"])
-        .output();
-    match output {
-        Ok(output) if output.status.success() => {
-            String::from_utf8_lossy(&output.stdout).trim().to_string()
-        }
-        _ => "unknown".to_string(),
-    }
-}
-
-/// One lowered artifact used by the compiled runner, keyed by the `bytes`
-/// message-word capacity it was lowered for.
+/// One lowered artifact, keyed by its `bytes` message-word capacity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledArtifact {
     pub message_words: u64,
@@ -424,7 +371,6 @@ pub struct CompiledCaseOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompiledRun {
-    pub head_sha: String,
     pub profile_record: String,
     pub artifacts: Vec<CompiledArtifact>,
     pub cases: Vec<CompiledCaseOutcome>,
@@ -470,13 +416,9 @@ impl CompiledRun {
     }
 }
 
-/// Lower `keccak_256` per needed message-word capacity, run every vector, and
-/// classify outcomes without comparing gas to interpreter fuel.
-///
-/// A successful execution is matched or mismatched on the 32 digest bytes; a
-/// top-level `REVERT` is a failed run (`Reject`), never a pass; every sticky
-/// `Trap` or `OutOfGas` is `Unknown` with its reason and is neither a pass nor
-/// a KAT mismatch.
+/// Lowers the entry per message-word capacity and runs every vector. A
+/// `REVERT` is a failure, never a pass; a trap or `OutOfGas` is `Unknown`,
+/// neither a pass nor a mismatch.
 pub fn run_compiled_vectors(
     program: &ir::Program,
     cases: &[HashCase],
@@ -513,7 +455,6 @@ pub fn run_compiled_vectors(
         })
         .collect();
     let mut run = CompiledRun {
-        head_sha: head_sha(),
         profile_record: profile.record(),
         artifacts,
         cases: Vec::with_capacity(cases.len()),
@@ -578,9 +519,7 @@ pub fn run_compiled_vectors(
     Ok(run)
 }
 
-/// Describe the first difference between an expected and an actual digest, or
-/// `None` when they agree. Used for failure detail and verified by a negative
-/// control so the gate cannot pass by comparing nothing.
+/// The first difference between two digests, or `None` when they agree.
 pub fn first_mismatch(expected: &[u8], got: &[u8]) -> Option<String> {
     if expected.len() != got.len() {
         return Some(format!(

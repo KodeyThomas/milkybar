@@ -1,12 +1,11 @@
-//! Keccak-f[1600] as ordinary `vm-isa-1` bytecode, checked against the
-//! repository's conformance vectors.
+//! Keccak-f[1600] as plain bytecode against the conformance vectors.
 
 mod support;
 
 use milkybar_vm::Outcome;
 use milkybar_vm::profile::Profile;
-use milkybar_vm::programs::{keccak_f_program, secp256k1_prime};
 use milkybar_vm::u256::U256;
+use support::programs::{keccak_f_program, modmul_chain_program, secp256k1_prime};
 
 fn vector_states() -> Vec<(Vec<u8>, Vec<u8>)> {
     let path = concat!(
@@ -112,7 +111,7 @@ fn keccak_f_is_deterministic_and_repeatable() {
 #[test]
 fn modmul_chain_matches_exact_arithmetic() {
     let profile = Profile::default_profile();
-    let (program, entry) = milkybar_vm::programs::modmul_chain_program();
+    let (program, entry) = modmul_chain_program();
     let artifact = program.build(&profile, Some(entry)).unwrap();
     let p = secp256k1_prime();
     let a = U256::from_u64(0x1234_5678_9abc_def0);
