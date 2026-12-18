@@ -63,7 +63,8 @@ fn schnorr_layout() {
     );
     assert_eq!((prover.state_len, verifier.state_len), (384, 320));
     let shape = |r: &milkybar_proto::Role| -> Vec<(String, bool, usize, usize, usize)> {
-        (r.entries.iter())
+        r.entries
+            .iter()
             .map(|e| {
                 (
                     e.symbol.clone(),
@@ -96,7 +97,9 @@ fn schnorr_layout() {
         ]
     );
     assert_eq!(verifier.entries[4].kind, EntryKind::Verify);
-    let order: Vec<&str> = (g.schedule.iter())
+    let order: Vec<&str> = g
+        .schedule
+        .iter()
         .map(|c| g.roles[c.role].entries[c.entry].symbol.as_str())
         .collect();
     assert_eq!(
@@ -126,7 +129,9 @@ fn schnorr_layout() {
             ("Verifier", "c", Some("challenge"))
         ]
     );
-    let wire: Vec<_> = (g.messages.iter())
+    let wire: Vec<_> = g
+        .messages
+        .iter()
         .map(|m| (m.var.as_str(), matches!(m.channel, Channel::Known)))
         .collect();
     assert_eq!(

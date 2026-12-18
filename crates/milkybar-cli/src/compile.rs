@@ -131,7 +131,9 @@ pub fn compile_main(args: &[String]) {
         for e in &role.entries {
             emit(Some(&role.name), &e.symbol);
         }
-        let largest = (role.entries.iter())
+        let largest = role
+            .entries
+            .iter()
             .map(|e| e.inbox_len.max(e.outbox_len))
             .max()
             .unwrap_or(0);

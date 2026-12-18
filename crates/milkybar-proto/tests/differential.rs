@@ -163,7 +163,11 @@ impl Case<'_> {
                 s.aborted, s.global
             ));
         }
-        let wire: Vec<_> = (self.g.messages.iter().enumerate())
+        let wire: Vec<_> = self
+            .g
+            .messages
+            .iter()
+            .enumerate()
             .filter_map(|(i, m)| match &m.channel {
                 Channel::Wire { wire, step, .. } => Some((*wire, i, step, m)),
                 Channel::Known => None,
@@ -243,7 +247,10 @@ impl Case<'_> {
                 s.global
             ));
         }
-        let rejections = (s.aborted.iter().flatten())
+        let rejections = s
+            .aborted
+            .iter()
+            .flatten()
             .filter_map(|a| match a {
                 Abort::Rejected(site) => Some(site.clone()),
                 Abort::Blocked(_) => None,
@@ -308,7 +315,11 @@ impl Case<'_> {
         };
         let replay =
             runtime::replay(self.proto, &plan).map_err(|d| format!("replay: {}", d.message))?;
-        let ours: BTreeSet<String> = (self.g.roles.iter().zip(&s.accepted))
+        let ours: BTreeSet<String> = self
+            .g
+            .roles
+            .iter()
+            .zip(&s.accepted)
             .filter(|(_, a)| **a)
             .map(|(r, _)| r.name.clone())
             .collect();
@@ -362,7 +373,10 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
         seed,
     };
     let draws = case.honest()?;
-    let vars: BTreeSet<String> = (case.g.messages.iter())
+    let vars: BTreeSet<String> = case
+        .g
+        .messages
+        .iter()
         .filter(|m| matches!(m.channel, Channel::Wire { .. }))
         .map(|m| m.var.clone())
         .collect();
@@ -384,7 +398,10 @@ fn sweep(vm: Option<&Profile>) {
                 let examples = &examples;
                 scope.spawn(move || {
                     let mut flips = Flips::default();
-                    let failures = (examples.iter().skip(t).step_by(threads))
+                    let failures = examples
+                        .iter()
+                        .skip(t)
+                        .step_by(threads)
                         .filter_map(|(name, _, proto)| {
                             check(name, proto, vm, &mut flips)
                                 .err()

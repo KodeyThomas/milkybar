@@ -87,7 +87,8 @@ impl Out {
             Ty::Bytes => "[0u8; 32]",
             Ty::Bool => "false",
         };
-        let fields: Vec<String> = (state.iter())
+        let fields: Vec<String> = state
+            .iter()
             .map(|v| format!("{}: {}", field(&v.name), zero(v.ty)))
             .collect();
         self.line(format!(
@@ -165,7 +166,9 @@ impl Gen<'_> {
         }
         let global_verify = global.map(|asserts| {
             let symbol = "verify_global".to_string();
-            let params: Vec<String> = (self.referenced.iter())
+            let params: Vec<String> = self
+                .referenced
+                .iter()
                 .map(|&r| format!("state_{}: [u8; {}]", roles[r].name, roles[r].state_len))
                 .collect();
             out.line("");
@@ -185,9 +188,15 @@ impl Gen<'_> {
         });
         emit_helpers(&mut out);
 
-        let mut schedule: Vec<(_, Call)> = (self.roles.iter().enumerate())
+        let mut schedule: Vec<(_, Call)> = self
+            .roles
+            .iter()
+            .enumerate()
             .flat_map(|(role, r)| {
-                (r.entries.iter().enumerate()).map(move |(entry, b)| (b.key, Call { role, entry }))
+                r.entries
+                    .iter()
+                    .enumerate()
+                    .map(move |(entry, b)| (b.key, Call { role, entry }))
             })
             .collect();
         schedule.sort_by_key(|(k, _)| *k);

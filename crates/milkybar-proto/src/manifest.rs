@@ -120,7 +120,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
     };
     let lowered = |role: Option<&str>, symbol: &str| {
         let l = a.get(symbol).expect("every entry is lowered");
-        let rejections = (l.rejection_tags.iter()).filter_map(|t| {
+        let rejections = l.rejection_tags.iter().filter_map(|t| {
             let site = g.assert_at(t.span.line_col(&a.source).0)?;
             let (kind, message) = match site.kind {
                 AssertKind::Protocol => ("assert", None),
@@ -207,8 +207,10 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("type", ty(d.ty)),
         ])
     });
-    let schedule =
-        (g.schedule.iter()).map(|c| J::from(g.roles[c.role].entries[c.entry].symbol.as_str()));
+    let schedule = g
+        .schedule
+        .iter()
+        .map(|c| J::from(g.roles[c.role].entries[c.entry].symbol.as_str()));
     let global = g.global_verify.as_ref().map(|v| {
         let roles = v.roles.iter().map(|&r| J::from(g.roles[r].name.as_str()));
         let mut fields = vec![

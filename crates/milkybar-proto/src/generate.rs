@@ -301,7 +301,11 @@ impl<'p> Gen<'p> {
     /// role's pending items until one is blocked on a value not yet bound. The items one role runs
     /// in one pass form one setup entry.
     fn setup(&mut self) -> Res<()> {
-        let mut pending: Vec<(usize, &RoleItem)> = (self.proto.roles.iter().enumerate())
+        let mut pending: Vec<(usize, &RoleItem)> = self
+            .proto
+            .roles
+            .iter()
+            .enumerate()
             .flat_map(|(i, r)| r.items.iter().map(move |item| (i, item)))
             .collect();
         let mut pass = 0;

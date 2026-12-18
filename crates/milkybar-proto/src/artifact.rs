@@ -41,7 +41,9 @@ pub fn lower(g: &Generated, profile: &Profile) -> Result<Artifacts, String> {
             format!("{symbol}: {} (line {})", e.kind, e.span.line_col(&source).0)
         })
     };
-    let entries = (g.roles.iter())
+    let entries = g
+        .roles
+        .iter()
         .map(|r| r.entries.iter().map(|e| lower(&e.symbol)).collect())
         .collect::<Result<_, _>>()?;
     let global_verify = g
@@ -67,7 +69,11 @@ pub struct Vm<'a> {
 
 impl<'a> Vm<'a> {
     pub fn new(artifacts: &'a Artifacts, profile: Profile) -> Vm<'a> {
-        let all = (artifacts.entries.iter().flatten()).chain(&artifacts.global_verify);
+        let all = artifacts
+            .entries
+            .iter()
+            .flatten()
+            .chain(&artifacts.global_verify);
         Vm {
             artifacts: all.map(|l| (l.manifest.symbol.as_str(), l)).collect(),
             source: &artifacts.source,
@@ -85,21 +91,22 @@ impl Executor for Vm<'_> {
             .get(symbol)
             .ok_or_else(|| fault("no artifact".into()))?;
         let byte = |b: &u8| Value::Int(U256::from_u64(*b as u64));
-        let values: Vec<Value> = (args.iter())
+        let values: Vec<Value> = args
+            .iter()
             .map(|a| Value::Array(a.iter().map(byte).collect()))
             .collect();
-        let words = (lowered.manifest.encode_args(&values)).map_err(|e| fault(format!("{e:?}")))?;
-        let outcome = (lowered
+        let words = lowered
+            .manifest
+            .encode_args(&values)
+            .map_err(|e| fault(format!("{e:?}")))?;
+        let outcome = lowered
             .artifact
-            .execute(lowered.entry, &words, &self.profile))
-        .map_err(|e| fault(format!("{e:?}")))?;
+            .execute(lowered.entry, &words, &self.profile)
+            .map_err(|e| fault(format!("{e:?}")))?;
+        self.gas.push((symbol.to_string(), outcome.gas_used()));
         match outcome {
-            Outcome::Success { output, gas_used } => {
-                self.gas.push((symbol.to_string(), gas_used));
-                Ok(output)
-            }
-            Outcome::Revert { output, gas_used } => {
-                self.gas.push((symbol.to_string(), gas_used));
+            Outcome::Success { output, .. } => Ok(output),
+            Outcome::Revert { output, .. } => {
                 match lowered.manifest.rejection_tag_from_output(&output) {
                     Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
                     None => Err(fault("REVERT without a rejection tag".into())),
