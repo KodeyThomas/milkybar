@@ -9,3 +9,11 @@
 # their RFC's test-vector values.
 conformance/vectors/upstream/rfc8032/ed25519.json
 conformance/vectors/upstream/rfc9496/ristretto255.json
+
+# The group catalog holds only published curve parameters: the group orders,
+# field primes and generator encodings of Ristretto255 (RFC 9496) and
+# secp256k1 (SEC 2). They are public constants, not credentials, and the
+# HexHighEntropyString detector reports the generator encodings as hard-coded
+# secrets. The suppression is file-wide, so no other high-entropy literal may
+# be added to this file.
+crates/milkybar-core/src/group/mod.rs
