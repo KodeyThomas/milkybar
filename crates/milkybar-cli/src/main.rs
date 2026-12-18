@@ -3,6 +3,7 @@ use std::fs;
 use std::process;
 
 mod compile;
+mod confirm_vm;
 mod ct;
 mod exec;
 mod json;
@@ -13,7 +14,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]\n{}",
+            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N] [--confirm-vm [--profile P] [--gas N]]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]\n{}",
             lower::usage()
         );
         process::exit(1);
@@ -210,6 +211,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
     use milkybar_core::attack::{AttackOptions, Verdict};
 
     let mut options = AttackOptions::default();
+    let (mut vm, flags) = confirm_vm::ConfirmVm::from_flags(flags);
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         match (
@@ -257,9 +259,11 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
                 summary,
                 trace,
                 derivation,
-                ..
+                attack_trace,
             } => {
-                println!("  line {line}: {}  ATTACK\n      {summary}", r.goal);
+                let replay = vm.as_mut().map(|vm| vm.confirm(&ast, source, attack_trace));
+                let replay = replay.map_or(String::new(), |r| format!("  {r}"));
+                println!("  line {line}: {}  ATTACK{replay}\n      {summary}", r.goal);
                 for d in derivation {
                     println!("        attacker derivation: {d}");
                 }
@@ -273,6 +277,9 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
             }
             Verdict::Vacuous(m) => println!("  line {line}: {}  VACUOUS\n      {m}", r.goal),
         }
+    }
+    if let Some(vm) = &vm {
+        vm.exit_if_not_reproduced();
     }
     let undecided = report.results.is_empty()
         || report
