@@ -1,16 +1,13 @@
 //! Shared validation rules used by both the checker and the recorder.
 
-/// Uppercase verdict words the checker must never print to stdout. Goal
-/// identifiers and printed paths that contain one are rejected.
+/// Verdict words the checker never prints; identifiers and paths containing one are rejected.
 pub const VERDICT_TOKENS: [&str; 5] = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
 
 pub fn contains_verdict_token(s: &str) -> bool {
     VERDICT_TOKENS.iter().any(|token| s.contains(token))
 }
 
-/// A normalized relative POSIX path with printable characters and no reserved
-/// verdict token, so an accepted output line cannot echo a verdict word or a
-/// terminal escape.
+/// A normalized printable relative POSIX path with no verdict token.
 pub fn is_valid_relative_path(path: &str) -> bool {
     if path.is_empty()
         || path.starts_with('/')
@@ -32,8 +29,6 @@ pub fn is_strictly_sorted_unique(items: &[String]) -> bool {
         .all(|pair| pair[0].as_bytes() < pair[1].as_bytes())
 }
 
-/// Milkybar identifier rule: ASCII alphabetic or `_` first, then ASCII
-/// alphanumeric or `_`.
 pub fn is_valid_ident(ident: &str) -> bool {
     let mut bytes = ident.bytes();
     let Some(first) = bytes.next() else {
@@ -45,9 +40,7 @@ pub fn is_valid_ident(ident: &str) -> bool {
     bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
-/// Strict v1 secrecy goal grammar: exactly `goal secrecy <Role>.<ident>;`
-/// with ASCII identifier characters, no comments, no whitespace inside the
-/// target, and no uppercase verdict token. Returns the structured target.
+/// Strict `goal secrecy <Role>.<ident>;` with no comments, inner whitespace or verdict token.
 pub fn parse_secrecy_goal_text(text: &str) -> Option<(String, String)> {
     const PREFIX: &str = "goal secrecy ";
     let inner = text.strip_prefix(PREFIX)?.strip_suffix(';')?;

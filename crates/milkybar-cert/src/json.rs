@@ -1,10 +1,5 @@
-//! Strict canonical JSON: parser, writer, and sized limits.
-//!
-//! V1 documents are canonical JSON: UTF-8 with no BOM, no insignificant
-//! whitespace, object keys sorted by code point, minimal string escapes, no
-//! trailing bytes or newline. Integers are decimal strings in the schema; JSON
-//! number tokens are parsed only so typed decoding can reject them with
-//! `E_FIELD_TYPE`.
+//! Strict canonical JSON (sorted keys, no whitespace, minimal escapes). Number tokens parse only so
+//! typed decoding can reject them with `E_FIELD_TYPE`.
 
 use std::collections::BTreeMap;
 
