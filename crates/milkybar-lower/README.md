@@ -289,6 +289,14 @@ every `examples/lang` program and every signature bundle listed in
 tests), runs each `test` block on the interpreter and on the VM, and fails on
 any disagreement or lowering error. CI runs it on every push.
 
+`tests/fuzz.rs` generates 256 seeded programs (four test blocks each) over
+structs, nested arrays, `bytes` concatenation, slices, indexed writes and
+aggregate equality, with occasional out-of-range indices, and requires every
+block to agree with the interpreter. Return, rejection and trap outcomes must
+each occur, so the generator cannot drift into exercising only one path. A
+flipped `bytes` bounds check or a wrong slice length is caught within the
+first ten seeds.
+
 ## Remaining R2 lowering steps
 
 1. Expression-granular source maps beyond the recorded trap sites.
