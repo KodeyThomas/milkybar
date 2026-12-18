@@ -6,7 +6,7 @@ use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::ast::*;
-use crate::group::{Elem, Fq, GroupId};
+use crate::group::{Domain, Elem, Fq, Profile};
 use crate::span::{Diagnostic, Span};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -42,14 +42,27 @@ impl Value {
         }
     }
 
-    fn encode(&self) -> Vec<u8> {
-        match self {
+    /// The value's encoding as a hash item, or `None` for a point the group's
+    /// encoding cannot represent (the secp256k1 identity).
+    fn encode(&self) -> Option<Vec<u8>> {
+        Some(match self {
             Value::Scalar(s) => s.to_bytes().to_vec(),
-            Value::Point(p) => p.encode().expect("the legacy profile encodes every point"),
+            Value::Point(p) => p.encode()?,
             Value::Bytes(b) => b.clone(),
             Value::Bool(b) => vec![*b as u8],
             Value::Str(s) => s.as_bytes().to_vec(),
-        }
+        })
+    }
+
+    /// What a receiver decodes from the value's wire encoding,
+    /// `decode(encode(v))`: the value itself, or `None` when the group's
+    /// encoding cannot represent it. The identity map for Ristretto255.
+    pub fn transmit(&self) -> Option<Value> {
+        Some(match self {
+            Value::Scalar(s) => Value::Scalar(Fq::from_canonical(s.group(), &s.to_bytes())?),
+            Value::Point(p) => Value::Point(Elem::decode(p.group(), &p.encode()?)?),
+            other => other.clone(),
+        })
     }
 
     fn type_tag(&self) -> u8 {
@@ -113,6 +126,10 @@ impl RunReport {
 
 enum EvalError {
     Unbound(String, Span),
+    /// A value the group's encoding cannot represent was hashed: an error in
+    /// `run`, and an abort of the role in a replay, where the attacker may
+    /// have caused it.
+    Unencodable(Diagnostic),
     Fatal(Diagnostic),
 }
 
@@ -126,7 +143,7 @@ type Env = HashMap<String, Value>;
 
 struct Runtime<'a, R: RngCore + CryptoRng> {
     rng: &'a mut R,
-    group: GroupId,
+    profile: Profile,
     generators: HashMap<String, Value>,
     envs: BTreeMap<String, Env>,
     /// Replay only: the value of every `random(...)` draw, by label.
@@ -197,7 +214,7 @@ pub fn run<R: RngCore + CryptoRng>(
 
 fn unwrap_fatal(e: EvalError) -> Diagnostic {
     match e {
-        EvalError::Fatal(d) => d,
+        EvalError::Fatal(d) | EvalError::Unencodable(d) => d,
         EvalError::Unbound(name, span) => Diagnostic::error(
             format!("`{name}` is not available at runtime (was a message dropped?)"),
             span,
@@ -217,7 +234,8 @@ pub struct Replay {
     /// value is an error, never a fresh random value.
     pub draws: Vec<(String, Value)>,
     /// Deliveries that replace the honest one, by run slot
-    /// (`session * sends_per_session + position`); `None` drops the message.
+    /// (`session * sends_per_session + position`); `None` drops the message,
+    /// and a value the group's encoding cannot represent aborts the receiver.
     pub deliveries: BTreeMap<usize, Option<Value>>,
 }
 
@@ -277,7 +295,8 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                             };
                             match held {
                                 Ok(true) => {}
-                                Ok(false) | Err(EvalError::Unbound(..)) => {
+                                Ok(false)
+                                | Err(EvalError::Unbound(..) | EvalError::Unencodable(_)) => {
                                     aborted.insert(role.to_string());
                                     break;
                                 }
@@ -293,10 +312,24 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                             let sent = (!aborted.contains(&sd.from.name))
                                 .then(|| rt.envs.get(&sd.from.name)?.get(&var.name).cloned())
                                 .flatten();
-                            let delivered = match plan.deliveries.get(&k) {
+                            // A value the codec cannot encode aborts its sender, and
+                            // every delivery goes through the codec.
+                            let sent = match sent {
+                                Some(v) if v.transmit().is_none() => {
+                                    aborted.insert(sd.from.name.clone());
+                                    None
+                                }
+                                sent => sent,
+                            };
+                            let attempted = match plan.deliveries.get(&k) {
                                 Some(forced) => forced.clone(),
                                 None => sent.clone(),
                             };
+                            let delivered = attempted.as_ref().and_then(Value::transmit);
+                            // Bytes that do not decode abort the receiver.
+                            if attempted.is_some() && delivered.is_none() {
+                                aborted.insert(sd.to.name.clone());
+                            }
                             let Some(sent) = sent.or_else(|| delivered.clone()) else {
                                 continue;
                             };
@@ -332,7 +365,7 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             for a in &v.asserts {
                 match rt.eval_assert(Some(&role.name), &a.expr) {
                     Ok(true) => {}
-                    Ok(false) | Err(EvalError::Unbound(..)) => {
+                    Ok(false) | Err(EvalError::Unbound(..) | EvalError::Unencodable(_)) => {
                         failed.insert(role.name.clone());
                     }
                     Err(EvalError::Fatal(d)) => return Err(d),
@@ -349,17 +382,16 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
 
 impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
     fn new(proto: &Protocol, rng: &'a mut R) -> Result<Runtime<'a, R>, Diagnostic> {
-        crate::group::require_legacy(proto, "runtime")?;
-        let mut generators = HashMap::new();
-        for (index, g) in proto.groups.iter().enumerate() {
-            generators.insert(
-                g.generator.name.clone(),
-                Value::Point(generator_point(index, g)),
-            );
-        }
+        let profile = proto.group_profile()?;
+        let generators = (proto.groups.iter().enumerate())
+            .map(|(index, g)| {
+                let point = generator(profile, index, g);
+                (g.generator.name.clone(), Value::Point(point))
+            })
+            .collect();
         Ok(Runtime {
             rng,
-            group: proto.group_profile()?.group,
+            profile,
             generators,
             envs: (proto.roles.iter())
                 .map(|r| (r.name.name.clone(), Env::new()))
@@ -499,14 +531,19 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                         var.span,
                     )
                 })?;
+            if sent.transmit().is_none() {
+                let msg = unencodable(self.profile, &format!("`{}`", var.name));
+                return Err(Diagnostic::error(msg, var.span));
+            }
             let dropped = options.faults.contains(&Fault::Drop(var.name.clone()));
             let tampered = options.faults.contains(&Fault::Tamper(var.name.clone()));
+            // Every delivery goes through the codec; one it cannot carry is lost.
             let delivered = if dropped {
                 None
             } else if tampered {
-                Some(self.corrupt(&sent))
+                self.corrupt(&sent).transmit()
             } else {
-                Some(sent.clone())
+                sent.transmit()
             };
             if let Some(d) = &delivered
                 && let Some(env) = self.envs.get_mut(&s.to.name)
@@ -572,7 +609,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 .and_then(|env| env.get(&var.name))
                 .cloned()
                 .ok_or_else(|| EvalError::Unbound(format!("{}.{}", r.name, var.name), e.span)),
-            ExprKind::Int(n) => Ok(Value::Scalar(Fq::from_u64(self.group, *n))),
+            ExprKind::Int(n) => Ok(Value::Scalar(Fq::from_u64(self.profile.group, *n))),
             ExprKind::String(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Unary { expr, .. } => match self.eval(role, expr)? {
@@ -611,7 +648,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                     return draw;
                 }
                 match t.as_str() {
-                    "Scalar" => Ok(Value::Scalar(Fq::random(self.group, self.rng))),
+                    "Scalar" => Ok(Value::Scalar(Fq::random(self.profile.group, self.rng))),
                     "Bytes" => {
                         let mut b = vec![0u8; 32];
                         self.rng.fill_bytes(&mut b);
@@ -638,7 +675,13 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 let Some((Value::Str(tag), payload)) = vals.split_first() else {
                     return fatal(format!("{} expects a string tag first", callee.name), span);
                 };
-                Ok(hash_values(callee.name == "hash_scalar", tag, payload))
+                match hash(self.profile, callee.name == "hash_scalar", tag, payload) {
+                    Some(h) => Ok(h),
+                    None => {
+                        let msg = unencodable(self.profile, "a hash input");
+                        Err(EvalError::Unencodable(Diagnostic::error(msg, span)))
+                    }
+                }
             }
             other => fatal(format!("unknown function `{other}`"), span),
         }
@@ -654,15 +697,47 @@ pub(crate) fn apply_binary(
     binary(op, l, r, span).map_err(unwrap_fatal)
 }
 
+/// Why `what`, a value with no encoding (the secp256k1 identity), cannot be
+/// sent or hashed.
+fn unencodable(profile: Profile, what: &str) -> String {
+    let encoding = profile.encoding.spec().name;
+    format!("{what} is the identity point, which `{encoding}` cannot encode")
+}
+
+/// `LE32(len(b)) || b`.
+fn with_len(h: &mut Sha256, b: &[u8]) {
+    h.update((b.len() as u32).to_le_bytes());
+    h.update(b);
+}
+
 /// The concrete point a declared generator denotes. The first declared group is
-/// the Ristretto255 basepoint, so a single-generator protocol is unchanged; each
-/// further group is a distinct point derived from its declaration by hash-to-group,
-/// which makes `G != H` hold with overwhelming probability and leaves the discrete
-/// logs unknown. Aliasing every generator to one basepoint would make `G - H` the
+/// the group's standard generator, so a single-generator protocol is unchanged;
+/// each further group is a distinct point derived from its declaration, which
+/// makes `G != H` hold with overwhelming probability and leaves the discrete logs
+/// unknown. Aliasing every generator to one basepoint would make `G - H` the
 /// identity, silently changing what the protocol computes.
-pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> Elem {
+///
+/// The legacy profile derives by hash-to-group under `milkybar/generator/v1`
+/// (Ristretto255). Every other profile uses try-and-increment under
+/// `milkybar/generator/v2` (decision D9): the first counter `c` for which
+/// `02 || SHA-256("milkybar/generator/v2" || id(group) || LE64(index) ||
+/// id(name) || LE32(c))` decodes, where `id(s)` is `LE32(len(s)) || s`.
+pub(crate) fn generator(profile: Profile, index: usize, g: &GroupDecl) -> Elem {
     if index == 0 {
-        return Elem::generator(GroupId::Ristretto255);
+        return Elem::generator(profile.group);
+    }
+    if profile.domain() == Domain::V2 {
+        return (0u32..)
+            .find_map(|c| {
+                let mut h = Sha256::new();
+                h.update(b"milkybar/generator/v2");
+                with_len(&mut h, profile.group.spec().name.as_bytes());
+                h.update((index as u64).to_le_bytes());
+                with_len(&mut h, g.generator.name.as_bytes());
+                h.update(c.to_le_bytes());
+                Elem::decode(profile.group, &[&[2u8][..], &h.finalize()].concat())
+            })
+            .expect("about half of all x decode");
     }
     let mut d = Sha512::new();
     d.update(b"milkybar/generator/v1");
@@ -676,30 +751,57 @@ pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> Elem {
     RistrettoPoint::from_uniform_bytes(&wide).into()
 }
 
-/// `hash`/`hash_scalar` in the legacy profile's `milkybar-v1` domain.
-pub(crate) fn hash_values(to_scalar: bool, tag: &str, payload: &[Value]) -> Value {
+/// The legacy profile's generators, for the attack engine (Ristretto255 only).
+pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> Elem {
+    generator(Profile::LEGACY, index, g)
+}
+
+/// `hash`/`hash_scalar` in the profile's domain (decision D7):
+/// `domain || counter || LE32(len(tag)) || tag || items`, each item
+/// `type || LE32(len) || encoding`. The domain is `milkybar-v1` for the legacy
+/// profile and `milkybar-v2 || id(group) || id(encoding) || id(hash)` for every
+/// other, where `id(s)` is `LE32(len(s)) || s`. `hash` is counter 0;
+/// `hash_scalar` reduces the first `wide_len` bytes of the digests with
+/// counters 1, 2, … . `None` when an item has no encoding.
+pub(crate) fn hash(
+    profile: Profile,
+    to_scalar: bool,
+    tag: &str,
+    payload: &[Value],
+) -> Option<Value> {
+    let items = (payload.iter())
+        .map(|v| Some((v.type_tag(), v.encode()?)))
+        .collect::<Option<Vec<_>>>()?;
     let digest = |counter: u8| {
         let mut h = Sha256::new();
-        h.update(b"milkybar-v1");
+        match profile.domain() {
+            Domain::V1 => h.update(b"milkybar-v1"),
+            Domain::V2 => {
+                h.update(b"milkybar-v2");
+                with_len(&mut h, profile.group.spec().name.as_bytes());
+                with_len(&mut h, profile.encoding.spec().name.as_bytes());
+                with_len(&mut h, profile.hash.spec().name.as_bytes());
+            }
+        }
         h.update([counter]);
-        h.update((tag.len() as u32).to_le_bytes());
-        h.update(tag.as_bytes());
-        for v in payload {
-            let enc = v.encode();
-            h.update([v.type_tag()]);
-            h.update((enc.len() as u32).to_le_bytes());
-            h.update(&enc);
+        with_len(&mut h, tag.as_bytes());
+        for (ty, enc) in &items {
+            h.update([*ty]);
+            with_len(&mut h, enc);
         }
         h.finalize()
     };
     if !to_scalar {
-        Value::Bytes(digest(0).to_vec())
-    } else {
-        let mut wide = [0u8; 64];
-        wide[..32].copy_from_slice(&digest(1));
-        wide[32..].copy_from_slice(&digest(2));
-        Value::Scalar(Fq::from_wide(GroupId::Ristretto255, &wide))
+        return Some(Value::Bytes(digest(0).to_vec()));
     }
+    let wide: Vec<u8> = (1..=2).flat_map(digest).collect();
+    let g = profile.group;
+    Some(Value::Scalar(Fq::from_wide(g, &wide[..g.spec().wide_len])))
+}
+
+/// `hash`/`hash_scalar` in the legacy profile, for the attack engine.
+pub(crate) fn hash_values(to_scalar: bool, tag: &str, payload: &[Value]) -> Value {
+    hash(Profile::LEGACY, to_scalar, tag, payload).expect("Ristretto255 encodes every point")
 }
 
 fn binary(op: BinaryOp, l: Value, r: Value, span: Span) -> EvalResult<Value> {

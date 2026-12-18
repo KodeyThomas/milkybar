@@ -7,13 +7,14 @@
 
 use super::{GroupId, GroupSpec};
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
+use curve25519_dalek::ristretto::CompressedRistretto;
 use curve25519_dalek::traits::Identity;
 use curve25519_dalek::{RistrettoPoint, Scalar as RScalar};
+use k256::elliptic_curve::PrimeField;
 use k256::elliptic_curve::bigint::U512;
 use k256::elliptic_curve::ops::Reduce;
-use k256::elliptic_curve::sec1::ToEncodedPoint;
-use k256::elliptic_curve::{Field as _, PrimeField};
-use k256::{ProjectivePoint, Scalar as KScalar};
+use k256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
+use k256::{AffinePoint, EncodedPoint, ProjectivePoint, Scalar as KScalar};
 use rand_core::{CryptoRng, RngCore};
 use std::fmt::Debug;
 use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
@@ -57,11 +58,14 @@ impl Fq {
         }
     }
 
+    /// A uniform scalar: [`GroupSpec::wide_len`] bytes from `rng`, reduced as
+    /// [`Fq::from_wide`] does. For Ristretto255 that is exactly dalek's
+    /// `Scalar::random`, so draws stay byte-identical.
     pub fn random<R: RngCore + CryptoRng>(g: GroupId, rng: &mut R) -> Self {
-        match g {
-            GroupId::Ristretto255 => Self::Ristretto255(RScalar::random(rng)),
-            GroupId::Secp256k1 => Self::Secp256k1(KScalar::random(rng)),
-        }
+        let mut wide = [0u8; 64];
+        let wide = &mut wide[..g.spec().wide_len];
+        rng.fill_bytes(wide);
+        Self::from_wide(g, wide)
     }
 
     /// Reduces exactly [`GroupSpec::wide_len`] bytes mod q, read in the byte
@@ -177,6 +181,27 @@ impl Elem {
             Self::Ristretto255(p) => Some(p.compress().as_bytes().to_vec()),
             Self::Secp256k1(p) => (!self.is_identity())
                 .then(|| p.to_affine().to_encoded_point(true).as_bytes().to_vec()),
+        }
+    }
+
+    /// Decodes the group's canonical wire encoding strictly; inverse of
+    /// [`Elem::encode`]. Ristretto255: 32 bytes, RFC 9496. `sec1_compressed`:
+    /// exactly 33 bytes, prefix `02` or `03`, then a big-endian x below p with
+    /// x³ + 7 a square; no other prefix, length or reduction is accepted.
+    pub fn decode(g: GroupId, bytes: &[u8]) -> Option<Self> {
+        match g {
+            GroupId::Ristretto255 => CompressedRistretto::from_slice(bytes)
+                .ok()?
+                .decompress()
+                .map(Self::Ristretto255),
+            GroupId::Secp256k1 => {
+                if bytes.len() != 33 || !matches!(bytes[0], 2 | 3) {
+                    return None;
+                }
+                let point = EncodedPoint::from_bytes(bytes).ok()?;
+                Option::from(AffinePoint::from_encoded_point(&point))
+                    .map(|p: AffinePoint| Self::Secp256k1(p.into()))
+            }
         }
     }
 }
@@ -514,6 +539,82 @@ mod tests {
         let r = Fq::from_u64(GroupId::Ristretto255, 7) * Elem::generator(GroupId::Ristretto255);
         let expected = (RISTRETTO_BASEPOINT_POINT * RScalar::from(7u64)).compress();
         assert_eq!(r.encode().as_deref(), Some(&expected.as_bytes()[..]));
+    }
+
+    #[test]
+    fn codec_round_trips() {
+        for (seed, g) in GROUPS.into_iter().enumerate() {
+            let base = Elem::generator(g);
+            for x in Seeded(50 + seed as u64).scalars(g, 200) {
+                assert_eq!(Fq::from_canonical(g, &x.to_bytes()), Some(x));
+                let p = x * base;
+                match p.encode() {
+                    Some(b) => assert_eq!(Elem::decode(g, &b), Some(p)),
+                    None => assert!(p.is_identity() && g == GroupId::Secp256k1),
+                }
+            }
+        }
+    }
+
+    /// `sec1_compressed` decodes only `02`/`03` || a big-endian x below p with
+    /// x³ + 7 a square, and scalars only below n.
+    #[test]
+    fn sec1_compressed_rejects_malformed_inputs() {
+        let g = GroupId::Secp256k1;
+        let p = U256::from_be_bytes(g.spec().field);
+        let params = DynResidueParams::new(&p);
+        let half = p.wrapping_sub(&U256::ONE).shr_vartime(1);
+        // Euler's criterion, computed apart from k256.
+        let square = |x: U256| {
+            let x = DynResidue::new(&x, params);
+            let rhs = x
+                .square()
+                .mul(&x)
+                .add(&DynResidue::new(&U256::from_u8(7), params));
+            rhs.pow(&half) == DynResidue::one(params)
+        };
+        let point = |prefix: u8, x: U256| [&[prefix][..], &x.to_be_bytes()].concat();
+        let on = (1u64..).map(U256::from_u64).find(|x| square(*x)).unwrap();
+        let off = (1u64..).map(U256::from_u64).find(|x| !square(*x)).unwrap();
+        assert!(Elem::decode(g, &point(2, on)).is_some());
+        assert!(Elem::decode(g, &point(3, on)).is_some());
+        for prefix in [2, 3] {
+            assert_eq!(
+                Elem::decode(g, &point(prefix, off)),
+                None,
+                "x³ + 7 not a square"
+            );
+            assert_eq!(Elem::decode(g, &point(prefix, p)), None, "x = p");
+            assert_eq!(
+                Elem::decode(g, &point(prefix, p.wrapping_add(&on))),
+                None,
+                "x ≥ p"
+            );
+        }
+        let good = Elem::generator(g).encode().unwrap();
+        for prefix in [0, 1, 4] {
+            assert_eq!(
+                Elem::decode(g, &point(prefix, on)),
+                None,
+                "prefix {prefix:02x}"
+            );
+        }
+        let uncompressed = ProjectivePoint::GENERATOR
+            .to_affine()
+            .to_encoded_point(false);
+        assert_eq!(Elem::decode(g, uncompressed.as_bytes()), None);
+        assert_eq!(Elem::decode(g, &good[..32]), None, "length 32");
+        assert_eq!(
+            Elem::decode(g, &[&good[..], &[0]].concat()),
+            None,
+            "length 34"
+        );
+        assert_eq!(Elem::decode(g, &[0]), None, "the identity");
+        assert_eq!(Fq::from_canonical(g, &g.spec().order), None, "n");
+        assert_eq!(Fq::from_canonical(g, &[0xff; 32]), None, "2^256 - 1");
+        let n_minus_1 = (-Fq::one(g)).to_bytes();
+        assert_eq!(Fq::from_canonical(g, &n_minus_1), Some(-Fq::one(g)));
+        assert_eq!(Fq::from_canonical(g, &n_minus_1[1..]), None, "31 bytes");
     }
 
     #[test]

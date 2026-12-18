@@ -1060,6 +1060,10 @@ pub fn generate_all() -> Vec<GeneratedFile> {
             name: "mb_protocol.vec",
             content: super::protocol::generate(),
         },
+        GeneratedFile {
+            name: "mb_protocol_secp256k1.vec",
+            content: super::protocol_secp::generate(),
+        },
     ]
 }
 
@@ -1296,6 +1300,7 @@ pub fn check_generated_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
             "ed25519_sign.vec" => "generated-ed25519-sign",
             "ristretto255.vec" => "generated-ristretto255",
             "mb_protocol.vec" => "generated-mb-protocol",
+            "mb_protocol_secp256k1.vec" => "generated-mb-protocol-secp256k1",
             other => panic!("unexpected generated file {other}"),
         });
         let path = generated_dir.join(file.name);
@@ -1339,6 +1344,12 @@ pub fn check_generated_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
                 &committed,
                 &mut report,
                 super::protocol::expected,
+            ),
+            "mb_protocol_secp256k1.vec" => super::check_lines(
+                file.name,
+                &committed,
+                &mut report,
+                super::protocol_secp::expected,
             ),
             _ => unreachable!(),
         }

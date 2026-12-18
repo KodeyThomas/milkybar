@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# check/run every example protocol and diff attack verdicts against examples/goals/expected.txt.
+# check/run every example protocol (including the examples/groups twins) and diff attack verdicts against examples/goals/expected.txt.
 # Record intended verdict changes with UPDATE_GOLDEN=1.
 set -euo pipefail
 
@@ -23,7 +23,7 @@ is_bad() {
     esac
 }
 
-for file in examples/*.mb examples/goals/*.mb; do
+for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb; do
     if is_bad "$file"; then
         if "$bin" check "$file" >/dev/null 2>&1; then
             echo "FAIL check accepted $file; a bad_* protocol must be rejected"

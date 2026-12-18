@@ -36,7 +36,7 @@ impl RngCore for Tape {
 impl CryptoRng for Tape {}
 
 /// Run `src` with RNG output `tape` and return role `A`'s bindings `names`.
-fn run_role(src: &str, tape: Vec<u8>, names: &[String]) -> Vec<Value> {
+pub(super) fn run_role(src: &str, tape: Vec<u8>, names: &[String]) -> Vec<Value> {
     let proto = parse_str(src).unwrap_or_else(|e| panic!("{src}: {e:?}"));
     let report = run(&proto, &RunOptions::default(), &mut Tape(tape.into_iter()))
         .unwrap_or_else(|e| panic!("{src}: {e:?}"));
@@ -44,7 +44,7 @@ fn run_role(src: &str, tape: Vec<u8>, names: &[String]) -> Vec<Value> {
 }
 
 /// `s:`/`p:`/`b:` payload item token of a runtime value.
-fn item(v: &Value) -> String {
+pub(super) fn item(v: &Value) -> String {
     match v {
         Value::Scalar(s) => format!("s:{}", hex::encode(s.to_bytes())),
         Value::Point(p) => format!("p:{}", hex::encode(p.encode().expect("encodable"))),
@@ -53,7 +53,7 @@ fn item(v: &Value) -> String {
     }
 }
 
-fn result(v: &Value) -> String {
+pub(super) fn result(v: &Value) -> String {
     item(v)[2..].to_string()
 }
 
@@ -117,7 +117,7 @@ pub fn expected(op: &str, args: &[&str]) -> Option<String> {
     })
 }
 
-fn bytes(rng: &mut SplitMix64, n: usize) -> Vec<u8> {
+pub(super) fn bytes(rng: &mut SplitMix64, n: usize) -> Vec<u8> {
     let mut b = vec![0u8; n];
     rng.fill(&mut b);
     b
@@ -133,11 +133,26 @@ fn tag(rng: &mut SplitMix64) -> String {
         .collect()
 }
 
+/// The group profile a vector file runs the runtime under.
+pub(super) struct Spec {
+    /// The catalog group name.
+    pub group: &'static str,
+    /// What follows `group G` in a declaration.
+    pub decl: &'static str,
+    /// Bytes `random(Scalar)` reads and reduces.
+    pub wide: usize,
+}
+
+pub(super) const RISTRETTO255: Spec = Spec {
+    group: "Ristretto255",
+    decl: "= Ristretto255;",
+    wide: 64,
+};
+
 /// Lines from the runtime: `hash`/`hash_scalar` over 0 to 4 scalar, point and bytes items
-/// (200 each), generators 1 to 4 of 50 four-group protocols, 200 `random(Scalar)` draws and
-/// 200 scalar decodes.
-pub fn generate() -> String {
-    let mut rng = SplitMix64::new(SEED);
+/// (200 each), generators 1 to 4 of 50 four-group protocols and 200 `random(Scalar)` draws.
+pub(super) fn runtime_lines(rng: &mut SplitMix64, spec: &Spec) -> Vec<String> {
+    let decl = spec.decl;
     let mut lines = Vec::new();
     for op in ["hash", "hash_scalar"] {
         for i in 0..200 {
@@ -146,9 +161,9 @@ pub fn generate() -> String {
                 .map(|_| draws[(rng.next_u64() % 3) as usize])
                 .collect();
             let names: Vec<String> = (0..kinds.len()).map(|k| format!("v{k}")).collect();
-            let t = tag(&mut rng);
+            let t = tag(rng);
             let src = format!(
-                "protocol V {{ group G = Ristretto255; role A {{ {} let h = {op}(\"{t}\"{}); }} }}",
+                "protocol V {{ group G {decl} role A {{ {} let h = {op}(\"{t}\"{}); }} }}",
                 names
                     .iter()
                     .zip(&kinds)
@@ -158,7 +173,7 @@ pub fn generate() -> String {
             );
             let mut all = names.clone();
             all.push("h".into());
-            let vals = run_role(&src, bytes(&mut rng, 64 * kinds.len()), &all);
+            let vals = run_role(&src, bytes(rng, 64 * kinds.len()), &all);
             let payload: Vec<String> = vals[..kinds.len()].iter().map(item).collect();
             let payload = if payload.is_empty() {
                 "-".into()
@@ -174,10 +189,10 @@ pub fn generate() -> String {
             .map(|_| format!("H{:x}", rng.next_u64() >> (rng.next_u64() % 64)))
             .collect();
         let src = format!(
-            "protocol V {{ group G = Ristretto255; {} role A {{ {} }} }}",
+            "protocol V {{ group G {decl} {} role A {{ {} }} }}",
             names
                 .iter()
-                .map(|n| format!("group {n} = Ristretto255;"))
+                .map(|n| format!("group {n} {decl}"))
                 .collect::<String>(),
             names
                 .iter()
@@ -189,25 +204,29 @@ pub fn generate() -> String {
             lines.push(format!(
                 "generator {} {} {} {}",
                 i + 1,
-                hex::encode("Ristretto255"),
+                hex::encode(spec.group),
                 hex::encode(n),
                 result(&v)
             ));
         }
     }
     let x = ["x".to_string()];
+    let draw = format!("protocol V {{ group G {decl} role A {{ secret x = random(Scalar); }} }}");
     for i in 0..200u8 {
         let w = match i {
-            0 | 1 => vec![i * 0xff; 64],
-            _ => bytes(&mut rng, 64),
+            0 | 1 => vec![i * 0xff; spec.wide],
+            _ => bytes(rng, spec.wide),
         };
-        let v = run_role(
-            "protocol V { group G = Ristretto255; role A { secret x = random(Scalar); } }",
-            w.clone(),
-            &x,
-        );
+        let v = run_role(&draw, w.clone(), &x);
         lines.push(format!("scalar_wide {} {}", hex::encode(w), result(&v[0])));
     }
+    lines
+}
+
+/// `runtime_lines` for Ristretto255, then 200 scalar decodes.
+pub fn generate() -> String {
+    let mut rng = SplitMix64::new(SEED);
+    let mut lines = runtime_lines(&mut rng, &RISTRETTO255);
     // L - 1, L, L + 1 (little-endian), all-ones and zero, then random values half below 2^252.
     let l = "d3f55c1a631258d69cf7a2def9de1400000000000000000000000000000010";
     let mut edges = vec!["ec", "ed", "ee"]

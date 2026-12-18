@@ -1,7 +1,7 @@
 //! The `group` declaration's profile (plan WS9.2): the analyzer checks it against
 //! the catalog, the legacy form is an exact alias, every layer that supports only
-//! Ristretto255 refuses other profiles with a span, and the attack engine treats
-//! the hash function as a random oracle.
+//! Ristretto255 (attack, proto, record) refuses other profiles with a span, and
+//! the attack engine treats the hash function as a random oracle.
 
 use std::fs;
 use std::path::Path;
@@ -11,7 +11,7 @@ use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::group::Profile;
 use milkybar_core::parser::parse_str;
-use milkybar_core::runtime::{OsRng, Replay, RunOptions, replay, run};
+use milkybar_core::runtime::OsRng;
 use milkybar_core::span::Severity;
 
 const SECP: &str = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
@@ -85,16 +85,6 @@ fn layers_refuse_other_profiles_with_a_span() {
         );
         assert_eq!(&src[d.span.start..d.span.end], SECP);
     };
-    expect(
-        run(&proto, &RunOptions::default(), &mut OsRng).unwrap_err(),
-        "runtime",
-    );
-    let plan = Replay {
-        sessions: 1,
-        draws: Default::default(),
-        deliveries: Default::default(),
-    };
-    expect(replay(&proto, &plan).unwrap_err(), "runtime");
     expect(
         attack(&proto, &AttackOptions::default(), &mut OsRng).unwrap_err(),
         "attack",
