@@ -3,6 +3,7 @@ use rand_core::OsRng;
 use super::sim::simulate;
 use super::special::special_soundness;
 use super::tests::{is_holds, run_file, run_src, verdict};
+use curve25519_dalek::Scalar;
 
 /// Schnorr, Chaum-Pedersen and Okamoto, interactive and Fiat-Shamir, with and
 /// without replayable transcripts: the hand-derived ground truth is HOLDS.
@@ -37,7 +38,7 @@ fn rule(src: &str) -> Option<String> {
         .and_then(|t| t.sessions.iter().map(|(_, n)| *n as usize).max())
         .unwrap_or(1);
     let mut rng = OsRng;
-    let run = simulate(&proto, &mut rng, sessions, &[], None, None).ok()?;
+    let run = simulate::<_, Scalar>(&proto, &mut rng, sessions, &[], None, None).ok()?;
     let witness = proto.goals.iter().find_map(|g| match &g.kind {
         crate::ast::GoalKind::Soundness { var, .. } => Some(var.name.clone()),
         _ => None,

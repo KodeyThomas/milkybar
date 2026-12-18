@@ -1,7 +1,7 @@
 //! The `group` declaration's profile (plan WS9.2): the analyzer checks it against
-//! the catalog, the legacy form is an exact alias, every layer that supports only
-//! Ristretto255 (attack, proto, record) refuses other profiles with a span, and
-//! the attack engine treats the hash function as a random oracle.
+//! the catalog, the legacy form is an exact alias, and the attack engine treats
+//! the hash function as a random oracle. `proto` and `record`, which support
+//! only Ristretto255, test their refusal of other profiles themselves.
 
 use std::fs;
 use std::path::Path;
@@ -71,24 +71,6 @@ fn analyzer_checks_the_catalog() {
     assert!(errors(&mixed)[0].contains("an earlier one"));
     let (_, unknown) = schnorr("group G = P256;");
     assert_eq!(errors(&unknown), ["unknown group `P256`"]);
-}
-
-#[test]
-fn layers_refuse_other_profiles_with_a_span() {
-    let (src, proto) = schnorr(SECP);
-    let expect = |d: milkybar_core::span::Diagnostic, layer: &str| {
-        assert!(
-            d.message
-                .ends_with(&format!("is not yet supported in {layer}")),
-            "{}",
-            d.message
-        );
-        assert_eq!(&src[d.span.start..d.span.end], SECP);
-    };
-    expect(
-        attack(&proto, &AttackOptions::default(), &mut OsRng).unwrap_err(),
-        "attack",
-    );
 }
 
 /// Renames every string literal injectively: a tag `t` becomes `t/ro-2`.

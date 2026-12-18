@@ -751,11 +751,6 @@ pub(crate) fn generator(profile: Profile, index: usize, g: &GroupDecl) -> Elem {
     RistrettoPoint::from_uniform_bytes(&wide).into()
 }
 
-/// The legacy profile's generators, for the attack engine (Ristretto255 only).
-pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> Elem {
-    generator(Profile::LEGACY, index, g)
-}
-
 /// `hash`/`hash_scalar` in the profile's domain (decision D7):
 /// `domain || counter || LE32(len(tag)) || tag || items`, each item
 /// `type || LE32(len) || encoding`. The domain is `milkybar-v1` for the legacy
@@ -797,11 +792,6 @@ pub(crate) fn hash(
     let wide: Vec<u8> = (1..=2).flat_map(digest).collect();
     let g = profile.group;
     Some(Value::Scalar(Fq::from_wide(g, &wide[..g.spec().wide_len])))
-}
-
-/// `hash`/`hash_scalar` in the legacy profile, for the attack engine.
-pub(crate) fn hash_values(to_scalar: bool, tag: &str, payload: &[Value]) -> Value {
-    hash(Profile::LEGACY, to_scalar, tag, payload).expect("Ristretto255 encodes every point")
 }
 
 fn binary(op: BinaryOp, l: Value, r: Value, span: Span) -> EvalResult<Value> {

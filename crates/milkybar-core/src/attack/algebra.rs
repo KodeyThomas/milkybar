@@ -1,7 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use super::Scalar;
 use super::budget::{MAX_POLY_PAIRS, MAX_SUBST_TERMS};
 use crate::group::Field;
 use crate::runtime::Value;
@@ -56,7 +55,7 @@ impl Mono {
 /// A polynomial over the atoms with coefficients in `F`, the engine's field,
 /// monomorphised per group.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct Poly<F: Field = Scalar>(pub(super) BTreeMap<Mono, F>);
+pub(super) struct Poly<F: Field>(pub(super) BTreeMap<Mono, F>);
 
 impl<F: Field> Default for Poly<F> {
     fn default() -> Self {
@@ -166,7 +165,7 @@ impl<F: Field> Poly<F> {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) enum Sym<F: Field = Scalar> {
+pub(super) enum Sym<F: Field> {
     Scalar(Poly<F>),
     Point(Poly<F>),
     Bytes(usize),
@@ -175,12 +174,12 @@ pub(super) enum Sym<F: Field = Scalar> {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Dual<F: Field = Scalar> {
+pub(super) struct Dual<F: Field> {
     pub(super) sym: Sym<F>,
     pub(super) val: Value,
 }
 
-pub(super) struct Atom<F: Field = Scalar> {
+pub(super) struct Atom<F: Field> {
     pub(super) label: String,
     pub(super) val: Value,
     pub(super) deps: Option<Vec<Sym<F>>>,
@@ -209,7 +208,7 @@ impl Ev {
     }
 }
 
-pub(super) type Env<F = Scalar> = HashMap<String, Dual<F>>;
+pub(super) type Env<F> = HashMap<String, Dual<F>>;
 
 /// Strip the anchor generator from a polynomial, turning a point into the scalar
 /// polynomial that names it relative to that generator. Returns `None` when the

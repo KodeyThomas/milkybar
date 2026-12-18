@@ -2,15 +2,16 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::Scalar;
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym, poly_mul_bounded};
 use crate::ast::{BinaryOp, Expr, ExprKind, Ident};
-use crate::group::{Elem, Field, Fq};
-use crate::runtime::{Value, apply_binary, hash_values};
+use crate::group::{Elem, Field, Fq, Profile};
+use crate::runtime::{Value, apply_binary, hash};
 
-pub(super) struct Ctx<'a, R: RngCore + CryptoRng> {
+pub(super) struct Ctx<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) rng: &'a mut R,
-    pub(super) atoms: Vec<Atom>,
+    /// The protocol's group profile: its hash domain and generators.
+    pub(super) profile: Profile,
+    pub(super) atoms: Vec<Atom<F>>,
     /// Declared generators, each a distinct symbolic atom holding its concrete
     /// point. Aliasing them to one basepoint would silently turn `G - H` into the
     /// identity and make distinct generators indistinguishable.
@@ -31,7 +32,7 @@ pub(super) struct Ctx<'a, R: RngCore + CryptoRng> {
     pub(super) draws: Vec<(String, Value)>,
 }
 
-impl<R: RngCore + CryptoRng> Ctx<'_, R> {
+impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
     fn new_atom(&mut self, label: String, val: Value, attacker: bool) -> usize {
         self.atoms.push(Atom {
             label,
@@ -43,8 +44,8 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         self.atoms.len() - 1
     }
 
-    pub(super) fn fresh_scalar(&mut self, label: String, attacker: bool) -> Dual {
-        let s = Fq::from(Scalar::random(self.rng));
+    pub(super) fn fresh_scalar(&mut self, label: String, attacker: bool) -> Dual<F> {
+        let s: Fq = F::random(self.rng).into();
         let id = self.new_atom(label, Value::Scalar(s), attacker);
         Dual {
             sym: Sym::Scalar(Poly::atom(id)),
@@ -54,7 +55,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
 
     /// An opaque value the attacker delivers. It is not marked attacker-known:
     /// the attacker learns it only from the wire it is delivered on.
-    pub(super) fn opaque(&mut self, label: String, val: Value) -> Dual {
+    pub(super) fn opaque(&mut self, label: String, val: Value) -> Dual<F> {
         let id = self.new_atom(label, val.clone(), false);
         let sym = match val {
             Value::Scalar(_) => Sym::Scalar(Poly::atom(id)),
@@ -64,7 +65,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         Dual { sym, val }
     }
 
-    pub(super) fn fresh_bytes(&mut self, label: String, attacker: bool, val: Vec<u8>) -> Dual {
+    pub(super) fn fresh_bytes(&mut self, label: String, attacker: bool, val: Vec<u8>) -> Dual<F> {
         let id = self.new_atom(label, Value::Bytes(val.clone()), attacker);
         Dual {
             sym: Sym::Bytes(id),
@@ -72,7 +73,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         }
     }
 
-    fn generator(&self, name: &str) -> Option<Dual> {
+    fn generator(&self, name: &str) -> Option<Dual<F>> {
         let id = *self.generators.get(name)?;
         Some(Dual {
             sym: Sym::Point(Poly::atom(id)),
@@ -83,7 +84,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     /// Turn a scalar polynomial into the point it denotes relative to the first
     /// declared generator: `z * G0`. Attacker-chosen and unconstrained points are
     /// `z * G` concretely, so their symbolic form is `z` times the basepoint.
-    pub(super) fn point_of_scalar(&self, p: &Poly) -> Poly {
+    pub(super) fn point_of_scalar(&self, p: &Poly<F>) -> Poly<F> {
         match self.gen0 {
             Some(g) => p.mul(&Poly::atom(g)),
             None => p.clone(),
@@ -93,7 +94,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     /// The generator a point value is expressed over: the only generator atom in
     /// its monomials, or the basepoint when it mixes generators or is the identity.
     /// Returns the atom id and its concrete point.
-    pub(super) fn offset_generator(&self, p: &Poly) -> (usize, Elem) {
+    pub(super) fn offset_generator(&self, p: &Poly<F>) -> (usize, Elem) {
         let mut seen: Option<usize> = None;
         let mut mixed = false;
         for m in p.0.keys() {
@@ -110,22 +111,22 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         let id = if mixed { self.gen0 } else { seen.or(self.gen0) };
         match id {
             Some(id) => (id, self.generator_point_of(id)),
-            None => (0, Scalar::generator().into()),
+            None => (0, F::generator().into()),
         }
     }
 
     fn generator_point_of(&self, id: usize) -> Elem {
         match self.atoms.get(id).map(|a| a.val.clone()) {
             Some(Value::Point(p)) => p,
-            _ => Scalar::generator().into(),
+            _ => F::generator().into(),
         }
     }
 
-    pub(super) fn eval(&mut self, env: &Env, e: &Expr) -> Result<Dual, Ev> {
+    pub(super) fn eval(&mut self, env: &Env<F>, e: &Expr) -> Result<Dual<F>, Ev> {
         self.eval_at(env, e).map_err(|err| err.at(e.span))
     }
 
-    fn eval_at(&mut self, env: &Env, e: &Expr) -> Result<Dual, Ev> {
+    fn eval_at(&mut self, env: &Env<F>, e: &Expr) -> Result<Dual<F>, Ev> {
         match &e.kind {
             ExprKind::Ident(n) => {
                 if let Some(d) = env.get(n) {
@@ -138,8 +139,8 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
             }
             ExprKind::Qualified { .. } => Err(Ev::fatal("qualified reference in local scope")),
             ExprKind::Int(n) => Ok(Dual {
-                sym: Sym::Scalar(Poly::constant(Scalar::from(*n))),
-                val: Value::Scalar(Scalar::from(*n).into()),
+                sym: Sym::Scalar(Poly::constant(F::from(*n))),
+                val: Value::Scalar(F::from(*n).into()),
             }),
             ExprKind::String(s) => Ok(Dual {
                 sym: Sym::Str(s.clone()),
@@ -193,7 +194,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         }
     }
 
-    fn intern(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>, val: Value) -> usize {
+    fn intern(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym<F>>, val: Value) -> usize {
         // An atom computed from a delivered value is a function of the unknown,
         // not a constant: remember that wherever it is built, in `verify` or in
         // a step.
@@ -218,7 +219,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         id
     }
 
-    fn call(&mut self, env: &Env, callee: &Ident, args: &[Expr]) -> Result<Dual, Ev> {
+    fn call(&mut self, env: &Env<F>, callee: &Ident, args: &[Expr]) -> Result<Dual<F>, Ev> {
         match callee.name.as_str() {
             "random" => match args {
                 [
@@ -284,11 +285,13 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                 };
                 let to_scalar = name == "hash_scalar";
                 let vals: Vec<Value> = payload.iter().map(|d| d.val.clone()).collect();
-                let val = hash_values(to_scalar, tag, &vals);
+                // An input the group's encoding cannot represent (the
+                // secp256k1 identity) aborts the role, as in a replay.
+                let val = hash(self.profile, to_scalar, tag, &vals).ok_or(Ev::Unbound)?;
                 if to_scalar && self.program_oracle {
                     return Ok(self.fresh_scalar(format!("programmed-oracle:{tag}"), true));
                 }
-                let syms: Vec<Sym> = payload.iter().map(|d| d.sym.clone()).collect();
+                let syms: Vec<Sym<F>> = payload.iter().map(|d| d.sym.clone()).collect();
                 let id = self.intern(to_scalar, tag, syms, val.clone());
                 let sym = if to_scalar {
                     Sym::Scalar(Poly::atom(id))
@@ -302,14 +305,14 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     }
 
     /// A delivered value the derivation search is free to choose.
-    pub(super) fn marker(&mut self, point: bool, slot: usize) -> (Dual, usize) {
-        let s = Scalar::random(self.rng);
+    pub(super) fn marker(&mut self, point: bool, slot: usize) -> (Dual<F>, usize) {
+        let s = F::random(self.rng);
         let id = self.new_atom(format!("derived#{slot}"), Value::Scalar(s.into()), false);
         self.markers.insert(id);
         let dual = if point {
             Dual {
                 sym: Sym::Point(self.point_of_scalar(&Poly::atom(id))),
-                val: Value::Point((Scalar::generator() * s).into()),
+                val: Value::Point((F::generator() * s).into()),
             }
         } else {
             Dual {
@@ -324,7 +327,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     /// value `sent` so every assert passes as in the honest run: a scalar or
     /// bytes is one marker, a point `d1*G1 + .. + dn*Gn` has a marker per
     /// generator. Returns the first marker.
-    pub(super) fn generic_marker(&mut self, sent: &Dual, slot: usize) -> (Dual, usize) {
+    pub(super) fn generic_marker(&mut self, sent: &Dual<F>, slot: usize) -> (Dual<F>, usize) {
         let first = self.atoms.len();
         let marker = |ctx: &mut Self| {
             let id = ctx.new_atom(format!("derived#{slot}"), sent.val.clone(), false);
@@ -347,7 +350,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         (Dual { sym, val }, first)
     }
 
-    fn sym_has_marker(&self, s: &Sym) -> bool {
+    fn sym_has_marker(&self, s: &Sym<F>) -> bool {
         match s {
             Sym::Scalar(p) | Sym::Point(p) => p.0.keys().any(|m| {
                 m.0.iter()
@@ -358,10 +361,10 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         }
     }
 
-    fn intern_sym(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>) -> usize {
+    fn intern_sym(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym<F>>) -> usize {
         let dependent = syms.iter().any(|s| self.sym_has_marker(s));
         let placeholder = if to_scalar {
-            Value::Scalar(Scalar::ZERO.into())
+            Value::Scalar(F::ZERO.into())
         } else {
             Value::Bytes(Vec::new())
         };
@@ -374,11 +377,11 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
 
     /// Symbolic-only evaluation: the same algebra as `eval`, but it never needs
     /// concrete values, so unknown delivered values can flow through it.
-    pub(super) fn eval_sym(&mut self, env: &Env, e: &Expr) -> Result<Sym, Ev> {
+    pub(super) fn eval_sym(&mut self, env: &Env<F>, e: &Expr) -> Result<Sym<F>, Ev> {
         self.eval_sym_at(env, e).map_err(|err| err.at(e.span))
     }
 
-    fn eval_sym_at(&mut self, env: &Env, e: &Expr) -> Result<Sym, Ev> {
+    fn eval_sym_at(&mut self, env: &Env<F>, e: &Expr) -> Result<Sym<F>, Ev> {
         match &e.kind {
             ExprKind::Ident(n) => {
                 if let Some(d) = env.get(n) {
@@ -390,7 +393,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                 }
             }
             ExprKind::Qualified { .. } => Err(Ev::fatal("qualified reference in local scope")),
-            ExprKind::Int(n) => Ok(Sym::Scalar(Poly::constant(Scalar::from(*n)))),
+            ExprKind::Int(n) => Ok(Sym::Scalar(Poly::constant(F::from(*n)))),
             ExprKind::String(s) => Ok(Sym::Str(s.clone())),
             ExprKind::Bool(_) => Ok(Sym::Bool),
             ExprKind::Unary { expr, .. } => match self.eval_sym(env, expr)? {
@@ -425,7 +428,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         }
     }
 
-    fn call_sym(&mut self, env: &Env, callee: &Ident, args: &[Expr]) -> Result<Sym, Ev> {
+    fn call_sym(&mut self, env: &Env<F>, callee: &Ident, args: &[Expr]) -> Result<Sym<F>, Ev> {
         match callee.name.as_str() {
             "random" => match args {
                 [

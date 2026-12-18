@@ -6,6 +6,7 @@ use super::know::{Know, KnowledgeSpec, build_knowledge_with_budget, is_inv_atom}
 use super::report::{attack_trace, trace_of};
 use super::sim::RunData;
 use super::{AttackClaim, Verdict};
+use crate::group::Field;
 
 /// An agreement goal: `verifier` accepts with `peer` on `vars`.
 pub(super) struct Agreement<'a> {
@@ -50,8 +51,8 @@ fn max_matching(adj: &[Vec<usize>], sess: usize) -> usize {
 /// maximum matching over all matchable accepting sessions is smaller than the
 /// number of matchable accepting sessions, and removing `target` leaves that
 /// maximum matching size unchanged (so `target` participates in the conflict).
-pub(super) fn agreement_violated_target<R: RngCore + CryptoRng>(
-    run: &RunData<'_, R>,
+pub(super) fn agreement_violated_target<R: RngCore + CryptoRng, F: Field>(
+    run: &RunData<'_, R, F>,
     verifier: &str,
     peer: &str,
     vars: &[String],
@@ -111,12 +112,12 @@ pub(super) fn agreement_violated_target<R: RngCore + CryptoRng>(
 
 /// Each distinct value `owner.var` takes, named, with its session (`None` for
 /// the role-level binding).
-pub(super) fn targets<R: RngCore + CryptoRng>(
-    run: &RunData<'_, R>,
+pub(super) fn targets<R: RngCore + CryptoRng, F: Field>(
+    run: &RunData<'_, R, F>,
     owner: &str,
     var: &str,
-) -> Vec<(String, Option<usize>, Dual)> {
-    let mut out: Vec<(String, Option<usize>, Dual)> = Vec::new();
+) -> Vec<(String, Option<usize>, Dual<F>)> {
+    let mut out: Vec<(String, Option<usize>, Dual<F>)> = Vec::new();
     if let Some(d) = run.longterm.get(owner).and_then(|e| e.get(var)) {
         out.push((format!("{owner}.{var}"), None, d.clone()));
     }
@@ -139,7 +140,7 @@ pub(super) fn targets<R: RngCore + CryptoRng>(
 ///   pairwise products cannot reach (`prod3_leak`);
 /// * a row is a product of the target and another row, so the attacker would
 ///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
-fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
+fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>) -> Option<String> {
     let t = know.reduce(target);
     let degree =
         t.0.keys()
@@ -209,8 +210,8 @@ fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
 /// failed derivation is not evidence of secrecy. An `inv` atom the attacker has
 /// derived is folded into the coefficients by `reduce` and does not count, and a
 /// protocol without `inv` never reaches this gate.
-fn inv_gap(know: &Know, target: &Sym) -> Option<String> {
-    let unknown_inv = |p: &Poly| {
+fn inv_gap<F: Field>(know: &Know<F>, target: &Sym<F>) -> Option<String> {
+    let unknown_inv = |p: &Poly<F>| {
         know.reduce(p).0.keys().any(|m| {
             m.0.iter()
                 .any(|(a, _)| is_inv_atom(&know.atoms[*a]) && !know.known.contains(a))
@@ -240,7 +241,7 @@ fn inv_gap(know: &Know, target: &Sym) -> Option<String> {
 
 /// `p / atom` when the atom divides every term with exponent one, which is what a
 /// product row such as `r2 = a*(b + c)` looks like after expansion.
-fn divide_by_atom(p: &Poly, atom: usize) -> Option<Poly> {
+fn divide_by_atom<F: Field>(p: &Poly<F>, atom: usize) -> Option<Poly<F>> {
     let mut out = Poly::default();
     for (m, c) in &p.0 {
         let mut rest = Mono(Vec::new());
@@ -263,8 +264,8 @@ fn divide_by_atom(p: &Poly, atom: usize) -> Option<Poly> {
     (!out.0.is_empty()).then_some(out)
 }
 
-pub(super) fn check_secrecy<R: RngCore + CryptoRng>(
-    run: &RunData<'_, R>,
+pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
+    run: &RunData<'_, R, F>,
     spec: &KnowledgeSpec<'_>,
     owner: &str,
     var: &str,
@@ -330,8 +331,8 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng>(
     (None, know.is_truncated(), gap)
 }
 
-pub(super) fn check_agreement<R: RngCore + CryptoRng>(
-    run: &RunData<'_, R>,
+pub(super) fn check_agreement<R: RngCore + CryptoRng, F: Field>(
+    run: &RunData<'_, R, F>,
     verifier: &str,
     peer: &str,
     vars: &[String],

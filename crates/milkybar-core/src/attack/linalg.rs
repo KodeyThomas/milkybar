@@ -1,11 +1,10 @@
 use std::collections::HashMap;
 
-use super::Scalar;
 use super::algebra::{Mono, Poly};
 use super::budget::{MAX_KNOW_CELLS, WorkBudget};
 use crate::group::Field;
 
-pub(super) struct Echelon<F: Field = Scalar> {
+pub(super) struct Echelon<F: Field> {
     pub(super) rows: Vec<(usize, Vec<F>, Vec<F>)>,
     nb: usize,
     track: bool,
@@ -123,7 +122,7 @@ impl<F: Field> Echelon<F> {
     }
 }
 
-pub(super) struct Space<F: Field = Scalar> {
+pub(super) struct Space<F: Field> {
     pub(super) echelon: Echelon<F>,
     pub(super) monos: HashMap<Mono, usize>,
 }

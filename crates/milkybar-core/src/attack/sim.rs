@@ -2,26 +2,25 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::Scalar;
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym};
 use super::deriv::{Deriv, resolve_deriv};
 use super::eval::Ctx;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
-use crate::group::{Elem, Field, Fq};
-use crate::runtime::Value;
+use crate::group::{Field, GroupId};
+use crate::runtime::{Value, generator};
 use crate::span::{Diagnostic, Span};
 
 #[derive(Clone, Debug)]
-pub(super) enum Opt {
+pub(super) enum Opt<F: Field> {
     Honest,
     Replay(usize),
     Chosen,
     Offset,
     Identity,
-    Derived(Deriv),
+    Derived(Deriv<F>),
 }
 
-impl Opt {
+impl<F: Field> Opt<F> {
     pub(super) fn label(&self) -> String {
         match self {
             Opt::Honest => "honest".into(),
@@ -34,7 +33,7 @@ impl Opt {
     }
 }
 
-pub(super) struct Wire {
+pub(super) struct Wire<F: Field> {
     pub(super) session: usize,
     pub(super) slot_index: usize,
     pub(super) step: String,
@@ -42,16 +41,16 @@ pub(super) struct Wire {
     pub(super) to: String,
     pub(super) var: String,
     pub(super) reveal: bool,
-    pub(super) sent: Dual,
-    pub(super) delivered: Dual,
-    pub(super) opt: Opt,
+    pub(super) sent: Dual<F>,
+    pub(super) delivered: Dual<F>,
+    pub(super) opt: Opt<F>,
     pub(super) aborted_delivery: bool,
 }
 
-pub(super) struct RunData<'a, R: RngCore + CryptoRng> {
-    pub(super) ctx: Ctx<'a, R>,
-    pub(super) longterm: BTreeMap<String, Env>,
-    pub(super) envs: Vec<BTreeMap<String, Env>>,
+pub(super) struct RunData<'a, R: RngCore + CryptoRng, F: Field> {
+    pub(super) ctx: Ctx<'a, R, F>,
+    pub(super) longterm: BTreeMap<String, Env<F>>,
+    pub(super) envs: Vec<BTreeMap<String, Env<F>>>,
     /// Role-level bindings whose final declaration is `public` (by identity:
     /// role, variable). A later `secret`/`let` binding with the same name
     /// removes the earlier public declaration.
@@ -59,11 +58,11 @@ pub(super) struct RunData<'a, R: RngCore + CryptoRng> {
     /// Public bindings visible in each session's environment, tracking
     /// shadowing by step-level bindings and later deliveries.
     pub(super) session_publics: Vec<BTreeMap<String, BTreeSet<String>>>,
-    pub(super) wires: Vec<Wire>,
+    pub(super) wires: Vec<Wire<F>>,
     pub(super) accepted: Vec<BTreeSet<String>>,
     /// Roles that aborted in each session.
     pub(super) aborted: Vec<BTreeSet<String>>,
-    pub(super) solve: Option<SolveTrace>,
+    pub(super) solve: Option<SolveTrace<F>>,
 }
 
 fn is_random_call(e: &Expr) -> bool {
@@ -84,7 +83,7 @@ pub(super) fn send_slots(proto: &Protocol) -> Vec<(String, String)> {
     v
 }
 
-pub(super) fn options_for(session: usize, passive: bool) -> Vec<Opt> {
+pub(super) fn options_for<F: Field>(session: usize, passive: bool) -> Vec<Opt<F>> {
     if passive {
         return vec![Opt::Honest];
     }
@@ -110,7 +109,7 @@ pub(super) struct MarkerPlan {
 
 /// One delivered value the marker run left as an unknown.
 #[derive(Clone, Debug)]
-pub(super) struct MarkedSlot {
+pub(super) struct MarkedSlot<F: Field> {
     /// Global slot index (`session * slots_per_session + slot`).
     pub(super) slot: usize,
     pub(super) is_point: bool,
@@ -118,15 +117,15 @@ pub(super) struct MarkedSlot {
     /// Atom standing for the unknown in the assert polynomials.
     pub(super) marker: usize,
     /// The value the sender put on the wire, as a polynomial.
-    pub(super) sent: Poly,
+    pub(super) sent: Poly<F>,
 }
 
 /// What a marker run leaves behind.
-pub(super) struct SolveTrace {
+pub(super) struct SolveTrace<F: Field> {
     /// Marked deliveries in delivery order.
-    pub(super) slots: Vec<MarkedSlot>,
+    pub(super) slots: Vec<MarkedSlot<F>>,
     /// The verifier's acceptance condition, as polynomials.
-    pub(super) asserts: Vec<Poly>,
+    pub(super) asserts: Vec<Poly<F>>,
     pub(super) algebraic: bool,
     /// The session's roles assert inside a step, so acceptance is not only
     /// `verify { .. }`.
@@ -144,7 +143,7 @@ enum ValueType {
     Str,
 }
 
-fn dual_value_type(d: &Dual) -> Option<ValueType> {
+fn dual_value_type<F: Field>(d: &Dual<F>) -> Option<ValueType> {
     match &d.sym {
         Sym::Scalar(_) => Some(ValueType::Scalar),
         Sym::Point(_) => Some(ValueType::Point),
@@ -154,8 +153,8 @@ fn dual_value_type(d: &Dual) -> Option<ValueType> {
     }
 }
 
-fn expr_value_type(
-    env: &Env,
+fn expr_value_type<F: Field>(
+    env: &Env<F>,
     gens: &BTreeSet<String>,
     locals: &HashMap<String, ValueType>,
     e: &Expr,
@@ -198,19 +197,19 @@ fn expr_value_type(
     }
 }
 
-fn placeholder_for_type<R: RngCore + CryptoRng>(
-    ctx: &mut Ctx<'_, R>,
+fn placeholder_for_type<R: RngCore + CryptoRng, F: Field>(
+    ctx: &mut Ctx<'_, R, F>,
     label: &str,
     t: ValueType,
-) -> Dual {
+) -> Dual<F> {
     match t {
         ValueType::Scalar => Dual {
             sym: Sym::Scalar(Poly::default()),
-            val: Value::Scalar(Scalar::ZERO.into()),
+            val: Value::Scalar(F::ZERO.into()),
         },
         ValueType::Point => Dual {
             sym: Sym::Point(Poly::default()),
-            val: Value::Point(Scalar::identity().into()),
+            val: Value::Point(F::identity().into()),
         },
         ValueType::Bytes => ctx.fresh_bytes(label.to_string(), true, Vec::new()),
         ValueType::Bool => Dual {
@@ -228,16 +227,16 @@ fn placeholder_for_type<R: RngCore + CryptoRng>(
 /// producing the value. The attacker can still choose a value of the wire's
 /// type; never use another role's private state as that value.
 #[allow(clippy::too_many_arguments)]
-fn aborted_sender_template<R: RngCore + CryptoRng>(
-    ctx: &mut Ctx<'_, R>,
+fn aborted_sender_template<R: RngCore + CryptoRng, F: Field>(
+    ctx: &mut Ctx<'_, R, F>,
     proto: &Protocol,
     step: &str,
     from: &str,
     to: &str,
     var: &str,
-    env: &Env,
-    wires: &[Wire],
-) -> Option<Dual> {
+    env: &Env<F>,
+    wires: &[Wire<F>],
+) -> Option<Dual<F>> {
     let label = format!("attacker.aborted.{var}");
     if let Some(t) = wires
         .iter()
@@ -309,6 +308,17 @@ fn aborted_sender_template<R: RngCore + CryptoRng>(
     None
 }
 
+/// Whether `v` survives the group's wire codec, `decode(encode(v))`: always for
+/// Ristretto255; every value but the identity for secp256k1.
+fn encodable<F: Field>(v: &Value) -> bool {
+    F::GROUP == GroupId::Ristretto255 || v.transmit().is_some()
+}
+
+/// Whether the group's encoding represents the identity point.
+pub(super) fn identity_encodable<F: Field>() -> bool {
+    encodable::<F>(&Value::Point(F::identity().into()))
+}
+
 /// Derived attacker terms (symbolic derivations and constant deliveries) are
 /// only sound when the symbolic model can distinguish every declared generator.
 pub(super) fn derived_terms_allowed(proto: &Protocol) -> bool {
@@ -347,24 +357,28 @@ impl std::fmt::Display for SimError {
     }
 }
 
-pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
+pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
     rng: &'a mut R,
     sessions: usize,
-    config: &[Opt],
+    config: &[Opt<F>],
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
-) -> Result<RunData<'a, R>, SimError> {
-    let mut atoms_seed: Vec<Atom> = Vec::new();
+) -> Result<RunData<'a, R, F>, SimError> {
+    let profile = proto.group_profile().map_err(|d| SimError {
+        message: d.message,
+        span: Some(d.span),
+    })?;
+    let mut atoms_seed: Vec<Atom<F>> = Vec::new();
     // One atom per declared generator, each holding its concrete point. The
-    // first declared group is the Ristretto255 basepoint, matching `run`.
+    // first declared group is the group's standard generator, matching `run`.
     let mut generator_atoms: BTreeMap<String, usize> = BTreeMap::new();
     let mut gen0 = None;
     for (index, g) in proto.groups.iter().enumerate() {
         let id = atoms_seed.len();
         atoms_seed.push(Atom {
             label: format!("generator:{}", g.generator.name),
-            val: Value::Point(crate::runtime::generator_point(index, g)),
+            val: Value::Point(generator(profile, index, g)),
             deps: None,
             attacker: false,
             key: None,
@@ -374,6 +388,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
     }
     let mut ctx = Ctx {
         rng,
+        profile,
         atoms: atoms_seed,
         generators: generator_atoms,
         gen0,
@@ -383,7 +398,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
         marker_deps: BTreeSet::new(),
         draws: Vec::new(),
     };
-    let mut longterm: BTreeMap<String, Env> = proto
+    let mut longterm: BTreeMap<String, Env<F>> = proto
         .roles
         .iter()
         .map(|r| (r.name.name.clone(), Env::new()))
@@ -466,16 +481,16 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
     }
 
     let nslots = send_slots(proto).len();
-    let mut envs: Vec<BTreeMap<String, Env>> = Vec::new();
+    let mut envs: Vec<BTreeMap<String, Env<F>>> = Vec::new();
     let mut session_publics: Vec<BTreeMap<String, BTreeSet<String>>> = Vec::new();
-    let mut wires: Vec<Wire> = Vec::new();
+    let mut wires: Vec<Wire<F>> = Vec::new();
     let mut accepted: Vec<BTreeSet<String>> = Vec::new();
     let mut aborted_roles: Vec<BTreeSet<String>> = Vec::new();
-    let mut random_cache: HashMap<(String, String), Dual> = HashMap::new();
-    let mut marked_slots: Vec<MarkedSlot> = Vec::new();
+    let mut random_cache: HashMap<(String, String), Dual<F>> = HashMap::new();
+    let mut marked_slots: Vec<MarkedSlot<F>> = Vec::new();
     let mut bytes_atoms: Vec<usize> = Vec::new();
     let mut step_asserts = false;
-    let mut solve: Option<SolveTrace> = None;
+    let mut solve: Option<SolveTrace<F>> = None;
 
     for s in 0..sessions {
         let mut senv = longterm.clone();
@@ -597,11 +612,16 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                                     "derived attacker terms are disabled for protocols with multiple generators".into(),
                                 );
                             }
-                            let sender_aborted = aborted.contains(&sd.from.name);
                             let bound_sent = senv
                                 .get(&sd.from.name)
                                 .and_then(|e| e.get(&var.name))
                                 .cloned();
+                            // A value the encoding cannot represent never reaches
+                            // the wire: its sender aborts, as in a replay.
+                            if bound_sent.as_ref().is_some_and(|d| !encodable::<F>(&d.val)) {
+                                aborted.insert(sd.from.name.clone());
+                            }
+                            let sender_aborted = aborted.contains(&sd.from.name);
                             let sender_missing = sender_aborted || bound_sent.is_none();
                             if sender_missing && matches!(opt, Opt::Honest) {
                                 continue;
@@ -683,7 +703,10 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                                     ),
                                 }
                             };
-                            if !aborted.contains(&sd.to.name) {
+                            // Bytes that do not decode abort the receiver.
+                            if !encodable::<F>(&delivered.val) {
+                                aborted.insert(sd.to.name.clone());
+                            } else if !aborted.contains(&sd.to.name) {
                                 senv.get_mut(&sd.to.name)
                                     .unwrap()
                                     .insert(var.name.clone(), delivered.clone());
@@ -805,17 +828,17 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn apply_opt<R: RngCore + CryptoRng>(
-    ctx: &mut Ctx<'_, R>,
-    opt: &Opt,
-    honest: &Dual,
-    wires: &[Wire],
+fn apply_opt<R: RngCore + CryptoRng, F: Field>(
+    ctx: &mut Ctx<'_, R, F>,
+    opt: &Opt<F>,
+    honest: &Dual<F>,
+    wires: &[Wire<F>],
     session: usize,
     step: &str,
     from: &str,
     to: &str,
     var: &str,
-) -> Dual {
+) -> Dual<F> {
     let label = format!("attacker@{step}.{var}#{session}");
     match opt {
         Opt::Honest => honest.clone(),
@@ -835,7 +858,7 @@ fn apply_opt<R: RngCore + CryptoRng>(
                 };
                 Dual {
                     sym: Sym::Point(ctx.point_of_scalar(&p)),
-                    val: Value::Point(s * Elem::from(Scalar::generator())),
+                    val: Value::Point(s * F::generator().into()),
                 }
             }
             Value::Bytes(_) => {
@@ -847,8 +870,8 @@ fn apply_opt<R: RngCore + CryptoRng>(
         },
         Opt::Offset => match (&honest.sym, &honest.val) {
             (Sym::Scalar(p), Value::Scalar(s)) => Dual {
-                sym: Sym::Scalar(p.add(&Poly::constant(Scalar::ONE))),
-                val: Value::Scalar(*s + Fq::from(Scalar::ONE)),
+                sym: Sym::Scalar(p.add(&Poly::constant(F::ONE))),
+                val: Value::Scalar(*s + F::ONE.into()),
             },
             (Sym::Point(p), Value::Point(q)) => {
                 // Add the generator the value is expressed over, so `R + H` stays
@@ -874,11 +897,11 @@ fn apply_opt<R: RngCore + CryptoRng>(
         Opt::Identity => match &honest.val {
             Value::Scalar(_) => Dual {
                 sym: Sym::Scalar(Poly::default()),
-                val: Value::Scalar(Scalar::ZERO.into()),
+                val: Value::Scalar(F::ZERO.into()),
             },
             Value::Point(_) => Dual {
                 sym: Sym::Point(Poly::default()),
-                val: Value::Point(Scalar::identity().into()),
+                val: Value::Point(F::identity().into()),
             },
             Value::Bytes(_) => ctx.fresh_bytes(label, true, Vec::new()),
             _ => honest.clone(),

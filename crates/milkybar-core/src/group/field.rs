@@ -17,6 +17,7 @@ use k256::elliptic_curve::sec1::{FromEncodedPoint, ToEncodedPoint};
 use k256::{AffinePoint, EncodedPoint, ProjectivePoint, Scalar as KScalar};
 use rand_core::{CryptoRng, RngCore};
 use std::fmt::Debug;
+use std::iter::Sum;
 use std::ops::{Add, AddAssign, Mul, MulAssign, Neg, Sub, SubAssign};
 
 /// An element of the scalar field Z_q of a catalog group.
@@ -282,10 +283,13 @@ pub trait Field:
     + AddAssign
     + SubAssign
     + MulAssign
+    + From<u64>
+    + Sum
     + 'static
 {
     type Point: Copy + Eq + Debug + Into<Elem> + AddAssign + Mul<Self, Output = Self::Point>;
 
+    const GROUP: GroupId;
     const ZERO: Self;
     const ONE: Self;
 
@@ -297,6 +301,21 @@ pub trait Field:
     fn from_fq(x: Fq) -> Self;
     /// The raw point; panics on a point of another group.
     fn from_elem(p: Elem) -> Self::Point;
+
+    /// A uniform scalar, drawn as [`Fq::random`] draws it.
+    fn random<R: RngCore + CryptoRng>(rng: &mut R) -> Self {
+        Self::from_fq(Fq::random(Self::GROUP, rng))
+    }
+
+    /// The canonical residue in `0..q`, little-endian whatever the group's
+    /// scalar encoding.
+    fn to_le_bytes(&self) -> [u8; 32] {
+        let mut b = Into::<Fq>::into(*self).to_bytes();
+        if Self::GROUP == GroupId::Secp256k1 {
+            b.reverse();
+        }
+        b
+    }
 }
 
 macro_rules! field {
@@ -318,6 +337,7 @@ macro_rules! field {
         impl Field for $scalar {
             type Point = $point;
 
+            const GROUP: GroupId = GroupId::$variant;
             const ZERO: Self = <$scalar>::ZERO;
             const ONE: Self = <$scalar>::ONE;
 

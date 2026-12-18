@@ -40,12 +40,6 @@ mod tests;
 use crate::runtime::Value;
 use crate::span::Span;
 
-/// The engine's scalar field. The hot core (`algebra`, `linalg`, `know`) is
-/// generic over [`crate::group::Field`] and defaults to this; the rest of the
-/// engine runs at it, which `driver::attack` guarantees by refusing every
-/// profile but the legacy Ristretto255 one.
-type Scalar = curve25519_dalek::Scalar;
-
 pub use driver::attack;
 
 #[derive(Debug, Clone)]

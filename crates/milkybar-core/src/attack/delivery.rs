@@ -21,7 +21,6 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::Scalar;
 use super::algebra::{Mono, Poly, Sym, atom_closure};
 use super::budget::WorkBudget;
 use super::deriv::{DAtom, Deriv, DerivTerm, constant_deriv, render_deriv};
@@ -30,30 +29,39 @@ use super::know::is_inv_atom;
 use super::linalg::Space;
 use super::sim::{MarkerPlan, Opt, RunData, send_slots, simulate};
 use crate::ast::Protocol;
+use crate::group::Field;
 use crate::runtime::Value;
 
 /// Deliveries to try for one goal, as `(global slot, delivery)` lists.
-pub(super) type Candidate = Vec<(usize, Deriv)>;
+pub(super) type Candidate<F> = Vec<(usize, Deriv<F>)>;
 
 /// What the generic run says about one secrecy goal.
-#[derive(Default)]
-pub(super) struct DeliveryFacts {
+pub(super) struct DeliveryFacts<F: Field> {
     /// No choice of deliveries reveals the target (see [`masked`]).
     pub(super) masked: bool,
-    pub(super) candidates: Vec<Candidate>,
+    pub(super) candidates: Vec<Candidate<F>>,
+}
+
+impl<F: Field> Default for DeliveryFacts<F> {
+    fn default() -> Self {
+        DeliveryFacts {
+            masked: false,
+            candidates: Vec::new(),
+        }
+    }
 }
 
 /// Analyse `goals` (owner, variable) over the generic run. `prove` asks for the
 /// masking certificate, which the caller only requests when the attacker
 /// learns nothing beyond the wire and public values (no corrupt role, leak or
 /// forward compromise).
-pub(super) fn delivery_facts<R: RngCore + CryptoRng>(
+pub(super) fn delivery_facts<R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
     rng: &mut R,
     sessions: usize,
     goals: &[(&str, &str, bool)],
     budget: &[WorkBudget],
-) -> Vec<DeliveryFacts> {
+) -> Vec<DeliveryFacts<F>> {
     let Some((owner, _, _)) = goals.first() else {
         return Vec::new();
     };
@@ -62,7 +70,7 @@ pub(super) fn delivery_facts<R: RngCore + CryptoRng>(
         role: owner.to_string(),
         generic: true,
     };
-    let config = vec![Opt::Honest; sessions * send_slots(proto).len()];
+    let config = vec![Opt::<F>::Honest; sessions * send_slots(proto).len()];
     let Ok(run) = simulate(proto, rng, sessions, &config, None, Some(&plan)) else {
         return goals.iter().map(|_| DeliveryFacts::default()).collect();
     };
@@ -71,7 +79,7 @@ pub(super) fn delivery_facts<R: RngCore + CryptoRng>(
         .iter()
         .zip(budget)
         .map(|((owner, var, prove), budget)| {
-            let values: Vec<Sym> = targets(&run, owner, var)
+            let values: Vec<Sym<F>> = targets(&run, owner, var)
                 .into_iter()
                 .map(|(_, _, d)| d.sym)
                 .collect();
@@ -86,9 +94,9 @@ pub(super) fn delivery_facts<R: RngCore + CryptoRng>(
 /// The generic run is every run's superset of observations only when no role
 /// aborted in it and every wire carried a scalar, point or bytes value, each
 /// delivered as a marker.
-fn completed<R: RngCore + CryptoRng>(
+fn completed<R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
-    run: &RunData<'_, R>,
+    run: &RunData<'_, R, F>,
     sessions: usize,
 ) -> bool {
     run.aborted.iter().all(BTreeSet::is_empty)
@@ -99,7 +107,7 @@ fn completed<R: RngCore + CryptoRng>(
         })
 }
 
-fn atoms_of(p: &Poly) -> BTreeSet<usize> {
+fn atoms_of<F: Field>(p: &Poly<F>) -> BTreeSet<usize> {
     p.0.keys()
         .flat_map(|m| m.0.iter().map(|(a, _)| *a))
         .collect()
@@ -108,7 +116,7 @@ fn atoms_of(p: &Poly) -> BTreeSet<usize> {
 /// Every distinct scalar the attacker observes in the generic run: the values
 /// sent on wires and the public bindings. Delivered values are markers, which
 /// the attacker chose.
-fn scalar_observations<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<Poly> {
+fn scalar_observations<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>) -> Vec<Poly<F>> {
     let longterm = run.longterm.iter().flat_map(|(role, env)| {
         env.iter()
             .filter(move |(n, _)| run.role_publics.get(role).is_some_and(|s| s.contains(*n)))
@@ -123,7 +131,7 @@ fn scalar_observations<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<Poly
                     .filter(move |(n, _)| spub.get(role).is_some_and(|s| s.contains(*n)))
             })
         });
-    let mut out: Vec<Poly> = Vec::new();
+    let mut out: Vec<Poly<F>> = Vec::new();
     for d in run
         .wires
         .iter()
@@ -163,7 +171,7 @@ fn scalar_observations<R: RngCore + CryptoRng>(run: &RunData<'_, R>) -> Vec<Poly
 /// generic run, where no role aborts, covers every run. Two sessions draw
 /// distinct nonces; a nonce reused across them is one atom in two
 /// observations and fails the shape.
-fn masked<R: RngCore + CryptoRng>(run: &RunData<'_, R>, values: &[Sym]) -> bool {
+fn masked<R: RngCore + CryptoRng, F: Field>(run: &RunData<'_, R, F>, values: &[Sym<F>]) -> bool {
     let atoms = &run.ctx.atoms;
     let honest = |a: usize| {
         let at = &atoms[a];
@@ -195,7 +203,7 @@ fn masked<R: RngCore + CryptoRng>(run: &RunData<'_, R>, values: &[Sym]) -> bool 
     for a in obs.iter().flat_map(atoms_of) {
         *seen.entry(a).or_default() += 1;
     }
-    let mask = |o: &Poly, m: usize| {
+    let mask = |o: &Poly<F>, m: usize| {
         let alone = Mono(vec![(m, 1)]);
         !hidden.contains(&m)
             && seen[&m] == 1
@@ -217,11 +225,11 @@ fn masked<R: RngCore + CryptoRng>(run: &RunData<'_, R>, values: &[Sym]) -> bool 
 /// that is neither in the target nor public; when each is affine in the
 /// markers, the deliveries zeroing them all solve a linear system. Free
 /// markers are tried at 0 and then at 1.
-fn candidates<R: RngCore + CryptoRng>(
-    run: &RunData<'_, R>,
-    values: &[Sym],
+fn candidates<R: RngCore + CryptoRng, F: Field>(
+    run: &RunData<'_, R, F>,
+    values: &[Sym<F>],
     budget: &WorkBudget,
-) -> Vec<Candidate> {
+) -> Vec<Candidate<F>> {
     let ctx = &run.ctx;
     let generators: BTreeMap<usize, &String> =
         ctx.generators.iter().map(|(n, id)| (*id, n)).collect();
@@ -239,7 +247,7 @@ fn candidates<R: RngCore + CryptoRng>(
             }
         }
     }
-    let mut out: Vec<Candidate> = Vec::new();
+    let mut out: Vec<Candidate<F>> = Vec::new();
     for v in values {
         let (Sym::Scalar(t) | Sym::Point(t)) = v else {
             continue;
@@ -258,7 +266,7 @@ fn candidates<R: RngCore + CryptoRng>(
                 continue;
             };
             // `o = sum over non-marker monomials nu of coef_nu(markers) * nu`.
-            let mut coefs: BTreeMap<Mono, Poly> = BTreeMap::new();
+            let mut coefs: BTreeMap<Mono, Poly<F>> = BTreeMap::new();
             for (m, c) in &o.0 {
                 let (mk, rest): (Vec<_>, Vec<_>) =
                     m.0.iter().partition(|(a, _)| ctx.markers.contains(a));
@@ -267,7 +275,7 @@ fn candidates<R: RngCore + CryptoRng>(
             let (nuisance, useful): (Vec<_>, Vec<_>) = coefs
                 .into_iter()
                 .partition(|(nu, _)| nu.0.iter().any(|(a, _)| !public(a)));
-            let eqs: Vec<Poly> = nuisance.into_iter().map(|(_, c)| c).collect();
+            let eqs: Vec<Poly<F>> = nuisance.into_iter().map(|(_, c)| c).collect();
             if eqs.is_empty()
                 || !useful
                     .iter()
@@ -289,7 +297,7 @@ fn candidates<R: RngCore + CryptoRng>(
                 .filter(|(_, p)| slots.contains(&p.0))
                 .map(|(a, _)| *a)
                 .collect();
-            for shift in [Scalar::ZERO, Scalar::ONE] {
+            for shift in [F::ZERO, F::ONE] {
                 let Some(sol) = solve(&eqs, &unknowns, shift, budget) else {
                     continue;
                 };
@@ -304,16 +312,16 @@ fn candidates<R: RngCore + CryptoRng>(
 }
 
 /// Solve `eqs = 0` for `unknowns = shift + v`, taking every free `v` as 0.
-fn solve(
-    eqs: &[Poly],
+fn solve<F: Field>(
+    eqs: &[Poly<F>],
     unknowns: &[usize],
-    shift: Scalar,
+    shift: F,
     budget: &WorkBudget,
-) -> Option<Vec<(usize, Scalar)>> {
+) -> Option<Vec<(usize, F)>> {
     // One column per equation: unknown `j` is the row `sum_i a_ij * e_i`, and
     // the right-hand side is `-(b_i + shift * sum_j a_ij)`.
-    let coef = |e: &Poly, m: Mono| e.0.get(&m).copied().unwrap_or(Scalar::ZERO);
-    let rows: Vec<Poly> = unknowns
+    let coef = |e: &Poly<F>, m: Mono| e.0.get(&m).copied().unwrap_or(F::ZERO);
+    let rows: Vec<Poly<F>> = unknowns
         .iter()
         .map(|u| {
             let mut row = Poly::default();
@@ -325,7 +333,7 @@ fn solve(
         .collect();
     let mut rhs = Poly::default();
     for (i, e) in eqs.iter().enumerate() {
-        let sum: Scalar = unknowns.iter().map(|u| coef(e, Mono(vec![(*u, 1)]))).sum();
+        let sum: F = unknowns.iter().map(|u| coef(e, Mono(vec![(*u, 1)]))).sum();
         rhs.add_term(
             Mono(vec![(i, 1)]),
             -(coef(e, Mono(Vec::new())) + shift * sum),
@@ -346,11 +354,11 @@ fn solve(
 }
 
 /// One delivery per slot: a scalar constant, or `c1*G1 + .. + cn*Gn`.
-fn deliveries(
+fn deliveries<F: Field>(
     parts: &BTreeMap<usize, (usize, &str, Option<&String>)>,
-    sol: &[(usize, Scalar)],
-) -> Candidate {
-    let mut by_slot: BTreeMap<usize, (&str, Vec<DerivTerm>)> = BTreeMap::new();
+    sol: &[(usize, F)],
+) -> Candidate<F> {
+    let mut by_slot: BTreeMap<usize, (&str, Vec<DerivTerm<F>>)> = BTreeMap::new();
     for (u, value) in sol {
         let (slot, var, generator) = parts[u];
         let entry = by_slot.entry(slot).or_insert((var, Vec::new()));
@@ -364,9 +372,9 @@ fn deliveries(
             if !point {
                 return (slot, constant_deriv(var, false, terms[0].coef, ""));
             }
-            let mut kept: Vec<DerivTerm> = terms
+            let mut kept: Vec<DerivTerm<F>> = terms
                 .iter()
-                .filter(|t| t.coef != Scalar::ZERO)
+                .filter(|t| t.coef != F::ZERO)
                 .cloned()
                 .collect();
             if kept.is_empty() {
@@ -385,7 +393,7 @@ fn deliveries(
         .collect()
 }
 
-fn same(a: &Candidate, b: &Candidate) -> bool {
+fn same<F: Field>(a: &Candidate<F>, b: &Candidate<F>) -> bool {
     a.len() == b.len()
         && a.iter()
             .zip(b)
