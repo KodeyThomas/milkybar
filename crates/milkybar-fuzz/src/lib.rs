@@ -8,8 +8,8 @@ pub mod script;
 use std::collections::{BTreeMap, BTreeSet};
 
 use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar;
 use milkybar_core::ast::Protocol;
+use milkybar_core::group::{Fq, GroupId::Ristretto255};
 use milkybar_core::runtime::{self, Replay, Value};
 use milkybar_host::{Delivery, Draws, HonestNetwork, Host, Network, Run, SplitMix64, wire_bytes};
 use milkybar_proto::artifact::Artifacts;
@@ -452,13 +452,11 @@ pub(crate) fn pick(rng: &mut SplitMix64, n: usize) -> usize {
 /// A value from a wire encoding as the dalek runtime decodes it; `None` if it rejects it.
 pub fn decode(ty: Ty, b: &[u8]) -> Option<Value> {
     match ty {
-        Ty::Scalar => {
-            Option::from(Scalar::from_canonical_bytes(b.try_into().ok()?)).map(Value::Scalar)
-        }
+        Ty::Scalar => Fq::from_canonical(Ristretto255, b).map(Value::Scalar),
         Ty::Point => CompressedRistretto::from_slice(b)
             .ok()?
             .decompress()
-            .map(Value::Point),
+            .map(|p| Value::Point(p.into())),
         Ty::Bytes => Some(Value::Bytes(b.to_vec())),
         Ty::Bool => match b {
             [0] => Some(Value::Bool(false)),
@@ -511,7 +509,7 @@ impl Draws for PoolDraws {
                 rng.fill_bytes(&mut slot);
                 (
                     d.var.clone(),
-                    Value::Scalar(Scalar::from_bytes_mod_order_wide(&slot)),
+                    Value::Scalar(Fq::from_wide(Ristretto255, &slot)),
                 )
             }
             Ty::Bytes => {
