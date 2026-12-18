@@ -930,8 +930,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             "the secrecy constant-delivery search hit its budget ({secrecy_cap} deliveries); unresolved secrecy goals are reported UNKNOWN rather than HOLDS"
         ));
     }
+    let work = format!(
+        "{per_goal_work} work units ({MAX_ATTACK_WORK} split across {active_goal_count} active goal(s))"
+    );
     let menu_bounds = format!(
-        "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}",
+        "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}, {work}",
         settings.sessions,
         if settings.passive {
             "passive"
@@ -967,8 +970,20 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             _ => {}
         }
     }
+    // Verdicts decided before the menu verdicts below state their bounds here.
+    let sessions_work = format!("{} session(s), {work}", settings.sessions);
     let results = results
         .into_iter()
+        .zip(&proto.goals)
+        .map(|(r, g)| {
+            r.map(|v| match (&g.kind, v) {
+                (GoalKind::Soundness { .. }, v @ Verdict::Holds(_)) => {
+                    v.within("none, as a proof rule rather than a search")
+                }
+                (GoalKind::Soundness { .. }, v) => v.within(&work),
+                (_, v) => v.within(&sessions_work),
+            })
+        })
         .enumerate()
         .map(|(i, r)| {
             let (g, st, cut) = (&proto.goals[i], &deriv_state[i], &product_cut[i]);

@@ -16,17 +16,23 @@ use milkybar_cert::model::{
 };
 use milkybar_cert::rules::{is_valid_relative_path, parse_secrecy_goal_text};
 use milkybar_cert::schema::EVIDENCE_MANIFEST_FORMAT;
-use milkybar_cert::validate_evidence_bundle;
+use milkybar_cert::{ATTACK_WORK_TOTAL_V1, SECRECY_EXTRA_CAP_V1, validate_evidence_bundle};
 use milkybar_core::ast::{GoalKind, Protocol, StepItem};
-use milkybar_core::attack::{AttackOptions, AttackReport, Verdict};
+use milkybar_core::attack::{
+    AttackOptions, AttackReport, MAX_ATTACK_WORK, MAX_SECRECY_EXTRA, Verdict,
+};
 use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256};
 
 pub const SEED_ALGORITHM: &str = "sha256-ctr-drbg-v1";
 pub const MODEL_PATH: &str = "models/legacy-v1.json";
 pub const MANIFEST_PATH: &str = "models/legacy-v1/evidence.json";
-pub const MAX_ATTACK_WORK: &str = "100000000";
-pub const MAX_SECRECY_EXTRA: &str = "512";
+
+// `milkybar-cert` pins the limits of `mb-search-menu-v1`; the engine must not drift from them.
+const _: () = assert!(
+    MAX_ATTACK_WORK as u128 == ATTACK_WORK_TOTAL_V1
+        && MAX_SECRECY_EXTRA as u128 == SECRECY_EXTRA_CAP_V1
+);
 
 pub fn default_master_seed() -> [u8; 32] {
     let mut seed = [0u8; 32];
@@ -537,8 +543,8 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
                         (
                             "limits",
                             vobj([
-                                ("attack_work_total", vstr(MAX_ATTACK_WORK)),
-                                ("secrecy_extra_cap", vstr(MAX_SECRECY_EXTRA)),
+                                ("attack_work_total", vstr(MAX_ATTACK_WORK.to_string())),
+                                ("secrecy_extra_cap", vstr(MAX_SECRECY_EXTRA.to_string())),
                             ]),
                         ),
                         (

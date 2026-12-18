@@ -52,8 +52,11 @@ impl WorkBudget {
 pub(super) const MAX_PRODUCT_SINGLES: usize = 14;
 pub(super) const MAX_PRODUCT_TERMS: usize = 400_000;
 pub(super) const MAX_KNOW_CELLS: usize = 500_000;
-pub(super) const MAX_ATTACK_WORK: usize = 100_000_000;
-pub(super) const MAX_SECRECY_EXTRA: usize = 512;
+/// Work units per `attack` call, split evenly across the active goals.
+/// `milkybar-record` writes this into certificates as `attack_work_total`.
+pub const MAX_ATTACK_WORK: usize = 100_000_000;
+/// Constant deliveries the secrecy search tries per `attack` call.
+pub const MAX_SECRECY_EXTRA: usize = 512;
 /// Quotient rows `a / b` of observed scalar rows the closure adds per goal, and
 /// the reduction steps each exact division may take.
 pub(super) const MAX_QUOTIENT_ROWS: usize = 16;

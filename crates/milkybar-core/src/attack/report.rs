@@ -1,10 +1,23 @@
 use rand_core::{CryptoRng, RngCore};
 
 use super::sim::{Opt, RunData};
-use super::{AttackClaim, AttackTrace, WireAction, WireEvent};
+use super::{AttackClaim, AttackTrace, Verdict, WireAction, WireEvent};
 use crate::ast::{GoalDecl, GoalKind};
 use crate::group::Field;
 use crate::runtime::Value;
+
+impl Verdict {
+    /// Appends the bounds a HOLDS or UNKNOWN was reached under, so a verdict
+    /// that changes when the goal set does shows why. A confirmed ATTACK and
+    /// the other verdicts do not depend on any bound.
+    pub(super) fn within(self, bounds: &str) -> Self {
+        match self {
+            Verdict::Holds(m) => Verdict::Holds(format!("{m}; bounds: {bounds}")),
+            Verdict::Unknown(m) => Verdict::Unknown(format!("{m}; bounds: {bounds}")),
+            v => v,
+        }
+    }
+}
 
 pub(super) fn describe(g: &GoalDecl) -> String {
     match &g.kind {
