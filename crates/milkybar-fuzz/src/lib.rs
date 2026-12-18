@@ -4,8 +4,9 @@
 
 pub mod mutate;
 pub mod script;
+mod timing;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use curve25519_dalek::ristretto::CompressedRistretto;
 use curve25519_dalek::scalar::Scalar;
@@ -23,15 +24,24 @@ use rand_core::RngCore;
 pub enum Class {
     /// The VM role accepts what the dalek runtime rejects, or the reverse.
     Divergence,
-    /// Attacker input makes the run UNKNOWN (a trap, exhaustion) instead of a `REVERT`.
+    /// Two byte-distinct messages are both accepted and decode to the same values.
+    Malleability,
+    /// Attacker input makes an entry trap instead of `REVERT`.
     Crash,
+    /// Attacker input runs out of gas, or raises an entry's gas past `k` times its honest cost.
+    Exhaustion,
+    /// The gas of a rejection depends on which secret-dependent check failed.
+    Timing,
 }
 
 impl Class {
     pub fn name(self) -> &'static str {
         match self {
             Class::Divergence => "acceptance divergence",
+            Class::Malleability => "malleability",
             Class::Crash => "crash on attacker input",
+            Class::Exhaustion => "resource exhaustion",
+            Class::Timing => "timing signal",
         }
     }
 }
@@ -65,7 +75,7 @@ pub struct Verdict {
 pub struct Finding {
     pub class: Class,
     pub summary: String,
-    /// The first case that showed it.
+    /// The minimised case, or for a timing signal the cases whose gas differs.
     pub cases: Vec<Case>,
 }
 
@@ -82,6 +92,8 @@ pub struct Config {
     pub seed: u64,
     /// Honest sessions to mutate and to replay fields from (at least 2).
     pub sessions: usize,
+    /// The resource-exhaustion factor `k` over the honest gas of an entry.
+    pub gas_factor: u64,
 }
 
 impl Config {
@@ -90,6 +102,7 @@ impl Config {
             role: role.to_string(),
             seed,
             sessions: 4,
+            gas_factor: 4,
         }
     }
 }
@@ -102,6 +115,9 @@ pub struct Trial {
     pub accepted: bool,
     /// The dalek runtime's acceptance, where it gives one.
     pub dalek: Option<bool>,
+    /// A rejection by the role's `verify` entry: the failing assert (a line of
+    /// [`Generated::program`]) and the entry's gas.
+    pub rejection: Option<(usize, u64)>,
 }
 
 /// One honest session: its run and the draws that produced it, labelled as the runtime expects.
@@ -126,6 +142,10 @@ pub struct Fuzzer<'a> {
     pub targets: Vec<usize>,
     verify: Option<&'a str>,
     honest: Vec<Honest>,
+    /// The largest honest gas of each entry.
+    baseline: HashMap<String, u64>,
+    /// Generated lines of the role's `verify` asserts that read one of its secrets.
+    secret_lines: BTreeSet<usize>,
 }
 
 impl<'a> Fuzzer<'a> {
@@ -157,6 +177,7 @@ impl<'a> Fuzzer<'a> {
             .iter()
             .find(|e| e.kind == EntryKind::Verify)
             .map(|e| e.symbol.as_str());
+        let secret_lines = timing::secret_lines(proto, g, &config.role);
         let mut fuzzer = Fuzzer {
             proto,
             g,
@@ -166,9 +187,15 @@ impl<'a> Fuzzer<'a> {
             targets,
             verify,
             honest: Vec::new(),
+            baseline: HashMap::new(),
+            secret_lines,
         };
         for s in 0..fuzzer.config.sessions.max(2) {
             let honest = fuzzer.honest(s)?;
+            for step in &honest.run.steps {
+                let gas = fuzzer.baseline.entry(step.symbol.clone()).or_default();
+                *gas = step.gas().max(*gas);
+            }
             fuzzer.honest.push(honest);
         }
         Ok(fuzzer)
@@ -225,6 +252,11 @@ impl<'a> Fuzzer<'a> {
         }
     }
 
+    /// The honest gas of each entry the role and its peers run, largest over the pool.
+    pub fn baseline(&self) -> &HashMap<String, u64> {
+        &self.baseline
+    }
+
     /// Run `cases` on every core and return their trials, in order.
     pub fn trials(&self, cases: &[Case]) -> Vec<Trial> {
         let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
@@ -257,6 +289,7 @@ impl<'a> Fuzzer<'a> {
             verdict: None,
             accepted: false,
             dalek,
+            rejection: None,
         };
         let run = match self.host.run(&mut draws, &mut net) {
             Ok(run) => run,
@@ -266,7 +299,11 @@ impl<'a> Fuzzer<'a> {
                     .map_or(String::new(), |l| format!(" at generated line {l}"));
                 let at = format!("{} entry {}{line}", u.role, u.symbol);
                 trial.verdict = Some(Verdict {
-                    class: Class::Crash,
+                    class: if u.exhausted {
+                        Class::Exhaustion
+                    } else {
+                        Class::Crash
+                    },
                     summary: format!("{}: {}", at, u.reason),
                     site: at,
                 });
@@ -276,7 +313,38 @@ impl<'a> Fuzzer<'a> {
         let session = &run.sessions[0];
         trial.accepted = session.aborted[self.role].is_none()
             && (self.verify.is_none() || session.accepted[self.role]);
-        trial.verdict = if trial.dalek.is_some_and(|d| d != trial.accepted) {
+        trial.rejection = self
+            .verify
+            .and_then(|v| run.step(Some(0), v))
+            .and_then(|s| Some((program_line(s.rejected.as_ref()?.line), s.gas())));
+        let k = self.config.gas_factor;
+        let heavy = run.steps.iter().find(|s| {
+            self.baseline
+                .get(&s.symbol)
+                .is_some_and(|&b| s.gas() > k * b)
+        });
+        let honest = self.honest[case.session].session();
+        trial.verdict = if let Some(s) = heavy {
+            Some(Verdict {
+                class: Class::Exhaustion,
+                site: format!("entry {}", s.symbol),
+                summary: format!(
+                    "entry {} uses {} gas, over {k} times its honest {}",
+                    s.symbol,
+                    s.gas(),
+                    self.baseline[&s.symbol]
+                ),
+            })
+        } else if trial.accepted && session.states[self.role] == honest.states[self.role] {
+            Some(Verdict {
+                class: Class::Malleability,
+                site: String::new(),
+                summary: format!(
+                    "role {} accepts byte-distinct messages that decode to the honest values",
+                    self.config.role
+                ),
+            })
+        } else if trial.dalek.is_some_and(|d| d != trial.accepted) {
             let (vm, rt) = if trial.accepted {
                 ("accepts", "rejects")
             } else {
@@ -412,7 +480,27 @@ impl<'a> Fuzzer<'a> {
             .all(|f| f.bytes == self.sent(case.session, f.message))
     }
 
-    /// Run `n` cases and report the distinct findings.
+    /// Drop fields while the case still shows the same class at the same site.
+    pub fn minimise(&self, case: &Case, verdict: &Verdict) -> Case {
+        let mut case = case.clone();
+        let same = |v: &Option<Verdict>| {
+            v.as_ref()
+                .is_some_and(|v| v.class == verdict.class && v.site == verdict.site)
+        };
+        let mut i = 0;
+        while case.fields.len() > 1 && i < case.fields.len() {
+            let mut smaller = case.clone();
+            smaller.fields.remove(i);
+            if !self.is_noop(&smaller) && same(&self.trial(&smaller).verdict) {
+                case = smaller;
+            } else {
+                i += 1;
+            }
+        }
+        case
+    }
+
+    /// Run `n` cases and report the distinct findings, each minimised.
     pub fn fuzz(&self, n: usize) -> Report {
         let cases = self.cases(n);
         let trials = self.trials(&cases);
@@ -429,19 +517,31 @@ impl<'a> Fuzzer<'a> {
         };
         for (case, trial) in cases.iter().zip(&trials) {
             let Some(v) = &trial.verdict else { continue };
-            if seen.insert(key(v, case)) {
+            if !seen.insert(key(v, case)) {
+                continue;
+            }
+            let min = self.minimise(case, v);
+            if min == *case || seen.insert(key(v, &min)) {
                 let fields: Vec<String> =
-                    case.fields.iter().map(|f| self.label(f.message)).collect();
+                    min.fields.iter().map(|f| self.label(f.message)).collect();
                 report.findings.push(Finding {
                     class: v.class,
                     summary: format!("{} (fields {})", v.summary, fields.join(", ")),
-                    cases: vec![case.clone()],
+                    cases: vec![min],
                 });
             }
         }
+        report
+            .findings
+            .extend(timing::findings(self, &cases, &trials));
         report.findings.sort_by_key(|f| f.class);
         report
     }
+}
+
+/// The line of [`Generated::program`] for line `line` of [`Generated::source`].
+fn program_line(line: usize) -> usize {
+    milkybar_proto::prelude().lines().count() + line
 }
 
 /// A uniform-enough index below `n` (`n > 0`).

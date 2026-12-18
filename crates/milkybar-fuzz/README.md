@@ -63,23 +63,38 @@ drawn from the seed. Cases that deliver every field as sent are skipped.
 
 Each case is one `Trial`; each oracle is its own finding class.
 
-- **Crash on attacker input:** the run is UNKNOWN (a trap, out of gas, or a
-  `REVERT` without a protocol `assert`) where a `REVERT` was due, with the
-  role, entry and generated line.
+- **Crash on attacker input:** a run that is UNKNOWN other than by
+  exhaustion (a trap, or a `REVERT` without a protocol `assert`) where a
+  `REVERT` was due, with the role, entry and generated line.
+- **Resource exhaustion:** out of gas or a profile-limit trap, or an entry
+  using more than `k` (`Config::gas_factor`, 4) times its largest honest gas.
+- **Malleability:** the role accepts and ends with the honest session's state
+  although a delivered message differs. The state holds every received value,
+  so the two messages decoded to the same values. A point keeps its decoded
+  coordinates, so a decoder that gives one element two coordinate sets shows
+  as a divergence instead.
 - **Acceptance divergence:** the role accepts where the dalek runtime rejects,
   or the reverse. The runtime rejects a field dalek cannot decode (non-canonical
   scalar, invalid Ristretto encoding, bool other than 0/1); otherwise
   `runtime::replay` delivers the decoded values. The runtime reports
   acceptance only for a role with a `verify` block; for one without, only an
   undecodable field gives a dalek verdict.
+- **Timing signal:** gas of the role's `verify` rejections at a
+  secret-dependent check (an `assert` reading a `secret` or `nonce` of the
+  role, or a `let` computed from one, that the role never sends). Within one
+  pool session (the secrets fixed), a finding is a check whose rejections cost
+  different gas, or checks that cost different gas from each other, so the gas
+  tells which failed. Gas alone cannot tell secret- from input-dependent
+  cost; trace-level checks are `milkybar lower ct`.
 
-Findings are distinct by class, site (entry and line, or the direction of a
-divergence) and the fields mutated; each is reported with the first case that
-showed it.
+A case shows at most one class, in the order crash or exhaustion, malleability,
+divergence. Findings are distinct by class, site (entry and line, or the
+direction of a divergence) and the fields mutated.
 
-## Replay
+## Minimisation and replay
 
-A finding's case is printed as a script `--replay` runs again:
+Each finding is shrunk by dropping mutated fields while the same class at the
+same site still shows, and printed as a script `--replay` runs again:
 
 ```text
 milkybar-fuzz-script 1
@@ -91,13 +106,16 @@ deliver respond.s 0x000000000000000000000000000000000000000000000000000000000000
 
 The seed and session fix every draw, so the script needs only the replaced
 deliveries (as raw bytes: an invalid encoding has no protocol value, which is
-why this is not an `AttackTrace` for `ScriptedNetwork`).
+why this is not an `AttackTrace` for `ScriptedNetwork`). A timing finding
+lists the cases whose gas differs; replaying one prints its `verify` gas.
 
 ## Tests
 
 `tests/planted.rs` plants bugs in the generated Schnorr code (test-only
 edits of `Generated::source`, never the shipped libraries) and requires each
-to be found within 120 cases: a scalar decode without the canonical check and
-a point decode without validation (divergences), and an array indexed by an
-attacker byte (crash). The honest Schnorr verifier and prover and the
-Fiat-Shamir verifier give no finding, and a run is a function of its seed.
+to be found within 120 cases: a scalar decode without the canonical check
+(malleability), a point decode without validation (malleability), an array
+indexed by an attacker byte (crash), a loop bounded by an attacker byte
+(exhaustion). A two-check verifier shows the timing signal. The honest Schnorr
+verifier and prover and the Fiat-Shamir verifier give no finding, and a run is
+a function of its seed.
