@@ -7,6 +7,7 @@ pub mod generated;
 pub mod hex;
 pub mod oracle;
 pub mod protocol;
+pub mod protocol_secp;
 pub mod ristretto;
 pub mod upstream;
 

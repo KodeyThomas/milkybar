@@ -1,9 +1,11 @@
 //! The protocols under `examples/` (outside `examples/lang/`) that `milkybar run` accepts: no
-//! static error, and every check passes on an honest run.
+//! static error, and every check passes on an honest run. Only the legacy group profile
+//! (Ristretto255), the one the generator supports; `examples/groups/` holds the others.
 
 use std::path::{Path, PathBuf};
 
 use milkybar_core::ast::Protocol;
+use milkybar_core::group::Profile;
 use milkybar_core::runtime::{OsRng, RunOptions};
 use milkybar_core::span::Severity;
 
@@ -31,7 +33,9 @@ pub fn runnable() -> Vec<(String, String, Protocol)> {
             continue;
         };
         let analysis = milkybar_core::analyzer::analyze(&proto);
-        if analysis.iter().any(|d| d.severity == Severity::Error) {
+        if analysis.iter().any(|d| d.severity == Severity::Error)
+            || proto.group_profile().ok() != Some(Profile::LEGACY)
+        {
             continue;
         }
         match milkybar_core::runtime::run(&proto, &RunOptions::default(), &mut OsRng) {
