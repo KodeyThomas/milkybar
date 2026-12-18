@@ -1,576 +1,257 @@
-//! Opcode unit vectors, spec §10.2 layer 1.
-//!
-//! Expected values were produced by an exact arbitrary-precision oracle
-//! (Python big integers), not by the crate's own arithmetic.
+//! Opcode vectors. Expected values come from an exact big-integer oracle, not
+//! from the crate's own arithmetic.
 
 mod support;
 
-use milkybar_vm::asm::Program;
-use milkybar_vm::opcode;
+use milkybar_vm::opcode::*;
 use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256;
 use milkybar_vm::{Outcome, VerifiedArtifact};
+use support::{hex_word, return_top, run, single};
 
-fn hex(s: &str) -> U256 {
-    let bytes: Vec<u8> = (0..s.len() / 2)
-        .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
-        .collect();
-    U256::from_be_slice(&bytes)
-}
+const MAX: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+const MSB: &str = "8000000000000000000000000000000000000000000000000000000000000000";
 
 fn profile() -> Profile {
     Profile::researcher(10_000_000_000)
 }
 
-/// Builds `return (a OP b)` as 32 big-endian bytes; `a` is the top operand.
-fn binop_artifact(op: u8) -> VerifiedArtifact {
-    let mut p = Program::new();
-    let f = p.func(3, 0);
-    // arg_0 (b) is deeper, arg_1 (a) on top: pass them through to the op.
-    f.op(op);
-    f.push_u64(0);
-    f.op(opcode::MSTORE);
-    f.push_u64(32);
-    f.push_u64(0);
-    f.op(opcode::RETURN);
-    p.build(&profile(), Some(0))
-        .expect("binop program verifies")
+fn op_artifact(op: u8) -> VerifiedArtifact {
+    single(3, |f| {
+        f.op(op);
+        return_top(f);
+    })
+    .build(&profile(), Some(0))
+    .unwrap()
 }
 
-fn run_binop(op: u8, a: U256, b: U256) -> U256 {
-    run_ternop(op, a, b, U256::ZERO)
+/// `op(a, b, n)` with `a` on top and `n` deepest.
+fn eval(art: &VerifiedArtifact, a: U256, b: U256, n: U256) -> U256 {
+    match art.execute(0, &[n, b, a], &profile()).unwrap() {
+        Outcome::Success { output, .. } if output.len() == 32 => U256::from_be_slice(&output),
+        other => panic!("expected one word, got {other}"),
+    }
 }
 
-fn run_ternop(op: u8, a: U256, b: U256, n: U256) -> U256 {
-    let artifact = binop_artifact(op);
-    let outcome = artifact
-        .execute(0, &[n, b, a], &profile())
-        .expect("executes");
+fn returned_word(outcome: Outcome) -> U256 {
     match outcome {
-        Outcome::Success { output, .. } => {
-            assert_eq!(output.len(), 32);
-            U256::from_be_slice(&output)
-        }
-        other => panic!("expected success, got {other}"),
+        Outcome::Success { output, .. } => U256::from_be_slice(&output),
+        other => panic!("{other}"),
     }
 }
 
 #[test]
-fn arithmetic_bit_and_comparison_vectors() {
-    // (name, opcode, a, b, expected) with `a` on top of the stack.
+fn binary_and_unary_vectors() {
+    // (name, op, a, b, expected) with `a` on top of the stack.
     let cases: &[(&str, u8, &str, &str, &str)] = &[
-        (
-            "add_wrap",
-            0x01,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "add_half",
-            0x01,
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "add_small",
-            0x01,
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000007",
-            "000000000000000000000000000000000000000000000000000000000000000c",
-        ),
-        (
-            "sub_borrow",
-            0x03,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-        ),
+        ("add_wrap", ADD, MAX, "1", "0"),
+        ("add_half", ADD, MSB, MSB, "0"),
+        ("add_small", ADD, "5", "7", "c"),
+        ("sub_borrow", SUB, "0", "1", MAX),
         (
             "sub_small",
-            0x03,
-            "8000000000000000000000000000000000000000000000000000000000000000",
+            SUB,
+            MSB,
             "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000001",
+            "1",
         ),
         (
             "mul_wrap",
-            0x02,
-            "0000000000000000000000000000000100000000000000000000000000000000",
-            "0000000000000000000000000000000100000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
+            MUL,
+            "100000000000000000000000000000000",
+            "100000000000000000000000000000000",
+            "0",
         ),
         (
             "mul_edge",
-            0x02,
-            "00000000000000000000000000000000ffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000100000000000000000000000000000001",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            MUL,
+            "ffffffffffffffffffffffffffffffff",
+            "100000000000000000000000000000001",
+            MAX,
         ),
         (
             "mulhi_max",
-            0x0B,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            MULHI,
+            MAX,
+            MAX,
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
         ),
-        (
-            "mulhi_2_255",
-            0x0B,
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
+        ("mulhi_2_255", MULHI, MSB, "2", "1"),
         (
             "mulhi_2_128",
-            0x0B,
-            "0000000000000000000000000000000100000000000000000000000000000000",
-            "0000000000000000000000000000000100000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000001",
+            MULHI,
+            "100000000000000000000000000000000",
+            "100000000000000000000000000000000",
+            "1",
         ),
         (
             "div_max_2",
-            0x04,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000002",
+            DIV,
+            MAX,
+            "2",
             "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         ),
-        (
-            "div_by_zero",
-            0x04,
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "div_zero_num",
-            0x04,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "mod_max_7",
-            0x06,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000007",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "mod_by_zero",
-            0x06,
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "sdiv_min_neg1",
-            0x05,
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "sdiv_7_2",
-            0x05,
-            "0000000000000000000000000000000000000000000000000000000000000007",
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "0000000000000000000000000000000000000000000000000000000000000003",
-        ),
+        ("div_by_zero", DIV, "5", "0", "0"),
+        ("div_zero_num", DIV, "0", "5", "0"),
+        ("mod_max_7", MOD, MAX, "7", "1"),
+        ("mod_by_zero", MOD, "5", "0", "0"),
+        ("sdiv_min_neg1", SDIV, MSB, MAX, MSB),
+        ("sdiv_7_2", SDIV, "7", "2", "3"),
         (
             "sdiv_neg7_2",
-            0x05,
+            SDIV,
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9",
-            "0000000000000000000000000000000000000000000000000000000000000002",
+            "2",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",
         ),
         (
             "sdiv_7_neg2",
-            0x05,
-            "0000000000000000000000000000000000000000000000000000000000000007",
+            SDIV,
+            "7",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffd",
         ),
-        (
-            "sdiv_by_zero",
-            0x05,
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
+        ("sdiv_by_zero", SDIV, "5", "0", "0"),
         (
             "smod_neg7_2",
-            0x07,
+            SMOD,
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff9",
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "2",
+            MAX,
         ),
         (
             "smod_7_neg2",
-            0x07,
-            "0000000000000000000000000000000000000000000000000000000000000007",
+            SMOD,
+            "7",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
-            "0000000000000000000000000000000000000000000000000000000000000001",
+            "1",
         ),
-        (
-            "smod_min_neg1",
-            0x07,
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "exp_0_0",
-            0x0A,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "exp_2_255",
-            0x0A,
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "00000000000000000000000000000000000000000000000000000000000000ff",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "exp_2_256",
-            0x0A,
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "0000000000000000000000000000000000000000000000000000000000000100",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
+        ("smod_min_neg1", SMOD, MSB, MAX, "0"),
+        ("exp_0_0", EXP, "0", "0", "1"),
+        ("exp_2_255", EXP, "2", "ff", MSB),
+        ("exp_2_256", EXP, "2", "100", "0"),
         (
             "exp_3_max",
-            0x0A,
-            "0000000000000000000000000000000000000000000000000000000000000003",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            EXP,
+            "3",
+            MAX,
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab",
         ),
-        (
-            "exp_0_5",
-            0x0A,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "shl_1",
-            0x1B,
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000001234",
-            "0000000000000000000000000000000000000000000000000000000000002468",
-        ),
-        (
-            "shl_255",
-            0x1B,
-            "00000000000000000000000000000000000000000000000000000000000000ff",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "shl_256",
-            0x1B,
-            "0000000000000000000000000000000000000000000000000000000000000100",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "shl_huge",
-            0x1B,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "shl_0",
-            0x1B,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-        ),
-        (
-            "shr_1",
-            0x1C,
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000001234",
-            "000000000000000000000000000000000000000000000000000000000000091a",
-        ),
-        (
-            "shr_255",
-            0x1C,
-            "00000000000000000000000000000000000000000000000000000000000000ff",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "shr_256",
-            0x1C,
-            "0000000000000000000000000000000000000000000000000000000000000100",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
+        ("exp_0_5", EXP, "0", "5", "0"),
+        ("shl_1", SHL, "1", "1234", "2468"),
+        ("shl_255", SHL, "ff", "1", MSB),
+        ("shl_256", SHL, "100", "1", "0"),
+        ("shl_huge", SHL, MAX, "1", "0"),
+        ("shl_0", SHL, "0", MAX, MAX),
+        ("shr_1", SHR, "1", "1234", "91a"),
+        ("shr_255", SHR, "ff", MAX, "1"),
+        ("shr_256", SHR, "100", MAX, "0"),
         (
             "sar_neg_1",
-            0x1D,
-            "0000000000000000000000000000000000000000000000000000000000000001",
+            SAR,
+            "1",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            MAX,
         ),
         (
             "sar_neg_255",
-            0x1D,
-            "00000000000000000000000000000000000000000000000000000000000000ff",
+            SAR,
+            "ff",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            MAX,
         ),
         (
             "sar_neg_256",
-            0x1D,
-            "0000000000000000000000000000000000000000000000000000000000000100",
+            SAR,
+            "100",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            MAX,
         ),
-        (
-            "sar_pos_256",
-            0x1D,
-            "0000000000000000000000000000000000000000000000000000000000000100",
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
+        ("sar_pos_256", SAR, "100", "5", "0"),
         (
             "sar_neg_0",
-            0x1D,
-            "0000000000000000000000000000000000000000000000000000000000000000",
+            SAR,
+            "0",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
         ),
         (
             "sar_neg_4",
-            0x1D,
-            "0000000000000000000000000000000000000000000000000000000000000004",
+            SAR,
+            "4",
             "80000000000000000000000000000000000000000000000000000000000000ff",
             "f80000000000000000000000000000000000000000000000000000000000000f",
         ),
-        (
-            "rol_0",
-            0x1E,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "000000000000000000000000000000000000000000000000000000000000dead",
-            "000000000000000000000000000000000000000000000000000000000000dead",
-        ),
-        (
-            "rol_1",
-            0x1E,
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "rol_255",
-            0x1E,
-            "00000000000000000000000000000000000000000000000000000000000000ff",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "rol_256",
-            0x1E,
-            "0000000000000000000000000000000000000000000000000000000000000100",
-            "000000000000000000000000000000000000000000000000000000000000abcd",
-            "000000000000000000000000000000000000000000000000000000000000abcd",
-        ),
-        (
-            "rol_257",
-            0x1E,
-            "0000000000000000000000000000000000000000000000000000000000000101",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "ror_1",
-            0x1F,
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "ror_256",
-            0x1F,
-            "0000000000000000000000000000000000000000000000000000000000000100",
-            "000000000000000000000000000000000000000000000000000000000000abcd",
-            "000000000000000000000000000000000000000000000000000000000000abcd",
-        ),
-        (
-            "ror_huge",
-            0x1F,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000000002",
-        ),
-        (
-            "lt",
-            0x10,
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "lt_eq",
-            0x10,
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "gt",
-            0x11,
-            "0000000000000000000000000000000000000000000000000000000000000003",
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "slt_neg",
-            0x12,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "sgt_pos",
-            0x13,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "eq",
-            0x14,
-            "0000000000000000000000000000000000000000000000000000000000000007",
-            "0000000000000000000000000000000000000000000000000000000000000007",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "and",
-            0x16,
-            "000000000000000000000000000000000000000000000000000000000000ff00",
-            "0000000000000000000000000000000000000000000000000000000000000ff0",
-            "0000000000000000000000000000000000000000000000000000000000000f00",
-        ),
-        (
-            "or",
-            0x17,
-            "000000000000000000000000000000000000000000000000000000000000ff00",
-            "00000000000000000000000000000000000000000000000000000000000000ff",
-            "000000000000000000000000000000000000000000000000000000000000ffff",
-        ),
-        (
-            "xor",
-            0x18,
-            "000000000000000000000000000000000000000000000000000000000000ffff",
-            "0000000000000000000000000000000000000000000000000000000000000f0f",
-            "000000000000000000000000000000000000000000000000000000000000f0f0",
-        ),
-        (
-            "not",
-            0x19,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-        ),
-        (
-            "iszero_0",
-            0x15,
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
-        (
-            "iszero_1",
-            0x15,
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
+        ("rol_0", ROL, "0", "dead", "dead"),
+        ("rol_1", ROL, "1", MSB, "1"),
+        ("rol_255", ROL, "ff", "1", MSB),
+        ("rol_256", ROL, "100", "abcd", "abcd"),
+        ("rol_257", ROL, "101", MSB, "1"),
+        ("ror_1", ROR, "1", "1", MSB),
+        ("ror_256", ROR, "100", "abcd", "abcd"),
+        ("ror_huge", ROR, MAX, "1", "2"),
+        ("lt", LT, "1", "2", "1"),
+        ("lt_eq", LT, "2", "2", "0"),
+        ("gt", GT, "3", "2", "1"),
+        ("slt_neg", SLT, MAX, "0", "1"),
+        ("sgt_pos", SGT, "0", MAX, "1"),
+        ("eq", EQ, "7", "7", "1"),
+        ("and", AND, "ff00", "ff0", "f00"),
+        ("or", OR, "ff00", "ff", "ffff"),
+        ("xor", XOR, "ffff", "f0f", "f0f0"),
+        ("not", NOT, "0", "0", MAX),
+        ("iszero_0", ISZERO, "0", "0", "1"),
+        ("iszero_1", ISZERO, "1", "0", "0"),
     ];
     for (name, op, a, b, expected) in cases {
-        let got = run_binop(*op, hex(a), hex(b));
-        assert_eq!(got, hex(expected), "vector {name} failed");
+        let got = eval(&op_artifact(*op), hex_word(a), hex_word(b), U256::ZERO);
+        assert_eq!(got, hex_word(expected), "vector {name}");
     }
 }
 
 #[test]
 fn addmod_and_mulmod_use_exact_wide_intermediates() {
-    // (name, opcode, a, b, n, expected); n is the deepest operand.
+    // (name, op, a, b, n, expected) with `n` deepest.
     let cases: &[(&str, u8, &str, &str, &str, &str)] = &[
         (
             "addmod_max",
-            0x08,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            ADDMOD,
+            MAX,
+            MAX,
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
-            "0000000000000000000000000000000000000000000000000000000000000002",
+            "2",
         ),
-        (
-            "addmod_one",
-            0x08,
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000007",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "addmod_zero_mod",
-            0x08,
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000007",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
-        (
-            "addmod_carry",
-            0x08,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "0000000000000000000000000000000000000000000000000000000000000002",
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000001",
-        ),
+        ("addmod_one", ADDMOD, "5", "7", "1", "0"),
+        ("addmod_zero_mod", ADDMOD, "5", "7", "0", "0"),
+        ("addmod_carry", ADDMOD, MAX, "2", MSB, "1"),
         (
             "mulmod_max",
-            0x09,
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
-            "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            MULMOD,
+            MAX,
+            MAX,
             "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
-            "0000000000000000000000000000000000000000000000000000000000000001",
+            "1",
         ),
-        (
-            "mulmod_zero",
-            0x09,
-            "0000000000000000000000000000000000000000000000000000000000000005",
-            "0000000000000000000000000000000000000000000000000000000000000007",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000000",
-        ),
+        ("mulmod_zero", MULMOD, "5", "7", "0", "0"),
         (
             "mulmod_big",
-            0x09,
-            "8000000000000000000000000000000000000000000000000000000000000000",
-            "0000000000000000000000000000000000000000000000000000000000000003",
+            MULMOD,
+            MSB,
+            "3",
             "8000000000000000000000000000000000000000000000000000000000000001",
             "7ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
         ),
     ];
     for (name, op, a, b, n, expected) in cases {
-        let got = run_ternop(*op, hex(a), hex(b), hex(n));
-        assert_eq!(got, hex(expected), "vector {name} failed");
+        let got = eval(&op_artifact(*op), hex_word(a), hex_word(b), hex_word(n));
+        assert_eq!(got, hex_word(expected), "vector {name}");
     }
 }
 
+/// `a * b == (MULHI << 256) + MUL`, checked against the reference
+/// interpreter's byte-level schoolbook product.
 #[test]
 fn mulhi_and_mul_split_the_exact_product() {
-    // (a*b) == (MULHI << 256) + MUL, checked against the independent
-    // byte-level schoolbook product in the reference interpreter.
     let values = [
         U256::MAX,
         U256::ZERO,
@@ -578,140 +259,53 @@ fn mulhi_and_mul_split_the_exact_product() {
         U256::from_u64(u64::MAX),
         U256::from_u128(1 << 127),
         U256::from_be_slice(&[0xAB; 32]),
-        U256::from_be_slice(&[
-            0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54,
-            0x32, 0x10, 0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78, 0x87, 0x96, 0xa5, 0xb4,
-            0xc3, 0xd2, 0xe1, 0xf0,
-        ]),
+        hex_word("0123456789abcdeffedcba98765432100f1e2d3c4b5a69788796a5b4c3d2e1f0"),
     ];
-    let lo = binop_artifact(opcode::MUL);
-    let hi = binop_artifact(opcode::MULHI);
-    let p = profile();
+    let (lo, hi) = (op_artifact(MUL), op_artifact(MULHI));
     for a in values {
         for b in values {
-            let l = match lo.execute(0, &[U256::ZERO, b, a], &p).unwrap() {
-                Outcome::Success { output, .. } => U256::from_be_slice(&output),
-                other => panic!("{other}"),
-            };
-            let h = match hi.execute(0, &[U256::ZERO, b, a], &p).unwrap() {
-                Outcome::Success { output, .. } => U256::from_be_slice(&output),
-                other => panic!("{other}"),
-            };
             let mut wide = [0u8; 64];
-            wide[..32].copy_from_slice(&h.to_be_bytes());
-            wide[32..].copy_from_slice(&l.to_be_bytes());
+            wide[..32].copy_from_slice(&eval(&hi, a, b, U256::ZERO).to_be_bytes());
+            wide[32..].copy_from_slice(&eval(&lo, a, b, U256::ZERO).to_be_bytes());
             let expected = support::reference::mul(&a.to_be_bytes(), &b.to_be_bytes());
-            assert_eq!(wide, expected, "wide product mismatch for {a:?} * {b:?}");
+            assert_eq!(wide, expected, "{a:?} * {b:?}");
         }
     }
 }
 
 #[test]
-fn dup_and_swap_boundaries() {
-    let p = profile();
-    // DUP16 with 16 words: 1..=16 pushed, DUP16 duplicates the deepest.
-    let mut prog = Program::new();
-    let f = prog.func(0, 0);
-    for i in 1..=16u64 {
-        f.push_u64(i);
-    }
-    f.op(opcode::DUP16);
-    f.push_u64(0);
-    f.op(opcode::MSTORE);
-    f.push_u64(32);
-    f.push_u64(0);
-    f.op(opcode::RETURN);
-    let art = prog.build(&p, Some(0)).unwrap();
-    match art.execute(0, &[], &p).unwrap() {
-        Outcome::Success { output, .. } => {
-            assert_eq!(U256::from_be_slice(&output), U256::from_u64(1))
-        }
-        other => panic!("{other}"),
-    }
-
-    // SWAP16 exchanges the top with the 17th word.
-    let mut prog = Program::new();
-    let f = prog.func(0, 0);
-    for i in 1..=17u64 {
-        f.push_u64(i);
-    }
-    f.op(opcode::SWAP16);
-    f.push_u64(0);
-    f.op(opcode::MSTORE);
-    f.push_u64(32);
-    f.push_u64(0);
-    f.op(opcode::RETURN);
-    let art = prog.build(&p, Some(0)).unwrap();
-    match art.execute(0, &[], &p).unwrap() {
-        Outcome::Success { output, .. } => {
-            assert_eq!(U256::from_be_slice(&output), U256::from_u64(1))
-        }
-        other => panic!("{other}"),
+fn dup16_and_swap16_reach_the_deepest_word() {
+    for (pushes, op) in [(16u64, DUP16), (17, SWAP16)] {
+        let got = run(&profile(), |f| {
+            for i in 1..=pushes {
+                f.push_u64(i);
+            }
+            f.op(op);
+            return_top(f);
+        });
+        assert_eq!(returned_word(got), U256::ONE, "{op:#04x}");
     }
 }
 
 #[test]
-fn push_boundaries() {
-    let p = profile();
-    for n in 1..=32usize {
-        let mut prog = Program::new();
-        let f = prog.func(0, 0);
+fn push_immediates_are_big_endian() {
+    for n in 0..=32usize {
         let bytes: Vec<u8> = (0..n)
             .map(|i| (i as u8).wrapping_mul(7).wrapping_add(1))
             .collect();
-        f.push_bytes(&bytes);
-        f.push_u64(0);
-        f.op(opcode::MSTORE);
-        f.push_u64(32);
-        f.push_u64(0);
-        f.op(opcode::RETURN);
-        let art = prog.build(&p, Some(0)).unwrap();
-        match art.execute(0, &[], &p).unwrap() {
-            Outcome::Success { output, .. } => {
-                assert_eq!(
-                    U256::from_be_slice(&output),
-                    U256::from_be_slice(&bytes),
-                    "PUSH{n} mismatch"
-                );
+        let got = run(&profile(), |f| {
+            if n == 0 {
+                f.op(PUSH0);
+            } else {
+                f.push_bytes(&bytes);
             }
-            other => panic!("PUSH{n}: {other}"),
-        }
+            return_top(f);
+        });
+        assert_eq!(returned_word(got), U256::from_be_slice(&bytes), "PUSH{n}");
     }
-
-    // PUSH0 pushes zero.
-    let mut prog = Program::new();
-    let f = prog.func(0, 0);
-    f.op(opcode::PUSH0);
-    f.push_u64(0);
-    f.op(opcode::MSTORE);
-    f.push_u64(32);
-    f.push_u64(0);
-    f.op(opcode::RETURN);
-    let art = prog.build(&p, Some(0)).unwrap();
-    match art.execute(0, &[], &p).unwrap() {
-        Outcome::Success { output, .. } => {
-            assert_eq!(U256::from_be_slice(&output), U256::ZERO)
-        }
-        other => panic!("{other}"),
-    }
-}
-
-#[test]
-fn push_immediate_encoding_is_big_endian() {
-    // PUSH2 0x0102 must produce 0x0102, not 0x0201.
-    let mut prog = Program::new();
-    let f = prog.func(0, 0);
-    f.push_bytes(&[0x01, 0x02]);
-    f.push_u64(0);
-    f.op(opcode::MSTORE);
-    f.push_u64(32);
-    f.push_u64(0);
-    f.op(opcode::RETURN);
-    let art = prog.build(&profile(), Some(0)).unwrap();
-    match art.execute(0, &[], &profile()).unwrap() {
-        Outcome::Success { output, .. } => {
-            assert_eq!(U256::from_be_slice(&output), U256::from_u64(0x0102))
-        }
-        other => panic!("{other}"),
-    }
+    let got = run(&profile(), |f| {
+        f.push_bytes(&[0x01, 0x02]);
+        return_top(f);
+    });
+    assert_eq!(returned_word(got), U256::from_u64(0x0102));
 }

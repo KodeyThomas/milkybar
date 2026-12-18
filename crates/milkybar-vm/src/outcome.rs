@@ -1,8 +1,5 @@
-//! Outcome taxonomy and verdict mapping, spec §2.5 and §5.4.
-//!
-//! Sticky execution-wide failure (any trap, any limit exhaustion, gas
-//! exhaustion) maps to `UNKNOWN`; a normal declared rejection (`Revert`) is a
-//! decidable non-accept. Nothing here can produce an accept from a failure.
+//! Execution outcomes. Every trap and exhaustion maps to `UNKNOWN`; `Revert` is
+//! the only normal rejection.
 
 use std::fmt;
 
@@ -21,8 +18,7 @@ pub enum TrapKind {
 }
 
 impl TrapKind {
-    /// True for profile-limit exhaustion: the sticky class that must map to
-    /// `UNKNOWN` and can never be a normal rejection.
+    /// Profile-limit exhaustion.
     pub fn is_exhaustion(self) -> bool {
         matches!(
             self,
@@ -75,14 +71,10 @@ pub enum Outcome {
     },
 }
 
-/// The only three verdict classes the VM can hand to the verdict layer.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum OutcomeClass {
-    /// Concrete successful execution.
     Accept,
-    /// Normal declared rejection: decidable non-accept.
     NormalRejection,
-    /// Sticky failure or limit exhaustion: `UNKNOWN`.
     Unknown,
 }
 
@@ -104,29 +96,7 @@ impl Outcome {
         }
     }
 
-    pub fn output(&self) -> Option<&[u8]> {
-        match self {
-            Outcome::Success { output, .. } | Outcome::Revert { output, .. } => Some(output),
-            _ => None,
-        }
-    }
-
-    pub fn trap_kind(&self) -> Option<TrapKind> {
-        match self {
-            Outcome::Trap { kind, .. } => Some(*kind),
-            _ => None,
-        }
-    }
-
-    pub fn trap_pc(&self) -> Option<u32> {
-        match self {
-            Outcome::Trap { pc, .. } => Some(*pc),
-            _ => None,
-        }
-    }
-
-    /// True when the outcome is a sticky limit exhaustion. Such an outcome
-    /// must never be reported as `HOLDS` or converted to a rejection.
+    /// Out of gas or a profile-limit trap.
     pub fn is_exhaustion(&self) -> bool {
         match self {
             Outcome::OutOfGas { .. } => true,

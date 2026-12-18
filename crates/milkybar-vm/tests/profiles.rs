@@ -1,142 +1,111 @@
-//! Resource profile, hard ceiling and admission tests, spec §6 and §10.2
-//! layer 5.
+//! Resource profiles, hard ceilings and host admission.
 
 mod support;
 
 use milkybar_vm::asm::Program;
-use milkybar_vm::opcode;
+use milkybar_vm::opcode::*;
 use milkybar_vm::profile::{
-    AdmissionError, Cap, DEFAULT_GAS_LIMIT, HARD_MAX_CALL_DEPTH, HARD_MAX_MEMORY_BYTES,
-    HARD_MAX_STACK_WORDS_PER_FRAME, Profile, ProfileError, ProfileName,
+    AdmissionError, Cap, HARD_MAX_CALL_DEPTH, HARD_MAX_MEMORY_BYTES,
+    HARD_MAX_STACK_WORDS_PER_FRAME, HOST_OVERHEAD_BYTES, MAX_ARTIFACT_BYTES, Profile, ProfileError,
+    ProfileName,
 };
 use milkybar_vm::{HostError, OutcomeClass};
+use support::single;
 
-fn push_n(n: usize) -> Program {
-    let mut p = Program::new();
-    let f = p.func(0, 0);
-    for _ in 0..n {
-        f.push_u64(1);
-    }
-    f.op(opcode::STOP);
-    p
+fn push_n(n: u64) -> Program {
+    single(0, |f| {
+        for _ in 0..n {
+            f.push_u64(1);
+        }
+        f.op(STOP);
+    })
+}
+
+fn custom(
+    stack: Option<u64>,
+    depth: Option<u64>,
+    mem: Option<u64>,
+    allow: bool,
+) -> Result<Profile, ProfileError> {
+    Profile::custom(&Profile::default_profile(), stack, depth, mem, None, allow)
 }
 
 #[test]
-fn default_profile_matches_the_spec() {
+fn named_profiles_and_records() {
     let p = Profile::default_profile();
     assert_eq!(p.name, ProfileName::Default);
-    assert_eq!(p.stack_words_per_frame, 1_024);
-    assert_eq!(p.call_depth, 256);
-    assert_eq!(p.memory_bytes, 64 * (1 << 20));
-    assert_eq!(p.gas_limit, DEFAULT_GAS_LIMIT);
-    assert_eq!(p.gas_schedule_id, 1);
-    assert!(!p.hard_cap_override);
-    assert!(p.overridden_caps.is_empty());
     assert!(p.validate().is_ok());
-    let record = p.record();
-    assert!(record.contains("name=default"));
-    assert!(record.contains("stack_words_per_frame=1024"));
-    assert!(record.contains("call_depth=256"));
-    assert!(record.contains("memory_bytes=67108864"));
-    assert!(record.contains("gas_limit=10000000000"));
-    assert!(record.contains("hard_cap_override=false"));
+    assert_eq!(
+        p.record(),
+        "profile_version=1 name=default base_profile=null stack_words_per_frame=1024 call_depth=256 memory_bytes=67108864 gas_limit=10000000000 gas_schedule_id=1 hard_cap_override=false overridden_caps=[]"
+    );
+
+    let r = Profile::researcher(5_000_000_000);
+    assert_eq!(
+        (
+            r.stack_words_per_frame,
+            r.call_depth,
+            r.memory_bytes,
+            r.gas_limit
+        ),
+        (65_536, 2_048, 4 << 30, 5_000_000_000)
+    );
+    assert!(r.validate().is_ok());
+
+    let c = Profile::custom(&p, Some(2_048), None, Some(1 << 20), Some(42), false).unwrap();
+    assert_eq!(
+        c.record(),
+        "profile_version=1 name=custom base_profile=default stack_words_per_frame=2048 call_depth=256 memory_bytes=1048576 gas_limit=42 gas_schedule_id=1 hard_cap_override=false overridden_caps=[]"
+    );
 }
 
 #[test]
-fn researcher_profile_matches_the_spec() {
-    let p = Profile::researcher(5_000_000_000);
-    assert_eq!(p.stack_words_per_frame, 65_536);
-    assert_eq!(p.call_depth, 2_048);
-    assert_eq!(p.memory_bytes, 4 * (1 << 30));
-    assert_eq!(p.gas_limit, 5_000_000_000);
-    assert!(p.validate().is_ok());
+fn hard_ceilings_need_the_recorded_override() {
+    let cases = [
+        (
+            custom(Some(HARD_MAX_STACK_WORDS_PER_FRAME + 1), None, None, false),
+            Cap::StackWordsPerFrame,
+        ),
+        (
+            custom(None, Some(HARD_MAX_CALL_DEPTH + 1), None, false),
+            Cap::CallDepth,
+        ),
+        (
+            custom(None, None, Some(HARD_MAX_MEMORY_BYTES + 1), false),
+            Cap::MemoryBytes,
+        ),
+    ];
+    for (got, cap) in cases {
+        assert_eq!(got, Err(ProfileError::HardCapExceeded(cap)));
+    }
+
+    let over = custom(Some(HARD_MAX_STACK_WORDS_PER_FRAME + 1), None, None, true).unwrap();
+    assert!(over.hard_cap_override);
+    assert_eq!(over.overridden_caps, vec![Cap::StackWordsPerFrame]);
+    assert!(
+        over.record()
+            .ends_with("hard_cap_override=true overridden_caps=[stack_words_per_frame]")
+    );
+
+    // A program above the ceiling verifies only under the override.
+    let p = push_n(HARD_MAX_STACK_WORDS_PER_FRAME + 1);
+    let art = p.build(&over, Some(0)).expect("verifies above the ceiling");
+    assert_eq!(
+        art.profile_stack_limit(),
+        HARD_MAX_STACK_WORDS_PER_FRAME + 1
+    );
+    assert!(p.build(&Profile::default_profile(), Some(0)).is_err());
 }
 
 #[test]
-fn custom_overrides_are_recorded_against_their_base() {
-    let base = Profile::default_profile();
-    let p = Profile::custom(&base, Some(2_048), None, Some(1 << 20), Some(42), false).unwrap();
-    assert_eq!(p.name, ProfileName::Custom);
-    assert_eq!(p.base_profile, Some(ProfileName::Default));
-    assert_eq!(p.stack_words_per_frame, 2_048);
-    assert_eq!(p.memory_bytes, 1 << 20);
-    assert_eq!(p.gas_limit, 42);
-    assert_eq!(p.call_depth, base.call_depth);
-    let record = p.record();
-    assert!(record.contains("name=custom"));
-    assert!(record.contains("base_profile=default"));
-}
-
-#[test]
-fn hard_ceilings_refuse_without_the_recorded_override() {
-    let base = Profile::default_profile();
-    let err = Profile::custom(
-        &base,
-        Some(HARD_MAX_STACK_WORDS_PER_FRAME + 1),
-        None,
-        None,
-        None,
-        false,
-    )
-    .expect_err("over the hard stack ceiling");
-    assert_eq!(err, ProfileError::HardCapExceeded(Cap::StackWordsPerFrame));
-
-    let err = Profile::custom(
-        &base,
-        None,
-        Some(HARD_MAX_CALL_DEPTH + 1),
-        None,
-        None,
-        false,
-    )
-    .expect_err("over the hard call-depth ceiling");
-    assert_eq!(err, ProfileError::HardCapExceeded(Cap::CallDepth));
-
-    let err = Profile::custom(
-        &base,
-        None,
-        None,
-        Some(HARD_MAX_MEMORY_BYTES + 1),
-        None,
-        false,
-    )
-    .expect_err("over the hard memory ceiling");
-    assert_eq!(err, ProfileError::HardCapExceeded(Cap::MemoryBytes));
-}
-
-#[test]
-fn hard_ceiling_override_is_recorded() {
-    let base = Profile::default_profile();
-    let p = Profile::custom(
-        &base,
-        Some(HARD_MAX_STACK_WORDS_PER_FRAME + 1),
-        None,
-        None,
-        None,
-        true,
-    )
-    .expect("explicit override is allowed");
-    assert!(p.hard_cap_override);
-    assert_eq!(p.overridden_caps, vec![Cap::StackWordsPerFrame]);
-    let record = p.record();
-    assert!(record.contains("hard_cap_override=true"));
-    assert!(record.contains("overridden_caps=[stack_words_per_frame]"));
-}
-
-#[test]
-fn gas_ceiling_is_never_overridable() {
+fn invalid_limits_are_refused() {
     let mut p = Profile::default_profile();
     p.gas_limit = (1u64 << 63) + 1;
+    p.hard_cap_override = true;
     assert_eq!(
         p.validate(),
         Err(ProfileError::GasAboveAbsMax((1u64 << 63) + 1))
     );
-    p.hard_cap_override = true;
-    assert!(p.validate().is_err(), "no override relaxes the gas ceiling");
-}
-
-#[test]
-fn zero_limits_are_refused() {
     for field in 0..4 {
         let mut p = Profile::default_profile();
         match field {
@@ -150,101 +119,45 @@ fn zero_limits_are_refused() {
 }
 
 #[test]
-fn admission_refuses_before_execution_as_memory_unavailable() {
-    let p = Profile::default_profile();
-    let required = p.memory_bytes
-        + milkybar_vm::profile::HOST_OVERHEAD_BYTES
-        + milkybar_vm::profile::MAX_ARTIFACT_BYTES as u64;
-    assert!(p.admit(required).is_ok());
-    let err = p.admit(required - 1).expect_err("refused");
-    match err {
-        AdmissionError::MemoryUnavailable {
-            required: want,
-            available,
-        } => {
-            assert_eq!(want, required);
-            assert_eq!(available, required - 1);
-        }
-        other => panic!("{other}"),
-    }
-    assert!(err.to_string().contains("MemoryUnavailable"));
-}
-
-#[test]
-fn admission_refusal_never_starts_execution() {
+fn admission_refuses_before_execution() {
     let prof = Profile::default_profile();
-    let p = push_n(1);
-    let art = p.build(&prof, Some(0)).unwrap();
-    let err = art
-        .execute_admitted(0, &[], &prof, 0)
-        .expect_err("admission refused");
-    assert!(matches!(
-        err,
-        HostError::Admission(AdmissionError::MemoryUnavailable { .. })
-    ));
-    // With enough memory the same invocation runs.
+    let required = prof.memory_bytes + HOST_OVERHEAD_BYTES + MAX_ARTIFACT_BYTES as u64;
+    assert!(prof.admit(required).is_ok());
+    let err = prof.admit(required - 1).expect_err("refused");
     assert_eq!(
-        art.execute_admitted(0, &[], &prof, u64::MAX)
-            .unwrap()
-            .class(),
-        OutcomeClass::Accept
+        err,
+        AdmissionError::MemoryUnavailable {
+            required,
+            available: required - 1
+        }
     );
+    assert!(err.to_string().contains("MemoryUnavailable"));
+
+    let art = push_n(1).build(&prof, Some(0)).unwrap();
+    assert!(matches!(
+        art.execute_admitted(0, &[], &prof, 0),
+        Err(HostError::Admission(
+            AdmissionError::MemoryUnavailable { .. }
+        ))
+    ));
+    let ok = art.execute_admitted(0, &[], &prof, u64::MAX).unwrap();
+    assert_eq!(ok.class(), OutcomeClass::Accept);
 }
 
 #[test]
-fn execution_under_a_smaller_stack_profile_is_refused() {
-    let big = Profile::researcher(1_000_000);
-    let p = push_n(2_000);
-    let art = p.build(&big, Some(0)).unwrap();
-
+fn host_refuses_mismatched_profiles() {
+    let art = push_n(2_000)
+        .build(&Profile::researcher(1_000_000), Some(0))
+        .unwrap();
     let mut small = Profile::default_profile();
     small.gas_limit = 1_000_000;
-    let err = art.execute(0, &[], &small).expect_err("stack too small");
-    assert!(matches!(err, HostError::ProfileStackTooSmall { .. }));
-}
+    assert!(matches!(
+        art.execute(0, &[], &small),
+        Err(HostError::ProfileStackTooSmall { .. })
+    ));
 
-#[test]
-fn stack_boundaries_one_default_and_above() {
-    // Exactly one word works under a one-word profile.
-    let mut one = Profile::default_profile();
-    one.stack_words_per_frame = 1;
-    let p = push_n(1);
-    assert!(p.build(&one, Some(0)).is_ok());
-
-    // The default profile allows exactly 1,024 words and rejects 1,025.
-    let d = Profile::default_profile();
-    assert!(push_n(1_024).build(&d, Some(0)).is_ok());
-    assert!(push_n(1_025).build(&d, Some(0)).is_err());
-}
-
-#[test]
-fn call_depth_boundary_of_one_and_two() {
-    // One frame allows no nested call.
-    let mut p = Program::new();
-    let f = p.func(0, 0);
-    f.call(0);
-    f.op(opcode::STOP);
-
-    let mut depth_one = Profile::default_profile();
-    depth_one.call_depth = 1;
-    let art = p.build(&depth_one, Some(0)).unwrap();
-    assert!(art.execute(0, &[], &depth_one).unwrap().is_exhaustion());
-
-    let mut depth_two = Profile::default_profile();
-    depth_two.call_depth = 2;
-    let art = p.build(&depth_two, Some(0)).unwrap();
-    let outcome = art.execute(0, &[], &depth_two).unwrap();
-    assert!(
-        outcome.is_exhaustion(),
-        "depth 2 still recurses to the limit"
-    );
-}
-
-#[test]
-fn gas_schedule_mismatch_is_refused() {
     let prof = Profile::default_profile();
-    let p = push_n(1);
-    let art = p.build(&prof, Some(0)).unwrap();
+    let art = push_n(1).build(&prof, Some(0)).unwrap();
     let mut other = prof.clone();
     other.gas_schedule_id = 2;
     assert!(matches!(
@@ -254,67 +167,33 @@ fn gas_schedule_mismatch_is_refused() {
 }
 
 #[test]
-fn gas_boundary_is_exact() {
-    // push 1 (3) + stop (0) = 3.
-    let prof = Profile::default_profile();
-    let p = push_n(1);
-    let art = p.build(&prof, Some(0)).unwrap();
-    let mut exact = prof.clone();
-    exact.gas_limit = 3;
-    assert_eq!(
-        art.execute(0, &[], &exact).unwrap().class(),
-        OutcomeClass::Accept
-    );
-    let mut short = prof.clone();
-    short.gas_limit = 2;
-    assert_eq!(
-        art.execute(0, &[], &short).unwrap().class(),
-        OutcomeClass::Unknown
-    );
-}
+fn stack_depth_and_gas_boundaries() {
+    let mut one = Profile::default_profile();
+    one.stack_words_per_frame = 1;
+    assert!(push_n(1).build(&one, Some(0)).is_ok());
+    let d = Profile::default_profile();
+    assert!(push_n(1_024).build(&d, Some(0)).is_ok());
+    assert!(push_n(1_025).build(&d, Some(0)).is_err());
 
-#[test]
-fn above_ceiling_execution_requires_the_recorded_override() {
-    // A program needing 2^20 + 1 stack words is above the hard stack ceiling.
-    let words = (HARD_MAX_STACK_WORDS_PER_FRAME + 1) as usize;
-    let mut p = Program::new();
-    let f = p.func(0, 0);
-    for _ in 0..words {
-        f.push_u64(1);
+    // Unbounded recursion exhausts depth 1 and depth 2 alike.
+    let recurse = single(0, |f| {
+        f.call(0).op(STOP);
+    });
+    for depth in [1, 2] {
+        let mut p = Profile::default_profile();
+        p.call_depth = depth;
+        let art = recurse.build(&p, Some(0)).unwrap();
+        assert!(
+            art.execute(0, &[], &p).unwrap().is_exhaustion(),
+            "depth {depth}"
+        );
     }
-    f.op(opcode::STOP);
 
-    let base = Profile::default_profile();
-    assert!(matches!(
-        Profile::custom(
-            &base,
-            Some(HARD_MAX_STACK_WORDS_PER_FRAME + 1),
-            None,
-            None,
-            None,
-            false
-        ),
-        Err(ProfileError::HardCapExceeded(Cap::StackWordsPerFrame))
-    ));
-
-    let over = Profile::custom(
-        &base,
-        Some(HARD_MAX_STACK_WORDS_PER_FRAME + 1),
-        None,
-        None,
-        None,
-        true,
-    )
-    .expect("override is recorded");
-    assert!(
-        over.record().contains("hard_cap_override=true"),
-        "the override must be visible in the profile record"
-    );
-    // The program verifies only under the recorded override.
-    let artifact = p.build(&over, Some(0)).expect("verifies above the ceiling");
-    assert_eq!(
-        artifact.profile_stack_limit(),
-        HARD_MAX_STACK_WORDS_PER_FRAME + 1
-    );
-    assert!(p.build(&base, Some(0)).is_err());
+    // PUSH1 (3) + STOP (0).
+    let art = push_n(1).build(&d, Some(0)).unwrap();
+    for (gas, class) in [(3, OutcomeClass::Accept), (2, OutcomeClass::Unknown)] {
+        let mut p = d.clone();
+        p.gas_limit = gas;
+        assert_eq!(art.execute(0, &[], &p).unwrap().class(), class);
+    }
 }
