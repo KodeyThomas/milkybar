@@ -200,7 +200,7 @@ impl Profile {
     }
 
     pub fn validate(&self) -> Result<(), ProfileError> {
-        if self.gas_schedule_id != 1 {
+        if !matches!(self.gas_schedule_id, 1 | 2) {
             return Err(ProfileError::WrongSchedule(self.gas_schedule_id));
         }
         if self.stack_words_per_frame == 0 {

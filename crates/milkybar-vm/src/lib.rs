@@ -1,6 +1,7 @@
 //! `vm-isa-1`: a deterministic, gas-metered 256-bit stack VM with no
-//! precompiles. Any trap or limit exhaustion maps to `UNKNOWN`; only `REVERT`
-//! is a normal rejection.
+//! precompiles, and `vm-isa-2`, which adds the `XOP` precompile prefix (no
+//! precompile assigned yet; see `README.md`). Any trap or limit exhaustion
+//! maps to `UNKNOWN`; only `REVERT` is a normal rejection.
 
 pub mod asm;
 pub mod gas;
@@ -14,6 +15,7 @@ pub mod verifier;
 pub mod vm;
 
 pub use observe::{Event, NoObserver, Observer, TraceDigest, TraceRecorder};
+pub use opcode::Isa;
 pub use outcome::{Outcome, OutcomeClass, TrapKind};
 pub use profile::{
     AdmissionError, Cap, GAS_ABS_MAX, HARD_MAX_CALL_DEPTH, HARD_MAX_MEMORY_BYTES,

@@ -1,5 +1,5 @@
-//! The `vm-isa-1` opcode table. Unlisted bytes (including `0x5A`, EVM `GAS`)
-//! are invalid.
+//! The `vm-isa-1` opcode table, and `vm-isa-2` as a delta over it. Unlisted
+//! bytes (including `0x5A`, EVM `GAS`) are invalid.
 
 use crate::gas::*;
 
@@ -90,6 +90,9 @@ isa! {
     TRAP           = 0xFE, 2, G_ZERO,        s(0, 0);
 }
 
+/// `vm-isa-2` precompile prefix `XOP op mode`; invalid in `vm-isa-1`. No
+/// precompile is assigned yet, so the verifier rejects every `(op, mode)`.
+pub const XOP: u8 = 0xC0;
 pub const PUSH1: u8 = 0x60;
 pub const PUSH32: u8 = 0x7F;
 pub const DUP1: u8 = 0x80;
@@ -100,4 +103,51 @@ pub const SWAP16: u8 = 0x9F;
 /// Opcodes that end the frame's instruction stream.
 pub fn is_terminal(op: u8) -> bool {
     matches!(op, STOP | RETURN | REVERT | TRAP | RET)
+}
+
+/// The instruction set an artifact declares, each paired with its gas schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Isa {
+    /// `vm-isa-1` under `mb-vm-gas-v1`.
+    V1,
+    /// `vm-isa-2` under `mb-vm-gas-v2`: version 1 plus `XOP`, with `MULMOD`
+    /// repriced.
+    V2,
+}
+
+impl Isa {
+    pub fn from_version(version: u16) -> Option<Isa> {
+        match version {
+            1 => Some(Isa::V1),
+            2 => Some(Isa::V2),
+            _ => None,
+        }
+    }
+
+    pub fn version(self) -> u16 {
+        match self {
+            Isa::V1 => 1,
+            Isa::V2 => 2,
+        }
+    }
+
+    pub fn gas_schedule_id(self) -> u32 {
+        self.version().into()
+    }
+
+    /// [`info`] under this ISA and its schedule; `None` for an unassigned byte.
+    pub fn info(self, op: u8) -> Option<Info> {
+        match (self, op) {
+            (Isa::V2, XOP) => Some(Info {
+                len: 3,
+                gas: G_ZERO,
+                stack: Some((0, 0)),
+            }),
+            (Isa::V2, MULMOD) => info(op).map(|i| Info {
+                gas: G_MULMOD_V2,
+                ..i
+            }),
+            _ => info(op),
+        }
+    }
 }

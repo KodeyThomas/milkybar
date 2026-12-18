@@ -1,8 +1,10 @@
-//! Gas schedule `mb-vm-gas-v1` (`gas_schedule_id = 1`). Changing any value
-//! requires a new schedule id.
+//! Gas schedules `mb-vm-gas-v1` (`gas_schedule_id = 1`, for `vm-isa-1`) and
+//! `mb-vm-gas-v2` (`2`, for `vm-isa-2`), which differs only in
+//! [`G_MULMOD_V2`]. Changing any value requires a new schedule id.
 
 use crate::u256::U256;
 
+/// The schedule of `vm-isa-1`, which the assembler and lowering emit.
 pub const GAS_SCHEDULE_ID: u32 = 1;
 
 pub const G_ZERO: u64 = 0;
@@ -19,6 +21,11 @@ pub const G_MEM_QUAD_DIV: u64 = 512;
 pub const G_COPY_WORD: u64 = 3;
 pub const G_CALL: u64 = 40;
 pub const G_RETURN_BASE: u64 = 5;
+
+/// `MULMOD` under `mb-vm-gas-v2`: `ceil(1.5 * 0.32 gas/ns * 108 ns)`, its
+/// measured time at the bytecode throughput (`crates/milkybar-vm/README.md`,
+/// sections 1 and 6). `mb-vm-gas-v1` keeps `G_MID`.
+pub const G_MULMOD_V2: u64 = 52;
 
 /// `C_mem(w) = 3*w + floor(w*w/512)`.
 pub fn c_mem(words: u64) -> u64 {
