@@ -18,10 +18,7 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// SHA-256 over `(relative path, file digest)` pairs, in the given order.
-///
-/// This is the suite/content hash printed in the conformance result record: it
-/// is stable across checkouts and changes whenever a vector byte changes.
+/// SHA-256 over `(relative path, file digest)` pairs in order: the suite content hash.
 pub fn content_sha256(vectors_dir: &Path, files: &[String]) -> String {
     let mut hasher = Sha256::new();
     for relative in files {

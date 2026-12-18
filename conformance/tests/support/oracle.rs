@@ -478,10 +478,7 @@ impl ConformanceOracle for ReferenceOracle {
                 let Ok(signature) = EcdsaSignature::from_der(sig) else {
                     return false;
                 };
-                // Declared policy accepts both low-S and high-S valid ECDSA
-                // signatures (Wycheproof marks both valid); k256's verifier
-                // enforces low-S, so normalise high-S first (equivalent
-                // verification equation with the same x-coordinate).
+                // Both low-S and high-S are valid; k256 enforces low-S, so normalise first.
                 let signature = signature.normalize_s().unwrap_or(signature);
                 use k256::ecdsa::signature::Verifier as _;
                 key.verify(msg, &signature).is_ok()
