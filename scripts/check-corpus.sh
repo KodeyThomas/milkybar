@@ -1,23 +1,6 @@
 #!/usr/bin/env bash
-# Advisory differential corpus check (NOT wired into CI).
-#
-# Runs `milkybar check`, optionally `milkybar run`, and `milkybar attack` on every
-# protocol in examples/corpus and compares the results with the hand-derived
-# expectations in examples/corpus/expected-ground-truth.txt. Prints every mismatch
-# (engine verdict differing from ground truth, unexpected/missing goals, missing or
-# mismatching run status, or a check-expectation miss) and exits 1 if any mismatch is
-# found, 0 if the engine agrees with all ground truth.
-#
-# Expectation kinds in expected-ground-truth.txt:
-#   <file> | check  | accept|reject
-#   <file> | attack | <goal description as printed> | HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS
-#   <file> | run    | pass|fail                      (optional)
-# UNSUPPORTED/VACUOUS are expected diagnostics for inexpressible/vacuous goals, not
-# security verdicts. Attack mismatches where ground truth is ATTACK and the engine says
-# HOLDS are labelled P0-FALSE-HOLDS in the report; the reverse direction is FALSE-ATTACK.
-#
-# This script is deliberately advisory: mismatches are findings to classify in
-# examples/corpus/RESULTS.md, not necessarily regressions.
+# Advisory (not in CI): compare check/run/attack on examples/corpus with expected-ground-truth.txt.
+# Prints every mismatch and exits 1 if any; ATTACK->HOLDS is labelled P0-FALSE-HOLDS.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -38,8 +21,6 @@ fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
-# Normalize expectations: "<file>|<kind>|<goal>|<verdict>" with kind check|attack|run.
-# For check and run lines the goal field is empty.
 awk -F'|' '
     /^[[:space:]]*#/ { next }
     /^[[:space:]]*$/ { next }
@@ -49,10 +30,8 @@ awk -F'|' '
         for (i = 1; i <= n; i++) {
             gsub(/^[[:space:]]+|[[:space:]]+$/, "", f[i])
         }
-        if (f[2] == "check") {
-            printf "%s|check||%s\n", f[1], f[3]
-        } else if (f[2] == "run") {
-            printf "%s|run||%s\n", f[1], f[3]
+        if (f[2] == "check" || f[2] == "run") {
+            printf "%s|%s||%s\n", f[1], f[2], f[3]
         } else if (f[2] == "attack") {
             if (n < 4) { print "bad expectation line: " $0 > "/dev/stderr"; exit 2 }
             printf "%s|attack|%s|%s\n", f[1], f[3], f[4]
@@ -63,7 +42,6 @@ awk -F'|' '
     }
 ' "$expected" >"$tmp/expected"
 
-# Unique files referenced by the expectations.
 cut -d'|' -f1 "$tmp/expected" | LC_ALL=C sort -u >"$tmp/files"
 
 : >"$tmp/actual"
@@ -109,7 +87,6 @@ while IFS= read -r file; do
         echo "MISMATCH $file: attack exited $attack_rc" >>"$tmp/report"
         continue
     fi
-    # Goal lines look like:  "  line 12: secrecy Alice.x  HOLDS"
     sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
         "$tmp/attack.out" | while IFS='|' read -r goal verdict; do
         goal=${goal%"${goal##*[![:space:]]}"}
@@ -118,15 +95,10 @@ while IFS= read -r file; do
 done <"$tmp/files"
 
 while IFS='|' read -r file kind goal want; do
-    if [ "$kind" = "check" ]; then
-        got=$(awk -F'|' -v f="$file" '$1 == f && $2 == "check" { print $4; exit }' "$tmp/actual")
+    if [ "$kind" != "attack" ]; then
+        got=$(awk -F'|' -v f="$file" -v k="$kind" '$1 == f && $2 == k { print $4; exit }' "$tmp/actual")
         if [ "$got" != "$want" ]; then
-            echo "MISMATCH $file check: ground truth $want, engine $got" >>"$tmp/report"
-        fi
-    elif [ "$kind" = "run" ]; then
-        got=$(awk -F'|' -v f="$file" '$1 == f && $2 == "run" { print $4; exit }' "$tmp/actual")
-        if [ "$got" != "$want" ]; then
-            echo "MISMATCH $file run: ground truth $want, engine $got" >>"$tmp/report"
+            echo "MISMATCH $file $kind: ground truth $want, engine $got" >>"$tmp/report"
         fi
     else
         got=$(awk -F'|' -v f="$file" -v g="$goal" '$1 == f && $2 == "attack" && $3 == g { print $4; exit }' "$tmp/actual")
@@ -144,7 +116,6 @@ while IFS='|' read -r file kind goal want; do
     fi
 done <"$tmp/expected"
 
-# Report engine goals absent from the ground-truth file (keeps the corpus in sync).
 awk -F'|' 'NR == FNR { key = $1 "|" $2 "|" $3; seen[key] = 1; next }
     { key = $1 "|" $2 "|" $3; if (!seen[key]) print $0 }' \
     "$tmp/expected" "$tmp/actual" | while IFS='|' read -r file kind goal verdict; do

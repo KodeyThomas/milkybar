@@ -1,11 +1,6 @@
 #!/usr/bin/env bash
-# Run the implementation-tier language examples (crates/milkybar-lang).
-#
-# Usage: scripts/check-lang-examples.sh [path-to-milkybar-binary]
-# Defaults to target/release/milkybar, falling back to target/debug/milkybar.
+# Check and run examples/lang/*.mb. Usage: scripts/check-lang-examples.sh [milkybar-binary]
 set -euo pipefail
-
-# Byte-order collation so the examples/lang/*.mb glob order is platform-independent.
 export LC_ALL=C
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -25,19 +20,14 @@ fi
 
 failures=0
 for file in examples/lang/*.mb; do
-    if ! out=$("$bin" lang check "$file" 2>&1); then
-        echo "FAIL lang check $file"
-        printf '%s\n' "$out"
-        failures=$((failures + 1))
-        continue
-    fi
-    if ! out=$("$bin" lang run "$file" 2>&1); then
-        echo "FAIL lang run $file"
-        printf '%s\n' "$out"
-        failures=$((failures + 1))
-        continue
-    fi
-    # An example with no `test` blocks proves nothing; require at least one.
+    for cmd in check run; do
+        if ! out=$("$bin" lang "$cmd" "$file" 2>&1); then
+            echo "FAIL lang $cmd $file"
+            printf '%s\n' "$out"
+            failures=$((failures + 1))
+            continue 2
+        fi
+    done
     case "$out" in
         *"no \`test\` blocks to run"*)
             echo "FAIL $file has no \`test\` blocks to run"
@@ -50,5 +40,4 @@ if [ "$failures" -ne 0 ]; then
     echo "$failures language example check(s) failed"
     exit 1
 fi
-
 echo "language examples ok"
