@@ -14,9 +14,11 @@ As `milkybar vm-run`, it refuses a protocol with static errors unless
 `--unchecked`; `--profile researcher --gas N` sets the gas limit. The seed is
 hex and defaults to 0.
 
-Exit codes: 0 no finding, 1 findings (or a replayed case shows one), 2 usage,
-3 the honest sessions cannot be fuzzed (a session does not accept, the VM run
-is UNKNOWN, or the dalek runtime sends other wire bytes than the VM).
+Exit codes follow the CLI's: 0 no finding, 1 a usage, parse or static error
+(or a malformed script), 2 findings (or a replayed case shows one), 3 the
+protocol cannot be fuzzed (lowering fails, an honest session does not accept
+or is UNKNOWN on the VM, or the dalek runtime sends other wire bytes than the
+VM).
 
 ## Reaching the target
 

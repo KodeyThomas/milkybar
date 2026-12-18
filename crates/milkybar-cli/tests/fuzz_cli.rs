@@ -56,9 +56,9 @@ fn a_script_replays() {
 }
 
 #[test]
-fn usage_errors_exit_2() {
+fn usage_errors_exit_1() {
     let o = run(&["fuzz", "examples/schnorr.mb", "--iterations", "5"]);
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
     let o = run(&["fuzz", "examples/schnorr.mb", "--role", "Nobody"]);
-    assert_eq!(o.status.code(), Some(2), "{o:?}");
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
 }

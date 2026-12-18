@@ -9,6 +9,11 @@ use milkybar_fuzz::script::Script;
 use milkybar_fuzz::{Config, Fuzzer};
 use milkybar_vm::Profile;
 
+/// The CLI's exit codes: 1 usage or parse error, 2 a finding, 3 the protocol cannot be fuzzed.
+const ERROR: i32 = 1;
+const FINDINGS: i32 = 2;
+const CANNOT_FUZZ: i32 = 3;
+
 const USAGE: &str = "usage: milkybar fuzz <file.mb> --role R [--profile <default|researcher>] [--gas N] [--iterations N] [--seed HEX] [--replay SCRIPT] [--unchecked]";
 
 fn fail(message: &str, code: i32) -> ! {
@@ -18,7 +23,7 @@ fn fail(message: &str, code: i32) -> ! {
 
 fn usage(message: &str) -> ! {
     eprintln!("error: {message}\n{USAGE}");
-    process::exit(2);
+    process::exit(ERROR);
 }
 
 pub fn fuzz_main(args: &[String]) {
@@ -57,8 +62,9 @@ pub fn fuzz_main(args: &[String]) {
         ("default", Some(_)) => usage("`--profile default` takes no --gas"),
         (other, _) => usage(&format!("unknown profile '{other}'")),
     };
-    let read = |p: &str| fs::read_to_string(p).unwrap_or_else(|e| fail(&format!("{p}: {e}"), 1));
-    let script = replay.map(|p| Script::parse(&read(p)).unwrap_or_else(|e| fail(&e, 2)));
+    let read =
+        |p: &str| fs::read_to_string(p).unwrap_or_else(|e| fail(&format!("{p}: {e}"), ERROR));
+    let script = replay.map(|p| Script::parse(&read(p)).unwrap_or_else(|e| fail(&e, ERROR)));
     let (role, seed) = match (&script, role) {
         (Some(s), None) => (s.role.clone(), s.seed),
         (None, Some(role)) => (role, seed.unwrap_or(0)),
@@ -70,7 +76,7 @@ pub fn fuzz_main(args: &[String]) {
         diags
             .iter()
             .for_each(|d| eprint!("{}", d.render(path, &source)));
-        process::exit(1);
+        process::exit(ERROR);
     };
     let proto = milkybar_core::parser::parse_str(&source).unwrap_or_else(|d| exit(&d));
     let errors: Vec<_> = milkybar_core::analyzer::analyze(&proto)
@@ -82,15 +88,15 @@ pub fn fuzz_main(args: &[String]) {
     }
     let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| exit(&[d]));
     let artifacts = milkybar_proto::artifact::lower(&g, &profile)
-        .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
+        .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), CANNOT_FUZZ));
     if !g.roles.iter().any(|r| r.name == role) {
         usage(&format!("no role `{role}` in {}", g.protocol));
     }
     let config = Config::new(&role, seed);
     let f = Fuzzer::new(&proto, &g, &artifacts, profile, config)
-        .unwrap_or_else(|e| fail(&format!("cannot fuzz: {e}"), 3));
+        .unwrap_or_else(|e| fail(&format!("cannot fuzz: {e}"), CANNOT_FUZZ));
     if let Some(script) = script {
-        let case = script.case(&f).unwrap_or_else(|e| fail(&e, 2));
+        let case = script.case(&f).unwrap_or_else(|e| fail(&e, ERROR));
         let t = f.trial(&case);
         let says = |a: bool| if a { "accepts" } else { "rejects" };
         println!("replay: role {role} {} on the VM", says(t.accepted));
@@ -101,7 +107,7 @@ pub fn fuzz_main(args: &[String]) {
         match t.verdict {
             Some(v) => {
                 println!("  {}: {}", v.class.name(), v.summary);
-                process::exit(1);
+                process::exit(FINDINGS);
             }
             None => println!("  no finding"),
         }
@@ -138,6 +144,6 @@ pub fn fuzz_main(args: &[String]) {
         }
     }
     if !report.findings.is_empty() {
-        process::exit(1);
+        process::exit(FINDINGS);
     }
 }
