@@ -61,6 +61,8 @@ jobs:
       - run: shellcheck scripts/*.sh
       - run: scripts/check-examples.sh
       - run: scripts/check-heldout.sh
+      # Blocking only on a false HOLDS or false ATTACK; other mismatches print as ADVISORY.
+      - run: scripts/check-corpus.sh --soundness-only
       - run: scripts/check-lang-examples.sh
 
   lang-libs:
