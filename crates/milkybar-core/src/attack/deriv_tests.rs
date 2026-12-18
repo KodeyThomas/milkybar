@@ -2736,7 +2736,7 @@ fn r8_b1_active_disjoint_point_wires_are_bounded() {
 // ---------------------------------------------------------------------------
 
 /// R9-B1: at three sessions, earlier secrecy/agreement work must not starve the
-/// soundness extractor, which should still find its concrete recovery and HOLDS.
+/// soundness check, which still HOLDS.
 #[test]
 fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
     let cases: [(&str, &str, &str); 3] = [
@@ -2767,10 +2767,10 @@ fn r9_b1_multi_goal_sessions_do_not_starve_soundness() {
             .collect();
         assert!(!soundness.is_empty(), "{name}: expected a soundness goal");
         for res in soundness {
-            // Every gate-pass soundness goal now fails closed, so the interesting
-            // fact is that it reached that check instead of a budget cut.
+            // Special soundness settles these without the product closure, so
+            // sibling goals' work cannot cut them short.
             assert!(
-                matches!(&res.verdict, Verdict::Unknown(why) if why.contains("second accepting transcript")),
+                matches!(&res.verdict, Verdict::Holds(why) if why.starts_with("special soundness")),
                 "{name}: soundness must not be starved by sibling goals: {:?}",
                 res.verdict
             );
@@ -2942,9 +2942,9 @@ fn kod33_vacuous_verify_is_attack() {
 }
 
 /// Guard against over-blocking: a challenge that binds commitment and statement
-/// must keep its rewind-extractor HOLDS.
+/// HOLDS by special soundness.
 #[test]
-fn kod33_bound_challenge_fails_closed() {
+fn kod33_bound_challenge_holds() {
     let r = attack_report(
         r#"protocol BoundFS {
             group G = Ristretto255;
@@ -2969,16 +2969,16 @@ fn kod33_bound_challenge_fails_closed() {
         only(&r)
     );
     assert!(
-        matches!(only(&r), Verdict::Unknown(_)),
-        "the second transcript is not established, so this is UNKNOWN, never HOLDS: {:?}",
+        matches!(only(&r), Verdict::Holds(w) if w.starts_with("special soundness")),
+        "{:?}",
         only(&r)
     );
 }
 
-/// Guard: an interactive challenge (`c = random(Scalar)` from the verifier) must
-/// keep its rewind-extractor HOLDS.
+/// Guard: an interactive challenge (`c = random(Scalar)` from the verifier)
+/// HOLDS by special soundness.
 #[test]
-fn kod33_interactive_challenge_fails_closed() {
+fn kod33_interactive_challenge_holds() {
     let r = attack_report(
         r#"protocol Interactive {
             group G = Ristretto255;
@@ -2997,8 +2997,8 @@ fn kod33_interactive_challenge_fails_closed() {
         only(&r)
     );
     assert!(
-        matches!(only(&r), Verdict::Unknown(_)),
-        "the second transcript is not established, so this is UNKNOWN, never HOLDS: {:?}",
+        matches!(only(&r), Verdict::Holds(w) if w.starts_with("special soundness")),
+        "{:?}",
         only(&r)
     );
 }

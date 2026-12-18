@@ -46,10 +46,7 @@ fn schnorr_secrecy_and_soundness_hold() {
     let r = run_example("schnorr");
     assert!(r.exhaustive);
     assert!(is_holds(verdict(&r, "secrecy")));
-    // Soundness fails closed: the rewind pair's second transcript is not
-    // accepted, so the goal is UNKNOWN rather than an unjustified HOLDS.
-    assert!(!is_attack(verdict(&r, "soundness")));
-    assert!(matches!(verdict(&r, "soundness"), Verdict::Unknown(_)));
+    assert!(is_holds(verdict(&r, "soundness")));
 }
 
 #[test]
@@ -108,13 +105,10 @@ fn revealed_values_are_not_secret() {
 }
 
 #[test]
-fn fiat_shamir_extractor_needs_programmed_oracle() {
+fn fiat_shamir_schnorr_is_sound() {
     let r = run_example("schnorr_fiat_shamir");
     assert!(is_holds(verdict(&r, "secrecy")));
-    // The programmed session is not accepted by the verifier, so no second
-    // accepting transcript is established: fail closed, never HOLDS.
-    assert!(!is_attack(verdict(&r, "soundness")));
-    assert!(matches!(verdict(&r, "soundness"), Verdict::Unknown(_)));
+    assert!(is_holds(verdict(&r, "soundness")));
 }
 
 #[test]

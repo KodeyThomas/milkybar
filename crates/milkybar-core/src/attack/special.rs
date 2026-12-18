@@ -1,0 +1,380 @@
+//! Knowledge soundness by special soundness, for Schnorr-style proofs
+//! (Schnorr, Chaum-Pedersen, Okamoto; interactive or Fiat-Shamir).
+//!
+//! The rule applies when every assert in the verifier's `verify` block reads
+//! `s1*B1 + .. + sn*Bn == R + c*Y` in some arrangement, where
+//! - the `Bj` are distinct group generators, hashed to the curve, so no party
+//!   knows a discrete-log relation between them;
+//! - `R` and the `sj` reach the verifier only on wires from the prover;
+//! - `Y` is the prover's long-term `public Y = a1*B1 + .. + an*Bn` over its
+//!   secrets, imported by the verifier with `knows` and never overwritten;
+//! - every assert multiplies its statement by the same challenge `c`.
+//!
+//! Two accepting transcripts with the same commitments and challenges `c != c'`
+//! give `wj = (sj - sj') / (c - c')` with `w1*B1 + .. + wn*Bn = Y` for every
+//! assert. With one generator `w1` is `a1`; with several, `(wj) != (aj)` would
+//! be a discrete-log relation between the generators. So `wj = aj`, and the
+//! witness is one of the `aj`.
+//!
+//! The pair is obtained by rewinding the attacker (with every honest role it
+//! drives) to just after the commitments are fixed and answering with a fresh
+//! challenge. That needs a challenge the attacker cannot predict once the
+//! commitments are fixed and cannot choose:
+//! - interactive: the verifier's own per-session `random(Scalar)`, drawn after
+//!   every commitment was delivered to it (reset lemma);
+//! - Fiat-Shamir: a `hash_scalar` the verifier computes over every commitment,
+//!   in the random-oracle model (forking lemma). The statement is fixed by
+//!   `knows`, so it need not be hashed; the responses must not be.
+//!
+//! Replaying an honest prover's transcript to another session is extracted the
+//! same way, by rewinding that prover, so the rule does not depend on the
+//! session count. Corrupt roles and leaks are outside it. Every condition is
+//! syntactic; nothing here depends on a search budget.
+
+use std::collections::BTreeSet;
+
+use rand_core::{CryptoRng, RngCore};
+
+use super::bind::definitions;
+use super::coverage::hash_call_parts;
+use super::sim::RunData;
+use super::syntax::{same_expr, shadowed_generator_binding, verifier_trusts};
+use crate::ast::{
+    BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem, UnaryOp,
+};
+use crate::runtime::Value;
+
+/// One signed term `factor * point` (or a bare `point`) of a point equation.
+struct Term<'e> {
+    neg: bool,
+    factor: Option<&'e Expr>,
+    point: &'e str,
+}
+
+/// Flatten a sum of point terms; `None` outside that shape.
+fn terms<'e>(
+    e: &'e Expr,
+    neg: bool,
+    is_point: &dyn Fn(&str) -> bool,
+    out: &mut Vec<Term<'e>>,
+) -> Option<()> {
+    let point = |e: &'e Expr| match &e.kind {
+        ExprKind::Ident(n) if is_point(n) => Some(n.as_str()),
+        _ => None,
+    };
+    match &e.kind {
+        ExprKind::Ident(n) if is_point(n) => out.push(Term {
+            neg,
+            factor: None,
+            point: n,
+        }),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => terms(expr, !neg, is_point, out)?,
+        ExprKind::Binary {
+            op: op @ (BinaryOp::Add | BinaryOp::Sub),
+            left,
+            right,
+        } => {
+            terms(left, neg, is_point, out)?;
+            terms(right, neg ^ (*op == BinaryOp::Sub), is_point, out)?;
+        }
+        ExprKind::Binary {
+            op: BinaryOp::Mul,
+            left,
+            right,
+        } => {
+            let (factor, p) = match (point(left), point(right)) {
+                (None, Some(p)) => (left, p),
+                (Some(p), None) => (right, p),
+                _ => return None,
+            };
+            out.push(Term {
+                neg,
+                factor: Some(factor),
+                point: p,
+            });
+        }
+        _ => return None,
+    }
+    Some(())
+}
+
+/// `s1*B1 + .. + sn*Bn == R + c*Y`, read from one assert.
+struct Sigma<'e> {
+    commitment: &'e str,
+    challenge: &'e Expr,
+    statement: &'e str,
+    /// (response, generator) pairs.
+    responses: Vec<(&'e str, &'e str)>,
+}
+
+fn sigma<'e>(
+    e: &'e Expr,
+    is_point: &dyn Fn(&str) -> bool,
+    is_gen: &dyn Fn(&str) -> bool,
+) -> Option<Sigma<'e>> {
+    let ExprKind::Binary {
+        op: BinaryOp::Eq,
+        left,
+        right,
+    } = &e.kind
+    else {
+        return None;
+    };
+    let mut all = Vec::new();
+    terms(left, false, is_point, &mut all)?;
+    terms(right, true, is_point, &mut all)?;
+    // `R` and `c*Y` share a sign, opposite to every response term.
+    let [r] = &all
+        .iter()
+        .filter(|t| t.factor.is_none())
+        .collect::<Vec<_>>()[..]
+    else {
+        return None;
+    };
+    let [y] = &all
+        .iter()
+        .filter(|t| t.factor.is_some() && !is_gen(t.point))
+        .collect::<Vec<_>>()[..]
+    else {
+        return None;
+    };
+    let mut responses = Vec::new();
+    for t in all.iter().filter(|t| t.factor.is_some() && is_gen(t.point)) {
+        let ExprKind::Ident(s) = &t.factor?.kind else {
+            return None;
+        };
+        if t.neg == r.neg || is_point(s) {
+            return None;
+        }
+        responses.push((s.as_str(), t.point));
+    }
+    let distinct = distinct(responses.iter().map(|p| p.0)).is_some()
+        && distinct(responses.iter().map(|p| p.1)).is_some();
+    (y.neg == r.neg && !is_gen(r.point) && !responses.is_empty() && distinct).then(|| Sigma {
+        commitment: r.point,
+        challenge: y.factor.expect("filtered"),
+        statement: y.point,
+        responses,
+    })
+}
+
+/// The names as a set, when none repeats.
+fn distinct<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<BTreeSet<&'a str>> {
+    let mut set = BTreeSet::new();
+    names.all(|n| set.insert(n)).then_some(set)
+}
+
+/// Global positions of the step items matching `f`, in execution order.
+fn positions(proto: &Protocol, f: impl Fn(&StepItem) -> bool) -> Vec<usize> {
+    let items = proto.steps.iter().flat_map(|st| &st.items);
+    items
+        .enumerate()
+        .filter(|(_, it)| f(it))
+        .map(|(i, _)| i)
+        .collect()
+}
+
+/// The single step-level binding of `name` by `role`, with its position.
+fn step_binding<'p>(proto: &'p Protocol, role: &str, name: &str) -> Option<(usize, &'p Expr)> {
+    let mut items = proto.steps.iter().flat_map(|st| &st.items).enumerate();
+    items.find_map(|(i, it)| match it {
+        StepItem::RoleBlock(rb) if rb.role.name == role => rb.stmts.iter().find_map(|s| match s {
+            LocalStmt::Binding(b) if b.name.name == name => Some((i, &b.value)),
+            _ => None,
+        }),
+        _ => None,
+    })
+}
+
+/// The owner's long-term binding of `name`, when it has kind `kind`.
+fn long_term<'p>(
+    proto: &'p Protocol,
+    owner: &str,
+    name: &str,
+    kind: BindingKind,
+) -> Option<&'p Expr> {
+    let items = proto
+        .roles
+        .iter()
+        .filter(|r| r.name.name == owner)
+        .flat_map(|r| &r.items);
+    items.into_iter().find_map(|it| match it {
+        RoleItem::Binding(b) if b.name.name == name && b.kind == kind => Some(&b.value),
+        _ => None,
+    })
+}
+
+fn is_random_scalar(e: &Expr) -> bool {
+    matches!(&e.kind, ExprKind::Call { callee, args } if callee.name == "random"
+        && matches!(&args[..], [a] if matches!(&a.kind, ExprKind::Ident(t) if t == "Scalar")))
+}
+
+/// Why the verifier's acceptance implies knowledge of `owner.witness`, or
+/// `None` when any condition of the module's rule fails. `run` is an honest
+/// run; every one of its sessions must accept, as a check that the shape read
+/// here is the one that runs.
+pub(super) fn special_soundness(
+    proto: &Protocol,
+    run: &RunData<'_, impl RngCore + CryptoRng>,
+    verifier: &str,
+    owner: &str,
+    witness: &str,
+) -> Option<String> {
+    let clean = proto
+        .threat
+        .as_ref()
+        .is_none_or(|t| t.corrupt.is_empty() && t.leaks.is_empty());
+    if verifier == owner
+        || !clean
+        || shadowed_generator_binding(proto).is_some()
+        || run.accepted.iter().any(|a| !a.contains(verifier))
+    {
+        return None;
+    }
+    let is_gen = |n: &str| proto.groups.iter().any(|g| g.generator.name == n);
+    let env = run.envs.first()?.get(verifier)?;
+    let is_point =
+        |n: &str| is_gen(n) || env.get(n).is_some_and(|d| matches!(d.val, Value::Point(_)));
+    let once = |role: &str, n: &str| definitions(proto, role, n) == 1;
+    // Delivered to the verifier exactly once, and only by the owner.
+    let from_owner = |n: &str| {
+        let into = positions(
+            proto,
+            |it| matches!(it, StepItem::Send(sd) if sd.to.name == verifier && sd.vars.iter().any(|v| v.name == n)),
+        );
+        let by_owner = positions(
+            proto,
+            |it| matches!(it, StepItem::Send(sd) if sd.to.name == verifier && sd.from.name == owner && sd.vars.iter().any(|v| v.name == n)),
+        );
+        (once(verifier, n) && into.len() == 1 && into == by_owner).then(|| into[0])
+    };
+    let mut verifies = proto
+        .verifies
+        .iter()
+        .filter(|v| v.role.as_ref().is_some_and(|r| r.name == verifier));
+    let (Some(block), None) = (verifies.next(), verifies.next()) else {
+        return None;
+    };
+    let sigmas = block
+        .asserts
+        .iter()
+        .map(|a| sigma(&a.expr, &is_point, &is_gen))
+        .collect::<Option<Vec<_>>>()?;
+    let challenge = sigmas.first()?.challenge;
+    let mut committed = 0;
+    let mut bound = false;
+    for s in &sigmas {
+        committed = committed.max(from_owner(s.commitment)?);
+        for (r, _) in &s.responses {
+            from_owner(r)?;
+        }
+        // `Y = a1*B1 + .. + an*Bn` over the owner's secrets, on the same generators.
+        let y = s.statement;
+        if !same_expr(s.challenge, challenge)
+            || !verifier_trusts(proto, verifier, owner, y)
+            || !once(verifier, y)
+            || !once(owner, y)
+        {
+            return None;
+        }
+        let mut parts = Vec::new();
+        terms(
+            long_term(proto, owner, y, BindingKind::Public)?,
+            false,
+            &is_gen,
+            &mut parts,
+        )?;
+        let mut secrets = Vec::new();
+        for t in &parts {
+            let ExprKind::Ident(a) = &t.factor?.kind else {
+                return None;
+            };
+            if !once(owner, a)
+                || !long_term(proto, owner, a, BindingKind::Secret).is_some_and(is_random_scalar)
+            {
+                return None;
+            }
+            secrets.push(a.as_str());
+        }
+        if distinct(parts.iter().map(|t| t.point))? != distinct(s.responses.iter().map(|p| p.1))? {
+            return None;
+        }
+        bound |= secrets.contains(&witness);
+    }
+    if !bound {
+        return None;
+    }
+    // The challenge: the verifier's own, fixed only after every commitment.
+    let hashed = |e: &Expr| {
+        let (_, args) = hash_call_parts(e).filter(
+            |_| matches!(&e.kind, ExprKind::Call { callee, .. } if callee.name == "hash_scalar"),
+        )?;
+        let names: BTreeSet<&str> = args
+            .iter()
+            .map(|a| match &a.kind {
+                // Delivered, imported or freshly drawn by the verifier: any
+                // other verifier binding could alias a response.
+                ExprKind::Ident(n)
+                    if once(verifier, n)
+                        && step_binding(proto, verifier, n)
+                            .is_none_or(|(_, v)| is_random_scalar(v)) =>
+                {
+                    Some(Some(n.as_str()))
+                }
+                ExprKind::Int(_) | ExprKind::String(_) => Some(None),
+                _ => None,
+            })
+            .collect::<Option<BTreeSet<_>>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+        let covers = sigmas.iter().all(|s| {
+            names.contains(s.commitment) && s.responses.iter().all(|(r, _)| !names.contains(r))
+        });
+        covers.then_some("a `hash_scalar` over every commitment, computed by the verifier (forking lemma, random-oracle model)")
+    };
+    let how = match &challenge.kind {
+        ExprKind::Ident(c) if once(verifier, c) => {
+            let (at, value) = step_binding(proto, verifier, c)?;
+            if at <= committed {
+                return None;
+            }
+            if is_random_scalar(value) {
+                "the verifier's fresh `random(Scalar)`, drawn after every commitment arrived (reset lemma)"
+            } else {
+                hashed(value)?
+            }
+        }
+        ExprKind::Call { .. } => hashed(challenge)?,
+        _ => return None,
+    };
+    let statements: Vec<String> = sigmas
+        .iter()
+        .map(|s| {
+            let sum: Vec<String> = s
+                .responses
+                .iter()
+                .map(|(r, b)| format!("{r}*{b}"))
+                .collect();
+            format!(
+                "{} == {} + c*{}",
+                sum.join(" + "),
+                s.commitment,
+                s.statement
+            )
+        })
+        .collect();
+    let generators = sigmas.iter().any(|s| s.responses.len() > 1);
+    Some(format!(
+        "special soundness: two accepting transcripts of {{{}}} with one commitment and distinct challenges determine {owner}.{witness}{}, and the challenge c is {how}",
+        statements.join(", "),
+        if generators {
+            " unless the prover knows a discrete-log relation between the generators"
+        } else {
+            ""
+        }
+    ))
+}
