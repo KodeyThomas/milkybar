@@ -1,7 +1,6 @@
-//! Source text for a planned protocol: per role a state struct with `load`/`save`, then its
-//! entries; shared helpers last.
-
-use std::collections::BTreeSet;
+//! Source text for a planned protocol: per role a state struct and its entries; shared helpers
+//! last. No internal call carries a whole state or message block: an internal signature costs one
+//! stack word per byte of a `[u8; N]`, so entries read and write those buffers inline.
 
 use milkybar_core::span::{Diagnostic, Span};
 
@@ -14,8 +13,6 @@ struct Out {
     text: String,
     lines: usize,
     asserts: Vec<AssertSite>,
-    /// `(width, array length)` of every `mbp_get` helper used.
-    getters: BTreeSet<(usize, usize)>,
     tmp: usize,
 }
 
@@ -35,16 +32,31 @@ impl Out {
         });
     }
 
-    /// `width` bytes of the `len`-byte array `arr` at `off`.
-    fn get(&mut self, width: usize, arr: &str, len: usize, off: usize) -> String {
-        self.getters.insert((width, len));
-        format!("mbp_get{width}_{len}({arr}, {off}u64)")
+    fn fresh(&mut self, prefix: &str) -> String {
+        self.tmp += 1;
+        format!("{prefix}{}", self.tmp)
+    }
+
+    /// `let mut {dst}` holding `arr[off..off + width]`.
+    fn copy(&mut self, dst: &str, width: usize, arr: &str, off: usize) {
+        self.line(format!(
+            "    let mut {dst}: [u8; {width}] = [0u8; {width}];"
+        ));
+        self.line(format!(
+            "    for i in 0..{width}u64 {{ {dst}[i] = {arr}[{off}u64 + i]; }}"
+        ));
+    }
+
+    /// A fresh local holding `arr[off..off + 32]`.
+    fn get(&mut self, arr: &str, off: usize) -> String {
+        let r = self.fresh("r");
+        self.copy(&r, 32, arr, off);
+        r
     }
 
     /// Copy the 32 bytes of `value` into `arr[off..off + 32]`.
     fn put(&mut self, arr: &str, off: usize, value: String) {
-        self.tmp += 1;
-        let w = format!("w{}", self.tmp);
+        let w = self.fresh("w");
         self.line(format!("    let {w} = {value};"));
         self.line(format!(
             "    for i in 0..32u64 {{ {arr}[{off}u64 + i] = {w}[i]; }}"
@@ -66,21 +78,43 @@ impl Out {
         }
     }
 
-    /// The state encoding of a `ty` value at `arr[off..]`; state is trusted, so nothing is checked.
-    fn load(&mut self, arr: &str, len: usize, off: usize, ty: Ty) -> String {
-        match ty {
-            Ty::Scalar => format!("from_le32({})", self.get(32, arr, len, off)),
-            Ty::Point => {
-                let c: Vec<String> = (0..4)
-                    .map(|i| format!("from_le32({})", self.get(32, arr, len, off + 32 * i)))
-                    .collect();
-                format!(
-                    "EPoint {{ x: {}, y: {}, z: {}, t: {} }}",
-                    c[0], c[1], c[2], c[3]
-                )
+    /// `let mut {dst}` holding the role state serialised in `arr` (all zero when `arr` is
+    /// `None`). State is trusted, so nothing is checked.
+    fn load(&mut self, dst: &str, role: &str, state: &[Var], arr: Option<&str>) {
+        let zero = |ty| match ty {
+            Ty::Scalar => "0u256",
+            Ty::Point => "identity()",
+            Ty::Bytes => "[0u8; 32]",
+            Ty::Bool => "false",
+        };
+        let fields: Vec<String> = (state.iter())
+            .map(|v| format!("{}: {}", field(&v.name), zero(v.ty)))
+            .collect();
+        self.line(format!(
+            "    let mut {dst} = {role}_State {{ {} }};",
+            fields.join(", ")
+        ));
+        let Some(arr) = arr else { return };
+        let w = format!("{dst}_w");
+        self.line(format!("    let mut {w}: [u8; 32] = [0u8; 32];"));
+        let read = |out: &mut Out, off: usize, to: String| {
+            out.line(format!(
+                "    for i in 0..32u64 {{ {w}[i] = {arr}[{off}u64 + i]; }}"
+            ));
+            out.line(format!("    {to};"));
+        };
+        for v in state {
+            let f = format!("{dst}.{}", field(&v.name));
+            match v.ty {
+                Ty::Point => {
+                    for (i, c) in ["x", "y", "z", "t"].iter().enumerate() {
+                        read(self, v.offset + 32 * i, format!("{f}.{c} = from_le32({w})"));
+                    }
+                }
+                Ty::Scalar => read(self, v.offset, format!("{f} = from_le32({w})")),
+                Ty::Bytes => read(self, v.offset, format!("{f} = {w}")),
+                Ty::Bool => self.line(format!("    {f} = {arr}[{}u64] == 1u8;", v.offset)),
             }
-            Ty::Bytes => self.get(32, arr, len, off),
-            Ty::Bool => format!("{arr}[{off}u64] == 1u8"),
         }
     }
 }
@@ -137,8 +171,8 @@ impl Gen<'_> {
             out.line("");
             out.line(format!("fn {symbol}({}) -> () {{", params.join(", ")));
             for &r in &self.referenced {
-                let n = &roles[r].name;
-                out.line(format!("    let st_{n} = {n}_load(state_{n});"));
+                let (n, state) = (&roles[r].name, &roles[r].state);
+                out.load(&format!("st_{n}"), n, state, Some(&format!("state_{n}")));
             }
             for (code, span) in &asserts {
                 out.assert(code, *span, AssertKind::Protocol);
@@ -166,6 +200,7 @@ impl Gen<'_> {
             global_verify,
             asserts: out.asserts,
             source: out.text,
+            bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
         })
     }
 
@@ -179,27 +214,20 @@ impl Gen<'_> {
             out.line(format!("    {}: {},", field(&v.name), v.ty.lang()));
         }
         out.line("}");
-        out.line("");
-        let fields: Vec<String> = (state.iter())
-            .map(|v| format!("{}: {}", field(&v.name), out.load("b", len, v.offset, v.ty)))
-            .collect();
-        out.line(format!("fn {n}_load(b: [u8; {len}]) -> {n}_State {{"));
-        out.line(format!("    return {n}_State {{ {} }};", fields.join(", ")));
-        out.line("}");
-        out.line("");
-        out.line(format!("fn {n}_save(st: {n}_State) -> [u8; {len}] {{"));
-        out.line(format!("    let mut b: [u8; {len}] = [0u8; {len}];"));
-        for v in state {
-            out.store("b", v.offset, &format!("st.{}", field(&v.name)), v.ty, true);
-        }
-        out.line("    return b;");
-        out.line("}");
         for b in &r.entries {
-            self.emit_entry(out, n, len, &b.entry, &b.ops);
+            self.emit_entry(out, n, state, len, &b.entry, &b.ops);
         }
     }
 
-    fn emit_entry(&self, out: &mut Out, role: &str, len: usize, e: &Entry, ops: &[Op]) {
+    fn emit_entry(
+        &self,
+        out: &mut Out,
+        role: &str,
+        state: &[Var],
+        len: usize,
+        e: &Entry,
+        ops: &[Op],
+    ) {
         let verify = e.kind == EntryKind::Verify;
         let rand_len = 64 * e.draws.len();
         let total = len + e.outbox_len;
@@ -224,19 +252,12 @@ impl Gen<'_> {
             e.symbol,
             params.join(", ")
         ));
-        let init = if e.takes_state {
-            "state".to_string()
-        } else {
-            format!("[0u8; {len}]")
-        };
-        let m = if verify { "" } else { "mut " };
-        out.line(format!("    let {m}st = {role}_load({init});"));
+        out.load("st", role, state, e.takes_state.then_some("state"));
         if !verify {
             out.line(format!("    let mut out: [u8; {total}] = [0u8; {total}];"));
         }
         for k in 0..e.draws.len() {
-            let draw = out.get(64, "rand", rand_len, 64 * k);
-            out.line(format!("    let rnd_{k} = {draw};"));
+            out.copy(&format!("rnd_{k}"), 64, "rand", 64 * k);
         }
         let (mut inbox, mut outbox) = (e.inbox.iter(), e.outbox.iter());
         for op in ops {
@@ -245,7 +266,7 @@ impl Gen<'_> {
                 Op::Assert(c, span, kind) => out.assert(c, *span, *kind),
                 Op::Recv(_) => {
                     let slot = inbox.next().expect("one slot per receive");
-                    self.emit_recv(out, e.inbox_len, slot);
+                    self.emit_recv(out, slot);
                 }
                 Op::Send(m) => {
                     let slot = outbox.next().expect("one slot per send");
@@ -256,15 +277,22 @@ impl Gen<'_> {
             }
         }
         if !verify {
-            out.line(format!("    let saved = {role}_save(st);"));
-            out.line(format!("    for i in 0..{len}u64 {{ out[i] = saved[i]; }}"));
+            for v in state {
+                out.store(
+                    "out",
+                    v.offset,
+                    &format!("st.{}", field(&v.name)),
+                    v.ty,
+                    true,
+                );
+            }
             out.line("    return out;");
         }
         out.line("}");
     }
 
     /// Decode one incoming wire value; a malformed encoding is a rejection, never a trap.
-    fn emit_recv(&self, out: &mut Out, len: usize, slot: &Slot) {
+    fn emit_recv(&self, out: &mut Out, slot: &Slot) {
         let msg = &self.messages[slot.message];
         let (span, kind) = (
             self.message_spans[slot.message],
@@ -272,9 +300,8 @@ impl Gen<'_> {
         );
         let dst = format!("st.{}", field(&msg.var));
         let off = slot.offset;
-        out.tmp += 1;
-        let d = format!("d{}", out.tmp);
-        let raw = out.get(32, "msgs", len, off);
+        let d = out.fresh("d");
+        let raw = out.get("msgs", off);
         match msg.ty {
             Ty::Scalar | Ty::Point => {
                 let (decode, part) = match msg.ty {
@@ -310,7 +337,13 @@ fn emit_helpers(out: &mut Out) {
         "",
         "// The wire encoding of a point held in state (`x, y, z, t`, each 32 bytes LE).",
         "fn mbp_point_wire(b: [u8; 128]) -> [u8; 32] {",
-        "    return rist_encode(EPoint { x: from_le32(mbp_get32_128(b, 0u64)), y: from_le32(mbp_get32_128(b, 32u64)), z: from_le32(mbp_get32_128(b, 64u64)), t: from_le32(mbp_get32_128(b, 96u64)) });",
+        "    let mut c: [u256; 4] = [0u256; 4];",
+        "    for j in 0..4u64 {",
+        "        let mut w: [u8; 32] = [0u8; 32];",
+        "        for i in 0..32u64 { w[i] = b[32u64 * j + i]; }",
+        "        c[j] = from_le32(w);",
+        "    }",
+        "    return rist_encode(EPoint { x: c[0u64], y: c[1u64], z: c[2u64], t: c[3u64] });",
         "}",
         "",
         "// `random(Bytes)`: the first 32 bytes of a 64-byte draw.",
@@ -321,18 +354,5 @@ fn emit_helpers(out: &mut Out) {
         "}",
     ] {
         out.line(l);
-    }
-    out.getters.insert((32, 128));
-    for (width, len) in std::mem::take(&mut out.getters) {
-        out.line("");
-        out.line(format!(
-            "fn mbp_get{width}_{len}(b: [u8; {len}], off: u64) -> [u8; {width}] {{"
-        ));
-        out.line(format!("    let mut w: [u8; {width}] = [0u8; {width}];"));
-        out.line(format!(
-            "    for i in 0..{width}u64 {{ w[i] = b[off + i]; }}"
-        ));
-        out.line("    return w;");
-        out.line("}");
     }
 }

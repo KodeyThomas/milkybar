@@ -161,6 +161,8 @@ dependencies = [
  "curve25519-dalek",
  "milkybar-core",
  "milkybar-lang",
+ "milkybar-lower",
+ "milkybar-vm",
  "rand_core",
 ]
 

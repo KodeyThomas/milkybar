@@ -78,6 +78,8 @@ pub(crate) struct Gen<'p> {
     /// Roles a global `verify` block reads.
     pub(crate) referenced: BTreeSet<usize>,
     wire: usize,
+    /// Longest `bytes` value a hash builds: `"milkybar-v1"`, counter, tag and payload items.
+    pub(crate) hash_input: usize,
     created: usize,
 }
 
@@ -93,6 +95,7 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
         draws: Vec::new(),
         referenced: BTreeSet::new(),
         wire: 0,
+        hash_input: 0,
         created: 0,
     };
     for r in &proto.roles {
@@ -677,6 +680,7 @@ impl<'p> Gen<'p> {
                 } else {
                     items.join(" + ")
                 };
+                self.hash_input = self.hash_input.max(16 + tag.len() + 37 * items.len());
                 let tag = bytes_literal(tag);
                 Ok(if callee.name == "hash" {
                     (format!("mb_hash_bytes({tag}, {payload})"), Ty::Bytes)

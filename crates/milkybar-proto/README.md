@@ -7,8 +7,8 @@ RNG; an entry only maps `(state, inbox, randomness)` to `(state, outbox)`, so no
 VM change is needed. `milkybar-core` does not depend on this crate.
 
 ```sh
-milkybar compile examples/schnorr.mb --emit-source-only --out DIR
-milkybar lang check DIR/Schnorr.mb
+milkybar compile examples/schnorr.mb --profile default --out DIR
+milkybar compile examples/schnorr.mb --emit-source-only --out DIR   # source only
 ```
 
 `generate(&Protocol) -> Generated` returns the generated code, the per-role
@@ -16,7 +16,8 @@ layouts, the messages, the draws and a call schedule. `Generated::program()` is
 the self-contained program: the `lib/lang` bundle `ed25519.mb sha256.mb
 sha512.mb ristretto255.mb mb_protocol.mb` with its `test` blocks removed,
 followed by the generated code. `milkybar compile` refuses to write a program
-that does not type-check.
+that does not type-check, then lowers every entry (see "Artifacts and
+manifest").
 
 ## Values
 
@@ -40,9 +41,12 @@ encoding.
 
 Each role has a struct `<Role>_State` with one field per variable it ever
 binds or receives (`v_<name>`; macro temporaries `$fn_N` become `h_fn_N`), in
-first-binding order, and `<Role>_load`/`<Role>_save` to and from `[u8; S]`.
-A variable keeps one type for the whole run. Entries, all with `[u8; N]`
-parameters as the lowering's entry ABI requires:
+first-binding order, serialised to `[u8; S]` at the offsets in `Role::state`.
+A variable keeps one type for the whole run. Entries read and write the state,
+inbox and draw buffers inline: an internal call passing a `[u8; N]` costs `N`
+stack words in the lowering, which would tie `S` to the profile's per-frame
+stack. Entries, all with `[u8; N]` parameters as the lowering's entry ABI
+requires:
 
 - `<Role>_setup`, `<Role>_setup_<n>`: role-level bindings and `knows` imports.
   The runtime resolves role-level items by a fixed point (`init_roles`): each
@@ -113,7 +117,7 @@ aborts that role for the rest of the session (`Abort::Rejected` with the
 protocol span), as `runtime::replay` aborts a role; a role whose entry needs an
 undelivered message stops with `Abort::Blocked`. A trap or exhaustion is an
 error for the whole run, never a rejection. `drive::Interp` is the reference
-interpreter as an `Executor`.
+interpreter as an `Executor`, `artifact::Vm` the VM.
 
 ## Coverage
 
@@ -140,9 +144,64 @@ generated entries on the interpreter:
   until the value is read). Over the 97 examples: 83 malformed, 135 equal,
   11 subset.
 
-No runtime change was needed: the runtime draws once per `random(...)` in a
-stable order. The test takes about a minute on ten cores in release mode.
-`inv(0)` is checked to trap on the generated side and to fail the runtime.
+The same sweep runs on the VM (`compiled_roles_match_the_runtime`): every
+entry lowered to an artifact under the default profile and executed through
+`artifact::Vm`. No runtime change was needed: the runtime draws once per
+`random(...)` in a stable order. The two sweeps take about 85 s on ten cores in
+release mode, mostly interpreter and VM scalar multiplications. `inv(0)` is
+checked to trap on both executors and to fail the runtime.
 
-Lowering to `vm-isa-1` artifacts and the JSON manifest are not implemented yet;
-`milkybar compile` without `--emit-source-only` fails with a usage error.
+## Artifacts and manifest
+
+`artifact::lower(&Generated, &Profile)` lowers each entry (and `verify_global`)
+to its own verified `vm-isa-1` artifact with `milkybar-lower`; the lowering
+selects one entry per artifact, so a role is a set of artifacts that share its
+state layout. The `bytes` capacity is `Generated::bytes_capacity`, the longest
+hash input (`"milkybar-v1"`, counter, tag and 37 bytes per item) in words,
+because hashes concatenate computed values. `artifact::Vm` runs them as an
+`Executor` and records the gas of every call; a `REVERT` tag resolves to the
+generated `assert`, hence to the protocol span.
+
+`milkybar compile <file> --profile <default|researcher> [--gas N] --out DIR`
+writes `DIR/<Protocol>.mb`, one `DIR/<Role>/<entry>.mbvm` per entry with the
+`milkybar lower exec` sidecar `<entry>.mbvm.manifest.json` (so each entry also
+runs on its own), `DIR/verify_global.mbvm` when there is a global block, and
+the protocol manifest `DIR/<Protocol>.manifest.json`
+(`milkybar-proto-manifest-1`):
+
+- `isa`, `gas_schedule`, `profile`, `bytes_capacity_words`;
+- `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`) and
+  `entries`: `symbol`, `kind` (`setup`, `step`, `verify`), `step`, `index`,
+  `takes_state`, `inbox`/`outbox` with their lengths (`message`, `var`,
+  `type`, `offset`, `len`; the outbox follows the state in the result),
+  `rand_len`, `draws`, `artifact`, `artifact_sha256`, and `rejections`
+  (`tag`, `kind` `assert` or `decode`, protocol `line`, `message`);
+- `messages` (`from`, `to`, `var`, `type`, `len`, `channel` `wire` or
+  `knows`, `step`, `reveal`, `wire` index in the runtime's order), `draws`
+  (`role`, `var`, `step`, `type`), `schedule` (entry symbols) and
+  `global_verify`.
+
+Sizes and cost over the 97 examples (vm-isa-1, mb-vm-gas-v1, no precompiles,
+default profile): the largest state is 1,378 bytes (`examples/fn_macro.mb`,
+whose macro temporaries are state), the largest inbox or outbox 160 bytes, and
+the widest entry takes 46 argument words, against 1,024 stack words per frame
+in the default profile and 65,536 in the researcher one; inside an entry the
+state occupies one frame word per byte (44 KiB for the largest). The costliest
+honest session is 455M gas (`examples/corpus/dh_mac_hash.mb`), the costliest
+entry 173M; the 97 honest sessions together take about 37 s on one core.
+Schnorr (`examples/schnorr.mb`) per entry:
+
+| Entry | Gas |
+|---|---|
+| `Prover_setup` (`x`, `X = x * G`) | 42,618,342 |
+| `Verifier_setup` (decode `X`) | 6,120,331 |
+| `Prover_step_commit_0` (`k`, `R = k * G`) | 42,831,954 |
+| `Verifier_step_commit_0` (decode `R`) | 6,270,224 |
+| `Verifier_step_challenge_0` (`c`) | 434,866 |
+| `Prover_step_challenge_0` | 471,030 |
+| `Prover_step_respond_0` (`s = k + c * x`) | 467,263 |
+| `Verifier_step_respond_0` | 397,991 |
+| `Verifier_verify` (`s * G == R + c * X`) | 73,330,554 |
+
+That is 173M gas and about 0.5 s for a session, dominated by scalar
+multiplication (about 36M gas each for a random scalar) and point decoding.

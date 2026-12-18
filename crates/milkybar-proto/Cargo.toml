@@ -8,6 +8,8 @@ description = "Protocol-to-implementation-language generator: one set of pure st
 [dependencies]
 milkybar-core = { path = "../milkybar-core" }
 milkybar-lang = { path = "../milkybar-lang" }
+milkybar-lower = { path = "../milkybar-lower" }
+milkybar-vm = { path = "../milkybar-vm" }
 
 [dev-dependencies]
 curve25519-dalek = "4.1.3"
