@@ -128,8 +128,10 @@ makes the table the single source of truth for verification, execution and gas,
 and lets a `vm-isa-1` artifact stay byte-identical in behaviour: in a version
 1 artifact `0xC0` is still `InvalidOpcode`, the version 1 table and
 `mb-vm-gas-v1` are untouched. `mb-vm-gas-v2` repeats every version 1 cost
-except `MULMOD`, which it reprices (decision 6), and adds the `XOP` rows. A golden test replays the existing corpus
-under the new VM and requires identical outcomes, gas and `TraceDigest`.
+except `MULMOD`, which it reprices (decision 6), and adds the `XOP` rows. A
+differential test runs the existing programs under both versions and requires
+identical outcomes, outputs and `TraceDigest`, and gas that differs only by the
+`MULMOD` repricing.
 
 ### 3. Operand model
 
@@ -144,7 +146,8 @@ Memory is expanded and charged as for `MCOPY`.
   whose top 128 bits must be zero.
 - **Field descriptor `F`:** one slot, the modulus `m`. Valid when `m` is odd,
   `m >= 3` and `m < 2^w`. Primality is not checked; every op is defined for
-  any valid `m`.
+  any valid `m`, but the field and group guarantees hold only for a prime
+  `m` (see the note on composite moduli in section 4).
 - **Curve descriptor `C`:** three slots `[p, a, b]` for short Weierstrass
   `y^2 = x^3 + ax + b`, or `[p, a, d]` for twisted Edwards
   `ax^2 + y^2 = 1 + dx^2y^2`; the shape is in `mode`, not in memory. Constants
@@ -233,6 +236,16 @@ Notes on the semantics:
   fallback. Their outputs are normalised (`Z = 1`), so the result does not
   depend on the ladder, window or MSM algorithm, and a fast path for a known
   curve (section 8) gives the identical bytes.
+- **Composite moduli:** the guarantees above (`F_SQRT` deciding squares,
+  complete formulas, the group law) are stated for a prime `m` only. For a
+  composite `m` every op stays deterministic, computes the same pinned
+  formulas and algorithms, and never traps, but its result carries no
+  field or group-law guarantee: an Edwards descriptor such as `[55, 0, 5]`
+  can pass validation without describing a group. The VM does not test
+  primality, which would add about 8,000 gas to every group op; the caller
+  is responsible for the modulus. `lib/lang` descriptors are constants, and
+  its own tests check that each modulus is prime (M3 for fields, M4 for
+  curves).
 - `EC_MSM` reads `n` scalars and `n` points from two arrays; `n` is a stack
   operand between 1 and 256 and the gas grows with it.
 
@@ -279,7 +292,8 @@ There are two levels.
    index or early exit, masked selection for the window lookup, fixed
    iteration counts (all `w` bits of a scalar or exponent), constant-time
    inversion and square root. This matters because the WS6b session host runs
-   roles with real secrets. `MULMOD` already fails it, which is one reason not
+   roles with real secrets. Both levels hold for composite moduli too: the
+   code path never depends on whether `m` is prime. `MULMOD` already fails it, which is one reason not
    to stop at scenario S0.
 
 Tests: (a) a property test per op runs random secret operands under a fixed
@@ -373,6 +387,9 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
   validated-descriptor state and no data-flow check for the verifier. While
   the group catalog is closed (D11), the lowering emits descriptors only from
   `lib/lang` constants.
+- The verifier does not check that a modulus is prime, statically or at run
+  time; a composite modulus is defined behaviour without a group guarantee
+  (section 4).
 
 ### 8. Implementation plan and backend
 
@@ -486,9 +503,11 @@ the roles' cost stops being cryptography.
 - **Conformance:** Wycheproof, BIP-340, RFC 8032, RFC 9496 and the Keccak/SHA
   vectors (`scripts/check-conformance.sh`, `scripts/check-lang-libs.sh`) pass
   at `--isa 2`.
-- **ISA stability:** golden outcomes, gas and trace digests of the existing
-  examples, held-out set and corpus at `vm-isa-1` are bit-identical before
-  and after; verifier rejection tests for every new reason.
+- **ISA stability:** every `lib/lang` test, example session and README
+  bundle, run under `vm-isa-1` and under `vm-isa-2`, gives identical outcomes,
+  outputs and trace digests, with gas differing only by the `MULMOD` delta of
+  schedule 2; the examples, held-out set and corpus gates pass unchanged;
+  verifier rejection tests for every new reason.
 - **Constant time:** section 5.
 - **Gas:** a table test pins every schedule entry; the calibration job of
   section 6.
@@ -500,15 +519,16 @@ Each is one small PR from `main`.
 1. **M0, this PR:** design and measurement script.
 2. **M1, versioning skeleton:** `isa_version`/`gas_schedule_id` pairs,
    `mb-vm-gas-v2` equal to v1 except `MULMOD` (decision 6), `XOP` decoding
-   with an empty table and `InvalidPrecompile`, the golden `vm-isa-1`
-   stability test. No ops, and so no `Event::Precompile` yet.
+   with an empty table and `InvalidPrecompile`, the `vm-isa-1`/`vm-isa-2`
+   differential stability test. No ops, and so no `Event::Precompile` yet.
 3. **M2, field ops at 256 bits:** `F_ADD` to `F_SQRT`, `Event::Precompile`,
    unit, invalid-input and constant-time tests, calibration harness.
 4. **M3, language and lowering:** `prims.mb` field bodies, `--isa` in
    `milkybar lower` and `milkybar compile`, `target_isa()`, the three-way
-   differential; `ed25519.mb` and `secp256k1.mb` field ops switch at isa 2.
+   differential; `ed25519.mb` and `secp256k1.mb` field ops switch at isa 2;
+   a test that every field modulus `lib/lang` passes as a descriptor is prime.
 5. **M4, curve ops:** `EC_ADD` to `EC_TO_AFFINE` for both shapes, with the
-   dalek/k256 oracle crate.
+   dalek/k256 oracle crate; the primality test extends to curve descriptors.
 6. **M5, scalar multiplication:** `EC_SMUL`, `EC_SMUL_VT`; `emul`, `pmul`
    and Ristretto switch at isa 2; `lower ct` and dudect tests.
 7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT`; verification paths use them.
