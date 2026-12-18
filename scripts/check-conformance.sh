@@ -1,18 +1,6 @@
 #!/usr/bin/env bash
-# Offline conformance floor check for the first user libraries:
-#
-#   * verify every committed vector file against conformance/vectors/MANIFEST.sha256;
-#   * run the release conformance test (--locked) which checks every public
-#     upstream vector, every fixed-seed generated vector and every manifest
-#     hash against the independent reference oracle;
-#   * require the printed suite reports and total to have zero mismatches;
-#   * require the auditable result record (manifest_sha256, suites_sha256,
-#     per-suite policy and fixed seeds) and check its manifest hash against
-#     the manifest on disk;
-#   * require the recorded counts to equal the pinned floor below, so a suite
-#     cannot shrink or disappear while still passing.
-#
-# Run from anywhere; the repository root is derived from this script's path.
+# Offline conformance check: verify MANIFEST.sha256, run the conformance test, and require
+# zero mismatches plus a result record matching the pinned counts and suites fingerprint.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -20,12 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 vectors_dir=conformance/vectors
 manifest="$vectors_dir/MANIFEST.sha256"
 
-# Pinned size and fingerprint of the committed vector set (16 suites).
-# `expected_suites_sha256` covers every suite's name, content hash, counts,
-# declared policy and fixed seed, so an offsetting change (one suite shrinking
-# while another grows) fails even when the totals match. Update all three, in
-# the same commit that intentionally changes the vectors or a suite's declared
-# policy, from the record the runner prints.
+# Update together, only with an intentional vector or policy change.
 expected_vectors=4237
 expected_checks=4269
 expected_suites_sha256=04b4bfec5db1b1efa2b0b6b6eb021ef0bf9edbc55e816a944d94dede43fc5396
@@ -36,11 +19,10 @@ if [ ! -f "$manifest" ]; then
 fi
 
 sha256_file() {
-    local file=$1
     if command -v sha256sum >/dev/null 2>&1; then
-        sha256sum "$file" | awk '{print $1}'
+        sha256sum "$1" | awk '{print $1}'
     else
-        shasum -a 256 "$file" | awk '{print $1}'
+        shasum -a 256 "$1" | awk '{print $1}'
     fi
 }
 
@@ -53,11 +35,8 @@ actual_list="$tmpdir/actual.paths"
 manifest_files=0
 manifest_mismatches=0
 while IFS= read -r line; do
-    if [ -z "$line" ]; then
-        continue
-    fi
     case "$line" in
-    \#*) continue ;;
+    "" | \#*) continue ;;
     esac
     if ! read -r expected relative <<<"$line"; then
         echo "FAIL: malformed manifest line: $line" >&2
