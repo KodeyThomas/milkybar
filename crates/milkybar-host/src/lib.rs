@@ -5,6 +5,7 @@ mod network;
 pub mod report;
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 
 use milkybar_core::ast::Protocol;
 use milkybar_lang::U256;
@@ -97,6 +98,9 @@ pub fn threat_sessions(proto: &Protocol) -> usize {
     })
 }
 
+/// Entry outcomes by symbol and arguments.
+type Memo = Mutex<HashMap<(String, Vec<u8>), Outcome>>;
+
 /// Runs a protocol's lowered roles. The role-level setup entries run once; each session then
 /// runs every step and `verify` entry from the post-setup states, as `runtime::replay` and the
 /// attack engine do.
@@ -111,6 +115,8 @@ pub struct Host<'a> {
     assert_entry: HashMap<usize, &'a str>,
     /// Per entry, the [`Generated::source`] line that first reads each of its draws.
     draw_lines: HashMap<&'a str, Vec<Option<usize>>>,
+    /// With [`Host::memoized`]: each entry's outcome by its arguments.
+    memo: Option<Memo>,
 }
 
 impl<'a> Host<'a> {
@@ -139,7 +145,15 @@ impl<'a> Host<'a> {
             entries,
             assert_entry,
             draw_lines: draw_lines(g),
+            memo: None,
         }
+    }
+
+    /// Cache every entry's outcome by its arguments, so runs that share a prefix (as a fuzzer's
+    /// do) execute it once. Entries are pure functions of their arguments.
+    pub fn memoized(mut self) -> Host<'a> {
+        self.memo = Some(Mutex::default());
+        self
     }
 
     /// The entry whose body holds the generated `assert` at `site`.
@@ -327,10 +341,26 @@ impl<'a> Host<'a> {
         let words = manifest
             .encode_args(&values)
             .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
-        step.outcome = set
-            .artifact
-            .execute(manifest.function_index, &words, &self.profile)
-            .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
+        let memo = self
+            .memo
+            .as_ref()
+            .map(|m| (m, (symbol.to_string(), args.concat())));
+        let cached = memo
+            .as_ref()
+            .and_then(|(m, key)| m.lock().ok()?.get(key).cloned());
+        step.outcome = match cached {
+            Some(outcome) => outcome,
+            None => {
+                let outcome = set
+                    .artifact
+                    .execute(manifest.function_index, &words, &self.profile)
+                    .map_err(|e| self.unknown(&step, format!("{e:?}")))?;
+                if let Some((m, key)) = memo {
+                    m.lock().map(|mut m| m.insert(key, outcome.clone())).ok();
+                }
+                outcome
+            }
+        };
         let source = &self.artifacts.source;
         match &step.outcome {
             Outcome::Success { .. } => Ok(step),
