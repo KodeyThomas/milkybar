@@ -347,7 +347,9 @@ and a pc-to-line source map), `run` lowers and executes a named entry on typed
 arguments under an explicit `--profile` (printing the profile record, outcome
 class and gas), `exec` runs a compiled artifact from its sidecar without the
 source and prints the same outcome block as `run` (it re-verifies the artifact
-under the given profile and refuses a sidecar whose `artifact_sha256` differs),
+under the given profile and refuses a sidecar whose `artifact_sha256` differs;
+for an artifact with several entries, `exec --entry NAME` reads the per-entry
+sidecar `<artifact>.NAME.manifest.json` and refuses one for another entry),
 and `run-tests` prints the per-block differential. The `milkybar lang run`
 interpreter path is unchanged.
 

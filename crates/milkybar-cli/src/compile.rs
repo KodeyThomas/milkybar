@@ -1,11 +1,13 @@
 //! `milkybar compile <file.mb> --profile P --out DIR`: generate the implementation-language program
-//! for every role of a protocol (`crates/milkybar-proto`), lower each entry to a verified artifact
-//! and write the protocol manifest. `--emit-source-only` stops after the type-checked source.
+//! for every role of a protocol (`crates/milkybar-proto`), lower each role to one verified artifact
+//! holding its entries and write the protocol manifest. `--emit-source-only` stops after the
+//! type-checked source.
 
 use std::fs;
 use std::path::Path;
 use std::process;
 
+use milkybar_lower::LoweredSet;
 use milkybar_vm::Profile;
 
 use crate::exec::{sidecar_json, sidecar_path};
@@ -117,37 +119,43 @@ pub fn compile_main(args: &[String]) {
     let artifacts = milkybar_proto::artifact::lower(&g, &profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
     let source_path = program_path.display().to_string();
-    let emit = |role: Option<&str>, symbol: &str| {
-        let lowered = artifacts.get(symbol).expect("every entry is lowered");
-        let file = out.join(milkybar_proto::manifest::artifact_path(role, symbol));
-        write(&file, &lowered.bytes);
-        let sidecar = sidecar_path(&file.display().to_string());
-        write(
-            Path::new(&sidecar),
-            sidecar_json(lowered, &program, &source_path),
-        );
-    };
-    for role in &g.roles {
-        for e in &role.entries {
-            emit(Some(&role.name), &e.symbol);
+    // The artifact, then one `lower exec` sidecar per entry, so each entry also runs on its own.
+    let emit = |role: Option<&str>, set: &LoweredSet| {
+        let file = out.join(milkybar_proto::manifest::artifact_path(&g, role));
+        write(&file, &set.bytes);
+        let file = file.display().to_string();
+        for m in &set.entries {
+            let sidecar = sidecar_path(&file, Some(&m.symbol));
+            let json = sidecar_json(
+                &set.artifact,
+                &set.functions,
+                &set.source_map,
+                m,
+                &program,
+                &source_path,
+            );
+            write(Path::new(&sidecar), json);
         }
+        format!("{} bytes in {file}", set.bytes.len())
+    };
+    for (role, set) in g.roles.iter().zip(&artifacts.roles) {
         let largest = role
             .entries
             .iter()
             .map(|e| e.inbox_len.max(e.outbox_len))
             .max()
             .unwrap_or(0);
+        let artifact = set.as_ref().map_or("no artifact".into(), |set| {
+            let written = emit(Some(&role.name), set);
+            format!("{} entries, {written}", set.entries.len())
+        });
         println!(
-            "  role {}: state {} bytes, largest message block {largest} bytes, {} artifact(s) in {}/",
-            role.name,
-            role.state_len,
-            role.entries.len(),
-            out.join(&role.name).display()
+            "  role {}: state {} bytes, largest message block {largest} bytes, {artifact}",
+            role.name, role.state_len,
         );
     }
-    if let Some(v) = &g.global_verify {
-        emit(None, &v.symbol);
-        println!("  {}: 1 artifact", v.symbol);
+    if let Some(set) = &artifacts.global_verify {
+        println!("  verify_global: {}", emit(None, set));
     }
     let manifest = out.join(format!("{}.manifest.json", g.protocol));
     write(

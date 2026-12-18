@@ -195,8 +195,20 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
     assert_eq!(out.status.code(), Some(2), "{}", text(&out));
 
     // Shape flags belong to the manifest.
-    let out = exec(&["--entry", "mulmod"]);
+    let out = exec(&["--bytes-result", "1"]);
     assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+
+    // `--entry NAME` reads `<artifact>.NAME.manifest.json`, which must describe NAME.
+    let other = format!("{}.other.manifest.json", artifact.display());
+    std::fs::copy(&manifest, &other).expect("copy manifest");
+    let out = exec(&["--entry", "other", "--arg", "1", "--arg", "2", "--arg", "3"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("is for entry `mulmod`, not `other`"),
+        "{}",
+        text(&out)
+    );
+    std::fs::remove_file(other).expect("remove manifest");
 
     // A manifest for a different artifact is refused.
     let original = std::fs::read_to_string(&manifest).expect("manifest");

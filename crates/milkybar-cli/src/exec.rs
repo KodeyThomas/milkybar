@@ -3,27 +3,41 @@
 //! `lower compile` writes `<artifact>.manifest.json` beside the artifact: the entry signature
 //! and shape (from which `milkybar_lower::entry_manifest` rebuilds the argument and result
 //! layout), the `assert` tags with their lines, and a pc-to-line map. `exec` re-verifies the
-//! artifact under the given profile and refuses a sidecar whose hash or arity disagrees.
+//! artifact under the given profile and refuses a sidecar whose hash or arity disagrees. An
+//! artifact with several entries has one sidecar per entry, `<artifact>.<entry>.manifest.json`,
+//! selected with `--entry NAME`.
 
 use std::fs;
 use std::process;
 
 use milkybar_lang::{Bits, Span, Type};
-use milkybar_lower::{ArgLayout, EntryShape, Lowered, Manifest, RejectTag, ResultLayout};
-use milkybar_vm::Profile;
+use milkybar_lower::{
+    ArgLayout, EntryShape, LoweredFunction, Manifest, RejectTag, ResultLayout, SourcePos,
+};
+use milkybar_vm::{Profile, VerifiedArtifact};
 
 use crate::json::Json;
 use crate::lower::{Parsed, ReportSites, encode_cli_args, hex_of, report_outcome};
 
 const FORMAT: &str = "milkybar-lower-manifest-1";
 
-pub(crate) fn sidecar_path(artifact: &str) -> String {
-    format!("{artifact}.manifest.json")
+/// The sidecar of `artifact`, or of its entry `entry` when it holds several.
+pub(crate) fn sidecar_path(artifact: &str, entry: Option<&str>) -> String {
+    match entry {
+        Some(entry) => format!("{artifact}.{entry}.manifest.json"),
+        None => format!("{artifact}.manifest.json"),
+    }
 }
 
-/// Render the sidecar manifest for a lowered artifact.
-pub(crate) fn sidecar_json(lowered: &Lowered, source: &str, source_path: &str) -> String {
-    let m = &lowered.manifest;
+/// Render the sidecar manifest for entry `m` of a lowered artifact.
+pub(crate) fn sidecar_json(
+    artifact: &VerifiedArtifact,
+    functions: &[LoweredFunction],
+    source_map: &[SourcePos],
+    m: &Manifest,
+    source: &str,
+    source_path: &str,
+) -> String {
     let line = |span: Span| span.line_col(source).0 as u64;
     let params = m.args.iter().map(|arg| {
         let words = match arg.layout {
@@ -47,9 +61,9 @@ pub(crate) fn sidecar_json(lowered: &Lowered, source: &str, source_path: &str) -
             line(tag.span).into(),
         ])
     });
-    let functions = lowered.functions.iter().map(|f| {
-        let start = lowered.artifact.funcs()[f.vm_index].entry_pc;
-        let end = lowered.artifact.region_end(f.vm_index);
+    let functions = functions.iter().map(|f| {
+        let start = artifact.funcs()[f.vm_index].entry_pc;
+        let end = artifact.region_end(f.vm_index);
         Json::Arr(vec![
             f.name.as_str().into(),
             u64::from(start).into(),
@@ -57,8 +71,7 @@ pub(crate) fn sidecar_json(lowered: &Lowered, source: &str, source_path: &str) -
         ])
     });
     // Sorted as `Lowered::span_at` breaks ties, so the last entry at or before a pc wins.
-    let mut lines: Vec<_> = lowered
-        .source_map
+    let mut lines: Vec<_> = source_map
         .iter()
         .map(|p| (p.pc, p.span.start, line(p.span)))
         .collect();
@@ -67,7 +80,7 @@ pub(crate) fn sidecar_json(lowered: &Lowered, source: &str, source_path: &str) -
         ("format", FORMAT.into()),
         (
             "artifact_sha256",
-            hex_of(&lowered.artifact.artifact_hash())[2..].into(),
+            hex_of(&artifact.artifact_hash())[2..].into(),
         ),
         ("source_path", source_path.into()),
         ("symbol", m.symbol.as_str().into()),
@@ -230,17 +243,27 @@ fn fail(message: String) -> ! {
 
 pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
     let path = parsed.path.as_str();
-    let manifest_path = sidecar_path(path);
+    let manifest_path = sidecar_path(path, parsed.entry.as_deref());
     let bytes =
         fs::read(path).unwrap_or_else(|err| fail(format!("failed to read artifact {path}: {err}")));
     let text = fs::read_to_string(&manifest_path).unwrap_or_else(|err| {
         fail(format!(
-            "failed to read manifest {manifest_path}: {err} (re-run `lower compile` to write it)"
+            "failed to read manifest {manifest_path}: {err} (re-run `lower compile` to write it; an artifact with several entries needs --entry NAME)"
         ))
     });
     let sidecar = parse_sidecar(&text)
         .unwrap_or_else(|err| fail(format!("malformed manifest {manifest_path}: {err}")));
     let manifest = &sidecar.manifest;
+    if let Some(name) = parsed
+        .entry
+        .as_deref()
+        .filter(|&name| name != manifest.symbol)
+    {
+        fail(format!(
+            "manifest {manifest_path} is for entry `{}`, not `{name}`",
+            manifest.symbol
+        ));
+    }
     let entry = manifest.function_index;
     let artifact = milkybar_vm::verify(&bytes, profile, Some(entry)).unwrap_or_else(|reason| {
         eprintln!("error: the declared profile cannot verify the artifact: {reason}");
