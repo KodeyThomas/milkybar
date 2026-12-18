@@ -1,7 +1,16 @@
 #!/usr/bin/env bash
-# Advisory (not in CI): compare check/run/attack on examples/corpus with expected-ground-truth.txt.
+# Compare check/run/attack on examples/corpus with expected-ground-truth.txt.
 # Prints every mismatch and exits 1 if any; ATTACK->HOLDS is labelled P0-FALSE-HOLDS.
+# With --soundness-only (CI), exits 1 only on a false HOLDS or false ATTACK and prints
+# every other mismatch (UNKNOWN where truth is known, check/run drift) as ADVISORY.
 set -euo pipefail
+
+soundness_only=0
+case "${1:-}" in
+    "") ;;
+    --soundness-only) soundness_only=1 ;;
+    *) echo "usage: $0 [--soundness-only]" >&2; exit 2 ;;
+esac
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -127,6 +136,16 @@ awk -F'|' 'NR == FNR { key = $1 "|" $2 "|" $3; seen[key] = 1; next }
         echo "MISMATCH $file check: engine result $verdict, but file is not in expected-ground-truth.txt"
     fi
 done >>"$tmp/report"
+
+if [ "$soundness_only" -eq 1 ]; then
+    sed 's/^MISMATCH /ADVISORY /' "$tmp/report"
+    p0=$(grep -c '^P0-FALSE-HOLDS ' "$tmp/report" || true)
+    fa=$(grep -c '^FALSE-ATTACK ' "$tmp/report" || true)
+    advisory=$(grep -c '^MISMATCH ' "$tmp/report" || true)
+    echo "corpus soundness: P0 false-HOLDS: $p0, false-ATTACK: $fa ($advisory advisory mismatch(es))"
+    [ $((p0 + fa)) -eq 0 ]
+    exit
+fi
 
 cat "$tmp/report"
 count=$(grep -cE '^(MISMATCH|P0-FALSE-HOLDS|FALSE-ATTACK) ' "$tmp/report" || true)
