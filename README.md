@@ -45,7 +45,7 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 
 | Verdict | Meaning |
 |---|---|
-| `ATTACK` | A breaking run was found and confirmed on concrete values. Exit code 1. |
+| `ATTACK` | A breaking run was found and confirmed on concrete values. Exit codes: `crates/milkybar-cli/README.md`. |
 | `HOLDS` | No attack within the printed bounds. Not a proof; see Limits for what the search does not cover. |
 | `UNKNOWN` | The search was cut short or does not cover the goal. Never read it as `HOLDS`. |
 | `UNSUPPORTED` | The goal is parsed but not checked (`zero_knowledge`, `never`). |

@@ -215,7 +215,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
             ("--budget", Some(n)) if n > 0 => options.budget = n,
             _ => {
                 eprintln!("error: usage: milkybar attack <file.mb> [--budget N]");
-                process::exit(2);
+                process::exit(1);
             }
         }
     }
@@ -232,7 +232,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
             Ok(r) => r,
             Err(d) => {
                 eprint!("{}", d.render(path, source));
-                process::exit(2);
+                process::exit(1);
             }
         };
 
@@ -270,8 +270,15 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
             Verdict::Vacuous(m) => println!("  line {line}: {}  VACUOUS\n      {m}", r.goal),
         }
     }
-    if report.has_attack() {
-        process::exit(1);
+    let undecided = report.results.is_empty()
+        || report
+            .results
+            .iter()
+            .any(|r| matches!(r.verdict, Verdict::Unknown(_) | Verdict::Unsupported(_)));
+    match (report.has_attack(), undecided) {
+        (true, _) => process::exit(2),
+        (false, true) => process::exit(3),
+        (false, false) => {}
     }
 }
 

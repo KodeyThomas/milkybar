@@ -58,7 +58,7 @@ while IFS= read -r file; do
     "$bin" attack "$dir/$file" >"$tmp/attack.out" 2>&1
     rc=$?
     set -e
-    if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+    if [ "$rc" -eq 1 ] || [ "$rc" -gt 3 ]; then
         echo "FAIL $file: attack exited $rc" >>"$tmp/report"
         failures=$((failures + 1))
         continue

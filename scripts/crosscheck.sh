@@ -82,7 +82,7 @@ if [ "$have_mb" -eq 1 ]; then
         "$mb_bin" attack "$src" > "$out" 2>&1
         rc=$?
         set -e
-        if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then
+        if [ "$rc" -eq 1 ] || [ "$rc" -gt 3 ]; then
             echo "error: milkybar attack exited $rc on $src" >&2
             head -5 "$out" >&2 || true
             exit 2
