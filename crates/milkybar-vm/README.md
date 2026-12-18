@@ -324,8 +324,8 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 |---|---:|---|
 | `F_ADD`, `F_SUB`, `F_NEG` | 8 | `2l` |
 | `F_MUL`, `F_SQR` | 39 | `l^2` |
-| `F_POW`, `F_INV` | 2,800 | `2,800 c^3` |
-| `F_SQRT` | 5,600 + 16 s^2 | `5,600 c^3 + l^2 s^2` |
+| `F_POW`, `F_INV` | 2,900 | `2,900 c^3` |
+| `F_SQRT` | 6,000 + 16 s^2 | `6,000 c^3 + l^2 s^2` |
 | `EC_ADD` / `EC_DBL` (Edwards) | 96 / 80 | `c^2` |
 | `EC_ADD` / `EC_DBL` (Weierstrass) | 128 / 104 | `c^2` |
 | `EC_NEG` | 16 | `c^2` |
@@ -342,8 +342,10 @@ Multiplication is quadratic in limbs; anything that walks all `w` bits of an
 exponent or scalar is cubic. `F_MUL` and `F_SQR` cost 39, not the 16 first
 estimated, because each call works for an arbitrary modulus and so computes
 `2^512 mod m` for its Montgomery form: about 80 ns measured at M2, against
-4 ns for `F_ADD`. `F_SQRT` pays two exponentiations: Euler's criterion on
-`z` and the Tonelli-Shanks start. MSM pricing is linear, which overcharges
+4 ns for `F_ADD`. `F_POW` measured 5.9 µs, so the exponentiations cost
+2,900 rather than 2,800. `F_SQRT` pays two exponentiations (Euler's
+criterion on `z` and the Tonelli-Shanks start) and its loop: 12 µs for
+`2^255 - 19`. MSM pricing is linear, which overcharges
 Pippenger at large `n` and is safe.
 
 Descriptor validation is metered per call, never amortised. Each group op's
@@ -467,10 +469,10 @@ affine `padd` and `pdbl` 3,050 with their inversion) and scalar
 multiplication (`emul` 36,050, `pmul` 40,050, `emul_vartime` 27,050).
 S3 adds the hash ops (144 per SHA-256 block, 174 per SHA-512 block or
 Keccak-f). These columns keep 28 for a field multiplication and 2,812 for
-a square root; with `F_MUL` at 39 and `F_SQRT` at 5,600 plus `16 s^2`
-(section 6), each remaining field multiplication costs 31 more and each
-square root about 2,900 more, which these projections, not re-run, leave
-out.
+an exponentiation, inversion or square root; with `F_MUL` at 39 and `F_SQRT` at 6,000 plus `16 s^2`
+(section 6), each remaining field multiplication costs 31 more, each
+exponentiation or inversion 100 more and each square root about 3,250 more,
+which these projections, not re-run, leave out.
 
 | Workload | Today | S0 | S1 | S2 | S3 |
 |---|---:|---:|---:|---:|---:|
