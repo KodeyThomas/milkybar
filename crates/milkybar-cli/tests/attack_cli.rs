@@ -63,9 +63,21 @@ fn usage_and_parse_errors_exit_1() {
 #[test]
 fn a_seed_reproduces_the_output() {
     let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
-    for cmd in ["attack", "run"] {
-        let args = [cmd, "examples/goals/schnorr.mb", "--seed", seed];
-        let (a, b) = (milkybar(&args), milkybar(&args));
+    // A small budget keeps the attack cheap and makes it sample configurations at random.
+    for args in [
+        [
+            "attack",
+            "examples/goals/schnorr.mb",
+            "--seed",
+            seed,
+            "--budget",
+            "4",
+        ]
+        .as_slice(),
+        &["run", "examples/goals/schnorr.mb", "--seed", seed],
+    ] {
+        let cmd = args[0];
+        let (a, b) = (milkybar(args), milkybar(args));
         assert!(!a.stdout.is_empty());
         assert_eq!(a.stdout, b.stdout, "{cmd}");
         assert_eq!(a.stderr, format!("seed: {seed}\n").into_bytes(), "{cmd}");
