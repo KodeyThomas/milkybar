@@ -1,0 +1,264 @@
+// ECDH over secp256k1 with strict X.509 SubjectPublicKeyInfo parsing, in the
+// Milkybar implementation subset (lang-subset-1), on top of secp256k1.mb.
+//
+// Include order (no imports in the subset):
+//     secp256k1.mb  ecdh_secp256k1.mb
+//
+// Policy (matching conformance/tests/support/upstream.rs, conformance/README.md
+// and design/conformance-tiers.md):
+//  * Public key: strict DER SubjectPublicKeyInfo
+//      SEQUENCE { SEQUENCE { id-ecPublicKey, secp256k1 }, BIT STRING }
+//    with canonical DER lengths, exactly the two named-curve OIDs, BIT STRING
+//    unused-bits octet 0 and no trailing bytes.
+//  * Point: canonical SEC1 compressed (33 bytes, 02/03) or uncompressed
+//    (65 bytes, 04) encoding accepted by secp256k1.mb's `decode`; the identity
+//    (`00`) and all malformed/off-curve/non-canonical encodings are rejected.
+//  * Scalar: exactly 32 big-endian bytes representing an integer in [1, N-1].
+//  * Shared secret: the 32-byte big-endian x-coordinate of [d]P.
+//
+// No constant-time or security claims: DER parsing and scalar multiplication
+// are ordinary variable-time code.
+
+struct EcdhRes {
+    ok: bool,
+    b: [u8; 32],
+}
+
+struct EcdhTlv {
+    ok: bool,
+    start: u64,
+    len: u64,
+    next: u64,
+}
+
+fn ecdh_res_bad() -> EcdhRes {
+    return EcdhRes { ok: false, b: [0u8; 32] };
+}
+
+fn ecdh_tlv_bad() -> EcdhTlv {
+    return EcdhTlv { ok: false, start: 0u64, len: 0u64, next: 0u64 };
+}
+
+fn ecdh_slice_eq(data: bytes, off: u64, want: bytes) -> bool {
+    if off > len(data) {
+        return false;
+    }
+    let n = len(want);
+    if n > len(data) - off {
+        return false;
+    }
+    let mut eq = true;
+    for i in 0..n {
+        if data[off + i] != want[i] {
+            eq = false;
+        }
+    }
+    return eq;
+}
+
+// One DER TLV with the expected tag. Short-form lengths and minimal long-form
+// lengths up to four bytes are accepted; indefinite/non-minimal/leading-zero
+// lengths, truncation and trailing garbage inside the value bounds are
+// rejected. `start`/`len` describe the value and `next` is the first byte
+// after the TLV.
+fn ecdh_tlv(data: bytes, pos: u64, want: u8) -> EcdhTlv {
+    let n = len(data);
+    if pos >= n {
+        return ecdh_tlv_bad();
+    }
+    if data[pos] != want {
+        return ecdh_tlv_bad();
+    }
+    let mut p = pos + 1u64;
+    if p >= n {
+        return ecdh_tlv_bad();
+    }
+    let first = data[p];
+    p = p + 1u64;
+    let mut length = 0u64;
+    if first < 0x80u8 {
+        length = first as u64;
+    } else {
+        let count = (first & 0x7Fu8) as u64;
+        if count == 0u64 || count > 4u64 {
+            return ecdh_tlv_bad();
+        }
+        if p + count > n {
+            return ecdh_tlv_bad();
+        }
+        for i in 0..count {
+            let byte = data[p + i];
+            if i == 0u64 && byte == 0u8 {
+                return ecdh_tlv_bad();
+            }
+            length = (length << 8u64) | (byte as u64);
+        }
+        p = p + count;
+        if length < 0x80u64 {
+            return ecdh_tlv_bad();
+        }
+    }
+    if length > n - p {
+        return ecdh_tlv_bad();
+    }
+    return EcdhTlv { ok: true, start: p, len: length, next: p + length };
+}
+
+// Parse the strict secp256k1 SPKI and return the decoded point. Every failure
+// maps to `ok == false`; the identity point is a declared rejection here even
+// though `decode` accepts the SEC1 `00` encoding.
+fn ecdh_spki_point(der: bytes) -> PRes {
+    let outer = ecdh_tlv(der, 0u64, 0x30u8);
+    if outer.ok == false || outer.next != len(der) {
+        return pres_bad();
+    }
+    let outer_end = outer.start + outer.len;
+    let alg = ecdh_tlv(der, outer.start, 0x30u8);
+    if alg.ok == false || alg.next > outer_end {
+        return pres_bad();
+    }
+    let alg_end = alg.start + alg.len;
+    let oid1 = ecdh_tlv(der, alg.start, 0x06u8);
+    if oid1.ok == false || oid1.next > alg_end {
+        return pres_bad();
+    }
+    if oid1.len != 7u64 {
+        return pres_bad();
+    }
+    if ecdh_slice_eq(der, oid1.start, b"\x2a\x86\x48\xce\x3d\x02\x01") == false {
+        return pres_bad();
+    }
+    let oid2 = ecdh_tlv(der, oid1.next, 0x06u8);
+    if oid2.ok == false || oid2.next != alg_end {
+        return pres_bad();
+    }
+    if oid2.len != 5u64 {
+        return pres_bad();
+    }
+    if ecdh_slice_eq(der, oid2.start, b"\x2b\x81\x04\x00\x0a") == false {
+        return pres_bad();
+    }
+    let bs = ecdh_tlv(der, alg.next, 0x03u8);
+    if bs.ok == false || bs.next != outer_end {
+        return pres_bad();
+    }
+    if bs.len < 2u64 {
+        return pres_bad();
+    }
+    if der[bs.start] != 0u8 {
+        return pres_bad();
+    }
+    let point_bytes = der[(bs.start + 1u64)..(bs.start + bs.len)];
+    let pt = decode(point_bytes);
+    if pt.ok == false || pt.p.inf {
+        return pres_bad();
+    }
+    return pt;
+}
+
+// Shared secret from a strict SPKI public key and a canonical 32-byte scalar.
+fn ecdh_shared(public_der: bytes, scalar: bytes) -> EcdhRes {
+    if len(scalar) != 32u64 {
+        return ecdh_res_bad();
+    }
+    let d = be_at(scalar, 0u64);
+    if d == 0u256 || d >= N {
+        return ecdh_res_bad();
+    }
+    let key = ecdh_spki_point(public_der);
+    if key.ok == false {
+        return ecdh_res_bad();
+    }
+    let prod = pmul(d, key.p);
+    if prod.inf {
+        return ecdh_res_bad();
+    }
+    return EcdhRes { ok: true, b: to_be32(prod.x) };
+}
+
+fn ecdh_eq(r: EcdhRes, want: bytes) -> bool {
+    if r.ok == false || len(want) != 32u64 {
+        return false;
+    }
+    let mut eq = true;
+    for i in 0..32u64 {
+        if r.b[i] != want[i] {
+            eq = false;
+        }
+    }
+    return eq;
+}
+
+// ---- self-tests (run with raised --fuel/--mem; one scalar multiplication each) ---
+
+test "ecdh: uncompressed SPKI shared secret" {
+    let pub = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47"
+        + b"\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4";
+    let sk = b"\xf4\xb7\xff\x7c\xcc\xc9\x88\x13\xa6\x9f\xae\x3d\xf2\x22\xbf\xe3\xf4\xe2\x8f\x76\x4b\xf9\x1b\x4a\x10\xd8\x09\x6c\xe4\x46\xb2\x54";
+    let want = b"\x54\x4d\xfa\xe2\x2a\xf6\xaf\x93\x90\x42\xb1\xd8\x5b\x71\xa1\xe4\x9e\x9a\x56\x14\x12\x3c\x4d\x6a\xd0\xc8\xaf\x65\xba\xf8\x7d\x65";
+    let r = ecdh_shared(pub, sk);
+    assert(r.ok);
+    assert(ecdh_eq(r, want));
+}
+
+test "ecdh: compressed SPKI shared secret" {
+    let pub = b"\x30\x36\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x22\x00\x02\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b";
+    let sk = b"\xf4\xb7\xff\x7c\xcc\xc9\x88\x13\xa6\x9f\xae\x3d\xf2\x22\xbf\xe3\xf4\xe2\x8f\x76\x4b\xf9\x1b\x4a\x10\xd8\x09\x6c\xe4\x46\xb2\x54";
+    let want = b"\x54\x4d\xfa\xe2\x2a\xf6\xaf\x93\x90\x42\xb1\xd8\x5b\x71\xa1\xe4\x9e\x9a\x56\x14\x12\x3c\x4d\x6a\xd0\xc8\xaf\x65\xba\xf8\x7d\x65";
+    let r = ecdh_shared(pub, sk);
+    assert(r.ok);
+    assert(ecdh_eq(r, want));
+}
+
+test "ecdh: strict SPKI and scalar rejections" {
+    let pub = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47"
+        + b"\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4";
+    let sk = b"\xf4\xb7\xff\x7c\xcc\xc9\x88\x13\xa6\x9f\xae\x3d\xf2\x22\xbf\xe3\xf4\xe2\x8f\x76\x4b\xf9\x1b\x4a\x10\xd8\x09\x6c\xe4\x46\xb2\x54";
+    // trailing byte after the outer SEQUENCE
+    let trailing = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47"
+        + b"\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4\x00";
+    assert(ecdh_shared(trailing, sk).ok == false);
+    // non-minimal long-form length (0x81 0x56)
+    let nonminimal = b"\x30\x81\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b"
+        + b"\x80\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7"
+        + b"\x47\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4";
+    assert(ecdh_shared(nonminimal, sk).ok == false);
+    // wrong algorithm OID (id-ecPublicKey modified)
+    let wrong_alg = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x02\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47"
+        + b"\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4";
+    assert(ecdh_shared(wrong_alg, sk).ok == false);
+    // wrong curve OID (secp256k1 modified)
+    let wrong_curve = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0b\x03\x42\x00\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47"
+        + b"\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4";
+    assert(ecdh_shared(wrong_curve, sk).ok == false);
+    // BIT STRING unused-bits octet nonzero
+    let unused = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x01\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47"
+        + b"\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4";
+    assert(ecdh_shared(unused, sk).ok == false);
+    // hybrid point prefix 06
+    let hybrid = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00\x06\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47"
+        + b"\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4";
+    assert(ecdh_shared(hybrid, sk).ok == false);
+    // off-curve point (y modified)
+    let off_curve = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80"
+        + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47"
+        + b"\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc5";
+    assert(ecdh_shared(off_curve, sk).ok == false);
+    // identity SEC1 point in a well-formed SPKI
+    let identity = b"\x30\x16\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x02\x00\x00";
+    assert(ecdh_shared(identity, sk).ok == false);
+    // scalar edges: zero, N, wrong length
+    let zero = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    assert(ecdh_shared(pub, zero).ok == false);
+    let order = b"\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xba\xae\xdc\xe6\xaf\x48\xa0\x3b\xbf\xd2\x5e\x8c\xd0\x36\x41\x41";
+    assert(ecdh_shared(pub, order).ok == false);
+    assert(ecdh_shared(pub, b"\x01").ok == false);
+}

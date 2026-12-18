@@ -15,17 +15,18 @@ Python oracle from the fixed seed `milkybar-tier-a-laws-v1`. The curve public
 suites outside the hash/arithmetic paths, the signature generated suites, and
 signature tier A obligations are not run by the base runner. The signature
 libraries added on top (`sha256.mb`, `sha512.mb`, `ecdsa_secp256k1.mb`,
-`bip340.mb`, `ed25519_sig.mb`) are checked by
+`ecdh_secp256k1.mb`, `bip340.mb`, `ed25519_sig.mb`) are checked by
 `scripts/check-lang-signatures.py`: its bounded default runs RFC 8032 section
 7.1, all 19 BIP-340 rows (including all eight secret-key sign/key rows),
 focused subsets of the pinned Wycheproof suites and generated signature
 vectors; its opt-in `--tier-b` runs the full pinned public signature suites
-(all 476 Wycheproof ECDSA rows, all 210 Wycheproof Ed25519 rows, all 19
-BIP-340 rows and the 5 RFC 8032 vectors). The declared ECDH secp256k1 suite
-(752) is not run because there is no language SPKI/ECDH adapter; it is
-reported skipped and listed in `not_run`, so `tier_b` stays incomplete on all
-current runs, and the signature runner does not execute tier A law
-obligations. Generated signature files are still sampled, not run in full.
+(all 476 Wycheproof ECDSA rows, all 752 Wycheproof ECDH secp256k1 rows, all
+210 Wycheproof Ed25519 rows, all 19 BIP-340 rows and the 5 RFC 8032
+vectors). The signature runner does not execute signature tier A
+obligations and still samples the full generated signature suites, both of
+which tier B also requires, so `tier_b` stays incomplete on all current runs
+with `remaining=signature-tier-a-obligations,generated-signature-suites-full`
+(plus skipped suites when not requested).
 `ed25519.mb` exposes both the arithmetic `decode` (full-curve
 canonical encodings, used by the existing vector suite) and `decode_strict`
 (identity, small-order and mixed-order encodings rejected per Section 2
@@ -42,6 +43,7 @@ library and its SHA-2 file:
 
 ```text
 ECDSA:    secp256k1.mb  sha256.mb  ecdsa_secp256k1.mb
+ECDH:     secp256k1.mb  ecdh_secp256k1.mb
 BIP-340:  secp256k1.mb  sha256.mb  bip340.mb
 Ed25519:  ed25519.mb    sha512.mb  ed25519_sig.mb
 ```
@@ -54,6 +56,7 @@ Ed25519:  ed25519.mb    sha512.mb  ed25519_sig.mb
 | `sha256.mb` | streaming SHA-256 and HMAC-SHA-256 with a 32-byte key (`sha256_msg`, `sha256_hmac32_1/2/4`) |
 | `sha512.mb` | streaming SHA-512 (`sha512_msg`, state update/final) |
 | `ecdsa_secp256k1.mb` | ECDSA secp256k1/SHA-256: public key, deterministic RFC 6979 low-S signing, strict DER parsing, low/high-S verification |
+| `ecdh_secp256k1.mb` | ECDH secp256k1: strict DER SPKI parse, canonical SEC1 point, canonical scalar, shared x-coordinate |
 | `bip340.mb` | BIP-340 Schnorr: x-only public key, sign with 32-byte aux, verify |
 | `ed25519_sig.mb` | Ed25519 RFC 8032 key/sign/verify with the strict verification policy |
 
@@ -224,6 +227,29 @@ bytes indexing and `len`, so strict DER parsing did not need an external
 adapter; the subset gap is building output `bytes` from a `u8`, so signatures
 leave the library as `len` plus a fixed `[u8; 72]` array (`ecdsa_der_eq`
 compares against a bytes value).
+
+### ecdh_secp256k1.mb
+
+```text
+struct EcdhRes { ok: bool, b: [u8; 32] }
+fn ecdh_shared(public_der: bytes, scalar: bytes) -> EcdhRes
+fn ecdh_eq(r: EcdhRes, want: bytes) -> bool
+```
+
+Policy: `public_der` must be strict DER SubjectPublicKeyInfo
+`SEQUENCE { SEQUENCE { id-ecPublicKey, secp256k1 }, BIT STRING }` with
+canonical lengths (short form, or minimal long form up to four bytes), exactly
+the two named-curve OIDs and no extra algorithm parameters, BIT STRING
+unused-bits octet `0`, no trailing bytes, and a canonical SEC1 compressed
+(`02`/`03` + 33 bytes) or uncompressed (`04` + 65 bytes) point accepted by
+`secp256k1.mb`'s `decode`; the identity point `00` is rejected. `scalar` must
+be exactly 32 big-endian bytes in `[1, N-1]`. The result is the 32-byte
+big-endian x-coordinate of `[scalar]P`. `ecdh_eq` compares a successful result
+with a 32-byte `bytes` value. The runner's vector adapter normalizes
+Wycheproof's hex private scalar (which may have leading zero bytes or omit
+them) to canonical 32-byte form before calling the library; the library itself
+rejects zero, `>= N` and wrong-length scalars. `ecdh_secp256k1.mb` has no
+constant-time or security claims.
 
 ### bip340.mb
 
@@ -421,6 +447,7 @@ conformance policy and are not tuned to the library. The suites are:
 |---|---|---|
 | `self_hashes` | 7 | `sha256.mb` + `sha512.mb` self-tests (FIPS vectors, boundaries, streaming, HMAC) |
 | `self_ecdsa` | 3 | `ecdsa_secp256k1.mb` self-tests (RFC 6979 vector, strict DER, verify) |
+| `self_ecdh` | 3 | `ecdh_secp256k1.mb` self-tests (uncompressed and compressed SPKI shared secrets, strict SPKI/scalar rejections) |
 | `self_bip340` | 2 | `bip340.mb` self-tests (official vector 0, bad input rejection) |
 | `self_ed25519` | 2 | `ed25519_sig.mb` self-tests (RFC 8032 TEST 1, strict rejection) |
 | `ed25519_rfc8032` | 5 | all RFC 8032 section 7.1 Ed25519 vectors: key, exact sign, strict verify |
@@ -431,32 +458,41 @@ conformance policy and are not tuned to the library. The suites are:
 | `bip340_official` | 19 | all 19 BIP-340 rows: verify result, plus key derivation and exact sign for every secret-key row 0, 1, 2, 3, 15, 16, 17, 18 (messages 0, 1, 17, 100 bytes included) |
 | `generated_secp_sign_subset` | 16 | default: selected lines from generated `secp256k1_sign.vec`: ECDSA key/sign/verify and BIP-340 key/sign/verify |
 | `generated_ed25519_sign_subset` | 7 | default: selected lines from generated `ed25519_sign.vec`: Ed25519 key/sign/verify |
-| `ecdh_secp256k1` | 752 | declared tier B, reported `status=skipped reason=no-small-ecdh-spki-adapter`: no language SPKI/ECDH adapter, so 752 skipped and listed in `not_run` |
+| `ecdh_secp256k1` | 752 | `--tier-b`: all 752 Wycheproof ECDH secp256k1 rows; strict SPKI (`id-ecPublicKey` + secp256k1), canonical compressed/uncompressed SEC1 non-identity point, canonical scalar, shared secret equals the big-endian x-coordinate. `valid` rows (473) and the canonical compressed-point-pair `acceptable` row (1) accepted; `invalid` rows (49) and all other `acceptable` rows (229) declared rejections; 474 accepted, 278 rejected |
 
 `--tier-b` runs the self-tests, `ed25519_rfc8032`, `ed25519_wycheproof`,
-`ecdsa_wycheproof` and `bip340_official`; it is opt-in because the full
-Wycheproof suites take minutes, while the default focused run is bounded and
-CI-friendly. No heavy signature CI job is added. Measured locally on this
-checkout: the default focused run is ~40 s, and `--tier-b --negative` is
-3m16s (710 tier B vectors executed, 752 ECDH skipped, 0 mismatched, 0
-aborted). The default mode reports the
-full Wycheproof suites as `status=skipped reason=not-requested` with their full
-declared counts. The selected Wycheproof `tcId` and generated line subsets are
-listed in `scripts/check-lang-signatures.py`.
+`ecdsa_wycheproof`, `bip340_official` and `ecdh_secp256k1`; it is opt-in
+because the full Wycheproof suites take minutes, while the default focused
+run is bounded and CI-friendly. No heavy signature CI job is added. Measured
+locally on this checkout: the default focused run is 39.8 s, `--suite
+ecdh_secp256k1` is 86.4 s, and `--tier-b --negative` is 4m50s (1,462 tier B
+vectors executed, 0 skipped, 0 mismatched, 0 aborted; record
+`tier_b=incomplete
+remaining=signature-tier-a-obligations,generated-signature-suites-full`). The
+default mode reports the full Wycheproof suites as `status=skipped
+reason=not-requested` with their full declared counts. The selected Wycheproof
+`tcId` and generated line subsets are listed in
+`scripts/check-lang-signatures.py`.
 
 The closing record line is:
 
 ```text
-lang-signatures: record tier_b=complete|incomplete not_run=<suite,...>
-  incomplete_suites=<suite,...> declared_suites=5 complete_suites=N
-  executed=... skipped=... aborted=... mismatched=... suites_run=N
-  manifest_sha256=<pin> library_sha256=<hash> negative_control=not-run|detected|failed
+lang-signatures: record tier_b=complete|incomplete tier_a=not-run remaining=<list>
+  not_run=<suite,...> incomplete_suites=<suite,...> declared_suites=5
+  complete_suites=N executed=... skipped=... aborted=... mismatched=...
+  suites_run=N manifest_sha256=<pin> library_sha256=<hash>
+  negative_control=not-run|detected|failed
 ```
 
 `tier_b=complete` only when every declared tier B suite ran fully with 0
-mismatches, 0 aborts and 0 skipped; otherwise `tier_b=incomplete` with the
-`not_run` list. Because `ecdh_secp256k1` is always skipped for lack of an
-adapter, current runs print `tier_b=incomplete not_run=...,ecdh_secp256k1`.
+mismatches, 0 aborts and 0 skipped and every other tier B obligation ran and
+passed. The signature runner does not execute the tier A signature obligations
+that `design/conformance-tiers.md` B.2 also requires, and the full generated
+signature suites are still sampled rather than run in full, so with `--tier-b`
+all five suites clean it prints `tier_b=incomplete
+remaining=signature-tier-a-obligations,generated-signature-suites-full`. When
+suites are skipped or fail, the record keeps `not_run`/`incomplete_suites` and
+includes them in `remaining`.
 With `--negative`, the RFC 8032 suite is generated with the verify assertion of
 `rfc8032_2` inverted; the run must report exactly that named vector as an
 assertion mismatch (`FAIL rfc8032_2 (assert failed ...)`) with the other four
@@ -502,19 +538,19 @@ These add to `design/lang-library-costs.md` §5:
 
 The full pinned public signature suites are opt-in with
 `scripts/check-lang-signatures.py --tier-b` (Wycheproof ECDSA 476, Wycheproof
-Ed25519 210, RFC 8032 5, BIP-340 all 19 rows including every secret-key sign
-row). The ECDH secp256k1 suite (752) is not run there because no small ECDH/SPKI
-adapter exists; it is reported skipped and listed in `not_run`, so
-`tier_b` is incomplete. The complete generated signature suites are still
+ECDH 752, Wycheproof Ed25519 210, RFC 8032 5, BIP-340 all 19 rows including
+every secret-key sign row). The complete generated signature suites are still
 sampled, not run in full, by `scripts/check-lang-signatures.py`. No signature
-tier A obligations are run. The base tier A law suites check hash
-determinism, curve laws, and Ed25519 subgroup rejection through `decode_strict`
+tier A obligations are run, so `tier_b` remains incomplete with
+`remaining=signature-tier-a-obligations,generated-signature-suites-full`. The
+base tier A law suites check hash determinism, curve laws, and Ed25519 subgroup
+rejection through `decode_strict`
 (the arithmetic `decode` intentionally accepts full-curve canonical points and
 stays covered by the existing vectors); `tier_a=complete` covers those declared
 hash and group law obligations only, not signature-library obligations. There
 is no full manifest re-verification beyond the per-file pins the runners check.
 No SHA-2 CAVP vectors, no SHA-256 HMAC keys other than 32 bytes, no SHAKE
-beyond 512 bytes per call, no Ed25519ctx/ph, no ECDH adapter here, no field
+beyond 512 bytes per call, no Ed25519ctx/ph, no field
 inversion by Fermat outside the exponentiation loop, and no constant-time
 claim of any kind: the double-and-add loops, Montgomery limb code, RFC 6979
 retry loop, and DER parser are ordinary variable-time code, and nothing in

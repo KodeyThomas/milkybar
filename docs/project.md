@@ -46,7 +46,6 @@ scripts/crosscheck.sh           advisory ProVerif comparison
 design/*.md                     merged design documents rendered under docs/rfcs/
 design/rfcs.json                RFC metadata manifest
 design/spec-conformance.sh      replays the normative claims in SPEC.md
-design/gate1-*.txt              Gate 1 review transcripts
 ADJUDICATION_LOG.md             review-gate log
 docs/                           VitePress site (see docs/README.md and docs/DEPLOY.md)
 SPEC.md                         v1 language specification (threat, goals, runtime, attack semantics)
@@ -68,7 +67,7 @@ The front end (`token`, `lexer`, `ast`, `parser`, `span`) produces spans and dia
 
 ## Verification gates and design records
 
-`ADJUDICATION_LOG.md` records the adversarial review gates. Gate 1 covered the analyzer design and implementation. The design was rejected and revised before `design/gate1-approval-2026-12-16.txt`; the implementation was approved on attempt 3 (`design/gate1-implementation-attempt3-approval-2026-12-16.txt`). A gate approval covers the named artifact at that date. It is not a proof of protocol soundness and does not approve later changes.
+`ADJUDICATION_LOG.md` records the adversarial review gates. Gate 1 covered the analyzer design and implementation. The design was rejected and revised to v3, then approved; the implementation was approved on attempt 3. The five non-blocking advisories from that approval were closed in PR #5, and the verbatim implementation approval is in merged PR #1. A gate approval covers the named artifact at that date. It is not a proof of protocol soundness and does not approve later changes.
 
 Design documents in `design/*.md` are rendered as RFCs under `/rfcs/`. Metadata comes from `design/rfcs.json`; the [RFC process](/rfcs/process) gives the status values, review requirement and template. Closed PR #3 sketches are kept as superseded RFCs. New design documents appear in the RFC index when the site builds, and `scripts/check-docs.sh` fails until they have a manifest entry.
 

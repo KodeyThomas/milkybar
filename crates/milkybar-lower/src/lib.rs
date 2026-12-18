@@ -85,10 +85,16 @@
 //! accounting (language spec §5.4). The interpreter remains the semantic
 //! oracle, not a gas oracle.
 //!
+//! `test` blocks are lowered by [`lower_test_drivers`] as independent
+//! zero-argument drivers, and [`run_tests_differential`] compares them against
+//! the reference interpreter's `run_tests`. The CLI surface is `milkybar lower compile`, `lower run` and
+//! `lower run-tests` in `crates/milkybar-cli`.
+//!
 //! See `crates/milkybar-lower/README.md` for the remaining R2 lowering steps
 //! and the interfaces this slice still misses.
 
 mod abi;
+mod driver;
 mod emit;
 mod error;
 mod validate;
@@ -100,6 +106,11 @@ use milkybar_vm::{Profile, U256, VerifiedArtifact};
 
 pub use abi::{
     ArgLayout, ArgSpec, DecodeError, EncodeError, EntryShape, Manifest, ResultLayout, ResultSpec,
+};
+pub use driver::{
+    CompiledTestOutcome, DifferentialVerdict, InterpTestOutcome, LoweredTestDriver,
+    TEST_DRIVER_PREFIX, TestDifferentialReport, TestDifferentialRun, lower_test_drivers,
+    run_tests_differential,
 };
 pub use error::{LowerError, LowerErrorKind};
 

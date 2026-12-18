@@ -6,6 +6,7 @@ imports):
 
   lib/lang/sha256.mb, lib/lang/sha512.mb      SHA-2 and HMAC-SHA-256
   lib/lang/ecdsa_secp256k1.mb                 ECDSA (RFC 6979, low-S, strict DER)
+  lib/lang/ecdh_secp256k1.mb                  ECDH (strict SPKI + canonical SEC1)
   lib/lang/bip340.mb                          BIP-340 Schnorr
   lib/lang/ed25519_sig.mb                     Ed25519 (RFC 8032 + strict policy)
 
@@ -14,7 +15,7 @@ against MANIFEST.sha256; no vector is copied into the repository:
 
 Default bounded run (opt-in full tier B public signature suites via --tier-b):
 
-  self_hashes, self_ecdsa, self_bip340, self_ed25519
+  self_hashes, self_ecdsa, self_bip340, self_ecdh, self_ed25519
       the new libraries' own test blocks (old library test blocks are stripped
       from the concatenated program so they are not run four times)
   ed25519_rfc8032
@@ -42,11 +43,13 @@ tier B run:
   ecdsa_wycheproof        all 476 Wycheproof ECDSA secp256k1/SHA-256 rows
                           (strict DER; canonical SEC1; low/high-S accepted)
 
-  ecdh_secp256k1          the 752-row Wycheproof ECDH secp256k1 suite is
-                          declared tier B but not run here: the language
-                          libraries have no SPKI/ECDH adapter, and adding one
-                          is not small. It is reported as skipped and in the
-                          record's not_run list, so tier_b stays incomplete.
+  ecdh_secp256k1          all 752 Wycheproof ECDH secp256k1 rows through
+                          lib/lang/ecdh_secp256k1.mb (strict DER SPKI with
+                          id-ecPublicKey + secp256k1, canonical SEC1 point,
+                          non-identity, canonical scalar). Wycheproof
+                          'acceptable' rows are accepted only for the
+                          canonical compressed-point flag pair; all other
+                          acceptable rows are declared rejections.
 
 --negative runs a negative control: the RFC 8032 suite is generated with the
 verify assertion of the named vector rfc8032_2 inverted, and the run must
@@ -56,9 +59,11 @@ passing, no abort and a non-zero exit.
 The runner prints one summary line per suite (executed/skipped/aborted/
 mismatched counts), prints a record line whose tier_b is complete only when
 every declared tier B suite ran fully with zero mismatches, aborts and skips
-(with the not-run list otherwise), and exits non-zero on any mismatch, trap,
-resource abort, compile error, missing/extra test result or failed negative
-control.
+and every other declared tier B obligation also ran and passed (signature
+tier A obligations are not implemented by this runner and the full generated
+signature suites remain sampled, so tier_b stays incomplete and the record
+lists them in remaining), and exits non-zero on any mismatch, trap, resource
+abort, compile error, missing/extra test result or failed negative control.
 
 Usage:
     scripts/check-lang-signatures.py [--bin PATH] [--suite NAME ...]
@@ -93,6 +98,8 @@ GENERATED_ED_SOURCE = "generated/ed25519_sign.vec"
 ED_WYCHEPROOF_TOTAL = 210
 ECDSA_WYCHEPROOF_TOTAL = 476
 ECDH_WYCHEPROOF_TOTAL = 752
+ECDH_ACCEPTABLE_TOTAL = 230
+ECDH_ACCEPTABLE_ACCEPTED = 1
 RFC8032_TOTAL = 5
 BIP340_TOTAL = 19
 BIP340_SIGN_INDICES = [0, 1, 2, 3, 15, 16, 17, 18]
@@ -115,9 +122,18 @@ ECDH_POLICY = "strict-SPKI-id-ecPublicKey+secp256k1; canonical-SEC1-non-identity
 RFC8032_POLICY = "RFC8032-ed25519-sign-verify-strict"
 BIP340_POLICY = "x-only-even-y-lift-64B-r||s-aux32; 19-verify-and-8-key-sign-rows"
 
+# Other obligations declared by design/conformance-tiers.md tier B outside the
+# public vector suites: tier A must pass for the library claiming tier B, and
+# generated differential files must agree with the library/reference in full.
+# This runner does not implement signature tier A obligations, and the full
+# generated signature suites remain sampled, so the record keeps tier_b
+# incomplete and lists these in remaining.
+TIER_B_REMAINING_OBLIGATIONS = [
+    "signature-tier-a-obligations",
+    "generated-signature-suites-full",
+]
+
 # Declared tier B public signature suites in design/conformance-tiers.md.
-# ecdh_secp256k1 is declared but has no language adapter, so it is reported
-# as skipped and keeps the record tier_b incomplete.
 TIER_B_NAMES = [
     "ed25519_rfc8032",
     "ed25519_wycheproof",
@@ -160,6 +176,7 @@ LIBRARY_HASH_FILES = [
     "secp256k1.mb",
     "ed25519.mb",
     "ecdsa_secp256k1.mb",
+    "ecdh_secp256k1.mb",
     "bip340.mb",
     "ed25519_sig.mb",
 ]
@@ -260,12 +277,14 @@ def write_program(filename, library_text, blocks):
 def self_programs():
     sha_both = library("sha256.mb").rstrip("\n") + "\n\n" + library("sha512.mb")
     ecdsa_text = strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + library("ecdsa_secp256k1.mb")
+    ecdh_text = strip_tests(library("secp256k1.mb")) + "\n" + library("ecdh_secp256k1.mb")
     bip_text = strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + library("bip340.mb")
     ed_text = strip_tests(library("ed25519.mb")) + "\n" + strip_tests(library("sha512.mb")) + "\n" + library("ed25519_sig.mb")
     programs = [
         ("self_hashes", "self_hashes.mb", sha_both, None),
         ("self_ecdsa", "self_ecdsa.mb", ecdsa_text, None),
         ("self_bip340", "self_bip340.mb", bip_text, None),
+        ("self_ecdh", "self_ecdh.mb", ecdh_text, None),
         ("self_ed25519", "self_ed25519.mb", ed_text, None),
     ]
     out = []
@@ -284,6 +303,10 @@ def ed25519_lib_text():
 
 def ecdsa_lib_text():
     return strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + strip_tests(library("ecdsa_secp256k1.mb"))
+
+
+def ecdh_lib_text():
+    return strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("ecdh_secp256k1.mb"))
 
 
 def bip340_lib_text():
@@ -441,6 +464,104 @@ def suite_ecdsa_wycheproof(pins, full=False):
     if full and acceptable != 0:
         raise RunnerError("expected 0 acceptable Wycheproof ECDSA rows, got %d" % acceptable)
     return ecdsa_lib_text(), blocks, ECDSA_POLICY
+
+
+def canonical_ecdh_scalar(raw):
+    """Normalize the Wycheproof hex scalar integer to canonical 32-byte form.
+
+    The vector format may include leading zero bytes (or omit them for short
+    scalars); the library takes the canonical 32-byte big-endian scalar in
+    [1, N-1] and rejects zero, out-of-range and wrong-length inputs itself.
+    """
+    first = 0
+    while first < len(raw) and raw[first] == 0:
+        first += 1
+    significant = raw[first:]
+    if not significant or len(significant) > 32:
+        return raw
+    return b"\x00" * (32 - len(significant)) + significant
+
+
+def ecdh_wycheproof_rows(pins):
+    path = verify_pin(pins, ECDH_WYCHEPROOF_SOURCE)
+    data = json.loads(read_text(path))
+    rows = []
+    for group in data["testGroups"]:
+        for test in group["tests"]:
+            rows.append({
+                "tcId": test["tcId"],
+                "result": test["result"],
+                "public": bytes.fromhex(test["public"]),
+                "private": canonical_ecdh_scalar(bytes.fromhex(test["private"])),
+                "shared": bytes.fromhex(test["shared"]),
+                "flags": test["flags"],
+                "comment": test.get("comment", ""),
+            })
+    if len(rows) != ECDH_WYCHEPROOF_TOTAL:
+        raise RunnerError("expected %d Wycheproof ECDH rows, got %d" % (ECDH_WYCHEPROOF_TOTAL, len(rows)))
+    ids = [row["tcId"] for row in rows]
+    if len(set(ids)) != len(ids):
+        raise RunnerError("duplicate Wycheproof ECDH tcId values")
+    return rows
+
+
+def suite_ecdh_secp256k1(pins):
+    rows = ecdh_wycheproof_rows(pins)
+    blocks = []
+    accepted = 0
+    rejected = 0
+    acceptable = 0
+    acceptable_accepted = 0
+    for row in sorted(rows, key=lambda row: row["tcId"]):
+        result = row["result"]
+        flags = row["flags"]
+        if not isinstance(flags, list):
+            raise RunnerError("Wycheproof ECDH tcId %r flags is not a list" % row["tcId"])
+        if result == "valid":
+            expected_accept = True
+        elif result == "invalid":
+            expected_accept = False
+        elif result == "acceptable":
+            acceptable += 1
+            # Same policy as conformance/tests/support/upstream.rs: accept a
+            # Wycheproof 'acceptable' row only when its flags are a non-empty
+            # subset of the canonical compressed-point pair. Malformed ASN.1
+            # and unnamed/modified-parameter rows are declared rejections.
+            expected_accept = len(flags) > 0 and all(
+                flag == "CompressedPoint" or flag == "CompressedPublic" for flag in flags)
+            if expected_accept:
+                acceptable_accepted += 1
+        else:
+            raise RunnerError("unknown Wycheproof result %r" % result)
+        pub = bytes_lit(row["public"])
+        sk = bytes_lit(row["private"])
+        if expected_accept:
+            accepted += 1
+            body = [
+                "let pub = %s;" % pub,
+                "let sk = %s;" % sk,
+                "let want = %s;" % bytes_lit(row["shared"]),
+                "let r = ecdh_shared(pub, sk);",
+                "assert(r.ok);",
+                "assert(ecdh_eq(r, want));",
+            ]
+        else:
+            rejected += 1
+            body = [
+                "let pub = %s;" % pub,
+                "let sk = %s;" % sk,
+                "assert(ecdh_shared(pub, sk).ok == false);",
+            ]
+        blocks.append(make_block("wycheproof_ecdh_%d" % row["tcId"], body))
+    if len(blocks) != ECDH_WYCHEPROOF_TOTAL:
+        raise RunnerError("materialized %d Wycheproof ECDH vectors, want %d" % (len(blocks), ECDH_WYCHEPROOF_TOTAL))
+    if acceptable != ECDH_ACCEPTABLE_TOTAL or acceptable_accepted != ECDH_ACCEPTABLE_ACCEPTED:
+        raise RunnerError(
+            "unexpected Wycheproof ECDH acceptable mapping: total=%d accepted=%d (want %d/%d)"
+            % (acceptable, acceptable_accepted, ECDH_ACCEPTABLE_TOTAL, ECDH_ACCEPTABLE_ACCEPTED))
+    if accepted + rejected != ECDH_WYCHEPROOF_TOTAL:
+        raise RunnerError("ECDH accepted+rejected count mismatch: %d+%d" % (accepted, rejected))
+    return ecdh_lib_text(), blocks, ECDH_POLICY
 
 
 def suite_bip340(pins):
@@ -738,12 +859,8 @@ def main():
     mem = int(os.environ.get("LANG_SIG_MEM", "2147483648"))
     pins = manifest_pins()
 
-    # ECDH is declared tier B but not executed by this language runner; still
-    # verify its pin so the skipped record names a checked vector file.
-    verify_pin(pins, ECDH_WYCHEPROOF_SOURCE)
-
     known_suites = [
-        "self_hashes", "self_ecdsa", "self_bip340", "self_ed25519",
+        "self_hashes", "self_ecdsa", "self_bip340", "self_ecdh", "self_ed25519",
         "ed25519_rfc8032",
         "ed25519_wycheproof_subset", "ecdsa_wycheproof_subset",
         "ed25519_wycheproof", "ecdsa_wycheproof",
@@ -787,6 +904,7 @@ def main():
         run_ed_subset = "ed25519_wycheproof_subset" in requested
         run_ecdsa_subset = "ecdsa_wycheproof_subset" in requested
         run_bip340 = "bip340_official" in requested
+        run_ecdh = "ecdh_secp256k1" in requested
         run_gen = requested is not None and any(
             n in requested for n in ("generated_secp_sign_subset", "generated_ed25519_sign_subset"))
     elif args.tier_b:
@@ -796,6 +914,7 @@ def main():
         run_ed_subset = False
         run_ecdsa_subset = False
         run_bip340 = True
+        run_ecdh = True
         run_gen = False
     else:
         run_rfc = True
@@ -804,6 +923,7 @@ def main():
         run_ed_subset = True
         run_ecdsa_subset = True
         run_bip340 = True
+        run_ecdh = False
         run_gen = True
 
     # Tier B public signature suites in declared order.
@@ -847,8 +967,15 @@ def main():
     else:
         skip_tier_b("bip340_official", "not-requested")
 
-    # ECDH has no language SPKI/ECDH adapter; always reported skipped.
-    skip_tier_b("ecdh_secp256k1", "no-small-ecdh-spki-adapter")
+    if run_ecdh:
+        ran += 1
+        lib_text, blocks, policy = suite_ecdh_secp256k1(pins)
+        path = write_program("ecdh_secp256k1.mb", lib_text, blocks)
+        res = run_program(binary, "ecdh_secp256k1", path, len(blocks), policy, fuel, mem, source=ECDH_WYCHEPROOF_SOURCE)
+        record_tier_b("ecdh_secp256k1", res)
+        all_ok = (res["status"] == "ok") and all_ok
+    else:
+        skip_tier_b("ecdh_secp256k1", "not-requested")
 
     # Focused subset suites (default bounded run).
     if run_ed_subset:
@@ -876,7 +1003,7 @@ def main():
         res = run_program(binary, name, path, len(blocks), policy, fuel, mem, source=source)
         all_ok = (res["status"] == "ok") and all_ok
 
-    if ran == 0 and not (requested == {"ecdh_secp256k1"}):
+    if ran == 0:
         raise SystemExit("error: no suite matched --suite")
 
     negative_status = "not-run"
@@ -913,7 +1040,14 @@ def main():
         else:
             incomplete_suites.append(name)
 
-    tier_b_complete = len(complete_suites) == declared_count and not not_run and not incomplete_suites
+    missing_obligations = list(TIER_B_REMAINING_OBLIGATIONS)
+    remaining = not_run + incomplete_suites + missing_obligations
+    tier_b_complete = (
+        len(complete_suites) == declared_count
+        and not not_run
+        and not incomplete_suites
+        and not missing_obligations
+    )
     tier_b = "complete" if tier_b_complete else "incomplete"
 
     manifest_sha = hashlib.sha256(open(MANIFEST, "rb").read()).hexdigest()
@@ -924,9 +1058,10 @@ def main():
     library_sha = lib_hash_builder.hexdigest()
 
     record = (
-        "lang-signatures: record tier_b=%s not_run=%s incomplete_suites=%s declared_suites=%d complete_suites=%d executed=%d skipped=%d aborted=%d mismatched=%d suites_run=%d manifest_sha256=%s library_sha256=%s negative_control=%s"
+        "lang-signatures: record tier_b=%s tier_a=not-run remaining=%s not_run=%s incomplete_suites=%s declared_suites=%d complete_suites=%d executed=%d skipped=%d aborted=%d mismatched=%d suites_run=%d manifest_sha256=%s library_sha256=%s negative_control=%s"
         % (
             tier_b,
+            ",".join(remaining) if remaining else "none",
             ",".join(not_run) if not_run else "none",
             ",".join(incomplete_suites) if incomplete_suites else "none",
             declared_count,
