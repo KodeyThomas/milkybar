@@ -3,25 +3,23 @@ use crate::lexer::lex;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 
-/// Convenience entrypoint: lex + parse + expand Milkybar source into a `Protocol` AST.
+/// Lex, parse and expand `fn` macros.
 pub fn parse_str(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
     let raw = parse_str_raw(source)?;
     crate::expand::expand(raw)
 }
 
-/// Lex + parse Milkybar source without running macro expansion.
 fn parse_str_raw(source: &str) -> Result<Protocol, Vec<Diagnostic>> {
     let tokens = lex(source)?;
     parse_raw(&tokens).map_err(|diag| vec![diag])
 }
 
-/// Parse a token slice (ending with `TokenKind::Eof`) and expand `fn` macros into a `Protocol`.
+/// Parse a token slice ending with `TokenKind::Eof`, then expand `fn` macros.
 pub fn parse(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     let raw = parse_raw(tokens)?;
     crate::expand::expand(raw).map_err(|mut diags| diags.remove(0))
 }
 
-/// Parse a token slice (ending with `TokenKind::Eof`) without running macro expansion.
 fn parse_raw(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     let mut parser = Parser::new(tokens);
     let protocol = parser.parse_protocol()?;
@@ -38,10 +36,6 @@ impl<'tok> Parser<'tok> {
     fn new(tokens: &'tok [Token]) -> Self {
         Self { tokens, pos: 0 }
     }
-
-    // -------------------------------------------------------------------------
-    // Cursor helpers
-    // -------------------------------------------------------------------------
 
     fn peek(&self) -> &Token {
         self.tokens
@@ -107,10 +101,6 @@ impl<'tok> Parser<'tok> {
             )),
         }
     }
-
-    // -------------------------------------------------------------------------
-    // Top-level protocol items
-    // -------------------------------------------------------------------------
 
     fn parse_protocol(&mut self) -> Result<Protocol, Diagnostic> {
         let start = self.expect(&TokenKind::Protocol)?;
@@ -676,9 +666,7 @@ impl<'tok> Parser<'tok> {
         })
     }
 
-    // -------------------------------------------------------------------------
-    // Expressions (precedence: equality < additive < multiplicative < unary < primary)
-    // -------------------------------------------------------------------------
+    // Precedence: equality < additive < multiplicative < unary < primary.
 
     fn parse_expr(&mut self) -> Result<Expr, Diagnostic> {
         self.parse_equality()
@@ -955,7 +943,6 @@ mod tests {
 
     #[test]
     fn parses_all_negative_examples() {
-        // Negative security examples should still be syntactically valid!
         parse_str(include_str!("../../../examples/bad_secret_leak.mb"))
             .expect("bad_secret_leak.mb should parse");
         parse_str(include_str!("../../../examples/bad_nonce_reuse.mb"))
