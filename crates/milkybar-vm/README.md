@@ -127,8 +127,8 @@ cover `XOP` unchanged. One prefix opcode keeps the 255 other free bytes free,
 makes the table the single source of truth for verification, execution and gas,
 and lets a `vm-isa-1` artifact stay byte-identical in behaviour: in a version
 1 artifact `0xC0` is still `InvalidOpcode`, the version 1 table and
-`mb-vm-gas-v1` are untouched, and `mb-vm-gas-v2` repeats every version 1 cost
-exactly and adds the `XOP` rows. A golden test replays the existing corpus
+`mb-vm-gas-v1` are untouched. `mb-vm-gas-v2` repeats every version 1 cost
+except `MULMOD`, which it reprices (decision 6), and adds the `XOP` rows. A golden test replays the existing corpus
 under the new VM and requires identical outcomes, gas and `TraceDigest`.
 
 ### 3. Operand model
@@ -148,7 +148,9 @@ Memory is expanded and charged as for `MCOPY`.
 - **Curve descriptor `C`:** three slots `[p, a, b]` for short Weierstrass
   `y^2 = x^3 + ax + b`, or `[p, a, d]` for twisted Edwards
   `ax^2 + y^2 = 1 + dx^2y^2`; the shape is in `mode`, not in memory. Constants
-  are operands, not names: there is no curve registry.
+  are operands, not names: there is no curve registry. Every op that needs a
+  valid descriptor validates it on every call, and its price includes that
+  validation (section 6); the VM keeps no record of validated descriptors.
 - **Points:** projective. Weierstrass `[X, Y, Z]` (homogeneous, identity
   `(0:1:0)`); Edwards extended `[X, Y, Z, T]` with `XY = ZT` (identity
   `(0:1:1:0)`).
@@ -223,8 +225,9 @@ Notes on the semantics:
   `EC_MSM*`) have **group semantics** and validate the whole descriptor:
   Weierstrass `4a^3 + 27b^2 != 0`; Edwards `a != 0`, `d != 0`, `a != d`, `a`
   a square and `d` a non-square, the condition under which the unified
-  formulas are complete. Their inputs must pass `EC_ON_CURVE` or the status
-  is 0. They return the group-law result for every valid input, including
+  formulas are complete. Each group op repeats this validation on every
+  call and pays for it in its static price (section 6). Their inputs must
+  pass `EC_ON_CURVE` or the status is 0. They return the group-law result for every valid input, including
   the exceptional cases the pinned formulas have on Weierstrass curves of
   even order, which the implementation handles with a constant-time
   fallback. Their outputs are normalised (`Z = 1`), so the result does not
@@ -303,8 +306,10 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | `F_SQRT` | 2,800 + 16 s^2 | `2,800 c^3 + l^2 s^2` |
 | `EC_ADD` / `EC_DBL` (Edwards) | 96 / 80 | `c^2` |
 | `EC_ADD` / `EC_DBL` (Weierstrass) | 128 / 104 | `c^2` |
-| `EC_NEG` / `EC_EQ` / `EC_ON_CURVE` | 16 / 64 / 128 | `c^2` |
-| `EC_TO_AFFINE` | 2,900 | `c^3` |
+| `EC_NEG` | 16 | `c^2` |
+| `EC_EQ` / `EC_ON_CURVE` (Edwards) | 5,714 / 5,778 | `c^3` |
+| `EC_EQ` / `EC_ON_CURVE` (Weierstrass) | 164 / 228 | `c^2` |
+| `EC_TO_AFFINE` (Edwards / Weierstrass) | 8,550 / 3,000 | `c^3` |
 | `EC_SMUL` (Edwards / Weierstrass) | 36,000 / 40,000 | `c^3` |
 | `EC_SMUL_VT` | 27,000 / 30,000 | `c^3` |
 | `EC_MSM` | `EC_SMUL + 12,000 (n - 1)` (Edwards), `+ 15,500 (n - 1)` (Weierstrass) | `c^3` |
@@ -312,10 +317,31 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 120 / 150 / 150 | none |
 
 Multiplication is quadratic in limbs; anything that walks all `w` bits of an
-exponent or scalar is cubic. The group ops include descriptor validation (an
-Edwards descriptor costs two Euler-criterion exponentiations, about 5,600 of
-the 36,000). MSM pricing is linear, which overcharges Pippenger at large `n`
-and is safe.
+exponent or scalar is cubic. MSM pricing is linear, which overcharges
+Pippenger at large `n` and is safe.
+
+Descriptor validation is metered per call, never amortised. Each group op's
+price is its own work plus the worst-case validation cost `V` for its shape:
+`V = 5,650` for Edwards (two Euler-criterion exponentiations, for `a` square
+and `d` non-square, plus the comparisons) and `V = 100` for Weierstrass (the
+discriminant, about five multiplications). So `EC_EQ` is `64 + V`,
+`EC_ON_CURVE` `128 + V`, `EC_TO_AFFINE` `2,900 + V`, and `V` is part of the
+`EC_SMUL*` and `EC_MSM*` base prices. `EC_ADD`, `EC_DBL` and `EC_NEG` have
+formula semantics and check only canonical inputs and an odd modulus, which
+their price covers. No sequence of ops can make the host validate more than
+it is charged for.
+
+The alternative was a separate `EC_DESC_CHECK` op that validates once and
+leaves a handle the later ops require. This design does not use it. A flag
+in frame memory can be forged, so the handle would have to be new VM state:
+a table of validated descriptors that lives across `CALL` frames, enters the
+trace and the observer events, and that the verifier or the runtime must
+check before every group op. Per-call validation keeps every op a pure
+function of its operands, and the verifier stays a per-instruction table
+lookup. It costs little: the ops that validate run a few times per role, the
+hot ops (`EC_ADD`, `EC_DBL`, the field ops) do not validate, and validation
+is about 16% of an Edwards `EC_SMUL`. The projections in section 9 replace
+none of `EC_EQ`, `EC_ON_CURVE` or `EC_TO_AFFINE`, so they do not change.
 
 Calibration: `gas = ceil(1.5 * k * t)`, where `k` is the `vm-isa-1` bytecode
 throughput in gas per ns (0.32 here, the median over the lowered `lib/lang`
@@ -342,7 +368,9 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
   statically, so an artifact never depends on an unimplemented path.
 - Operand values (offsets, `n`, descriptor contents) are runtime data: memory
   bounds and expansion are checked as for `MCOPY`, an `n` outside 1 to 256 is
-  status 0, and descriptor validity is the status rules of section 3. While
+  status 0, and descriptor validity is the status rules of section 3. A
+  descriptor is validated by each op that uses it (section 6), so there is no
+  validated-descriptor state and no data-flow check for the verifier. While
   the group catalog is closed (D11), the lowering emits descriptors only from
   `lib/lang` constants.
 
@@ -471,11 +499,11 @@ Each is one small PR from `main`.
 
 1. **M0, this PR:** design and measurement script.
 2. **M1, versioning skeleton:** `isa_version`/`gas_schedule_id` pairs,
-   `mb-vm-gas-v2` equal to v1, `XOP` decoding with an empty table and
-   `InvalidPrecompile`, `Event::Precompile`, the golden `vm-isa-1` stability
-   test. No ops.
-3. **M2, field ops at 256 bits:** `F_ADD` to `F_SQRT`, unit, invalid-input
-   and constant-time tests, calibration harness.
+   `mb-vm-gas-v2` equal to v1 except `MULMOD` (decision 6), `XOP` decoding
+   with an empty table and `InvalidPrecompile`, the golden `vm-isa-1`
+   stability test. No ops, and so no `Event::Precompile` yet.
+3. **M2, field ops at 256 bits:** `F_ADD` to `F_SQRT`, `Event::Precompile`,
+   unit, invalid-input and constant-time tests, calibration harness.
 4. **M3, language and lowering:** `prims.mb` field bodies, `--isa` in
    `milkybar lower` and `milkybar compile`, `target_isa()`, the three-way
    differential; `ed25519.mb` and `secp256k1.mb` field ops switch at isa 2.
