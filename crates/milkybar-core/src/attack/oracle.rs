@@ -151,11 +151,11 @@ impl Oracle<'_> {
                 .collect()
         };
         let kind = |k: usize| sent[k].as_ref().map(discriminant);
-        // `None` is the oracle delivery. A wire to the verifier may also carry
-        // a copy of an earlier wire of its session with the same type. Offset is
-        // left out: its Bytes form is an attacker atom built from the honest
-        // value, which the timed knowledge would treat as known before that
-        // value exists.
+        // `None` is the oracle delivery, placed right after `Honest`. A wire to
+        // the verifier may also carry a copy of an earlier wire of its session
+        // with the same type. Offset is left out: its Bytes form is an attacker
+        // atom built from the honest value, which the timed knowledge would
+        // treat as known before that value exists.
         let menus: Vec<Vec<Option<Opt>>> = (0..honest.len())
             .map(|k| {
                 let mut opts: Vec<Option<Opt>> = options_for(k / nslots, false)
@@ -164,6 +164,9 @@ impl Oracle<'_> {
                     .map(Some)
                     .collect();
                 let slot = &slots[k % nslots];
+                if slot.expected.is_some() {
+                    opts.insert(1, None);
+                }
                 if slot.to_verifier {
                     let point = matches!(sent[k], Some(Value::Point(_)));
                     let copies =
@@ -172,24 +175,19 @@ impl Oracle<'_> {
                         copies.map(|j| Some(copy(slot.var, point, j, slots[j % nslots].var))),
                     );
                 }
-                if slot.expected.is_some() {
-                    opts.push(None);
-                }
                 opts
             })
             .collect();
-        // Wires to the verifier vary fastest, so the first configurations tried
-        // are the oracle and copy deliveries over an honest rest.
+        // Wires with an expected value come first, then the other wires to the
+        // verifier, so an oracle delivery with a few changed wires is reached
+        // however many wires precede it.
         let mut order: Vec<usize> = (0..menus.len()).collect();
-        order.sort_by_key(|k| !slots[k % nslots].to_verifier);
-        for idx in 1..=max_configs {
-            let mut n = idx;
-            let mut choice = vec![None; menus.len()];
-            for &k in &order {
-                choice[k] = menus[k][n % menus[k].len()].clone();
-                n /= menus[k].len();
-            }
-            if n > 0 || self.budget.exhausted() {
+        order.sort_by_key(|k| {
+            let slot = &slots[k % nslots];
+            (slot.expected.is_none(), !slot.to_verifier)
+        });
+        for choice in by_deviations(&menus, &order, max_configs) {
+            if self.budget.exhausted() {
                 break;
             }
             if !choice
@@ -314,4 +312,38 @@ fn forced(var: &str, verifier: &str, val: &Value) -> Opt {
         }],
         text: format!("{var}' = the value {verifier}'s verify compares {var} with"),
     })
+}
+
+/// Up to `cap` menu configurations, fewest non-honest wires first; each
+/// menu's first option is `Honest`, and wires are varied in `order`.
+fn by_deviations(menus: &[Vec<Option<Opt>>], order: &[usize], cap: usize) -> Vec<Vec<Option<Opt>>> {
+    fn pick(
+        menus: &[Vec<Option<Opt>>],
+        rest: &[usize],
+        left: usize,
+        choice: &mut Vec<Option<Opt>>,
+        out: &mut Vec<Vec<Option<Opt>>>,
+        cap: usize,
+    ) {
+        if left == 0 {
+            out.push(choice.clone());
+            return;
+        }
+        for (i, &k) in rest.iter().enumerate() {
+            for opt in &menus[k][1..] {
+                if out.len() == cap {
+                    return;
+                }
+                choice[k] = opt.clone();
+                pick(menus, &rest[i + 1..], left - 1, choice, out, cap);
+            }
+            choice[k] = menus[k][0].clone();
+        }
+    }
+    let mut out = Vec::new();
+    let mut choice: Vec<Option<Opt>> = menus.iter().map(|m| m[0].clone()).collect();
+    for deviations in 1..=order.len() {
+        pick(menus, order, deviations, &mut choice, &mut out, cap);
+    }
+    out
 }
