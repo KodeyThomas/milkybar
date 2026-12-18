@@ -1,4 +1,4 @@
-//! The `lib/lang` scalar multiplications run in constant time on the VM: for
+//! The `lib/lang` scalar multiplications (`emul`, `pmul`) run in constant time on the VM: for
 //! scalars 1, order - 1 and a random one, the whole observed trace (every
 //! executed pc and opcode with its gas, every branch direction and memory
 //! access) digests to the same value, so gas is equal too.
@@ -8,14 +8,14 @@ use milkybar_lang::value::Value;
 use milkybar_lower::lower_program;
 use milkybar_vm::{Outcome, Profile, TraceDigest};
 
-/// Lowers `lib/lang/{lib}` plus `entry_src`, whose `mul_x(k: u256)` multiplies
+/// Lowers `lib/lang/{lib}` plus `entry_src`, whose `mul_coord(k: u256)` multiplies
 /// a fixed point by `k`, and asserts identical traces for every scalar.
 fn assert_constant_time(lib: &str, entry_src: &str, scalars: &[&str]) {
     let path = format!("{}/../../lib/lang/{lib}", env!("CARGO_MANIFEST_DIR"));
     let source = std::fs::read_to_string(path).expect("library readable") + entry_src;
     let program = milkybar_lang::compile(&source).expect("library compiles");
     let profile = Profile::researcher(1_000_000_000);
-    let lowered = lower_program(&program, "mul_x", &profile).expect("entry lowers");
+    let lowered = lower_program(&program, "mul_coord", &profile).expect("entry lowers");
     let runs: Vec<_> = scalars
         .iter()
         .map(|hex| {
@@ -46,10 +46,23 @@ fn assert_constant_time(lib: &str, entry_src: &str, scalars: &[&str]) {
 fn ed25519_emul_trace_is_independent_of_the_scalar() {
     assert_constant_time(
         "ed25519.mb",
-        "fn mul_x(k: u256) -> u256 { return emul(k, B).x; }",
+        "fn mul_coord(k: u256) -> u256 { return emul(k, B).x; }",
         &[
             "1",
             "1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EC",
+            "07B2D1E6A0C35F4A95D8E7C3B1A2F6E9D0C4B8A7F6E5D4C3B2A1F0E9D8C7B6A5",
+        ],
+    );
+}
+
+#[test]
+fn secp256k1_pmul_trace_is_independent_of_the_scalar() {
+    assert_constant_time(
+        "secp256k1.mb",
+        "fn mul_coord(k: u256) -> u256 { return pmul(k, G).y; }",
+        &[
+            "1",
+            "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364140",
             "07B2D1E6A0C35F4A95D8E7C3B1A2F6E9D0C4B8A7F6E5D4C3B2A1F0E9D8C7B6A5",
         ],
     );
