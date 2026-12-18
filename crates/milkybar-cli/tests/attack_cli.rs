@@ -1,4 +1,4 @@
-//! CLI checks for `milkybar attack`.
+//! CLI checks for `milkybar attack` and `milkybar run`.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -7,13 +7,16 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-fn attack(args: &[&str]) -> Output {
+fn milkybar(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .current_dir(root())
-        .arg("attack")
         .args(args)
         .output()
         .expect("run milkybar")
+}
+
+fn attack(args: &[&str]) -> Output {
+    milkybar(&[&["attack"], args].concat())
 }
 
 /// `examples/goals/schnorr_fiat_shamir.mb` with its goals replaced by `goals`.
@@ -55,4 +58,42 @@ fn usage_and_parse_errors_exit_1() {
     let broken = schnorr_with_goals("broken", "    goal goal;\n");
     assert_eq!(code(&attack(&[broken.to_str().unwrap()])), 1);
     let _ = std::fs::remove_file(broken);
+}
+
+#[test]
+fn a_seed_reproduces_the_output() {
+    let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    for cmd in ["attack", "run"] {
+        let args = [cmd, "examples/goals/schnorr.mb", "--seed", seed];
+        let (a, b) = (milkybar(&args), milkybar(&args));
+        assert!(!a.stdout.is_empty());
+        assert_eq!(a.stdout, b.stdout, "{cmd}");
+        assert_eq!(a.stderr, format!("seed: {seed}\n").into_bytes(), "{cmd}");
+    }
+}
+
+#[test]
+fn an_unseeded_run_prints_a_seed_that_reproduces_it() {
+    let first = milkybar(&["run", "examples/goals/schnorr.mb"]);
+    let stderr = String::from_utf8(first.stderr).unwrap();
+    let seed = stderr.strip_prefix("seed: ").unwrap().trim_end();
+    let again = milkybar(&["run", "examples/goals/schnorr.mb", "--seed", seed]);
+    assert_eq!(first.stdout, again.stdout);
+    assert_ne!(
+        first.stdout,
+        milkybar(&["run", "examples/goals/schnorr.mb"]).stdout
+    );
+    assert_eq!(
+        code(&milkybar(&[
+            "run",
+            "examples/goals/schnorr.mb",
+            "--seed",
+            "0x12"
+        ])),
+        2
+    );
+    assert_eq!(
+        code(&attack(&["examples/goals/schnorr.mb", "--seed", "0x12"])),
+        1
+    );
 }

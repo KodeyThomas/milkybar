@@ -2,6 +2,9 @@ use std::env;
 use std::fs;
 use std::process;
 
+use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
+use rand_core::RngCore;
+
 mod compile;
 mod confirm_vm;
 mod ct;
@@ -14,7 +17,7 @@ fn main() {
     let args: Vec<String> = env::args().collect();
     if args.len() < 3 {
         eprintln!(
-            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N] [--confirm-vm [--profile P] [--gas N]]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]\n{}",
+            "Usage: milkybar <lex|parse|check> <file.mb>\n       milkybar attack <file.mb> [--budget N] [--seed HEX] [--confirm-vm [--profile P] [--gas N]]\n       milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace] [--seed HEX]\n       milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]\n{}",
             lower::usage()
         );
         process::exit(1);
@@ -99,12 +102,26 @@ fn parse_or_exit(path: &str, source: &str) -> milkybar_core::ast::Protocol {
     milkybar_core::parser::parse_str(source).unwrap_or_else(|d| exit_with(&d, path, source))
 }
 
+/// The RNG for `run` and `attack`: seeded by `--seed`, else from the OS. The seed
+/// goes to stderr so any run can be reproduced.
+fn seeded_rng(seed: Option<[u8; 32]>) -> Sha256CtrDrbg {
+    let seed = seed.unwrap_or_else(|| {
+        let mut seed = [0u8; 32];
+        milkybar_core::runtime::OsRng.fill_bytes(&mut seed);
+        seed
+    });
+    let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
+    eprintln!("seed: 0x{hex}");
+    Sha256CtrDrbg::new(seed)
+}
+
 fn run_cmd(path: &str, source: &str, flags: &[String]) {
     use milkybar_core::runtime::{Fault, RunOptions};
 
     let mut options = RunOptions::default();
     let mut unchecked = false;
     let mut trace = false;
+    let mut seed = None;
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
@@ -121,6 +138,13 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
             }
             "--unchecked" => unchecked = true,
             "--trace" => trace = true,
+            "--seed" => match it.next().map(|v| parse_seed_arg(v)) {
+                Some(Ok(s)) => seed = Some(s),
+                _ => {
+                    eprintln!("error: --seed needs 0x plus 64 lowercase hex digits");
+                    process::exit(2);
+                }
+            },
             other => {
                 eprintln!("error: unknown flag '{other}'");
                 process::exit(2);
@@ -145,14 +169,13 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
         }
     }
 
-    let report =
-        match milkybar_core::runtime::run(&ast, &options, &mut milkybar_core::runtime::OsRng) {
-            Ok(r) => r,
-            Err(d) => {
-                eprint!("{}", d.render(path, source));
-                process::exit(1);
-            }
-        };
+    let report = match milkybar_core::runtime::run(&ast, &options, &mut seeded_rng(seed)) {
+        Ok(r) => r,
+        Err(d) => {
+            eprint!("{}", d.render(path, source));
+            process::exit(1);
+        }
+    };
 
     println!("protocol {}", ast.name.name);
     for m in &report.wire {
@@ -210,19 +233,25 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
 fn attack_cmd(path: &str, source: &str, flags: &[String]) {
     use milkybar_core::attack::{AttackOptions, Verdict};
 
+    let usage = || -> ! {
+        eprintln!(
+            "error: usage: milkybar attack <file.mb> [--budget N] [--seed HEX] [--confirm-vm [--profile P] [--gas N]]"
+        );
+        process::exit(1);
+    };
     let mut options = AttackOptions::default();
     let (mut vm, flags) = confirm_vm::ConfirmVm::from_flags(flags);
+    let mut seed = None;
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
-        match (
-            flag.as_str(),
-            it.next().and_then(|v| v.parse::<usize>().ok()),
-        ) {
-            ("--budget", Some(n)) if n > 0 => options.budget = n,
-            _ => {
-                eprintln!("error: usage: milkybar attack <file.mb> [--budget N]");
-                process::exit(1);
-            }
+        let Some(value) = it.next() else { usage() };
+        match flag.as_str() {
+            "--budget" => match value.parse() {
+                Ok(n) if n > 0 => options.budget = n,
+                _ => usage(),
+            },
+            "--seed" => seed = Some(parse_seed_arg(value).unwrap_or_else(|_| usage())),
+            _ => usage(),
         }
     }
 
@@ -233,14 +262,13 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         .filter(|d| d.severity == milkybar_core::span::Severity::Error)
         .count();
 
-    let report =
-        match milkybar_core::attack::attack(&ast, &options, &mut milkybar_core::runtime::OsRng) {
-            Ok(r) => r,
-            Err(d) => {
-                eprint!("{}", d.render(path, source));
-                process::exit(1);
-            }
-        };
+    let report = match milkybar_core::attack::attack(&ast, &options, &mut seeded_rng(seed)) {
+        Ok(r) => r,
+        Err(d) => {
+            eprint!("{}", d.render(path, source));
+            process::exit(1);
+        }
+    };
 
     println!("protocol {}", ast.name.name);
     if static_errors > 0 {
