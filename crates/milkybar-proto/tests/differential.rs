@@ -1,7 +1,8 @@
 //! The main correctness gate: for every runnable example, the generated entries driven on the
-//! reference interpreter under the runtime's recorded RNG stream reproduce the dalek runtime's wire
-//! bytes, final role state and check results, honest and under `milkybar run --tamper VAR`; and a
-//! flipped wire bit is accepted or rejected exactly as the runtime's replay of that delivery.
+//! reference interpreter, and as lowered artifacts on the VM, under the runtime's recorded RNG
+//! stream reproduce the dalek runtime's wire bytes, final role state and check results, honest and
+//! under `milkybar run --tamper VAR`; and a flipped wire bit is accepted or rejected exactly as the
+//! runtime's replay of that delivery.
 
 mod common;
 
@@ -13,8 +14,10 @@ use curve25519_dalek::scalar::Scalar;
 use milkybar_core::ast::Protocol;
 use milkybar_core::runtime::{self, Fault, Replay, RunOptions, RunReport, Value};
 use milkybar_lang::InterpOptions;
+use milkybar_proto::artifact::{self, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Network, Session};
 use milkybar_proto::{AssertKind, Channel, Generated, Ty};
+use milkybar_vm::Profile;
 use rand_core::{CryptoRng, RngCore};
 
 /// A deterministic RNG that records every `fill_bytes` call: one call per `random(...)`.
@@ -109,7 +112,9 @@ struct Flips {
 
 struct Case<'a> {
     proto: &'a Protocol,
-    g: Generated,
+    g: &'a Generated,
+    exec: Box<dyn Executor + 'a>,
+    /// Converts state points to their encoding.
     interp: Interp,
     seed: u64,
 }
@@ -146,19 +151,23 @@ impl Case<'_> {
     }
 
     fn session(&mut self, draws: &[[u8; 64]], network: &mut Network) -> Result<Session, String> {
-        drive::run(&self.g, &mut self.interp, draws, network)
+        drive::run(self.g, self.exec.as_mut(), draws, network)
     }
 
     fn honest(&mut self) -> Result<Vec<[u8; 64]>, String> {
         let (report, draws) = self.runtime(vec![])?;
         let s = self.session(&draws, &mut |_, b| Some(b.to_vec()))?;
-        if !s.all_accepted(&self.g) {
+        if !s.all_accepted(self.g) {
             return Err(format!(
                 "honest run rejected: {:?} {:?}",
                 s.aborted, s.global
             ));
         }
-        let wire: Vec<_> = (self.g.messages.iter().enumerate())
+        let wire: Vec<_> = self
+            .g
+            .messages
+            .iter()
+            .enumerate()
             .filter_map(|(i, m)| match &m.channel {
                 Channel::Wire { wire, step, .. } => Some((*wire, i, step, m)),
                 Channel::Known => None,
@@ -230,7 +239,7 @@ impl Case<'_> {
             .filter(|c| !c.passed)
             .map(|c| c.span)
             .collect();
-        if s.all_accepted(&self.g) != report.all_passed() {
+        if s.all_accepted(self.g) != report.all_passed() {
             return Err(format!(
                 "--tamper {var}: runtime all_passed={}, generated {:?} {:?}",
                 report.all_passed(),
@@ -238,7 +247,10 @@ impl Case<'_> {
                 s.global
             ));
         }
-        let rejections = (s.aborted.iter().flatten())
+        let rejections = s
+            .aborted
+            .iter()
+            .flatten()
             .filter_map(|a| match a {
                 Abort::Rejected(site) => Some(site.clone()),
                 Abort::Blocked(_) => None,
@@ -303,7 +315,11 @@ impl Case<'_> {
         };
         let replay =
             runtime::replay(self.proto, &plan).map_err(|d| format!("replay: {}", d.message))?;
-        let ours: BTreeSet<String> = (self.g.roles.iter().zip(&s.accepted))
+        let ours: BTreeSet<String> = self
+            .g
+            .roles
+            .iter()
+            .zip(&s.accepted)
             .filter(|(_, a)| **a)
             .map(|(r, _)| r.name.clone())
             .collect();
@@ -333,25 +349,34 @@ impl Case<'_> {
     }
 }
 
-fn check(name: &str, proto: &Protocol, n: &mut Flips) -> Result<(), String> {
+/// The whole gate for one example, on the interpreter or (with a profile) on the VM.
+fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> Result<(), String> {
     let g = milkybar_proto::generate(proto).map_err(|d| d.message)?;
     let options = InterpOptions {
         fuel: u64::MAX / 2,
         mem_bytes: 1 << 32,
         call_depth: 64,
     };
-    let interp = Interp::new(&g, options)?;
+    let artifacts = vm.map(|p| artifact::lower(&g, p)).transpose()?;
+    let exec: Box<dyn Executor> = match (&artifacts, vm) {
+        (Some(a), Some(p)) => Box::new(Vm::new(a, p.clone())),
+        _ => Box::new(Interp::new(&g, options)?),
+    };
     let seed = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| {
         (h ^ b as u64).wrapping_mul(0x100_0000_01b3)
     });
     let mut case = Case {
         proto,
-        g,
-        interp,
+        g: &g,
+        exec,
+        interp: Interp::new(&g, options)?,
         seed,
     };
     let draws = case.honest()?;
-    let vars: BTreeSet<String> = (case.g.messages.iter())
+    let vars: BTreeSet<String> = case
+        .g
+        .messages
+        .iter()
         .filter(|m| matches!(m.channel, Channel::Wire { .. }))
         .map(|m| m.var.clone())
         .collect();
@@ -364,8 +389,7 @@ fn check(name: &str, proto: &Protocol, n: &mut Flips) -> Result<(), String> {
     Ok(())
 }
 
-#[test]
-fn generated_roles_match_the_runtime() {
+fn sweep(vm: Option<&Profile>) {
     let examples = common::runnable();
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let results: Vec<(Vec<String>, Flips)> = std::thread::scope(|scope| {
@@ -374,9 +398,12 @@ fn generated_roles_match_the_runtime() {
                 let examples = &examples;
                 scope.spawn(move || {
                     let mut flips = Flips::default();
-                    let failures = (examples.iter().skip(t).step_by(threads))
+                    let failures = examples
+                        .iter()
+                        .skip(t)
+                        .step_by(threads)
                         .filter_map(|(name, _, proto)| {
-                            check(name, proto, &mut flips)
+                            check(name, proto, vm, &mut flips)
                                 .err()
                                 .map(|e| format!("{name}: {e}"))
                         })
@@ -410,12 +437,27 @@ fn generated_roles_match_the_runtime() {
 }
 
 #[test]
+fn generated_roles_match_the_runtime() {
+    sweep(None);
+}
+
+#[test]
+fn compiled_roles_match_the_runtime() {
+    sweep(Some(&Profile::default_profile()));
+}
+
+#[test]
 fn inverse_of_zero_traps() {
     let src = "protocol T { role A { secret x = random(Scalar); let y = inv(x - x); } }";
     let proto = milkybar_core::parser::parse_str(src).unwrap();
     assert!(runtime::run(&proto, &RunOptions::default(), &mut Recorder::new(1)).is_err());
     let g = milkybar_proto::generate(&proto).unwrap();
+    let honest = &mut |_: usize, b: &[u8]| Some(b.to_vec());
     let mut interp = Interp::new(&g, InterpOptions::default()).unwrap();
-    let err = drive::run(&g, &mut interp, &[[7; 64]], &mut |_, b| Some(b.to_vec())).unwrap_err();
+    let err = drive::run(&g, &mut interp, &[[7; 64]], honest).unwrap_err();
     assert!(err.contains("IndexOutOfBounds"), "{err}");
+    let profile = Profile::researcher(1 << 40);
+    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let err = drive::run(&g, &mut Vm::new(&artifacts, profile), &[[7; 64]], honest).unwrap_err();
+    assert!(err.contains("Trap"), "{err}");
 }

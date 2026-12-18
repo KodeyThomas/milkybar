@@ -47,7 +47,8 @@ impl Interp {
 impl Executor for Interp {
     fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
         let byte = |b: &u8| Value::Int(U256::from_u64(*b as u64));
-        let args = (args.iter())
+        let args = args
+            .iter()
             .map(|a| Value::Array(a.iter().map(byte).collect()))
             .collect();
         match milkybar_lang::call_function(&self.program, symbol, args, &self.options) {
@@ -137,7 +138,9 @@ pub fn run(
             s.aborted[call.role] = Some(Abort::Blocked(missing.message));
             continue;
         }
-        let inbox: Vec<u8> = (e.inbox.iter())
+        let inbox: Vec<u8> = e
+            .inbox
+            .iter()
             .flat_map(|slot| s.delivered[slot.message].clone().unwrap_or_default())
             .collect();
         let rand: Vec<u8> = e.draws.iter().flat_map(|&d| draws[d]).collect();
@@ -171,7 +174,9 @@ pub fn run(
         }
     }
     if let Some(gv) = &g.global_verify {
-        let states: Option<Vec<&[u8]>> = (gv.roles.iter())
+        let states: Option<Vec<&[u8]>> = gv
+            .roles
+            .iter()
             .map(|&r| {
                 s.aborted[r]
                     .is_none()

@@ -2,9 +2,11 @@
 //! `(state, inbox, randomness) -> (state, outbox)` over the `lib/lang` protocol bundle. See the
 //! crate README for the entry ABI, encodings and the list of rejected constructs.
 
+pub mod artifact;
 pub mod drive;
 mod emit;
 mod generate;
+pub mod manifest;
 
 use std::sync::OnceLock;
 
@@ -221,6 +223,9 @@ pub struct Generated {
     pub asserts: Vec<AssertSite>,
     /// The generated code alone; [`Generated::program`] prepends the library prelude.
     pub source: String,
+    /// Words of `bytes` capacity the lowering needs: the longest hash input, which the program
+    /// builds by concatenating computed values (see the `milkybar-lower` README).
+    pub bytes_capacity: u64,
 }
 
 impl Generated {

@@ -78,6 +78,8 @@ pub(crate) struct Gen<'p> {
     /// Roles a global `verify` block reads.
     pub(crate) referenced: BTreeSet<usize>,
     wire: usize,
+    /// Longest `bytes` value a hash builds: `"milkybar-v1"`, counter, tag and payload items.
+    pub(crate) hash_input: usize,
     created: usize,
 }
 
@@ -93,6 +95,7 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
         draws: Vec::new(),
         referenced: BTreeSet::new(),
         wire: 0,
+        hash_input: 0,
         created: 0,
     };
     for r in &proto.roles {
@@ -298,7 +301,11 @@ impl<'p> Gen<'p> {
     /// role's pending items until one is blocked on a value not yet bound. The items one role runs
     /// in one pass form one setup entry.
     fn setup(&mut self) -> Res<()> {
-        let mut pending: Vec<(usize, &RoleItem)> = (self.proto.roles.iter().enumerate())
+        let mut pending: Vec<(usize, &RoleItem)> = self
+            .proto
+            .roles
+            .iter()
+            .enumerate()
             .flat_map(|(i, r)| r.items.iter().map(move |item| (i, item)))
             .collect();
         let mut pass = 0;
@@ -677,6 +684,7 @@ impl<'p> Gen<'p> {
                 } else {
                     items.join(" + ")
                 };
+                self.hash_input = self.hash_input.max(16 + tag.len() + 37 * items.len());
                 let tag = bytes_literal(tag);
                 Ok(if callee.name == "hash" {
                     (format!("mb_hash_bytes({tag}, {payload})"), Ty::Bytes)
