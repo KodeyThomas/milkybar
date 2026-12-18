@@ -1,3 +1,0 @@
-profile,is_default,max_stack_words,max_call_depth,max_memory_bytes,gas_limit,hard_max_stack_words,hard_max_call_depth,hard_max_memory_bytes,notes
-default,true,1024,256,67108864,1000000000000000,65536,1024,4294967296,larger profiles are explicit flags; hard ceilings cannot be exceeded; sparse pages allocate only touched memory
-researcher-large,false,65536,1024,4294967296,1000000000000000,65536,1024,4294967296,larger profiles are explicit flags; hard ceilings cannot be exceeded; sparse pages allocate only touched memory
