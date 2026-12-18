@@ -2,15 +2,16 @@ use std::collections::BTreeSet;
 
 use rand_core::{CryptoRng, RngCore};
 
+use super::bind::{TagBinding, tag_binding};
 use super::budget::{
     MAX_ATTACK_WORK, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget, product_bounds,
 };
 use super::coverage::agreement_coverage_gap;
 use super::deriv::{constant_deriv, secrecy_constants};
 use super::fragment::in_fragment;
-use super::goals::{agreement_violated_target, check_agreement, check_secrecy, targets};
+use super::goals::{Agreement, agreement_violated_target, check_agreement, check_secrecy, targets};
 use super::know::{KnowledgeSpec, build_knowledge_with_budget};
-use super::oracle::{Agreement, Oracle};
+use super::oracle::Oracle;
 use super::report::{attack_trace, describe, trace_of};
 use super::search::{DerivOutcome, DerivState, derive_for_session};
 use super::sim::{Opt, derived_terms_allowed, options_for, send_slots, simulate};
@@ -262,6 +263,34 @@ pub fn attack<R: RngCore + CryptoRng>(
         .iter()
         .map(|g| agreement_coverage_gap(proto, &g.kind))
         .collect();
+    // A hash tag can settle an agreement goal in a single session, provided its
+    // key stays underivable in every explored run.
+    let mut tag_bindings: Vec<Option<TagBinding>> = proto
+        .goals
+        .iter()
+        .map(|g| match &g.kind {
+            GoalKind::Agreement {
+                verifier,
+                peer,
+                vars,
+                injective,
+            } if settings.sessions == 1
+                && !settings.passive
+                && settings.corrupt.is_empty()
+                && settings.leaks.is_empty() =>
+            {
+                let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
+                let goal = Agreement {
+                    verifier: &verifier.name,
+                    peer: &peer.name,
+                    vars: &names,
+                    injective: *injective,
+                };
+                tag_binding(proto, &goal)
+            }
+            _ => None,
+        })
+        .collect();
     for idx in 0..configs {
         if results
             .iter()
@@ -331,6 +360,18 @@ pub fn attack<R: RngCore + CryptoRng>(
                     vars,
                     injective,
                 } => {
+                    if let Some(b) = &mut tag_bindings[i] {
+                        let spec = KnowledgeSpec {
+                            corrupt: &settings.corrupt,
+                            leaks: &settings.leaks,
+                            forward: false,
+                        };
+                        b.keys.retain(|k| {
+                            let (found, cut, gap) =
+                                check_secrecy(&run, &spec, &verifier.name, k, goal_work[i].clone());
+                            found.is_none() && !cut && gap.is_none()
+                        });
+                    }
                     let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
                     check_agreement(&run, &verifier.name, &peer.name, &names, *injective)
                 }
@@ -836,15 +877,13 @@ pub fn attack<R: RngCore + CryptoRng>(
             _ => {}
         }
     }
-    let results = proto
-        .goals
-        .iter()
-        .zip(results)
-        .zip(&deriv_state)
-        .zip(&product_cut)
-        .zip(&fragment_cut)
-        .zip(&coverage_gap)
-        .map(|(((((g, r), st), cut), fragment), coverage)| GoalResult {
+    let results = results
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            let (g, st, cut) = (&proto.goals[i], &deriv_state[i], &product_cut[i]);
+            let (fragment, coverage) = (&fragment_cut[i], &coverage_gap[i]);
+            GoalResult {
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
@@ -863,6 +902,15 @@ pub fn attack<R: RngCore + CryptoRng>(
                 if let Some(why) = &coverage {
                     return Verdict::Unknown(format!(
                         "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
+                    ));
+                }
+                if exhaustive
+                    && matches!(st, DerivState::NotApplicable(_))
+                    && let Some(b) = tag_bindings[i].as_ref().filter(|b| b.holds())
+                {
+                    return Verdict::Holds(format!(
+                        "no attack found, and {}: {menu_bounds}",
+                        b.describe()
                     ));
                 }
                 // The per-slot menu only replays, replaces or offsets one wire value
@@ -911,6 +959,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                 }
                 Verdict::Holds(format!("no attack found within bounds: {bounds}"))
             }),
+        }
         })
         .collect();
     if proto.goals.is_empty() {

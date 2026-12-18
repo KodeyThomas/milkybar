@@ -13,19 +13,11 @@ use super::Verdict;
 use super::algebra::Dual;
 use super::budget::WorkBudget;
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath};
-use super::goals::check_agreement;
+use super::goals::{Agreement, check_agreement};
 use super::know::{KnowledgeSpec, build_knowledge_until};
 use super::sim::{Opt, options_for, simulate};
 use crate::ast::{BinaryOp, Expr, ExprKind, Protocol, StepItem};
 use crate::runtime::Value;
-
-/// An agreement goal: `verifier` accepts with `peer` on `vars`.
-pub(super) struct Agreement<'a> {
-    pub(super) verifier: &'a str,
-    pub(super) peer: &'a str,
-    pub(super) vars: &'a [String],
-    pub(super) injective: bool,
-}
 
 /// A recording RNG: rewinding it replays the same draws, so a run can be
 /// repeated with one delivery changed and every honest value kept.

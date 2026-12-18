@@ -707,6 +707,14 @@ fn assert_unknown_out_of_fragment(v: &Verdict) {
     }
 }
 
+/// `HOLDS` from a binding hash tag, or `UNKNOWN` by the out-of-fragment rule.
+fn assert_holds_or_out_of_fragment(v: &Verdict) {
+    match v {
+        Verdict::Holds(why) => assert!(why.contains("hash that only"), "{why}"),
+        other => assert_unknown_out_of_fragment(other),
+    }
+}
+
 fn assert_no_complete_claim(r: &AttackReport) {
     let dump = format!("{r:?}");
     assert!(
@@ -3181,17 +3189,14 @@ fn blinding_reflection_is_an_attack() {
 }
 
 /// A protocol with no plain wire copy is not caught by the wire-copy gate. Its
-/// hash-tag acceptance is outside the derivation search, so it is UNKNOWN for
-/// that reason instead.
+/// hash-tag acceptance is outside the derivation search, and the MAC tag binding
+/// settles it instead.
 #[test]
 fn agreement_without_a_wire_copy_is_unchanged() {
     let src = include_str!("../../../../examples/corpus/dh_mac_hash.mb");
     let r = attack_report(src);
     for x in r.results.iter().filter(|x| x.goal.starts_with("agreement")) {
-        assert_unknown_out_of_fragment(&x.verdict);
-        if let Verdict::Unknown(why) = &x.verdict {
-            assert!(!why.contains("plain copy"), "{why}");
-        }
+        assert_holds_or_out_of_fragment(&x.verdict);
     }
 }
 
@@ -3222,8 +3227,9 @@ fn agreement_hash_tag_gaps_are_attacks() {
 /// direction-separated MAC tags, a pinned key exchange and the two-generator
 /// goals are not caught by any per-pattern coverage gate. They all really hold,
 /// so they must never be ATTACK; each is outside the derivation search's
-/// fragment (hash, several generators or a `!=` assert), so it is `UNKNOWN` by
-/// the general out-of-fragment rule rather than `HOLDS`.
+/// fragment (hash, several generators or a `!=` assert), so it is `HOLDS` only
+/// when a binding tag settles it and `UNKNOWN` by the general out-of-fragment
+/// rule otherwise.
 #[test]
 fn supported_agreement_holds_are_unchanged() {
     for src in [
@@ -3243,8 +3249,7 @@ fn supported_agreement_holds_are_unchanged() {
             .collect();
         assert!(!agreements.is_empty());
         for x in &agreements {
-            assert!(!is_attack(&x.verdict), "{:?}", x.verdict);
-            assert_unknown_out_of_fragment(&x.verdict);
+            assert_holds_or_out_of_fragment(&x.verdict);
             if let Verdict::Unknown(why) = &x.verdict {
                 assert!(
                     !why.contains("the search does not cover this goal"),
