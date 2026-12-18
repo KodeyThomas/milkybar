@@ -1,0 +1,436 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
+use curve25519_dalek::ristretto::RistrettoPoint;
+use curve25519_dalek::scalar::Scalar;
+use rand_core::{CryptoRng, RngCore};
+
+use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym, poly_mul_bounded};
+use crate::ast::{BinaryOp, Expr, ExprKind, Ident};
+use crate::runtime::{Value, apply_binary, hash_values};
+
+pub(super) struct Ctx<'a, R: RngCore + CryptoRng> {
+    pub(super) rng: &'a mut R,
+    pub(super) atoms: Vec<Atom>,
+    /// Declared generators, each a distinct symbolic atom holding its concrete
+    /// point. Aliasing them to one basepoint would silently turn `G - H` into the
+    /// identity and make distinct generators indistinguishable.
+    pub(super) generators: BTreeMap<String, usize>,
+    /// The first declared generator: the canonical base for an attacker-chosen or
+    /// unconstrained point, exactly as concrete `z * G` uses the basepoint.
+    pub(super) gen0: Option<usize>,
+    pub(super) label: String,
+    pub(super) program_oracle: bool,
+    /// Atoms standing for a delivered value the derivation search is solving
+    /// for. They mark the unknowns in the verifier's acceptance condition.
+    pub(super) markers: BTreeSet<usize>,
+    /// Opaque atoms (hashes, inverses) whose inputs involve a marker. An
+    /// acceptance condition that mixes these with markers is not linear in the
+    /// attacker's choices, so the search refuses to treat it as solvable.
+    pub(super) marker_deps: BTreeSet<usize>,
+}
+
+impl<R: RngCore + CryptoRng> Ctx<'_, R> {
+    fn new_atom(&mut self, label: String, val: Value, attacker: bool) -> usize {
+        self.atoms.push(Atom {
+            label,
+            val,
+            deps: None,
+            attacker,
+            key: None,
+        });
+        self.atoms.len() - 1
+    }
+
+    pub(super) fn fresh_scalar(&mut self, label: String, attacker: bool) -> Dual {
+        let s = Scalar::random(self.rng);
+        let id = self.new_atom(label, Value::Scalar(s), attacker);
+        Dual {
+            sym: Sym::Scalar(Poly::atom(id)),
+            val: Value::Scalar(s),
+        }
+    }
+
+    pub(super) fn fresh_bytes(&mut self, label: String, attacker: bool, val: Vec<u8>) -> Dual {
+        let id = self.new_atom(label, Value::Bytes(val.clone()), attacker);
+        Dual {
+            sym: Sym::Bytes(id),
+            val: Value::Bytes(val),
+        }
+    }
+
+    fn generator(&self, name: &str) -> Option<Dual> {
+        let id = *self.generators.get(name)?;
+        Some(Dual {
+            sym: Sym::Point(Poly::atom(id)),
+            val: self.atoms[id].val.clone(),
+        })
+    }
+
+    /// Turn a scalar polynomial into the point it denotes relative to the first
+    /// declared generator: `z * G0`. Attacker-chosen and unconstrained points are
+    /// `z * G` concretely, so their symbolic form is `z` times the basepoint.
+    pub(super) fn point_of_scalar(&self, p: &Poly) -> Poly {
+        match self.gen0 {
+            Some(g) => p.mul(&Poly::atom(g)),
+            None => p.clone(),
+        }
+    }
+
+    /// The generator a point value is expressed over: the only generator atom in
+    /// its monomials, or the basepoint when it mixes generators or is the identity.
+    /// Returns the atom id and its concrete point.
+    pub(super) fn offset_generator(&self, p: &Poly) -> (usize, RistrettoPoint) {
+        let mut seen: Option<usize> = None;
+        let mut mixed = false;
+        for m in p.0.keys() {
+            for (a, _) in &m.0 {
+                if self.generators.values().any(|g| g == a) {
+                    match seen {
+                        None => seen = Some(*a),
+                        Some(s) if s == *a => {}
+                        Some(_) => mixed = true,
+                    }
+                }
+            }
+        }
+        let id = if mixed { self.gen0 } else { seen.or(self.gen0) };
+        match id {
+            Some(id) => (id, self.generator_point_of(id)),
+            None => (0, RISTRETTO_BASEPOINT_POINT),
+        }
+    }
+
+    fn generator_point_of(&self, id: usize) -> RistrettoPoint {
+        match self.atoms.get(id).map(|a| a.val.clone()) {
+            Some(Value::Point(p)) => p,
+            _ => RISTRETTO_BASEPOINT_POINT,
+        }
+    }
+
+    pub(super) fn eval(&mut self, env: &Env, e: &Expr) -> Result<Dual, Ev> {
+        match &e.kind {
+            ExprKind::Ident(n) => {
+                if let Some(d) = env.get(n) {
+                    Ok(d.clone())
+                } else if let Some(d) = self.generator(n) {
+                    Ok(d)
+                } else {
+                    Err(Ev::Unbound)
+                }
+            }
+            ExprKind::Qualified { .. } => {
+                Err(Ev::Fatal("qualified reference in local scope".into()))
+            }
+            ExprKind::Int(n) => Ok(Dual {
+                sym: Sym::Scalar(Poly::constant(Scalar::from(*n))),
+                val: Value::Scalar(Scalar::from(*n)),
+            }),
+            ExprKind::String(s) => Ok(Dual {
+                sym: Sym::Str(s.clone()),
+                val: Value::Str(s.clone()),
+            }),
+            ExprKind::Bool(b) => Ok(Dual {
+                sym: Sym::Bool,
+                val: Value::Bool(*b),
+            }),
+            ExprKind::Unary { expr, .. } => {
+                let d = self.eval(env, expr)?;
+                match (d.sym, d.val) {
+                    (Sym::Scalar(p), Value::Scalar(s)) => Ok(Dual {
+                        sym: Sym::Scalar(p.neg()),
+                        val: Value::Scalar(-s),
+                    }),
+                    (Sym::Point(p), Value::Point(q)) => Ok(Dual {
+                        sym: Sym::Point(p.neg()),
+                        val: Value::Point(-q),
+                    }),
+                    _ => Err(Ev::Fatal("cannot negate".into())),
+                }
+            }
+            ExprKind::Binary { op, left, right } => {
+                let l = self.eval(env, left)?;
+                let r = self.eval(env, right)?;
+                let val = apply_binary(*op, l.val.clone(), r.val.clone(), e.span)
+                    .map_err(|d| Ev::Fatal(d.message))?;
+                let sym = match (op, &l.sym, &r.sym) {
+                    (BinaryOp::Add, Sym::Scalar(a), Sym::Scalar(b)) => Sym::Scalar(a.add(b)),
+                    (BinaryOp::Add, Sym::Point(a), Sym::Point(b)) => Sym::Point(a.add(b)),
+                    (BinaryOp::Sub, Sym::Scalar(a), Sym::Scalar(b)) => Sym::Scalar(a.sub(b)),
+                    (BinaryOp::Sub, Sym::Point(a), Sym::Point(b)) => Sym::Point(a.sub(b)),
+                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => {
+                        Sym::Scalar(poly_mul_bounded(a, b).ok_or_else(|| {
+                            Ev::Fatal("symbolic expression exceeded the product budget".into())
+                        })?)
+                    }
+                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Point(b))
+                    | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => {
+                        Sym::Point(poly_mul_bounded(a, b).ok_or_else(|| {
+                            Ev::Fatal("symbolic expression exceeded the product budget".into())
+                        })?)
+                    }
+                    (BinaryOp::Eq | BinaryOp::Neq, _, _) => Sym::Bool,
+                    _ => return Err(Ev::Fatal("ill-typed expression".into())),
+                };
+                Ok(Dual { sym, val })
+            }
+            ExprKind::Call { callee, args } => self.call(env, callee, args),
+        }
+    }
+
+    fn intern(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>, val: Value) -> usize {
+        // An atom computed from a delivered value is a function of the unknown,
+        // not a constant: remember that wherever it is built, in `verify` or in
+        // a step.
+        let dependent = syms.iter().any(|s| self.sym_has_marker(s));
+        let key = (to_scalar, tag.to_string(), syms.clone());
+        let id = match self.atoms.iter().position(|a| a.key.as_ref() == Some(&key)) {
+            Some(i) => i,
+            None => {
+                self.atoms.push(Atom {
+                    label: format!("{tag}(..)"),
+                    val,
+                    deps: Some(syms),
+                    attacker: false,
+                    key: Some(key),
+                });
+                self.atoms.len() - 1
+            }
+        };
+        if dependent {
+            self.marker_deps.insert(id);
+        }
+        id
+    }
+
+    fn call(&mut self, env: &Env, callee: &Ident, args: &[Expr]) -> Result<Dual, Ev> {
+        match callee.name.as_str() {
+            "random" => match args {
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if t == "Scalar" => {
+                    let label = self.label.clone();
+                    Ok(self.fresh_scalar(label, false))
+                }
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if t == "Bytes" => {
+                    let mut b = vec![0u8; 32];
+                    self.rng.fill_bytes(&mut b);
+                    let label = self.label.clone();
+                    Ok(self.fresh_bytes(label, false, b))
+                }
+                _ => Err(Ev::Fatal("random expects Scalar or Bytes".into())),
+            },
+            "inv" => {
+                if args.len() != 1 {
+                    return Err(Ev::Fatal("inv expects exactly one argument".into()));
+                }
+                let a = self.eval(env, &args[0])?;
+                match a.val {
+                    Value::Scalar(s) if s != Scalar::ZERO => {
+                        let val = Value::Scalar(s.invert());
+                        let id = self.intern(true, "\0inv", vec![a.sym], val.clone());
+                        Ok(Dual {
+                            sym: Sym::Scalar(Poly::atom(id)),
+                            val,
+                        })
+                    }
+                    // A participant receiving zero cannot invert it: abort the
+                    // participant (Unbound) rather than aborting the whole
+                    // attack run with a fatal engine error.
+                    Value::Scalar(_) => Err(Ev::Unbound),
+                    _ => Err(Ev::Fatal("inv of non-scalar".into())),
+                }
+            }
+            name @ ("hash" | "hash_scalar") => {
+                let mut duals = Vec::new();
+                for a in args {
+                    duals.push(self.eval(env, a)?);
+                }
+                let Some((
+                    Dual {
+                        val: Value::Str(tag),
+                        ..
+                    },
+                    payload,
+                )) = duals.split_first()
+                else {
+                    return Err(Ev::Fatal("hash expects a string tag".into()));
+                };
+                let to_scalar = name == "hash_scalar";
+                let vals: Vec<Value> = payload.iter().map(|d| d.val.clone()).collect();
+                let val = hash_values(to_scalar, tag, &vals);
+                if to_scalar && self.program_oracle {
+                    return Ok(self.fresh_scalar(format!("programmed-oracle:{tag}"), true));
+                }
+                let syms: Vec<Sym> = payload.iter().map(|d| d.sym.clone()).collect();
+                let id = self.intern(to_scalar, tag, syms, val.clone());
+                let sym = if to_scalar {
+                    Sym::Scalar(Poly::atom(id))
+                } else {
+                    Sym::Bytes(id)
+                };
+                Ok(Dual { sym, val })
+            }
+            other => Err(Ev::Fatal(format!("unknown function `{other}`"))),
+        }
+    }
+
+    /// A delivered value the derivation search is free to choose.
+    pub(super) fn marker(&mut self, point: bool, slot: usize) -> (Dual, usize) {
+        let s = Scalar::random(self.rng);
+        let id = self.new_atom(format!("derived#{slot}"), Value::Scalar(s), false);
+        self.markers.insert(id);
+        let dual = if point {
+            Dual {
+                sym: Sym::Point(self.point_of_scalar(&Poly::atom(id))),
+                val: Value::Point(s * RISTRETTO_BASEPOINT_POINT),
+            }
+        } else {
+            Dual {
+                sym: Sym::Scalar(Poly::atom(id)),
+                val: Value::Scalar(s),
+            }
+        };
+        (dual, id)
+    }
+
+    fn sym_has_marker(&self, s: &Sym) -> bool {
+        match s {
+            Sym::Scalar(p) | Sym::Point(p) => p.0.keys().any(|m| {
+                m.0.iter()
+                    .any(|(a, _)| self.markers.contains(a) || self.marker_deps.contains(a))
+            }),
+            Sym::Bytes(id) => self.markers.contains(id) || self.marker_deps.contains(id),
+            _ => false,
+        }
+    }
+
+    fn intern_sym(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>) -> usize {
+        let dependent = syms.iter().any(|s| self.sym_has_marker(s));
+        let placeholder = if to_scalar {
+            Value::Scalar(Scalar::ZERO)
+        } else {
+            Value::Bytes(Vec::new())
+        };
+        let id = self.intern(to_scalar, tag, syms, placeholder);
+        if dependent {
+            self.marker_deps.insert(id);
+        }
+        id
+    }
+
+    /// Symbolic-only evaluation: the same algebra as `eval`, but it never needs
+    /// concrete values, so unknown delivered values can flow through it.
+    pub(super) fn eval_sym(&mut self, env: &Env, e: &Expr) -> Result<Sym, Ev> {
+        match &e.kind {
+            ExprKind::Ident(n) => {
+                if let Some(d) = env.get(n) {
+                    Ok(d.sym.clone())
+                } else if let Some(d) = self.generator(n) {
+                    Ok(d.sym)
+                } else {
+                    Err(Ev::Unbound)
+                }
+            }
+            ExprKind::Qualified { .. } => {
+                Err(Ev::Fatal("qualified reference in local scope".into()))
+            }
+            ExprKind::Int(n) => Ok(Sym::Scalar(Poly::constant(Scalar::from(*n)))),
+            ExprKind::String(s) => Ok(Sym::Str(s.clone())),
+            ExprKind::Bool(_) => Ok(Sym::Bool),
+            ExprKind::Unary { expr, .. } => match self.eval_sym(env, expr)? {
+                Sym::Scalar(p) => Ok(Sym::Scalar(p.neg())),
+                Sym::Point(p) => Ok(Sym::Point(p.neg())),
+                _ => Err(Ev::Fatal("cannot negate".into())),
+            },
+            ExprKind::Binary { op, left, right } => {
+                let l = self.eval_sym(env, left)?;
+                let r = self.eval_sym(env, right)?;
+                match (op, &l, &r) {
+                    (BinaryOp::Add, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(a.add(b))),
+                    (BinaryOp::Add, Sym::Point(a), Sym::Point(b)) => Ok(Sym::Point(a.add(b))),
+                    (BinaryOp::Sub, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(a.sub(b))),
+                    (BinaryOp::Sub, Sym::Point(a), Sym::Point(b)) => Ok(Sym::Point(a.sub(b))),
+                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Scalar(b)) => {
+                        Ok(Sym::Scalar(poly_mul_bounded(a, b).ok_or_else(|| {
+                            Ev::Fatal("symbolic expression exceeded the product budget".into())
+                        })?))
+                    }
+                    (BinaryOp::Mul, Sym::Scalar(a), Sym::Point(b))
+                    | (BinaryOp::Mul, Sym::Point(b), Sym::Scalar(a)) => {
+                        Ok(Sym::Point(poly_mul_bounded(a, b).ok_or_else(|| {
+                            Ev::Fatal("symbolic expression exceeded the product budget".into())
+                        })?))
+                    }
+                    (BinaryOp::Eq | BinaryOp::Neq, _, _) => Ok(Sym::Bool),
+                    _ => Err(Ev::Fatal("ill-typed expression".into())),
+                }
+            }
+            ExprKind::Call { callee, args } => self.call_sym(env, callee, args),
+        }
+    }
+
+    fn call_sym(&mut self, env: &Env, callee: &Ident, args: &[Expr]) -> Result<Sym, Ev> {
+        match callee.name.as_str() {
+            "random" => match args {
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if t == "Scalar" => {
+                    let label = self.label.clone();
+                    Ok(self.fresh_scalar(label, false).sym)
+                }
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if t == "Bytes" => {
+                    let mut b = vec![0u8; 32];
+                    self.rng.fill_bytes(&mut b);
+                    let label = self.label.clone();
+                    Ok(self.fresh_bytes(label, false, b).sym)
+                }
+                _ => Err(Ev::Fatal("random expects Scalar or Bytes".into())),
+            },
+            "inv" if args.len() != 1 => Err(Ev::Fatal("inv expects exactly one argument".into())),
+            "inv" => match self.eval_sym(env, &args[0])? {
+                Sym::Scalar(p) => {
+                    let id = self.intern_sym(true, "\0inv", vec![Sym::Scalar(p)]);
+                    Ok(Sym::Scalar(Poly::atom(id)))
+                }
+                _ => Err(Ev::Fatal("inv of a non-scalar".into())),
+            },
+            name @ ("hash" | "hash_scalar") => {
+                let Some(first) = args.first() else {
+                    return Err(Ev::Fatal("hash expects a string tag".into()));
+                };
+                let Sym::Str(tag) = self.eval_sym(env, first)? else {
+                    return Err(Ev::Fatal("hash expects a string tag".into()));
+                };
+                let mut syms = Vec::new();
+                for a in &args[1..] {
+                    syms.push(self.eval_sym(env, a)?);
+                }
+                let to_scalar = name == "hash_scalar";
+                let id = self.intern_sym(to_scalar, &tag, syms);
+                Ok(if to_scalar {
+                    Sym::Scalar(Poly::atom(id))
+                } else {
+                    Sym::Bytes(id)
+                })
+            }
+            other => Err(Ev::Fatal(format!("unknown function `{other}`"))),
+        }
+    }
+}
