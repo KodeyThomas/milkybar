@@ -84,6 +84,9 @@ pub struct WireEvent {
     pub sent: Value,
     /// What the receiver got; `None` for a dropped message.
     pub delivered: Option<Value>,
+    /// The sender had stopped, so nothing was sent: the attacker injected
+    /// `delivered` on its behalf (and `sent` repeats it).
+    pub injected: bool,
 }
 
 /// How the attacker handled a message.

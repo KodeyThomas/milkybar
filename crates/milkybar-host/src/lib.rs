@@ -16,8 +16,8 @@ use milkybar_proto::{AssertSite, Call, Channel, EntryKind, Generated};
 use milkybar_vm::{Outcome, Profile};
 
 pub use network::{
-    Delivery, Draws, FaultNetwork, HonestNetwork, Network, Record, RecordingNetwork, RngDraws,
-    ScriptedNetwork, SplitMix64, TraceDraws,
+    Delivery, Divergence, Draws, FaultNetwork, HonestNetwork, Network, Record, RecordingNetwork,
+    RngDraws, ScriptedNetwork, SplitMix64, TraceDraws, wire_bytes,
 };
 
 /// One VM call: an entry of a role (`role` is `None` for the global `verify`) in a session
@@ -38,10 +38,12 @@ impl Step {
     }
 }
 
-/// A completed run: every call in order, and each session's result.
+/// A completed run: every call in order, the state after the role-level setup, and each
+/// session's result.
 #[derive(Debug, Clone, Default)]
 pub struct Run {
     pub steps: Vec<Step>,
+    pub setup: Session,
     pub sessions: Vec<Session>,
 }
 
@@ -170,6 +172,7 @@ impl<'a> Host<'a> {
         for call in g.schedule.iter().filter(is_setup) {
             self.call(None, call, &mut rand, &mut setup, net, &mut run)?;
         }
+        run.setup = setup.clone();
         for s in 0..self.sessions {
             rand.begin(Some(s))?;
             let mut session = setup.clone();
@@ -196,11 +199,13 @@ impl<'a> Host<'a> {
             &self.g.roles[call.role],
             &self.g.roles[call.role].entries[call.entry],
         );
-        if s.aborted[call.role].is_some() {
-            return Ok(());
-        }
-        if let Some(missing) = e.inbox.iter().find(|m| s.delivered[m.message].is_none()) {
+        if s.aborted[call.role].is_none()
+            && let Some(missing) = e.inbox.iter().find(|m| s.delivered[m.message].is_none())
+        {
             s.aborted[call.role] = Some(Abort::Blocked(missing.message));
+        }
+        if s.aborted[call.role].is_some() {
+            self.inject(session, call, s, net);
             return Ok(());
         }
         let inbox: Vec<u8> = e
@@ -227,7 +232,10 @@ impl<'a> Host<'a> {
             }
         }
         match (&step.outcome, &step.rejected) {
-            (_, Some(site)) => s.aborted[call.role] = Some(Abort::Rejected(site.clone())),
+            (_, Some(site)) => {
+                s.aborted[call.role] = Some(Abort::Rejected(site.clone()));
+                self.inject(session, call, s, net);
+            }
             _ if e.kind == EntryKind::Verify => s.accepted[call.role] = true,
             (Outcome::Success { output, .. }, None) => {
                 if output.len() != role.state_len + e.outbox_len {
@@ -255,6 +263,16 @@ impl<'a> Host<'a> {
         }
         run.steps.push(step);
         Ok(())
+    }
+
+    /// A stopped role sends nothing, but the network may deliver in its name.
+    fn inject(&self, session: Option<usize>, call: &Call, s: &mut Session, net: &mut dyn Network) {
+        let Some(session) = session else { return };
+        for slot in &self.g.roles[call.role].entries[call.entry].outbox {
+            if let Channel::Wire { .. } = self.g.messages[slot.message].channel {
+                s.delivered[slot.message] = net.inject(session, slot.message);
+            }
+        }
     }
 
     /// The global `verify` block over the final states of the roles it reads, if none aborted.
