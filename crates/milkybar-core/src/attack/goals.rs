@@ -7,6 +7,14 @@ use super::report::{attack_trace, trace_of};
 use super::sim::RunData;
 use super::{AttackClaim, Verdict};
 
+/// An agreement goal: `verifier` accepts with `peer` on `vars`.
+pub(super) struct Agreement<'a> {
+    pub(super) verifier: &'a str,
+    pub(super) peer: &'a str,
+    pub(super) vars: &'a [String],
+    pub(super) injective: bool,
+}
+
 fn max_matching(adj: &[Vec<usize>], sess: usize) -> usize {
     fn aug(
         a: usize,

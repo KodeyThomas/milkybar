@@ -134,8 +134,8 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 | `examples/corpus/dh_mac_hash.mb` | secrecy Bob.K_b | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | secrecy Alice.S_a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | secrecy Bob.S_b | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/dh_mac_hash.mb` | agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b} | UNKNOWN | HOLDS | HOLDS | faithful | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
-| `examples/corpus/dh_mac_hash.mb` | agreement Bob accepts with Alice on {EA, EB, tag_a} | UNKNOWN | HOLDS | HOLDS | faithful | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
+| `examples/corpus/dh_mac_hash.mb` | agreement Alice accepts with Bob on {EA, EB, tag_a, tag_b} | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
+| `examples/corpus/dh_mac_hash.mb` | agreement Bob accepts with Alice on {EA, EB, tag_a} | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_static_key.mb` | secrecy Alice.a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_static_key.mb` | secrecy Bob.b | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_static_key.mb` | secrecy Alice.shared_a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |

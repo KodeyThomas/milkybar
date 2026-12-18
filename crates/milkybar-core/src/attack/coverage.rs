@@ -8,7 +8,7 @@ use crate::ast::{BindingKind, Expr, ExprKind, GoalKind, LocalStmt, Protocol, Ste
 
 /// The hash label and payload arguments of a `hash` or `hash_scalar` call whose
 /// first argument is a string literal.
-fn hash_call_parts(e: &Expr) -> Option<(&str, &[Expr])> {
+pub(super) fn hash_call_parts(e: &Expr) -> Option<(&str, &[Expr])> {
     let ExprKind::Call { callee, args } = &e.kind else {
         return None;
     };
