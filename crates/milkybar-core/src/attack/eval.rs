@@ -1,3 +1,5 @@
+//! Dual (symbolic + concrete) expression evaluation.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
@@ -12,21 +14,14 @@ use crate::runtime::{Value, apply_binary, hash_values};
 pub(super) struct Ctx<'a, R: RngCore + CryptoRng> {
     pub(super) rng: &'a mut R,
     pub(super) atoms: Vec<Atom>,
-    /// Declared generators, each a distinct symbolic atom holding its concrete
-    /// point. Aliasing them to one basepoint would silently turn `G - H` into the
-    /// identity and make distinct generators indistinguishable.
+    /// One distinct atom per declared generator, so `G - H` never collapses.
     pub(super) generators: BTreeMap<String, usize>,
-    /// The first declared generator: the canonical base for an attacker-chosen or
-    /// unconstrained point, exactly as concrete `z * G` uses the basepoint.
     pub(super) gen0: Option<usize>,
     pub(super) label: String,
     pub(super) program_oracle: bool,
-    /// Atoms standing for a delivered value the derivation search is solving
-    /// for. They mark the unknowns in the verifier's acceptance condition.
+    /// Unknowns standing for delivered values in a marker run.
     pub(super) markers: BTreeSet<usize>,
-    /// Opaque atoms (hashes, inverses) whose inputs involve a marker. An
-    /// acceptance condition that mixes these with markers is not linear in the
-    /// attacker's choices, so the search refuses to treat it as solvable.
+    /// Opaque atoms (hash, `inv`) whose inputs involve a marker: nonlinear in the unknowns.
     pub(super) marker_deps: BTreeSet<usize>,
 }
 
@@ -67,9 +62,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         })
     }
 
-    /// Turn a scalar polynomial into the point it denotes relative to the first
-    /// declared generator: `z * G0`. Attacker-chosen and unconstrained points are
-    /// `z * G` concretely, so their symbolic form is `z` times the basepoint.
+    /// `p * G0`, the symbolic form of a concrete `z * G`.
     pub(super) fn point_of_scalar(&self, p: &Poly) -> Poly {
         match self.gen0 {
             Some(g) => p.mul(&Poly::atom(g)),
@@ -77,9 +70,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         }
     }
 
-    /// The generator a point value is expressed over: the only generator atom in
-    /// its monomials, or the basepoint when it mixes generators or is the identity.
-    /// Returns the atom id and its concrete point.
+    /// The single generator `p` is expressed over, else `gen0`.
     pub(super) fn offset_generator(&self, p: &Poly) -> (usize, RistrettoPoint) {
         let mut seen: Option<usize> = None;
         let mut mixed = false;
@@ -179,9 +170,6 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     }
 
     fn intern(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>, val: Value) -> usize {
-        // An atom computed from a delivered value is a function of the unknown,
-        // not a constant: remember that wherever it is built, in `verify` or in
-        // a step.
         let dependent = syms.iter().any(|s| self.sym_has_marker(s));
         let key = (to_scalar, tag.to_string(), syms.clone());
         let id = match self.atoms.iter().position(|a| a.key.as_ref() == Some(&key)) {
@@ -242,9 +230,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                             val,
                         })
                     }
-                    // A participant receiving zero cannot invert it: abort the
-                    // participant (Unbound) rather than aborting the whole
-                    // attack run with a fatal engine error.
+                    // The recipient aborts; this is not an engine error.
                     Value::Scalar(_) => Err(Ev::Unbound),
                     _ => Err(Ev::Fatal("inv of non-scalar".into())),
                 }
@@ -283,7 +269,6 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         }
     }
 
-    /// A delivered value the derivation search is free to choose.
     pub(super) fn marker(&mut self, point: bool, slot: usize) -> (Dual, usize) {
         let s = Scalar::random(self.rng);
         let id = self.new_atom(format!("derived#{slot}"), Value::Scalar(s), false);
@@ -314,21 +299,15 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
     }
 
     fn intern_sym(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym>) -> usize {
-        let dependent = syms.iter().any(|s| self.sym_has_marker(s));
         let placeholder = if to_scalar {
             Value::Scalar(Scalar::ZERO)
         } else {
             Value::Bytes(Vec::new())
         };
-        let id = self.intern(to_scalar, tag, syms, placeholder);
-        if dependent {
-            self.marker_deps.insert(id);
-        }
-        id
+        self.intern(to_scalar, tag, syms, placeholder)
     }
 
-    /// Symbolic-only evaluation: the same algebra as `eval`, but it never needs
-    /// concrete values, so unknown delivered values can flow through it.
+    /// Symbolic-only `eval`, so marker values can flow through it.
     pub(super) fn eval_sym(&mut self, env: &Env, e: &Expr) -> Result<Sym, Ev> {
         match &e.kind {
             ExprKind::Ident(n) => {

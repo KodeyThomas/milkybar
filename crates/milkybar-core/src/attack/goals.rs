@@ -1,3 +1,5 @@
+//! Secrecy and agreement checks on one run, and closure-completeness gaps.
+
 use rand_core::{CryptoRng, RngCore};
 
 use super::Verdict;
@@ -36,12 +38,34 @@ fn max_matching(adj: &[Vec<usize>], sess: usize) -> usize {
     matched
 }
 
-/// Does accepting session `target` itself violate agreement? For non-injective
-/// agreement it must have no matching peer session. For injective agreement it
-/// must either have no match or be part of an injectivity conflict: the
-/// maximum matching over all matchable accepting sessions is smaller than the
-/// number of matchable accepting sessions, and removing `target` leaves that
-/// maximum matching size unchanged (so `target` participates in the conflict).
+/// Accepting verifier sessions and, for each, the peer sessions agreeing on `vars`.
+fn agreement_graph<R: RngCore + CryptoRng>(
+    run: &RunData<'_, R>,
+    verifier: &str,
+    peer: &str,
+    vars: &[String],
+) -> (Vec<usize>, Vec<Vec<usize>>) {
+    let sess = run.envs.len();
+    let accepting: Vec<usize> = (0..sess)
+        .filter(|s| run.accepted[*s].contains(verifier))
+        .collect();
+    let matches = |v: usize, p: usize| {
+        vars.iter().all(
+            |n| match (run.envs[v][verifier].get(n), run.envs[p][peer].get(n)) {
+                (Some(a), Some(b)) => a.val == b.val,
+                _ => false,
+            },
+        )
+    };
+    let adj = accepting
+        .iter()
+        .map(|v| (0..sess).filter(|p| matches(*v, *p)).collect())
+        .collect();
+    (accepting, adj)
+}
+
+/// Whether accepting session `target` itself violates agreement: it has no matching peer, or
+/// (injective) removing it leaves the maximum matching of matchable sessions unchanged.
 pub(super) fn agreement_violated_target<R: RngCore + CryptoRng>(
     run: &RunData<'_, R>,
     verifier: &str,
@@ -54,21 +78,7 @@ pub(super) fn agreement_violated_target<R: RngCore + CryptoRng>(
     if target >= sess || !run.accepted[target].contains(verifier) {
         return false;
     }
-    let accepting: Vec<usize> = (0..sess)
-        .filter(|s| run.accepted[*s].contains(verifier))
-        .collect();
-    let matches = |v: usize, p: usize| -> bool {
-        vars.iter().all(
-            |n| match (run.envs[v][verifier].get(n), run.envs[p][peer].get(n)) {
-                (Some(a), Some(b)) => a.val == b.val,
-                _ => false,
-            },
-        )
-    };
-    let adj: Vec<Vec<usize>> = accepting
-        .iter()
-        .map(|v| (0..sess).filter(|p| matches(*v, *p)).collect())
-        .collect();
+    let (accepting, adj) = agreement_graph(run, verifier, peer, vars);
     let Some(pos) = accepting.iter().position(|v| *v == target) else {
         return false;
     };
@@ -78,9 +88,7 @@ pub(super) fn agreement_violated_target<R: RngCore + CryptoRng>(
     if adj[pos].is_empty() {
         return true;
     }
-    // Sessions with no matching peer are violated on their own; do not let
-    // them taint a repaired target session. Check injectivity among the
-    // matchable accepting sessions only.
+    // Unmatched sessions fail on their own; check injectivity among the matchable ones.
     let matchable: Vec<usize> = (0..adj.len()).filter(|i| !adj[*i].is_empty()).collect();
     let Some(mpos) = matchable.iter().position(|i| *i == pos) else {
         return false;
@@ -96,8 +104,6 @@ pub(super) fn agreement_violated_target<R: RngCore + CryptoRng>(
         .filter(|(i, _)| *i != mpos)
         .map(|(_, a)| a.clone())
         .collect();
-    // Target is part of the injectivity conflict exactly when removing it
-    // does not reduce the maximum matching size.
     max_matching(&remaining, sess) == full_max
 }
 
@@ -120,15 +126,8 @@ pub(super) fn targets<R: RngCore + CryptoRng>(
     out
 }
 
-/// Ask whether the affine closure can be trusted for this target. `HOLDS` is a
-/// claim that the attacker's span is complete, and the span is only complete for
-/// affine rows (`design/false-holds-root-causes.md` §3.1). Two shapes fall outside
-/// it, and both are reported rather than guessed at:
-///
-/// * the target is a product of three or more unknown factors, which one round of
-///   pairwise products cannot reach (`prod3_leak`);
-/// * a row is a product of the target and another row, so the attacker would
-///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
+/// Why the affine closure may be incomplete for `target`: degree >= 3 target, a non-affine
+/// row, or a row equal to the target times another row (needs a quotient).
 fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
     let t = know.reduce(target);
     let degree =
@@ -141,9 +140,6 @@ fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
             "the target is degree {degree} in attacker-unknown values, and the closure forms only one round of pairwise products"
         ));
     }
-    // §3.1's row condition: every observed scalar row must reduce to degree <= 1.
-    // A product row that is not the target-times-a-row shape still leaves the span
-    // unable to reach products the attacker can actually form.
     for (name, row, _) in &know.scalars {
         let row = know.reduce(row);
         let row_degree = row
@@ -189,16 +185,8 @@ fn fragment_gap(know: &Know, target: &Poly) -> Option<String> {
     None
 }
 
-/// Ask whether an `inv` atom leaves the closure possibly incomplete for this
-/// target. The closure treats `inv(p)` as an opaque value and, once that value is
-/// derivable, inverts it to learn `p`. Every other algebraic relation between
-/// `inv(p)` and `p` (`p * inv(p) = 1`, or `inv(p) + r` next to `p + r`, which
-/// gives a quadratic in `p`) is invisible to the span. So when an `inv` atom
-/// whose value the attacker has not derived still occurs in an observed scalar
-/// or point row, or in the target itself, the span is not shown complete and a
-/// failed derivation is not evidence of secrecy. An `inv` atom the attacker has
-/// derived is folded into the coefficients by `reduce` and does not count, and a
-/// protocol without `inv` never reaches this gate.
+/// Why an underived `inv` atom in the target or an observed row leaves the closure incomplete:
+/// the span does not model relations such as `p * inv(p) = 1`.
 fn inv_gap(know: &Know, target: &Sym) -> Option<String> {
     let unknown_inv = |p: &Poly| {
         know.reduce(p).0.keys().any(|m| {
@@ -228,8 +216,7 @@ fn inv_gap(know: &Know, target: &Sym) -> Option<String> {
     None
 }
 
-/// `p / atom` when the atom divides every term with exponent one, which is what a
-/// product row such as `r2 = a*(b + c)` looks like after expansion.
+/// `p / atom` when the atom divides every term with exponent one.
 fn divide_by_atom(p: &Poly, atom: usize) -> Option<Poly> {
     let mut out = Poly::default();
     for (m, c) in &p.0 {
@@ -319,42 +306,9 @@ pub(super) fn check_agreement<R: RngCore + CryptoRng>(
     injective: bool,
 ) -> Option<Verdict> {
     let sess = run.envs.len();
-    let accepting: Vec<usize> = (0..sess)
-        .filter(|s| run.accepted[*s].contains(verifier))
-        .collect();
-    let matches = |v: usize, p: usize| -> bool {
-        vars.iter().all(
-            |n| match (run.envs[v][verifier].get(n), run.envs[p][peer].get(n)) {
-                (Some(a), Some(b)) => a.val == b.val,
-                _ => false,
-            },
-        )
-    };
-    let adj: Vec<Vec<usize>> = accepting
-        .iter()
-        .map(|v| (0..sess).filter(|p| matches(*v, *p)).collect())
-        .collect();
+    let (accepting, adj) = agreement_graph(run, verifier, peer, vars);
     let ok = if injective {
-        let mut owner_of: Vec<Option<usize>> = vec![None; sess];
-        fn aug(
-            a: usize,
-            adj: &[Vec<usize>],
-            seen: &mut Vec<bool>,
-            owner_of: &mut Vec<Option<usize>>,
-        ) -> bool {
-            for &p in &adj[a] {
-                if seen[p] {
-                    continue;
-                }
-                seen[p] = true;
-                if owner_of[p].is_none() || aug(owner_of[p].unwrap(), adj, seen, owner_of) {
-                    owner_of[p] = Some(a);
-                    return true;
-                }
-            }
-            false
-        }
-        (0..accepting.len()).all(|a| aug(a, &adj, &mut vec![false; sess], &mut owner_of))
+        max_matching(&adj, sess) == accepting.len()
     } else {
         adj.iter().all(|a| !a.is_empty())
     };

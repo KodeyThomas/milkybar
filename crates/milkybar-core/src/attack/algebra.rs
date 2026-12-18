@@ -1,3 +1,5 @@
+//! Symbolic values: polynomials over random atoms; hashes and `inv` are opaque atoms.
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use curve25519_dalek::scalar::Scalar;
@@ -115,10 +117,7 @@ pub(super) enum Ev {
 
 pub(super) type Env = HashMap<String, Dual>;
 
-/// Strip the anchor generator from a polynomial, turning a point into the scalar
-/// polynomial that names it relative to that generator. Returns `None` when the
-/// polynomial is not uniformly one generator deep (an identity point or a value
-/// mixing generators), where the linear attacker model does not apply.
+/// A point polynomial as a scalar relative to `gen0`; `None` unless every term carries `gen0` exactly once.
 pub(super) fn strip_gen0(p: &Poly, gen0: Option<usize>) -> Option<Poly> {
     let Some(g) = gen0 else {
         return Some(p.clone());
@@ -169,9 +168,7 @@ pub(super) fn poly_mul_bounded(a: &Poly, b: &Poly) -> Option<Poly> {
     (r.0.len() <= MAX_SUBST_TERMS).then_some(r)
 }
 
-/// Replace the given atoms by polynomials, expanding monomials. Substitutions are
-/// applied in delivery order, so one pass is enough. Returns `None` if the
-/// expansion exceeds the term budget.
+/// Substitute atoms by polynomials; `None` past the term budget.
 pub(super) fn subst_poly(p: &Poly, map: &HashMap<usize, Poly>) -> Option<Poly> {
     if map.is_empty() {
         return Some(p.clone());
@@ -211,8 +208,7 @@ pub(super) fn marker_linear_poly(p: &Poly, markers: &BTreeSet<usize>) -> bool {
     true
 }
 
-/// Every atom the given polynomials depend on, including atoms reached through
-/// the inputs of hashes and inverses.
+/// Every atom the roots depend on, through hash and `inv` inputs.
 pub(super) fn atom_closure(atoms: &[Atom], roots: Vec<usize>) -> BTreeSet<usize> {
     let mut seen: BTreeSet<usize> = BTreeSet::new();
     let mut todo = roots;

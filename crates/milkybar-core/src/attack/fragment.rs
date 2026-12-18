@@ -1,9 +1,10 @@
+//! The syntactic fragment in which the derivation search applies.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::sim::derived_terms_allowed;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 
-/// Whitelist pass for expression constructs, independent of degree.
 fn check_construct(e: &Expr) -> Result<(), String> {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Ident(_) => Ok(()),
@@ -37,9 +38,7 @@ fn check_construct(e: &Expr) -> Result<(), String> {
     }
 }
 
-/// Conservative syntactic degree: identifiers unknown to the map count as
-/// degree 1, generators and literals as 0. Anything unsupported is clamped to 3
-/// so it is caught by the whitelist check, not by this pass.
+/// Conservative degree; unsupported constructs clamp to 3 and are rejected by `check_construct`.
 fn expr_degree_raw(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u32>) -> u32 {
     match &e.kind {
         ExprKind::Int(_) => 0,
@@ -140,20 +139,9 @@ fn check_expr(
     }
 }
 
-/// Default-deny syntactic whitelist for the derivation search.
-///
-/// The search is only allowed to run when the entire protocol lies in this
-/// fragment:
-///   * one declared group (multiple generators are refused: the symbolic model
-///     has a single basepoint and cannot distinguish them);
-///   * a single verifier role, no global `verify`, every verify assert an
-///     equality `l == r`;
-///   * every expression in roles, steps and verify is built from `+ - *`,
-///     constants, variables, `G` and `random(Scalar)`, with polynomial degree at
-///     most 2; no `hash`, `hash_scalar`, `inv`, `Str`, `Bool`, `Bytes`, or
-///     comparison anywhere;
-///   * no step-level assert, no step-level `public` binding;
-///   * no `passive`, `corrupt` or `leak` in the threat model.
+/// Default-deny whitelist for the derivation search: one generator, one verifier with only
+/// equality asserts, degree <= 2 `+ - *` over variables, constants and `random(Scalar)`,
+/// no step asserts or step publics, and no passive/corrupt/leak threat model.
 pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String> {
     if let Some(t) = &proto.threat {
         if t.passive {
@@ -210,9 +198,7 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
         }
     }
 
-    // Generator names are resolved by identity: a binding named like a group
-    // generator would shadow it during concrete evaluation but not in the
-    // syntactic degree pass, so the whole protocol is out of fragment.
+    // A binding named like a generator shadows it concretely but not in the degree pass.
     for r in &proto.roles {
         for it in &r.items {
             if let RoleItem::Binding(b) = it
@@ -248,8 +234,7 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
         ));
     }
 
-    // Constructs first, so the reason names the offending construct rather
-    // than a knock-on degree effect.
+    // Constructs first, so the reason names the construct rather than a degree effect.
     for v in &proto.verifies {
         for a in &v.asserts {
             if let ExprKind::Binary {
@@ -283,10 +268,7 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
         }
     }
 
-    // Propagate a conservative degree for every bound variable across roles and
-    // steps (globally, and taking the maximum when a name is reused), so that
-    // chains of squarings like a2 = a1 * a1 cannot hide unbounded degree behind
-    // an identifier.
+    // Propagate degrees globally so chains like `a2 = a1 * a1` cannot hide behind names.
     let mut bindings: Vec<(String, &Expr)> = Vec::new();
     for r in &proto.roles {
         for it in &r.items {

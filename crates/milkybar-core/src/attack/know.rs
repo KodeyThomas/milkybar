@@ -1,3 +1,5 @@
+//! Attacker knowledge: the closure of observed values under linear combination and products.
+
 use std::collections::BTreeSet;
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
@@ -30,30 +32,21 @@ pub(super) struct Know<'a> {
     pub(super) pt_vals: std::cell::OnceCell<Vec<RistrettoPoint>>,
     pt_names: std::cell::OnceCell<Vec<String>>,
     pt_inputs: PtInputs,
-    /// First declared generator atom, the base for `z * G` point rows.
     gen0: Option<usize>,
-    /// Every declared generator atom. Each one has its own concrete point, so the
-    /// point span must carry a row per generator: otherwise `X + H` looks
-    /// underivable even though the attacker knows both `X` and `H`.
+    /// Each generator gets its own point row, or `X + H` would look underivable.
     generators: Vec<usize>,
     pub(super) sc_vals: Vec<Scalar>,
     pub(super) names: Vec<String>,
-    /// The pairwise-product closure was cut by a budget, so `derivable` can
-    /// answer "no" for a target that really is derivable.
+    /// A budget cut the closure, so "not derivable" is not trustworthy.
     truncated: bool,
-    /// Point-span construction hit its row/term budget.
     pub(super) pt_truncated: std::cell::Cell<bool>,
     budget: WorkBudget,
-    /// `inv` atoms whose argument has already been added as a scalar row because
-    /// the atom's value became derivable (`p = 1 / inv(p)`).
+    /// `inv` atoms whose argument was already added as a scalar row.
     inverted: BTreeSet<usize>,
 }
 
-/// Name prefix of a scalar row recovered by inverting a derivable `inv` value,
-/// so an explanation that uses one can say an inversion step was taken.
 const INVERSION_ROW: &str = "1/inv(..)";
 
-/// The explanation suffix for a derivation that used an inversion row.
 fn inversion_note(terms: &[String]) -> &'static str {
     if terms.iter().any(|t| t.contains(INVERSION_ROW)) {
         ", where `1/inv(..)` is an inversion step: the attacker derives the value of an inv(p) from its observations and inverts it to recover p"
@@ -62,13 +55,11 @@ fn inversion_note(terms: &[String]) -> &'static str {
     }
 }
 
-/// Whether an atom is an interned `inv(p)` result.
 pub(super) fn is_inv_atom(a: &Atom) -> bool {
     matches!(&a.key, Some((true, tag, _)) if tag == "\0inv")
 }
 
-/// Form the products `b_i * b_j` of the scalar basis until they get too
-/// expensive. Returns true when the closure was cut short.
+/// Append the products `b_i * b_j`; true when a bound cut the closure.
 pub(super) fn push_products(
     sc: &mut Vec<(String, Poly, Scalar)>,
     singles: usize,
@@ -165,8 +156,7 @@ impl<'a> Know<'a> {
             let mut rest = Vec::new();
             for (a, e) in &m.0 {
                 if self.known.contains(a) {
-                    // Only a scalar can be folded into the coefficient; a known
-                    // atom of another type (a generator, say) stays a factor.
+                    // A known non-scalar atom (a generator) stays a factor.
                     let Value::Scalar(v) = self.atoms[*a].val else {
                         rest.push((*a, *e));
                         continue;
@@ -240,9 +230,6 @@ impl<'a> Know<'a> {
                 return Space::build_bounded(&[], self.pt_inputs.3, self.budget.clone()).0;
             }
             let (sc, singles, reduced_pts, track) = &self.pt_inputs;
-            // The first declared generator is the anchor row; every scalar row
-            // becomes `p * G0`. For a single-generator protocol this is the same
-            // span as before, shifted by the basepoint monomial.
             let gen0_poly = match self.gen0 {
                 Some(g) => Poly::atom(g),
                 None => Poly::constant(Scalar::ONE),
@@ -406,13 +393,7 @@ impl<'a> Know<'a> {
         }
     }
 
-    /// The inversion deduction: once the value of an `inv(p)` atom is derivable,
-    /// the attacker can invert it, so `p` itself becomes a known scalar row whose
-    /// concrete value is the inverse of the atom's concrete value. Returns true
-    /// when a row was added. `inv(0)` never produces an atom (the participant
-    /// aborts), and an atom with a zero or non-scalar value (a symbolic-only
-    /// placeholder) is skipped rather than inverted. Each row is charged to the
-    /// goal's work budget; a refused charge marks the closure truncated.
+    /// Once `inv(p)` is derivable, add `p` as a scalar row. True when a row was added.
     fn invert_known_inv_atoms(&mut self) -> bool {
         let mut added = false;
         for (i, atom) in self.atoms.iter().enumerate() {
@@ -439,8 +420,6 @@ impl<'a> Know<'a> {
             if self.scalars.iter().any(|x| &x.1 == arg) {
                 continue;
             }
-            // Name the row after an observation the inverted value came from, so
-            // the printed derivation points at something on the wire.
             let source = self
                 .scalars
                 .iter()

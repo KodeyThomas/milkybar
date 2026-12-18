@@ -1,3 +1,5 @@
+//! Multi-session runs where each delivery follows a per-slot attacker option.
+
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
@@ -53,12 +55,9 @@ pub(super) struct RunData<'a, R: RngCore + CryptoRng> {
     pub(super) ctx: Ctx<'a, R>,
     pub(super) longterm: BTreeMap<String, Env>,
     pub(super) envs: Vec<BTreeMap<String, Env>>,
-    /// Role-level bindings whose final declaration is `public` (by identity:
-    /// role, variable). A later `secret`/`let` binding with the same name
-    /// removes the earlier public declaration.
+    /// Role-level names whose last declaration is `public`.
     pub(super) role_publics: BTreeMap<String, BTreeSet<String>>,
-    /// Public bindings visible in each session's environment, tracking
-    /// shadowing by step-level bindings and later deliveries.
+    /// Per session: public names still visible after shadowing and deliveries.
     pub(super) session_publics: Vec<BTreeMap<String, BTreeSet<String>>>,
     pub(super) wires: Vec<Wire>,
     pub(super) accepted: Vec<BTreeSet<String>>,
@@ -95,39 +94,28 @@ pub(super) fn options_for(session: usize, passive: bool) -> Vec<Opt> {
     o
 }
 
-/// Requests that every delivery in one session be replaced by an unknown, so the
-/// verifier's acceptance condition can be solved for the delivered values.
+/// Replace every delivery in `session` by an unknown and read `role`'s verify asserts.
 pub(super) struct MarkerPlan {
     pub(super) session: usize,
-    /// Whose `verify` block is the acceptance condition (asserts are collected
-    /// for this role only).
     pub(super) role: String,
 }
 
-/// One delivered value the marker run left as an unknown.
 #[derive(Clone, Debug)]
 pub(super) struct MarkedSlot {
-    /// Global slot index (`session * slots_per_session + slot`).
+    /// `session * slots_per_session + slot`.
     pub(super) slot: usize,
     pub(super) is_point: bool,
     pub(super) var: String,
-    /// Atom standing for the unknown in the assert polynomials.
     pub(super) marker: usize,
-    /// The value the sender put on the wire, as a polynomial.
     pub(super) sent: Poly,
 }
 
-/// What a marker run leaves behind.
 pub(super) struct SolveTrace {
-    /// Marked deliveries in delivery order.
     pub(super) slots: Vec<MarkedSlot>,
-    /// The verifier's acceptance condition, as polynomials.
     pub(super) asserts: Vec<Poly>,
     pub(super) algebraic: bool,
-    /// The session's roles assert inside a step, so acceptance is not only
-    /// `verify { .. }`.
+    /// A role asserts inside a step, so acceptance is not only `verify`.
     pub(super) step_asserts: bool,
-    /// Atoms carrying `Bytes` deliveries, which the search cannot rewrite.
     pub(super) bytes_atoms: Vec<usize>,
 }
 
@@ -220,9 +208,7 @@ fn placeholder_for_type<R: RngCore + CryptoRng>(
     }
 }
 
-/// A type-only template for a delivery whose nominal sender aborted before
-/// producing the value. The attacker can still choose a value of the wire's
-/// type; never use another role's private state as that value.
+/// Wire-typed placeholder for a delivery whose sender aborted; never another role's private value.
 #[allow(clippy::too_many_arguments)]
 fn aborted_sender_template<R: RngCore + CryptoRng>(
     ctx: &mut Ctx<'_, R>,
@@ -244,8 +230,7 @@ fn aborted_sender_template<R: RngCore + CryptoRng>(
         return Some(placeholder_for_type(ctx, &label, t));
     }
     let gens: BTreeSet<String> = ctx.generators.keys().cloned().collect();
-    // Prefer the current step's binding before the send; an earlier value of
-    // the same name in `env` may have a different (stale) type.
+    // The current step's binding wins over a possibly stale `env` value.
     for st in &proto.steps {
         if st.name.name != step {
             continue;
@@ -305,8 +290,7 @@ fn aborted_sender_template<R: RngCore + CryptoRng>(
     None
 }
 
-/// Derived attacker terms (symbolic derivations and constant deliveries) are
-/// only sound when the symbolic model can distinguish every declared generator.
+/// Derived deliveries need the symbolic model to tell every generator apart.
 pub(super) fn derived_terms_allowed(proto: &Protocol) -> bool {
     proto.groups.len() <= 1
 }
@@ -320,8 +304,6 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
     markers: Option<&MarkerPlan>,
 ) -> Result<RunData<'a, R>, String> {
     let mut atoms_seed: Vec<Atom> = Vec::new();
-    // One atom per declared generator, each holding its concrete point. The
-    // first declared group is the Ristretto255 basepoint, matching `run`.
     let mut generator_atoms: BTreeMap<String, usize> = BTreeMap::new();
     let mut gen0 = None;
     for (index, g) in proto.groups.iter().enumerate() {
@@ -609,8 +591,6 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                                     bytes_atoms.push(*id);
                                 }
                                 match &opt {
-                                    // A derived delivery that cannot be rebuilt is a
-                                    // defect, never a quiet fall back to honest.
                                     Opt::Derived(d) => {
                                         let g0 = ctx.gen0;
                                         resolve_deriv(d, &sent, k, &wires, &longterm, g0)
@@ -795,9 +775,6 @@ fn apply_opt<R: RngCore + CryptoRng>(
                 val: Value::Scalar(s + Scalar::ONE),
             },
             (Sym::Point(p), Value::Point(q)) => {
-                // Add the generator the value is expressed over, so `R + H` stays
-                // the matching offset for an `H`-commitment. A value mixing
-                // generators falls back to the basepoint, as before.
                 let (g, at) = ctx.offset_generator(p);
                 Dual {
                     sym: Sym::Point(p.add(&Poly::atom(g))),
@@ -827,8 +804,6 @@ fn apply_opt<R: RngCore + CryptoRng>(
             Value::Bytes(_) => ctx.fresh_bytes(label, true, Vec::new()),
             _ => honest.clone(),
         },
-        // Derivations are rebuilt by `resolve_deriv` in `simulate`; reaching
-        // here would mean a silent fallback to the honest value.
         Opt::Derived(_) => unreachable!("derived deliveries are resolved in simulate"),
     }
 }

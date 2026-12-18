@@ -1,3 +1,5 @@
+//! Row echelon spans over the scalar field.
+
 use std::collections::HashMap;
 
 use curve25519_dalek::scalar::Scalar;
@@ -92,8 +94,7 @@ impl Echelon {
                 self.rows.push((p, v, combo));
                 None
             }
-            // The vector is a linear combination of the earlier ones: its
-            // tracked coefficients are a null-space certificate.
+            // Dependent: the tracked coefficients are a null-space certificate.
             None if self.track => Some(combo),
             None => None,
         }
