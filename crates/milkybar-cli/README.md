@@ -3,6 +3,15 @@
 The `milkybar` binary. `milkybar` with no arguments prints the usage of every
 subcommand.
 
+## Seeds
+
+`attack` and `run` draw every honest `random(...)` value from a SHA-256
+counter-mode DRBG (`Sha256CtrDrbg` in `milkybar-record`). `--seed HEX` (`0x`
+plus 64 lowercase hex digits, the same format as `milkybar-record --seed`)
+fixes it, so two runs with one seed print the same output. Without `--seed`
+the seed comes from the OS. Either way it is printed to stderr as
+`seed: 0x...`, so any run can be repeated.
+
 ## `milkybar attack` exit codes
 
 | Code | Meaning |
