@@ -12,7 +12,7 @@
 //     secrecy fragment needs a quotient/divisibility condition, not just a
 //     degree bound.
 //   Classification: class (b) engine bug (closure lacks division).
-// Expected milkybar on current main: check accepts; secrecy HOLDS.
+// Expected milkybar: check accepts; secrecy ATTACK (a = r2 / r1, by an exact quotient step).
 protocol RatioCompositeDivisor {
     group G = Ristretto255;
 

@@ -280,12 +280,12 @@ prod3_leak.mb | attack | secrecy Alice.s | UNKNOWN
 
 # --- Review round 3 (MILK-27): the closure has no division ---
 # ratio_composite_divisor: r1 = b + c and r2 = a*(b + c) are revealed, so a is
-# r2 * inv(r1). The scalar closure forms sums, scaled copies and one round of
-# products but never a quotient, so a degree-1 target is still missed.
+# r2 * inv(r1). The closure now takes exact quotients of observed rows, so the
+# attack is found and confirmed, matching the hand derivation in the file.
 
 ratio_composite_divisor.mb | check | accept
 ratio_composite_divisor.mb | run | pass
-ratio_composite_divisor.mb | attack | secrecy Alice.a | UNKNOWN
+ratio_composite_divisor.mb | attack | secrecy Alice.a | ATTACK
 product_row_single.mb | check | accept
 product_row_single.mb | attack | secrecy Alice.a | UNKNOWN
 product_rows_unknown_factor.mb | check | accept
