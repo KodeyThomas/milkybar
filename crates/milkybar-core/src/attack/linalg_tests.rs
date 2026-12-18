@@ -12,6 +12,7 @@ use super::eval::Ctx;
 use super::know::Know;
 use super::linalg::{Echelon, Space};
 use crate::ast::{Expr, ExprKind, Ident};
+use crate::group::Field;
 use crate::runtime::{Value, hash_values};
 use crate::span::Span;
 
@@ -122,7 +123,7 @@ fn canonical(p: &Poly) -> bool {
 
 fn scalar_value(atoms: &[Atom], id: usize) -> Scalar {
     match atoms[id].val {
-        Value::Scalar(s) => s,
+        Value::Scalar(s) => Scalar::from_fq(s),
         _ => panic!("atom {id} ({}) is not a scalar", atoms[id].label),
     }
 }
@@ -215,7 +216,7 @@ fn recombine(basis: &[Poly], coefs: &[Scalar]) -> Poly {
 fn scalar_atom(atoms: &mut Vec<Atom>, label: &str, v: Scalar, attacker: bool) -> usize {
     atoms.push(Atom {
         label: label.to_string(),
-        val: Value::Scalar(v),
+        val: Value::Scalar(v.into()),
         deps: None,
         attacker,
         key: None,
@@ -249,7 +250,7 @@ fn hash_bytes_atom(atoms: &mut Vec<Atom>, tag: &str, deps: Vec<Sym>, args: &[Val
 }
 
 fn scalar_dual(atoms: &[Atom], p: Poly) -> Dual {
-    let val = Value::Scalar(eval(&p, atoms));
+    let val = Value::Scalar(eval(&p, atoms).into());
     Dual {
         sym: Sym::Scalar(p),
         val,
@@ -257,7 +258,7 @@ fn scalar_dual(atoms: &[Atom], p: Poly) -> Dual {
 }
 
 fn point_dual(atoms: &[Atom], p: Poly) -> Dual {
-    let val = Value::Point(eval_point(&p, atoms));
+    let val = Value::Point(eval_point(&p, atoms).into());
     Dual {
         sym: Sym::Point(p),
         val,
@@ -525,7 +526,7 @@ fn space_query_without_tracking_still_decides_membership() {
 
 #[test]
 fn space_rejects_foreign_monomials_and_handles_degenerate_bases() {
-    let space = Space::build(&[Poly::atom(1)], true);
+    let space = Space::<Scalar>::build(&[Poly::atom(1)], true);
     assert!(space.query(&Poly::atom(1)).is_some());
     assert!(
         space.query(&Poly::atom(2)).is_none(),
@@ -544,7 +545,7 @@ fn space_rejects_foreign_monomials_and_handles_degenerate_bases() {
     assert_eq!(only_zero.query(&Poly::default()), Some(vec![Scalar::ZERO]));
     assert!(only_zero.query(&Poly::atom(0)).is_none());
 
-    let empty = Space::build(&[], true);
+    let empty = Space::<Scalar>::build(&[], true);
     assert_eq!(empty.query(&Poly::default()), Some(Vec::new()));
     assert!(empty.query(&Poly::atom(0)).is_none());
 
@@ -902,7 +903,12 @@ fn a_hash_atom_hides_its_argument() {
     let mut atoms = Vec::new();
     let x = scalar_atom(&mut atoms, "x", rng.scalar(), false);
     let xv = scalar_value(&atoms, x);
-    let h = hash_scalar_atom(&mut atoms, "H", vec![scalar_sym(x)], &[Value::Scalar(xv)]);
+    let h = hash_scalar_atom(
+        &mut atoms,
+        "H",
+        vec![scalar_sym(x)],
+        &[Value::Scalar(xv.into())],
+    );
     let know = know_with(&atoms, &[("h", scalar_dual(&atoms, Poly::atom(h)))]);
     assert!(
         know.derivable(&Sym::Scalar(Poly::atom(h))),
@@ -913,7 +919,12 @@ fn a_hash_atom_hides_its_argument() {
         "hash(x) must never reveal x"
     );
 
-    let hb = hash_bytes_atom(&mut atoms, "H", vec![scalar_sym(x)], &[Value::Scalar(xv)]);
+    let hb = hash_bytes_atom(
+        &mut atoms,
+        "H",
+        vec![scalar_sym(x)],
+        &[Value::Scalar(xv.into())],
+    );
     let hb_dual = Dual {
         sym: Sym::Bytes(hb),
         val: atoms[hb].val.clone(),
@@ -922,7 +933,12 @@ fn a_hash_atom_hides_its_argument() {
     assert!(know_bytes.derivable(&Sym::Bytes(hb)));
     assert!(!know_bytes.derivable(&scalar_sym(x)));
 
-    let unseen = hash_bytes_atom(&mut atoms, "H2", vec![scalar_sym(x)], &[Value::Scalar(xv)]);
+    let unseen = hash_bytes_atom(
+        &mut atoms,
+        "H2",
+        vec![scalar_sym(x)],
+        &[Value::Scalar(xv.into())],
+    );
     let nothing = know_with(&atoms, &[]);
     assert!(
         !nothing.derivable(&Sym::Bytes(unseen)),
@@ -936,9 +952,19 @@ fn a_hash_becomes_derivable_once_its_inputs_are_known() {
     let mut atoms = Vec::new();
     let x = scalar_atom(&mut atoms, "x", rng.scalar(), false);
     let xv = scalar_value(&atoms, x);
-    let h = hash_scalar_atom(&mut atoms, "H", vec![scalar_sym(x)], &[Value::Scalar(xv)]);
+    let h = hash_scalar_atom(
+        &mut atoms,
+        "H",
+        vec![scalar_sym(x)],
+        &[Value::Scalar(xv.into())],
+    );
     let hv = scalar_value(&atoms, h);
-    let h2 = hash_scalar_atom(&mut atoms, "H2", vec![scalar_sym(h)], &[Value::Scalar(hv)]);
+    let h2 = hash_scalar_atom(
+        &mut atoms,
+        "H2",
+        vec![scalar_sym(h)],
+        &[Value::Scalar(hv.into())],
+    );
 
     let without_x = know_with(&atoms, &[("h2", scalar_dual(&atoms, Poly::atom(h2)))]);
     assert!(
@@ -980,7 +1006,7 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
         "x".to_string(),
         Dual {
             sym: Sym::Scalar(Poly::atom(x)),
-            val: Value::Scalar(xval),
+            val: Value::Scalar(xval.into()),
         },
     );
 
@@ -1325,4 +1351,68 @@ fn r8_b1_point_span_is_cell_capped_before_dense_allocation() {
         space.echelon.rows.len().saturating_mul(space.monos.len()) <= MAX_KNOW_CELLS,
         "the point matrix must not exceed MAX_KNOW_CELLS"
     );
+}
+
+/// The hot core is generic over the group's field: over secp256k1's scalars it
+/// finds the same combinations, certificates, quotients and derivations as over
+/// Ristretto255's.
+#[test]
+fn the_core_runs_over_either_field() {
+    fn check<F: Field>() {
+        let (one, two) = (F::ONE, F::ONE + F::ONE);
+        let (x, y) = (Poly::<F>::atom(0), Poly::atom(1));
+        let basis = [x.clone(), y.clone(), x.mul(&y).add(&Poly::constant(two))];
+        let space = Space::build(&basis, true);
+        let target = x.add(&x).sub(&y);
+        let coef = space.query(&target).expect("2x - y is in the span");
+        let sum = basis
+            .iter()
+            .zip(&coef)
+            .fold(Poly::default(), |acc, (b, c)| acc.add(&b.scale(c)));
+        assert_eq!(sum, target);
+        assert!(space.query(&x.mul(&x)).is_none(), "x^2 is not");
+
+        let mut ech = Echelon::new(2, true);
+        assert_eq!(ech.insert(vec![one, two], 0), None);
+        let cert = ech.insert(vec![two, two + two], 1);
+        assert_eq!(cert, Some(vec![-two, one]), "row 1 is twice row 0");
+
+        let (sum, diff) = (x.add(&y), x.sub(&y));
+        assert_eq!(sum.mul(&diff).exact_div(&diff, 8), Ok(Some(sum)));
+        assert_eq!(F::ZERO.invert(), F::ZERO, "invert(0) == 0");
+
+        let v = two + one;
+        let atoms = [Atom::<F> {
+            label: "x".into(),
+            val: Value::Scalar(v.into()),
+            deps: None,
+            attacker: false,
+            key: None,
+        }];
+        let mut know = Know::new(&atoms);
+        know.add(
+            "X",
+            &Dual {
+                sym: Sym::Point(x.clone()),
+                val: Value::Point((F::generator() * v).into()),
+            },
+        );
+        know.add(
+            "m",
+            &Dual {
+                sym: Sym::Scalar(x.add(&Poly::constant(one))),
+                val: Value::Scalar((v + one).into()),
+            },
+        );
+        know.close();
+        assert!(know.derivable(&Sym::Scalar(x.clone())), "x = m - 1");
+        assert!(know.derivable(&Sym::Point(x.add(&Poly::constant(one)))));
+        let target = Dual {
+            sym: Sym::Point(x.add(&x)),
+            val: Value::Point((F::generator() * (v + v)).into()),
+        };
+        assert!(matches!(know.explain(&target), Some((_, true))));
+    }
+    check::<Scalar>();
+    check::<k256::Scalar>();
 }

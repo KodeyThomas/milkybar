@@ -1,8 +1,8 @@
 use std::collections::{BTreeSet, HashMap};
 
-use curve25519_dalek::scalar::Scalar;
 use rand_core::{CryptoRng, RngCore};
 
+use super::Scalar;
 use super::algebra::{
     Mono, Poly, Sym, atom_closure, marker_linear_poly, poly_has, poly_mul_bounded, strip_gen0,
     subst_poly,

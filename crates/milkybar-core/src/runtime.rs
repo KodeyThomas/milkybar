@@ -1,19 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::RistrettoPoint;
-use curve25519_dalek::scalar::Scalar;
 pub use rand_core::OsRng;
 use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::ast::*;
+use crate::group::{Elem, Fq, GroupId};
 use crate::span::{Diagnostic, Span};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
-    Scalar(Scalar),
-    Point(RistrettoPoint),
+    Scalar(Fq),
+    Point(Elem),
     Bytes(Vec<u8>),
     Bool(bool),
     Str(String),
@@ -32,8 +31,11 @@ impl Value {
 
     pub fn display(&self) -> String {
         match self {
-            Value::Scalar(s) => format!("Scalar({})", hex(s.as_bytes())),
-            Value::Point(p) => format!("Point({})", hex(p.compress().as_bytes())),
+            Value::Scalar(s) => format!("Scalar({})", hex(&s.to_bytes())),
+            Value::Point(p) => match p.encode() {
+                Some(b) => format!("Point({})", hex(&b)),
+                None => "Point(identity)".into(),
+            },
             Value::Bytes(b) => format!("Bytes({})", hex(b)),
             Value::Bool(b) => b.to_string(),
             Value::Str(s) => format!("{s:?}"),
@@ -42,8 +44,8 @@ impl Value {
 
     fn encode(&self) -> Vec<u8> {
         match self {
-            Value::Scalar(s) => s.as_bytes().to_vec(),
-            Value::Point(p) => p.compress().as_bytes().to_vec(),
+            Value::Scalar(s) => s.to_bytes().to_vec(),
+            Value::Point(p) => p.encode().expect("the legacy profile encodes every point"),
             Value::Bytes(b) => b.clone(),
             Value::Bool(b) => vec![*b as u8],
             Value::Str(s) => s.as_bytes().to_vec(),
@@ -124,6 +126,7 @@ type Env = HashMap<String, Value>;
 
 struct Runtime<'a, R: RngCore + CryptoRng> {
     rng: &'a mut R,
+    group: GroupId,
     generators: HashMap<String, Value>,
     envs: BTreeMap<String, Env>,
     /// Replay only: the value of every `random(...)` draw, by label.
@@ -356,6 +359,7 @@ impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
         }
         Ok(Runtime {
             rng,
+            group: proto.group_profile()?.group,
             generators,
             envs: (proto.roles.iter())
                 .map(|r| (r.name.name.clone(), Env::new()))
@@ -524,8 +528,8 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
 
     fn corrupt(&mut self, v: &Value) -> Value {
         match v {
-            Value::Scalar(s) => Value::Scalar(s + Scalar::ONE),
-            Value::Point(p) => Value::Point(p + RISTRETTO_BASEPOINT_POINT),
+            Value::Scalar(s) => Value::Scalar(*s + Fq::one(s.group())),
+            Value::Point(p) => Value::Point(*p + Elem::generator(p.group())),
             Value::Bytes(b) => {
                 let mut b = b.clone();
                 if b.is_empty() {
@@ -568,7 +572,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 .and_then(|env| env.get(&var.name))
                 .cloned()
                 .ok_or_else(|| EvalError::Unbound(format!("{}.{}", r.name, var.name), e.span)),
-            ExprKind::Int(n) => Ok(Value::Scalar(Scalar::from(*n))),
+            ExprKind::Int(n) => Ok(Value::Scalar(Fq::from_u64(self.group, *n))),
             ExprKind::String(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
             ExprKind::Unary { expr, .. } => match self.eval(role, expr)? {
@@ -607,7 +611,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                     return draw;
                 }
                 match t.as_str() {
-                    "Scalar" => Ok(Value::Scalar(Scalar::random(self.rng))),
+                    "Scalar" => Ok(Value::Scalar(Fq::random(self.group, self.rng))),
                     "Bytes" => {
                         let mut b = vec![0u8; 32];
                         self.rng.fill_bytes(&mut b);
@@ -618,8 +622,10 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             }
             "inv" => match args {
                 [a] => match self.eval(role, a)? {
-                    Value::Scalar(s) if s != Scalar::ZERO => Ok(Value::Scalar(s.invert())),
-                    Value::Scalar(_) => fatal("inverse of zero", span),
+                    Value::Scalar(s) => match s.checked_invert() {
+                        Some(i) => Ok(Value::Scalar(i)),
+                        None => fatal("inverse of zero", span),
+                    },
                     v => fatal(format!("inv expects Scalar, found {}", v.type_name()), span),
                 },
                 _ => fatal("inv expects one argument", span),
@@ -654,9 +660,9 @@ pub(crate) fn apply_binary(
 /// which makes `G != H` hold with overwhelming probability and leaves the discrete
 /// logs unknown. Aliasing every generator to one basepoint would make `G - H` the
 /// identity, silently changing what the protocol computes.
-pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> RistrettoPoint {
+pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> Elem {
     if index == 0 {
-        return RISTRETTO_BASEPOINT_POINT;
+        return Elem::generator(GroupId::Ristretto255);
     }
     let mut d = Sha512::new();
     d.update(b"milkybar/generator/v1");
@@ -667,9 +673,10 @@ pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> RistrettoPoint {
     let digest = d.finalize();
     let mut wide = [0u8; 64];
     wide.copy_from_slice(&digest);
-    RistrettoPoint::from_uniform_bytes(&wide)
+    RistrettoPoint::from_uniform_bytes(&wide).into()
 }
 
+/// `hash`/`hash_scalar` in the legacy profile's `milkybar-v1` domain.
 pub(crate) fn hash_values(to_scalar: bool, tag: &str, payload: &[Value]) -> Value {
     let digest = |counter: u8| {
         let mut h = Sha256::new();
@@ -691,7 +698,7 @@ pub(crate) fn hash_values(to_scalar: bool, tag: &str, payload: &[Value]) -> Valu
         let mut wide = [0u8; 64];
         wide[..32].copy_from_slice(&digest(1));
         wide[32..].copy_from_slice(&digest(2));
-        Value::Scalar(Scalar::from_bytes_mod_order_wide(&wide))
+        Value::Scalar(Fq::from_wide(GroupId::Ristretto255, &wide))
     }
 }
 

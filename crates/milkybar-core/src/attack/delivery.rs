@@ -19,9 +19,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use curve25519_dalek::scalar::Scalar;
 use rand_core::{CryptoRng, RngCore};
 
+use super::Scalar;
 use super::algebra::{Mono, Poly, Sym, atom_closure};
 use super::budget::WorkBudget;
 use super::deriv::{DAtom, Deriv, DerivTerm, constant_deriv, render_deriv};

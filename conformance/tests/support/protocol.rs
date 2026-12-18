@@ -46,8 +46,8 @@ fn run_role(src: &str, tape: Vec<u8>, names: &[String]) -> Vec<Value> {
 /// `s:`/`p:`/`b:` payload item token of a runtime value.
 fn item(v: &Value) -> String {
     match v {
-        Value::Scalar(s) => format!("s:{}", hex::encode(s.as_bytes())),
-        Value::Point(p) => format!("p:{}", hex::encode(p.compress().as_bytes())),
+        Value::Scalar(s) => format!("s:{}", hex::encode(s.to_bytes())),
+        Value::Point(p) => format!("p:{}", hex::encode(p.encode().expect("encodable"))),
         Value::Bytes(b) => format!("b:{}", hex::encode(b)),
         other => panic!("unexpected payload value {other:?}"),
     }

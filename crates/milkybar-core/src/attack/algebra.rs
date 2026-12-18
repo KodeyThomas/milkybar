@@ -1,9 +1,9 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use curve25519_dalek::scalar::Scalar;
-
+use super::Scalar;
 use super::budget::{MAX_POLY_PAIRS, MAX_SUBST_TERMS};
+use crate::group::Field;
 use crate::runtime::Value;
 use crate::span::Span;
 
@@ -53,35 +53,43 @@ impl Mono {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Debug, Default)]
-pub(super) struct Poly(pub(super) BTreeMap<Mono, Scalar>);
+/// A polynomial over the atoms with coefficients in `F`, the engine's field,
+/// monomorphised per group.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) struct Poly<F: Field = Scalar>(pub(super) BTreeMap<Mono, F>);
+
+impl<F: Field> Default for Poly<F> {
+    fn default() -> Self {
+        Poly(BTreeMap::new())
+    }
+}
 
 /// An exact division that ran out of reduction steps before it was settled.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct StepsCut;
 
-impl Poly {
-    pub(super) fn constant(s: Scalar) -> Poly {
+impl<F: Field> Poly<F> {
+    pub(super) fn constant(s: F) -> Self {
         let mut p = Poly::default();
         p.add_term(Mono::one(), s);
         p
     }
 
-    pub(super) fn atom(id: usize) -> Poly {
+    pub(super) fn atom(id: usize) -> Self {
         let mut p = Poly::default();
-        p.add_term(Mono(vec![(id, 1)]), Scalar::ONE);
+        p.add_term(Mono(vec![(id, 1)]), F::ONE);
         p
     }
 
-    pub(super) fn add_term(&mut self, m: Mono, c: Scalar) {
-        let e = self.0.entry(m.clone()).or_insert(Scalar::ZERO);
+    pub(super) fn add_term(&mut self, m: Mono, c: F) {
+        let e = self.0.entry(m.clone()).or_insert(F::ZERO);
         *e += c;
-        if *e == Scalar::ZERO {
+        if *e == F::ZERO {
             self.0.remove(&m);
         }
     }
 
-    pub(super) fn add(&self, o: &Poly) -> Poly {
+    pub(super) fn add(&self, o: &Self) -> Self {
         let mut r = self.clone();
         for (m, c) in &o.0 {
             r.add_term(m.clone(), *c);
@@ -89,19 +97,19 @@ impl Poly {
         r
     }
 
-    pub(super) fn neg(&self) -> Poly {
+    pub(super) fn neg(&self) -> Self {
         Poly(self.0.iter().map(|(m, c)| (m.clone(), -*c)).collect())
     }
 
-    pub(super) fn sub(&self, o: &Poly) -> Poly {
+    pub(super) fn sub(&self, o: &Self) -> Self {
         self.add(&o.neg())
     }
 
-    pub(super) fn mul(&self, o: &Poly) -> Poly {
+    pub(super) fn mul(&self, o: &Self) -> Self {
         let mut r = Poly::default();
         for (m1, c1) in &self.0 {
             for (m2, c2) in &o.0 {
-                r.add_term(m1.mul(m2), c1 * c2);
+                r.add_term(m1.mul(m2), *c1 * *c2);
             }
         }
         r
@@ -115,8 +123,8 @@ impl Poly {
     /// it does not, by multivariate division with at most `steps` reduction
     /// steps; `Err(StepsCut)` when the steps ran out before either was settled.
     /// The quotient is checked by multiplying back.
-    pub(super) fn exact_div(&self, o: &Poly, steps: usize) -> Result<Option<Poly>, StepsCut> {
-        let lead = |p: &Poly| {
+    pub(super) fn exact_div(&self, o: &Self, steps: usize) -> Result<Option<Self>, StepsCut> {
+        let lead = |p: &Self| {
             p.0.iter()
                 .max_by(|x, y| x.0.grlex(y.0))
                 .map(|(m, c)| (m.clone(), *c))
@@ -145,11 +153,11 @@ impl Poly {
         }
     }
 
-    pub(super) fn scale(&self, k: &Scalar) -> Poly {
+    pub(super) fn scale(&self, k: &F) -> Self {
         let mut out = Poly::default();
         for (m, c) in &self.0 {
-            let v = *c * k;
-            if v != Scalar::ZERO {
+            let v = *c * *k;
+            if v != F::ZERO {
                 out.0.insert(m.clone(), v);
             }
         }
@@ -158,26 +166,26 @@ impl Poly {
 }
 
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) enum Sym {
-    Scalar(Poly),
-    Point(Poly),
+pub(super) enum Sym<F: Field = Scalar> {
+    Scalar(Poly<F>),
+    Point(Poly<F>),
     Bytes(usize),
     Bool,
     Str(String),
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Dual {
-    pub(super) sym: Sym,
+pub(super) struct Dual<F: Field = Scalar> {
+    pub(super) sym: Sym<F>,
     pub(super) val: Value,
 }
 
-pub(super) struct Atom {
+pub(super) struct Atom<F: Field = Scalar> {
     pub(super) label: String,
     pub(super) val: Value,
-    pub(super) deps: Option<Vec<Sym>>,
+    pub(super) deps: Option<Vec<Sym<F>>>,
     pub(super) attacker: bool,
-    pub(super) key: Option<(bool, String, Vec<Sym>)>,
+    pub(super) key: Option<(bool, String, Vec<Sym<F>>)>,
 }
 
 pub(super) enum Ev {
@@ -201,13 +209,13 @@ impl Ev {
     }
 }
 
-pub(super) type Env = HashMap<String, Dual>;
+pub(super) type Env<F = Scalar> = HashMap<String, Dual<F>>;
 
 /// Strip the anchor generator from a polynomial, turning a point into the scalar
 /// polynomial that names it relative to that generator. Returns `None` when the
 /// polynomial is not uniformly one generator deep (an identity point or a value
 /// mixing generators), where the linear attacker model does not apply.
-pub(super) fn strip_gen0(p: &Poly, gen0: Option<usize>) -> Option<Poly> {
+pub(super) fn strip_gen0<F: Field>(p: &Poly<F>, gen0: Option<usize>) -> Option<Poly<F>> {
     let Some(g) = gen0 else {
         return Some(p.clone());
     };
@@ -238,12 +246,12 @@ pub(super) fn strip_gen0(p: &Poly, gen0: Option<usize>) -> Option<Poly> {
     Some(out)
 }
 
-pub(super) fn poly_has(p: &Poly, atoms: &BTreeSet<usize>) -> bool {
+pub(super) fn poly_has<F: Field>(p: &Poly<F>, atoms: &BTreeSet<usize>) -> bool {
     p.0.keys()
         .any(|m| m.0.iter().any(|(a, _)| atoms.contains(a)))
 }
 
-pub(super) fn poly_mul_bounded(a: &Poly, b: &Poly) -> Option<Poly> {
+pub(super) fn poly_mul_bounded<F: Field>(a: &Poly<F>, b: &Poly<F>) -> Option<Poly<F>> {
     if a.0.is_empty() || b.0.is_empty() {
         return Some(Poly::default());
     }
@@ -260,7 +268,7 @@ pub(super) fn poly_mul_bounded(a: &Poly, b: &Poly) -> Option<Poly> {
 /// Replace the given atoms by polynomials, expanding monomials. Substitutions are
 /// applied in delivery order, so one pass is enough. Returns `None` if the
 /// expansion exceeds the term budget.
-pub(super) fn subst_poly(p: &Poly, map: &HashMap<usize, Poly>) -> Option<Poly> {
+pub(super) fn subst_poly<F: Field>(p: &Poly<F>, map: &HashMap<usize, Poly<F>>) -> Option<Poly<F>> {
     if map.is_empty() {
         return Some(p.clone());
     }
@@ -284,7 +292,7 @@ pub(super) fn subst_poly(p: &Poly, map: &HashMap<usize, Poly>) -> Option<Poly> {
     Some(out)
 }
 
-pub(super) fn marker_linear_poly(p: &Poly, markers: &BTreeSet<usize>) -> bool {
+pub(super) fn marker_linear_poly<F: Field>(p: &Poly<F>, markers: &BTreeSet<usize>) -> bool {
     for m in p.0.keys() {
         let mut count = 0u32;
         for (a, e) in &m.0 {
@@ -301,7 +309,7 @@ pub(super) fn marker_linear_poly(p: &Poly, markers: &BTreeSet<usize>) -> bool {
 
 /// Every atom the given polynomials depend on, including atoms reached through
 /// the inputs of hashes and inverses.
-pub(super) fn atom_closure(atoms: &[Atom], roots: Vec<usize>) -> BTreeSet<usize> {
+pub(super) fn atom_closure<F: Field>(atoms: &[Atom<F>], roots: Vec<usize>) -> BTreeSet<usize> {
     let mut seen: BTreeSet<usize> = BTreeSet::new();
     let mut todo = roots;
     while let Some(a) = todo.pop() {

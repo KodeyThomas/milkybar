@@ -1,11 +1,8 @@
 use std::collections::BTreeSet;
 
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
-use curve25519_dalek::ristretto::RistrettoPoint;
-use curve25519_dalek::scalar::Scalar;
-use curve25519_dalek::traits::Identity;
 use rand_core::{CryptoRng, RngCore};
 
+use super::Scalar;
 use super::algebra::{Atom, Dual, Mono, Poly, Sym};
 use super::budget::{
     MAX_KNOW_CELLS, MAX_PRODUCT_SINGLES, MAX_PRODUCT_TERMS, MAX_QUOTIENT_ROWS, MAX_QUOTIENT_STEPS,
@@ -13,33 +10,36 @@ use super::budget::{
 };
 use super::linalg::Space;
 use super::sim::RunData;
+use crate::group::Field;
 use crate::runtime::Value;
 
-type PtInputs = (
-    Vec<(String, Poly, Scalar)>,
+/// A named row of the attacker's knowledge: its polynomial and concrete value.
+type Row<F, V> = (String, Poly<F>, V);
+type PtInputs<F> = (
+    Vec<Row<F, F>>,
     usize,
-    Vec<(String, Poly, RistrettoPoint)>,
+    Vec<Row<F, <F as Field>::Point>>,
     bool,
 );
 
-pub(super) struct Know<'a> {
-    pub(super) atoms: &'a [Atom],
-    pub(super) scalars: Vec<(String, Poly, Scalar)>,
-    pub(super) points: Vec<(String, Poly, RistrettoPoint)>,
+pub(super) struct Know<'a, F: Field = Scalar> {
+    pub(super) atoms: &'a [Atom<F>],
+    pub(super) scalars: Vec<Row<F, F>>,
+    pub(super) points: Vec<Row<F, F::Point>>,
     bytes: BTreeSet<usize>,
     pub(super) known: BTreeSet<usize>,
-    pub(super) sc_space: Option<Space>,
-    pub(super) pt_space: std::cell::OnceCell<Space>,
-    pub(super) pt_vals: std::cell::OnceCell<Vec<RistrettoPoint>>,
+    pub(super) sc_space: Option<Space<F>>,
+    pub(super) pt_space: std::cell::OnceCell<Space<F>>,
+    pub(super) pt_vals: std::cell::OnceCell<Vec<F::Point>>,
     pt_names: std::cell::OnceCell<Vec<String>>,
-    pt_inputs: PtInputs,
+    pt_inputs: PtInputs<F>,
     /// First declared generator atom, the base for `z * G` point rows.
     gen0: Option<usize>,
     /// Every declared generator atom. Each one has its own concrete point, so the
     /// point span must carry a row per generator: otherwise `X + H` looks
     /// underivable even though the attacker knows both `X` and `H`.
     generators: Vec<usize>,
-    pub(super) sc_vals: Vec<Scalar>,
+    pub(super) sc_vals: Vec<F>,
     pub(super) names: Vec<String>,
     /// The pairwise-product closure was cut by a budget, so `derivable` can
     /// answer "no" for a target that really is derivable.
@@ -68,14 +68,14 @@ fn inversion_note(terms: &[String]) -> &'static str {
 }
 
 /// Whether an atom is an interned `inv(p)` result.
-pub(super) fn is_inv_atom(a: &Atom) -> bool {
+pub(super) fn is_inv_atom<F: Field>(a: &Atom<F>) -> bool {
     matches!(&a.key, Some((true, tag, _)) if tag == "\0inv")
 }
 
 /// Form the products `b_i * b_j` of the scalar basis until they get too
 /// expensive. Returns true when the closure was cut short.
-pub(super) fn push_products(
-    sc: &mut Vec<(String, Poly, Scalar)>,
+pub(super) fn push_products<F: Field>(
+    sc: &mut Vec<Row<F, F>>,
     singles: usize,
     track: bool,
     work: &WorkBudget,
@@ -109,13 +109,13 @@ pub(super) fn push_products(
     false
 }
 
-impl<'a> Know<'a> {
+impl<'a, F: Field> Know<'a, F> {
     #[cfg(test)]
-    pub(super) fn new(atoms: &'a [Atom]) -> Self {
+    pub(super) fn new(atoms: &'a [Atom<F>]) -> Self {
         Self::new_with_budget(atoms, WorkBudget::unlimited())
     }
 
-    pub(super) fn new_with_budget(atoms: &'a [Atom], budget: WorkBudget) -> Self {
+    pub(super) fn new_with_budget(atoms: &'a [Atom<F>], budget: WorkBudget) -> Self {
         let known = atoms
             .iter()
             .enumerate()
@@ -145,16 +145,18 @@ impl<'a> Know<'a> {
         }
     }
 
-    pub(super) fn add(&mut self, name: &str, d: &Dual) {
+    pub(super) fn add(&mut self, name: &str, d: &Dual<F>) {
         match (&d.sym, &d.val) {
             (Sym::Scalar(p), Value::Scalar(s)) => {
                 if !self.scalars.iter().any(|x| &x.1 == p) {
-                    self.scalars.push((name.to_string(), p.clone(), *s));
+                    self.scalars
+                        .push((name.to_string(), p.clone(), F::from_fq(*s)));
                 }
             }
             (Sym::Point(p), Value::Point(q)) => {
                 if !self.points.iter().any(|x| &x.1 == p) {
-                    self.points.push((name.to_string(), p.clone(), *q));
+                    self.points
+                        .push((name.to_string(), p.clone(), F::from_elem(*q)));
                 }
             }
             (Sym::Bytes(id), _) => {
@@ -164,7 +166,7 @@ impl<'a> Know<'a> {
         }
     }
 
-    pub(super) fn reduce(&self, p: &Poly) -> Poly {
+    pub(super) fn reduce(&self, p: &Poly<F>) -> Poly<F> {
         let mut out = Poly::default();
         for (m, c) in &p.0 {
             let mut coef = *c;
@@ -177,7 +179,7 @@ impl<'a> Know<'a> {
                         rest.push((*a, *e));
                         continue;
                     };
-                    let mut base = v;
+                    let mut base = F::from_fq(v);
                     let mut exp = *e;
                     while exp > 0 {
                         if exp & 1 == 1 {
@@ -209,8 +211,7 @@ impl<'a> Know<'a> {
             self.pt_inputs = (Vec::new(), 0, Vec::new(), track);
             return;
         }
-        let mut sc: Vec<(String, Poly, Scalar)> =
-            vec![("1".into(), Poly::constant(Scalar::ONE), Scalar::ONE)];
+        let mut sc: Vec<Row<F, F>> = vec![("1".into(), Poly::constant(F::ONE), F::ONE)];
         for (n, p, v) in &self.scalars {
             let r = self.reduce(p);
             if !r.0.is_empty() {
@@ -226,7 +227,7 @@ impl<'a> Know<'a> {
                 reduced_pts.push((n.clone(), r, *v));
             }
         }
-        let polys: Vec<Poly> = sc.iter().map(|x| x.1.clone()).collect();
+        let polys: Vec<Poly<F>> = sc.iter().map(|x| x.1.clone()).collect();
         let (sc_space, space_cut) = Space::build_bounded(&polys, track, self.budget.clone());
         self.truncated |= space_cut;
         self.sc_space = Some(sc_space);
@@ -238,7 +239,7 @@ impl<'a> Know<'a> {
         self.pt_inputs = (sc, singles, reduced_pts, track);
     }
 
-    pub(super) fn ensure_points(&self) -> &Space {
+    pub(super) fn ensure_points(&self) -> &Space<F> {
         const MAX_POINT_ROWS: usize = 20_000;
         self.pt_space.get_or_init(|| {
             if self.budget.exhausted() {
@@ -251,10 +252,10 @@ impl<'a> Know<'a> {
             // span as before, shifted by the basepoint monomial.
             let gen0_poly = match self.gen0 {
                 Some(g) => Poly::atom(g),
-                None => Poly::constant(Scalar::ONE),
+                None => Poly::constant(F::ONE),
             };
-            let mut pt: Vec<(String, Poly, RistrettoPoint)> =
-                vec![("G".into(), gen0_poly.clone(), RISTRETTO_BASEPOINT_POINT)];
+            let mut pt: Vec<Row<F, F::Point>> =
+                vec![("G".into(), gen0_poly.clone(), F::generator())];
             for g in &self.generators {
                 if Some(*g) == self.gen0 {
                     continue;
@@ -267,7 +268,7 @@ impl<'a> Know<'a> {
                 } else {
                     String::new()
                 };
-                pt.push((name, Poly::atom(*g), q));
+                pt.push((name, Poly::atom(*g), F::from_elem(q)));
             }
             let mut point_terms = pt.len();
             let mut term_budget = MAX_PRODUCT_TERMS;
@@ -289,7 +290,7 @@ impl<'a> Know<'a> {
                         String::new()
                     },
                     p.mul(&gen0_poly),
-                    v * RISTRETTO_BASEPOINT_POINT,
+                    F::generator() * *v,
                 ));
             }
             if !cut {
@@ -322,18 +323,18 @@ impl<'a> Know<'a> {
                         };
                         let poly = sp.mul(pp);
                         point_terms = point_terms.saturating_add(poly.0.len().max(1));
-                        pt.push((n, poly, sv * pv));
+                        pt.push((n, poly, *pv * *sv));
                     }
                 }
             }
             if cut {
                 self.pt_truncated.set(true);
             }
-            let pt_vals: Vec<RistrettoPoint> = pt.iter().map(|x| x.2).collect();
+            let pt_vals: Vec<F::Point> = pt.iter().map(|x| x.2).collect();
             let pt_names: Vec<String> = pt.iter().map(|x| x.0.clone()).collect();
             let _ = self.pt_vals.set(pt_vals);
             let _ = self.pt_names.set(pt_names);
-            let polys: Vec<Poly> = pt.into_iter().map(|(_, p, _)| p).collect();
+            let polys: Vec<Poly<F>> = pt.into_iter().map(|(_, p, _)| p).collect();
             let (space, space_cut) = Space::build_bounded(&polys, *track, self.budget.clone());
             if space_cut {
                 self.pt_truncated.set(true);
@@ -346,7 +347,7 @@ impl<'a> Know<'a> {
         self.truncated || self.pt_truncated.get() || self.budget.exhausted()
     }
 
-    pub(super) fn derivable(&self, s: &Sym) -> bool {
+    pub(super) fn derivable(&self, s: &Sym<F>) -> bool {
         match s {
             Sym::Scalar(p) => self
                 .sc_space
@@ -364,7 +365,7 @@ impl<'a> Know<'a> {
         self.close_until(None);
     }
 
-    pub(super) fn close_until(&mut self, stop: Option<&Sym>) {
+    pub(super) fn close_until(&mut self, stop: Option<&Sym<F>>) {
         for id in self.bytes.clone() {
             self.known.insert(id);
         }
@@ -434,7 +435,7 @@ impl<'a> Know<'a> {
             let Value::Scalar(v) = atom.val else {
                 continue;
             };
-            if v == Scalar::ZERO {
+            if v.is_zero() {
                 continue;
             }
             if !self.budget.charge(arg.0.len().max(1)) {
@@ -456,7 +457,8 @@ impl<'a> Know<'a> {
                 Some(n) => format!("{INVERSION_ROW} in {n}"),
                 None => INVERSION_ROW.to_string(),
             };
-            self.scalars.push((name, arg.clone(), v.invert()));
+            self.scalars
+                .push((name, arg.clone(), F::from_fq(v).invert()));
             added = true;
         }
         added
@@ -471,7 +473,7 @@ impl<'a> Know<'a> {
     /// truncated. Adding rows only grows the attacker, and every derivation is
     /// still confirmed on concrete values.
     fn divide_rows(&mut self) -> bool {
-        let rows: Vec<(String, Poly, Scalar)> = self
+        let rows: Vec<Row<F, F>> = self
             .scalars
             .iter()
             .map(|(n, p, v)| (n.clone(), self.reduce(p), *v))
@@ -479,7 +481,7 @@ impl<'a> Know<'a> {
         let mut added = false;
         for (na, a, va) in &rows {
             for (nb, b, vb) in &rows {
-                if *vb == Scalar::ZERO || b.degree() == 0 || a.degree() <= b.degree() {
+                if *vb == F::ZERO || b.degree() == 0 || a.degree() <= b.degree() {
                     continue;
                 }
                 if !self
@@ -511,7 +513,7 @@ impl<'a> Know<'a> {
                     return added;
                 }
                 self.scalars
-                    .push((format!("({na})/({nb})"), q, va * vb.invert()));
+                    .push((format!("({na})/({nb})"), q, *va * vb.invert()));
                 self.quotients += 1;
                 added = true;
             }
@@ -519,7 +521,7 @@ impl<'a> Know<'a> {
         added
     }
 
-    pub(super) fn explain(&mut self, target: &Dual) -> Option<(String, bool)> {
+    pub(super) fn explain(&mut self, target: &Dual<F>) -> Option<(String, bool)> {
         let saved = self.known.clone();
         self.known = self
             .atoms
@@ -535,15 +537,15 @@ impl<'a> Know<'a> {
         r
     }
 
-    fn explain_inner(&mut self, target: &Dual) -> Option<(String, bool)> {
+    fn explain_inner(&mut self, target: &Dual<F>) -> Option<(String, bool)> {
         match (&target.sym, &target.val) {
             (Sym::Scalar(p), Value::Scalar(tv)) => {
                 let coef = self.sc_space.as_ref().unwrap().query(&self.reduce(p))?;
-                let mut sum = Scalar::ZERO;
+                let mut sum = F::ZERO;
                 let mut terms = Vec::new();
                 for (i, c) in coef.iter().enumerate() {
-                    if *c != Scalar::ZERO {
-                        sum += c * self.sc_vals[i];
+                    if *c != F::ZERO {
+                        sum += *c * self.sc_vals[i];
                         terms.push(self.names[i].clone());
                     }
                 }
@@ -553,17 +555,17 @@ impl<'a> Know<'a> {
                         terms.join(", "),
                         inversion_note(&terms)
                     ),
-                    sum == *tv,
+                    sum == F::from_fq(*tv),
                 ))
             }
             (Sym::Point(p), Value::Point(tv)) => {
                 let coef = self.ensure_points().query(&self.reduce(p))?;
                 let (pvals, pnames) = (self.pt_vals.get().unwrap(), self.pt_names.get().unwrap());
-                let mut sum = RistrettoPoint::identity();
+                let mut sum = F::identity();
                 let mut terms = Vec::new();
                 for (i, c) in coef.iter().enumerate() {
-                    if *c != Scalar::ZERO {
-                        sum += c * pvals[i];
+                    if *c != F::ZERO {
+                        sum += pvals[i] * *c;
                         terms.push(pnames[i].clone());
                     }
                 }
@@ -573,7 +575,7 @@ impl<'a> Know<'a> {
                         terms.join(", "),
                         inversion_note(&terms)
                     ),
-                    sum == *tv,
+                    sum == F::from_elem(*tv),
                 ))
             }
             (Sym::Bytes(id), _) => {

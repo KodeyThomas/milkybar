@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
 
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
-use curve25519_dalek::scalar::Scalar;
 use rand_core::{CryptoRng, RngCore};
 
+use super::Scalar;
 use super::algebra::{Dual, Env, Poly, Sym};
 use super::eval::Ctx;
 use super::sim::Wire;
 use super::syntax::protocol_literals;
 use crate::ast::Protocol;
+use crate::group::{Field, Fq};
 use crate::runtime::{Value, hash_values};
 
 /// Where a term of a derivation comes from: a value that exists in any run of
@@ -261,11 +261,11 @@ fn scale_dual(d: &Dual, coef: &Scalar) -> Option<Dual> {
     match (&d.sym, &d.val) {
         (Sym::Scalar(p), Value::Scalar(s)) => Some(Dual {
             sym: Sym::Scalar(p.scale(coef)),
-            val: Value::Scalar(coef * s),
+            val: Value::Scalar(Fq::from(*coef) * *s),
         }),
         (Sym::Point(p), Value::Point(q)) => Some(Dual {
             sym: Sym::Point(p.scale(coef)),
-            val: Value::Point(coef * q),
+            val: Value::Point(Fq::from(*coef) * *q),
         }),
         _ => None,
     }
@@ -275,11 +275,11 @@ fn add_duals(a: &Dual, b: &Dual) -> Option<Dual> {
     match (&a.sym, &b.sym, &a.val, &b.val) {
         (Sym::Scalar(x), Sym::Scalar(y), Value::Scalar(p), Value::Scalar(q)) => Some(Dual {
             sym: Sym::Scalar(x.add(y)),
-            val: Value::Scalar(p + q),
+            val: Value::Scalar(*p + *q),
         }),
         (Sym::Point(x), Sym::Point(y), Value::Point(p), Value::Point(q)) => Some(Dual {
             sym: Sym::Point(x.add(y)),
-            val: Value::Point(p + q),
+            val: Value::Point(*p + *q),
         }),
         _ => None,
     }
@@ -289,15 +289,15 @@ fn mul_duals(a: &Dual, b: &Dual) -> Option<Dual> {
     match (&a.sym, &b.sym, &a.val, &b.val) {
         (Sym::Scalar(x), Sym::Scalar(y), Value::Scalar(p), Value::Scalar(q)) => Some(Dual {
             sym: Sym::Scalar(x.mul(y)),
-            val: Value::Scalar(p * q),
+            val: Value::Scalar(*p * *q),
         }),
         (Sym::Scalar(x), Sym::Point(y), Value::Scalar(p), Value::Point(q)) => Some(Dual {
             sym: Sym::Point(x.mul(y)),
-            val: Value::Point(*p * q),
+            val: Value::Point(*p * *q),
         }),
         (Sym::Point(x), Sym::Scalar(y), Value::Point(p), Value::Scalar(q)) => Some(Dual {
             sym: Sym::Point(x.mul(y)),
-            val: Value::Point(*q * p),
+            val: Value::Point(*q * *p),
         }),
         _ => None,
     }
@@ -315,14 +315,14 @@ fn atom_dual<R: RngCore + CryptoRng>(
     match atom {
         DAtom::One => Some(Dual {
             sym: Sym::Scalar(Poly::constant(Scalar::ONE)),
-            val: Value::Scalar(Scalar::ONE),
+            val: Value::Scalar(Scalar::ONE.into()),
         }),
         DAtom::Gen => Some(Dual {
             sym: Sym::Point(match gen0 {
                 Some(g) => Poly::atom(g),
                 None => Poly::constant(Scalar::ONE),
             }),
-            val: Value::Point(RISTRETTO_BASEPOINT_POINT),
+            val: Value::Point(Scalar::generator().into()),
         }),
         DAtom::Generator(g) => {
             let id = *ctx.generators.get(g)?;
@@ -341,7 +341,7 @@ fn atom_dual<R: RngCore + CryptoRng>(
         }
         DAtom::Const(s) => Some(Dual {
             sym: Sym::Scalar(Poly::constant(*s)),
-            val: Value::Scalar(*s),
+            val: Value::Scalar((*s).into()),
         }),
         DAtom::HashScalar { tag, args } => {
             let mut vals = Vec::with_capacity(args.len());
@@ -350,7 +350,7 @@ fn atom_dual<R: RngCore + CryptoRng>(
             }
             match hash_values(true, tag, &vals) {
                 Value::Scalar(s) => Some(Dual {
-                    sym: Sym::Scalar(Poly::constant(s)),
+                    sym: Sym::Scalar(Poly::constant(Scalar::from_fq(s))),
                     val: Value::Scalar(s),
                 }),
                 _ => None,

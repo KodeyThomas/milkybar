@@ -1,15 +1,13 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
-use curve25519_dalek::ristretto::RistrettoPoint;
-use curve25519_dalek::scalar::Scalar;
-use curve25519_dalek::traits::Identity;
 use rand_core::{CryptoRng, RngCore};
 
+use super::Scalar;
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym};
 use super::deriv::{Deriv, resolve_deriv};
 use super::eval::Ctx;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
+use crate::group::{Elem, Field, Fq};
 use crate::runtime::Value;
 use crate::span::{Diagnostic, Span};
 
@@ -208,11 +206,11 @@ fn placeholder_for_type<R: RngCore + CryptoRng>(
     match t {
         ValueType::Scalar => Dual {
             sym: Sym::Scalar(Poly::default()),
-            val: Value::Scalar(Scalar::ZERO),
+            val: Value::Scalar(Scalar::ZERO.into()),
         },
         ValueType::Point => Dual {
             sym: Sym::Point(Poly::default()),
-            val: Value::Point(RistrettoPoint::identity()),
+            val: Value::Point(Scalar::identity().into()),
         },
         ValueType::Bytes => ctx.fresh_bytes(label.to_string(), true, Vec::new()),
         ValueType::Bool => Dual {
@@ -837,7 +835,7 @@ fn apply_opt<R: RngCore + CryptoRng>(
                 };
                 Dual {
                     sym: Sym::Point(ctx.point_of_scalar(&p)),
-                    val: Value::Point(s * RISTRETTO_BASEPOINT_POINT),
+                    val: Value::Point(s * Elem::from(Scalar::generator())),
                 }
             }
             Value::Bytes(_) => {
@@ -850,7 +848,7 @@ fn apply_opt<R: RngCore + CryptoRng>(
         Opt::Offset => match (&honest.sym, &honest.val) {
             (Sym::Scalar(p), Value::Scalar(s)) => Dual {
                 sym: Sym::Scalar(p.add(&Poly::constant(Scalar::ONE))),
-                val: Value::Scalar(s + Scalar::ONE),
+                val: Value::Scalar(*s + Fq::from(Scalar::ONE)),
             },
             (Sym::Point(p), Value::Point(q)) => {
                 // Add the generator the value is expressed over, so `R + H` stays
@@ -859,7 +857,7 @@ fn apply_opt<R: RngCore + CryptoRng>(
                 let (g, at) = ctx.offset_generator(p);
                 Dual {
                     sym: Sym::Point(p.add(&Poly::atom(g))),
-                    val: Value::Point(q + at),
+                    val: Value::Point(*q + at),
                 }
             }
             (_, Value::Bytes(b)) => {
@@ -876,11 +874,11 @@ fn apply_opt<R: RngCore + CryptoRng>(
         Opt::Identity => match &honest.val {
             Value::Scalar(_) => Dual {
                 sym: Sym::Scalar(Poly::default()),
-                val: Value::Scalar(Scalar::ZERO),
+                val: Value::Scalar(Scalar::ZERO.into()),
             },
             Value::Point(_) => Dual {
                 sym: Sym::Point(Poly::default()),
-                val: Value::Point(RistrettoPoint::identity()),
+                val: Value::Point(Scalar::identity().into()),
             },
             Value::Bytes(_) => ctx.fresh_bytes(label, true, Vec::new()),
             _ => honest.clone(),

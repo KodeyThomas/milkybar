@@ -2585,7 +2585,7 @@ fn r8_b1_disjoint_and_matrix_caps_are_bounded() {
     let mut polys = Vec::new();
     let mut id = 0usize;
     for _ in 0..200 {
-        let mut p = Poly::default();
+        let mut p = Poly::<Scalar>::default();
         for _ in 0..100 {
             p = p.add(&Poly::atom(id));
             id += 1;
