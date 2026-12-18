@@ -297,13 +297,15 @@ interpreter path is unchanged.
 [--arg NAME=VALUE]... [--samples N] [--seed N]` is a dynamic leak checker. It
 fixes the public arguments, runs the entry on edge-case then seeded-random
 secret values, and compares three channels through the VM observer: the
-executed `(function, pc, opcode)` sequence, the frame-memory access sequence,
+executed `(function, pc, opcode)` sequence with every branch direction, the
+frame-memory access sequence,
 and total gas. The first divergence is reported with its source line and the
 secret values that caused it (`LEAK`, exit 1). Agreement over all samples is
 `NO LEAK OBSERVED` (exit 0); that is evidence, not a proof. A sample that traps
 or runs out of gas makes the result `UNKNOWN` (exit 3). Channels are hashed in
-1024-event blocks, so memory stays bounded on long runs. A divergence is located
-by re-running the two inputs and capturing only the first differing block.
+1024-event blocks, so a run keeps one word per block rather than its trace. A
+divergence is located by re-running the two inputs and capturing only the first
+differing block.
 `examples/lang/modmul256_ct.mb` is the constant-time counterpart of
 `modmul256.mb`: the branchy version leaks at its `if bit == 1u256` line, and the
 masked one shows no leak.

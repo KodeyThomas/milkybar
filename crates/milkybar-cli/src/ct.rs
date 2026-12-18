@@ -2,10 +2,11 @@
 //!
 //! Public arguments are fixed (from `--arg NAME=VALUE`, else sampled once); secret arguments
 //! take edge values first, then seeded random ones. Each run is reduced to three channels —
-//! the executed `(function, pc, opcode)` sequence, the frame-memory access sequence, and total
-//! gas — and compared with the first run. Each channel is fingerprinted with a rolling hash,
-//! checkpointed every [`BLOCK`] events, so memory stays bounded on long runs; a divergence is
-//! then located exactly by re-running both inputs and capturing only the first differing block.
+//! the executed `(function, pc, opcode)` sequence plus every branch direction, the frame-memory
+//! access sequence, and total gas — and compared with the first run. Each channel is
+//! fingerprinted with a rolling hash, checkpointed every [`BLOCK`] events, so a run keeps one
+//! word per block rather than its whole trace; a divergence is then located exactly by
+//! re-running both inputs and capturing only the first differing block.
 //!
 //! Exit codes: 0 no leak observed (not a proof), 1 leak, 3 unknown (a run trapped or ran out of
 //! gas), 2 usage.
@@ -31,6 +32,11 @@ enum Obs {
         pc: u32,
         opcode: u8,
     },
+    /// A `JUMPI` direction, which a branch to its own fallthrough would otherwise hide.
+    Branch {
+        pc: u32,
+        taken: bool,
+    },
     Mem {
         pc: u32,
         write: bool,
@@ -43,7 +49,7 @@ enum Obs {
 impl Obs {
     fn pc(self) -> u32 {
         match self {
-            Obs::Op { pc, .. } | Obs::Mem { pc, .. } => pc,
+            Obs::Op { pc, .. } | Obs::Branch { pc, .. } | Obs::Mem { pc, .. } => pc,
         }
     }
 }
@@ -114,6 +120,9 @@ impl Observer for Probe {
             } => {
                 self.pc = pc;
                 return self.streams[Channel::Control as usize].push(Obs::Op { func, pc, opcode });
+            }
+            Event::Branch { pc, taken } => {
+                return self.streams[Channel::Control as usize].push(Obs::Branch { pc, taken });
             }
             Event::MemRead {
                 frame_depth,
@@ -398,5 +407,36 @@ pub(crate) fn lower_ct(parsed: &Parsed, source: &str, lowered: &Lowered, profile
             println!("UNKNOWN: sample {i} did not complete: {why}");
             process::exit(3);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Identical steps, different branch direction: a `JUMPI` to its own fallthrough.
+    #[test]
+    fn branch_direction_alone_is_a_control_divergence() {
+        let run = |taken| {
+            let mut probe = Probe::default();
+            probe.event(Event::Step {
+                func: 0,
+                pc: 7,
+                opcode: 0x57,
+                gas_before: 10,
+            });
+            probe.event(Event::Branch { pc: 7, taken });
+            probe
+        };
+        let (a, b) = (run(false), run(true));
+        let control = Channel::Control as usize;
+        assert_eq!(
+            a.streams[control].first_difference(&b.streams[control]),
+            Some(0)
+        );
+        assert_eq!(
+            a.streams[control].first_difference(&run(false).streams[control]),
+            None
+        );
     }
 }
