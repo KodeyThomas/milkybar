@@ -142,7 +142,13 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
     );
     let manifest = std::fs::read_to_string(dir.join("Schnorr.manifest.json")).unwrap();
     for needle in [
-        "\"format\": \"milkybar-proto-manifest-2\"",
+        "\"format\": \"milkybar-proto-manifest-3\"",
+        "\"source_sha256\": \"98ccfbabbd82277fe56f7ba3e87da43f1e25328e46870a8786c6108bb040bf8c\"",
+        "\"isa\": \"vm-isa-1\"",
+        "\"gas_schedule\": \"mb-vm-gas-v1\"",
+        "\"profile\": { \"name\": \"default\", \"gas_limit\": ",
+        "\"randomness\": { \"draw_len\": 64, \"Scalar\": \"wide-reduce-le64\", \"Bytes\": \"first-32\" }",
+        "\"var\": \"R\", \"type\": \"Point\", \"encoding\": \"point-ristretto255\", \"len\": 32",
         "{ \"var\": \"R\", \"type\": \"Point\", \"offset\": 192, \"len\": 128 }",
         "\"artifact\": \"Verifier.mbvm\"",
         "{ \"name\": \"state\", \"type\": \"[u8; 384]\", \"first_word\": 0, \"words\": 12 }",

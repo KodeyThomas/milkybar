@@ -164,6 +164,7 @@ dependencies = [
  "milkybar-lower",
  "milkybar-vm",
  "rand_core",
+ "sha2",
 ]
 
 [[package]]

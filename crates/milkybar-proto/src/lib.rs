@@ -29,6 +29,9 @@ pub const LIBRARIES: [(&str, &str); 5] = [
     ),
 ];
 
+/// Bytes of `rand` each `random(...)` takes: dalek's `Scalar::random` reduces 64 bytes.
+pub const DRAW_LEN: usize = 64;
+
 /// The library bundle with its `test` blocks removed (they open with `test "` and close with `}`
 /// in column 0, as `scripts/check-lower-libs.sh` assumes).
 pub fn prelude() -> &'static str {
@@ -67,6 +70,16 @@ impl Ty {
             Ty::Point => "Point",
             Ty::Bytes => "Bytes",
             Ty::Bool => "Bool",
+        }
+    }
+
+    /// The manifest's name for [`Ty::wire_len`]'s encoding.
+    pub fn encoding(self) -> &'static str {
+        match self {
+            Ty::Scalar => "scalar-le32",
+            Ty::Point => "point-ristretto255",
+            Ty::Bytes => "bytes32",
+            Ty::Bool => "bool-u8",
         }
     }
 
