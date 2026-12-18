@@ -118,6 +118,7 @@ impl<'tok> Parser<'tok> {
         self.expect(&TokenKind::LBrace)?;
 
         let mut groups = Vec::new();
+        let mut group_spec = None;
         let mut fns = Vec::new();
         let mut roles = Vec::new();
         let mut steps = Vec::new();
@@ -127,7 +128,19 @@ impl<'tok> Parser<'tok> {
 
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             match self.peek_kind() {
-                TokenKind::Group => groups.push(self.parse_group_decl()?),
+                TokenKind::Group if matches!(self.peek_at(2).kind, TokenKind::Eq) => {
+                    groups.push(self.parse_group_decl()?)
+                }
+                TokenKind::Group => {
+                    let spec = self.parse_group_spec_decl()?;
+                    if group_spec.is_some() {
+                        return Err(Diagnostic::error(
+                            "duplicate `group` declaration without a generator name",
+                            spec.span,
+                        ));
+                    }
+                    group_spec = Some(spec);
+                }
                 TokenKind::Fn => fns.push(self.parse_fn_decl()?),
                 TokenKind::Role => roles.push(self.parse_role_decl()?),
                 TokenKind::Step => steps.push(self.parse_step_decl()?),
@@ -159,6 +172,7 @@ impl<'tok> Parser<'tok> {
         Ok(Protocol {
             name,
             groups,
+            group_spec,
             fns,
             roles,
             steps,
@@ -361,12 +375,49 @@ impl<'tok> Parser<'tok> {
         let generator = self.expect_ident()?;
         self.expect(&TokenKind::Eq)?;
         let curve = self.expect_ident()?;
+        let clauses = self
+            .check_word("encoding")
+            .then(|| self.parse_group_clauses())
+            .transpose()?;
         let end = self.expect(&TokenKind::Semi)?;
         Ok(GroupDecl {
             generator,
             curve,
+            clauses,
             span: start.merge(end),
         })
+    }
+
+    /// `group <Curve> encoding <id> hash <id>;`: the profile without a generator name.
+    fn parse_group_spec_decl(&mut self) -> Result<GroupSpecDecl, Diagnostic> {
+        let start = self.expect(&TokenKind::Group)?;
+        let curve = self.expect_ident()?;
+        if !self.check_word("encoding") {
+            return Err(Diagnostic::error(
+                format!("expected `=` or `encoding` after `group {}`", curve.name),
+                self.peek().span,
+            )
+            .with_help(format!(
+                "write `group G = {0};` or `group {0} encoding <id> hash <id>;`",
+                curve.name
+            )));
+        }
+        let clauses = self.parse_group_clauses()?;
+        let end = self.expect(&TokenKind::Semi)?;
+        Ok(GroupSpecDecl {
+            curve,
+            clauses,
+            span: start.merge(end),
+        })
+    }
+
+    /// `encoding <id> hash <id>`; both words are contextual keywords.
+    fn parse_group_clauses(&mut self) -> Result<GroupClauses, Diagnostic> {
+        self.expect_word("encoding")?;
+        let encoding = self.expect_ident()?;
+        self.expect_word("hash")?;
+        let hash = self.expect_ident()?;
+        Ok(GroupClauses { encoding, hash })
     }
 
     fn parse_fn_decl(&mut self) -> Result<FnDecl, Diagnostic> {
@@ -864,6 +915,48 @@ mod tests {
         assert_eq!(proto.steps.len(), 3);
         assert_eq!(proto.verifies.len(), 1);
         assert_eq!(proto.verifies[0].role.as_ref().unwrap().name, "Verifier");
+    }
+
+    #[test]
+    fn parses_group_clauses() {
+        let proto = parse_str(
+            "protocol P { group G = Secp256k1 encoding sec1_compressed hash sha256; group Secp256k1 encoding sec1_compressed hash sha256; }",
+        )
+        .unwrap();
+        let clauses = proto.groups[0].clauses.as_ref().unwrap();
+        assert_eq!(
+            (clauses.encoding.name.as_str(), clauses.hash.name.as_str()),
+            ("sec1_compressed", "sha256")
+        );
+        let spec = proto.group_spec.unwrap();
+        assert_eq!(spec.curve.name, "Secp256k1");
+        assert_eq!(spec.clauses.encoding.name, "sec1_compressed");
+        let legacy = parse_str("protocol P { group G = Ristretto255; }").unwrap();
+        assert_eq!(legacy.groups[0].clauses, None);
+        assert_eq!(legacy.group_spec, None);
+    }
+
+    #[test]
+    fn rejects_malformed_group_clauses() {
+        for (src, message) in [
+            ("group Ristretto255;", "expected `=` or `encoding`"),
+            (
+                "group G = Ristretto255 encoding ristretto255;",
+                "expected `hash`",
+            ),
+            ("group G = Ristretto255 hash sha256;", "expected `Semi`"),
+            (
+                "group Ristretto255 encoding ristretto255 hash sha256; group Ristretto255 encoding ristretto255 hash sha256;",
+                "duplicate `group` declaration",
+            ),
+        ] {
+            let diags = parse_str(&format!("protocol P {{ {src} }}")).unwrap_err();
+            assert!(
+                diags[0].message.contains(message),
+                "{src}: {}",
+                diags[0].message
+            );
+        }
     }
 
     #[test]

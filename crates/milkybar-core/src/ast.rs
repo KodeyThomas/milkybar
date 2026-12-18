@@ -9,7 +9,10 @@ pub struct Ident {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Protocol {
     pub name: Ident,
+    /// Generator declarations, `group G = ...;`, in declaration order.
     pub groups: Vec<GroupDecl>,
+    /// The declaration without a generator name, `group Ristretto255 encoding ... hash ...;`.
+    pub group_spec: Option<GroupSpecDecl>,
     pub fns: Vec<FnDecl>,
     pub roles: Vec<RoleDecl>,
     pub steps: Vec<StepDecl>,
@@ -48,6 +51,21 @@ pub struct FnLetStmt {
 pub struct GroupDecl {
     pub generator: Ident,
     pub curve: Ident,
+    /// `encoding E hash H`; `None` in the legacy form `group G = Ristretto255;`.
+    pub clauses: Option<GroupClauses>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupClauses {
+    pub encoding: Ident,
+    pub hash: Ident,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GroupSpecDecl {
+    pub curve: Ident,
+    pub clauses: GroupClauses,
     pub span: Span,
 }
 

@@ -169,3 +169,32 @@ fn recorder_refuses_missing_goal_without_writing() {
     assert!(!out.exists());
     assert!(!PathBuf::from(format!("{}.sha256", out.display())).exists());
 }
+
+#[test]
+fn recorder_refuses_a_non_legacy_group_profile() {
+    let root = temp_file("secp-root");
+    fs::create_dir_all(&root).unwrap();
+    let src = fs::read_to_string(repo_root().join("examples/checks/paired_echo.mb")).unwrap();
+    let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
+    fs::write(
+        root.join("p.mb"),
+        src.replace("group G = Ristretto255;", line),
+    )
+    .unwrap();
+    let out = temp_file("secp.cert.json");
+    let mut opts = options(out.clone(), default_master_seed());
+    opts.root = root.clone();
+    opts.source_rel = "p.mb".to_string();
+    let err = record(&opts).expect_err("secp256k1 is refused");
+    fs::remove_dir_all(&root).unwrap();
+    assert!(
+        err.0.contains("is not yet supported in record"),
+        "{}",
+        err.0
+    );
+    assert!(
+        err.0.contains(line),
+        "the rendered span shows the declaration"
+    );
+    assert!(!out.exists());
+}

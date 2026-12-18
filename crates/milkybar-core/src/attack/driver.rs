@@ -36,6 +36,7 @@ pub fn attack<R: RngCore + CryptoRng>(
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
+    crate::group::require_legacy(proto, "attack")?;
     let mut settings = Settings {
         sessions: 1,
         passive: false,
