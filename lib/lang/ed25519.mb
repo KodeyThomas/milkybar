@@ -1,6 +1,6 @@
 // Ed25519 field, scalar and extended-coordinate group arithmetic with RFC 8032 encode/decode.
 // Fallible ops return `FRes`; `ok == false` means non-canonical input or undefined op, never a wrap.
-// `eadd` is complete; `emul` accepts any point and 256-bit scalar.
+// `eadd` is complete; `emul` accepts any point and 256-bit scalar in constant time.
 
 struct FRes {
     ok: bool,
@@ -38,22 +38,24 @@ const L_R2: u256 = 0x0399411B7C309A3DCEEC73D217F5BE65D00E1BA768859347A40611E3449
 
 // ---- modular arithmetic on reduced operands (a, b < m) -----------------------
 
-// (a + b) mod m with no 257-bit intermediate: compare `a` with the gap to `m`.
+// Everything on the path of `emul` is branch-free: no `if`, `&&` or `||` on
+// data, so control flow, memory addresses and gas never depend on a secret.
+
+// All-ones if `a - b` borrows (a < b), else zero (Hacker's Delight 2-13).
+fn borrow_mask(a: u256, b: u256) -> u256 {
+    return 0u256 - (((~a & b) | (~(a ^ b) & (a - b))) >> 255u64);
+}
+
+// (a + b) mod m with no 257-bit intermediate: `a - (m - b)`, plus m if it borrows.
 fn addmod(a: u256, b: u256, m: u256) -> u256 {
     let gap = m - b;
-    if a >= gap {
-        return a - gap;
-    }
-    return a + b;
+    return a - gap + (m & borrow_mask(a, gap));
 }
 
 // (a - b) mod m. If a < b the u256 subtraction wraps to 2^256 + a - b, and
 // adding m wraps back to the true value a - b + m < m.
 fn submod(a: u256, b: u256, m: u256) -> u256 {
-    if a >= b {
-        return a - b;
-    }
-    return a - b + m;
+    return a - b + (m & borrow_mask(a, b));
 }
 
 // (a * b) mod m by 256-step double-and-add over the bits of `b`. This is the
@@ -124,11 +126,9 @@ fn mont_mul(a: u256, b: u256, m: u256, n0: u64) -> u256 {
         c = s >> 64u64;
         t4 = t5 + c;
     }
-    let mut r = (t0 as u256) | ((t1 as u256) << 64u64) | ((t2 as u256) << 128u64) | ((t3 as u256) << 192u64);
-    if t4 != 0u128 || r >= m {
-        r = r - m;
-    }
-    return r;
+    // t4:r < 2m; subtract m unless t4 == 0 and r < m.
+    let r = (t0 as u256) | ((t1 as u256) << 64u64) | ((t2 as u256) << 128u64) | ((t3 as u256) << 192u64);
+    return r - (m & ~(borrow_mask(r, m) & ((t4 as u256) - 1u256)));
 }
 
 // (a * b) mod m through two Montgomery multiplications: mont(mont(a, b), R^2)
@@ -354,8 +354,33 @@ fn eneg(a: EPoint) -> EPoint {
     return EPoint { x: fe_sub(0u256, a.x), y: a.y, z: a.z, t: fe_sub(0u256, a.t) };
 }
 
-// k * p by MSB-first double-and-add over all 256 bits of k (any 256-bit k).
+// k * p for any 256-bit k in constant time: a fixed 4-bit window over all 64
+// nibbles of k (4 doublings and one addition each), with the multiple
+// chosen by a full masked scan, so no branch or memory address depends on k.
 fn emul(k: u256, p: EPoint) -> EPoint {
+    let mut multiples: [EPoint; 16] = [identity(); 16];
+    for j in 1..16u64 {
+        multiples[j] = eadd(multiples[j - 1u64], p);
+    }
+    let mut r = identity();
+    for i in 0..64u64 {
+        r = edbl(edbl(edbl(edbl(r))));
+        let w = (k >> (252u64 - 4u64 * i)) & 15u256;
+        let mut s = EPoint { x: 0u256, y: 0u256, z: 0u256, t: 0u256 };
+        for j in 0..16u64 {
+            // All-ones iff w == j: w ^ j is below 16, so `- 1` borrows only at zero.
+            let hit = 0u256 - (((w ^ (j as u256)) - 1u256) >> 255u64);
+            let e = multiples[j];
+            s = EPoint { x: s.x | (e.x & hit), y: s.y | (e.y & hit), z: s.z | (e.z & hit), t: s.t | (e.t & hit) };
+        }
+        r = eadd(r, s);
+    }
+    return r;
+}
+
+// k * p by MSB-first double-and-add: branches on the bits of k, so only for
+// public scalars (verification, subgroup checks). Same group element as `emul`.
+fn emul_vartime(k: u256, p: EPoint) -> EPoint {
     let mut r = identity();
     for i in 0..256u64 {
         r = edbl(r);
@@ -482,7 +507,7 @@ fn decode_strict(b: bytes) -> ERes {
     if epoint_eq(d.p, identity()) {
         return eres_bad();
     }
-    if epoint_eq(emul(L, d.p), identity()) == false {
+    if epoint_eq(emul_vartime(L, d.p), identity()) == false {
         return eres_bad();
     }
     return d;
@@ -593,19 +618,31 @@ test "2B by eadd, edbl and emul" {
 
 test "L*B = identity" {
     assert(epoint_eq(emul(L, B), identity()));
+}
+
+test "0*B = identity" {
     assert(epoint_eq(emul(0u256, B), identity()));
 }
 
 test "(L-1)*B = -B" {
     assert(epoint_eq(emul(L - 1u256, B), eneg(B)));
+}
+
+test "1*B = B" {
     assert(epoint_eq(emul(1u256, B), B));
 }
 
-test "small multiples agree with eadd/edbl chains" {
-    let b2 = edbl(B);
-    let b3 = eadd(b2, B);
-    assert(epoint_eq(emul(3u256, B), b3));
-    assert(epoint_eq(emul(5u256, B), eadd(edbl(b2), B)));
+test "3B agrees with an eadd/edbl chain" {
+    assert(epoint_eq(emul(3u256, B), eadd(edbl(B), B)));
+}
+
+test "5B agrees with an eadd/edbl chain" {
+    assert(epoint_eq(emul(5u256, B), eadd(edbl(edbl(B)), B)));
+}
+
+test "emul_vartime agrees with emul" {
+    let k = 0x1000000000000000000000000000000000000000000000000000000000C0FFEEu256;
+    assert(epoint_eq(emul_vartime(k, B), emul(k, B)));
 }
 
 test "encode/decode round trip of the base point" {
