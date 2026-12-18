@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
-# Run the example protocols against a release build:
-#
-#   * `check` must reject every bad_* protocol and accept every other one;
-#   * `run` must succeed on every protocol that is not bad_*;
-#   * `attack` must report exactly the verdicts recorded in
-#     examples/goals/expected.txt.
-#
-# A changed verdict is not automatically a regression: an attack engine change
-# may legitimately turn HOLDS into ATTACK. Inspect the diff, and if the new
-# verdicts are intended, record them:
-#
-#   UPDATE_GOLDEN=1 scripts/check-examples.sh
+# check/run every example protocol and diff attack verdicts against examples/goals/expected.txt.
+# Record intended verdict changes with UPDATE_GOLDEN=1.
 set -euo pipefail
 
-# Byte-order collation so the examples/goals/*.mb glob, and hence the block
-# order in expected.txt, is the same on every platform and locale.
 export LC_ALL=C
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -53,8 +41,6 @@ for file in examples/*.mb examples/goals/*.mb; do
     fi
 done
 
-# The goal and verdict of every `line N:` report, without the concrete values
-# (those are freshly randomised on each run).
 verdicts=$(mktemp)
 trap 'rm -f "$verdicts"' EXIT
 

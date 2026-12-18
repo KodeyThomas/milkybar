@@ -1,9 +1,5 @@
-//! Offline checker for `mb-model-check-cert-v1` model-relative records.
-//!
-//! This crate validates canonical encoding, version pins, file hashes, goal
-//! slice bindings, the pinned built-in `legacy-v1` model, search-scope
-//! arithmetic, and evidence aggregation. Acceptance means the record is
-//! well-formed and correctly scoped. It does not mean the claim is true.
+//! Offline checker for `mb-model-check-cert-v1` records. Acceptance means the record is well-formed
+//! and correctly scoped, not that the claim is true.
 
 #![forbid(unsafe_code)]
 

@@ -1,38 +1,7 @@
 #!/usr/bin/env bash
-# Advisory differential cross-check: Milkybar verdicts vs ProVerif 2.05.
-#
-# Reads examples/crosscheck/manifest.tsv, runs ProVerif on every translation
-# (examples/crosscheck/**/*.pv), parses the per-query true/false results, runs
-# `milkybar attack` on each source protocol when the binary exists, and prints
-# one row per Milkybar goal with:
-#   source | goal | Milkybar | ProVerif | ground truth | model | status
-#
-# Model column values (see examples/crosscheck/manifest.tsv header):
-#   faithful            - faithful Dolev-Yao / algebraic-group encoding for the goal
-#   faithful-destructor - field-identity destructors added (documented guards)
-#   proxy               - acceptance-authentication proxy for soundness, NOT
-#                         knowledge-extraction soundness
-#   gap                 - not faithfully expressible in ProVerif; any ProVerif
-#                         query result shown is weak-model only and is not used
-#                         as a verdict
-#
-# Modes:
-#   default          local run. Milkybar uses the live binary when present,
-#                    falling back to the manifest snapshot otherwise. Exit 0 if
-#                    no P0 false-HOLDS and no faithful/proxy ProVerif-vs-ground-
-#                    truth disagreement; 1 otherwise; 2 on setup/runtime error.
-#   CROSSCHECK_CI=1  strict CI mode used by the advisory workflow. Requires a
-#                    live Milkybar binary and a live verdict line for every
-#                    manifest goal (a missing binary or unmatched goal line is
-#                    fatal; no manifest-snapshot fallback). Compares the
-#                    generated table with the committed full results table in
-#                    examples/crosscheck/results.md and fails loudly on any
-#                    unexpected table change or on any new non-gap row where
-#                    Milkybar HOLDS contradicts a ProVerif ATTACK. Known
-#                    baseline contradictions recorded in the committed table
-#                    are reported but do not fail the job. Exit 0 only when the
-#                    table matches and no new contradiction appears; 1 on
-#                    cross-check failure; 2 on setup/runtime/fallback error.
+# Advisory cross-check of Milkybar verdicts against ProVerif via examples/crosscheck/manifest.tsv.
+# CROSSCHECK_CI=1 requires live verdicts and fails on drift from the table in results.md or a new
+# faithful-row HOLDS-vs-ProVerif-ATTACK contradiction.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -81,7 +50,6 @@ safe_name() {
     printf '%s' "$1" | tr '/' '_'
 }
 
-# ---- Run ProVerif on every unique translation file. ----
 awk -F'\t' '!/^[[:space:]]*#/ && NF {print $3}' "$manifest" | LC_ALL=C sort -u > "$tmp/pvs"
 while IFS= read -r pv; do
     [ -n "$pv" ] || continue
@@ -95,7 +63,6 @@ while IFS= read -r pv; do
         head -5 "$out" >&2 || true
         exit 2
     fi
-    # Extract the Verification summary query results in order.
     awk '
         /^Verification summary:/ { insummary = 1; next }
         insummary && /^Query / {
@@ -106,7 +73,6 @@ while IFS= read -r pv; do
     ' "$out" > "$tmp/pv/$(safe_name "$pv").res"
 done < "$tmp/pvs"
 
-# ---- Optionally run Milkybar on every unique source .mb file. ----
 awk -F'\t' '!/^[[:space:]]*#/ && NF {print $1}' "$manifest" | LC_ALL=C sort -u > "$tmp/sources"
 if [ "$have_mb" -eq 1 ]; then
     while IFS= read -r src; do
@@ -126,7 +92,6 @@ if [ "$have_mb" -eq 1 ]; then
     done < "$tmp/sources"
 fi
 
-# ---- Join manifest rows with ProVerif and Milkybar results. ----
 : > "$tmp/rows.tsv"
 : > "$tmp/contradictions.md"
 ci_missing=0
@@ -139,7 +104,6 @@ pv_faithful_disagree=0
 p0_file="$tmp/p0.txt"
 : > "$p0_file"
 
-# Use a tab-reading loop over the manifest; rows are small and bounded.
 while IFS=$'\t' read -r src goal pv qidx model gt mb_stored note; do
     case "$src" in ''|\#*) continue ;; esac
     pvres="$tmp/pv/$(safe_name "$pv").res"
@@ -148,9 +112,8 @@ while IFS=$'\t' read -r src goal pv qidx model gt mb_stored note; do
     if [ "$qidx" != "-" ]; then
         raw=$(sed -n "${qidx}p" "$pvres" 2>/dev/null || true)
         case "$raw" in
-            HOLDS) pv_verdict=HOLDS ;;
-            ATTACK) pv_verdict=ATTACK ;;
-            ''|*) pv_verdict=UNKNOWN ;;
+            HOLDS | ATTACK) pv_verdict=$raw ;;
+            *) pv_verdict=UNKNOWN ;;
         esac
     fi
 
@@ -173,7 +136,6 @@ while IFS=$'\t' read -r src goal pv qidx model gt mb_stored note; do
         fi
     fi
 
-    status=""
     if [ "$model" = "gap" ]; then
         if [ "$pv_verdict" != "N/A" ]; then
             weak=" (weak-model $pv_verdict only)"
@@ -227,7 +189,6 @@ while IFS=$'\t' read -r src goal pv qidx model gt mb_stored note; do
         "$src" "$goal" "$mb_verdict" "$pv_show" "$gt" "$model" "$status" "$note" >> "$tmp/rows.tsv"
 done < "$manifest"
 
-# ---- Render the full results table. ----
 table="$tmp/table.md"
 {
     echo "| Source | Goal | Milkybar | ProVerif | Ground truth | Model | Status |"
@@ -237,7 +198,6 @@ table="$tmp/table.md"
     }' "$tmp/rows.tsv"
 } > "$table"
 
-# ---- CI mode: compare against the committed results table. ----
 table_changed=0
 known_contradictions=0
 new_contradictions=0
@@ -268,7 +228,6 @@ if [ "$ci_mode" -eq 1 ]; then
     done < "$tmp/contradictions.md"
 fi
 
-# ---- Report ----
 echo "## Milkybar vs ProVerif cross-check (advisory)"
 echo
 if [ "$have_mb" -eq 1 ]; then

@@ -1,75 +1,11 @@
 #!/usr/bin/env python3
 """Run the Milkybar signature libraries against pinned conformance vectors.
 
-Libraries under test (new files, concatenated because lang-subset-1 has no
-imports):
-
-  lib/lang/sha256.mb, lib/lang/sha512.mb      SHA-2 and HMAC-SHA-256
-  lib/lang/ecdsa_secp256k1.mb                 ECDSA (RFC 6979, low-S, strict DER)
-  lib/lang/ecdh_secp256k1.mb                  ECDH (strict SPKI + canonical SEC1)
-  lib/lang/bip340.mb                          BIP-340 Schnorr
-  lib/lang/ed25519_sig.mb                     Ed25519 (RFC 8032 + strict policy)
-
-Suites are read in place from conformance/vectors/after checking the file
-against MANIFEST.sha256; no vector is copied into the repository:
-
-Default bounded run (opt-in full tier B public signature suites via --tier-b):
-
-  self_hashes, self_ecdsa, self_bip340, self_ecdh, self_ed25519
-      the new libraries' own test blocks (old library test blocks are stripped
-      from the concatenated program so they are not run four times)
-  ed25519_rfc8032
-      RFC 8032 section 7.1 Ed25519 vectors: key derivation, exact signing,
-      strict verification (5 vectors)
-  ed25519_wycheproof_subset
-      selected Wycheproof Ed25519 vectors: valid, invalid, and acceptable
-      small/mixed-order keys (expected rejected under the strict policy)
-  ecdsa_wycheproof_subset
-      selected Wycheproof ECDSA secp256k1/SHA-256 vectors, including valid
-      high-S and low-S signatures and malformed DER / out-of-range r,s
-  bip340_official
-      all 19 BIP-340 verify rows; key derivation and exact signing for every
-      row with a secret key (0, 1, 2, 3, 15, 16, 17, 18)
-  generated_sign_subset
-      a few pinned lines from the generated secp256k1_sign.vec and
-      ed25519_sign.vec files (exact signatures against the reference oracle)
-
-With --tier-b, in addition to the self-tests and RFC 8032/BIP-340 suites, the
-full pinned public signature suites declared in design/conformance-tiers.md
-tier B run:
-
-  ed25519_wycheproof      all 210 Wycheproof Ed25519 rows (strict policy;
-                          all 29 acceptable rows annotated expected-rejected)
-  ecdsa_wycheproof        all 476 Wycheproof ECDSA secp256k1/SHA-256 rows
-                          (strict DER; canonical SEC1; low/high-S accepted)
-
-  ecdh_secp256k1          all 752 Wycheproof ECDH secp256k1 rows through
-                          lib/lang/ecdh_secp256k1.mb (strict DER SPKI with
-                          id-ecPublicKey + secp256k1, canonical SEC1 point,
-                          non-identity, canonical scalar). Wycheproof
-                          'acceptable' rows are accepted only for the
-                          canonical compressed-point flag pair; all other
-                          acceptable rows are declared rejections.
-
---negative runs a negative control: the RFC 8032 suite is generated with the
-verify assertion of the named vector rfc8032_2 inverted, and the run must
-report exactly that vector as an assertion mismatch with every other vector
-passing, no abort and a non-zero exit.
-
-The runner prints one summary line per suite (executed/skipped/aborted/
-mismatched counts), prints a record line whose tier_b is complete only when
-every declared tier B suite ran fully with zero mismatches, aborts and skips
-and every other declared tier B obligation also ran and passed (signature
-tier A obligations are not implemented by this runner and the full generated
-signature suites remain sampled, so tier_b stays incomplete and the record
-lists them in remaining), and exits non-zero on any mismatch, trap, resource
-abort, compile error, missing/extra test result or failed negative control.
+The default run is bounded (self-tests, RFC 8032, BIP-340, Wycheproof and generated subsets);
+--tier-b runs the full public signature suites and --negative a tamper control.
 
 Usage:
-    scripts/check-lang-signatures.py [--bin PATH] [--suite NAME ...]
-                                     [--tier-b] [--negative]
-
-Python 3, standard library only.
+    scripts/check-lang-signatures.py [--bin PATH] [--suite NAME ...] [--tier-b] [--negative]
 """
 
 import argparse
@@ -122,18 +58,13 @@ ECDH_POLICY = "strict-SPKI-id-ecPublicKey+secp256k1; canonical-SEC1-non-identity
 RFC8032_POLICY = "RFC8032-ed25519-sign-verify-strict"
 BIP340_POLICY = "x-only-even-y-lift-64B-r||s-aux32; 19-verify-and-8-key-sign-rows"
 
-# Other obligations declared by design/conformance-tiers.md tier B outside the
-# public vector suites: tier A must pass for the library claiming tier B, and
-# generated differential files must agree with the library/reference in full.
-# This runner does not implement signature tier A obligations, and the full
-# generated signature suites remain sampled, so the record keeps tier_b
-# incomplete and lists these in remaining.
+# Not implemented here, so tier_b stays incomplete and lists these in remaining.
 TIER_B_REMAINING_OBLIGATIONS = [
     "signature-tier-a-obligations",
     "generated-signature-suites-full",
 ]
 
-# Declared tier B public signature suites in design/conformance-tiers.md.
+# Declared tier B public signature suites.
 TIER_B_NAMES = [
     "ed25519_rfc8032",
     "ed25519_wycheproof",

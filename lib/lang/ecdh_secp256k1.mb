@@ -1,23 +1,5 @@
-// ECDH over secp256k1 with strict X.509 SubjectPublicKeyInfo parsing, in the
-// Milkybar implementation subset (lang-subset-1), on top of secp256k1.mb.
-//
-// Include order (no imports in the subset):
-//     secp256k1.mb  ecdh_secp256k1.mb
-//
-// Policy (matching conformance/tests/support/upstream.rs, conformance/README.md
-// and design/conformance-tiers.md):
-//  * Public key: strict DER SubjectPublicKeyInfo
-//      SEQUENCE { SEQUENCE { id-ecPublicKey, secp256k1 }, BIT STRING }
-//    with canonical DER lengths, exactly the two named-curve OIDs, BIT STRING
-//    unused-bits octet 0 and no trailing bytes.
-//  * Point: canonical SEC1 compressed (33 bytes, 02/03) or uncompressed
-//    (65 bytes, 04) encoding accepted by secp256k1.mb's `decode`; the identity
-//    (`00`) and all malformed/off-curve/non-canonical encodings are rejected.
-//  * Scalar: exactly 32 big-endian bytes representing an integer in [1, N-1].
-//  * Shared secret: the 32-byte big-endian x-coordinate of [d]P.
-//
-// No constant-time or security claims: DER parsing and scalar multiplication
-// are ordinary variable-time code.
+// ECDH over secp256k1 (include secp256k1.mb first): strict DER SPKI (id-ecPublicKey +
+// secp256k1), canonical non-identity SEC1 point, scalar in [1, N-1]; returns x of [d]P. Variable-time.
 
 struct EcdhRes {
     ok: bool,
@@ -56,11 +38,8 @@ fn ecdh_slice_eq(data: bytes, off: u64, want: bytes) -> bool {
     return eq;
 }
 
-// One DER TLV with the expected tag. Short-form lengths and minimal long-form
-// lengths up to four bytes are accepted; indefinite/non-minimal/leading-zero
-// lengths, truncation and trailing garbage inside the value bounds are
-// rejected. `start`/`len` describe the value and `next` is the first byte
-// after the TLV.
+// One DER TLV with the expected tag; minimal lengths up to 4 bytes, no truncation.
+// `start`/`len` describe the value, `next` is the byte after the TLV.
 fn ecdh_tlv(data: bytes, pos: u64, want: u8) -> EcdhTlv {
     let n = len(data);
     if pos >= n {
@@ -104,9 +83,7 @@ fn ecdh_tlv(data: bytes, pos: u64, want: u8) -> EcdhTlv {
     return EcdhTlv { ok: true, start: p, len: length, next: p + length };
 }
 
-// Parse the strict secp256k1 SPKI and return the decoded point. Every failure
-// maps to `ok == false`; the identity point is a declared rejection here even
-// though `decode` accepts the SEC1 `00` encoding.
+// Strict secp256k1 SPKI to point; the identity is rejected here although `decode` accepts `00`.
 fn ecdh_spki_point(der: bytes) -> PRes {
     let outer = ecdh_tlv(der, 0u64, 0x30u8);
     if outer.ok == false || outer.next != len(der) {

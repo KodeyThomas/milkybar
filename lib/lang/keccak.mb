@@ -1,17 +1,5 @@
-// Keccak-f[1600], the sponge construction, and the SHA-3 / Keccak-256 / SHAKE256
-// instances, written in the Milkybar implementation subset (lang-subset-1).
-//
-// The permutation is the one in examples/lang/keccak_f.mb (same round
-// constants, same rho offsets, same step order), re-indexed onto a flat
-// `[u64; 25]` in FIPS 202 lane order `i = x + 5*y`. A flat array is used
-// because the reference interpreter charges every aggregate read as a copy,
-// and `s[x][y]` copies a whole row on every access.
-//
-// Byte order: lane `i` holds state bytes `8*i .. 8*i+7`, byte `8*i` being the
-// least-significant byte of the lane (FIPS 202 / XKCP).
-//
-// The subset has no `[u8; N] <-> bytes` conversion and no endian helpers, so
-// loads and stores are explicit loops with 8 shifts per lane.
+// Keccak-f[1600] on a flat `[u64; 25]` (lane i = x + 5*y, little-endian bytes) and the
+// SHA3-256 / Keccak-256 / SHAKE256 sponges.
 
 // Iota round constants (24 rounds).
 table RC: [u64; 24] = [
@@ -115,9 +103,7 @@ fn store_state(s: [u64; 25]) -> [u8; 200] {
     return out;
 }
 
-// Absorb `msg` with rate 136 and the multi-rate padding `suffix || 0* || 0x80`,
-// returning the state after the final permutation. `suffix` is the domain
-// byte: 0x06 (SHA-3), 0x01 (Keccak), 0x1f (SHAKE).
+// Absorb with rate 136 and padding `suffix || 0* || 0x80`; suffix 0x06 SHA-3, 0x01 Keccak, 0x1f SHAKE.
 fn absorb(msg: bytes, suffix: u8) -> [u64; 25] {
     let n = len(msg);
     let full = n / RATE;
@@ -161,9 +147,7 @@ fn keccak_256(msg: bytes) -> [u8; 32] {
     return squeeze32(absorb(msg, 0x01u8));
 }
 
-// SHAKE256 with `out_len` output bytes. The result array is fixed at 512
-// bytes; the first `out_len` bytes are the output and the rest are zero.
-// `out_len > 512` is a declared rejection (assert), not a silent truncation.
+// SHAKE256 into a zero-padded 512-byte array; `out_len > 512` asserts.
 fn shake256(msg: bytes, out_len: u64) -> [u8; 512] {
     assert(out_len <= 512u64);
     let mut s = absorb(msg, 0x1fu8);
@@ -287,9 +271,7 @@ test "load_state/store_state round trip" {
     assert(short[24] == 0u64);
 }
 
-// Padding boundary: a 135-byte message puts the suffix and the final 0x80 on
-// the same byte (0x06 ^ 0x80 = 0x86). Compared to a known digest computed
-// outside the interpreter (Python hashlib.sha3_256 of 135 bytes of 0x61).
+// 135-byte message: suffix and final 0x80 share a byte (0x86); digest from hashlib.
 test "sha3_256 135-byte message (suffix and 0x80 share a byte)" {
     let mut m = b"";
     for i in 0..135u64 {

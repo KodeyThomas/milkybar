@@ -1,13 +1,5 @@
-//! Fixed-seed differential random-test generators and their committed
-//! vector-file parser/checker.
-//!
-//! Each generator is deterministic: a SplitMix64 stream with a fixed per-suite
-//! seed drives the inputs, and the reference oracle computes the expected
-//! output. `generate_all()` can be run through
-//! `conformance/examples/emit_generated_vectors.rs` to emit the committed
-//! `vectors/generated/*.vec` files; the conformance test both re-runs the
-//! generator (expecting byte-identical output) and checks every committed line
-//! against the oracle.
+//! Fixed-seed SplitMix64 generators with oracle-computed expectations, and the checker for the
+//! committed `vectors/generated/*.vec` files (which must regenerate byte-identically).
 
 use std::fs;
 use std::path::Path;

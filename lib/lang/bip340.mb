@@ -1,24 +1,5 @@
-// BIP-340 Schnorr signatures over secp256k1, in the Milkybar implementation
-// subset (lang-subset-1), on top of secp256k1.mb and sha256.mb.
-//
-// Include order (no imports in the subset):
-//     secp256k1.mb  sha256.mb  bip340.mb
-//
-// Policy (matching conformance/README.md and design/conformance-tiers.md):
-//  * 32-byte x-only public keys (even-y lift_x), 64-byte r || s signatures,
-//    arbitrary-length messages, 32-byte auxiliary randomness on signing.
-//  * Signing: d' = d if d*G has even y else N-d; t = bytes(d') xor
-//    tagged_hash("BIP0340/aux", aux); rand = tagged_hash("BIP0340/nonce",
-//    t || bytes(d'*G) || msg); k' = int(rand) mod N (k' = 0 rejected);
-//    R = k'*G; k = k' if R has even y else N-k'; e = tagged_hash(
-//    "BIP0340/challenge", bytes(R.x) || bytes(d'*G) || msg) mod N;
-//    sig = bytes(R.x) || bytes((k + e*d') mod N).
-//  * Verification: pk and r must be valid x coordinates (< P, on curve),
-//    s < N, R = s*G - e*P is not infinity and has even y, and R.x == r.
-//    `lift_x` reuses secp256k1.mb's canonical compressed decode with prefix
-//    02 (even y).
-//
-// No constant-time or security claims: variable-time code throughout.
+// BIP-340 Schnorr over secp256k1 (include secp256k1.mb, sha256.mb first).
+// x-only even-y keys, 64-byte r || s, 32-byte aux on signing. Variable-time.
 
 struct Bip340Key {
     ok: bool,
