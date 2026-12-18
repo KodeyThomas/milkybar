@@ -409,7 +409,7 @@ impl<'a> Ctx<'a> {
     }
 }
 
-fn op_symbol(op: BinaryOp) -> &'static str {
+pub(crate) fn op_symbol(op: BinaryOp) -> &'static str {
     match op {
         BinaryOp::Add => "+",
         BinaryOp::Sub => "-",

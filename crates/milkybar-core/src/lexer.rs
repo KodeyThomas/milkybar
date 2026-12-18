@@ -111,7 +111,6 @@ impl<'src> Lexer<'src> {
     }
 
     fn lex_string(&mut self, start: usize) -> Result<Token, Diagnostic> {
-        // Opening `"` already consumed.
         let mut value = String::new();
         while let Some(b) = self.peek() {
             match b {
@@ -241,7 +240,6 @@ impl<'src> Lexer<'src> {
                     tokens.push(self.lex_ident_or_keyword(start));
                 }
                 _ => {
-                    // Advance past full UTF-8 char if non-ASCII.
                     self.pos = start;
                     let ch = self.source[start..].chars().next().unwrap();
                     self.pos += ch.len_utf8();

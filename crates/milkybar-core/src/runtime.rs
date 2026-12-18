@@ -232,7 +232,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             let mut next = Vec::new();
             let mut blocked: Vec<String> = Vec::new();
             for (role, item) in pending {
-                // preserve per-role declaration order: once an item blocks, later ones in that role wait
+                // Once an item blocks, later items of that role wait.
                 if blocked.iter().any(|b| b == role) {
                     next.push((role, item));
                     continue;
@@ -472,12 +472,7 @@ pub(crate) fn apply_binary(
     binary(op, l, r, span).map_err(unwrap_fatal)
 }
 
-/// The concrete point a declared generator denotes. The first declared group is
-/// the Ristretto255 basepoint, so a single-generator protocol is unchanged; each
-/// further group is a distinct point derived from its declaration by hash-to-group,
-/// which makes `G != H` hold with overwhelming probability and leaves the discrete
-/// logs unknown. Aliasing every generator to one basepoint would make `G - H` the
-/// identity, silently changing what the protocol computes.
+/// The first group is the basepoint; later groups hash to distinct points so `G != H` and their discrete logs stay unknown.
 pub(crate) fn generator_point(index: usize, g: &GroupDecl) -> RistrettoPoint {
     if index == 0 {
         return RISTRETTO_BASEPOINT_POINT;
