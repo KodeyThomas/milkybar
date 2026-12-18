@@ -255,21 +255,39 @@ interpreter remains the semantic oracle, not a gas oracle.
 1. Structs and nested aggregates, including aggregate constants beyond flat
    scalar arrays.
 2. `bytes` slices, concatenation, equality and mutation (`b[i] = e`).
-3. `test` drivers: lower each `test` block to a zero-argument entry and add a
-   `run_tests`-versus-VM differential, so existing `.mb` test suites run
-   compiled.
-4. Expression-granular source maps beyond the recorded trap sites.
-5. A compiled cost model and profile selection policy once compiled and
+3. Expression-granular source maps beyond the recorded trap sites.
+4. A compiled cost model and profile selection policy once compiled and
    interpreted gas need to be reported side by side. `lib/lang/keccak.mb`
    lowers and runs, and the compiled acceptance arm records gas under the VM
    default profile, but those units are kept separate from interpreter fuel and
    no performance claim is made.
-6. A CLI entry point (`milkybar lang lower` or a new binary) for producing and
-   running an artifact outside the library API.
-7. The rest of R2: a user-written Keccak-256, one game with a replayable
-   `ATTACK` certificate, and one model-relative protocol check. None of that
-   is in this slice, and the Keccak path and ISA freeze remain owner
-   decisions.
+5. The rest of R2: one game with a replayable `ATTACK` certificate and one
+   model-relative protocol check. None of that is in this slice, and the
+   Keccak path and ISA freeze remain owner decisions.
+
+## Test drivers and CLI
+
+`lower_test_drivers` lowers each `test` block as its own zero-argument,
+unit-returning entry behind the standard entry wrapper, in an augmented copy
+of the program with a synthetic function name that cannot collide with source
+identifiers. Only that block's reachable call graph is emitted, so blocks stay
+isolated and an unsupported block does not block the others.
+`run_tests_differential` runs the interpreter's `run_tests` under its separate
+`InterpOptions` and each compiled driver under the declared VM `Profile`,
+comparing outcome classes: `Ok`
+against `RETURN`, `Reject` against `REVERT` with the tag resolving to the same
+assert span, `IndexOutOfBounds` against `TRAP User(2)` with the same source
+span, `MemoryLimit` and `CallDepth` traps by kind, and `OutOfGas` against
+`OutOfGas`. Fuel and gas are stored separately and never compared. A block
+outside the slice returns its lowering errors and never counts as agreement or
+pass.
+
+The CLI surface lives in `crates/milkybar-cli` as `milkybar lower compile`,
+`lower run` and `lower run-tests` (see `docs/lower.md`): `compile` writes the verified
+`MBVM` container, `run` lowers and executes a named entry on typed arguments
+under an explicit `--profile` (printing the profile record, outcome class and
+gas), and `run-tests` prints the per-block differential. The `milkybar lang
+run` interpreter path is unchanged.
 
 ## Missing interfaces
 
@@ -285,8 +303,8 @@ interpreter remains the semantic oracle, not a gas oracle.
   offset callback would be safer as the emitter grows.
 - The VM has no manifest type; the manifest lives in this crate and the
   wrapper convention in the caller or a future composition layer.
-- No CLI command is added. `milkybar lang lower` (or a new binary) is the
-  natural next surface, but it was outside this slice's brief.
+- The `bytes` entry ABI requires per-message-word-count artifact shapes at the
+  CLI (`--bytes-arg NAME=K`); automatic shape selection is the caller's job.
 
 ## Tests
 
@@ -309,6 +327,11 @@ fixed-byte arrays over `u16::MAX` elements with packed words plus the
 `EntryWordsTooLarge` guard. Unit tests in `abi.rs` and `emit.rs` exercise the
 exact `u16::MAX` stack-word boundary for entry and internal signatures.
 `tests/differential.rs` covers the scalar slice, `tests/rejections.rs` every
-unsupported class and the layout guard, and `tests/artifact.rs` determinism,
+unsupported class and the layout guard, `tests/artifact.rs` determinism,
 function-list/source-map coherence, the wrapper shape and re-verification of
-the exposed bytes.
+the exposed bytes, and `tests/drivers.rs` test-block drivers: zero-argument
+artifacts, passing/failing/trapping agreement, exhaustion disagreement when
+only one side exhausts, unsupported-block reporting, per-block function
+isolation and the flat Keccak example. CLI checks in
+`crates/milkybar-cli/tests/lower_cli.rs` cover `compile`, `run`, `run-tests`,
+profiles, arguments, outcome classes and artifact determinism.

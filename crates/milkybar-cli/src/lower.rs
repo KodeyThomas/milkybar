@@ -1,0 +1,751 @@
+//! `milkybar lower <compile|run|run-tests>`: produce and execute `vm-isa-1`
+//! artifacts through `milkybar-lower` and the reference VM.
+//!
+//! Every invocation requires an explicit `--profile` and prints the full
+//! profile record it used. The output reports execution outcomes only
+//! (`RETURN`, a `REVERT` rejection, or `UNKNOWN` for a trap or exhaustion); it
+//! never emits a protocol verdict.
+
+use std::fs;
+use std::process;
+
+use milkybar_lang::value::Value;
+use milkybar_lang::{InterpOptions, Type, U256};
+use milkybar_lower::{
+    ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
+    LowerError, LowerErrorKind, Lowered, ResultLayout, run_tests_differential,
+};
+use milkybar_vm::outcome::TrapKind as VmTrapKind;
+use milkybar_vm::{Outcome as VmOutcome, Profile};
+
+pub fn usage() -> &'static str {
+    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
+}
+
+struct Parsed {
+    action: String,
+    path: String,
+    entry: Option<String>,
+    profile: Option<String>,
+    gas: Option<u64>,
+    mem: Option<u64>,
+    stack: Option<u64>,
+    depth: Option<u64>,
+    allow_over_hard_cap: bool,
+    bytes_args: Vec<(String, u64)>,
+    bytes_result: Option<u64>,
+    values: Vec<String>,
+    out: Option<String>,
+    fuel: Option<u64>,
+    interp_mem: Option<u64>,
+    interp_depth: Option<u32>,
+}
+
+fn fail_usage(message: &str) -> ! {
+    eprintln!("error: {message}");
+    eprintln!("{}", usage());
+    process::exit(2);
+}
+
+fn parse_u64(flag: &str, raw: Option<&String>) -> u64 {
+    let Some(raw) = raw else {
+        fail_usage(&format!("{flag} needs a value"));
+    };
+    match raw.parse::<u64>() {
+        Ok(v) => v,
+        Err(_) => fail_usage(&format!(
+            "{flag} needs a non-negative integer value, got `{raw}`"
+        )),
+    }
+}
+
+fn parse_positive_u64(flag: &str, raw: Option<&String>) -> u64 {
+    let v = parse_u64(flag, raw);
+    if v == 0 {
+        fail_usage(&format!("{flag} needs a positive integer value"));
+    }
+    v
+}
+
+fn parse_args(args: &[String]) -> Parsed {
+    let Some(action) = args.get(2) else {
+        fail_usage("missing `lower` action (expected compile, run, or run-tests)");
+    };
+    if matches!(action.as_str(), "--help" | "-h" | "help") {
+        println!("{}", usage());
+        process::exit(0);
+    }
+    if !matches!(action.as_str(), "compile" | "run" | "run-tests") {
+        fail_usage(&format!(
+            "unknown `lower` action '{action}' (expected compile, run, or run-tests)"
+        ));
+    }
+    let Some(path) = args.get(3) else {
+        fail_usage("missing source file");
+    };
+    let mut parsed = Parsed {
+        action: action.clone(),
+        path: path.clone(),
+        entry: None,
+        profile: None,
+        gas: None,
+        mem: None,
+        stack: None,
+        depth: None,
+        allow_over_hard_cap: false,
+        bytes_args: Vec::new(),
+        bytes_result: None,
+        values: Vec::new(),
+        out: None,
+        fuel: None,
+        interp_mem: None,
+        interp_depth: None,
+    };
+    let mut rest = args[4..].iter();
+    while let Some(flag) = rest.next() {
+        match flag.as_str() {
+            "--entry" => {
+                let Some(value) = rest.next() else {
+                    fail_usage("--entry needs a function name");
+                };
+                parsed.entry = Some(value.clone());
+            }
+            "--profile" => {
+                let Some(value) = rest.next() else {
+                    fail_usage("--profile needs default, researcher, or custom");
+                };
+                if parsed.profile.is_some() {
+                    fail_usage("--profile was given more than once");
+                }
+                parsed.profile = Some(value.clone());
+            }
+            "--gas" => parsed.gas = Some(parse_positive_u64("--gas", rest.next())),
+            "--mem" => parsed.mem = Some(parse_positive_u64("--mem", rest.next())),
+            "--stack" => parsed.stack = Some(parse_positive_u64("--stack", rest.next())),
+            "--depth" => parsed.depth = Some(parse_positive_u64("--depth", rest.next())),
+            "--allow-over-hard-cap" => parsed.allow_over_hard_cap = true,
+            "--bytes-arg" => {
+                let Some(value) = rest.next() else {
+                    fail_usage("--bytes-arg needs NAME=WORDS");
+                };
+                let Some((name, words)) = value.split_once('=') else {
+                    fail_usage("--bytes-arg needs NAME=WORDS");
+                };
+                if name.is_empty() {
+                    fail_usage("--bytes-arg needs a parameter name before `=`");
+                }
+                let words = match words.parse::<u64>() {
+                    Ok(v) => v,
+                    Err(_) => fail_usage(&format!(
+                        "--bytes-arg word count must be a non-negative integer, got `{words}`"
+                    )),
+                };
+                parsed.bytes_args.push((name.to_string(), words));
+            }
+            "--bytes-result" => {
+                parsed.bytes_result = Some(parse_u64("--bytes-result", rest.next()));
+            }
+            "--arg" => {
+                let Some(value) = rest.next() else {
+                    fail_usage("--arg needs a value");
+                };
+                parsed.values.push(value.clone());
+            }
+            "--out" => {
+                let Some(value) = rest.next() else {
+                    fail_usage("--out needs a path");
+                };
+                parsed.out = Some(value.clone());
+            }
+            "--fuel" => parsed.fuel = Some(parse_positive_u64("--fuel", rest.next())),
+            "--interp-mem" => {
+                parsed.interp_mem = Some(parse_positive_u64("--interp-mem", rest.next()));
+            }
+            "--interp-depth" => {
+                let v = parse_positive_u64("--interp-depth", rest.next());
+                parsed.interp_depth = Some(v.min(u32::MAX as u64) as u32);
+            }
+            other => fail_usage(&format!("unknown `lower` option '{other}'")),
+        }
+    }
+    parsed
+}
+
+fn validate_action(parsed: &Parsed) {
+    match parsed.action.as_str() {
+        "compile" => {
+            if parsed.entry.is_none() {
+                fail_usage("`lower compile` needs --entry NAME");
+            }
+            if parsed.out.is_none() {
+                fail_usage("`lower compile` needs --out PATH");
+            }
+            if !parsed.values.is_empty() {
+                fail_usage("`--arg` only applies to `lower run`");
+            }
+            if parsed.fuel.is_some() || parsed.interp_mem.is_some() || parsed.interp_depth.is_some()
+            {
+                fail_usage(
+                    "`--fuel`, `--interp-mem`, and `--interp-depth` only apply to `lower run-tests`",
+                );
+            }
+        }
+        "run" => {
+            if parsed.entry.is_none() {
+                fail_usage("`lower run` needs --entry NAME");
+            }
+            if parsed.out.is_some() {
+                fail_usage("`--out` only applies to `lower compile`");
+            }
+            if parsed.fuel.is_some() || parsed.interp_mem.is_some() || parsed.interp_depth.is_some()
+            {
+                fail_usage(
+                    "`--fuel`, `--interp-mem`, and `--interp-depth` only apply to `lower run-tests`",
+                );
+            }
+        }
+        "run-tests" => {
+            if parsed.entry.is_some() {
+                fail_usage("`--entry` does not apply to `lower run-tests`");
+            }
+            if !parsed.values.is_empty() {
+                fail_usage("`--arg` does not apply to `lower run-tests`");
+            }
+            if !parsed.bytes_args.is_empty() || parsed.bytes_result.is_some() {
+                fail_usage("`--bytes-arg` and `--bytes-result` do not apply to `lower run-tests`");
+            }
+            if parsed.out.is_some() {
+                fail_usage("`--out` only applies to `lower compile`");
+            }
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn build_profile(parsed: &Parsed) -> Profile {
+    let Some(name) = parsed.profile.as_deref() else {
+        fail_usage("--profile is required (default, researcher, or custom)");
+    };
+    let has_overrides = parsed.gas.is_some()
+        || parsed.mem.is_some()
+        || parsed.stack.is_some()
+        || parsed.depth.is_some();
+    match name {
+        "default" => {
+            if has_overrides || parsed.allow_over_hard_cap {
+                fail_usage(
+                    "`--profile default` uses the VM's existing default caps and takes no limit overrides",
+                );
+            }
+            Profile::default_profile()
+        }
+        "researcher" => {
+            if parsed.mem.is_some()
+                || parsed.stack.is_some()
+                || parsed.depth.is_some()
+                || parsed.allow_over_hard_cap
+            {
+                fail_usage(
+                    "`--profile researcher` takes only --gas N; its memory, stack, and depth caps are fixed",
+                );
+            }
+            let Some(gas) = parsed.gas else {
+                fail_usage("`--profile researcher` needs an explicit --gas N");
+            };
+            match Profile::researcher(gas).validate() {
+                Ok(()) => Profile::researcher(gas),
+                Err(error) => fail_usage(&format!("invalid researcher profile: {error}")),
+            }
+        }
+        "custom" => {
+            match Profile::custom(
+                &Profile::default_profile(),
+                parsed.stack,
+                parsed.depth,
+                parsed.mem,
+                parsed.gas,
+                parsed.allow_over_hard_cap,
+            ) {
+                Ok(profile) => profile,
+                Err(error) => fail_usage(&format!("invalid custom profile: {error}")),
+            }
+        }
+        other => fail_usage(&format!(
+            "unknown profile '{other}' (expected default, researcher, or custom)"
+        )),
+    }
+}
+
+fn parse_hex_bytes(raw: &str, what: &str) -> Result<Vec<u8>, String> {
+    let digits = raw
+        .strip_prefix("0x")
+        .or_else(|| raw.strip_prefix("0X"))
+        .unwrap_or(raw);
+    if !digits.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(format!(
+            "{what}: `{raw}` is not a hex value (expected 0x-prefixed or bare hex digits)"
+        ));
+    }
+    if !digits.len().is_multiple_of(2) {
+        return Err(format!("{what}: hex value has an odd number of digits"));
+    }
+    let mut out = Vec::with_capacity(digits.len() / 2);
+    for i in (0..digits.len()).step_by(2) {
+        let byte = u8::from_str_radix(&digits[i..i + 2], 16)
+            .expect("validated ASCII hex digits are two per byte");
+        out.push(byte);
+    }
+    Ok(out)
+}
+
+fn parse_int(raw: &str, what: &str) -> Result<U256, String> {
+    let (digits, radix) = match raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        Some(hex) => (hex, 16),
+        None => (raw, 10),
+    };
+    U256::parse(digits, radix).ok_or_else(|| {
+        format!(
+            "{what}: `{raw}` is not a valid unsigned integer (decimal or 0x hex, at most 256 bits)"
+        )
+    })
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    let mut out = String::with_capacity(2 + bytes.len() * 2);
+    out.push_str("0x");
+    for byte in bytes {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
+    let what = format!("argument `{}`", spec.name);
+    match &spec.layout {
+        ArgLayout::Scalar { ty } => match ty {
+            Type::Bool => match raw {
+                "true" => Ok(Value::Bool(true)),
+                "false" => Ok(Value::Bool(false)),
+                other => Err(format!("{what}: expected `true` or `false`, got `{other}`")),
+            },
+            Type::U(bits) => {
+                let value = parse_int(raw, &what)?;
+                if value.truncate(bits.width()) != value {
+                    return Err(format!("{what}: value does not fit `{}`", bits.name()));
+                }
+                Ok(Value::Int(value))
+            }
+            other => Err(format!("{what}: unsupported scalar type `{other}`")),
+        },
+        ArgLayout::FixedBytes { len, .. } => {
+            let bytes = parse_hex_bytes(raw, &what)?;
+            if bytes.len() as u64 != *len {
+                return Err(format!(
+                    "{what}: expected exactly {len} byte(s), got {}",
+                    bytes.len()
+                ));
+            }
+            Ok(Value::Array(
+                bytes
+                    .into_iter()
+                    .map(|byte| Value::Int(U256::from_u64(u64::from(byte))))
+                    .collect(),
+            ))
+        }
+        ArgLayout::Bytes { message_words } => {
+            let bytes = parse_hex_bytes(raw, &what)?;
+            let words = bytes.len().div_ceil(32) as u64;
+            if words != *message_words {
+                return Err(format!(
+                    "{what}: {} byte(s) need {words} message word(s), but the declared shape has {message_words}",
+                    bytes.len()
+                ));
+            }
+            Ok(Value::Bytes(bytes))
+        }
+    }
+}
+
+fn report_lower_errors(errors: &[LowerError], source: &str) -> ! {
+    let mut profile_errors = 0usize;
+    for error in errors {
+        if let LowerErrorKind::Verification(reason) = &error.kind {
+            eprintln!("error: the declared profile cannot verify the lowered artifact: {reason}");
+            profile_errors += 1;
+        } else {
+            let (line, col) = error.span.line_col(source);
+            eprintln!("error: line {line}, column {col}: {error}");
+        }
+    }
+    if profile_errors == errors.len() {
+        eprintln!("\nthe declared profile cannot verify the lowered artifact");
+        process::exit(2);
+    }
+    eprintln!("\n{} lowering error(s)", errors.len());
+    process::exit(1);
+}
+
+fn format_value(layout: &ResultLayout, value: &Value) -> String {
+    match (layout, value) {
+        (ResultLayout::Unit, _) => "()".to_string(),
+        (_, Value::Int(v)) => v.to_string(),
+        (_, Value::Bool(b)) => b.to_string(),
+        (_, Value::Bytes(bytes)) => hex_of(bytes),
+        (_, Value::Array(items)) => {
+            let mut bytes = Vec::with_capacity(items.len());
+            for item in items {
+                if let Value::Int(v) = item
+                    && let Some(byte) = v.to_u64().and_then(|n| u8::try_from(n).ok())
+                {
+                    bytes.push(byte);
+                    continue;
+                }
+                return format!("{value:?}");
+            }
+            hex_of(&bytes)
+        }
+        (_, other) => format!("{other:?}"),
+    }
+}
+
+fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
+    lowered.functions.iter().find_map(|func| {
+        let start = lowered.artifact.funcs()[func.vm_index].entry_pc;
+        let end = lowered.artifact.region_end(func.vm_index);
+        (pc >= start && pc < end).then_some(func.name.as_str())
+    })
+}
+
+fn compile_source(path: &str, source: &str) -> milkybar_lang::ir::Program {
+    match milkybar_lang::compile(source) {
+        Ok(program) => program,
+        Err(diags) => {
+            for d in &diags {
+                eprint!("{}", d.render(path, source));
+            }
+            eprintln!("\n{} error(s)", diags.len());
+            process::exit(1);
+        }
+    }
+}
+
+pub fn lower_main(args: &[String]) {
+    let parsed = parse_args(args);
+    validate_action(&parsed);
+    let profile = build_profile(&parsed);
+
+    let source = match fs::read_to_string(&parsed.path) {
+        Ok(source) => source,
+        Err(err) => {
+            eprintln!("error: failed to read {}: {err}", parsed.path);
+            process::exit(1);
+        }
+    };
+    let program = compile_source(&parsed.path, &source);
+
+    match parsed.action.as_str() {
+        "compile" => lower_compile(&parsed, &source, &program, &profile),
+        "run" => lower_run(&parsed, &source, &program, &profile),
+        "run-tests" => lower_run_tests(&parsed, &source, &program, &profile),
+        _ => unreachable!(),
+    }
+}
+
+fn run_lower(
+    program: &milkybar_lang::ir::Program,
+    source: &str,
+    entry: &str,
+    parsed: &Parsed,
+    profile: &Profile,
+) -> Lowered {
+    let mut shape = EntryShape::new();
+    for (name, words) in &parsed.bytes_args {
+        shape = shape.with_bytes_arg(name, *words);
+    }
+    if let Some(words) = parsed.bytes_result {
+        shape = shape.with_bytes_result(words);
+    }
+    match milkybar_lower::lower_program_with_shape(program, entry, profile, &shape) {
+        Ok(lowered) => lowered,
+        Err(errors) => report_lower_errors(&errors, source),
+    }
+}
+
+fn lower_compile(
+    parsed: &Parsed,
+    source: &str,
+    program: &milkybar_lang::ir::Program,
+    profile: &Profile,
+) {
+    let entry = parsed.entry.as_deref().expect("validated entry");
+    let lowered = run_lower(program, source, entry, parsed, profile);
+    match milkybar_vm::verify(&lowered.bytes, profile, Some(lowered.entry)) {
+        Ok(verified) => {
+            if verified.artifact_hash() != lowered.artifact.artifact_hash() {
+                eprintln!("error: re-verified artifact hash differs from the lowered artifact");
+                process::exit(1);
+            }
+        }
+        Err(reason) => {
+            eprintln!("error: serialized artifact failed verification: {reason}");
+            process::exit(1);
+        }
+    }
+    let out = parsed.out.as_deref().expect("validated --out");
+    if let Err(err) = fs::write(out, &lowered.bytes) {
+        eprintln!("error: failed to write artifact {out}: {err}");
+        process::exit(1);
+    }
+    println!("{}", summary_header(&lowered, entry, profile));
+    println!("wrote: {out}");
+}
+
+fn summary_header(lowered: &Lowered, entry: &str, profile: &Profile) -> String {
+    let hash = lowered
+        .artifact
+        .artifact_hash()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<String>();
+    format!(
+        "profile: {}\nentry: {entry} (nargs {}, source function {})\nartifact: {} bytes sha256={hash}",
+        profile.record(),
+        lowered.manifest.nargs,
+        lowered.source_entry,
+        lowered.bytes.len()
+    )
+}
+
+fn lower_run(
+    parsed: &Parsed,
+    source: &str,
+    program: &milkybar_lang::ir::Program,
+    profile: &Profile,
+) {
+    let entry = parsed.entry.as_deref().expect("validated entry");
+    let lowered = run_lower(program, source, entry, parsed, profile);
+    if parsed.values.len() != lowered.manifest.args.len() {
+        let signature: Vec<String> = lowered
+            .manifest
+            .args
+            .iter()
+            .map(|arg| format!("{}: {}", arg.name, arg.ty))
+            .collect();
+        eprintln!(
+            "error: entry `{entry}` takes {} argument(s) [{}], got {} --arg value(s)",
+            lowered.manifest.args.len(),
+            signature.join(", "),
+            parsed.values.len()
+        );
+        process::exit(2);
+    }
+    let mut values = Vec::with_capacity(parsed.values.len());
+    for (spec, raw) in lowered.manifest.args.iter().zip(&parsed.values) {
+        match parse_arg(spec, raw) {
+            Ok(value) => values.push(value),
+            Err(message) => {
+                eprintln!("error: {message}");
+                process::exit(2);
+            }
+        }
+    }
+    let args = match lowered.manifest.encode_args(&values) {
+        Ok(words) => words,
+        Err(error) => {
+            eprintln!("error: argument encoding failed: {error}");
+            process::exit(2);
+        }
+    };
+    println!("{}", summary_header(&lowered, entry, profile));
+    let outcome = match lowered.artifact.execute(lowered.entry, &args, profile) {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            eprintln!("error: VM host refused execution: {error}");
+            process::exit(1);
+        }
+    };
+    let gas_used = outcome.gas_used();
+    let mut exit_code = 0;
+    match outcome {
+        VmOutcome::Success { output, .. } => {
+            println!("outcome: RETURN");
+            println!("class: RETURN");
+            match lowered.manifest.decode_result(&output) {
+                Ok(value) => println!(
+                    "result: {}",
+                    format_value(&lowered.manifest.result.layout, &value)
+                ),
+                Err(error) => {
+                    println!("result: <decode failed: {error}>");
+                    exit_code = 1;
+                }
+            }
+        }
+        VmOutcome::Revert { output, .. } => {
+            exit_code = 1;
+            println!("outcome: REVERT");
+            println!("class: REJECTION");
+            match lowered.manifest.rejection_tag_from_output(&output) {
+                Some(tag) => {
+                    let line = tag.span.line_col(source).0;
+                    println!(
+                        "rejection: assert in {} at line {line} (tag {})",
+                        tag.function, tag.tag
+                    );
+                }
+                None => println!("revert_output: {}", hex_of(&output)),
+            }
+        }
+        VmOutcome::Trap { kind, pc, .. } => {
+            exit_code = 1;
+            let exhaustion = matches!(
+                kind,
+                VmTrapKind::StackOverflow | VmTrapKind::CallDepth | VmTrapKind::MemoryLimit
+            );
+            println!("outcome: TRAP {kind} at pc {pc}");
+            println!("class: UNKNOWN");
+            println!("exhaustion: {exhaustion}");
+            if let Some(span) = lowered.span_at(pc) {
+                let line = span.line_col(source).0;
+                let site = function_at(&lowered, pc).unwrap_or("<unknown>");
+                println!("trap_site: {site} line {line}");
+            }
+        }
+        VmOutcome::OutOfGas { .. } => {
+            exit_code = 1;
+            println!("outcome: OutOfGas");
+            println!("class: UNKNOWN");
+            println!("exhaustion: true");
+        }
+    }
+    println!("gas_used: {gas_used}");
+    println!("gas_limit: {}", profile.gas_limit);
+    if exit_code != 0 {
+        process::exit(exit_code);
+    }
+}
+
+fn describe_compiled(outcome: &CompiledTestOutcome, source: &str) -> String {
+    match outcome {
+        CompiledTestOutcome::Return => "RETURN".to_string(),
+        CompiledTestOutcome::Reject { tag, .. } => match tag {
+            Some(tag) => format!(
+                "REVERT (assert in {} at line {}, tag {})",
+                tag.function,
+                tag.span.line_col(source).0,
+                tag.tag
+            ),
+            None => "REVERT".to_string(),
+        },
+        CompiledTestOutcome::Trap { kind, pc, span, .. } => match span {
+            Some(span) => format!("TRAP {kind} at pc {pc} (line {})", span.line_col(source).0),
+            None => format!("TRAP {kind} at pc {pc}"),
+        },
+        CompiledTestOutcome::OutOfGas => "OutOfGas".to_string(),
+        CompiledTestOutcome::Malformed { detail } => format!("malformed RETURN: {detail}"),
+        CompiledTestOutcome::LowerRejected { errors } => {
+            format!("lowering failed ({} error(s))", errors.len())
+        }
+        CompiledTestOutcome::HostError { message } => format!("host error: {message}"),
+    }
+}
+
+fn describe_interp(outcome: &InterpTestOutcome, source: &str) -> String {
+    match outcome {
+        InterpTestOutcome::Ok { .. } => "Ok".to_string(),
+        InterpTestOutcome::Reject { span, .. } => {
+            format!("Reject (assert failed at line {})", span.line_col(source).0)
+        }
+        InterpTestOutcome::Trap { kind, span, .. } => {
+            format!("Trap {kind:?} at line {}", span.line_col(source).0)
+        }
+        InterpTestOutcome::OutOfGas { .. } => "OutOfGas".to_string(),
+    }
+}
+
+fn lower_run_tests(
+    parsed: &Parsed,
+    source: &str,
+    program: &milkybar_lang::ir::Program,
+    profile: &Profile,
+) {
+    let defaults = InterpOptions::default();
+    let interp_options = InterpOptions {
+        fuel: parsed.fuel.unwrap_or(defaults.fuel),
+        mem_bytes: parsed.interp_mem.unwrap_or(defaults.mem_bytes),
+        call_depth: parsed.interp_depth.unwrap_or(defaults.call_depth),
+    };
+    println!("profile: {}", profile.record());
+    println!(
+        "interpreter profile: fuel={} mem_bytes={} call_depth={}",
+        interp_options.fuel, interp_options.mem_bytes, interp_options.call_depth
+    );
+    if program.tests.is_empty() {
+        println!("ok: no `test` blocks to run");
+        return;
+    }
+    let report = run_tests_differential(program, profile, &interp_options);
+    let mut lowering_errors = 0usize;
+    for run in &report.tests {
+        let interp_desc = run
+            .interpreter
+            .as_ref()
+            .map(|o| describe_interp(o, source))
+            .unwrap_or_else(|| "no outcome".to_string());
+        let compiled_desc = describe_compiled(&run.compiled, source);
+        let fuel = run.interpreter.as_ref().map(|o| o.fuel_used()).unwrap_or(0);
+        let mem = run.interpreter.as_ref().map(|o| o.mem_used()).unwrap_or(0);
+        match &run.verdict {
+            DifferentialVerdict::Agree if run.compiled.is_return() => {
+                println!(
+                    "ok: {} (class RETURN; interpreter fuel {fuel}, mem {mem} B; compiled gas {})",
+                    run.name, run.gas_used
+                );
+            }
+            DifferentialVerdict::Agree => {
+                let class = match &run.compiled {
+                    CompiledTestOutcome::Reject { .. } => "REJECTION",
+                    CompiledTestOutcome::Trap { .. } | CompiledTestOutcome::OutOfGas => "UNKNOWN",
+                    _ => "RETURN",
+                };
+                let label = if class == "REJECTION" {
+                    "FAIL"
+                } else {
+                    "UNKNOWN"
+                };
+                println!(
+                    "{label} {} (class {class}; agree: interpreter {interp_desc}, compiled {compiled_desc}; interpreter fuel {fuel}, mem {mem} B; compiled gas {})",
+                    run.name, run.gas_used
+                );
+            }
+            DifferentialVerdict::Disagree { detail } => {
+                if matches!(run.compiled, CompiledTestOutcome::LowerRejected { .. }) {
+                    lowering_errors += 1;
+                    println!("UNSUPPORTED {} (compiled lowering failed)", run.name);
+                } else {
+                    println!(
+                        "DIFF {} (differential mismatch: {detail}; interpreter {interp_desc}; compiled {compiled_desc}; interpreter fuel {fuel}, mem {mem} B; compiled gas {})",
+                        run.name, run.gas_used
+                    );
+                }
+            }
+        }
+        if let CompiledTestOutcome::LowerRejected { errors } = &run.compiled {
+            for error in errors {
+                let (line, col) = error.span.line_col(source);
+                println!("  lowering error line {line}, column {col}: {error}");
+            }
+        }
+    }
+    let total = report.tests.len();
+    let passed = report.passed_count();
+    println!(
+        "differential: {total} test(s), {} agree, {} disagree, {lowering_errors} lowering error(s); {passed} passed",
+        report.agree_count(),
+        report.disagree_count()
+    );
+    if passed != total || report.disagree_count() != 0 {
+        eprintln!("{} test(s) did not pass or did not agree", total - passed);
+        process::exit(1);
+    }
+}

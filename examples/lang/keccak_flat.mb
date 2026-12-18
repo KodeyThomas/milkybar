@@ -1,0 +1,120 @@
+// Keccak-f[1600] permutation over a flat `[u64; 25]` state in FIPS 202 lane
+// order `i = x + 5*y`.
+//
+// This is the flat-lane form of `examples/lang/keccak_f.mb`: same round
+// constants, rho offsets and step order, indexed so a single scalar array
+// holds the state. That keeps the file inside the current `milkybar-lower`
+// slice (nested arrays are not lowered yet), so the example runs both through
+// the reference interpreter and as compiled `vm-isa-1` test drivers.
+
+// Iota round constants (24 rounds).
+table RC: [u64; 24] = [
+    0x0000000000000001u64, 0x0000000000008082u64, 0x800000000000808Au64, 0x8000000080008000u64,
+    0x000000000000808Bu64, 0x0000000080000001u64, 0x8000000080008081u64, 0x8000000000008009u64,
+    0x000000000000008Au64, 0x0000000000000088u64, 0x0000000080008009u64, 0x000000008000000Au64,
+    0x000000008000808Bu64, 0x800000000000008Bu64, 0x8000000000008089u64, 0x8000000000008003u64,
+    0x8000000000008002u64, 0x8000000000000080u64, 0x000000000000800Au64, 0x800000008000000Au64,
+    0x8000000080008081u64, 0x8000000000008080u64, 0x0000000080000001u64, 0x8000000080008008u64,
+];
+
+// Rho rotation offsets, indexed by `x + 5*y`.
+table RHO: [u32; 25] = [
+    0u32, 1u32, 62u32, 28u32, 27u32,
+    36u32, 44u32, 6u32, 55u32, 20u32,
+    3u32, 10u32, 43u32, 25u32, 39u32,
+    41u32, 45u32, 15u32, 21u32, 8u32,
+    18u32, 2u32, 61u32, 56u32, 14u32,
+];
+
+// Published Keccak-f[1600] permutation of the all-zero state (FIPS 202).
+table ZERO_OUT: [u64; 25] = [
+    0xF1258F7940E1DDE7u64, 0x84D5CCF933C0478Au64, 0xD598261EA65AA9EEu64, 0xBD1547306F80494Du64, 0x8B284E056253D057u64,
+    0xFF97A42D7F8E6FD4u64, 0x90FEE5A0A44647C4u64, 0x8C5BDA0CD6192E76u64, 0xAD30A6F71B19059Cu64, 0x30935AB7D08FFC64u64,
+    0xEB5AA93F2317D635u64, 0xA9A6E6260D712103u64, 0x81A57C16DBCF555Fu64, 0x43B831CD0347C826u64, 0x01F22F1A11A5569Fu64,
+    0x05E5635A21D9AE61u64, 0x64BEFEF28CC970F2u64, 0x613670957BC46611u64, 0xB87C5A554FD00ECBu64, 0x8C3EE88A1CCF32C8u64,
+    0x940C7922AE3A2614u64, 0x1841F924A2C509E4u64, 0x16F53526E70465C2u64, 0x75F644E97F30A13Bu64, 0xEAF1FF7B5CECA249u64,
+];
+
+// A second, non-zero state with every lane distinct, and its permutation.
+table PATTERN_IN: [u64; 25] = [
+    0x0123456789ABCDEFu64, 0x02468ACF13579BDEu64, 0x0369D0369D0369CDu64, 0x048D159E26AF37BCu64, 0x05B05B05B05B05ABu64,
+    0x06D3A06D3A06D39Au64, 0x07F6E5D4C3B2A189u64, 0x091A2B3C4D5E6F78u64, 0x0A3D70A3D70A3D67u64, 0x0B60B60B60B60B56u64,
+    0x0C83FB72EA61D945u64, 0x0DA740DA740DA734u64, 0x0ECA8641FDB97523u64, 0x0FEDCBA987654312u64, 0x1111111111111101u64,
+    0x123456789ABCDEF0u64, 0x13579BE02468ACDFu64, 0x147AE147AE147ACEu64, 0x159E26AF37C048BDu64, 0x16C16C16C16C16ACu64,
+    0x17E4B17E4B17E49Bu64, 0x1907F6E5D4C3B28Au64, 0x1A2B3C4D5E6F8079u64, 0x1B4E81B4E81B4E68u64, 0x1C71C71C71C71C57u64,
+];
+
+table PATTERN_OUT: [u64; 25] = [
+    0x417587A73FF14736u64, 0x873BBA4514A8A528u64, 0x05A18DBC335777ECu64, 0xA41CC61DDF026A5Bu64, 0xB0E172792D3CC4E5u64,
+    0x472C635570B62583u64, 0xE2D65383463F6F17u64, 0x60BAA6F9379C7BA9u64, 0xA2C422CB35DDC877u64, 0x510CE38FEB44910Du64,
+    0x924C9EF2011FF0BCu64, 0x0DF1614C89E62A0Du64, 0xC149908C2F31B8B7u64, 0xE4D870B996ED8882u64, 0xBCC0333872CEFEBEu64,
+    0x62A75A1066987052u64, 0xBB6FFC6B1724AC28u64, 0xD67DD7B4B493A612u64, 0x9E15E34A81636C19u64, 0xBB0F092AE5A26D76u64,
+    0x1B27912AF146FC4Au64, 0xC55C3E7DE26F2FECu64, 0x704808FC5A6582DDu64, 0x3788B80BA50A9FDAu64, 0x5E9F70E888A1388Fu64,
+];
+
+// 64-bit left rotation written with shifts. `n == 0` is returned first because
+// the subset defines `x >> 64` as 0, not as the wrapped shift a rotate needs.
+fn rot(x: u64, n: u32) -> u64 {
+    if n == 0u32 {
+        return x;
+    }
+    let l = x << (n as u64);
+    let r = x >> ((64u64 - (n as u64)) as u64);
+    return l | r;
+}
+
+fn keccak_f(a: [u64; 25]) -> [u64; 25] {
+    let mut s = a;
+    let mut c: [u64; 5] = [0u64; 5];
+    let mut d: [u64; 5] = [0u64; 5];
+    let mut b: [u64; 25] = [0u64; 25];
+    for round in 0..24u64 {
+        // theta
+        for x in 0..5u64 {
+            c[x] = s[x] ^ s[x + 5u64] ^ s[x + 10u64] ^ s[x + 15u64] ^ s[x + 20u64];
+        }
+        for x in 0..5u64 {
+            d[x] = c[(x + 4u64) % 5u64] ^ rot(c[(x + 1u64) % 5u64], 1u32);
+        }
+        for x in 0..5u64 {
+            for y in 0..5u64 {
+                s[x + 5u64 * y] = s[x + 5u64 * y] ^ d[x];
+            }
+        }
+        // rho and pi
+        for x in 0..5u64 {
+            for y in 0..5u64 {
+                b[y + 5u64 * ((2u64 * x + 3u64 * y) % 5u64)] = rot(s[x + 5u64 * y], RHO[x + 5u64 * y]);
+            }
+        }
+        // chi
+        for x in 0..5u64 {
+            for y in 0..5u64 {
+                s[x + 5u64 * y] = b[x + 5u64 * y] ^ ((~b[(x + 1u64) % 5u64 + 5u64 * y]) & b[(x + 2u64) % 5u64 + 5u64 * y]);
+            }
+        }
+        // iota
+        s[0] = s[0] ^ RC[round];
+    }
+    return s;
+}
+
+// Scalar entry for `milkybar lower run`: lane `index` of the permuted zero state.
+fn zero_state_lane(index: u64) -> u64 {
+    let s = keccak_f([0u64; 25]);
+    return s[index];
+}
+
+test "keccak-f[1600] zero state" {
+    let s = keccak_f([0u64; 25]);
+    for i in 0..25u64 {
+        assert(s[i] == ZERO_OUT[i]);
+    }
+}
+
+test "keccak-f[1600] pattern state" {
+    let s = keccak_f(PATTERN_IN);
+    for i in 0..25u64 {
+        assert(s[i] == PATTERN_OUT[i]);
+    }
+}
