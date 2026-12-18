@@ -1,3 +1,5 @@
+//! Attacker derivations: rendering and concrete replay.
+
 use std::collections::BTreeMap;
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
@@ -9,31 +11,23 @@ use super::syntax::protocol_literals;
 use crate::ast::Protocol;
 use crate::runtime::{Value, hash_values};
 
-/// Where a term of a derivation comes from: a value that exists in any run of
-/// the same protocol at the same point.
+/// A value present in every run of the protocol at the same point.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum ItemPath {
-    /// The value `session`'s wire at global slot `slot` sent on the wire.
     Wire { slot: usize },
-    /// A role-level `public` binding.
     Public { role: String, var: String },
 }
 
 #[derive(Clone, Debug)]
 pub(super) enum DAtom {
-    /// The constants 1 and G.
     One,
     Gen,
-    /// The value of the message being rewritten, before the attacker touched it.
+    /// The intercepted message itself.
     Base,
     Item(ItemPath),
-    /// Product of two seen values (scalar × scalar, or scalar × point).
     Mul(Box<DAtom>, Box<DAtom>),
-    /// A literal scalar (used by the soundness forger for hash payloads).
     Const(Scalar),
-    /// `hash_scalar(tag, args...)` recomputed concretely when the delivery is
-    /// resolved. Only the soundness forger builds this, so it never enters the
-    /// agreement derivation search.
+    /// Recomputed concretely on resolution; built only by the soundness forger.
     HashScalar {
         tag: String,
         args: Vec<DAtom>,
@@ -83,7 +77,6 @@ pub(super) struct DerivTerm {
 pub(super) struct Deriv {
     pub(super) point: bool,
     pub(super) terms: Vec<DerivTerm>,
-    /// The derivation rendered as `R' = R + 1*G`.
     pub(super) text: String,
 }
 
@@ -105,9 +98,6 @@ fn positive_small_int(s: &Scalar) -> Option<u128> {
     Some(mag)
 }
 
-/// The scalar as a signed integer when it is exactly one that fits in i128.
-/// Field elements are residues; anything larger falls back to an exact decimal
-/// rendering rather than being approximated.
 pub(super) fn scalar_small_int(s: &Scalar) -> Option<i128> {
     if *s == Scalar::ZERO {
         return Some(0);
@@ -126,9 +116,7 @@ pub(super) fn scalar_small_int(s: &Scalar) -> Option<i128> {
     None
 }
 
-/// Write a coefficient as an exact rational `p/q` when it is one with a
-/// denominator up to 1024; otherwise the caller renders the exact decimal
-/// field element. Never lossy.
+/// Exact `p/q` with `q <= 1024`, if one exists.
 pub(super) fn ratio_coef(c: &Scalar) -> Option<(i128, i128)> {
     if *c == Scalar::ZERO {
         return Some((0, 1));
@@ -143,9 +131,7 @@ pub(super) fn ratio_coef(c: &Scalar) -> Option<(i128, i128)> {
     None
 }
 
-/// Canonical decimal integer of a scalar (its residue in 0..p), exact for any
-/// size. Used when no small rational representation exists, so a receipt never
-/// loses a coefficient.
+/// The scalar's residue in decimal.
 fn scalar_decimal(c: &Scalar) -> String {
     let mut bytes = *c.as_bytes();
     let mut digits: Vec<u8> = Vec::new();
@@ -168,7 +154,6 @@ fn scalar_decimal(c: &Scalar) -> String {
     String::from_utf8(digits).unwrap_or_else(|_| "0".into())
 }
 
-/// Exact scalar literal, used when no small rational representation exists.
 fn scalar_literal(c: &Scalar) -> String {
     match ratio_coef(c) {
         Some((p, 1)) => p.to_string(),
@@ -177,9 +162,7 @@ fn scalar_literal(c: &Scalar) -> String {
     }
 }
 
-/// `R' = R + 1*G`, `s' = s + 1`, ... — the attacker's receipt. Every
-/// coefficient is exact: small rationals print as `p/q`, everything else as
-/// the exact decimal field element.
+/// Render `var' = ...` with exact coefficients.
 pub(super) fn render_deriv(
     var: &str,
     terms: &[DerivTerm],
@@ -332,9 +315,7 @@ fn atom_dual(
     }
 }
 
-/// Rebuild a derived delivery from the values a run has produced so far. A
-/// failure here is a bug in the search, never a quiet fallback: the caller turns
-/// it into an error.
+/// Rebuild a derived delivery from the run so far; `None` is a search bug, never an honest fallback.
 pub(super) fn resolve_deriv(
     d: &Deriv,
     base: &Dual,
@@ -362,8 +343,7 @@ pub(super) fn resolve_deriv(
     typed.then_some(acc)
 }
 
-/// Constants tried as attacker deliveries for secrecy: small integers, a few
-/// reciprocals, and integer literals the protocol mentions (up to a fixed cap).
+/// Secrecy probe constants: small integers, unit fractions and up to 16 protocol literals.
 pub(super) fn secrecy_constants(proto: &Protocol) -> Vec<Scalar> {
     let mut out: Vec<Scalar> = Vec::new();
     let mut push = |s: Scalar| {

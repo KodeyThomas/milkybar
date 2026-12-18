@@ -1,3 +1,5 @@
+//! Goal names and run traces.
+
 use rand_core::{CryptoRng, RngCore};
 
 use super::sim::{Opt, RunData};

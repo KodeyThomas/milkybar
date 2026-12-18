@@ -1,3 +1,6 @@
+//! The `attack` entry point: validation, the per-slot menu, then the secrecy constant, agreement
+//! derivation and soundness searches.
+
 use std::collections::BTreeSet;
 
 use rand_core::{CryptoRng, RngCore};
@@ -10,11 +13,11 @@ use super::goals::{agreement_violated_target, check_agreement, check_secrecy, ta
 use super::know::{KnowledgeSpec, build_knowledge_with_budget};
 use super::report::{describe, trace_of};
 use super::search::{DerivOutcome, DerivState, derive_for_session};
-use super::sim::{Opt, derived_terms_allowed, options_for, send_slots, simulate};
+use super::sim::{Opt, RunData, derived_terms_allowed, options_for, send_slots, simulate};
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
 use super::syntax::{role_exists, shadowed_generator_binding};
 use super::{AttackOptions, AttackReport, GoalResult, Verdict};
-use crate::ast::{GoalKind, Protocol, RoleItem, StepItem};
+use crate::ast::{GoalDecl, GoalKind, Ident, Protocol, RoleItem, StepItem};
 use crate::runtime::Value;
 use crate::span::Diagnostic;
 
@@ -25,34 +28,52 @@ struct Settings {
     leaks: Vec<(String, String)>,
 }
 
-pub fn attack<R: RngCore + CryptoRng>(
-    proto: &Protocol,
-    options: &AttackOptions,
-    rng: &mut R,
-) -> Result<AttackReport, Diagnostic> {
-    let mut settings = Settings {
-        sessions: 1,
-        passive: false,
-        corrupt: BTreeSet::new(),
-        leaks: Vec::new(),
-    };
-    if let Some(t) = &proto.threat {
-        for (r, n) in &t.sessions {
-            role_exists(proto, r)?;
-            settings.sessions = settings.sessions.max(*n as usize);
+impl Settings {
+    fn new(proto: &Protocol) -> Result<Self, Diagnostic> {
+        let mut settings = Settings {
+            sessions: 1,
+            passive: false,
+            corrupt: BTreeSet::new(),
+            leaks: Vec::new(),
+        };
+        if let Some(t) = &proto.threat {
+            for (r, n) in &t.sessions {
+                role_exists(proto, r)?;
+                settings.sessions = settings.sessions.max(*n as usize);
+            }
+            settings.passive = t.passive;
+            for c in &t.corrupt {
+                role_exists(proto, c)?;
+                settings.corrupt.insert(c.name.clone());
+            }
+            for l in &t.leaks {
+                role_exists(proto, &l.owner)?;
+                settings
+                    .leaks
+                    .push((l.owner.name.clone(), l.var.name.clone()));
+            }
         }
-        settings.passive = t.passive;
-        for c in &t.corrupt {
-            role_exists(proto, c)?;
-            settings.corrupt.insert(c.name.clone());
-        }
-        for l in &t.leaks {
-            role_exists(proto, &l.owner)?;
-            settings
-                .leaks
-                .push((l.owner.name.clone(), l.var.name.clone()));
+        Ok(settings)
+    }
+
+    fn spec(&self, forward: bool) -> KnowledgeSpec<'_> {
+        KnowledgeSpec {
+            corrupt: &self.corrupt,
+            leaks: &self.leaks,
+            forward,
         }
     }
+}
+
+/// Why a goal with no attack may still not be `HOLDS`.
+#[derive(Clone, Default)]
+struct Cut {
+    product: bool,
+    fragment: Option<String>,
+}
+
+/// Every role reference resolves and every acceptance-based goal has a `verify` block.
+fn validate_roles(proto: &Protocol) -> Result<(), Diagnostic> {
     for g in &proto.goals {
         match &g.kind {
             GoalKind::Secrecy { owner, .. } | GoalKind::ZeroKnowledge { owner, .. } => {
@@ -93,9 +114,6 @@ pub fn attack<R: RngCore + CryptoRng>(
         }
     }
 
-    // Resolve every role reference and reject generator shadowing before any
-    // symbolic simulation can index a missing role or expand a shadowed
-    // generator into an unbounded polynomial.
     for r in &proto.roles {
         for it in &r.items {
             match it {
@@ -120,20 +138,401 @@ pub fn attack<R: RngCore + CryptoRng>(
             role_exists(proto, r)?;
         }
     }
+    Ok(())
+}
+
+/// Every goal names values its roles hold in an honest run.
+fn validate_goal_values<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    rng: &mut R,
+    sessions: usize,
+) -> Result<(), Diagnostic> {
+    let base = match simulate(proto, rng, sessions, &[], None, None) {
+        Ok(run) => run,
+        Err(m) => {
+            let msg = if let Some(b) = shadowed_generator_binding(proto) {
+                format!(
+                    "binding `{}` shadows the generator `{}` ({m})",
+                    b.name.name, b.name.name
+                )
+            } else {
+                m
+            };
+            return Err(Diagnostic::error(msg, proto.span));
+        }
+    };
+    for g in &proto.goals {
+        match &g.kind {
+            GoalKind::Secrecy { owner, var, .. }
+            | GoalKind::ZeroKnowledge { owner, var }
+            | GoalKind::Soundness { owner, var, .. } => {
+                if targets(&base, &owner.name, &var.name).is_empty() {
+                    return Err(Diagnostic::error(
+                        format!(
+                            "role `{}` never holds a value named `{}`",
+                            owner.name, var.name
+                        ),
+                        var.span,
+                    ));
+                }
+            }
+            GoalKind::Agreement {
+                verifier,
+                peer,
+                vars,
+                ..
+            } => {
+                for v in vars {
+                    for r in [verifier, peer] {
+                        if base.envs[0]
+                            .get(&r.name)
+                            .and_then(|e| e.get(&v.name))
+                            .is_none()
+                        {
+                            return Err(Diagnostic::error(
+                                format!("role `{}` never holds a value named `{}`", r.name, v.name),
+                                v.span,
+                            ));
+                        }
+                    }
+                }
+            }
+            GoalKind::Never { .. } => {}
+        }
+    }
+    Ok(())
+}
+
+/// The verdict a goal gets without any search.
+fn static_verdict(g: &GoalDecl, settings: &Settings) -> Option<Verdict> {
+    match &g.kind {
+        GoalKind::ZeroKnowledge { .. } => Some(Verdict::Unsupported(
+            "simulator construction is not implemented yet; the goal parses but is not checked"
+                .into(),
+        )),
+        GoalKind::Never { .. } => Some(Verdict::Unsupported(
+            "trace predicates are not implemented yet; the goal parses but is not checked".into(),
+        )),
+        GoalKind::Secrecy { owner, .. } if settings.corrupt.contains(&owner.name) => Some(
+            Verdict::Vacuous(format!("{} is corrupted by the threat model", owner.name)),
+        ),
+        GoalKind::Agreement { peer, verifier, .. }
+            if settings.corrupt.contains(&peer.name)
+                || settings.corrupt.contains(&verifier.name) =>
+        {
+            Some(Verdict::Vacuous(
+                "a corrupted role takes part in the goal".into(),
+            ))
+        }
+        _ => None,
+    }
+}
+
+/// Check one secrecy goal against `run`, recording budget cuts and closure gaps.
+fn secrecy_on_run<R: RngCore + CryptoRng>(
+    run: &RunData<'_, R>,
+    settings: &Settings,
+    owner: &str,
+    var: &str,
+    forward: bool,
+    work: &WorkBudget,
+    cut: &mut Cut,
+) -> Option<Verdict> {
+    if work.exhausted() {
+        cut.product = true;
+        return None;
+    }
+    let (found, product, gap) =
+        check_secrecy(run, &settings.spec(forward), owner, var, work.clone());
+    if product {
+        cut.product = true;
+    }
+    if found.is_none() && gap.is_some() {
+        cut.fragment = gap;
+    }
+    found
+}
+
+/// Run the derivation search for one agreement goal, upgrading `result` on a confirmed forgery.
+fn derive_agreement<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    rng: &mut R,
+    settings: &Settings,
+    total_slots: usize,
+    kind: &GoalKind,
+    work: &WorkBudget,
+    result: &mut Option<Verdict>,
+) -> DerivState {
+    let GoalKind::Agreement {
+        verifier,
+        peer,
+        vars,
+        injective,
+    } = kind
+    else {
+        return DerivState::NotRun;
+    };
+    let injective = *injective;
+    if matches!(
+        result,
+        Some(Verdict::Vacuous(_)) | Some(Verdict::Unsupported(_))
+    ) {
+        return DerivState::NotRun;
+    }
+    if let Err(reason) = in_fragment(proto, &verifier.name) {
+        return DerivState::NotApplicable(reason);
+    }
+    let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
+    let spec = settings.spec(false);
+    let mut state = DerivState::Tried;
+    for target in 0..settings.sessions {
+        match derive_for_session(
+            proto,
+            rng,
+            settings.sessions,
+            &spec,
+            &verifier.name,
+            &peer.name,
+            &names,
+            injective,
+            target,
+            work.clone(),
+        ) {
+            DerivOutcome::Found(deliveries, text) => {
+                let mut config = vec![Opt::Honest; total_slots];
+                for (k, opt) in deliveries {
+                    if k < config.len() {
+                        config[k] = opt;
+                    }
+                }
+                let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                    if matches!(state, DerivState::Tried) {
+                        state = DerivState::Stopped(
+                            "a derived delivery could not be replayed on the final run".into(),
+                        );
+                    }
+                    continue;
+                };
+                if !agreement_violated_target(
+                    &run,
+                    &verifier.name,
+                    &peer.name,
+                    &names,
+                    injective,
+                    target,
+                ) {
+                    if matches!(state, DerivState::Tried) {
+                        state = DerivState::Stopped(
+                            "a derived delivery accepted but no longer violated agreement on the target session".into(),
+                        );
+                    }
+                    continue;
+                }
+                let detail: Vec<String> = names
+                    .iter()
+                    .map(|n| {
+                        let d = run.envs[target][&verifier.name]
+                            .get(n)
+                            .map(|d| d.val.display())
+                            .unwrap_or_default();
+                        format!("{n} = {d}")
+                    })
+                    .collect();
+                let peer_matches = (0..settings.sessions).any(|p| {
+                    names.iter().all(|n| {
+                        match (
+                            run.envs[target][&verifier.name].get(n),
+                            run.envs[p][&peer.name].get(n),
+                        ) {
+                            (Some(a), Some(b)) => a.val == b.val,
+                            _ => false,
+                        }
+                    })
+                });
+                let summary = format!(
+                    "{} (session {}) accepted with {{{}}} but {}{} session ran with those values",
+                    verifier.name,
+                    target,
+                    detail.join(", "),
+                    if injective && peer_matches {
+                        "no distinct "
+                    } else {
+                        "no "
+                    },
+                    peer.name
+                );
+                let trace = trace_of(&run);
+                *result = Some(match result.take() {
+                    Some(Verdict::Attack {
+                        summary: old,
+                        trace: old_trace,
+                        ..
+                    }) => Verdict::Attack {
+                        summary: format!(
+                            "{old}; a derivation search independently confirmed a forgery for the same goal: {}",
+                            text.join(", ")
+                        ),
+                        trace: old_trace,
+                        derivation: text,
+                    },
+                    _ => Verdict::Attack {
+                        summary,
+                        trace,
+                        derivation: text,
+                    },
+                });
+                state = DerivState::Found;
+                break;
+            }
+            DerivOutcome::NoAttack => {}
+            DerivOutcome::BudgetCut(why) => {
+                if !matches!(state, DerivState::Found | DerivState::BudgetCut(_)) {
+                    state = DerivState::BudgetCut(why);
+                }
+            }
+            DerivOutcome::Stopped(why) => {
+                if matches!(state, DerivState::Tried) {
+                    state = DerivState::Stopped(why);
+                }
+            }
+        }
+    }
+    state
+}
+
+/// The rewind-extractor verdict for a soundness goal; the flag reports a product-closure cut.
+fn soundness_verdict<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    rng: &mut R,
+    verifier: &Ident,
+    owner: &Ident,
+    var: &Ident,
+    work: &WorkBudget,
+) -> Result<(Verdict, bool), Diagnostic> {
+    let shape = analyze_soundness(proto, &verifier.name, &owner.name, &var.name);
+    if shape.gate != SoundnessGate::Pass {
+        let verdict =
+            match forge_soundness(proto, rng, &verifier.name, &owner.name, &var.name, &shape) {
+                Some(attack) => attack,
+                None => Verdict::Unknown(format!(
+                    "soundness declined: {}; no forger could construct a confirming transcript",
+                    shape.gate.reason()
+                )),
+            };
+        return Ok((verdict, false));
+    }
     let slots = send_slots(proto);
+    let nslots = slots.len();
+    let config: Vec<Opt> = (0..2 * nslots)
+        .map(|k| {
+            if k >= nslots && slots[k - nslots].1 == owner.name {
+                Opt::Chosen
+            } else {
+                Opt::Honest
+            }
+        })
+        .collect();
+    let run = simulate(proto, rng, 2, &config, Some(&owner.name), None)
+        .map_err(|m| Diagnostic::error(m, proto.span))?;
+    if !run.accepted[0].contains(&verifier.name) {
+        return Ok((
+            Verdict::Unknown(format!(
+                "the honest run is not accepted by {}; nothing to extract from",
+                verifier.name
+            )),
+            false,
+        ));
+    }
+    let no_corrupt = BTreeSet::new();
+    let spec = KnowledgeSpec {
+        corrupt: &no_corrupt,
+        leaks: &[],
+        forward: false,
+    };
+    let mut know = build_knowledge_with_budget(&run, &spec, work.clone());
+    if let Err(why) = two_session_facts(proto, &run, &verifier.name, &owner.name, &var.name) {
+        return Ok((
+            Verdict::Unknown(format!("soundness declined: {why}")),
+            false,
+        ));
+    }
+    let target = run
+        .longterm
+        .get(&owner.name)
+        .and_then(|e| e.get(&var.name))
+        .cloned()
+        .or_else(|| {
+            run.envs[0]
+                .get(&owner.name)
+                .and_then(|e| e.get(&var.name))
+                .cloned()
+        });
+    let Some(target) = target else {
+        return Ok((
+            Verdict::Unknown(format!(
+                "{} never holds a value named `{}` in the extractor run",
+                owner.name, var.name
+            )),
+            false,
+        ));
+    };
+    Ok(if know.derivable(&target.sym) {
+        let verdict = match know.explain(&target) {
+            Some((how, true)) => Verdict::Holds(format!(
+                "rewinding extractor recovers {}.{}: {how} (confirmed against concrete values)",
+                owner.name, var.name
+            )),
+            Some((how, false)) => Verdict::Unknown(format!(
+                "the extractor derives {}.{} ({how}) but the concrete check failed",
+                owner.name, var.name
+            )),
+            None => Verdict::Unknown(format!(
+                "the extractor derives {}.{} but has no derivation to confirm",
+                owner.name, var.name
+            )),
+        };
+        (verdict, false)
+    } else if know.is_truncated() {
+        (
+            Verdict::Unknown(format!(
+                "undecided: the extractor's check needs the scalar product closure, which hit its budget ({})",
+                product_bounds()
+            )),
+            true,
+        )
+    } else {
+        (
+            Verdict::Attack {
+                summary: format!(
+                    "no extractor: two accepting transcripts that share {}'s nonces but differ in its challenge do not determine {}.{}",
+                    owner.name, owner.name, var.name
+                ),
+                trace: trace_of(&run),
+                derivation: Vec::new(),
+            },
+            false,
+        )
+    })
+}
+
+pub fn attack<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    options: &AttackOptions,
+    rng: &mut R,
+) -> Result<AttackReport, Diagnostic> {
+    let settings = Settings::new(proto)?;
+    validate_roles(proto)?;
+    let nslots = send_slots(proto).len();
     let gen_name = proto
         .groups
         .first()
         .map(|g| g.generator.name.clone())
         .unwrap_or_else(|| "G".into());
-    let nslots = slots.len();
     let total_slots = nslots * settings.sessions;
-    let radices: Vec<usize> = (0..total_slots)
-        .map(|k| options_for(k / nslots.max(1), settings.passive).len())
-        .collect();
     let mut total: u128 = 1;
-    for r in &radices {
-        total = total.saturating_mul(*r as u128);
+    for k in 0..total_slots {
+        total =
+            total.saturating_mul(options_for(k / nslots.max(1), settings.passive).len() as u128);
         if total > u64::MAX as u128 {
             break;
         }
@@ -144,110 +543,14 @@ pub fn attack<R: RngCore + CryptoRng>(
     } else {
         options.budget
     };
+    validate_goal_values(proto, rng, settings.sessions)?;
 
-    let mut results: Vec<Option<Verdict>> = vec![None; proto.goals.len()];
+    let mut results: Vec<Option<Verdict>> = proto
+        .goals
+        .iter()
+        .map(|g| static_verdict(g, &settings))
+        .collect();
     let mut notes: Vec<String> = Vec::new();
-    let no_corrupt = BTreeSet::new();
-
-    // validate goal variables against an honest baseline run
-    {
-        let base = match simulate(proto, rng, settings.sessions, &[], None, None) {
-            Ok(run) => run,
-            Err(m) => {
-                let msg = if let Some(b) = shadowed_generator_binding(proto) {
-                    format!(
-                        "binding `{}` shadows the generator `{}` ({m})",
-                        b.name.name, b.name.name
-                    )
-                } else {
-                    m
-                };
-                return Err(Diagnostic::error(msg, proto.span));
-            }
-        };
-        for g in &proto.goals {
-            match &g.kind {
-                GoalKind::Secrecy { owner, var, .. } | GoalKind::ZeroKnowledge { owner, var } => {
-                    if targets(&base, &owner.name, &var.name).is_empty() {
-                        return Err(Diagnostic::error(
-                            format!(
-                                "role `{}` never holds a value named `{}`",
-                                owner.name, var.name
-                            ),
-                            var.span,
-                        ));
-                    }
-                }
-                GoalKind::Soundness { owner, var, .. } => {
-                    if targets(&base, &owner.name, &var.name).is_empty() {
-                        return Err(Diagnostic::error(
-                            format!(
-                                "role `{}` never holds a value named `{}`",
-                                owner.name, var.name
-                            ),
-                            var.span,
-                        ));
-                    }
-                }
-                GoalKind::Agreement {
-                    verifier,
-                    peer,
-                    vars,
-                    ..
-                } => {
-                    for v in vars {
-                        for r in [verifier, peer] {
-                            if base.envs[0]
-                                .get(&r.name)
-                                .and_then(|e| e.get(&v.name))
-                                .is_none()
-                            {
-                                return Err(Diagnostic::error(
-                                    format!(
-                                        "role `{}` never holds a value named `{}`",
-                                        r.name, v.name
-                                    ),
-                                    v.span,
-                                ));
-                            }
-                        }
-                    }
-                }
-                GoalKind::Never { .. } => {}
-            }
-        }
-    }
-
-    for (i, g) in proto.goals.iter().enumerate() {
-        match &g.kind {
-            GoalKind::ZeroKnowledge { .. } => results[i] = Some(Verdict::Unsupported(
-                "simulator construction is not implemented yet; the goal parses but is not checked"
-                    .into(),
-            )),
-            GoalKind::Never { .. } => {
-                results[i] = Some(Verdict::Unsupported(
-                    "trace predicates are not implemented yet; the goal parses but is not checked"
-                        .into(),
-                ))
-            }
-            GoalKind::Secrecy { owner, .. } if settings.corrupt.contains(&owner.name) => {
-                results[i] = Some(Verdict::Vacuous(format!(
-                    "{} is corrupted by the threat model",
-                    owner.name
-                )))
-            }
-            GoalKind::Agreement { peer, verifier, .. }
-                if settings.corrupt.contains(&peer.name)
-                    || settings.corrupt.contains(&verifier.name) =>
-            {
-                results[i] = Some(Verdict::Vacuous(
-                    "a corrupted role takes part in the goal".into(),
-                ))
-            }
-            _ => {}
-        }
-    }
-
     let active_goal_count = results.iter().filter(|r| r.is_none()).count().max(1);
     let per_goal_work = MAX_ATTACK_WORK / active_goal_count;
     let goal_work: Vec<WorkBudget> = (0..proto.goals.len())
@@ -255,8 +558,7 @@ pub fn attack<R: RngCore + CryptoRng>(
         .collect();
 
     let mut menu_explored = 0usize;
-    let mut product_cut = vec![false; proto.goals.len()];
-    let mut fragment_cut: Vec<Option<String>> = vec![None; proto.goals.len()];
+    let mut cuts = vec![Cut::default(); proto.goals.len()];
     let coverage_gap: Vec<Option<String>> = proto
         .goals
         .iter()
@@ -271,7 +573,7 @@ pub fn attack<R: RngCore + CryptoRng>(
                 r.is_some()
                     || matches!(g.kind, GoalKind::Soundness { .. })
                     || (matches!(g.kind, GoalKind::Secrecy { .. })
-                        && product_cut[i]
+                        && cuts[i].product
                         && goal_work[i].exhausted())
             })
         {
@@ -300,31 +602,20 @@ pub fn attack<R: RngCore + CryptoRng>(
             if results[i].is_some() {
                 continue;
             }
-            let found = match &g.kind {
+            results[i] = match &g.kind {
                 GoalKind::Secrecy {
                     owner,
                     var,
                     forward,
-                } => {
-                    if goal_work[i].exhausted() {
-                        product_cut[i] = true;
-                        continue;
-                    }
-                    let spec = KnowledgeSpec {
-                        corrupt: &settings.corrupt,
-                        leaks: &settings.leaks,
-                        forward: *forward,
-                    };
-                    let (found, cut, gap) =
-                        check_secrecy(&run, &spec, &owner.name, &var.name, goal_work[i].clone());
-                    if cut {
-                        product_cut[i] = true;
-                    }
-                    if found.is_none() && gap.is_some() {
-                        fragment_cut[i] = gap;
-                    }
-                    found
-                }
+                } => secrecy_on_run(
+                    &run,
+                    &settings,
+                    &owner.name,
+                    &var.name,
+                    *forward,
+                    &goal_work[i],
+                    &mut cuts[i],
+                ),
                 GoalKind::Agreement {
                     verifier,
                     peer,
@@ -336,17 +627,10 @@ pub fn attack<R: RngCore + CryptoRng>(
                 }
                 _ => None,
             };
-            if found.is_some() {
-                results[i] = found;
-            }
         }
     }
 
-    // Secrecy is a span question rather than an acceptance condition, so it is
-    // not solved for attacker terms the way forgeries are. Instead the search
-    // tries delivering constants drawn from the protocol's own literals and a
-    // small fixed set, one slot at a time; the bounds print how many such
-    // strategies were tried.
+    // Secrecy: deliver probe constants one slot at a time.
     let mut secrecy_extra = 0usize;
     let mut secrecy_extra_cap_hit = false;
     let secrecy_cap = options.budget.min(MAX_SECRECY_EXTRA);
@@ -396,9 +680,6 @@ pub fn attack<R: RngCore + CryptoRng>(
                     };
                     secrecy_extra += 1;
                     for (i, g) in proto.goals.iter().enumerate() {
-                        if results[i].is_some() {
-                            continue;
-                        }
                         let GoalKind::Secrecy {
                             owner,
                             var,
@@ -407,197 +688,45 @@ pub fn attack<R: RngCore + CryptoRng>(
                         else {
                             continue;
                         };
-                        if goal_work[i].exhausted() {
-                            product_cut[i] = true;
+                        if results[i].is_some() {
                             continue;
                         }
-                        let spec = KnowledgeSpec {
-                            corrupt: &settings.corrupt,
-                            leaks: &settings.leaks,
-                            forward: *forward,
-                        };
-                        let (found, cut, gap) = check_secrecy(
+                        results[i] = match secrecy_on_run(
                             &run,
-                            &spec,
+                            &settings,
                             &owner.name,
                             &var.name,
-                            goal_work[i].clone(),
-                        );
-                        if cut {
-                            product_cut[i] = true;
-                        }
-                        if found.is_none() && gap.is_some() {
-                            fragment_cut[i] = gap;
-                        }
-                        if let Some(found) = found {
-                            match found {
-                                Verdict::Attack { summary, trace, .. } => {
-                                    let how = d.describe();
-                                    results[i] = Some(Verdict::Attack {
-                                        summary: format!("{summary}; attacker delivered {how}"),
-                                        trace,
-                                        derivation: vec![how],
-                                    });
-                                }
-                                other => results[i] = Some(other),
+                            *forward,
+                            &goal_work[i],
+                            &mut cuts[i],
+                        ) {
+                            Some(Verdict::Attack { summary, trace, .. }) => {
+                                let how = d.describe();
+                                Some(Verdict::Attack {
+                                    summary: format!("{summary}; attacker delivered {how}"),
+                                    trace,
+                                    derivation: vec![how],
+                                })
                             }
-                        }
+                            other => other,
+                        };
                     }
                 }
             }
         }
     }
 
-    // Best-effort derivation-based attack finder: for each agreement goal, try
-    // to solve the verifier's acceptance condition for messages drawn from the
-    // span of what the attacker knows, then replay each candidate concretely.
-    // A derivation is only ever reported once the replayed TARGET session
-    // accepts and violates agreement; a miss is never evidence of absence and
-    // never turns the menu's search into a completeness claim.
-    let mut deriv_state: Vec<DerivState> = vec![DerivState::NotRun; proto.goals.len()];
+    let mut deriv_state: Vec<DerivState> = Vec::with_capacity(proto.goals.len());
     for (i, g) in proto.goals.iter().enumerate() {
-        let GoalKind::Agreement {
-            verifier,
-            peer,
-            vars,
-            injective,
-        } = &g.kind
-        else {
-            continue;
-        };
-        if matches!(
-            results[i],
-            Some(Verdict::Vacuous(_)) | Some(Verdict::Unsupported(_))
-        ) {
-            continue;
-        }
-        if let Err(reason) = in_fragment(proto, &verifier.name) {
-            deriv_state[i] = DerivState::NotApplicable(reason);
-            continue;
-        }
-        let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
-        let spec = KnowledgeSpec {
-            corrupt: &settings.corrupt,
-            leaks: &settings.leaks,
-            forward: false,
-        };
-        let mut state = DerivState::Tried;
-        for target in 0..settings.sessions {
-            match derive_for_session(
-                proto,
-                rng,
-                settings.sessions,
-                &spec,
-                &verifier.name,
-                &peer.name,
-                &names,
-                *injective,
-                target,
-                goal_work[i].clone(),
-            ) {
-                DerivOutcome::Found(deliveries, text) => {
-                    let mut config = vec![Opt::Honest; total_slots];
-                    for (k, opt) in deliveries {
-                        if k < config.len() {
-                            config[k] = opt;
-                        }
-                    }
-                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
-                    else {
-                        if matches!(state, DerivState::Tried) {
-                            state = DerivState::Stopped(
-                                "a derived delivery could not be replayed on the final run".into(),
-                            );
-                        }
-                        continue;
-                    };
-                    // Confirm on the TARGET session itself: it must accept and
-                    // the target session must violate agreement.
-                    if !agreement_violated_target(
-                        &run,
-                        &verifier.name,
-                        &peer.name,
-                        &names,
-                        *injective,
-                        target,
-                    ) {
-                        if matches!(state, DerivState::Tried) {
-                            state = DerivState::Stopped(
-                                "a derived delivery accepted but no longer violated agreement on the target session".into(),
-                            );
-                        }
-                        continue;
-                    }
-                    let detail: Vec<String> = names
-                        .iter()
-                        .map(|n| {
-                            let d = run.envs[target][&verifier.name]
-                                .get(n)
-                                .map(|d| d.val.display())
-                                .unwrap_or_default();
-                            format!("{n} = {d}")
-                        })
-                        .collect();
-                    let peer_matches = (0..settings.sessions).any(|p| {
-                        names.iter().all(|n| {
-                            match (
-                                run.envs[target][&verifier.name].get(n),
-                                run.envs[p][&peer.name].get(n),
-                            ) {
-                                (Some(a), Some(b)) => a.val == b.val,
-                                _ => false,
-                            }
-                        })
-                    });
-                    let summary = format!(
-                        "{} (session {}) accepted with {{{}}} but {}{} session ran with those values",
-                        verifier.name,
-                        target,
-                        detail.join(", "),
-                        if *injective && peer_matches {
-                            "no distinct "
-                        } else {
-                            "no "
-                        },
-                        peer.name
-                    );
-                    let trace = trace_of(&run);
-                    results[i] = Some(match results[i].take() {
-                        Some(Verdict::Attack {
-                            summary: old,
-                            trace: old_trace,
-                            ..
-                        }) => Verdict::Attack {
-                            summary: format!(
-                                "{old}; a derivation search independently confirmed a forgery for the same goal: {}",
-                                text.join(", ")
-                            ),
-                            trace: old_trace,
-                            derivation: text,
-                        },
-                        _ => Verdict::Attack {
-                            summary,
-                            trace,
-                            derivation: text,
-                        },
-                    });
-                    state = DerivState::Found;
-                    break;
-                }
-                DerivOutcome::NoAttack => {}
-                DerivOutcome::BudgetCut(why) => {
-                    if !matches!(state, DerivState::Found | DerivState::BudgetCut(_)) {
-                        state = DerivState::BudgetCut(why);
-                    }
-                }
-                DerivOutcome::Stopped(why) => {
-                    if matches!(state, DerivState::Tried) {
-                        state = DerivState::Stopped(why);
-                    }
-                }
-            }
-        }
-        deriv_state[i] = state;
+        deriv_state.push(derive_agreement(
+            proto,
+            rng,
+            &settings,
+            total_slots,
+            &g.kind,
+            &goal_work[i],
+            &mut results[i],
+        ));
     }
 
     for (i, g) in proto.goals.iter().enumerate() {
@@ -616,107 +745,14 @@ pub fn attack<R: RngCore + CryptoRng>(
             )));
             continue;
         }
-        // The rewind extractor is only meaningful when the proof structure is
-        // sound: the verify block must constrain the proof and the challenge
-        // must bind commitment and statement. Otherwise try to forge a
-        // transcript the verifier accepts without the witness, and never let
-        // the extractor report HOLDS on a weak challenge.
-        let shape = analyze_soundness(proto, &verifier.name, &owner.name, &var.name);
-        if shape.gate != SoundnessGate::Pass {
-            match forge_soundness(proto, rng, &verifier.name, &owner.name, &var.name, &shape) {
-                Some(attack) => {
-                    results[i] = Some(attack);
-                }
-                None => {
-                    results[i] = Some(Verdict::Unknown(format!(
-                        "soundness declined: {}; no forger could construct a confirming transcript",
-                        shape.gate.reason()
-                    )));
-                }
-            }
-            continue;
-        }
-        let config: Vec<Opt> = (0..2 * nslots)
-            .map(|k| {
-                if k >= nslots && slots[k - nslots].1 == owner.name {
-                    Opt::Chosen
-                } else {
-                    Opt::Honest
-                }
-            })
-            .collect();
-        let run = simulate(proto, rng, 2, &config, Some(&owner.name), None)
-            .map_err(|m| Diagnostic::error(m, proto.span))?;
-        if !run.accepted[0].contains(&verifier.name) {
-            results[i] = Some(Verdict::Unknown(format!(
-                "the honest run is not accepted by {}; nothing to extract from",
-                verifier.name
-            )));
-            continue;
-        }
-        let spec = KnowledgeSpec {
-            corrupt: &no_corrupt,
-            leaks: &[],
-            forward: false,
-        };
-        let mut know = build_knowledge_with_budget(&run, &spec, goal_work[i].clone());
-        if let Err(why) = two_session_facts(proto, &run, &verifier.name, &owner.name, &var.name) {
-            results[i] = Some(Verdict::Unknown(format!("soundness declined: {why}")));
-            continue;
-        }
-        let target = run
-            .longterm
-            .get(&owner.name)
-            .and_then(|e| e.get(&var.name))
-            .cloned()
-            .or_else(|| {
-                run.envs[0]
-                    .get(&owner.name)
-                    .and_then(|e| e.get(&var.name))
-                    .cloned()
-            });
-        let Some(target) = target else {
-            results[i] = Some(Verdict::Unknown(format!(
-                "{} never holds a value named `{}` in the extractor run",
-                owner.name, var.name
-            )));
-            continue;
-        };
-        results[i] = Some(if know.derivable(&target.sym) {
-            match know.explain(&target) {
-                Some((how, true)) => Verdict::Holds(format!(
-                    "rewinding extractor recovers {}.{}: {how} (confirmed against concrete values)",
-                    owner.name, var.name
-                )),
-                Some((how, false)) => Verdict::Unknown(format!(
-                    "the extractor derives {}.{} ({how}) but the concrete check failed",
-                    owner.name, var.name
-                )),
-                None => Verdict::Unknown(format!(
-                    "the extractor derives {}.{} but has no derivation to confirm",
-                    owner.name, var.name
-                )),
-            }
-        } else if know.is_truncated() {
-            product_cut[i] = true;
-            Verdict::Unknown(format!(
-                "undecided: the extractor's check needs the scalar product closure, which hit its budget ({})",
-                product_bounds()
-            ))
-        } else {
-            Verdict::Attack {
-                summary: format!(
-                    "no extractor: two accepting transcripts that share {}'s nonces but differ in its challenge do not determine {}.{}",
-                    owner.name, owner.name, var.name
-                ),
-                trace: trace_of(&run),
-                derivation: Vec::new(),
-            }
-        });
+        let (verdict, product) =
+            soundness_verdict(proto, rng, verifier, owner, var, &goal_work[i])?;
+        cuts[i].product |= product;
+        results[i] = Some(verdict);
     }
 
-    for (i, cut) in product_cut.iter().enumerate() {
-        if *cut {
+    for (i, cut) in cuts.iter().enumerate() {
+        if cut.product {
             notes.push(format!(
                 "the attacker's scalar product closure hit its budget ({}); `{}` is reported UNKNOWN rather than deciding the goal while its product closure is incomplete",
                 product_bounds(),
@@ -771,21 +807,20 @@ pub fn attack<R: RngCore + CryptoRng>(
         .iter()
         .zip(results)
         .zip(&deriv_state)
-        .zip(&product_cut)
-        .zip(&fragment_cut)
+        .zip(&cuts)
         .zip(&coverage_gap)
-        .map(|(((((g, r), st), cut), fragment), coverage)| GoalResult {
+        .map(|((((g, r), st), cut), coverage)| GoalResult {
             goal: describe(g),
             span: g.span,
             verdict: r.unwrap_or_else(|| {
                 let methods_secrecy = matches!(g.kind, GoalKind::Secrecy { .. }) && secrecy_extra > 0;
-                if *cut {
+                if cut.product {
                     return Verdict::Unknown(format!(
                         "no attack found, but the scalar product closure hit its budget ({}): {menu_bounds}",
                         product_bounds()
                     ));
                 }
-                if let Some(why) = fragment {
+                if let Some(why) = &cut.fragment {
                     return Verdict::Unknown(format!(
                         "no attack found, but the affine closure cannot be shown complete for this goal: {why}: {menu_bounds}"
                     ));
@@ -795,15 +830,8 @@ pub fn attack<R: RngCore + CryptoRng>(
                         "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
                     ));
                 }
-                // The per-slot menu only replays, replaces or offsets one wire value
-                // at a time; it never computes a delivery from other values. Inside
-                // the derivation-search fragment that synthesis is attempted; outside
-                // it (a hash, hash_scalar or inv the verifier's acceptance may depend
-                // on, a step assert, several verify roles, a corrupt role or a leak,
-                // several generators, ...) nothing synthesises an attacker-computed
-                // delivery, so a menu miss is not evidence of agreement. A passive
-                // network is the exception: every delivery is honest, so the menu's
-                // single honest strategy per slot is the whole attacker.
+                // Outside the search fragment nothing synthesises a computed delivery, so a menu miss on
+                // an active network is not evidence of agreement.
                 if matches!(g.kind, GoalKind::Agreement { .. })
                     && !settings.passive
                     && let DerivState::NotApplicable(why) = st

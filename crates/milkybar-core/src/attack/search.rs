@@ -1,3 +1,5 @@
+//! Best-effort derivation search: solve the acceptance condition over the attacker span.
+
 use std::collections::{BTreeSet, HashMap};
 
 use curve25519_dalek::scalar::Scalar;
@@ -18,52 +20,36 @@ use super::linalg::Echelon;
 use super::sim::{MarkerPlan, Opt, derived_terms_allowed, send_slots, simulate};
 use crate::ast::{BindingKind, LocalStmt, Protocol, StepItem};
 
-/// One value the attacker could quote by name in a derivation.
 struct SolverItem {
     path: ItemPath,
     name: String,
     is_point: bool,
     poly: Poly,
-    /// Slot index at which the attacker learns this value.
     avail: usize,
 }
 
-/// One element of a span the attacker can use as a basis vector.
 struct Bench {
     atom: DAtom,
     poly: Poly,
 }
 
-/// How far the best-effort derivation attack finder got for one goal.
 #[derive(Clone, Debug)]
 pub(super) enum DerivState {
     NotRun,
-    /// The syntactic whitelist refused the protocol, with the reason. The
-    /// search did not run; this is an applicability note, never a HOLDS claim.
     NotApplicable(String),
     Found,
-    /// The search ran over its candidate span and found no confirmed attack.
-    /// Not evidence that none exists.
+    /// Ran and found nothing; not evidence of absence.
     Tried,
-    /// A search budget stopped the best-effort solver early; recorded as a
-    /// note, leaving the menu verdict unchanged.
     BudgetCut(String),
-    /// The solver stopped for a non-budget reason (for example a message that
-    /// would need bilinear scaling); recorded as a note only.
     Stopped(String),
 }
 
-/// What the best-effort derivation search found for one goal.
 #[derive(Clone, Debug)]
 pub(super) enum DerivOutcome {
-    /// A concretely replayed and confirmed attack on the target session.
+    /// Confirmed by concrete replay on the target session.
     Found(Vec<(usize, Opt)>, Vec<String>),
-    /// The candidate space was tried and nothing was confirmed. This is never
-    /// treated as proof that no attack exists.
     NoAttack,
-    /// A budget cut the attacker's span, the system, or the replay list.
     BudgetCut(String),
-    /// The search could not model something; note only, never a HOLDS claim.
     Stopped(String),
 }
 
@@ -75,8 +61,7 @@ fn no_attack_outcome(restricted: Option<(String, bool)>) -> DerivOutcome {
     }
 }
 
-/// Field coefficients come out of elimination arbitrarily; rescale a solution so
-/// that the derivation reads in small integers where it can.
+/// Rescale a solution so the receipt reads in small integers.
 pub(super) fn prettify(sol: &[Scalar]) -> Vec<Scalar> {
     let Some(first) = sol.iter().find(|x| **x != Scalar::ZERO) else {
         return sol.to_vec();
@@ -110,10 +95,7 @@ pub(super) fn solution_score(sol: &[Scalar]) -> usize {
     score
 }
 
-/// The span available to one delivered value, subject to the product and size
-/// budgets. Returns the basis, whether some known item was skipped because it
-/// depends on a delivered value, whether a budget cut the span, and whether it
-/// exceeded the size the solver can carry.
+/// Basis for one delivered value: (basis, dependency cut, budget cut, too large).
 fn build_basis(
     items: &[SolverItem],
     limit: usize,
@@ -121,9 +103,8 @@ fn build_basis(
     base_poly: Option<Poly>,
     free_atoms: &BTreeSet<usize>,
     budget: &WorkBudget,
-    _gen0: Option<usize>,
 ) -> (Vec<Bench>, bool, bool, bool) {
-    // The search runs in the stripped ring where the anchor generator is `1`.
+    // Points are solved in the ring where `gen0` is 1.
     let gen0_poly = Poly::constant(Scalar::ONE);
     let mut total_items = 0usize;
     let mut usable: Vec<usize> = Vec::new();
@@ -381,12 +362,8 @@ fn build_basis(
     (b, dependency_cut, product_cost > MAX_PRODUCT_TERMS, false)
 }
 
-/// Solve the verifier's acceptance condition for one session.
-///
-/// Each delivered value is written as the honest message plus a perturbation
-/// drawn from the span of what the attacker has seen. Later messages are
-/// substituted in delivery order so that a message computed from an earlier
-/// delivered value stays a value of the perturbations, not of the unknowns.
+/// Solve the verifier's acceptance condition for one session: each delivery is the honest
+/// value plus a perturbation from the attacker's span, substituted in delivery order.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     proto: &Protocol,
@@ -423,10 +400,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
     let Some(trace) = probe.solve.as_ref() else {
         return DerivOutcome::Stopped("the acceptance condition could not be read".into());
     };
-    // The derivation search treats a point as the scalar naming it relative to
-    // the anchor generator. Every point polynomial here carries that generator
-    // exactly once, so strip it and solve the scalar problem unchanged; a value
-    // that mixes generators or is the identity is outside the search.
     let mut stripped_asserts: Vec<Poly> = Vec::with_capacity(trace.asserts.len());
     for p in &trace.asserts {
         match strip_gen0(p, probe_gen0) {
@@ -461,9 +434,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         if stripped_asserts.is_empty() {
             return DerivOutcome::Stopped("the verifier has no `verify` assert to solve".into());
         }
-        if trace.slots.is_empty() {
-            return DerivOutcome::Stopped("the verifier has no message to rewrite".into());
-        }
         if trace.step_asserts {
             return DerivOutcome::Stopped(
                 "a role asserts inside a step, so acceptance is not only `verify { .. }`".into(),
@@ -471,7 +441,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         }
     }
 
-    // Values the attacker has from the threat model and from the wire.
     // (reason, is_budget_cut)
     let mut restricted: Option<(String, bool)> = None;
     let set_non_budget = |slot: &mut Option<(String, bool)>, why: &str| {
@@ -594,8 +563,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         );
     }
 
-    // `Bytes` messages cannot be rewritten algebraically. They only matter if the
-    // acceptance condition can reach them.
     let assert_atoms: Vec<usize> = trace
         .asserts
         .iter()
@@ -626,8 +593,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         return DerivOutcome::Stopped("the protocol multiplies delivered values".into());
     }
 
-    // Substitute each delivered value by the honest message plus a perturbation,
-    // in delivery order, so that downstream messages follow along.
     let delta_base = probe.ctx.atoms.len();
     let mut subst: HashMap<usize, Poly> = HashMap::new();
     let mut honest: Vec<Poly> = Vec::new();
@@ -697,8 +662,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         }
     }
 
-    // Split every assert into the part that does not involve a delivered value
-    // and the coefficient of each one.
+    // Split each assert into a constant part and per-unknown coefficients.
     let ucount = deltas.len();
     let mut coef: Vec<Vec<Poly>> = vec![vec![Poly::default(); ucount]; asserts.len()];
     let mut constant: Vec<Poly> = vec![Poly::default(); asserts.len()];
@@ -723,9 +687,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         }
     }
 
-    // The span of each unknown. `Base` is the intercepted message itself, which
-    // the attacker holds, so it may be scaled — but only when it does not already
-    // depend on an earlier delivered value, or the system would go quadratic.
+    // `Base` may be scaled only when it does not depend on an earlier delivery (else quadratic).
     let mut basis: Vec<Vec<Bench>> = Vec::new();
     for (u, slot) in trace.slots.iter().enumerate() {
         let base_poly = if poly_has(&honest[u], &free_atoms) {
@@ -744,7 +706,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
             base_poly,
             &free_atoms,
             &budget,
-            probe_gen0,
         );
         if budget.exhausted() {
             return DerivOutcome::BudgetCut(
@@ -860,8 +821,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         }
     }
 
-    // The full solution set is one particular point plus the null space, which
-    // elimination hands back as a certificate whenever a column is dependent.
+    // Solutions are a particular point plus the null space from dependent columns.
     let mut ech = Echelon::new_with_budget(nvars, true, budget.clone());
     let mut null: Vec<Vec<Scalar>> = Vec::new();
     for (v, col) in columns.iter().enumerate() {
@@ -884,13 +844,10 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
         );
     }
     let Some(particular) = particular else {
-        // No choice in the candidate space makes the asserts hold.
         return no_attack_outcome(restricted);
     };
 
-    // Which delivered slots move a value in the goal's `on { .. }` set on
-    // either side? Used only to rank candidates (never to discard a valid
-    // inhomogeneous solution).
+    // Unknowns that move a goal value; used only to rank candidates.
     let mut on_markers: BTreeSet<usize> = BTreeSet::new();
     for role in [verifier, peer] {
         let Some(env) = probe.envs.get(target).and_then(|e| e.get(role)) else {
@@ -1062,8 +1019,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
                     continue;
                 }
                 match &b.atom {
-                    // The message itself, reached through `Base` or the wire
-                    // list, is the same value: fold them together.
                     DAtom::Base => base_coef += a,
                     DAtom::Item(ItemPath::Wire { slot: s }) if *s == slot.slot => base_coef += a,
                     atom => rest.push(DerivTerm {
@@ -1077,7 +1032,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
             }
             let mut terms = Vec::new();
             if base_coef == Scalar::ZERO && rest.is_empty() {
-                // The attacker sends zero here.
                 let atom = if slot.is_point {
                     DAtom::Gen
                 } else {
@@ -1121,8 +1075,6 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng>(
                 continue;
             }
         };
-        // Confirm on the TARGET session only: the derived run must accept and
-        // the target session itself must violate agreement.
         if agreement_violated_target(&run, verifier, peer, on, injective, target) {
             return DerivOutcome::Found(changed, text);
         }
