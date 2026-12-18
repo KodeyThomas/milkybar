@@ -466,9 +466,10 @@ impl<'a> Know<'a> {
     /// another with a nonzero value, but the span only forms sums and products.
     /// When the divisor's polynomial divides the dividend's exactly (`x^3 / x^2`,
     /// `a*(b + c) / (b + c)`), the quotient is a polynomial row with value
-    /// `va / vb`. At most `MAX_QUOTIENT_ROWS` rows are added; a refused budget
-    /// charge marks the closure truncated. Adding rows only grows the attacker,
-    /// and every derivation is still confirmed on concrete values.
+    /// `va / vb`. At most `MAX_QUOTIENT_ROWS` rows are added; a new row past that
+    /// cap, a division cut short or a refused budget charge marks the closure
+    /// truncated. Adding rows only grows the attacker, and every derivation is
+    /// still confirmed on concrete values.
     fn divide_rows(&mut self) -> bool {
         let rows: Vec<(String, Poly, Scalar)> = self
             .scalars
@@ -478,9 +479,6 @@ impl<'a> Know<'a> {
         let mut added = false;
         for (na, a, va) in &rows {
             for (nb, b, vb) in &rows {
-                if self.quotients >= MAX_QUOTIENT_ROWS {
-                    return added;
-                }
                 if *vb == Scalar::ZERO || b.degree() == 0 || a.degree() <= b.degree() {
                     continue;
                 }
@@ -491,8 +489,13 @@ impl<'a> Know<'a> {
                     self.truncated = true;
                     return added;
                 }
-                let Some(q) = a.exact_div(b, MAX_QUOTIENT_STEPS) else {
-                    continue;
+                let q = match a.exact_div(b, MAX_QUOTIENT_STEPS) {
+                    Ok(Some(q)) => q,
+                    Ok(None) => continue,
+                    Err(_) => {
+                        self.truncated = true;
+                        return added;
+                    }
                 };
                 if rows
                     .iter()
@@ -500,6 +503,12 @@ impl<'a> Know<'a> {
                     .any(|x| self.reduce(&x.1) == q)
                 {
                     continue;
+                }
+                // A new quotient past the cap is knowledge the attacker has and
+                // the closure would drop, so the closure is truncated.
+                if self.quotients >= MAX_QUOTIENT_ROWS {
+                    self.truncated = true;
+                    return added;
                 }
                 self.scalars
                     .push((format!("({na})/({nb})"), q, va * vb.invert()));

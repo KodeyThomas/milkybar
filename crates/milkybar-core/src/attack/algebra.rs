@@ -56,6 +56,10 @@ impl Mono {
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub(super) struct Poly(pub(super) BTreeMap<Mono, Scalar>);
 
+/// An exact division that ran out of reduction steps before it was settled.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct StepsCut;
+
 impl Poly {
     pub(super) fn constant(s: Scalar) -> Poly {
         let mut p = Poly::default();
@@ -107,30 +111,37 @@ impl Poly {
         self.0.keys().map(Mono::degree).max().unwrap_or(0)
     }
 
-    /// `self / o` when `o` divides `self` exactly, by multivariate division with
-    /// at most `steps` reduction steps. The quotient is checked by multiplying
-    /// back, so a miss is the only possible failure.
-    pub(super) fn exact_div(&self, o: &Poly, steps: usize) -> Option<Poly> {
+    /// `Ok(Some(self / o))` when `o` divides `self` exactly and `Ok(None)` when
+    /// it does not, by multivariate division with at most `steps` reduction
+    /// steps; `Err(StepsCut)` when the steps ran out before either was settled.
+    /// The quotient is checked by multiplying back.
+    pub(super) fn exact_div(&self, o: &Poly, steps: usize) -> Result<Option<Poly>, StepsCut> {
         let lead = |p: &Poly| {
             p.0.iter()
                 .max_by(|x, y| x.0.grlex(y.0))
                 .map(|(m, c)| (m.clone(), *c))
         };
-        let (om, oc) = lead(o)?;
+        let Some((om, oc)) = lead(o) else {
+            return Ok(None);
+        };
         let (mut rest, mut q) = (self.clone(), Poly::default());
         for _ in 0..steps {
             let Some((m, c)) = lead(&rest) else {
-                return (q.mul(o) == *self).then_some(q);
+                return Ok((q.mul(o) == *self).then_some(q));
+            };
+            // While `o` divides `rest`, its leading term divides rest's.
+            let Some(d) = m.div(&om) else {
+                return Ok(None);
             };
             let mut t = Poly::default();
-            t.add_term(m.div(&om)?, c * oc.invert());
+            t.add_term(d, c * oc.invert());
             rest = rest.sub(&t.mul(o));
             q = q.add(&t);
         }
-        lead(&rest)
-            .is_none()
-            .then_some(q)
-            .filter(|q| q.mul(o) == *self)
+        match lead(&rest) {
+            None => Ok((q.mul(o) == *self).then_some(q)),
+            Some(_) => Err(StepsCut),
+        }
     }
 
     pub(super) fn scale(&self, k: &Scalar) -> Poly {

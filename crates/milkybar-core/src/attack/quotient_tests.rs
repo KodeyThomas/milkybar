@@ -1,7 +1,7 @@
 use curve25519_dalek::scalar::Scalar;
 
 use super::Verdict;
-use super::algebra::Poly;
+use super::algebra::{Poly, StepsCut};
 use super::budget::MAX_QUOTIENT_STEPS;
 use super::tests::{is_attack, is_holds, run_src, verdict};
 
@@ -21,7 +21,7 @@ fn poly(terms: &[(&[(usize, u32)], u64)]) -> Poly {
 /// order, and refuses a divisor that leaves a remainder.
 #[test]
 fn exact_division() {
-    let div = |a: &Poly, b: &Poly| a.exact_div(b, MAX_QUOTIENT_STEPS);
+    let div = |a: &Poly, b: &Poly| a.exact_div(b, MAX_QUOTIENT_STEPS).unwrap();
     // (x0 + 2*x1*x2 + 3) * (x2^2 + x0*x1) for both atom orders of the factors.
     let f = poly(&[(&[(0, 1)], 1), (&[(1, 1), (2, 1)], 2), (&[], 3)]);
     let g = poly(&[(&[(2, 2)], 1), (&[(0, 1), (1, 1)], 1)]);
@@ -33,8 +33,8 @@ fn exact_division() {
     assert_eq!(div(&x, &Poly::atom(1)), None);
     // (x + 1)^2 / (x + 1) takes exactly two reductions; two steps suffice.
     let x1 = x.add(&Poly::constant(Scalar::ONE));
-    assert_eq!(x1.mul(&x1).exact_div(&x1, 2), Some(x1.clone()));
-    assert_eq!(x1.mul(&x1).exact_div(&x1, 1), None);
+    assert_eq!(x1.mul(&x1).exact_div(&x1, 2), Ok(Some(x1.clone())));
+    assert_eq!(x1.mul(&x1).exact_div(&x1, 1), Err(StepsCut));
 }
 
 fn secrecy(rows: &str, target: &str) -> Verdict {
