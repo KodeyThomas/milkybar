@@ -106,7 +106,10 @@ The generator fails closed. It rejects, with the span of the construct:
   runtime draws before it blocks and draws again on retry);
 - a role variable rebound with another type, a role-level variable bound
   twice, a circular role-level dependency;
-- a role that acts but holds no state.
+- a role that acts but holds no state;
+- a generated name defined twice (role `A_step_x` acting in step `y` and role
+  `A` acting in step `x_step_y` both make `A_step_x_step_y_0`), or one that a
+  helper or library also defines.
 
 ## Driving a session
 
