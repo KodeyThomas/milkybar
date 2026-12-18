@@ -147,7 +147,9 @@ Memory is expanded and charged as for `MCOPY`.
 - **Field descriptor `F`:** one slot, the modulus `m`. Valid when `m` is odd,
   `m >= 3` and `m < 2^w`. Primality is not checked; every op is defined for
   any valid `m`, but the field and group guarantees hold only for a prime
-  `m` (see the note on composite moduli in section 4).
+  `m` (see the note on composite moduli in section 4). `F_SQRT` also takes
+  a quadratic non-residue `z` as an operand; `lib/lang` keeps `z` as a
+  constant next to each modulus it takes square roots in.
 - **Curve descriptor `C`:** three slots `[p, a, b]` for short Weierstrass
   `y^2 = x^3 + ax + b`, or `[p, a, d]` for twisted Edwards
   `ax^2 + y^2 = 1 + dx^2y^2`; the shape is in `mode`, not in memory. Constants
@@ -187,7 +189,7 @@ Each row names what it replaces in today's measurements.
 | 0x05 | `F_SQR` | dst a F | `a^2 mod m` | the squarings among them |
 | 0x06 | `F_INV` | dst a F | `a^-1` if `gcd(a, m) = 1`, else status 0 | `finv`, `sinv`, `fe_inv` |
 | 0x07 | `F_POW` | dst a e F | `a^e mod m`, `0^0 = 1` | `powmod` |
-| 0x08 | `F_SQRT` | dst a F | the even root `r` with `r^2 = a`, status 0 if none is found | `fsqrt`, the core of `rist_sqrt_ratio` |
+| 0x08 | `F_SQRT` | dst a z F | the even root `r` with `r^2 = a`; status 0 if none is found or `z^((m-1)/2) != m - 1` | `fsqrt`, the core of `rist_sqrt_ratio` |
 | 0x10 | `EC_ADD` | dst P Q C | pinned complete addition formula | `eadd`, `ppadd` |
 | 0x11 | `EC_DBL` | dst P C | pinned doubling formula | `edbl`, `ppdbl` |
 | 0x12 | `EC_NEG` | dst P C | `-P` | `eneg`, `pneg` |
@@ -209,11 +211,17 @@ Notes on the semantics:
 
 - `F_INV` is defined for any odd modulus, so it is specified by `gcd`, not by
   Fermat's little theorem; a constant-time safegcd (Bernstein-Yang) meets it.
-  `F_SQRT` computes a candidate with the prime-modulus algorithm (constant-time
-  Tonelli-Shanks; its loop count depends only on the public 2-adicity `s` of
-  `m - 1`), then returns status 1 only if `r^2 = a`. For a prime modulus that
-  is exactly "a is a square". The even root is the one Ed25519, Ristretto and
-  BIP-340 normalise to; callers negate when they need the other.
+  `F_SQRT` first checks Euler's criterion on the caller's `z`
+  (`z^((m-1)/2) = m - 1`, else status 0), then computes a candidate with
+  constant-time Tonelli-Shanks using `z` (its loop count depends only on the
+  public 2-adicity `s` of `m - 1`), and returns status 1 only if `r^2 = a`.
+  For a prime modulus that is exactly "a is a square". The caller supplies
+  `z` because no search for one has a useful bound: a crafted prime can make
+  the first few dozen small primes residues. The closed forms for `s <= 2`
+  (secp256k1's `p`, `2^255 - 19`, the Ed25519 order) may serve as a fast path
+  only if their result is bit-identical; they are charged the general price.
+  The even root is the one Ed25519, Ristretto and BIP-340 normalise to;
+  callers negate when they need the other.
 - `EC_ADD`, `EC_DBL` and `EC_NEG` have **formula semantics**: the output is
   the projective triple or quadruple the pinned formula computes
   (Renes-Costello-Batina 2016, algorithms 1 and 3, for Weierstrass;
@@ -315,9 +323,9 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | Op | Gas at 256 bits | Scaling |
 |---|---:|---|
 | `F_ADD`, `F_SUB`, `F_NEG` | 8 | `2l` |
-| `F_MUL`, `F_SQR` | 16 | `l^2` |
+| `F_MUL`, `F_SQR` | 39 | `l^2` |
 | `F_POW`, `F_INV` | 2,800 | `2,800 c^3` |
-| `F_SQRT` | 2,800 + 16 s^2 | `2,800 c^3 + l^2 s^2` |
+| `F_SQRT` | 5,600 + 16 s^2 | `5,600 c^3 + l^2 s^2` |
 | `EC_ADD` / `EC_DBL` (Edwards) | 96 / 80 | `c^2` |
 | `EC_ADD` / `EC_DBL` (Weierstrass) | 128 / 104 | `c^2` |
 | `EC_NEG` | 16 | `c^2` |
@@ -331,7 +339,11 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 120 / 150 / 150 | none |
 
 Multiplication is quadratic in limbs; anything that walks all `w` bits of an
-exponent or scalar is cubic. MSM pricing is linear, which overcharges
+exponent or scalar is cubic. `F_MUL` and `F_SQR` cost 39, not the 16 first
+estimated, because each call works for an arbitrary modulus and so computes
+`2^512 mod m` for its Montgomery form: about 80 ns measured at M2, against
+4 ns for `F_ADD`. `F_SQRT` pays two exponentiations: Euler's criterion on
+`z` and the Tonelli-Shanks start. MSM pricing is linear, which overcharges
 Pippenger at large `n` and is safe.
 
 Descriptor validation is metered per call, never amortised. Each group op's
@@ -454,7 +466,11 @@ adds the curve ops (`eadd` 120, `edbl` 104, `ppadd` 152, `ppdbl` 128, the
 affine `padd` and `pdbl` 3,050 with their inversion) and scalar
 multiplication (`emul` 36,050, `pmul` 40,050, `emul_vartime` 27,050).
 S3 adds the hash ops (144 per SHA-256 block, 174 per SHA-512 block or
-Keccak-f).
+Keccak-f). These columns keep 28 for a field multiplication and 2,812 for
+a square root; with `F_MUL` at 39 and `F_SQRT` at 5,600 plus `16 s^2`
+(section 6), each remaining field multiplication costs 31 more and each
+square root about 2,900 more, which these projections, not re-run, leave
+out.
 
 | Workload | Today | S0 | S1 | S2 | S3 |
 |---|---:|---:|---:|---:|---:|
@@ -495,7 +511,7 @@ the roles' cost stops being cryptography.
 - **Invalid inputs**, each with the exact status and zeroed output required:
   `m = 0`, `m = 1`, even `m`, `m >= 2^w`; elements `= m` and `= 2^w - 1`;
   `F_INV(0)` and a non-unit modulo a composite `m`; a non-residue for
-  `F_SQRT`; singular Weierstrass and incomplete Edwards descriptors; points
+  `F_SQRT`, and a `z` that is a residue; singular Weierstrass and incomplete Edwards descriptors; points
   off the curve, with `Z = 0` (Edwards), with `XY != ZT`, and with
   non-canonical coordinates; Ed25519 small-order and mixed-order points;
   scalars 0, 1, `order - 1`, `order`, `order + 1` and `2^w - 1`; `n = 0` and
@@ -553,3 +569,13 @@ The owner approved every recommendation:
    `target_isa()`.
 8. **Default ISA:** `--isa 2` becomes the default once the full differential
    and constant-time suites pass.
+
+Later decisions, during M2:
+
+9. **Composite moduli:** the guarantees hold for prime moduli only; the
+   caller is responsible for the modulus (section 4).
+10. **`F_SQRT` non-residue:** the caller passes `z` and the VM checks it
+    (`dst a z F`, section 4).
+11. **Pricing floor:** no op ships priced below `ceil(1.5 k t)` for its own
+    measured time, even before calibration; `F_MUL` and `F_SQR` are 39
+    (section 6).
