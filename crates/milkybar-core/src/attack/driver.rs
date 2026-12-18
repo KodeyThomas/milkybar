@@ -942,6 +942,14 @@ pub fn attack<R: RngCore + CryptoRng>(
                         "no attack found, but the derivation search stopped early ({why}): {menu_bounds}"
                     ));
                 }
+                if matches!(g.kind, GoalKind::Secrecy { .. })
+                    && !settings.passive
+                    && let Some(why) = super::coverage::secrecy_coverage_gap(proto)
+                {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
+                    ));
+                }
                 if secrecy_extra_cap_hit && matches!(g.kind, GoalKind::Secrecy { .. }) {
                     return Verdict::Unknown(format!(
                         "no attack found, but the secrecy constant-delivery search hit its budget ({secrecy_cap} deliveries): {menu_bounds}"

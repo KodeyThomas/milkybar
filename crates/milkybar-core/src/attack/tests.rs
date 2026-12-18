@@ -41,11 +41,19 @@ pub(super) fn is_holds(v: &Verdict) -> bool {
     matches!(v, Verdict::Holds(_))
 }
 
+/// A secrecy goal the search does not cover: a delivered value multiplies a
+/// hidden one, and deliveries related across wires are not searched.
+pub(super) fn is_secrecy_gap(v: &Verdict) -> bool {
+    matches!(v, Verdict::Unknown(m) if m.contains("multiplies a delivered value"))
+}
+
+/// Soundness holds by special soundness; secrecy is outside what the secrecy
+/// search covers, since the challenge `c` multiplies the secret `x`.
 #[test]
-fn schnorr_secrecy_and_soundness_hold() {
+fn schnorr_soundness_holds_and_secrecy_is_not_claimed() {
     let r = run_example("schnorr");
     assert!(r.exhaustive);
-    assert!(is_holds(verdict(&r, "secrecy")));
+    assert!(is_secrecy_gap(verdict(&r, "secrecy")));
     assert!(is_holds(verdict(&r, "soundness")));
 }
 
@@ -85,7 +93,7 @@ fn mask_cancellation_leaks_key() {
 #[test]
 fn dh_shared_point_leak_found_but_key_is_safe() {
     let r = run_example("bad_ecdh_leak");
-    assert!(is_holds(verdict(&r, "secrecy Alice.a")));
+    assert!(is_secrecy_gap(verdict(&r, "secrecy Alice.a")));
     assert!(is_attack(verdict(&r, "secrecy Alice.shared")));
 }
 
@@ -496,13 +504,15 @@ fn inv_free_and_passive_holds_are_unchanged() {
           threat { network passive; } goal agreement Verifier accepts with Prover on { R, s }; }",
     );
     assert!(is_holds(verdict(&r, "agreement")), "{:?}", r.results);
-    assert!(is_holds(verdict(&run_example("schnorr"), "secrecy")));
+    assert!(is_secrecy_gap(verdict(&run_example("schnorr"), "secrecy")));
 }
 
 /// The inversion deduction and the `inv` gate only act on `inv` atoms, so no
 /// secrecy verdict of an `inv`-free corpus protocol may move. Every such
 /// verdict must equal the hand-derived ground truth, except the recorded
-/// pre-existing UNKNOWN in `replay_fs_verifier_nonce_ok.mb`.
+/// pre-existing UNKNOWN in `replay_fs_verifier_nonce_ok.mb` and a HOLDS the
+/// secrecy search no longer claims because a delivered value multiplies a
+/// hidden one.
 #[test]
 fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
     let dir = format!("{}/../../examples/corpus", env!("CARGO_MANIFEST_DIR"));
@@ -535,6 +545,10 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
                 .find(|g| g.goal == goal)
                 .unwrap_or_else(|| panic!("{file}: no goal {goal}"))
                 .verdict;
+            if want == "HOLDS" && is_secrecy_gap(got) {
+                checked += 1;
+                continue;
+            }
             let got = match got {
                 Verdict::Holds(_) => "HOLDS",
                 Verdict::Attack { .. } => "ATTACK",
@@ -588,4 +602,61 @@ fn stopped_derivation_search_is_not_holds() {
           goal agreement Verifier accepts with Prover on { a, b, P }; }"#,
     );
     assert!(!is_holds(verdict(&r, "agreement")), "{:?}", r.results);
+}
+
+/// Delivering `u = 2*v + 3` cancels the mask in `r = k*(u - 2*v - 3) + x`, a
+/// delivery related across wires that the secrecy search never tries, so the
+/// verdict must not be HOLDS.
+#[test]
+fn deliveries_related_across_wires_are_not_secrecy_holds() {
+    let r = run_src(
+        r#"protocol SecComp { group G = Ristretto255;
+          role Server { secret x = random(Scalar); public X = x * G; }
+          role Client { knows Server.X; }
+          step ask { Client { let u = random(Scalar); let v = random(Scalar); } Client -> Server: u; Client -> Server: v; }
+          step answer {
+            Server { let k = random(Scalar); let r = k * (u - 2 * v - 3) + x; let R = k * G; }
+            reveal Server -> Client: r; Server -> Client: R;
+          }
+          threat { sessions Server = 1, Client = 1; network active; }
+          goal secrecy Server.x; }"#,
+    );
+    assert!(is_secrecy_gap(verdict(&r, "secrecy")), "{:?}", r.results);
+}
+
+/// Hidden values are resolved per role: an unrelated `Client.k` on a wire must
+/// not make `Server.k` look known and hide the gap.
+#[test]
+fn same_named_values_of_other_roles_do_not_hide_the_secrecy_gap() {
+    let r = run_src(
+        r#"protocol SecCompNames { group G = Ristretto255;
+          role Server { secret x = random(Scalar); public X = x * G; secret k = random(Scalar); }
+          role Client { knows Server.X; }
+          role Obs { }
+          step ask {
+            Client { let u = random(Scalar); let v = random(Scalar); let k = random(Scalar); }
+            Client -> Server: u; Client -> Server: v; Client -> Obs: k;
+          }
+          step answer { Server { let r = k * (u - 2 * v - 3) + x; } reveal Server -> Client: r; }
+          threat { sessions Server = 1, Client = 1, Obs = 1; network active; }
+          goal secrecy Server.x; }"#,
+    );
+    assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
+}
+
+/// A step-local `k` the server sends in a later step must not make its
+/// role-level secret `k`, used earlier, look known and hide the gap.
+#[test]
+fn a_sent_step_local_value_does_not_hide_a_same_named_secret() {
+    let r = run_src(
+        r#"protocol SecCompShadow { group G = Ristretto255;
+          role Server { secret x = random(Scalar); public X = x * G; secret k = random(Scalar); }
+          role Client { knows Server.X; }
+          step ask { Client { let u = random(Scalar); let v = random(Scalar); } Client -> Server: u; Client -> Server: v; }
+          step answer { Server { let r = k * (u - 2 * v - 3) + x; } reveal Server -> Client: r; }
+          step bye { Server { let k = random(Scalar); } Server -> Client: k; }
+          threat { sessions Server = 1, Client = 1; network active; }
+          goal secrecy Server.x; }"#,
+    );
+    assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
 }

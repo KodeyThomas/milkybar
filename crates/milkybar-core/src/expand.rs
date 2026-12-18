@@ -1688,7 +1688,11 @@ mod tests {
         assert!(analyzer::analyze(&proto).is_empty());
         let rep = attack::attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
         assert_eq!(rep.results.len(), 2);
-        assert!(matches!(rep.results[0].verdict, Verdict::Holds(_)));
+        // `c * x` multiplies a delivered challenge by the secret, which the
+        // secrecy search does not cover, so secrecy is not claimed.
+        assert!(
+            matches!(&rep.results[0].verdict, Verdict::Unknown(m) if m.contains("multiplies a delivered value"))
+        );
         // Soundness fails closed: the rewound second session is not accepted, so the
         // goal is UNKNOWN rather than an unjustified HOLDS.
         assert!(matches!(rep.results[1].verdict, Verdict::Unknown(_)));

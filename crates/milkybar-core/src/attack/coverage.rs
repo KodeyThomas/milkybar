@@ -4,7 +4,7 @@ use super::syntax::{
     bindings_with_owner, expr_refs, public_decl, role_binding, verifier_trusts, wire_delivered_to,
     wire_sent_names,
 };
-use crate::ast::{BindingKind, Expr, ExprKind, GoalKind, LocalStmt, Protocol, StepItem};
+use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, GoalKind, LocalStmt, Protocol, StepItem};
 
 /// The hash label and payload arguments of a `hash` or `hash_scalar` call whose
 /// first argument is a string literal.
@@ -373,4 +373,85 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
         }
     }
     None
+}
+
+/// Secrecy is decided over concrete runs whose deliveries come from the menu
+/// and one-slot constants, so a delivery chosen in relation to other wires is
+/// never tried. That is complete only while no delivered value can reshape
+/// what is revealed: in a product of a value depending on a delivery with a
+/// value the attacker cannot compute, the delivery may cancel a mask (for
+/// example `k * (u - 2*v - 3)` with `u = 2*v + 3`), so a secrecy HOLDS is not
+/// claimed for such a protocol.
+pub(super) fn secrecy_coverage_gap(proto: &Protocol) -> Option<String> {
+    for (owner, b) in bindings_with_owner(proto) {
+        let delivered = |side: &Expr| {
+            let mut names = BTreeSet::new();
+            expr_refs(side, &mut names);
+            expand_binding_refs(proto, owner, &mut names);
+            names.iter().any(|n| wire_delivered_to(proto, owner, n))
+        };
+        let hidden = |side: &Expr| hidden_in(proto, owner, side);
+        let mut stack = vec![&b.value];
+        while let Some(e) = stack.pop() {
+            match &e.kind {
+                ExprKind::Binary { op, left, right } => {
+                    if *op == BinaryOp::Mul
+                        && ((delivered(left) && hidden(right))
+                            || (delivered(right) && hidden(left)))
+                    {
+                        return Some(format!(
+                            "`{}` of `{owner}` multiplies a delivered value by one the attacker cannot compute, and deliveries related across wires are not searched",
+                            b.name.name
+                        ));
+                    }
+                    stack.extend([&**left, &**right]);
+                }
+                ExprKind::Unary { expr, .. } => stack.push(expr),
+                ExprKind::Call { args, .. } => stack.extend(args),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Whether `e`, evaluated by `owner`, depends on a value of `owner` the
+/// attacker may be unable to compute: a secret, a nonce or a local `random`
+/// draw, sent or not, since a sent draw under the same name in another step
+/// does not make this one known. Every binding of `owner` with a referenced
+/// name counts, so neither shadowing nor a same-named value of another role
+/// hides one; names `owner` does not bind (received or imported) stop the walk.
+fn hidden_in(proto: &Protocol, owner: &str, e: &Expr) -> bool {
+    fn draws(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Call { callee, args } => callee.name == "random" || args.iter().any(draws),
+            ExprKind::Binary { left, right, .. } => draws(left) || draws(right),
+            ExprKind::Unary { expr, .. } => draws(expr),
+            _ => false,
+        }
+    }
+    let bindings = bindings_with_owner(proto);
+    let mut stack = BTreeSet::new();
+    expr_refs(e, &mut stack);
+    let mut seen = BTreeSet::new();
+    if draws(e) {
+        return true;
+    }
+    while let Some(name) = stack.pop_first() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
+        for (_, b) in bindings
+            .iter()
+            .filter(|(o, b)| *o == owner && b.name.name == name)
+        {
+            match b.kind {
+                BindingKind::Secret | BindingKind::Nonce => return true,
+                BindingKind::Let if draws(&b.value) => return true,
+                BindingKind::Let => expr_refs(&b.value, &mut stack),
+                BindingKind::Public => {}
+            }
+        }
+    }
+    false
 }

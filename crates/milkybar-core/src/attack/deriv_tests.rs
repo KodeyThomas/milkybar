@@ -21,6 +21,7 @@ use super::search::solution_score;
 use super::sim::Opt;
 use super::sim::send_slots;
 use super::sim::simulate;
+use super::tests::is_secrecy_gap;
 use super::{AttackOptions, AttackReport, Verdict};
 
 fn report(src: &str) -> AttackReport {
@@ -2369,8 +2370,8 @@ fn r6_b1_multi_generator_secrecy_paths_are_disabled() {
     }"#;
     let r = attack_report(scalar_src);
     assert!(
-        is_holds(only(&r)),
-        "multi-generator scalar secrecy must stay HOLDS, not derive c' = 1: {:?}",
+        is_secrecy_gap(only(&r)),
+        "multi-generator scalar secrecy must not derive c' = 1, and is not claimed: {:?}",
         only(&r)
     );
     assert!(!r.has_attack());
@@ -2392,9 +2393,11 @@ fn r6_b1_multi_generator_secrecy_paths_are_disabled() {
         goal secrecy Alice.key;
     }"#;
     let r = attack_report(point_src);
+    // Delivering `P' = 2*H` makes `C = key`, an attack the per-slot search
+    // never tries; the old HOLDS here was false. It must not be claimed.
     assert!(
-        is_holds(only(&r)),
-        "multi-generator point secrecy must stay HOLDS, not derive P' = 2*G: {:?}",
+        is_secrecy_gap(only(&r)),
+        "multi-generator point secrecy must not be HOLDS: {:?}",
         only(&r)
     );
     assert!(!r.has_attack());
