@@ -4,7 +4,7 @@ use super::syntax::{
     bindings_with_owner, expr_refs, public_decl, role_binding, verifier_trusts, wire_delivered_to,
     wire_sent_names,
 };
-use crate::ast::{BindingKind, Expr, ExprKind, GoalKind, LocalStmt, Protocol, StepItem};
+use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, GoalKind, LocalStmt, Protocol, StepItem};
 
 /// The hash label and payload arguments of a `hash` or `hash_scalar` call whose
 /// first argument is a string literal.
@@ -369,6 +369,49 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
                     "`{}`'s acceptance depends on `{name}`, a public value received from `{owner}` on the wire without `knows`; substituting that wire value and synthesising the matching tag is not part of the modelled menu",
                     verifier.name
                 ));
+            }
+        }
+    }
+    None
+}
+
+/// Secrecy is decided over concrete runs whose deliveries come from the menu
+/// and one-slot constants, so a delivery chosen in relation to other wires is
+/// never tried. That is complete only while no delivered value can reshape
+/// what is revealed: in a product of a value depending on a delivery with a
+/// value the attacker cannot compute, the delivery may cancel a mask (for
+/// example `k * (u - 2*v - 3)` with `u = 2*v + 3`), so a secrecy HOLDS is not
+/// claimed for such a protocol.
+pub(super) fn secrecy_coverage_gap(proto: &Protocol) -> Option<String> {
+    let wire_sent = wire_sent_names(proto);
+    for (owner, b) in bindings_with_owner(proto) {
+        let delivered = |side: &Expr| {
+            let mut names = BTreeSet::new();
+            expr_refs(side, &mut names);
+            expand_binding_refs(proto, owner, &mut names);
+            names.iter().any(|n| wire_delivered_to(proto, owner, n))
+        };
+        let hidden = |side: &Expr| {
+            !expr_attacker_computable(proto, owner, side, &wire_sent, &mut BTreeSet::new())
+        };
+        let mut stack = vec![&b.value];
+        while let Some(e) = stack.pop() {
+            match &e.kind {
+                ExprKind::Binary { op, left, right } => {
+                    if *op == BinaryOp::Mul
+                        && ((delivered(left) && hidden(right))
+                            || (delivered(right) && hidden(left)))
+                    {
+                        return Some(format!(
+                            "`{}` of `{owner}` multiplies a delivered value by one the attacker cannot compute, and deliveries related across wires are not searched",
+                            b.name.name
+                        ));
+                    }
+                    stack.extend([&**left, &**right]);
+                }
+                ExprKind::Unary { expr, .. } => stack.push(expr),
+                ExprKind::Call { args, .. } => stack.extend(args),
+                _ => {}
             }
         }
     }
