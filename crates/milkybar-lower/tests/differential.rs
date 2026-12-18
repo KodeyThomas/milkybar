@@ -1,8 +1,7 @@
 //! Differential checks against the reference interpreter.
 //!
 //! The interpreter is the semantic oracle for concrete values and normal
-//! rejections; compiled gas and memory are deliberately not compared (language
-//! spec §5.4).
+//! rejections; compiled gas and memory are deliberately not compared.
 
 use milkybar_lang::ir::Program;
 use milkybar_lang::u256::U256 as LangU256;

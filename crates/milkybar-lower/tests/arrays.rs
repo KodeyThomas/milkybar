@@ -2,7 +2,7 @@
 //!
 //! The reference interpreter is the semantic oracle for values, normal
 //! rejections and sticky bounds traps. Compiled gas and memory are
-//! deliberately not compared (language spec §5.4).
+//! deliberately not compared.
 
 use milkybar_lang::ir::Program;
 use milkybar_lang::u256::U256 as LangU256;
