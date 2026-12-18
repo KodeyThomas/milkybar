@@ -11,4 +11,4 @@ Ed25519:  ed25519.mb    sha512.mb  ed25519_sig.mb
 
 Fallible operations return a struct with an `ok` flag. Each file has standalone self-tests (`milkybar lang run lib/lang/sha256.mb`; signature files need raised `--fuel`/`--mem`).
 
-`scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1` and `ed25519` against the conformance vectors; `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries.
+`scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1` and `ed25519` against the conformance vectors; `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library and bundle above through the bytecode compiler against the interpreter.

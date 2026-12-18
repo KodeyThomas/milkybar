@@ -274,6 +274,21 @@ reference interpreter's fuel and memory accounting. The compiler
 does not emit `MEXPAND`; accesses and copies expand memory as needed. The
 interpreter remains the semantic oracle, not a gas oracle.
 
+Measured under `vm-isa-1` and `mb-vm-gas-v1` with no precompiles
+(`scripts/check-lower-libs.sh --gas-report`): one Ed25519 scalar
+multiplication `emul(k, B)` with a 252-bit scalar costs 49,427,565 gas (about
+0.13 s wall-clock including lowering, on an Apple-silicon laptop), and
+SHA-256 of a 64-byte message costs 522,204 gas. A full Ed25519 key, sign and
+verify test costs about 418M gas.
+
+## Library coverage
+
+`scripts/check-lower-libs.sh` lowers every standalone `lib/lang` library,
+every `examples/lang` program and every signature bundle listed in
+`lib/lang/README.md` (the files concatenated with all but the last stripped of
+tests), runs each `test` block on the interpreter and on the VM, and fails on
+any disagreement or lowering error. CI runs it on every push.
+
 ## Remaining R2 lowering steps
 
 1. Expression-granular source maps beyond the recorded trap sites.

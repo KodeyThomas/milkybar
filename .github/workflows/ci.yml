@@ -64,6 +64,8 @@ jobs:
       # Blocking only on a false HOLDS or false ATTACK; other mismatches print as ADVISORY.
       - run: scripts/check-corpus.sh --soundness-only
       - run: scripts/check-lang-examples.sh
+      # Every library, example and signature bundle lowered and run against the interpreter.
+      - run: scripts/check-lower-libs.sh --gas-report target/release/milkybar
 
   lang-libs:
     name: language libraries against generated conformance vectors
