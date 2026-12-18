@@ -319,6 +319,9 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
             diags.len()
         ))
     })?;
+    // Certificates cover only the legacy profile, whose hash domain is frozen.
+    milkybar_core::group::require_legacy(&ast, "record")
+        .map_err(|d| err(d.render(&source_path.display().to_string(), &source)))?;
     let diagnostics = milkybar_core::analyzer::analyze(&ast);
     let static_analysis_clean = diagnostics.is_empty();
     if !static_analysis_clean {

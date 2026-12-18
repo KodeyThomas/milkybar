@@ -17,9 +17,6 @@ use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, Protocol, UnaryOp}
 use crate::span::{Diagnostic, Severity, Span};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// Curve allowlist for v1.
-pub const CURVE_ALLOWLIST: [&str; 1] = ["Ristretto255"];
-
 /// Identifiers that may NOT be bound, declared, or shadowed by user code.
 pub const RESERVED_NAMES: [&str; 10] = [
     "Scalar",
@@ -291,6 +288,28 @@ struct Ctx<'a> {
     pending_hash_blinded_warnings: Vec<(Span, String, Vec<usize>)>,
 }
 
+/// Informational notes for `check`: each legacy `group G = Ristretto255;` is an
+/// exact, permanent alias of the full declaration. They never affect the exit
+/// status, and [`analyze`] does not return them, so `run` and `attack` output
+/// stays unchanged.
+pub fn alias_notes(proto: &Protocol) -> Vec<Diagnostic> {
+    proto
+        .groups
+        .iter()
+        .filter(|g| g.clauses.is_none() && g.curve.name == "Ristretto255")
+        .map(|g| {
+            Diagnostic::warning(
+                format!(
+                    "`group {} = Ristretto255;` means `group {0} = Ristretto255 encoding ristretto255 hash sha256;`",
+                    g.generator.name
+                ),
+                g.span,
+            )
+            .with_help("an exact alias, kept permanently; only other groups need the full declaration")
+        })
+        .collect()
+}
+
 /// Public entry: analyze a parsed protocol. Returns all diagnostics (errors and
 /// warnings), sorted by span then severity.
 pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
@@ -419,25 +438,17 @@ impl<'a> Ctx<'a> {
     // Validation / phase 1 --------------------------------------------------
 
     fn validate_global(&mut self) {
-        // Groups
+        // Groups: one profile from the catalog, shared by every declaration.
+        if let Err(d) = self.proto.group_profile() {
+            self.diags.push(d);
+        }
         for g in &self.proto.groups {
             let gen_name = &g.generator.name;
-            let curve_name = &g.curve.name;
 
             if RESERVED_NAMES.contains(&gen_name.as_str()) {
                 self.error(
                     format!("group generator name `{gen_name}` is reserved"),
                     g.generator.span,
-                );
-                continue;
-            }
-            if !CURVE_ALLOWLIST.contains(&curve_name.as_str()) {
-                self.error(
-                    format!(
-                        "unknown curve `{curve_name}` (v1 allowlist: {:?})",
-                        CURVE_ALLOWLIST
-                    ),
-                    g.curve.span,
                 );
                 continue;
             }

@@ -346,17 +346,9 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
 
 impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
     fn new(proto: &Protocol, rng: &'a mut R) -> Result<Runtime<'a, R>, Diagnostic> {
+        crate::group::require_legacy(proto, "runtime")?;
         let mut generators = HashMap::new();
         for (index, g) in proto.groups.iter().enumerate() {
-            if g.curve.name != "Ristretto255" {
-                return Err(Diagnostic::error(
-                    format!(
-                        "unsupported group `{}`; only Ristretto255 is supported",
-                        g.curve.name
-                    ),
-                    g.curve.span,
-                ));
-            }
             generators.insert(
                 g.generator.name.clone(),
                 Value::Point(generator_point(index, g)),

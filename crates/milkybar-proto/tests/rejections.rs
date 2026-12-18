@@ -125,7 +125,7 @@ fn unsupported_group() {
     let src = "protocol T { group G = Secp256k1; role A { } }";
     let proto = milkybar_core::parser::parse_str(src).unwrap();
     let d = milkybar_proto::generate(&proto).unwrap_err();
-    assert!(d.message.contains("only Ristretto255"));
+    assert!(d.message.contains("needs an explicit encoding and hash"));
     assert_eq!(&src[d.span.start..d.span.end], "Secp256k1");
 }
 
@@ -174,4 +174,18 @@ fn generated_names_collide() {
         "generates the name `A_step_x_step_y_0`",
         "A_step_x",
     );
+}
+
+#[test]
+fn non_legacy_group_profile() {
+    let line = "group G = Secp256k1 encoding sec1_compressed hash sha256;";
+    let src = format!("protocol T {{ {line} role A {{ secret x = random(Scalar); }} }}");
+    let proto = milkybar_core::parser::parse_str(&src).expect("parses");
+    let d = milkybar_proto::generate(&proto).expect_err("secp256k1");
+    assert!(
+        d.message.ends_with("is not yet supported in proto"),
+        "{}",
+        d.message
+    );
+    assert_eq!(&src[d.span.start..d.span.end], line);
 }

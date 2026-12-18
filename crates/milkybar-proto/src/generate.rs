@@ -85,6 +85,7 @@ pub(crate) struct Gen<'p> {
 
 /// Generate the implementation-language source for every role of a macro-expanded protocol.
 pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
+    milkybar_core::group::require_legacy(proto, "proto")?;
     let (generators, consts) = generator_points(&proto.groups)?;
     let mut g = Gen {
         proto,
@@ -123,12 +124,6 @@ fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, Strin
     let mut names = HashMap::new();
     let mut src = String::new();
     for (i, g) in groups.iter().enumerate() {
-        if g.curve.name != "Ristretto255" {
-            return reject(
-                format!("unsupported group `{}`; only Ristretto255", g.curve.name),
-                g.curve.span,
-            );
-        }
         let code = if i == 0 {
             "B".to_string()
         } else {
