@@ -33,6 +33,7 @@ pub fn declared_options() -> InterpOptions {
         fuel: DECLARED_FUEL,
         mem_bytes: DECLARED_MEM_BYTES,
         call_depth: DECLARED_CALL_DEPTH,
+        ..InterpOptions::default()
     }
 }
 

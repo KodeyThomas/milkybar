@@ -1,7 +1,8 @@
 # milkybar-lower
 
 The typed-IR-to-bytecode lowering slice: it connects the VM-independent front
-end (`milkybar-lang`) to the reference `vm-isa-1` VM (`milkybar-vm`). The crate
+end (`milkybar-lang`) to the reference `vm-isa-1` VM (`milkybar-vm`), or to
+`vm-isa-2` when the profile is on gas schedule 2 (see "Target ISA"). The crate
 depends on both, validates the typed IR, emits bytecode through the VM's
 host-side assembler, and returns a verified artifact plus the metadata a
 harness needs.
@@ -278,6 +279,28 @@ the emitter's offset and is checked to fall inside the function region.
 `Lowered::span_at(pc)` resolves a trap to its recorded span, or to the nearest
 preceding entry in the same function; expression-granular mapping beyond trap
 sites is future work.
+
+## Target ISA
+
+The profile picks the ISA: gas schedule 1 lowers for `vm-isa-1`, schedule 2
+for `vm-isa-2` (the only pairs the verifier accepts). The CLI's `--isa 1|2`
+(default 1) sets it in `milkybar lower` and `milkybar compile`; the protocol
+manifest records `isa` and `gas_schedule`. Two things depend on it:
+
+- The built-in `target_isa()` lowers to the constant 1 or 2.
+  `run_tests_differential` gives the interpreter the same value
+  (`InterpOptions::isa`).
+- On `vm-isa-2` a call to one of the `PRIMS` (`lib/lang/prims.mb`,
+  `prim_fadd` to `prim_fsqrt`) stores each operand to its own slot in source
+  order, runs `XOP op 0` on the slots, and builds the `{ ok, v }` result from
+  the status and the destination word; the body is not emitted. A function of
+  that name with another signature is a lowering error on `vm-isa-2`. On
+  `vm-isa-1` the call lowers like any other, so `--isa 1` output is the same
+  as before these existed.
+
+`scripts/check-lower-libs.sh --isa 2` runs the library check on `vm-isa-2`,
+in CI too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`,
+`vm-isa-2`, `precompile::run`) on prime, composite and invalid moduli.
 
 ## Costs
 

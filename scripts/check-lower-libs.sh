@@ -3,7 +3,8 @@
 # listed in lib/lang/README.md, and run its `test` blocks on the interpreter and on the VM
 # (`milkybar lower run-tests`). Exit 1 on any disagreement, lowering error or failing test.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
-# Usage: scripts/check-lower-libs.sh [--gas-report] [milkybar-binary]
+# --isa 2 lowers for vm-isa-2, where lib/lang/prims.mb calls become precompiles.
+# Usage: scripts/check-lower-libs.sh [--gas-report] [--isa 1|2] [milkybar-binary]
 set -euo pipefail
 export LC_ALL=C
 
@@ -11,10 +12,15 @@ root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$root"
 
 gas_report=0
-if [ "${1:-}" = "--gas-report" ]; then
-    gas_report=1
+isa=1
+while [ $# -gt 0 ]; do
+    case $1 in
+        --gas-report) gas_report=1 ;;
+        --isa) isa=${2:?--isa needs 1 or 2}; shift ;;
+        *) break ;;
+    esac
     shift
-fi
+done
 bin=${1:-${MILKYBAR_BIN:-}}
 if [ -z "$bin" ]; then
     for candidate in target/release/milkybar target/debug/milkybar; do
@@ -32,7 +38,7 @@ fi
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 # Signature tests need far more than the default budgets; neither run is a performance claim.
-budget=(--profile researcher --gas 1000000000000 --fuel 20000000000 --interp-mem 2147483648)
+budget=(--profile researcher --gas 1000000000000 --isa "$isa" --fuel 20000000000 --interp-mem 2147483648)
 
 # Drop top-level `test "..." { ... }` blocks; in lib/lang they close with `}` in column 0.
 strip_tests() { awk '/^test "/ { skip = 1 } !skip { print } skip && /^}$/ { skip = 0 }' "$1"; }
@@ -78,7 +84,7 @@ if [ "$gas_report" = 1 ]; then
     message=0x$(printf '61%.0s' {1..64})
     for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2"; do
         read -ra args <<<"$run"
-        gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:4}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
+        gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:6}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
         echo "gas ${args[0]}: ${gas:?no gas reported}"
     done
 fi

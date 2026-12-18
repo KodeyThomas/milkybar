@@ -10,13 +10,15 @@
 
 use std::collections::HashMap;
 
+use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
 use milkybar_lang::span::Span;
-use milkybar_lang::types::{StructDef, Type};
-use milkybar_vm::asm;
+use milkybar_lang::types::{Bits, StructDef, Type};
 use milkybar_vm::opcode;
+use milkybar_vm::precompile::{self, FIELD_256};
 use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256 as VmU256;
+use milkybar_vm::{Isa, asm};
 
 use crate::abi::{
     self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape, ceil_words,
@@ -381,6 +383,7 @@ struct LowerContext<'a> {
     functions: &'a HashMap<String, usize>,
     signatures: &'a [Option<FunctionSig>],
     bytes_capacity: u64,
+    isa: Isa,
 }
 
 /// Lowers `entries`, each with its entry ABI shape, into one artifact: the
@@ -446,6 +449,7 @@ pub(crate) fn lower(
         functions: &name_to_vm,
         signatures: &signatures,
         bytes_capacity,
+        isa: crate::target_isa(profile),
     };
     let mut state = EmitState {
         next_tag: 1,
@@ -506,7 +510,7 @@ pub(crate) fn lower(
         });
     }
 
-    let mut assembler = asm::Program::new();
+    let mut assembler = asm::Program::with_isa(ctx.isa);
     for (items, func) in emitted.iter().zip(&functions) {
         replay(items, assembler.func(func.nargs, func.nrets));
     }
@@ -587,6 +591,7 @@ fn lower_function(
         state,
     );
     emitter.ret = sig.ret;
+    emitter.isa = ctx.isa;
     emitter.function_prologue(&sig.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
@@ -627,6 +632,7 @@ fn lower_entry_function(
         state,
     );
     emitter.ret = RetConv::entry_ret(&plan.result);
+    emitter.isa = ctx.isa;
     emitter.entry_prologue(&plan.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
@@ -737,6 +743,9 @@ fn replay(items: &[Item], func: &mut asm::FuncAsm) {
             Item::Label(name) => {
                 func.label(name);
             }
+            Item::Xop(op, mode) => {
+                func.xop(*op, *mode);
+            }
         }
     }
 }
@@ -750,6 +759,7 @@ enum Item {
     Call(u32),
     Trap(u8),
     Label(String),
+    Xop(u8, u8),
 }
 
 impl Item {
@@ -759,6 +769,7 @@ impl Item {
             Item::Push(bytes) => 1 + bytes.len() as u32,
             Item::Jump(_) | Item::JumpI(_) | Item::Call(_) => 5,
             Item::Trap(_) => 2,
+            Item::Xop(..) => 3,
         }
     }
 }
@@ -804,6 +815,7 @@ struct FuncEmitter<'a> {
     epilogue: String,
     returns: u32,
     ret: RetConv,
+    isa: Isa,
     state: &'a mut EmitState,
 }
 
@@ -853,6 +865,7 @@ impl<'a> FuncEmitter<'a> {
             epilogue: format!(".L{func_index}_ret"),
             returns: 0,
             ret: RetConv::Unit,
+            isa: Isa::V1,
             state,
         }
     }
@@ -1651,6 +1664,13 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn lower_call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<(), LowerError> {
+        if name == TARGET_ISA {
+            self.push_u64(self.isa.version().into());
+            return Ok(());
+        }
+        if let Some(op) = crate::prim_op(name).filter(|_| self.isa == Isa::V2) {
+            return self.lower_prim(name, op, args, span);
+        }
         let Some(&index) = self.functions.get(name) else {
             return Err(LowerError {
                 span,
@@ -1724,6 +1744,64 @@ impl<'a> FuncEmitter<'a> {
                 kind: LowerErrorKind::Internal("entry ABI result reached an internal call"),
             }),
         }
+    }
+
+    /// A `prim_*` call on `vm-isa-2`: each operand stored to its own slot in
+    /// source order, then `XOP` on their addresses, and the status and the
+    /// result word gathered into the `{ ok, v }` struct the body returns.
+    fn lower_prim(
+        &mut self,
+        name: &str,
+        op: u8,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let program = self.program();
+        let u256 = Type::U(Bits::B256);
+        let fres = |ty: &Type| match ty {
+            Type::Struct(id) => program.structs.get(*id).is_some_and(|s| {
+                matches!(s.fields.as_slice(), [(ok, Type::Bool), (v, word)]
+                    if ok == "ok" && v == "v" && *word == u256)
+            }),
+            _ => false,
+        };
+        let valid = program.function(name).is_some_and(|f| {
+            fres(&f.ret)
+                && precompile::inputs(op, FIELD_256) == Some(f.params.len())
+                && f.params.iter().all(|(_, ty)| *ty == u256)
+                && f.params.len() == args.len()
+        });
+        if !valid {
+            return Err(LowerError {
+                span,
+                kind: LowerErrorKind::PrimSignature(name.to_string()),
+            });
+        }
+        let mut slots = Vec::with_capacity(args.len());
+        for arg in args {
+            self.eval_expr(arg)?;
+            let slot = self.alloc_words(1, span)?;
+            self.store_slot(slot);
+            slots.push(slot);
+        }
+        let dst = self.alloc_words(1, span)?;
+        // `XOP` pops `dst`, the elements in order, then the modulus.
+        let (modulus, elements) = slots.split_first().expect("at least two operands");
+        for &slot in [modulus]
+            .into_iter()
+            .chain(elements.iter().rev())
+            .chain([&dst])
+        {
+            self.push_u64(self.byte_offset(slot));
+        }
+        self.record(span);
+        self.emit(Item::Xop(op, FIELD_256));
+        let result = self.alloc_words(2, span)?;
+        self.store_slot(result);
+        self.load_slot(dst);
+        self.store_slot(result + 1);
+        self.push_u64(self.byte_offset(result));
+        Ok(())
     }
 
     fn push_array_arg_words(&mut self, len: u64, span: Span) -> Result<(), LowerError> {

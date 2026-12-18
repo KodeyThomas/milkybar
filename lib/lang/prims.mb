@@ -1,0 +1,376 @@
+// The `vm-isa-2` field precompiles as functions, `prim_*(m, operands...) -> FRes`. Each body is
+// the pure-bytecode reference: `milkybar lower --isa 1` (and the interpreter) runs it, and
+// `--isa 2` lowers each call to one `XOP op 0` instead (crates/milkybar-vm/README.md, section 4).
+// A body computes exactly the precompile's result for every input: `ok == false` and `v == 0`
+// for an even modulus or one below 3, or a non-canonical element; `F_INV` succeeds iff
+// gcd(a, m) = 1; `F_POW` takes any exponent, with 0^0 = 1; `F_SQRT` runs the same constant-time
+// Tonelli-Shanks with the caller's non-residue `z`, so it matches on composite moduli too.
+// Everything is branch-free in the elements; only the public modulus steers control flow.
+
+struct FRes {
+    ok: bool,
+    v: u256,
+}
+
+// ---- masks and arithmetic on reduced operands (a, b < m) ---------------------
+
+// All-ones if `a - b` borrows (a < b), else zero (Hacker's Delight 2-13).
+fn pf_lt(a: u256, b: u256) -> u256 {
+    return 0u256 - (((~a & b) | (~(a ^ b) & (a - b))) >> 255u64);
+}
+
+// All-ones if a == b, else zero.
+fn pf_eq(a: u256, b: u256) -> u256 {
+    let x = a ^ b;
+    return ((x | (0u256 - x)) >> 255u64) - 1u256;
+}
+
+// `a` where `mask` is all-ones, `b` where it is zero.
+fn pf_select(mask: u256, a: u256, b: u256) -> u256 {
+    return b ^ (mask & (a ^ b));
+}
+
+// The precompile's descriptor rule: `m` odd and at least 3.
+fn pf_valid(m: u256) -> bool {
+    return (m & 1u256) == 1u256 && m > 1u256;
+}
+
+fn pf_bad() -> FRes {
+    return FRes { ok: false, v: 0u256 };
+}
+
+// The result for status mask `ok`: `v` when it is all-ones, else zero.
+fn pf_res(ok: u256, v: u256) -> FRes {
+    return FRes { ok: ok != 0u256, v: v & ok };
+}
+
+fn pf_add(a: u256, b: u256, m: u256) -> u256 {
+    let gap = m - b;
+    return a - gap + (m & pf_lt(a, gap));
+}
+
+fn pf_sub(a: u256, b: u256, m: u256) -> u256 {
+    return a - b + (m & pf_lt(a, b));
+}
+
+// u / 2 mod m: add m when u is odd, then shift the 257-bit sum right.
+fn pf_halve(u: u256, m: u256) -> u256 {
+    let s = u + (m & (0u256 - (u & 1u256)));
+    return (s >> 1u64) | (pf_lt(s, u) & (1u256 << 255u64));
+}
+
+// ---- Montgomery arithmetic, R = 2^256 ------------------------------------------
+
+// -m^-1 mod 2^64 by Newton's iteration; an odd m is its own inverse mod 8.
+fn pf_n0(m: u256) -> u64 {
+    let m0 = m as u64;
+    let mut x = m0;
+    for i in 0..5u64 {
+        x = x * (2u64 - m0 * x);
+    }
+    return 0u64 - x;
+}
+
+// R mod m, the Montgomery form of 1.
+fn pf_one(m: u256) -> u256 {
+    return (0u256 - m) % m;
+}
+
+// R^2 mod m: R mod m doubled 256 times.
+fn pf_r2(m: u256) -> u256 {
+    let mut x = pf_one(m);
+    for i in 0..256u64 {
+        x = pf_add(x, x, m);
+    }
+    return x;
+}
+
+// CIOS Montgomery product a * b * R^-1 mod m for a, b < m, with limbs in u128.
+fn pf_mont(a: u256, b: u256, m: u256, n0: u64) -> u256 {
+    let mask: u128 = 0xFFFFFFFFFFFFFFFFu128;
+    let a0 = (a as u128) & mask;
+    let a1 = ((a >> 64u64) as u128) & mask;
+    let a2 = ((a >> 128u64) as u128) & mask;
+    let a3 = ((a >> 192u64) as u128) & mask;
+    let m0 = (m as u128) & mask;
+    let m1 = ((m >> 64u64) as u128) & mask;
+    let m2 = ((m >> 128u64) as u128) & mask;
+    let m3 = ((m >> 192u64) as u128) & mask;
+    let n0w = n0 as u128;
+    let mut t0: u128 = 0u128;
+    let mut t1: u128 = 0u128;
+    let mut t2: u128 = 0u128;
+    let mut t3: u128 = 0u128;
+    let mut t4: u128 = 0u128;
+    for i in 0..4u64 {
+        let bi = ((b >> (64u64 * i)) as u128) & mask;
+        let mut s = t0 + a0 * bi;
+        t0 = s & mask;
+        let mut c = s >> 64u64;
+        s = t1 + a1 * bi + c;
+        t1 = s & mask;
+        c = s >> 64u64;
+        s = t2 + a2 * bi + c;
+        t2 = s & mask;
+        c = s >> 64u64;
+        s = t3 + a3 * bi + c;
+        t3 = s & mask;
+        c = s >> 64u64;
+        s = t4 + c;
+        t4 = s & mask;
+        let t5 = s >> 64u64;
+        let q = (t0 * n0w) & mask;
+        s = t0 + q * m0;
+        c = s >> 64u64;
+        s = t1 + q * m1 + c;
+        t0 = s & mask;
+        c = s >> 64u64;
+        s = t2 + q * m2 + c;
+        t1 = s & mask;
+        c = s >> 64u64;
+        s = t3 + q * m3 + c;
+        t2 = s & mask;
+        c = s >> 64u64;
+        s = t4 + c;
+        t3 = s & mask;
+        c = s >> 64u64;
+        t4 = t5 + c;
+    }
+    let r = (t0 as u256) | ((t1 as u256) << 64u64) | ((t2 as u256) << 128u64) | ((t3 as u256) << 192u64);
+    return r - (m & ~(pf_lt(r, m) & ((t4 as u256) - 1u256)));
+}
+
+// x^e in Montgomery form, x in Montgomery form: square, then multiply and keep the
+// product by mask for each of the 256 exponent bits from the top.
+fn pf_mont_pow(x: u256, e: u256, m: u256, n0: u64) -> u256 {
+    let mut acc = pf_one(m);
+    for i in 0..256u64 {
+        acc = pf_mont(acc, acc, m, n0);
+        let bit = (e >> (255u64 - i)) & 1u256;
+        acc = pf_select(0u256 - bit, pf_mont(acc, x, m, n0), acc);
+    }
+    return acc;
+}
+
+// ---- the precompiles -------------------------------------------------------------
+
+// F_ADD: a + b mod m.
+fn prim_fadd(m: u256, a: u256, b: u256) -> FRes {
+    if !pf_valid(m) {
+        return pf_bad();
+    }
+    return pf_res(pf_lt(a, m) & pf_lt(b, m), pf_add(a, b, m));
+}
+
+// F_SUB: a - b mod m.
+fn prim_fsub(m: u256, a: u256, b: u256) -> FRes {
+    if !pf_valid(m) {
+        return pf_bad();
+    }
+    return pf_res(pf_lt(a, m) & pf_lt(b, m), pf_sub(a, b, m));
+}
+
+// F_NEG: -a mod m.
+fn prim_fneg(m: u256, a: u256) -> FRes {
+    if !pf_valid(m) {
+        return pf_bad();
+    }
+    return pf_res(pf_lt(a, m), pf_sub(0u256, a, m));
+}
+
+// F_MUL: a * b mod m, as the Montgomery products a b R^-1, then times R^2 R^-1.
+fn prim_fmul(m: u256, a: u256, b: u256) -> FRes {
+    if !pf_valid(m) {
+        return pf_bad();
+    }
+    let n0 = pf_n0(m);
+    let v = pf_mont(pf_mont(a, b, m, n0), pf_r2(m), m, n0);
+    return pf_res(pf_lt(a, m) & pf_lt(b, m), v);
+}
+
+// F_SQR: a^2 mod m.
+fn prim_fsqr(m: u256, a: u256) -> FRes {
+    return prim_fmul(m, a, a);
+}
+
+// F_INV: a^-1 mod m when gcd(a, m) = 1. A binary extended Euclid keeps u a0 = x and
+// v a0 = y (mod m) while (x, y) runs from (a0, m) to (0, gcd); each step shrinks
+// bits(x) + bits(y), so 256 + bits(m) steps suffice, and once x is 0 further steps change
+// only u. 512 steps, a public count, give the precompile's result.
+fn prim_finv(m: u256, a: u256) -> FRes {
+    if !pf_valid(m) {
+        return pf_bad();
+    }
+    let mut x = a;
+    let mut y = m;
+    let mut u = 1u256;
+    let mut v = 0u256;
+    for i in 0..512u64 {
+        // When x is odd: swap so that x >= y, then x -= y.
+        let odd = 0u256 - (x & 1u256);
+        let d = x - y;
+        let swap = odd & pf_lt(x, y);
+        let x0 = x;
+        let u0 = u;
+        let v0 = v;
+        y = pf_select(swap, x0, y);
+        v = pf_select(swap, u0, v0);
+        let diff = pf_select(swap, 0u256 - d, d);
+        let du = pf_select(swap, pf_sub(v0, u0, m), pf_sub(u0, v0, m));
+        x = pf_select(odd, diff, x0) >> 1u64;
+        u = pf_halve(pf_select(odd, du, u0), m);
+    }
+    return pf_res(pf_lt(a, m) & pf_eq(y, 1u256), v);
+}
+
+// F_POW: a^e mod m for any exponent, 0^0 = 1.
+fn prim_fpow(m: u256, a: u256, e: u256) -> FRes {
+    if !pf_valid(m) {
+        return pf_bad();
+    }
+    let n0 = pf_n0(m);
+    let x = pf_mont(a, pf_r2(m), m, n0);
+    return pf_res(pf_lt(a, m), pf_mont(pf_mont_pow(x, e, m, n0), 1u256, m, n0));
+}
+
+// F_SQRT: the even square root of `a`, given a non-residue `z`. Euler's criterion
+// z^((m-1)/2) = -1 is checked first, then constant-time Tonelli-Shanks (RFC 9380,
+// appendix I.4) over the public 2-adicity s of m - 1, and the candidate r is kept only if
+// r^2 = a. For a prime m that is exactly "a is a square".
+fn prim_fsqrt(m: u256, a: u256, z: u256) -> FRes {
+    if !pf_valid(m) {
+        return pf_bad();
+    }
+    let n0 = pf_n0(m);
+    let r2 = pf_r2(m);
+    let one = pf_one(m);
+    let am = pf_mont(a, r2, m, n0);
+    let m1 = m - 1u256;
+    let mut s = 0u64;
+    for i in 0..256u64 {
+        if s == i && ((m1 >> i) & 1u256) == 0u256 {
+            s = i + 1u64;
+        }
+    }
+    let q = m1 >> s;
+    let mut c = pf_mont_pow(pf_mont(z, r2, m, n0), q, m, n0);
+    // c^(2^(s-1)) = z^((m-1)/2).
+    let mut euler = c;
+    for i in 1u64..s {
+        euler = pf_mont(euler, euler, m, n0);
+    }
+    let euler_ok = pf_eq(euler, pf_mont(m1, r2, m, n0));
+    let mut r = pf_mont_pow(am, q >> 1u64, m, n0);
+    let mut t = pf_mont(pf_mont(r, r, m, n0), am, m, n0);
+    r = pf_mont(r, am, m, n0);
+    let mut b = t;
+    // i runs from s down to 2.
+    for k in 0u64..(s - 1u64) {
+        let i = s - k;
+        for j in 2u64..i {
+            b = pf_mont(b, b, m, n0);
+        }
+        let e = pf_eq(b, one);
+        r = pf_select(e, r, pf_mont(r, c, m, n0));
+        c = pf_mont(c, c, m, n0);
+        t = pf_select(e, t, pf_mont(t, c, m, n0));
+        b = t;
+    }
+    let found = pf_eq(pf_mont(r, r, m, n0), am);
+    let root = pf_mont(r, 1u256, m, n0);
+    let even = pf_select(0u256 - (root & 1u256), pf_sub(0u256, root, m), root);
+    return pf_res(pf_lt(a, m) & pf_lt(z, m) & euler_ok & found, even);
+}
+
+// ---- self-tests --------------------------------------------------------------------
+
+const P25519: u256 = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;
+const PK256: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2Fu256;
+// BLS12-381's scalar field order: m - 1 has 2-adicity 32; 5 is its least non-residue.
+const BLS_R: u256 = 0x73EDA753299D7D483339D80809A1D80553BDA402FFFE5BFEFFFFFFFF00000001u256;
+
+fn pf_is(r: FRes, v: u256) -> bool {
+    return r.ok && r.v == v;
+}
+
+fn pf_fails(r: FRes) -> bool {
+    return !r.ok && r.v == 0u256;
+}
+
+test "invalid descriptors and non-canonical elements" {
+    let even = 0x10u256;
+    assert(pf_fails(prim_fadd(even, 1u256, 2u256)));
+    assert(pf_fails(prim_fmul(1u256, 0u256, 0u256)));
+    assert(pf_fails(prim_fneg(0u256, 0u256)));
+    assert(pf_fails(prim_finv(2u256, 1u256)));
+    assert(pf_fails(prim_fpow(0u256, 1u256, 0u256)));
+    assert(pf_fails(prim_fsqrt(even, 0u256, 1u256)));
+    assert(pf_fails(prim_fadd(P25519, P25519, 0u256)));
+    assert(pf_fails(prim_fsub(P25519, 0u256, P25519)));
+    assert(pf_fails(prim_fneg(P25519, P25519 + 1u256)));
+    assert(pf_fails(prim_fmul(P25519, 1u256, P25519)));
+    assert(pf_fails(prim_fsqr(13u256, 13u256)));
+    assert(pf_fails(prim_finv(P25519, P25519)));
+    assert(pf_fails(prim_fpow(P25519, P25519, 0u256)));
+    assert(pf_fails(prim_fsqrt(P25519, P25519, 2u256)));
+    assert(pf_fails(prim_fsqrt(P25519, 4u256, P25519 + 2u256)));
+}
+
+test "small moduli" {
+    assert(pf_is(prim_fadd(3u256, 2u256, 2u256), 1u256));
+    assert(pf_is(prim_fsub(3u256, 0u256, 1u256), 2u256));
+    assert(pf_is(prim_fneg(3u256, 0u256), 0u256));
+    assert(pf_is(prim_fmul(13u256, 7u256, 9u256), 11u256));
+    assert(pf_is(prim_fsqr(13u256, 12u256), 1u256));
+    assert(pf_is(prim_finv(13u256, 2u256), 7u256));
+    assert(pf_is(prim_finv(15u256, 4u256), 4u256));
+    assert(pf_fails(prim_finv(15u256, 5u256)));
+    assert(pf_fails(prim_finv(13u256, 0u256)));
+    assert(pf_is(prim_fpow(13u256, 0u256, 0u256), 1u256));
+    assert(pf_is(prim_fpow(13u256, 0u256, 5u256), 0u256));
+    assert(pf_is(prim_fpow(13u256, 2u256, 12u256), 1u256));
+    assert(pf_is(prim_fpow(13u256, 2u256, ~0u256), 8u256));
+    // 13 = 5 mod 8: s = 2, z = 2. 10 = 6^2 and 6 is the even root.
+    assert(pf_is(prim_fsqrt(13u256, 10u256, 2u256), 6u256));
+    assert(pf_is(prim_fsqrt(13u256, 0u256, 2u256), 0u256));
+    assert(pf_fails(prim_fsqrt(13u256, 5u256, 2u256)));
+    assert(pf_fails(prim_fsqrt(13u256, 10u256, 3u256)));
+    assert(pf_is(prim_fsqrt(3u256, 1u256, 2u256), 2u256));
+}
+
+test "2^255 - 19" {
+    let x = 0x64B27D8308BAE0B647678753448BE04E9383E8DCD9661A5103B030AA62A29288u256;
+    let y = 0x13437ABEB0100019FC73FBEB77B49860A889D7A67257D17DE99FD26049A89E37u256;
+    let e = 0x3338649AC37832BF69D5822BE3B8F0447C0B27BB6366F6F5E761D735414F9615u256;
+    let sq = 0x169BB71C58332B5CA2768521EEE4E1A3847B010F477A9A7C7BCBB3CA1E9D0E23u256;
+    assert(pf_is(prim_fadd(P25519, x, y), 0x77F5F841B8CAE0D043DB833EBC4078AF3C0DC0834BBDEBCEED50030AAC4B30BFu256));
+    assert(pf_is(prim_fsub(P25519, x, y), 0x516F02C458AAE09C4AF38B67CCD747EDEAFA1136670E48D31A105E4A18F9F451u256));
+    assert(pf_is(prim_fneg(P25519, x), 0x1B4D827CF7451F49B89878ACBB741FB16C7C17232699E5AEFC4FCF559D5D6D65u256));
+    assert(pf_is(prim_fmul(P25519, x, y), 0x1F038E34CEF62E6D71D179D798B6E9AC770EBFDA342AF7EDBF9B1C1B41221FFDu256));
+    assert(pf_is(prim_fsqr(P25519, x), sq));
+    assert(pf_is(prim_finv(P25519, x), 0x4F4FA6A751200D4CFF22A811E85F3993C82E68A05B3DE0A023DDEB14585ABDE0u256));
+    assert(pf_is(prim_fpow(P25519, x, e), 0x3946615590270FD5EA1DC9833C79D20E73D15C51982419FF2FA21199CBA65AB9u256));
+    assert(pf_is(prim_fsqrt(P25519, sq, 2u256), x));
+    assert(pf_is(prim_fadd(P25519, P25519 - 1u256, 1u256), 0u256));
+    assert(pf_is(prim_fmul(P25519, P25519 - 1u256, P25519 - 1u256), 1u256));
+    // 2 is a non-residue (p = 5 mod 8), so it has no root and is a valid z; 4 is not.
+    assert(pf_fails(prim_fsqrt(P25519, 2u256, 2u256)));
+    assert(pf_fails(prim_fsqrt(P25519, sq, 4u256)));
+}
+
+test "secp256k1 p and BLS12-381 r" {
+    let x = 0xF8B96CC62CFEC6D74C66F6E5490FFE65208C15610455AF5888D32C5BD10C07FCu256;
+    let y = 0xCF5DC056C433F68C76AC96364300B579679789A24CDF5A2AE04393E3F782BD8Du256;
+    let xx = 0x3B1F9DDA692780982DF19E26F0BC4E4F6A6F806034BBDC31FDC1E6CDC0610F25u256;
+    assert(pf_is(prim_fmul(PK256, x, y), 0xC07E281B1C0E58DD40728CDB33348D0722EE218CC8C556D63F32E804E0B9F925u256));
+    assert(pf_is(prim_finv(PK256, x), 0xD2ED5879CBB598C6E6EF37E658347414B5EFA3942E0B05B1FBBEA0EF59D5EBEDu256));
+    // p = 3 mod 4: s = 1, z = 3.
+    assert(pf_is(prim_fsqrt(PK256, xx, 3u256), x));
+    assert(pf_fails(prim_fsqrt(PK256, PK256 - 1u256, 3u256)));
+    let b = 0x5C533E36BBDEDE0B67B26906F113FC5C9124675A99C6609666247C650A0AD26Cu256;
+    let bb = 0x5792B01929B49B25D50D7373678B94CEB74A754F2DDA1760C847E4A99DE5FFAFu256;
+    assert(pf_is(prim_fsqr(BLS_R, b), bb));
+    assert(pf_is(prim_fsqrt(BLS_R, bb, 5u256), b));
+    assert(pf_is(prim_finv(BLS_R, b), 0x54D04EF6D5978AF7231D2C1927541EAB9BFA6BDC1821C23DE3C2984973EA086Au256));
+    assert(pf_fails(prim_fsqrt(BLS_R, bb, 4u256)));
+}

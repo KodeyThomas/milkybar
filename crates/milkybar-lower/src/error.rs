@@ -20,6 +20,9 @@ pub enum LowerErrorKind {
     /// The same entry listed twice for one artifact.
     DuplicateEntry(String),
     UnknownFunction(String),
+    /// A `prim_*` function whose signature is not its precompile's, so it
+    /// cannot lower to `XOP` on `vm-isa-2`.
+    PrimSignature(String),
     UnknownConstant(String),
     UnsupportedType {
         what: &'static str,
@@ -59,6 +62,10 @@ impl fmt::Display for LowerErrorKind {
             }
             LowerErrorKind::DuplicateEntry(name) => write!(f, "entry `{name}` is listed twice"),
             LowerErrorKind::UnknownFunction(name) => write!(f, "unknown function `{name}`"),
+            LowerErrorKind::PrimSignature(name) => write!(
+                f,
+                "`{name}` must take its precompile's `u256` operands, the modulus first, and return a struct `{{ ok: bool, v: u256 }}`"
+            ),
             LowerErrorKind::UnknownConstant(name) => write!(f, "unknown constant `{name}`"),
             LowerErrorKind::UnsupportedType { what, ty } => {
                 write!(f, "unsupported {what} `{ty}`")

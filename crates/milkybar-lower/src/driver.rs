@@ -447,12 +447,17 @@ fn judge(
 /// lowered VM driver under `profile` (for lowering and execution) and
 /// `interp_options` (for the interpreter), then compare outcome classes.
 ///
-/// Fuel and gas are reported in separate fields and are never compared.
+/// Fuel and gas are reported in separate fields and are never compared. The
+/// interpreter's `target_isa()` is the profile's ISA, as in the lowering.
 pub fn run_tests_differential(
     program: &ir::Program,
     profile: &Profile,
     interp_options: &InterpOptions,
 ) -> TestDifferentialReport {
+    let interp_options = &InterpOptions {
+        isa: crate::target_isa(profile).version(),
+        ..*interp_options
+    };
     let interpreted = run_tests(program, interp_options);
     let drivers = lower_test_drivers(program, profile);
     let tests = drivers
