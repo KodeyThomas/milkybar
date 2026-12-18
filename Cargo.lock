@@ -158,8 +158,10 @@ dependencies = [
 name = "milkybar-proto"
 version = "0.1.0"
 dependencies = [
+ "curve25519-dalek",
  "milkybar-core",
  "milkybar-lang",
+ "rand_core",
 ]
 
 [[package]]
