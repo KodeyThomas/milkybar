@@ -3503,15 +3503,15 @@ fn kod52_product_target_outside_the_fragment_is_unknown() {
     );
 }
 
-/// A row that is the target times another observed row needs a quotient, which the
-/// closure never forms; that has to fail closed too.
+/// A row that is the target times another observed row: the closure divides
+/// the two rows and confirms the quotient.
 #[test]
-fn kod52_quotient_target_outside_the_fragment_is_unknown() {
+fn kod52_quotient_target_is_attack() {
     let src = include_str!("../../../../examples/corpus/ratio_composite_divisor.mb");
     let r = attack_report(src);
     assert!(
-        matches!(only(&r), Verdict::Unknown(_)),
-        "a quotient target must not be reported as HOLDS: {:?}",
+        matches!(only(&r), Verdict::Attack { summary, .. } if summary.contains("(r2)/(r1)")),
+        "{:?}",
         only(&r)
     );
 }

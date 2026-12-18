@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use curve25519_dalek::scalar::Scalar;
@@ -21,6 +22,34 @@ impl Mono {
             *slot = slot.saturating_add(*e);
         }
         Mono(m.into_iter().collect())
+    }
+
+    fn degree(&self) -> u64 {
+        self.0.iter().map(|(_, e)| u64::from(*e)).sum()
+    }
+
+    /// `self / o` when `o` divides it.
+    fn div(&self, o: &Mono) -> Option<Mono> {
+        let mut m: BTreeMap<usize, u32> = self.0.iter().copied().collect();
+        for (a, e) in &o.0 {
+            let slot = m.get_mut(a).filter(|x| **x >= *e)?;
+            *slot -= e;
+        }
+        Some(Mono(m.into_iter().filter(|(_, e)| *e > 0).collect()))
+    }
+
+    /// Graded lexicographic order, a monomial order as exact division needs.
+    fn grlex(&self, o: &Mono) -> Ordering {
+        let exp = |m: &Mono| -> BTreeMap<usize, u32> { m.0.iter().copied().collect() };
+        let (a, b) = (exp(self), exp(o));
+        let atoms: BTreeSet<usize> = a.keys().chain(b.keys()).copied().collect();
+        self.degree().cmp(&o.degree()).then_with(|| {
+            atoms
+                .iter()
+                .map(|x| a.get(x).unwrap_or(&0).cmp(b.get(x).unwrap_or(&0)))
+                .find(|o| o.is_ne())
+                .unwrap_or(Ordering::Equal)
+        })
     }
 }
 
@@ -72,6 +101,33 @@ impl Poly {
             }
         }
         r
+    }
+
+    pub(super) fn degree(&self) -> u64 {
+        self.0.keys().map(Mono::degree).max().unwrap_or(0)
+    }
+
+    /// `self / o` when `o` divides `self` exactly, by multivariate division with
+    /// at most `steps` reduction steps. The quotient is checked by multiplying
+    /// back, so a miss is the only possible failure.
+    pub(super) fn exact_div(&self, o: &Poly, steps: usize) -> Option<Poly> {
+        let lead = |p: &Poly| {
+            p.0.iter()
+                .max_by(|x, y| x.0.grlex(y.0))
+                .map(|(m, c)| (m.clone(), *c))
+        };
+        let (om, oc) = lead(o)?;
+        let (mut rest, mut q) = (self.clone(), Poly::default());
+        for _ in 0..steps {
+            let Some((m, c)) = lead(&rest) else {
+                return (q.mul(o) == *self).then_some(q);
+            };
+            let mut t = Poly::default();
+            t.add_term(m.div(&om)?, c * oc.invert());
+            rest = rest.sub(&t.mul(o));
+            q = q.add(&t);
+        }
+        None
     }
 
     pub(super) fn scale(&self, k: &Scalar) -> Poly {
