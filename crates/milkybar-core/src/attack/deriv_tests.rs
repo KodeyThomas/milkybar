@@ -308,10 +308,7 @@ fn b7_step_level_hash_is_seen_as_nonlinear() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash_scalar"]);
-    match only(&r) {
-        Verdict::Unknown(why) => assert!(why.contains("computable from the wire"), "{why}"),
-        other => panic!("a wire-computable hash tag must be UNKNOWN: {other:?}"),
-    }
+    assert_oracle_attack(only(&r));
 }
 
 /// B8a: any `Bytes` message puts the protocol out of fragment, so the search is
@@ -411,8 +408,8 @@ fn b10_a_public_value_survives_a_later_wire_with_the_same_name() {
 
 /// B11a: a corrupted role in the threat model is outside the derivation
 /// whitelist, so the search is not applied and the note says why. The attacker
-/// knows the corrupt `h` and can deliver `m' = h` (truth ATTACK), so the goal is
-/// `UNKNOWN`.
+/// knows the corrupt `h` and delivers `m' = h` (truth ATTACK), which the oracle
+/// search finds.
 #[test]
 fn b11a_corrupt_threat_model_is_out_of_fragment() {
     let r = attack_report(
@@ -427,12 +424,8 @@ fn b11a_corrupt_threat_model_is_out_of_fragment() {
             goal agreement Verifier accepts with Prover on { m };
         }"#,
     );
-    assert!(
-        !r.has_attack(),
-        "a corrupted role is not used by the derivation search"
-    );
     assert_out_of_fragment(&r, &["corrupt"]);
-    assert_unknown_out_of_fragment(only(&r));
+    assert_oracle_attack(only(&r));
 }
 
 /// B11b: a secrecy goal must not claim a derivation search it never ran.
@@ -730,6 +723,17 @@ fn assert_no_complete_claim(r: &AttackReport) {
     }
 }
 
+/// An out-of-fragment agreement goal the oracle search breaks: a confirmed run
+/// whose trace delivers a value the verifier's own check produced.
+fn assert_oracle_attack(v: &Verdict) {
+    match v {
+        Verdict::Attack { trace, .. } => {
+            assert!(trace.iter().any(|l| l.contains("DERIVED")), "{trace:?}")
+        }
+        other => panic!("expected the oracle search's attack: {other:?}"),
+    }
+}
+
 fn assert_fragment_ok(src: &str, verifier: &str) {
     let proto = crate::parser::parse_str(src).expect("parse");
     assert!(
@@ -766,10 +770,7 @@ fn r2_b1_nested_hash_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash"]);
-    match only(&r) {
-        Verdict::Unknown(why) => assert!(why.contains("computable from the wire"), "{why}"),
-        other => panic!("a wire-computable hash tag must be UNKNOWN: {other:?}"),
-    }
+    assert_oracle_attack(only(&r));
 
     let r = attack_report(
         r#"protocol NestedHashFiatShamir {
@@ -811,10 +812,7 @@ fn r2_b2_prover_side_hash_or_inv_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["hash"]);
-    match only(&r) {
-        Verdict::Unknown(why) => assert!(why.contains("computable from the wire"), "{why}"),
-        other => panic!("a wire-computable hash tag must be UNKNOWN: {other:?}"),
-    }
+    assert_oracle_attack(only(&r));
 
     let r = attack_report(
         r#"protocol ProverInvHidesForgery {
@@ -831,10 +829,7 @@ fn r2_b2_prover_side_hash_or_inv_is_out_of_fragment() {
         }"#,
     );
     assert_out_of_fragment(&r, &["inv"]);
-    match only(&r) {
-        Verdict::Unknown(why) => assert!(why.contains("computable from the wire"), "{why}"),
-        other => panic!("a wire-computable inverse must be UNKNOWN: {other:?}"),
-    }
+    assert_oracle_attack(only(&r));
 }
 
 /// R2-B3: `on` matching by bare variable name across slots/roles hid real
@@ -1272,8 +1267,8 @@ fn r3_b3_generator_shadowing_is_rejected_fast() {
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("menu report");
     assert_out_of_fragment(&r, &["shadows the generator"]);
     // The attacker reads the scalar `G` off the wire and delivers `m' = G^3`
-    // (truth ATTACK); the menu misses it, so the goal must be UNKNOWN.
-    assert_unknown_out_of_fragment(only(&r));
+    // (truth ATTACK), which the oracle search finds.
+    assert_oracle_attack(only(&r));
     assert_no_complete_claim(&r);
 
     let mut dos = String::from(
@@ -1659,8 +1654,8 @@ fn r3_secrecy_and_out_of_fragment_agreement() {
 
 /// Reviewer protocol 13: two verify blocks refuse derivation for both goals
 /// with clear notes, and the menu attack on V2 is still reported. V1 is forged
-/// by delivering the public `X` as `R` (truth ATTACK), which the menu misses, so
-/// V1 is UNKNOWN.
+/// by delivering the public `X` as `R` (truth ATTACK), which the oracle search
+/// finds.
 #[test]
 fn r3_two_verifiers() {
     let r = attack_report(
@@ -1681,7 +1676,7 @@ fn r3_two_verifiers() {
         }"#,
     );
     assert_eq!(r.results.len(), 2);
-    assert_unknown_out_of_fragment(&r.results[0].verdict);
+    assert_oracle_attack(&r.results[0].verdict);
     assert!(
         is_attack(&r.results[1].verdict),
         "{:?}",
@@ -1745,7 +1740,7 @@ fn r3_degree3_through_knows_is_out_of_fragment() {
     let r = attack_report(src);
     assert_out_of_fragment(&r, &["degree above 2"]);
     // `Y` is public, so delivering `m' = Y` forges acceptance (truth ATTACK).
-    assert_unknown_out_of_fragment(only(&r));
+    assert_oracle_attack(only(&r));
     assert_no_complete_claim(&r);
 }
 
@@ -3171,10 +3166,10 @@ fn kod36_two_generator_dleq_stays_malleable() {
     );
 }
 
-/// `echoed` is a plain copy of a received wire, so an agreement tuple holding it is
-/// outside what the delivery menu covers. The gate must say `UNKNOWN`, not `HOLDS`.
+/// `echoed` is a plain copy of a received wire, outside what the delivery menu
+/// covers; the oracle search delivers Alice's own `blinded` back to her.
 #[test]
-fn blinding_reflection_coverage_is_not_holds() {
+fn blinding_reflection_is_an_attack() {
     let src = include_str!("../../../../examples/corpus/blinding_inv.mb");
     let r = attack_report(src);
     let agreement = r
@@ -3182,11 +3177,7 @@ fn blinding_reflection_coverage_is_not_holds() {
         .iter()
         .find(|x| x.goal.starts_with("agreement"))
         .expect("goal");
-    assert!(
-        matches!(agreement.verdict, Verdict::Unknown(_)),
-        "an uncovered reflection must not be reported as HOLDS: {:?}",
-        agreement.verdict
-    );
+    assert_oracle_attack(&agreement.verdict);
 }
 
 /// A protocol with no plain wire copy is not caught by the wire-copy gate. Its
@@ -3208,22 +3199,14 @@ fn agreement_without_a_wire_copy_is_unchanged() {
 /// what the delivery menu covers: the attacker can compute the tag over its own
 /// wires (commit_reveal), reflect a tag when both directions share one label
 /// (reflection_tag_confirmation), or derive it under a public value delivered
-/// without `knows` (key_confusion_unknown_key_share). Each must be `UNKNOWN`.
+/// without `knows` (key_confusion_unknown_key_share). The oracle search finds
+/// each attack.
 #[test]
-fn agreement_hash_tag_gaps_are_not_holds() {
-    for (src, needle) in [
-        (
-            include_str!("../../../../examples/corpus/commit_reveal.mb"),
-            "commitment",
-        ),
-        (
-            include_str!("../../../../examples/corpus/reflection_tag_confirmation.mb"),
-            "rt-confirm",
-        ),
-        (
-            include_str!("../../../../examples/corpus/key_confusion_unknown_key_share.mb"),
-            "knows",
-        ),
+fn agreement_hash_tag_gaps_are_attacks() {
+    for src in [
+        include_str!("../../../../examples/corpus/commit_reveal.mb"),
+        include_str!("../../../../examples/corpus/reflection_tag_confirmation.mb"),
+        include_str!("../../../../examples/corpus/key_confusion_unknown_key_share.mb"),
     ] {
         let r = attack_report(src);
         let agreement = r
@@ -3231,10 +3214,7 @@ fn agreement_hash_tag_gaps_are_not_holds() {
             .iter()
             .find(|x| x.goal.starts_with("agreement"))
             .expect("agreement goal");
-        match &agreement.verdict {
-            Verdict::Unknown(why) => assert!(why.contains(needle), "{why}"),
-            other => panic!("a hash-tag agreement gap must not be decided: {other:?}"),
-        }
+        assert_oracle_attack(&agreement.verdict);
     }
 }
 
@@ -3296,13 +3276,7 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
             goal agreement Verifier accepts with Prover on { c, ic, d, e };
         }"#,
     );
-    match only(&r) {
-        Verdict::Unknown(why) => assert!(
-            why.contains("wire-delivered `inv`") && why.contains("computable from the wire"),
-            "{why}"
-        ),
-        other => panic!("a wire-computable inverse must be UNKNOWN: {other:?}"),
-    }
+    assert_oracle_attack(only(&r));
 
     let r = attack_report(
         r#"protocol NestedInvHidesForgery {
@@ -3318,13 +3292,7 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
             goal agreement Verifier accepts with Prover on { c, ic, d, e };
         }"#,
     );
-    match only(&r) {
-        Verdict::Unknown(why) => assert!(
-            why.contains("expression containing `inv`") && why.contains("computable from the wire"),
-            "{why}"
-        ),
-        other => panic!("a nested wire-computable inverse must be UNKNOWN: {other:?}"),
-    }
+    assert_oracle_attack(only(&r));
 
     let r = attack_report(
         r#"protocol AliasNestedInvHidesForgery {
@@ -3340,13 +3308,7 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
             goal agreement Verifier accepts with Prover on { c, ic, d, e };
         }"#,
     );
-    match only(&r) {
-        Verdict::Unknown(why) => assert!(
-            why.contains("expression containing `inv`") && why.contains("computable from the wire"),
-            "{why}"
-        ),
-        other => panic!("an aliased nested wire-computable inverse must be UNKNOWN: {other:?}"),
-    }
+    assert_oracle_attack(only(&r));
 
     let r = attack_report(
         r#"protocol SecretInvAgreement {
@@ -3421,14 +3383,7 @@ fn nested_hash_gap_is_unknown_not_holds() {
             goal agreement Verifier accepts with Prover on { c, h, d, e };
         }"#,
     );
-    match only(&r) {
-        Verdict::Unknown(why) => assert!(
-            why.contains("expression containing a `t` hash")
-                && why.contains("computable from the wire"),
-            "{why}"
-        ),
-        other => panic!("a nested wire-computable hash tag must be UNKNOWN: {other:?}"),
-    }
+    assert_oracle_attack(only(&r));
 }
 
 /// The reflection branch fires only for tags from distinct roles whose payloads

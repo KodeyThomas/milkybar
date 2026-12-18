@@ -653,8 +653,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng>(
                                     // A derived delivery that cannot be rebuilt is a
                                     // defect, never a quiet fall back to honest.
                                     Opt::Derived(d) => {
-                                        let g0 = ctx.gen0;
-                                        resolve_deriv(d, &sent, k, &wires, &longterm, g0)
+                                        resolve_deriv(d, &sent, k, &wires, &longterm, &mut ctx)
                                             .ok_or("a derived delivery could not be replayed")?
                                     }
                                     other => apply_opt(

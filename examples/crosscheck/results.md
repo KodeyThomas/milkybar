@@ -121,13 +121,13 @@ what the incomplete equational model returns; it is **not** a ProVerif verdict.
 |---|---|---|---|---|---|---|
 | `examples/corpus/blinding_inv.mb` | secrecy Alice.m | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/blinding_inv.mb` | secrecy Alice.r | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/blinding_inv.mb` | agreement Alice accepts with Bob on {M, blinded, echoed} | UNKNOWN | ATTACK | ATTACK | faithful | Milkybar≠GT (UNKNOWN vs ATTACK); ProVerif=GT |
+| `examples/corpus/blinding_inv.mb` | agreement Alice accepts with Bob on {M, blinded, echoed} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | secrecy Prover.x | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | soundness Verifier accepts => knows Prover.x | UNKNOWN | HOLDS | HOLDS | proxy | Milkybar≠GT (UNKNOWN vs HOLDS); ProVerif=GT |
 | `examples/corpus/chaum_pedersen.mb` | agreement Verifier accepts with Prover on {X, Y, R1, R2, c, s} | ATTACK | N/A (gap) (weak-model HOLDS only) | ATTACK | gap | Milkybar=GT; ProVerif N/A (gap) |
 | `examples/corpus/commit_reveal.mb` | secrecy Alice.choice | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/commit_reveal.mb` | secrecy Alice.blind | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
-| `examples/corpus/commit_reveal.mb` | agreement Bob accepts with Alice on {commitment, choice, blind} | UNKNOWN | ATTACK | ATTACK | faithful | Milkybar≠GT (UNKNOWN vs ATTACK); ProVerif=GT |
+| `examples/corpus/commit_reveal.mb` | agreement Bob accepts with Alice on {commitment, choice, blind} | ATTACK | ATTACK | ATTACK | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | secrecy Alice.a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | secrecy Bob.b | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |
 | `examples/corpus/dh_mac_hash.mb` | secrecy Alice.K_a | HOLDS | HOLDS | HOLDS | faithful | Milkybar=GT; ProVerif=GT |

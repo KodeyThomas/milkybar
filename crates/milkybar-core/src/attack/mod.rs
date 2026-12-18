@@ -10,6 +10,7 @@ mod fragment;
 mod goals;
 mod know;
 mod linalg;
+mod oracle;
 mod report;
 mod search;
 mod sim;
@@ -20,6 +21,8 @@ mod syntax;
 mod deriv_tests;
 #[cfg(test)]
 mod linalg_tests;
+#[cfg(test)]
+mod oracle_tests;
 #[cfg(test)]
 mod tests;
 

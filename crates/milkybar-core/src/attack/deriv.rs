@@ -2,8 +2,10 @@ use std::collections::BTreeMap;
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::scalar::Scalar;
+use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Dual, Env, Poly, Sym};
+use super::eval::Ctx;
 use super::sim::Wire;
 use super::syntax::protocol_literals;
 use crate::ast::Protocol;
@@ -38,6 +40,9 @@ pub(super) enum DAtom {
         tag: String,
         args: Vec<DAtom>,
     },
+    /// A concrete value delivered whole, as the only term of a derivation. The
+    /// oracle search justifies it from the attacker's knowledge separately.
+    Forced(Value),
 }
 
 impl DAtom {
@@ -61,6 +66,7 @@ impl DAtom {
             }
             DAtom::Const(s) => scalar_literal(s),
             DAtom::HashScalar { tag, .. } => format!("hash_scalar({tag}, ..)"),
+            DAtom::Forced(v) => v.display(),
         }
     }
 }
@@ -329,35 +335,51 @@ fn atom_dual(
                 _ => None,
             }
         }
+        DAtom::Forced(_) => None,
     }
 }
 
 /// Rebuild a derived delivery from the values a run has produced so far. A
 /// failure here is a bug in the search, never a quiet fallback: the caller turns
 /// it into an error.
-pub(super) fn resolve_deriv(
+pub(super) fn resolve_deriv<R: RngCore + CryptoRng>(
     d: &Deriv,
     base: &Dual,
     cur_slot: usize,
     wires: &[Wire],
     longterm: &BTreeMap<String, Env>,
-    gen0: Option<usize>,
+    ctx: &mut Ctx<'_, R>,
 ) -> Option<Dual> {
-    let mut acc: Option<Dual> = None;
-    for t in &d.terms {
-        let scaled = scale_dual(
-            &atom_dual(&t.atom, base, cur_slot, wires, longterm, gen0)?,
-            &t.coef,
-        )?;
-        acc = Some(match acc {
-            None => scaled,
-            Some(a) => add_duals(&a, &scaled)?,
-        });
-    }
-    let acc = acc?;
+    let gen0 = ctx.gen0;
+    let acc = match d.terms.as_slice() {
+        [
+            DerivTerm {
+                atom: DAtom::Forced(v),
+                ..
+            },
+        ] => return Some(ctx.opaque(format!("forced#{cur_slot}"), v.clone())),
+        // A whole copy needs no scaling, so it can carry Bytes as well.
+        [DerivTerm { atom, coef }] if *coef == Scalar::ONE => {
+            atom_dual(atom, base, cur_slot, wires, longterm, gen0)?
+        }
+        terms => {
+            let mut acc: Option<Dual> = None;
+            for t in terms {
+                let scaled = scale_dual(
+                    &atom_dual(&t.atom, base, cur_slot, wires, longterm, gen0)?,
+                    &t.coef,
+                )?;
+                acc = Some(match acc {
+                    None => scaled,
+                    Some(a) => add_duals(&a, &scaled)?,
+                });
+            }
+            acc?
+        }
+    };
     let typed = matches!(
         (&acc.sym, d.point),
-        (Sym::Scalar(_), false) | (Sym::Point(_), true)
+        (Sym::Scalar(_) | Sym::Bytes(_), false) | (Sym::Point(_), true)
     );
     typed.then_some(acc)
 }
