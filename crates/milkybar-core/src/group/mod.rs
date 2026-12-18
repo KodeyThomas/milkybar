@@ -210,8 +210,11 @@ mod tests {
         U256::from_be_bytes(*be).bits()
     }
 
-    /// Miller–Rabin with the first 32 primes as bases: a composite passes with
-    /// probability below 4^-32, and it rejects any of the small factors at once.
+    /// A fixed-base strong probable-prime test (Miller–Rabin with the first 32
+    /// primes as bases). Fixed bases give no error bound against an adversarial
+    /// composite; this guards pinned, publicly known primes against a typo. The
+    /// exact values are pinned deterministically by `ristretto255_matches_dalek`
+    /// and `secp256k1_matches_k256`, which compare them with the libraries.
     fn is_probable_prime(be: &[u8; 32]) -> bool {
         const BASES: [u64; 32] = [
             2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83,
@@ -249,6 +252,8 @@ mod tests {
         assert!(!is_probable_prime(&semiprime));
     }
 
+    /// The orders and fields are well-known primes; the exact values are checked
+    /// against dalek, k256 and their closed forms below.
     #[test]
     fn orders_and_fields_are_large_primes() {
         for g in &GROUPS {
