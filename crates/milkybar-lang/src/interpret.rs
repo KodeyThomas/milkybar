@@ -1,12 +1,5 @@
-//! Reference interpreter over the typed IR.
-//!
-//! Deliberately slow, deterministic, and simple: every node walks the
-//! structured IR, arithmetic is 256-bit wrapped then masked to the declared
-//! width, aggregates are value types with deep-copy semantics (no aliasing),
-//! and every step is charged against a fuel budget. Outcomes follow the North
-//! Star two-class taxonomy: an `assert` failure is a normal, deterministic
-//! `Reject` (decidable non-accept); `OutOfGas` and every `Trap` are sticky
-//! execution-wide failures.
+//! Reference tree-walking interpreter: width-masked 256-bit arithmetic, value-semantics aggregates and
+//! fuel accounting. `assert` failure is `Reject`; `OutOfGas` and traps are sticky.
 
 use std::collections::HashMap;
 
@@ -16,7 +9,7 @@ use crate::types::Type;
 use crate::u256::U256;
 use crate::value::{Value, const_to_value};
 
-/// Reference fuel / resource profile (pre-M5; not the VM gas schedule).
+/// Reference fuel and resource profile (not the VM gas schedule).
 #[derive(Debug, Clone, Copy)]
 pub struct InterpOptions {
     /// Total step fuel.
@@ -97,11 +90,7 @@ impl Outcome {
     }
 }
 
-/// Why a direct call from a harness could not produce a value. These are API
-/// errors, not execution outcomes: an unknown function or a wrong argument
-/// count never entered the machine, and a value-returning function that fell
-/// off its end is a checker invariant violation. Only [`CallFailure::Exit`]
-/// carries a real `Outcome` (`Reject`, sticky `Trap`, sticky `OutOfGas`).
+/// Why a direct call produced no value. Only [`CallFailure::Exit`] carries an execution `Outcome`.
 #[derive(Debug, Clone)]
 pub enum CallFailure {
     UnknownFunction,
@@ -116,8 +105,7 @@ pub struct TestOutcome {
     pub outcome: Outcome,
 }
 
-/// Call one program function with already-evaluated arguments. Used by tests
-/// and harnesses that need a concrete result, not just pass/fail.
+/// Call one program function with already-evaluated arguments.
 pub fn call_function(
     program: &ir::Program,
     name: &str,
@@ -172,16 +160,11 @@ pub fn run_tests(program: &ir::Program, opts: &InterpOptions) -> Vec<TestOutcome
     out
 }
 
-// ---- fuel schedule (reference) -------------------------------------------
-
 const FUEL_NODE: u64 = 1;
 const FUEL_CALL: u64 = 10;
 const FUEL_SLICE: u64 = 3;
-/// Allocation fuel per 32-byte word, mirroring the VM's word-granular memory
-/// growth shape (not its exact constant).
+/// Allocation fuel per 32-byte word.
 const FUEL_ALLOC_PER_WORD: u64 = 3;
-
-// ---- environment ---------------------------------------------------------
 
 #[derive(Debug, Clone)]
 struct Local {
@@ -227,8 +210,6 @@ impl Env {
     }
 }
 
-// ---- control flow --------------------------------------------------------
-
 #[derive(Debug)]
 enum Control {
     Reject(Span),
@@ -241,8 +222,6 @@ enum Flow {
     Returned(Value),
 }
 
-// ---- machine -------------------------------------------------------------
-
 struct Machine<'p> {
     program: &'p ir::Program,
     env: Env,
@@ -251,9 +230,7 @@ struct Machine<'p> {
     used_fuel: u64,
     limit_mem: u64,
     used_mem: u64,
-    /// Current frame depth; the entry frame (a `test` body or a direct
-    /// `call_function` body) is depth 1, matching the resource profile in the
-    /// spec (§6.3).
+    /// Current frame depth; the entry frame is depth 1.
     call_depth: u32,
     max_call_depth: u32,
 }
@@ -323,9 +300,7 @@ impl<'p> Machine<'p> {
         Ok(())
     }
 
-    /// Charge a copy of `v` when it allocates aggregate storage. Callers pass
-    /// an already-owned value and move it out, so each materialised copy is
-    /// both allocated once and charged once.
+    /// Charge a copy of `v` once when it allocates aggregate storage.
     fn charge_copy(&mut self, v: &Value, span: Span) -> Result<(), Control> {
         if v.is_aggregate() {
             self.alloc(v.words(), span)?;
@@ -352,9 +327,7 @@ impl<'p> Machine<'p> {
 
     /// Charge allocation of `words` 32-byte words of aggregate memory.
     fn alloc(&mut self, words: u64, span: Span) -> Result<(), Control> {
-        // Checked, not saturating: a footprint that cannot be represented must
-        // trap `MemoryLimit` rather than overflow the accounting in a debug
-        // build or wrap it in a release build.
+        // Checked: an unrepresentable footprint traps `MemoryLimit`.
         let bytes = words
             .checked_mul(32)
             .ok_or(Control::Trap(TrapKind::MemoryLimit, span))?;
@@ -374,8 +347,7 @@ impl<'p> Machine<'p> {
     }
 
     fn index_of(&self, ix: U256, len: usize, span: Span) -> Result<usize, Control> {
-        // Convert before comparing: on a 32-bit host a `u64` index must be out
-        // of bounds, not truncated into a small in-bounds one.
+        // Convert before comparing so a `u64` index is never truncated in bounds.
         let Ok(index) = usize::try_from(ix.as_u64()) else {
             return Err(Control::Trap(TrapKind::IndexOutOfBounds, span));
         };
@@ -384,8 +356,6 @@ impl<'p> Machine<'p> {
         }
         Ok(index)
     }
-
-    // ---- blocks and statements ------------------------------------------
 
     fn exec_block(&mut self, b: &ir::Block) -> Result<Flow, Control> {
         self.env.push();
@@ -486,8 +456,6 @@ impl<'p> Machine<'p> {
         }
     }
 
-    // ---- places ----------------------------------------------------------
-
     fn read_place(&mut self, p: &ir::Place) -> Result<Value, Control> {
         match p {
             ir::Place::Local { name } => {
@@ -570,8 +538,6 @@ impl<'p> Machine<'p> {
             }
         }
     }
-
-    // ---- expressions -----------------------------------------------------
 
     fn eval_expr(&mut self, e: &ir::Expr) -> Result<Value, Control> {
         self.charge(FUEL_NODE)?;
@@ -695,8 +661,7 @@ impl<'p> Machine<'p> {
                 Ok(Value::Int(x.truncate(bits)))
             }
             ir::Expr::StructLit { fields, span, .. } => {
-                // Field expressions evaluate in source order (§7.3) and then
-                // assemble into declaration order.
+                // Evaluate in source order, assemble in declaration order.
                 let mut evaluated: Vec<(usize, Value)> = Vec::with_capacity(fields.len());
                 for (slot, _, f) in fields {
                     evaluated.push((*slot, self.eval_expr(f)?));
@@ -723,9 +688,7 @@ impl<'p> Machine<'p> {
                 ..
             } => {
                 let one = self.eval_expr(element)?;
-                // Checked, not saturating: a repeat whose footprint or element
-                // count does not fit must trap before it is allocated, not
-                // wrap past the memory cap into a `capacity overflow` panic.
+                // Checked: an oversized repeat traps before allocation.
                 let words = one
                     .words()
                     .checked_mul(*count)
@@ -734,11 +697,7 @@ impl<'p> Machine<'p> {
                 let count = usize::try_from(*count)
                     .map_err(|_| Control::Trap(TrapKind::MemoryLimit, *span))?;
                 self.alloc(words, *span)?;
-                // Even with a profile that allows the logical footprint, a
-                // host vector cannot exceed `isize::MAX` bytes. Trap before
-                // asking for it, so the check is deterministic and costs no
-                // allocation; `try_reserve_exact` then covers an allocator
-                // that refuses a representable but unavailable request.
+                // A host vector cannot exceed `isize::MAX` bytes; trap deterministically before asking.
                 let max_count = (isize::MAX as usize) / std::mem::size_of::<Value>();
                 if count > max_count {
                     return Err(Control::Trap(TrapKind::MemoryLimit, *span));
@@ -769,8 +728,7 @@ impl<'p> Machine<'p> {
                 if !l.fits_u64() || !h.fits_u64() {
                     return Err(Control::Trap(TrapKind::SliceOutOfBounds, *span));
                 }
-                // Compare in `u64` before converting: a host `usize` narrowing
-                // must never turn an out-of-range bound into an in-range one.
+                // Compare in `u64` before narrowing to `usize`.
                 let (l, h) = (l.as_u64(), h.as_u64());
                 if l > h || h > b.len() as u64 {
                     return Err(Control::Trap(TrapKind::SliceOutOfBounds, *span));
@@ -795,78 +753,26 @@ impl<'p> Machine<'p> {
     }
 
     fn eval_binary(&mut self, op: BinOp, l: Value, r: Value, ty: &Type) -> Result<Value, Control> {
-        match op {
-            BinOp::Add => match (l, r) {
-                (Value::Int(a), Value::Int(b)) => Ok(Value::Int(
-                    self.mask(a.wrapping_add(b), ty.int_bits().unwrap_or(256)),
-                )),
-                (Value::Bytes(mut a), Value::Bytes(b)) => {
-                    a.extend(b);
-                    self.alloc(1 + a.len().div_ceil(32) as u64, Span::new(0, 0))?;
-                    Ok(Value::Bytes(a))
-                }
-                _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
+        match (op, l, r) {
+            (BinOp::Eq, l, r) => Ok(Value::Bool(l == r)),
+            (BinOp::Ne, l, r) => Ok(Value::Bool(l != r)),
+            (BinOp::Add, Value::Bytes(mut a), Value::Bytes(b)) => {
+                a.extend(b);
+                self.alloc(1 + a.len().div_ceil(32) as u64, Span::new(0, 0))?;
+                Ok(Value::Bytes(a))
+            }
+            // `&&`/`||` short-circuit before reaching here; defensive.
+            (BinOp::And, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a && b)),
+            (BinOp::Or, Value::Bool(a), Value::Bool(b)) => Ok(Value::Bool(a || b)),
+            (op, Value::Int(a), Value::Int(b)) => match op.wrapping(a, b) {
+                Some(x) => Ok(Value::Int(self.mask(x, ty.int_bits().unwrap_or(256)))),
+                None => op
+                    .compare(&a, &b)
+                    .map(Value::Bool)
+                    .ok_or(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
             },
-            BinOp::Sub => self.int_bin(l, r, ty, |a, b| a.wrapping_sub(b)),
-            BinOp::Mul => self.int_bin(l, r, ty, |a, b| a.wrapping_mul(b)),
-            BinOp::Div => self.int_bin(l, r, ty, |a, b| a.div_rem(b).0),
-            BinOp::Rem => self.int_bin(l, r, ty, |a, b| a.div_rem(b).1),
-            BinOp::Shl => {
-                let (Value::Int(a), Value::Int(b)) = (l, r) else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)));
-                };
-                let bits = ty.int_bits().unwrap_or(256);
-                let sh = b.shift_amount();
-                Ok(Value::Int(self.mask(a.wrapping_shl(sh), bits)))
-            }
-            BinOp::Shr => {
-                let (Value::Int(a), Value::Int(b)) = (l, r) else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)));
-                };
-                let bits = ty.int_bits().unwrap_or(256);
-                let sh = b.shift_amount();
-                Ok(Value::Int(self.mask(a.wrapping_shr(sh), bits)))
-            }
-            BinOp::BitAnd => self.int_bin(l, r, ty, |a, b| a.and_bits(b)),
-            BinOp::BitOr => self.int_bin(l, r, ty, |a, b| a.or_bits(b)),
-            BinOp::BitXor => self.int_bin(l, r, ty, |a, b| a.xor_bits(b)),
-            BinOp::And | BinOp::Or => {
-                // Handled by short-circuit before eval_binary; defensive.
-                let (Value::Bool(a), Value::Bool(b)) = (l, r) else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)));
-                };
-                Ok(Value::Bool(if op == BinOp::And { a && b } else { a || b }))
-            }
-            BinOp::Eq => Ok(Value::Bool(l == r)),
-            BinOp::Ne => Ok(Value::Bool(l != r)),
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                let (Value::Int(a), Value::Int(b)) = (l, r) else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)));
-                };
-                let c = match op {
-                    BinOp::Lt => a < b,
-                    BinOp::Le => a <= b,
-                    BinOp::Gt => a > b,
-                    BinOp::Ge => a >= b,
-                    _ => unreachable!(),
-                };
-                Ok(Value::Bool(c))
-            }
+            _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
         }
-    }
-
-    fn int_bin(
-        &mut self,
-        l: Value,
-        r: Value,
-        ty: &Type,
-        f: impl FnOnce(U256, U256) -> U256,
-    ) -> Result<Value, Control> {
-        let (Value::Int(a), Value::Int(b)) = (l, r) else {
-            return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0)));
-        };
-        let bits = ty.int_bits().unwrap_or(256);
-        Ok(Value::Int(self.mask(f(a, b), bits)))
     }
 
     fn eval_call(
@@ -877,8 +783,7 @@ impl<'p> Machine<'p> {
         span: Span,
     ) -> Result<Value, Control> {
         self.charge(FUEL_CALL)?;
-        // A call creates frame `call_depth + 1`; exceeding the profile limit is
-        // sticky and happens before the callee runs.
+        // Exceeding the depth limit is sticky and precedes the callee.
         if self.call_depth >= self.max_call_depth {
             return Err(Control::Trap(TrapKind::CallDepth, span));
         }
@@ -906,8 +811,7 @@ impl<'p> Machine<'p> {
                 if ret.is_unit() {
                     Ok(Value::Unit)
                 } else {
-                    // The checker guarantees a return on all paths; a fall-off
-                    // here is a defensive sticky trap.
+                    // Unreachable after checking; defensive sticky trap.
                     Err(Control::Trap(TrapKind::CallDepth, span))
                 }
             }

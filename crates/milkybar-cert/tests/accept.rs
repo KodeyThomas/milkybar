@@ -54,9 +54,7 @@ fn committed_digest_file_matches_golden_certificate() {
 
 #[test]
 fn golden_inputs_track_live_sources_and_models() {
-    // Only `Cargo.lock` is pinned to the recording commit. Every other input the
-    // golden certificate references must match the live repository, so editing
-    // the protocol source or the model bundle still requires re-recording.
+    // Every input except `Cargo.lock` must match the live repository.
     let repo = repo_root();
     let inputs = input_root();
     for rel in GOLDEN_LIVE_INPUTS {

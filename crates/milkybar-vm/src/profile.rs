@@ -1,4 +1,4 @@
-//! Resource profiles and hard ceilings, spec §6.
+//! Resource profiles and hard ceilings.
 
 use std::fmt;
 
@@ -8,7 +8,6 @@ pub const HARD_MAX_STACK_WORDS_PER_FRAME: u64 = 1 << 20;
 pub const HARD_MAX_CALL_DEPTH: u64 = 1 << 16;
 pub const HARD_MAX_MEMORY_BYTES: u64 = 4 * (1 << 30);
 
-/// Unmeasured defaults carried from spec §6.2 and §11.1.
 pub const DEFAULT_GAS_LIMIT: u64 = 10_000_000_000;
 pub const DEFAULT_STACK_WORDS_PER_FRAME: u64 = 1_024;
 pub const DEFAULT_CALL_DEPTH: u64 = 256;
@@ -17,16 +16,14 @@ pub const RESEARCHER_STACK_WORDS_PER_FRAME: u64 = 65_536;
 pub const RESEARCHER_CALL_DEPTH: u64 = 2_048;
 pub const RESEARCHER_MEMORY_BYTES: u64 = 4 * (1 << 30);
 
-/// Verifier constants, spec §3.5.
 pub const MAX_CODE_BYTES: u32 = 16 * 1024 * 1024;
 pub const MAX_FUNC_COUNT: u32 = 65_536;
 pub const MAX_ARTIFACT_BYTES: u32 = 32 * 1024 * 1024;
 
-/// Fixed per-frame hidden-metadata charge, spec §2.4 (unmeasured default).
+/// Per-frame hidden-metadata charge against live memory.
 pub const FRAME_OVERHEAD_BYTES: u64 = 64;
 
-/// Recorded host overhead constant used by the in-memory admission check
-/// (unmeasured default, spec §6.5).
+/// Host overhead assumed by the admission check.
 pub const HOST_OVERHEAD_BYTES: u64 = 256 * (1 << 20);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -101,11 +98,7 @@ impl std::error::Error for ProfileError {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdmissionError {
-    /// Refused before execution as `Unknown { reason: MemoryUnavailable }`.
-    MemoryUnavailable {
-        required: u64,
-        available: u64,
-    },
+    MemoryUnavailable { required: u64, available: u64 },
     Invalid(ProfileError),
 }
 
@@ -206,9 +199,6 @@ impl Profile {
         Ok(p)
     }
 
-    /// Validates limits against the hard ceilings and the gas ceiling.
-    /// `--allow-over-hard-cap` only ever raises the configured ceilings; the
-    /// runtime limit checks stay authoritative.
     pub fn validate(&self) -> Result<(), ProfileError> {
         if self.gas_schedule_id != 1 {
             return Err(ProfileError::WrongSchedule(self.gas_schedule_id));
@@ -242,9 +232,7 @@ impl Profile {
         Ok(())
     }
 
-    /// In-memory admission: the logical VM reservation (profile memory plus
-    /// bounded artifact/verification and host overhead) must fit committed
-    /// memory before execution starts. Never partially starts a run.
+    /// Profile memory plus artifact and host overhead must fit `available_bytes`.
     pub fn admit(&self, available_bytes: u64) -> Result<(), AdmissionError> {
         self.validate().map_err(AdmissionError::Invalid)?;
         let required = self
@@ -260,7 +248,7 @@ impl Profile {
         Ok(())
     }
 
-    /// Canonical profile record carried by every report and verdict.
+    /// Canonical one-line profile record for reports.
     pub fn record(&self) -> String {
         let base = match self.base_profile {
             Some(b) => b.as_str(),

@@ -1,54 +1,12 @@
 #!/usr/bin/env python3
 """Generate Milkybar-subset test suites from the committed conformance vectors.
 
-Reads (from conformance/vectors/generated/):
-    keccak_f.vec          64 vectors
-    hashes.vec            208 vectors
-    secp256k1_arith.vec   115 vectors
-    ed25519_arith.vec     109 vectors
-
-and, with `--public`, the pinned public hash suites (paths relative to
-conformance/vectors/):
-    upstream/nist/SHA3_256ShortMsg.rsp                 137 vectors
-    upstream/nist/SHA3_256LongMsg.rsp                  100 vectors
-    upstream/nist/SHAKE256ShortMsg.rsp                 273 vectors
-    upstream/nist/SHAKE256LongMsg.rsp                  100 vectors
-    upstream/nist/SHAKE256VariableOut.rsp             1246 vectors
-    upstream/keccak/ShortMsgKAT_256.txt                256 vectors
-    upstream/xkcp/KeccakF-1600-IntermediateValues.txt     2 permutations
-
-Each public source file is verified against conformance/vectors/MANIFEST.sha256
-before it is parsed; the vectors themselves are never copied into this
-repository.
-
-With `--tier-a` (or `--suite tier_a_...`) it also generates the tier A law
-suites from design/conformance-tiers.md Section 2: hash determinism, group
-commutativity and associativity, scalar composition a(bP) = (ab)P for both
-curves, (a+b)B for Ed25519, and the Ed25519 torsion/cofactor checks. Their
-expected values come from the independent Python oracles in this file (hashlib,
-pure-Python Keccak-f[1600], secp256k1 and Ed25519 arithmetic), sampled from the
-fixed seed string TIER_A_SEED; the library sources are not used to compute an
-expected value.
-
-The generator writes one `.mb` file per suite into the output directory
-(default target/lang-vectors/). Each file is the library source
-(lib/lang/keccak.mb, lib/lang/secp256k1.mb or lib/lang/ed25519.mb) verbatim,
-followed by one `test "<suite>#<index>" { ... }` block per vector, so a failure
-names exactly one vector. The index is the 0-based position among the file's
-data lines (or records, for a public suite).
-
-The generator fails (non-zero exit) on an unknown op, a malformed line, bad
-hex, a hash mismatch against the manifest, or a vector file whose data-line or
-record count differs from the pinned count.
+Writes one `.mb` per suite (library source plus one `test "<suite>#<i>"` block per vector).
+--public adds the pinned public hash suites, --tier-a the law suites with expected values
+from the independent Python oracles below; --tamper SUITE#I flips one expected value.
 
 Usage:
     scripts/gen-lang-vectors.py [--out DIR] [--suite NAME]... [--public] [--tier-a] [--tamper SUITE#INDEX]
-
-`--tamper keccak_f#3` flips one bit of the expected value of that vector in
-the generated file. It exists to show the harness is not vacuous: the
-resulting suite must report that vector as failed.
-
-Python 3, standard library only.
 """
 
 import argparse
@@ -347,13 +305,7 @@ def curve_compare(curve, var, expr, expected):
 
 
 
-# ============================================================ tier A law suites
-#
-# Every expected value below is computed by the independent Python oracle in
-# this file (hashlib for SHA3-256/SHAKE256, a pure-Python Keccak-f[1600] for
-# Keccak-256 and the permutation, and pure-Python secp256k1/Ed25519 arithmetic),
-# not by lib/lang/*.mb. The sampled inputs come from the fixed seed string
-# TIER_A_SEED. Suites are generated only with `--tier-a` (or `--suite NAME`).
+# Tier A law suites: every expected value comes from the Python oracles here, not lib/lang.
 
 TIER_A_SEED = "milkybar-tier-a-laws-v1"
 TIER_A_ED_ID_ENC = b"\x01" + b"\x00" * 31
@@ -821,11 +773,7 @@ def tier_a_ed_scalar_add_tests(tamper):
 def tier_a_ed_torsion_tests(tamper):
     t2, t4, t8 = ed_torsion_points()
     tests = []
-    # Subgroup/torsion criterion (conformance-tiers.md Section 2 A.1.3 and
-    # North Star Section 2.1): with cofactor h = 8, strict canonical decode
-    # (`decode_strict` in ed25519.mb) must reject pure torsion candidates whose
-    # order divides h and mixed P+T candidates. The arithmetic `decode` keeps
-    # accepting full-curve canonical points for the existing vector suite.
+    # With cofactor h = 8, `decode_strict` must reject pure torsion and mixed P+T points.
     for idx, (label, tpt) in enumerate([
         ("order-2", t2), ("order-4", t4), ("order-8", t8),
     ]):

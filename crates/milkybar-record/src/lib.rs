@@ -1,9 +1,5 @@
-//! Producer for `mb-model-check-cert-v1` records.
-//!
-//! The recorder owns the deterministic RNG (`sha256-ctr-drbg-v1`), runs the
-//! AST attack engine through `milkybar-core`, applies the producer gates, and
-//! writes a canonical certificate. The offline checker is a separate crate and
-//! never depends on this one.
+//! Producer for `mb-model-check-cert-v1` records: runs the AST attack engine with a deterministic RNG
+//! and writes the canonical certificate. `milkybar-cert` never depends on this crate.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -55,11 +51,7 @@ fn err(msg: impl Into<String>) -> RecordError {
     RecordError(msg.into())
 }
 
-/// `sha256-ctr-drbg-v1`: a deterministic SHA-256 counter stream.
-///
-/// Block `i` (starting at 0) is `SHA-256(master || i as u64 big-endian)`.
-/// Bytes are consumed sequentially; `next_u32` and `next_u64` read big-endian
-/// values from the same stream.
+/// `sha256-ctr-drbg-v1`: block `i` is `SHA-256(master || i as u64 BE)`, consumed sequentially.
 pub struct Sha256CtrDrbg {
     master: [u8; 32],
     counter: u64,

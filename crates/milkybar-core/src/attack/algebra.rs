@@ -1,0 +1,236 @@
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use curve25519_dalek::scalar::Scalar;
+
+use super::budget::{MAX_POLY_PAIRS, MAX_SUBST_TERMS};
+use crate::runtime::Value;
+
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
+pub(super) struct Mono(pub(super) Vec<(usize, u32)>);
+
+impl Mono {
+    fn one() -> Mono {
+        Mono(Vec::new())
+    }
+
+    pub(super) fn mul(&self, o: &Mono) -> Mono {
+        let mut m: BTreeMap<usize, u32> = BTreeMap::new();
+        for (a, e) in self.0.iter().chain(o.0.iter()) {
+            let slot = m.entry(*a).or_insert(0);
+            *slot = slot.saturating_add(*e);
+        }
+        Mono(m.into_iter().collect())
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub(super) struct Poly(pub(super) BTreeMap<Mono, Scalar>);
+
+impl Poly {
+    pub(super) fn constant(s: Scalar) -> Poly {
+        let mut p = Poly::default();
+        p.add_term(Mono::one(), s);
+        p
+    }
+
+    pub(super) fn atom(id: usize) -> Poly {
+        let mut p = Poly::default();
+        p.add_term(Mono(vec![(id, 1)]), Scalar::ONE);
+        p
+    }
+
+    pub(super) fn add_term(&mut self, m: Mono, c: Scalar) {
+        let e = self.0.entry(m.clone()).or_insert(Scalar::ZERO);
+        *e += c;
+        if *e == Scalar::ZERO {
+            self.0.remove(&m);
+        }
+    }
+
+    pub(super) fn add(&self, o: &Poly) -> Poly {
+        let mut r = self.clone();
+        for (m, c) in &o.0 {
+            r.add_term(m.clone(), *c);
+        }
+        r
+    }
+
+    pub(super) fn neg(&self) -> Poly {
+        Poly(self.0.iter().map(|(m, c)| (m.clone(), -*c)).collect())
+    }
+
+    pub(super) fn sub(&self, o: &Poly) -> Poly {
+        self.add(&o.neg())
+    }
+
+    pub(super) fn mul(&self, o: &Poly) -> Poly {
+        let mut r = Poly::default();
+        for (m1, c1) in &self.0 {
+            for (m2, c2) in &o.0 {
+                r.add_term(m1.mul(m2), c1 * c2);
+            }
+        }
+        r
+    }
+
+    pub(super) fn scale(&self, k: &Scalar) -> Poly {
+        let mut out = Poly::default();
+        for (m, c) in &self.0 {
+            let v = *c * k;
+            if v != Scalar::ZERO {
+                out.0.insert(m.clone(), v);
+            }
+        }
+        out
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(super) enum Sym {
+    Scalar(Poly),
+    Point(Poly),
+    Bytes(usize),
+    Bool,
+    Str(String),
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct Dual {
+    pub(super) sym: Sym,
+    pub(super) val: Value,
+}
+
+pub(super) struct Atom {
+    pub(super) label: String,
+    pub(super) val: Value,
+    pub(super) deps: Option<Vec<Sym>>,
+    pub(super) attacker: bool,
+    pub(super) key: Option<(bool, String, Vec<Sym>)>,
+}
+
+pub(super) enum Ev {
+    Unbound,
+    Fatal(String),
+}
+
+pub(super) type Env = HashMap<String, Dual>;
+
+/// Strip the anchor generator from a polynomial, turning a point into the scalar
+/// polynomial that names it relative to that generator. Returns `None` when the
+/// polynomial is not uniformly one generator deep (an identity point or a value
+/// mixing generators), where the linear attacker model does not apply.
+pub(super) fn strip_gen0(p: &Poly, gen0: Option<usize>) -> Option<Poly> {
+    let Some(g) = gen0 else {
+        return Some(p.clone());
+    };
+    let hits =
+        p.0.keys()
+            .filter(|m| m.0.iter().any(|(a, _)| *a == g))
+            .count();
+    if hits == 0 {
+        return Some(p.clone());
+    }
+    if hits != p.0.len() {
+        return None;
+    }
+    let mut out = Poly::default();
+    for (m, c) in &p.0 {
+        let mut rest = Vec::with_capacity(m.0.len());
+        for (a, e) in &m.0 {
+            if *a == g {
+                if *e != 1 {
+                    return None;
+                }
+            } else {
+                rest.push((*a, *e));
+            }
+        }
+        out.add_term(Mono(rest), *c);
+    }
+    Some(out)
+}
+
+pub(super) fn poly_has(p: &Poly, atoms: &BTreeSet<usize>) -> bool {
+    p.0.keys()
+        .any(|m| m.0.iter().any(|(a, _)| atoms.contains(a)))
+}
+
+pub(super) fn poly_mul_bounded(a: &Poly, b: &Poly) -> Option<Poly> {
+    if a.0.is_empty() || b.0.is_empty() {
+        return Some(Poly::default());
+    }
+    if a.0.len() > MAX_SUBST_TERMS || b.0.len() > MAX_SUBST_TERMS {
+        return None;
+    }
+    if a.0.len().saturating_mul(b.0.len()) > MAX_POLY_PAIRS {
+        return None;
+    }
+    let r = a.mul(b);
+    (r.0.len() <= MAX_SUBST_TERMS).then_some(r)
+}
+
+/// Replace the given atoms by polynomials, expanding monomials. Substitutions are
+/// applied in delivery order, so one pass is enough. Returns `None` if the
+/// expansion exceeds the term budget.
+pub(super) fn subst_poly(p: &Poly, map: &HashMap<usize, Poly>) -> Option<Poly> {
+    if map.is_empty() {
+        return Some(p.clone());
+    }
+    let mut out = Poly::default();
+    for (m, c) in &p.0 {
+        let mut acc = Poly::constant(*c);
+        for (a, e) in &m.0 {
+            for _ in 0..*e {
+                let f = match map.get(a) {
+                    Some(q) => q.clone(),
+                    None => Poly::atom(*a),
+                };
+                acc = poly_mul_bounded(&acc, &f)?;
+            }
+        }
+        out = out.add(&acc);
+        if out.0.len() > MAX_SUBST_TERMS {
+            return None;
+        }
+    }
+    Some(out)
+}
+
+pub(super) fn marker_linear_poly(p: &Poly, markers: &BTreeSet<usize>) -> bool {
+    for m in p.0.keys() {
+        let mut count = 0u32;
+        for (a, e) in &m.0 {
+            if markers.contains(a) {
+                count = count.saturating_add(*e);
+            }
+        }
+        if count > 1 {
+            return false;
+        }
+    }
+    true
+}
+
+/// Every atom the given polynomials depend on, including atoms reached through
+/// the inputs of hashes and inverses.
+pub(super) fn atom_closure(atoms: &[Atom], roots: Vec<usize>) -> BTreeSet<usize> {
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut todo = roots;
+    while let Some(a) = todo.pop() {
+        if !seen.insert(a) || a >= atoms.len() {
+            continue;
+        }
+        if let Some(deps) = &atoms[a].deps {
+            for d in deps {
+                match d {
+                    Sym::Scalar(p) | Sym::Point(p) => {
+                        todo.extend(p.0.keys().flat_map(|m| m.0.iter().map(|(i, _)| *i)));
+                    }
+                    Sym::Bytes(id) => todo.push(*id),
+                    _ => {}
+                }
+            }
+        }
+    }
+    seen
+}

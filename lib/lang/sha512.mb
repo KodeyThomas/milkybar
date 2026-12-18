@@ -1,14 +1,4 @@
-// SHA-512 in the Milkybar implementation subset (lang-subset-1), used by the
-// Ed25519 signature library.
-//
-// Streaming state: `h` (eight 64-bit words), a 128-byte partial block, the
-// buffered byte count, and the total byte count. The padding length field is
-// the 128-bit big-endian bit length; for a u64 byte count it is
-// (total >> 61, total << 3).
-//
-// The subset has no [u8; N] <-> bytes conversion, so Ed25519 feeds the 32-byte
-// prefix/R/public-key pieces through `sha512_update_arr32` rather than
-// concatenating them into a bytes value.
+// Streaming SHA-512; 32-byte pieces go through `sha512_update_arr32`.
 
 struct Sha512State {
     h: [u64; 8],

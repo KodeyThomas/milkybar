@@ -1,5 +1,4 @@
-//! End-to-end tests of the subset's typing rules, semantics, and outcome
-//! taxonomy through the public API (`compile`, `run_tests`, `call_function`).
+//! Typing rules, semantics and outcomes through the public API.
 
 use milkybar_lang::value::Value;
 use milkybar_lang::{CallFailure, InterpOptions, Outcome, U256, call_function, compile, run_tests};
@@ -56,8 +55,6 @@ fn call_int(src: &str, fname: &str, args: &[U256]) -> U256 {
 fn u(v: u64) -> U256 {
     U256::from_u64(v)
 }
-
-// ---- integer semantics ---------------------------------------------------
 
 #[test]
 fn wrapping_arithmetic_per_width() {
@@ -166,8 +163,6 @@ fn comparisons_are_unsigned() {
     let _ = src;
 }
 
-// ---- arrays, bytes, structs ---------------------------------------------
-
 #[test]
 fn array_index_out_of_bounds_is_sticky_trap() {
     let results = run_ok(
@@ -266,8 +261,6 @@ fn array_repeat_and_len() {
     );
 }
 
-// ---- control flow --------------------------------------------------------
-
 #[test]
 fn for_loop_semantics_and_empty_range() {
     assert_tests_pass(
@@ -341,8 +334,6 @@ fn assert_failure_is_normal_reject_not_trap() {
     }
 }
 
-// ---- constants -----------------------------------------------------------
-
 #[test]
 fn constants_and_tables_fold() {
     assert_tests_pass(
@@ -376,9 +367,7 @@ fn constant_width_is_checked() {
 
 #[test]
 fn constant_arithmetic_matches_runtime_wrapping() {
-    // Folding is width-typed like the interpreter (§8): `u64::MAX * 4` wraps
-    // at 64 bits, and the constant must agree with the same expression at
-    // runtime rather than be folded over 256 bits.
+    // `u64::MAX * 4` folds at 64 bits, as at runtime.
     assert_tests_pass(
         r#"
         const WRAPPED: u64 = 0xFFFFFFFFFFFFFFFFu64 * 4u64;
@@ -394,13 +383,9 @@ fn constant_arithmetic_matches_runtime_wrapping() {
         }
     "#,
     );
-    // A folded value whose width differs from the declared type is rejected,
-    // exactly as an implicit widening is at runtime.
     let err = compile_errors("const WIDE: u8 = 1u64 + 2u64;");
     assert!(err.contains("expected `u8`, found `u64`"), "{err}");
 }
-
-// ---- checker precision ---------------------------------------------------
 
 #[test]
 fn unknown_name_error_points_at_the_name() {
@@ -417,116 +402,88 @@ fn unknown_name_error_points_at_the_name() {
 }
 
 #[test]
-fn type_mismatch_reports_both_types() {
-    let err = compile_errors("fn f(a: u8) -> u16 { return a; }");
-    assert!(err.contains("expected `u16`, found `u8`"), "{err}");
+fn rejected_programs_report_the_expected_diagnostic() {
+    let cases = [
+        (
+            "fn f(a: u8) -> u16 { return a; }",
+            "expected `u16`, found `u8`",
+        ),
+        (
+            "fn f(a: u8, b: u16) -> u16 { return (a + b) as u16; }",
+            "type mismatch",
+        ),
+        ("fn f() -> u8 { return 300; }", "does not fit"),
+        (
+            "fn f() -> u8 {\n    let x = 1u8;\n    x = 2u8;\n    return x;\n}",
+            "immutable",
+        ),
+        (
+            "fn f(n: u64) -> u64 { return f(n - 1u64); }",
+            "recursion is not supported",
+        ),
+        (
+            "fn a(n: u64) -> u64 { return b(n); }\nfn b(n: u64) -> u64 { return a(n); }",
+            "recursion is not supported",
+        ),
+        (
+            "fn f(n: u8) -> u8 {\n    if n == 0u8 { return 1u8; }\n}",
+            "must return a value",
+        ),
+        (
+            "fn f() -> u8 { return 1u8; }\nfn f() -> u8 { return 2u8; }",
+            "duplicate definition",
+        ),
+        (
+            "fn f(a: Widget) -> u8 { return 1u8; }",
+            "unknown type `Widget`",
+        ),
+        (
+            "struct P { a: u8, b: u8 }\nfn f() -> u8 { let p = P { a: 1u8 }; return p.a; }",
+            "missing field",
+        ),
+        (
+            "struct P { a: u8 }\nfn f() -> u8 { let p = P { a: 1u8, c: 2u8 }; return p.a; }",
+            "no field `c`",
+        ),
+        (
+            "struct Node { next: Node }\nfn f() -> u8 { return 1u8; }",
+            "recursive struct",
+        ),
+        (
+            "fn g(a: u8) -> u8 { return a; }\nfn f() -> u8 { return g(); }",
+            "expects 1 argument",
+        ),
+        (
+            "fn f() -> u8 { return nope(1u8); }",
+            "unknown function `nope`",
+        ),
+        (
+            "fn f(a: u8) -> u8 { if a { return 1u8; } return 0u8; }",
+            "expected `bool`",
+        ),
+        ("fn f() -> u8 { 1u8 + 2u8; return 3u8; }", "no effect"),
+        (
+            "fn f(a: u64) -> u8 { return a[0]; }",
+            "cannot index into `u64`",
+        ),
+        (
+            "fn g() -> u8 { return 1u8; }\nconst K: u8 = g();",
+            "not allowed in a constant",
+        ),
+        (
+            "struct S { xs: [S; 0] }\nfn f() -> u8 { return 1u8; }",
+            "recursive struct",
+        ),
+        (
+            "test \"a\" { }\ntest \"b\" { a(); }",
+            "unknown function `a`",
+        ),
+    ];
+    for (src, want) in cases {
+        let err = compile_errors(src);
+        assert!(err.contains(want), "{src}: {err}");
+    }
 }
-
-#[test]
-fn width_mismatch_between_operands() {
-    let err = compile_errors("fn f(a: u8, b: u16) -> u16 { return (a + b) as u16; }");
-    assert!(err.contains("type mismatch"), "{err}");
-}
-
-#[test]
-fn literal_too_large_for_context() {
-    let err = compile_errors("fn f() -> u8 { return 300; }");
-    assert!(err.contains("does not fit"), "{err}");
-}
-
-#[test]
-fn immutable_assignment_rejected() {
-    let err = compile_errors("fn f() -> u8 {\n    let x = 1u8;\n    x = 2u8;\n    return x;\n}");
-    assert!(err.contains("immutable"), "{err}");
-}
-
-#[test]
-fn recursion_rejected() {
-    let err = compile_errors("fn f(n: u64) -> u64 { return f(n - 1u64); }");
-    assert!(err.contains("recursion is not supported"), "{err}");
-}
-
-#[test]
-fn mutual_recursion_rejected() {
-    let err = compile_errors(
-        "fn a(n: u64) -> u64 { return b(n); }\nfn b(n: u64) -> u64 { return a(n); }",
-    );
-    assert!(err.contains("recursion is not supported"), "{err}");
-}
-
-#[test]
-fn missing_return_rejected() {
-    let err = compile_errors("fn f(n: u8) -> u8 {\n    if n == 0u8 { return 1u8; }\n}");
-    assert!(err.contains("must return a value"), "{err}");
-}
-
-#[test]
-fn duplicate_definition_rejected() {
-    let err = compile_errors("fn f() -> u8 { return 1u8; }\nfn f() -> u8 { return 2u8; }");
-    assert!(err.contains("duplicate definition"), "{err}");
-}
-
-#[test]
-fn unknown_type_rejected() {
-    let err = compile_errors("fn f(a: Widget) -> u8 { return 1u8; }");
-    assert!(err.contains("unknown type `Widget`"), "{err}");
-}
-
-#[test]
-fn struct_literal_missing_field_rejected() {
-    let err = compile_errors(
-        "struct P { a: u8, b: u8 }\nfn f() -> u8 { let p = P { a: 1u8 }; return p.a; }",
-    );
-    assert!(err.contains("missing field"), "{err}");
-}
-
-#[test]
-fn struct_literal_unknown_field_rejected() {
-    let err = compile_errors(
-        "struct P { a: u8 }\nfn f() -> u8 { let p = P { a: 1u8, c: 2u8 }; return p.a; }",
-    );
-    assert!(err.contains("no field `c`"), "{err}");
-}
-
-#[test]
-fn recursive_struct_rejected() {
-    let err = compile_errors("struct Node { next: Node }\nfn f() -> u8 { return 1u8; }");
-    assert!(err.contains("recursive struct"), "{err}");
-}
-
-#[test]
-fn arity_and_call_target_errors() {
-    let err = compile_errors("fn g(a: u8) -> u8 { return a; }\nfn f() -> u8 { return g(); }");
-    assert!(err.contains("expects 1 argument"), "{err}");
-    let err = compile_errors("fn f() -> u8 { return nope(1u8); }");
-    assert!(err.contains("unknown function `nope`"), "{err}");
-}
-
-#[test]
-fn non_bool_condition_rejected() {
-    let err = compile_errors("fn f(a: u8) -> u8 { if a { return 1u8; } return 0u8; }");
-    assert!(err.contains("expected `bool`"), "{err}");
-}
-
-#[test]
-fn statement_without_effect_rejected() {
-    let err = compile_errors("fn f() -> u8 { 1u8 + 2u8; return 3u8; }");
-    assert!(err.contains("no effect"), "{err}");
-}
-
-#[test]
-fn indexing_non_array_rejected() {
-    let err = compile_errors("fn f(a: u64) -> u8 { return a[0]; }");
-    assert!(err.contains("cannot index into `u64`"), "{err}");
-}
-
-#[test]
-fn function_cannot_be_called_from_a_constant() {
-    let err = compile_errors("fn g() -> u8 { return 1u8; }\nconst K: u8 = g();");
-    assert!(err.contains("not allowed in a constant"), "{err}");
-}
-
-// ---- outcomes ------------------------------------------------------------
 
 #[test]
 fn out_of_gas_is_sticky_and_reports_full_fuel() {
@@ -552,8 +509,7 @@ fn out_of_gas_is_sticky_and_reports_full_fuel() {
 
 #[test]
 fn traps_are_not_convertible_into_assert_failures() {
-    // The `assert` around the trapping expression must never turn the trap
-    // into a normal rejection: the trap aborts the whole invocation.
+    // A trap inside `assert` aborts the invocation; it never becomes a rejection.
     let results = run_ok(
         r#"
         fn at(a: [u8; 2], i: u64) -> u8 { return a[i]; }
@@ -605,8 +561,6 @@ fn fuel_and_memory_accounting_are_reproducible() {
 
 #[test]
 fn call_depth_limit_is_a_sticky_trap() {
-    // Deep but legitimate call chain: the interpreter must trap, not overflow
-    // the host stack or return a value.
     let mut src = String::new();
     for i in 0..20 {
         src.push_str(&format!(
@@ -627,8 +581,6 @@ fn call_depth_limit_is_a_sticky_trap() {
         other => panic!("expected a CallDepth trap, got {other:?}"),
     }
 }
-
-// ---- pretty printing -----------------------------------------------------
 
 #[test]
 fn pretty_ir_is_stable_and_contains_spans() {
@@ -654,8 +606,7 @@ fn pretty_ir_is_stable_and_contains_spans() {
 
 #[test]
 fn pretty_ir_roundtrips_through_semantics() {
-    // The printed IR is a debugging aid; recompiling the *source* and rerunning
-    // must give the same results (guards against nondeterministic lowering).
+    // Recompiling the source gives the same results.
     let src = r#"
         fn f(a: u8) -> u8 { return a * 3u8 + 1u8; }
         test "a" { assert(f(2u8) == 7u8); }
@@ -663,8 +614,6 @@ fn pretty_ir_roundtrips_through_semantics() {
     assert_tests_pass(src);
     assert_tests_pass(src);
 }
-
-// ---- malformed input must never panic ------------------------------------
 
 #[test]
 fn non_ascii_input_yields_diagnostics_not_panics() {
@@ -741,12 +690,6 @@ fn bitwise_binds_tighter_than_comparison() {
 }
 
 #[test]
-fn struct_cycle_through_zero_length_array_rejected() {
-    let err = compile_errors("struct S { xs: [S; 0] }\nfn f() -> u8 { return 1u8; }");
-    assert!(err.contains("recursive struct"), "{err}");
-}
-
-#[test]
 fn slice_with_reversed_bounds_traps() {
     let results = run_ok(
         r#"
@@ -762,17 +705,8 @@ fn slice_with_reversed_bounds_traps() {
 }
 
 #[test]
-fn test_blocks_cannot_call_tests() {
-    let err = compile_errors("test \"a\" { }\ntest \"b\" { a(); }");
-    assert!(err.contains("unknown function `a`"), "{err}");
-}
-
-// ---- regressions: duplicate items and memory accounting -------------------
-
-#[test]
 fn duplicate_struct_is_a_diagnostic_not_a_panic() {
-    // A rejected duplicate definition must not shift the AST -> IR struct
-    // mapping (previously an out-of-bounds index panic in the checker).
+    // A rejected duplicate must not shift the AST -> IR struct mapping.
     let err =
         compile_errors("struct S { a: u8 }\nstruct S { b: u8 }\nfn f() -> u8 { return 1u8; }");
     assert!(err.contains("duplicate definition of `S`"), "{err}");
@@ -798,8 +732,7 @@ fn duplicate_const_and_fn_are_diagnostics_not_panics() {
 
 #[test]
 fn empty_bytes_repeat_is_charged_per_element() {
-    // `[b""; N]` used to charge zero words while allocating N elements, so a
-    // tiny memory cap was silently exceeded without a MemoryLimit outcome.
+    // `[b""; N]` must charge per element.
     let src = r#"
         fn build(n: u64) -> [bytes; 4096] {
             let a: [bytes; 4096] = [b""; 4096];
@@ -824,8 +757,6 @@ fn empty_bytes_repeat_is_charged_per_element() {
 
 #[test]
 fn aggregate_local_reads_are_charged() {
-    // Repeatedly copying an aggregate through a local must consume the memory
-    // budget, not clone for free.
     let src = r#"
         fn churn(n: u64) -> u64 {
             let big: [u64; 256] = [7u64; 256];
@@ -859,9 +790,7 @@ fn aggregate_local_reads_are_charged() {
 
 #[test]
 fn construction_charges_the_container_slot() {
-    // A value costs one slot plus its payload (`Value::words`), and the
-    // constructors must charge exactly that: `[0u64; N]` is N + 1 words.
-    // 160 B = 5 words = 1 slot + 4 elements.
+    // Constructors charge one slot plus payload: 160 B = 1 slot + 4 elements.
     let mem = |src: &str| -> u64 {
         let program = compile(src).unwrap();
         match &run_tests(&program, &InterpOptions::default())[0].outcome {
@@ -890,9 +819,7 @@ fn construction_charges_the_container_slot() {
 
 #[test]
 fn aggregate_reads_are_charged_exactly_once_per_copy() {
-    // Each aggregate read materialises exactly one copy, and that copy is
-    // charged once: a 257-word array read twice per iteration costs
-    // 2 * 257 * 32 B, so one extra iteration costs exactly 16448 B.
+    // Each aggregate read is one copy charged once: one extra iteration costs 2 * 257 * 32 B.
     let mem = |iterations: u64| -> u64 {
         let src = format!(
             r#"
@@ -921,12 +848,9 @@ fn aggregate_reads_are_charged_exactly_once_per_copy() {
     );
 }
 
-// ---- constant folding is width-typed (MILK-28 blocking finding) -----------
-
 #[test]
 fn const_shift_amounts_are_mathematical_not_host_truncated() {
-    // 2^32 fits u64, so a `as u32` cast would turn it into 0 and fold
-    // `1u8 << 2^32` to 1. Width-typed folding must clamp to zero.
+    // `1u8 << 2^32` must fold to zero, not be truncated to a shift by 0.
     assert_tests_pass(
         r#"
         const A: u8 = (1u8 << 4294967296u64) as u8;
@@ -971,8 +895,6 @@ fn const_complement_is_width_typed() {
 
 #[test]
 fn const_width_comes_from_the_operand_not_the_context() {
-    // The shift is a u8 shift even though the surrounding cast is u64, and a
-    // constant reference keeps its declared width.
     assert_tests_pass(
         r#"
         const K: u8 = 200;
@@ -989,9 +911,6 @@ fn const_width_comes_from_the_operand_not_the_context() {
 
 #[test]
 fn const_width_propagates_into_compound_operands() {
-    // A compound operand keeps the width the surrounding expression gives it:
-    // `(3u8 + 0u8)` is a `u8` inside a `u8` constant, so the shift is defined
-    // by 8 bits, not by a defaulted `u64` (§4.1).
     assert_tests_pass(
         r#"
         const A: u8 = (3u8 + 0u8) << 7u64;
@@ -1011,9 +930,6 @@ fn const_width_propagates_into_compound_operands() {
 
 #[test]
 fn const_operand_width_is_learned_from_the_right_operand() {
-    // An untyped literal beside a typed operand takes that operand's width,
-    // exactly as the runtime checker does; otherwise `1 < 2u8` would be a
-    // u64/u8 mismatch in a constant and fine at runtime.
     assert_tests_pass(
         r#"
         const C: bool = 1 < 2u8;
@@ -1038,8 +954,7 @@ fn const_operand_width_is_learned_from_the_right_operand() {
 
 #[test]
 fn constant_references_are_charged_against_the_budget() {
-    // §8 bounds *total* folded storage, so every materialised copy counts: a
-    // chain of aliases cannot exceed the budget that a single literal obeys.
+    // Every materialised copy counts against the folding budget.
     let alias = "const A: [u8; 40000] = [0u8; 40000];\nconst B: [u8; 40000] = A;\nfn f() -> u8 { return 1u8; }";
     let err = compile_errors(alias);
     assert!(err.contains("too large to fold"), "{err}");
@@ -1066,17 +981,13 @@ fn duplicate_field_in_a_constant_struct_literal_is_rejected() {
 
 #[test]
 fn constant_len_of_a_non_aggregate_is_rejected() {
-    // A constant with no value must not reach the IR: `len` of an integer is a
-    // compile error, not a value that traps when a test reads it.
     let err = compile_errors("const K: u64 = len(1u8);");
     assert!(err.contains("`len` requires bytes or an array"), "{err}");
 }
 
 #[test]
 fn struct_literal_fields_evaluate_in_source_order() {
-    // §7.3 fixes left-to-right evaluation, and the trap identity shows which
-    // field ran first: `b` is written first, so its slice trap fires even
-    // though `a` is declared first.
+    // Fields evaluate in source order: `b` is written first, so its trap fires.
     let results = run_ok(
         r#"
         struct P { a: u8, b: u8 }
@@ -1107,9 +1018,7 @@ fn struct_literal_fields_evaluate_in_source_order() {
 
 #[test]
 fn const_arithmetic_wraps_exactly_as_runtime_does() {
-    // Documented in §8: a constant is the compile-time value of the same
-    // expression, so `+`, `-`, `*`, `/` and `%` wrap at the operand width and a
-    // later operator sees the wrapped value, not a wide intermediate.
+    // Constant arithmetic wraps at the operand width at every step.
     assert_tests_pass(
         r#"
         const SUM: u8 = 255u8 + 1u8;
@@ -1134,9 +1043,6 @@ fn const_arithmetic_wraps_exactly_as_runtime_does() {
         }
     "#,
     );
-    // A literal that does not fit its suffix is still rejected inside a
-    // constant, and so is a constant whose folded width differs from the
-    // declared one.
     let err = compile_errors("const Q: u8 = 300u8;");
     assert!(err.contains("does not fit `u8`"), "{err}");
     let err = compile_errors("const R: u8 = 1u16;");
@@ -1145,13 +1051,9 @@ fn const_arithmetic_wraps_exactly_as_runtime_does() {
 
 #[test]
 fn huge_constant_is_rejected_without_allocating() {
-    // Folding has no runtime memory cap; the compile-time budget must stop a
-    // billion-element table from exhausting the host.
     let err = compile_errors("const A: [u8; 2000000000] = [0u8; 2000000000];");
     assert!(err.contains("too large to fold"), "{err}");
-    // The boundary is exact: a repeat charges its element, its container and
-    // every copy, so `[0u8; N]` costs N + 2 words. One word over the budget is
-    // rejected and the largest that fits is accepted and evaluated.
+    // `[0u8; N]` costs N + 2 words; the boundary is exact.
     let budget = milkybar_lang::check::MAX_CONST_WORDS;
     let over = format!(
         "const A: [u8; {}] = [0u8; {}];\nfn f() -> u8 {{ return 1u8; }}",
@@ -1171,9 +1073,6 @@ fn huge_constant_is_rejected_without_allocating() {
 
 #[test]
 fn a_repeat_whose_count_overflows_the_budget_is_a_diagnostic() {
-    // The footprint of `[0u8; u64::MAX]` overflows `u64`; saturating the
-    // multiplication wrapped the charge to zero and then tried to allocate the
-    // whole repeat (a `capacity overflow` panic). It must be a diagnostic.
     for count in ["18446744073709551615", "9223372036854775808", "4294967296"] {
         let src = format!("const A: [u8; 1] = [0u8; {count}];");
         let err = compile_errors(&src);
@@ -1186,9 +1085,6 @@ fn a_repeat_whose_count_overflows_the_budget_is_a_diagnostic() {
 
 #[test]
 fn runtime_repeat_that_cannot_be_represented_traps() {
-    // The runtime analogue of the compile-time repeat bound: a count whose
-    // footprint overflows `u64` must trap `MemoryLimit`, not wrap past the cap
-    // and panic in `vec![v; count]`.
     let results = run_ok(
         r#"
         fn f() -> [u8; 18446744073709551615] {
@@ -1206,8 +1102,6 @@ fn runtime_repeat_that_cannot_be_represented_traps() {
 
 #[test]
 fn slice_bounds_are_compared_before_any_host_narrowing() {
-    // A bound that does not fit a 32-bit `usize` must be out of bounds, not
-    // truncated into a small in-range slice (§6.4: no host-width dependence).
     let results = run_ok(
         r#"
         fn f() -> u64 {
@@ -1227,9 +1121,7 @@ fn slice_bounds_are_compared_before_any_host_narrowing() {
 
 #[test]
 fn unrepresentable_memory_footprint_traps_instead_of_overflowing() {
-    // 6e17 words is 1.9e19 bytes, past `u64::MAX`; the accounting must trap
-    // `MemoryLimit` rather than overflow `used_mem` in a debug build or wrap it
-    // in a release build. Run under a profile that accepts everything else.
+    // 6e17 words overflows the byte count; it must trap, not wrap.
     let src = r#"
         fn f() -> [u8; 600000000000000000] {
             return [0u8; 600000000000000000];
@@ -1251,13 +1143,7 @@ fn unrepresentable_memory_footprint_traps_instead_of_overflowing() {
 
 #[test]
 fn repeat_reserves_fallibly_under_a_permissive_profile() {
-    // A profile that allows the logical footprint must still trap rather than
-    // abort when the host cannot reserve the allocation.
-    // 5e17 single-word elements: 5e17 words and 1.6e19 bytes of logical
-    // memory, both representable and both inside a `u64::MAX` profile, so the
-    // memory accounting accepts them — but 5e17 values cannot fit in a host
-    // vector (`isize::MAX / size_of::<Value>()` is about 2.9e17), so the
-    // reservation bound is what has to stop it. Nothing is allocated.
+    // 5e17 elements fit the accounting but not a host vector; nothing is allocated.
     let src = r#"
         fn f() -> [u8; 500000000000000000] {
             return [0u8; 500000000000000000];
@@ -1279,8 +1165,6 @@ fn repeat_reserves_fallibly_under_a_permissive_profile() {
 
 #[test]
 fn huge_index_is_out_of_bounds() {
-    // An index that does not fit `usize` must be out of bounds on every host,
-    // not truncated into an in-bounds element on a 32-bit one.
     let results = run_ok(
         r#"
         fn f() -> u8 {
@@ -1299,9 +1183,6 @@ fn huge_index_is_out_of_bounds() {
 
 #[test]
 fn projecting_out_of_a_budget_filling_constant_charges_the_result_only() {
-    // `len(A)` and `A[i]` need the shape and one element, not a copy of the
-    // table, so they must not be rejected for needing the table's whole
-    // footprint a second time.
     let src = format!(
         "const A: [u8; {}] = [0u8; {}];\nconst N: u64 = len(A);\nconst F: u8 = A[3];\n\
          test \"t\" {{ assert(N == {}u64); assert(F == 0u8); }}",
@@ -1311,8 +1192,6 @@ fn projecting_out_of_a_budget_filling_constant_charges_the_result_only() {
     );
     assert_tests_pass(&src);
 }
-
-// ---- harness API errors are not resource traps ----------------------------
 
 #[test]
 fn call_function_reports_api_errors_distinctly() {
@@ -1359,9 +1238,7 @@ fn call_function_reports_api_errors_distinctly() {
 
 #[test]
 fn call_depth_base_matches_the_spec_on_both_entry_points() {
-    // Spec §6.3: whichever body is the entry frame sits at depth 1, and a
-    // profile of 5 therefore allows four nested calls below it. Both entry
-    // points must agree on that rule.
+    // The entry frame is depth 1 for both entry points, so a limit of 5 allows four nested calls.
     fn chain(calls: u64) -> String {
         let mut src = String::new();
         for i in 0..calls {

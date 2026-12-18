@@ -1,10 +1,6 @@
 #!/usr/bin/env python3
 """Extract the RFC 8032 section 7.1 Ed25519 test vectors into a JSON file.
 
-The RFC text is the pinned source document; this script only selects and
-normalises the published test-vector values. Page headers, footers and blank
-lines are discarded. Vector values are emitted as lowercase hex.
-
 Usage: extract_rfc8032.py <rfc8032.txt> <out.json>
 """
 

@@ -532,9 +532,7 @@ fn check_ed25519_wycheproof(oracle: &ReferenceOracle, vectors_dir: &Path) -> Sui
                 .iter()
                 .map(|v| v.as_str().expect("flag"))
                 .collect();
-            // Explicit strict policy (documented in design/conformance-tiers.md):
-            // valid vectors pass; invalid vectors and acceptable small/mixed
-            // torsion public-key vectors are rejected.
+            // Strict policy: valid vectors pass; invalid and small/mixed-torsion acceptable keys are rejected.
             let expected = match result {
                 "valid" => true,
                 "invalid" => false,
@@ -685,8 +683,6 @@ pub fn check_upstream_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
     let sha3_short = read_vectors(vectors_dir, "upstream/nist/SHA3_256ShortMsg.rsp");
     let sha3_long = read_vectors(vectors_dir, "upstream/nist/SHA3_256LongMsg.rsp");
     let mut sha3 = parse_nist_hash_rsp(&oracle, &sha3_short, "nist-cavp-sha3-256");
-    // Fold the long-message file into the same suite report so the printed
-    // suite count is unambiguous.
     let sha3_long_report = parse_nist_hash_rsp(&oracle, &sha3_long, "nist-cavp-sha3-256-long");
     sha3.vectors += sha3_long_report.vectors;
     sha3.checks += sha3_long_report.checks;

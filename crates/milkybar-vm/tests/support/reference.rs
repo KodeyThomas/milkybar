@@ -1,14 +1,5 @@
-//! Independent reference interpreter for `vm-isa-1`, spec §10.1.
-//!
-//! Test-only code: a second, deliberately simple implementation of the same
-//! specification, written without any of the production crate's arithmetic,
-//! memory or gas helpers. Words are big-endian byte arrays; division is
-//! bitwise long division; memory is a plain byte vector; gas is an explicit
-//! counter. It is not verdict-authoritative and is never shipped as a user
-//! execution path.
-//!
-//! The differential runner compares its outcome kind, output bytes and
-//! `gas_used` against the production VM.
+//! Independent reference interpreter for `vm-isa-1`, sharing no code with the
+//! crate: big-endian byte words, bitwise long division, literal opcode bytes.
 
 pub const W: usize = 32;
 
@@ -40,10 +31,6 @@ pub fn from_slice(b: &[u8]) -> Word {
 
 pub fn is_zero(a: &Word) -> bool {
     a.iter().all(|x| *x == 0)
-}
-
-pub fn cmp(a: &Word, b: &Word) -> std::cmp::Ordering {
-    a.cmp(b)
 }
 
 pub fn add(a: &Word, b: &Word) -> (Word, bool) {
@@ -248,7 +235,7 @@ pub fn signed_lt(a: &Word, b: &Word) -> bool {
     match (is_neg(a), is_neg(b)) {
         (true, false) => true,
         (false, true) => false,
-        _ => cmp(a, b) == std::cmp::Ordering::Less,
+        _ => a < b,
     }
 }
 
@@ -300,9 +287,6 @@ pub fn rotr(a: &Word, s: usize) -> Word {
     r
 }
 
-// ---------------------------------------------------------------------------
-// Interpreter
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RefOutcome {
     Success(Vec<u8>, u64),
@@ -319,17 +303,6 @@ pub struct RefProfile {
     pub gas: u64,
 }
 
-impl RefProfile {
-    pub fn default_profile() -> RefProfile {
-        RefProfile {
-            stack: 1024,
-            depth: 256,
-            mem: 64 * (1 << 20),
-            gas: 10_000_000_000,
-        }
-    }
-}
-
 struct RefFrame {
     func: usize,
     pc: u32,
@@ -340,16 +313,13 @@ struct RefFrame {
 
 const FRAME_OVERHEAD: u64 = 64;
 
-fn live(frames: &[RefFrame]) -> u64 {
-    frames
-        .iter()
-        .map(|f| {
-            FRAME_OVERHEAD
-                + 32 * f.stack.len() as u64
-                + f.mem.len() as u64
-                + f.returndata.len() as u64
-        })
-        .sum()
+fn frame_bytes(f: &RefFrame) -> u64 {
+    FRAME_OVERHEAD + 32 * f.stack.len() as u64 + f.mem.len() as u64 + f.returndata.len() as u64
+}
+
+/// Low 64 bits of a word.
+fn low(w: &Word) -> u64 {
+    u64::from_be_bytes(w[24..].try_into().unwrap())
 }
 
 fn words_of(bytes: u64) -> u64 {
@@ -492,7 +462,22 @@ impl<'a> RefVm<'a> {
     }
 
     fn live(&self) -> u64 {
-        live(&self.frames)
+        self.frames.iter().map(frame_bytes).sum()
+    }
+
+    /// True when `w` exceeds the memory cap.
+    fn over_mem(&self, w: &Word) -> bool {
+        w.as_slice() > from_u64(self.p.mem).as_slice()
+    }
+
+    /// Charges `extra` plus expansion to `new` bytes, then grows frame `fi`.
+    fn grow(&mut self, fi: usize, new: u64, extra: u64) -> Result<(), RefOutcome> {
+        let old = self.frames[fi].mem.len() as u64;
+        self.charge(extra + memexp(old, new))?;
+        if new > old {
+            self.frames[fi].mem.resize(new as usize, 0);
+        }
+        Ok(())
     }
 
     fn push(&mut self, w: Word) {
@@ -506,11 +491,10 @@ impl<'a> RefVm<'a> {
     }
 
     fn end_of(&self, offset: &Word, len: u64, pc: u32) -> Result<u64, RefOutcome> {
-        if cmp(offset, &from_u64(self.p.mem)) == std::cmp::Ordering::Greater {
+        if self.over_mem(offset) {
             return Err(self.trap("MemoryLimit", pc));
         }
-        let o = u64::from_be_bytes(offset[24..].try_into().unwrap());
-        match o.checked_add(len) {
+        match low(offset).checked_add(len) {
             Some(e) if e <= self.p.mem => Ok(e),
             _ => Err(self.trap("MemoryLimit", pc)),
         }
@@ -658,10 +642,7 @@ impl<'a> RefVm<'a> {
                     return Err(RefOutcome::Success(Vec::new(), self.used()));
                 }
                 let rets = self.frames[fi].stack.clone();
-                let total = FRAME_OVERHEAD
-                    + 32 * self.frames[fi].stack.len() as u64
-                    + self.frames[fi].mem.len() as u64
-                    + self.frames[fi].returndata.len() as u64;
+                let total = frame_bytes(&self.frames[fi]);
                 let caller = fi - 1;
                 if self.frames[caller].stack.len() as u64 + nrets + 1 > self.p.stack {
                     return Err(self.trap("StackOverflow", pc));
@@ -682,31 +663,25 @@ impl<'a> RefVm<'a> {
                 let fi = self.fi();
                 let nested = fi > 0;
                 let nrets_decl = self.funcs[self.frames[fi].func].2 as u64;
-                let mut growth_plan: Option<(u64, u64, u64)> = None;
+                let mut growth_plan: Option<u64> = None;
                 let len_out = if is_zero(&size) {
                     0
                 } else {
-                    if cmp(&size, &from_u64(self.p.mem)) == std::cmp::Ordering::Greater {
+                    if self.over_mem(&size) {
                         return Err(self.trap("MemoryLimit", pc));
                     }
-                    let l = u64::from_be_bytes(size[24..].try_into().unwrap());
+                    let l = low(&size);
                     let end = self.end_of(&offset, l, pc)?;
-                    let old = self.frames[fi].mem.len() as u64;
-                    let new = words_of(end) * 32;
-                    growth_plan = Some((old, new, memexp(old, new)));
+                    growth_plan = Some(words_of(end) * 32);
                     l
                 };
-                // Step 2: stack and total-live-memory checks before any
-                // dynamic gas is charged.
+                // Every limit check precedes dynamic gas.
                 if nested {
                     let caller = fi - 1;
                     if self.frames[caller].stack.len() as u64 + nrets_decl + 1 > self.p.stack {
                         return Err(self.trap("StackOverflow", pc));
                     }
-                    let total = FRAME_OVERHEAD
-                        + 32 * self.frames[fi].stack.len() as u64
-                        + self.frames[fi].mem.len() as u64
-                        + self.frames[fi].returndata.len() as u64;
+                    let total = frame_bytes(&self.frames[fi]);
                     if self.live() as i64 - total as i64
                         + len_out as i64
                         + 32 * (nrets_decl as i64 + 1)
@@ -716,19 +691,16 @@ impl<'a> RefVm<'a> {
                     }
                 } else {
                     let old = self.frames[fi].mem.len() as u64;
-                    let new = growth_plan.map(|(_, n, _)| n).unwrap_or(old);
+                    let new = growth_plan.unwrap_or(old);
                     if self.live() - old + new + len_out > self.p.mem {
                         return Err(self.trap("MemoryLimit", pc));
                     }
                 }
                 let out = match growth_plan {
                     None => Vec::new(),
-                    Some((old, new, growth)) => {
-                        self.charge(growth + copy_gas(len_out))?;
-                        if new > old {
-                            self.frames[fi].mem.resize(new as usize, 0);
-                        }
-                        let o = u64::from_be_bytes(offset[24..].try_into().unwrap()) as usize;
+                    Some(new) => {
+                        self.grow(fi, new, copy_gas(len_out))?;
+                        let o = low(&offset) as usize;
                         self.frames[fi].mem[o..o + len_out as usize].to_vec()
                     }
                 };
@@ -762,26 +734,19 @@ impl<'a> RefVm<'a> {
                 }
                 let fi = self.fi();
                 let rd = self.frames[fi].returndata.len() as u64;
-                // Exact 256-bit src+len against the returndata size, before any
-                // destination size or memory-cap decision.
+                // Exact 256-bit src+len bound before any destination check.
                 let (s_end_word, overflow) = add(&src, &len);
-                if overflow || cmp(&s_end_word, &from_u64(rd)) == std::cmp::Ordering::Greater {
+                if overflow || s_end_word > from_u64(rd) {
                     return Err(self.trap("ReturndataOutOfBounds", pc));
                 }
-                let s_end = u64::from_be_bytes(s_end_word[24..].try_into().unwrap());
-                let s = u64::from_be_bytes(src[24..].try_into().unwrap());
-                if cmp(&len, &from_u64(self.p.mem)) == std::cmp::Ordering::Greater {
+                let (s, s_end) = (low(&src), low(&s_end_word));
+                if self.over_mem(&len) {
                     return Err(self.trap("MemoryLimit", pc));
                 }
-                let l = u64::from_be_bytes(len[24..].try_into().unwrap());
+                let l = low(&len);
                 let end = self.end_of(&dest, l, pc)?;
-                let old = self.frames[fi].mem.len() as u64;
-                let new = words_of(end) * 32;
-                self.charge(copy_gas(l) + memexp(old, new))?;
-                if new > old {
-                    self.frames[fi].mem.resize(new as usize, 0);
-                }
-                let d = u64::from_be_bytes(dest[24..].try_into().unwrap()) as usize;
+                self.grow(fi, words_of(end) * 32, copy_gas(l))?;
+                let d = low(&dest) as usize;
                 let bytes = self.frames[fi].returndata[s as usize..s_end as usize].to_vec();
                 self.frames[fi].mem[d..d + l as usize].copy_from_slice(&bytes);
                 self.set_pc(next);
@@ -824,57 +789,36 @@ impl<'a> RefVm<'a> {
                     }
                     0x07 => smod(&a, &b),
                     0x0B => mul_hi(&a, &b),
-                    0x10 => from_u64((cmp(&a, &b) == std::cmp::Ordering::Less) as u64),
-                    0x11 => from_u64((cmp(&a, &b) == std::cmp::Ordering::Greater) as u64),
+                    0x10 => from_u64((a < b) as u64),
+                    0x11 => from_u64((a > b) as u64),
                     0x12 => from_u64(signed_lt(&a, &b) as u64),
                     0x13 => from_u64(signed_lt(&b, &a) as u64),
                     0x14 => from_u64((a == b) as u64),
                     0x16 => std::array::from_fn(|i| a[i] & b[i]),
                     0x17 => std::array::from_fn(|i| a[i] | b[i]),
                     0x18 => std::array::from_fn(|i| a[i] ^ b[i]),
-                    0x1B => {
-                        let sh = u64::from_be_bytes(a[24..].try_into().unwrap());
-                        if cmp(&a, &from_u64(256)) == std::cmp::Ordering::Less {
-                            shl(&b, sh as usize)
+                    0x1B..=0x1D if a >= from_u64(256) => {
+                        if op == 0x1D && is_neg(&b) {
+                            [0xFF; W]
                         } else {
                             zero()
                         }
                     }
-                    0x1C => {
-                        let sh = u64::from_be_bytes(a[24..].try_into().unwrap());
-                        if cmp(&a, &from_u64(256)) == std::cmp::Ordering::Less {
-                            shr(&b, sh as usize)
-                        } else {
-                            zero()
-                        }
-                    }
+                    0x1B => shl(&b, low(&a) as usize),
+                    0x1C => shr(&b, low(&a) as usize),
                     0x1D => {
-                        let sh = u64::from_be_bytes(a[24..].try_into().unwrap());
-                        if cmp(&a, &from_u64(256)) == std::cmp::Ordering::Less {
-                            if is_neg(&b) {
-                                let mut r = shr(&b, sh as usize);
-                                let fill = shl(&[0xFFu8; W], 256 - sh as usize);
-                                for i in 0..W {
-                                    r[i] |= fill[i];
-                                }
-                                r
-                            } else {
-                                shr(&b, sh as usize)
+                        let sh = low(&a) as usize;
+                        let mut r = shr(&b, sh);
+                        if is_neg(&b) {
+                            let fill = shl(&[0xFF; W], 256 - sh);
+                            for i in 0..W {
+                                r[i] |= fill[i];
                             }
-                        } else if is_neg(&b) {
-                            [0xFFu8; W]
-                        } else {
-                            zero()
                         }
+                        r
                     }
-                    0x1E => {
-                        let sh = u64::from_be_bytes(a[24..].try_into().unwrap());
-                        rotl(&b, sh as usize)
-                    }
-                    0x1F => {
-                        let sh = u64::from_be_bytes(a[24..].try_into().unwrap());
-                        rotr(&b, sh as usize)
-                    }
+                    0x1E => rotl(&b, low(&a) as usize),
+                    0x1F => rotr(&b, low(&a) as usize),
                     _ => unreachable!(),
                 };
                 self.push(r);
@@ -930,74 +874,37 @@ impl<'a> RefVm<'a> {
     fn mem_op(&mut self, op: u8, pc: u32, next: u32) -> Result<(), RefOutcome> {
         let fi = self.fi();
         match op {
-            0x51 => {
+            0x51 | 0x54 => {
                 let offset = self.pop();
-                let end = self.end_of(&offset, 32, pc)?;
-                let old = self.frames[fi].mem.len() as u64;
-                let new = words_of(end) * 32;
-                self.charge(memexp(old, new))?;
-                if new > old {
-                    self.frames[fi].mem.resize(new as usize, 0);
-                }
-                let o = u64::from_be_bytes(offset[24..].try_into().unwrap()) as usize;
-                let w: Word = self.frames[fi].mem[o..o + 32].try_into().unwrap();
+                let width = if op == 0x51 { 32 } else { 1 };
+                let end = self.end_of(&offset, width, pc)?;
+                self.grow(fi, words_of(end) * 32, 0)?;
+                let o = low(&offset) as usize;
+                let w = from_slice(&self.frames[fi].mem[o..o + width as usize]);
                 self.push(w);
             }
-            0x52 => {
+            0x52 | 0x53 => {
                 let offset = self.pop();
                 let value = self.pop();
-                let end = self.end_of(&offset, 32, pc)?;
-                let old = self.frames[fi].mem.len() as u64;
-                let new = words_of(end) * 32;
-                self.charge(memexp(old, new))?;
-                if new > old {
-                    self.frames[fi].mem.resize(new as usize, 0);
-                }
-                let o = u64::from_be_bytes(offset[24..].try_into().unwrap()) as usize;
-                self.frames[fi].mem[o..o + 32].copy_from_slice(&value);
-            }
-            0x53 => {
-                let offset = self.pop();
-                let value = self.pop();
-                let end = self.end_of(&offset, 1, pc)?;
-                let old = self.frames[fi].mem.len() as u64;
-                let new = words_of(end) * 32;
-                self.charge(memexp(old, new))?;
-                if new > old {
-                    self.frames[fi].mem.resize(new as usize, 0);
-                }
-                let o = u64::from_be_bytes(offset[24..].try_into().unwrap()) as usize;
-                self.frames[fi].mem[o] = value[31];
-            }
-            0x54 => {
-                let offset = self.pop();
-                let end = self.end_of(&offset, 1, pc)?;
-                let old = self.frames[fi].mem.len() as u64;
-                let new = words_of(end) * 32;
-                self.charge(memexp(old, new))?;
-                if new > old {
-                    self.frames[fi].mem.resize(new as usize, 0);
-                }
-                let o = u64::from_be_bytes(offset[24..].try_into().unwrap()) as usize;
-                let b = self.frames[fi].mem[o];
-                self.push(from_u64(b as u64));
+                let width = if op == 0x52 { 32 } else { 1 };
+                let end = self.end_of(&offset, width, pc)?;
+                self.grow(fi, words_of(end) * 32, 0)?;
+                let o = low(&offset) as usize;
+                self.frames[fi].mem[o..o + width as usize]
+                    .copy_from_slice(&value[W - width as usize..]);
             }
             0x55 => {
                 let size = self.pop();
                 if !is_zero(&size) {
-                    if cmp(&size, &from_u64(self.p.mem)) == std::cmp::Ordering::Greater {
+                    if self.over_mem(&size) {
                         return Err(self.trap("MemoryLimit", pc));
                     }
-                    let l = u64::from_be_bytes(size[24..].try_into().unwrap());
                     let old = self.frames[fi].mem.len() as u64;
-                    let new = words_of(l) * 32;
+                    let new = words_of(low(&size)) * 32;
                     if self.live() - old + new > self.p.mem {
                         return Err(self.trap("MemoryLimit", pc));
                     }
-                    self.charge(memexp(old, new))?;
-                    if new > old {
-                        self.frames[fi].mem.resize(new as usize, 0);
-                    }
+                    self.grow(fi, new, 0)?;
                 }
             }
             0x5E => {
@@ -1005,10 +912,10 @@ impl<'a> RefVm<'a> {
                 let src = self.pop();
                 let len = self.pop();
                 if !is_zero(&len) {
-                    if cmp(&len, &from_u64(self.p.mem)) == std::cmp::Ordering::Greater {
+                    if self.over_mem(&len) {
                         return Err(self.trap("MemoryLimit", pc));
                     }
-                    let l = u64::from_be_bytes(len[24..].try_into().unwrap());
+                    let l = low(&len);
                     let se = self.end_of(&src, l, pc)?;
                     let de = self.end_of(&dst, l, pc)?;
                     let old = self.frames[fi].mem.len() as u64;
@@ -1016,14 +923,9 @@ impl<'a> RefVm<'a> {
                     if self.live() - old + new > self.p.mem {
                         return Err(self.trap("MemoryLimit", pc));
                     }
-                    self.charge(copy_gas(l) + memexp(old, new))?;
-                    if new > old {
-                        self.frames[fi].mem.resize(new as usize, 0);
-                    }
-                    let s = u64::from_be_bytes(src[24..].try_into().unwrap()) as usize;
-                    let d = u64::from_be_bytes(dst[24..].try_into().unwrap()) as usize;
-                    let bytes: Vec<u8> = self.frames[fi].mem[s..s + l as usize].to_vec();
-                    self.frames[fi].mem[d..d + l as usize].copy_from_slice(&bytes);
+                    self.grow(fi, new, copy_gas(l))?;
+                    let (s, d) = (low(&src) as usize, low(&dst) as usize);
+                    self.frames[fi].mem.copy_within(s..s + l as usize, d);
                 }
             }
             _ => unreachable!(),

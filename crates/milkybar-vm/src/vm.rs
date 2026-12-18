@@ -1,13 +1,10 @@
-//! The interpreter for verified `vm-isa-1` artifacts, spec §2, §4 and §5.
-//!
-//! Sticky failure (trap, limit exhaustion, out of gas) aborts the whole
-//! invocation immediately: no caller continuation, no status word, no
-//! returndata. Only an executing `REVERT` produces a normal rejection.
+//! The interpreter. A trap, limit exhaustion or out-of-gas aborts the whole
+//! invocation; only `REVERT` is a normal rejection.
 
 use std::fmt;
 
 use crate::gas::{self, memexp};
-use crate::opcode::{self, base_gas, insn_len};
+use crate::opcode;
 use crate::outcome::{Outcome, TrapKind};
 use crate::profile::{AdmissionError, FRAME_OVERHEAD_BYTES, Profile, ProfileError};
 use crate::u256::U256;
@@ -198,6 +195,17 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// Bounds-checks `[offset, offset+len)`, charges and commits any growth,
+    /// and returns the byte offset.
+    fn touch(&mut self, offset: U256, len: u64, pc: u32) -> Result<usize, Outcome> {
+        let end = self.end_offset(offset, len, pc)?;
+        let fi = self.top();
+        let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
+        self.charge(mem_gas)?;
+        self.commit_mem(fi, new_size);
+        Ok(offset.as_u64().unwrap() as usize)
+    }
+
     fn imm_u32(&self, pc: u32) -> u32 {
         let o = pc as usize + 1;
         u32::from_be_bytes([
@@ -246,26 +254,21 @@ impl<'a> Machine<'a> {
             Some(op) => *op,
             None => trap_at!(self, TrapKind::InvalidOpcode, pc),
         };
-        let len = match insn_len(op) {
-            Some(len) => len,
+        let info = match opcode::info(op) {
+            Some(info) => info,
             None => trap_at!(self, TrapKind::InvalidOpcode, pc),
         };
-        if pc as usize + len > self.code.len() {
+        if pc as usize + info.len > self.code.len() {
             trap_at!(self, TrapKind::InvalidOpcode, pc);
         }
-
-        // Step 0: defensive stack-height precondition.
-        if let Some(needed) = opcode::min_height(op)
+        // Defensive: verified code never underflows.
+        if let Some((needed, _)) = info.stack
             && self.height() < needed
         {
             trap_at!(self, TrapKind::StackUnderflow, pc);
         }
+        self.charge(info.gas)?;
 
-        // Step 1: base gas.
-        let base = base_gas(op);
-        self.charge(base)?;
-
-        // Steps 2-5.
         match op {
             opcode::STOP => {
                 return Err(Outcome::Success {
@@ -343,12 +346,8 @@ impl<'a> Machine<'a> {
                 if h_after > self.profile.stack_words_per_frame {
                     trap_at!(self, TrapKind::StackOverflow, pc);
                 }
-                // Two total-live-memory conditions belong to step 2: the state
-                // during the call (caller returndata cleared, argument words
-                // moved into the new frame, frame overhead added) and the
-                // caller state after a normal return (status word and return
-                // values pushed, callee frame gone). A terminal callee never
-                // reaches the check in RET, so both are enforced here.
+                // Live memory must fit both during the call and after a normal
+                // return; a terminal callee never reaches RET's check.
                 let fi = self.top();
                 let cap = self.profile.memory_bytes as i128;
                 let caller_rd = self.frames[fi].returndata.len() as i128;
@@ -439,9 +438,7 @@ impl<'a> Machine<'a> {
                 let nested = fi > 0;
                 let nrets = self.funcs[self.frames[fi].func].nrets as u64;
                 let caller = fi.saturating_sub(1);
-                // Step 2: every stack and total-live-memory condition is
-                // decided before any dynamic gas is charged, so a step-2 trap
-                // keeps only the base gas already charged.
+                // Every limit check precedes dynamic gas.
                 let mut expansion = None;
                 let output_len = if size.is_zero() {
                     0
@@ -510,9 +507,7 @@ impl<'a> Machine<'a> {
                 if len.is_zero() {
                     self.set_pc(pc + 1);
                 } else {
-                    // Step 2(c) precedence: the exact 256-bit `src + len`
-                    // source-bounds check comes before any destination size or
-                    // memory-cap decision.
+                    // The exact `src + len` bound precedes destination checks.
                     let fi = self.top();
                     let rd_len = self.frames[fi].returndata.len() as u64;
                     let src_end_word = match exact_add(src, len) {
@@ -536,74 +531,35 @@ impl<'a> Machine<'a> {
                 let reason = self.code[pc as usize + 1];
                 trap_at!(self, TrapKind::User(reason), pc);
             }
-            opcode::ADD => {
-                let a = self.pop();
-                let b = self.pop();
-                self.push(a.wrapping_add(b));
-                self.set_pc(pc + 1);
-            }
-            opcode::SUB => {
-                let a = self.pop();
-                let b = self.pop();
-                self.push(a.wrapping_sub(b));
-                self.set_pc(pc + 1);
-            }
-            opcode::MUL => {
-                let a = self.pop();
-                let b = self.pop();
-                self.push(a.wrapping_mul(b));
-                self.set_pc(pc + 1);
-            }
-            opcode::MULHI => {
-                let a = self.pop();
-                let b = self.pop();
-                self.push(a.mul_hi(b));
-                self.set_pc(pc + 1);
-            }
-            opcode::DIV => {
-                let a = self.pop();
-                let b = self.pop();
-                self.push(if b.is_zero() {
+            opcode::ADD => self.word_op(pc, U256::wrapping_add),
+            opcode::SUB => self.word_op(pc, U256::wrapping_sub),
+            opcode::MUL => self.word_op(pc, U256::wrapping_mul),
+            opcode::MULHI => self.word_op(pc, U256::mul_hi),
+            opcode::DIV => self.word_op(pc, |a, b| {
+                if b.is_zero() {
                     U256::ZERO
                 } else {
                     a.div_rem(b).0
-                });
-                self.set_pc(pc + 1);
-            }
-            opcode::MOD => {
-                let a = self.pop();
-                let b = self.pop();
-                self.push(if b.is_zero() {
+                }
+            }),
+            opcode::MOD => self.word_op(pc, |a, b| {
+                if b.is_zero() {
                     U256::ZERO
                 } else {
                     a.div_rem(b).1
+                }
+            }),
+            opcode::SDIV => self.word_op(pc, U256::sdiv),
+            opcode::SMOD => self.word_op(pc, U256::smod),
+            opcode::ADDMOD | opcode::MULMOD => {
+                let a = self.pop();
+                let b = self.pop();
+                let n = self.pop();
+                self.push(if op == opcode::ADDMOD {
+                    a.addmod(b, n)
+                } else {
+                    a.mulmod(b, n)
                 });
-                self.set_pc(pc + 1);
-            }
-            opcode::SDIV => {
-                let a = self.pop();
-                let b = self.pop();
-                self.push(a.sdiv(b));
-                self.set_pc(pc + 1);
-            }
-            opcode::SMOD => {
-                let a = self.pop();
-                let b = self.pop();
-                self.push(a.smod(b));
-                self.set_pc(pc + 1);
-            }
-            opcode::ADDMOD => {
-                let a = self.pop();
-                let b = self.pop();
-                let n = self.pop();
-                self.push(a.addmod(b, n));
-                self.set_pc(pc + 1);
-            }
-            opcode::MULMOD => {
-                let a = self.pop();
-                let b = self.pop();
-                let n = self.pop();
-                self.push(a.mulmod(b, n));
                 self.set_pc(pc + 1);
             }
             opcode::EXP => {
@@ -621,71 +577,26 @@ impl<'a> Machine<'a> {
             opcode::AND => self.word_op(pc, |a, b| a & b),
             opcode::OR => self.word_op(pc, |a, b| a | b),
             opcode::XOR => self.word_op(pc, |a, b| a ^ b),
-            opcode::ISZERO => {
-                let a = self.pop();
-                self.push(U256::from_u64(a.is_zero() as u64));
-                self.set_pc(pc + 1);
-            }
-            opcode::NOT => {
-                let a = self.pop();
-                self.push(!a);
-                self.set_pc(pc + 1);
-            }
-            opcode::SHL => {
-                let shift = self.pop();
-                let value = self.pop();
-                self.push(match shift.as_u64() {
-                    Some(s) if s < 256 => value.shift_left(s as u32),
-                    _ => U256::ZERO,
-                });
-                self.set_pc(pc + 1);
-            }
-            opcode::SHR => {
-                let shift = self.pop();
-                let value = self.pop();
-                self.push(match shift.as_u64() {
-                    Some(s) if s < 256 => value.shift_right(s as u32),
-                    _ => U256::ZERO,
-                });
-                self.set_pc(pc + 1);
-            }
-            opcode::SAR => {
-                let shift = self.pop();
-                let value = self.pop();
-                self.push(match shift.as_u64() {
-                    Some(s) if s < 256 => value.sar(s as u32),
-                    _ => {
-                        if value.is_neg() {
-                            U256::MAX
-                        } else {
-                            U256::ZERO
-                        }
-                    }
-                });
-                self.set_pc(pc + 1);
-            }
-            opcode::ROL => {
-                let shift = self.pop();
-                let value = self.pop();
-                let r = (shift.0[0] & 0xFF) as u32;
-                self.push(value.rotl(r));
-                self.set_pc(pc + 1);
-            }
-            opcode::ROR => {
-                let shift = self.pop();
-                let value = self.pop();
-                let r = (shift.0[0] & 0xFF) as u32;
-                self.push(value.rotr(r));
-                self.set_pc(pc + 1);
-            }
+            opcode::ISZERO => self.unary_op(pc, |a| U256::from_u64(a.is_zero() as u64)),
+            opcode::NOT => self.unary_op(pc, |a| !a),
+            opcode::SHL => self.word_op(pc, |shift, value| match shift.as_u64() {
+                Some(s) if s < 256 => value.shift_left(s as u32),
+                _ => U256::ZERO,
+            }),
+            opcode::SHR => self.word_op(pc, |shift, value| match shift.as_u64() {
+                Some(s) if s < 256 => value.shift_right(s as u32),
+                _ => U256::ZERO,
+            }),
+            opcode::SAR => self.word_op(pc, |shift, value| match shift.as_u64() {
+                Some(s) if s < 256 => value.sar(s as u32),
+                _ if value.is_neg() => U256::MAX,
+                _ => U256::ZERO,
+            }),
+            opcode::ROL => self.word_op(pc, |shift, value| value.rotl((shift.0[0] & 0xFF) as u32)),
+            opcode::ROR => self.word_op(pc, |shift, value| value.rotr((shift.0[0] & 0xFF) as u32)),
             opcode::MLOAD => {
                 let offset = self.pop();
-                let end = self.end_offset(offset, 32, pc)?;
-                let fi = self.top();
-                let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
-                self.charge(mem_gas)?;
-                self.commit_mem(fi, new_size);
-                let off = offset.as_u64().unwrap() as usize;
+                let off = self.touch(offset, 32, pc)?;
                 let v = self.read_word(off);
                 self.push(v);
                 self.set_pc(pc + 1);
@@ -693,36 +604,22 @@ impl<'a> Machine<'a> {
             opcode::MSTORE => {
                 let offset = self.pop();
                 let value = self.pop();
-                let end = self.end_offset(offset, 32, pc)?;
-                let fi = self.top();
-                let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
-                self.charge(mem_gas)?;
-                self.commit_mem(fi, new_size);
-                let off = offset.as_u64().unwrap() as usize;
+                let off = self.touch(offset, 32, pc)?;
                 self.write_word(off, value);
                 self.set_pc(pc + 1);
             }
             opcode::MSTORE8 => {
                 let offset = self.pop();
                 let value = self.pop();
-                let end = self.end_offset(offset, 1, pc)?;
+                let off = self.touch(offset, 1, pc)?;
                 let fi = self.top();
-                let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
-                self.charge(mem_gas)?;
-                self.commit_mem(fi, new_size);
-                let off = offset.as_u64().unwrap() as usize;
                 self.frames[fi].mem[off] = (value.0[0] & 0xFF) as u8;
                 self.set_pc(pc + 1);
             }
             opcode::MLOAD8 => {
                 let offset = self.pop();
-                let end = self.end_offset(offset, 1, pc)?;
-                let fi = self.top();
-                let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
-                self.charge(mem_gas)?;
-                self.commit_mem(fi, new_size);
-                let off = offset.as_u64().unwrap() as usize;
-                let b = self.frames[fi].mem[off];
+                let off = self.touch(offset, 1, pc)?;
+                let b = self.frames[self.top()].mem[off];
                 self.push(U256::from_u64(b as u64));
                 self.set_pc(pc + 1);
             }
@@ -774,17 +671,21 @@ impl<'a> Machine<'a> {
             && self.code[target as usize] == opcode::JUMPDEST
     }
 
-    fn bool_op<F: Fn(U256, U256) -> bool>(&mut self, pc: u32, f: F) {
-        let a = self.pop();
-        let b = self.pop();
-        self.push(U256::from_u64(f(a, b) as u64));
-        self.set_pc(pc + 1);
+    fn bool_op(&mut self, pc: u32, f: impl Fn(U256, U256) -> bool) {
+        self.word_op(pc, |a, b| U256::from_u64(f(a, b) as u64));
     }
 
-    fn word_op<F: Fn(U256, U256) -> U256>(&mut self, pc: u32, f: F) {
+    /// Pops `a` (top) then `b`, pushes `f(a, b)`.
+    fn word_op(&mut self, pc: u32, f: impl Fn(U256, U256) -> U256) {
         let a = self.pop();
         let b = self.pop();
         self.push(f(a, b));
+        self.set_pc(pc + 1);
+    }
+
+    fn unary_op(&mut self, pc: u32, f: impl Fn(U256) -> U256) {
+        let a = self.pop();
+        self.push(f(a));
         self.set_pc(pc + 1);
     }
 }
@@ -848,8 +749,7 @@ impl VerifiedArtifact {
         Ok(m.run())
     }
 
-    /// Executes after the in-memory admission check (spec §6.5). A refused
-    /// admission never starts execution and is `UNKNOWN`.
+    /// Executes after the host admission check; a refusal never starts.
     pub fn execute_admitted(
         &self,
         entry: usize,
@@ -893,9 +793,7 @@ mod tests {
         }
     }
 
-    /// Verified bytecode cannot violate these, but the runtime must still
-    /// trap defensively if a verifier bug or a malformed machine state
-    /// reaches it (spec §7.6 item 16).
+    /// Verified code cannot reach these traps; the runtime still checks.
     #[test]
     fn defensive_stack_overflow() {
         let big = Profile::researcher(1_000_000);
