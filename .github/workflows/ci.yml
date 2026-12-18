@@ -68,17 +68,28 @@ jobs:
       - run: scripts/check-lower-libs.sh --gas-report target/release/milkybar
 
   lang-libs:
-    name: language libraries against generated conformance vectors
+    name: language libraries against generated and public hash vectors
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      # 496 conformance vectors through the reference interpreter. The runner
-      # raises the per-test budget for headroom; the heaviest current vector is
-      # 7.45M fuel against the 10M default (see scripts/check-lang-libs.sh).
+      # Generated vectors plus the pinned NIST CAVP, XKCP and Keccak KAT suites
+      # through the reference interpreter, and a tampered vector that must fail.
       - run: cargo build --release --locked -p milkybar-cli
-      - run: scripts/check-lang-libs.sh target/release/milkybar
+      - run: scripts/check-lang-libs.sh --public --negative target/release/milkybar
+
+  lang-signatures:
+    name: signature libraries against Wycheproof, BIP-340 and RFC 8032
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Full pinned Wycheproof Ed25519, ECDSA and ECDH suites, BIP-340 and RFC 8032,
+      # plus a tampered RFC 8032 vector that must fail.
+      - run: cargo build --release --locked -p milkybar-cli
+      - run: scripts/check-lang-signatures.py --tier-b --negative
 
   conformance:
     name: conformance vectors and oracles
