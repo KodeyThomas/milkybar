@@ -167,6 +167,40 @@ pub struct SourcePos {
     pub span: Span,
 }
 
+/// A verified `vm-isa-1` artifact with several entries, each with its own
+/// synthetic wrapper and manifest, sharing one function table and one
+/// `bytes` capacity.
+#[derive(Clone, Debug)]
+pub struct LoweredSet {
+    /// The exact artifact bytes that were verified.
+    pub bytes: Vec<u8>,
+    pub artifact: VerifiedArtifact,
+    /// Lowered source functions in table order, then one wrapper per entry.
+    pub functions: Vec<LoweredFunction>,
+    /// `assert` tags of every function, shared by all entries.
+    pub rejection_tags: Vec<RejectTag>,
+    pub source_map: Vec<SourcePos>,
+    /// One manifest per requested entry, in request order; each names its
+    /// wrapper's function index and carries the shared artifact hash.
+    pub entries: Vec<Manifest>,
+}
+
+impl From<LoweredSet> for Lowered {
+    fn from(mut set: LoweredSet) -> Self {
+        let manifest = set.entries.swap_remove(0);
+        Lowered {
+            bytes: set.bytes,
+            artifact: set.artifact,
+            entry: manifest.function_index,
+            source_entry: manifest.source_function,
+            functions: set.functions,
+            rejection_tags: set.rejection_tags,
+            source_map: set.source_map,
+            manifest,
+        }
+    }
+}
+
 /// A verified `vm-isa-1` artifact plus the metadata a harness needs to invoke
 /// it and map its results back to source.
 #[derive(Clone, Debug)]
@@ -250,8 +284,51 @@ pub fn lower_program_with_shape(
     profile: &Profile,
     shape: &EntryShape,
 ) -> Result<Lowered, Vec<LowerError>> {
-    let reachable = validate::reachable_functions(program, entry, shape)?;
-    emit::lower(program, entry, profile, &reachable, shape)
+    lower_entries(program, &[(entry, shape.clone())], profile).map(Lowered::from)
+}
+
+/// Lower several entries into one artifact, as [`lower_program_with_shape`]
+/// does for one. Entries are separate VM functions selected by their
+/// manifest's `function_index`; an entry reachable from another entry, or
+/// listed twice, is rejected.
+pub fn lower_entries(
+    program: &ir::Program,
+    entries: &[(&str, EntryShape)],
+    profile: &Profile,
+) -> Result<LoweredSet, Vec<LowerError>> {
+    let at_start = |kind| LowerError {
+        span: Span::new(0, 0),
+        kind,
+    };
+    let mut reachable = std::collections::BTreeSet::new();
+    let mut errors = Vec::new();
+    for (k, &(entry, ref shape)) in entries.iter().enumerate() {
+        if entries[..k].iter().any(|(e, _)| *e == entry) {
+            errors.push(at_start(LowerErrorKind::DuplicateEntry(entry.to_string())));
+            continue;
+        }
+        match validate::reachable_functions(program, entry, shape) {
+            Ok(graph) => reachable.extend(graph),
+            Err(mut e) => errors.append(&mut e),
+        }
+    }
+    for &(entry, _) in entries {
+        for &(other, ref shape) in entries {
+            let calls = other != entry
+                && validate::reachable_functions(program, other, shape)
+                    .is_ok_and(|graph| graph.iter().any(|&i| program.funcs[i].name == entry));
+            if calls {
+                errors.push(at_start(LowerErrorKind::EntryCalled(entry.to_string())));
+                break;
+            }
+        }
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    let reachable: Vec<usize> = reachable.into_iter().collect();
+    let shapes: Vec<(&str, &EntryShape)> = entries.iter().map(|(e, s)| (*e, s)).collect();
+    emit::lower(program, &shapes, profile, &reachable)
 }
 
 /// The typed argument and result layout lowering assigns to an entry with
