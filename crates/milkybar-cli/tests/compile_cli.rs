@@ -81,7 +81,7 @@ fn rejects_unsupported_constructs_with_a_span() {
 }
 
 #[test]
-fn lowers_every_entry_with_a_manifest() {
+fn lowers_each_role_to_one_artifact_with_a_manifest() {
     let dir = temp_dir("lower");
     let out = run(&[
         "compile",
@@ -92,30 +92,47 @@ fn lowers_every_entry_with_a_manifest() {
         dir.to_str().unwrap(),
     ]);
     assert!(out.status.success(), "{}", text(&out));
+    assert!(
+        text(&out)
+            .contains("role Verifier: state 320 bytes, largest message block 32 bytes, 5 entries")
+    );
     let manifest = std::fs::read_to_string(dir.join("Schnorr.manifest.json")).unwrap();
     for needle in [
-        "\"format\": \"milkybar-proto-manifest-1\"",
+        "\"format\": \"milkybar-proto-manifest-2\"",
         "{ \"var\": \"R\", \"type\": \"Point\", \"offset\": 192, \"len\": 128 }",
-        "\"artifact\": \"Verifier/Verifier_verify.mbvm\"",
-        "{ \"tag\": 1, \"kind\": \"assert\", \"line\": 37, \"message\": null }",
+        "\"artifact\": \"Verifier.mbvm\"",
+        "{ \"name\": \"state\", \"type\": \"[u8; 384]\", \"first_word\": 0, \"words\": 12 }",
+        "{ \"tag\": 4, \"kind\": \"assert\", \"line\": 37, \"message\": null }",
         "\"schedule\": [\"Prover_setup\", \"Verifier_setup\", \"Prover_step_commit_0\"",
     ] {
         assert!(manifest.contains(needle), "missing {needle} in\n{manifest}");
     }
-    // Each artifact runs on its own through `lower exec` and its sidecar.
-    let setup = dir.join("Prover/Prover_setup.mbvm");
+    // Each entry runs on its own through `lower exec --entry` and its sidecar.
+    let prover = dir.join("Prover.mbvm");
     let rand = format!("0x{}", "01".repeat(64));
-    let exec = run(&[
-        "lower",
-        "exec",
-        setup.to_str().unwrap(),
-        "--profile",
-        "default",
-        "--arg",
-        &rand,
-    ]);
-    assert!(exec.status.success(), "{}", text(&exec));
-    assert!(text(&exec).contains("outcome: RETURN"), "{}", text(&exec));
+    let exec = |entry: &[&str]| {
+        let args = [&["lower", "exec", prover.to_str().unwrap()][..], entry];
+        run(&[
+            &args.concat()[..],
+            &["--profile", "default", "--arg", &rand],
+        ]
+        .concat())
+    };
+    let setup = exec(&["--entry", "Prover_setup"]);
+    assert!(setup.status.success(), "{}", text(&setup));
+    assert!(
+        text(&setup).contains("entry: Prover_setup"),
+        "{}",
+        text(&setup)
+    );
+    assert!(text(&setup).contains("outcome: RETURN"), "{}", text(&setup));
+    let missing = exec(&[]);
+    assert_eq!(missing.status.code(), Some(1), "{}", text(&missing));
+    assert!(
+        text(&missing).contains("needs --entry NAME"),
+        "{}",
+        text(&missing)
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

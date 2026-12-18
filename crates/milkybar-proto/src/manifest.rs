@@ -3,18 +3,20 @@
 use std::fmt::{self, Write};
 
 use milkybar_core::span::Span;
+use milkybar_lower::LoweredSet;
 use milkybar_vm::Profile;
 
 use crate::artifact::Artifacts;
 use crate::{AssertKind, Channel, Entry, EntryKind, Generated, Ty};
 
-pub const FORMAT: &str = "milkybar-proto-manifest-1";
+pub const FORMAT: &str = "milkybar-proto-manifest-2";
 
-/// Where `milkybar compile` writes an entry's artifact, relative to the output directory.
-pub fn artifact_path(role: Option<&str>, symbol: &str) -> String {
+/// Where `milkybar compile` writes a role's artifact (`None`: the global `verify`), relative to
+/// the output directory. Role names hold no `.`, so the two never collide.
+pub fn artifact_path(g: &Generated, role: Option<&str>) -> String {
     match role {
-        Some(role) => format!("{role}/{symbol}.mbvm"),
-        None => format!("{symbol}.mbvm"),
+        Some(role) => format!("{role}.mbvm"),
+        None => format!("{}.verify_global.mbvm", g.protocol),
     }
 }
 
@@ -118,28 +120,52 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("len", m.ty.wire_len().into()),
         ])
     };
-    let lowered = |role: Option<&str>, symbol: &str| {
-        let l = a.get(symbol).expect("every entry is lowered");
-        let rejections = l.rejection_tags.iter().filter_map(|t| {
-            let site = g.assert_at(t.span.line_col(&a.source).0)?;
-            let (kind, message) = match site.kind {
-                AssertKind::Protocol => ("assert", None),
-                AssertKind::Decode(m) => ("decode", Some(m)),
-            };
-            Some(J::Obj(vec![
-                ("tag", J::Num(t.tag as usize)),
-                ("kind", kind.into()),
-                ("line", line(site.span).into()),
-                ("message", message.into()),
-            ]))
-        });
+    let artifact = |role: Option<&str>, set: &LoweredSet| {
         vec![
-            ("artifact", J::Str(artifact_path(role, symbol))),
-            ("artifact_sha256", J::Str(hex(&l.artifact.artifact_hash()))),
+            ("artifact", J::Str(artifact_path(g, role))),
+            (
+                "artifact_sha256",
+                J::Str(hex(&set.artifact.artifact_hash())),
+            ),
+        ]
+    };
+    // The entry's VM function, its argument and result layout and the `assert`s in its body.
+    let lowered = |symbol: &str| {
+        let (_, m) = a.get(symbol).expect("every entry is lowered");
+        let args = m.args.iter().map(|arg| {
+            J::Obj(vec![
+                ("name", arg.name.as_str().into()),
+                ("type", J::Str(arg.ty.to_string())),
+                ("first_word", usize::from(arg.first_word).into()),
+                ("words", usize::from(arg.words).into()),
+            ])
+        });
+        let rejections = m
+            .rejection_tags
+            .iter()
+            .filter(|t| t.function == symbol)
+            .filter_map(|t| {
+                let site = g.assert_at(t.span.line_col(&a.source).0)?;
+                let (kind, message) = match site.kind {
+                    AssertKind::Protocol => ("assert", None),
+                    AssertKind::Decode(m) => ("decode", Some(m)),
+                };
+                Some(J::Obj(vec![
+                    ("tag", J::Num(t.tag as usize)),
+                    ("kind", kind.into()),
+                    ("line", line(site.span).into()),
+                    ("message", message.into()),
+                ]))
+            });
+        vec![
+            ("function_index", m.function_index.into()),
+            ("nargs", usize::from(m.nargs).into()),
+            ("args", J::Arr(args.collect())),
+            ("result", J::Str(m.result.ty.to_string())),
             ("rejections", J::Arr(rejections.collect())),
         ]
     };
-    let entry = |role: &str, e: &Entry| {
+    let entry = |e: &Entry| {
         let (kind, step, index) = match &e.kind {
             EntryKind::Setup(n) => ("setup", None, *n),
             EntryKind::Step { step, index } => ("step", Some(step.as_str()), *index),
@@ -158,10 +184,10 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("rand_len", (64 * e.draws.len()).into()),
             ("draws", J::Arr(e.draws.iter().map(|&d| d.into()).collect())),
         ];
-        fields.extend(lowered(Some(role), &e.symbol));
+        fields.extend(lowered(&e.symbol));
         J::Obj(fields)
     };
-    let roles = g.roles.iter().map(|r| {
+    let roles = g.roles.iter().zip(&a.roles).map(|(r, set)| {
         let state = r.state.iter().map(|v| {
             J::Obj(vec![
                 ("var", v.name.as_str().into()),
@@ -170,15 +196,14 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
                 ("len", v.ty.state_len().into()),
             ])
         });
-        J::Obj(vec![
+        let mut fields = vec![
             ("name", r.name.as_str().into()),
             ("state_len", r.state_len.into()),
             ("state", J::Arr(state.collect())),
-            (
-                "entries",
-                J::Arr(r.entries.iter().map(|e| entry(&r.name, e)).collect()),
-            ),
-        ])
+        ];
+        fields.extend(set.iter().flat_map(|set| artifact(Some(&r.name), set)));
+        fields.push(("entries", J::Arr(r.entries.iter().map(entry).collect())));
+        J::Obj(fields)
     });
     let messages = g.messages.iter().map(|m| {
         let (channel, step, reveal, wire) = match &m.channel {
@@ -211,15 +236,20 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
         .schedule
         .iter()
         .map(|c| J::from(g.roles[c.role].entries[c.entry].symbol.as_str()));
-    let global = g.global_verify.as_ref().map(|v| {
-        let roles = v.roles.iter().map(|&r| J::from(g.roles[r].name.as_str()));
-        let mut fields = vec![
-            ("symbol", v.symbol.as_str().into()),
-            ("roles", J::Arr(roles.collect())),
-        ];
-        fields.extend(lowered(None, &v.symbol));
-        J::Obj(fields)
-    });
+    let global = g
+        .global_verify
+        .as_ref()
+        .zip(a.global_verify.as_ref())
+        .map(|(v, set)| {
+            let roles = v.roles.iter().map(|&r| J::from(g.roles[r].name.as_str()));
+            let mut fields = vec![
+                ("symbol", v.symbol.as_str().into()),
+                ("roles", J::Arr(roles.collect())),
+            ];
+            fields.extend(artifact(None, set));
+            fields.extend(lowered(&v.symbol));
+            J::Obj(fields)
+        });
     let json = J::Obj(vec![
         ("format", FORMAT.into()),
         ("protocol", g.protocol.as_str().into()),

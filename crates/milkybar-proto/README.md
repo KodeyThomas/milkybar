@@ -153,33 +153,48 @@ checked to trap on both executors and to fail the runtime.
 
 ## Artifacts and manifest
 
-`artifact::lower(&Generated, &Profile)` lowers each entry (and `verify_global`)
-to its own verified `vm-isa-1` artifact with `milkybar-lower`; the lowering
-selects one entry per artifact, so a role is a set of artifacts that share its
-state layout. The `bytes` capacity is `Generated::bytes_capacity`, the longest
-hash input (`"milkybar-v1"`, counter, tag and 37 bytes per item) in words,
-because hashes concatenate computed values. `artifact::Vm` runs them as an
-`Executor` and records the gas of every call; a `REVERT` tag resolves to the
-generated `assert`, hence to the protocol span.
+`artifact::lower(&Generated, &Profile)` lowers each role to one verified
+`vm-isa-1` artifact holding all its entries (setup, step, verify) with
+`milkybar-lower`'s `lower_entries`, and `verify_global` to its own; the VM
+selects an entry by its wrapper's function index, so there is no dispatcher.
+The `bytes` capacity floor is `Generated::bytes_capacity`, the longest hash
+input (`"milkybar-v1"`, counter, tag and 37 bytes per item) in words, because
+hashes concatenate computed values. `artifact::Vm` runs them as an `Executor`
+and records the gas of every call; a `REVERT` tag resolves to the generated
+`assert`, hence to the protocol span.
 
 `milkybar compile <file> --profile <default|researcher> [--gas N] --out DIR`
-writes `DIR/<Protocol>.mb`, one `DIR/<Role>/<entry>.mbvm` per entry with the
-`milkybar lower exec` sidecar `<entry>.mbvm.manifest.json` (so each entry also
-runs on its own), `DIR/verify_global.mbvm` when there is a global block, and
-the protocol manifest `DIR/<Protocol>.manifest.json`
-(`milkybar-proto-manifest-1`):
+writes `DIR/<Protocol>.mb`, one `DIR/<Role>.mbvm` per role,
+`DIR/<Protocol>.verify_global.mbvm` when there is a global block (role names
+hold no `.`, so the paths never collide), one `milkybar lower exec` sidecar
+per entry, `<artifact>.<entry>.manifest.json` (so each entry also runs on its
+own: `milkybar lower exec DIR/Prover.mbvm --entry Prover_setup ...`), and the
+protocol manifest `DIR/<Protocol>.manifest.json`
+(`milkybar-proto-manifest-2`):
 
 - `isa`, `gas_schedule`, `profile`, `bytes_capacity_words`;
-- `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`) and
+- `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`),
+  `artifact`, `artifact_sha256` (absent for a role without entries) and
   `entries`: `symbol`, `kind` (`setup`, `step`, `verify`), `step`, `index`,
   `takes_state`, `inbox`/`outbox` with their lengths (`message`, `var`,
   `type`, `offset`, `len`; the outbox follows the state in the result),
-  `rand_len`, `draws`, `artifact`, `artifact_sha256`, and `rejections`
-  (`tag`, `kind` `assert` or `decode`, protocol `line`, `message`);
+  `rand_len`, `draws`, the VM `function_index`, `nargs`, `args` (`name`,
+  `type`, `first_word`, `words`), `result` (its type), and `rejections`, the
+  `assert`s of that entry (`tag`, `kind` `assert` or `decode`, protocol
+  `line`, `message`); tags are unique within the artifact;
 - `messages` (`from`, `to`, `var`, `type`, `len`, `channel` `wire` or
   `knows`, `step`, `reveal`, `wire` index in the runtime's order), `draws`
   (`role`, `var`, `step`, `type`), `schedule` (entry symbols) and
-  `global_verify`.
+  `global_verify` (`symbol`, `roles`, its artifact and entry fields).
+
+The 97 examples lower to 199 artifacts (8.5 MB) instead of the 584 (11.0 MB)
+of one artifact per entry, since a role's entries share the library functions
+they call. Entries of one artifact also share the `bytes` capacity `K`, the
+largest any of them needs, and a `bytes` slot reserves `1 + K` words: an
+entry whose own `K` is smaller pays slightly more gas: 137 of the 584 entries
+of the honest sessions, at most +0.55% (`Alice_verify` of
+`examples/corpus/reflection_role_bound_fix_ok.mb`), +0.0016% in total. The
+other entries, Schnorr's among them, cost exactly as before.
 
 Sizes and cost over the 97 examples (vm-isa-1, mb-vm-gas-v1, no precompiles,
 default profile): the largest state is 1,378 bytes (`examples/fn_macro.mb`,

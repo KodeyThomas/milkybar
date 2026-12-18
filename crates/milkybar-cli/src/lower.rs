@@ -14,13 +14,13 @@ use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 pub fn usage() -> &'static str {
-    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --secret-arg NAME... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
+    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --secret-arg NAME... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
 }
 
 pub(crate) struct Parsed {
     action: String,
     pub(crate) path: String,
-    entry: Option<String>,
+    pub(crate) entry: Option<String>,
     profile: Option<String>,
     gas: Option<u64>,
     mem: Option<u64>,
@@ -239,12 +239,9 @@ fn validate_action(parsed: &Parsed) {
             }
         }
         "exec" => {
-            if parsed.entry.is_some()
-                || !parsed.bytes_args.is_empty()
-                || parsed.bytes_result.is_some()
-            {
+            if !parsed.bytes_args.is_empty() || parsed.bytes_result.is_some() {
                 fail_usage(
-                    "`--entry`, `--bytes-arg` and `--bytes-result` do not apply to `lower exec`; the manifest fixes them",
+                    "`--bytes-arg` and `--bytes-result` do not apply to `lower exec`; the manifest fixes them",
                 );
             }
             if parsed.out.is_some() {
@@ -548,8 +545,15 @@ fn lower_compile(
         eprintln!("error: failed to write artifact {out}: {err}");
         process::exit(1);
     }
-    let manifest_path = crate::exec::sidecar_path(out);
-    let manifest = crate::exec::sidecar_json(&lowered, source, &parsed.path);
+    let manifest_path = crate::exec::sidecar_path(out, None);
+    let manifest = crate::exec::sidecar_json(
+        &lowered.artifact,
+        &lowered.functions,
+        &lowered.source_map,
+        &lowered.manifest,
+        source,
+        &parsed.path,
+    );
     if let Err(err) = fs::write(&manifest_path, manifest) {
         eprintln!("error: failed to write manifest {manifest_path}: {err}");
         process::exit(1);
