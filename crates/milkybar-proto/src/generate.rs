@@ -119,7 +119,7 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
 }
 
 /// Each declared generator as code: the first is the basepoint `B`, every further one a constant
-/// computed once by the reference interpreter from `mb_generator` (the runtime's construction).
+/// computed once by the reference interpreter from `mbg_generator` (the runtime's construction).
 fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, String)> {
     let mut names = HashMap::new();
     let mut src = String::new();
@@ -138,7 +138,7 @@ fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, Strin
         if i > 0 {
             let _ = writeln!(
                 src,
-                "fn mbp_gen_{i}() -> EPoint {{ return mb_generator({i}u64, b\"Ristretto255\", {}); }}",
+                "fn mbp_gen_{i}() -> EPoint {{ return mbg_generator({i}u64, b\"Ristretto255\", {}); }}",
                 bytes_literal(&g.generator.name)
             );
         }
@@ -171,7 +171,7 @@ fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, Strin
             .collect();
         let _ = writeln!(
             consts,
-            "// `group {} = Ristretto255`: mb_generator({i}, \"Ristretto255\", \"{}\").\nconst MBP_GEN_{i}: EPoint = EPoint {{ x: {}, y: {}, z: {}, t: {} }};",
+            "// `group {} = Ristretto255`: mbg_generator({i}, \"Ristretto255\", \"{}\").\nconst MBP_GEN_{i}: EPoint = EPoint {{ x: {}, y: {}, z: {}, t: {} }};",
             g.generator.name, g.generator.name, c[0], c[1], c[2], c[3]
         );
     }
@@ -664,7 +664,7 @@ impl<'p> Gen<'p> {
                 for a in rest {
                     items.push(match self.expr(scope, a)? {
                         (c, Ty::Scalar) => format!("mb_item_scalar({c})"),
-                        (c, Ty::Point) => format!("mb_item_point({c})"),
+                        (c, Ty::Point) => format!("mbg_item_point({c})"),
                         (c, Ty::Bytes) => format!("mb_item_bytes(mb_bytes32({c}))"),
                         (_, Ty::Bool) => {
                             return reject(

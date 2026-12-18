@@ -15,13 +15,17 @@ use milkybar_core::span::Span;
 pub use generate::generate;
 
 /// The `lib/lang` bundle the generated code is appended to, in include order.
-pub const LIBRARIES: [(&str, &str); 5] = [
+pub const LIBRARIES: [(&str, &str); 6] = [
     ("ed25519.mb", include_str!("../../../lib/lang/ed25519.mb")),
     ("sha256.mb", include_str!("../../../lib/lang/sha256.mb")),
     ("sha512.mb", include_str!("../../../lib/lang/sha512.mb")),
     (
         "ristretto255.mb",
         include_str!("../../../lib/lang/ristretto255.mb"),
+    ),
+    (
+        "mb_ristretto255.mb",
+        include_str!("../../../lib/lang/mb_ristretto255.mb"),
     ),
     (
         "mb_protocol.mb",

@@ -29,8 +29,10 @@ SUITES = {
     "ed25519_arith": ("ed25519_arith.vec", "ed25519.mb", 109, "ed"),
     "ristretto255": ("ristretto255.vec", RISTRETTO_LIBS, 800, "rist"),
     "rfc9496": ("../upstream/rfc9496/ristretto255.json", RISTRETTO_LIBS, 77, "rist"),
-    "mb_protocol": ("mb_protocol.vec", ("ed25519.mb", "sha256.mb", "sha512.mb", "ristretto255.mb", "mb_protocol.mb"),
-                    1000, "mb"),
+    "mb_protocol": ("mb_protocol.vec", ("ed25519.mb", "sha256.mb", "sha512.mb", "ristretto255.mb",
+                                        "mb_ristretto255.mb", "mb_protocol.mb"), 1000, "mb"),
+    "mb_protocol_secp256k1": ("mb_protocol_secp256k1.vec", ("secp256k1.mb", "sha256.mb", "mb_secp256k1.mb",
+                                                            "mb_protocol.mb"), 1200, "mbsecp"),
 }
 
 # Public pinned suites: name -> (path relative to conformance/vectors/,
@@ -342,36 +344,65 @@ def gen_rist(cols, where, tamper):
     return body + ["assert(eq32(rist_encode(%s), %s));" % (expr, bytes_lit(expected, "    "))]
 
 
-def gen_mb(cols, where, tamper):
-    """mb_protocol.vec lines: hash | hash_scalar | generator | scalar_wide | scalar_decode."""
+def gen_mb(cols, where, tamper, secp=False):
+    """mb_protocol.vec and mb_protocol_secp256k1.vec lines: hash | hash_scalar | generator |
+    scalar_wide | scalar_decode, and point_decode for secp256k1. Scalars are little-endian for
+    Ristretto255 and big-endian for secp256k1."""
     op, args, want = cols[0], cols[1:-1], cols[-1]
     if tamper and want == "ERR":
         raise GenError("%s: --tamper needs a non-ERR vector" % where)
-    scalar = u256_lit(int.from_bytes(hex32(want, where), "little") ^ int(tamper)) if want != "ERR" else None
-    digest = bytes_lit(flip(hex32(want, where)) if tamper else hex32(want, where), "    ") if want != "ERR" else None
+    order = "big" if secp else "little"
+    plen = 33 if secp else 32
+
+    def scalar_lit(token):
+        return u256_lit(int.from_bytes(hex32(token, where), order))
+
+    def point(token):
+        b = hex_bytes(token, where)
+        if len(b) != plen:
+            raise GenError("%s: expected a %d-byte point" % (where, plen))
+        return b
+
+    scalar_ops = ("hash_scalar", "scalar_wide", "scalar_decode")
+    scalar = u256_lit(int.from_bytes(hex32(want, where), order) ^ int(tamper)) if want != "ERR" and op in scalar_ops else None
+    digest = bytes_lit(flip(hex32(want, where)) if tamper else hex32(want, where), "    ") if op == "hash" else None
     if op in ("hash", "hash_scalar") and len(args) == 2:
         body, items = [], []
         for k, item in enumerate([] if args[1] == "-" else args[1].split(",")):
             kind, _, value = item.partition(":")
             if kind == "p":
-                body += ["let p%d = rist_decode(%s);" % (k, bytes_lit(hex32(value, where), "    ")), "assert(p%d.ok);" % k]
-                items.append("mb_item_point(p%d.p)" % k)
+                body += ["let p%d = mbg_decode(%s);" % (k, bytes_lit(point(value), "    ")), "assert(p%d.ok);" % k]
+                items.append("mbg_item_point(p%d.p)" % k)
             elif kind in ("s", "b"):
-                items.append("mb_item_scalar(%s)" % le_lit(value, where) if kind == "s"
+                items.append("mb_item_scalar(%s)" % scalar_lit(value) if kind == "s"
                              else "mb_item_bytes(%s)" % bytes_lit(hex_bytes(value, where), "    "))
             else:
                 raise GenError("%s: bad payload item %r" % (where, item))
         call = "mb_%s(%s, %s)" % ("hash_bytes" if op == "hash" else op,
                                   bytes_lit(hex_bytes(args[0], where, allow_dash=True), "    "), " + ".join(items) or 'b""')
-        return body + (["assert(eq32(%s, %s));" % (call, digest)] if op == "hash" else ["assert(%s == %s);" % (call, scalar)])
+        return body + (["assert(mb_bytes32(%s) == %s);" % (call, digest)] if op == "hash" else ["assert(%s == %s);" % (call, scalar)])
     if op == "generator" and len(args) == 3 and args[0].isdigit():
-        call = "mb_generator(%su64, %s, %s)" % (args[0], bytes_lit(hex_bytes(args[1], where)), bytes_lit(hex_bytes(args[2], where)))
-        return ["assert(eq32(rist_encode(%s), %s));" % (call, digest)]
+        call = "mbg_generator(%su64, %s, %s)" % (args[0], bytes_lit(hex_bytes(args[1], where)), bytes_lit(hex_bytes(args[2], where)))
+        expected = point(want)
+        if tamper:
+            expected = flip(expected)
+        return ["assert(mbg_point_bytes(%s) == %s);" % (call, bytes_lit(expected, "    "))]
     if op == "scalar_wide" and len(args) == 1:
-        return ["assert(mb_scalar_from_wide(%s) == %s);" % (arr64_lit(args[0], where), scalar)]
+        b = hex_bytes(args[0], where)
+        if len(b) != (48 if secp else 64):
+            raise GenError("%s: bad wide input length %d" % (where, len(b)))
+        return ["assert(mb_scalar_from_wide(%s) == %s);" % (arr64_lit((b + bytes(64 - len(b))).hex(), where), scalar)]
     if op == "scalar_decode" and len(args) == 1:
         body = ["let r = mb_scalar_decode(%s);" % bytes_lit(hex32(args[0], where))]
         return body + (["assert(!r.ok);"] if want == "ERR" else ["assert(r.ok);", "assert(r.v == %s);" % scalar])
+    if secp and op == "point_decode" and len(args) == 1:
+        body = ["let d = mbg_decode(%s);" % bytes_lit(hex_bytes(args[0], where, allow_dash=True))]
+        if want == "ERR":
+            return body + ["assert(!d.ok);"]
+        expected = hex_bytes(want, where)
+        if tamper:
+            expected = flip(expected)
+        return body + ["assert(d.ok);", "assert(enc_eq(encode(d.p, false), %s));" % bytes_lit(expected, "    ")]
     raise GenError("%s: bad mb_protocol line %r" % (where, op))
 
 
@@ -1279,8 +1310,8 @@ def build_suite(name, tamper_index):
             body = gen_hash(cols, where, tamper)
         elif tag == "rist":
             body = gen_rist(cols, where, tamper)
-        elif tag == "mb":
-            body = gen_mb(cols, where, tamper)
+        elif tag in ("mb", "mbsecp"):
+            body = gen_mb(cols, where, tamper, secp=tag == "mbsecp")
         else:
             body = gen_arith(curve, cols, where, tamper)
         desc = " ".join(cols[:2]) if cols[0] in ("field", "scalar") else cols[0]
