@@ -1,0 +1,15 @@
+[package]
+name = "milkybar-record"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "milkybar-record"
+path = "src/main.rs"
+
+[dependencies]
+milkybar-cert = { path = "../milkybar-cert" }
+milkybar-core = { path = "../milkybar-core" }
+rand_core = "0.6.4"
+sha2 = "0.10.9"

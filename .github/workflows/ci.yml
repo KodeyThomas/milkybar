@@ -26,11 +26,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
-      # Advisory: `cargo fmt --all` would rewrite ~1300 lines across
-      # crates/milkybar-core today. Drop continue-on-error in the pull request
-      # that reformats the tree.
+      # Blocking: the tree is rustfmt-clean, so any formatting drift fails.
       - run: cargo fmt --all -- --check
-        continue-on-error: true
 
   clippy:
     name: clippy
@@ -41,10 +38,8 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      # Advisory: 28 warnings in milkybar-core today (17 collapsible `if`s).
-      # Drop continue-on-error once they are cleared.
+      # Blocking: `-D warnings` turns every lint into a review-blocking failure.
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-        continue-on-error: true
 
   test:
     name: build, test, examples
@@ -55,6 +50,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo build --workspace --all-targets --release --locked
       - run: cargo test --workspace --release --locked
+      - name: Checker dependency guard
+        run: |
+          if cargo tree -p milkybar-cert --locked | grep -E 'milkybar-(core|lang|vm|lower|record)'; then
+            echo "milkybar-cert must not depend on engine or recorder crates" >&2
+            exit 1
+          fi
+      - name: Offline model-check certificate
+        run: cargo run --release --locked -p milkybar-cert -- check certs/paired_echo.cert.json --root . --expect-digest "$(cat certs/paired_echo.cert.json.sha256)"
       - run: shellcheck scripts/*.sh
       - run: scripts/check-examples.sh
       - run: scripts/check-lang-examples.sh

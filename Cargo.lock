@@ -107,6 +107,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
 
 [[package]]
+name = "milkybar-cert"
+version = "0.1.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
 name = "milkybar-cli"
 version = "0.1.0"
 dependencies = [
@@ -142,6 +149,16 @@ version = "0.1.0"
 dependencies = [
  "milkybar-lang",
  "milkybar-vm",
+]
+
+[[package]]
+name = "milkybar-record"
+version = "0.1.0"
+dependencies = [
+ "milkybar-cert",
+ "milkybar-core",
+ "rand_core",
+ "sha2",
 ]
 
 [[package]]

@@ -361,19 +361,23 @@ what the protocol actually guarantees.
 
 ## Agreement hash-tag and inverse coverage gate (KOD-37)
 
-An unresolved agreement goal whose tuple holds a `hash`, `hash_scalar`, or `inv`
-value that the per-slot delivery menu cannot cover now reports `UNKNOWN` instead
-of `HOLDS`. The predicate
+An unresolved agreement goal whose tuple holds or contains a `hash`,
+`hash_scalar`, or `inv` call (including nested inside arithmetic expressions)
+that the per-slot delivery menu cannot cover now reports `UNKNOWN` instead of
+`HOLDS`. The predicate
 reads the protocol's own steps and the goal tuple; it adds no attacker option, no
 search and no trace generation. Four shapes are named:
 
-- a wire-delivered tuple hash whose inputs are computable from the wire
-  (`commit_reveal.mb` — the attacker chooses the opening values and replaces the
-  commitment with `H(u,v)`; the menu cannot synthesise the hash);
-- a wire-delivered tuple `inv` whose input is computable from the wire
-  (`ProverInvHidesForgery` in `attack_deriv_tests.rs` — the attacker sees `c` and
-  synthesises `inv(c + 1)` and the matching linear response; no corpus row has
-  this shape and the menu cannot synthesise the inverse);
+- a wire-delivered tuple hash whose binding expression is computable from the
+  wire, directly or nested in arithmetic (`commit_reveal.mb` — the attacker
+  chooses the opening values and replaces the commitment with `H(u,v)`; the menu
+  cannot synthesise the hash; `NestedHashArithmetic` in `attack_deriv_tests.rs`
+  pins the nested arithmetic shape);
+- a wire-delivered tuple `inv` whose binding expression is computable from the
+  wire, directly or nested in arithmetic (`ProverInvHidesForgery` and
+  `NestedInvHidesForgery` in `attack_deriv_tests.rs` — the attacker sees `c` and
+  synthesises `inv(c + 1)` or `2 * inv(c + 1)` and the matching linear response;
+  no corpus row has this shape and the menu cannot synthesise the inverse);
 - two wire tags from distinct roles under the same hash label with no
   distinguishing payload literal or role qualifier (`reflection_tag_confirmation.mb`
   — the menu cannot copy Bob's `tB` from the Bob->Alice wire onto the Alice->Bob

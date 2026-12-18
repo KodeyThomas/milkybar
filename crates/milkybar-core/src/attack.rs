@@ -4480,14 +4480,19 @@ fn is_inv_call(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Call { callee, .. } if callee.name == "inv")
 }
 
-/// Follow identifier aliases in `role` to the first call `is_target` accepts.
+/// Follow identifier aliases in `role` and arithmetic structure to the first
+/// call `is_target` accepts. The flag says whether the call was reached through
+/// arithmetic or a non-alias call rather than directly through aliases.
 fn resolve_call<'a>(
     proto: &'a Protocol,
     role: &str,
     expr: &'a Expr,
     visited: &mut BTreeSet<String>,
     is_target: fn(&Expr) -> bool,
-) -> Option<&'a Expr> {
+) -> Option<(&'a Expr, bool)> {
+    if is_target(expr) {
+        return Some((expr, false));
+    }
     match &expr.kind {
         ExprKind::Ident(name) => {
             if !visited.insert(name.clone()) {
@@ -4503,7 +4508,17 @@ fn resolve_call<'a>(
             let b = role_binding(proto, &r.name, &var.name)?;
             resolve_call(proto, &r.name, &b.value, visited, is_target)
         }
-        _ => is_target(expr).then_some(expr),
+        ExprKind::Unary { expr, .. } => {
+            resolve_call(proto, role, expr, visited, is_target).map(|(found, _)| (found, true))
+        }
+        ExprKind::Binary { left, right, .. } => resolve_call(proto, role, left, visited, is_target)
+            .or_else(|| resolve_call(proto, role, right, visited, is_target))
+            .map(|(found, _)| (found, true)),
+        ExprKind::Call { args, .. } => args
+            .iter()
+            .find_map(|a| resolve_call(proto, role, a, visited, is_target))
+            .map(|(found, _)| (found, true)),
+        _ => None,
     }
 }
 
@@ -4513,7 +4528,7 @@ fn resolve_hash_tag<'a>(
     role: &str,
     expr: &'a Expr,
     visited: &mut BTreeSet<String>,
-) -> Option<&'a Expr> {
+) -> Option<(&'a Expr, bool)> {
     resolve_call(proto, role, expr, visited, is_hash_tag_call)
 }
 
@@ -4523,7 +4538,7 @@ fn resolve_inv_call<'a>(
     role: &str,
     expr: &'a Expr,
     visited: &mut BTreeSet<String>,
-) -> Option<&'a Expr> {
+) -> Option<(&'a Expr, bool)> {
     resolve_call(proto, role, expr, visited, is_inv_call)
 }
 
@@ -4730,10 +4745,12 @@ fn expand_binding_refs(proto: &Protocol, role: &str, names: &mut BTreeSet<String
 ///
 /// * a tuple variable is a plain copy of a received wire value, so the attacker
 ///   would have to move that value onto a different wire;
-/// * a wire-delivered tuple hash is computable from wire values, so the menu
-///   cannot synthesise an attacker-chosen hash on that wire;
-/// * a wire-delivered tuple inverse is computable from wire values, so the menu
-///   cannot synthesise an attacker-chosen inverse on that wire;
+/// * a wire-delivered tuple hash whose binding expression is computable from wire
+///   values (directly or nested in arithmetic), so the menu cannot synthesise an
+///   attacker-chosen hash on that wire;
+/// * a wire-delivered tuple inverse whose binding expression is computable from
+///   wire values (directly or nested in arithmetic), so the menu cannot
+///   synthesise an attacker-chosen inverse on that wire;
 /// * two wire tags from distinct roles share a hash label and a payload with no
 ///   distinguishing literal or role qualifier, so the menu cannot copy a tag
 ///   from one role's wire onto another (reflection);
@@ -4787,17 +4804,26 @@ fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
             continue;
         }
         let mut visited = BTreeSet::new();
-        let Some(hash) = resolve_hash_tag(proto, owner, &b.value, &mut visited) else {
+        let Some((hash, nested)) = resolve_hash_tag(proto, owner, &b.value, &mut visited) else {
             continue;
         };
         let Some((label, _)) = hash_call_parts(hash) else {
             continue;
         };
-        if expr_attacker_computable(proto, owner, hash, &wire_sent, &mut visiting) {
-            return Some(format!(
-                "`{}` is a wire-delivered `{label}` hash over values computable from the wire; synthesising an attacker-chosen hash on that wire is not part of the modelled menu",
-                b.name.name
-            ));
+        if expr_attacker_computable(proto, owner, hash, &wire_sent, &mut visiting)
+            && expr_attacker_computable(proto, owner, &b.value, &wire_sent, &mut visiting)
+        {
+            return Some(if nested {
+                format!(
+                    "`{}` is a wire-delivered expression containing a `{label}` hash over values computable from the wire; synthesising an attacker-chosen hash on that wire is not part of the modelled menu",
+                    b.name.name
+                )
+            } else {
+                format!(
+                    "`{}` is a wire-delivered `{label}` hash over values computable from the wire; synthesising an attacker-chosen hash on that wire is not part of the modelled menu",
+                    b.name.name
+                )
+            });
         }
     }
     for (owner, b) in &bindings {
@@ -4805,20 +4831,23 @@ fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
             continue;
         }
         let mut visited = BTreeSet::new();
-        let Some(inv) = resolve_inv_call(proto, owner, &b.value, &mut visited) else {
+        let Some((inv, nested)) = resolve_inv_call(proto, owner, &b.value, &mut visited) else {
             continue;
         };
-        let ExprKind::Call { args, .. } = &inv.kind else {
-            continue;
-        };
-        if args
-            .iter()
-            .all(|a| expr_attacker_computable(proto, owner, a, &wire_sent, &mut visiting))
+        if expr_attacker_computable(proto, owner, inv, &wire_sent, &mut visiting)
+            && expr_attacker_computable(proto, owner, &b.value, &wire_sent, &mut visiting)
         {
-            return Some(format!(
-                "`{}` is a wire-delivered `inv` over values computable from the wire; synthesising an attacker-chosen inverse on that wire is not part of the modelled menu",
-                b.name.name
-            ));
+            return Some(if nested {
+                format!(
+                    "`{}` is a wire-delivered expression containing `inv` over values computable from the wire; synthesising an attacker-chosen inverse on that wire is not part of the modelled menu",
+                    b.name.name
+                )
+            } else {
+                format!(
+                    "`{}` is a wire-delivered `inv` over values computable from the wire; synthesising an attacker-chosen inverse on that wire is not part of the modelled menu",
+                    b.name.name
+                )
+            });
         }
     }
     let mut tags_by_label: BTreeMap<&str, Vec<(&str, &str, &Expr)>> = BTreeMap::new();
@@ -4827,7 +4856,7 @@ fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
             continue;
         }
         let mut visited = BTreeSet::new();
-        let Some(hash) = resolve_hash_tag(proto, owner, &b.value, &mut visited) else {
+        let Some((hash, _)) = resolve_hash_tag(proto, owner, &b.value, &mut visited) else {
             continue;
         };
         if let Some((label, _)) = hash_call_parts(hash) {
