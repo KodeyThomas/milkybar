@@ -17,16 +17,11 @@ pub fn repo_root() -> PathBuf {
         .expect("repo root")
 }
 
-/// Repository-relative directory holding the pinned inputs of the committed
-/// golden certificate: the `Cargo.lock` snapshot from the certificate's
-/// `engine.source_commit` plus copies of every other file the certificate
-/// references. Golden tests check against this root, not the live repository,
-/// so dependency changes in this workspace do not invalidate the golden record.
+/// Pinned inputs of the golden certificate: `Cargo.lock` from its `engine.source_commit` plus copies of
+/// every referenced file.
 pub const GOLDEN_INPUTS: &str = "certs/paired_echo.inputs";
 
-/// Files under [`GOLDEN_INPUTS`] that the certificate references, other than
-/// the pinned `Cargo.lock`. These must stay byte-identical to the live
-/// repository copies.
+/// Files under [`GOLDEN_INPUTS`], other than `Cargo.lock`, that must match the live repository.
 pub const GOLDEN_LIVE_INPUTS: [&str; 4] = [
     "examples/checks/paired_echo.mb",
     "models/legacy-v1.json",
