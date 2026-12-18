@@ -1,10 +1,5 @@
-//! `milkybar lower <compile|run|run-tests>`: produce and execute `vm-isa-1`
-//! artifacts through `milkybar-lower` and the reference VM.
-//!
-//! Every invocation requires an explicit `--profile` and prints the full
-//! profile record it used. The output reports execution outcomes only
-//! (`RETURN`, a `REVERT` rejection, or `UNKNOWN` for a trap or exhaustion); it
-//! never emits a protocol verdict.
+//! `milkybar lower <compile|run|run-tests>`: lower to `vm-isa-1` and run on the reference VM.
+//! Requires an explicit `--profile`; reports execution outcomes only, never a protocol verdict.
 
 use std::fs;
 use std::process;
@@ -311,12 +306,8 @@ fn parse_int(raw: &str, what: &str) -> Result<U256, String> {
 }
 
 fn hex_of(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(2 + bytes.len() * 2);
-    out.push_str("0x");
-    for byte in bytes {
-        out.push_str(&format!("{byte:02x}"));
-    }
-    out
+    let digits: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    format!("0x{digits}")
 }
 
 fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
@@ -416,7 +407,7 @@ fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
     })
 }
 
-fn compile_source(path: &str, source: &str) -> milkybar_lang::ir::Program {
+pub(crate) fn compile_source(path: &str, source: &str) -> milkybar_lang::ir::Program {
     match milkybar_lang::compile(source) {
         Ok(program) => program,
         Err(diags) => {
@@ -434,13 +425,7 @@ pub fn lower_main(args: &[String]) {
     validate_action(&parsed);
     let profile = build_profile(&parsed);
 
-    let source = match fs::read_to_string(&parsed.path) {
-        Ok(source) => source,
-        Err(err) => {
-            eprintln!("error: failed to read {}: {err}", parsed.path);
-            process::exit(1);
-        }
-    };
+    let source = crate::read_source(&parsed.path);
     let program = compile_source(&parsed.path, &source);
 
     match parsed.action.as_str() {
@@ -501,18 +486,13 @@ fn lower_compile(
 }
 
 fn summary_header(lowered: &Lowered, entry: &str, profile: &Profile) -> String {
-    let hash = lowered
-        .artifact
-        .artifact_hash()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect::<String>();
     format!(
-        "profile: {}\nentry: {entry} (nargs {}, source function {})\nartifact: {} bytes sha256={hash}",
+        "profile: {}\nentry: {entry} (nargs {}, source function {})\nartifact: {} bytes sha256={}",
         profile.record(),
         lowered.manifest.nargs,
         lowered.source_entry,
-        lowered.bytes.len()
+        lowered.bytes.len(),
+        &hex_of(&lowered.artifact.artifact_hash())[2..]
     )
 }
 
