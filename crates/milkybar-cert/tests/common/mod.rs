@@ -114,6 +114,16 @@ impl TempRoot {
         ] {
             fs::copy(repo.join(rel), path.join(rel)).unwrap();
         }
+        let lock_rel = get(
+            &cert_value(),
+            &["inputs", "toolchain", "cargo_lock", "path"],
+        )
+        .as_str()
+        .unwrap()
+        .to_string();
+        let snapshot = path.join(&lock_rel);
+        fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+        fs::copy(repo.join(&lock_rel), snapshot).unwrap();
         Self { path }
     }
 

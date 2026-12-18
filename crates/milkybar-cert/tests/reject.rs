@@ -361,6 +361,14 @@ fn engine_and_toolchain_rejections() {
         );
     });
     expect_code(&cert, ErrorCode::SourceHash);
+    let cert = mutated(|c| {
+        set_str(
+            c,
+            &["inputs", "toolchain", "cargo_lock", "path"],
+            "Cargo.lock",
+        )
+    });
+    expect_code(&cert, ErrorCode::Path);
 }
 
 #[test]
@@ -593,10 +601,10 @@ fn tampered_referenced_files_are_rejected() {
     let err = check_certificate(&cert_path, &root.path, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::EvidenceHash, "{err}");
 
-    let root = TempRoot::new("badlock");
-    let mut lock = fs::read(repo.join("Cargo.lock")).unwrap();
+    let root = TempRoot::new("badlocksnapshot");
+    let mut lock = fs::read(repo.join("certs/evidence/Cargo.lock.af04ac87")).unwrap();
     lock.push(b'\n');
-    root.write("Cargo.lock", &lock);
+    root.write("certs/evidence/Cargo.lock.af04ac87", &lock);
     let err = check_certificate(&cert_path, &root.path, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::SourceHash, "{err}");
 
@@ -604,6 +612,18 @@ fn tampered_referenced_files_are_rejected() {
     fs::remove_file(root.path.join("models/legacy-v1.json")).unwrap();
     let err = check_certificate(&cert_path, &root.path, None).unwrap_err();
     assert_eq!(err.code, ErrorCode::Io, "{err}");
+}
+
+#[test]
+fn live_cargo_lock_changes_do_not_invalidate_certificate() {
+    let repo_cert = repo_root().join("certs/paired_echo.cert.json");
+    let root = TempRoot::new("livelock");
+    let mut live_lock = fs::read(root.path.join("Cargo.lock")).unwrap();
+    live_lock.extend_from_slice(b"\n# unrelated dependency change\n");
+    root.write("Cargo.lock", &live_lock);
+    let accepted =
+        check_certificate(&repo_cert, &root.path, None).expect("live Cargo.lock is not bound");
+    assert_eq!(accepted.model_id, "legacy-v1");
 }
 
 #[test]

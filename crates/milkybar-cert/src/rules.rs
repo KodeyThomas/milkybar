@@ -4,6 +4,14 @@
 /// identifiers and printed paths that contain one are rejected.
 pub const VERDICT_TOKENS: [&str; 5] = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
 
+pub const TOOLCHAIN_LOCK_PREFIX: &str = "certs/evidence/Cargo.lock.";
+
+/// Path of the committed Cargo.lock snapshot for the recorded engine commit.
+pub fn toolchain_lock_snapshot_path(source_commit: &str) -> String {
+    let short: String = source_commit.chars().take(8).collect();
+    format!("{TOOLCHAIN_LOCK_PREFIX}{short}")
+}
+
 pub fn contains_verdict_token(s: &str) -> bool {
     VERDICT_TOKENS.iter().any(|token| s.contains(token))
 }

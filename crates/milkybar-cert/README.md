@@ -69,6 +69,15 @@ model matches an implementation, or that the protocol is secure.
   commits, and `engine.binary_sha256` is audit metadata the checker cannot
   reproduce.
 
+## Toolchain lock binding
+
+`inputs.toolchain.cargo_lock` binds a committed snapshot of the `Cargo.lock`
+that the recorded engine commit was built with: the path must be
+`certs/evidence/Cargo.lock.<first 8 hex digits of source_commit>` and its
+SHA-256 must match that snapshot file. The checker verifies only the snapshot
+file and never reads the live workspace `Cargo.lock`; unrelated dependency
+updates in the current workspace do not change or invalidate the certificate.
+
 ## Canonical JSON and hashes
 
 - UTF-8, no BOM, no insignificant whitespace, no trailing newline, keys sorted

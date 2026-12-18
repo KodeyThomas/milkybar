@@ -18,7 +18,9 @@ use milkybar_cert::model::{
     LEGACY_V1_ASSURANCE, LEGACY_V1_ID, MODEL_FORMAT, legacy_v1_canonical_bytes,
     legacy_v1_declaration, legacy_v1_sha256,
 };
-use milkybar_cert::rules::{is_valid_relative_path, parse_secrecy_goal_text};
+use milkybar_cert::rules::{
+    is_valid_relative_path, parse_secrecy_goal_text, toolchain_lock_snapshot_path,
+};
 use milkybar_cert::schema::EVIDENCE_MANIFEST_FORMAT;
 use milkybar_cert::validate_evidence_bundle;
 use milkybar_core::ast::{GoalKind, Protocol, StepItem};
@@ -462,10 +464,11 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
     })?;
     let binary_sha256 = hex_of_digest(&sha256_bytes(&engine_binary_bytes));
 
-    let lock_path = root.join("Cargo.lock");
+    let lock_rel = toolchain_lock_snapshot_path(&options.source_commit);
+    let lock_path = root.join(&lock_rel);
     let lock_bytes = fs::read(&lock_path).map_err(|e| {
         err(format!(
-            "cannot read Cargo.lock at `{}`: {e}",
+            "cannot read committed lock snapshot `{lock_rel}` at `{}`: {e}",
             lock_path.display()
         ))
     })?;
@@ -644,7 +647,7 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
                     vobj([
                         (
                             "cargo_lock",
-                            vobj([("path", vstr("Cargo.lock")), ("sha256", vstr(lock_sha256))]),
+                            vobj([("path", vstr(lock_rel)), ("sha256", vstr(lock_sha256))]),
                         ),
                         ("source_commit", vstr(options.source_commit.clone())),
                     ]),

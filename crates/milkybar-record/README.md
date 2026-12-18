@@ -52,7 +52,10 @@ Before writing a certificate, the recorder requires:
 6. Recomputed slots, radices (`1` per slot passive; `4 + session_index` active,
    session-major), product, and `exhaustive` match the engine report and the
    recorded budget.
-7. The pinned model declaration matches its canonical `legacy-v1` bytes; the
+7. The committed toolchain lock snapshot
+   `certs/evidence/Cargo.lock.<first 8 of the recorded commit>` exists and is
+   hashed into the certificate (never the live workspace `Cargo.lock`); the
+   pinned model declaration matches its canonical `legacy-v1` bytes; the
    goal slice matches the strict `goal secrecy <Role>.<ident>;` grammar; and
    the evidence bundle is validated with the same shared rules as the checker
    (manifest hash, canonical files, sorted duplicate-free manifest paths and
@@ -64,6 +67,14 @@ public `AttackReport` does not expose its internal work-budget flag, and a
 positive `Holds` verdict with an exhaustive menu, empty notes, and no product or
 constant-delivery cut is the clean path. This limitation is explicit here
 rather than implied.
+
+## Toolchain lock binding
+
+The recorder records the SHA-256 of the committed snapshot
+`certs/evidence/Cargo.lock.<first 8 of --commit>`, which holds the dependency
+set the recorded engine commit was built with. It does not read or bind the
+live workspace `Cargo.lock`, so later dependency changes do not stale the
+certificate.
 
 ## Limits
 

@@ -35,7 +35,7 @@ fn options(out: PathBuf, master: [u8; 32]) -> RecordOptions {
         budget: 20000,
         master,
         engine_binary: std::env::current_exe().unwrap(),
-        source_commit: "0123456789abcdef0123456789abcdef01234567".to_string(),
+        source_commit: "af04ac8723f4a7e9b9563085072180e72c3b3c74".to_string(),
         out,
     }
 }

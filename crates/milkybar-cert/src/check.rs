@@ -12,7 +12,10 @@ use crate::model::{
     LEGACY_V1_ASSURANCE, LEGACY_V1_ID, MODEL_FORMAT, legacy_v1_canonical_bytes,
     legacy_v1_declaration, legacy_v1_parameters, legacy_v1_sha256,
 };
-use crate::rules::{is_strictly_sorted_unique, is_valid_relative_path, parse_secrecy_goal_text};
+use crate::rules::{
+    is_strictly_sorted_unique, is_valid_relative_path, parse_secrecy_goal_text,
+    toolchain_lock_snapshot_path,
+};
 use crate::schema::{
     CERT_VERSION, Certificate, Counts, EVIDENCE_MANIFEST_FORMAT, EVIDENCE_RECORD_FORMAT,
     ModelParameters, decode_certificate, decode_evidence_manifest, decode_evidence_record,
@@ -441,6 +444,16 @@ fn verify_engine_and_toolchain(cert: &Certificate, root: &Path) -> Result<(), Er
         ));
     }
     let lock = &cert.inputs.toolchain.cargo_lock;
+    let expected_lock = toolchain_lock_snapshot_path(&engine.source_commit);
+    if lock.path != expected_lock {
+        return Err(Error::new(
+            ErrorCode::Path,
+            "/inputs/toolchain/cargo_lock/path",
+            format!(
+                "toolchain cargo_lock must bind committed snapshot `{expected_lock}` of the recorded engine commit's dependency set, not the live workspace lock"
+            ),
+        ));
+    }
     let path = resolve_under(root, &lock.path, "/inputs/toolchain/cargo_lock/path")?;
     let bytes = read_file(
         &path,

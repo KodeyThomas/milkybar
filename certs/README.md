@@ -6,6 +6,12 @@ review artifact: the offline checker validates it and its bindings rather than
 regenerating it. `paired_echo.cert.json.sha256` carries the detached SHA-256 of
 the exact certificate bytes.
 
+The toolchain binding points at `certs/evidence/Cargo.lock.af04ac87`, a
+committed snapshot of the `Cargo.lock` the recorded engine commit `af04ac87` was
+built with (SHA-256 `0xfd7815b24d1ad839714da11207849ac04349c9ff3339b49a1badff2d616da338`),
+not the current workspace lock. Unrelated lockfile changes do not invalidate
+the record.
+
 ## Limits
 
 This is **model-relative AST evidence, not proof**. The record binds one
@@ -25,5 +31,6 @@ cargo run --locked -p milkybar-cert -- check certs/paired_echo.cert.json --root 
 ```
 
 Regenerate only from a clean, reviewed engine commit with `milkybar-record`
-(see `crates/milkybar-record/README.md`); read the recorded `engine.source_commit`
+(which writes both the certificate and its `<out>.sha256` detached digest; see
+`crates/milkybar-record/README.md`); read the recorded `engine.source_commit`
 and `check.scope.search.budget` in the certificate.
