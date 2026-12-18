@@ -247,6 +247,19 @@ is valid while its packed word count `ceil(N / 32)` fits `u16::MAX`
 (`EntryWordsTooLarge` guards entry words; `FunctionWordsTooLarge` guards
 internal signature words).
 
+## Several entries per artifact
+
+`lower_entries(program, &[(name, shape), ..], profile)` lowers several entries
+into one artifact: the union of their call graphs, each function once, then
+one wrapper per entry in request order (named `<entry NAME>`). The VM selects
+an entry by function index, so no dispatcher is emitted; each returned
+`Manifest` names its wrapper and carries the shared artifact hash. Entries
+share rejection tags, the source map and one `bytes` capacity `K` (the
+largest any entry needs). An entry reachable from another entry is rejected
+(`EntryCalled`), since it would need both calling conventions, and so is an
+entry listed twice. `lower_program_with_shape` is the one-entry case and
+produces the same bytes as before.
+
 ## Rejections and source map
 
 `assert` lowers to `REVERT` with a unique 32-byte tag, never `TRAP`. The tag

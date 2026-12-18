@@ -15,17 +15,32 @@ pub struct LowerError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LowerErrorKind {
     UnknownEntry(String),
+    /// An entry reachable from another entry of the same artifact.
+    EntryCalled(String),
+    /// The same entry listed twice for one artifact.
+    DuplicateEntry(String),
     UnknownFunction(String),
     UnknownConstant(String),
-    UnsupportedType { what: &'static str, ty: Type },
+    UnsupportedType {
+        what: &'static str,
+        ty: Type,
+    },
     UnsupportedExpression(&'static str),
     UnsupportedPlace(&'static str),
     TooManyParameters(usize),
     MissingEntryCapacity(String),
     InvalidEntryShape(String),
-    EntryWordsTooLarge { what: &'static str, words: u64 },
-    FunctionWordsTooLarge { what: &'static str, words: u64 },
-    LayoutTooLarge { words: u64 },
+    EntryWordsTooLarge {
+        what: &'static str,
+        words: u64,
+    },
+    FunctionWordsTooLarge {
+        what: &'static str,
+        words: u64,
+    },
+    LayoutTooLarge {
+        words: u64,
+    },
     Verification(RejectReason),
     Internal(&'static str),
 }
@@ -36,6 +51,13 @@ impl fmt::Display for LowerErrorKind {
             LowerErrorKind::UnknownEntry(name) => {
                 write!(f, "entry function `{name}` not found")
             }
+            LowerErrorKind::EntryCalled(name) => {
+                write!(
+                    f,
+                    "entry `{name}` is called by another entry of the same artifact"
+                )
+            }
+            LowerErrorKind::DuplicateEntry(name) => write!(f, "entry `{name}` is listed twice"),
             LowerErrorKind::UnknownFunction(name) => write!(f, "unknown function `{name}`"),
             LowerErrorKind::UnknownConstant(name) => write!(f, "unknown constant `{name}`"),
             LowerErrorKind::UnsupportedType { what, ty } => {

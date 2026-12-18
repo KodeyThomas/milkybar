@@ -23,7 +23,7 @@ use crate::abi::{
 };
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{
-    Lowered, LoweredFunction, RejectTag, SourcePos, TRAP_ENTRY_BYTES_OVERFLOW,
+    LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_ENTRY_BYTES_OVERFLOW,
     TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN, TRAP_SLICE_OUT_OF_BOUNDS,
 };
 use crate::{aggregate_words, field_layout, is_scalar};
@@ -383,51 +383,62 @@ struct LowerContext<'a> {
     bytes_capacity: u64,
 }
 
+/// Lowers `entries`, each with its entry ABI shape, into one artifact: the
+/// union of their call graphs followed by one synthetic wrapper per entry, in
+/// order. `reachable` is that union, sorted.
 pub(crate) fn lower(
     program: &ir::Program,
-    entry: &str,
+    entries: &[(&str, &EntryShape)],
     profile: &Profile,
     reachable: &[usize],
-    shape: &EntryShape,
-) -> Result<Lowered, Vec<LowerError>> {
-    let mut name_to_vm: HashMap<String, usize> = HashMap::with_capacity(reachable.len());
-    for (vm_index, &source_index) in reachable.iter().enumerate() {
-        name_to_vm.insert(program.funcs[source_index].name.clone(), vm_index);
+) -> Result<LoweredSet, Vec<LowerError>> {
+    let internal = |kind| {
+        vec![LowerError {
+            span: Span::new(0, 0),
+            kind: LowerErrorKind::Internal(kind),
+        }]
+    };
+    let name_to_vm: HashMap<String, usize> = reachable
+        .iter()
+        .enumerate()
+        .map(|(vm_index, &source_index)| (program.funcs[source_index].name.clone(), vm_index))
+        .collect();
+    // Per entry: source index, VM index of the source function, and ABI plan.
+    let mut targets = Vec::with_capacity(entries.len());
+    for &(name, shape) in entries {
+        let source = program.funcs.iter().position(|func| func.name == name);
+        let (Some(source), Some(&vm)) = (source, name_to_vm.get(name)) else {
+            return Err(internal("validated entry is missing from the VM table"));
+        };
+        targets.push((source, vm, abi::entry_plan(&program.funcs[source], shape)?));
     }
-    let wrapper_index = reachable.len();
-    let source_entry_vm = match name_to_vm.get(entry) {
-        Some(&index) => index,
-        None => {
-            return Err(vec![LowerError {
-                span: Span::new(0, 0),
-                kind: LowerErrorKind::Internal("validated entry is missing from the VM table"),
-            }]);
-        }
+    let bytes_capacity = targets
+        .iter()
+        .zip(entries)
+        .map(|((source, _, plan), (_, shape))| {
+            internal_bytes_capacity(program, *source, plan, shape)
+        })
+        .max()
+        .unwrap_or(0);
+    let entry_plan = |source_index: usize| {
+        targets
+            .iter()
+            .find(|(source, ..)| *source == source_index)
+            .map(|(.., plan)| plan)
     };
-    let source_entry_index = match program.funcs.iter().position(|func| func.name == entry) {
-        Some(index) => index,
-        None => {
-            return Err(vec![LowerError {
-                span: Span::new(0, 0),
-                kind: LowerErrorKind::Internal("validated entry is missing from the IR program"),
-            }]);
-        }
-    };
-
-    let entry_func = &program.funcs[source_entry_index];
-    let plan = abi::entry_plan(entry_func, shape)?;
-    let bytes_capacity = internal_bytes_capacity(program, source_entry_index, &plan, shape);
     let mut signatures: Vec<Option<FunctionSig>> = Vec::with_capacity(reachable.len());
     for &source_index in reachable {
-        if source_index == source_entry_index {
-            signatures.push(None);
-        } else {
-            let func = &program.funcs[source_index];
-            signatures.push(Some(
-                FunctionSig::internal(func, &program.structs, bytes_capacity)
-                    .map_err(|error| vec![error])?,
-            ));
-        }
+        signatures.push(match entry_plan(source_index) {
+            Some(_) => None,
+            None => Some(
+                FunctionSig::internal(
+                    &program.funcs[source_index],
+                    &program.structs,
+                    bytes_capacity,
+                )
+                .map_err(|error| vec![error])?,
+            ),
+        });
     }
 
     let ctx = LowerContext {
@@ -441,59 +452,71 @@ pub(crate) fn lower(
         tags: Vec::new(),
         map: Vec::new(),
     };
-    let mut emitted: Vec<(u16, u16, Vec<Item>)> = Vec::with_capacity(reachable.len() + 1);
+    let mut functions = Vec::with_capacity(reachable.len() + entries.len());
+    let mut emitted: Vec<Vec<Item>> = Vec::with_capacity(reachable.len() + entries.len());
     for (vm_index, &source_index) in reachable.iter().enumerate() {
         let func = &program.funcs[source_index];
-        let is_entry = source_index == source_entry_index;
-        let (nargs, nrets) = if is_entry {
-            let ret = RetConv::entry_ret(&plan.result);
-            (plan.nargs, ret.nrets() as u16)
-        } else {
-            let sig = signatures[vm_index]
-                .as_ref()
-                .expect("non-entry function has an internal signature");
-            (sig.nargs, sig.nrets)
+        let (nargs, nrets, items) = match (entry_plan(source_index), &signatures[vm_index]) {
+            (Some(plan), _) => (
+                plan.nargs,
+                RetConv::entry_ret(&plan.result).nrets() as u16,
+                lower_entry_function(&ctx, func, vm_index, &mut state, plan),
+            ),
+            (None, Some(sig)) => (
+                sig.nargs,
+                sig.nrets,
+                lower_function(&ctx, func, vm_index, &mut state),
+            ),
+            (None, None) => return Err(internal("non-entry function has no internal signature")),
         };
-        let items = if is_entry {
-            lower_entry_function(&ctx, func, vm_index, &mut state, &plan)
-        } else {
-            lower_function(&ctx, func, vm_index, &mut state)
-        };
-        let items = match items {
-            Ok(items) => items,
-            Err(error) => return Err(vec![error]),
-        };
-        emitted.push((nargs, nrets, items));
+        emitted.push(items.map_err(|error| vec![error])?);
+        functions.push(LoweredFunction {
+            name: func.name.clone(),
+            vm_index,
+            nargs,
+            nrets,
+            span: func.span,
+            is_wrapper: false,
+        });
     }
-
-    let wrapper = match lower_wrapper(
-        &ctx,
-        entry_func,
-        wrapper_index,
-        source_entry_vm,
-        &mut state,
-        &plan.result,
-    ) {
-        Ok(items) => items,
-        Err(error) => return Err(vec![error]),
-    };
-    emitted.push((plan.nargs, 0, wrapper));
+    for (k, (source, vm, plan)) in targets.iter().enumerate() {
+        let entry_func = &program.funcs[*source];
+        let wrapper_index = reachable.len() + k;
+        emitted.push(
+            lower_wrapper(
+                &ctx,
+                entry_func,
+                wrapper_index,
+                *vm,
+                &mut state,
+                &plan.result,
+            )
+            .map_err(|error| vec![error])?,
+        );
+        functions.push(LoweredFunction {
+            name: match entries.len() {
+                1 => "<entry>".to_string(),
+                _ => format!("<entry {}>", entry_func.name),
+            },
+            vm_index: wrapper_index,
+            nargs: plan.nargs,
+            nrets: 0,
+            span: entry_func.span,
+            is_wrapper: true,
+        });
+    }
 
     let mut assembler = asm::Program::new();
-    for (nargs, nrets, items) in &emitted {
-        let func = assembler.func(*nargs, *nrets);
-        replay(items, func);
+    for (items, func) in emitted.iter().zip(&functions) {
+        replay(items, assembler.func(func.nargs, func.nrets));
     }
-
-    let artifact = match assembler.build(profile, Some(wrapper_index)) {
-        Ok(artifact) => artifact,
-        Err(reason) => {
-            return Err(vec![LowerError {
-                span: Span::new(0, 0),
-                kind: LowerErrorKind::Verification(reason),
-            }]);
-        }
-    };
+    let top_entry = (entries.len() == 1).then_some(reachable.len());
+    let artifact = assembler.build(profile, top_entry).map_err(|reason| {
+        vec![LowerError {
+            span: Span::new(0, 0),
+            kind: LowerErrorKind::Verification(reason),
+        }]
+    })?;
     let declared: Vec<u32> = artifact
         .funcs()
         .iter()
@@ -503,8 +526,7 @@ pub(crate) fn lower(
 
     let mut source_map = Vec::with_capacity(state.map.len());
     for (function, local_pc, span) in state.map {
-        let entry_pc = artifact.funcs()[function].entry_pc;
-        let Some(pc) = entry_pc.checked_add(local_pc) else {
+        let Some(pc) = artifact.funcs()[function].entry_pc.checked_add(local_pc) else {
             return Err(vec![LowerError {
                 span,
                 kind: LowerErrorKind::Internal("source-map pc overflow"),
@@ -521,54 +543,27 @@ pub(crate) fn lower(
     source_map.sort_by_key(|pos| (pos.function, pos.pc, pos.span.start));
     source_map.dedup_by(|a, b| a.function == b.function && a.pc == b.pc && a.span == b.span);
 
-    let mut functions = Vec::with_capacity(reachable.len() + 1);
-    for (vm_index, &source_index) in reachable.iter().enumerate() {
-        let func = &program.funcs[source_index];
-        let is_entry = source_index == source_entry_index;
-        let (nargs, nrets) = if is_entry {
-            let ret = RetConv::entry_ret(&plan.result);
-            (plan.nargs, ret.nrets() as u16)
-        } else {
-            let sig = signatures[vm_index]
-                .as_ref()
-                .expect("non-entry function has an internal signature");
-            (sig.nargs, sig.nrets)
-        };
-        functions.push(LoweredFunction {
-            name: func.name.clone(),
-            vm_index,
-            nargs,
-            nrets,
-            span: func.span,
-            is_wrapper: false,
-        });
-    }
-    functions.push(LoweredFunction {
-        name: "<entry>".to_string(),
-        vm_index: wrapper_index,
-        nargs: plan.nargs,
-        nrets: 0,
-        span: entry_func.span,
-        is_wrapper: true,
-    });
-
-    let manifest = plan.manifest(
-        entry,
-        wrapper_index,
-        source_entry_vm,
-        state.tags.clone(),
-        artifact.artifact_hash(),
-    );
-
-    Ok(Lowered {
+    let manifests = targets
+        .iter()
+        .zip(entries)
+        .enumerate()
+        .map(|(k, ((_, vm, plan), (name, _)))| {
+            plan.manifest(
+                name,
+                reachable.len() + k,
+                *vm,
+                state.tags.clone(),
+                artifact.artifact_hash(),
+            )
+        })
+        .collect();
+    Ok(LoweredSet {
         bytes,
         artifact,
-        entry: wrapper_index,
-        source_entry: source_entry_vm,
         functions,
         rejection_tags: state.tags,
         source_map,
-        manifest,
+        entries: manifests,
     })
 }
 
