@@ -1,47 +1,5 @@
-//! Uniform conformance-oracle interface for Milkybar primitive libraries.
-//!
-//! This crate is the language-independent conformance floor. It defines the
-//! byte-oriented trait that a reference oracle (and, later, every Milkybar
-//! user library adapter) exposes, plus the vector-facing contract documented in
-//! `design/conformance-tiers.md`.
-//!
-//! The reference oracle implementation lives in the integration-test/example
-//! support module and uses well-known audited crates as **dev-dependencies
-//! only**; the library itself has no dependencies.
-//!
-//! # Canonical representations
-//!
-//! * `keccak_f`: the state is 25 64-bit lanes in the order `x + 5*y` for
-//!   `x, y in 0..5`; each lane is encoded little-endian in its 8 bytes, so byte
-//!   offset `8*(x + 5*y)` is the least-significant byte of lane `(x, y)`.
-//!   This is the FIPS 202/XKCP byte order.
-//! * secp256k1 field elements and scalars are 32-byte big-endian canonical
-//!   values, field elements in `[0, p)` and scalars in `[0, n)`. A point is
-//!   either the single byte `00` (the point at infinity, canonical identity
-//!   form) or the 65-byte uncompressed SEC1 encoding `04 || x || y` with
-//!   canonical coordinates. `point_decode` also accepts canonical 33-byte
-//!   compressed SEC1 encodings; `point_encode` emits 33 bytes when compressed
-//!   and 65 bytes otherwise (and `00` for infinity).
-//! * Ed25519 field elements are 32-byte little-endian canonical values in
-//!   `[0, 2^255 - 19)`; scalars are 32-byte little-endian canonical values in
-//!   `[0, L)`. Points use the canonical 32-byte compressed Edwards encoding
-//!   (including `01 00...00` for the identity); `point_decode` rejects every
-//!   non-canonical encoding. `point_encode` always returns that 32-byte form.
-//! * Signature encodings: `Secp256k1EcdsaSha256` uses strict DER signatures
-//!   (signing emits low-S: deterministic RFC 6979 with low-S normalisation;
-//!   the verify policy accepts both low-S and high-S valid ECDSA signatures)
-//!   and canonical SEC1 compressed or uncompressed public keys; `sign` is
-//!   deterministic RFC 6979. `Secp256k1Bip340` uses 32-byte x-only public keys,
-//!   arbitrary-length messages (32 bytes in Taproot use; the official vectors
-//!   include 0/1/17/100-byte messages) and 64-byte `r || s` signatures with
-//!   the BIP-340 signing rule (32-byte auxiliary randomness). `Ed25519` uses 32-byte seeds/public
-//!   keys, arbitrary-length messages and 64-byte `R || S` signatures with
-//!   RFC 8032 deterministic signing and the strict verification policy
-//!   described on [`ConformanceOracle::verify`].
-//!
-//! All `Err` results are normal declared rejections (malformed input, value
-//! outside the canonical range, non-invertible zero, wrong length) and never
-//! stand in for resource failure or partial execution.
+//! Byte-oriented conformance-oracle interface for Milkybar primitive libraries. `Err` is always a
+//! declared rejection, never a resource failure. The library has no dependencies.
 
 use core::fmt;
 
@@ -106,11 +64,15 @@ pub enum SigScheme {
     Ed25519,
 }
 
-/// Uniform byte-oriented interface shared by reference oracles and library
-/// adapters. See the module documentation for canonical encodings.
+/// Shared by reference oracles and library adapters. Canonical encodings:
+/// * Keccak state: lanes in order `x + 5*y`, each little-endian (FIPS 202 / XKCP).
+/// * secp256k1: 32-byte big-endian field/scalar values; points `00` (infinity) or SEC1
+///   `04 || x || y`, with 33-byte compressed also accepted by `point_decode`.
+/// * Ed25519: 32-byte little-endian field/scalar values; points in canonical 32-byte form.
+/// * Signatures: strict-DER ECDSA (RFC 6979, low-S emitted), BIP-340 x-only `r || s`,
+///   RFC 8032 Ed25519 `R || S`.
 pub trait ConformanceOracle {
-    /// Keccak-f[1600] permutation on a 200-byte state (lane order/endianness
-    /// described on the module).
+    /// Keccak-f[1600] permutation on a 200-byte state.
     fn keccak_f(&self, state: &mut [u8; 200]);
 
     /// SHA3-256 (FIPS 202: suffix `06`, rate 136 bytes).
