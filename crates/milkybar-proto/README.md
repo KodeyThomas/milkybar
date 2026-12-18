@@ -15,9 +15,10 @@ milkybar compile examples/schnorr.mb --emit-source-only --out DIR   # source onl
 layouts, the messages, the draws and a call schedule. `Generated::program()` is
 the self-contained program: the `lib/lang` bundle `ed25519.mb sha256.mb
 sha512.mb ristretto255.mb mb_protocol.mb` with its `test` blocks removed,
-followed by the generated code. `milkybar compile` refuses to write a program
-that does not type-check, then lowers every entry (see "Artifacts and
-manifest").
+followed by the generated code. `milkybar compile` refuses a protocol with static errors
+(it runs the analyzer and prints its diagnostics, as `milkybar run` does, but
+has no `--unchecked`), refuses to write a program that does not type-check,
+then lowers every role (see "Artifacts and manifest").
 
 ## Values
 

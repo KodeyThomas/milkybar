@@ -58,12 +58,12 @@ fn emits_a_program_that_type_checks() {
 
 #[test]
 fn rejects_unsupported_constructs_with_a_span() {
-    let dir = temp_dir("bool");
+    let dir = temp_dir("string");
     std::fs::create_dir_all(&dir).unwrap();
-    let file = dir.join("bool.mb");
+    let file = dir.join("string.mb");
     std::fs::write(
         &file,
-        "protocol T {\n  role A {\n    let b = true;\n    let h = hash(\"t\", b);\n  }\n}\n",
+        "protocol T {\n  role A {\n    let a = 1;\n    let s = \"x\";\n  }\n}\n",
     )
     .unwrap();
     let out = run(&[
@@ -74,9 +74,53 @@ fn rejects_unsupported_constructs_with_a_span() {
         dir.to_str().unwrap(),
     ]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-    assert!(text(&out).contains("Bool hash item"), "{}", text(&out));
+    assert!(
+        text(&out).contains("a string is only supported"),
+        "{}",
+        text(&out)
+    );
     assert!(text(&out).contains(":4:"), "{}", text(&out));
     assert!(!dir.join("T.mb").exists());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn refuses_a_protocol_with_static_errors() {
+    let dir = temp_dir("nonce");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("nonce.mb");
+    // A role-level nonce masks a response in each of two sessions: key recovery.
+    std::fs::write(
+        &file,
+        "protocol N {
+    group G = Ristretto255;
+    role P { secret x = random(Scalar); public X = x * G; nonce k = random(Scalar); }
+    role V { knows P.X; }
+    step commit { P { let R = k * G; } P -> V: R; }
+    step challenge { V { let c = random(Scalar); } V -> P: c; }
+    step respond { P { let s = k + c * x; } P -> V: s; }
+    verify V { assert s * G == R + c * X; }
+    threat { sessions P = 2, V = 2; network active; }
+}
+",
+    )
+    .unwrap();
+    for mode in [&["--emit-source-only"][..], &["--profile", "default"]] {
+        let args = [&["compile", file.to_str().unwrap()][..], mode];
+        let out = run(&[&args.concat()[..], &["--out", dir.to_str().unwrap()]].concat());
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+        assert!(
+            text(&out).contains("all 2 sessions of `P` reuse it"),
+            "{}",
+            text(&out)
+        );
+        assert!(
+            text(&out).contains("refusing to compile: 1 static error(s)"),
+            "{}",
+            text(&out)
+        );
+        assert!(!dir.join("N.mb").exists());
+    }
     std::fs::remove_dir_all(dir).unwrap();
 }
 
