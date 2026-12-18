@@ -94,8 +94,10 @@ the largest of:
 - the entry `bytes` parameter and result capacities;
 - every `bytes` literal's `ceil(len / 32)`;
 - when the reachable code concatenates, `ceil(T / 32)`, where `T` sums every
-  literal's length times the trip counts of its enclosing constant-bound
-  loops, so a value built from literals (`m = m + b"a"` 135 times) fits;
+  literal's length times the trip counts of the constant-bound loops around
+  it and around each call site on the way to it from the entry (each function
+  is summarized once), so a value built from literals (`m = m + b"a"` 135
+  times, or a helper returning `b + b"x"` called in a loop) fits;
 - a declared floor, `EntryShape::with_bytes_capacity`, for programs that
   concatenate computed values (hash outputs, entry messages).
 

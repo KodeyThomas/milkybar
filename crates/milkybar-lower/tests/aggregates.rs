@@ -147,6 +147,7 @@ test "nested writes check the inner index first" {
 const BYTES: &str = r#"
 const TAG: bytes = b"BIP0340/aux";
 fn twice(b: bytes) -> bytes { return b + b; }
+fn append(b: bytes) -> bytes { return b + b"x"; }
 fn tail(b: bytes, n: u64) -> bytes { return b[n..len(b)]; }
 
 test "concatenation" {
@@ -160,6 +161,10 @@ test "concatenation" {
     let mut m = b"";
     for i in 0..100u64 { m = m + b"x"; }
     assert(len(m) == 100u64 && m[99] == 0x78u8);
+    // A literal appended by a callee counts once per call-site loop trip.
+    let mut n = b"";
+    for i in 0..40u64 { n = append(n); }
+    assert(len(n) == 40u64);
 }
 
 test "equality" {

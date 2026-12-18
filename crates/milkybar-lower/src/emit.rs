@@ -200,7 +200,7 @@ impl FunctionSig {
 /// traps at the concatenation.
 fn internal_bytes_capacity(
     program: &ir::Program,
-    reachable: &[usize],
+    entry_index: usize,
     plan: &EntryPlan,
     shape: &EntryShape,
 ) -> u64 {
@@ -212,15 +212,11 @@ fn internal_bytes_capacity(
         EntryResultPlan::Bytes { capacity_words, .. } => Some(capacity_words),
         _ => None,
     };
-    let mut literals = Literals {
+    let literals = LiteralScan {
         program,
-        longest: 0,
-        total: 0,
-        concat: false,
-    };
-    for &index in reachable {
-        literals.block(&program.funcs[index].body, 1);
+        memo: HashMap::new(),
     }
+    .function(&program.funcs[entry_index].name);
     let grown = if literals.concat { literals.total } else { 0 };
     entry
         .chain(result)
@@ -233,52 +229,91 @@ fn internal_bytes_capacity(
         .unwrap_or(0)
 }
 
-/// `bytes` literal and constant sizes over a function body.
-struct Literals<'p> {
-    program: &'p ir::Program,
+/// `bytes` literal and constant sizes reachable from a function.
+#[derive(Clone, Copy, Default)]
+struct Literals {
     longest: u64,
-    /// Literal bytes, each weighted by the trip counts of its enclosing loops.
+    /// Literal bytes, each weighted by the trip counts of the constant-bound
+    /// loops around it and around every call site on the way to it.
     total: u64,
-    /// Whether any `bytes` concatenation occurs.
+    /// Whether any `bytes` concatenation is reachable.
     concat: bool,
 }
 
-impl Literals<'_> {
-    fn literal(&mut self, len: usize, scale: u64) {
-        let len = len as u64;
-        self.longest = self.longest.max(len);
-        self.total = self.total.saturating_add(len.saturating_mul(scale));
+/// Summarizes each function once; the front end rejects recursion, so the
+/// call graph is a DAG and a callee's total is scaled at each call site.
+struct LiteralScan<'p> {
+    program: &'p ir::Program,
+    memo: HashMap<&'p str, Literals>,
+}
+
+impl<'p> LiteralScan<'p> {
+    fn function(&mut self, name: &'p str) -> Literals {
+        if let Some(summary) = self.memo.get(name) {
+            return *summary;
+        }
+        let mut acc = Literals::default();
+        if let Some(func) = self.program.function(name) {
+            self.block(&func.body, 1, &mut acc);
+        }
+        self.memo.insert(name, acc);
+        acc
     }
 
-    fn block(&mut self, block: &ir::Block, scale: u64) {
+    fn add(acc: &mut Literals, found: Literals, scale: u64) {
+        acc.longest = acc.longest.max(found.longest);
+        acc.total = acc.total.saturating_add(found.total.saturating_mul(scale));
+        acc.concat |= found.concat;
+    }
+
+    fn literal(acc: &mut Literals, len: usize, scale: u64) {
+        let len = len as u64;
+        Self::add(
+            acc,
+            Literals {
+                longest: len,
+                total: len,
+                concat: false,
+            },
+            scale,
+        );
+    }
+
+    fn block(&mut self, block: &'p ir::Block, scale: u64, acc: &mut Literals) {
         for stmt in &block.stmts {
-            self.stmt(stmt, scale);
+            self.stmt(stmt, scale, acc);
         }
     }
 
-    fn stmt(&mut self, stmt: &Stmt, scale: u64) {
+    fn stmt(&mut self, stmt: &'p Stmt, scale: u64, acc: &mut Literals) {
         match stmt {
             Stmt::Let { value, .. } | Stmt::Call(value) | Stmt::Assert { cond: value, .. } => {
-                self.expr(value, scale)
+                self.expr(value, scale, acc)
             }
-            Stmt::Return { value, .. } => value.iter().for_each(|value| self.expr(value, scale)),
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.expr(value, scale, acc);
+                }
+            }
             Stmt::Assign { place, value, .. } => {
-                self.place(place, scale);
-                self.expr(value, scale);
+                self.place(place, scale, acc);
+                self.expr(value, scale, acc);
             }
-            Stmt::Block(block) => self.block(block, scale),
+            Stmt::Block(block) => self.block(block, scale, acc),
             Stmt::If {
                 cond, then, els, ..
             } => {
-                self.expr(cond, scale);
-                self.block(then, scale);
-                els.iter().for_each(|els| self.stmt(els, scale));
+                self.expr(cond, scale, acc);
+                self.block(then, scale, acc);
+                if let Some(els) = els {
+                    self.stmt(els, scale, acc);
+                }
             }
             Stmt::For {
                 start, end, body, ..
             } => {
-                self.expr(start, scale);
-                self.expr(end, scale);
+                self.expr(start, scale, acc);
+                self.expr(end, scale, acc);
                 let trips = match (start, end) {
                     (Expr::Int { value: a, .. }, Expr::Int { value: b, .. }) => b
                         .to_u64()
@@ -286,52 +321,57 @@ impl Literals<'_> {
                         .map_or(1, |(b, a)| b.saturating_sub(a)),
                     _ => 1,
                 };
-                self.block(body, scale.saturating_mul(trips.max(1)));
+                self.block(body, scale.saturating_mul(trips.max(1)), acc);
             }
         }
     }
 
-    fn place(&mut self, place: &Place, scale: u64) {
+    fn place(&mut self, place: &'p Place, scale: u64, acc: &mut Literals) {
         match place {
             Place::Local { .. } => {}
             Place::Index { base, index } => {
-                self.place(base, scale);
-                self.expr(index, scale);
+                self.place(base, scale, acc);
+                self.expr(index, scale, acc);
             }
-            Place::Field { base, .. } => self.place(base, scale),
+            Place::Field { base, .. } => self.place(base, scale, acc),
         }
     }
 
-    fn expr(&mut self, expr: &Expr, scale: u64) {
-        let mut sub = |e: &Expr| self.expr(e, scale);
-        match expr {
-            Expr::Bytes { value, .. } => self.literal(value.len(), scale),
+    fn expr(&mut self, expr: &'p Expr, scale: u64, acc: &mut Literals) {
+        let subs: Vec<&'p Expr> = match expr {
+            Expr::Bytes { value, .. } => return Self::literal(acc, value.len(), scale),
             Expr::Const { name, .. } => {
                 if let Some(ir::ConstValue::Bytes(value)) =
                     self.program.const_by_name(name).map(|def| &def.value)
                 {
-                    self.literal(value.len(), scale);
+                    Self::literal(acc, value.len(), scale);
                 }
+                return;
             }
-            Expr::Int { .. } | Expr::Bool { .. } | Expr::Unit { .. } | Expr::Local { .. } => {}
+            Expr::Int { .. } | Expr::Bool { .. } | Expr::Unit { .. } | Expr::Local { .. } => return,
             Expr::Unary { operand: e, .. }
             | Expr::Field { base: e, .. }
             | Expr::Len { target: e, .. }
             | Expr::Cast { value: e, .. }
-            | Expr::ArrayRepeat { element: e, .. } => sub(e),
+            | Expr::ArrayRepeat { element: e, .. } => vec![e],
             Expr::Binary {
                 op, lhs, rhs, ty, ..
             } => {
-                self.concat |= *op == BinOp::Add && *ty == Type::Bytes;
-                self.expr(lhs, scale);
-                self.expr(rhs, scale);
+                acc.concat |= *op == BinOp::Add && *ty == Type::Bytes;
+                vec![lhs, rhs]
             }
-            Expr::Call { args, .. } | Expr::ArrayLit { elements: args, .. } => {
-                args.iter().for_each(sub)
+            Expr::Call { name, args, .. } => {
+                let callee = self.function(name);
+                Self::add(acc, callee, scale);
+                args.iter().collect()
             }
-            Expr::Index { base, index, .. } => [base, index].into_iter().for_each(|e| sub(e)),
-            Expr::StructLit { fields, .. } => fields.iter().for_each(|(_, _, e)| sub(e)),
-            Expr::Slice { target, lo, hi, .. } => [target, lo, hi].into_iter().for_each(|e| sub(e)),
+            Expr::ArrayLit { elements, .. } => elements.iter().collect(),
+            Expr::Index { base, index, .. } => vec![base, index],
+            Expr::StructLit { fields, .. } => fields.iter().map(|(_, _, e)| e).collect(),
+            Expr::Slice { target, lo, hi, .. } => vec![target, lo, hi],
+        };
+        for sub in subs {
+            self.expr(sub, scale, acc);
         }
     }
 }
@@ -376,7 +416,7 @@ pub(crate) fn lower(
 
     let entry_func = &program.funcs[source_entry_index];
     let plan = abi::entry_plan(entry_func, shape)?;
-    let bytes_capacity = internal_bytes_capacity(program, reachable, &plan, shape);
+    let bytes_capacity = internal_bytes_capacity(program, source_entry_index, &plan, shape);
     let mut signatures: Vec<Option<FunctionSig>> = Vec::with_capacity(reachable.len());
     for &source_index in reachable {
         if source_index == source_entry_index {
