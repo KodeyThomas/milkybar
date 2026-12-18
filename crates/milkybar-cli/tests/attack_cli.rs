@@ -170,3 +170,31 @@ fn every_subcommand_has_help() {
     assert!(all.contains("milkybar attack ") && all.contains("milkybar lower ct "));
     assert_eq!(code(&milkybar(&[])), 1);
 }
+
+#[test]
+fn the_header_marks_undeclared_threat_settings_default() {
+    let stdout = |file: &str| String::from_utf8(attack(&[file]).stdout).unwrap();
+    let threat = |out: &str| {
+        let line = out.lines().find(|l| l.starts_with("  threat: "));
+        line.expect("threat line").to_string()
+    };
+    let declared = stdout("examples/goals/schnorr.mb");
+    assert!(
+        declared
+            .lines()
+            .nth(1)
+            .unwrap()
+            .starts_with("  model: sessions run one after another")
+    );
+    assert_eq!(
+        threat(&declared),
+        "  threat: sessions 2, network active, corrupt none (default), leaks none (default)"
+    );
+    assert_eq!(
+        threat(&stdout("examples/docs/corrupt_goal.mb")),
+        "  threat: sessions 1 (default), network active (default), corrupt Alice, leaks none (default)"
+    );
+    let json = attack(&["examples/goals/schnorr.mb", "--json"]);
+    let stderr = String::from_utf8(json.stderr).unwrap();
+    assert!(stderr.contains("\nnote: model: ") && stderr.contains("\nnote: threat: sessions 2,"));
+}

@@ -208,6 +208,7 @@ impl<'tok> Parser<'tok> {
         let start = self.expect_word("threat")?;
         self.expect(&TokenKind::LBrace)?;
         let mut sessions = Vec::new();
+        let mut network = None;
         let mut passive = false;
         let mut corrupt = Vec::new();
         let mut leaks = Vec::new();
@@ -246,6 +247,7 @@ impl<'tok> Parser<'tok> {
                             ));
                         }
                     }
+                    network = Some(mode);
                 }
                 "corrupt" => loop {
                     corrupt.push(self.expect_ident()?);
@@ -284,6 +286,7 @@ impl<'tok> Parser<'tok> {
         let end = self.expect(&TokenKind::RBrace)?;
         Ok(ThreatDecl {
             sessions,
+            network,
             passive,
             corrupt,
             leaks,
