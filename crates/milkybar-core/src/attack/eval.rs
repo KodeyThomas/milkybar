@@ -28,6 +28,8 @@ pub(super) struct Ctx<'a, R: RngCore + CryptoRng> {
     /// acceptance condition that mixes these with markers is not linear in the
     /// attacker's choices, so the search refuses to treat it as solvable.
     pub(super) marker_deps: BTreeSet<usize>,
+    /// Every honest `random(...)` value, labelled as `label` was when drawn.
+    pub(super) draws: Vec<(String, Value)>,
 }
 
 impl<R: RngCore + CryptoRng> Ctx<'_, R> {
@@ -215,7 +217,9 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     },
                 ] if t == "Scalar" => {
                     let label = self.label.clone();
-                    Ok(self.fresh_scalar(label, false))
+                    let d = self.fresh_scalar(label.clone(), false);
+                    self.draws.push((label, d.val.clone()));
+                    Ok(d)
                 }
                 [
                     Expr {
@@ -226,6 +230,7 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
                     let mut b = vec![0u8; 32];
                     self.rng.fill_bytes(&mut b);
                     let label = self.label.clone();
+                    self.draws.push((label.clone(), Value::Bytes(b.clone())));
                     Ok(self.fresh_bytes(label, false, b))
                 }
                 _ => Err(Ev::fatal("random expects Scalar or Bytes")),

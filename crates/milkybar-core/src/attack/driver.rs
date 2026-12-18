@@ -8,12 +8,12 @@ use super::deriv::{constant_deriv, secrecy_constants};
 use super::fragment::in_fragment;
 use super::goals::{agreement_violated_target, check_agreement, check_secrecy, targets};
 use super::know::{KnowledgeSpec, build_knowledge_with_budget};
-use super::report::{describe, trace_of};
+use super::report::{attack_trace, describe, trace_of};
 use super::search::{DerivOutcome, DerivState, derive_for_session};
 use super::sim::{Opt, derived_terms_allowed, options_for, send_slots, simulate};
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
 use super::syntax::{role_exists, shadowed_generator_binding};
-use super::{AttackOptions, AttackReport, GoalResult, Verdict};
+use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::{GoalKind, Protocol, RoleItem, StepItem};
 use crate::runtime::Value;
 use crate::span::Diagnostic;
@@ -428,12 +428,18 @@ pub fn attack<R: RngCore + CryptoRng>(
                         }
                         if let Some(found) = found {
                             match found {
-                                Verdict::Attack { summary, trace, .. } => {
+                                Verdict::Attack {
+                                    summary,
+                                    trace,
+                                    attack_trace,
+                                    ..
+                                } => {
                                     let how = d.describe();
                                     results[i] = Some(Verdict::Attack {
                                         summary: format!("{summary}; attacker delivered {how}"),
                                         trace,
                                         derivation: vec![how],
+                                        attack_trace,
                                     });
                                 }
                                 other => results[i] = Some(other),
@@ -558,25 +564,41 @@ pub fn attack<R: RngCore + CryptoRng>(
                         },
                         peer.name
                     );
-                    let trace = trace_of(&run);
                     results[i] = Some(match results[i].take() {
                         Some(Verdict::Attack {
                             summary: old,
-                            trace: old_trace,
+                            trace,
+                            attack_trace,
                             ..
                         }) => Verdict::Attack {
                             summary: format!(
                                 "{old}; a derivation search independently confirmed a forgery for the same goal: {}",
                                 text.join(", ")
                             ),
-                            trace: old_trace,
-                            derivation: text,
-                        },
-                        _ => Verdict::Attack {
-                            summary,
                             trace,
                             derivation: text,
+                            attack_trace,
                         },
+                        _ => {
+                            let env = &run.envs[target][&verifier.name];
+                            let values = names
+                                .iter()
+                                .filter_map(|n| Some((n.clone(), env.get(n)?.val.clone())))
+                                .collect();
+                            let claim = AttackClaim::AgreementViolated {
+                                verifier: verifier.name.clone(),
+                                peer: peer.name.clone(),
+                                session: target,
+                                injective: *injective,
+                                values,
+                            };
+                            Verdict::Attack {
+                                summary,
+                                trace: trace_of(&run),
+                                derivation: text,
+                                attack_trace: attack_trace(&run, claim),
+                            }
+                        }
                     });
                     state = DerivState::Found;
                     break;
@@ -708,6 +730,14 @@ pub fn attack<R: RngCore + CryptoRng>(
                 ),
                 trace: trace_of(&run),
                 derivation: Vec::new(),
+                attack_trace: attack_trace(
+                    &run,
+                    AttackClaim::NoExtractor {
+                        verifier: verifier.name.clone(),
+                        owner: owner.name.clone(),
+                        var: var.name.clone(),
+                    },
+                ),
             }
         });
     }

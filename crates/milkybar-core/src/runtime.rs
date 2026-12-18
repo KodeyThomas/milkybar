@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::RistrettoPoint;
@@ -126,6 +126,12 @@ struct Runtime<'a, R: RngCore + CryptoRng> {
     rng: &'a mut R,
     generators: HashMap<String, Value>,
     envs: BTreeMap<String, Env>,
+    /// Replay only: the value of every `random(...)` draw, by label.
+    forced: Option<HashMap<String, VecDeque<Value>>>,
+    /// Replay only: the session being run (`None` for role-level bindings).
+    session: Option<usize>,
+    /// Label of the binding being evaluated: `Role.var`, or `Role.var#s`.
+    label: String,
 }
 
 pub fn run<R: RngCore + CryptoRng>(
@@ -133,32 +139,8 @@ pub fn run<R: RngCore + CryptoRng>(
     options: &RunOptions,
     rng: &mut R,
 ) -> Result<RunReport, Diagnostic> {
-    let mut rt = Runtime {
-        rng,
-        generators: HashMap::new(),
-        envs: BTreeMap::new(),
-    };
+    let mut rt = Runtime::new(proto, rng)?;
     let mut report = RunReport::default();
-
-    for (index, g) in proto.groups.iter().enumerate() {
-        if g.curve.name != "Ristretto255" {
-            return Err(Diagnostic::error(
-                format!(
-                    "unsupported group `{}`; only Ristretto255 is supported",
-                    g.curve.name
-                ),
-                g.curve.span,
-            ));
-        }
-        rt.generators.insert(
-            g.generator.name.clone(),
-            Value::Point(generator_point(index, g)),
-        );
-    }
-    for r in &proto.roles {
-        rt.envs.insert(r.name.name.clone(), Env::new());
-    }
-
     rt.init_roles(proto).map_err(unwrap_fatal)?;
 
     for step in &proto.steps {
@@ -217,6 +199,194 @@ fn unwrap_fatal(e: EvalError) -> Diagnostic {
             format!("`{name}` is not available at runtime (was a message dropped?)"),
             span,
         ),
+    }
+}
+
+/// A forced, multi-session run of a protocol, as the attack engine simulates
+/// it: role-level bindings once, then `sessions` sessions in order, each on a
+/// copy of the role-level state. A failed step `assert` or an unavailable
+/// value aborts that role for the rest of its session.
+#[derive(Debug, Clone, Default)]
+pub struct Replay {
+    pub sessions: usize,
+    /// The value of each `random(...)` draw, labelled `Role.var` at role level
+    /// and `Role.var#s` in session `s`, consumed in order. A draw without a
+    /// value is an error, never a fresh random value.
+    pub draws: Vec<(String, Value)>,
+    /// Deliveries that replace the honest one, by run slot
+    /// (`session * sends_per_session + position`); `None` drops the message.
+    pub deliveries: BTreeMap<usize, Option<Value>>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ReplayReport {
+    pub longterm: BTreeMap<String, BTreeMap<String, Value>>,
+    /// Each session's final role state.
+    pub sessions: Vec<BTreeMap<String, BTreeMap<String, Value>>>,
+    /// Roles whose `verify` block accepts, per session.
+    pub accepted: Vec<BTreeSet<String>>,
+    pub wire: Vec<WireMessage>,
+}
+
+pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnostic> {
+    let mut rng = OsRng;
+    let mut rt = Runtime::new(proto, &mut rng)?;
+    let mut forced: HashMap<String, VecDeque<Value>> = HashMap::new();
+    for (label, value) in &plan.draws {
+        forced
+            .entry(label.clone())
+            .or_default()
+            .push_back(value.clone());
+    }
+    rt.forced = Some(forced);
+    rt.init_roles(proto).map_err(unwrap_fatal)?;
+    let state = |envs: &BTreeMap<String, Env>| -> BTreeMap<String, BTreeMap<String, Value>> {
+        envs.iter()
+            .map(|(role, env)| (role.clone(), env.clone().into_iter().collect()))
+            .collect()
+    };
+    let longterm = rt.envs.clone();
+    let mut report = ReplayReport {
+        longterm: state(&longterm),
+        ..ReplayReport::default()
+    };
+    let sends_per_session: usize = (proto.steps.iter())
+        .flat_map(|step| &step.items)
+        .map(|item| match item {
+            StepItem::Send(sd) => sd.vars.len(),
+            StepItem::RoleBlock(_) => 0,
+        })
+        .sum();
+    for s in 0..plan.sessions {
+        rt.envs = longterm.clone();
+        rt.session = Some(s);
+        let mut aborted: BTreeSet<String> = BTreeSet::new();
+        let mut slot = s * sends_per_session;
+        for step in &proto.steps {
+            for item in &step.items {
+                match item {
+                    StepItem::RoleBlock(rb) if !aborted.contains(&rb.role.name) => {
+                        let role = rb.role.name.as_str();
+                        for stmt in &rb.stmts {
+                            let held = match stmt {
+                                LocalStmt::Binding(b) => rt.bind(role, b).map(|()| true),
+                                LocalStmt::Assert(a) => rt.eval_assert(Some(role), &a.expr),
+                            };
+                            match held {
+                                Ok(true) => {}
+                                Ok(false) | Err(EvalError::Unbound(..)) => {
+                                    aborted.insert(role.to_string());
+                                    break;
+                                }
+                                Err(EvalError::Fatal(d)) => return Err(d),
+                            }
+                        }
+                    }
+                    StepItem::RoleBlock(_) => {}
+                    StepItem::Send(sd) => {
+                        for var in &sd.vars {
+                            let k = slot;
+                            slot += 1;
+                            let sent = (!aborted.contains(&sd.from.name))
+                                .then(|| rt.envs.get(&sd.from.name)?.get(&var.name).cloned())
+                                .flatten();
+                            let delivered = match plan.deliveries.get(&k) {
+                                Some(forced) => forced.clone(),
+                                None => sent.clone(),
+                            };
+                            let Some(sent) = sent.or_else(|| delivered.clone()) else {
+                                continue;
+                            };
+                            if let Some(d) = &delivered
+                                && !aborted.contains(&sd.to.name)
+                                && let Some(env) = rt.envs.get_mut(&sd.to.name)
+                            {
+                                env.insert(var.name.clone(), d.clone());
+                            }
+                            report.wire.push(WireMessage {
+                                step: step.name.name.clone(),
+                                from: sd.from.name.clone(),
+                                to: sd.to.name.clone(),
+                                var: var.name.clone(),
+                                revealed: sd.is_reveal,
+                                sent,
+                                delivered,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        let mut accepted = BTreeSet::new();
+        for v in &proto.verifies {
+            let Some(role) = &v.role else { continue };
+            let mut holds = !aborted.contains(&role.name);
+            for a in &v.asserts {
+                match rt.eval_assert(Some(&role.name), &a.expr) {
+                    Ok(true) => {}
+                    Ok(false) | Err(EvalError::Unbound(..)) => holds = false,
+                    Err(EvalError::Fatal(d)) => return Err(d),
+                }
+            }
+            if holds {
+                accepted.insert(role.name.clone());
+            }
+        }
+        report.sessions.push(state(&rt.envs));
+        report.accepted.push(accepted);
+    }
+    Ok(report)
+}
+
+impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
+    fn new(proto: &Protocol, rng: &'a mut R) -> Result<Runtime<'a, R>, Diagnostic> {
+        let mut generators = HashMap::new();
+        for (index, g) in proto.groups.iter().enumerate() {
+            if g.curve.name != "Ristretto255" {
+                return Err(Diagnostic::error(
+                    format!(
+                        "unsupported group `{}`; only Ristretto255 is supported",
+                        g.curve.name
+                    ),
+                    g.curve.span,
+                ));
+            }
+            generators.insert(
+                g.generator.name.clone(),
+                Value::Point(generator_point(index, g)),
+            );
+        }
+        Ok(Runtime {
+            rng,
+            generators,
+            envs: (proto.roles.iter())
+                .map(|r| (r.name.name.clone(), Env::new()))
+                .collect(),
+            forced: None,
+            session: None,
+            label: String::new(),
+        })
+    }
+
+    /// The next recorded draw for the current binding, when replaying.
+    fn forced_draw(&mut self, kind: &str, span: Span) -> Option<EvalResult<Value>> {
+        let label = &self.label;
+        let value = self
+            .forced
+            .as_mut()?
+            .get_mut(label)
+            .and_then(VecDeque::pop_front);
+        Some(match value {
+            Some(v) if v.type_name() == kind => Ok(v),
+            Some(v) => fatal(
+                format!(
+                    "recorded draw for `{label}` is {}, not {kind}",
+                    v.type_name()
+                ),
+                span,
+            ),
+            None => fatal(format!("no recorded draw for `{label}`"), span),
+        })
     }
 }
 
@@ -280,6 +450,10 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
     }
 
     fn bind(&mut self, role: &str, b: &BindingStmt) -> EvalResult<()> {
+        self.label = match self.session {
+            Some(s) => format!("{role}.{}#{s}", b.name.name),
+            None => format!("{role}.{}", b.name.name),
+        };
         let v = self.eval(Some(role), &b.value)?;
         if let Some(ty) = &b.ty
             && ty.name != v.type_name()
@@ -422,6 +596,12 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
     ) -> EvalResult<Value> {
         match callee.name.as_str() {
             "random" => match args {
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if let Some(draw) = self.forced_draw(t, span) => draw,
                 [
                     Expr {
                         kind: ExprKind::Ident(t),

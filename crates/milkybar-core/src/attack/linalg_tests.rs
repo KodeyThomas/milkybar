@@ -971,6 +971,7 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
         program_oracle: false,
         markers: BTreeSet::new(),
         marker_deps: BTreeSet::new(),
+        draws: Vec::new(),
     };
     let xval = Scalar::from(9u64);
     let x = scalar_atom(&mut ctx.atoms, "x", xval, false);
