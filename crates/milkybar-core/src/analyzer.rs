@@ -1221,6 +1221,33 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The owning role and its declared session count, when the nonce is bound at
+    /// role level (drawn once, shared by every session) and that role runs more
+    /// than one session.
+    fn nonce_shared_by_sessions(&self, nonce_id: NonceId) -> Option<(String, u32)> {
+        let binding = self.bindings.iter().find(|b| {
+            b.kind == BindingKind::Nonce
+                && b.flow
+                    .as_ref()
+                    .is_some_and(|f| f.affine.contains_key(&nonce_id))
+        })?;
+        let role = &self.roles.get(binding.role)?.name;
+        let (_, sessions) = self
+            .proto
+            .threat
+            .as_ref()?
+            .sessions
+            .iter()
+            .find(|(r, _)| r.name == *role)?;
+        let role_level = self.proto.roles.iter().any(|r| {
+            r.name.name == *role
+                && r.items.iter().any(|item| {
+                    matches!(item, ast::RoleItem::Binding(stmt) if binding.source.as_ref() == Some(stmt))
+                })
+        });
+        (role_level && *sessions > 1).then(|| (role.clone(), *sessions))
+    }
+
     /// Name of the binding that owns a nonce (for diagnostics).
     fn nonce_binding_name(&self, nonce_id: NonceId) -> String {
         for b in &self.bindings {
@@ -2145,6 +2172,16 @@ impl<'a> Ctx<'a> {
             }
             match self.nonces[nonce_id].clone() {
                 NonceState::Unused => {
+                    if let Some((role, sessions)) = self.nonce_shared_by_sessions(nonce_id) {
+                        let nonce_name = self.nonce_binding_name(nonce_id);
+                        self.error(
+                            format!(
+                                "nonce `{nonce_name}` is declared at role level, so all {sessions} sessions of `{role}` reuse it to mask `{name}` (key-recovery risk); declare it inside the step that uses it"
+                            ),
+                            v.span,
+                        );
+                        return;
+                    }
                     self.nonces[nonce_id] = NonceState::LinearlyConsumed { binding_id };
                 }
                 NonceState::LinearlyConsumed { binding_id: prev } => {
@@ -2976,6 +3013,32 @@ mod tests {
             "expected an error containing `{needle}` in {file}, got: {:?}",
             errors.iter().map(|d| &d.message).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn role_level_nonce_reused_across_sessions_is_rejected() {
+        expect_errors(
+            "corpus/nonce_reuse_cross_session_role.mb",
+            "all 2 sessions of `Prover` reuse it",
+        );
+        // One session, or a nonce drawn inside the step, is a single use.
+        let schnorr = |sessions: &str, role_nonce: &str, step_nonce: &str| {
+            format!(
+                "protocol T {{ group G = Ristretto255; role P {{ secret x = random(Scalar); public X = x * G; {role_nonce} }} role V {{ knows P.X; }} step a {{ P {{ {step_nonce} let R = k * G; }} P -> V: R; }} step b {{ V {{ let c = random(Scalar); }} V -> P: c; }} step r {{ P {{ let s = k + c * x; }} P -> V: s; }} verify V {{ assert s * G == R + c * X; }} threat {{ sessions P = {sessions}, V = {sessions}; }} goal secrecy P.x; }}"
+            )
+        };
+        let nonce = "nonce k = random(Scalar);";
+        for (src, rejected) in [
+            (schnorr("2", nonce, ""), true),
+            (schnorr("1", nonce, ""), false),
+            (schnorr("2", "", nonce), false),
+        ] {
+            let errors = analyze(&parse_str(&src).unwrap())
+                .into_iter()
+                .filter(|d| d.severity == Severity::Error)
+                .count();
+            assert_eq!(errors > 0, rejected, "{src}");
+        }
     }
 
     #[test]
