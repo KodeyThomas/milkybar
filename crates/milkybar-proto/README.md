@@ -171,9 +171,16 @@ hold no `.`, so the paths never collide), one `milkybar lower exec` sidecar
 per entry, `<artifact>.<entry>.manifest.json` (so each entry also runs on its
 own: `milkybar lower exec DIR/Prover.mbvm --entry Prover_setup ...`), and the
 protocol manifest `DIR/<Protocol>.manifest.json`
-(`milkybar-proto-manifest-2`):
+(`milkybar-proto-manifest-3`):
 
-- `isa`, `gas_schedule`, `profile`, `bytes_capacity_words`;
+- `source_sha256` of the protocol text; `isa` and `gas_schedule`, named from
+  `milkybar_vm`'s `ISA_VERSION` and `GAS_SCHEDULE_ID`; the full `profile`
+  (`name`, `gas_limit`, `stack_words_per_frame`, `call_depth`,
+  `memory_bytes`), so `--gas N` is reproducible; `bytes_capacity_words`;
+- `randomness`: `draw_len` (64) and how a draw becomes a value, `Scalar`
+  `wide-reduce-le64` (the 64 bytes little-endian mod l) and `Bytes`
+  `first-32`; an entry's `rand` is its `draws` slots in order (see
+  Randomness);
 - `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`),
   `artifact`, `artifact_sha256` (absent for a role without entries) and
   `entries`: `symbol`, `kind` (`setup`, `step`, `verify`), `step`, `index`,
@@ -183,10 +190,17 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `type`, `first_word`, `words`), `result` (its type), and `rejections`, the
   `assert`s of that entry (`tag`, `kind` `assert` or `decode`, protocol
   `line`, `message`); tags are unique within the artifact;
-- `messages` (`from`, `to`, `var`, `type`, `len`, `channel` `wire` or
-  `knows`, `step`, `reveal`, `wire` index in the runtime's order), `draws`
+- `messages` (`from`, `to`, `var`, `type`, `encoding`, `len`, `channel`
+  `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order),
+  `draws`
   (`role`, `var`, `step`, `type`), `schedule` (entry symbols) and
   `global_verify` (`symbol`, `roles`, its artifact and entry fields).
+
+A message is one value with no length or type tag; its `encoding` fixes the
+bytes: `scalar-le32` (canonical, 32 bytes little-endian), `point-ristretto255`
+(the 32-byte Ristretto encoding), `bytes32` (32 raw bytes) or `bool-u8` (one
+byte, `0` or `1`). A wire block is its messages concatenated in the entry's
+`inbox`/`outbox` order.
 
 The 97 examples lower to 199 artifacts (8.5 MB) instead of the 584 (11.0 MB)
 of one artifact per entry, since a role's entries share the library functions
