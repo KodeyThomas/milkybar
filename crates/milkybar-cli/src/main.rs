@@ -36,7 +36,9 @@ fn main() {
         let mut rest = args[4..].iter();
         while let Some(flag) = rest.next() {
             if !matches!(flag.as_str(), "--fuel" | "--mem" | "--depth") {
-                eprintln!("error: unknown `lang` option '{flag}' (expected --fuel, --mem, or --depth)");
+                eprintln!(
+                    "error: unknown `lang` option '{flag}' (expected --fuel, --mem, or --depth)"
+                );
                 process::exit(2);
             }
             if action != "run" {
@@ -330,12 +332,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
 /// front end (`crates/milkybar-lang`). `check` type-checks, `ir` prints the typed
 /// IR, `run` executes the `test` blocks under the reference interpreter. No
 /// bytecode is produced; that milestone is gated on the machine-model comparison.
-fn lang_cmd(
-    action: &str,
-    path: &str,
-    source: &str,
-    options: &milkybar_lang::InterpOptions,
-) {
+fn lang_cmd(action: &str, path: &str, source: &str, options: &milkybar_lang::InterpOptions) {
     let program = match milkybar_lang::compile(source) {
         Ok(p) => p,
         Err(diags) => {
@@ -369,17 +366,21 @@ fn lang_cmd(
                     None => 0,
                 };
                 match &t.outcome {
-                    milkybar_lang::Outcome::Ok { fuel_used, mem_used } => println!(
-                        "ok: {} (fuel {fuel_used}, allocated {mem_used} B)",
-                        t.name
-                    ),
+                    milkybar_lang::Outcome::Ok {
+                        fuel_used,
+                        mem_used,
+                    } => println!("ok: {} (fuel {fuel_used}, allocated {mem_used} B)", t.name),
                     milkybar_lang::Outcome::Reject { .. } => {
                         failures += 1;
                         println!("FAIL {} (assert failed at line {line})", t.name);
                     }
                     milkybar_lang::Outcome::Trap { kind, .. } => {
                         failures += 1;
-                        println!("FAIL {} (sticky trap {} at line {line})", t.name, kind.name());
+                        println!(
+                            "FAIL {} (sticky trap {} at line {line})",
+                            t.name,
+                            kind.name()
+                        );
                     }
                     milkybar_lang::Outcome::OutOfGas { fuel_used, .. } => {
                         failures += 1;
