@@ -134,6 +134,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "milkybar-host"
+version = "0.1.0"
+dependencies = [
+ "curve25519-dalek",
+ "milkybar-core",
+ "milkybar-lang",
+ "milkybar-lower",
+ "milkybar-proto",
+ "milkybar-vm",
+ "rand_core",
+]
+
+[[package]]
 name = "milkybar-keccak-acceptance"
 version = "0.1.0"
 dependencies = [
