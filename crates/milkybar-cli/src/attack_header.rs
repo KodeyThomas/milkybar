@@ -1,0 +1,53 @@
+//! The model `milkybar attack` checks under: assumptions no `threat` setting
+//! changes yet, then the threat settings in effect, each undeclared one marked
+//! `(default)`.
+
+use milkybar_core::ast::Protocol;
+
+const MODEL: &str = "model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with";
+
+/// The header lines; `sessions` is the count the engine ran.
+pub(crate) fn lines(proto: &Protocol, sessions: usize) -> [String; 2] {
+    let t = proto.threat.as_ref();
+    let list = |names: Vec<String>| -> String {
+        if names.is_empty() {
+            "none (default)".into()
+        } else {
+            names.join(", ")
+        }
+    };
+    let counts = t.map_or(&[][..], |t| &t.sessions);
+    let sessions = match counts {
+        [] => format!("sessions {sessions} (default)"),
+        _ if counts.iter().all(|(_, n)| *n as usize == sessions) => format!("sessions {sessions}"),
+        _ => {
+            format!("sessions {sessions} (the largest per-role count; every role runs {sessions})")
+        }
+    };
+    let network = match t.and_then(|t| t.network.as_ref()) {
+        Some(mode) => mode.name.clone(),
+        None => "active (default)".into(),
+    };
+    let corrupt = t
+        .map(|t| t.corrupt.iter().map(|c| c.name.clone()).collect())
+        .unwrap_or_default();
+    let leaks = t
+        .map(|t| {
+            t.leaks
+                .iter()
+                .map(|l| match &l.after_step {
+                    Some(s) => format!("{}.{} after step {}", l.owner.name, l.var.name, s.name),
+                    None => format!("{}.{}", l.owner.name, l.var.name),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    [
+        MODEL.into(),
+        format!(
+            "threat: {sessions}, network {network}, corrupt {}, leaks {}",
+            list(corrupt),
+            list(leaks)
+        ),
+    ]
+}

@@ -203,6 +203,8 @@ pub enum BinaryOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreatDecl {
     pub sessions: Vec<(Ident, u32)>,
+    /// The declared `network` mode, if any; `passive` follows it.
+    pub network: Option<Ident>,
     pub passive: bool,
     pub corrupt: Vec<Ident>,
     pub leaks: Vec<LeakDecl>,

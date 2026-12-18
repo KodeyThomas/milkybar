@@ -12,10 +12,27 @@ fixes it, so two runs with one seed print the same output. Without `--seed`
 the seed comes from the OS. Either way it is printed to stderr as
 `seed: 0x...`, so any run can be repeated.
 
+## `milkybar attack` header
+
+Before the verdicts, `attack` prints the model it checked under, since that is
+what a `HOLDS` means:
+
+```
+protocol Schnorr
+  model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with
+  threat: sessions 2, network active, corrupt none (default), leaks none (default)
+```
+
+The `model` line lists assumptions no `threat` setting changes yet. The
+`threat` line gives the settings in effect and marks each one the protocol did
+not declare `(default)`. Per-role session counts collapse to the largest one,
+which every role then runs; when the declared counts differ, the line says so.
+
 ## `milkybar attack --json`
 
-Prints one JSON object per goal and line, in goal order; notes and the seed go
-to stderr. Every object has `goal`, `line`, `verdict` (`HOLDS`, `ATTACK`,
+Prints one JSON object per goal and line, in goal order; the seed, the header's
+`model` and `threat` lines and the notes go to stderr, each note as
+`note: ...`. Every object has `goal`, `line`, `verdict` (`HOLDS`, `ATTACK`,
 `UNKNOWN`, `UNSUPPORTED` or `VACUOUS`) and `reason` (the text printed under the
 verdict). An `ATTACK` also has `derivation` (strings) and `attack_trace`:
 `sessions`, `draws` (`name`, `value`), `wires` (`session`, `slot`, `step`,

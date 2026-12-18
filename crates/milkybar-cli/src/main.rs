@@ -5,6 +5,7 @@ use std::process;
 use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
 use rand_core::RngCore;
 
+mod attack_header;
 mod attack_json;
 mod compile;
 mod confirm_vm;
@@ -363,7 +364,11 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         }
     };
 
+    let header = attack_header::lines(&ast, report.sessions);
     if json {
+        for h in &header {
+            eprintln!("note: {h}");
+        }
         if static_errors > 0 {
             eprintln!("note: the static analyzer reports {static_errors} error(s)");
         }
@@ -376,6 +381,9 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         attack_exit(&report);
     }
     println!("protocol {}", ast.name.name);
+    for h in &header {
+        println!("  {h}");
+    }
     if static_errors > 0 {
         println!(
             "  note: the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
