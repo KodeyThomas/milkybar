@@ -241,7 +241,17 @@ impl std::fmt::Display for RejectReason {
                 write!(f, "TopLevelEntryReturnsValues(func {func}, nrets {nrets})")
             }
             // Unit and tuple variants print exactly as their `Debug` form.
-            other => write!(f, "{other:?}"),
+            ArtifactTooShort
+            | ArtifactTooLarge
+            | BadMagic
+            | BadIsaVersion(_)
+            | UnknownGasSchedule(_)
+            | NonZeroReservedHeader
+            | CodeLenOutOfRange(_)
+            | FuncCountOutOfRange(_)
+            | NonZeroReservedEntry(_)
+            | FunctionZeroEntryNotZero
+            | TopLevelEntryOutOfRange(_) => write!(f, "{self:?}"),
         }
     }
 }
