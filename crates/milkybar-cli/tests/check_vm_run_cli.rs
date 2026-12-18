@@ -1,0 +1,38 @@
+//! CLI checks for `milkybar check`'s notes and `milkybar vm-run --seed`.
+
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn milkybar(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_milkybar"))
+        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
+        .args(args)
+        .output()
+        .expect("run milkybar")
+}
+
+fn code(o: &Output) -> i32 {
+    o.status.code().expect("exited")
+}
+
+#[test]
+fn vm_run_with_a_hex_seed_matches_run() {
+    let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    let file = "examples/schnorr.mb";
+    let run = milkybar(&["run", file, "--seed", seed]);
+    let vm = milkybar(&["vm-run", file, "--profile", "default", "--seed", seed]);
+    assert_eq!((code(&run), &run.stdout), (code(&vm), &vm.stdout));
+    let decimal = milkybar(&["vm-run", file, "--profile", "default", "--seed", "5"]);
+    assert_eq!(code(&decimal), 0);
+    let bad = milkybar(&["vm-run", file, "--profile", "default", "--seed", "0x12"]);
+    assert_eq!(code(&bad), 2);
+}
+
+#[test]
+fn check_prints_the_alias_note_without_failing() {
+    let out = milkybar(&["check", "examples/schnorr.mb"]);
+    assert_eq!(code(&out), 0);
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.starts_with("note: `group G = Ristretto255;` means"));
+    assert!(String::from_utf8(out.stdout).unwrap().starts_with("ok: "));
+}
