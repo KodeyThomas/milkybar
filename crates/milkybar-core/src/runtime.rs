@@ -317,23 +317,29 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                 }
             }
         }
-        let mut accepted = BTreeSet::new();
+        // A role accepts only if every assert of every one of its `verify` blocks holds.
+        let mut verifying = BTreeSet::new();
+        let mut failed = aborted.clone();
         for v in &proto.verifies {
             let Some(role) = &v.role else { continue };
-            let mut holds = !aborted.contains(&role.name);
+            verifying.insert(role.name.clone());
+            if aborted.contains(&role.name) {
+                continue;
+            }
             for a in &v.asserts {
                 match rt.eval_assert(Some(&role.name), &a.expr) {
                     Ok(true) => {}
-                    Ok(false) | Err(EvalError::Unbound(..)) => holds = false,
+                    Ok(false) | Err(EvalError::Unbound(..)) => {
+                        failed.insert(role.name.clone());
+                    }
                     Err(EvalError::Fatal(d)) => return Err(d),
                 }
             }
-            if holds {
-                accepted.insert(role.name.clone());
-            }
         }
         report.sessions.push(state(&rt.envs));
-        report.accepted.push(accepted);
+        report
+            .accepted
+            .push(verifying.difference(&failed).cloned().collect());
     }
     Ok(report)
 }
