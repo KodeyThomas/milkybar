@@ -27,7 +27,7 @@ fn op_artifact(op: u8) -> VerifiedArtifact {
 
 /// `op(a, b, n)` with `a` on top and `n` deepest.
 fn eval(art: &VerifiedArtifact, a: U256, b: U256, n: U256) -> U256 {
-    match art.execute(0, &[n, b, a], &profile()).unwrap() {
+    match support::execute(art, 0, &[n, b, a], &profile()).unwrap() {
         Outcome::Success { output, .. } if output.len() == 32 => U256::from_be_slice(&output),
         other => panic!("expected one word, got {other}"),
     }

@@ -24,7 +24,7 @@ fn base() -> Profile {
 
 fn execute(p: &Program, entry: usize, prof: &Profile) -> Outcome {
     let art = p.build(prof, Some(entry)).expect("verifies");
-    art.execute(entry, &[], prof).expect("executes")
+    support::execute(&art, entry, &[], prof).expect("executes")
 }
 
 /// Function 0 calls itself forever.
@@ -54,7 +54,7 @@ fn stack_limit_is_static() {
         .build(&prof, Some(0))
         .expect("exactly at the limit");
     assert_eq!(
-        art.execute(0, &[], &prof).unwrap().class(),
+        support::execute(&art, 0, &[], &prof).unwrap().class(),
         OutcomeClass::Accept
     );
     let err = pushes(5).build(&prof, Some(0)).expect_err("never executes");

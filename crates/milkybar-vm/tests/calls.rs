@@ -21,7 +21,7 @@ fn output(p: &Program, entry: usize) -> Vec<u8> {
 
 fn execute(p: &Program, entry: usize, prof: &Profile) -> Outcome {
     let art = p.build(prof, Some(entry)).expect("verifies");
-    art.execute(entry, &[], prof).expect("executes")
+    support::execute(&art, entry, &[], prof).expect("executes")
 }
 
 /// Adds function 0 (`nrets = 2`), which reverts with the bytes `AB CD`.
@@ -114,7 +114,7 @@ fn top_level_revert_is_a_decidable_non_accept() {
     let mut p = Program::new();
     reverting_callee(&mut p);
     let art = p.build(&profile(), None).unwrap();
-    let outcome = art.execute(0, &[], &profile()).unwrap();
+    let outcome = support::execute(&art, 0, &[], &profile()).unwrap();
     assert_eq!(outcome.class(), OutcomeClass::NormalRejection);
     assert!(!outcome.is_exhaustion());
     assert!(matches!(outcome, Outcome::Revert { ref output, .. } if output == &[0xAB, 0xCD]));
