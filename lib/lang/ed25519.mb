@@ -46,6 +46,17 @@ fn borrow_mask(a: u256, b: u256) -> u256 {
     return 0u256 - (((~a & b) | (~(a ^ b) & (a - b))) >> 255u64);
 }
 
+// All-ones if a == b, else zero: a ^ b has its top bit or its negation's set unless zero.
+fn ct_eq_mask(a: u256, b: u256) -> u256 {
+    let x = a ^ b;
+    return ((x | (0u256 - x)) >> 255u64) - 1u256;
+}
+
+// `a` where `mask` is all-ones, `b` where it is zero.
+fn ct_select(mask: u256, a: u256, b: u256) -> u256 {
+    return b ^ (mask & (a ^ b));
+}
+
 // (a + b) mod m with no 257-bit intermediate: `a - (m - b)`, plus m if it borrows.
 fn addmod(a: u256, b: u256, m: u256) -> u256 {
     let gap = m - b;
@@ -239,22 +250,13 @@ fn finv(a: u256) -> FRes {
     return FRes { ok: true, v: fe_inv(a) };
 }
 
-// Square root (p = 5 mod 8) with low bit 0; a non-residue gives `ok = false`.
+// Square root (p = 5 mod 8) with low bit 0; a non-residue or a >= p gives `ok = false`
+// (and `v = 0`). Branch-free: a reduced square never equals an unreduced `a`.
 fn fsqrt(a: u256) -> FRes {
-    if a >= P {
-        return fres_bad();
-    }
-    let mut r = powmod(a, (P + 3u256) / 8u256, P);
-    if fe_mul(r, r) != a {
-        r = fe_mul(r, SQRTM1);
-    }
-    if fe_mul(r, r) != a {
-        return fres_bad();
-    }
-    if (r & 1u256) == 1u256 {
-        r = P - r;
-    }
-    return FRes { ok: true, v: r };
+    let r0 = powmod(a, (P + 3u256) / 8u256, P);
+    let r = ct_select(ct_eq_mask(fe_mul(r0, r0), a), r0, fe_mul(r0, SQRTM1));
+    let ok = ct_eq_mask(fe_mul(r, r), a);
+    return FRes { ok: ok != 0u256, v: ct_select(0u256 - (r & 1u256), P - r, r) & ok };
 }
 
 // ---- scalar field F_L -------------------------------------------------------------
