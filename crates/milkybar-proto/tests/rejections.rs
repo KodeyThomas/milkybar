@@ -164,3 +164,14 @@ fn analyzer_rejects_what_the_generator_cannot_encode() {
         );
     }
 }
+
+#[test]
+fn generated_names_collide() {
+    // `A_step_x` acting in step `y` and `A` acting in step `x_step_y` both make `A_step_x_step_y_0`.
+    rejects(
+        "role A { secret a = random(Scalar); } role A_step_x { secret b = random(Scalar); } \
+         step y { A_step_x { let c = b + b; } } step x_step_y { A { let d = a + a; } }",
+        "generates the name `A_step_x_step_y_0`",
+        "A_step_x",
+    );
+}

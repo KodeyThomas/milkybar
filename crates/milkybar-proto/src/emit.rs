@@ -2,6 +2,8 @@
 //! last. No internal call carries a whole state or message block: an internal signature costs one
 //! stack word per byte of a `[u8; N]`, so entries read and write those buffers inline.
 
+use std::collections::HashMap;
+
 use milkybar_core::span::{Diagnostic, Span};
 
 use crate::generate::{Gen, Op, field};
@@ -187,6 +189,7 @@ impl Gen<'_> {
             }
         });
         emit_helpers(&mut out);
+        self.unique_names(&out.text)?;
 
         let mut schedule: Vec<(_, Call)> = self
             .roles
@@ -211,6 +214,42 @@ impl Gen<'_> {
             source: out.text,
             bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
         })
+    }
+
+    /// Every top-level name of the program is defined once: a generated name can meet another
+    /// role's (role `P_step_a` with setup entry 1 and role `P` with step `a_setup`), a helper's or a
+    /// library's.
+    fn unique_names(&self, source: &str) -> Result<(), Diagnostic> {
+        let mut count = HashMap::new();
+        for line in prelude().lines().chain(source.lines()) {
+            if let Some(rest) = ["fn ", "struct ", "const "]
+                .iter()
+                .find_map(|k| line.strip_prefix(k))
+            {
+                let end = rest
+                    .find(|c: char| !c.is_alphanumeric() && c != '_')
+                    .unwrap_or(rest.len());
+                *count.entry(&rest[..end]).or_insert(0) += 1;
+            }
+        }
+        let clash = self.roles.iter().enumerate().rev().find_map(|(ri, r)| {
+            r.entries
+                .iter()
+                .map(|b| b.entry.symbol.clone())
+                .chain([format!("{}_State", r.name)])
+                .find(|name| count.get(name.as_str()) > Some(&1))
+                .map(|name| (ri, name))
+        });
+        match clash {
+            Some((ri, name)) => Err(Diagnostic::error(
+                format!(
+                    "role `{}` generates the name `{name}`, which another role or a library also defines; rename the role or the step",
+                    self.roles[ri].name
+                ),
+                self.role_span(ri),
+            )),
+            None => Ok(()),
+        }
     }
 
     fn emit_role(&self, out: &mut Out, ri: usize, state: &[Var], len: usize) {
