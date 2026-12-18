@@ -1,20 +1,11 @@
-//! Pre-lowering validation over the reachable function graph.
-//!
-//! The emitter can assume every reachable node is in the supported slice, and
-//! every unsupported construct is reported once, with its source span, even
-//! when the construct sits in statically unreachable statements.
-//!
-//! Types are checked by position. Scalar positions (operands, conditions,
-//! indices, loop bounds, call arguments and array elements) accept only
-//! `u8..u256` and `bool`. Aggregate positions (a local's initializer, a
-//! whole-array assignment, an index base and a `len` target) accept only a
-//! fixed-size array whose elements are scalars. This keeps aggregate values
-//! out of operations that are only defined on scalars; the front end accepts
-//! array equality, for example, but this slice does not lower it.
+//! Rejects, with spans, every construct outside the lowerable slice in the
+//! reachable call graph, including statically unreachable statements. Scalar
+//! positions take `u8..u256`/`bool`; aggregate positions take flat scalar
+//! arrays or `bytes`.
 
 use std::collections::{HashMap, HashSet};
 
-use milkybar_lang::ir::{self, Expr, Place, Stmt};
+use milkybar_lang::ir::{self, ConstValue, Expr, Place, Stmt};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::Type;
 
@@ -22,18 +13,15 @@ use crate::abi::{EntryShape, entry_plan};
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{is_scalar, scalar_array_words};
 
-/// Where an expression sits. A unit-valued call produces no operand word, so
-/// it is only legal as a discarded statement or as the value of a unit
-/// function's `return`; every other position is rejected before emission.
+/// A unit-valued call pushes no word, so it may only be a statement or the
+/// value of a unit function's `return`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ExprPosition {
+enum Position {
     Operand,
     Statement,
     UnitReturn,
 }
 
-/// The kind of value a position expects: one scalar word, or an array value
-/// with its own layout and copy semantics.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ValueMode {
     Scalar,
@@ -41,32 +29,29 @@ enum ValueMode {
     Bytes,
 }
 
-struct Scopes {
-    frames: Vec<HashMap<String, Type>>,
+fn mode_of(ty: &Type) -> ValueMode {
+    container_mode(ty).unwrap_or(ValueMode::Scalar)
 }
 
-impl Scopes {
-    fn new() -> Scopes {
-        Scopes { frames: Vec::new() }
+/// The mode of an indexable value: a flat scalar array or `bytes`.
+fn container_mode(ty: &Type) -> Option<ValueMode> {
+    if scalar_array_words(ty).is_some() {
+        Some(ValueMode::Aggregate)
+    } else {
+        (*ty == Type::Bytes).then_some(ValueMode::Bytes)
     }
+}
 
-    fn push(&mut self) {
-        self.frames.push(HashMap::new());
-    }
+/// A type that can cross an internal call boundary.
+fn passable(ty: &Type) -> bool {
+    is_scalar(ty) || container_mode(ty).is_some()
+}
 
-    fn pop(&mut self) {
-        self.frames.pop();
-    }
-
-    fn declare(&mut self, name: &str, ty: Type) {
-        if let Some(frame) = self.frames.last_mut() {
-            frame.insert(name.to_string(), ty);
-        }
-    }
-
-    fn lookup(&self, name: &str) -> Option<&Type> {
-        self.frames.iter().rev().find_map(|frame| frame.get(name))
-    }
+fn const_scalar_matches(value: &ConstValue, ty: &Type) -> bool {
+    matches!(
+        (value, ty),
+        (ConstValue::Int(..), Type::U(_)) | (ConstValue::Bool(_), Type::Bool)
+    )
 }
 
 pub(crate) fn reachable_functions(
@@ -74,18 +59,26 @@ pub(crate) fn reachable_functions(
     entry: &str,
     shape: &EntryShape,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
-    let mut by_name: HashMap<&str, usize> = HashMap::with_capacity(program.funcs.len());
-    for (index, func) in program.funcs.iter().enumerate() {
-        by_name.insert(func.name.as_str(), index);
-    }
+    let by_name: HashMap<&str, usize> = program
+        .funcs
+        .iter()
+        .enumerate()
+        .map(|(index, func)| (func.name.as_str(), index))
+        .collect();
     let Some(&entry_index) = by_name.get(entry) else {
-        return Err(vec![LowerError {
-            span: Span::new(0, 0),
-            kind: LowerErrorKind::UnknownEntry(entry.to_string()),
-        }]);
+        return Err(vec![LowerError::new(
+            Span::new(0, 0),
+            LowerErrorKind::UnknownEntry(entry.to_string()),
+        )]);
     };
 
-    let mut errors = Vec::new();
+    let mut c = Checker {
+        program,
+        scopes: Vec::new(),
+        ret: Type::Unit,
+        calls: Vec::new(),
+        errors: Vec::new(),
+    };
     let mut seen = HashSet::new();
     let mut queue = vec![entry_index];
     while let Some(index) = queue.pop() {
@@ -93,702 +86,343 @@ pub(crate) fn reachable_functions(
             continue;
         }
         let func = &program.funcs[index];
+        if func.params.len() > u16::MAX as usize {
+            c.err(
+                func.span,
+                LowerErrorKind::TooManyParameters(func.params.len()),
+            );
+        }
         if index == entry_index {
-            if func.params.len() > u16::MAX as usize {
-                errors.push(LowerError {
-                    span: func.span,
-                    kind: LowerErrorKind::TooManyParameters(func.params.len()),
-                });
-            }
-            if let Err(mut plan_errors) = entry_plan(func, shape) {
-                errors.append(&mut plan_errors);
+            if let Err(mut errors) = entry_plan(func, shape) {
+                c.errors.append(&mut errors);
             }
         } else {
-            check_signature(func, &mut errors);
+            for (_, ty) in &func.params {
+                if !passable(ty) {
+                    c.unsupported_type(func.span, "parameter type", ty);
+                }
+            }
+            if !passable(&func.ret) && !func.ret.is_unit() {
+                c.unsupported_type(func.span, "return type", &func.ret);
+            }
         }
-
-        let mut scopes = Scopes::new();
-        scopes.push();
-        for (name, ty) in &func.params {
-            scopes.declare(name, ty.clone());
-        }
-        let mut calls = Vec::new();
-        check_block(
-            program,
-            &mut scopes,
-            &func.ret,
-            &func.body,
-            &mut calls,
-            &mut errors,
-        );
-        for (name, span) in calls {
+        c.scopes = vec![func.params.iter().cloned().collect()];
+        c.ret = func.ret.clone();
+        c.block(&func.body);
+        for (name, span) in std::mem::take(&mut c.calls) {
             match by_name.get(name.as_str()) {
                 Some(&target) => queue.push(target),
-                None => errors.push(LowerError {
-                    span,
-                    kind: LowerErrorKind::UnknownFunction(name),
-                }),
+                None => c.err(span, LowerErrorKind::UnknownFunction(name)),
             }
         }
     }
-
-    if !errors.is_empty() {
-        return Err(errors);
+    if !c.errors.is_empty() {
+        return Err(c.errors);
     }
-
     let mut reachable: Vec<usize> = seen.into_iter().collect();
     reachable.sort_unstable();
     Ok(reachable)
 }
 
-fn check_signature(func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
-    if func.params.len() > u16::MAX as usize {
-        errors.push(LowerError {
-            span: func.span,
-            kind: LowerErrorKind::TooManyParameters(func.params.len()),
-        });
+struct Checker<'a> {
+    program: &'a ir::Program,
+    scopes: Vec<HashMap<String, Type>>,
+    /// Return type of the function being checked.
+    ret: Type,
+    calls: Vec<(String, Span)>,
+    errors: Vec<LowerError>,
+}
+
+impl Checker<'_> {
+    fn err(&mut self, span: Span, kind: LowerErrorKind) {
+        self.errors.push(LowerError::new(span, kind));
     }
-    for (_, ty) in &func.params {
-        if !is_scalar(ty) && scalar_array_words(ty).is_none() && *ty != Type::Bytes {
-            errors.push(LowerError {
-                span: func.span,
-                kind: LowerErrorKind::UnsupportedType {
-                    what: "parameter type",
-                    ty: ty.clone(),
-                },
-            });
-        }
-    }
-    if !is_scalar(&func.ret)
-        && !func.ret.is_unit()
-        && scalar_array_words(&func.ret).is_none()
-        && func.ret != Type::Bytes
-    {
-        errors.push(LowerError {
-            span: func.span,
-            kind: LowerErrorKind::UnsupportedType {
-                what: "return type",
-                ty: func.ret.clone(),
+
+    fn unsupported_type(&mut self, span: Span, what: &'static str, ty: &Type) {
+        self.err(
+            span,
+            LowerErrorKind::UnsupportedType {
+                what,
+                ty: ty.clone(),
             },
-        });
+        );
     }
-}
 
-fn check_block(
-    program: &ir::Program,
-    scopes: &mut Scopes,
-    ret_ty: &Type,
-    block: &ir::Block,
-    calls: &mut Vec<(String, Span)>,
-    errors: &mut Vec<LowerError>,
-) {
-    scopes.push();
-    for stmt in &block.stmts {
-        check_stmt(program, scopes, ret_ty, stmt, calls, errors);
+    fn unsupported(&mut self, span: Span, what: &'static str) {
+        self.err(span, LowerErrorKind::UnsupportedExpression(what));
     }
-    scopes.pop();
-}
 
-fn check_stmt(
-    program: &ir::Program,
-    scopes: &mut Scopes,
-    ret_ty: &Type,
-    stmt: &Stmt,
-    calls: &mut Vec<(String, Span)>,
-    errors: &mut Vec<LowerError>,
-) {
-    match stmt {
-        Stmt::Let {
-            name,
-            ty,
-            value,
-            span,
-            ..
-        } => {
-            let mode = if scalar_array_words(ty).is_some() {
-                ValueMode::Aggregate
-            } else if *ty == Type::Bytes {
-                ValueMode::Bytes
-            } else {
-                if !is_scalar(ty) {
-                    errors.push(LowerError {
-                        span: *span,
-                        kind: LowerErrorKind::UnsupportedType {
-                            what: "local type",
-                            ty: ty.clone(),
-                        },
-                    });
+    fn lookup(&self, name: &str) -> Option<Type> {
+        self.scopes.iter().rev().find_map(|s| s.get(name)).cloned()
+    }
+
+    fn declare(&mut self, name: &str, ty: &Type) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name.to_string(), ty.clone());
+        }
+    }
+
+    fn block(&mut self, block: &ir::Block) {
+        self.scopes.push(HashMap::new());
+        for stmt in &block.stmts {
+            self.stmt(stmt);
+        }
+        self.scopes.pop();
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        match stmt {
+            Stmt::Let {
+                name,
+                ty,
+                value,
+                span,
+                ..
+            } => {
+                if !passable(ty) {
+                    self.unsupported_type(*span, "local type", ty);
                 }
-                ValueMode::Scalar
-            };
-            check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
-            scopes.declare(name, ty.clone());
-        }
-        Stmt::Assign { place, value, span } => {
-            let dest = check_place(program, scopes, place, *span, calls, errors);
-            let mode = match &dest {
-                Some(ty) if scalar_array_words(ty).is_some() => ValueMode::Aggregate,
-                Some(ty) if *ty == Type::Bytes => ValueMode::Bytes,
-                _ => ValueMode::Scalar,
-            };
-            check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
-        }
-        Stmt::Call(expr) => {
-            check_expr(
-                program,
-                expr,
-                ValueMode::Scalar,
-                ExprPosition::Statement,
-                calls,
-                errors,
-            );
-        }
-        Stmt::Block(block) => check_block(program, scopes, ret_ty, block, calls, errors),
-        Stmt::If {
-            cond, then, els, ..
-        } => {
-            check_expr(
-                program,
-                cond,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-            check_block(program, scopes, ret_ty, then, calls, errors);
-            if let Some(els) = els {
-                check_stmt(program, scopes, ret_ty, els, calls, errors);
+                self.expr(value, mode_of(ty), Position::Operand);
+                self.declare(name, ty);
             }
-        }
-        Stmt::For {
-            var,
-            ty,
-            start,
-            end,
-            body,
-            span,
-        } => {
-            if !matches!(ty, Type::U(_)) {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "loop variable type",
-                        ty: ty.clone(),
-                    },
-                });
+            Stmt::Assign { place, value, span } => {
+                let dest = self.place(place, *span);
+                let mode = dest.as_ref().map_or(ValueMode::Scalar, mode_of);
+                self.expr(value, mode, Position::Operand);
             }
-            check_expr(
-                program,
+            Stmt::Call(expr) => self.expr(expr, ValueMode::Scalar, Position::Statement),
+            Stmt::Block(block) => self.block(block),
+            Stmt::If {
+                cond, then, els, ..
+            } => {
+                self.scalar(cond);
+                self.block(then);
+                if let Some(els) = els {
+                    self.stmt(els);
+                }
+            }
+            Stmt::For {
+                var,
+                ty,
                 start,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-            check_expr(
-                program,
                 end,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-            scopes.push();
-            scopes.declare(var, ty.clone());
-            check_block(program, scopes, ret_ty, body, calls, errors);
-            scopes.pop();
-        }
-        Stmt::Return { value, .. } => {
-            if let Some(value) = value {
-                let position = if ret_ty.is_unit() {
-                    ExprPosition::UnitReturn
-                } else {
-                    ExprPosition::Operand
-                };
-                let mode = if is_scalar(ret_ty) {
-                    ValueMode::Scalar
-                } else if scalar_array_words(ret_ty).is_some() {
-                    ValueMode::Aggregate
-                } else if *ret_ty == Type::Bytes {
-                    ValueMode::Bytes
-                } else {
-                    ValueMode::Scalar
-                };
-                check_expr(program, value, mode, position, calls, errors);
+                body,
+                span,
+            } => {
+                if !matches!(ty, Type::U(_)) {
+                    self.unsupported_type(*span, "loop variable type", ty);
+                }
+                self.scalar(start);
+                self.scalar(end);
+                self.scopes.push(HashMap::new());
+                self.declare(var, ty);
+                self.block(body);
+                self.scopes.pop();
             }
-        }
-        Stmt::Assert { cond, .. } => {
-            check_expr(
-                program,
-                cond,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    let position = if self.ret.is_unit() {
+                        Position::UnitReturn
+                    } else {
+                        Position::Operand
+                    };
+                    self.expr(value, mode_of(&self.ret.clone()), position);
+                }
+            }
+            Stmt::Assert { cond, .. } => self.scalar(cond),
         }
     }
-}
 
-/// Check one assignment target and return the type being assigned into.
-fn check_place(
-    program: &ir::Program,
-    scopes: &mut Scopes,
-    place: &Place,
-    fallback: Span,
-    calls: &mut Vec<(String, Span)>,
-    errors: &mut Vec<LowerError>,
-) -> Option<Type> {
-    match place {
-        Place::Local { name } => match scopes.lookup(name) {
-            Some(ty) => Some(ty.clone()),
-            None => {
-                errors.push(LowerError {
-                    span: fallback,
-                    kind: LowerErrorKind::Internal("assignment to an undeclared local"),
-                });
-                None
+    /// Checks an assignment target and returns the type assigned into.
+    fn place(&mut self, place: &Place, fallback: Span) -> Option<Type> {
+        let undeclared = LowerErrorKind::Internal("assignment to an undeclared local");
+        match place {
+            Place::Local { name } => {
+                let ty = self.lookup(name);
+                if ty.is_none() {
+                    self.err(fallback, undeclared);
+                }
+                ty
             }
-        },
-        Place::Index { base, index, .. } => {
-            let dest = match &**base {
-                Place::Local { name } => {
-                    let ty = scopes.lookup(name).cloned();
-                    match ty {
-                        Some(Type::Array(elem, _)) if is_scalar(&elem) => Some((*elem).clone()),
+            Place::Index { base, index, .. } => {
+                let span = index.span();
+                let dest = match &**base {
+                    Place::Local { name } => match self.lookup(name) {
+                        Some(Type::Array(elem, _)) if is_scalar(&elem) => Some(*elem),
                         Some(Type::Bytes) => {
-                            errors.push(LowerError {
-                                span: index.span(),
-                                kind: LowerErrorKind::UnsupportedPlace("bytes index write"),
-                            });
+                            self.err(span, LowerErrorKind::UnsupportedPlace("bytes index write"));
                             None
                         }
                         Some(_) => {
-                            errors.push(LowerError {
-                                span: index.span(),
-                                kind: LowerErrorKind::UnsupportedPlace("indexed base"),
-                            });
+                            self.err(span, LowerErrorKind::UnsupportedPlace("indexed base"));
                             None
                         }
                         None => {
-                            errors.push(LowerError {
-                                span: index.span(),
-                                kind: LowerErrorKind::Internal("assignment to an undeclared local"),
-                            });
+                            self.err(span, undeclared);
                             None
                         }
+                    },
+                    _ => {
+                        self.err(span, LowerErrorKind::UnsupportedPlace("indexed base"));
+                        self.place(base, fallback);
+                        None
                     }
-                }
-                _ => {
-                    errors.push(LowerError {
-                        span: index.span(),
-                        kind: LowerErrorKind::UnsupportedPlace("indexed base"),
-                    });
-                    check_place(program, scopes, base, fallback, calls, errors);
-                    None
-                }
-            };
-            check_expr(
-                program,
-                index,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-            dest
-        }
-        Place::Field { base, .. } => {
-            errors.push(LowerError {
-                span: fallback,
-                kind: LowerErrorKind::UnsupportedPlace("field place"),
-            });
-            check_place(program, scopes, base, fallback, calls, errors);
-            None
-        }
-    }
-}
-
-fn check_expr(
-    program: &ir::Program,
-    expr: &Expr,
-    mode: ValueMode,
-    position: ExprPosition,
-    calls: &mut Vec<(String, Span)>,
-    errors: &mut Vec<LowerError>,
-) {
-    match expr {
-        Expr::Int { ty, span, .. } => {
-            if !matches!(ty, Type::U(_)) {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "integer literal type",
-                        ty: ty.clone(),
-                    },
-                });
-            }
-        }
-        Expr::Bool { .. } => {}
-        Expr::Bytes { span, .. } => {
-            if mode != ValueMode::Bytes {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression("bytes literal"),
-                });
-            }
-        }
-        Expr::Unit { span } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("unit literal"),
-        }),
-        Expr::Local { ty, span, .. } => {
-            let supported = match mode {
-                ValueMode::Scalar => is_scalar(ty),
-                ValueMode::Aggregate => scalar_array_words(ty).is_some(),
-                ValueMode::Bytes => *ty == Type::Bytes,
-            };
-            if !supported {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "local type",
-                        ty: ty.clone(),
-                    },
-                });
-            }
-        }
-        Expr::Const { name, ty, span } => {
-            if !is_scalar(ty) && scalar_array_words(ty).is_none() {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "constant type",
-                        ty: ty.clone(),
-                    },
-                });
-            }
-            match program.const_by_name(name) {
-                Some(def) => check_const_value(def, *span, errors),
-                None => errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnknownConstant(name.clone()),
-                }),
-            }
-        }
-        Expr::Unary {
-            operand, ty, span, ..
-        } => {
-            if !is_scalar(ty) {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "operator result type",
-                        ty: ty.clone(),
-                    },
-                });
-            }
-            check_expr(
-                program,
-                operand,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-        }
-        Expr::Binary {
-            lhs, rhs, ty, span, ..
-        } => {
-            if !is_scalar(ty) {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "operator result type",
-                        ty: ty.clone(),
-                    },
-                });
-            }
-            check_expr(
-                program,
-                lhs,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-            check_expr(
-                program,
-                rhs,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-        }
-        Expr::Call {
-            name,
-            args,
-            ret,
-            span,
-        } => {
-            if !is_scalar(ret)
-                && !ret.is_unit()
-                && scalar_array_words(ret).is_none()
-                && *ret != Type::Bytes
-            {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "return type",
-                        ty: ret.clone(),
-                    },
-                });
-            }
-            if ret.is_unit() && position == ExprPosition::Operand {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression(
-                        "unit-valued call in operand position",
-                    ),
-                });
-            }
-            for arg in args {
-                let arg_ty = ir::expr_type(arg);
-                let mode = if is_scalar(&arg_ty) {
-                    ValueMode::Scalar
-                } else if scalar_array_words(&arg_ty).is_some() {
-                    ValueMode::Aggregate
-                } else if arg_ty == Type::Bytes {
-                    ValueMode::Bytes
-                } else {
-                    ValueMode::Scalar
                 };
-                check_expr(program, arg, mode, ExprPosition::Operand, calls, errors);
+                self.scalar(index);
+                dest
             }
-            calls.push((name.clone(), *span));
-        }
-        Expr::Cast {
-            value, ty, span, ..
-        } => {
-            if !matches!(ty, Type::U(_)) {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "cast target",
-                        ty: ty.clone(),
-                    },
-                });
-            }
-            check_expr(
-                program,
-                value,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-        }
-        Expr::Field { span, .. } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("field access"),
-        }),
-        Expr::Index {
-            base,
-            index,
-            ty,
-            span,
-        } => {
-            let base_ty = ir::expr_type(base);
-            if scalar_array_words(&base_ty).is_some() {
-                if !is_scalar(ty) {
-                    errors.push(LowerError {
-                        span: *span,
-                        kind: LowerErrorKind::UnsupportedType {
-                            what: "index result type",
-                            ty: ty.clone(),
-                        },
-                    });
-                }
-                check_expr(
-                    program,
-                    base,
-                    ValueMode::Aggregate,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
-                check_expr(
-                    program,
-                    index,
-                    ValueMode::Scalar,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
-            } else if base_ty == Type::Bytes {
-                if !is_scalar(ty) {
-                    errors.push(LowerError {
-                        span: *span,
-                        kind: LowerErrorKind::UnsupportedType {
-                            what: "index result type",
-                            ty: ty.clone(),
-                        },
-                    });
-                }
-                check_expr(
-                    program,
-                    base,
-                    ValueMode::Bytes,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
-                check_expr(
-                    program,
-                    index,
-                    ValueMode::Scalar,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
-            } else {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression("array or bytes index"),
-                });
+            Place::Field { base, .. } => {
+                self.err(fallback, LowerErrorKind::UnsupportedPlace("field place"));
+                self.place(base, fallback);
+                None
             }
         }
-        Expr::Len { target, span } => {
-            let target_ty = ir::expr_type(target);
-            if scalar_array_words(&target_ty).is_some() {
-                check_expr(
-                    program,
-                    target,
-                    ValueMode::Aggregate,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
-            } else if target_ty == Type::Bytes {
-                check_expr(
-                    program,
-                    target,
-                    ValueMode::Bytes,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
-            } else {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression("len"),
-                });
-            }
-        }
-        Expr::StructLit { span, .. } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("struct literal"),
-        }),
-        Expr::ArrayLit {
-            elements,
-            elem_ty,
-            span,
-            ..
-        } => {
-            if mode == ValueMode::Scalar {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression(
-                        "aggregate value in scalar position",
-                    ),
-                });
-                return;
-            }
-            if !is_scalar(elem_ty) {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "array element type",
-                        ty: elem_ty.clone(),
-                    },
-                });
-                return;
-            }
-            for element in elements {
-                check_expr(
-                    program,
-                    element,
-                    ValueMode::Scalar,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
-            }
-        }
-        Expr::ArrayRepeat {
-            element,
-            elem_ty,
-            span,
-            ..
-        } => {
-            if mode == ValueMode::Scalar {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression(
-                        "aggregate value in scalar position",
-                    ),
-                });
-                return;
-            }
-            if !is_scalar(elem_ty) {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "array element type",
-                        ty: elem_ty.clone(),
-                    },
-                });
-                return;
-            }
-            check_expr(
-                program,
-                element,
-                ValueMode::Scalar,
-                ExprPosition::Operand,
-                calls,
-                errors,
-            );
-        }
-        Expr::Slice { span, .. } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("bytes slice"),
-        }),
     }
-}
 
-fn check_const_value(def: &ir::ConstDef, span: Span, errors: &mut Vec<LowerError>) {
-    let supported = match (&def.value, &def.ty) {
-        (ir::ConstValue::Int(..), Type::U(_)) | (ir::ConstValue::Bool(_), Type::Bool) => true,
-        (ir::ConstValue::Array(items), Type::Array(elem, len)) if is_scalar(elem) => {
-            items.len() as u64 == *len && items.iter().all(|item| const_scalar_matches(item, elem))
+    fn scalar(&mut self, expr: &Expr) {
+        self.expr(expr, ValueMode::Scalar, Position::Operand);
+    }
+
+    /// Whether an array value is allowed here; reports why when it is not.
+    fn array_value(&mut self, mode: ValueMode, elem_ty: &Type, span: Span) -> bool {
+        if mode == ValueMode::Scalar {
+            self.unsupported(span, "aggregate value in scalar position");
+            false
+        } else if !is_scalar(elem_ty) {
+            self.unsupported_type(span, "array element type", elem_ty);
+            false
+        } else {
+            true
         }
-        _ => false,
-    };
-    if !supported {
-        errors.push(LowerError {
-            span,
-            kind: LowerErrorKind::UnsupportedType {
-                what: "constant value",
-                ty: def.ty.clone(),
+    }
+
+    fn expr(&mut self, expr: &Expr, mode: ValueMode, position: Position) {
+        match expr {
+            Expr::Int { ty, span, .. } => {
+                if !matches!(ty, Type::U(_)) {
+                    self.unsupported_type(*span, "integer literal type", ty);
+                }
+            }
+            Expr::Bool { .. } => {}
+            Expr::Bytes { span, .. } => {
+                if mode != ValueMode::Bytes {
+                    self.unsupported(*span, "bytes literal");
+                }
+            }
+            Expr::Unit { span } => self.unsupported(*span, "unit literal"),
+            Expr::Local { ty, span, .. } => {
+                let supported = match mode {
+                    ValueMode::Scalar => is_scalar(ty),
+                    ValueMode::Aggregate => scalar_array_words(ty).is_some(),
+                    ValueMode::Bytes => *ty == Type::Bytes,
+                };
+                if !supported {
+                    self.unsupported_type(*span, "local type", ty);
+                }
+            }
+            Expr::Const { name, ty, span } => {
+                if !is_scalar(ty) && scalar_array_words(ty).is_none() {
+                    self.unsupported_type(*span, "constant type", ty);
+                }
+                let Some(def) = self.program.const_by_name(name) else {
+                    self.err(*span, LowerErrorKind::UnknownConstant(name.clone()));
+                    return;
+                };
+                let supported = match (&def.value, &def.ty) {
+                    (ConstValue::Array(items), Type::Array(elem, len)) if is_scalar(elem) => {
+                        items.len() as u64 == *len
+                            && items.iter().all(|item| const_scalar_matches(item, elem))
+                    }
+                    (value, ty) => const_scalar_matches(value, ty),
+                };
+                if !supported {
+                    self.unsupported_type(*span, "constant value", &def.ty);
+                }
+            }
+            Expr::Unary {
+                operand, ty, span, ..
+            } => {
+                if !is_scalar(ty) {
+                    self.unsupported_type(*span, "operator result type", ty);
+                }
+                self.scalar(operand);
+            }
+            Expr::Binary {
+                lhs, rhs, ty, span, ..
+            } => {
+                if !is_scalar(ty) {
+                    self.unsupported_type(*span, "operator result type", ty);
+                }
+                self.scalar(lhs);
+                self.scalar(rhs);
+            }
+            Expr::Call {
+                name,
+                args,
+                ret,
+                span,
+            } => {
+                if !passable(ret) && !ret.is_unit() {
+                    self.unsupported_type(*span, "return type", ret);
+                }
+                if ret.is_unit() && position == Position::Operand {
+                    self.unsupported(*span, "unit-valued call in operand position");
+                }
+                for arg in args {
+                    self.expr(arg, mode_of(&ir::expr_type(arg)), Position::Operand);
+                }
+                self.calls.push((name.clone(), *span));
+            }
+            Expr::Cast {
+                value, ty, span, ..
+            } => {
+                if !matches!(ty, Type::U(_)) {
+                    self.unsupported_type(*span, "cast target", ty);
+                }
+                self.scalar(value);
+            }
+            Expr::Field { span, .. } => self.unsupported(*span, "field access"),
+            Expr::Index {
+                base,
+                index,
+                ty,
+                span,
+            } => {
+                let Some(base_mode) = container_mode(&ir::expr_type(base)) else {
+                    return self.unsupported(*span, "array or bytes index");
+                };
+                if !is_scalar(ty) {
+                    self.unsupported_type(*span, "index result type", ty);
+                }
+                self.expr(base, base_mode, Position::Operand);
+                self.scalar(index);
+            }
+            Expr::Len { target, span } => match container_mode(&ir::expr_type(target)) {
+                Some(target_mode) => self.expr(target, target_mode, Position::Operand),
+                None => self.unsupported(*span, "len"),
             },
-        });
+            Expr::StructLit { span, .. } => self.unsupported(*span, "struct literal"),
+            Expr::ArrayLit {
+                elements,
+                elem_ty,
+                span,
+                ..
+            } => {
+                if self.array_value(mode, elem_ty, *span) {
+                    elements.iter().for_each(|e| self.scalar(e));
+                }
+            }
+            Expr::ArrayRepeat {
+                element,
+                elem_ty,
+                span,
+                ..
+            } => {
+                if self.array_value(mode, elem_ty, *span) {
+                    self.scalar(element);
+                }
+            }
+            Expr::Slice { span, .. } => self.unsupported(*span, "bytes slice"),
+        }
     }
-}
-
-fn const_scalar_matches(value: &ir::ConstValue, ty: &Type) -> bool {
-    matches!(
-        (value, ty),
-        (ir::ConstValue::Int(..), Type::U(_)) | (ir::ConstValue::Bool(_), Type::Bool)
-    )
 }

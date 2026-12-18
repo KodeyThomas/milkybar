@@ -144,7 +144,7 @@ impl Program {
     }
 
     /// Emits the container with the given per-function `declared_max_stack`.
-    pub fn assemble_with_declared(&self, declared: &[u32]) -> Vec<u8> {
+    fn assemble_with_declared(&self, declared: &[u32]) -> Vec<u8> {
         assert_eq!(declared.len(), self.funcs.len());
         let bases = self.bases();
         let code_len: u32 = self.funcs.iter().map(|f| f.len).sum();

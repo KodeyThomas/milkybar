@@ -12,6 +12,16 @@ pub struct LowerError {
     pub kind: LowerErrorKind,
 }
 
+impl LowerError {
+    pub(crate) fn new(span: Span, kind: LowerErrorKind) -> LowerError {
+        LowerError { span, kind }
+    }
+
+    pub(crate) fn internal(span: Span, message: &'static str) -> LowerError {
+        LowerError::new(span, LowerErrorKind::Internal(message))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LowerErrorKind {
     UnknownEntry(String),

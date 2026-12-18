@@ -1,27 +1,16 @@
 //! Explicit rejection tests for constructs outside the scalar slice.
 
-use milkybar_lang::ir::Program;
-use milkybar_lang::{Type, compile};
+mod support;
+
+use milkybar_lang::Type;
 use milkybar_lower::{
     EntryShape, LowerError, LowerErrorKind, lower_program, lower_program_with_shape,
 };
 use milkybar_vm::Profile;
+use support::compile_ok;
 
 fn profile() -> Profile {
     Profile::researcher(1_000_000)
-}
-
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("test source did not compile:\n{}", rendered.join("\n"));
-        }
-    }
 }
 
 fn reject(source: &str, entry: &str) -> Vec<LowerError> {

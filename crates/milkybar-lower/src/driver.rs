@@ -1,19 +1,6 @@
-//! Test-block lowering into zero-argument `vm-isa-1` drivers and the
-//! differential against the reference interpreter.
-//!
-//! Each `test` block is lowered as its own zero-argument, unit-returning entry
-//! behind the standard entry wrapper. The block's `assert`s become `REVERT`
-//! rejection tags just as in an ordinary function, and a successful run
-//! returns through the wrapper with empty output. Because every driver is a
-//! separate artifact, one block's calls and locals cannot affect another.
-//!
-//! [`run_tests_differential`] runs the reference interpreter over the same
-//! program and compares each block's outcome class: `Ok` against `RETURN`,
-//! `Reject` against `REVERT` (with the rejection tag resolving to the same
-//! assert span), `Trap` against the matching VM trap, and `OutOfGas` against
-//! `OutOfGas`. A test block outside the lowering slice is reported as a
-//! lowering error, never as agreement or as a pass. Gas and fuel are recorded
-//! separately and never compared.
+//! `test` blocks lowered to zero-argument drivers, and the differential that
+//! compares each driver's outcome class with the interpreter's. Gas and fuel
+//! are recorded but never compared.
 
 use milkybar_lang::ir;
 use milkybar_lang::span::Span;
@@ -29,13 +16,10 @@ use crate::{
     EntryShape, LowerError, Lowered, RejectTag, TRAP_INDEX_OUT_OF_BOUNDS, lower_program_with_shape,
 };
 
-/// Prefix for the synthetic zero-argument function emitted for a `test` block.
-/// The `<` and `>` characters cannot occur in a source identifier, so the name
-/// can never collide with a user function.
+/// Prefix of a driver's function name; `<` cannot start a source identifier.
 pub const TEST_DRIVER_PREFIX: &str = "<test driver ";
 
-/// One lowered test block. `driver` is the verified artifact whose entry
-/// wrapper takes no arguments and returns no values.
+/// One lowered test block.
 #[derive(Clone, Debug)]
 pub struct LoweredTestDriver {
     pub index: usize,
@@ -59,10 +43,7 @@ fn driver_name(program: &ir::Program, index: usize) -> String {
     }
 }
 
-/// Lower every `test` block in source order as an independent zero-argument
-/// driver. A block that uses a construct outside the supported slice yields
-/// its lowering errors in [`LoweredTestDriver::driver`] without affecting the
-/// other blocks.
+/// Lowers each `test` block, in source order, as its own artifact.
 pub fn lower_test_drivers(program: &ir::Program, profile: &Profile) -> Vec<LoweredTestDriver> {
     program
         .tests
@@ -153,22 +134,35 @@ impl InterpTestOutcome {
         }
     }
 
-    pub fn fuel_used(&self) -> u64 {
+    fn usage(&self) -> (u64, u64) {
         match self {
-            InterpTestOutcome::Ok { fuel_used, .. }
-            | InterpTestOutcome::Reject { fuel_used, .. }
-            | InterpTestOutcome::Trap { fuel_used, .. }
-            | InterpTestOutcome::OutOfGas { fuel_used, .. } => *fuel_used,
+            InterpTestOutcome::Ok {
+                fuel_used,
+                mem_used,
+            }
+            | InterpTestOutcome::Reject {
+                fuel_used,
+                mem_used,
+                ..
+            }
+            | InterpTestOutcome::Trap {
+                fuel_used,
+                mem_used,
+                ..
+            }
+            | InterpTestOutcome::OutOfGas {
+                fuel_used,
+                mem_used,
+            } => (*fuel_used, *mem_used),
         }
     }
 
+    pub fn fuel_used(&self) -> u64 {
+        self.usage().0
+    }
+
     pub fn mem_used(&self) -> u64 {
-        match self {
-            InterpTestOutcome::Ok { mem_used, .. }
-            | InterpTestOutcome::Reject { mem_used, .. }
-            | InterpTestOutcome::Trap { mem_used, .. }
-            | InterpTestOutcome::OutOfGas { mem_used, .. } => *mem_used,
-        }
+        self.usage().1
     }
 
     pub fn is_ok(&self) -> bool {
@@ -179,9 +173,7 @@ impl InterpTestOutcome {
 /// Outcome of executing one compiled test driver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompiledTestOutcome {
-    /// `RETURN` with the unit output the driver's manifest expects.
     Return,
-    /// `REVERT` with a rejection tag when the output resolves to one.
     Reject {
         tag: Option<RejectTag>,
         output: Vec<u8>,
@@ -260,7 +252,7 @@ impl TestDifferentialReport {
             .iter()
             .filter(|t| {
                 t.agreed()
-                    && matches!(t.compiled, CompiledTestOutcome::Return)
+                    && t.compiled.is_return()
                     && t.interpreter.as_ref().is_some_and(InterpTestOutcome::is_ok)
             })
             .count()
@@ -356,84 +348,54 @@ fn describe_interp(outcome: &InterpTestOutcome) -> String {
     }
 }
 
+fn same_site(what: &str, interp: Span, compiled: Span) -> Result<(), String> {
+    if interp == compiled {
+        Ok(())
+    } else {
+        Err(format!(
+            "{what} sites differ: interpreter bytes {}..{}, compiled bytes {}..{}",
+            interp.start, interp.end, compiled.start, compiled.end
+        ))
+    }
+}
+
 fn judge(
     interpreter: Option<&InterpTestOutcome>,
     compiled: &CompiledTestOutcome,
 ) -> DifferentialVerdict {
+    use CompiledTestOutcome as C;
+    use InterpTestOutcome as I;
     let Some(interpreter) = interpreter else {
         return DifferentialVerdict::Disagree {
             detail: "interpreter produced no outcome for this test".to_string(),
         };
     };
     let agree = match (interpreter, compiled) {
-        (InterpTestOutcome::Ok { .. }, CompiledTestOutcome::Return) => Ok(()),
-        (
-            InterpTestOutcome::Reject { span, .. },
-            CompiledTestOutcome::Reject {
-                tag: Some(tag),
-                output,
-            },
-        ) => {
-            let _ = output;
-            if tag.span == *span {
-                Ok(())
-            } else {
-                Err(format!(
-                    "reject sites differ: interpreter bytes {}..{}, compiled bytes {}..{}",
-                    span.start, span.end, tag.span.start, tag.span.end
-                ))
-            }
+        (I::Ok { .. }, C::Return) | (I::OutOfGas { .. }, C::OutOfGas) => Ok(()),
+        (I::Reject { span, .. }, C::Reject { tag: Some(tag), .. }) => {
+            same_site("reject", *span, tag.span)
         }
-        (InterpTestOutcome::Reject { .. }, CompiledTestOutcome::Reject { tag: None, .. }) => {
+        (I::Reject { .. }, C::Reject { tag: None, .. }) => {
             Err("compiled REVERT did not carry a resolvable rejection tag".to_string())
         }
         (
-            InterpTestOutcome::Trap {
-                kind: InterpTrapKind::IndexOutOfBounds,
-                span,
+            I::Trap { kind, span, .. },
+            C::Trap {
+                kind: vm_kind,
+                span: vm_span,
                 ..
             },
-            CompiledTestOutcome::Trap {
-                kind: VmTrapKind::User(TRAP_INDEX_OUT_OF_BOUNDS),
-                span: Some(vm_span),
-                ..
-            },
-        ) => {
-            if vm_span == span {
-                Ok(())
-            } else {
-                Err(format!(
-                    "trap sites differ: interpreter bytes {}..{}, compiled bytes {}..{}",
-                    span.start, span.end, vm_span.start, vm_span.end
-                ))
-            }
-        }
-        (
-            InterpTestOutcome::Trap {
-                kind: InterpTrapKind::MemoryLimit,
-                ..
-            },
-            CompiledTestOutcome::Trap {
-                kind: VmTrapKind::MemoryLimit,
-                ..
-            },
-        ) => Ok(()),
-        (
-            InterpTestOutcome::Trap {
-                kind: InterpTrapKind::CallDepth,
-                ..
-            },
-            CompiledTestOutcome::Trap {
-                kind: VmTrapKind::CallDepth,
-                ..
-            },
-        ) => Ok(()),
-        (InterpTestOutcome::OutOfGas { .. }, CompiledTestOutcome::OutOfGas) => Ok(()),
-        _ => Err(format!(
-            "interpreter {} vs compiled {}",
-            describe_interp(interpreter),
-            describe_compiled(compiled)
-        )),
+        ) => match (kind, vm_kind, vm_span) {
+            (
+                InterpTrapKind::IndexOutOfBounds,
+                VmTrapKind::User(TRAP_INDEX_OUT_OF_BOUNDS),
+                Some(vm_span),
+            ) => same_site("trap", *span, *vm_span),
+            (InterpTrapKind::MemoryLimit, VmTrapKind::MemoryLimit, _)
+            | (InterpTrapKind::CallDepth, VmTrapKind::CallDepth, _) => Ok(()),
+            _ => Err(mismatch(interpreter, compiled)),
+        },
+        _ => Err(mismatch(interpreter, compiled)),
     };
     match agree {
         Ok(()) => DifferentialVerdict::Agree,
@@ -441,11 +403,16 @@ fn judge(
     }
 }
 
-/// Run every `test` block through both the reference interpreter and the
-/// lowered VM driver under `profile` (for lowering and execution) and
-/// `interp_options` (for the interpreter), then compare outcome classes.
-///
-/// Fuel and gas are reported in separate fields and are never compared.
+fn mismatch(interpreter: &InterpTestOutcome, compiled: &CompiledTestOutcome) -> String {
+    format!(
+        "interpreter {} vs compiled {}",
+        describe_interp(interpreter),
+        describe_compiled(compiled)
+    )
+}
+
+/// Runs every `test` block through the interpreter and its compiled driver
+/// and compares outcome classes.
 pub fn run_tests_differential(
     program: &ir::Program,
     profile: &Profile,

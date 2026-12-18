@@ -1,145 +1,22 @@
-//! Differential checks for fixed-size arrays of scalars.
-//!
-//! The reference interpreter is the semantic oracle for values, normal
-//! rejections and sticky bounds traps. Compiled gas and memory are
-//! deliberately not compared (language spec §5.4).
+//! Fixed-size scalar arrays against the reference interpreter, including
+//! sticky bounds traps resolved to their source site.
 
-use milkybar_lang::ir::Program;
-use milkybar_lang::u256::U256 as LangU256;
+mod support;
+
 use milkybar_lang::value::Value;
-use milkybar_lang::{
-    CallFailure, InterpOptions, Outcome as LangOutcome, TrapKind as LangTrapKind, call_function,
-    compile,
-};
-use milkybar_lower::{Lowered, TRAP_INDEX_OUT_OF_BOUNDS, lower_program};
-use milkybar_vm::u256::U256 as VmU256;
-use milkybar_vm::{Outcome as VmOutcome, OutcomeClass, Profile, TrapKind as VmTrapKind};
+use milkybar_vm::Profile;
+use support::*;
 
 fn profile() -> Profile {
     Profile::researcher(10_000_000)
 }
 
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("compile failed:\n{}", rendered.join("\n"));
-        }
-    }
+fn run(source: &str, rows: &[(&str, Vec<Vec<Value>>)]) {
+    support::run(source, &profile(), rows);
 }
 
-fn lower_ok(program: &Program, entry: &str) -> Lowered {
-    match lower_program(program, entry, &profile()) {
-        Ok(lowered) => lowered,
-        Err(errors) => panic!("lowering failed: {errors:?}"),
-    }
-}
-
-fn narrow_arg(value: u64, bits: u32) -> Value {
-    Value::Int(LangU256::from_u64(value).truncate(bits))
-}
-
-fn wide_arg(limbs: [u64; 4]) -> Value {
-    Value::Int(LangU256 { limbs })
-}
-
-fn word(value: u64) -> VmU256 {
-    VmU256::from_u64(value)
-}
-
-fn wide_word(limbs: [u64; 4]) -> VmU256 {
-    VmU256(limbs)
-}
-
-fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value], vm_args: &[VmU256]) {
-    let interpreted = call_function(program, entry, args.to_vec(), &InterpOptions::default());
-    let executed = match lowered.artifact.execute(lowered.entry, vm_args, &profile()) {
-        Ok(outcome) => outcome,
-        Err(error) => panic!("host error for {entry}: {error}"),
-    };
-
-    match (interpreted, executed) {
-        (Ok(Value::Int(expected)), VmOutcome::Success { output, .. }) => {
-            assert_eq!(output.len(), 32, "a scalar result is one word");
-            assert_eq!(
-                VmU256::from_be_slice(&output).0,
-                expected.limbs,
-                "integer mismatch for {entry} with {args:?}"
-            );
-        }
-        (Ok(Value::Bool(expected)), VmOutcome::Success { output, .. }) => {
-            assert_eq!(output.len(), 32, "a bool result is one word");
-            assert_eq!(
-                VmU256::from_be_slice(&output),
-                word(u64::from(expected)),
-                "bool mismatch for {entry}"
-            );
-        }
-        (Ok(Value::Unit), VmOutcome::Success { output, .. }) => {
-            assert!(output.is_empty(), "a unit result has empty output");
-        }
-        (
-            Err(CallFailure::Exit(LangOutcome::Reject { span, .. })),
-            VmOutcome::Revert { output, .. },
-        ) => {
-            assert_eq!(output.len(), 32, "a rejection is one tag word");
-            let tag = lowered
-                .rejection_tag(VmU256::from_be_slice(&output))
-                .expect("compiled rejection tag");
-            assert_eq!(tag.span, span, "rejection site mismatch for {entry}");
-        }
-        (other_interp, other_vm) => {
-            panic!("outcome mismatch for {entry}: {other_interp:?} vs {other_vm:?}");
-        }
-    }
-}
-
-/// Both sides must trap `IndexOutOfBounds` at the same source span. The
-/// compiled side reports `User(TRAP_INDEX_OUT_OF_BOUNDS)` and a pc; the
-/// compiler's source map resolves that pc to the index span.
-fn check_bounds_trap(
-    lowered: &Lowered,
-    program: &Program,
-    entry: &str,
-    args: &[Value],
-    vm_args: &[VmU256],
-) {
-    let interpreted = call_function(program, entry, args.to_vec(), &InterpOptions::default());
-    let executed = match lowered.artifact.execute(lowered.entry, vm_args, &profile()) {
-        Ok(outcome) => outcome,
-        Err(error) => panic!("host error for {entry}: {error}"),
-    };
-    assert_eq!(
-        executed.class(),
-        OutcomeClass::Unknown,
-        "a bounds failure is a sticky trap, never an accept or rejection: {executed:?}"
-    );
-
-    match (interpreted, executed) {
-        (
-            Err(CallFailure::Exit(LangOutcome::Trap { kind, span, .. })),
-            VmOutcome::Trap {
-                kind: VmTrapKind::User(reason),
-                pc,
-                ..
-            },
-        ) => {
-            assert_eq!(kind, LangTrapKind::IndexOutOfBounds);
-            assert_eq!(reason, TRAP_INDEX_OUT_OF_BOUNDS);
-            assert_eq!(
-                lowered.span_at(pc),
-                Some(span),
-                "trap site mismatch for {entry} with {args:?}"
-            );
-        }
-        (other_interp, other_vm) => {
-            panic!("trap mismatch for {entry}: {other_interp:?} vs {other_vm:?}");
-        }
-    }
+fn wides(values: &[[u64; 4]]) -> Vec<Vec<Value>> {
+    values.iter().map(|v| vec![wide(*v)]).collect()
 }
 
 #[test]
@@ -164,32 +41,17 @@ fn wide(a: u256) -> u256 {
     return xs[0] ^ xs[1];
 }
 "#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "list");
-    for a in [0u64, 1, 2, 7, 128, 255] {
-        check(&lowered, &program, "list", &[narrow_arg(a, 8)], &[word(a)]);
-    }
-    let lowered = lower_ok(&program, "flags");
-    for a in [false, true] {
-        check(
-            &lowered,
-            &program,
-            "flags",
-            &[Value::Bool(a)],
-            &[word(u64::from(a))],
-        );
-    }
-    let lowered = lower_ok(&program, "wide");
-    let values: [[u64; 4]; 4] = [[0, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 1], [u64::MAX; 4]];
-    for value in values {
-        check(
-            &lowered,
-            &program,
-            "wide",
-            &[wide_arg(value)],
-            &[wide_word(value)],
-        );
-    }
+    run(
+        source,
+        &[
+            ("list", singles([0, 1, 2, 7, 128, 255], 8)),
+            ("flags", bools(1)),
+            (
+                "wide",
+                wides(&[[0, 0, 0, 0], [1, 0, 0, 0], [0, 0, 0, 1], [u64::MAX; 4]]),
+            ),
+        ],
+    );
 }
 
 #[test]
@@ -227,15 +89,16 @@ fn empty_copy() -> u64 {
     return len(ys);
 }
 "#;
-    let program = compile_ok(source);
-    for entry in ["copy", "reassign", "alias"] {
-        let lowered = lower_ok(&program, entry);
-        for a in [0u64, 1, 2, 42, 255] {
-            check(&lowered, &program, entry, &[narrow_arg(a, 8)], &[word(a)]);
-        }
-    }
-    let lowered = lower_ok(&program, "empty_copy");
-    check(&lowered, &program, "empty_copy", &[], &[]);
+    let values = || singles([0, 1, 2, 42, 255], 8);
+    run(
+        source,
+        &[
+            ("copy", values()),
+            ("reassign", values()),
+            ("alias", values()),
+            ("empty_copy", vec![vec![]]),
+        ],
+    );
 }
 
 #[test]
@@ -261,16 +124,16 @@ fn read_base_before_index() -> u8 {
     return [reject_first(), 2u8][reject_index()];
 }
 "#;
-    let program = compile_ok(source);
-    for entry in [
+    let rows: Vec<_> = [
         "literal_order",
         "repeat_zero_still_evaluates",
         "write_order",
         "read_base_before_index",
-    ] {
-        let lowered = lower_ok(&program, entry);
-        check(&lowered, &program, entry, &[], &[]);
-    }
+    ]
+    .into_iter()
+    .map(|entry| (entry, vec![vec![]]))
+    .collect();
+    run(source, &rows);
 }
 
 #[test]
@@ -296,36 +159,33 @@ fn at(a: u64) -> u8 {
 fn entry(a: u64) -> u8 {
     return at(a);
 }
+fn literal_index(a: u64) -> u8 {
+    return [10u8, 20u8][a];
+}
 "#;
+    run(
+        source,
+        &[
+            ("read", singles([0, 1, 2], 64)),
+            ("write", singles([0, 1, 2], 64)),
+            ("entry", singles([1], 64)),
+            ("literal_index", singles([0, 1], 64)),
+        ],
+    );
     let program = compile_ok(source);
-    let read = lower_ok(&program, "read");
-    let write = lower_ok(&program, "write");
-    let empty = lower_ok(&program, "empty");
-    let entry = lower_ok(&program, "entry");
-    for a in [0u64, 1, 2] {
-        check(&read, &program, "read", &[narrow_arg(a, 64)], &[word(a)]);
-        check(&write, &program, "write", &[narrow_arg(a, 64)], &[word(a)]);
-    }
-    check(&entry, &program, "entry", &[narrow_arg(1, 64)], &[word(1)]);
-    for a in [3u64, 4, 100, u64::MAX] {
-        check_bounds_trap(&read, &program, "read", &[narrow_arg(a, 64)], &[word(a)]);
-    }
-    for a in [3u64, 4, 100, u64::MAX] {
-        check_bounds_trap(&write, &program, "write", &[narrow_arg(a, 64)], &[word(a)]);
-    }
-    for a in [0u64, 1, u64::MAX] {
-        check_bounds_trap(&empty, &program, "empty", &[narrow_arg(a, 64)], &[word(a)]);
-    }
-    for a in [2u64, 3, u64::MAX] {
-        check_bounds_trap(&entry, &program, "entry", &[narrow_arg(a, 64)], &[word(a)]);
+    for (entry, values) in [
+        ("read", &[3, 4, 100, u64::MAX][..]),
+        ("write", &[3, 4, 100, u64::MAX]),
+        ("empty", &[0, 1, u64::MAX]),
+        ("entry", &[2, 3, u64::MAX]),
+        ("literal_index", &[2, 3, u64::MAX]),
+    ] {
+        traps(&program, entry, &profile(), values);
     }
 }
 
 #[test]
-fn keccak_shaped_lane_traversal_differential() {
-    // A benign 25-lane array traversal: construct, copy, rotate each lane and
-    // fold a 5x5 grid. It is not Keccak and makes no performance claim; it
-    // exercises the shapes a lane-based hash would need.
+fn lane_traversal_and_callee_arrays_differential() {
     let source = r#"
 fn lane_mix(seed: u64) -> u64 {
     let mut lanes = [0u64; 25];
@@ -345,31 +205,6 @@ fn lane_mix(seed: u64) -> u64 {
     }
     return acc ^ lanes[0] ^ copy[24];
 }
-"#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "lane_mix");
-    for seed in [
-        0u64,
-        1,
-        2,
-        7,
-        42,
-        0x9E37_79B9_7F4A_7C15,
-        0xFFFF_FFFF_FFFF_FFFF,
-    ] {
-        check(
-            &lowered,
-            &program,
-            "lane_mix",
-            &[narrow_arg(seed, 64)],
-            &[word(seed)],
-        );
-    }
-}
-
-#[test]
-fn arrays_in_callees_and_nested_loops_differential() {
-    let source = r#"
 fn row_sum(a: u64) -> u64 {
     let xs = [a, a + 1u64, a + 2u64];
     let mut acc: u64 = 0u64;
@@ -391,39 +226,21 @@ fn toggle(a: bool) -> bool {
     return xs[0];
 }
 "#;
-    let program = compile_ok(source);
-    let lowered = lower_ok(&program, "entry");
-    for a in [0u64, 1, 2, 7, 100, u64::MAX] {
-        check(
-            &lowered,
-            &program,
-            "entry",
-            &[narrow_arg(a, 64)],
-            &[word(a)],
-        );
-    }
-    let lowered = lower_ok(&program, "pick");
-    for a in 0..=255u64 {
-        check(&lowered, &program, "pick", &[narrow_arg(a, 8)], &[word(a)]);
-    }
-    let lowered = lower_ok(&program, "toggle");
-    for a in [false, true] {
-        check(
-            &lowered,
-            &program,
-            "toggle",
-            &[Value::Bool(a)],
-            &[word(u64::from(a))],
-        );
-    }
+    let seeds = [0, 1, 2, 7, 42, 0x9E37_79B9_7F4A_7C15, u64::MAX];
+    run(
+        source,
+        &[
+            ("lane_mix", singles(seeds, 64)),
+            ("entry", singles([0, 1, 2, 7, 100, u64::MAX], 64)),
+            ("pick", singles(0..=255, 8)),
+            ("toggle", bools(1)),
+        ],
+    );
 }
 
 #[test]
-fn literal_index_shadowing_and_loop_local_differential() {
+fn shadowing_loop_locals_and_len_differential() {
     let source = r#"
-fn literal_index(a: u64) -> u8 {
-    return [10u8, 20u8][a];
-}
 fn shadow(a: u8) -> u32 {
     let xs = [1u8, 2u8];
     let mut out = xs[1] as u32;
@@ -442,46 +259,6 @@ fn loop_local(n: u8) -> u64 {
     }
     return acc;
 }
-"#;
-    let program = compile_ok(source);
-    let literal = lower_ok(&program, "literal_index");
-    for a in [0u64, 1] {
-        check(
-            &literal,
-            &program,
-            "literal_index",
-            &[narrow_arg(a, 64)],
-            &[word(a)],
-        );
-    }
-    for a in [2u64, 3, u64::MAX] {
-        check_bounds_trap(
-            &literal,
-            &program,
-            "literal_index",
-            &[narrow_arg(a, 64)],
-            &[word(a)],
-        );
-    }
-    let shadow = lower_ok(&program, "shadow");
-    for a in [0u64, 1, 2, 42, 255] {
-        check(&shadow, &program, "shadow", &[narrow_arg(a, 8)], &[word(a)]);
-    }
-    let loop_local = lower_ok(&program, "loop_local");
-    for n in 0..=12u64 {
-        check(
-            &loop_local,
-            &program,
-            "loop_local",
-            &[narrow_arg(n, 8)],
-            &[word(n)],
-        );
-    }
-}
-
-#[test]
-fn len_of_array_expressions_differential() {
-    let source = r#"
 fn lens(a: u8) -> u64 {
     return len([a, a, a]) + len([a; 4]) + len([0u8; 0]);
 }
@@ -494,13 +271,14 @@ fn empty_literal() -> u64 {
     return len(xs);
 }
 "#;
-    let program = compile_ok(source);
-    for entry in ["lens", "local_len"] {
-        let lowered = lower_ok(&program, entry);
-        for a in [0u64, 1, 2, 255] {
-            check(&lowered, &program, entry, &[narrow_arg(a, 8)], &[word(a)]);
-        }
-    }
-    let lowered = lower_ok(&program, "empty_literal");
-    check(&lowered, &program, "empty_literal", &[], &[]);
+    run(
+        source,
+        &[
+            ("shadow", singles([0, 1, 2, 42, 255], 8)),
+            ("loop_local", singles(0..=12, 8)),
+            ("lens", singles([0, 1, 2, 255], 8)),
+            ("local_len", singles([0, 1, 2, 255], 8)),
+            ("empty_literal", vec![vec![]]),
+        ],
+    );
 }

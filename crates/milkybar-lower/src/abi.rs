@@ -1,14 +1,8 @@
-//! Typed entry ABI: shapes, the entry manifest, and argument/result codecs.
+//! Entry ABI: shapes, the manifest, and argument/result codecs.
 //!
-//! The VM initial stack carries words only. An entry parameter is encoded as
-//! a sequence of big-endian 32-byte words in the order a caller pushes them
-//! (`arg_0` deepest): scalars take one word, fixed byte arrays take packed
-//! 32-byte words in memory order, and `bytes` takes `ceil(len / 32)` packed
-//! message words followed by one length word. A `bytes` parameter's word
-//! count depends on the input length, while a VM function's declared `nargs`
-//! is static, so lowering is specialized to the message-word count declared
-//! in [`EntryShape`]; [`Manifest::encode_args`] rejects an input whose word
-//! count does not match that declaration.
+//! Arguments are big-endian words, `arg_0` deepest: a scalar is one word,
+//! `[u8; N]` is packed words, and `bytes` is its packed message words then a
+//! length word. `bytes` word counts are fixed per lowering by [`EntryShape`].
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -26,14 +20,8 @@ pub(crate) fn ceil_words(len: u64) -> u64 {
     len.div_ceil(32)
 }
 
-/// Declared word capacities for `bytes` entry parameters and results.
-///
-/// A `bytes` parameter lowered with `message_words = k` can serve every input
-/// with `ceil(len / 32) == k`; its entry function consumes `k + 1` stack
-/// words (message words followed by the length word). A `bytes` result with
-/// `capacity_words = r` can return values up to `32 * r` bytes; the source
-/// function returns `r` packed words plus a length word, and the wrapper
-/// emits `RETURN(offset, length)`.
+/// Word capacities for `bytes` entry parameters (exactly `ceil(len / 32)`
+/// message words) and the `bytes` result (at most `32 * r` bytes).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EntryShape {
     bytes_arg_words: BTreeMap<String, u64>,
@@ -67,14 +55,18 @@ impl EntryShape {
 /// How one entry parameter is encoded in the initial stack words.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ArgLayout {
-    /// One word; the typed value must fit its width (or be `bool`).
-    Scalar { ty: Type },
-    /// `packed_words = ceil(len / 32)` packed words in memory order, zero
-    /// padded in the final word's low bytes.
-    FixedBytes { len: u64, packed_words: u64 },
-    /// `message_words` packed message words followed by one length word on
-    /// top. The manifest's `nargs` is the sum over all parameters.
-    Bytes { message_words: u64 },
+    Scalar {
+        ty: Type,
+    },
+    /// `ceil(len / 32)` packed words, zero padded at the end.
+    FixedBytes {
+        len: u64,
+        packed_words: u64,
+    },
+    /// Packed message words, then the length word on top.
+    Bytes {
+        message_words: u64,
+    },
 }
 
 /// How the wrapper returns the entry result over `RETURN`.
@@ -101,13 +93,11 @@ pub struct ArgSpec {
 pub struct ResultSpec {
     pub ty: Type,
     pub layout: ResultLayout,
-    /// Words the source entry returns to the wrapper over `RET` (the wrapper
-    /// itself declares `nrets == 0` and returns output bytes via `RETURN`).
+    /// Words the source entry returns to the wrapper.
     pub stack_words: u16,
 }
 
-/// Entry selection, argument/result layout and rejection-tag reporting for
-/// one lowered artifact.
+/// Entry binding, argument/result layout and rejection tags of an artifact.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Manifest {
     pub symbol: String,
@@ -116,8 +106,7 @@ pub struct Manifest {
     /// VM function index of the lowered source entry.
     pub source_function: usize,
     pub nargs: u16,
-    /// Always 0: `vm-isa-1` requires a manifest-selected top-level entry to
-    /// return no stack words; results leave through `RETURN`.
+    /// Always 0: results leave through `RETURN`.
     pub nrets: u16,
     pub args: Vec<ArgSpec>,
     pub result: ResultSpec,
@@ -132,8 +121,7 @@ impl Manifest {
         self.rejection_tags.iter().find(|t| t.tag == tag)
     }
 
-    /// Resolve `REVERT` output bytes to a rejection tag when the output is one
-    /// 32-byte tag word.
+    /// Resolve `REVERT` output that is exactly one tag word.
     pub fn rejection_tag_from_output(&self, output: &[u8]) -> Option<&RejectTag> {
         if output.len() != 32 {
             return None;
@@ -463,75 +451,11 @@ impl fmt::Display for DecodeError {
 
 impl std::error::Error for DecodeError {}
 
-// ---- lowering plans -------------------------------------------------------
-
 #[derive(Clone, Debug)]
 pub(crate) struct EntryPlan {
-    pub params: Vec<EntryParamPlan>,
+    pub params: Vec<ArgSpec>,
     pub nargs: u16,
-    pub result: EntryResultPlan,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct EntryParamPlan {
-    pub name: String,
-    pub ty: Type,
-    pub layout: ArgLayout,
-    pub first_word: u16,
-    pub words: u16,
-}
-
-#[derive(Clone, Debug)]
-pub(crate) enum EntryResultPlan {
-    Unit,
-    Scalar {
-        ty: Type,
-    },
-    FixedBytes {
-        ty: Type,
-        len: u64,
-        packed_words: u64,
-    },
-    Bytes {
-        ty: Type,
-        capacity_words: u64,
-    },
-}
-
-impl EntryResultPlan {
-    pub fn stack_words(&self) -> u64 {
-        match self {
-            EntryResultPlan::Unit => 0,
-            EntryResultPlan::Scalar { .. } => 1,
-            EntryResultPlan::FixedBytes { packed_words, .. } => *packed_words,
-            EntryResultPlan::Bytes { capacity_words, .. } => capacity_words.saturating_add(1),
-        }
-    }
-
-    pub fn ret_type(&self) -> Type {
-        match self {
-            EntryResultPlan::Unit => Type::Unit,
-            EntryResultPlan::Scalar { ty }
-            | EntryResultPlan::FixedBytes { ty, .. }
-            | EntryResultPlan::Bytes { ty, .. } => ty.clone(),
-        }
-    }
-
-    pub fn layout(&self) -> ResultLayout {
-        match self {
-            EntryResultPlan::Unit => ResultLayout::Unit,
-            EntryResultPlan::Scalar { ty } => ResultLayout::Scalar { ty: ty.clone() },
-            EntryResultPlan::FixedBytes {
-                len, packed_words, ..
-            } => ResultLayout::FixedBytes {
-                len: *len,
-                packed_words: *packed_words,
-            },
-            EntryResultPlan::Bytes { capacity_words, .. } => ResultLayout::Bytes {
-                capacity_words: *capacity_words,
-            },
-        }
-    }
+    pub result: ResultSpec,
 }
 
 impl EntryPlan {
@@ -543,242 +467,151 @@ impl EntryPlan {
         rejection_tags: Vec<RejectTag>,
         artifact_hash: [u8; 32],
     ) -> Manifest {
-        let args = self
-            .params
-            .iter()
-            .map(|param| ArgSpec {
-                name: param.name.clone(),
-                ty: param.ty.clone(),
-                layout: param.layout.clone(),
-                first_word: param.first_word,
-                words: param.words,
-            })
-            .collect();
         Manifest {
             symbol: symbol.to_string(),
             function_index,
             source_function,
             nargs: self.nargs,
             nrets: 0,
-            args,
-            result: ResultSpec {
-                ty: self.result.ret_type(),
-                layout: self.result.layout(),
-                stack_words: self.result.stack_words() as u16,
-            },
+            args: self.params.clone(),
+            result: self.result.clone(),
             rejection_tags,
             artifact_hash,
         }
     }
 }
 
-/// Check the selected entry's signature and shape, returning its lowering
-/// plan. Signature errors are reported at the function span because the IR
-/// does not keep per-parameter spans.
+/// Checks the entry's signature against `shape`. Errors carry the function
+/// span: the IR keeps no per-parameter spans.
 pub(crate) fn entry_plan(
     func: &ir::FuncDef,
     shape: &EntryShape,
 ) -> Result<EntryPlan, Vec<LowerError>> {
     let mut errors = Vec::new();
-    let bytes_params: Vec<&str> = func
-        .params
-        .iter()
-        .filter(|(_, ty)| *ty == Type::Bytes)
-        .map(|(name, _)| name.as_str())
-        .collect();
+    let mut err = |kind| errors.push(LowerError::new(func.span, kind));
     for key in shape.bytes_arg_words.keys() {
-        if !bytes_params.contains(&key.as_str()) {
-            errors.push(LowerError {
-                span: func.span,
-                kind: LowerErrorKind::InvalidEntryShape(format!(
-                    "`{key}` is not a `bytes` parameter of entry `{}`",
-                    func.name
-                )),
-            });
+        if !func
+            .params
+            .iter()
+            .any(|(name, ty)| name == key && *ty == Type::Bytes)
+        {
+            err(LowerErrorKind::InvalidEntryShape(format!(
+                "`{key}` is not a `bytes` parameter of entry `{}`",
+                func.name
+            )));
         }
     }
     if shape.bytes_result_words.is_some() && func.ret != Type::Bytes {
-        errors.push(LowerError {
-            span: func.span,
-            kind: LowerErrorKind::InvalidEntryShape(format!(
-                "bytes_result_words is set, but entry `{}` does not return `bytes`",
-                func.name
-            )),
-        });
+        err(LowerErrorKind::InvalidEntryShape(format!(
+            "bytes_result_words is set, but entry `{}` does not return `bytes`",
+            func.name
+        )));
     }
+    let too_large = |what, words| LowerErrorKind::EntryWordsTooLarge { what, words };
+    let max = u64::from(u16::MAX);
 
     let mut params = Vec::with_capacity(func.params.len());
     let mut next_word: u64 = 0;
-    let mut nargs_ok = true;
     for (name, ty) in &func.params {
-        let layout = match ty {
-            Type::Bytes => match shape.bytes_arg_words.get(name) {
-                Some(&message_words) => {
-                    let words = message_words.saturating_add(1);
-                    if words > u64::from(u16::MAX) {
-                        errors.push(LowerError {
-                            span: func.span,
-                            kind: LowerErrorKind::EntryWordsTooLarge {
-                                what: "parameter",
-                                words,
-                            },
-                        });
-                        nargs_ok = false;
-                        continue;
-                    }
-                    ArgLayout::Bytes { message_words }
-                }
-                None => {
-                    errors.push(LowerError {
-                        span: func.span,
-                        kind: LowerErrorKind::MissingEntryCapacity(format!("parameter `{name}`")),
-                    });
-                    nargs_ok = false;
-                    continue;
-                }
-            },
-            _ if fixed_byte_array_len(ty).is_some() => {
-                let len = fixed_byte_array_len(ty).expect("checked above");
-                let packed_words = ceil_words(len);
-                if packed_words > u64::from(u16::MAX) {
-                    errors.push(LowerError {
-                        span: func.span,
-                        kind: LowerErrorKind::EntryWordsTooLarge {
-                            what: "parameter",
-                            words: packed_words,
-                        },
-                    });
-                    nargs_ok = false;
-                    continue;
-                }
-                ArgLayout::FixedBytes { len, packed_words }
-            }
-            _ if is_scalar(ty) => ArgLayout::Scalar { ty: ty.clone() },
-            _ => {
-                errors.push(LowerError {
-                    span: func.span,
-                    kind: LowerErrorKind::UnsupportedType {
-                        what: "parameter type",
-                        ty: ty.clone(),
-                    },
-                });
-                nargs_ok = false;
+        let layout = if *ty == Type::Bytes {
+            let Some(&message_words) = shape.bytes_arg_words.get(name) else {
+                err(LowerErrorKind::MissingEntryCapacity(format!(
+                    "parameter `{name}`"
+                )));
                 continue;
+            };
+            ArgLayout::Bytes { message_words }
+        } else if let Some(len) = fixed_byte_array_len(ty) {
+            ArgLayout::FixedBytes {
+                len,
+                packed_words: ceil_words(len),
             }
+        } else if is_scalar(ty) {
+            ArgLayout::Scalar { ty: ty.clone() }
+        } else {
+            err(LowerErrorKind::UnsupportedType {
+                what: "parameter type",
+                ty: ty.clone(),
+            });
+            continue;
         };
         let words = match &layout {
             ArgLayout::Scalar { .. } => 1,
             ArgLayout::FixedBytes { packed_words, .. } => *packed_words,
             ArgLayout::Bytes { message_words } => message_words.saturating_add(1),
         };
-        let Some(first_word) = next_word.checked_add(words) else {
-            errors.push(LowerError {
-                span: func.span,
-                kind: LowerErrorKind::EntryWordsTooLarge {
-                    what: "parameter list",
-                    words: u64::MAX,
-                },
-            });
-            nargs_ok = false;
-            continue;
-        };
-        if first_word > u64::from(u16::MAX) {
-            errors.push(LowerError {
-                span: func.span,
-                kind: LowerErrorKind::EntryWordsTooLarge {
-                    what: "parameter list",
-                    words: first_word,
-                },
-            });
-            nargs_ok = false;
+        if words > max {
+            err(too_large("parameter", words));
             continue;
         }
-        params.push(EntryParamPlan {
+        let end = next_word.saturating_add(words);
+        if end > max {
+            err(too_large("parameter list", end));
+            continue;
+        }
+        params.push(ArgSpec {
             name: name.clone(),
             ty: ty.clone(),
             layout,
             first_word: next_word as u16,
             words: words as u16,
         });
-        next_word = first_word;
+        next_word = end;
     }
 
-    let result = match &func.ret {
-        Type::Unit => Some(EntryResultPlan::Unit),
-        _ if is_scalar(&func.ret) => Some(EntryResultPlan::Scalar {
+    let layout = if func.ret == Type::Unit {
+        Some(ResultLayout::Unit)
+    } else if is_scalar(&func.ret) {
+        Some(ResultLayout::Scalar {
             ty: func.ret.clone(),
-        }),
-        _ if fixed_byte_array_len(&func.ret).is_some() => {
-            let len = fixed_byte_array_len(&func.ret).expect("checked above");
-            let packed_words = ceil_words(len);
-            if packed_words > u64::from(u16::MAX) {
-                errors.push(LowerError {
-                    span: func.span,
-                    kind: LowerErrorKind::EntryWordsTooLarge {
-                        what: "result",
-                        words: packed_words,
-                    },
-                });
-                None
-            } else {
-                Some(EntryResultPlan::FixedBytes {
-                    ty: func.ret.clone(),
-                    len,
-                    packed_words,
-                })
-            }
-        }
-        Type::Bytes => match shape.bytes_result_words {
-            Some(capacity_words) => {
-                let stack_words = capacity_words.saturating_add(1);
-                if stack_words > u64::from(u16::MAX) {
-                    errors.push(LowerError {
-                        span: func.span,
-                        kind: LowerErrorKind::EntryWordsTooLarge {
-                            what: "result",
-                            words: stack_words,
-                        },
-                    });
-                    None
-                } else {
-                    Some(EntryResultPlan::Bytes {
-                        ty: func.ret.clone(),
-                        capacity_words,
-                    })
-                }
-            }
+        })
+    } else if let Some(len) = fixed_byte_array_len(&func.ret) {
+        Some(ResultLayout::FixedBytes {
+            len,
+            packed_words: ceil_words(len),
+        })
+    } else if func.ret == Type::Bytes {
+        match shape.bytes_result_words {
+            Some(capacity_words) => Some(ResultLayout::Bytes { capacity_words }),
             None => {
-                errors.push(LowerError {
-                    span: func.span,
-                    kind: LowerErrorKind::MissingEntryCapacity("result".to_string()),
-                });
+                err(LowerErrorKind::MissingEntryCapacity("result".to_string()));
                 None
             }
-        },
-        _ => {
-            errors.push(LowerError {
-                span: func.span,
-                kind: LowerErrorKind::UnsupportedType {
-                    what: "return type",
-                    ty: func.ret.clone(),
-                },
-            });
-            None
         }
+    } else {
+        err(LowerErrorKind::UnsupportedType {
+            what: "return type",
+            ty: func.ret.clone(),
+        });
+        None
     };
-
-    if !errors.is_empty() {
-        return Err(errors);
+    let stack_words = layout.as_ref().map(ResultLayout::stack_words);
+    if let Some(words) = stack_words.filter(|w| *w > max) {
+        err(too_large("result", words));
     }
-    let result = result.expect("no errors implies a resolved result");
-    if !nargs_ok {
+    if !errors.is_empty() {
         return Err(errors);
     }
     Ok(EntryPlan {
         params,
         nargs: next_word as u16,
-        result,
+        result: ResultSpec {
+            ty: func.ret.clone(),
+            layout: layout.expect("no errors"),
+            stack_words: stack_words.expect("no errors") as u16,
+        },
     })
+}
+
+impl ResultLayout {
+    pub(crate) fn stack_words(&self) -> u64 {
+        match self {
+            ResultLayout::Unit => 0,
+            ResultLayout::Scalar { .. } => 1,
+            ResultLayout::FixedBytes { packed_words, .. } => *packed_words,
+            ResultLayout::Bytes { capacity_words } => capacity_words.saturating_add(1),
+        }
+    }
 }
 
 #[cfg(test)]

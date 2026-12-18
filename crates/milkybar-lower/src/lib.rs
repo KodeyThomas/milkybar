@@ -1,102 +1,15 @@
-//! Typed-IR to `vm-isa-1` bytecode lowering: scalars, arrays, aggregate calls,
-//! `bytes` values, and the entry aggregate ABI with a manifest.
+//! Lowers the typed IR of `milkybar-lang` to verified `vm-isa-1` artifacts.
 //!
-//! This crate connects the VM-independent front end (`milkybar-lang`) to the
-//! reference VM (`milkybar-vm`). It adds no opcode and changes neither crate:
-//! a source program is compiled to the typed structured IR, the reachable
-//! function graph is lowered to a verified `vm-isa-1` artifact, and the
-//! artifact is executed by the reference VM.
-//!
-//! # Supported slice
-//!
-//! - Function parameters and results of `u8..u256` or `bool` (a result may
-//!   also be `()`), with direct calls between functions. Non-entry functions
-//!   may also use flat scalar arrays `[T; N]` and `bytes`, passed as flat words
-//!   on the stack with value-copy semantics. Entry functions use scalars plus
-//!   the manifest ABI types `bytes` and fixed byte arrays `[u8; N]`; other
-//!   array types such as `[u64; 4]` are not entry types. Structs and nested
-//!   aggregates are rejected.
-//! - Scalar and `bytes` locals (including `let mut` and shadowing), assignment
-//!   to a local, `return`, `assert`, `if`/`else`, nested blocks, and bounded
-//!   `for` loops.
-//! - Integer `+ - * / % << >> & | ^ ~`, casts, unsigned comparisons,
-//!   equality, and short-circuit `&&`/`||`.
-//! - Fixed-size arrays of scalar elements (`[u8; 4]`, `[u256; 2]`,
-//!   `[bool; 3]`, ...) as locals, parameters, results, call arguments and
-//!   temporaries: array literals, `[e; N]` repeats, whole-array copies,
-//!   indexed reads and writes, and `len`.
-//! - `bytes` values from entry and internal parameters/results, locals and
-//!   literals, with `len` and read-only indexing. Slices, concatenation,
-//!   equality and mutation are rejected.
-//! - Scalar constants and flat scalar-array constants folded by the front end.
-//!
-//! Arrays live in the frame's linear memory with one 32-byte word per scalar
-//! element. Construction writes each element in source order, a repeat
-//! evaluates its element exactly once, whole-array assignments copy their
-//! words, and an index is checked against the static length before any memory
-//! access. An out-of-bounds index is a sticky `TRAP`
-//! ([`TRAP_INDEX_OUT_OF_BOUNDS`]) and never a `REVERT`, matching language spec
-//! §4.3. [`Lowered::span_at`] resolves the trap pc back to the index span.
-//!
-//! `bytes` values are a length word followed by packed data with a static
-//! capacity `K` derived from entry capacities and reachable bytes literals.
-//! Locals, assignments and internal calls copy them, so no frame memory
-//! aliases. Internal calls pass flat scalar-array elements and `bytes` data
-//! plus a length word on the VM stack; the callee copies arguments into its
-//! own frame and returns result words that the caller materializes.
-//!
-//! Every other construct is rejected with a [`LowerError`] carrying its span:
-//! structs, nested aggregates, `bytes` slices, concatenation, equality and
-//! mutation, non-scalar aggregate constants, and unit-valued expressions
-//! outside a discarded statement or a unit function's `return`. Only the
-//! transitive call graph of the selected entry function is lowered, so an
-//! unused function or `test` block cannot block a supported entry.
-//!
-//! # Entry convention and ABI
-//!
-//! `vm-isa-1` requires the top-level function to return zero values, while a
-//! source function returns its result. The compiler appends one wrapper:
-//! it consumes the entry's ABI words from its initial stack, calls the source
-//! entry, propagates a `REVERT` unchanged, and encodes the result via
-//! `RETURN`. [`Lowered::entry`] is the wrapper's function index, and
-//! [`Lowered::manifest`] records the entry binding, argument/result layouts,
-//! rejection tags and artifact hash solely as data a harness can use.
-//!
-//! A `bytes` parameter's word count depends on its length while a VM
-//! function's `nargs` is static, so lowering is specialized to the declared
-//! message-word capacity in [`EntryShape`] via [`lower_program_with_shape`];
-//! [`Manifest::encode_args`] checks `ceil(len / 32)` equals that declaration.
-//! Each invocation still satisfies the contract's `nargs = ceil(len / 32) + 1`
-//! formula. Out-of-range words passed straight to `Artifact::execute` are
-//! outside this typed ABI.
-//!
-//! `assert` lowers to the only normal-rejection path, `REVERT` with a unique
-//! 32-byte rejection tag assigned per source site. [`Lowered::rejection_tags`]
-//! maps each tag back to its function and span. A `REVERT` from a callee is
-//! re-raised by the caller with its returndata byte-for-byte intact; sticky
-//! traps are never converted.
-//!
-//! # Costs and props
-//!
-//! The lowering is verified against the caller's [`Profile`]; there is no
-//! built-in default. Locals and array temporaries live in per-frame linear
-//! memory at compiler-assigned 32-byte slots, so compiled memory use and gas
-//! are deterministic but need not equal the reference interpreter's
-//! accounting (language spec §5.4). The interpreter remains the semantic
-//! oracle, not a gas oracle.
-//!
-//! `test` blocks are lowered by [`lower_test_drivers`] as independent
-//! zero-argument drivers, and [`run_tests_differential`] compares them against
-//! the reference interpreter's `run_tests`. The CLI surface is `milkybar lower compile`, `lower run` and
-//! `lower run-tests` in `crates/milkybar-cli`.
-//!
-//! See `crates/milkybar-lower/README.md` for the remaining R2 lowering steps
-//! and the interfaces this slice still misses.
+//! Supported: scalars, flat scalar arrays, `bytes` (read-only), direct calls,
+//! structured control flow and `assert` (a tagged `REVERT`). Anything else is
+//! rejected with a spanned [`LowerError`]. The entry is wrapped by a synthetic
+//! function that decodes its ABI words and `RETURN`s the encoded result.
 
 mod abi;
 mod driver;
 mod emit;
 mod error;
+mod sig;
 mod validate;
 
 use milkybar_lang::ir;
@@ -114,27 +27,19 @@ pub use driver::{
 };
 pub use error::{LowerError, LowerErrorKind};
 
-/// `TRAP` reason for a non-unit function that reaches the end of its body.
-/// The checker makes this unreachable for accepted programs; it is a
-/// defensive trap, never a normal rejection.
+/// `TRAP` reason for a non-unit function falling off its end (defensive).
 pub const TRAP_MISSING_RETURN: u8 = 0x01;
 
-/// `TRAP` reason for an array index outside `0..N`. Sticky, never converted
-/// to a rejection (language spec §4.3 and §7.3).
+/// `TRAP` reason for an array or `bytes` index out of bounds.
 pub const TRAP_INDEX_OUT_OF_BOUNDS: u8 = 0x02;
 
-/// `TRAP` reason for a `bytes` entry result longer than the capacity declared
-/// in [`EntryShape`]. Sticky, never converted to a rejection or a truncation.
+/// `TRAP` reason for a `bytes` value longer than its static capacity.
 pub const TRAP_ENTRY_BYTES_OVERFLOW: u8 = 0x03;
 
-/// Upper bound on the static per-frame word count. Every memory offset is a
-/// `u64` byte address, so the layout must fit in `u64::MAX / 32` words. Any
-/// admissible profile caps memory long before this; a program that exceeds
-/// it is rejected before emission instead of overflowing the layout.
+/// Upper bound on the static per-frame word count, so byte offsets fit `u64`.
 pub const MAX_LAYOUT_WORDS: u64 = u64::MAX / 32;
 
-/// One function in the VM table: a lowered source function, or the synthetic
-/// entry wrapper. `vm_index` is the function's position in that table.
+/// One function in the VM table: a source function or the entry wrapper.
 #[derive(Clone, Debug)]
 pub struct LoweredFunction {
     pub name: String,
@@ -153,9 +58,8 @@ pub struct RejectTag {
     pub span: Span,
 }
 
-/// A source-map entry: the bytecode `pc` at which the source construct at
-/// `span` begins. Entries are sorted by function and `pc`. Statement starts
-/// are recorded, plus the exact `TRAP` pc of every bounds check.
+/// The bytecode `pc` at which the construct at `span` begins (statement starts
+/// and every bounds-check `TRAP`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourcePos {
     pub function: usize,
@@ -163,29 +67,23 @@ pub struct SourcePos {
     pub span: Span,
 }
 
-/// A verified `vm-isa-1` artifact plus the metadata a harness needs to invoke
-/// it and map its results back to source.
+/// A verified artifact plus what a harness needs to invoke it and map results
+/// back to source.
 #[derive(Clone, Debug)]
 pub struct Lowered {
     /// The exact artifact bytes that were verified.
     pub bytes: Vec<u8>,
-    /// The verified artifact; executing it requires a profile at least as
-    /// permissive as the one used to lower it.
     pub artifact: VerifiedArtifact,
     /// VM function index of the synthetic entry wrapper.
     pub entry: usize,
     /// VM function index of the selected source function.
     pub source_entry: usize,
-    /// Every function in the VM table, in table order: lowered source
-    /// functions first, then the synthetic entry wrapper (`is_wrapper`).
+    /// VM table order: source functions, then the entry wrapper.
     pub functions: Vec<LoweredFunction>,
     /// `assert` tags in deterministic assignment order.
     pub rejection_tags: Vec<RejectTag>,
-    /// Bytecode-to-source map. `SourcePos::function` is a valid index into
-    /// [`Lowered::functions`], including the synthetic wrapper's entry.
+    /// Sorted by function and pc.
     pub source_map: Vec<SourcePos>,
-    /// Entry selection, typed argument/result layout and rejection-tag
-    /// reporting for this artifact.
     pub manifest: Manifest,
 }
 
@@ -200,9 +98,7 @@ impl Lowered {
         self.rejection_tags.iter().find(|t| t.tag == tag)
     }
 
-    /// Resolve a trap `pc` to the source span recorded at that pc, or to the
-    /// nearest preceding entry in the same function. Bounds traps are
-    /// recorded at the `TRAP` instruction itself, so they resolve exactly.
+    /// The span recorded at `pc`, or the nearest preceding one in its function.
     pub fn span_at(&self, pc: u32) -> Option<Span> {
         let function = self.functions.iter().find_map(|func| {
             let meta = &self.artifact.funcs()[func.vm_index];
@@ -217,14 +113,8 @@ impl Lowered {
     }
 }
 
-/// Lower `entry` and its transitive call graph to verified `vm-isa-1`
-/// bytecode.
-///
-/// The whole reachable graph must be supported; unsupported constructs are
-/// reported together, each with its source span. `profile` is used to verify
-/// the generated artifact, so it must allow the stack height the generated
-/// code needs. The same profile (or a more permissive one) must be used to
-/// execute the returned artifact.
+/// Lowers `entry` and its call graph, verifying against `profile`. Every
+/// unsupported construct is reported.
 pub fn lower_program(
     program: &ir::Program,
     entry: &str,
@@ -233,13 +123,8 @@ pub fn lower_program(
     lower_program_with_shape(program, entry, profile, &EntryShape::default())
 }
 
-/// Lower `entry` with an explicit entry ABI shape for `bytes` parameters and
-/// results.
-///
-/// A `bytes` parameter requires a message-word capacity in `shape` (the VM
-/// function table's `nargs` is static), and a `bytes` result requires a
-/// packed-word capacity. Entries without `bytes` parameters or results lower
-/// identically through [`lower_program`], whose default shape is empty.
+/// [`lower_program`] with word capacities for `bytes` entry parameters and
+/// results, which a static `nargs` requires.
 pub fn lower_program_with_shape(
     program: &ir::Program,
     entry: &str,
@@ -250,13 +135,12 @@ pub fn lower_program_with_shape(
     emit::lower(program, entry, profile, &reachable, shape)
 }
 
-/// Whether `ty` is one of the scalar types the VM carries in a stack word.
+/// A type carried in one stack word.
 pub(crate) fn is_scalar(ty: &Type) -> bool {
     matches!(ty, Type::U(_) | Type::Bool)
 }
 
-/// Static length of a fixed byte array `[u8; N]`, the only aggregate type
-/// admitted by the entry ABI besides `bytes`.
+/// `N` for `[u8; N]`.
 pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {
     match ty {
         Type::Array(elem, len) if **elem == Type::U(Bits::B8) => Some(*len),
@@ -264,8 +148,7 @@ pub(crate) fn fixed_byte_array_len(ty: &Type) -> Option<u64> {
     }
 }
 
-/// The word count of a fixed-size array whose elements are scalars. `None`
-/// for every other type, including arrays of aggregates.
+/// `N` for `[T; N]` with scalar `T`.
 pub(crate) fn scalar_array_words(ty: &Type) -> Option<u64> {
     match ty {
         Type::Array(elem, len) if is_scalar(elem) => Some(*len),
