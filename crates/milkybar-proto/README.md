@@ -103,10 +103,46 @@ The generator fails closed. It rejects, with the span of the construct:
   twice, a circular role-level dependency;
 - a role that acts but holds no state.
 
+## Driving a session
+
+`drive::run(&Generated, &mut dyn Executor, draws, network)` runs every entry
+once in `schedule` order: it feeds each entry its state, the delivered bytes of
+its inbox and the 64-byte slots of its draws, records what each role sends,
+and asks `network` what to deliver (`None` drops the message). A `REVERT`
+aborts that role for the rest of the session (`Abort::Rejected` with the
+protocol span), as `runtime::replay` aborts a role; a role whose entry needs an
+undelivered message stops with `Abort::Blocked`. A trap or exhaustion is an
+error for the whole run, never a rejection. `drive::Interp` is the reference
+interpreter as an `Executor`.
+
 ## Coverage
 
 `tests/examples.rs` enumerates every protocol under `examples/` that
 `milkybar run` accepts (no static error, every check passes): all 97 generate
 and type-check, none is rejected. `tests/rejections.rs` covers each rejection.
+
+`tests/differential.rs` is the correctness gate. For each of those 97
+examples it runs the dalek runtime under a deterministic RNG that records every
+`fill_bytes` call, maps the recorded draws onto `Generated::draws` (count and
+width must match, so a different evaluation order fails), and drives the
+generated entries on the interpreter:
+
+- honest: every wire message has the runtime's step, sender, receiver, name
+  and bytes; every role's final state equals the runtime's environment (points
+  through `mbp_point_wire`); every check passes on both sides;
+- `--tamper VAR` for every sent variable: the runtime's corruption applied to
+  the wire bytes gives the same overall accept/reject as `runtime::run` with
+  `Fault::Tamper`, and every generated rejection is a check the runtime failed;
+- a flipped low bit of each wire message's first byte: an invalid encoding is
+  rejected by the receiver's decode check; a valid one gives the same set of
+  accepting roles as `runtime::replay` with that delivery (a subset when a role
+  blocked on a message its aborted peer never sent, which the replay skips
+  until the value is read). Over the 97 examples: 83 malformed, 135 equal,
+  11 subset.
+
+No runtime change was needed: the runtime draws once per `random(...)` in a
+stable order. The test takes about a minute on ten cores in release mode.
+`inv(0)` is checked to trap on the generated side and to fail the runtime.
+
 Lowering to `vm-isa-1` artifacts and the JSON manifest are not implemented yet;
 `milkybar compile` without `--emit-source-only` fails with a usage error.

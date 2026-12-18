@@ -2,6 +2,7 @@
 //! `(state, inbox, randomness) -> (state, outbox)` over the `lib/lang` protocol bundle. See the
 //! crate README for the entry ABI, encodings and the list of rejected constructs.
 
+pub mod drive;
 mod emit;
 mod generate;
 
