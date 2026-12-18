@@ -1,17 +1,13 @@
 //! Untyped abstract syntax tree produced by the parser.
 
 use crate::span::Span;
+use crate::types::Bits;
 use crate::u256::U256;
 
 /// A source-level (unresolved) type annotation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
-    U8,
-    U16,
-    U32,
-    U64,
-    U128,
-    U256,
+    U(Bits),
     Bool,
     Bytes,
     Unit,
@@ -165,12 +161,42 @@ pub enum BinOp {
     Ge,
 }
 
+impl BinOp {
+    /// Unmasked integer result of an arithmetic, bitwise or shift operator.
+    pub(crate) fn wrapping(self, a: U256, b: U256) -> Option<U256> {
+        Some(match self {
+            BinOp::Add => a.wrapping_add(b),
+            BinOp::Sub => a.wrapping_sub(b),
+            BinOp::Mul => a.wrapping_mul(b),
+            BinOp::Div => a.div_rem(b).0,
+            BinOp::Rem => a.div_rem(b).1,
+            BinOp::Shl => a.wrapping_shl(b.shift_amount()),
+            BinOp::Shr => a.wrapping_shr(b.shift_amount()),
+            BinOp::BitAnd => a.and_bits(b),
+            BinOp::BitOr => a.or_bits(b),
+            BinOp::BitXor => a.xor_bits(b),
+            _ => return None,
+        })
+    }
+
+    pub(crate) fn compare<T: Ord>(self, a: &T, b: &T) -> Option<bool> {
+        Some(match self {
+            BinOp::Eq => a == b,
+            BinOp::Ne => a != b,
+            BinOp::Lt => a < b,
+            BinOp::Le => a <= b,
+            BinOp::Gt => a > b,
+            BinOp::Ge => a >= b,
+            _ => return None,
+        })
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Expr {
     Int {
         value: U256,
-        /// `Some` when the literal carries an explicit width suffix (`42u8`);
-        /// `None` for an unconstrained literal that the checker unifies.
+        /// `Some(width)` for a suffixed literal (`42u8`); `None` lets the checker unify.
         ty: Option<Type>,
         span: Span,
     },
