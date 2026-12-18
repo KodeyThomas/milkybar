@@ -50,7 +50,9 @@ out=target/lang-vectors
 gen_table="keccak_f 64 FIPS202-exact-lane-order
 hashes 208 FIPS202-exact-sha3-256-keccak-256-shake256
 secp256k1_arith 115 SEC1-canonical-strict-decode-ERR-is-declared-rejection
-ed25519_arith 109 RFC8032-canonical-strict-decode-reencode-ERR-is-declared-rejection"
+ed25519_arith 109 RFC8032-canonical-strict-decode-reencode-ERR-is-declared-rejection
+ristretto255 800 RFC9496-canonical-decode-ERR-is-declared-rejection
+rfc9496 77 RFC9496-appendix-A upstream/rfc9496/ristretto255.json"
 public_table="sha3_256_short 137 FIPS202-SHA3-256 upstream/nist/SHA3_256ShortMsg.rsp
 sha3_256_long 100 FIPS202-SHA3-256 upstream/nist/SHA3_256LongMsg.rsp
 shake256_short 273 FIPS202-SHAKE256-out<=512B upstream/nist/SHAKE256ShortMsg.rsp
@@ -227,7 +229,8 @@ for s in "${suites[@]}"; do
         echo "lang-libs: suite $s materialized=$mat asserts=$asserts expected_blocks=$want"
     fi
     if no_results suite; then tool_failures=$((tool_failures + 1)); fi
-    vecsha=$(sha256 "conformance/vectors/generated/$s.vec")
+    src=$(field "$gen_table" "$s" 4)
+    vecsha=$(sha256 "conformance/vectors/${src:-generated/$s.vec}")
     echo "lang-vectors: $s vectors=$want passed=$passed failed=$vm aborted=$va checks=$want materialized=$mat asserts=$asserts sha256=$vecsha policy=$(field "$gen_table" "$s" 3) fuel=$vfuel"
     selftest_note
     fail_lines
@@ -383,7 +386,7 @@ fi
 t1=$(now)
 wall=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')
 manifest_sha=$(sha256 conformance/vectors/MANIFEST.sha256)
-library_sha=$(cat lib/lang/keccak.mb lib/lang/secp256k1.mb lib/lang/ed25519.mb | sha256)
+library_sha=$(cat lib/lang/keccak.mb lib/lang/secp256k1.mb lib/lang/ed25519.mb lib/lang/ristretto255.mb | sha256)
 echo "lang-libs: suites=${#suites[@]} vectors=$total_vectors mismatches=$mismatches aborted=$aborted"
 # Signature and tier B curve suites never run here, so tier_b stays incomplete.
 echo "lang-libs: record coverage=partial tier_a=$tier_a_record tier_b=incomplete tier_a_status=$tier_a_status tier_a_declared=$tier_a_declared tier_a_executed=$tier_a_executed tier_a_skipped=$tier_a_skipped tier_a_aborted=$tier_a_aborted tier_a_mismatched=$tier_a_mismatched tier_a_obligations=$tier_a_ok/${#tier_a_suites[@]} tier_a_seed=$tier_a_seed suites=generated-vector-suites manifest_sha256=$manifest_sha library_hash=$library_sha vectors=$total_vectors mismatches=$mismatches aborted=$aborted public_hash_vectors=$public_status public_vectors=$public_executed public_skipped=$public_skipped public_mismatches=$public_mismatches public_aborted=$public_aborted"

@@ -7,8 +7,9 @@ ECDSA:    secp256k1.mb  sha256.mb  ecdsa_secp256k1.mb
 ECDH:     secp256k1.mb  ecdh_secp256k1.mb
 BIP-340:  secp256k1.mb  sha256.mb  bip340.mb
 Ed25519:  ed25519.mb    sha512.mb  ed25519_sig.mb
+Ristretto255: ed25519.mb  ristretto255.mb
 ```
 
 Fallible operations return a struct with an `ok` flag. Each file has standalone self-tests (`milkybar lang run lib/lang/sha256.mb`; signature files need raised `--fuel`/`--mem`).
 
-`scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1` and `ed25519` against the conformance vectors; `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library and bundle above through the bytecode compiler against the interpreter.
+`scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1`, `ed25519` and `ristretto255` against the conformance vectors (RFC 9496 appendix A included); `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library and bundle above through the bytecode compiler against the interpreter.

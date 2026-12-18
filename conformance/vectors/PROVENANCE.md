@@ -11,5 +11,6 @@ All files here are pinned by `MANIFEST.sha256`. `scripts/fetch-conformance-vecto
 | `upstream/wycheproof/{ecdsa_secp256k1_sha256,ecdh_secp256k1,ed25519}_test.json` | `google/wycheproof` commit `cb2308fa39a7451e03405ef4796d62dc9924d82d`, `testvectors_v1/`, unmodified | `WYCHEPROOF-APACHE-2.0.txt` |
 | `upstream/bip340/test-vectors.csv` | `bitcoin/bips` commit `01b72c1d9261c9c8fef2708387824180c217ee4f`, `bip-0340/test-vectors.csv`, unmodified | `BIP-0340-LICENSE.txt` |
 | `upstream/rfc8032/ed25519.json` | RFC 8032 §7.1 from `https://www.rfc-editor.org/rfc/rfc8032.txt`, SHA-256 `ed63657ff389301282b169b0abde9b5dd2c7e4d524fdfa5da6ff3094fc93c4c3`, extracted by `conformance/tools/extract_rfc8032.py` | `RFC-8032-NOTE.md` |
+| `upstream/rfc9496/ristretto255.json` | RFC 9496 appendix A.1-A.4 (ristretto255) from `https://www.rfc-editor.org/rfc/rfc9496.txt`, SHA-256 `d875c6e703827da487eae8f0656fd25e4a278f1dcb0f06041669adad27c03ff3`, extracted by `conformance/tools/extract_rfc9496.py` | `RFC-9496-NOTE.md` |
 
 `generated/*.vec` are MIT-licensed repository data emitted by `conformance/examples/emit_generated_vectors.rs` from the fixed SplitMix64 seeds in each file header; the conformance test regenerates them and requires identical bytes.

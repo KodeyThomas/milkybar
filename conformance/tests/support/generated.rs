@@ -24,12 +24,12 @@ const ED25519_P_LE_HEX: &str = "edffffffffffffffffffffffffffffffffffffffffffffff
 
 /// Deterministic SplitMix64 stream; fixed seeds make generated vectors
 /// reproducible across runs and platforms.
-struct SplitMix64 {
+pub(super) struct SplitMix64 {
     state: u64,
 }
 
 impl SplitMix64 {
-    fn new(seed: u64) -> Self {
+    pub(super) fn new(seed: u64) -> Self {
         Self { state: seed }
     }
 
@@ -41,7 +41,7 @@ impl SplitMix64 {
         z ^ (z >> 31)
     }
 
-    fn fill(&mut self, out: &mut [u8]) {
+    pub(super) fn fill(&mut self, out: &mut [u8]) {
         for chunk in out.chunks_mut(8) {
             let value = self.next_u64().to_le_bytes();
             chunk.copy_from_slice(&value[..chunk.len()]);
@@ -143,7 +143,7 @@ pub struct GeneratedFile {
     pub content: String,
 }
 
-fn header(suite: &str, seed: u64, format: &str) -> Vec<String> {
+pub(super) fn header(suite: &str, seed: u64, format: &str) -> Vec<String> {
     vec![
         "# milkybar conformance generated vectors v1".to_string(),
         format!("# suite: {suite}"),
@@ -1052,6 +1052,10 @@ pub fn generate_all() -> Vec<GeneratedFile> {
             name: "ed25519_sign.vec",
             content: generate_ed25519_sign(),
         },
+        GeneratedFile {
+            name: "ristretto255.vec",
+            content: super::ristretto::generate(),
+        },
     ]
 }
 
@@ -1286,6 +1290,7 @@ pub fn check_generated_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
             "secp256k1_sign.vec" => "generated-secp256k1-sign",
             "ed25519_arith.vec" => "generated-ed25519-arith",
             "ed25519_sign.vec" => "generated-ed25519-sign",
+            "ristretto255.vec" => "generated-ristretto255",
             other => panic!("unexpected generated file {other}"),
         });
         let path = generated_dir.join(file.name);
@@ -1318,6 +1323,7 @@ pub fn check_generated_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
                 check_arith_file(&oracle, Curve::Ed25519, &committed, &mut report)
             }
             "ed25519_sign.vec" => check_sign_file(&oracle, &committed, &mut report),
+            "ristretto255.vec" => super::ristretto::check_file(&committed, &mut report),
             _ => unreachable!(),
         }
         reports.push(report);
