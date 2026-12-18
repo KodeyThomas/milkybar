@@ -548,26 +548,42 @@ pub(super) fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng>(
     spec: &KnowledgeSpec<'_>,
     budget: WorkBudget,
 ) -> Know<'a> {
+    build_knowledge_until(run, spec, None, budget)
+}
+
+/// The attacker's knowledge, or with `before`, only what it holds before that
+/// global slot: earlier wires, role-level public and corrupted values, and its
+/// own choices. Leaks, forward compromise and session-level values are left out
+/// of the timed view, which under-approximates it.
+pub(super) fn build_knowledge_until<'a, R: RngCore + CryptoRng>(
+    run: &'a RunData<'_, R>,
+    spec: &KnowledgeSpec<'_>,
+    before: Option<usize>,
+    budget: WorkBudget,
+) -> Know<'a> {
     let mut k = Know::new_with_budget(&run.ctx.atoms, budget);
     k.gen0 = run.ctx.gen0;
     k.generators = run.ctx.generators.values().copied().collect();
+    let untimed = before.is_none();
     for w in &run.wires {
-        k.add(&w.var, &w.sent);
-        k.add(&w.var, &w.delivered);
+        if before.is_none_or(|slot| w.slot_index < slot) {
+            k.add(&w.var, &w.sent);
+            k.add(&w.var, &w.delivered);
+        }
     }
     for (role, env) in &run.longterm {
         for (n, d) in env {
             let public = run.role_publics.get(role).is_some_and(|s| s.contains(n));
             if public
                 || spec.corrupt.contains(role)
-                || spec.forward
-                || spec.leaks.iter().any(|(r, v)| r == role && v == n)
+                || (untimed
+                    && (spec.forward || spec.leaks.iter().any(|(r, v)| r == role && v == n)))
             {
                 k.add(&format!("{role}.{n}"), d);
             }
         }
     }
-    for (s, senv) in run.envs.iter().enumerate() {
+    for (s, senv) in run.envs.iter().enumerate().filter(|_| untimed) {
         for (role, env) in senv {
             for (n, d) in env {
                 let public = run

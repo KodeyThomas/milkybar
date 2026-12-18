@@ -53,6 +53,18 @@ impl<R: RngCore + CryptoRng> Ctx<'_, R> {
         }
     }
 
+    /// An opaque value the attacker delivers. It is not marked attacker-known:
+    /// the attacker learns it only from the wire it is delivered on.
+    pub(super) fn opaque(&mut self, label: String, val: Value) -> Dual {
+        let id = self.new_atom(label, val.clone(), false);
+        let sym = match val {
+            Value::Scalar(_) => Sym::Scalar(Poly::atom(id)),
+            Value::Point(_) => Sym::Point(Poly::atom(id)),
+            _ => Sym::Bytes(id),
+        };
+        Dual { sym, val }
+    }
+
     pub(super) fn fresh_bytes(&mut self, label: String, attacker: bool, val: Vec<u8>) -> Dual {
         let id = self.new_atom(label, Value::Bytes(val.clone()), attacker);
         Dual {

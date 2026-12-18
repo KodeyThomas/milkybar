@@ -11,16 +11,21 @@ use super::know::push_products;
 use super::{AttackOptions, AttackReport, Verdict};
 
 fn run_example(name: &str) -> AttackReport {
-    let path = format!(
-        "{}/../../examples/goals/{name}.mb",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let src = std::fs::read_to_string(path).unwrap();
-    let proto = crate::parser::parse_str(&src).expect("parse");
+    run_file(&format!("goals/{name}"))
+}
+
+/// Attack `examples/<path>.mb`.
+pub(super) fn run_file(path: &str) -> AttackReport {
+    let path = format!("{}/../../examples/{path}.mb", env!("CARGO_MANIFEST_DIR"));
+    run_src(&std::fs::read_to_string(path).unwrap())
+}
+
+pub(super) fn run_src(src: &str) -> AttackReport {
+    let proto = crate::parser::parse_str(src).expect("parse");
     attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack")
 }
 
-fn verdict<'a>(r: &'a AttackReport, prefix: &str) -> &'a Verdict {
+pub(super) fn verdict<'a>(r: &'a AttackReport, prefix: &str) -> &'a Verdict {
     &r.results
         .iter()
         .find(|g| g.goal.starts_with(prefix))
@@ -28,11 +33,11 @@ fn verdict<'a>(r: &'a AttackReport, prefix: &str) -> &'a Verdict {
         .verdict
 }
 
-fn is_attack(v: &Verdict) -> bool {
+pub(super) fn is_attack(v: &Verdict) -> bool {
     matches!(v, Verdict::Attack { .. })
 }
 
-fn is_holds(v: &Verdict) -> bool {
+pub(super) fn is_holds(v: &Verdict) -> bool {
     matches!(v, Verdict::Holds(_))
 }
 

@@ -2,12 +2,15 @@ use std::collections::BTreeSet;
 
 use rand_core::{CryptoRng, RngCore};
 
-use super::budget::{MAX_ATTACK_WORK, MAX_SECRECY_EXTRA, WorkBudget, product_bounds};
+use super::budget::{
+    MAX_ATTACK_WORK, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget, product_bounds,
+};
 use super::coverage::agreement_coverage_gap;
 use super::deriv::{constant_deriv, secrecy_constants};
 use super::fragment::in_fragment;
 use super::goals::{agreement_violated_target, check_agreement, check_secrecy, targets};
 use super::know::{KnowledgeSpec, build_knowledge_with_budget};
+use super::oracle::{Agreement, Oracle};
 use super::report::{attack_trace, describe, trace_of};
 use super::search::{DerivOutcome, DerivState, derive_for_session};
 use super::sim::{Opt, derived_terms_allowed, options_for, send_slots, simulate};
@@ -617,6 +620,46 @@ pub fn attack<R: RngCore + CryptoRng>(
             }
         }
         deriv_state[i] = state;
+    }
+
+    // Outside the derivation fragment, let wires to the verifier carry a copy of
+    // an earlier wire, or the very value its assert expects when the attacker
+    // can derive it in time (a recomputed hash, an inverse of its own choice).
+    let spec = KnowledgeSpec {
+        corrupt: &settings.corrupt,
+        leaks: &settings.leaks,
+        forward: false,
+    };
+    for (i, g) in proto.goals.iter().enumerate() {
+        let GoalKind::Agreement {
+            verifier,
+            peer,
+            vars,
+            injective,
+        } = &g.kind
+        else {
+            continue;
+        };
+        if results[i].is_some()
+            || settings.passive
+            || !matches!(deriv_state[i], DerivState::NotApplicable(_))
+        {
+            continue;
+        }
+        let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
+        let oracle = Oracle {
+            proto,
+            sessions: settings.sessions,
+            spec: &spec,
+            goal: Agreement {
+                verifier: &verifier.name,
+                peer: &peer.name,
+                vars: &names,
+                injective: *injective,
+            },
+            budget: goal_work[i].clone(),
+        };
+        results[i] = oracle.attack(rng, options.budget.min(MAX_ORACLE_CONFIGS));
     }
 
     for (i, g) in proto.goals.iter().enumerate() {

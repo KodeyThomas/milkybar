@@ -54,7 +54,7 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 ## Limits
 
 - **Model.** One group (Ristretto255) and a random-oracle hash. `hash` and `inv` are opaque atoms. Sessions run sequentially.
-- **Search.** The attacker is a per-slot menu (honest, replay, chosen, offset, identity) plus a linear derivation search for single-generator protocols. Agreement goals outside that fragment report `UNKNOWN`.
+- **Search.** The attacker is a per-slot menu (honest, replay, chosen, offset, identity) plus a linear derivation search for single-generator protocols. Outside that fragment an agreement goal gets an oracle search: a wire to the verifier carries a copy of an earlier wire, or the value the verifier's assert expects when the attacker can derive it before that slot. A miss there reports `UNKNOWN`.
 - **Language.** No loops, conditionals or imports, and one protocol per file.
 
 ## Implementation tier
