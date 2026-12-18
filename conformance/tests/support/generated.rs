@@ -33,7 +33,7 @@ impl SplitMix64 {
         Self { state: seed }
     }
 
-    fn next_u64(&mut self) -> u64 {
+    pub(super) fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.state;
         z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
@@ -49,7 +49,7 @@ impl SplitMix64 {
     }
 }
 
-fn bytes_token(bytes: &[u8]) -> String {
+pub(super) fn bytes_token(bytes: &[u8]) -> String {
     if bytes.is_empty() {
         "-".to_string()
     } else {
@@ -1056,6 +1056,10 @@ pub fn generate_all() -> Vec<GeneratedFile> {
             name: "ristretto255.vec",
             content: super::ristretto::generate(),
         },
+        GeneratedFile {
+            name: "mb_protocol.vec",
+            content: super::protocol::generate(),
+        },
     ]
 }
 
@@ -1291,6 +1295,7 @@ pub fn check_generated_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
             "ed25519_arith.vec" => "generated-ed25519-arith",
             "ed25519_sign.vec" => "generated-ed25519-sign",
             "ristretto255.vec" => "generated-ristretto255",
+            "mb_protocol.vec" => "generated-mb-protocol",
             other => panic!("unexpected generated file {other}"),
         });
         let path = generated_dir.join(file.name);
@@ -1323,7 +1328,18 @@ pub fn check_generated_vectors(vectors_dir: &Path) -> Vec<SuiteReport> {
                 check_arith_file(&oracle, Curve::Ed25519, &committed, &mut report)
             }
             "ed25519_sign.vec" => check_sign_file(&oracle, &committed, &mut report),
-            "ristretto255.vec" => super::ristretto::check_file(&committed, &mut report),
+            "ristretto255.vec" => super::check_lines(
+                file.name,
+                &committed,
+                &mut report,
+                super::ristretto::expected,
+            ),
+            "mb_protocol.vec" => super::check_lines(
+                file.name,
+                &committed,
+                &mut report,
+                super::protocol::expected,
+            ),
             _ => unreachable!(),
         }
         reports.push(report);

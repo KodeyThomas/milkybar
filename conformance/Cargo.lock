@@ -77,6 +77,7 @@ dependencies = [
  "curve25519-dalek-derive",
  "digest",
  "fiat-crypto",
+ "rand_core",
  "rustc_version",
  "subtle",
  "zeroize",
@@ -280,9 +281,20 @@ dependencies = [
  "ed25519-dalek",
  "k256",
  "keccak",
+ "milkybar-core",
+ "rand_core",
  "serde_json",
  "sha2",
  "sha3",
+]
+
+[[package]]
+name = "milkybar-core"
+version = "0.1.0"
+dependencies = [
+ "curve25519-dalek",
+ "rand_core",
+ "sha2",
 ]
 
 [[package]]

@@ -1,0 +1,110 @@
+// The protocol runtime's hash, generators and scalar encodings (crates/milkybar-core/src/runtime.rs).
+// Include after ed25519.mb, sha256.mb, sha512.mb and ristretto255.mb.
+// A hash payload is the concatenation of `mb_item_*` encodings, in argument order.
+
+// 2^256 mod L.
+const MB_R256: u256 = 0x0FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEC6EF5BF4737DCF70D6EC31748D98951Du256;
+
+// The low `w` bytes of `n`, little-endian (w <= 8).
+fn mb_le(n: u64, w: u64) -> bytes {
+    let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..8u64 {
+        b[i] = ((n >> (8u64 * i)) & 0xFFu64) as u8;
+    }
+    return b[0u64..w];
+}
+
+fn mb_bytes32(a: [u8; 32]) -> bytes {
+    let mut b = mb_le(0u64, 8u64) + mb_le(0u64, 8u64) + mb_le(0u64, 8u64) + mb_le(0u64, 8u64);
+    for i in 0..32u64 {
+        b[i] = a[i];
+    }
+    return b;
+}
+
+// type tag || len(v) LE32 || v: one payload item, and also the counter || tag prefix of a digest.
+fn mb_item(tag: u8, v: bytes) -> bytes {
+    return mb_le(tag as u64, 1u64) + mb_le(len(v), 4u64) + v;
+}
+
+fn mb_item_scalar(k: u256) -> bytes {
+    return mb_item(1u8, mb_bytes32(to_le32(k)));
+}
+
+fn mb_item_point(p: EPoint) -> bytes {
+    return mb_item(2u8, mb_bytes32(rist_encode(p)));
+}
+
+fn mb_item_bytes(b: bytes) -> bytes {
+    return mb_item(3u8, b);
+}
+
+fn mb_digest(counter: u8, tag: bytes, payload: bytes) -> [u8; 32] {
+    return sha256_msg(b"milkybar-v1" + mb_item(counter, tag) + payload);
+}
+
+// (lo + hi * 2^256) mod L: the runtime's wide reduction of 64 bytes to a scalar.
+fn mb_scalar_wide(lo: u256, hi: u256) -> u256 {
+    return addmod(lo % L, mulmod(hi % L, MB_R256, L), L);
+}
+
+// `random(Scalar)`: 64 RNG bytes, little-endian, reduced mod L.
+fn mb_scalar_from_wide(b: [u8; 64]) -> u256 {
+    return mb_scalar_wide(rist_le_at(b, 0u64), rist_le_at(b, 32u64));
+}
+
+// `hash(tag, ...)`.
+fn mb_hash_bytes(tag: bytes, payload: bytes) -> [u8; 32] {
+    return mb_digest(0u8, tag, payload);
+}
+
+// `hash_scalar(tag, ...)`: digests 1 and 2 reduced wide.
+fn mb_hash_scalar(tag: bytes, payload: bytes) -> u256 {
+    return mb_scalar_wide(from_le32(mb_digest(1u8, tag, payload)), from_le32(mb_digest(2u8, tag, payload)));
+}
+
+// Generator `index` (declaration order) of `group <name> = <curve>`: the basepoint first, then
+// element derivation from SHA-512("milkybar/generator/v1" || index LE64 || curve || 0 || name).
+fn mb_generator(index: u64, curve: bytes, name: bytes) -> EPoint {
+    if index == 0u64 {
+        return B;
+    }
+    return rist_from_uniform(sha512_msg(b"milkybar/generator/v1" + mb_le(index, 8u64) + curve + b"\x00" + name));
+}
+
+// Canonical 32-byte little-endian scalar (< L).
+fn mb_scalar_decode(b: bytes) -> FRes {
+    if len(b) != 32u64 || rist_le(b) >= L {
+        return fres_bad();
+    }
+    return FRes { ok: true, v: rist_le(b) };
+}
+
+// ---- self-tests (the generated suite lives in scripts/check-lang-libs.sh) ----
+
+test "wide reduction" {
+    assert(mb_scalar_wide(L, 0u256) == 0u256);
+    assert(mb_scalar_wide(0u256, 1u256) == MB_R256);
+    assert(mb_scalar_wide(0u256, L) == 0u256);
+    // (2^512 - 1) mod L
+    assert(mb_scalar_wide(~0u256, ~0u256) == 0x0399411B7C309A3DCEEC73D217F5BE65D00E1BA768859347A40611E3449C0F00u256);
+}
+
+test "item layout" {
+    let i = mb_item_bytes(b"\xaa\xbb");
+    assert(i == b"\x03\x02\x00\x00\x00\xaa\xbb");
+    assert(len(mb_item_scalar(1u256)) == 37u64);
+    assert(mb_item_scalar(1u256)[0u64..6u64] == b"\x01\x20\x00\x00\x00\x01");
+}
+
+test "generator 0 is the basepoint" {
+    assert(rist_eq(mb_generator(0u64, b"Ristretto255", b"G"), B));
+}
+
+test "scalar decode is canonical" {
+    assert(!mb_scalar_decode(b"").ok);
+    let l = mb_bytes32(to_le32(L));
+    assert(!mb_scalar_decode(l).ok);
+    let m = mb_scalar_decode(mb_bytes32(to_le32(L - 1u256)));
+    assert(m.ok && m.v == L - 1u256);
+}
