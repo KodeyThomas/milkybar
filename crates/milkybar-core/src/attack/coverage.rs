@@ -1,3 +1,5 @@
+//! Agreement shapes the attacker menu cannot cover.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::syntax::{
@@ -6,8 +8,7 @@ use super::syntax::{
 };
 use crate::ast::{BindingKind, Expr, ExprKind, GoalKind, LocalStmt, Protocol, StepItem};
 
-/// The hash label and payload arguments of a `hash` or `hash_scalar` call whose
-/// first argument is a string literal.
+/// Label and payload of a `hash`/`hash_scalar` call with a literal label.
 fn hash_call_parts(e: &Expr) -> Option<(&str, &[Expr])> {
     let ExprKind::Call { callee, args } = &e.kind else {
         return None;
@@ -29,9 +30,8 @@ fn is_inv_call(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Call { callee, .. } if callee.name == "inv")
 }
 
-/// Follow identifier aliases in `role` and arithmetic structure to the first
-/// call `is_target` accepts. The flag says whether the call was reached through
-/// arithmetic or a non-alias call rather than directly through aliases.
+/// Follow aliases and arithmetic to the first call `is_target` accepts; the flag is true when
+/// reached through arithmetic or another call.
 fn resolve_call<'a>(
     proto: &'a Protocol,
     role: &str,
@@ -71,29 +71,7 @@ fn resolve_call<'a>(
     }
 }
 
-/// Follow identifier aliases in `role` to the first `hash` tag call reached.
-fn resolve_hash_tag<'a>(
-    proto: &'a Protocol,
-    role: &str,
-    expr: &'a Expr,
-    visited: &mut BTreeSet<String>,
-) -> Option<(&'a Expr, bool)> {
-    resolve_call(proto, role, expr, visited, is_hash_tag_call)
-}
-
-/// Follow identifier aliases in `role` to the first `inv` call reached.
-fn resolve_inv_call<'a>(
-    proto: &'a Protocol,
-    role: &str,
-    expr: &'a Expr,
-    visited: &mut BTreeSet<String>,
-) -> Option<(&'a Expr, bool)> {
-    resolve_call(proto, role, expr, visited, is_inv_call)
-}
-
-/// Whether the payloads of two same-label tags have no distinguishing literal
-/// or role qualifier at the same argument position. A differing literal such as
-/// a direction string separates the tags even though their label matches.
+/// No same-position literal or role qualifier separates two same-label tags.
 fn tag_payloads_lack_direction_separation(a: &Expr, b: &Expr) -> bool {
     let (Some((_, a_args)), Some((_, b_args))) = (hash_call_parts(a), hash_call_parts(b)) else {
         return false;
@@ -190,25 +168,9 @@ fn expand_binding_refs(proto: &Protocol, role: &str, names: &mut BTreeSet<String
     }
 }
 
-/// The delivery menu copies a value only on its own slot (`Replay`) or replaces
-/// it outright (`Chosen`, `Offset`, `Identity`), so several agreement tuples sit
-/// outside what the search covers. This is a verdict-boundary predicate: it
-/// names missing coverage, it does not search for anything.
-///
-/// * a tuple variable is a plain copy of a received wire value, so the attacker
-///   would have to move that value onto a different wire;
-/// * a wire-delivered tuple hash whose binding expression is computable from wire
-///   values (directly or nested in arithmetic), so the menu cannot synthesise an
-///   attacker-chosen hash on that wire;
-/// * a wire-delivered tuple inverse whose binding expression is computable from
-///   wire values (directly or nested in arithmetic), so the menu cannot
-///   synthesise an attacker-chosen inverse on that wire;
-/// * two wire tags from distinct roles share a hash label and a payload with no
-///   distinguishing literal or role qualifier, so the menu cannot copy a tag
-///   from one role's wire onto another (reflection);
-/// * the verifier's acceptance depends on a public value delivered on the wire
-///   without `knows`, so the menu cannot substitute that value and synthesise the
-///   matching tag (unknown key share).
+/// Agreement shapes the per-slot menu cannot attack, so a miss is not `HOLDS`: a plain copy of a
+/// received wire value, a wire-computable tuple hash or `inv`, a reflectable tag, or an
+/// acceptance that depends on an unauthenticated public wire value.
 pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Option<String> {
     let GoalKind::Agreement { verifier, vars, .. } = goal else {
         return None;
@@ -230,17 +192,7 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
                 if !tuple.contains(b.name.name.as_str()) {
                     continue;
                 }
-                let received_from_peer = proto.steps.iter().any(|st| {
-                    st.items.iter().any(|it| match it {
-                        StepItem::Send(send) => {
-                            send.to.name == rb.role.name
-                                && send.from.name != rb.role.name
-                                && send.vars.iter().any(|v| v.name == *src)
-                        }
-                        _ => false,
-                    })
-                });
-                if received_from_peer {
+                if wire_delivered_to(proto, &rb.role.name, src) {
                     return Some(format!(
                         "`{}` is a plain copy of the received wire value `{}`, and delivering a captured value on a different wire is not part of the modelled menu",
                         b.name.name, src
@@ -256,7 +208,9 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
             continue;
         }
         let mut visited = BTreeSet::new();
-        let Some((hash, nested)) = resolve_hash_tag(proto, owner, &b.value, &mut visited) else {
+        let Some((hash, nested)) =
+            resolve_call(proto, owner, &b.value, &mut visited, is_hash_tag_call)
+        else {
             continue;
         };
         let Some((label, _)) = hash_call_parts(hash) else {
@@ -283,7 +237,8 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
             continue;
         }
         let mut visited = BTreeSet::new();
-        let Some((inv, nested)) = resolve_inv_call(proto, owner, &b.value, &mut visited) else {
+        let Some((inv, nested)) = resolve_call(proto, owner, &b.value, &mut visited, is_inv_call)
+        else {
             continue;
         };
         if expr_attacker_computable(proto, owner, inv, &wire_sent, &mut visiting)
@@ -308,7 +263,8 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
             continue;
         }
         let mut visited = BTreeSet::new();
-        let Some((hash, _)) = resolve_hash_tag(proto, owner, &b.value, &mut visited) else {
+        let Some((hash, _)) = resolve_call(proto, owner, &b.value, &mut visited, is_hash_tag_call)
+        else {
             continue;
         };
         if let Some((label, _)) = hash_call_parts(hash) {
@@ -344,7 +300,7 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
             return false;
         }
         let mut visited = BTreeSet::new();
-        resolve_hash_tag(proto, owner, &b.value, &mut visited).is_some()
+        resolve_call(proto, owner, &b.value, &mut visited, is_hash_tag_call).is_some()
     });
     if tuple_has_tag {
         let mut operands: BTreeSet<String> = BTreeSet::new();

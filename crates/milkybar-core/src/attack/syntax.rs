@@ -1,3 +1,5 @@
+//! Protocol AST queries.
+
 use std::collections::BTreeSet;
 
 use crate::ast::{
@@ -56,7 +58,6 @@ pub(super) fn protocol_literals(proto: &Protocol) -> BTreeSet<u64> {
     out
 }
 
-/// Every variable name that is sent on a wire, plainly or with `reveal`.
 pub(super) fn wire_sent_names(proto: &Protocol) -> BTreeSet<&str> {
     let mut out = BTreeSet::new();
     for step in &proto.steps {
@@ -71,7 +72,6 @@ pub(super) fn wire_sent_names(proto: &Protocol) -> BTreeSet<&str> {
     out
 }
 
-/// The role that declares `name` as a role-level `public` binding, if any.
 pub(super) fn public_decl<'a>(
     proto: &'a Protocol,
     name: &str,
@@ -266,8 +266,7 @@ pub(super) fn verifier_trusts(
     false
 }
 
-/// Structural equality of two expressions, ignoring source spans: expansion
-/// copies a macro argument and gives each copy its own span.
+/// Structural equality ignoring spans.
 pub(super) fn same_expr(a: &Expr, b: &Expr) -> bool {
     match (&a.kind, &b.kind) {
         (ExprKind::Ident(x), ExprKind::Ident(y)) => x == y,
@@ -315,33 +314,5 @@ pub(super) fn find_binding_value<'a>(
     owner: &str,
     name: &str,
 ) -> Option<&'a Expr> {
-    for st in &proto.steps {
-        for it in &st.items {
-            if let StepItem::RoleBlock(rb) = it {
-                if rb.role.name != owner {
-                    continue;
-                }
-                for s in &rb.stmts {
-                    if let LocalStmt::Binding(b) = s
-                        && b.name.name == name
-                    {
-                        return Some(&b.value);
-                    }
-                }
-            }
-        }
-    }
-    for r in &proto.roles {
-        if r.name.name != owner {
-            continue;
-        }
-        for it in &r.items {
-            if let RoleItem::Binding(b) = it
-                && b.name.name == name
-            {
-                return Some(&b.value);
-            }
-        }
-    }
-    None
+    role_binding(proto, owner, name).map(|b| &b.value)
 }

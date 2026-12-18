@@ -1,3 +1,5 @@
+//! Soundness: proof-shape gates and transcript forgery.
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use curve25519_dalek::scalar::Scalar;
@@ -9,33 +11,22 @@ use super::report::trace_of;
 use super::sim::{Opt, RunData, derived_terms_allowed, send_slots, simulate};
 use super::syntax::{
     expr_references, expr_refs, find_binding_value, ident_name, same_expr, verifier_trusts,
+    wire_delivered_to,
 };
 use crate::ast::{
     BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem, UnaryOp,
 };
 
-/// Why a soundness goal's proof structure fails the rewind extractor's
-/// preconditions. `Pass` means the extractor's `HOLDS` is meaningful.
+/// Why the rewind extractor's preconditions fail; only `Pass` makes its `HOLDS` meaningful.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum SoundnessGate {
     Pass,
-    /// The verifier's `verify` block accepts without constraining the proof.
     VacuousVerify,
-    /// The Fiat-Shamir challenge does not bind the commitment (a constant,
-    /// computed only from the statement, or computed from an unrelated wire).
     ChallengeNotBoundToCommitment,
-    /// The owner's commitment could not be identified, so there is nothing to
-    /// show the challenge binds. Default-deny: never `HOLDS`.
+    /// No commitment found, so binding cannot be shown: never `HOLDS`.
     CommitmentUnknown,
-    /// The Fiat-Shamir challenge does not bind the statement, and the verifier
-    /// does not hold a trusted copy of it.
     StatementNotBound,
-    /// The challenge is a hash expression this gate cannot read as one linear
-    /// Fiat-Shamir form. Classifying it as sound would be a guess, so it declines
-    /// to `UNKNOWN` instead.
     ChallengeUnreadable,
-    /// The challenge is a constant, so it is known before the commitment and a
-    /// forger can satisfy the verification equation.
     ConstantChallenge(Scalar),
 }
 
@@ -63,25 +54,17 @@ impl SoundnessGate {
     }
 }
 
-/// The pieces of a Schnorr-style soundness goal needed to detect a weak
-/// challenge and to forge a transcript when one exists.
+/// A Schnorr-style proof: `X = x*G`, `R = k*G`, `s = k + c*x`.
 pub(super) struct SoundnessShape {
     pub(super) gate: SoundnessGate,
-    /// Owner's public statement bound to the witness (`X` in `public X = x*G`).
     statement: Option<String>,
-    /// The response the owner sends (`s` in `s = k + c*x`).
     response: Option<String>,
-    /// The commitment the owner sends before responding (`R` in `R = k*G`).
     commitment: Option<String>,
-    /// The `let` name holding the challenge, when it is bound by name.
     challenge: Option<String>,
-    /// The challenge as a linear form over one Fiat-Shamir hash plus a constant.
-    /// Used by the forger to rebuild the challenge exactly.
     challenge_form: Option<ChallengeForm>,
 }
 
-/// `c = hash_coef * hash_scalar(tag, payload) + constant`. A bare hash call is
-/// `hash_coef = 1, constant = 0`; a constant challenge has no hash term.
+/// `c = hash_coef * hash_scalar(tag, payload) + constant`.
 #[derive(Debug, Clone)]
 struct ChallengeForm {
     hash: Option<(String, Vec<Expr>)>,
@@ -89,8 +72,7 @@ struct ChallengeForm {
     constant: Scalar,
 }
 
-/// The non-witness operand of `witness * x` (or `x * witness`), i.e. the
-/// challenge coefficient in a response `s = k + c*x`.
+/// `c` in `witness * c` or `c * witness`.
 fn mul_cofactor<'a>(e: &'a Expr, witness: &str) -> Option<&'a Expr> {
     if let ExprKind::Binary {
         op: BinaryOp::Mul,
@@ -112,7 +94,31 @@ fn mul_cofactor<'a>(e: &'a Expr, witness: &str) -> Option<&'a Expr> {
     None
 }
 
-/// Split a response expression into its nonce name and challenge coefficient.
+/// The owner's first step binding that uses the witness: (name, nonce, challenge).
+fn find_response<'a>(
+    proto: &'a Protocol,
+    owner: &str,
+    witness: &str,
+) -> Option<(String, Option<String>, Option<&'a Expr>)> {
+    proto
+        .steps
+        .iter()
+        .flat_map(|st| &st.items)
+        .filter_map(|it| match it {
+            StepItem::RoleBlock(rb) if rb.role.name == owner => Some(rb),
+            _ => None,
+        })
+        .flat_map(|rb| &rb.stmts)
+        .find_map(|s| match s {
+            LocalStmt::Binding(b) if expr_references(&b.value, witness) => {
+                let (nonce, challenge) = response_parts(&b.value, witness);
+                Some((b.name.name.clone(), nonce, challenge))
+            }
+            _ => None,
+        })
+}
+
+/// (nonce, challenge) of a response `k + c * witness`.
 fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<String>, Option<&'a Expr>) {
     if let Some(c) = mul_cofactor(e, witness) {
         return (None, Some(c));
@@ -133,9 +139,7 @@ fn response_parts<'a>(e: &'a Expr, witness: &str) -> (Option<String>, Option<&'a
     (None, None)
 }
 
-/// A polynomial normal form with integer coefficients, used only to recognise an
-/// assertion whose two sides are identically equal (`R + s*G == s*G + R`). `None`
-/// means the expression is outside this small normal form, not that it is unequal.
+/// Integer polynomial normal form for spotting tautologies; `None` is "unknown", not unequal.
 fn poly_nf(e: &Expr) -> Option<BTreeMap<String, i64>> {
     fn atom_key(e: &Expr) -> String {
         format!("{:?}", e.kind)
@@ -211,8 +215,6 @@ fn poly_nf(e: &Expr) -> Option<BTreeMap<String, i64>> {
     }
 }
 
-/// `assert a == a` in any arrangement: the verifier imposes no constraint, so the
-/// rewind extractor's `HOLDS` would be meaningless.
 fn assert_is_tautology(e: &Expr) -> bool {
     let ExprKind::Binary {
         op: BinaryOp::Eq,
@@ -271,29 +273,12 @@ fn owner_statement_vars(proto: &Protocol, owner: &str, witness: &str) -> Vec<Str
     out
 }
 
-/// True when the (alias-resolved) challenge is a value the owner receives on a
-/// wire, which is what an interactive challenge looks like. Everything else — a
-/// constant, an expression over public points, or a hash wrapped in arithmetic —
-/// is not an interactive challenge and must not reach the extractor unclassified.
+/// The challenge is a value the owner receives on a wire (interactive).
 fn owner_receives(proto: &Protocol, owner: &str, expr: &Expr) -> bool {
-    let ExprKind::Ident(n) = &expr.kind else {
-        return false;
-    };
-    proto.steps.iter().any(|st| {
-        st.items.iter().any(|it| match it {
-            StepItem::Send(send) => {
-                send.to.name == owner
-                    && send.from.name != owner
-                    && send.vars.iter().any(|v| v.name == *n)
-            }
-            _ => false,
-        })
-    })
+    matches!(&expr.kind, ExprKind::Ident(n) if wire_delivered_to(proto, owner, n))
 }
 
-/// The one `hash_scalar` call inside an expression, with its tag and payload,
-/// after resolving the owner's bindings. Two different hash calls mean the
-/// challenge mixes hashes, which this check cannot classify.
+/// The single `hash_scalar` call reachable through the owner's bindings.
 fn single_hash_call(
     proto: &Protocol,
     owner: &str,
@@ -329,9 +314,7 @@ fn single_hash_call(
     }
 }
 
-/// Read a challenge as `k * hash_scalar(tag, ...) + n` for constants `k`, `n`.
-/// Anything else — two different hashes, a point, an unbound variable — is not
-/// readable, and the caller declines to `UNKNOWN` rather than assume it sound.
+/// Read a challenge as `k * hash_scalar(..) + n`; anything else is unreadable.
 fn linear_challenge(
     proto: &Protocol,
     owner: &str,
@@ -374,8 +357,7 @@ fn linear_challenge(
             })
         }
         ExprKind::Binary { op, left, right } => {
-            // `e - e` is zero even when `e` is not constant: that is what a
-            // call-by-value macro such as `fn zero(c) { c - c }` leaves behind.
+            // `e - e` is zero, as left by a macro such as `fn zero(c) { c - c }`.
             if *op == BinaryOp::Sub && same_expr(left, right) {
                 return Some(const_form(Scalar::ZERO));
             }
@@ -420,10 +402,7 @@ fn linear_challenge(
     }
 }
 
-/// The names the verifier's `verify` block reads, expanded through the
-/// verifier's own `let` bindings. A tautology such as `assert R + G == R + G`
-/// never mentions the response, so it constrains nothing and must count as
-/// vacuous.
+/// Names the verifier's asserts read, expanded through its bindings.
 fn verifier_assert_refs(proto: &Protocol, verifier: &str) -> BTreeSet<String> {
     let mut refs = BTreeSet::new();
     for v in &proto.verifies {
@@ -456,7 +435,7 @@ fn verifier_assert_refs(proto: &Protocol, verifier: &str) -> BTreeSet<String> {
     refs
 }
 
-/// (slot index, wire variable, sender) in delivery order.
+/// (slot, var, sender) in delivery order.
 fn owner_wire_slots(proto: &Protocol) -> Vec<(usize, String, String)> {
     let mut v = Vec::new();
     let mut k = 0usize;
@@ -510,10 +489,7 @@ fn find_commitment(proto: &Protocol, owner: &str, nonce: &str) -> Option<String>
     None
 }
 
-/// Map one payload argument of the challenge hash to an atom the forger can
-/// resolve. Only the statement and integer literals are supported; anything
-/// else (wire values, hashes) is outside the forger's fragment and yields
-/// `None`, which degrades the soundness goal to `UNKNOWN`.
+/// A challenge payload argument as a forger atom: a literal, the statement, or an untouched wire.
 fn hash_arg_atom(
     e: &Expr,
     owner: &str,
@@ -526,10 +502,6 @@ fn hash_arg_atom(
             role: owner.to_string(),
             var: n.clone(),
         })),
-        // A wire value the forger leaves untouched: the payload is then exactly
-        // what the verifier will hash. Anything else (a value the forger also
-        // rewrites) would make the challenge unknown, and the confirmed-transcript
-        // check below rejects the result rather than guessing.
         ExprKind::Ident(n) => {
             slot_index(slots, owner, n).map(|slot| DAtom::Item(ItemPath::Wire { slot }))
         }
@@ -537,24 +509,16 @@ fn hash_arg_atom(
     }
 }
 
-/// Classify a response's challenge: a `hash_scalar` call must bind both the
-/// commitment and (when the verifier does not hold it) the statement, or the
-/// rewind extractor would report a false `HOLDS`. Also returns the challenge's
-/// tag and payload when it is a `hash_scalar` call, so the forger can recompute
-/// it concretely.
-#[allow(clippy::too_many_arguments)]
+/// Gate a challenge: it must bind the commitment and, unless trusted, the statement.
 fn classify_challenge(
     proto: &Protocol,
     owner: &str,
     challenge: &Expr,
     statement_vars: &[String],
     trusted: bool,
-    _response: &str,
     commitment: Option<&str>,
 ) -> (SoundnessGate, Option<ChallengeForm>) {
-    // Resolve the challenge through its binding chain first: `let c = c0` must not
-    // hide what `c0` hashes, or a weak challenge reaches the extractor through an
-    // alias.
+    // Resolve aliases so `let c = c0` cannot hide a weak challenge.
     let mut resolved: &Expr = challenge;
     for _ in 0..16 {
         let ExprKind::Ident(n) = &resolved.kind else {
@@ -565,17 +529,11 @@ fn classify_challenge(
         };
         resolved = value;
     }
-    // An interactive challenge is the verifier's own random value, and the rewind
-    // extractor already separates interactive from no-challenge proofs.
     if owner_receives(proto, owner, resolved) {
         return (SoundnessGate::Pass, None);
     }
     let Some(form) = linear_challenge(proto, owner, challenge, 0) else {
-        // Not a form this check can read linearly. If it still contains exactly one
-        // hash call, classify that hash by name: a payload that binds the commitment
-        // stays with the rewind extractor (an OR-proof branch simulation, say), and
-        // one that does not is immediately reported as not binding. Guessing `Pass`
-        // for the rest is how a forgeable challenge reaches the extractor.
+        // Not linear: classify a single hash by what its payload binds; anything else is unreadable.
         let Some((tag, payload)) = single_hash_call(proto, owner, challenge, 0) else {
             return (SoundnessGate::ChallengeUnreadable, None);
         };
@@ -593,8 +551,6 @@ fn classify_challenge(
         return if !binds_commitment {
             (SoundnessGate::ChallengeNotBoundToCommitment, Some(form))
         } else if !binds_statement && !trusted {
-            // The same statement test as the linear branch: a challenge that binds
-            // the commitment but not the statement lets a forger choose both wires.
             (SoundnessGate::StatementNotBound, Some(form))
         } else {
             (SoundnessGate::Pass, Some(form))
@@ -611,9 +567,7 @@ fn classify_challenge(
     if refs.is_empty() {
         return (SoundnessGate::ChallengeNotBoundToCommitment, Some(form));
     }
-    // The challenge must hash the commitment the owner actually built from its
-    // nonce. Any other owner wire (a decoy scalar, say) binds nothing the
-    // verifier's equation depends on, so it cannot discharge this precondition.
+    // Only the commitment built from the response nonce counts; a decoy wire binds nothing.
     let Some(commitment) = commitment else {
         return (SoundnessGate::CommitmentUnknown, Some(form));
     };
@@ -653,27 +607,7 @@ pub(super) fn analyze_soundness(
         .iter()
         .any(|s| verifier_trusts(proto, verifier, owner, s));
 
-    let mut response: Option<(String, Option<String>, Option<&Expr>)> = None;
-    'steps: for st in &proto.steps {
-        for it in &st.items {
-            let StepItem::RoleBlock(rb) = it else {
-                continue;
-            };
-            if rb.role.name != owner {
-                continue;
-            }
-            for s in &rb.stmts {
-                let LocalStmt::Binding(b) = s else { continue };
-                if expr_references(&b.value, witness) {
-                    let (nonce, challenge) = response_parts(&b.value, witness);
-                    response = Some((b.name.name.clone(), nonce, challenge));
-                    break 'steps;
-                }
-            }
-        }
-    }
-
-    let Some((response_var, nonce, challenge_expr)) = response else {
+    let Some((response_var, nonce, challenge_expr)) = find_response(proto, owner, witness) else {
         return shape;
     };
     shape.response = Some(response_var.clone());
@@ -687,9 +621,7 @@ pub(super) fn analyze_soundness(
         shape.challenge = Some(n.clone());
     }
 
-    // A verify block that does not read both the commitment and the response
-    // accepts a transcript the sender's constraint cannot tie together, which is
-    // exactly the vacuity this gate exists to catch.
+    // A verify block that does not read both commitment and response is vacuous.
     if shape.gate != SoundnessGate::VacuousVerify {
         let refs = verifier_assert_refs(proto, verifier);
         let reads_both = shape.response.as_ref().is_some_and(|r| refs.contains(r))
@@ -706,7 +638,6 @@ pub(super) fn analyze_soundness(
             challenge_expr,
             &statement_vars,
             trusted,
-            &response_var,
             shape.commitment.as_deref(),
         );
         shape.gate = gate;
@@ -715,10 +646,8 @@ pub(super) fn analyze_soundness(
     shape
 }
 
-/// The facts the rewind `Attack` summary claims, checked against the run that was
-/// already produced: both sessions accept, the challenge differs, and the nonce the
-/// response uses is the one session 1 replayed. `Err` names the missing fact; the
-/// caller reports `UNKNOWN` rather than claiming an extractor that is not there.
+/// Check the rewind pair the extractor relies on: session 1 accepts, the nonce is shared and
+/// the challenge differs. `Err` names the missing fact.
 pub(super) fn two_session_facts(
     proto: &Protocol,
     run: &RunData<'_, impl RngCore + CryptoRng>,
@@ -731,28 +660,7 @@ pub(super) fn two_session_facts(
             "the attacker-programmed session is not accepted by {verifier}, so there is no second accepting transcript"
         ));
     }
-    // The response names its nonce and its challenge; `analyze_soundness` uses the
-    // same split, and only a direct `random(...)` binding is replayed by the cache.
-    let mut response: Option<(String, Option<String>, Option<String>)> = None;
-    'steps: for st in &proto.steps {
-        for it in &st.items {
-            let StepItem::RoleBlock(rb) = it else {
-                continue;
-            };
-            if rb.role.name != owner {
-                continue;
-            }
-            for s in &rb.stmts {
-                let LocalStmt::Binding(b) = s else { continue };
-                if expr_references(&b.value, witness) {
-                    let (nonce, challenge) = response_parts(&b.value, witness);
-                    response = Some((b.name.name.clone(), nonce, challenge.and_then(ident_name)));
-                    break 'steps;
-                }
-            }
-        }
-    }
-    let Some((_, nonce, challenge)) = response else {
+    let Some((_, nonce, challenge)) = find_response(proto, owner, witness) else {
         return Err("the response names no nonce or challenge to compare".into());
     };
     let value = |session: usize, name: &str| {
@@ -780,7 +688,7 @@ pub(super) fn two_session_facts(
             }
         }
     }
-    match challenge {
+    match challenge.and_then(ident_name) {
         Some(name) => match (value(0, &name), value(1, &name)) {
             (Some(a), Some(b)) if a != b => Ok(()),
             (Some(_), Some(_)) => Err(format!(
@@ -790,17 +698,13 @@ pub(super) fn two_session_facts(
                 "{owner}.{name} is missing from one of the two sessions"
             )),
         },
-        // A challenge that is not a binding cannot be shown to differ between the
-        // two runs, so the summary's claim is not established.
         None => {
             Err("the challenge is not bound by a name the two sessions can be compared on".into())
         }
     }
 }
 
-/// Construct and concretely confirm a transcript the verifier accepts without
-/// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
-/// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
+/// Build and concretely confirm an accepted transcript without the witness, for a weak shape.
 pub(super) fn forge_soundness<R: RngCore + CryptoRng>(
     proto: &Protocol,
     rng: &mut R,

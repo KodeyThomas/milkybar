@@ -1,10 +1,9 @@
+//! Work and size bounds; hitting one makes a miss `UNKNOWN`, never `HOLDS`.
+
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// Work budget for one goal's knowledge closures and derivation search.
-/// `attack` gives every active goal a fresh slice of `MAX_ATTACK_WORK`, so one
-/// goal cannot starve another while the total work stays bounded. Work is
-/// charged for allocations, pivot scans, eliminations and row normalisation.
+/// Per-goal work allowance, shared by clones; every active goal gets an equal slice of `MAX_ATTACK_WORK`.
 #[derive(Clone)]
 pub(super) struct WorkBudget {
     remaining: Rc<Cell<usize>>,
@@ -46,9 +45,7 @@ impl WorkBudget {
     }
 }
 
-/// Bounds on the pairwise-product closure of the attacker's scalar knowledge.
-/// Reaching any one means the span is incomplete, so the caller must not
-/// report `HOLDS` on the strength of a failed derivation check.
+/// Reaching a product-closure bound makes the span incomplete, so a miss must not become `HOLDS`.
 pub(super) const MAX_PRODUCT_SINGLES: usize = 14;
 pub(super) const MAX_PRODUCT_TERMS: usize = 400_000;
 pub(super) const MAX_KNOW_CELLS: usize = 500_000;
