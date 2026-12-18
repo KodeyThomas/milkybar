@@ -1,7 +1,8 @@
 //! Tokenizer for the implementation-tier language.
 
 use crate::span::{Diagnostic, Span};
-use crate::token::{Token, TokenKind, UIntSuffix};
+use crate::token::{Token, TokenKind};
+use crate::types::Bits;
 use crate::u256::U256;
 
 pub fn lex(source: &str) -> Result<Vec<Token>, Vec<Diagnostic>> {
@@ -246,7 +247,7 @@ impl<'src> Lexer<'src> {
                 }
             }
             let text = &self.source[s_start..self.pos];
-            match UIntSuffix::from_name(text) {
+            match Bits::from_name(text) {
                 Some(s) => suffix = Some(s),
                 None => {
                     self.errors.push(Diagnostic::error(
@@ -341,8 +342,7 @@ impl<'src> Lexer<'src> {
                     self.pos += 1;
                 }
                 _ => {
-                    // Advance over the whole UTF-8 character so later slices
-                    // always land on char boundaries.
+                    // Advance a whole UTF-8 character so slices stay on char boundaries.
                     let len = self.source[self.pos..]
                         .chars()
                         .next()
@@ -406,7 +406,7 @@ mod tests {
         assert_eq!(ints[2].0, U256::from_u64(31));
         assert_eq!(ints[3].0, U256::from_u64(5));
         assert_eq!(ints[4].0, U256::from_u64(1000));
-        assert_eq!(ints[5].1, Some(UIntSuffix::U8));
+        assert_eq!(ints[5].1, Some(Bits::B8));
         assert_eq!(ints[5].0, U256::from_u64(7));
     }
 

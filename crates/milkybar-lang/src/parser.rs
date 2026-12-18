@@ -2,7 +2,8 @@
 
 use crate::ast::*;
 use crate::span::{Diagnostic, Span};
-use crate::token::{Token, TokenKind, UIntSuffix};
+use crate::token::{Token, TokenKind};
+use crate::types::Bits;
 
 pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
@@ -12,8 +13,7 @@ struct Parser<'t> {
     tokens: &'t [Token],
     pos: usize,
     errors: Vec<Diagnostic>,
-    /// When set, `ident {` is not a struct literal (control-flow heads such as
-    /// `for i in 0..n {` and `if cond {` end with a block brace).
+    /// When set, `ident {` is not a struct literal (`for`/`if` heads end in a block).
     no_struct_lit: bool,
 }
 
@@ -85,8 +85,6 @@ impl<'t> Parser<'t> {
             Err(self.errors)
         }
     }
-
-    // ---- items -----------------------------------------------------------
 
     fn parse_struct(&mut self) -> Option<StructDef> {
         let start = self.expect(&TokenKind::Struct)?;
@@ -188,23 +186,18 @@ impl<'t> Parser<'t> {
         })
     }
 
-    // ---- types -----------------------------------------------------------
-
     fn parse_type(&mut self) -> Option<Type> {
         let tok = self.peek().clone();
         match tok {
             TokenKind::Ident(s) => {
                 self.pos += 1;
                 match s.as_str() {
-                    "u8" => Some(Type::U8),
-                    "u16" => Some(Type::U16),
-                    "u32" => Some(Type::U32),
-                    "u64" => Some(Type::U64),
-                    "u128" => Some(Type::U128),
-                    "u256" => Some(Type::U256),
                     "bool" => Some(Type::Bool),
                     "bytes" => Some(Type::Bytes),
-                    other => Some(Type::Named(other.to_string())),
+                    other => Some(
+                        Bits::from_name(other)
+                            .map_or_else(|| Type::Named(other.to_string()), Type::U),
+                    ),
                 }
             }
             TokenKind::LParen => {
@@ -241,8 +234,6 @@ impl<'t> Parser<'t> {
             }
         }
     }
-
-    // ---- statements ------------------------------------------------------
 
     fn parse_block(&mut self) -> Option<Block> {
         let start = self.expect(&TokenKind::LBrace)?;
@@ -361,8 +352,7 @@ impl<'t> Parser<'t> {
     }
 
     fn parse_assign_or_expr(&mut self) -> Option<Stmt> {
-        // Look ahead: `place = expr ;` is an assignment; otherwise a call
-        // statement (`expr ;`).
+        // `place = expr;` is an assignment; otherwise a call statement.
         let expr = self.parse_expr()?;
         if self.at(&TokenKind::Assign) {
             let place = self.expr_to_place(expr)?;
@@ -411,189 +401,19 @@ impl<'t> Parser<'t> {
         }
     }
 
-    // ---- expressions -----------------------------------------------------
-
     fn parse_expr(&mut self) -> Option<Expr> {
-        self.parse_or()
+        self.parse_binary(0)
     }
 
-    fn parse_or(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_and()?;
-        while self.at(&TokenKind::OrOr) {
-            self.pos += 1;
-            let rhs = self.parse_and()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op: BinOp::Or,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
+    /// Left-associative binary operators, loosest level first.
+    fn parse_binary(&mut self, level: usize) -> Option<Expr> {
+        if level == BINARY_LEVELS {
+            return self.parse_cast();
         }
-        Some(lhs)
-    }
-
-    fn parse_and(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_eq()?;
-        while self.at(&TokenKind::AndAnd) {
+        let mut lhs = self.parse_binary(level + 1)?;
+        while let Some(op) = binop_at(level, self.peek()) {
             self.pos += 1;
-            let rhs = self.parse_eq()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-        }
-        Some(lhs)
-    }
-
-    fn parse_eq(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_rel()?;
-        loop {
-            let op = match self.peek() {
-                TokenKind::Eq => BinOp::Eq,
-                TokenKind::Ne => BinOp::Ne,
-                _ => break,
-            };
-            self.pos += 1;
-            let rhs = self.parse_rel()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-        }
-        Some(lhs)
-    }
-
-    fn parse_rel(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_bitor()?;
-        loop {
-            let op = match self.peek() {
-                TokenKind::Lt => BinOp::Lt,
-                TokenKind::Le => BinOp::Le,
-                TokenKind::Gt => BinOp::Gt,
-                TokenKind::Ge => BinOp::Ge,
-                _ => break,
-            };
-            self.pos += 1;
-            let rhs = self.parse_bitor()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-        }
-        Some(lhs)
-    }
-
-    fn parse_bitor(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_bitxor()?;
-        while self.at(&TokenKind::Or) {
-            self.pos += 1;
-            let rhs = self.parse_bitxor()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op: BinOp::BitOr,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-        }
-        Some(lhs)
-    }
-
-    fn parse_bitxor(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_bitand()?;
-        while self.at(&TokenKind::Xor) {
-            self.pos += 1;
-            let rhs = self.parse_bitand()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op: BinOp::BitXor,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-        }
-        Some(lhs)
-    }
-
-    fn parse_bitand(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_shift()?;
-        while self.at(&TokenKind::And) {
-            self.pos += 1;
-            let rhs = self.parse_shift()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op: BinOp::BitAnd,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-        }
-        Some(lhs)
-    }
-
-    fn parse_shift(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_add()?;
-        loop {
-            let op = match self.peek() {
-                TokenKind::Shl => BinOp::Shl,
-                TokenKind::Shr => BinOp::Shr,
-                _ => break,
-            };
-            self.pos += 1;
-            let rhs = self.parse_add()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-        }
-        Some(lhs)
-    }
-
-    fn parse_add(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_mul()?;
-        loop {
-            let op = match self.peek() {
-                TokenKind::Plus => BinOp::Add,
-                TokenKind::Minus => BinOp::Sub,
-                _ => break,
-            };
-            self.pos += 1;
-            let rhs = self.parse_mul()?;
-            let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-                span,
-            };
-        }
-        Some(lhs)
-    }
-
-    fn parse_mul(&mut self) -> Option<Expr> {
-        let mut lhs = self.parse_cast()?;
-        loop {
-            let op = match self.peek() {
-                TokenKind::Star => BinOp::Mul,
-                TokenKind::Slash => BinOp::Div,
-                TokenKind::Percent => BinOp::Rem,
-                _ => break,
-            };
-            self.pos += 1;
-            let rhs = self.parse_cast()?;
+            let rhs = self.parse_binary(level + 1)?;
             let span = lhs.span().merge(rhs.span());
             lhs = Expr::Binary {
                 op,
@@ -697,15 +517,7 @@ impl<'t> Parser<'t> {
             TokenKind::Int { value, suffix } => {
                 self.pos += 1;
                 let span = self.prev_span();
-                let ty = match suffix {
-                    Some(UIntSuffix::U8) => Some(Type::U8),
-                    Some(UIntSuffix::U16) => Some(Type::U16),
-                    Some(UIntSuffix::U32) => Some(Type::U32),
-                    Some(UIntSuffix::U64) => Some(Type::U64),
-                    Some(UIntSuffix::U128) => Some(Type::U128),
-                    Some(UIntSuffix::U256) => Some(Type::U256),
-                    None => None,
-                };
+                let ty = suffix.map(Type::U);
                 Some(Expr::Int { value, ty, span })
             }
             TokenKind::True => {
@@ -857,8 +669,6 @@ impl<'t> Parser<'t> {
         })
     }
 
-    // ---- helpers ---------------------------------------------------------
-
     fn peek(&self) -> &TokenKind {
         &self.tokens[self.pos.min(self.tokens.len() - 1)].kind
     }
@@ -968,6 +778,33 @@ impl<'t> Parser<'t> {
             self.pos += 1;
         }
     }
+}
+
+const BINARY_LEVELS: usize = 10;
+
+fn binop_at(level: usize, kind: &TokenKind) -> Option<BinOp> {
+    use TokenKind as T;
+    Some(match (level, kind) {
+        (0, T::OrOr) => BinOp::Or,
+        (1, T::AndAnd) => BinOp::And,
+        (2, T::Eq) => BinOp::Eq,
+        (2, T::Ne) => BinOp::Ne,
+        (3, T::Lt) => BinOp::Lt,
+        (3, T::Le) => BinOp::Le,
+        (3, T::Gt) => BinOp::Gt,
+        (3, T::Ge) => BinOp::Ge,
+        (4, T::Or) => BinOp::BitOr,
+        (5, T::Xor) => BinOp::BitXor,
+        (6, T::And) => BinOp::BitAnd,
+        (7, T::Shl) => BinOp::Shl,
+        (7, T::Shr) => BinOp::Shr,
+        (8, T::Plus) => BinOp::Add,
+        (8, T::Minus) => BinOp::Sub,
+        (9, T::Star) => BinOp::Mul,
+        (9, T::Slash) => BinOp::Div,
+        (9, T::Percent) => BinOp::Rem,
+        _ => return None,
+    })
 }
 
 fn display_kind(kind: &TokenKind) -> String {

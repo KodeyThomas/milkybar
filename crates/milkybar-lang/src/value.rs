@@ -16,13 +16,7 @@ pub enum Value {
 }
 
 impl Value {
-    /// Memory footprint in 32-byte words: the reference accounting unit.
-    ///
-    /// Every value occupies at least one slot, and an aggregate additionally
-    /// carries its payload (`bytes` rounds its length up to whole words,
-    /// arrays and structs sum their elements). The slot is what makes
-    /// `[b""; N]` cost `N + 1` words even though the payload is empty, so no
-    /// program can allocate an unbounded number of elements for free.
+    /// Footprint in 32-byte words: one slot plus the aggregate payload, so `[b""; N]` costs `N + 1`.
     pub fn words(&self) -> u64 {
         match self {
             Value::Int(_) | Value::Bool(_) | Value::Unit => 1,
@@ -38,8 +32,7 @@ impl Value {
     }
 }
 
-/// Convert a compile-time constant to a runtime value, masking integers to
-/// their declared width.
+/// Convert a compile-time constant to a runtime value, masking integers to their width.
 pub fn const_to_value(cv: &ConstValue, ty: &Type, structs: &[StructDef]) -> Value {
     match (cv, ty) {
         (ConstValue::Int(x, _), Type::U(b)) => Value::Int(x.truncate(b.width())),

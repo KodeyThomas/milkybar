@@ -1,9 +1,4 @@
-//! A minimal 256-bit unsigned integer used for source literals, constant
-//! folding, and the reference interpreter's fixed-width integer arithmetic.
-//!
-//! The language's `u8..u256` values are always kept masked to their width;
-//! this type is the uniform carrier so that `u256` (and any narrower width)
-//! has no host-width overflow in the reference semantics.
+//! Minimal 256-bit unsigned integer carrying every `u8..u256` value, masked to its width.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -44,8 +39,7 @@ impl U256 {
         self.limbs[1] == 0 && self.limbs[2] == 0 && self.limbs[3] == 0
     }
 
-    /// Low 64 bits. Callers must have checked [`U256::fits_u64`] when the
-    /// full value matters (bounds checks rely on that).
+    /// Low 64 bits; check [`U256::fits_u64`] first when the full value matters.
     pub fn as_u64(self) -> u64 {
         self.limbs[0]
     }
@@ -90,10 +84,7 @@ impl U256 {
         U256 { limbs }
     }
 
-    /// The shift amount this value denotes, clamped to the 256-bit domain.
-    /// Shifts are mathematical: an amount that does not fit `u64`, or is at
-    /// least 256, clears the value. No host truncation may turn a huge amount
-    /// into a small one.
+    /// Shift amount clamped to the 256-bit domain: a huge amount clears, never truncates.
     pub fn shift_amount(self) -> u32 {
         match self.to_u64() {
             Some(v) if v < 256 => v as u32,
@@ -240,9 +231,7 @@ impl U256 {
         }
     }
 
-    /// Truncated unsigned division and remainder. Division by zero is defined
-    /// as `(0, 0)` (aligned with `design/vm-isa-spec.md` §4.1, "all arithmetic
-    /// operations are total").
+    /// Truncated division and remainder; division by zero is `(0, 0)`.
     pub fn div_rem(self, d: U256) -> (U256, U256) {
         if d.is_zero() {
             return (U256::ZERO, U256::ZERO);
@@ -262,8 +251,7 @@ impl U256 {
         (q, r)
     }
 
-    /// Parse a base-`radix` (2..=16) unsigned literal; `None` on bad digit or
-    /// overflow past 2^256-1.
+    /// Parse a base-`radix` (2..=16) literal; `None` on a bad digit or overflow.
     pub fn parse(s: &str, radix: u32) -> Option<U256> {
         if s.is_empty() || !(2..=16).contains(&radix) {
             return None;

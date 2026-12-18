@@ -1,6 +1,4 @@
-//! Byte spans and precise source diagnostics for the implementation-tier
-//! language. Self-contained (no dependency on `milkybar-core`) so the front
-//! end cannot conflict with the engine crate.
+//! Byte spans and source diagnostics (independent of `milkybar-core`).
 
 /// Byte-offset span `[start, end)` into the original source string.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -21,9 +19,7 @@ impl Span {
         }
     }
 
-    /// 1-indexed `(line, col)` of the span start. `col` counts characters, not
-    /// bytes, and the offset is snapped down to a UTF-8 character boundary so
-    /// malformed input can never panic the renderer.
+    /// 1-indexed `(line, col)`; `col` counts characters and the offset snaps to a char boundary.
     pub fn line_col(self, source: &str) -> (usize, usize) {
         let mut clamped = self.start.min(source.len());
         while clamped > 0 && !source.is_char_boundary(clamped) {
@@ -78,7 +74,7 @@ impl Diagnostic {
         self
     }
 
-    /// Render a source snippet with carets, in the same shape as the core CLI.
+    /// Render a source snippet with carets.
     pub fn render(&self, filename: &str, source: &str) -> String {
         let (line, col) = self.span.line_col(source);
         let label = match self.severity {
