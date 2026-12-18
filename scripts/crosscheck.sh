@@ -26,7 +26,7 @@
 #                    manifest goal (a missing binary or unmatched goal line is
 #                    fatal; no manifest-snapshot fallback). Compares the
 #                    generated table with the committed full results table in
-#                    design/crosscheck-results.md and fails loudly on any
+#                    examples/crosscheck/results.md and fails loudly on any
 #                    unexpected table change or on any new non-gap row where
 #                    Milkybar HOLDS contradicts a ProVerif ATTACK. Known
 #                    baseline contradictions recorded in the committed table
@@ -41,7 +41,7 @@ ci_mode=0
 if [ "${CROSSCHECK_CI:-0}" = "1" ]; then
     ci_mode=1
 fi
-results_doc=design/crosscheck-results.md
+results_doc=examples/crosscheck/results.md
 
 if [ "$ci_mode" -eq 1 ] && [ ! -f "$results_doc" ]; then
     echo "error: CI mode requires $results_doc as the committed baseline" >&2
