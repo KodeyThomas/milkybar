@@ -41,11 +41,11 @@ unchanged and runs through the compiled acceptance arm.
   - traversal by bounded `for` loops, including nested and callee-local
     arrays.
 - `bytes` expressions: entry and internal `bytes` parameters and results,
-  `bytes` locals, `bytes` literals, `len(b)` and read-only indexing `b[i]`
-  with the same sticky bounds trap as arrays. `bytes` local initialization and
-  assignment copy the length and packed data into the destination's static
-  slot; slices, concatenation, equality, and indexed writes are rejected with
-  spans.
+  `bytes` locals and literals, `len(b)`, indexing `b[i]` and indexed writes
+  `b[i] = e` with the same sticky bounds trap as arrays, concatenation `a + b`,
+  slices `b[lo..hi]`, and `==`/`!=`. Initialization, assignment and every
+  operation copy into the destination's static slot, so `bytes` values have
+  value semantics.
 - Integer `+ - * / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`.
 - Scalar and aggregate `const`/`table` values (`[u64; 24]`, a struct
@@ -54,8 +54,7 @@ unchanged and runs through the compiled acceptance arm.
   mutable local does not alias the constant.
 
 Everything else is rejected with a span before any bytecode is emitted:
-aggregates containing `bytes`, `bytes` slices, concatenation, equality and
-indexed writes, `len` of unsupported types, and unit-valued expressions other than a unit-returning call used as a discarded
+aggregates containing `bytes`, `len` of unsupported types, and unit-valued expressions other than a unit-returning call used as a discarded
 statement or as the value of a unit function's `return`.
 The rule is width-typed: every narrower integer result is masked with `PUSH` +
 `AND`; `u256` is not. Division by zero is left to the VM's total `DIV`/`MOD`
@@ -88,14 +87,27 @@ bytes in memory order, with a static capacity of `K` message words
 (`32 * K` bytes). `len(b)` loads the length word; `b[i]` compares `i` with
 that dynamic length and reads one byte with `MLOAD8`. Entry `bytes` arguments
 are copied into this layout by the entry prologue. `bytes` locals and every
-`bytes` parameter or result slot reserve the same `1 + K` words. `K` is the
-maximum of the entry `bytes` parameter/result capacities and every `bytes`
-literal's `ceil(len / 32)` across the reachable functions, so a lowered
-program's static frame layout does not depend on runtime input lengths. A
-`bytes` copy copies the length and `len` data bytes, then stores the length; a
-value longer than `K` words cannot arise from the supported operations, and
-the defensive overflow path is a sticky `TRAP TRAP_ENTRY_BYTES_OVERFLOW`
-(reason `3`).
+`bytes` parameter or result slot reserve the same `1 + K` words, so a lowered
+program's static frame layout does not depend on runtime input lengths. `K` is
+the largest of:
+
+- the entry `bytes` parameter and result capacities;
+- every `bytes` literal's `ceil(len / 32)`;
+- when the reachable code concatenates, `ceil(T / 32)`, where `T` sums every
+  literal's length times the trip counts of the constant-bound loops around
+  it and around each call site on the way to it from the entry (each function
+  is summarized once), so a value built from literals (`m = m + b"a"` 135
+  times, or a helper returning `b + b"x"` called in a loop) fits;
+- a declared floor, `EntryShape::with_bytes_capacity`, for programs that
+  concatenate computed values (hash outputs, entry messages).
+
+A concatenation whose result exceeds `32 * K` bytes executes the sticky
+`TRAP TRAP_ENTRY_BYTES_OVERFLOW` (reason `3`) at the `+`; it never truncates,
+so an undersized `K` shows up as a disagreement, never as a wrong value. A
+slice checks `lo <= hi <= len(b)` and otherwise executes
+`TRAP TRAP_SLICE_OUT_OF_BOUNDS` (reason `4`) at the slice. Equality compares
+lengths, then bytes one at a time; nothing reads past a value's length, so the
+bytes of a slot beyond it are never observable.
 
 ## Aggregates
 
@@ -264,14 +276,13 @@ interpreter remains the semantic oracle, not a gas oracle.
 
 ## Remaining R2 lowering steps
 
-1. `bytes` slices, concatenation, equality and mutation (`b[i] = e`).
-2. Expression-granular source maps beyond the recorded trap sites.
-3. A compiled cost model and profile selection policy once compiled and
+1. Expression-granular source maps beyond the recorded trap sites.
+2. A compiled cost model and profile selection policy once compiled and
    interpreted gas need to be reported side by side. `lib/lang/keccak.mb`
    lowers and runs, and the compiled acceptance arm records gas under the VM
    default profile, but those units are kept separate from interpreter fuel and
    no performance claim is made.
-4. The rest of R2: one game with a replayable `ATTACK` certificate and one
+3. The rest of R2: one game with a replayable `ATTACK` certificate and one
    model-relative protocol check. None of that is in this slice, and the
    Keccak path and ISA freeze remain owner decisions.
 

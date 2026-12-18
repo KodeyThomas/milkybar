@@ -272,10 +272,10 @@ fn run_tests_reports_differential_and_fails_on_failing_test() {
 fn unsupported_test_is_reported_and_fails_differential() {
     let path = temp_path("unsupported");
     let source = r#"
-        test "concat" {
-            let mut m = b"";
-            m = m + b"a";
-            assert(len(m) == 1u64);
+        struct Msg { body: bytes }
+        test "bytes field" {
+            let m = Msg { body: b"a" };
+            assert(len(m.body) == 1u64);
         }
     "#;
     std::fs::write(&path, source).expect("write source");
@@ -283,7 +283,7 @@ fn unsupported_test_is_reported_and_fails_differential() {
     let output = run(&["lower", "run-tests", source_path, "--profile", "default"]);
     let out = text(&output);
     assert_eq!(output.status.code(), Some(1), "{out}");
-    assert!(out.contains("UNSUPPORTED concat"), "{out}");
+    assert!(out.contains("UNSUPPORTED bytes field"), "{out}");
     assert!(out.contains("lowering error line"), "{out}");
     assert!(out.contains("1 lowering error(s); 0 passed"), "{out}");
     let _ = std::fs::remove_file(&path);

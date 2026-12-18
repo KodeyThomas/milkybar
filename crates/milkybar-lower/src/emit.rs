@@ -24,7 +24,7 @@ use crate::abi::{
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{
     Lowered, LoweredFunction, RejectTag, SourcePos, TRAP_ENTRY_BYTES_OVERFLOW,
-    TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN,
+    TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN, TRAP_SLICE_OUT_OF_BOUNDS,
 };
 use crate::{aggregate_words, field_layout, is_scalar};
 
@@ -193,115 +193,185 @@ impl FunctionSig {
     }
 }
 
-fn internal_bytes_capacity(program: &ir::Program, reachable: &[usize], plan: &EntryPlan) -> u64 {
-    let mut max = 0u64;
-    for param in &plan.params {
-        if let ArgLayout::Bytes { message_words } = &param.layout {
-            max = max.max(*message_words);
-        }
+/// The program-wide `bytes` capacity `K` in words: the largest entry capacity,
+/// literal, or declared floor, and, when the reachable code concatenates,
+/// every literal byte weighted by its enclosing constant loop trip counts, so
+/// values built from literals (`m = m + b"a"` in a loop) fit. Anything longer
+/// traps at the concatenation.
+fn internal_bytes_capacity(
+    program: &ir::Program,
+    entry_index: usize,
+    plan: &EntryPlan,
+    shape: &EntryShape,
+) -> u64 {
+    let entry = plan.params.iter().filter_map(|param| match param.layout {
+        ArgLayout::Bytes { message_words } => Some(message_words),
+        _ => None,
+    });
+    let result = match plan.result {
+        EntryResultPlan::Bytes { capacity_words, .. } => Some(capacity_words),
+        _ => None,
+    };
+    let literals = LiteralScan {
+        program,
+        memo: HashMap::new(),
     }
-    if let EntryResultPlan::Bytes { capacity_words, .. } = &plan.result {
-        max = max.max(*capacity_words);
-    }
-    for &index in reachable {
-        walk_block_bytes(&program.funcs[index].body, &mut max);
-    }
-    max
+    .function(&program.funcs[entry_index].name);
+    let grown = if literals.concat { literals.total } else { 0 };
+    entry
+        .chain(result)
+        .chain([
+            shape.bytes_capacity_words(),
+            ceil_words(literals.longest),
+            ceil_words(grown),
+        ])
+        .max()
+        .unwrap_or(0)
 }
 
-fn walk_block_bytes(block: &ir::Block, max: &mut u64) {
-    for stmt in &block.stmts {
-        walk_stmt_bytes(stmt, max);
-    }
+/// `bytes` literal and constant sizes reachable from a function.
+#[derive(Clone, Copy, Default)]
+struct Literals {
+    longest: u64,
+    /// Literal bytes, each weighted by the trip counts of the constant-bound
+    /// loops around it and around every call site on the way to it.
+    total: u64,
+    /// Whether any `bytes` concatenation is reachable.
+    concat: bool,
 }
 
-fn walk_stmt_bytes(stmt: &Stmt, max: &mut u64) {
-    match stmt {
-        Stmt::Let { value, .. } => walk_expr_bytes(value, max),
-        Stmt::Assign { place, value, .. } => {
-            walk_place_bytes(place, max);
-            walk_expr_bytes(value, max);
-        }
-        Stmt::Call(expr) => walk_expr_bytes(expr, max),
-        Stmt::Block(block) => walk_block_bytes(block, max),
-        Stmt::If {
-            cond, then, els, ..
-        } => {
-            walk_expr_bytes(cond, max);
-            walk_block_bytes(then, max);
-            if let Some(els) = els {
-                walk_stmt_bytes(els, max);
-            }
-        }
-        Stmt::For {
-            start, end, body, ..
-        } => {
-            walk_expr_bytes(start, max);
-            walk_expr_bytes(end, max);
-            walk_block_bytes(body, max);
-        }
-        Stmt::Return { value, .. } => {
-            if let Some(value) = value {
-                walk_expr_bytes(value, max);
-            }
-        }
-        Stmt::Assert { cond, .. } => walk_expr_bytes(cond, max),
-    }
+/// Summarizes each function once; the front end rejects recursion, so the
+/// call graph is a DAG and a callee's total is scaled at each call site.
+struct LiteralScan<'p> {
+    program: &'p ir::Program,
+    memo: HashMap<&'p str, Literals>,
 }
 
-fn walk_place_bytes(place: &Place, max: &mut u64) {
-    match place {
-        Place::Local { .. } => {}
-        Place::Index { base, index } => {
-            walk_place_bytes(base, max);
-            walk_expr_bytes(index, max);
+impl<'p> LiteralScan<'p> {
+    fn function(&mut self, name: &'p str) -> Literals {
+        if let Some(summary) = self.memo.get(name) {
+            return *summary;
         }
-        Place::Field { base, .. } => walk_place_bytes(base, max),
+        let mut acc = Literals::default();
+        if let Some(func) = self.program.function(name) {
+            self.block(&func.body, 1, &mut acc);
+        }
+        self.memo.insert(name, acc);
+        acc
     }
-}
 
-fn walk_expr_bytes(expr: &Expr, max: &mut u64) {
-    match expr {
-        Expr::Bytes { value, .. } => {
-            *max = (*max).max(ceil_words(value.len() as u64));
+    fn add(acc: &mut Literals, found: Literals, scale: u64) {
+        acc.longest = acc.longest.max(found.longest);
+        acc.total = acc.total.saturating_add(found.total.saturating_mul(scale));
+        acc.concat |= found.concat;
+    }
+
+    fn literal(acc: &mut Literals, len: usize, scale: u64) {
+        let len = len as u64;
+        Self::add(
+            acc,
+            Literals {
+                longest: len,
+                total: len,
+                concat: false,
+            },
+            scale,
+        );
+    }
+
+    fn block(&mut self, block: &'p ir::Block, scale: u64, acc: &mut Literals) {
+        for stmt in &block.stmts {
+            self.stmt(stmt, scale, acc);
         }
-        Expr::Int { .. }
-        | Expr::Bool { .. }
-        | Expr::Unit { .. }
-        | Expr::Local { .. }
-        | Expr::Const { .. } => {}
-        Expr::Unary { operand, .. } => walk_expr_bytes(operand, max),
-        Expr::Binary { lhs, rhs, .. } => {
-            walk_expr_bytes(lhs, max);
-            walk_expr_bytes(rhs, max);
-        }
-        Expr::Call { args, .. } => {
-            for arg in args {
-                walk_expr_bytes(arg, max);
+    }
+
+    fn stmt(&mut self, stmt: &'p Stmt, scale: u64, acc: &mut Literals) {
+        match stmt {
+            Stmt::Let { value, .. } | Stmt::Call(value) | Stmt::Assert { cond: value, .. } => {
+                self.expr(value, scale, acc)
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    self.expr(value, scale, acc);
+                }
+            }
+            Stmt::Assign { place, value, .. } => {
+                self.place(place, scale, acc);
+                self.expr(value, scale, acc);
+            }
+            Stmt::Block(block) => self.block(block, scale, acc),
+            Stmt::If {
+                cond, then, els, ..
+            } => {
+                self.expr(cond, scale, acc);
+                self.block(then, scale, acc);
+                if let Some(els) = els {
+                    self.stmt(els, scale, acc);
+                }
+            }
+            Stmt::For {
+                start, end, body, ..
+            } => {
+                self.expr(start, scale, acc);
+                self.expr(end, scale, acc);
+                let trips = match (start, end) {
+                    (Expr::Int { value: a, .. }, Expr::Int { value: b, .. }) => b
+                        .to_u64()
+                        .zip(a.to_u64())
+                        .map_or(1, |(b, a)| b.saturating_sub(a)),
+                    _ => 1,
+                };
+                self.block(body, scale.saturating_mul(trips.max(1)), acc);
             }
         }
-        Expr::Field { base, .. } => walk_expr_bytes(base, max),
-        Expr::Index { base, index, .. } => {
-            walk_expr_bytes(base, max);
-            walk_expr_bytes(index, max);
-        }
-        Expr::Len { target, .. } => walk_expr_bytes(target, max),
-        Expr::Cast { value, .. } => walk_expr_bytes(value, max),
-        Expr::StructLit { fields, .. } => {
-            for (_, _, value) in fields {
-                walk_expr_bytes(value, max);
+    }
+
+    fn place(&mut self, place: &'p Place, scale: u64, acc: &mut Literals) {
+        match place {
+            Place::Local { .. } => {}
+            Place::Index { base, index } => {
+                self.place(base, scale, acc);
+                self.expr(index, scale, acc);
             }
+            Place::Field { base, .. } => self.place(base, scale, acc),
         }
-        Expr::ArrayLit { elements, .. } => {
-            for element in elements {
-                walk_expr_bytes(element, max);
+    }
+
+    fn expr(&mut self, expr: &'p Expr, scale: u64, acc: &mut Literals) {
+        let subs: Vec<&'p Expr> = match expr {
+            Expr::Bytes { value, .. } => return Self::literal(acc, value.len(), scale),
+            Expr::Const { name, .. } => {
+                if let Some(ir::ConstValue::Bytes(value)) =
+                    self.program.const_by_name(name).map(|def| &def.value)
+                {
+                    Self::literal(acc, value.len(), scale);
+                }
+                return;
             }
-        }
-        Expr::ArrayRepeat { element, .. } => walk_expr_bytes(element, max),
-        Expr::Slice { target, lo, hi, .. } => {
-            walk_expr_bytes(target, max);
-            walk_expr_bytes(lo, max);
-            walk_expr_bytes(hi, max);
+            Expr::Int { .. } | Expr::Bool { .. } | Expr::Unit { .. } | Expr::Local { .. } => return,
+            Expr::Unary { operand: e, .. }
+            | Expr::Field { base: e, .. }
+            | Expr::Len { target: e, .. }
+            | Expr::Cast { value: e, .. }
+            | Expr::ArrayRepeat { element: e, .. } => vec![e],
+            Expr::Binary {
+                op, lhs, rhs, ty, ..
+            } => {
+                acc.concat |= *op == BinOp::Add && *ty == Type::Bytes;
+                vec![lhs, rhs]
+            }
+            Expr::Call { name, args, .. } => {
+                let callee = self.function(name);
+                Self::add(acc, callee, scale);
+                args.iter().collect()
+            }
+            Expr::ArrayLit { elements, .. } => elements.iter().collect(),
+            Expr::Index { base, index, .. } => vec![base, index],
+            Expr::StructLit { fields, .. } => fields.iter().map(|(_, _, e)| e).collect(),
+            Expr::Slice { target, lo, hi, .. } => vec![target, lo, hi],
+        };
+        for sub in subs {
+            self.expr(sub, scale, acc);
         }
     }
 }
@@ -346,7 +416,7 @@ pub(crate) fn lower(
 
     let entry_func = &program.funcs[source_entry_index];
     let plan = abi::entry_plan(entry_func, shape)?;
-    let bytes_capacity = internal_bytes_capacity(program, reachable, &plan);
+    let bytes_capacity = internal_bytes_capacity(program, source_entry_index, &plan, shape);
     let mut signatures: Vec<Option<FunctionSig>> = Vec::with_capacity(reachable.len());
     for &source_index in reachable {
         if source_index == source_entry_index {
@@ -710,6 +780,14 @@ struct EmitState {
     map: Vec<(usize, u32, Span)>,
 }
 
+/// What an assignment writes at an address left by `place_address`.
+enum Slot {
+    /// A value of this type: one word, or an aggregate's words.
+    Value(Type),
+    /// One byte of a `bytes` value.
+    Byte,
+}
+
 #[derive(Clone)]
 struct Binding {
     base: u64,
@@ -1047,7 +1125,10 @@ impl<'a> FuncEmitter<'a> {
                     return Ok(Flow::Falls);
                 }
                 self.eval_expr(value)?;
-                let ty = self.place_address(place, *span)?;
+                let Slot::Value(ty) = self.place_address(place, *span)? else {
+                    self.op(opcode::MSTORE8);
+                    return Ok(Flow::Falls);
+                };
                 match self.words(&ty) {
                     // `[src, dst]` → `MCOPY(dst, src, len)`.
                     Some(words) => {
@@ -1229,8 +1310,11 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::UnknownConstant(name.clone()),
                     });
                 };
-                // A constant aggregate is materialized on read, so a mutable
-                // copy never aliases the constant.
+                // A constant aggregate or `bytes` value is materialized on read,
+                // so a mutable copy never aliases the constant.
+                if let ir::ConstValue::Bytes(value) = &def.value {
+                    return self.push_bytes_value(value, *span);
+                }
                 match self.words(ty) {
                     None => self.push_const_scalar(&def.value, ty, *span),
                     Some(words) => {
@@ -1277,23 +1361,7 @@ impl<'a> FuncEmitter<'a> {
                 self.mask(ty);
                 Ok(())
             }
-            Expr::Bytes { value, span } => {
-                let len = value.len() as u64;
-                let words = ceil_words(len);
-                let base = self.alloc_words(1 + words, *span)?;
-                self.push_u256(VmU256::from_u64(len));
-                self.push_u64(self.byte_offset(base));
-                self.op(opcode::MSTORE);
-                for (j, chunk) in value.chunks(32).enumerate() {
-                    let mut buf = [0u8; 32];
-                    buf[..chunk.len()].copy_from_slice(chunk);
-                    self.push_u256(VmU256::from_be_slice(&buf));
-                    self.push_u64(self.byte_offset(base + 1 + j as u64));
-                    self.op(opcode::MSTORE);
-                }
-                self.push_u64(self.byte_offset(base));
-                Ok(())
-            }
+            Expr::Bytes { value, span } => self.push_bytes_value(value, *span),
             Expr::Unit { span } => Err(unsupported(*span, "unit literal")),
             Expr::Field {
                 base, field, span, ..
@@ -1357,7 +1425,17 @@ impl<'a> FuncEmitter<'a> {
                     Err(unsupported(*span, "len"))
                 }
             }
-            Expr::Slice { span, .. } => Err(unsupported(*span, "bytes slice")),
+            Expr::Slice {
+                target,
+                lo,
+                hi,
+                span,
+            } => {
+                for e in [target, lo, hi] {
+                    self.eval_expr(e)?;
+                }
+                self.slice_bytes(*span)
+            }
             Expr::StructLit {
                 id, fields, span, ..
             } => {
@@ -1478,6 +1556,19 @@ impl<'a> FuncEmitter<'a> {
                 self.label(&true_label);
                 self.push_u64(1);
                 self.label(&end_label);
+            }
+            BinOp::Add if *ty == Type::Bytes => {
+                self.eval_expr(lhs)?;
+                self.eval_expr(rhs)?;
+                self.concat_bytes(span)?;
+            }
+            BinOp::Eq | BinOp::Ne if ir::expr_type(lhs) == Type::Bytes => {
+                self.eval_expr(lhs)?;
+                self.eval_expr(rhs)?;
+                self.bytes_eq(span)?;
+                if op == BinOp::Ne {
+                    self.op(opcode::ISZERO);
+                }
             }
             BinOp::Eq | BinOp::Ne if self.words(&ir::expr_type(lhs)).is_some() => {
                 let words = self.words(&ir::expr_type(lhs)).unwrap_or(0);
@@ -1914,42 +2005,211 @@ impl<'a> FuncEmitter<'a> {
         Ok(ty)
     }
 
-    /// Leaves the byte address of `place` on the stack and returns its type.
-    /// Index expressions are evaluated outermost first and bounds-checked
-    /// innermost first, like the interpreter's `assign_place`.
-    fn place_address(&mut self, place: &Place, span: Span) -> Result<Type, LowerError> {
+    /// Leaves the byte address of `place` on the stack and returns what lives
+    /// there. Index expressions are evaluated outermost first and
+    /// bounds-checked innermost first, like the interpreter's `assign_place`.
+    fn place_address(&mut self, place: &Place, span: Span) -> Result<Slot, LowerError> {
+        let internal = |what| LowerError {
+            span,
+            kind: LowerErrorKind::Internal(what),
+        };
         match place {
             Place::Local { name } => {
-                let Some(binding) = self.lookup(name) else {
-                    return Err(LowerError {
-                        span,
-                        kind: LowerErrorKind::Internal("assignment to an undeclared local"),
-                    });
-                };
+                let binding = self
+                    .lookup(name)
+                    .ok_or_else(|| internal("assignment to an undeclared local"))?;
                 self.push_u64(self.byte_offset(binding.base));
-                Ok(binding.ty)
+                Ok(Slot::Value(binding.ty))
             }
-            Place::Field { base, field, .. } => {
-                let base_ty = self.place_address(base, span)?;
-                self.field_offset(&base_ty, *field, span)
-            }
+            Place::Field { base, field, .. } => match self.place_address(base, span)? {
+                Slot::Value(base_ty) => self.field_offset(&base_ty, *field, span).map(Slot::Value),
+                Slot::Byte => Err(internal("field of a byte reached emission")),
+            },
             Place::Index { base, index } => {
                 self.eval_expr(index)?;
                 let base_ty = self.place_address(base, span)?;
-                let Type::Array(elem, len) = base_ty else {
-                    return Err(LowerError {
-                        span,
-                        kind: LowerErrorKind::UnsupportedPlace("indexed base"),
-                    });
-                };
                 self.op(opcode::SWAP1);
-                self.bounds_check_write(len, index.span());
-                self.push_u64(32 * self.stride(&elem));
-                self.op(opcode::MUL);
-                self.op(opcode::ADD);
-                Ok(*elem)
+                match base_ty {
+                    Slot::Value(Type::Array(elem, len)) => {
+                        self.bounds_check_write(len, index.span());
+                        self.push_u64(32 * self.stride(&elem));
+                        self.op(opcode::MUL);
+                        self.op(opcode::ADD);
+                        Ok(Slot::Value(*elem))
+                    }
+                    Slot::Value(Type::Bytes) => {
+                        self.bounds_check_bytes_read(index.span());
+                        self.op(opcode::ADD);
+                        self.push_u64(32);
+                        self.op(opcode::ADD);
+                        Ok(Slot::Byte)
+                    }
+                    _ => Err(internal("index of a non-array place reached emission")),
+                }
             }
         }
+    }
+
+    /// Writes `value` into a fresh `bytes` slot of its own length and leaves
+    /// the slot's address.
+    fn push_bytes_value(&mut self, value: &[u8], span: Span) -> Result<(), LowerError> {
+        let len = value.len() as u64;
+        let base = self.alloc_words(1 + ceil_words(len), span)?;
+        self.push_u256(VmU256::from_u64(len));
+        self.store_slot(base);
+        for (j, chunk) in value.chunks(32).enumerate() {
+            let mut buf = [0u8; 32];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            self.push_u256(VmU256::from_be_slice(&buf));
+            self.store_slot(base + 1 + j as u64);
+        }
+        self.push_u64(self.byte_offset(base));
+        Ok(())
+    }
+
+    /// `[a, b]` → the address of a fresh `bytes` slot holding `a ‖ b`, trapping
+    /// at `span` when the result exceeds the capacity `K`.
+    fn concat_bytes(&mut self, span: Span) -> Result<(), LowerError> {
+        let [a, b] = [self.alloc_words(1, span)?, self.alloc_words(1, span)?];
+        let out = self.alloc_words(1 + self.bytes_capacity, span)?;
+        self.store_slot(b);
+        self.store_slot(a);
+        let len = |e: &mut Self, slot| {
+            e.load_slot(slot);
+            e.op(opcode::MLOAD);
+        };
+        len(self, a);
+        len(self, b);
+        self.op(opcode::ADD);
+        self.trap_unless_fits_capacity(span);
+        self.store_slot(out);
+        // `MCOPY` takes `dst` on top, `src` next and `len` third.
+        for (slot, dst_after_a) in [(a, false), (b, true)] {
+            len(self, slot);
+            self.load_slot(slot);
+            self.push_u64(32);
+            self.op(opcode::ADD);
+            self.push_u64(self.byte_offset(out + 1));
+            if dst_after_a {
+                len(self, a);
+                self.op(opcode::ADD);
+            }
+            self.op(opcode::MCOPY);
+        }
+        self.push_u64(self.byte_offset(out));
+        Ok(())
+    }
+
+    /// Keeps the length on top of the stack, trapping at `span` when it exceeds
+    /// `32 * K` bytes.
+    fn trap_unless_fits_capacity(&mut self, span: Span) {
+        self.op(opcode::DUP1);
+        self.push_u64(self.bytes_capacity.saturating_mul(32));
+        self.op(opcode::SWAP1);
+        self.op(opcode::GT);
+        let ok = self.fresh();
+        self.op(opcode::ISZERO);
+        self.jumpi(&ok);
+        self.record(span);
+        self.trap(TRAP_ENTRY_BYTES_OVERFLOW);
+        self.label(&ok);
+    }
+
+    /// `[a, b]` → `a == b` for two `bytes` values: equal lengths, then equal
+    /// bytes, compared one at a time.
+    fn bytes_eq(&mut self, span: Span) -> Result<(), LowerError> {
+        let [a, b, i] = [
+            self.alloc_words(1, span)?,
+            self.alloc_words(1, span)?,
+            self.alloc_words(1, span)?,
+        ];
+        self.store_slot(b);
+        self.store_slot(a);
+        let (head, equal, differ, end) = (self.fresh(), self.fresh(), self.fresh(), self.fresh());
+        for slot in [a, b] {
+            self.load_slot(slot);
+            self.op(opcode::MLOAD);
+        }
+        self.op(opcode::EQ);
+        self.op(opcode::ISZERO);
+        self.jumpi(&differ);
+        self.push_u64(0);
+        self.store_slot(i);
+        self.label(&head);
+        // Done when `i >= len(a)`.
+        self.load_slot(a);
+        self.op(opcode::MLOAD);
+        self.load_slot(i);
+        self.op(opcode::LT);
+        self.op(opcode::ISZERO);
+        self.jumpi(&equal);
+        for slot in [a, b] {
+            self.load_slot(slot);
+            self.load_slot(i);
+            self.op(opcode::ADD);
+            self.push_u64(32);
+            self.op(opcode::ADD);
+            self.op(opcode::MLOAD8);
+        }
+        self.op(opcode::EQ);
+        self.op(opcode::ISZERO);
+        self.jumpi(&differ);
+        self.load_slot(i);
+        self.push_u64(1);
+        self.op(opcode::ADD);
+        self.store_slot(i);
+        self.jump(&head);
+        self.label(&equal);
+        self.push_u64(1);
+        self.jump(&end);
+        self.label(&differ);
+        self.push_u64(0);
+        self.label(&end);
+        Ok(())
+    }
+
+    /// `[b, lo, hi]` → the address of a fresh `bytes` slot holding `b[lo..hi]`,
+    /// trapping at `span` unless `lo <= hi <= len(b)`.
+    fn slice_bytes(&mut self, span: Span) -> Result<(), LowerError> {
+        let [b, lo, hi] = [
+            self.alloc_words(1, span)?,
+            self.alloc_words(1, span)?,
+            self.alloc_words(1, span)?,
+        ];
+        let out = self.alloc_words(1 + self.bytes_capacity, span)?;
+        self.store_slot(hi);
+        self.store_slot(lo);
+        self.store_slot(b);
+        // Out of bounds when `hi < lo` or `len(b) < hi`.
+        self.load_slot(lo);
+        self.load_slot(hi);
+        self.op(opcode::LT);
+        self.load_slot(hi);
+        self.load_slot(b);
+        self.op(opcode::MLOAD);
+        self.op(opcode::LT);
+        self.op(opcode::OR);
+        let ok = self.fresh();
+        self.op(opcode::ISZERO);
+        self.jumpi(&ok);
+        self.record(span);
+        self.trap(TRAP_SLICE_OUT_OF_BOUNDS);
+        self.label(&ok);
+        // `MCOPY(dst = out + 32, src = b + 32 + lo, len = hi - lo)`.
+        self.load_slot(lo);
+        self.load_slot(hi);
+        self.op(opcode::SUB);
+        self.op(opcode::DUP1);
+        self.store_slot(out);
+        self.load_slot(b);
+        self.load_slot(lo);
+        self.op(opcode::ADD);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.push_u64(self.byte_offset(out + 1));
+        self.op(opcode::MCOPY);
+        self.push_u64(self.byte_offset(out));
+        Ok(())
     }
 
     fn push_scope(&mut self) {

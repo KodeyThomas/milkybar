@@ -537,24 +537,6 @@ fn lit_mix(i: u64) -> u64 {
 }
 
 #[test]
-fn bytes_index_write_is_rejected_with_a_span() {
-    let source = "fn f() -> u8 { let mut b = b\"a\"; b[0] = 1u8; return b[0]; }";
-    let program = compile_ok(source);
-    let errors = match lower_program(&program, "f", &profile()) {
-        Ok(lowered) => panic!("expected a rejection, got {lowered:?}"),
-        Err(errors) => errors,
-    };
-    let index_start = source.find("b[0] =").expect("index write");
-    assert!(errors.iter().any(|error| {
-        matches!(
-            error.kind,
-            LowerErrorKind::UnsupportedPlace("bytes index write")
-        ) && error.span.start >= index_start
-            && error.span.start <= index_start + 4
-    }));
-}
-
-#[test]
 fn manifest_reports_entry_layout_and_rejection_tags() {
     let source = r#"
 fn check(msg: bytes, i: u64) -> u8 {

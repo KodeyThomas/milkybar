@@ -1,11 +1,15 @@
-//! Differential checks for structs and nested aggregates: every `test` block
+//! Differential checks for structs, nested aggregates and `bytes`: every `test` block
 //! runs on the interpreter (the semantic oracle) and as a lowered driver on the
 //! VM, and the outcome classes, rejection sites and trap sites must agree. Gas
 //! and memory are not compared.
 
+use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, compile};
-use milkybar_lower::{CompiledTestOutcome as Out, run_tests_differential};
-use milkybar_vm::Profile;
+use milkybar_lower::{
+    CompiledTestOutcome as Out, EntryShape, TRAP_ENTRY_BYTES_OVERFLOW, lower_program_with_shape,
+    run_tests_differential,
+};
+use milkybar_vm::{Outcome, Profile, TrapKind};
 
 const STRUCTS: &str = r#"
 struct Point { x: u256, y: u256 }
@@ -140,6 +144,66 @@ test "nested writes check the inner index first" {
 }
 "#;
 
+const BYTES: &str = r#"
+const TAG: bytes = b"BIP0340/aux";
+fn twice(b: bytes) -> bytes { return b + b; }
+fn append(b: bytes) -> bytes { return b + b"x"; }
+fn tail(b: bytes, n: u64) -> bytes { return b[n..len(b)]; }
+
+test "concatenation" {
+    let a = b"ab";
+    let c = a + b"" + b"cd";
+    assert(len(c) == 4u64 && c[0] == 0x61u8 && c[3] == 0x64u8);
+    assert(twice(c) == b"abcdabcd");
+    let mut t = TAG + TAG;
+    t[0] = 0x62u8;
+    assert(len(t) == 22u64 && t[11] == 0x42u8 && TAG[0] == 0x42u8);
+    let mut m = b"";
+    for i in 0..100u64 { m = m + b"x"; }
+    assert(len(m) == 100u64 && m[99] == 0x78u8);
+    // A literal appended by a callee counts once per call-site loop trip.
+    let mut n = b"";
+    for i in 0..40u64 { n = append(n); }
+    assert(len(n) == 40u64);
+}
+
+test "equality" {
+    assert(b"" == b"" && b"abc" == b"abc");
+    assert(b"abc" != b"abd" && b"abc" != b"ab" && b"ab" != b"abc");
+}
+
+test "slices" {
+    let b = b"0123456789";
+    assert(b[2..5] == b"234" && b[0..0] == b"" && b[0..10] == b);
+    assert(b[2..9][1..3] == b"34" && tail(b, 7u64) == b"789");
+}
+
+test "indexed writes have value semantics" {
+    let mut b = b"abc";
+    let copy = b;
+    b[1] = 0x5au8;
+    assert(b == b"aZc" && copy == b"abc");
+}
+
+test "a slice past the end traps" {
+    let b = b"abc";
+    let hi = 4u64;
+    assert(len(b[1..hi]) == 3u64);
+}
+
+test "a reversed slice traps" {
+    let b = b"abc";
+    let lo = 2u64;
+    assert(len(b[lo..1u64]) == 0u64);
+}
+
+test "an indexed write past the end traps" {
+    let mut b = b"abc";
+    let i = 3u64;
+    b[i] = 0u8;
+}
+"#;
+
 /// Runs every `test` block of `source` both ways and returns the compiled outcomes.
 fn differential(source: &str) -> Vec<Out> {
     let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
@@ -174,4 +238,49 @@ fn nested_aggregates_agree_with_the_interpreter() {
         matches!(out[3], Out::Reject { .. }) && matches!(out[4], Out::Trap { .. }),
         "{out:?}"
     );
+}
+
+#[test]
+fn bytes_agree_with_the_interpreter() {
+    let out = differential(BYTES);
+    assert_eq!(out.len(), 7);
+    assert!(out[..4].iter().all(Out::is_return), "{out:?}");
+    assert!(
+        out[4..].iter().all(|o| matches!(o, Out::Trap { .. })),
+        "{out:?}"
+    );
+}
+
+/// A concatenation longer than the capacity `K` traps at the `+`; it is never truncated.
+#[test]
+fn concatenation_beyond_the_capacity_traps() {
+    let source = "fn f(x: bytes) -> u64 { let y = x + x; return len(y); }";
+    let program = compile(source).unwrap_or_else(|d| panic!("compile failed: {d:?}"));
+    let run = |capacity| {
+        let shape = EntryShape::new()
+            .with_bytes_arg("x", 1)
+            .with_bytes_capacity(capacity);
+        let lowered = lower_program_with_shape(&program, "f", &Profile::default_profile(), &shape)
+            .unwrap_or_else(|e| panic!("lowering failed: {e:?}"));
+        let args = lowered
+            .manifest
+            .encode_args(&[Value::Bytes(vec![7; 32])])
+            .expect("encode");
+        let outcome = lowered
+            .artifact
+            .execute(lowered.entry, &args, &Profile::default_profile());
+        (lowered, outcome.expect("host accepts"))
+    };
+    let (lowered, outcome) = run(1);
+    let Outcome::Trap {
+        kind: TrapKind::User(TRAP_ENTRY_BYTES_OVERFLOW),
+        pc,
+        ..
+    } = outcome
+    else {
+        panic!("expected an overflow trap, got {outcome:?}");
+    };
+    let span = lowered.span_at(pc).expect("the trap is mapped");
+    assert_eq!(&source[span.start..span.end], "x + x");
+    assert!(matches!(run(2).1, Outcome::Success { .. }));
 }

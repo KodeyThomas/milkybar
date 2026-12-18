@@ -2,9 +2,7 @@
 
 use milkybar_lang::ir::Program;
 use milkybar_lang::{Type, compile};
-use milkybar_lower::{
-    EntryShape, LowerError, LowerErrorKind, lower_program, lower_program_with_shape,
-};
+use milkybar_lower::{LowerError, LowerErrorKind, lower_program};
 use milkybar_vm::Profile;
 
 fn profile() -> Profile {
@@ -103,44 +101,14 @@ fn f() -> u64 { return g(B { len: 1u64, data: b\"a\" }) + h([b\"x\", b\"y\"]); }
 }
 
 #[test]
-fn bytes_and_len_are_rejected() {
-    let source = "fn f() -> bool { let a = b\"a\"; let b = b\"b\"; return a == b; }";
-    let errors = reject(source, "f");
-    assert!(has_type(&errors, "local type"));
+fn bytes_result_without_a_capacity_is_rejected() {
+    let errors = reject("fn f() -> bytes { return b\"abc\"[0..1]; }", "f");
     assert!(
-        errors.len() >= 2,
-        "both bytes operands rejected: {errors:?}"
-    );
-    let eq_start = source.find("a == b").expect("equality expression");
-    for error in &errors {
-        assert!(
-            error.span.start >= eq_start && error.span.end <= eq_start + "a == b".len(),
-            "bytes equality diagnostic {:?} must be inside the equality expression",
-            error.span
-        );
-    }
-}
-
-#[test]
-fn bytes_return_and_slice_are_rejected() {
-    let program = compile_ok("fn f() -> bytes { return b\"abc\"[0..1]; }");
-    let shape = EntryShape::new().with_bytes_result(1);
-    let errors = match lower_program_with_shape(&program, "f", &profile(), &shape) {
-        Ok(lowered) => panic!("expected a rejection, got {lowered:?}"),
-        Err(errors) => errors,
-    };
-    assert!(has_expression(&errors, "bytes slice"));
-    assert!(
-        !has_type(&errors, "return type"),
-        "bytes entry results are supported with a shape capacity: {errors:?}"
-    );
-    let default_errors = reject("fn f() -> bytes { return b\"abc\"[0..1]; }", "f");
-    assert!(
-        default_errors
+        errors
             .iter()
-            .any(|error| matches!(error.kind, LowerErrorKind::MissingEntryCapacity(_)))
+            .any(|error| matches!(error.kind, LowerErrorKind::MissingEntryCapacity(_))),
+        "{errors:?}"
     );
-    assert!(has_expression(&default_errors, "bytes slice"));
 }
 
 #[test]
