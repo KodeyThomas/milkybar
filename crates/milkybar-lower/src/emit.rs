@@ -212,7 +212,12 @@ fn internal_bytes_capacity(
         EntryResultPlan::Bytes { capacity_words, .. } => Some(capacity_words),
         _ => None,
     };
-    let mut literals = Literals::default();
+    let mut literals = Literals {
+        program,
+        longest: 0,
+        total: 0,
+        concat: false,
+    };
     for &index in reachable {
         literals.block(&program.funcs[index].body, 1);
     }
@@ -228,9 +233,9 @@ fn internal_bytes_capacity(
         .unwrap_or(0)
 }
 
-/// `bytes` literal sizes over a function body.
-#[derive(Default)]
-struct Literals {
+/// `bytes` literal and constant sizes over a function body.
+struct Literals<'p> {
+    program: &'p ir::Program,
     longest: u64,
     /// Literal bytes, each weighted by the trip counts of its enclosing loops.
     total: u64,
@@ -238,7 +243,13 @@ struct Literals {
     concat: bool,
 }
 
-impl Literals {
+impl Literals<'_> {
+    fn literal(&mut self, len: usize, scale: u64) {
+        let len = len as u64;
+        self.longest = self.longest.max(len);
+        self.total = self.total.saturating_add(len.saturating_mul(scale));
+    }
+
     fn block(&mut self, block: &ir::Block, scale: u64) {
         for stmt in &block.stmts {
             self.stmt(stmt, scale);
@@ -294,16 +305,15 @@ impl Literals {
     fn expr(&mut self, expr: &Expr, scale: u64) {
         let mut sub = |e: &Expr| self.expr(e, scale);
         match expr {
-            Expr::Bytes { value, .. } => {
-                let len = value.len() as u64;
-                self.longest = self.longest.max(len);
-                self.total = self.total.saturating_add(len.saturating_mul(scale));
+            Expr::Bytes { value, .. } => self.literal(value.len(), scale),
+            Expr::Const { name, .. } => {
+                if let Some(ir::ConstValue::Bytes(value)) =
+                    self.program.const_by_name(name).map(|def| &def.value)
+                {
+                    self.literal(value.len(), scale);
+                }
             }
-            Expr::Int { .. }
-            | Expr::Bool { .. }
-            | Expr::Unit { .. }
-            | Expr::Local { .. }
-            | Expr::Const { .. } => {}
+            Expr::Int { .. } | Expr::Bool { .. } | Expr::Unit { .. } | Expr::Local { .. } => {}
             Expr::Unary { operand: e, .. }
             | Expr::Field { base: e, .. }
             | Expr::Len { target: e, .. }
@@ -1260,8 +1270,11 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::UnknownConstant(name.clone()),
                     });
                 };
-                // A constant aggregate is materialized on read, so a mutable
-                // copy never aliases the constant.
+                // A constant aggregate or `bytes` value is materialized on read,
+                // so a mutable copy never aliases the constant.
+                if let ir::ConstValue::Bytes(value) = &def.value {
+                    return self.push_bytes_value(value, *span);
+                }
                 match self.words(ty) {
                     None => self.push_const_scalar(&def.value, ty, *span),
                     Some(words) => {
@@ -1308,23 +1321,7 @@ impl<'a> FuncEmitter<'a> {
                 self.mask(ty);
                 Ok(())
             }
-            Expr::Bytes { value, span } => {
-                let len = value.len() as u64;
-                let words = ceil_words(len);
-                let base = self.alloc_words(1 + words, *span)?;
-                self.push_u256(VmU256::from_u64(len));
-                self.push_u64(self.byte_offset(base));
-                self.op(opcode::MSTORE);
-                for (j, chunk) in value.chunks(32).enumerate() {
-                    let mut buf = [0u8; 32];
-                    buf[..chunk.len()].copy_from_slice(chunk);
-                    self.push_u256(VmU256::from_be_slice(&buf));
-                    self.push_u64(self.byte_offset(base + 1 + j as u64));
-                    self.op(opcode::MSTORE);
-                }
-                self.push_u64(self.byte_offset(base));
-                Ok(())
-            }
+            Expr::Bytes { value, span } => self.push_bytes_value(value, *span),
             Expr::Unit { span } => Err(unsupported(*span, "unit literal")),
             Expr::Field {
                 base, field, span, ..
@@ -2011,6 +2008,23 @@ impl<'a> FuncEmitter<'a> {
                 }
             }
         }
+    }
+
+    /// Writes `value` into a fresh `bytes` slot of its own length and leaves
+    /// the slot's address.
+    fn push_bytes_value(&mut self, value: &[u8], span: Span) -> Result<(), LowerError> {
+        let len = value.len() as u64;
+        let base = self.alloc_words(1 + ceil_words(len), span)?;
+        self.push_u256(VmU256::from_u64(len));
+        self.store_slot(base);
+        for (j, chunk) in value.chunks(32).enumerate() {
+            let mut buf = [0u8; 32];
+            buf[..chunk.len()].copy_from_slice(chunk);
+            self.push_u256(VmU256::from_be_slice(&buf));
+            self.store_slot(base + 1 + j as u64);
+        }
+        self.push_u64(self.byte_offset(base));
+        Ok(())
     }
 
     /// `[a, b]` → the address of a fresh `bytes` slot holding `a ‖ b`, trapping

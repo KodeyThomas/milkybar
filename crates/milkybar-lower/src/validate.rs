@@ -418,7 +418,7 @@ fn check_expr(
             }
         }
         Expr::Const { name, ty, span } => {
-            if mode_of(program, ty).is_none_or(|m| m == ValueMode::Bytes) {
+            if mode_of(program, ty).is_none() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -747,7 +747,7 @@ fn check_const_value(
 fn const_matches(program: &ir::Program, value: &ir::ConstValue, ty: &Type) -> bool {
     use ir::ConstValue as C;
     match (value, ty) {
-        (C::Int(..), Type::U(_)) | (C::Bool(_), Type::Bool) => true,
+        (C::Int(..), Type::U(_)) | (C::Bool(_), Type::Bool) | (C::Bytes(_), Type::Bytes) => true,
         (C::Array(items), Type::Array(elem, len)) => {
             items.len() as u64 == *len
                 && items.iter().all(|item| const_matches(program, item, elem))

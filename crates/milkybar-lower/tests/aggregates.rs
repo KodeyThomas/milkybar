@@ -145,6 +145,7 @@ test "nested writes check the inner index first" {
 "#;
 
 const BYTES: &str = r#"
+const TAG: bytes = b"BIP0340/aux";
 fn twice(b: bytes) -> bytes { return b + b; }
 fn tail(b: bytes, n: u64) -> bytes { return b[n..len(b)]; }
 
@@ -153,6 +154,9 @@ test "concatenation" {
     let c = a + b"" + b"cd";
     assert(len(c) == 4u64 && c[0] == 0x61u8 && c[3] == 0x64u8);
     assert(twice(c) == b"abcdabcd");
+    let mut t = TAG + TAG;
+    t[0] = 0x62u8;
+    assert(len(t) == 22u64 && t[11] == 0x42u8 && TAG[0] == 0x42u8);
     let mut m = b"";
     for i in 0..100u64 { m = m + b"x"; }
     assert(len(m) == 100u64 && m[99] == 0x78u8);
