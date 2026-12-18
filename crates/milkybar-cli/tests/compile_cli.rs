@@ -74,8 +74,9 @@ fn rejects_unsupported_constructs_with_a_span() {
         dir.to_str().unwrap(),
     ]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    // The analyzer rejects this before generation, at the generator's span (#114).
     assert!(
-        text(&out).contains("a string is only supported"),
+        text(&out).contains("a string literal is only allowed"),
         "{}",
         text(&out)
     );
