@@ -23,7 +23,21 @@ python3 formal/check-rules.py
 The check verifies rule-ID uniqueness, version agreement, document/registry
 coverage, anchor existence, and that cited code symbols and test names are still
 present (`unit`, `integration` tests under `tests/`, or a `script`). It exits
-non-zero on failure. It is not wired into CI.
+non-zero on failure. CI runs it in the `formal` job on pull requests and pushes
+to `main`, together with a fixture self-test of the PR-only upkeep heuristic
+(`scripts/check-formal-upkeep.py`).
+
+The heuristic compares the changed paths in base...HEAD with the code and test
+anchors of `covered` and `traced` rules in the base `rules.json`. If a changed
+path outside `formal/` is one of those anchor files, it fails unless the diff has
+a `formal/` update (any file under `formal/` other than `formal/rules.json`, or a
+`rules.json` change beyond `deferred_gaps`) or adds or updates a `deferred_gaps`
+entry for each affected rule. It is a path heuristic: it cannot distinguish a
+semantic change from a comment or whitespace edit, and it ignores documentation
+and boundary anchors. It is advisory for now: `continue-on-error: true` on its
+step in `.github/workflows/ci.yml`. To make it required, remove that
+`continue-on-error` and list the `formal rules upkeep` check as required in
+branch protection or the repository ruleset.
 
 ## Status vocabulary
 

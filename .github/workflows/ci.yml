@@ -86,6 +86,27 @@ jobs:
           workspaces: conformance -> target
       - run: scripts/check-conformance.sh
 
+  formal:
+    name: formal rules upkeep
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check rule registry and anchors
+        run: python3 formal/check-rules.py
+      - name: Self-test formal upkeep heuristic
+        run: python3 scripts/check-formal-upkeep.py --self-test
+      # Advisory for now: a failing step is visible but does not fail the job.
+      # To make it required, remove continue-on-error and add `formal rules
+      # upkeep` to the repository ruleset / required status checks.
+      - name: Check formal upkeep heuristic
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/check-formal-upkeep.py "$BASE_SHA"
+
   docs:
     name: docs site and truthfulness
     runs-on: ubuntu-latest

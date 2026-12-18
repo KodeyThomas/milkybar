@@ -1206,9 +1206,11 @@ The check is local and has no network access. It verifies:
 - no rule is marked `retired` while still normative in this document.
 
 It reads the spec files and checks anchors; it does not build, run or inspect the
-semantics of the engine. It is not wired into CI: adding it to a workflow is a
-CI change owned elsewhere. The check is useful as a pre-review step and can be
-run by any reviewer with Python 3.
+semantics of the engine. It runs in the `formal` CI job on pull requests and
+pushes to `main`; the PR-only anchor-path heuristic in
+`scripts/check-formal-upkeep.py` is advisory (`continue-on-error: true`) until
+promoted to required. The check is useful as a pre-review step and can be run by
+any reviewer with Python 3.
 
 
 ## 9. VM core: `vm-isa-1` verifier and execution
