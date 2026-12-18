@@ -1,7 +1,7 @@
 //! What the host asks the outside world for: a delivery for each wire message, and the value of
 //! each `random(...)` draw.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
 use curve25519_dalek::ristretto::CompressedRistretto;
@@ -22,6 +22,12 @@ pub enum Delivery {
 /// always a [`Channel::Wire`] message; `knows` imports never reach the network.
 pub trait Network {
     fn deliver(&mut self, session: usize, message: usize, sent: &[u8]) -> Delivery;
+
+    /// A wire message whose sender stopped (rejected or blocked) before sending it: what the
+    /// attacker delivers in its name, if anything. Nothing by default.
+    fn inject(&mut self, _session: usize, _message: usize) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Delivers every message as sent.
@@ -86,7 +92,7 @@ fn corrupt(ty: Ty, b: &[u8]) -> Vec<u8> {
 }
 
 /// A runtime value's wire encoding (`None` for a string, which never travels).
-pub(crate) fn wire_bytes(v: &Value) -> Option<Vec<u8>> {
+pub fn wire_bytes(v: &Value) -> Option<Vec<u8>> {
     Some(match v {
         Value::Scalar(s) => s.to_bytes().to_vec(),
         Value::Point(p) => p.compress().to_bytes().to_vec(),
@@ -97,15 +103,24 @@ pub(crate) fn wire_bytes(v: &Value) -> Option<Vec<u8>> {
 }
 
 /// Replays the deliveries of an [`AttackTrace`] by run slot (`session * wire messages per
-/// session + wire index`); an unscripted slot is delivered as sent. Every slot whose sent bytes
-/// differ from the trace's, or that the trace never saw, is a divergence: the model and the
-/// implementation disagree.
+/// session + wire index`); an unscripted slot is delivered as sent. A trace value injected for a
+/// sender that had stopped is delivered through [`Network::inject`]. Every slot whose sent bytes
+/// differ from the trace's, that only one side sent, or that the trace never saw, is a
+/// divergence: the model and the implementation disagree.
 pub struct ScriptedNetwork<'a> {
     messages: &'a [Message],
     per_session: usize,
-    /// By slot: the trace's sent bytes and delivery.
-    script: HashMap<usize, (Vec<u8>, Option<Vec<u8>>)>,
+    script: HashMap<usize, Scripted>,
+    /// The slots the host asked about.
+    seen: HashSet<usize>,
     pub divergences: Vec<Divergence>,
+}
+
+/// A slot of the trace: its sent bytes (`None` for an injection) and its delivery.
+#[derive(Debug, Clone)]
+struct Scripted {
+    sent: Option<Vec<u8>>,
+    delivered: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,7 +129,8 @@ pub struct Divergence {
     pub message: usize,
     /// The trace's sent bytes, `None` if the trace has no such send.
     pub expected: Option<Vec<u8>>,
-    pub got: Vec<u8>,
+    /// The VM's sent bytes, `None` if its sender stopped or never ran.
+    pub got: Option<Vec<u8>>,
 }
 
 impl<'a> ScriptedNetwork<'a> {
@@ -125,7 +141,8 @@ impl<'a> ScriptedNetwork<'a> {
             .iter()
             .map(|w| {
                 let delivered = w.delivered.as_ref().map(bytes).transpose()?;
-                Ok((w.slot, (bytes(&w.sent)?, delivered)))
+                let sent = (!w.injected).then(|| bytes(&w.sent)).transpose()?;
+                Ok((w.slot, Scripted { sent, delivered }))
             })
             .collect::<Result<_, String>>()?;
         Ok(ScriptedNetwork {
@@ -136,29 +153,87 @@ impl<'a> ScriptedNetwork<'a> {
                 .filter(|m| matches!(m.channel, Channel::Wire { .. }))
                 .count(),
             script,
+            seen: HashSet::new(),
             divergences: Vec::new(),
         })
+    }
+
+    /// The divergences, followed by every scripted slot the run never reached.
+    pub fn finish(mut self) -> Vec<Divergence> {
+        let mut unseen: Vec<_> = self
+            .script
+            .iter()
+            .filter(|(slot, _)| !self.seen.contains(slot))
+            .collect();
+        unseen.sort_by_key(|(slot, _)| **slot);
+        for (slot, w) in unseen {
+            let wire = slot % self.per_session;
+            let message = self
+                .messages
+                .iter()
+                .position(|m| matches!(m.channel, Channel::Wire { wire: w, .. } if w == wire))
+                .expect("a scripted slot is a wire message");
+            self.divergences.push(Divergence {
+                session: slot / self.per_session,
+                message,
+                expected: w.sent.clone().or_else(|| w.delivered.clone()),
+                got: None,
+            });
+        }
+        self.divergences
+    }
+
+    /// The trace's entry for a wire message, marking its slot seen.
+    fn scripted(&mut self, session: usize, message: usize) -> Option<Scripted> {
+        let Channel::Wire { wire, .. } = self.messages[message].channel else {
+            unreachable!("the network only sees wire messages")
+        };
+        let slot = session * self.per_session + wire;
+        self.seen.insert(slot);
+        self.script.get(&slot).cloned()
     }
 }
 
 impl Network for ScriptedNetwork<'_> {
     fn deliver(&mut self, session: usize, message: usize, sent: &[u8]) -> Delivery {
-        let Channel::Wire { wire, .. } = self.messages[message].channel else {
-            return Delivery::Deliver(sent.to_vec());
+        let scripted = self.scripted(session, message);
+        let delivery = match &scripted {
+            Some(w) => w
+                .delivered
+                .clone()
+                .map_or(Delivery::Drop, Delivery::Deliver),
+            None => Delivery::Deliver(sent.to_vec()),
         };
-        let scripted = self.script.get(&(session * self.per_session + wire));
-        if scripted.is_none_or(|(expected, _)| expected != sent) {
+        let expected = scripted.and_then(|w| w.sent);
+        if expected.as_deref() != Some(sent) {
             self.divergences.push(Divergence {
                 session,
                 message,
-                expected: scripted.map(|(e, _)| e.clone()),
-                got: sent.to_vec(),
+                expected,
+                got: Some(sent.to_vec()),
             });
         }
-        match scripted {
-            Some((_, Some(d))) => Delivery::Deliver(d.clone()),
-            Some((_, None)) => Delivery::Drop,
-            None => Delivery::Deliver(sent.to_vec()),
+        delivery
+    }
+
+    fn inject(&mut self, session: usize, message: usize) -> Option<Vec<u8>> {
+        match self.scripted(session, message)? {
+            Scripted {
+                sent: None,
+                delivered,
+            } => delivered,
+            Scripted {
+                sent: Some(expected),
+                ..
+            } => {
+                self.divergences.push(Divergence {
+                    session,
+                    message,
+                    expected: Some(expected),
+                    got: None,
+                });
+                None
+            }
         }
     }
 }
@@ -168,7 +243,8 @@ impl Network for ScriptedNetwork<'_> {
 pub struct Record {
     pub session: usize,
     pub message: usize,
-    pub sent: Vec<u8>,
+    /// `None` for an injection in the name of a stopped sender.
+    pub sent: Option<Vec<u8>>,
     pub delivered: Option<Vec<u8>>,
 }
 
@@ -193,13 +269,26 @@ impl<N: Network> Network for RecordingNetwork<N> {
         self.log.push(Record {
             session,
             message,
-            sent: sent.to_vec(),
+            sent: Some(sent.to_vec()),
             delivered: match &d {
                 Delivery::Deliver(b) => Some(b.clone()),
                 Delivery::Drop => None,
             },
         });
         d
+    }
+
+    fn inject(&mut self, session: usize, message: usize) -> Option<Vec<u8>> {
+        let delivered = self.inner.inject(session, message);
+        if delivered.is_some() {
+            self.log.push(Record {
+                session,
+                message,
+                sent: None,
+                delivered: delivered.clone(),
+            });
+        }
+        delivered
     }
 }
 

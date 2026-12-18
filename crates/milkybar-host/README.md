@@ -27,7 +27,8 @@ every role in every session.
 
 A `REVERT` ends that role for the rest of the session (`Abort::Rejected` with
 the protocol span); a role whose entry needs an undelivered message stops
-(`Abort::Blocked`). Each session's result is a `milkybar_proto::drive::Session`.
+(`Abort::Blocked`). Each session's result is a `milkybar_proto::drive::Session`;
+`Run::setup` keeps the state after the role-level setup.
 
 ## Results and UNKNOWN
 
@@ -49,9 +50,17 @@ or `Delivery::Drop` for each wire message; `knows` imports never reach it.
   negated); a drop wins.
 - `ScriptedNetwork::new(&g, &AttackTrace)` delivers the trace's values by run
   slot (`session * wire messages per session + wire index`) and records each
-  `Divergence`: a slot whose sent bytes differ from the trace's, or that the
-  trace never saw.
+  `Divergence`: a slot whose sent bytes differ from the trace's, that only one
+  side sent, or that the trace never saw. `finish()` adds every scripted slot
+  the run never reached.
 - `RecordingNetwork` wraps any network and logs every decision.
+
+A role that stops sends nothing, but the attacker may still send in its name
+(the trace marks such a `WireEvent` `injected`). For every wire message of a
+stopped role's entry, including the entry that reverted, the host asks
+`Network::inject`; `ScriptedNetwork` delivers the trace's injected value, and
+records a divergence if the trace has the role send it itself. The default
+injects nothing.
 
 `Draws` supplies each `random(...)` as a 64-byte slot, for the role-level
 setup or a session. The two runtimes differ after a role stops, and each
@@ -113,3 +122,38 @@ reads. None accepts what the runtime rejects.
 `ScriptedNetwork` and `TraceDraws` with the trace's session count: the wire
 bytes match the trace in every session. `tests/unknown.rs` covers a trap and
 out-of-gas.
+
+## Confirming attacks on the VM
+
+```sh
+milkybar attack FILE --confirm-vm [--profile default | --profile researcher --gas N]
+```
+
+replays each `ATTACK`'s trace (its draws, deliveries and injections, with
+`Derived` deliveries taken as recorded, never re-derived) and then checks the
+claim on the VM run:
+
+- secrecy: the owner's serialised state, at the variable's manifest offset in
+  the claimed session (or after setup for a role-level secret), holds the value
+  the attacker derived;
+- agreement: the verifier's `verify` entry accepted in the claimed session
+  holding the claimed values, and, counted as the engine counts, no (distinct,
+  for injective agreement) peer session's state holds them;
+- soundness: the verifier's `verify` entry accepted in the forged session.
+
+The verdict line gains one of
+
+- `confirmed on vm-isa-1 (artifact sha256=..., gas=...)`: the artifact of the
+  claim's role (owner or verifier) and the gas of the whole run;
+- `NOT reproduced on vm-isa-1: ...`: the first divergence (role, step, variable,
+  session, expected and got, and why a stopped sender stopped) or the failed
+  claim. The model and the implementation disagree; the command also says so
+  on stderr and exits 4, ahead of `milkybar attack`'s other codes;
+- `vm replay UNKNOWN: ...`: a trap, out-of-gas, generation or lowering failure,
+  or a no-extractor claim, whose programmed hash oracle the VM does not run.
+
+Without `--confirm-vm` the output is unchanged. Every `ATTACK` in
+`examples/goals` and `examples/heldout` is confirmed
+(`crates/milkybar-cli/tests/confirm_vm.rs`); a role whose generated code skips
+the `assert` the trace relies on is not
+(`crates/milkybar-cli/src/confirm_vm_tests.rs`).

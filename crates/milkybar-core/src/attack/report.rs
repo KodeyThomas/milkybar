@@ -107,6 +107,7 @@ pub(super) fn attack_trace<R: RngCore + CryptoRng>(
             },
             sent: w.sent.val.clone(),
             delivered: Some(w.delivered.val.clone()),
+            injected: w.aborted_delivery,
         })
         .collect();
     Box::new(AttackTrace {

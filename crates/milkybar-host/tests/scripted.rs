@@ -1,6 +1,6 @@
 //! Every `ATTACK` in `examples/goals/` replays on the VM through `ScriptedNetwork` and
 //! `TraceDraws`: each session's wire bytes are the trace's, and every scripted delivery is used.
-//! Checking the claim itself is WS6c.
+//! `milkybar attack --confirm-vm` checks the claims.
 
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_host::{Host, RecordingNetwork, ScriptedNetwork, SplitMix64, TraceDraws};
@@ -52,12 +52,9 @@ fn replay(path: &std::path::Path) -> usize {
         let mut net = RecordingNetwork::new(ScriptedNetwork::new(&g, trace).unwrap());
         host.run(&mut TraceDraws::new(trace), &mut net)
             .unwrap_or_else(|u| panic!("{name} {goal}: {u}"));
-        assert!(
-            net.inner.divergences.is_empty(),
-            "{name} {goal}: {:?}",
-            net.inner.divergences
-        );
         assert_eq!(net.log.len(), trace.wires.len(), "{name} {goal}");
+        let divergences = net.inner.finish();
+        assert!(divergences.is_empty(), "{name} {goal}: {divergences:?}");
     }
     traces.len()
 }

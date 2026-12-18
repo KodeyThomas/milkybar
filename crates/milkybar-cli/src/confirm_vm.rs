@@ -1,0 +1,400 @@
+//! `milkybar attack <file.mb> --confirm-vm [--profile P] [--gas N]`: replays each `ATTACK`'s
+//! trace on the protocol's lowered roles through `milkybar-host`, then checks its claim against
+//! the roles' serialised states on the VM.
+
+use std::cell::RefCell;
+use std::fmt;
+use std::process;
+
+use milkybar_core::ast::Protocol;
+use milkybar_core::attack::{AttackClaim, AttackTrace};
+use milkybar_core::runtime::Value;
+use milkybar_host::{Divergence, Host, Run, ScriptedNetwork, TraceDraws, wire_bytes};
+use milkybar_lang::InterpOptions;
+use milkybar_proto::artifact::Artifacts;
+use milkybar_proto::drive::{Abort, Executor, Interp, Session};
+use milkybar_proto::{Channel, EntryKind, Generated, Ty};
+use milkybar_vm::Profile;
+
+/// The exit code when an `ATTACK` does not reproduce on the VM: the model and the implementation
+/// disagree. Distinct from `milkybar attack`'s 0 (decided, no attack), 1 (error), 2 (attack) and 3
+/// (undecided), and it takes precedence over all of them.
+pub const NOT_REPRODUCED: i32 = 4;
+
+/// The VM replay of one `ATTACK`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Replay {
+    /// The claim holds on the VM: the claim role's artifact and the run's total gas.
+    Confirmed { sha256: String, gas: u64 },
+    /// The first point where the VM run departs from the trace or its claim.
+    NotReproduced(String),
+    /// A trap, exhaustion, lowering failure or a claim the VM cannot run: no evidence either way.
+    Unknown(String),
+}
+
+impl fmt::Display for Replay {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Replay::Confirmed { sha256, gas } => write!(
+                f,
+                "confirmed on vm-isa-1 (artifact sha256={sha256}, gas={gas})"
+            ),
+            Replay::NotReproduced(why) => write!(f, "NOT reproduced on vm-isa-1: {why}"),
+            Replay::Unknown(why) => write!(f, "vm replay UNKNOWN: {why}"),
+        }
+    }
+}
+
+/// `--confirm-vm` for one `milkybar attack` run: the profile, the protocol lowered on first use,
+/// and how many attacks failed to reproduce.
+pub struct ConfirmVm {
+    profile: Profile,
+    lowered: Option<Result<Lowered, String>>,
+    not_reproduced: usize,
+}
+
+impl ConfirmVm {
+    /// Takes `--confirm-vm`, `--profile P` and `--gas N` out of the `attack` flags; `None` without
+    /// `--confirm-vm`. Exits 1 on a usage error, as `milkybar attack` does.
+    pub fn from_flags(flags: &[String]) -> (Option<ConfirmVm>, Vec<String>) {
+        let usage = |m: &str| -> ! {
+            eprintln!(
+                "error: {m}\nusage: milkybar attack <file.mb> [--budget N] [--confirm-vm [--profile <default|researcher>] [--gas N]]"
+            );
+            process::exit(1);
+        };
+        let (mut confirm, mut name, mut gas, mut rest) = (false, None, None, Vec::new());
+        let mut it = flags.iter();
+        while let Some(flag) = it.next() {
+            let mut value = || {
+                it.next()
+                    .unwrap_or_else(|| usage(&format!("{flag} needs a value")))
+            };
+            match flag.as_str() {
+                "--confirm-vm" => confirm = true,
+                "--profile" => name = Some(value().clone()),
+                "--gas" => {
+                    let raw = value();
+                    gas = Some(raw.parse::<u64>().unwrap_or_else(|_| {
+                        usage(&format!("--gas needs a non-negative integer, got `{raw}`"))
+                    }));
+                }
+                _ => rest.push(flag.clone()),
+            }
+        }
+        if !confirm {
+            if name.is_some() || gas.is_some() {
+                usage("--profile and --gas need --confirm-vm");
+            }
+            return (None, rest);
+        }
+        let profile = match (name.as_deref().unwrap_or("default"), gas) {
+            ("default", None) => Profile::default_profile(),
+            ("researcher", Some(gas)) => Profile::researcher(gas),
+            ("researcher", None) => usage("`--profile researcher` needs --gas N"),
+            ("default", Some(_)) => usage("`--profile default` takes no --gas"),
+            (other, _) => usage(&format!("unknown profile '{other}'")),
+        };
+        if let Err(e) = profile.validate() {
+            usage(&format!("invalid profile: {e}"));
+        }
+        let vm = ConfirmVm {
+            profile,
+            lowered: None,
+            not_reproduced: 0,
+        };
+        (Some(vm), rest)
+    }
+
+    /// Replay one attack of `proto` (whose text is `source`) on the VM.
+    pub fn confirm(&mut self, proto: &Protocol, source: &str, trace: &AttackTrace) -> Replay {
+        let profile = &self.profile;
+        let replay = match self
+            .lowered
+            .get_or_insert_with(|| Lowered::new(proto, source, profile))
+        {
+            Ok(lowered) => lowered.replay(profile, trace),
+            Err(e) => Replay::Unknown(e.clone()),
+        };
+        self.not_reproduced += matches!(replay, Replay::NotReproduced(_)) as usize;
+        replay
+    }
+
+    /// Exit with [`NOT_REPRODUCED`] if any attack failed to reproduce.
+    pub fn exit_if_not_reproduced(&self) {
+        if self.not_reproduced > 0 {
+            eprintln!(
+                "error: {} attack(s) NOT reproduced on vm-isa-1: the model and the implementation disagree",
+                self.not_reproduced
+            );
+            process::exit(NOT_REPRODUCED);
+        }
+    }
+}
+
+/// A protocol's text, generated program and lowered roles, and an interpreter to decode state
+/// points.
+pub struct Lowered {
+    source: String,
+    g: Generated,
+    artifacts: Artifacts,
+    interp: RefCell<Interp>,
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn show(ty: Ty, bytes: Option<&[u8]>) -> String {
+    bytes.map_or("nothing sent".into(), |b| {
+        format!("{}({})", ty.name(), hex(b))
+    })
+}
+
+impl Lowered {
+    pub fn new(proto: &Protocol, source: &str, profile: &Profile) -> Result<Lowered, String> {
+        let g =
+            milkybar_proto::generate(proto).map_err(|d| format!("generation: {}", d.message))?;
+        Lowered::from_generated(source, g, profile)
+    }
+
+    /// Lower an already generated program (a test may alter it first).
+    pub fn from_generated(
+        source: &str,
+        g: Generated,
+        profile: &Profile,
+    ) -> Result<Lowered, String> {
+        let artifacts = milkybar_proto::artifact::lower(&g, profile)
+            .map_err(|e| format!("lowering failed: {e}"))?;
+        let options = InterpOptions {
+            fuel: u64::MAX / 2,
+            mem_bytes: 1 << 32,
+            call_depth: 64,
+        };
+        let interp = RefCell::new(Interp::new(&g, options)?);
+        Ok(Lowered {
+            source: source.to_string(),
+            g,
+            artifacts,
+            interp,
+        })
+    }
+
+    /// Replay `trace` through a [`ScriptedNetwork`] and [`TraceDraws`], then check its claim.
+    pub fn replay(&self, profile: &Profile, trace: &AttackTrace) -> Replay {
+        let run = || {
+            let mut host = Host::new(&self.g, &self.artifacts, profile.clone());
+            host.sessions = trace.sessions;
+            let mut net = ScriptedNetwork::new(&self.g, trace).map_err(Replay::Unknown)?;
+            let run = host
+                .run(&mut TraceDraws::new(trace), &mut net)
+                .map_err(|u| Replay::Unknown(u.to_string()))?;
+            if let Some(d) = net.finish().first() {
+                return Err(Replay::NotReproduced(self.divergence(&host, &run, d)));
+            }
+            let role = self.check(&host, &run, &trace.claim)?;
+            let set = self.artifacts.roles[role].as_ref().ok_or_else(|| {
+                Replay::Unknown(format!("role {} has no artifact", self.g.roles[role].name))
+            })?;
+            Ok(Replay::Confirmed {
+                sha256: hex(&set.artifact.artifact_hash()),
+                gas: run.gas(),
+            })
+        };
+        run().unwrap_or_else(|r| r)
+    }
+
+    /// The first divergence, as role, step, variable, expected and got.
+    fn divergence(&self, host: &Host, run: &Run, d: &Divergence) -> String {
+        let m = &self.g.messages[d.message];
+        let Channel::Wire { step, .. } = &m.channel else {
+            unreachable!("the network only sees wire messages")
+        };
+        let mut s = format!(
+            "role {}, step {step}, variable {}, session {}: expected {}, got {}",
+            m.from,
+            m.var,
+            d.session,
+            show(m.ty, d.expected.as_deref()),
+            show(m.ty, d.got.as_deref())
+        );
+        let sender = self.g.roles.iter().position(|r| r.name == m.from);
+        let abort = sender.and_then(|r| run.sessions.get(d.session)?.aborted[r].as_ref());
+        if d.got.is_none()
+            && let Some(abort) = abort
+        {
+            s += &format!(" ({} {})", m.from, self.abort(host, abort));
+        }
+        s
+    }
+
+    /// Why a role stopped, naming the step and protocol line of a rejection.
+    fn abort(&self, host: &Host, abort: &Abort) -> String {
+        match abort {
+            Abort::Rejected(site) => {
+                let entry = host.entry_of(site).and_then(|sym| {
+                    self.g
+                        .roles
+                        .iter()
+                        .flat_map(|r| &r.entries)
+                        .find(|e| e.symbol == sym)
+                });
+                let at = match entry.map(|e| &e.kind) {
+                    Some(EntryKind::Step { step, .. }) => format!("step {step}"),
+                    Some(EntryKind::Verify) => "verify".into(),
+                    _ => "setup".into(),
+                };
+                let line = site.span.line_col(&self.source).0;
+                format!("rejected in {at} at line {line}")
+            }
+            Abort::Blocked(m) => format!("blocked on {}", self.g.messages[*m].var),
+        }
+    }
+
+    fn role(&self, name: &str) -> Result<usize, Replay> {
+        self.g
+            .roles
+            .iter()
+            .position(|r| r.name == name)
+            .ok_or_else(|| Replay::Unknown(format!("no role {name}")))
+    }
+
+    fn session<'r>(&self, run: &'r Run, s: usize) -> Result<&'r Session, Replay> {
+        run.sessions
+            .get(s)
+            .ok_or_else(|| Replay::Unknown(format!("the run has no session {s}")))
+    }
+
+    /// `role.var`'s wire encoding in a session's final state: `None` if the role never ran or has
+    /// no such variable.
+    fn value(&self, s: &Session, role: usize, var: &str) -> Result<Option<Vec<u8>>, Replay> {
+        let r = &self.g.roles[role];
+        let (Some(v), Some(state)) = (r.state.iter().find(|v| v.name == var), &s.states[role])
+        else {
+            return Ok(None);
+        };
+        let raw = &state[v.offset..v.offset + v.ty.state_len()];
+        match v.ty {
+            Ty::Point => self
+                .interp
+                .borrow_mut()
+                .call("mbp_point_wire", &[raw])
+                .map(Some)
+                .map_err(|e| Replay::Unknown(format!("decoding {}.{var}: {e:?}", r.name))),
+            _ => Ok(Some(raw.to_vec())),
+        }
+    }
+
+    /// The first of `values` that `role` does not hold in `s`, as `variable X: expected .., got ..`.
+    fn mismatch(
+        &self,
+        s: &Session,
+        role: usize,
+        values: &[(String, Value)],
+    ) -> Result<Option<String>, Replay> {
+        let show = |b: Option<&[u8]>| b.map_or("unbound".into(), hex);
+        for (name, value) in values {
+            let (want, got) = (wire_bytes(value), self.value(s, role, name)?);
+            if got != want {
+                return Ok(Some(format!(
+                    "variable {name}: expected {}, got {}",
+                    show(want.as_deref()),
+                    show(got.as_deref())
+                )));
+            }
+        }
+        Ok(None)
+    }
+
+    /// `role` accepted in `s`, or why not.
+    fn accepts(&self, host: &Host, run: &Run, role: usize, s: usize) -> Result<(), Replay> {
+        let session = self.session(run, s)?;
+        if session.accepted[role] {
+            return Ok(());
+        }
+        let name = &self.g.roles[role].name;
+        let why = session.aborted[role]
+            .as_ref()
+            .map_or("its verify entry did not run".into(), |a| {
+                self.abort(host, a)
+            });
+        Err(Replay::NotReproduced(format!(
+            "role {name}, step verify, session {s}: expected acceptance, got {why}"
+        )))
+    }
+
+    /// Check the claim on the VM run; the role whose artifact it rests on.
+    fn check(&self, host: &Host, run: &Run, claim: &AttackClaim) -> Result<usize, Replay> {
+        match claim {
+            AttackClaim::SecrecyDerived {
+                owner,
+                var,
+                session,
+                value,
+            } => {
+                let r = self.role(owner)?;
+                let (s, at) = match session {
+                    Some(s) => (self.session(run, *s)?, format!("session {s}")),
+                    None => (&run.setup, "setup".into()),
+                };
+                if let Some(m) = self.mismatch(s, r, &[(var.clone(), value.clone())])? {
+                    return Err(Replay::NotReproduced(format!(
+                        "role {owner}, {at} state, {m} (the attacker's derivation)"
+                    )));
+                }
+                Ok(r)
+            }
+            AttackClaim::AgreementViolated {
+                verifier,
+                peer,
+                session,
+                injective,
+                values,
+            } => {
+                let (v, p) = (self.role(verifier)?, self.role(peer)?);
+                self.accepts(host, run, v, *session)?;
+                if let Some(m) = self.mismatch(self.session(run, *session)?, v, values)? {
+                    return Err(Replay::NotReproduced(format!(
+                        "role {verifier}, session {session} state, {m}"
+                    )));
+                }
+                // As the engine counts: sessions where the role holds the values (and, for the
+                // verifier, accepted).
+                let matching = |r: usize| -> Result<Vec<usize>, Replay> {
+                    let mut out = Vec::new();
+                    for (i, s) in run.sessions.iter().enumerate() {
+                        if (r == p || s.accepted[r]) && self.mismatch(s, r, values)?.is_none() {
+                            out.push(i);
+                        }
+                    }
+                    Ok(out)
+                };
+                let (peers, verifiers) = (matching(p)?, matching(v)?);
+                let violated = match injective {
+                    true => peers.len() < verifiers.len(),
+                    false => peers.is_empty(),
+                };
+                if !violated {
+                    return Err(Replay::NotReproduced(format!(
+                        "role {peer}, session {}: holds the values {verifier} accepted",
+                        peers[0]
+                    )));
+                }
+                Ok(v)
+            }
+            AttackClaim::SoundnessForged { verifier, session } => {
+                let v = self.role(verifier)?;
+                self.accepts(host, run, v, *session)?;
+                Ok(v)
+            }
+            AttackClaim::NoExtractor { .. } => Err(Replay::Unknown(
+                "a no-extractor claim rewinds a programmed hash oracle, which the VM does not run"
+                    .into(),
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "confirm_vm_tests.rs"]
+mod tests;
