@@ -6,6 +6,7 @@ members = [
     "crates/milkybar-cli",
     "crates/milkybar-vm",
     "crates/milkybar-lower",
+    "crates/milkybar-proto",
     "crates/milkybar-keccak-acceptance",
     "crates/milkybar-cert",
     "crates/milkybar-record",

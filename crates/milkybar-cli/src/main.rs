@@ -2,6 +2,7 @@ use std::env;
 use std::fs;
 use std::process;
 
+mod compile;
 mod ct;
 mod exec;
 mod json;
@@ -18,6 +19,9 @@ fn main() {
     }
 
     let cmd = args[1].as_str();
+    if cmd == "compile" {
+        return compile::compile_main(&args);
+    }
     if cmd == "lower" {
         lower::lower_main(&args);
         return;

@@ -1,0 +1,694 @@
+//! Planning and emission in one pass over the macro-expanded protocol, in the runtime's
+//! evaluation order (`milkybar_core::runtime::run`): role-level resolution, then steps, then
+//! `verify` blocks. Anything outside the supported slice is rejected with its span.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt::Write;
+
+use milkybar_core::ast::*;
+use milkybar_core::span::{Diagnostic, Span};
+use milkybar_lang::value::Value;
+
+use crate::*;
+
+type Res<T> = Result<T, Diagnostic>;
+
+fn reject<T>(msg: impl Into<String>, span: Span) -> Res<T> {
+    Err(Diagnostic::error(msg, span))
+}
+
+/// The implementation-language name of a protocol variable; `$fn_N` macro temporaries get their
+/// own prefix so they cannot collide with a source name.
+pub(crate) fn field(name: &str) -> String {
+    match name.strip_prefix('$') {
+        Some(rest) => format!("h_{rest}"),
+        None => format!("v_{name}"),
+    }
+}
+
+pub(crate) enum Op {
+    Code(String),
+    Assert(String, Span, AssertKind),
+    Recv(usize),
+    Send(usize),
+}
+
+pub(crate) struct Build {
+    pub(crate) entry: Entry,
+    pub(crate) ops: Vec<Op>,
+    /// Holds code or sends, so a later receive starts a new entry.
+    sealed: bool,
+    /// Call order: (phase, step, position, is a receive, creation).
+    pub(crate) key: (usize, usize, usize, bool, usize),
+}
+
+pub(crate) struct RoleGen {
+    pub(crate) name: String,
+    pub(crate) fields: Vec<(String, Ty)>,
+    pub(crate) entries: Vec<Build>,
+    /// Role-level variable -> the setup entry that bound or imported it.
+    bound_in: HashMap<String, usize>,
+}
+
+impl RoleGen {
+    fn ty(&self, name: &str) -> Option<Ty> {
+        self.fields.iter().find(|(n, _)| n == name).map(|f| f.1)
+    }
+}
+
+/// Where `random(...)` may appear: the binding of `var` in a role entry.
+struct Site<'a> {
+    entry: usize,
+    var: &'a str,
+    step: Option<&'a str>,
+}
+
+enum Scope<'a> {
+    Role(usize, Option<Site<'a>>),
+    Global,
+}
+
+pub(crate) struct Gen<'p> {
+    proto: &'p Protocol,
+    pub(crate) roles: Vec<RoleGen>,
+    generators: HashMap<String, String>,
+    pub(crate) messages: Vec<Message>,
+    pub(crate) message_spans: Vec<Span>,
+    pub(crate) draws: Vec<Draw>,
+    /// Roles a global `verify` block reads.
+    pub(crate) referenced: BTreeSet<usize>,
+    wire: usize,
+    created: usize,
+}
+
+/// Generate the implementation-language source for every role of a macro-expanded protocol.
+pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
+    let (generators, consts) = generator_points(&proto.groups)?;
+    let mut g = Gen {
+        proto,
+        roles: Vec::new(),
+        generators,
+        messages: Vec::new(),
+        message_spans: Vec::new(),
+        draws: Vec::new(),
+        referenced: BTreeSet::new(),
+        wire: 0,
+        created: 0,
+    };
+    for r in &proto.roles {
+        if g.role_index(&r.name).is_ok() {
+            return reject(format!("duplicate role `{}`", r.name.name), r.name.span);
+        }
+        g.roles.push(RoleGen {
+            name: r.name.name.clone(),
+            fields: Vec::new(),
+            entries: Vec::new(),
+            bound_in: HashMap::new(),
+        });
+    }
+    g.setup()?;
+    for (i, step) in proto.steps.iter().enumerate() {
+        g.step(i, step)?;
+    }
+    let global = g.verify()?;
+    g.emit(consts, global)
+}
+
+/// Each declared generator as code: the first is the basepoint `B`, every further one a constant
+/// computed once by the reference interpreter from `mb_generator` (the runtime's construction).
+fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, String)> {
+    let mut names = HashMap::new();
+    let mut src = String::new();
+    for (i, g) in groups.iter().enumerate() {
+        if g.curve.name != "Ristretto255" {
+            return reject(
+                format!("unsupported group `{}`; only Ristretto255", g.curve.name),
+                g.curve.span,
+            );
+        }
+        let code = if i == 0 {
+            "B".to_string()
+        } else {
+            format!("MBP_GEN_{i}")
+        };
+        if names.insert(g.generator.name.clone(), code).is_some() {
+            return reject(
+                format!("duplicate generator `{}`", g.generator.name),
+                g.generator.span,
+            );
+        }
+        if i > 0 {
+            let _ = writeln!(
+                src,
+                "fn mbp_gen_{i}() -> EPoint {{ return mb_generator({i}u64, b\"Ristretto255\", {}); }}",
+                bytes_literal(&g.generator.name)
+            );
+        }
+    }
+    if src.is_empty() {
+        return Ok((names, String::new()));
+    }
+    let program = milkybar_lang::compile(&format!("{}{src}", prelude())).map_err(|d| {
+        Diagnostic::error(
+            format!("generator prelude: {}", d[0].message),
+            groups[0].span,
+        )
+    })?;
+    let opts = milkybar_lang::InterpOptions {
+        fuel: u64::MAX / 2,
+        ..Default::default()
+    };
+    let mut consts = String::new();
+    for (i, g) in groups.iter().enumerate().skip(1) {
+        let point = milkybar_lang::call_function(&program, &format!("mbp_gen_{i}"), vec![], &opts);
+        let Ok(Value::Struct(coords)) = point else {
+            return reject("could not evaluate this generator", g.span);
+        };
+        let c: Vec<String> = coords
+            .iter()
+            .map(|v| match v {
+                Value::Int(x) => format!("{}u256", x.to_hex()),
+                _ => String::new(),
+            })
+            .collect();
+        let _ = writeln!(
+            consts,
+            "// `group {} = Ristretto255`: mb_generator({i}, \"Ristretto255\", \"{}\").\nconst MBP_GEN_{i}: EPoint = EPoint {{ x: {}, y: {}, z: {}, t: {} }};",
+            g.generator.name, g.generator.name, c[0], c[1], c[2], c[3]
+        );
+    }
+    Ok((names, consts))
+}
+
+fn bytes_literal(s: &str) -> String {
+    let mut out = String::from("b\"");
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_./: ".contains(&b) {
+            out.push(b as char);
+        } else {
+            let _ = write!(out, "\\x{b:02x}");
+        }
+    }
+    out + "\""
+}
+
+fn has_random(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Call { callee, args } => callee.name == "random" || args.iter().any(has_random),
+        ExprKind::Unary { expr, .. } => has_random(expr),
+        ExprKind::Binary { left, right, .. } => has_random(left) || has_random(right),
+        _ => false,
+    }
+}
+
+impl<'p> Gen<'p> {
+    pub(crate) fn proto_name(&self) -> &str {
+        &self.proto.name.name
+    }
+
+    pub(crate) fn role_span(&self, r: usize) -> Span {
+        self.proto.roles[r].name.span
+    }
+
+    fn role_index(&self, id: &Ident) -> Res<usize> {
+        match self.roles.iter().position(|r| r.name == id.name) {
+            Some(i) => Ok(i),
+            None => reject(format!("unknown role `{}`", id.name), id.span),
+        }
+    }
+
+    fn open(&mut self, role: usize, kind: EntryKind, key: (usize, usize, usize, bool)) -> usize {
+        let r = &mut self.roles[role];
+        let symbol = match &kind {
+            EntryKind::Setup(0) => format!("{}_setup", r.name),
+            EntryKind::Setup(n) => format!("{}_setup_{n}", r.name),
+            EntryKind::Step { step, index } => format!("{}_step_{step}_{index}", r.name),
+            EntryKind::Verify => format!("{}_verify", r.name),
+        };
+        let takes_state = !r.entries.is_empty();
+        r.entries.push(Build {
+            entry: Entry {
+                symbol,
+                kind,
+                takes_state,
+                inbox: Vec::new(),
+                inbox_len: 0,
+                outbox: Vec::new(),
+                outbox_len: 0,
+                draws: Vec::new(),
+            },
+            ops: Vec::new(),
+            sealed: false,
+            key: (key.0, key.1, key.2, key.3, self.created),
+        });
+        self.created += 1;
+        r.entries.len() - 1
+    }
+
+    fn push(&mut self, role: usize, entry: usize, op: Op) {
+        let b = &mut self.roles[role].entries[entry];
+        let ty = |m: usize| self.messages[m].ty.wire_len();
+        match op {
+            Op::Recv(m) => {
+                b.entry.inbox.push(Slot {
+                    message: m,
+                    offset: b.entry.inbox_len,
+                });
+                b.entry.inbox_len += ty(m);
+            }
+            Op::Send(m) => {
+                b.entry.outbox.push(Slot {
+                    message: m,
+                    offset: b.entry.outbox_len,
+                });
+                b.entry.outbox_len += ty(m);
+                b.sealed = true;
+            }
+            _ => b.sealed = true,
+        }
+        b.ops.push(op);
+    }
+
+    fn bind_field(&mut self, role: usize, name: &str, ty: Ty, span: Span) -> Res<()> {
+        let r = &mut self.roles[role];
+        match r.ty(name) {
+            Some(t) if t != ty => reject(
+                format!(
+                    "`{name}` is rebound as {} but was {}; a role variable keeps one type",
+                    ty.name(),
+                    t.name()
+                ),
+                span,
+            ),
+            Some(_) => Ok(()),
+            None => {
+                r.fields.push((name.to_string(), ty));
+                Ok(())
+            }
+        }
+    }
+
+    fn message(&mut self, msg: Message, span: Span) -> usize {
+        self.messages.push(msg);
+        self.message_spans.push(span);
+        self.messages.len() - 1
+    }
+
+    /// Role-level items in the runtime's fixed-point order (`init_roles`): each pass runs every
+    /// role's pending items until one is blocked on a value not yet bound. The items one role runs
+    /// in one pass form one setup entry.
+    fn setup(&mut self) -> Res<()> {
+        let mut pending: Vec<(usize, &RoleItem)> = (self.proto.roles.iter().enumerate())
+            .flat_map(|(i, r)| r.items.iter().map(move |item| (i, item)))
+            .collect();
+        let mut pass = 0;
+        while !pending.is_empty() {
+            let before = pending.len();
+            let mut next = Vec::new();
+            let mut blocked = vec![false; self.roles.len()];
+            let mut seg: Vec<Option<usize>> = vec![None; self.roles.len()];
+            for (r, item) in pending {
+                if blocked[r] || !self.ready(r, item) {
+                    if let RoleItem::Binding(b) = item
+                        && !blocked[r]
+                        && has_random(&b.value)
+                    {
+                        return reject(
+                            "a role-level `random` that waits for another role's value is not supported (the runtime draws before it blocks)",
+                            b.span,
+                        );
+                    }
+                    blocked[r] = true;
+                    next.push((r, item));
+                    continue;
+                }
+                let n = self.roles[r].entries.len();
+                let e = match seg[r] {
+                    Some(e) => e,
+                    None => *seg[r].insert(self.open(r, EntryKind::Setup(n), (0, pass, 0, false))),
+                };
+                let (name, span) = match item {
+                    RoleItem::Knows(k) => (&k.var.name, k.span),
+                    RoleItem::Binding(b) => (&b.name.name, b.span),
+                };
+                if self.roles[r].ty(name).is_some() {
+                    return reject(format!("`{name}` is bound twice at role level"), span);
+                }
+                match item {
+                    RoleItem::Knows(k) => self.import(r, e, k)?,
+                    RoleItem::Binding(b) => self.bind(r, e, b, None)?,
+                }
+                self.roles[r].bound_in.insert(name.clone(), e);
+            }
+            if next.len() == before {
+                let span = match next[0].1 {
+                    RoleItem::Knows(k) => k.span,
+                    RoleItem::Binding(b) => b.span,
+                };
+                return reject("circular or unresolved role-level dependency", span);
+            }
+            pending = next;
+            pass += 1;
+        }
+        Ok(())
+    }
+
+    fn ready(&self, r: usize, item: &RoleItem) -> bool {
+        match item {
+            RoleItem::Knows(k) => self
+                .roles
+                .iter()
+                .find(|o| o.name == k.owner.name)
+                .is_some_and(|o| o.ty(&k.var.name).is_some()),
+            RoleItem::Binding(b) => self.bound(r, &b.value),
+        }
+    }
+
+    /// Every plain name in `e` is bound in role `r` or is a generator (the runtime's `Unbound`).
+    fn bound(&self, r: usize, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Ident(n) => self.roles[r].ty(n).is_some() || self.generators.contains_key(n),
+            ExprKind::Unary { expr, .. } => self.bound(r, expr),
+            ExprKind::Binary { left, right, .. } => self.bound(r, left) && self.bound(r, right),
+            ExprKind::Call { callee, args } => {
+                callee.name == "random" || args.iter().all(|a| self.bound(r, a))
+            }
+            _ => true,
+        }
+    }
+
+    fn import(&mut self, r: usize, e: usize, k: &KnowsStmt) -> Res<()> {
+        let owner = self.role_index(&k.owner)?;
+        if owner == r {
+            return reject("a role cannot import its own variable", k.span);
+        }
+        let ty = self.roles[owner].ty(&k.var.name).expect("ready");
+        let m = self.message(
+            Message {
+                from: k.owner.name.clone(),
+                to: self.roles[r].name.clone(),
+                var: k.var.name.clone(),
+                ty,
+                channel: Channel::Known,
+            },
+            k.span,
+        );
+        // The owner exports the value at the end of the setup entry that bound it.
+        let source = self.roles[owner].bound_in[&k.var.name];
+        self.push(owner, source, Op::Send(m));
+        self.push(r, e, Op::Recv(m));
+        self.bind_field(r, &k.var.name, ty, k.span)
+    }
+
+    fn bind(&mut self, r: usize, e: usize, b: &BindingStmt, step: Option<&str>) -> Res<()> {
+        let site = Site {
+            entry: e,
+            var: &b.name.name,
+            step,
+        };
+        let (code, ty) = self.expr(&Scope::Role(r, Some(site)), &b.value)?;
+        if let Some(t) = &b.ty
+            && t.name != ty.name()
+        {
+            return reject(
+                format!("`{}` declared {} but is {}", b.name.name, t.name, ty.name()),
+                b.span,
+            );
+        }
+        self.bind_field(r, &b.name.name, ty, b.span)?;
+        self.push(
+            r,
+            e,
+            Op::Code(format!("st.{} = {code};", field(&b.name.name))),
+        );
+        Ok(())
+    }
+
+    fn assertion(&mut self, scope: &Scope, a: &AssertStmt) -> Res<String> {
+        let (code, ty) = self.expr(scope, &a.expr)?;
+        if ty != Ty::Bool {
+            return reject(format!("assert expects Bool, found {}", ty.name()), a.span);
+        }
+        Ok(code)
+    }
+
+    /// A role's activity in one step, in item order, split so each entry receives before it
+    /// computes or sends: `recv* (code | send)*`.
+    fn step(&mut self, index: usize, step: &StepDecl) -> Res<()> {
+        let mut open: Vec<Option<usize>> = vec![None; self.roles.len()];
+        let mut counts = vec![0; self.roles.len()];
+        let name = &step.name.name;
+        for (pos, item) in step.items.iter().enumerate() {
+            let mut entry = |g: &mut Self, r: usize, recv: bool| match open[r] {
+                Some(e) if !(recv && g.roles[r].entries[e].sealed) => e,
+                _ => {
+                    let kind = EntryKind::Step {
+                        step: name.clone(),
+                        index: counts[r],
+                    };
+                    counts[r] += 1;
+                    *open[r].insert(g.open(r, kind, (1, index, pos, recv)))
+                }
+            };
+            match item {
+                StepItem::RoleBlock(rb) => {
+                    let r = self.role_index(&rb.role)?;
+                    let e = entry(self, r, false);
+                    for stmt in &rb.stmts {
+                        match stmt {
+                            LocalStmt::Binding(b) => self.bind(r, e, b, Some(name))?,
+                            LocalStmt::Assert(a) => {
+                                let code = self.assertion(&Scope::Role(r, None), a)?;
+                                self.push(r, e, Op::Assert(code, a.span, AssertKind::Protocol));
+                            }
+                        }
+                    }
+                }
+                StepItem::Send(sd) => {
+                    let (from, to) = (self.role_index(&sd.from)?, self.role_index(&sd.to)?);
+                    if from == to {
+                        return reject("a role cannot send to itself", sd.span);
+                    }
+                    for var in &sd.vars {
+                        let Some(ty) = self.roles[from].ty(&var.name) else {
+                            return reject(
+                                format!(
+                                    "`{}` is not bound in `{}` at send time",
+                                    var.name, sd.from.name
+                                ),
+                                var.span,
+                            );
+                        };
+                        let m = self.message(
+                            Message {
+                                from: sd.from.name.clone(),
+                                to: sd.to.name.clone(),
+                                var: var.name.clone(),
+                                ty,
+                                channel: Channel::Wire {
+                                    step: name.clone(),
+                                    reveal: sd.is_reveal,
+                                    wire: self.wire,
+                                },
+                            },
+                            sd.span,
+                        );
+                        self.wire += 1;
+                        let e = entry(self, from, false);
+                        self.push(from, e, Op::Send(m));
+                        let e = entry(self, to, true);
+                        let b = &mut self.roles[to].entries[e];
+                        b.key = b.key.max((1, index, pos, true, b.key.4));
+                        self.push(to, e, Op::Recv(m));
+                        self.bind_field(to, &var.name, ty, var.span)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Role `verify` blocks become one entry per role; global blocks are returned as asserts
+    /// over the roles they read (see `referenced`).
+    fn verify(&mut self) -> Res<Option<Vec<(String, Span)>>> {
+        let mut global: Option<Vec<(String, Span)>> = None;
+        let mut entries: Vec<Option<usize>> = vec![None; self.roles.len()];
+        for v in &self.proto.verifies {
+            let Some(role) = &v.role else {
+                for a in &v.asserts {
+                    let code = self.assertion(&Scope::Global, a)?;
+                    global.get_or_insert_default().push((code, a.span));
+                }
+                continue;
+            };
+            let r = self.role_index(role)?;
+            let e = match entries[r] {
+                Some(e) => e,
+                None => *entries[r].insert(self.open(r, EntryKind::Verify, (2, 0, 0, false))),
+            };
+            for a in &v.asserts {
+                let code = self.assertion(&Scope::Role(r, None), a)?;
+                self.push(r, e, Op::Assert(code, a.span, AssertKind::Protocol));
+            }
+        }
+        Ok(global)
+    }
+
+    fn expr(&mut self, scope: &Scope, e: &Expr) -> Res<(String, Ty)> {
+        Ok(match &e.kind {
+            ExprKind::Ident(n) => {
+                let local = match scope {
+                    Scope::Role(r, _) => self.roles[*r].ty(n),
+                    Scope::Global => None,
+                };
+                match (local, self.generators.get(n)) {
+                    (Some(ty), _) => (format!("st.{}", field(n)), ty),
+                    (None, Some(g)) => (g.clone(), Ty::Point),
+                    _ => return reject(format!("`{n}` is not bound here"), e.span),
+                }
+            }
+            ExprKind::Qualified { role, var } => {
+                if !matches!(scope, Scope::Global) {
+                    return reject(
+                        "a qualified name `Role.var` is only supported in a global `verify` block",
+                        e.span,
+                    );
+                }
+                let r = self.role_index(role)?;
+                self.referenced.insert(r);
+                let Some(ty) = self.roles[r].ty(&var.name) else {
+                    return reject(
+                        format!("`{}` is never bound in `{}`", var.name, role.name),
+                        e.span,
+                    );
+                };
+                (format!("st_{}.{}", role.name, field(&var.name)), ty)
+            }
+            ExprKind::Int(n) => (format!("{n}u256"), Ty::Scalar),
+            ExprKind::Bool(b) => (b.to_string(), Ty::Bool),
+            ExprKind::String(_) => {
+                return reject(
+                    "a string is only supported as the tag of `hash`/`hash_scalar`",
+                    e.span,
+                );
+            }
+            ExprKind::Unary { expr, .. } => match self.expr(scope, expr)? {
+                (c, Ty::Scalar) => (format!("submod(0u256, {c}, L)"), Ty::Scalar),
+                (c, Ty::Point) => (format!("eneg({c})"), Ty::Point),
+                (_, t) => return reject(format!("cannot negate {}", t.name()), e.span),
+            },
+            ExprKind::Binary { op, left, right } => {
+                let (l, lt) = self.expr(scope, left)?;
+                let (r, rt) = self.expr(scope, right)?;
+                use {BinaryOp::*, Ty::*};
+                match (op, lt, rt) {
+                    (Add, Scalar, Scalar) => (format!("addmod({l}, {r}, L)"), Scalar),
+                    (Sub, Scalar, Scalar) => (format!("submod({l}, {r}, L)"), Scalar),
+                    (Mul, Scalar, Scalar) => (format!("mulmod({l}, {r}, L)"), Scalar),
+                    (Add, Point, Point) => (format!("eadd({l}, {r})"), Point),
+                    (Sub, Point, Point) => (format!("eadd({l}, eneg({r}))"), Point),
+                    (Mul, Scalar, Point) => (format!("emul({l}, {r})"), Point),
+                    (Mul, Point, Scalar) => (format!("emul({r}, {l})"), Point),
+                    (Eq, Point, Point) => (format!("rist_eq({l}, {r})"), Bool),
+                    (Neq, Point, Point) => (format!("!rist_eq({l}, {r})"), Bool),
+                    (Eq, a, b) if a == b => (format!("({l} == {r})"), Bool),
+                    (Neq, a, b) if a == b => (format!("({l} != {r})"), Bool),
+                    _ => {
+                        return reject(
+                            format!("cannot apply {op:?} to {} and {}", lt.name(), rt.name()),
+                            e.span,
+                        );
+                    }
+                }
+            }
+            ExprKind::Call { callee, args } => self.call(scope, callee, args, e.span)?,
+        })
+    }
+
+    fn call(
+        &mut self,
+        scope: &Scope,
+        callee: &Ident,
+        args: &[Expr],
+        span: Span,
+    ) -> Res<(String, Ty)> {
+        match (callee.name.as_str(), args) {
+            (
+                "random",
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ],
+            ) => {
+                let ty = match t.as_str() {
+                    "Scalar" => Ty::Scalar,
+                    "Bytes" => Ty::Bytes,
+                    _ => return reject("random expects `Scalar` or `Bytes`", span),
+                };
+                let Scope::Role(r, Some(site)) = scope else {
+                    return reject("`random` is only supported in a binding", span);
+                };
+                self.draws.push(Draw {
+                    role: self.roles[*r].name.clone(),
+                    var: site.var.to_string(),
+                    step: site.step.map(str::to_string),
+                    ty,
+                });
+                let draws = &mut self.roles[*r].entries[site.entry].entry.draws;
+                draws.push(self.draws.len() - 1);
+                let k = draws.len() - 1;
+                Ok(match ty {
+                    Ty::Scalar => (format!("mb_scalar_from_wide(rnd_{k})"), ty),
+                    _ => (format!("mbp_first32(rnd_{k})"), ty),
+                })
+            }
+            ("inv", [a]) => match self.expr(scope, a)? {
+                (c, Ty::Scalar) => Ok((format!("mbp_inv({c})"), Ty::Scalar)),
+                (_, t) => reject(format!("inv expects Scalar, found {}", t.name()), span),
+            },
+            (
+                "hash" | "hash_scalar",
+                [
+                    Expr {
+                        kind: ExprKind::String(tag),
+                        ..
+                    },
+                    rest @ ..,
+                ],
+            ) => {
+                let mut items = Vec::new();
+                for a in rest {
+                    items.push(match self.expr(scope, a)? {
+                        (c, Ty::Scalar) => format!("mb_item_scalar({c})"),
+                        (c, Ty::Point) => format!("mb_item_point({c})"),
+                        (c, Ty::Bytes) => format!("mb_item_bytes(mb_bytes32({c}))"),
+                        (_, Ty::Bool) => {
+                            return reject(
+                                "a Bool hash item (type tag 4) is not implemented in mb_protocol.mb",
+                                a.span,
+                            );
+                        }
+                    });
+                }
+                let payload = if items.is_empty() {
+                    "b\"\"".to_string()
+                } else {
+                    items.join(" + ")
+                };
+                let tag = bytes_literal(tag);
+                Ok(if callee.name == "hash" {
+                    (format!("mb_hash_bytes({tag}, {payload})"), Ty::Bytes)
+                } else {
+                    (format!("mb_hash_scalar({tag}, {payload})"), Ty::Scalar)
+                })
+            }
+            ("hash" | "hash_scalar", _) => reject(
+                format!("{} needs a string literal tag first", callee.name),
+                span,
+            ),
+            (other, _) => reject(format!("unsupported call `{other}`"), span),
+        }
+    }
+}

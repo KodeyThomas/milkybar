@@ -1,0 +1,139 @@
+//! Constructs outside the generator's slice are rejected with a span, never approximated.
+
+fn rejects(body: &str, message: &str, at: &str) {
+    let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
+    let proto = milkybar_core::parser::parse_str(&src).expect("parses");
+    let d = milkybar_proto::generate(&proto).expect_err(body);
+    assert!(d.message.contains(message), "{body}: {}", d.message);
+    let spanned = &src[d.span.start..d.span.end];
+    assert!(
+        spanned.contains(at),
+        "{body}: span `{spanned}`, expected `{at}`"
+    );
+}
+
+#[test]
+fn bool_hash_item() {
+    rejects(
+        r#"role A { let b = true; let h = hash("t", b); }"#,
+        "Bool hash item",
+        "b",
+    );
+}
+
+#[test]
+fn string_value() {
+    rejects(
+        r#"role A { let s = "x"; }"#,
+        "only supported as the tag",
+        "\"x\"",
+    );
+}
+
+#[test]
+fn non_literal_hash_tag() {
+    rejects(
+        r#"role A { secret x = random(Scalar); let h = hash_scalar(x, x); }"#,
+        "string literal tag",
+        "hash_scalar(x, x)",
+    );
+}
+
+#[test]
+fn qualified_name_in_a_role() {
+    rejects(
+        "role A { secret x = random(Scalar); } role B { let y = A.x; }",
+        "only supported in a global `verify`",
+        "A.x",
+    );
+}
+
+#[test]
+fn random_outside_a_binding() {
+    rejects(
+        "role A { secret x = random(Scalar); } step s { A { assert random(Scalar) == x; } }",
+        "only supported in a binding",
+        "random(Scalar)",
+    );
+}
+
+#[test]
+fn role_level_random_that_blocks() {
+    rejects(
+        "role A { let y = random(Scalar) + x; knows B.x; } role B { secret x = random(Scalar); }",
+        "draws before it blocks",
+        "let y",
+    );
+}
+
+#[test]
+fn circular_role_dependency() {
+    rejects(
+        "role A { knows B.y; let x = 1; } role B { knows A.x; let y = 2; }",
+        "circular",
+        "knows B.y",
+    );
+}
+
+#[test]
+fn rebinding_with_another_type() {
+    rejects(
+        "role A { let v = 1; } step s { A { let v = G; } }",
+        "rebound as Point",
+        "let v = G",
+    );
+}
+
+#[test]
+fn role_level_duplicate() {
+    rejects(
+        "role A { secret x = random(Scalar); let x = 1; }",
+        "bound twice",
+        "let x = 1",
+    );
+}
+
+#[test]
+fn send_to_self() {
+    rejects(
+        "role A { secret x = random(Scalar); } step s { A -> A: x; }",
+        "send to itself",
+        "A -> A",
+    );
+}
+
+#[test]
+fn send_of_an_unbound_name() {
+    rejects(
+        "role A { } role B { } step s { A -> B: z; }",
+        "not bound in `A`",
+        "z",
+    );
+}
+
+#[test]
+fn acting_role_without_state() {
+    rejects(
+        "role A { } step s { A { assert G == G; } }",
+        "holds no state",
+        "A",
+    );
+}
+
+#[test]
+fn unsupported_group() {
+    let src = "protocol T { group G = Secp256k1; role A { } }";
+    let proto = milkybar_core::parser::parse_str(src).unwrap();
+    let d = milkybar_proto::generate(&proto).unwrap_err();
+    assert!(d.message.contains("only Ristretto255"));
+    assert_eq!(&src[d.span.start..d.span.end], "Secp256k1");
+}
+
+#[test]
+fn unbound_name_in_global_verify() {
+    rejects(
+        "role A { secret x = random(Scalar); } verify { assert x == x; }",
+        "`x` is not bound here",
+        "x",
+    );
+}

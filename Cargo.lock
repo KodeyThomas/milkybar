@@ -120,6 +120,7 @@ dependencies = [
  "milkybar-core",
  "milkybar-lang",
  "milkybar-lower",
+ "milkybar-proto",
  "milkybar-vm",
 ]
 
@@ -151,6 +152,14 @@ version = "0.1.0"
 dependencies = [
  "milkybar-lang",
  "milkybar-vm",
+]
+
+[[package]]
+name = "milkybar-proto"
+version = "0.1.0"
+dependencies = [
+ "milkybar-core",
+ "milkybar-lang",
 ]
 
 [[package]]
