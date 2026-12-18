@@ -1,0 +1,515 @@
+# milkybar-vm
+
+The `vm-isa-1` reference VM: a deterministic, gas-metered 256-bit stack machine
+with no precompiles, under gas schedule `mb-vm-gas-v1`. Artifacts are decoded
+and statically checked by `verify`, the only way to obtain an executable
+`VerifiedArtifact`. Any trap or limit exhaustion is `UNKNOWN`; `REVERT` is the
+only normal rejection. An `Observer` sees every step, branch, memory access,
+call and dynamic gas charge without changing the outcome. The crate has no
+dependencies.
+
+## Design: general cryptographic precompiles (`vm-isa-2`)
+
+Status: proposal for owner review (plan workstream WS11, decision D6). Nothing
+below is implemented; `vm-isa-1` and `mb-vm-gas-v1` are unchanged.
+
+The owner decided on 2026-12-18 that the VM gets precompiles for field and
+group operations, and that they must be general: parameterised by modulus and
+curve shape, never by scheme. There is no ECDSA, EdDSA, Schnorr, Ristretto or
+protocol-role instruction. Those stay in `lib/lang`, built from the primitives
+below, and `lib/lang` keeps its pure-bytecode paths for `vm-isa-1` targets.
+
+### 1. Measurements
+
+`scripts/profile-crypto-gas.sh` runs one honest session of
+`examples/schnorr.mb` and `examples/diffie_hellman.mb` (compiled roles, seeded
+draws) and every `test` block of the `lib/lang` suites (bundled as
+`scripts/check-lower-libs.sh` does) on `vm-isa-1` at `origin/main` 93a2c272.
+An observer charges the gas between consecutive `Step` events to the
+function that executed the earlier instruction and attributes it to the
+innermost classified `lib/lang` function on the call stack (`mulmod`,
+`mont_mul`, `fe_mul`, `smul`, the wide reductions: field mul; `addmod`,
+`submod`, `borrow_mask`, `fadd`, `fsub`, `fneg`: field add; `powmod`, `finv`,
+`fsqrt`, `rist_sqrt_ratio`: inv/pow/sqrt; `eadd`, `edbl`, `ppadd`, `ppdbl`:
+point ops; `emul`, `pmul`: scalar multiplication; encode, decode, equality and
+curve checks; SHA-2 and Keccak; anything else).
+
+Share of gas by the innermost classified function, so "scalar mult" is only
+the ladder's own glue and "field mul" includes the multiplications inside
+point operations:
+
+| Workload | Gas | Field mul/sqr | Field add/sub | Field inv/pow/sqrt | Point add/dbl | Scalar mult | Enc/dec/eq | Hash | Other |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Schnorr Prover | 79,746,913 | 91.9% | 3.6% | 0.2% | 1.0% | 1.1% | 0.0% | 0.0% | 2.1% |
+| Schnorr Verifier | 79,706,983 | 92.0% | 3.6% | 0.2% | 1.0% | 1.1% | 0.0% | 0.0% | 2.0% |
+| DiffieHellman Alice | 85,907,396 | 92.1% | 3.5% | 0.2% | 0.9% | 1.0% | 0.0% | 0.6% | 1.6% |
+| DiffieHellman Bob | 85,907,080 | 92.1% | 3.5% | 0.2% | 0.9% | 1.0% | 0.0% | 0.6% | 1.6% |
+| DiffieHellman global verify | 293,976 | 0.0% | 0.0% | 0.0% | 0.2% | 0.0% | 0.0% | 0.0% | 99.8% |
+| `ed25519.mb` tests | 587,959,879 | 91.6% | 6.5% | 0.2% | 0.9% | 0.7% | 0.1% | 0.0% | 0.0% |
+| `ristretto255.mb` tests | 42,601,922 | 96.9% | 1.8% | 1.1% | 0.0% | 0.0% | 0.2% | 0.0% | 0.1% |
+| Ed25519 signature bundle | 413,659,272 | 93.1% | 3.8% | 0.1% | 1.1% | 1.2% | 0.0% | 0.6% | 0.1% |
+| `secp256k1.mb` tests | 477,091,366 | 88.9% | 9.2% | 0.2% | 0.9% | 0.7% | 0.0% | 0.0% | 0.1% |
+| ECDSA bundle | 494,388,347 | 91.3% | 4.1% | 0.3% | 1.0% | 0.7% | 0.0% | 2.6% | 0.1% |
+| BIP-340 bundle | 508,684,620 | 92.4% | 4.3% | 0.2% | 1.0% | 0.8% | 0.0% | 1.2% | 0.1% |
+| ECDH bundle | 99,646,658 | 93.2% | 4.4% | 0.2% | 1.1% | 0.8% | 0.0% | 0.0% | 0.3% |
+| `sha256.mb` / `sha512.mb` / `keccak.mb` tests | 6.5M / 6.3M / 7.2M | | | | | | | 99.1% / 98.9% / 97.7% | |
+
+The same runs by the outermost classified function, which is what a
+precompile at that level would replace: scalar multiplication is 82.6% of the
+Schnorr Prover and Verifier and 76.7% of each Diffie-Hellman role; point
+encoding and decoding (Ristretto, dominated by one square-root
+exponentiation each) are 15.1% and 21.1%; hashing is 0.6% of a
+Diffie-Hellman role and at most 2.6% of any suite; everything else is at most
+2.1%. In the curve suites scalar multiplication is 55% to 94%
+(`ristretto255.mb` has none).
+
+Per call (inclusive gas): a field multiplication costs 11,353, two
+`mont_mul` of 5,461; an addition (`addmod`) 260; `edbl` 94,041; `eadd`
+106,689; `ppdbl` 106,717; `ppadd` 167,842; `emul` 32,952,956 and `pmul`
+46,741,866, both for every scalar (both are constant time); `powmod`
+(inversion, square root) 5.6M to 5.8M; one SHA-256 block 215,712; one SHA-512
+block 285,155; one Keccak-f[1600] 929,798. `lib/lang` has no separate
+squaring: from the code, 37% of the multiplications in `emul` and about half
+of those in `powmod` are squarings.
+
+Wall clock, from a one-off benchmark that the calibration harness of section
+6 will replace (Apple M5 Pro, one core, measured under a load average of
+about 40 on 18 cores, so absolute times are pessimistic): `vm-isa-1` bytecode
+runs at 0.32 gas/ns on `emul`, `fe_mul`, `fe_inv`, `eadd` and `edbl` alike, so
+a Schnorr session (159M gas) takes about 0.5 s. For comparison:
+
+| Operation | Time |
+|---|---:|
+| `U256::mulmod` (the body of `MULMOD`, 8 gas) | 108 ns |
+| `U256::addmod` (`ADDMOD`, 8 gas) | 23.5 ns |
+| Generic 4x64-limb CIOS Montgomery multiplication, any odd modulus | 17.4 ns |
+| Generic masked modular addition | 5.0 ns |
+| Projected generic `edbl` / `eadd` (8M+6A / 9M+8A) | 169 / 196 ns |
+| Projected generic constant-time 4-bit-window scalar mult | 59 µs |
+| curve25519-dalek constant-time variable-base scalar mult | 18.1 µs |
+| curve25519-dalek MSM, constant time, n = 2 / 16 / 64 | 26 / 126 / 473 µs |
+| curve25519-dalek MSM, variable time, n = 2 / 16 / 64 | 17 / 75 / 251 µs |
+| curve25519-dalek Ristretto compress / decompress | 2.5 / 2.4 µs |
+| `sha2` SHA-256 of 64 bytes / SHA-512 of 128 bytes | 240 / 320 ns |
+
+Two findings matter for the decisions below. First, `vm-isa-1` already has
+`ADDMOD` and `MULMOD` (512-bit intermediate, 8 gas), but the language has no
+intrinsic for them, so `lib/lang` spends about 11,000 gas per field
+multiplication on limb arithmetic. Exposing them (scenario S0 below) needs no
+ISA change and already removes 94% of the gas. Second, `MULMOD` is priced at
+0.074 gas/ns, 4.3 times below the bytecode average, and its division is
+variable time on the host (`divrem` in `u256.rs` branches on operand lengths).
+
+### 2. ISA encoding and versioning
+
+An artifact declares its ISA in the existing header: `isa_version` (bytes
+4..6) and `gas_schedule_id` (bytes 8..12). The verifier accepts exactly the
+pairs (1, 1) and (2, 2); anything else is `BadIsaVersion` or
+`UnknownGasSchedule`. `Profile::validate` accepts schedule ids 1 and 2, and an
+artifact verifies only under a profile with its own schedule id, so every
+existing profile record, manifest and certificate is unchanged.
+
+`vm-isa-2` is `vm-isa-1` plus one opcode:
+
+```text
+XOP  0xC0  op:u8  mode:u8          length 3
+mode = width | shape << 2          bits 4..7 must be zero
+width: 0 = 256 bits, 1 = 384, 2 = 512, 3 reserved
+shape: 0 = field, 1 = short Weierstrass, 2 = twisted Edwards, 3 reserved
+```
+
+The verifier looks `(op, mode)` up in a static table that gives the stack
+effect, the static gas and which widths and shapes the op accepts; an unknown
+pair is `InvalidPrecompile { pc, op, mode }`. The stack effect is fixed per
+entry, so the existing height analysis, `declared_max_stack` and join checks
+cover `XOP` unchanged. One prefix opcode keeps the 255 other free bytes free,
+makes the table the single source of truth for verification, execution and gas,
+and lets a `vm-isa-1` artifact stay byte-identical in behaviour: in a version
+1 artifact `0xC0` is still `InvalidOpcode`, the version 1 table and
+`mb-vm-gas-v1` are untouched, and `mb-vm-gas-v2` repeats every version 1 cost
+exactly and adds the `XOP` rows. A golden test replays the existing corpus
+under the new VM and requires identical outcomes, gas and `TraceDigest`.
+
+### 3. Operand model
+
+Operands live in frame memory; the stack carries byte offsets. Every op pops
+its offsets, reads all inputs before writing (so outputs may alias inputs),
+writes its result at `dst` and pushes one status word: 1 for success or
+true, 0 for failure or false. Hash ops have no failure and push nothing.
+Memory is expanded and charged as for `MCOPY`.
+
+- **Element slot:** `32 * ceil(w / 256)` bytes, big-endian, so a 256-bit
+  element is one `MLOAD`-able word. A 384-bit element fills a 64-byte slot
+  whose top 128 bits must be zero.
+- **Field descriptor `F`:** one slot, the modulus `m`. Valid when `m` is odd,
+  `m >= 3` and `m < 2^w`. Primality is not checked; every op is defined for
+  any valid `m`.
+- **Curve descriptor `C`:** three slots `[p, a, b]` for short Weierstrass
+  `y^2 = x^3 + ax + b`, or `[p, a, d]` for twisted Edwards
+  `ax^2 + y^2 = 1 + dx^2y^2`; the shape is in `mode`, not in memory. Constants
+  are operands, not names: there is no curve registry.
+- **Points:** projective. Weierstrass `[X, Y, Z]` (homogeneous, identity
+  `(0:1:0)`); Edwards extended `[X, Y, Z, T]` with `XY = ZT` (identity
+  `(0:1:1:0)`).
+- **Scalars and exponents:** one slot read as an integer below `2^w`, any
+  value; no reduction modulo a group order, which the VM does not know.
+- **Representation:** canonical (`0 <= v < m`) at the boundary. Montgomery
+  form, limb layout and caching of `-m^-1 mod 2^64` and `R^2 mod m` are
+  internal and never observable.
+- **Widths:** 256 is required and is the only width `lib/lang` uses. 384 and
+  512 are reserved in `mode` and specified identically, but are implemented
+  only when a use case and an oracle exist (open decision 4).
+
+Error behaviour is deterministic and never a trap: any invalid operand (a
+non-canonical element, an invalid descriptor, an off-curve point for an op
+that checks curve membership, a non-invertible element, a non-residue) gives
+status 0 and an all-zero result at `dst`. The lowering turns status 0 into the
+`ok == false` that `lib/lang`'s `FRes`/`ERes`/`PRes` already carry, so an
+`assert` on it is the usual tagged `REVERT`. Only the generic failures (out of
+gas, memory limit, stack) trap, as for any instruction.
+
+### 4. The primitive set
+
+Each row names what it replaces in today's measurements.
+
+| `op` | Name | Stack (top first) | Semantics | Replaces |
+|---|---|---|---|---|
+| 0x01 | `F_ADD` | dst a b F | `a + b mod m` | `addmod`, `fadd` (1.8% to 9.2% innermost) |
+| 0x02 | `F_SUB` | dst a b F | `a - b mod m` | `submod`, `fsub` |
+| 0x03 | `F_NEG` | dst a F | `-a mod m` | `fneg`, `sneg` |
+| 0x04 | `F_MUL` | dst a b F | `a * b mod m` | `mulmod`, `fe_mul`, `smul` (89% to 97% innermost) |
+| 0x05 | `F_SQR` | dst a F | `a^2 mod m` | the squarings among them |
+| 0x06 | `F_INV` | dst a F | `a^-1` if `gcd(a, m) = 1`, else status 0 | `finv`, `sinv`, `fe_inv` |
+| 0x07 | `F_POW` | dst a e F | `a^e mod m`, `0^0 = 1` | `powmod` |
+| 0x08 | `F_SQRT` | dst a F | the even root `r` with `r^2 = a`, status 0 if none is found | `fsqrt`, the core of `rist_sqrt_ratio` |
+| 0x10 | `EC_ADD` | dst P Q C | pinned complete addition formula | `eadd`, `ppadd` |
+| 0x11 | `EC_DBL` | dst P C | pinned doubling formula | `edbl`, `ppdbl` |
+| 0x12 | `EC_NEG` | dst P C | `-P` | `eneg`, `pneg` |
+| 0x13 | `EC_EQ` | P Q C | 1 iff equal as group elements (cross-multiplied) | `epoint_eq`, `point_eq` |
+| 0x14 | `EC_ON_CURVE` | P C | 1 iff canonical, on the curve, `Z != 0` (Edwards) and `XY = ZT` | `on_curve` |
+| 0x15 | `EC_TO_AFFINE` | dst P C | normalised `Z = 1`, `T = XY`; identity as above | the inversions in `pmul`, `padd`, `encode` |
+| 0x20 | `EC_SMUL` | dst k P C | `k * P`, constant time, normalised | `emul`, `pmul` (55% to 94% outermost) |
+| 0x21 | `EC_SMUL_VT` | dst k P C | same result, variable time | `emul_vartime` |
+| 0x22 | `EC_MSM` | dst ks Ps n C | `sum k_i * P_i`, constant time, normalised | `s*G - c*X` in verification, batch checks |
+| 0x23 | `EC_MSM_VT` | dst ks Ps n C | same result, variable time | public-scalar verification |
+| 0x30 | `SHA256_BLOCK` | st blk | FIPS 180-4 compression, state updated in place | `sha256_compress_words` |
+| 0x31 | `SHA512_BLOCK` | st blk | FIPS 180-4 compression | `sha512_compress_words` |
+| 0x32 | `KECCAK_F1600` | st | FIPS 202 permutation of a 200-byte state | `keccak_f` |
+
+Field ops accept `shape = 0`; curve ops accept shapes 1 and 2; hash ops ignore
+`width` and `shape`, which must be zero.
+
+Notes on the semantics:
+
+- `F_INV` is defined for any odd modulus, so it is specified by `gcd`, not by
+  Fermat's little theorem; a constant-time safegcd (Bernstein-Yang) meets it.
+  `F_SQRT` computes a candidate with the prime-modulus algorithm (constant-time
+  Tonelli-Shanks; its loop count depends only on the public 2-adicity `s` of
+  `m - 1`), then returns status 1 only if `r^2 = a`. For a prime modulus that
+  is exactly "a is a square". The even root is the one Ed25519, Ristretto and
+  BIP-340 normalise to; callers negate when they need the other.
+- `EC_ADD`, `EC_DBL` and `EC_NEG` have **formula semantics**: the output is
+  the projective triple or quadruple the pinned formula computes
+  (Renes-Costello-Batina 2016, algorithms 1 and 3, for Weierstrass;
+  `add-2008-hwcd`/`dbl-2008-hwcd` with general `a` for Edwards). Pinning
+  them makes every backend bit-exact without an inversion per addition. They
+  check canonical coordinates and a valid modulus, not curve membership, so
+  garbage in gives deterministic garbage out. `lib/lang`'s `eadd` (the
+  `a = -1` variant) and `ppadd` (algorithm 7, for `a = 0`) produce different
+  projective representatives, so differential tests compare these results
+  after `EC_TO_AFFINE`.
+- The group ops (`EC_EQ`, `EC_ON_CURVE`, `EC_TO_AFFINE`, `EC_SMUL*`,
+  `EC_MSM*`) have **group semantics** and validate the whole descriptor:
+  Weierstrass `4a^3 + 27b^2 != 0`; Edwards `a != 0`, `d != 0`, `a != d`, `a`
+  a square and `d` a non-square, the condition under which the unified
+  formulas are complete. Their inputs must pass `EC_ON_CURVE` or the status
+  is 0. They return the group-law result for every valid input, including
+  the exceptional cases the pinned formulas have on Weierstrass curves of
+  even order, which the implementation handles with a constant-time
+  fallback. Their outputs are normalised (`Z = 1`), so the result does not
+  depend on the ladder, window or MSM algorithm, and a fast path for a known
+  curve (section 8) gives the identical bytes.
+- `EC_MSM` reads `n` scalars and `n` points from two arrays; `n` is a stack
+  operand between 1 and 256 and the gas grows with it.
+
+Deliberately left out:
+
+- **Scheme-shaped ops** (sign, verify, `s*G == R + c*X`, ECDH, Ristretto
+  encode/decode, hash-to-scalar): the owner's requirement. Each is a few
+  general ops in `lib/lang`; Ristretto `sqrt_ratio` is `F_INV`, `F_MUL` and
+  `F_SQRT`.
+- **Fixed-base tables and a generator op:** a fixed-base comb is a `lib/lang`
+  optimisation (WS12) over `EC_ADD`, or simply `EC_SMUL` on the generator; a
+  table in VM state would add state to a stateless ISA.
+- **Pairings, extension fields, hash-to-curve (RFC 9380), Montgomery-form
+  X25519 ladders, Elligator:** no workload measures them. Hash-to-curve is
+  built from `F_SQRT`, `F_INV` and the hash ops; the rest can be added later
+  as further `op` codes without a new opcode byte.
+- **Field `F_EQ`, `F_IS_ZERO`, conversions:** `EQ` and `ISZERO` on the words
+  already do this at 256 bits.
+- **Full hash functions:** only the compression functions and the
+  permutation are precompiles. Padding, length encoding, HMAC and the sponge
+  stay in `lib/lang`, so SHA-224, SHA-384, SHA3, SHAKE and Keccak-256 all
+  reuse them. Hashing is 0% to 3% of today's gas, but once scalar
+  multiplication is a precompile it is 77% of what remains in the ECDSA
+  bundle and 21% in a Diffie-Hellman role (section 9), so the hash ops are
+  worth having, in a late milestone (M7).
+
+### 5. Constant-time contract
+
+There are two levels.
+
+1. **VM level (every op, mandatory, deterministic test):** gas, control flow
+   and memory accesses are functions of the opcode, `mode`, `n` and the public
+   modulus only, never of an element, scalar or exponent. Every op emits a
+   new `Event::Precompile { pc, op, mode, gas, digest }` plus `MemRead` and
+   `MemWrite` events for its operand ranges (offsets are public by
+   construction). The event has a new tag, so `vm-isa-1` trace digests do
+   not change. For constant-time ops `digest` is 0. For `EC_SMUL_VT` and
+   `EC_MSM_VT` it is a 64-bit hash of the scalars; `milkybar lower ct` adds
+   the event to its control-flow channel and so reports a leak exactly when a
+   secret reaches a variable-time op, which keeps WS3's checker sound
+   without seeing inside the op.
+2. **Host level (every op except `*_VT`):** the Rust implementation runs in
+   time independent of secret operands: no secret-dependent branch, table
+   index or early exit, masked selection for the window lookup, fixed
+   iteration counts (all `w` bits of a scalar or exponent), constant-time
+   inversion and square root. This matters because the WS6b session host runs
+   roles with real secrets. `MULMOD` already fails it, which is one reason not
+   to stop at scenario S0.
+
+Tests: (a) a property test per op runs random secret operands under a fixed
+public descriptor and requires identical gas and event streams; (b)
+`milkybar lower ct --secret-arg k` on the `lib/lang` callers (`emul`,
+signing, ECDH) at `vm-isa-2` observes no leak, and the same command flags a
+secret scalar passed to `EC_SMUL_VT`; (c) a dudect-style harness (Welch
+t-test, fixed versus random secret class, at least 10^6 samples per op,
+fail at |t| > 4.5) runs on demand and in a non-gating CI job, since timing on
+shared runners is noisy; (d) review: precompile code uses mask-based
+selection only, and the PR template asks for it.
+
+### 6. Gas model
+
+Gas is static per `(op, mode)` except for `EC_MSM*` (linear in `n`) and
+`F_SQRT` (depends on the public 2-adicity `s`), whose dynamic part is charged
+with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
+
+| Op | Gas at 256 bits | Scaling |
+|---|---:|---|
+| `F_ADD`, `F_SUB`, `F_NEG` | 8 | `2l` |
+| `F_MUL`, `F_SQR` | 16 | `l^2` |
+| `F_POW`, `F_INV` | 2,800 | `2,800 c^3` |
+| `F_SQRT` | 2,800 + 16 s^2 | `2,800 c^3 + l^2 s^2` |
+| `EC_ADD` / `EC_DBL` (Edwards) | 96 / 80 | `c^2` |
+| `EC_ADD` / `EC_DBL` (Weierstrass) | 128 / 104 | `c^2` |
+| `EC_NEG` / `EC_EQ` / `EC_ON_CURVE` | 16 / 64 / 128 | `c^2` |
+| `EC_TO_AFFINE` | 2,900 | `c^3` |
+| `EC_SMUL` (Edwards / Weierstrass) | 36,000 / 40,000 | `c^3` |
+| `EC_SMUL_VT` | 27,000 / 30,000 | `c^3` |
+| `EC_MSM` | `EC_SMUL + 12,000 (n - 1)` (Edwards), `+ 15,500 (n - 1)` (Weierstrass) | `c^3` |
+| `EC_MSM_VT` | `EC_SMUL_VT + 6,000 (n - 1)` / `+ 7,800 (n - 1)` | `c^3` |
+| `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 120 / 150 / 150 | none |
+
+Multiplication is quadratic in limbs; anything that walks all `w` bits of an
+exponent or scalar is cubic. The group ops include descriptor validation (an
+Edwards descriptor costs two Euler-criterion exponentiations, about 5,600 of
+the 36,000). MSM pricing is linear, which overcharges Pippenger at large `n`
+and is safe.
+
+Calibration: `gas = ceil(1.5 * k * t)`, where `k` is the `vm-isa-1` bytecode
+throughput in gas per ns (0.32 here, the median over the lowered `lib/lang`
+suites) and `t` is the worst-case time of the op on the slowest permitted
+backend (the generic one), with worst-case public parameters (all-ones
+exponent, maximal `s`). The numbers above come from the measurements in
+section 1 on a loaded machine and are placeholders until a calibration run on
+an idle reference machine. A calibration harness in the precompile test crate
+re-measures `k` and every `t`; a non-gating CI job fails if any op's gas falls
+below `k * t`, which would let a program buy wall time below the bytecode
+rate. `mb-vm-gas-v2` is frozen once published; changing a value needs schedule
+3. Repricing `MULMOD` for version 2 artifacts is open decision 6.
+
+### 7. Verifier rules
+
+In addition to every `vm-isa-1` rule, for a version 2 artifact:
+
+- `isa_version = 2` requires `gas_schedule_id = 2` and the reverse.
+- `XOP` has length 3; `(op, mode)` must be in the table and its reserved
+  `mode` bits zero, else `InvalidPrecompile`.
+- The table's `(needs, pushes)` feed the existing stack-height analysis; an
+  op's offsets are ordinary words, so no type system is needed for them.
+- Widths not yet implemented (384, 512 until decision 4) are rejected
+  statically, so an artifact never depends on an unimplemented path.
+- Operand values (offsets, `n`, descriptor contents) are runtime data: memory
+  bounds and expansion are checked as for `MCOPY`, an `n` outside 1 to 256 is
+  status 0, and descriptor validity is the status rules of section 3. While
+  the group catalog is closed (D11), the lowering emits descriptors only from
+  `lib/lang` constants.
+
+### 8. Implementation plan and backend
+
+The precompiles live in `crates/milkybar-vm/src/precompile/` (`field.rs`,
+`curve.rs`, `msm.rs`, `hash.rs`, `table.rs`), behind the opcode table. Three
+backend options, for the owner (decision 1):
+
+- **A. In-tree, zero dependencies (recommended).** Const-generic limb arrays
+  (`[u64; 4 | 6 | 8]`), CIOS Montgomery, constant-time safegcd inversion and
+  fixed-window exponentiation, the pinned formulas, a 4-bit fixed-window
+  ladder with a masked table scan (as `lib/lang` `emul` does today), Straus
+  with masked table scans for constant-time MSM and Pippenger for the
+  variable-time one (bucket indices depend on the scalars), and the hash
+  compressions (the crate already has SHA-256 for `TraceDigest`). About 2,000
+  to 2,500 lines plus tests. Keeps the no-new-dependency rule. Projected
+  59 µs per 256-bit scalar multiplication, about 1/1,700 of the bytecode's
+  wall time.
+- **B. `crypto-bigint` for the bignum layer.** RustCrypto's constant-time
+  `Uint`, Montgomery form, inversion and exponentiation, with our curve and
+  MSM code on top. Removes the riskiest 800 lines and reuses audited code, but
+  adds `crypto-bigint` and `subtle` to `milkybar-vm`, which needs an
+  exception to the rule.
+- **C. Known-curve fast paths behind the general interface.**
+  curve25519-dalek (already a workspace dependency through `milkybar-core`)
+  and k256 (new), selected when the descriptor equals a known curve byte for
+  byte. Because group ops return normalised results the bytes are identical,
+  and gas is the same as the generic path (priced for it), so the fast path
+  only buys wall time: about 3.3 times for Ed25519 scalar multiplication. It
+  adds two dependencies and a second path to test, so it is worth it only if
+  the session host shows precompile time dominating. After S2 the remaining
+  1.7M gas of protocol glue per Schnorr role (byte packing such as
+  `from_le32`) takes longer than its two scalar multiplications, so not now.
+
+Recommendation: A, with dalek and k256 used only as test oracles in a
+separate test crate, so `milkybar-vm` keeps an empty `[dependencies]`.
+
+Language and lowering, which own the selection by target ISA:
+
+- `lib/lang/prims.mb` defines one function per op over 256-bit values
+  (`prim_fmul(m, a, b) -> FRes`, `prim_te_smul(c, k, p) -> ERes`, ...). Each
+  body is the pure-bytecode reference with exactly the precompile's
+  semantics, including the status and normalisation rules. The interpreter
+  runs the bodies, so it remains the semantic oracle.
+- `milkybar lower --isa 1|2` (default 1 until the owner switches it). At
+  `--isa 2` a call to a `prim_*` function lowers to the operand stores plus
+  `XOP`; at `--isa 1` it lowers the body. A front-end constant
+  `target_isa()`, folded by the lowering and settable in the interpreter's
+  options, lets `ed25519.mb` and `secp256k1.mb` keep today's specialised
+  bytecode on `vm-isa-1` and call the primitives on `vm-isa-2`.
+  `milkybar compile` gains the same flag, and the manifest records the ISA.
+- WS3 and WS7 keep running code under test as pure bytecode by compiling at
+  `--isa 1`, as D6 requires; the observer events above cover `--isa 2` runs.
+
+### 9. Expected gains
+
+Projected by `scripts/profile-crypto-gas.sh` from the same runs: each call of a
+replaced `lib/lang` function costs the op's gas plus 12 to 50 gas of operand
+traffic instead of its measured inclusive gas, and everything else is
+unchanged. S0 needs no new ISA: `mulmod` 28 and `addmod`/`submod` 20 through
+`MULMOD`/`ADDMOD` intrinsics. S1 adds `F_POW`/`F_INV`/`F_SQRT` (2,812). S2
+adds the curve ops (`eadd` 120, `edbl` 104, `ppadd` 152, `ppdbl` 128, the
+affine `padd` and `pdbl` 3,050 with their inversion) and scalar
+multiplication (`emul` 36,050, `pmul` 40,050, `emul_vartime` 27,050).
+S3 adds the hash ops (144 per SHA-256 block, 174 per SHA-512 block or
+Keccak-f).
+
+| Workload | Today | S0 | S1 | S2 | S3 |
+|---|---:|---:|---:|---:|---:|
+| Schnorr Prover | 79,746,913 | 4,823,035 (17x) | 4,672,669 (17x) | 1,834,327 (43x) | 1,834,327 (43x) |
+| Schnorr Verifier | 79,706,983 | 4,691,070 (17x) | 4,540,704 (18x) | 1,698,906 (47x) | 1,698,906 (47x) |
+| DiffieHellman Alice | 85,907,396 | 5,075,848 (17x) | 4,850,299 (18x) | 2,011,957 (43x) | 1,580,821 (54x) |
+| DiffieHellman Bob | 85,907,080 | 5,075,745 (17x) | 4,850,196 (18x) | 2,011,854 (43x) | 1,580,718 (54x) |
+| `ed25519.mb` tests | 587,959,879 | 35,590,115 (17x) | 33,877,034 (17x) | 17,084,775 (34x) | 17,084,775 (34x) |
+| `ristretto255.mb` tests | 42,601,922 | 683,840 (62x) | 157,559 (270x) | 154,103 (276x) | 154,103 (276x) |
+| Ed25519 signature bundle | 413,659,272 | 20,046,348 (21x) | 19,444,308 (21x) | 3,826,515 (108x) | 2,116,629 (195x) |
+| `secp256k1.mb` tests | 477,091,366 | 37,700,246 (13x) | 36,356,072 (13x) | 22,372,797 (21x) | 22,372,797 (21x) |
+| ECDSA bundle | 494,388,347 | 30,860,551 (16x) | 29,386,747 (17x) | 13,656,355 (36x) | 3,093,523 (160x) |
+| BIP-340 bundle | 508,684,620 | 25,725,048 (20x) | 24,525,768 (21x) | 7,048,167 (72x) | 2,090,103 (243x) |
+| ECDH bundle | 99,646,658 | 4,137,458 (24x) | 3,912,677 (25x) | 418,259 (238x) | 418,259 (238x) |
+| SHA-256 / SHA-512 / Keccak tests | 6.5M / 6.3M / 7.2M | unchanged | unchanged | unchanged | 1.3M / 1.8M / 0.65M |
+
+A Schnorr session goes from 159M gas (about 0.5 s) to 3.5M (about 11 ms of
+bytecode); a Diffie-Hellman session from 172M to 3.5M. What remains in a role
+is protocol glue, mostly packing state and wire bytes, which a lowering
+improvement rather than a precompile addresses. The `ed25519.mb` and
+`secp256k1.mb` suites keep more because their tests deliberately exercise the
+reference and Montgomery bytecode paths. S0 alone gives 17x on the roles
+without an ISA change, but keeps the variable-time, underpriced `MULMOD`, and
+leaves `F_SQRT`, scalar multiplication and hashing in bytecode; S2 is where
+the roles' cost stops being cryptography.
+
+### 10. Test plan
+
+- **Unit and vector tests** per op in `milkybar-vm`: pinned vectors for each
+  width implemented and each shape, including the edge cases below.
+- **Differential against `lib/lang`:** every `lib/lang` suite and both example
+  protocols compiled at `--isa 1` and `--isa 2` must agree on results, `ok`
+  flags, encodings and rejection tags, and the interpreter running the
+  `prims.mb` bodies is a third arm. Random inputs from a seeded generator
+  (10,000 per op) plus pinned ones.
+- **Differential against dalek and k256** (Ed25519, Ristretto255, secp256k1)
+  at the affine and encoding level, for every group op, random and pinned.
+- **Invalid inputs**, each with the exact status and zeroed output required:
+  `m = 0`, `m = 1`, even `m`, `m >= 2^w`; elements `= m` and `= 2^w - 1`;
+  `F_INV(0)` and a non-unit modulo a composite `m`; a non-residue for
+  `F_SQRT`; singular Weierstrass and incomplete Edwards descriptors; points
+  off the curve, with `Z = 0` (Edwards), with `XY != ZT`, and with
+  non-canonical coordinates; Ed25519 small-order and mixed-order points;
+  scalars 0, 1, `order - 1`, `order`, `order + 1` and `2^w - 1`; `n = 0` and
+  `n = 257` for MSM; aliased `dst`.
+- **Conformance:** Wycheproof, BIP-340, RFC 8032, RFC 9496 and the Keccak/SHA
+  vectors (`scripts/check-conformance.sh`, `scripts/check-lang-libs.sh`) pass
+  at `--isa 2`.
+- **ISA stability:** golden outcomes, gas and trace digests of the existing
+  examples, held-out set and corpus at `vm-isa-1` are bit-identical before
+  and after; verifier rejection tests for every new reason.
+- **Constant time:** section 5.
+- **Gas:** a table test pins every schedule entry; the calibration job of
+  section 6.
+
+### 11. Milestones
+
+Each is one small PR from `main`.
+
+1. **M0, this PR:** design and measurement script.
+2. **M1, versioning skeleton:** `isa_version`/`gas_schedule_id` pairs,
+   `mb-vm-gas-v2` equal to v1, `XOP` decoding with an empty table and
+   `InvalidPrecompile`, `Event::Precompile`, the golden `vm-isa-1` stability
+   test. No ops.
+3. **M2, field ops at 256 bits:** `F_ADD` to `F_SQRT`, unit, invalid-input
+   and constant-time tests, calibration harness.
+4. **M3, language and lowering:** `prims.mb` field bodies, `--isa` in
+   `milkybar lower` and `milkybar compile`, `target_isa()`, the three-way
+   differential; `ed25519.mb` and `secp256k1.mb` field ops switch at isa 2.
+5. **M4, curve ops:** `EC_ADD` to `EC_TO_AFFINE` for both shapes, with the
+   dalek/k256 oracle crate.
+6. **M5, scalar multiplication:** `EC_SMUL`, `EC_SMUL_VT`; `emul`, `pmul`
+   and Ristretto switch at isa 2; `lower ct` and dudect tests.
+7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT`; verification paths use them.
+8. **M7, hash ops:** the three compression ops and the `lib/lang` switch.
+9. **M8, calibration:** final gas values from an idle reference machine,
+   schedule frozen, then the owner decides when `--isa 2` becomes the default.
+10. **Later, by decision:** 384 and 512 bits, fast paths.
+
+### 12. Open decisions for the owner
+
+1. **Backend dependencies:** A (zero dependencies, recommended), B
+   (`crypto-bigint` in `milkybar-vm`) or C (dalek and k256 fast paths). And
+   whether a separate test crate may depend on k256 as an oracle.
+2. **S0 first?** Exposing the existing `MULMOD`/`ADDMOD` through a language
+   intrinsic needs no ISA change and gives 17x now, but its division is
+   variable time on the host. Do it as a stopgap, or go straight to
+   `vm-isa-2`?
+3. **Error model:** status 0 for every invalid operand (recommended,
+   attacker-supplied descriptors become ordinary rejections), or `TRAP`
+   (`UNKNOWN`) for invalid descriptors, which only a buggy program produces
+   while the catalog is closed (D11).
+4. **Widths:** 256 only for now (recommended; no workload or in-tree oracle
+   needs more), or 384/512 in M2 with new pinned vectors (for example
+   Wycheproof P-384) added to `conformance/`.
+5. **Hash ops:** in scope (M7, recommended: they are most of what remains in
+   signature bundles after S2) or left to `lib/lang`.
+6. **`MULMOD` in schedule 2:** keep 8 gas (identical to v1) or reprice for
+   version 2 artifacts to match its measured cost; version 1 artifacts are
+   unaffected either way.
+7. **Language binding:** `prims.mb` reference bodies plus `target_isa()` as
+   above, or dedicated intrinsic syntax in `milkybar-lang`.
+8. **Default ISA:** when `milkybar compile` and `lower` switch their default
+   to `--isa 2`, and whether held-out and corpus checks then run both ISAs.
