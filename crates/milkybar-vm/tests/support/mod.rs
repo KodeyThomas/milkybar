@@ -5,7 +5,9 @@ pub mod reference;
 
 use milkybar_vm::asm::{FuncAsm, Program};
 use milkybar_vm::opcode::{MSTORE, RETURN};
-use milkybar_vm::{Outcome, Profile, U256, VerifiedArtifact};
+use milkybar_vm::{
+    HostError, Observer, Outcome, Profile, TraceDigest, TraceRecorder, U256, VerifiedArtifact,
+};
 use reference::{RefOutcome, RefProfile};
 
 /// Stores the top word at offset 0 and returns those 32 bytes.
@@ -20,10 +22,34 @@ pub fn single(nargs: u16, body: impl FnOnce(&mut FuncAsm)) -> Program {
     p
 }
 
+/// Executes `entry` unobserved, then under both stock observers (once through
+/// `&mut dyn Observer`), and asserts all three results are identical.
+pub fn execute(
+    art: &VerifiedArtifact,
+    entry: usize,
+    args: &[U256],
+    profile: &Profile,
+) -> Result<Outcome, HostError> {
+    let plain = art.execute(entry, args, profile);
+    let mut recorder = TraceRecorder::new(1 << 16);
+    let recorded = art.execute_observed(entry, args, profile, &mut recorder);
+    assert_eq!(
+        recorded, plain,
+        "observing with TraceRecorder changed the outcome"
+    );
+    let digest: &mut dyn Observer = &mut TraceDigest::new();
+    let digested = art.execute_observed(entry, args, profile, digest);
+    assert_eq!(
+        digested, plain,
+        "observing with TraceDigest changed the outcome"
+    );
+    plain
+}
+
 /// Builds and runs a zero-argument, one-function program.
 pub fn run(profile: &Profile, body: impl FnOnce(&mut FuncAsm)) -> Outcome {
     let art = single(0, body).build(profile, Some(0)).expect("verifies");
-    art.execute(0, &[], profile).expect("executes")
+    execute(&art, 0, &[], profile).expect("executes")
 }
 
 /// Runs `entry` on both the VM and the reference interpreter, asserts they
@@ -40,7 +66,7 @@ pub fn run_both_artifact(
     args: &[U256],
     profile: &Profile,
 ) -> Outcome {
-    let got = art.execute(entry, args, profile).expect("executes");
+    let got = execute(art, entry, args, profile).expect("executes");
     let refp = RefProfile {
         stack: profile.stack_words_per_frame,
         depth: profile.call_depth,

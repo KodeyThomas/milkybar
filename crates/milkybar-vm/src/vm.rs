@@ -4,6 +4,7 @@
 use std::fmt;
 
 use crate::gas::{self, memexp};
+use crate::observe::{Event, NoObserver, Observer};
 use crate::opcode;
 use crate::outcome::{Outcome, TrapKind};
 use crate::profile::{AdmissionError, FRAME_OVERHEAD_BYTES, Profile, ProfileError};
@@ -64,13 +65,14 @@ fn exact_add(a: U256, b: U256) -> Option<U256> {
     if sum < a { None } else { Some(sum) }
 }
 
-struct Machine<'a> {
+struct Machine<'a, O: Observer> {
     code: &'a [u8],
     funcs: &'a [FuncMeta],
     region_end: &'a [u32],
     profile: &'a Profile,
     frames: Vec<Frame>,
     remaining: u64,
+    obs: O,
 }
 
 macro_rules! trap_at {
@@ -79,7 +81,7 @@ macro_rules! trap_at {
     };
 }
 
-impl<'a> Machine<'a> {
+impl<O: Observer> Machine<'_, O> {
     fn live_mem(&self) -> u64 {
         self.frames.iter().map(frame_total).sum()
     }
@@ -108,6 +110,32 @@ impl<'a> Machine<'a> {
         }
         self.remaining -= cost;
         Ok(())
+    }
+
+    /// Charges gas beyond an instruction's static cost, reporting it first.
+    fn charge_dynamic(&mut self, pc: u32, amount: u64) -> Result<(), Outcome> {
+        if amount > 0 {
+            self.obs.event(Event::DynamicGas { pc, amount });
+        }
+        self.charge(amount)
+    }
+
+    fn mem_read(&mut self, offset: usize, len: u64) {
+        let (frame_depth, offset) = (self.top(), offset as u64);
+        self.obs.event(Event::MemRead {
+            frame_depth,
+            offset,
+            len,
+        });
+    }
+
+    fn mem_write(&mut self, offset: usize, len: u64) {
+        let (frame_depth, offset) = (self.top(), offset as u64);
+        self.obs.event(Event::MemWrite {
+            frame_depth,
+            offset,
+            len,
+        });
     }
 
     fn top(&self) -> usize {
@@ -201,7 +229,7 @@ impl<'a> Machine<'a> {
         let end = self.end_offset(offset, len, pc)?;
         let fi = self.top();
         let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
-        self.charge(mem_gas)?;
+        self.charge_dynamic(pc, mem_gas)?;
         self.commit_mem(fi, new_size);
         Ok(offset.as_u64().unwrap() as usize)
     }
@@ -267,6 +295,12 @@ impl<'a> Machine<'a> {
         {
             trap_at!(self, TrapKind::StackUnderflow, pc);
         }
+        self.obs.event(Event::Step {
+            func: self.frames[self.top()].func,
+            pc,
+            opcode: op,
+            gas_before: self.gas_used(),
+        });
         self.charge(info.gas)?;
 
         match op {
@@ -318,6 +352,10 @@ impl<'a> Machine<'a> {
             opcode::JUMPI => {
                 let cond = self.pop();
                 let target = self.imm_u32(pc);
+                self.obs.event(Event::Branch {
+                    pc,
+                    taken: !cond.is_zero(),
+                });
                 if cond.is_zero() {
                     self.set_pc(pc + 5);
                 } else {
@@ -373,6 +411,7 @@ impl<'a> Machine<'a> {
                     mem: Vec::new(),
                     returndata: Vec::new(),
                 });
+                self.obs.event(Event::Call { target: index });
             }
             opcode::RET => {
                 let fi = self.top();
@@ -398,6 +437,7 @@ impl<'a> Machine<'a> {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
                 self.frames.pop();
+                self.obs.event(Event::Ret);
                 for w in rets {
                     self.push(w);
                 }
@@ -422,9 +462,10 @@ impl<'a> Machine<'a> {
                 {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
-                self.charge(mem_gas + gas::copy_gas(len))?;
+                self.charge_dynamic(pc, mem_gas + gas::copy_gas(len))?;
                 self.commit_mem(fi, new_size);
                 let off = offset.as_u64().unwrap() as usize;
+                self.mem_read(off, len);
                 let output = self.read_mem(fi, off, len as usize);
                 return Err(Outcome::Success {
                     output,
@@ -475,9 +516,10 @@ impl<'a> Machine<'a> {
                 let output = match expansion {
                     None => Vec::new(),
                     Some((new_size, mem_gas)) => {
-                        self.charge(mem_gas + gas::copy_gas(output_len))?;
+                        self.charge_dynamic(pc, mem_gas + gas::copy_gas(output_len))?;
                         self.commit_mem(fi, new_size);
                         let off = offset.as_u64().unwrap() as usize;
+                        self.mem_read(off, output_len);
                         self.read_mem(fi, off, output_len as usize)
                     }
                 };
@@ -488,6 +530,7 @@ impl<'a> Machine<'a> {
                     });
                 }
                 self.frames.pop();
+                self.obs.event(Event::Ret);
                 for _ in 0..nrets {
                     self.push(U256::ZERO);
                 }
@@ -519,9 +562,10 @@ impl<'a> Machine<'a> {
                     let len64 = self.size_u64(len, pc)?;
                     let end = self.end_offset(dest, len64, pc)?;
                     let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
-                    self.charge(gas::copy_gas(len64) + mem_gas)?;
+                    self.charge_dynamic(pc, gas::copy_gas(len64) + mem_gas)?;
                     self.commit_mem(fi, new_size);
                     let d = dest.as_u64().unwrap() as usize;
+                    self.mem_write(d, len64);
                     let bytes = self.frames[fi].returndata[s as usize..src_end as usize].to_vec();
                     self.frames[fi].mem[d..d + len64 as usize].copy_from_slice(&bytes);
                     self.set_pc(pc + 1);
@@ -565,7 +609,7 @@ impl<'a> Machine<'a> {
             opcode::EXP => {
                 let base = self.pop();
                 let exp = self.pop();
-                self.charge(gas::G_EXP_BYTE * gas::exp_byte_len(exp))?;
+                self.charge_dynamic(pc, gas::G_EXP_BYTE * gas::exp_byte_len(exp))?;
                 self.push(base.wrapping_pow(exp));
                 self.set_pc(pc + 1);
             }
@@ -597,6 +641,7 @@ impl<'a> Machine<'a> {
             opcode::MLOAD => {
                 let offset = self.pop();
                 let off = self.touch(offset, 32, pc)?;
+                self.mem_read(off, 32);
                 let v = self.read_word(off);
                 self.push(v);
                 self.set_pc(pc + 1);
@@ -605,6 +650,7 @@ impl<'a> Machine<'a> {
                 let offset = self.pop();
                 let value = self.pop();
                 let off = self.touch(offset, 32, pc)?;
+                self.mem_write(off, 32);
                 self.write_word(off, value);
                 self.set_pc(pc + 1);
             }
@@ -612,6 +658,7 @@ impl<'a> Machine<'a> {
                 let offset = self.pop();
                 let value = self.pop();
                 let off = self.touch(offset, 1, pc)?;
+                self.mem_write(off, 1);
                 let fi = self.top();
                 self.frames[fi].mem[off] = (value.0[0] & 0xFF) as u8;
                 self.set_pc(pc + 1);
@@ -619,6 +666,7 @@ impl<'a> Machine<'a> {
             opcode::MLOAD8 => {
                 let offset = self.pop();
                 let off = self.touch(offset, 1, pc)?;
+                self.mem_read(off, 1);
                 let b = self.frames[self.top()].mem[off];
                 self.push(U256::from_u64(b as u64));
                 self.set_pc(pc + 1);
@@ -631,7 +679,7 @@ impl<'a> Machine<'a> {
                     let len = self.size_u64(size, pc)?;
                     let fi = self.top();
                     let (new_size, mem_gas) = self.plan_mem(fi, len, pc)?;
-                    self.charge(mem_gas)?;
+                    self.charge_dynamic(pc, mem_gas)?;
                     self.commit_mem(fi, new_size);
                     self.set_pc(pc + 1);
                 }
@@ -648,10 +696,12 @@ impl<'a> Machine<'a> {
                     let dst_end = self.end_offset(dst, len64, pc)?;
                     let fi = self.top();
                     let (new_size, mem_gas) = self.plan_mem(fi, src_end.max(dst_end), pc)?;
-                    self.charge(gas::copy_gas(len64) + mem_gas)?;
+                    self.charge_dynamic(pc, gas::copy_gas(len64) + mem_gas)?;
                     self.commit_mem(fi, new_size);
                     let s = src.as_u64().unwrap() as usize;
                     let d = dst.as_u64().unwrap() as usize;
+                    self.mem_read(s, len64);
+                    self.mem_write(d, len64);
                     let n = len64 as usize;
                     self.frames[fi].mem.copy_within(s..s + n, d);
                     self.set_pc(pc + 1);
@@ -701,6 +751,18 @@ impl VerifiedArtifact {
         args: &[U256],
         profile: &Profile,
     ) -> Result<Outcome, HostError> {
+        self.execute_observed(entry, args, profile, &mut NoObserver)
+    }
+
+    /// [`VerifiedArtifact::execute`], reporting every [`Event`] to `observer`.
+    /// The outcome, including `gas_used`, is identical to an unobserved run.
+    pub fn execute_observed<O: Observer + ?Sized>(
+        &self,
+        entry: usize,
+        args: &[U256],
+        profile: &Profile,
+        observer: &mut O,
+    ) -> Result<Outcome, HostError> {
         if entry >= self.funcs().len() {
             return Err(HostError::EntryOutOfRange(entry));
         }
@@ -738,6 +800,7 @@ impl VerifiedArtifact {
                 returndata: Vec::new(),
             }],
             remaining: profile.gas_limit,
+            obs: observer,
         };
         if m.live_mem() > profile.memory_bytes {
             return Ok(Outcome::Trap {
@@ -776,7 +839,7 @@ mod tests {
         region_end: &'a [u32],
         profile: &'a Profile,
         pc: u32,
-    ) -> Machine<'a> {
+    ) -> Machine<'a, NoObserver> {
         Machine {
             code,
             funcs,
@@ -790,6 +853,7 @@ mod tests {
                 returndata: Vec::new(),
             }],
             remaining: profile.gas_limit,
+            obs: NoObserver,
         }
     }
 

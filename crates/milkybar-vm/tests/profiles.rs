@@ -152,7 +152,7 @@ fn host_refuses_mismatched_profiles() {
     let mut small = Profile::default_profile();
     small.gas_limit = 1_000_000;
     assert!(matches!(
-        art.execute(0, &[], &small),
+        support::execute(&art, 0, &[], &small),
         Err(HostError::ProfileStackTooSmall { .. })
     ));
 
@@ -161,7 +161,7 @@ fn host_refuses_mismatched_profiles() {
     let mut other = prof.clone();
     other.gas_schedule_id = 2;
     assert!(matches!(
-        art.execute(0, &[], &other),
+        support::execute(&art, 0, &[], &other),
         Err(HostError::GasScheduleMismatch { .. })
     ));
 }
@@ -184,7 +184,7 @@ fn stack_depth_and_gas_boundaries() {
         p.call_depth = depth;
         let art = recurse.build(&p, Some(0)).unwrap();
         assert!(
-            art.execute(0, &[], &p).unwrap().is_exhaustion(),
+            support::execute(&art, 0, &[], &p).unwrap().is_exhaustion(),
             "depth {depth}"
         );
     }
@@ -194,6 +194,6 @@ fn stack_depth_and_gas_boundaries() {
     for (gas, class) in [(3, OutcomeClass::Accept), (2, OutcomeClass::Unknown)] {
         let mut p = d.clone();
         p.gas_limit = gas;
-        assert_eq!(art.execute(0, &[], &p).unwrap().class(), class);
+        assert_eq!(support::execute(&art, 0, &[], &p).unwrap().class(), class);
     }
 }

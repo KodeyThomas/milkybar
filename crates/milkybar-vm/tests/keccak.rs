@@ -72,7 +72,7 @@ fn keccak_f_matches_conformance_vectors() {
     for (state, expected) in vectors {
         let mut args: Vec<U256> = lanes_from_le(&state);
         args.push(U256::from_u64(1));
-        let outcome = artifact.execute(entry, &args, &profile).expect("executes");
+        let outcome = support::execute(&artifact, entry, &args, &profile).expect("executes");
         match outcome {
             Outcome::Success { output, gas_used } => {
                 assert_eq!(output.len(), 800);
@@ -97,14 +97,14 @@ fn keccak_f_is_deterministic_and_repeatable() {
     let artifact = program.build(&profile, None).unwrap();
     let mut args: Vec<U256> = vec![U256::ZERO; 25];
     args.push(U256::from_u64(3));
-    let a = artifact.execute(entry, &args, &profile).unwrap();
-    let b = artifact.execute(entry, &args, &profile).unwrap();
+    let a = support::execute(&artifact, entry, &args, &profile).unwrap();
+    let b = support::execute(&artifact, entry, &args, &profile).unwrap();
     assert_eq!(a, b);
 
     // Three permutations must differ from one.
     let mut one = args.clone();
     one[25] = U256::from_u64(1);
-    let single = artifact.execute(entry, &one, &profile).unwrap();
+    let single = support::execute(&artifact, entry, &one, &profile).unwrap();
     assert_ne!(a, single);
 }
 
@@ -121,9 +121,8 @@ fn modmul_chain_matches_exact_arithmetic() {
         for _ in 0..n {
             expected = expected.mulmod(b, p);
         }
-        let outcome = artifact
-            .execute(entry, &[a, b, U256::from_u64(n)], &profile)
-            .unwrap();
+        let outcome =
+            support::execute(&artifact, entry, &[a, b, U256::from_u64(n)], &profile).unwrap();
         match outcome {
             Outcome::Success { output, .. } => {
                 assert_eq!(output, expected.to_be_bytes().to_vec());

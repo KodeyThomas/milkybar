@@ -4,6 +4,7 @@
 
 pub mod asm;
 pub mod gas;
+pub mod observe;
 pub mod opcode;
 pub mod outcome;
 pub mod profile;
@@ -12,6 +13,7 @@ pub mod u256;
 pub mod verifier;
 pub mod vm;
 
+pub use observe::{Event, NoObserver, Observer, TraceDigest, TraceRecorder};
 pub use outcome::{Outcome, OutcomeClass, TrapKind};
 pub use profile::{
     AdmissionError, Cap, GAS_ABS_MAX, HARD_MAX_CALL_DEPTH, HARD_MAX_MEMORY_BYTES,
