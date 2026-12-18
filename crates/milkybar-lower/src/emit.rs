@@ -12,7 +12,7 @@ use std::collections::HashMap;
 
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
 use milkybar_lang::span::Span;
-use milkybar_lang::types::Type;
+use milkybar_lang::types::{StructDef, Type};
 use milkybar_vm::asm;
 use milkybar_vm::opcode;
 use milkybar_vm::profile::Profile;
@@ -26,20 +26,28 @@ use crate::{
     Lowered, LoweredFunction, RejectTag, SourcePos, TRAP_ENTRY_BYTES_OVERFLOW,
     TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN,
 };
-use crate::{is_scalar, scalar_array_words};
+use crate::{aggregate_words, field_layout, is_scalar, scalar_array_words};
 
-/// `DUP2`/`DUP3` are the second/third `DUP1..=DUP16` slots; the opcode module
-/// names only the range endpoints.
+/// The opcode module names only the endpoints of the `DUP` and `SWAP` ranges.
 const DUP2: u8 = opcode::DUP1 + 1;
 const DUP3: u8 = opcode::DUP1 + 2;
+const SWAP2: u8 = opcode::SWAP1 + 1;
 
 #[derive(Clone, Debug)]
 pub(crate) enum RetConv {
     Unit,
     Scalar,
-    FlatArray { len: u64 },
-    EntryFixedBytes { len: u64, packed_words: u64 },
-    Bytes { capacity: u64 },
+    /// A scalar array or flat struct, as its words.
+    Flat {
+        words: u64,
+    },
+    EntryFixedBytes {
+        len: u64,
+        packed_words: u64,
+    },
+    Bytes {
+        capacity: u64,
+    },
 }
 
 impl RetConv {
@@ -47,7 +55,7 @@ impl RetConv {
         match self {
             RetConv::Unit => 0,
             RetConv::Scalar => 1,
-            RetConv::FlatArray { len } => *len,
+            RetConv::Flat { words } => *words,
             RetConv::EntryFixedBytes { packed_words, .. } => *packed_words,
             RetConv::Bytes { capacity } => capacity.saturating_add(1),
         }
@@ -76,10 +84,10 @@ pub(crate) enum ParamConv {
         name: String,
         ty: Type,
     },
-    FlatArray {
+    Flat {
         name: String,
         ty: Type,
-        len: u64,
+        words: u64,
     },
     Bytes {
         name: String,
@@ -92,7 +100,7 @@ impl ParamConv {
     fn words(&self) -> u64 {
         match self {
             ParamConv::Scalar { .. } => 1,
-            ParamConv::FlatArray { len, .. } => *len,
+            ParamConv::Flat { words, .. } => *words,
             ParamConv::Bytes { capacity, .. } => capacity.saturating_add(1),
         }
     }
@@ -107,7 +115,11 @@ pub(crate) struct FunctionSig {
 }
 
 impl FunctionSig {
-    fn internal(func: &ir::FuncDef, bytes_capacity: u64) -> Result<FunctionSig, LowerError> {
+    fn internal(
+        func: &ir::FuncDef,
+        structs: &[StructDef],
+        bytes_capacity: u64,
+    ) -> Result<FunctionSig, LowerError> {
         let mut params = Vec::with_capacity(func.params.len());
         let mut nargs: u64 = 0;
         for (name, ty) in &func.params {
@@ -116,11 +128,11 @@ impl FunctionSig {
                     name: name.clone(),
                     ty: ty.clone(),
                 }
-            } else if let Some(len) = scalar_array_words(ty) {
-                ParamConv::FlatArray {
+            } else if let Some(words) = aggregate_words(ty, structs) {
+                ParamConv::Flat {
                     name: name.clone(),
                     ty: ty.clone(),
-                    len,
+                    words,
                 }
             } else if *ty == Type::Bytes {
                 ParamConv::Bytes {
@@ -150,8 +162,8 @@ impl FunctionSig {
             RetConv::Unit
         } else if is_scalar(&func.ret) {
             RetConv::Scalar
-        } else if let Some(len) = scalar_array_words(&func.ret) {
-            RetConv::FlatArray { len }
+        } else if let Some(words) = aggregate_words(&func.ret, structs) {
+            RetConv::Flat { words }
         } else if func.ret == Type::Bytes {
             RetConv::Bytes {
                 capacity: bytes_capacity,
@@ -342,7 +354,8 @@ pub(crate) fn lower(
         } else {
             let func = &program.funcs[source_index];
             signatures.push(Some(
-                FunctionSig::internal(func, bytes_capacity).map_err(|error| vec![error])?,
+                FunctionSig::internal(func, &program.structs, bytes_capacity)
+                    .map_err(|error| vec![error])?,
             ));
         }
     }
@@ -778,7 +791,7 @@ impl<'a> FuncEmitter<'a> {
     fn function_prologue(&mut self, params: &[ParamConv], span: Span) -> Result<(), LowerError> {
         enum Store {
             Scalar { base: u64 },
-            FlatArray { elem_base: u64, len: u64 },
+            Flat { base: u64, words: u64 },
             Bytes { header: u64, capacity: u64 },
         }
         self.push_scope();
@@ -790,12 +803,12 @@ impl<'a> FuncEmitter<'a> {
                     self.declare(name, base, ty.clone());
                     stores.push(Store::Scalar { base });
                 }
-                ParamConv::FlatArray { name, ty, len, .. } => {
-                    let elem_base = self.alloc_words(*len, span)?;
-                    self.declare(name, elem_base, ty.clone());
-                    stores.push(Store::FlatArray {
-                        elem_base,
-                        len: *len,
+                ParamConv::Flat { name, ty, words } => {
+                    let base = self.alloc_words(*words, span)?;
+                    self.declare(name, base, ty.clone());
+                    stores.push(Store::Flat {
+                        base,
+                        words: *words,
                     });
                 }
                 ParamConv::Bytes { name, ty, capacity } => {
@@ -814,9 +827,9 @@ impl<'a> FuncEmitter<'a> {
                     self.push_u64(self.byte_offset(*base));
                     self.op(opcode::MSTORE);
                 }
-                Store::FlatArray { elem_base, len } => {
-                    for j in (0..*len).rev() {
-                        self.push_u64(self.byte_offset(*elem_base + j));
+                Store::Flat { base, words } => {
+                    for j in (0..*words).rev() {
+                        self.push_u64(self.byte_offset(*base + j));
                         self.op(opcode::MSTORE);
                     }
                 }
@@ -999,7 +1012,7 @@ impl<'a> FuncEmitter<'a> {
                 span,
                 ..
             } => {
-                if let Some(words) = scalar_array_words(ty) {
+                if let Some(words) = self.words(ty) {
                     self.eval_expr(value)?;
                     let base = self.alloc_words(words, *span)?;
                     self.declare(name, base, ty.clone());
@@ -1022,65 +1035,31 @@ impl<'a> FuncEmitter<'a> {
                 }
                 Ok(Flow::Falls)
             }
-            Stmt::Assign { place, value, span } => match place {
-                Place::Local { name } => {
-                    let Some(binding) = self.lookup(name) else {
-                        return Err(LowerError {
-                            span: *span,
-                            kind: LowerErrorKind::Internal("assignment to an undeclared local"),
-                        });
-                    };
+            Stmt::Assign { place, value, span } => {
+                if let Place::Local { name } = place
+                    && let Some(Binding {
+                        base,
+                        ty: Type::Bytes,
+                    }) = self.lookup(name)
+                {
                     self.eval_expr(value)?;
-                    if let Some(words) = scalar_array_words(&binding.ty) {
-                        self.copy_words(binding.base, words);
-                    } else if is_scalar(&binding.ty) {
-                        self.store_slot(binding.base);
-                    } else if binding.ty == Type::Bytes {
-                        self.copy_bytes_value_into(binding.base, *span)?;
-                    } else {
-                        return Err(LowerError {
-                            span: *span,
-                            kind: LowerErrorKind::Internal(
-                                "unsupported local type reached emission",
-                            ),
-                        });
+                    self.copy_bytes_value_into(base, *span)?;
+                    return Ok(Flow::Falls);
+                }
+                self.eval_expr(value)?;
+                let ty = self.place_address(place, *span)?;
+                match self.words(&ty) {
+                    // `[src, dst]` → `MCOPY(dst, src, len)`.
+                    Some(words) => {
+                        self.push_u64(words * 32);
+                        self.op(SWAP2);
+                        self.op(opcode::SWAP1);
+                        self.op(opcode::MCOPY);
                     }
-                    Ok(Flow::Falls)
+                    None => self.op(opcode::MSTORE),
                 }
-                Place::Index { base, index } => {
-                    let Place::Local { name } = &**base else {
-                        return Err(LowerError {
-                            span: *span,
-                            kind: LowerErrorKind::UnsupportedPlace("indexed base"),
-                        });
-                    };
-                    let Some(binding) = self.lookup(name) else {
-                        return Err(LowerError {
-                            span: *span,
-                            kind: LowerErrorKind::Internal("assignment to an undeclared local"),
-                        });
-                    };
-                    let Some(len) = scalar_array_words(&binding.ty) else {
-                        return Err(LowerError {
-                            span: *span,
-                            kind: LowerErrorKind::UnsupportedPlace("indexed base"),
-                        });
-                    };
-                    self.eval_expr(value)?;
-                    self.eval_expr(index)?;
-                    self.bounds_check_write(len, index.span());
-                    self.push_u64(32);
-                    self.op(opcode::MUL);
-                    self.push_u64(self.byte_offset(binding.base));
-                    self.op(opcode::ADD);
-                    self.op(opcode::MSTORE);
-                    Ok(Flow::Falls)
-                }
-                Place::Field { .. } => Err(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedPlace("field place"),
-                }),
-            },
+                Ok(Flow::Falls)
+            }
             Stmt::Call(expr) => {
                 self.eval_expr(expr)?;
                 if !ir::expr_type(expr).is_unit() {
@@ -1231,7 +1210,7 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::Internal("read of an undeclared local"),
                     });
                 };
-                if binding.ty == Type::Bytes || scalar_array_words(&binding.ty).is_some() {
+                if binding.ty == Type::Bytes || self.words(&binding.ty).is_some() {
                     self.push_u64(self.byte_offset(binding.base));
                 } else if is_scalar(&binding.ty) {
                     self.load_slot(binding.base);
@@ -1337,7 +1316,16 @@ impl<'a> FuncEmitter<'a> {
                 Ok(())
             }
             Expr::Unit { span } => Err(unsupported(*span, "unit literal")),
-            Expr::Field { span, .. } => Err(unsupported(*span, "field access")),
+            Expr::Field {
+                base, field, span, ..
+            } => {
+                self.eval_expr(base)?;
+                let ty = self.field_offset(&ir::expr_type(base), *field, *span)?;
+                if is_scalar(&ty) {
+                    self.op(opcode::MLOAD);
+                }
+                Ok(())
+            }
             Expr::Index {
                 base,
                 index,
@@ -1395,7 +1383,27 @@ impl<'a> FuncEmitter<'a> {
                 }
             }
             Expr::Slice { span, .. } => Err(unsupported(*span, "bytes slice")),
-            Expr::StructLit { span, .. } => Err(unsupported(*span, "struct literal")),
+            Expr::StructLit {
+                id, fields, span, ..
+            } => {
+                let words = self.words(&Type::Struct(*id));
+                let base = self.alloc_words(words.unwrap_or(0), *span)?;
+                // Fields are evaluated in source order into their declared slots.
+                for (field, _, value) in fields {
+                    let structs = &self.program().structs;
+                    let Some((offset, ty)) = field_layout(structs, *id, *field) else {
+                        return Err(unsupported(*span, "struct literal"));
+                    };
+                    let words = aggregate_words(ty, structs);
+                    self.eval_expr(value)?;
+                    match words {
+                        Some(words) => self.copy_words(base + offset, words),
+                        None => self.store_slot(base + offset),
+                    }
+                }
+                self.push_u64(self.byte_offset(base));
+                Ok(())
+            }
             Expr::ArrayLit {
                 elements,
                 elem_ty,
@@ -1510,6 +1518,29 @@ impl<'a> FuncEmitter<'a> {
                 self.push_u64(1);
                 self.label(&end_label);
             }
+            BinOp::Eq | BinOp::Ne if self.words(&ir::expr_type(lhs)).is_some() => {
+                let words = self.words(&ir::expr_type(lhs)).unwrap_or(0);
+                self.eval_expr(lhs)?;
+                self.eval_expr(rhs)?;
+                // `[a, b, acc]`: AND the equality of each word pair into `acc`.
+                self.push_u64(1);
+                for j in 0..words {
+                    for _ in 0..2 {
+                        self.op(DUP3);
+                        self.push_u64(32 * j);
+                        self.op(opcode::ADD);
+                        self.op(opcode::MLOAD);
+                    }
+                    self.op(opcode::EQ);
+                    self.op(opcode::AND);
+                }
+                self.op(SWAP2);
+                self.op(opcode::POP);
+                self.op(opcode::POP);
+                if op == BinOp::Ne {
+                    self.op(opcode::ISZERO);
+                }
+            }
             _ => {
                 // The VM pops the top word as its first operand for arithmetic
                 // and comparisons, so the non-commutative cases swap the
@@ -1599,9 +1630,9 @@ impl<'a> FuncEmitter<'a> {
         for (arg, param) in args.iter().zip(&sig.params) {
             match param {
                 ParamConv::Scalar { .. } => self.eval_expr(arg)?,
-                ParamConv::FlatArray { len, .. } => {
+                ParamConv::Flat { words, .. } => {
                     self.eval_expr(arg)?;
-                    self.push_array_arg_words(*len, arg.span())?;
+                    self.push_array_arg_words(*words, arg.span())?;
                 }
                 ParamConv::Bytes { capacity, .. } => {
                     self.eval_expr(arg)?;
@@ -1621,9 +1652,9 @@ impl<'a> FuncEmitter<'a> {
         self.label(&ok);
         match &sig.ret {
             RetConv::Unit | RetConv::Scalar => Ok(()),
-            RetConv::FlatArray { len } => {
-                let base = self.alloc_words(*len, span)?;
-                for j in (0..*len).rev() {
+            RetConv::Flat { words } => {
+                let base = self.alloc_words(*words, span)?;
+                for j in (0..*words).rev() {
                     self.push_u64(self.byte_offset(base + j));
                     self.op(opcode::MSTORE);
                 }
@@ -1739,11 +1770,11 @@ impl<'a> FuncEmitter<'a> {
     fn encode_return_value(&mut self, ret: &RetConv, span: Span) -> Result<(), LowerError> {
         match ret {
             RetConv::Unit | RetConv::Scalar => Ok(()),
-            RetConv::FlatArray { len } => {
+            RetConv::Flat { words } => {
                 let ptr_slot = self.alloc_words(1, span)?;
                 self.push_u64(self.byte_offset(ptr_slot));
                 self.op(opcode::MSTORE);
-                for j in 0..*len {
+                for j in 0..*words {
                     self.load_slot(ptr_slot);
                     self.push_u64(32 * j);
                     self.op(opcode::ADD);
@@ -1842,6 +1873,74 @@ impl<'a> FuncEmitter<'a> {
             if width < 256 {
                 self.push_u256(VmU256::MAX.shift_right(256 - width));
                 self.op(opcode::AND);
+            }
+        }
+    }
+
+    fn words(&self, ty: &Type) -> Option<u64> {
+        aggregate_words(ty, &self.program().structs)
+    }
+
+    /// Adds field `field`'s byte offset to the struct address on top of the
+    /// stack and returns the field's type.
+    fn field_offset(
+        &mut self,
+        base_ty: &Type,
+        field: usize,
+        span: Span,
+    ) -> Result<Type, LowerError> {
+        let layout = match base_ty {
+            Type::Struct(id) => field_layout(&self.program().structs, *id, field),
+            _ => None,
+        };
+        let Some((offset, ty)) = layout else {
+            return Err(LowerError {
+                span,
+                kind: LowerErrorKind::Internal("field of a non-struct reached emission"),
+            });
+        };
+        let ty = ty.clone();
+        if offset > 0 {
+            self.push_u64(self.byte_offset(offset));
+            self.op(opcode::ADD);
+        }
+        Ok(ty)
+    }
+
+    /// Leaves the byte address of `place` on the stack and returns its type.
+    /// Index expressions are evaluated outermost first and bounds-checked
+    /// innermost first, like the interpreter's `assign_place`.
+    fn place_address(&mut self, place: &Place, span: Span) -> Result<Type, LowerError> {
+        match place {
+            Place::Local { name } => {
+                let Some(binding) = self.lookup(name) else {
+                    return Err(LowerError {
+                        span,
+                        kind: LowerErrorKind::Internal("assignment to an undeclared local"),
+                    });
+                };
+                self.push_u64(self.byte_offset(binding.base));
+                Ok(binding.ty)
+            }
+            Place::Field { base, field, .. } => {
+                let base_ty = self.place_address(base, span)?;
+                self.field_offset(&base_ty, *field, span)
+            }
+            Place::Index { base, index } => {
+                self.eval_expr(index)?;
+                let base_ty = self.place_address(base, span)?;
+                let Type::Array(elem, len) = base_ty else {
+                    return Err(LowerError {
+                        span,
+                        kind: LowerErrorKind::UnsupportedPlace("indexed base"),
+                    });
+                };
+                self.op(opcode::SWAP1);
+                self.bounds_check_write(len, index.span());
+                self.push_u64(32);
+                self.op(opcode::MUL);
+                self.op(opcode::ADD);
+                Ok(*elem)
             }
         }
     }
@@ -2032,12 +2131,12 @@ fn entry() -> u8 { return 0u8; }
                 .find(|func| func.name == name)
                 .expect("test function")
         };
-        let ok = FunctionSig::internal(func("max_ok"), 0).expect("u16::MAX words fit");
+        let ok = FunctionSig::internal(func("max_ok"), &[], 0).expect("u16::MAX words fit");
         assert_eq!(ok.nargs, u16::MAX);
         assert_eq!(ok.nrets, u16::MAX);
 
-        let param_error =
-            FunctionSig::internal(func("over_param"), 0).expect_err("65536 parameter words fail");
+        let param_error = FunctionSig::internal(func("over_param"), &[], 0)
+            .expect_err("65536 parameter words fail");
         assert!(matches!(
             param_error.kind,
             LowerErrorKind::FunctionWordsTooLarge {
@@ -2047,7 +2146,7 @@ fn entry() -> u8 { return 0u8; }
         ));
 
         let ret_error =
-            FunctionSig::internal(func("over_ret"), 0).expect_err("65536 result words fail");
+            FunctionSig::internal(func("over_ret"), &[], 0).expect_err("65536 result words fail");
         assert!(matches!(
             ret_error.kind,
             LowerErrorKind::FunctionWordsTooLarge {
