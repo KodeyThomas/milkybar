@@ -1,0 +1,14 @@
+[package]
+name = "milkybar-fuzz"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Implementation-level attacker: a structure-aware fuzzer for a protocol's lowered roles"
+
+[dependencies]
+curve25519-dalek = "4.1.3"
+milkybar-core = { path = "../milkybar-core" }
+milkybar-host = { path = "../milkybar-host" }
+milkybar-proto = { path = "../milkybar-proto" }
+milkybar-vm = { path = "../milkybar-vm" }
+rand_core = "0.6.4"

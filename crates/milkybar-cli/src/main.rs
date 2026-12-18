@@ -6,6 +6,7 @@ mod compile;
 mod confirm_vm;
 mod ct;
 mod exec;
+mod fuzz;
 mod json;
 mod lower;
 mod vm_run;
@@ -23,6 +24,9 @@ fn main() {
     let cmd = args[1].as_str();
     if cmd == "vm-run" {
         return vm_run::vm_run_main(&args);
+    }
+    if cmd == "fuzz" {
+        return fuzz::fuzz_main(&args);
     }
     if cmd == "compile" {
         return compile::compile_main(&args);

@@ -201,6 +201,7 @@ name = "milkybar-cli"
 version = "0.1.0"
 dependencies = [
  "milkybar-core",
+ "milkybar-fuzz",
  "milkybar-host",
  "milkybar-lang",
  "milkybar-lower",
@@ -217,6 +218,18 @@ dependencies = [
  "k256",
  "rand_core",
  "sha2",
+]
+
+[[package]]
+name = "milkybar-fuzz"
+version = "0.1.0"
+dependencies = [
+ "curve25519-dalek",
+ "milkybar-core",
+ "milkybar-host",
+ "milkybar-proto",
+ "milkybar-vm",
+ "rand_core",
 ]
 
 [[package]]

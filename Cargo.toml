@@ -8,6 +8,7 @@ members = [
     "crates/milkybar-lower",
     "crates/milkybar-proto",
     "crates/milkybar-host",
+    "crates/milkybar-fuzz",
     "crates/milkybar-keccak-acceptance",
     "crates/milkybar-cert",
     "crates/milkybar-record",
