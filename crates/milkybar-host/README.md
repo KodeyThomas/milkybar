@@ -1,0 +1,102 @@
+# milkybar-host
+
+Runs a protocol's lowered roles (`milkybar-proto`: one verified `vm-isa-1`
+artifact per role) as concrete sessions on the reference VM. The host owns the
+schedule, the network and the randomness; each role entry is a pure
+`(state, inbox, rand) -> (state, outbox)` call.
+
+```rust
+let g = milkybar_proto::generate(&proto)?;
+let artifacts = milkybar_proto::artifact::lower(&g, &profile)?;
+let mut host = Host::new(&g, &artifacts, profile);
+host.sessions = threat_sessions(&proto);
+let run = host.run(&mut RngDraws(&mut rng), &mut HonestNetwork)?;
+```
+
+`Generated` is the in-memory protocol manifest (`milkybar-proto-manifest-2`
+is its serialisation); `Artifacts` holds the lowered roles.
+
+## Sessions
+
+The role-level setup entries run once. Each of `Host::sessions` sessions then
+runs every step and `verify` entry in `Generated::schedule` order from the
+post-setup states, and the global `verify` block over the roles' final states,
+as `runtime::replay` and the attack engine do. `threat_sessions` is the
+largest per-role count of the `threat` block (1 without one): the engine runs
+every role in every session.
+
+A `REVERT` ends that role for the rest of the session (`Abort::Rejected` with
+the protocol span); a role whose entry needs an undelivered message stops
+(`Abort::Blocked`). Each session's result is a `milkybar_proto::drive::Session`.
+
+## Results and UNKNOWN
+
+`Run::steps` keeps every VM call: session (`None` for setup), role, entry
+symbol, the VM `Outcome` (hence gas) and, for a `REVERT`, the protocol
+`assert`. A trap, out-of-gas, a `REVERT` without a protocol tag or a harness
+error ends the whole run as `Unknown`, naming the role, entry, session and, for
+a trap, the line of the generated program (`<Protocol>.mb` from
+`milkybar compile`). Never a pass, never a rejection.
+
+## Networks and draws
+
+`Network::deliver(session, message, sent)` returns `Delivery::Deliver(bytes)`
+or `Delivery::Drop` for each wire message; `knows` imports never reach it.
+
+- `HonestNetwork` delivers as sent.
+- `FaultNetwork` is `milkybar run --tamper VAR --drop VAR`, with the
+  runtime's corruption (scalar `+ 1`, point `+ G`, first byte `^ 1`, bool
+  negated); a drop wins.
+- `ScriptedNetwork::new(&g, &AttackTrace)` delivers the trace's values by run
+  slot (`session * wire messages per session + wire index`) and records each
+  `Divergence`: a slot whose sent bytes differ from the trace's, or that the
+  trace never saw.
+- `RecordingNetwork` wraps any network and logs every decision.
+
+`Draws` supplies each `random(...)` as a 64-byte slot, for the role-level
+setup or a session. The two runtimes differ after a role stops, and each
+source follows its own:
+
+- `RngDraws` is eager (`Draws::whole_session`), like `milkybar run`, which
+  never stops a role and draws for every binding. At the start of the setup
+  and of each session it draws every binding in `Generated::draws` order: 64
+  bytes for a scalar, 32 for bytes, one `fill_bytes` call each. The same RNG
+  therefore gives the runtime's values, and a stopped role shifts no other
+  value. `SplitMix64` is a seeded, non-cryptographic RNG for reproducible
+  runs.
+- `TraceDraws` is lazy, like `runtime::replay`, which evaluates no binding of a
+  stopped role. It takes an `AttackTrace`'s labelled draws (`Role.var`,
+  `Role.var#s`) only when the entry holding them runs. An entry gets all its
+  draws as an argument before it runs, so a missing draw reads as zeros. That
+  is accepted only if the entry then stops at an `assert` on a line before the
+  one that first reads the draw. Otherwise the run is `Unknown`. A present
+  draw is taken even if the entry stops before reading it, which matters only
+  if a role binds the same name twice in one session.
+
+`tests/aborted_session.rs` covers this: in session 0 a role stops at an
+`assert` before drawing, and session 1 still matches `runtime::replay`.
+
+## Mirroring `milkybar run`
+
+`report::host_output` prints a host run as `milkybar run` does
+(`report::runtime_output` is the runtime's side): the wire values, with
+`--trace` every role's final values, and one PASS/FAIL line per check. Where
+the runtime evaluates every check, the host stops a role at its first failed
+`assert`, so its later checks print `NOT RUN` and its unsent messages
+`NOT SENT`. A role blocked on a dropped message is an error, as the runtime's
+is when the receiver reads the dropped value; when the receiver never reads it
+the runtime runs on and the host still refuses.
+
+`tests/differential.rs` runs both under the same `SplitMix64` seed, honest
+(with `--trace`), then `--tamper` and `--drop` of every wire variable. The
+default test, Schnorr and Diffie-Hellman, demands identical output (about 4 s
+in release). The full sweep, `cargo test -p milkybar-host --release --
+--ignored`, covers the 97 runnable examples in 40 to 80 s on 18 cores: every
+honest run is identical; of 458 faulted runs 373 are identical, 39 differ only
+in `NOT RUN`/`NOT SENT` lines, and 46 are drops of a value the receiver never
+reads. None accepts what the runtime rejects.
+
+`tests/scripted.rs` replays every `ATTACK` of `examples/goals/` through
+`ScriptedNetwork` and `TraceDraws` with the trace's session count: the wire
+bytes match the trace in every session. `tests/unknown.rs` covers a trap and
+out-of-gas.
