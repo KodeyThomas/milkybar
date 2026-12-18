@@ -1,7 +1,7 @@
-//! The `lib/lang` scalar multiplications (`emul`, `pmul`) and Ristretto255 encoding run in
-//! constant time on the VM: for scalars 1, order - 1 and a random one, the whole observed
-//! trace (every executed pc and opcode with its gas, every branch direction and memory
-//! access) digests to the same value, so gas is equal too.
+//! The `lib/lang` scalar multiplications (`emul`, `pmul`), Ristretto255 encoding and ECDH
+//! run in constant time on the VM: for scalars such as 1, order - 1 and a random one, the
+//! whole observed trace (every executed pc and opcode with its gas, every branch direction
+//! and memory access) digests to the same value, so gas is equal too.
 
 use milkybar_lang::u256::U256;
 use milkybar_lang::value::Value;
@@ -81,6 +81,29 @@ fn ristretto255_encode_of_a_secret_multiple_is_constant_time() {
         &[
             "1",
             "1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EC",
+            "07B2D1E6A0C35F4A95D8E7C3B1A2F6E9D0C4B8A7F6E5D4C3B2A1F0E9D8C7B6A5",
+        ],
+    );
+}
+
+#[test]
+fn secp256k1_ecdh_is_constant_time_in_the_scalar() {
+    // The ECDH Wycheproof entry with a fixed public key; scalar 0 is rejected without a
+    // different trace.
+    assert_constant_time(
+        &["secp256k1.mb", "ecdh_secp256k1.mb"],
+        r#"
+fn secret_mul(k: u256) -> [u8; 32] {
+    let pk = b"\x30\x56\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x42\x00\x04\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b\x39\x68\x12\xea\x16\x86\xe7\x47\x2e\x96\x92\xea\xf3\xe9\x58\xe5\x0e\x95\x00\xd3\xb4\xc7\x72\x43\xdb\x1f\x2a\xcd\x67\xba\x9c\xc4";
+    let mut sk = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..32u64 {
+        sk[i] = ((k >> (8u64 * (31u64 - i))) & 0xFFu256) as u8;
+    }
+    return ecdh_shared(pk, sk).b;
+}"#,
+        &[
+            "1",
+            "0",
             "07B2D1E6A0C35F4A95D8E7C3B1A2F6E9D0C4B8A7F6E5D4C3B2A1F0E9D8C7B6A5",
         ],
     );
