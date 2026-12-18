@@ -16,6 +16,7 @@ use super::report::{attack_trace, describe, trace_of};
 use super::search::{DerivOutcome, DerivState, derive_for_session};
 use super::sim::{Opt, derived_terms_allowed, options_for, send_slots, simulate};
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
+use super::special::special_soundness;
 use super::syntax::{role_exists, shadowed_generator_binding};
 use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::{GoalKind, Protocol, RoleItem, StepItem};
@@ -739,6 +740,13 @@ pub fn attack<R: RngCore + CryptoRng>(
             }
             continue;
         }
+        let honest = simulate(proto, rng, settings.sessions, &[], None, None)
+            .map_err(|err| err.diagnostic(proto.span))?;
+        if let Some(why) = special_soundness(proto, &honest, &verifier.name, &owner.name, &var.name)
+        {
+            results[i] = Some(Verdict::Holds(why));
+            continue;
+        }
         let config: Vec<Opt> = (0..2 * nslots)
             .map(|k| {
                 if k >= nslots && slots[k - nslots].1 == owner.name {
@@ -762,7 +770,7 @@ pub fn attack<R: RngCore + CryptoRng>(
             leaks: &[],
             forward: false,
         };
-        let mut know = build_knowledge_with_budget(&run, &spec, goal_work[i].clone());
+        let know = build_knowledge_with_budget(&run, &spec, goal_work[i].clone());
         if let Err(why) = two_session_facts(proto, &run, &verifier.name, &owner.name, &var.name) {
             results[i] = Some(Verdict::Unknown(format!("soundness declined: {why}")));
             continue;
@@ -785,21 +793,15 @@ pub fn attack<R: RngCore + CryptoRng>(
             )));
             continue;
         };
+        // Two of the honest prover's transcripts say nothing about a cheating
+        // prover's (one that picks the challenge itself, say), so recovering
+        // the witness from them is no evidence of soundness. Only the
+        // special-soundness rule above reports HOLDS.
         results[i] = Some(if know.derivable(&target.sym) {
-            match know.explain(&target) {
-                Some((how, true)) => Verdict::Holds(format!(
-                    "rewinding extractor recovers {}.{}: {how} (confirmed against concrete values)",
-                    owner.name, var.name
-                )),
-                Some((how, false)) => Verdict::Unknown(format!(
-                    "the extractor derives {}.{} ({how}) but the concrete check failed",
-                    owner.name, var.name
-                )),
-                None => Verdict::Unknown(format!(
-                    "the extractor derives {}.{} but has no derivation to confirm",
-                    owner.name, var.name
-                )),
-            }
+            Verdict::Unknown(format!(
+                "the extractor recovers {}.{} from two honest transcripts, but the verify block is outside the special-soundness rule, which alone covers a cheating prover",
+                owner.name, var.name
+            ))
         } else if know.is_truncated() {
             product_cut[i] = true;
             Verdict::Unknown(format!(

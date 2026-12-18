@@ -55,6 +55,7 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 
 - **Model.** One group (Ristretto255) and a random-oracle hash. `hash` and `inv` are opaque atoms. Sessions run sequentially.
 - **Search.** The attacker is a per-slot menu (honest, replay, chosen, offset, identity) plus a linear derivation search for single-generator protocols. Outside that fragment an agreement goal gets an oracle search: a wire to the verifier carries a copy of an earlier wire, or the value the verifier's assert expects when the attacker can derive it before that slot. A miss there reports `UNKNOWN`.
+- **Soundness.** `HOLDS` only by special soundness: every verifier assert reads `s1*B1 + .. + sn*Bn == R + c*Y` over distinct generators, with `R` and the `sj` from the prover, `Y` its long-term statement imported with `knows`, and `c` the verifier's fresh random drawn after `R` arrives or its own `hash_scalar` over every `R` (random-oracle model). Several generators assume no one knows a discrete-log relation between them. Anything else is a forged-transcript `ATTACK` or `UNKNOWN`.
 - **Language.** No loops, conditionals or imports, and one protocol per file.
 
 ## Implementation tier

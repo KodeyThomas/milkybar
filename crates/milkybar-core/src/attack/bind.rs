@@ -60,7 +60,7 @@ fn hash_labels<'e>(e: &'e Expr, out: &mut Vec<&'e str>) {
 
 /// How many times `role` gets a value named `name`: bindings, `knows` and
 /// deliveries.
-fn definitions(proto: &Protocol, role: &str, name: &str) -> usize {
+pub(super) fn definitions(proto: &Protocol, role: &str, name: &str) -> usize {
     let role_level = proto
         .roles
         .iter()

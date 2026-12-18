@@ -16,6 +16,7 @@ mod report;
 mod search;
 mod sim;
 mod soundness;
+mod special;
 mod syntax;
 
 #[cfg(test)]
@@ -26,6 +27,8 @@ mod deriv_tests;
 mod linalg_tests;
 #[cfg(test)]
 mod oracle_tests;
+#[cfg(test)]
+mod special_tests;
 #[cfg(test)]
 mod tests;
 
