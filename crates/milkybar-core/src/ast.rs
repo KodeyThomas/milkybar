@@ -200,6 +200,9 @@ pub enum BinaryOp {
     Neq,
 }
 
+/// The largest per-role `sessions` count a `threat` block accepts.
+pub const MAX_SESSIONS: u32 = 8;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThreatDecl {
     pub sessions: Vec<(Ident, u32)>,

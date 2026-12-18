@@ -17,7 +17,7 @@ use milkybar_cert::model::{
 use milkybar_cert::rules::{is_valid_relative_path, parse_secrecy_goal_text};
 use milkybar_cert::schema::EVIDENCE_MANIFEST_FORMAT;
 use milkybar_cert::{ATTACK_WORK_TOTAL_V1, SECRECY_EXTRA_CAP_V1, validate_evidence_bundle};
-use milkybar_core::ast::{GoalKind, Protocol, StepItem};
+use milkybar_core::ast::{GoalKind, MAX_SESSIONS, Protocol, StepItem};
 use milkybar_core::attack::{
     AttackOptions, AttackReport, MAX_ATTACK_WORK, MAX_SECRECY_EXTRA, Verdict,
 };
@@ -32,6 +32,7 @@ pub const MANIFEST_PATH: &str = "models/legacy-v1/evidence.json";
 const _: () = assert!(
     MAX_ATTACK_WORK as u128 == ATTACK_WORK_TOTAL_V1
         && MAX_SECRECY_EXTRA as u128 == SECRECY_EXTRA_CAP_V1
+        && MAX_SESSIONS as u128 == milkybar_cert::check::MAX_SESSIONS
 );
 
 pub fn default_master_seed() -> [u8; 32] {
