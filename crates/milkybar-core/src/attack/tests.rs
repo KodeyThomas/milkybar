@@ -623,3 +623,23 @@ fn deliveries_related_across_wires_are_not_secrecy_holds() {
     );
     assert!(is_secrecy_gap(verdict(&r, "secrecy")), "{:?}", r.results);
 }
+
+/// Hidden values are resolved per role: an unrelated `Client.k` on a wire must
+/// not make `Server.k` look known and hide the gap.
+#[test]
+fn same_named_values_of_other_roles_do_not_hide_the_secrecy_gap() {
+    let r = run_src(
+        r#"protocol SecCompNames { group G = Ristretto255;
+          role Server { secret x = random(Scalar); public X = x * G; secret k = random(Scalar); }
+          role Client { knows Server.X; }
+          role Obs { }
+          step ask {
+            Client { let u = random(Scalar); let v = random(Scalar); let k = random(Scalar); }
+            Client -> Server: u; Client -> Server: v; Client -> Obs: k;
+          }
+          step answer { Server { let r = k * (u - 2 * v - 3) + x; } reveal Server -> Client: r; }
+          threat { sessions Server = 1, Client = 1, Obs = 1; network active; }
+          goal secrecy Server.x; }"#,
+    );
+    assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
+}

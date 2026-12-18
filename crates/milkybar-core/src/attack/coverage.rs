@@ -383,7 +383,6 @@ pub(super) fn agreement_coverage_gap(proto: &Protocol, goal: &GoalKind) -> Optio
 /// example `k * (u - 2*v - 3)` with `u = 2*v + 3`), so a secrecy HOLDS is not
 /// claimed for such a protocol.
 pub(super) fn secrecy_coverage_gap(proto: &Protocol) -> Option<String> {
-    let wire_sent = wire_sent_names(proto);
     for (owner, b) in bindings_with_owner(proto) {
         let delivered = |side: &Expr| {
             let mut names = BTreeSet::new();
@@ -391,9 +390,7 @@ pub(super) fn secrecy_coverage_gap(proto: &Protocol) -> Option<String> {
             expand_binding_refs(proto, owner, &mut names);
             names.iter().any(|n| wire_delivered_to(proto, owner, n))
         };
-        let hidden = |side: &Expr| {
-            !expr_attacker_computable(proto, owner, side, &wire_sent, &mut BTreeSet::new())
-        };
+        let hidden = |side: &Expr| hidden_in(proto, owner, side);
         let mut stack = vec![&b.value];
         while let Some(e) = stack.pop() {
             match &e.kind {
@@ -416,4 +413,47 @@ pub(super) fn secrecy_coverage_gap(proto: &Protocol) -> Option<String> {
         }
     }
     None
+}
+
+/// Whether `e`, evaluated by `owner`, depends on a value of `owner` the
+/// attacker cannot compute: a secret, a nonce or an unsent local `random`
+/// draw. The walk stops at values `owner` itself sends or declares public, and
+/// at names `owner` does not bind (received or imported values). Names are
+/// resolved within `owner` only, so a same-named value of another role never
+/// makes a hidden one look known.
+fn hidden_in(proto: &Protocol, owner: &str, e: &Expr) -> bool {
+    fn draws(e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Call { callee, args } => callee.name == "random" || args.iter().any(draws),
+            ExprKind::Binary { left, right, .. } => draws(left) || draws(right),
+            ExprKind::Unary { expr, .. } => draws(expr),
+            _ => false,
+        }
+    }
+    let sent_by_owner = |name: &str| {
+        proto.steps.iter().flat_map(|st| &st.items).any(|it| {
+            matches!(it, StepItem::Send(sd) if sd.from.name == owner && sd.vars.iter().any(|v| v.name == name))
+        })
+    };
+    if draws(e) {
+        return true;
+    }
+    let mut stack = BTreeSet::new();
+    expr_refs(e, &mut stack);
+    let mut seen = BTreeSet::new();
+    while let Some(name) = stack.pop_first() {
+        if !seen.insert(name.clone()) || sent_by_owner(&name) {
+            continue;
+        }
+        let Some(b) = role_binding(proto, owner, &name) else {
+            continue;
+        };
+        match b.kind {
+            BindingKind::Secret | BindingKind::Nonce => return true,
+            BindingKind::Public => {}
+            BindingKind::Let if draws(&b.value) => return true,
+            BindingKind::Let => expr_refs(&b.value, &mut stack),
+        }
+    }
+    false
 }
