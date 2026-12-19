@@ -17,8 +17,8 @@ hex and defaults to 0.
 Exit codes follow the CLI's: 0 no finding, 1 a usage, parse or static error
 (or a malformed script), 2 findings (or a replayed case shows one), 3 the
 protocol cannot be fuzzed (lowering fails, an honest session does not accept
-or is UNKNOWN on the VM, or the dalek runtime sends other wire bytes than the
-VM).
+or is UNKNOWN on the VM, or the reference runtime (`milkybar-core`, over dalek
+or k256) sends other wire bytes than the VM).
 
 ## Reaching the target
 
@@ -83,12 +83,12 @@ Each case is one `Trial`; each oracle is its own finding class.
   so the two messages decoded to the same values. A point keeps its decoded
   coordinates, so a decoder that gives one element two coordinate sets shows
   as a divergence instead.
-- **Acceptance divergence:** the role accepts where the dalek runtime rejects,
-  or the reverse. The runtime rejects a field dalek cannot decode (non-canonical
-  scalar, invalid Ristretto encoding, bool other than 0/1); otherwise
+- **Acceptance divergence:** the role accepts where the reference runtime
+  rejects, or the reverse. The runtime rejects a field the group cannot decode
+  (non-canonical scalar, invalid point encoding, bool other than 0/1); otherwise
   `runtime::replay` delivers the decoded values. The runtime reports
   acceptance only for a role with a `verify` block; for one without, only an
-  undecodable field gives a dalek verdict.
+  undecodable field gives a reference verdict.
 - **Timing signal:** gas of the role's `verify` rejections at a
   secret-dependent check (an `assert` reading a `secret` or `nonce` of the
   role, or a `let` computed from one, that the role never sends). Within one

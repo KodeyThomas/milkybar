@@ -11,11 +11,9 @@ use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{
     AttackClaim, AttackOptions, AttackReport, AttackTrace, Verdict, attack,
 };
-use milkybar_core::group::Fq;
+use milkybar_core::group::{Fq, Profile, twin};
 use milkybar_core::parser::parse_str;
 use milkybar_core::runtime::{OsRng, Replay, ReplayReport, Value, replay};
-
-const SECP: &str = "Secp256k1 encoding sec1_compressed hash sha256;";
 
 /// `(protocol, goal, why)`: the goals whose secp256k1 twin gets `UNKNOWN`
 /// where Ristretto255 gets `ATTACK`, because the attack needs the identity
@@ -197,19 +195,6 @@ fn every_reported_attack_replays_on_the_runtime() {
     assert!(replayed >= 30, "only {replayed} attacks replayed");
 }
 
-/// The protocol over secp256k1: each `= Ristretto255;` declaration becomes a
-/// secp256k1 one, and a protocol without one gets the generator-less form.
-fn twin(src: &str) -> String {
-    if src.contains("= Ristretto255;") {
-        return src.replace("= Ristretto255;", &format!("= {SECP}"));
-    }
-    let open = src
-        .find("protocol")
-        .and_then(|p| src[p..].find('{').map(|b| p + b + 1))
-        .expect("a protocol");
-    format!("{} group {SECP}{}", &src[..open], &src[open..])
-}
-
 fn kind(v: &Verdict) -> &'static str {
     match v {
         Verdict::Holds(_) => "HOLDS",
@@ -225,7 +210,7 @@ fn secp256k1_twins_get_the_same_verdicts_and_their_attacks_replay() {
     let runs = each(|name, source| {
         let proto = parse_str(source).ok()?;
         let base = attack(&proto, &AttackOptions::default(), &mut OsRng).ok()?;
-        let twin = parse_str(&twin(source)).expect("the twin parses");
+        let twin = parse_str(&twin(source, Profile::SECP256K1).unwrap()).expect("the twin parses");
         let secp = attack(&twin, &AttackOptions::default(), &mut OsRng)
             .unwrap_or_else(|d| panic!("{name}: {}", d.message));
         let mut differ = Vec::new();

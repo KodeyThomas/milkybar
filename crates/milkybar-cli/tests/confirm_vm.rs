@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use milkybar_core::group::{self, twin};
+
 fn attack(path: &Path, flags: &[&str]) -> (String, Option<i32>) {
     let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .arg("attack")
@@ -12,21 +14,6 @@ fn attack(path: &Path, flags: &[&str]) -> (String, Option<i32>) {
         .output()
         .unwrap();
     (String::from_utf8(out.stdout).unwrap(), out.status.code())
-}
-
-const SECP: &str = "Secp256k1 encoding sec1_compressed hash sha256;";
-
-/// The protocol over secp256k1: each `= Ristretto255;` declaration becomes a secp256k1 one,
-/// and a protocol without one gets the generator-less form.
-fn twin(src: &str) -> String {
-    if src.contains("= Ristretto255;") {
-        return src.replace("= Ristretto255;", &format!("= {SECP}"));
-    }
-    let open = src
-        .find("protocol")
-        .and_then(|p| src[p..].find('{').map(|b| p + b + 1))
-        .expect("a protocol");
-    format!("{} group {SECP}{}", &src[..open], &src[open..])
 }
 
 /// The examples under `examples/goals` and `examples/heldout`, sorted.
@@ -63,7 +50,15 @@ fn every_secp256k1_twin_attack_is_confirmed_on_the_vm() {
                 .to_string_lossy();
             let name = path.file_name().unwrap().to_string_lossy();
             let out = dir.join(format!("{parent}_{name}"));
-            std::fs::write(&out, twin(&std::fs::read_to_string(path).unwrap())).unwrap();
+            std::fs::write(
+                &out,
+                twin(
+                    &std::fs::read_to_string(path).unwrap(),
+                    group::Profile::SECP256K1,
+                )
+                .unwrap(),
+            )
+            .unwrap();
             out
         })
         .collect();

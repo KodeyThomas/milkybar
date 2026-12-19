@@ -10,7 +10,7 @@ pub mod manifest;
 
 use std::sync::OnceLock;
 
-use milkybar_core::group::{Domain, EncodingId, GroupId, HashId, Profile};
+use milkybar_core::group::{Domain, Profile};
 use milkybar_core::span::Span;
 
 pub use generate::generate;
@@ -76,11 +76,7 @@ pub static RISTRETTO255: Backend = Backend {
 };
 
 pub static SECP256K1: Backend = Backend {
-    profile: Profile {
-        group: GroupId::Secp256k1,
-        encoding: EncodingId::Sec1Compressed,
-        hash: HashId::Sha256,
-    },
+    profile: Profile::SECP256K1,
     libraries: libs!(
         "secp256k1.mb",
         "sha256.mb",

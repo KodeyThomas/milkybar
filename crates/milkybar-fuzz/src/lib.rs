@@ -1,5 +1,5 @@
 //! The implementation-level attacker: a structure-aware fuzzer that mutates the wire messages one
-//! role receives and checks the role's lowered code against the dalek runtime and itself. See
+//! role receives and checks the role's lowered code against the reference runtime and itself. See
 //! the crate README.
 
 pub mod mutate;
@@ -21,7 +21,7 @@ use rand_core::RngCore;
 /// A finding class; each is reported separately.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Class {
-    /// The VM role accepts what the dalek runtime rejects, or the reverse.
+    /// The VM role accepts what the reference runtime rejects, or the reverse.
     Divergence,
     /// Two byte-distinct messages are both accepted and decode to the same values.
     Malleability,
@@ -106,14 +106,14 @@ impl Config {
     }
 }
 
-/// The result of running one case on the VM and the dalek runtime.
+/// The result of running one case on the VM and the reference runtime.
 #[derive(Debug, Clone)]
 pub struct Trial {
     pub verdict: Option<Verdict>,
     /// The VM role finished and every `verify` of it accepted.
     pub accepted: bool,
-    /// The dalek runtime's acceptance, where it gives one.
-    pub dalek: Option<bool>,
+    /// The reference runtime's acceptance, where it gives one.
+    pub reference: Option<bool>,
     /// A rejection by the role's `verify` entry: the failing assert (a line of
     /// [`Generated::program`]) and the entry's gas.
     pub rejection: Option<(usize, u64)>,
@@ -149,7 +149,7 @@ pub struct Fuzzer<'a> {
 
 impl<'a> Fuzzer<'a> {
     /// Run the honest sessions every case starts from. Fails if one does not accept, or if the
-    /// dalek runtime and the VM disagree on its wire bytes (then no oracle can be trusted).
+    /// reference runtime and the VM disagree on its wire bytes (then no oracle can be trusted).
     pub fn new(
         proto: &'a Protocol,
         g: &'a Generated,
@@ -220,12 +220,12 @@ impl<'a> Fuzzer<'a> {
             let Channel::Wire { wire, .. } = msg.channel else {
                 return true;
             };
-            let dalek = report.wire.get(wire).and_then(|w| wire_bytes(&w.sent));
-            dalek.is_some() && dalek == run.sessions[0].sent[m]
+            let reference = report.wire.get(wire).and_then(|w| wire_bytes(&w.sent));
+            reference.is_some() && reference == run.sessions[0].sent[m]
         });
         if !agrees {
             return Err(format!(
-                "honest session {session}: the dalek runtime sends other wire bytes than the VM"
+                "honest session {session}: the reference runtime sends other wire bytes than the VM"
             ));
         }
         Ok(Honest { run, draws })
@@ -283,15 +283,15 @@ impl<'a> Fuzzer<'a> {
         out.into_iter().map(|(_, t)| t).collect()
     }
 
-    /// Run one case on the VM and the dalek runtime, and apply every per-case oracle.
+    /// Run one case on the VM and the reference runtime, and apply every per-case oracle.
     pub fn trial(&self, case: &Case) -> Trial {
         let mut draws = PoolDraws::new(self.group(), self.config.seed, case.session);
         let mut net = Mutating(&case.fields);
-        let dalek = self.dalek(case);
+        let reference = self.reference(case);
         let mut trial = Trial {
             verdict: None,
             accepted: false,
-            dalek,
+            reference,
             rejection: None,
         };
         let run = match self.host.run(&mut draws, &mut net) {
@@ -347,14 +347,14 @@ impl<'a> Fuzzer<'a> {
                     self.config.role
                 ),
             })
-        } else if trial.dalek.is_some_and(|d| d != trial.accepted) {
+        } else if trial.reference.is_some_and(|d| d != trial.accepted) {
             let (vm, rt) = if trial.accepted {
                 ("accepts", "rejects")
             } else {
                 ("rejects", "accepts")
             };
             let summary = format!(
-                "the VM role {} {vm} where the dalek runtime {rt}",
+                "the VM role {} {vm} where the reference runtime {rt}",
                 self.config.role
             );
             Some(Verdict {
@@ -368,11 +368,11 @@ impl<'a> Fuzzer<'a> {
         trial
     }
 
-    /// Whether the dalek runtime's role accepts the case: an undecodable field is a rejection,
+    /// Whether the reference runtime's role accepts the case: an undecodable field is a rejection,
     /// otherwise the runtime replays the session with the decoded values delivered. `None` for a
     /// role without a `verify` block (the runtime reports no acceptance for it) or a runtime
     /// error.
-    fn dalek(&self, case: &Case) -> Option<bool> {
+    fn reference(&self, case: &Case) -> Option<bool> {
         let mut deliveries = BTreeMap::new();
         for f in &case.fields {
             let m = &self.g.messages[f.message];
@@ -552,7 +552,7 @@ pub(crate) fn pick(rng: &mut SplitMix64, n: usize) -> usize {
     (rng.next_u64() % n as u64) as usize
 }
 
-/// A value from a wire encoding as the dalek runtime decodes it; `None` if it rejects it.
+/// A value from a wire encoding as the reference runtime decodes it; `None` if it rejects it.
 pub fn decode(group: GroupId, ty: Ty, b: &[u8]) -> Option<Value> {
     match ty {
         Ty::Scalar => Fq::from_canonical(group, b).map(Value::Scalar),

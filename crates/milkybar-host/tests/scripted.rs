@@ -3,24 +3,10 @@
 //! scripted delivery is used. `milkybar attack --confirm-vm` checks the claims.
 
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
+use milkybar_core::group::{self, twin};
 use milkybar_host::{Host, RecordingNetwork, ScriptedNetwork, SplitMix64, TraceDraws};
 use milkybar_proto::artifact;
 use milkybar_vm::Profile;
-
-const SECP: &str = "Secp256k1 encoding sec1_compressed hash sha256;";
-
-/// The protocol over secp256k1: each `= Ristretto255;` declaration becomes a secp256k1 one,
-/// and a protocol without one gets the generator-less form.
-fn twin(src: &str) -> String {
-    if src.contains("= Ristretto255;") {
-        return src.replace("= Ristretto255;", &format!("= {SECP}"));
-    }
-    let open = src
-        .find("protocol")
-        .and_then(|p| src[p..].find('{').map(|b| p + b + 1))
-        .expect("a protocol");
-    format!("{} group {SECP}{}", &src[..open], &src[open..])
-}
 
 /// The attacks replayed over every goal example, each source first passed through `map`.
 fn replay_goals(map: fn(&str) -> String) -> usize {
@@ -48,7 +34,7 @@ fn goal_attacks_replay_on_the_vm() {
 
 #[test]
 fn secp256k1_goal_attacks_replay_on_the_vm() {
-    let replayed = replay_goals(twin);
+    let replayed = replay_goals(|src| twin(src, group::Profile::SECP256K1).unwrap());
     println!("replayed {replayed} secp256k1 attacks on the VM");
     assert!(replayed >= 8, "only {replayed} attacks replayed");
 }

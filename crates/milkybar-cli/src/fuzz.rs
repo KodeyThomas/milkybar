@@ -101,8 +101,8 @@ pub fn fuzz_main(args: &[String]) {
         let says = |a: bool| if a { "accepts" } else { "rejects" };
         println!("replay: role {role} {} on the VM", says(t.accepted));
         println!(
-            "  dalek runtime: {}",
-            t.dalek.map_or("no verdict", |a| says(a))
+            "  reference runtime: {}",
+            t.reference.map_or("no verdict", |a| says(a))
         );
         if let Some((line, gas)) = t.rejection {
             println!("  verify rejects at generated line {line} with {gas} gas");
