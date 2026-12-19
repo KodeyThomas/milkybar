@@ -388,6 +388,11 @@ fn check_expr(
 ) {
     match expr {
         Expr::Declassify { value, .. } => check_expr(program, value, mode, position, calls, errors),
+        // Field types and their built-ins lower from WS16 M7.
+        Expr::Builtin { span, .. } => errors.push(LowerError {
+            span: *span,
+            kind: LowerErrorKind::UnsupportedExpression("field built-in or `select` (WS16 M7)"),
+        }),
         Expr::Int { ty, span, .. } => {
             if !matches!(ty, Type::U(_)) {
                 errors.push(LowerError {

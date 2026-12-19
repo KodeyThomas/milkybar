@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use crate::u256::U256;
+
 /// The six fixed-width unsigned integer widths.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Bits {
@@ -88,7 +90,8 @@ impl fmt::Display for Label {
     }
 }
 
-/// A resolved type. Structs are referred to by index into `Program::structs`.
+/// A resolved type. Structs and fields are referred to by index into `Program::structs` and
+/// `Program::fields`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
     U(Bits),
@@ -97,11 +100,17 @@ pub enum Type {
     Unit,
     Array(Box<Type>, u64),
     Struct(usize),
+    /// A value of a declared prime field: one canonical word.
+    Field(usize),
 }
 
 impl Type {
     pub fn is_int(&self) -> bool {
         matches!(self, Type::U(_))
+    }
+
+    pub fn is_field(&self) -> bool {
+        matches!(self, Type::Field(_))
     }
 
     pub fn is_unit(&self) -> bool {
@@ -119,7 +128,7 @@ impl Type {
     /// Whether `==`/`!=` are defined for this type (structural equality).
     pub fn is_equatable(&self) -> bool {
         match self {
-            Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => true,
+            Type::U(_) | Type::Bool | Type::Bytes | Type::Unit | Type::Field(_) => true,
             Type::Array(elem, _) => elem.is_equatable(),
             Type::Struct(_) => true, // structs are equatable when their fields are
         }
@@ -128,7 +137,7 @@ impl Type {
     /// Footprint in 32-byte words; `bytes` rounds up to whole words.
     pub fn words(&self) -> u64 {
         match self {
-            Type::U(_) | Type::Bool | Type::Unit => 1,
+            Type::U(_) | Type::Bool | Type::Unit | Type::Field(_) => 1,
             Type::Bytes => 0, // length is dynamic; charged at runtime
             Type::Array(elem, n) => n.saturating_mul(elem.words()),
             Type::Struct(_) => 1, // refined by the interpreter against fields
@@ -145,6 +154,7 @@ impl fmt::Display for Type {
             Type::Unit => write!(f, "()"),
             Type::Array(elem, n) => write!(f, "[{elem}; {n}]"),
             Type::Struct(id) => write!(f, "struct#{id}"),
+            Type::Field(id) => write!(f, "field#{id}"),
         }
     }
 }
@@ -163,4 +173,17 @@ impl StructDef {
     pub fn field(&self, name: &str) -> Option<usize> {
         self.fields.iter().position(|(n, _)| n == name)
     }
+}
+
+/// A checked `field` declaration: an odd prime modulus with its derived constants.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldDef {
+    pub name: String,
+    pub modulus: U256,
+    /// The least quadratic non-residue, `F_SQRT`'s `z`.
+    pub z: U256,
+    /// The Montgomery constants: `-m^-1 mod 2^64`, `2^256 mod m` and `2^512 mod m`.
+    pub n0: u64,
+    pub r: U256,
+    pub r2: U256,
 }

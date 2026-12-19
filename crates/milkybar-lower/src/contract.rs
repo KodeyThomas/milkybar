@@ -227,7 +227,9 @@ fn erase_expr(e: &mut ir::Expr) {
             erase_expr(a);
             erase_expr(b);
         }
-        Expr::Call { args, .. } | Expr::ArrayLit { elements: args, .. } => {
+        Expr::Call { args, .. }
+        | Expr::Builtin { args, .. }
+        | Expr::ArrayLit { elements: args, .. } => {
             args.iter_mut().for_each(erase_expr);
         }
         Expr::StructLit { fields, .. } => fields.iter_mut().for_each(|(.., e)| erase_expr(e)),
