@@ -43,6 +43,18 @@ pub enum ConstValue {
     Struct(Vec<ConstValue>),
 }
 
+/// The value of `e` when it is an integer literal or a reference to an integer constant.
+pub fn const_int(consts: &[ConstDef], e: &Expr) -> Option<U256> {
+    match e {
+        Expr::Int { value, .. } => Some(*value),
+        Expr::Const { name, .. } => match consts.iter().find(|c| &c.name == name)?.value {
+            ConstValue::Int(v, _) => Some(v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct FuncDef {
     pub name: String,

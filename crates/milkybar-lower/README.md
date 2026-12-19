@@ -48,7 +48,10 @@ unchanged and runs through the compiled acceptance arm.
   operation copy into the destination's static slot, so `bytes` values have
   value semantics.
 - Integer `+ - * / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
-  equality, and short-circuit `&&`/`||`.
+  equality, and short-circuit `&&`/`||`. A `/` or `%` whose divisor is not a
+  nonzero constant first checks it and, for zero, executes the sticky
+  `TRAP TRAP_DIVISION_BY_ZERO` (reason `5`) at the operator, as the
+  interpreter traps `DivisionByZero` (`lib/lang/README.md`, "Integer semantics").
 - Scalar and aggregate `const`/`table` values (`[u64; 24]`, a struct
   generator point, `[[u8; 2]; 2]`, ...) folded by the front end. An aggregate
   constant seen as a value is materialized on read, so assigning it to a

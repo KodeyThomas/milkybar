@@ -33,3 +33,15 @@ The hash libraries need no `prims.mb`: each names its own compression as a prim,
 Fallible operations return a struct with an `ok` flag. Each file has standalone self-tests (`milkybar lang run lib/lang/sha256.mb`; a curve library runs with `prims.mb` before it, as in the Curve25519 and secp256k1 bundles; signature files need raised `--fuel`/`--mem`).
 
 `scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1`, `ed25519`, `ristretto255` and `mb_protocol` over both adapters against the conformance vectors (RFC 9496 appendix A included; the `mb_protocol` and `mb_protocol_secp256k1` vectors come from running the protocol runtime); `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library and bundle above through the bytecode compiler against the interpreter.
+
+## Integer semantics
+
+Integers are unsigned `u8` to `u256`; both operands of an operator except a shift have the same width. The interpreter and lowered bytecode agree on every row.
+
+| Operation | Result |
+|---|---|
+| `+ - *` | Wraps modulo `2^N` for `uN`. |
+| `/ %` | Truncating quotient and remainder. A zero divisor is a sticky `DivisionByZero` trap (lowered: `TRAP` reason `5`), never a value; a zero divisor in a constant expression is a compile error. Lowering skips the check for a nonzero constant divisor. |
+| `<< >>` | Logical shifts; bits shifted past the width are lost. A constant amount at or above the width is a compile error; a computed one gives `0`. The amount may have any width. |
+| `as` | Zero-extends to a wider type, keeps the low bits for a narrower one. |
+| `a[i]` | A constant index outside a fixed-size array is a compile error; any other out-of-range index is a sticky `IndexOutOfBounds` trap. |

@@ -26,8 +26,8 @@ use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 use crate::{
-    EntryShape, LowerError, Lowered, RejectTag, TRAP_INDEX_OUT_OF_BOUNDS, TRAP_SLICE_OUT_OF_BOUNDS,
-    lower_program_with_shape,
+    EntryShape, LowerError, Lowered, RejectTag, TRAP_DIVISION_BY_ZERO, TRAP_INDEX_OUT_OF_BOUNDS,
+    TRAP_SLICE_OUT_OF_BOUNDS, lower_program_with_shape,
 };
 
 /// Prefix for the synthetic zero-argument function emitted for a `test` block.
@@ -399,6 +399,7 @@ fn judge(
             (kind, *reason),
             (InterpTrapKind::IndexOutOfBounds, TRAP_INDEX_OUT_OF_BOUNDS)
                 | (InterpTrapKind::SliceOutOfBounds, TRAP_SLICE_OUT_OF_BOUNDS)
+                | (InterpTrapKind::DivisionByZero, TRAP_DIVISION_BY_ZERO)
         ) =>
         {
             if vm_span == span {
