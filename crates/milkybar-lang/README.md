@@ -8,14 +8,16 @@ dependencies.
 
 ```sh
 milkybar lang check FILE.mb       # lex, parse, type-check
+milkybar lang check FILE.mb --secrecy  # also report every sink a secret reaches (warnings)
 milkybar lang run FILE.mb         # run the `test` blocks in the interpreter
 milkybar lang ir FILE.mb          # print the typed IR
 ```
 
 ## Secrets (WS14 design)
 
-Status: design only. Nothing below is implemented. The owner approved all 13
-numbered decisions in §9 on 2026-12-19.
+Status: M1 (syntax) and M2 (the report-only checker, `milkybar lang check
+--secrecy`, in `secrecy.rs`) are implemented; M3 onwards are design. The
+owner approved all 13 numbered decisions in §9 on 2026-12-19.
 
 The design lives in this crate rather than in `lib/lang/README.md` because the
 rules are part of the type checker. `lib/lang/README.md` will gain one
@@ -91,7 +93,10 @@ struct fields, array elements. A qualifier applies to every leaf of the value:
 `secret EPoint` makes `x`, `y`, `z` and `t` secret. `secret bytes` makes the
 content secret and keeps the length public (§3). Labels form a two-point
 lattice, `public ≤ secret`. Flow from public to secret is implicit. Flow from
-secret to public goes only through `declassify`.
+secret to public goes only through `declassify`. `secret` and `public` are
+contextual: they qualify only when a type follows, so they remain usable as
+names. A qualifier elsewhere, on a cast target or a `const` type, is L0411:
+constants are public, and the IR has no slot to keep a cast's label.
 
 ```text
 fn emul(k: secret u256, p: EPoint) -> EPoint { ... }       // result inferred: secret if k or p is
@@ -437,6 +442,15 @@ error[L0402]: a secret argument reaches a branch in `mulmod_ref`
 Like WS13.3's cascade suppression, the checker reports one error per sink
 site. It does not repeat the error for each secret leaf that reaches the
 site, or at each caller once a callee has been reported.
+
+As built in M2: until WS19's registry exists, the codes are defined in
+`codes.rs`, and the renderer is `Diagnostic::render` with `= note:` lines in
+place of secondary labels. A site is a statement; when several sinks on one
+statement are secret, the report names the one in that statement before one
+in a callee, and a branch before an operand. A `secret` parameter is reported
+at the library line; its callers see it as an ordinary polymorphic
+parameter. The `prim_*` reference bodies are checked against their contract,
+which reports `pc_sw_mul` and `pc_te_mul` (decision 7).
 
 ### 8. Milestones
 

@@ -50,6 +50,8 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
+    /// Notes rendered as `= note:`, each optionally pointing at another location.
+    pub notes: Vec<(String, Option<Span>)>,
 }
 
 impl Diagnostic {
@@ -60,6 +62,7 @@ impl Diagnostic {
             message: message.into(),
             span,
             help: None,
+            notes: Vec::new(),
         }
     }
 
@@ -70,7 +73,13 @@ impl Diagnostic {
             message: message.into(),
             span,
             help: None,
+            notes: Vec::new(),
         }
+    }
+
+    pub fn with_note(mut self, note: impl Into<String>, at: Option<Span>) -> Self {
+        self.notes.push((note.into(), at));
+        self
     }
 
     pub fn with_code(mut self, code: &'static str) -> Self {
@@ -108,6 +117,15 @@ impl Diagnostic {
             "{label}: {}\n  --> {filename}:{line}:{col}\n   |\n{line:>2} | {line_text}\n   | {padding}{carets}\n",
             self.message
         );
+        for (note, at) in &self.notes {
+            match at {
+                Some(at) => {
+                    let (line, col) = at.line_col(source);
+                    out.push_str(&format!("   = note: {note} ({filename}:{line}:{col})\n"));
+                }
+                None => out.push_str(&format!("   = note: {note}\n")),
+            }
+        }
         if let Some(help) = &self.help {
             out.push_str(&format!("   = help: {help}\n"));
         }
