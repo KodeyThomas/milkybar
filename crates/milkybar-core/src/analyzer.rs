@@ -2965,8 +2965,29 @@ impl<'a> Ctx<'a> {
                         }
                     }
                 }
-                GoalKind::Never { .. } => {}
+                GoalKind::Never { expr } => self.goal_expr(expr),
             }
+        }
+    }
+
+    /// Resolve the names in a `never` predicate: `Role.x` as in other goals, and a bare name
+    /// only as a group generator.
+    fn goal_expr(&mut self, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::Qualified { role, var } => _ = self.goal_var(role, var),
+            ExprKind::Ident(name) if !self.group_generator_by_name.contains_key(name) => {
+                self.diags.push(
+                    Diagnostic::error(format!("unknown name `{name}` in goal"), expr.span)
+                        .with_help("name a role's value as `Role.x`"),
+                );
+            }
+            ExprKind::Unary { expr, .. } => self.goal_expr(expr),
+            ExprKind::Binary { left, right, .. } => {
+                self.goal_expr(left);
+                self.goal_expr(right);
+            }
+            ExprKind::Call { args, .. } => args.iter().for_each(|arg| self.goal_expr(arg)),
+            _ => {}
         }
     }
 
@@ -3125,7 +3146,8 @@ mod tests {
             role A { secret x = random(Scalar); public X = x * G; } role B { knows A.X; } \
             verify B { assert X == X; } \
             goal secrecy A.nope; goal agreement B accepts with C on {X}; goal secrecy A.X; \
-            goal secrecy B.X; goal soundness D accepts => knows A.x; goal secrecy A.x; }";
+            goal secrecy B.X; goal soundness D accepts => knows A.x; goal secrecy A.x; \
+            goal never { A.y == hash(x) * G + Z.q }; goal never { A.x * G == B.X }; }";
         let diags = analyze(&parse_str(src).unwrap());
         let found: Vec<_> = diags
             .iter()
@@ -3157,6 +3179,13 @@ mod tests {
                     "X"
                 ),
                 (Severity::Error, "unknown role `D` in goal", "D"),
+                (
+                    Severity::Error,
+                    "role `A` never holds a value named `y`",
+                    "y"
+                ),
+                (Severity::Error, "unknown name `x` in goal", "x"),
+                (Severity::Error, "unknown role `Z` in goal", "Z"),
             ]
         );
     }
