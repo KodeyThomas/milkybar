@@ -733,7 +733,7 @@ impl<O: Observer> Machine<'_, O> {
     fn precompile(&mut self, pc: u32, gas: u64) -> Result<(), Outcome> {
         let (op, mode) = (self.code[pc as usize + 1], self.code[pc as usize + 2]);
         let layout = precompile::operands(op, mode).expect("verified precompile");
-        let dst = (layout.output > 0).then(|| self.pop());
+        let dst = (layout.output > 0 && !layout.in_place).then(|| self.pop());
         let mut offsets = [U256::ZERO; precompile::MAX_OPERANDS];
         let k = layout.inputs.len();
         let mut n = 1;
@@ -785,6 +785,16 @@ impl<O: Observer> Machine<'_, O> {
             self.mem_read(offset.as_u64().unwrap() as usize, 32 * slots as u64);
         }
         self.charge_dynamic(pc, precompile::dynamic_gas(op, mode, n, inputs))?;
+        if layout.in_place {
+            let state = precompile::run_hash(op, inputs);
+            let d = offsets[0].as_u64().unwrap() as usize;
+            self.mem_write(d, 32 * layout.output as u64);
+            for (i, &word) in state.iter().enumerate() {
+                self.write_word(d + 32 * i, word);
+            }
+            self.set_pc(pc + 3);
+            return Ok(());
+        }
         let (result, ok) = precompile::run_op(op, mode, inputs);
         if let Some(dst) = dst {
             let d = dst.as_u64().unwrap() as usize;
