@@ -7,6 +7,7 @@ use super::budget::WorkBudget;
 use super::know::{Know, KnowledgeSpec, build_knowledge_with_budget, is_inv_atom};
 use super::report::{attack_trace, trace_of};
 use super::sim::RunData;
+use super::theory::{Answer, GroupTheory, Recipe, Theory};
 use super::{AttackClaim, Verdict};
 use crate::group::Field;
 use crate::runtime::Value;
@@ -149,7 +150,7 @@ pub(super) fn targets<R: RngCore + CryptoRng, F: Field>(
 /// `A*B*P` is outside it. Only the first generator gets every scalar row, products included,
 /// so an unknown scalar on any other base point (a second generator, say) is outside it too.
 fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>) -> Option<String> {
-    let t = know.reduce(target);
+    let t = reduced(know, target);
     let is_point = |a: usize| matches!(know.atoms[a].val, Value::Point(_));
     if t.0.keys().any(|m| {
         m.0.iter().any(|(a, _)| is_point(*a) && Some(*a) != gen0)
@@ -178,7 +179,7 @@ fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>)
     // A product row that is not the target-times-a-row shape still leaves the span
     // unable to reach products the attacker can actually form.
     for (name, row, _) in &know.scalars {
-        let row = know.reduce(row);
+        let row = reduced(know, row);
         let row_degree = row
             .0
             .keys()
@@ -199,17 +200,17 @@ fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>)
         return None;
     }
     for (_, row, _) in &know.scalars {
-        let p = know.reduce(row);
+        let p = reduced(know, row);
         for atom in &target_atoms {
             let Some(quotient) = divide_by_atom(&p, *atom) else {
                 continue;
             };
-            let quotient = know.reduce(&quotient);
+            let quotient = reduced(know, &quotient);
             if quotient.0.is_empty() {
                 continue;
             }
             if know.scalars.iter().any(|(_, other, _)| {
-                let other = know.reduce(other);
+                let other = reduced(know, other);
                 !other.0.is_empty() && other == quotient
             }) {
                 return Some(
@@ -220,6 +221,26 @@ fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>)
         }
     }
     None
+}
+
+/// The group theory's completeness test for one target: the affine-closure
+/// conditions of [`fragment_gap`] and the `inv` conditions of [`inv_gap`], applied
+/// to the target and to every input of an underived hash in it ([`inputs`]).
+/// `None` means a failed derivation is evidence for this target.
+/// [`super::theory::GroupTheory::complete_for_target`] is the caller.
+pub(super) fn affine_gap<F: Field>(know: &Know<F>, target: &Sym<F>) -> Option<String> {
+    inputs(know, target).iter().find_map(|sym| {
+        let affine = match sym {
+            Sym::Scalar(p) | Sym::Point(p) => fragment_gap(know, p, know.gen0),
+            _ => None,
+        };
+        affine.or_else(|| inv_gap(know, sym))
+    })
+}
+
+/// The group theory's normal form, as `fragment_gap` and `inv_gap` need it.
+fn reduced<F: Field>(know: &Know<F>, p: &Poly<F>) -> Poly<F> {
+    GroupTheory.normalise(know, p)
 }
 
 /// Ask whether an `inv` atom leaves the closure possibly incomplete for this
@@ -234,7 +255,7 @@ fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>)
 /// protocol without `inv` never reaches this gate.
 fn inv_gap<F: Field>(know: &Know<F>, target: &Sym<F>) -> Option<String> {
     let unknown_inv = |p: &Poly<F>| {
-        know.reduce(p).0.keys().any(|m| {
+        reduced(know, p).0.keys().any(|m| {
             m.0.iter()
                 .any(|(a, _)| is_inv_atom(&know.atoms[*a]) && !know.known.contains(a))
         })
@@ -322,60 +343,45 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
         return (None, true, None);
     }
     let mut know = build_knowledge_with_budget(run, spec, budget);
-    let gap = targets(run, owner, var).iter().find_map(|(_, _, t)| {
-        inputs(&know, &t.sym).iter().find_map(|sym| {
-            let affine = match sym {
-                Sym::Scalar(p) | Sym::Point(p) => fragment_gap(&know, p, run.ctx.gen0),
-                _ => None,
-            };
-            affine.or_else(|| inv_gap(&know, sym))
-        })
-    });
+    let theory = GroupTheory;
+    let gap = targets(run, owner, var)
+        .iter()
+        .find_map(|(_, _, t)| theory.complete_for_target(&know, &t.sym));
     for (name, session, t) in targets(run, owner, var) {
-        if know.derivable(&t.sym) {
-            match know.explain(&t) {
-                Some((how, true)) => {
-                    return (
-                        Some(Verdict::Attack {
-                            summary: format!(
-                                "adversary derives {name}: {how} (confirmed against concrete values)"
-                            ),
-                            trace: trace_of(run),
-                            derivation: Vec::new(),
-                            attack_trace: attack_trace(
-                                run,
-                                AttackClaim::SecrecyDerived {
-                                    owner: owner.to_string(),
-                                    var: var.to_string(),
-                                    session,
-                                    value: t.val.clone(),
-                                },
-                            ),
-                        }),
-                        know.is_truncated(),
-                        gap.clone(),
-                    );
-                }
-                Some((how, false)) => {
-                    return (
-                        Some(Verdict::Unknown(format!(
-                            "{name} looked derivable ({how}) but failed the concrete check"
-                        ))),
-                        know.is_truncated(),
-                        gap.clone(),
-                    );
-                }
-                None => {
-                    return (
-                        Some(Verdict::Unknown(format!(
-                            "{name} looked derivable but has no derivation to confirm"
-                        ))),
-                        know.is_truncated(),
-                        gap.clone(),
-                    );
-                }
-            }
-        }
+        let verdict = match theory.deduce(&mut know, &t) {
+            // Not in the attacker's span. Whether that is evidence is the
+            // caller's decision, taken from `gap` and the truncation flag.
+            Answer::No(_) => continue,
+            Answer::Yes(Recipe {
+                how,
+                confirmed: true,
+            }) => Verdict::Attack {
+                summary: format!(
+                    "adversary derives {name}: {how} (confirmed against concrete values)"
+                ),
+                trace: trace_of(run),
+                derivation: Vec::new(),
+                attack_trace: attack_trace(
+                    run,
+                    AttackClaim::SecrecyDerived {
+                        owner: owner.to_string(),
+                        var: var.to_string(),
+                        session,
+                        value: t.val.clone(),
+                    },
+                ),
+            },
+            Answer::Yes(Recipe {
+                how,
+                confirmed: false,
+            }) => Verdict::Unknown(format!(
+                "{name} looked derivable ({how}) but failed the concrete check"
+            )),
+            Answer::Unknown(_) => Verdict::Unknown(format!(
+                "{name} looked derivable but has no derivation to confirm"
+            )),
+        };
+        return (Some(verdict), know.is_truncated(), gap.clone());
     }
     (None, know.is_truncated(), gap)
 }

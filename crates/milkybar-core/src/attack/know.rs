@@ -33,7 +33,7 @@ pub(super) struct Know<'a, F: Field> {
     pt_names: std::cell::OnceCell<Vec<String>>,
     pt_inputs: PtInputs<F>,
     /// First declared generator atom, the base for `z * G` point rows.
-    gen0: Option<usize>,
+    pub(super) gen0: Option<usize>,
     /// Every declared generator atom. Each one has its own concrete point, so the
     /// point span must carry a row per generator: otherwise `X + H` looks
     /// underivable even though the attacker knows both `X` and `H`.
