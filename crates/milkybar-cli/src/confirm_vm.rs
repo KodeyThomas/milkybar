@@ -123,6 +123,7 @@ impl ConfirmVm {
 
     /// Replay one attack of `proto` (whose text is `source`) on the VM.
     pub fn confirm(&mut self, proto: &Protocol, source: &str, trace: &AttackTrace) -> Replay {
+        let _progress = crate::tty::Progress::start("replaying the attack on the VM");
         let profile = &self.profile;
         let replay = match self
             .lowered
