@@ -3,8 +3,9 @@
 
 mod common;
 
-use milkybar_lang::codes::{SECRET_BRANCH, SECRET_IN_CALLEE, SECRET_TO_PUBLIC};
+use milkybar_lang::codes::{SECRET_BRANCH, SECRET_TO_PUBLIC};
 use milkybar_lang::{Label, ir::Program};
+use milkybar_proto::gaps::known_gap;
 use milkybar_proto::{EntryKind, Generated};
 
 fn compile(name: &str, g: &Generated) -> Program {
@@ -67,16 +68,9 @@ fn qualifiers_are_the_manifest_labels() {
     );
 }
 
-/// The library functions a secret still reaches through a branch, a division or an ordering
-/// comparison. The generator's `mulmod(.., MBG_Q)` takes the generic arm's reference path in
-/// the summary (WS14 §4 group A), and secp256k1's point arithmetic branches on the identity and
-/// on doubling. Each is a library follow-up; the generated code adds none.
-const LIBRARY_GAPS: &[&str] = &["mulmod_ref", "padd", "pdbl", "pneg", "point_eq", "pto_prim"];
-
-/// Every runnable protocol's program checks clean but for [`LIBRARY_GAPS`] and a secret `Bool`
-/// stored in state, which needs a branch until a `bool` becomes a byte without one (WS14
-/// decision 12). In particular no secret reaches an outbox (L0409), a protocol check (L0408) or
-/// a needless `declassify` (L0412).
+/// Every runnable protocol's program checks clean but for the known gaps of
+/// [`milkybar_proto::gaps`]. In particular no secret reaches an outbox (L0409), a protocol check
+/// (L0408) or a needless `declassify` (L0412).
 #[test]
 fn generated_programs_check_up_to_library_gaps() {
     let (mut clean, mut gaps) = (0, 0);
@@ -87,24 +81,57 @@ fn generated_programs_check_up_to_library_gaps() {
         clean += usize::from(diags.is_empty());
         for d in &diags {
             let line = source.lines().nth(d.span.line_col(&source).0 - 1).unwrap();
-            let gap = match d.code {
-                Some(SECRET_IN_CALLEE) => LIBRARY_GAPS
-                    .iter()
-                    .any(|f| d.message.ends_with(&format!(" in `{f}`"))),
-                Some(SECRET_BRANCH) => line.trim().starts_with("if st.h_fn_"),
-                _ => false,
-            };
-            assert!(
-                gap,
-                "{name}: {:?} {} at `{}`",
-                d.code,
-                d.message,
-                line.trim()
-            );
+            let (code, message, line) = (d.code, &d.message, line.trim());
+            assert!(known_gap(&g, d), "{name}: {code:?} {message} at `{line}`");
             gaps += 1;
         }
     }
     assert!(clean >= 20 && gaps > 0, "{clean} clean, {gaps} gaps");
+}
+
+/// A secret sink the gap list does not name is not a known gap, so `milkybar compile` refuses
+/// it: a planted secret branch in generated code, a secret sent without `reveal` (L0409), and a
+/// secret `Bool` branch that is not a state store.
+#[test]
+fn a_new_secret_sink_is_not_a_known_gap() {
+    let src = "protocol P {
+        group G = Ristretto255;
+        role A { secret x = random(Scalar); let y = x * x; }
+    }";
+    let proto = milkybar_core::parser::parse_str(src).unwrap();
+    let mut g = milkybar_proto::generate(&proto).unwrap();
+    let gaps = |g: &Generated| {
+        let diags = milkybar_lang::secrecy::check(&compile("P", g));
+        let (gaps, refused): (Vec<_>, Vec<_>) = diags.into_iter().partition(|d| known_gap(g, d));
+        (gaps.len(), refused)
+    };
+    let (known, refused) = gaps(&g);
+    assert!(
+        known > 0 && refused.is_empty(),
+        "{known} known, {refused:#?}"
+    );
+    for planted in [
+        "    if st.v_x == 0u256 { return out; }\n",
+        "    if st.v_x == 0u256 { out[0u64] = 1u8; }\n",
+    ] {
+        let at = g.source.find("    return out;").unwrap();
+        g.source.insert_str(at, planted);
+        let (_, refused) = gaps(&g);
+        assert!(
+            refused.iter().any(|d| d.code == Some(SECRET_BRANCH)),
+            "{planted}: {refused:#?}"
+        );
+        g.source = g.source.replacen(planted, "", 1);
+    }
+    let leak = "protocol Leak {
+        group G = Ristretto255;
+        role A { secret x = random(Scalar); }
+        role B { }
+        step s { A -> B: x; }
+    }";
+    let g = milkybar_proto::generate(&milkybar_core::parser::parse_str(leak).unwrap()).unwrap();
+    let (_, refused) = gaps(&g);
+    assert!(refused.iter().any(|d| d.code == Some(SECRET_TO_PUBLIC)));
 }
 
 /// A secret sent without `reveal` reaches the public outbox: the analyzer's error is also the
