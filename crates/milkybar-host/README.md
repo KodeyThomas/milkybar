@@ -93,11 +93,14 @@ source follows its own:
 
 ```sh
 milkybar vm-run examples/schnorr.mb --profile default --seed 5 --tamper s
-milkybar vm-run FILE --profile researcher --gas N [--drop VAR]... [--trace] [--unchecked]
+milkybar vm-run FILE --profile researcher --gas N [--isa 1|2] [--drop VAR]... [--trace] [--unchecked]
 ```
 
 `milkybar vm-run` runs one session through `FaultNetwork` and prints
 `host_output` on stdout; `--trace` also lists each entry's gas on stderr.
+`--isa 1|2` lowers for `vm-isa-N` on gas schedule N (default 2), as in
+`milkybar compile`, `lower`, `fuzz` and `attack --confirm-vm`, which share
+the flag; both ISAs print the same lines.
 `--seed 0x<64 hex digits>` draws from the same DRBG as `milkybar run --seed`,
 so the two print byte-for-byte the same output for one seed. A decimal
 `--seed N` draws from `SplitMix64(N)`, as before. Without `--seed` it draws
@@ -131,7 +134,7 @@ out-of-gas.
 ## Confirming attacks on the VM
 
 ```sh
-milkybar attack FILE --confirm-vm [--profile default | --profile researcher --gas N]
+milkybar attack FILE --confirm-vm [--profile default | --profile researcher --gas N] [--isa 1|2]
 ```
 
 replays each `ATTACK`'s trace (its draws, deliveries and injections, with
@@ -148,9 +151,10 @@ claim on the VM run:
 
 The verdict line gains one of
 
-- `confirmed on vm-isa-1 (artifact sha256=..., gas=...)`: the artifact of the
-  claim's role (owner or verifier) and the gas of the whole run;
-- `NOT reproduced on vm-isa-1: ...`: the first divergence (role, step, variable,
+- `confirmed on vm-isa-N (artifact sha256=..., gas=...)`: the ISA it ran on,
+  the artifact of the claim's role (owner or verifier) and the gas of the
+  whole run;
+- `NOT reproduced on vm-isa-N: ...`: the first divergence (role, step, variable,
   session, expected and got, and why a stopped sender stopped) or the failed
   claim. The model and the implementation disagree; the command also says so
   on stderr and exits 4, ahead of `milkybar attack`'s other codes;
@@ -158,7 +162,7 @@ The verdict line gains one of
   or a no-extractor claim, whose programmed hash oracle the VM does not run.
 
 Without `--confirm-vm` the output is unchanged. Every `ATTACK` in
-`examples/goals` and `examples/heldout` is confirmed
+`examples/goals` and `examples/heldout` is confirmed at both ISAs
 (`crates/milkybar-cli/tests/confirm_vm.rs`); a role whose generated code skips
 the `assert` the trace relies on is not
 (`crates/milkybar-cli/src/confirm_vm_tests.rs`).

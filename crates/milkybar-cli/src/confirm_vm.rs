@@ -3,7 +3,6 @@
 //! the roles' serialised states on the VM.
 
 use std::cell::RefCell;
-use std::fmt;
 use std::process;
 
 use milkybar_core::ast::Protocol;
@@ -32,15 +31,15 @@ pub enum Replay {
     Unknown(String),
 }
 
-impl fmt::Display for Replay {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Replay {
+    /// The replay's report, naming the ISA it ran on (`vm-isa-{isa}`).
+    pub fn line(&self, isa: u16) -> String {
         match self {
-            Replay::Confirmed { sha256, gas } => write!(
-                f,
-                "confirmed on vm-isa-1 (artifact sha256={sha256}, gas={gas})"
-            ),
-            Replay::NotReproduced(why) => write!(f, "NOT reproduced on vm-isa-1: {why}"),
-            Replay::Unknown(why) => write!(f, "vm replay UNKNOWN: {why}"),
+            Replay::Confirmed { sha256, gas } => {
+                format!("confirmed on vm-isa-{isa} (artifact sha256={sha256}, gas={gas})")
+            }
+            Replay::NotReproduced(why) => format!("NOT reproduced on vm-isa-{isa}: {why}"),
+            Replay::Unknown(why) => format!("vm replay UNKNOWN: {why}"),
         }
     }
 }
@@ -54,16 +53,17 @@ pub struct ConfirmVm {
 }
 
 impl ConfirmVm {
-    /// Takes `--confirm-vm`, `--profile P` and `--gas N` out of the `attack` flags; `None` without
-    /// `--confirm-vm`. Exits 1 on a usage error, as `milkybar attack` does.
+    /// Takes `--confirm-vm`, `--profile P`, `--gas N` and `--isa 1|2` out of the `attack` flags;
+    /// `None` without `--confirm-vm`. Exits 1 on a usage error, as `milkybar attack` does.
     pub fn from_flags(flags: &[String]) -> (Option<ConfirmVm>, Vec<String>) {
         let usage = |m: &str| -> ! {
             eprintln!(
-                "error: {m}\nusage: milkybar attack <file.mb> [--budget N] [--confirm-vm [--profile <default|researcher>] [--gas N]]"
+                "error: {m}\nusage: milkybar attack <file.mb> [--budget N] [--confirm-vm [--profile <default|researcher>] [--gas N] [--isa 1|2]]"
             );
             process::exit(1);
         };
         let (mut confirm, mut name, mut gas, mut rest) = (false, None, None, Vec::new());
+        let mut isa = None;
         let mut it = flags.iter();
         while let Some(flag) = it.next() {
             let mut value = || {
@@ -79,12 +79,15 @@ impl ConfirmVm {
                         usage(&format!("--gas needs a non-negative integer, got `{raw}`"))
                     }));
                 }
+                "--isa" => {
+                    isa = Some(crate::isa::parse(Some(value())).unwrap_or_else(|e| usage(e)))
+                }
                 _ => rest.push(flag.clone()),
             }
         }
         if !confirm {
-            if name.is_some() || gas.is_some() {
-                usage("--profile and --gas need --confirm-vm");
+            if name.is_some() || gas.is_some() || isa.is_some() {
+                usage("--profile, --gas and --isa need --confirm-vm");
             }
             return (None, rest);
         }
@@ -95,6 +98,7 @@ impl ConfirmVm {
             ("default", Some(_)) => usage("`--profile default` takes no --gas"),
             (other, _) => usage(&format!("unknown profile '{other}'")),
         };
+        let profile = crate::isa::apply(profile, isa.unwrap_or(crate::isa::DEFAULT));
         if let Err(e) = profile.validate() {
             usage(&format!("invalid profile: {e}"));
         }
@@ -104,6 +108,11 @@ impl ConfirmVm {
             not_reproduced: 0,
         };
         (Some(vm), rest)
+    }
+
+    /// The ISA version the profile lowers for.
+    pub fn isa(&self) -> u16 {
+        milkybar_lower::target_isa(&self.profile).version()
     }
 
     /// Replay one attack of `proto` (whose text is `source`) on the VM.
@@ -124,8 +133,9 @@ impl ConfirmVm {
     pub fn exit_if_not_reproduced(&self) {
         if self.not_reproduced > 0 {
             eprintln!(
-                "error: {} attack(s) NOT reproduced on vm-isa-1: the model and the implementation disagree",
-                self.not_reproduced
+                "error: {} attack(s) NOT reproduced on vm-isa-{}: the model and the implementation disagree",
+                self.not_reproduced,
+                self.isa()
             );
             process::exit(NOT_REPRODUCED);
         }

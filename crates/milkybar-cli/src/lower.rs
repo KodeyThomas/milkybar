@@ -109,7 +109,7 @@ fn parse_args(args: &[String]) -> Parsed {
         secret_args: Vec::new(),
         samples: None,
         seed: None,
-        isa: 2,
+        isa: crate::isa::DEFAULT,
     };
     let mut rest = args[4..].iter();
     while let Some(flag) = rest.next() {
@@ -186,11 +186,8 @@ fn parse_args(args: &[String]) -> Parsed {
             }
             "--seed" => parsed.seed = Some(parse_u64("--seed", rest.next())),
             "--isa" => {
-                parsed.isa = match rest.next().map(String::as_str) {
-                    Some("1") => 1,
-                    Some("2") => 2,
-                    _ => fail_usage("--isa needs 1 or 2"),
-                }
+                parsed.isa = crate::isa::parse(rest.next().map(String::as_str))
+                    .unwrap_or_else(|e| fail_usage(e));
             }
             other => fail_usage(&format!("unknown `lower` option '{other}'")),
         }
@@ -285,10 +282,7 @@ fn validate_action(parsed: &Parsed) {
 /// The profile the flags name, on the gas schedule of the `--isa` version
 /// (`vm-isa-1` pairs with schedule 1, `vm-isa-2` with schedule 2).
 fn build_profile(parsed: &Parsed) -> Profile {
-    Profile {
-        gas_schedule_id: parsed.isa.into(),
-        ..named_profile(parsed)
-    }
+    crate::isa::apply(named_profile(parsed), parsed.isa)
 }
 
 fn named_profile(parsed: &Parsed) -> Profile {

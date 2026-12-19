@@ -12,6 +12,7 @@ mod confirm_vm;
 mod ct;
 mod exec;
 mod fuzz;
+mod isa;
 mod json;
 mod lower;
 mod vm_run;
@@ -36,19 +37,21 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "vm-run",
-        "milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--tamper VAR]... [--drop VAR]... [--seed N] [--unchecked] [--trace]
-  `milkybar run` on the lowered roles, one session on the VM, printing the same lines.",
+        "milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]... [--seed N] [--unchecked] [--trace]
+  `milkybar run` on the lowered roles, one session on the VM, printing the same lines.
+  --isa 1|2      lower for vm-isa-N on gas schedule N (default 2)",
     ),
     (
         "attack",
-        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N]]
+        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N] [--isa 1|2]]
   Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an
   error, 2 on any ATTACK, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), and 4 when
   --confirm-vm cannot reproduce an attack on the VM.
   --budget N     attacker configurations to search (default 20000)
   --seed HEX     0x plus 64 hex digits; the seed used is printed to stderr
   --json         one JSON object per goal (see crates/milkybar-cli/README.md)
-  --confirm-vm   replay each attack on the lowered roles (--profile, --gas as for vm-run)",
+  --confirm-vm   replay each attack on the lowered roles (--profile, --gas as for vm-run)
+  --isa 1|2      with --confirm-vm: lower for vm-isa-N on gas schedule N (default 2)",
     ),
     (
         "lang",
@@ -58,8 +61,16 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "compile",
-        "milkybar compile <file.mb> (--profile <default|researcher> [--gas N] | --emit-source-only) --out DIR
-  Generate the implementation of every role and lower each entry to a verified artifact.",
+        "milkybar compile <file.mb> (--profile <default|researcher> [--gas N] [--isa 1|2] | --emit-source-only) --out DIR
+  Generate the implementation of every role and lower each entry to a verified artifact.
+  --isa 1|2      lower for vm-isa-N on gas schedule N (default 2)",
+    ),
+    (
+        "fuzz",
+        "milkybar fuzz <file.mb> --role R [--profile <default|researcher>] [--gas N] [--isa 1|2] [--iterations N] [--seed HEX] [--replay SCRIPT] [--unchecked]
+  Fuzz one role's lowered implementation on the VM. Exits 1 on an error, 2 on a finding,
+  3 when the protocol cannot be fuzzed.
+  --isa 1|2      lower for vm-isa-N on gas schedule N (default 2)",
     ),
 ];
 
@@ -417,8 +428,10 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
                 derivation,
                 attack_trace,
             } => {
-                let replay = vm.as_mut().map(|vm| vm.confirm(&ast, source, attack_trace));
-                let replay = replay.map_or(String::new(), |r| format!("  {r}"));
+                let replay = vm.as_mut().map_or(String::new(), |vm| {
+                    let r = vm.confirm(&ast, source, attack_trace);
+                    format!("  {}", r.line(vm.isa()))
+                });
                 println!("  line {line}: {}  ATTACK{replay}\n      {summary}", r.goal);
                 for d in derivation {
                     println!("        attacker derivation: {d}");
