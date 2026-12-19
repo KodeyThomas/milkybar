@@ -33,5 +33,17 @@ pub const DECLASSIFY_PUBLIC: &str = "L0412";
 pub const CONST_OVERFLOW: &str = "L0420";
 /// A narrowing `as` of a constant that does not fit.
 pub const CONST_CAST_OVERFLOW: &str = "L0421";
+/// A field mixed with an integer or with another field (WS16).
+pub const FIELD_MISMATCH: &str = "L0423";
+/// An operator or conversion that fields do not have: `<`, `%`, bit operators, shifts, wrapping
+/// operators, `~` or `as`.
+pub const FIELD_OPERATOR: &str = "L0424";
+/// A field literal or constant not below the modulus.
+pub const FIELD_LITERAL: &str = "L0425";
+/// An invalid `field` declaration: a non-constant, even, too small or unproven modulus, or no
+/// non-residue below 2^16.
+pub const FIELD_DECL: &str = "L0426";
+/// A secret divisor of a field `/`, or a secret argument of `inv`: the zero test is a branch.
+pub const SECRET_FIELD_ZERO: &str = "L0427";
 /// (warning) A wrapping operator that the bounds prove can never wrap.
 pub const NEEDLESS_WRAP: &str = "L0428";

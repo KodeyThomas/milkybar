@@ -227,3 +227,15 @@ fn precompile_references_meet_their_contract() {
     let source = std::fs::read_to_string(format!("{root}/prims.mb")).unwrap();
     assert_eq!(warnings(&source), []);
 }
+
+/// `checked_*` and `saturating_*` are branch-free, so a secret operand is no sink, and the
+/// result, `ok` included, is secret (WS16 M5).
+#[test]
+fn checked_and_saturating_builtins_are_not_sinks() {
+    let src = "fn f(k: secret u64, p: u64) -> secret u64 {
+        let c = checked_mul(k, p);
+        return saturating_add(c.v, k) +% saturating_sub(p, k);
+    }
+    fn g(k: secret u64) -> public bool { return checked_add(k, 1u64).ok; }";
+    assert_eq!(one(src).0, "L0409");
+}

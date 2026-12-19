@@ -3,7 +3,8 @@
 
 use std::collections::HashMap;
 
-use crate::ir::{self, BinOp, UnOp};
+use crate::field;
+use crate::ir::{self, BinOp, Builtin, FieldFn, IntFn, UnOp};
 use crate::span::Span;
 use crate::types::Type;
 use crate::u256::U256;
@@ -631,6 +632,18 @@ impl<'p> Machine<'p> {
                 ret,
                 span,
             } => self.eval_call(name, args, ret, *span),
+            ir::Expr::Builtin {
+                builtin,
+                args,
+                ty,
+                span,
+            } => {
+                let mut values = Vec::with_capacity(args.len());
+                for a in args {
+                    values.push(self.eval_expr(a)?);
+                }
+                self.eval_builtin(*builtin, values, ty, *span)
+            }
             ir::Expr::Field { base, field, .. } => {
                 let b = self.eval_expr(base)?;
                 match b {
@@ -769,6 +782,9 @@ impl<'p> Machine<'p> {
     fn eval_unary(&mut self, op: UnOp, v: Value, ty: &Type) -> Result<Value, Control> {
         match (op, v) {
             (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
+            (UnOp::Neg, Value::Int(x)) if let Type::Field(id) = ty => {
+                Ok(Value::Int(field::neg(x, self.program.fields[*id].modulus)))
+            }
             (UnOp::BitNot, Value::Int(x)) => {
                 let bits = ty.int_bits().unwrap_or(256);
                 Ok(Value::Int(self.mask(x.complement(), bits)))
@@ -778,6 +794,18 @@ impl<'p> Machine<'p> {
     }
 
     fn eval_binary(&mut self, op: BinOp, l: Value, r: Value, ty: &Type) -> Result<Value, Control> {
+        if let (Type::Field(id), Value::Int(a), Value::Int(b)) = (ty, &l, &r) {
+            let m = self.program.fields[*id].modulus;
+            let v = match op {
+                BinOp::Add => field::add(*a, *b, m),
+                BinOp::Sub => field::sub(*a, *b, m),
+                BinOp::Mul => field::mul(*a, *b, m),
+                // `eval_expr` traps on a zero divisor first.
+                BinOp::Div => field::mul(*a, field::inv(*b, m).unwrap_or_default(), m),
+                _ => return Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
+            };
+            return Ok(Value::Int(v));
+        }
         match (op, l, r) {
             (BinOp::Eq, l, r) => Ok(Value::Bool(l == r)),
             (BinOp::Ne, l, r) => Ok(Value::Bool(l != r)),
@@ -798,6 +826,136 @@ impl<'p> Machine<'p> {
             },
             _ => Err(Control::Trap(TrapKind::IndexOutOfBounds, Span::new(0, 0))),
         }
+    }
+
+    /// `checked_*` and `saturating_*` on `bits`-bit operands, where `ty` is the result type.
+    fn eval_int_builtin(
+        &mut self,
+        f: IntFn,
+        a: U256,
+        b: U256,
+        ty: &Type,
+        span: Span,
+    ) -> Result<Value, Control> {
+        let bits = match ty {
+            Type::Struct(id) => self.program.structs[*id].fields[1].1.int_bits(),
+            _ => ty.int_bits(),
+        }
+        .unwrap_or(256);
+        let (v, ok) = f.eval(a, b, bits);
+        Ok(match (f.saturating, ok) {
+            (false, _) => {
+                // Charged as the struct literal `Checked { ok, v }`.
+                self.alloc(3, span)?;
+                Value::Struct(vec![Value::Bool(ok), Value::Int(v)])
+            }
+            (true, true) => Value::Int(v),
+            (true, false) if f.op == BinOp::Sub => Value::Int(U256::default()),
+            (true, false) => Value::Int(U256::mask(bits)),
+        })
+    }
+
+    /// A built-in on evaluated arguments: the field built-ins run on the native arithmetic of
+    /// `field`, and `Checked` results are `{ ok, v }` with `v = 0` when `ok` is false.
+    fn eval_builtin(
+        &mut self,
+        builtin: Builtin,
+        args: Vec<Value>,
+        ty: &Type,
+        span: Span,
+    ) -> Result<Value, Control> {
+        let bad = || Control::Trap(TrapKind::IndexOutOfBounds, span);
+        let (id, f) = match builtin {
+            Builtin::Field(id, f) => (id, f),
+            Builtin::Select => {
+                let [Value::Bool(c), a, b] = <[Value; 3]>::try_from(args).map_err(|_| bad())?
+                else {
+                    return Err(bad());
+                };
+                return Ok(if c { a } else { b });
+            }
+            Builtin::Int(f) => {
+                let [Value::Int(a), Value::Int(b)] =
+                    <[Value; 2]>::try_from(args).map_err(|_| bad())?
+                else {
+                    return Err(bad());
+                };
+                return self.eval_int_builtin(f, a, b, ty, span);
+            }
+        };
+        let def = &self.program.fields[id];
+        let (m, z) = (def.modulus, def.z);
+        let k = field::byte_len(m) as usize;
+        let int = |v: &Value| match v {
+            Value::Int(x) => Some(*x),
+            _ => None,
+        };
+        // An array of `u8` as a big-endian integer of up to 64 bytes: `(lo, hi)`.
+        let wide = |v: &Value, le: bool| {
+            let Value::Array(items) = v else { return None };
+            let mut bytes: Vec<u8> = items
+                .iter()
+                .map(|b| int(b).map(|x| x.as_u64() as u8))
+                .collect::<Option<_>>()?;
+            if le {
+                bytes.reverse();
+            }
+            let (mut lo, mut hi) = (U256::ZERO, U256::ZERO);
+            for b in bytes {
+                hi = hi.wrapping_shl(8).or_bits(lo.wrapping_shr(248));
+                lo = lo.wrapping_shl(8).or_bits(U256::from_u64(b.into()));
+            }
+            Some((lo, hi))
+        };
+        let checked = |v: Option<U256>| {
+            Value::Struct(vec![
+                Value::Bool(v.is_some()),
+                Value::Int(v.unwrap_or_default()),
+            ])
+        };
+        let canonical = |x: U256| (x < m).then_some(x);
+        let x = args.first().and_then(int);
+        let v = match (f, x) {
+            (FieldFn::Inv, Some(a)) => match field::inv(a, m) {
+                Some(i) => Value::Int(i),
+                None => return Err(Control::Trap(TrapKind::DivisionByZero, span)),
+            },
+            (FieldFn::TryInv, Some(a)) => checked(field::inv(a, m)),
+            (FieldFn::Sqrt, Some(a)) => checked(field::sqrt(a, m, z)),
+            (FieldFn::Pow, Some(a)) => {
+                let e = args.get(1).and_then(int).ok_or_else(bad)?;
+                Value::Int(field::pow(a, e, m))
+            }
+            (FieldFn::ToU256, Some(a)) => Value::Int(a),
+            (FieldFn::ToLeBytes | FieldFn::ToBeBytes, Some(a)) => {
+                let mut bytes: Vec<Value> = (0..k)
+                    .map(|i| Value::Int(a.wrapping_shr(8 * i as u32).truncate(8)))
+                    .collect();
+                if f == FieldFn::ToBeBytes {
+                    bytes.reverse();
+                }
+                Value::Array(bytes)
+            }
+            (FieldFn::FromU256, Some(a)) => checked(canonical(a)),
+            (FieldFn::Reduce, Some(a)) => Value::Int(field::reduce_wide(a, U256::ZERO, m)),
+            (FieldFn::ReduceWide, Some(lo)) => {
+                let hi = args.get(1).and_then(int).ok_or_else(bad)?;
+                Value::Int(field::reduce_wide(lo, hi, m))
+            }
+            (FieldFn::FromLeBytes | FieldFn::FromBeBytes, None) => {
+                let (lo, _) = wide(&args[0], f == FieldFn::FromLeBytes).ok_or_else(bad)?;
+                checked(canonical(lo))
+            }
+            (FieldFn::ReduceLeBytes | FieldFn::ReduceBeBytes, None) => {
+                let (lo, hi) = wide(&args[0], f == FieldFn::ReduceLeBytes).ok_or_else(bad)?;
+                Value::Int(field::reduce_wide(lo, hi, m))
+            }
+            _ => return Err(bad()),
+        };
+        if v.is_aggregate() {
+            self.alloc(v.words(), span)?;
+        }
+        Ok(v)
     }
 
     fn eval_call(

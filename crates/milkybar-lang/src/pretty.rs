@@ -11,9 +11,24 @@ pub fn pretty_program(p: &ir::Program) -> String {
         out: &mut out,
         indent: 0,
         structs: &p.structs,
+        fields: &p.fields,
     };
 
-    for s in &p.structs {
+    for f in &p.fields {
+        let _ = writeln!(
+            w.out,
+            "field {} = {}; // z = {}",
+            f.name,
+            f.modulus.to_hex(),
+            f.z
+        );
+    }
+    if !p.fields.is_empty() {
+        w.out.push('\n');
+    }
+
+    // The built-in `Checked<T>` structs are not printed.
+    for s in p.structs.iter().filter(|s| !s.name.starts_with("Checked<")) {
         let fields: Vec<String> = s
             .fields
             .iter()
@@ -79,7 +94,7 @@ pub fn pretty_program(p: &ir::Program) -> String {
 
 fn const_str(v: &ConstValue, ty: &Type, structs: &[ir::StructDef]) -> String {
     match (v, ty) {
-        (ConstValue::Int(x, _), _) => x.to_hex(),
+        (ConstValue::Int(x, _) | ConstValue::Field(x, _), _) => x.to_hex(),
         (ConstValue::Bool(b), _) => b.to_string(),
         (ConstValue::Bytes(b), _) => bytes_str(b),
         (ConstValue::Unit, _) => "()".to_string(),
@@ -120,6 +135,7 @@ struct Writer<'a> {
     out: &'a mut String,
     indent: usize,
     structs: &'a [ir::StructDef],
+    fields: &'a [ir::FieldDef],
 }
 
 impl<'a> Writer<'a> {
@@ -132,6 +148,7 @@ impl<'a> Writer<'a> {
     fn ty(&self, t: &Type) -> String {
         match t {
             Type::Struct(id) => self.structs[*id].name.clone(),
+            Type::Field(id) => self.fields[*id].name.clone(),
             other => other.to_string(),
         }
     }
@@ -344,6 +361,16 @@ impl<'a> Writer<'a> {
             ir::Expr::ArrayRepeat { element, count, .. } => {
                 format!("[{}; {}]", self.expr(element), count)
             }
+            ir::Expr::Builtin { builtin, args, .. } => {
+                let args: Vec<String> = args.iter().map(|a| self.expr(a)).collect();
+                let name = match builtin {
+                    ir::Builtin::Field(id, f) if f.is_associated() => {
+                        format!("{}::{}", self.fields[*id].name, f.name())
+                    }
+                    b => b.name().to_string(),
+                };
+                format!("{name}({})", args.join(", "))
+            }
             ir::Expr::Declassify { value, reason, .. } => {
                 format!("declassify({}, {reason:?})", self.expr(value))
             }
@@ -367,6 +394,7 @@ fn unop_str(op: UnOp) -> &'static str {
     match op {
         UnOp::Not => "!",
         UnOp::BitNot => "~",
+        UnOp::Neg => "-",
     }
 }
 
