@@ -501,7 +501,10 @@ sessions becomes `UNKNOWN`. Soundness keeps its proof rule, still under the
 WS13.8 guard. `interleave` with one session or a passive network
 changes nothing. A replay copies a session's wire as delivered if it already
 was, else as sent; a value injected for an aborted sender is copied only once
-delivered. `Declared` counts a copy of a wire later in the trace as tainted. Exhaustiveness is
+delivered. `Declared` counts a copy of a wire later in the trace as tainted. When
+`Declared` rejects a menu attack, the interleaved walk keeps searching for one
+that holds under the declared counts, and settles the first rejected one only
+if none does. Exhaustiveness is
 reported as it is today (`driver.rs` `menu_bounds`, "(exhaustive)" vs "(random
 sample)"); a sampled schedule space can never give HOLDS.
 

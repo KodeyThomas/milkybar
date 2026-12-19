@@ -229,3 +229,15 @@ fn reduction_matches_every_interleaving_of_two_sends() {
     // Both of Bob's sessions accepting session 1's pair breaks injectivity.
     assert!(differential(TAGGED, false) > 0);
 }
+
+/// With A declared once, the first interleaved attack on q11 copies the
+/// out-of-count A session and `Declared` rejects it; the walk keeps going to
+/// the replay of A's one session into B's second.
+#[test]
+fn a_declared_count_rejection_keeps_searching() {
+    let src = include_str!("../../../../examples/heldout/q11_no_nonce_auth.mb");
+    assert!(matches!(
+        verdict(&run_src(&interleave(src)), "agreement"),
+        Verdict::Attack { .. }
+    ));
+}

@@ -329,6 +329,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             _ => None,
         })
         .collect();
+    // A menu attack that holds only beyond the declared counts would settle
+    // UNKNOWN; under `interleave` the walk keeps looking for one that holds
+    // under them, and falls back to the first rejected one.
+    let declared = Declared::of(proto).filter(|_| settings.interleave);
+    let mut rejected: Vec<Option<Verdict>> = vec![None; proto.goals.len()];
     for idx in 0..configs {
         if results
             .iter()
@@ -434,6 +439,12 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 }
                 _ => None,
             };
+            if let (Some(d), Some(Verdict::Attack { attack_trace, .. })) = (&declared, &found)
+                && d.check(proto, &g.kind, attack_trace).is_err()
+            {
+                rejected[i] = rejected[i].take().or(found);
+                continue;
+            }
             if found.is_some() {
                 results[i] = found;
             }
@@ -969,6 +980,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         });
     }
 
+    for (r, x) in results.iter_mut().zip(rejected) {
+        if r.is_none() {
+            *r = x;
+        }
+    }
     for (i, cut) in product_cut.iter().enumerate() {
         if *cut {
             notes.push(format!(

@@ -80,7 +80,12 @@ impl Declared {
     }
 
     /// Why `trace` does not hold under the declared counts, if it does not.
-    fn check(&self, proto: &Protocol, kind: &GoalKind, trace: &AttackTrace) -> Result<(), String> {
+    pub(super) fn check(
+        &self,
+        proto: &Protocol,
+        kind: &GoalKind,
+        trace: &AttackTrace,
+    ) -> Result<(), String> {
         let present = |role: &str, s: usize| s < self.count(role);
         // Role sessions whose state may differ once out-of-count sessions are
         // removed, and whether the attacker has seen a value from one.
