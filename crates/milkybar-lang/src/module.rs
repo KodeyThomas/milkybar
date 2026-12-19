@@ -360,7 +360,10 @@ struct Resolver<'a> {
 impl Resolver<'_> {
     /// The IR name of item `name` of module `m`.
     fn ir_name(&self, m: usize, name: &str) -> String {
-        match m == self.root || [TARGET_ISA, DECLASSIFY].contains(&name) {
+        // Built-ins keep their name in every module: `check` resolves them before any item.
+        let builtin = [TARGET_ISA, DECLASSIFY].contains(&name)
+            || crate::ir::IntFn::ALL.iter().any(|f| f.name() == name);
+        match m == self.root || builtin {
             true => name.to_string(),
             false => format!("{}::{name}", self.modules[m].path),
         }
