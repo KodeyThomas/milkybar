@@ -110,6 +110,7 @@ impl<'src> Lexer<'src> {
             b'[' => self.single(TokenKind::LBracket, start),
             b']' => self.single(TokenKind::RBracket, start),
             b',' => self.single(TokenKind::Comma, start),
+            b':' if self.peek_next() == Some(b':') => self.double(TokenKind::ColonColon, start),
             b':' => self.single(TokenKind::Colon, start),
             b';' => self.single(TokenKind::Semicolon, start),
             b'+' if self.peek_next() == Some(b'%') => self.double(TokenKind::PlusPercent, start),
