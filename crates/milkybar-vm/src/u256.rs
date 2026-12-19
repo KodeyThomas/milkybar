@@ -379,9 +379,11 @@ fn add_carry(a: u64, b: u64, carry: u64) -> (u64, u64) {
     (t, u64::from(c1 | c2))
 }
 
-/// All ones when `a < b`.
+/// All ones when `a < b`. `black_box` hides that the mask is 0 or all ones: on x86-64 LLVM
+/// otherwise turned `r + (d & m)` in [`div_2by1`] into a conditional jump on the secret `q0 < r`
+/// (measured: MULMOD of a random against a fixed key, |t| up to 45 on GitHub runners).
 fn lt_mask(a: u64, b: u64) -> u64 {
-    0u64.wrapping_sub((u128::from(a).wrapping_sub(u128::from(b)) >> 127) as u64)
+    black_box(0u64.wrapping_sub((u128::from(a).wrapping_sub(u128::from(b)) >> 127) as u64))
 }
 
 /// The reciprocal `floor((2^128 - 1) / d) - 2^64` of a normalised `d` (top bit set), by
