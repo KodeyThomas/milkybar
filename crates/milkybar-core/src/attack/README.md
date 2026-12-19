@@ -398,7 +398,10 @@ Event    := Step { inst, item }        // run one role-block statement or verify
 
 Sequential composition is the schedule that emits every event of session 0,
 then session 1, and so on; it must produce byte-identical `RunData` to today's,
-which is the migration test (§6.4). Interleaving relaxes two things, both of
+which is the migration test (§6.4). M15.4 landed this: `schedule.rs` builds the
+sequential `Event` list (`Step` per role block, `Send` + `Deliver` per wire
+slot, `Verify` per session; no `Corrupt` yet), and `sim.rs`'s `Run` executes it
+over per-session state, with sent values held in flight by slot until delivered. Interleaving relaxes two things, both of
 which are what the attacks need:
 
 - A send may be delivered at any later point, including into another session, so

@@ -17,6 +17,7 @@ mod know;
 mod linalg;
 mod oracle;
 mod report;
+mod schedule;
 mod search;
 mod shield;
 mod sim;
