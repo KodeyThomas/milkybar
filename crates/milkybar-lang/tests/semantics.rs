@@ -71,15 +71,55 @@ fn wrapping_arithmetic_per_width() {
 }
 
 #[test]
-fn division_and_remainder_by_zero_are_total() {
+fn division_and_remainder_by_zero_trap() {
     let src = r#"
         fn d(a: u64, b: u64) -> u64 { return a / b; }
         fn r(a: u64, b: u64) -> u64 { return a % b; }
     "#;
-    assert_eq!(call_int(src, "d", &[u(7), u(0)]), u(0));
-    assert_eq!(call_int(src, "r", &[u(7), u(0)]), u(0));
     assert_eq!(call_int(src, "d", &[u(7), u(2)]), u(3));
     assert_eq!(call_int(src, "r", &[u(7), u(2)]), u(1));
+    let program = compile(src).unwrap();
+    for f in ["d", "r"] {
+        let args = vec![Value::Int(u(7)), Value::Int(u(0))];
+        match call_function(&program, f, args, &InterpOptions::default()) {
+            Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => {
+                assert_eq!(kind.name(), "DivisionByZero")
+            }
+            other => panic!("expected a division trap from `{f}`, got {other:?}"),
+        }
+    }
+    let err = compile_errors("const Z: u8 = 0u8; const BAD: u8 = 1u8 % Z;");
+    assert!(
+        err.contains("division by zero in a constant expression"),
+        "{err}"
+    );
+}
+
+#[test]
+fn constant_out_of_bounds_indices_and_shifts_are_rejected() {
+    for (src, message) in [
+        (
+            "fn f() -> u8 { let a: [u8; 2] = [1u8, 2u8]; return a[2]; }",
+            "index 2 is out of bounds for `[u8; 2]`",
+        ),
+        (
+            "const I: u64 = 9u64; fn f() -> u8 { let mut a = [0u8; 4]; a[I] = 1u8; return a[0]; }",
+            "index 9 is out of bounds for `[u8; 4]`",
+        ),
+        (
+            "fn f() -> u8 { return 1u8 << 9; }",
+            "shift amount 9 is not below the width of `u8`",
+        ),
+        (
+            "fn f(x: u64) -> u64 { return x >> 64u32; }",
+            "shift amount 64 is not below the width of `u64`",
+        ),
+    ] {
+        let err = compile_errors(src);
+        assert!(err.contains(message), "{err}");
+    }
+    // Indices into `bytes` and shift amounts that are not constants are checked at run time.
+    compile("fn f(b: bytes, k: u64) -> u8 { return b[9] << k; }").unwrap();
 }
 
 #[test]
@@ -850,21 +890,19 @@ fn aggregate_reads_are_charged_exactly_once_per_copy() {
 
 #[test]
 fn const_shift_amounts_are_mathematical_not_host_truncated() {
-    // `1u8 << 2^32` must fold to zero, not be truncated to a shift by 0.
+    // `1u8 << 2^32` is past the width, not truncated to a shift by 0.
+    for amount in ["4294967296u64", "4294967297u64", "8u64"] {
+        for op in ["<<", ">>"] {
+            let err = compile_errors(&format!("const A: u8 = 1u8 {op} {amount};"));
+            assert!(err.contains("is not below the width of `u8`"), "{err}");
+        }
+    }
     assert_tests_pass(
         r#"
-        const A: u8 = (1u8 << 4294967296u64) as u8;
-        const B: u8 = (1u8 >> 4294967296u64) as u8;
-        const C: u8 = (1u8 << 4294967297u64) as u8;
-        const D: u8 = 1u8 << 8u64;
         const E: u8 = 1u8 << 7u64;
         const F: u64 = 1u64 << 63u64;
         const G: u256 = 1u256 << 255u64;
         test "const shifts" {
-            assert(A == 0u8);
-            assert(B == 0u8);
-            assert(C == 0u8);
-            assert(D == 0u8);
             assert(E == 128u8);
             assert(F == 0x8000000000000000u64);
             assert(G == 0x8000000000000000000000000000000000000000000000000000000000000000u256);
@@ -914,13 +952,11 @@ fn const_width_propagates_into_compound_operands() {
     assert_tests_pass(
         r#"
         const A: u8 = (3u8 + 0u8) << 7u64;
-        const B: u8 = (1u8 + 0u8) << 8u64;
         const C: u8 = (2u8 + 0u8) << 7u64;
         const D: u8 = (1 + 2) << 7;
 
         test "compound operands are width-typed" {
             assert(A == 128u8);
-            assert(B == 0u8);
             assert(C == 0u8);
             assert(D == 128u8);
         }
@@ -935,7 +971,7 @@ fn const_operand_width_is_learned_from_the_right_operand() {
         const C: bool = 1 < 2u8;
         const D: u8 = 1 + 2u8;
         const E: u64 = 1 + 2u64;
-        const S: u8 = 1 << 8u64;
+        const S: u8 = (1 << 7u64) * 2;
 
         fn runtime_c() -> bool { let a: u8 = 2u8; return 1 < a; }
         fn runtime_d() -> u8 { let b: u8 = 2u8; return 1 + b; }
@@ -994,7 +1030,8 @@ fn struct_literal_fields_evaluate_in_source_order() {
 
         fn index_trap() -> u8 {
             let xs = [1u8, 2u8];
-            return xs[5u64];
+            let i = 5u64;
+            return xs[i];
         }
 
         fn slice_trap() -> u8 {
@@ -1169,7 +1206,8 @@ fn huge_index_is_out_of_bounds() {
         r#"
         fn f() -> u8 {
             let xs = [1u8, 2u8];
-            return xs[18446744073709551615u64];
+            let i = 18446744073709551615u64;
+            return xs[i];
         }
 
         test "huge index" { assert(f() == 0u8); }

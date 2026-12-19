@@ -6,11 +6,14 @@
 use milkybar_lang::ir::Program;
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_lang::value::Value;
-use milkybar_lang::{CallFailure, InterpOptions, Outcome as LangOutcome, call_function, compile};
-use milkybar_lower::{Lowered, lower_program};
-use milkybar_vm::Outcome as VmOutcome;
+use milkybar_lang::{
+    CallFailure, InterpOptions, Outcome as LangOutcome, TrapKind as LangTrapKind, call_function,
+    compile,
+};
+use milkybar_lower::{Lowered, TRAP_DIVISION_BY_ZERO, lower_program};
 use milkybar_vm::Profile;
 use milkybar_vm::u256::U256 as VmU256;
+use milkybar_vm::{Outcome as VmOutcome, TrapKind as VmTrapKind};
 
 fn profile() -> Profile {
     Profile::researcher(10_000_000)
@@ -95,6 +98,22 @@ fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value], vm_a
                 .expect("compiled rejection tag");
             assert_eq!(tag.span, span, "rejection site mismatch for {entry}");
         }
+        (
+            Err(CallFailure::Exit(LangOutcome::Trap {
+                kind: LangTrapKind::DivisionByZero,
+                span,
+                ..
+            })),
+            VmOutcome::Trap {
+                kind: VmTrapKind::User(TRAP_DIVISION_BY_ZERO),
+                pc,
+                ..
+            },
+        ) => assert_eq!(
+            lowered.span_at(pc),
+            Some(span),
+            "trap site mismatch for {entry}"
+        ),
         (other_interp, other_vm) => {
             panic!("outcome mismatch for {entry}: {other_interp:?} vs {other_vm:?}");
         }
@@ -163,7 +182,8 @@ fn narrow(a: u8, b: u8) -> u8 {
     let n = ~d;
     let q = (n ^ s) + (a << 3u8);
     let r = q / (b | 1u8);
-    let sat = (a << 8u8) + (a >> 8u8);
+    let w = 8u8;
+    let sat = (a << w) + (a >> w);
     return (r % 251u8) + (a >> 2u8) + sat;
 }
 "#;
@@ -636,7 +656,8 @@ fn wide(a: u256, b: u256) -> u256 {
     return (((a * b) + (a / (b | 1u256))) ^ ~a) + M;
 }
 fn wide_shift(a: u256) -> u256 {
-    return (a << 256u256) + (a >> 256u256);
+    let w = 256u256;
+    return (a << w) + (a >> w);
 }
 "#;
     let program = compile_ok(source);

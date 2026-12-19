@@ -45,10 +45,11 @@ struct Gen {
 
 impl Gen {
     /// An index below `bound`, out of range one time in sixty, and sometimes
-    /// computed so the bounds check is dynamic.
+    /// computed so the bounds check is dynamic. A constant index out of range
+    /// is a compile error, so the out-of-range one is computed.
     fn index(&mut self, bound: u64) -> String {
         match self.rng.below(60) {
-            0 => format!("{bound}u64"),
+            0 => format!("(len(b) * 0u64 + {bound}u64)"),
             1..=12 => format!("({} % {bound}u64)", self.u64(1)),
             13..=24 if self.in_loop && bound >= 3 => "i".into(),
             _ => format!("{}u64", self.rng.below(bound)),

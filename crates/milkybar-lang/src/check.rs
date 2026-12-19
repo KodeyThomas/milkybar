@@ -823,11 +823,25 @@ impl<'a> Checker<'a> {
             self.charge_const_size(1 + c.len().div_ceil(32) as u64, span)?;
             return Some(Bytes(c));
         }
+        // A constant expression rejects what would trap or be rejected at run time.
+        let invalid = match (op, &l, &r) {
+            (BinOp::Shl | BinOp::Shr, Int(_, w), Int(b, _)) if b.shift_amount() >= w.width() => {
+                Some(format!(
+                    "shift amount {b} is not below the width of `{}`",
+                    w.name()
+                ))
+            }
+            (BinOp::Div | BinOp::Rem, Int(..), Int(b, _)) if b.is_zero() => {
+                Some("division by zero in a constant expression".to_string())
+            }
+            _ => None,
+        };
+        if let Some(message) = invalid {
+            self.errors.push(Diagnostic::error(message, span));
+            return None;
+        }
         // Operations wrap at the left operand width, as in the interpreter.
         let folded = match (op, l, r) {
-            (BinOp::Shl | BinOp::Shr, Int(_, w), Int(b, _)) if b.shift_amount() >= w.width() => {
-                Some(Int(U256::ZERO, w))
-            }
             (op, Int(a, w), Int(b, _)) => op
                 .wrapping(a, b)
                 .map(|x| Int(x.truncate(w.width()), w))
@@ -1148,6 +1162,7 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 }
+                self.check_const_index(&index, &bty);
                 Some((
                     ir::Place::Index {
                         base: Box::new(base),
@@ -1343,6 +1358,7 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 }
+                self.check_const_index(&index, &bty);
                 let ty = match &bty {
                     Type::Array(elem, _) => (**elem).clone(),
                     Type::Bytes => Type::U(Bits::B8),
@@ -1617,6 +1633,35 @@ impl<'a> Checker<'a> {
         Some(ir::Expr::Int { value, ty, span })
     }
 
+    /// A constant index must lie inside a fixed-size array.
+    fn check_const_index(&mut self, index: &ir::Expr, base: &Type) {
+        if let Type::Array(_, n) = base
+            && let Some(i) = ir::const_int(&self.consts, index)
+            && i >= U256::from_u64(*n)
+        {
+            self.errors.push(Diagnostic::error(
+                format!("index {i} is out of bounds for `{}`", self.type_str(base)),
+                index.span(),
+            ));
+        }
+    }
+
+    /// A constant shift amount must be below the shifted operand's width.
+    fn check_const_shift(&mut self, amount: &ir::Expr, ty: &Type) {
+        if let Some(width) = ty.int_bits()
+            && let Some(k) = ir::const_int(&self.consts, amount)
+            && k.shift_amount() >= width
+        {
+            self.errors.push(Diagnostic::error(
+                format!(
+                    "shift amount {k} is not below the width of `{}`",
+                    self.type_str(ty)
+                ),
+                amount.span(),
+            ));
+        }
+    }
+
     fn check_binary(
         &mut self,
         op: BinOp,
@@ -1731,6 +1776,7 @@ impl<'a> Checker<'a> {
                         .push(Diagnostic::error("shift amount must be an integer", span));
                     return None;
                 }
+                self.check_const_shift(&r, &lt);
                 Some(ir::Expr::Binary {
                     op,
                     lhs: Box::new(l),

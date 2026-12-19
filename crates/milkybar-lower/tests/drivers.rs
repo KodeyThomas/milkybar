@@ -4,7 +4,7 @@ use milkybar_lang::ir::Program;
 use milkybar_lang::{InterpOptions, compile};
 use milkybar_lower::{
     CompiledTestOutcome, DifferentialVerdict, InterpTestOutcome, TEST_DRIVER_PREFIX,
-    lower_test_drivers, run_tests_differential,
+    TRAP_DIVISION_BY_ZERO, TRAP_INDEX_OUT_OF_BOUNDS, lower_test_drivers, run_tests_differential,
 };
 use milkybar_vm::Profile;
 
@@ -109,32 +109,33 @@ fn failing_assert_rejects_in_both_and_reports_the_same_site() {
 }
 
 #[test]
-fn out_of_bounds_array_index_traps_unknown_in_both() {
-    let source = r#"
-        test "traps" {
-            let a: [u64; 2] = [1u64, 2u64];
-            assert(a[5u64] == 0u64);
+fn index_and_division_traps_are_unknown_in_both() {
+    let index = "let a: [u64; 2] = [1u64, 2u64]; let i = 5u64; assert(a[i] == 0u64);";
+    let division = "let z = 0u64; assert(7u64 % z == 0u64);";
+    for (body, reason) in [
+        (index, TRAP_INDEX_OUT_OF_BOUNDS),
+        (division, TRAP_DIVISION_BY_ZERO),
+    ] {
+        let program = compile_ok(&format!("test \"traps\" {{ {body} }}"));
+        let report = run_tests_differential(&program, &profile(), &InterpOptions::default());
+        let run = &report.tests[0];
+        assert!(
+            matches!(run.verdict, DifferentialVerdict::Agree),
+            "{:?}",
+            run.verdict
+        );
+        assert_eq!(report.passed_count(), 0);
+        assert!(matches!(
+            run.interpreter,
+            Some(InterpTestOutcome::Trap { .. })
+        ));
+        match &run.compiled {
+            CompiledTestOutcome::Trap { kind, span, .. } => {
+                assert_eq!(*kind, milkybar_vm::TrapKind::User(reason));
+                assert!(span.is_some(), "the trap has a source-map span");
+            }
+            other => panic!("expected a trap, got {other:?}"),
         }
-    "#;
-    let program = compile_ok(source);
-    let report = run_tests_differential(&program, &profile(), &InterpOptions::default());
-    let run = &report.tests[0];
-    assert!(
-        matches!(run.verdict, DifferentialVerdict::Agree),
-        "{:?}",
-        run.verdict
-    );
-    assert_eq!(report.passed_count(), 0);
-    assert!(matches!(
-        run.interpreter,
-        Some(InterpTestOutcome::Trap { .. })
-    ));
-    match &run.compiled {
-        CompiledTestOutcome::Trap { kind, span, .. } => {
-            assert_eq!(*kind, milkybar_vm::TrapKind::User(2));
-            assert!(span.is_some(), "bounds trap has a source-map span");
-        }
-        other => panic!("expected a trap, got {other:?}"),
     }
 }
 

@@ -137,6 +137,10 @@ pub const TRAP_ENTRY_BYTES_OVERFLOW: u8 = 0x03;
 /// `hi > len(b)`. Sticky, never converted to a rejection.
 pub const TRAP_SLICE_OUT_OF_BOUNDS: u8 = 0x04;
 
+/// `TRAP` reason for `/` or `%` by zero. A divisor that is a nonzero
+/// constant is not checked. Sticky, never converted to a rejection.
+pub const TRAP_DIVISION_BY_ZERO: u8 = 0x05;
+
 /// The `lib/lang/prims.mb` functions that lower to one `XOP op mode` on
 /// `vm-isa-2`, with their `op` and `mode`. Each takes the descriptor first
 /// (the modulus, or a curve's `{ p, a, b }`), then the operands in the

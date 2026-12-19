@@ -39,6 +39,7 @@ pub enum TrapKind {
     SliceOutOfBounds,
     CallDepth,
     MemoryLimit,
+    DivisionByZero,
 }
 
 impl TrapKind {
@@ -48,6 +49,7 @@ impl TrapKind {
             TrapKind::SliceOutOfBounds => "SliceOutOfBounds",
             TrapKind::CallDepth => "CallDepth",
             TrapKind::MemoryLimit => "MemoryLimit",
+            TrapKind::DivisionByZero => "DivisionByZero",
         }
     }
 }
@@ -606,6 +608,9 @@ impl<'p> Machine<'p> {
                     return Ok(Value::Bool(b));
                 }
                 let r = self.eval_expr(rhs)?;
+                if matches!(op, BinOp::Div | BinOp::Rem) && r == Value::Int(U256::ZERO) {
+                    return Err(Control::Trap(TrapKind::DivisionByZero, e.span()));
+                }
                 self.eval_binary(*op, l, r, ty)
             }
             ir::Expr::Call {

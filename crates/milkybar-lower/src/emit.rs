@@ -25,8 +25,9 @@ use crate::abi::{
 };
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{
-    LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_ENTRY_BYTES_OVERFLOW,
-    TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN, TRAP_SLICE_OUT_OF_BOUNDS,
+    LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_DIVISION_BY_ZERO,
+    TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN,
+    TRAP_SLICE_OUT_OF_BOUNDS,
 };
 use crate::{aggregate_words, field_layout, is_scalar};
 
@@ -1607,6 +1608,11 @@ impl<'a> FuncEmitter<'a> {
                 // evaluated stack; shifts take the amount on top.
                 self.eval_expr(lhs)?;
                 self.eval_expr(rhs)?;
+                if matches!(op, BinOp::Div | BinOp::Rem)
+                    && ir::const_int(&self.program().consts, rhs).is_none_or(|k| k.is_zero())
+                {
+                    self.trap_if_zero(span);
+                }
                 match op {
                     BinOp::Add => self.op(opcode::ADD),
                     BinOp::Sub => {
@@ -2442,6 +2448,16 @@ impl<'a> FuncEmitter<'a> {
         self.op(opcode::SWAP1);
         self.push_u64(self.byte_offset(dst_base));
         self.op(opcode::MCOPY);
+    }
+
+    /// Trap `TRAP_DIVISION_BY_ZERO` at `span` when the top word is zero.
+    fn trap_if_zero(&mut self, span: Span) {
+        self.op(opcode::DUP1);
+        let ok = self.fresh();
+        self.jumpi(&ok);
+        self.record(span);
+        self.trap(TRAP_DIVISION_BY_ZERO);
+        self.label(&ok);
     }
 
     /// Check `index < len` for a read. The stack holds `[base, index]` and
