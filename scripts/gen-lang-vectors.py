@@ -94,15 +94,17 @@ def data_lines(path):
 # --------------------------------------------------------------- emitting
 
 def bytes_lit(b, indent="        "):
-    """A `b"\\x.."` literal; long values are split into `+`-joined pieces."""
+    """A `b"\\x.."` literal; long values are split into `+`-joined pieces, parenthesised in runs
+    of 64 so the expression stays far below the parser's 256-level depth limit."""
     if not b:
         return 'b""'
     pieces = []
     for i in range(0, len(b), 32):
         pieces.append('b"' + "".join("\\x%02x" % c for c in b[i:i + 32]) + '"')
-    if len(pieces) == 1:
-        return pieces[0]
-    return (" +\n" + indent + "    ").join(pieces)
+    sep = " +\n" + indent + "    "
+    if len(pieces) > 64:
+        pieces = ["(" + sep.join(pieces[i:i + 64]) + ")" for i in range(0, len(pieces), 64)]
+    return sep.join(pieces)
 
 
 def u256_lit(v):

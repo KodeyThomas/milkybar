@@ -9,12 +9,21 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
 }
 
+/// Deepest syntax tree the parser builds: blocks, statements, types and expressions together,
+/// counting each link of an operator chain. Later passes recurse on the tree, so this bounds
+/// their stack use too.
+pub const MAX_DEPTH: usize = 256;
+
 struct Parser<'t> {
     tokens: &'t [Token],
     pos: usize,
     errors: Vec<Diagnostic>,
     /// When set, `ident {` is not a struct literal (`for`/`if` heads end in a block).
     no_struct_lit: bool,
+    /// Nesting of the node being parsed; see [`MAX_DEPTH`].
+    depth: usize,
+    /// Set once the depth limit is hit: parsing stops and later errors are suppressed.
+    too_deep: bool,
 }
 
 impl<'t> Parser<'t> {
@@ -24,6 +33,47 @@ impl<'t> Parser<'t> {
             pos: 0,
             errors: Vec::new(),
             no_struct_lit: false,
+            depth: 0,
+            too_deep: false,
+        }
+    }
+
+    /// Run `f` one level deeper, failing past [`MAX_DEPTH`].
+    fn nested<T>(&mut self, f: impl FnOnce(&mut Self) -> Option<T>) -> Option<T> {
+        if self.depth >= MAX_DEPTH {
+            self.depth_error(self.peek_span());
+            return None;
+        }
+        self.depth += 1;
+        let result = f(self);
+        self.depth -= 1;
+        result
+    }
+
+    /// Check a node built by a loop (operator, postfix or cast chain) against [`MAX_DEPTH`].
+    fn fits(&mut self, expr: Expr) -> Option<Expr> {
+        if self.depth + height(&expr) <= MAX_DEPTH {
+            return Some(expr);
+        }
+        self.depth_error(expr.span());
+        None
+    }
+
+    fn depth_error(&mut self, span: Span) {
+        self.error(
+            Diagnostic::error(
+                format!("nesting exceeds the limit of {MAX_DEPTH} levels"),
+                span,
+            )
+            .with_help("split the code into smaller functions or `let` bindings"),
+        );
+        self.too_deep = true;
+        self.pos = self.tokens.len() - 1;
+    }
+
+    fn error(&mut self, diag: Diagnostic) {
+        if !self.too_deep {
+            self.errors.push(diag);
         }
     }
 
@@ -65,10 +115,8 @@ impl<'t> Parser<'t> {
                 }
                 tok => {
                     let span = self.peek_span();
-                    self.errors.push(Diagnostic::error(
-                        format!("expected an item, found `{}`", display_kind(tok)),
-                        span,
-                    ));
+                    let msg = format!("expected an item, found `{}`", display_kind(tok));
+                    self.error(Diagnostic::error(msg, span));
                     self.recover_item();
                 }
             }
@@ -187,6 +235,10 @@ impl<'t> Parser<'t> {
     }
 
     fn parse_type(&mut self) -> Option<Type> {
+        self.nested(Self::parse_type_inner)
+    }
+
+    fn parse_type_inner(&mut self) -> Option<Type> {
         let tok = self.peek().clone();
         match tok {
             TokenKind::Ident(s) => {
@@ -206,8 +258,7 @@ impl<'t> Parser<'t> {
                 if self.eat(&TokenKind::RParen) {
                     return Some(Type::Unit);
                 }
-                self.errors
-                    .push(Diagnostic::error("expected `)` in unit type `()`", span));
+                self.error(Diagnostic::error("expected `)` in unit type `()`", span));
                 None
             }
             TokenKind::LBracket => {
@@ -236,6 +287,10 @@ impl<'t> Parser<'t> {
     }
 
     fn parse_block(&mut self) -> Option<Block> {
+        self.nested(Self::parse_block_inner)
+    }
+
+    fn parse_block_inner(&mut self) -> Option<Block> {
         let start = self.expect(&TokenKind::LBrace)?;
         let mut stmts = Vec::new();
         while !self.at(&TokenKind::RBrace) {
@@ -257,10 +312,11 @@ impl<'t> Parser<'t> {
 
     fn parse_stmt(&mut self) -> Option<Stmt> {
         match self.peek() {
-            TokenKind::LBrace => self.parse_block().map(Stmt::Block),
+            // `Stmt::Block` and `Stmt::For` wrap a block, so they cost a level of their own.
+            TokenKind::LBrace => self.nested(Self::parse_block).map(Stmt::Block),
             TokenKind::Let => self.parse_let(),
             TokenKind::If => self.parse_if(),
-            TokenKind::For => self.parse_for(),
+            TokenKind::For => self.nested(Self::parse_for),
             TokenKind::Return => self.parse_return(),
             TokenKind::Assert => self.parse_assert(),
             _ => self.parse_assign_or_expr(),
@@ -288,6 +344,10 @@ impl<'t> Parser<'t> {
     }
 
     fn parse_if(&mut self) -> Option<Stmt> {
+        self.nested(Self::parse_if_inner)
+    }
+
+    fn parse_if_inner(&mut self) -> Option<Stmt> {
         let start = self.expect(&TokenKind::If)?;
         let cond = self.parse_expr_no_struct()?;
         let then = self.parse_block()?;
@@ -392,7 +452,7 @@ impl<'t> Parser<'t> {
                 })
             }
             other => {
-                self.errors.push(Diagnostic::error(
+                self.error(Diagnostic::error(
                     "invalid assignment target (expected a variable, field, or index)",
                     other.span(),
                 ));
@@ -405,22 +465,20 @@ impl<'t> Parser<'t> {
         self.parse_binary(0)
     }
 
-    /// Left-associative binary operators, loosest level first.
-    fn parse_binary(&mut self, level: usize) -> Option<Expr> {
-        if level == BINARY_LEVELS {
-            return self.parse_cast();
-        }
-        let mut lhs = self.parse_binary(level + 1)?;
-        while let Some(op) = binop_at(level, self.peek()) {
+    /// Left-associative binary operators binding at least as tightly as `min_level`, by
+    /// precedence climbing: a chain loops, and only a tighter operator recurses.
+    fn parse_binary(&mut self, min_level: usize) -> Option<Expr> {
+        let mut lhs = self.parse_cast()?;
+        while let Some((level, op)) = binop(self.peek()).filter(|&(level, _)| level >= min_level) {
             self.pos += 1;
             let rhs = self.parse_binary(level + 1)?;
             let span = lhs.span().merge(rhs.span());
-            lhs = Expr::Binary {
+            lhs = self.fits(Expr::Binary {
                 op,
                 lhs: Box::new(lhs),
                 rhs: Box::new(rhs),
                 span,
-            };
+            })?;
         }
         Some(lhs)
     }
@@ -431,16 +489,20 @@ impl<'t> Parser<'t> {
             self.pos += 1;
             let ty = self.parse_type()?;
             let span = value.span().merge(self.prev_span());
-            value = Expr::Cast {
+            value = self.fits(Expr::Cast {
                 value: Box::new(value),
                 ty,
                 span,
-            };
+            })?;
         }
         Some(value)
     }
 
     fn parse_unary(&mut self) -> Option<Expr> {
+        self.nested(Self::parse_unary_inner)
+    }
+
+    fn parse_unary_inner(&mut self) -> Option<Expr> {
         match self.peek() {
             TokenKind::Bang => {
                 self.pos += 1;
@@ -476,11 +538,11 @@ impl<'t> Parser<'t> {
                     self.pos += 1;
                     let field = self.expect_ident("expected field name after `.`")?;
                     let span = expr.span().merge(self.prev_span());
-                    expr = Expr::Field {
+                    expr = self.fits(Expr::Field {
                         base: Box::new(expr),
                         field,
                         span,
-                    };
+                    })?;
                 }
                 TokenKind::LBracket => {
                     self.pos += 1;
@@ -489,20 +551,20 @@ impl<'t> Parser<'t> {
                         let hi = self.parse_expr()?;
                         self.expect(&TokenKind::RBracket)?;
                         let span = expr.span().merge(self.prev_span());
-                        expr = Expr::Slice {
+                        expr = self.fits(Expr::Slice {
                             target: Box::new(expr),
                             lo: Box::new(first),
                             hi: Box::new(hi),
                             span,
-                        };
+                        })?;
                     } else {
                         self.expect(&TokenKind::RBracket)?;
                         let span = expr.span().merge(self.prev_span());
-                        expr = Expr::Index {
+                        expr = self.fits(Expr::Index {
                             base: Box::new(expr),
                             index: Box::new(first),
                             span,
-                        };
+                        })?;
                     }
                 }
                 _ => break,
@@ -733,7 +795,7 @@ impl<'t> Parser<'t> {
 
     fn error_here(&mut self, msg: &str) {
         let span = self.peek_span();
-        self.errors.push(Diagnostic::error(msg, span));
+        self.error(Diagnostic::error(msg, span));
     }
 
     fn span_from(&self, start: Span) -> Span {
@@ -780,29 +842,55 @@ impl<'t> Parser<'t> {
     }
 }
 
-const BINARY_LEVELS: usize = 10;
+/// Height of an expression tree; only called on trees already bounded by [`MAX_DEPTH`].
+fn height(expr: &Expr) -> usize {
+    1 + match expr {
+        Expr::Unary { operand: e, .. }
+        | Expr::Field { base: e, .. }
+        | Expr::Len { target: e, .. }
+        | Expr::Cast { value: e, .. }
+        | Expr::ArrayRepeat { element: e, .. } => height(e),
+        Expr::Binary { lhs, rhs, .. }
+        | Expr::Index {
+            base: lhs,
+            index: rhs,
+            ..
+        } => height(lhs).max(height(rhs)),
+        Expr::Slice { target, lo, hi, .. } => height(target).max(height(lo)).max(height(hi)),
+        Expr::Call { args, .. } | Expr::ArrayLit { elements: args, .. } => {
+            args.iter().map(height).max().unwrap_or(0)
+        }
+        Expr::StructLit { fields, .. } => fields.iter().map(|(_, e)| height(e)).max().unwrap_or(0),
+        Expr::Int { .. }
+        | Expr::Bool { .. }
+        | Expr::Bytes { .. }
+        | Expr::Unit { .. }
+        | Expr::Local { .. } => 0,
+    }
+}
 
-fn binop_at(level: usize, kind: &TokenKind) -> Option<BinOp> {
+/// A binary operator and its precedence level, loosest first.
+fn binop(kind: &TokenKind) -> Option<(usize, BinOp)> {
     use TokenKind as T;
-    Some(match (level, kind) {
-        (0, T::OrOr) => BinOp::Or,
-        (1, T::AndAnd) => BinOp::And,
-        (2, T::Eq) => BinOp::Eq,
-        (2, T::Ne) => BinOp::Ne,
-        (3, T::Lt) => BinOp::Lt,
-        (3, T::Le) => BinOp::Le,
-        (3, T::Gt) => BinOp::Gt,
-        (3, T::Ge) => BinOp::Ge,
-        (4, T::Or) => BinOp::BitOr,
-        (5, T::Xor) => BinOp::BitXor,
-        (6, T::And) => BinOp::BitAnd,
-        (7, T::Shl) => BinOp::Shl,
-        (7, T::Shr) => BinOp::Shr,
-        (8, T::Plus) => BinOp::Add,
-        (8, T::Minus) => BinOp::Sub,
-        (9, T::Star) => BinOp::Mul,
-        (9, T::Slash) => BinOp::Div,
-        (9, T::Percent) => BinOp::Rem,
+    Some(match kind {
+        T::OrOr => (0, BinOp::Or),
+        T::AndAnd => (1, BinOp::And),
+        T::Eq => (2, BinOp::Eq),
+        T::Ne => (2, BinOp::Ne),
+        T::Lt => (3, BinOp::Lt),
+        T::Le => (3, BinOp::Le),
+        T::Gt => (3, BinOp::Gt),
+        T::Ge => (3, BinOp::Ge),
+        T::Or => (4, BinOp::BitOr),
+        T::Xor => (5, BinOp::BitXor),
+        T::And => (6, BinOp::BitAnd),
+        T::Shl => (7, BinOp::Shl),
+        T::Shr => (7, BinOp::Shr),
+        T::Plus => (8, BinOp::Add),
+        T::Minus => (8, BinOp::Sub),
+        T::Star => (9, BinOp::Mul),
+        T::Slash => (9, BinOp::Div),
+        T::Percent => (9, BinOp::Rem),
         _ => return None,
     })
 }
@@ -919,6 +1007,25 @@ mod tests {
             "#,
         );
         assert_eq!(p.funcs.len(), 3);
+    }
+
+    #[test]
+    fn deep_nesting_is_one_diagnostic_at_the_limit() {
+        let src = format!(
+            "fn f() -> u8 {{ return {}1u8; }}",
+            "(".repeat(MAX_DEPTH + 9)
+        );
+        let diags = parse(&lex(&src).unwrap()).unwrap_err();
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert!(
+            diags[0]
+                .message
+                .contains("nesting exceeds the limit of 256 levels")
+        );
+        assert_eq!(
+            diags[0].span.start,
+            src.find("return").unwrap() + 7 + MAX_DEPTH - 1
+        );
     }
 
     #[test]
