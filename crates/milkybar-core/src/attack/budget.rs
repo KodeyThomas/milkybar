@@ -82,3 +82,7 @@ pub(super) fn product_bounds() -> String {
         "{MAX_PRODUCT_SINGLES} observed scalar rows, {MAX_PRODUCT_TERMS} product terms, {MAX_KNOW_CELLS} matrix cells, {MAX_ATTACK_WORK} work units per attack call shared across active goals"
     )
 }
+
+/// The most sessions an interleaved search may decide (README §4.3); above it
+/// an undecided goal is `UNKNOWN`.
+pub(super) const MAX_INTERLEAVED_SESSIONS: usize = 3;

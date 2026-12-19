@@ -40,6 +40,23 @@ pub const FIELD_LITERAL: &str = "L0425";
 /// non-residue below 2^16.
 pub const FIELD_DECL: &str = "L0426";
 /// A secret divisor of a field `/`, or a secret argument of `inv`: the zero test is a branch.
-pub const SECRET_FIELD_ZERO: &str = "L0427";
-/// An import that does not resolve. Until WS17 M3 adds the loader, every import is one.
+pub const SECRET_FIELD_ZERO: &str = "L0427";/// An import that does not resolve: no such file, or a relative import where only `std/` does.
 pub const IMPORT_NOT_FOUND: &str = "L0440";
+/// An import cycle; a note gives the chain.
+pub const IMPORT_CYCLE: &str = "L0441";
+/// An import path that is empty, absolute, not `.mb`, or leaves `std/`.
+pub const IMPORT_PATH: &str = "L0442";
+/// An alias that clashes with another alias or an item, or an `import` after another item.
+pub const IMPORT_ALIAS: &str = "L0443";
+/// A path that names no item.
+pub const UNRESOLVED_PATH: &str = "L0444";
+/// A private item used from another module.
+pub const PRIVATE_ITEM: &str = "L0445";
+/// A private type in a `pub` item's signature.
+pub const PRIVATE_IN_PUBLIC: &str = "L0446";
+/// `pub` on a `test` block, a local or an `import`.
+pub const PUB_MISPLACED: &str = "L0447";
+/// An entry that names a function of an imported module.
+pub const IMPORTED_ENTRY: &str = "L0449";
+/// (warning) The same file text loaded as two modules through different paths.
+pub const DUPLICATE_MODULE: &str = "L0452";

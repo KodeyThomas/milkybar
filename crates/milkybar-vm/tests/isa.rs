@@ -5,7 +5,7 @@ mod support;
 
 use milkybar_vm::gas::{G_MID, G_MULMOD_V2};
 use milkybar_vm::opcode::*;
-use milkybar_vm::precompile::{F_ADD, F_MUL};
+use milkybar_vm::precompile::{self, F_ADD, F_MUL, XopOp};
 use milkybar_vm::{HostError, Outcome, Profile, RejectReason, verify};
 use support::{execute, return_top, single};
 
@@ -200,4 +200,19 @@ fn schedule_2_precompile_prices_are_frozen() {
         .wrapping_sub(milkybar_vm::U256::from_u64(18));
     assert_eq!(dynamic_gas(F_SQRT, FIELD_256, 1, &[p25519]), 64);
     assert_eq!(G_MULMOD_V2, 52);
+}
+
+/// `Op` and `XopOp` name exactly the assigned bytes, and round-trip.
+#[test]
+fn opcode_enums_cover_the_tables() {
+    for byte in 0..=u8::MAX {
+        let op = Op::decode(byte);
+        assert_eq!(op.is_some(), Isa::V2.info(byte).is_some(), "{byte:#04x}");
+        assert_eq!(info(byte).is_some(), op.is_some_and(|op| op != Op::Xop));
+        assert_eq!(op.map(Op::byte), op.map(|_| byte));
+        let xop = XopOp::decode(byte);
+        let assigned = (0..=u8::MAX).any(|mode| precompile::info(byte, mode).is_some());
+        assert_eq!(xop.is_some(), assigned, "precompile {byte:#04x}");
+        assert_eq!(xop.map(XopOp::byte), xop.map(|_| byte));
+    }
 }

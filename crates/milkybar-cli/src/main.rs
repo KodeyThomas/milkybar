@@ -181,12 +181,25 @@ fn main() {
                 eprint!("note: {}", r.strip_prefix("warning: ").unwrap_or(&r));
             }
             let diags = milkybar_core::analyzer::analyze(&ast);
-            // Informational, like the alias notes: the points every run uses.
+            // Informational, like the alias notes: the points every run uses, as the manifest's
+            // `group.generators` records them (none if the protocol does not generate).
             let points = || {
-                for (name, point, how) in
-                    milkybar_core::runtime::generator_points(&ast).unwrap_or_default()
-                {
-                    println!("generator {name} = {} ({how})", point.display());
+                let Ok(g) = milkybar_proto::generate(&ast) else {
+                    return;
+                };
+                let domain = match g.backend.profile.domain() {
+                    milkybar_core::group::Domain::V1 => "milkybar/generator/v1",
+                    milkybar_core::group::Domain::V2 => "milkybar/generator/v2",
+                };
+                for p in &g.curve.generators {
+                    let how = match p.index {
+                        0 => "the group's standard generator".to_string(),
+                        i => format!(
+                            "derived under `{domain}` from index {i}, its `group` line's position"
+                        ),
+                    };
+                    let hex: String = p.encoding.iter().map(|b| format!("{b:02x}")).collect();
+                    println!("generator {} = Point({hex}) ({how})", p.name);
                 }
             };
             if diags.is_empty() {

@@ -339,6 +339,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "milkybar-symvm"
+version = "0.1.0"
+dependencies = [
+ "milkybar-core",
+ "milkybar-lang",
+ "milkybar-lower",
+ "milkybar-proto",
+ "milkybar-vm",
+]
+
+[[package]]
 name = "milkybar-vm"
 version = "0.1.0"
 

@@ -243,6 +243,7 @@ impl<'tok> Parser<'tok> {
         let mut passive = false;
         let mut corrupt = Vec::new();
         let mut leaks = Vec::new();
+        let mut interleave = false;
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             let kw = self.expect_ident()?;
             match kw.name.as_str() {
@@ -306,12 +307,15 @@ impl<'tok> Parser<'tok> {
                         after_step,
                     });
                 }
+                "interleave" => interleave = true,
                 other => {
                     return Err(Diagnostic::error(
                         format!("unknown threat setting `{other}`"),
                         kw.span,
                     )
-                    .with_help("expected `sessions`, `network`, `corrupt`, or `leak`"));
+                    .with_help(
+                        "expected `sessions`, `network`, `corrupt`, `leak`, or `interleave`",
+                    ));
                 }
             }
             self.expect(&TokenKind::Semi)?;
@@ -323,6 +327,7 @@ impl<'tok> Parser<'tok> {
             passive,
             corrupt,
             leaks,
+            interleave,
             span: start.merge(end),
         })
     }

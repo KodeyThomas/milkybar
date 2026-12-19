@@ -35,6 +35,8 @@ mod delivery_tests;
 #[cfg(test)]
 mod deriv_tests;
 #[cfg(test)]
+mod interleave_tests;
+#[cfg(test)]
 mod linalg_tests;
 #[cfg(test)]
 mod oracle_tests;

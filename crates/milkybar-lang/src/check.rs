@@ -25,7 +25,7 @@ pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
 fn unresolved_import(i: &ast::Import) -> Diagnostic {
     Diagnostic::error(format!("import not found: \"{}\"", i.path), i.span)
         .with_code(codes::IMPORT_NOT_FOUND)
-        .with_help("imports resolve from WS17 M3; until then a program is a single source")
+        .with_help("a program with imports is loaded by `compile_root`")
 }
 
 /// Storage footprint of a folded constant in 32-byte words.

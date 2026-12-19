@@ -1249,13 +1249,25 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest) and M2 (syntax) are implemented; the rest is design. The owner approved
-all 16 decisions in §10 on 2026-12-19, with decision 14 changed: the
-restriction of precompile recognition to `std/` lands now, before M3.
+Status: M1 (the manifest), M2 (syntax) and M3 (the loader) are implemented;
+the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+with decision 14 changed: the restriction of precompile recognition to `std/`
+lands now, before M3.
 
-Until M3, `pub` is parsed and ignored, every `import` is L0440, and a path
-`a::b` fails as an unknown name. The AST holds a path as one string with its
-segments joined by `::`.
+**As implemented (M3).** `milkybar_lang::compile_root(root, resolve)` (module
+`module`) loads the root and its imports, resolves names and paths, and checks
+the flattened program; it returns the program, the `SourceMap` and the
+warnings. `compile(source)` is `compile_root` with only `std/` resolving. Only
+the root's `test` blocks are kept; an imported module's tests are neither
+checked nor run. A loader error (L0440–L0443, or a parse error in any module)
+stops before resolution, and a resolution error (L0444–L0446) before the
+checker. L0452 compares file text: two paths whose files have identical text
+warn. `module::check_entry` gives L0449, and `milkybar-lower` rejects an
+imported entry with it. Precompile recognition matches a `prim_*` by the last
+segment of its IR name and drops module prefixes from the contract renderings;
+if several modules define a prim, every one must match. The split test
+(`milkybar-lower/tests/modules.rs`) keeps the protocol adapters and
+`mb_protocol.mb` in one module, because of the cycle §1 describes.
 
 ### 1. Today, measured
 

@@ -116,7 +116,14 @@ impl<'t> Parser<'t> {
                     self.peek(),
                     TokenKind::Struct | TokenKind::Const | TokenKind::Table | TokenKind::Fn
                 ) {
-                    self.error_here("expected `fn`, `struct`, `const` or `table` after `pub`");
+                    let mut d = Diagnostic::error(
+                        "expected `fn`, `struct`, `const` or `table` after `pub`",
+                        self.peek_span(),
+                    );
+                    if self.at(&TokenKind::Test) || self.at_ident("import") {
+                        d = d.with_code(codes::PUB_MISPLACED);
+                    }
+                    self.error(d);
                     self.recover_item();
                     continue;
                 }
@@ -457,6 +464,13 @@ impl<'t> Parser<'t> {
             // `Stmt::Block` and `Stmt::For` wrap a block, so they cost a level of their own.
             TokenKind::LBrace => self.nested(Self::parse_block).map(Stmt::Block),
             TokenKind::Let => self.parse_let(),
+            TokenKind::Ident(s) if s == "pub" && self.peek_nth(1) == &TokenKind::Let => {
+                let d = Diagnostic::error("`pub` on a local", self.peek_span())
+                    .with_code(codes::PUB_MISPLACED);
+                self.error(d);
+                self.pos += 1;
+                self.parse_let()
+            }
             TokenKind::If => self.parse_if(),
             TokenKind::For => self.nested(Self::parse_for),
             TokenKind::Return => self.parse_return(),

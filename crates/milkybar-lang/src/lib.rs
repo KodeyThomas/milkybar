@@ -10,6 +10,7 @@ pub mod field;
 pub mod interpret;
 pub mod ir;
 pub mod lexer;
+pub mod module;
 pub mod parser;
 pub mod pretty;
 pub mod secrecy;
@@ -24,8 +25,9 @@ pub use check::check;
 pub use interpret::{
     CallFailure, InterpOptions, Outcome, TestOutcome, TrapKind, call_function, run_tests,
 };
+pub use module::{Loaded, compile_root};
 pub use pretty::pretty_program;
-pub use span::{Diagnostic, Severity, Span};
+pub use span::{Diagnostic, Severity, SourceMap, Span};
 pub use types::{Bits, Label, Type};
 pub use u256::U256;
 
@@ -38,9 +40,12 @@ pub const TARGET_ISA: &str = "target_isa";
 /// is the identity at run time; a program cannot define the name.
 pub const DECLASSIFY: &str = "declassify";
 
-/// Lex, parse, and type-check a source string into a typed IR program.
+/// Lex, parse, and type-check a source string into a typed IR program. Its `std/` imports
+/// resolve to the embedded `lib/lang`; any other import is L0440.
 pub fn compile(source: &str) -> Result<ir::Program, Vec<Diagnostic>> {
-    let tokens = lexer::lex(source)?;
-    let ast = parser::parse(&tokens)?;
-    check::check(&ast)
+    compile_root(module::SOURCE, |path| match path {
+        module::SOURCE => Some(source.to_string()),
+        _ => module::std_file(path),
+    })
+    .program
 }

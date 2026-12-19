@@ -14,7 +14,7 @@ pub struct Info {
 }
 
 macro_rules! isa {
-    ($($name:ident = $byte:literal, $len:literal, $gas:ident, $stack:expr;)*) => {
+    ($($variant:ident: $name:ident = $byte:literal, $len:literal, $gas:ident, $stack:expr;)*) => {
         $(pub const $name: u8 = $byte;)*
 
         /// `None` for an unassigned byte.
@@ -34,6 +34,47 @@ macro_rules! isa {
             };
             Some(Info { len, gas, stack })
         }
+
+        /// Every assigned opcode byte of any ISA, from the same table as the constants and
+        /// [`info`], so a `match` on it needs no wildcard arm (`crates/milkybar-symvm`,
+        /// section 4.9). API only: the interpreter still dispatches on the byte.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum Op {
+            $($variant,)*
+            /// `PUSH1..=PUSH32`: the immediate's byte count, `1..=32`.
+            Push(u8),
+            /// `DUP1..=DUP16`: the depth copied, `1..=16`.
+            Dup(u8),
+            /// `SWAP1..=SWAP16`: the depth swapped with the top, `1..=16`.
+            Swap(u8),
+            /// The `vm-isa-2` precompile prefix; its pair is a [`crate::precompile::XopOp`].
+            Xop,
+        }
+
+        impl Op {
+            /// The opcode a byte names in some ISA; whether `isa` admits it is [`Isa::info`].
+            pub fn decode(byte: u8) -> Option<Op> {
+                Some(match byte {
+                    $($byte => Op::$variant,)*
+                    PUSH1..=PUSH32 => Op::Push(byte - PUSH1 + 1),
+                    DUP1..=DUP16 => Op::Dup(byte - DUP1 + 1),
+                    SWAP1..=SWAP16 => Op::Swap(byte - SWAP1 + 1),
+                    XOP => Op::Xop,
+                    _ => return None,
+                })
+            }
+
+            /// The opcode byte: `Op::decode(op.byte()) == Some(op)`.
+            pub fn byte(self) -> u8 {
+                match self {
+                    $(Op::$variant => $byte,)*
+                    Op::Push(n) => PUSH1 + n - 1,
+                    Op::Dup(n) => DUP1 + n - 1,
+                    Op::Swap(n) => SWAP1 + n - 1,
+                    Op::Xop => XOP,
+                }
+            }
+        }
     };
 }
 
@@ -41,53 +82,53 @@ const fn s(needs: u64, pushes: u64) -> Option<(u64, u64)> {
     Some((needs, pushes))
 }
 
-// name           byte  len  base gas         (needs, pushes)
+// variant        name             byte  len  base gas         (needs, pushes)
 isa! {
-    STOP           = 0x00, 1, G_ZERO,        s(0, 0);
-    ADD            = 0x01, 1, G_VERYLOW,     s(2, 1);
-    MUL            = 0x02, 1, G_LOW,         s(2, 1);
-    SUB            = 0x03, 1, G_VERYLOW,     s(2, 1);
-    DIV            = 0x04, 1, G_LOW,         s(2, 1);
-    SDIV           = 0x05, 1, G_LOW,         s(2, 1);
-    MOD            = 0x06, 1, G_LOW,         s(2, 1);
-    SMOD           = 0x07, 1, G_LOW,         s(2, 1);
-    ADDMOD         = 0x08, 1, G_MID,         s(3, 1);
-    MULMOD         = 0x09, 1, G_MID,         s(3, 1);
-    EXP            = 0x0A, 1, G_EXP_BASE,    s(2, 1);
-    MULHI          = 0x0B, 1, G_LOW,         s(2, 1);
-    LT             = 0x10, 1, G_VERYLOW,     s(2, 1);
-    GT             = 0x11, 1, G_VERYLOW,     s(2, 1);
-    SLT            = 0x12, 1, G_VERYLOW,     s(2, 1);
-    SGT            = 0x13, 1, G_VERYLOW,     s(2, 1);
-    EQ             = 0x14, 1, G_VERYLOW,     s(2, 1);
-    ISZERO         = 0x15, 1, G_VERYLOW,     s(1, 1);
-    AND            = 0x16, 1, G_VERYLOW,     s(2, 1);
-    OR             = 0x17, 1, G_VERYLOW,     s(2, 1);
-    XOR            = 0x18, 1, G_VERYLOW,     s(2, 1);
-    NOT            = 0x19, 1, G_VERYLOW,     s(1, 1);
-    SHL            = 0x1B, 1, G_VERYLOW,     s(2, 1);
-    SHR            = 0x1C, 1, G_VERYLOW,     s(2, 1);
-    SAR            = 0x1D, 1, G_VERYLOW,     s(2, 1);
-    ROL            = 0x1E, 1, G_VERYLOW,     s(2, 1);
-    ROR            = 0x1F, 1, G_VERYLOW,     s(2, 1);
-    RETURNDATASIZE = 0x3D, 1, G_BASE,        s(0, 1);
-    RETURNDATACOPY = 0x3E, 1, G_VERYLOW,     s(3, 0);
-    POP            = 0x50, 1, G_BASE,        s(1, 0);
-    MLOAD          = 0x51, 1, G_VERYLOW,     s(1, 1);
-    MSTORE         = 0x52, 1, G_VERYLOW,     s(2, 0);
-    MSTORE8        = 0x53, 1, G_VERYLOW,     s(2, 0);
-    MLOAD8         = 0x54, 1, G_VERYLOW,     s(1, 1);
-    MEXPAND        = 0x55, 1, G_VERYLOW,     s(1, 0);
-    JUMP           = 0x56, 5, G_MID,         s(0, 0);
-    JUMPI          = 0x57, 5, G_JUMPI,       s(1, 0);
-    JUMPDEST       = 0x5B, 1, G_JUMPDEST,    s(0, 0);
-    MCOPY          = 0x5E, 1, G_VERYLOW,     s(3, 0);
-    PUSH0          = 0x5F, 1, G_BASE,        s(0, 1);
-    CALL           = 0xF0, 5, G_CALL,        None;
-    RET            = 0xF1, 1, G_LOW,         None;
-    RETURN         = 0xF3, 1, G_RETURN_BASE, s(2, 0);
-    REVERT         = 0xFD, 1, G_RETURN_BASE, s(2, 0);
-    TRAP           = 0xFE, 2, G_ZERO,        s(0, 0);
+    Stop:           STOP           = 0x00, 1, G_ZERO,        s(0, 0);
+    Add:            ADD            = 0x01, 1, G_VERYLOW,     s(2, 1);
+    Mul:            MUL            = 0x02, 1, G_LOW,         s(2, 1);
+    Sub:            SUB            = 0x03, 1, G_VERYLOW,     s(2, 1);
+    Div:            DIV            = 0x04, 1, G_LOW,         s(2, 1);
+    SDiv:           SDIV           = 0x05, 1, G_LOW,         s(2, 1);
+    Mod:            MOD            = 0x06, 1, G_LOW,         s(2, 1);
+    SMod:           SMOD           = 0x07, 1, G_LOW,         s(2, 1);
+    AddMod:         ADDMOD         = 0x08, 1, G_MID,         s(3, 1);
+    MulMod:         MULMOD         = 0x09, 1, G_MID,         s(3, 1);
+    Exp:            EXP            = 0x0A, 1, G_EXP_BASE,    s(2, 1);
+    MulHi:          MULHI          = 0x0B, 1, G_LOW,         s(2, 1);
+    Lt:             LT             = 0x10, 1, G_VERYLOW,     s(2, 1);
+    Gt:             GT             = 0x11, 1, G_VERYLOW,     s(2, 1);
+    SLt:            SLT            = 0x12, 1, G_VERYLOW,     s(2, 1);
+    SGt:            SGT            = 0x13, 1, G_VERYLOW,     s(2, 1);
+    Eq:             EQ             = 0x14, 1, G_VERYLOW,     s(2, 1);
+    IsZero:         ISZERO         = 0x15, 1, G_VERYLOW,     s(1, 1);
+    And:            AND            = 0x16, 1, G_VERYLOW,     s(2, 1);
+    Or:             OR             = 0x17, 1, G_VERYLOW,     s(2, 1);
+    Xor:            XOR            = 0x18, 1, G_VERYLOW,     s(2, 1);
+    Not:            NOT            = 0x19, 1, G_VERYLOW,     s(1, 1);
+    Shl:            SHL            = 0x1B, 1, G_VERYLOW,     s(2, 1);
+    Shr:            SHR            = 0x1C, 1, G_VERYLOW,     s(2, 1);
+    Sar:            SAR            = 0x1D, 1, G_VERYLOW,     s(2, 1);
+    Rol:            ROL            = 0x1E, 1, G_VERYLOW,     s(2, 1);
+    Ror:            ROR            = 0x1F, 1, G_VERYLOW,     s(2, 1);
+    ReturnDataSize: RETURNDATASIZE = 0x3D, 1, G_BASE,        s(0, 1);
+    ReturnDataCopy: RETURNDATACOPY = 0x3E, 1, G_VERYLOW,     s(3, 0);
+    Pop:            POP            = 0x50, 1, G_BASE,        s(1, 0);
+    MLoad:          MLOAD          = 0x51, 1, G_VERYLOW,     s(1, 1);
+    MStore:         MSTORE         = 0x52, 1, G_VERYLOW,     s(2, 0);
+    MStore8:        MSTORE8        = 0x53, 1, G_VERYLOW,     s(2, 0);
+    MLoad8:         MLOAD8         = 0x54, 1, G_VERYLOW,     s(1, 1);
+    MExpand:        MEXPAND        = 0x55, 1, G_VERYLOW,     s(1, 0);
+    Jump:           JUMP           = 0x56, 5, G_MID,         s(0, 0);
+    JumpI:          JUMPI          = 0x57, 5, G_JUMPI,       s(1, 0);
+    JumpDest:       JUMPDEST       = 0x5B, 1, G_JUMPDEST,    s(0, 0);
+    MCopy:          MCOPY          = 0x5E, 1, G_VERYLOW,     s(3, 0);
+    Push0:          PUSH0          = 0x5F, 1, G_BASE,        s(0, 1);
+    Call:           CALL           = 0xF0, 5, G_CALL,        None;
+    Ret:            RET            = 0xF1, 1, G_LOW,         None;
+    Return:         RETURN         = 0xF3, 1, G_RETURN_BASE, s(2, 0);
+    Revert:         REVERT         = 0xFD, 1, G_RETURN_BASE, s(2, 0);
+    Trap:           TRAP           = 0xFE, 2, G_ZERO,        s(0, 0);
 }
 
 /// `vm-isa-2` precompile prefix `XOP op mode`; invalid in `vm-isa-1`. No
