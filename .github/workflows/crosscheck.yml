@@ -1,12 +1,8 @@
 name: ProVerif cross-check (advisory)
 
+# Nightly and on demand only: an advisory job can't block a merge, so it stays off PRs
+# (owner, 2026-12-19).
 on:
-  pull_request:
-    paths:
-      - 'crates/**'
-      - 'examples/**'
-      - 'scripts/crosscheck.sh'
-      - '.github/workflows/crosscheck.yml'
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
@@ -16,7 +12,7 @@ permissions:
 
 concurrency:
   group: crosscheck-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
