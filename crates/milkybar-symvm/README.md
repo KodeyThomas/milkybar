@@ -517,7 +517,21 @@ Each milestone is a small PR or PR series with its own tests. The concrete paths
 - **M0, this PR:** the design and `scripts/measure-vm-coverage.sh`.
 - **M1, replay by default (C1):** confirm every ATTACK at isa 2; `--no-confirm-vm`; check scripts expect "confirmed". Needs #171 and the `--isa` CLI follow-up.
 - **M2, `run` on the VM (C2):** the manifest `source_map` and trap-to-span mapping; `run --engine runtime` hidden; a CLI test that the inv(0) trap names the protocol line. Landed: the source map also covers `inv`, which the generator now emits as one helper copy per call site, because a trap reports only its pc and a shared helper cannot name the call.
-- **M2b, lift-cost spike (throwaway, before M3):** a minimal tag-propagating step loop over the isa 2 corpus entries. It only propagates tags and does not search. It reports the lift time per role entry (median, p90, max) and the lift time of the whole corpus against the honest VM session. **Stop rule:** if a full-corpus lift exceeds 10% of the AST engine's time (about 5 s today), the design returns to the owner before M7. The throwaway prototype in §1.4 has no lift time yet. It shows only that glue is 51% of the instructions of the honest runs (38.6 M of 75.3 M), so a lift costs one honest VM session plus tag bookkeeping on half of it.
+- **M2b, lift-cost spike (throwaway, before M3):** a minimal tag-propagating step loop over the isa 2 corpus entries. It only propagates tags and does not search. It reports the lift time per role entry (median, p90, max) and the lift time of the whole corpus against the honest VM session. **Stop rule:** if a full-corpus lift exceeds 10% of the AST engine's time (about 5 s today), the design returns to the owner before M7.
+
+  **Measured** with `scripts/measure-lift-cost.sh 1` on `origin/main` 5f0ac25d, Apple M5 Pro, one thread, load average 6–20 from other jobs; two runs agree within 5%, figures from the first. The script patches a hook into `milkybar-host` in a throwaway worktree (`milkybar-vm` is unchanged) and lifts each entry through `execute_observed` with an observer that keeps a shadow stack (one tag per word) and shadow memory (one tag per byte) per frame, from `Isa::info`, `precompile::info` and `FuncMeta`. Any op with a tagged input allocates an arena node. It tags inside intrinsic bodies too, which §4.4 does not, so it over-counts. A lift is the first run of each distinct entry, timed as the minimum of 3. The shadow state never drifted from the VM (stack height at every `CALL`/`RET`, frame depth at every memory event), and every observed outcome equals the plain `execute`.
+
+  | 138 protocols at isa 2 (844 entries) | corpus (57) | heldout (30) | other examples (51) | **all** |
+  |---|---:|---:|---:|---:|
+  | lift: one tagged run per entry | 0.84 s | 0.25 s | 0.65 s | **1.74 s** |
+  | per entry: median, p90, max | 2.1, 4.0, 7.8 ms | 1.6, 3.0, 5.5 ms | 1.8, 3.9, 8.4 ms | 1.9, 3.8, 8.4 ms |
+  | honest VM session (plain) | 0.42 s | 0.12 s | 0.30 s | 0.85 s |
+  | AST engine | 40.8 s | 0.20 s | 8.0 s | 49.0 s |
+  | **lift / AST** | **2.1%** | 124% | 8.1% | **3.5%** |
+  | lift + lockstep + 16 validation runs (est. lift + 17 × plain run) | 7.3 s | 2.1 s | 5.6 s | 15.0 s |
+  | that / AST | 17.9% | 1,059% | 70% | 30.7% |
+
+  **Verdict: the lift is under the stop rule** (3.5% of the AST engine on all examples, 2.1% on the corpus). Tags cost 2.2× a plain run (1.74 s against 0.78 s for the same entries), and 2.29 M arena nodes and 1,408 tagged branch conditions across all lifts. The heldout set is cheap for the AST engine (0.2 s in total), so the lift dominates there; the total is what the rule and the 1.5× gate of §7 measure. The §4.1 validation is the larger cost: 16 random-input runs plus the lockstep `execute` per entry would add about 13 s cold (an upper bound: rejected random inputs stop early), 31% of the AST engine. It is paid once per artifact and then cached (§4.1); cold, the §7 gate still holds (49 + 15 + 4.8 compile + 0.6 replay = 69 s, 1.42×), with little margin. M8 reports both again on the real lifter.
 - **M3, compile coverage (C3):** the analyzer's ill-formed/discipline split; analyzer errors for a stateless acting role and for name collisions; the "every checked protocol generates" test. Landed: `Diagnostic::discipline` marks the 25 label and nonce error sites; `attack` skips the VM replay of an ill-formed protocol without generating it. The name-collision check over-approximates the generator's entry names (every role-level item may open a setup entry, every step item one entry per role), and `proto/tests/rejections.rs` checks that no library name has a generated shape. No example's diagnostics change.
 - **M4, manifest 5 (§5):** host, fuzz and CLI read threat, labels and generators from the manifest instead of the AST.
 - **M5, oracle crate (C4):** `runtime.rs`, `runtime_output` and the AST `sim`/`eval` move to `milkybar-oracle` as a dev-dependency; `core::term`.
@@ -533,7 +547,7 @@ Each milestone is a small PR or PR series with its own tests. The concrete paths
 
 **Risks.**
 
-- Tag propagation through the lowering's struct and array copies is the unmeasured part. M2b measures it first and has a stop rule; M8 reports it again on the real lifter.
+- Tag propagation through the lowering's struct and array copies: M2b measured 2.2× a plain run, 3.5% of the AST engine; the 16-input validation (about 31% cold) is the larger cost. M8 reports both again on the real lifter.
 - The rebased syntactic rules (M10) are the likeliest source of verdict drift.
 - Path splits on secp256k1 identity encodings could hit the leaf cap on many-session protocols.
 
