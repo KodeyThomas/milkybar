@@ -864,7 +864,10 @@ impl<'a> Checker<'a> {
                 value,
                 ty: None,
                 span,
-            } if let Some(&Type::Field(id)) = expected => {
+            } if matches!(expected, Some(Type::Field(_))) => {
+                let Some(&Type::Field(id)) = expected else {
+                    return None;
+                };
                 self.field_literal(*value, id, *span)?;
                 self.charge_const_size(1, *span)?;
                 Some(ConstValue::Field(*value, id))

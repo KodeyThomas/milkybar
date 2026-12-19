@@ -770,12 +770,12 @@ impl<'p> Machine<'p> {
     }
 
     fn eval_unary(&mut self, op: UnOp, v: Value, ty: &Type) -> Result<Value, Control> {
-        match (op, v) {
-            (UnOp::Not, Value::Bool(b)) => Ok(Value::Bool(!b)),
-            (UnOp::Neg, Value::Int(x)) if let Type::Field(id) = ty => {
+        match (op, v, ty) {
+            (UnOp::Not, Value::Bool(b), _) => Ok(Value::Bool(!b)),
+            (UnOp::Neg, Value::Int(x), Type::Field(id)) => {
                 Ok(Value::Int(field::neg(x, self.program.fields[*id].modulus)))
             }
-            (UnOp::BitNot, Value::Int(x)) => {
+            (UnOp::BitNot, Value::Int(x), _) => {
                 let bits = ty.int_bits().unwrap_or(256);
                 Ok(Value::Int(self.mask(x.complement(), bits)))
             }
