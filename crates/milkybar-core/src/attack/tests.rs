@@ -263,8 +263,8 @@ fn derivations_satisfy_several_asserts_together() {
     assert!(is_attack(verdict(&r, "agreement")));
 }
 
-/// A hash of a delivered value is outside the linear model, so the search
-/// must decline rather than guess: no attack is invented for Fiat-Shamir.
+/// A hash of a delivered value is a free function: the search splits it by
+/// collision and decides Fiat-Shamir without inventing an attack.
 #[test]
 fn nonlinear_acceptance_gets_no_invented_derivation() {
     let src = r#"protocol FSHash {
@@ -289,29 +289,19 @@ fn nonlinear_acceptance_gets_no_invented_derivation() {
         !r.has_attack(),
         "a hashed transcript must not yield a forged acceptance"
     );
+    // Since M15.3b the verifier's hash of the delivered `R` is split by
+    // collision (`hash.free/1`): it equals the prover's hash, which pins `R`
+    // and then `s`, or it is a fresh oracle answer the attacker cannot scale
+    // by `x`. Every case is solved, so Fiat-Shamir Schnorr holds.
+    match verdict(&r, "agreement") {
+        Verdict::Holds(msg) => assert!(msg.contains("plus a best-effort"), "{msg}"),
+        other => panic!("Fiat-Shamir Schnorr is decided: {other:?}"),
+    }
     assert!(
-        r.notes
-            .iter()
-            .any(|n| n.contains("derivation search not applied") || n.contains("stopped early")),
-        "the report must say the derivation search did not cover the goal: {:?}",
+        r.notes.iter().any(|n| n.contains("hash.free/1")),
+        "{:?}",
         r.notes
     );
-    // Fiat-Shamir Schnorr really holds, but nothing synthesised a hashed
-    // delivery, so the menu's miss is not a HOLDS.
-    match verdict(&r, "agreement") {
-        Verdict::Unknown(msg) => {
-            assert!(
-                msg.contains("derivation search does not cover this protocol")
-                    || msg.contains("derivation search stopped early"),
-                "{msg}"
-            );
-            assert!(
-                !msg.contains("plus a best-effort"),
-                "the search did not run: {msg}"
-            );
-        }
-        other => panic!("an out-of-fragment agreement miss must be UNKNOWN: {other:?}"),
-    }
 }
 
 /// A product closure that was cut short must never leave a goal at HOLDS.

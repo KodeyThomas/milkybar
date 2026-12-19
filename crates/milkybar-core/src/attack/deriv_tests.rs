@@ -22,7 +22,7 @@ use super::sim::Opt;
 use super::sim::send_slots;
 use super::sim::simulate;
 use super::tests::is_secrecy_gap;
-use super::{AttackOptions, AttackReport, Verdict};
+use super::{AttackOptions, AttackReport, GoalResult, Verdict};
 
 fn report(src: &str) -> AttackReport {
     let proto = crate::parser::parse_str(src).expect("parse");
@@ -301,10 +301,9 @@ fn b7_step_level_hash_is_seen_as_nonlinear() {
             goal agreement Verifier accepts with Prover on { a, h, d, c };
         }"#,
     );
-    // Since M15.3 the reason names the condition rather than the call: the
-    // search runs, sees that acceptance compares a hash of the delivered `a`,
-    // and stops there.
-    assert_out_of_fragment(&r, &["hashes or inverts a delivered value"]);
+    // Since M15.3b the hash of the delivered `a` is split by collision
+    // (`hash.free/1`), so the search runs to the end and finds the forgery of
+    // `d, c` itself.
     assert_oracle_attack(only(&r));
 }
 
@@ -713,6 +712,23 @@ fn assert_holds_or_out_of_fragment(v: &Verdict) {
     }
 }
 
+/// `HOLDS` decided by the derivation search after splitting the hashes of
+/// delivered values by collision (`hash.free/1`), and the report says so.
+fn assert_free_hash_holds(r: &AttackReport, x: &GoalResult) {
+    assert!(
+        matches!(&x.verdict, Verdict::Holds(m) if m.contains("plus a best-effort")),
+        "{:?}",
+        x.verdict
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains(&format!("`{}`", x.goal)) && n.contains("hash.free/1")),
+        "{:?}",
+        r.notes
+    );
+}
+
 fn assert_no_complete_claim(r: &AttackReport) {
     let dump = format!("{r:?}");
     assert!(
@@ -817,7 +833,8 @@ fn r2_b2_prover_side_hash_or_inv_is_out_of_fragment() {
             goal agreement Verifier accepts with Prover on { c, h, d, e };
         }"#,
     );
-    assert_out_of_fragment(&r, &["hash"]);
+    // Since M15.3b the prover's hash of the delivered `c` is split by
+    // collision (`hash.free/1`) and the search confirms the forgery itself.
     assert_oracle_attack(only(&r));
 
     let r = attack_report(
@@ -1603,9 +1620,9 @@ fn r3_big_denominator_and_u64_max_render_exactly() {
     );
 }
 
-/// Reviewer protocol 12: an out-of-fragment agreement goal is UNKNOWN with a
-/// note (Fiat-Shamir Schnorr really holds, so this is a downgrade, not a fix),
-/// and the secrecy extra runs no longer inflate the menu configuration count.
+/// Reviewer protocol 12: Fiat-Shamir Schnorr really holds, and since M15.3b the
+/// search decides it; the secrecy extra runs do not inflate the menu
+/// configuration count.
 #[test]
 fn r3_secrecy_and_out_of_fragment_agreement() {
     let r = attack_report(
@@ -1628,28 +1645,15 @@ fn r3_secrecy_and_out_of_fragment_agreement() {
         "{:?}",
         r.results[0].verdict
     );
-    assert_unknown_out_of_fragment(&r.results[1].verdict);
-    assert!(
-        r.notes
-            .iter()
-            .any(|n| n.contains("stopped early") && n.contains("hashes or inverts")),
-        "{:?}",
-        r.notes
-    );
-    if let Verdict::Unknown(msg) = &r.results[1].verdict {
+    // Since M15.3b the verifier's hash of the delivered `R` is split by
+    // collision (`hash.free/1`), so Fiat-Shamir Schnorr is decided.
+    assert_free_hash_holds(&r, &r.results[1]);
+    if let Verdict::Holds(msg) = &r.results[1].verdict {
         assert!(
             msg.contains("16 configuration(s)"),
             "menu count must not include secrecy extras: {msg}"
         );
         assert!(!msg.contains("78 configuration(s)"), "{msg}");
-        assert!(
-            !msg.contains("complete for its whitelisted fragment"),
-            "{msg}"
-        );
-        assert!(
-            !msg.contains("plus a best-effort"),
-            "derivation did not run: {msg}"
-        );
     }
     if let Verdict::Holds(msg) = &r.results[0].verdict {
         assert!(
@@ -3236,7 +3240,12 @@ fn supported_agreement_holds_are_unchanged() {
             .collect();
         assert!(!agreements.is_empty());
         for x in &agreements {
-            assert_holds_or_out_of_fragment(&x.verdict);
+            match &x.verdict {
+                Verdict::Holds(why) if !why.contains("hash that only") => {
+                    assert_free_hash_holds(&r, x)
+                }
+                v => assert_holds_or_out_of_fragment(v),
+            }
             if let Verdict::Unknown(why) = &x.verdict {
                 assert!(
                     !why.contains("the search does not cover this goal"),
@@ -3811,6 +3820,87 @@ fn ws15_a_computable_hash_outside_the_span_never_holds() {
                 assert!(r.has_attack(), "the forgery is found today: {v:?}\n{src}")
             }
             _ => {}
+        }
+    }
+}
+
+/// M15.3b: the two goals WS15 §3 names are decided by splitting the verifier's
+/// hash of a delivered value by collision (`hash.free/1`). It equals the
+/// prover's hash, whose argument equalities pin the delivered `R` and `n`, or it
+/// is a fresh oracle answer, and then acceptance needs that answer times `x`,
+/// which no span reaches.
+#[test]
+fn ws15_b_free_hash_decides_the_section_3_goals() {
+    for (src, goal) in [
+        (
+            include_str!("../../../../examples/heldout/q10_challenge_resp_auth.mb"),
+            "agreement B accepts with A on {n}",
+        ),
+        (
+            include_str!("../../../../examples/corpus/replay_fs_verifier_nonce_ok.mb"),
+            "agreement Verifier accepts with Prover on {n, R, s}",
+        ),
+    ] {
+        let r = attack_report(src);
+        let x = r.results.iter().find(|x| x.goal == goal).expect("goal");
+        assert_free_hash_holds(&r, x);
+    }
+}
+
+/// M15.3b: wherever a forgery exists the split must not read as HOLDS. A fresh
+/// oracle answer the attacker queries is in its span, so a forgery that uses
+/// one is a candidate the replay cannot rebuild, and the search stops; a hash
+/// of a hash of a delivered value is outside the split altogether.
+#[test]
+fn ws15_b_free_hash_never_holds_over_a_forgery() {
+    for src in [
+        // `s' = s - H(R) + H(R')` for any `R'`.
+        r#"protocol FreshAnswerForges {
+            group G = Ristretto255;
+            role A { secret k = random(Scalar); public K = k * G; }
+            role B { knows A.K; }
+            step one { A { let r = random(Scalar); let R = r * G; let s = hash_scalar("h", R) + k; } A -> B: R; reveal A -> B: s; }
+            verify B { assert s * G == hash_scalar("h", R) * G + K; }
+            threat { sessions A = 1, B = 1; network active; }
+            goal agreement B accepts with A on { R };
+        }"#,
+        // The verifier's check is computable outright: `s' = 3 * H(R')`.
+        r#"protocol ComputableCheck {
+            group G = Ristretto255;
+            role A {}
+            role B {}
+            step one { A { let r = random(Scalar); let R = r * G; let s = 3 * hash_scalar("h", R); } A -> B: R, s; }
+            verify B { assert s == 3 * hash_scalar("h", R); }
+            threat { sessions A = 1, B = 1; network active; }
+            goal agreement B accepts with A on { R };
+        }"#,
+        // A hash of a hash of the delivered value: outside the split.
+        r#"protocol NestedHash {
+            group G = Ristretto255;
+            role A {}
+            role B {}
+            step one { A { let r = random(Scalar); let R = r * G; let s = hash_scalar("o", hash_scalar("i", R)); } A -> B: R, s; }
+            verify B { assert s == hash_scalar("o", hash_scalar("i", R)); }
+            threat { sessions A = 1, B = 1; network active; }
+            goal agreement B accepts with A on { R };
+        }"#,
+        // The prover answers any challenge; a second session's answer does not
+        // carry over because the challenge is hashed, but a forged `n` to the
+        // prover must not be mistaken for agreement on `n`.
+        r#"protocol ChallengeUnbound {
+            group G = Ristretto255;
+            role A { secret x = random(Scalar); public X = x * G; }
+            role B { knows A.X; }
+            step ch { B { let n = random(Scalar); } B -> A: n; }
+            step sign { A { nonce k = random(Scalar); let R = k * G; let c = hash_scalar("sig", X, R); let s = k + c * x; } A -> B: R; A -> B: s; }
+            verify B { assert s * G == R + hash_scalar("sig", X, R) * X; }
+            threat { sessions A = 1, B = 1; network active; }
+            goal agreement B accepts with A on { n };
+        }"#,
+    ] {
+        let r = attack_report(src);
+        if let Verdict::Holds(why) = only(&r) {
+            panic!("a forgery exists, so HOLDS is false: {why}\n{src}");
         }
     }
 }

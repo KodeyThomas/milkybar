@@ -11,6 +11,7 @@ mod deriv;
 mod driver;
 mod eval;
 mod fragment;
+mod freehash;
 mod goals;
 mod know;
 mod linalg;
