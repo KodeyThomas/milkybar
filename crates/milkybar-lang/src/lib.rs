@@ -9,6 +9,7 @@ pub mod ir;
 pub mod lexer;
 pub mod parser;
 pub mod pretty;
+pub mod secrecy;
 pub mod span;
 pub mod token;
 pub mod types;

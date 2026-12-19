@@ -347,6 +347,20 @@ fn lang_run_interpreter_path_is_unchanged() {
     assert!(out.contains("ok: keccak-f[1600] zero state"), "{out}");
     assert!(out.contains("ok: keccak-f[1600] pattern state"), "{out}");
 }
+
+#[test]
+fn lang_check_secrecy_reports_warnings_and_succeeds() {
+    let output = run(&["lang", "check", "lib/lang/prims.mb", "--secrecy"]);
+    let out = text(&output);
+    assert!(output.status.success(), "{out}");
+    assert!(
+        out.contains("warning[L0402]: a secret argument reaches the `if` condition in `pc_sw_mul`"),
+        "{out}"
+    );
+    assert!(out.contains("secrecy: 2 warning(s) (report-only)"), "{out}");
+    let run_flag = run(&["lang", "run", "lib/lang/prims.mb", "--secrecy"]);
+    assert!(!run_flag.status.success());
+}
 #[test]
 fn malformed_non_ascii_hex_is_a_clean_usage_error() {
     let bytes = run(&[
