@@ -97,9 +97,9 @@ impl Bundle {
             );
         }
         for w in &audit.warnings {
-            let code = w.code.map(|c| format!("[{c}]")).unwrap_or_default();
             out += &format!(
-                "warning{code} {} in {}: {}\n",
+                "warning[{}] {} in {}: {}\n",
+                w.code,
                 self.locate(w.span),
                 enclosing(prog, w.span),
                 w.message
