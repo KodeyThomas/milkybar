@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::field;
-use crate::ir::{self, BinOp, Builtin, FieldFn, UnOp};
+use crate::ir::{self, BinOp, Builtin, FieldFn, IntFn, UnOp};
 use crate::span::Span;
 use crate::types::Type;
 use crate::u256::U256;
@@ -635,14 +635,14 @@ impl<'p> Machine<'p> {
             ir::Expr::Builtin {
                 builtin,
                 args,
+                ty,
                 span,
-                ..
             } => {
                 let mut values = Vec::with_capacity(args.len());
                 for a in args {
                     values.push(self.eval_expr(a)?);
                 }
-                self.eval_builtin(*builtin, values, *span)
+                self.eval_builtin(*builtin, values, ty, *span)
             }
             ir::Expr::Field { base, field, .. } => {
                 let b = self.eval_expr(base)?;
@@ -828,20 +828,60 @@ impl<'p> Machine<'p> {
         }
     }
 
+    /// `checked_*` and `saturating_*` on `bits`-bit operands, where `ty` is the result type.
+    fn eval_int_builtin(
+        &mut self,
+        f: IntFn,
+        a: U256,
+        b: U256,
+        ty: &Type,
+        span: Span,
+    ) -> Result<Value, Control> {
+        let bits = match ty {
+            Type::Struct(id) => self.program.structs[*id].fields[1].1.int_bits(),
+            _ => ty.int_bits(),
+        }
+        .unwrap_or(256);
+        let (v, ok) = f.eval(a, b, bits);
+        Ok(match (f.saturating, ok) {
+            (false, _) => {
+                // Charged as the struct literal `Checked { ok, v }`.
+                self.alloc(3, span)?;
+                Value::Struct(vec![Value::Bool(ok), Value::Int(v)])
+            }
+            (true, true) => Value::Int(v),
+            (true, false) if f.op == BinOp::Sub => Value::Int(U256::default()),
+            (true, false) => Value::Int(U256::mask(bits)),
+        })
+    }
+
     /// A built-in on evaluated arguments: the field built-ins run on the native arithmetic of
     /// `field`, and `Checked` results are `{ ok, v }` with `v = 0` when `ok` is false.
     fn eval_builtin(
         &mut self,
         builtin: Builtin,
         args: Vec<Value>,
+        ty: &Type,
         span: Span,
     ) -> Result<Value, Control> {
         let bad = || Control::Trap(TrapKind::IndexOutOfBounds, span);
-        let Builtin::Field(id, f) = builtin else {
-            let [Value::Bool(c), a, b] = <[Value; 3]>::try_from(args).map_err(|_| bad())? else {
-                return Err(Control::Trap(TrapKind::IndexOutOfBounds, span));
-            };
-            return Ok(if c { a } else { b });
+        let (id, f) = match builtin {
+            Builtin::Field(id, f) => (id, f),
+            Builtin::Select => {
+                let [Value::Bool(c), a, b] = <[Value; 3]>::try_from(args).map_err(|_| bad())?
+                else {
+                    return Err(bad());
+                };
+                return Ok(if c { a } else { b });
+            }
+            Builtin::Int(f) => {
+                let [Value::Int(a), Value::Int(b)] =
+                    <[Value; 2]>::try_from(args).map_err(|_| bad())?
+                else {
+                    return Err(bad());
+                };
+                return self.eval_int_builtin(f, a, b, ty, span);
+            }
         };
         let def = &self.program.fields[id];
         let (m, z) = (def.modulus, def.z);

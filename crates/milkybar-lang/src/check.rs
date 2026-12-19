@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use crate::ast::{self, BinOp, UnOp};
 use crate::codes;
 use crate::field;
-use crate::ir::{self, Builtin, ConstValue, FieldFn};
+use crate::ir::{self, Builtin, ConstValue, FieldFn, IntFn};
 use crate::pretty::binop_str;
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Label, Type};
@@ -257,6 +257,7 @@ impl<'a> Checker<'a> {
     fn claim_top(&mut self, name: &str, span: Span) -> bool {
         if [crate::TARGET_ISA, crate::DECLASSIFY, Builtin::Select.name()].contains(&name)
             || FieldFn::FREE.iter().any(|f| f.name() == name)
+            || IntFn::ALL.iter().any(|f| f.name() == name)
         {
             self.errors.push(Diagnostic::error(
                 format!("`{name}` is a built-in and cannot be redefined"),
@@ -602,6 +603,9 @@ impl<'a> Checker<'a> {
         if let Some(f) = FieldFn::FREE.into_iter().find(|f| f.name() == name) {
             return Some(Resolved::Free(f));
         }
+        if let Some(f) = IntFn::ALL.into_iter().find(|f| f.name() == name) {
+            return Some(Resolved::Int(f));
+        }
         let (ty, member) = name.split_once("::")?;
         let &id = self.field_ids.get(ty)?;
         let f = FieldFn::ASSOCIATED
@@ -609,6 +613,26 @@ impl<'a> Checker<'a> {
             .find(|f| f.name() == member)
             .ok_or_else(|| member.to_string());
         Some(Resolved::Associated(id, f))
+    }
+
+    /// Two operands of one type. An unsuffixed literal takes the other operand's type, and with two
+    /// of them the pair takes the type `expected` gives literals.
+    fn check_pair(
+        &mut self,
+        a: &ast::Expr,
+        b: &ast::Expr,
+        expected: &Option<Type>,
+        scope: &Scope,
+        edges: &mut Vec<String>,
+    ) -> Option<(ir::Expr, ir::Expr)> {
+        if is_untyped_int_literal(a) && !is_untyped_int_literal(b) {
+            let y = self.check_expr(b, None, scope, edges)?;
+            let x = self.check_expr(a, Some(ir::expr_type(&y)), scope, edges)?;
+            return Some((x, y));
+        }
+        let x = self.check_expr(a, literal_width(a, expected), scope, edges)?;
+        let y = self.check_expr(b, Some(ir::expr_type(&x)), scope, edges)?;
+        Some((x, y))
     }
 
     fn check_builtin(
@@ -635,21 +659,7 @@ impl<'a> Checker<'a> {
             Resolved::Select => {
                 arity(self, "select", 3)?;
                 let c = self.check_expr(&args[0], Some(Type::Bool), scope, edges)?;
-                let (x, y) =
-                    if is_untyped_int_literal(&args[1]) && !is_untyped_int_literal(&args[2]) {
-                        let y = self.check_expr(&args[2], None, scope, edges)?;
-                        let x = self.check_expr(&args[1], Some(ir::expr_type(&y)), scope, edges)?;
-                        (x, y)
-                    } else {
-                        let x = self.check_expr(
-                            &args[1],
-                            literal_width(&args[1], &expected),
-                            scope,
-                            edges,
-                        )?;
-                        let y = self.check_expr(&args[2], Some(ir::expr_type(&x)), scope, edges)?;
-                        (x, y)
-                    };
+                let (x, y) = self.check_pair(&args[1], &args[2], &expected, scope, edges)?;
                 let ty = ir::expr_type(&x);
                 if !matches!(ty, Type::U(_) | Type::Bool | Type::Field(_)) {
                     self.errors.push(Diagnostic::error(
@@ -662,6 +672,33 @@ impl<'a> Checker<'a> {
                     return None;
                 }
                 (Builtin::Select, vec![c, x, y], ty)
+            }
+            Resolved::Int(f) => {
+                arity(self, f.name(), 2)?;
+                let expected = expected.filter(|_| f.saturating);
+                let (x, y) = self.check_pair(&args[0], &args[1], &expected, scope, edges)?;
+                let ty = ir::expr_type(&x);
+                if !ty.is_int() {
+                    self.errors.push(Diagnostic::error(
+                        format!(
+                            "`{}` takes unsigned integers, found `{}`",
+                            f.name(),
+                            self.type_str(&ty)
+                        ),
+                        span,
+                    ));
+                    return None;
+                }
+                if ir::expr_type(&y) != ty {
+                    // `check_expr` has reported the mismatch against `x`'s type.
+                    return None;
+                }
+                let ty = if f.saturating {
+                    ty
+                } else {
+                    self.checked_type(ty)
+                };
+                (Builtin::Int(f), vec![x, y], ty)
             }
             Resolved::Free(f) => {
                 arity(self, f.name(), if f == FieldFn::Pow { 2 } else { 1 })?;
@@ -2626,6 +2663,7 @@ fn stmt_returns(s: &ir::Stmt) -> bool {
 /// has no such built-in).
 enum Resolved {
     Select,
+    Int(IntFn),
     Free(FieldFn),
     Associated(usize, Result<FieldFn, String>),
 }

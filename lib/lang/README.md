@@ -44,6 +44,8 @@ Integers are unsigned `u8` to `u256`; both operands of an operator except a shif
 |---|---|
 | `+ - *` | Checked: a result outside `0..2^N` is a sticky `ArithmeticOverflow` trap (lowered: `TRAP` reason `6`), never a value; in a constant expression it is a compile error (L0420). Lowering skips the check where the bit-length bounds prove it cannot fire (WS16 §2.3, `crates/milkybar-lang/README.md`). |
 | `+% -% *%` | Wraps modulo `2^N`, with the precedence of `+ - *`. A `+%` or `*%` that the bounds prove can never wrap is a warning (L0428). |
+| `checked_add(a, b)`, `checked_sub`, `checked_mul` | `Checked<uN> { ok, v }`: `v` wraps modulo `2^N` and `ok` is false on overflow. Branch-free, never a trap. |
+| `saturating_add(a, b)`, `saturating_sub`, `saturating_mul` | Clamps to `0` or `2^N - 1`. Branch-free, never a trap. |
 | `/ %` | Truncating quotient and remainder. A zero divisor is a sticky `DivisionByZero` trap (lowered: `TRAP` reason `5`), never a value; a zero divisor in a constant expression is a compile error. Lowering skips the check for a nonzero constant divisor. |
 | `<< >>` | Logical shifts; bits shifted past the width are lost. A constant amount at or above the width is a compile error; a computed one gives `0`. The amount may have any width. |
 | `as` | Zero-extends to a wider type. To a narrower one it is checked: a value that does not fit is an `ArithmeticOverflow` trap (a compile error, L0421, in a constant). `(x & 0xFFu256) as u8` truncates; the bounds prove the mask, so the cast costs nothing beyond the `AND`. |

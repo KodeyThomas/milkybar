@@ -828,3 +828,74 @@ fn proven_operations_are_not_checked() {
             < lower("fn f(a: u256) -> u64 { return a as u64; }").len()
     );
 }
+
+/// `checked_*` and `saturating_*` never trap, agree with the interpreter at every width and both
+/// ISAs, and the interpreter agrees with `u128` arithmetic below 64 bits (WS16 M5).
+#[test]
+fn checked_and_saturating_builtins_differential_at_both_isas() {
+    let ops = ["add", "sub", "mul"];
+    let widths = [8, 64, 128, 256];
+    let mut source = String::new();
+    for w in widths {
+        for op in ops {
+            source += &format!(
+                "fn v_{op}_{w}(a: u{w}, b: u{w}) -> u{w} {{ return checked_{op}(a, b).v; }}\n\
+                 fn ok_{op}_{w}(a: u{w}, b: u{w}) -> bool {{ return checked_{op}(a, b).ok; }}\n\
+                 fn sat_{op}_{w}(a: u{w}, b: u{w}) -> u{w} {{ return saturating_{op}(a, b); }}\n"
+            );
+        }
+    }
+    let program = compile_ok(&source);
+    let limbs = [0, 1, 2, 0xFF, 0x100, u64::MAX];
+    for isa in [1, 2] {
+        let profile = Profile {
+            gas_schedule_id: isa,
+            ..profile()
+        };
+        for w in widths {
+            for (i, op) in ops.into_iter().enumerate() {
+                for kind in ["v", "ok", "sat"] {
+                    let entry = format!("{kind}_{op}_{w}");
+                    let lowered = lower_program(&program, &entry, &profile).expect("lowers");
+                    for a in limbs {
+                        for b in limbs {
+                            let word = |x: u64| [x, x >> 3, x, x >> 7];
+                            let [a, b] = [word(a), word(b)].map(|w64| {
+                                let v = LangU256 { limbs: w64 }.truncate(w);
+                                (Value::Int(v), VmU256(v.limbs))
+                            });
+                            let args = [a.0.clone(), b.0.clone()];
+                            if w <= 64 && isa == 1 {
+                                let (Value::Int(x), Value::Int(y)) = (&a.0, &b.0) else {
+                                    unreachable!()
+                                };
+                                let (x, y) = (x.limbs[0] as u128, y.limbs[0] as u128);
+                                let exact = [x + y, x.wrapping_sub(y), x * y][i];
+                                let fits = exact < 1 << w;
+                                let wrapped = exact & ((1 << w) - 1);
+                                let clamped = match (fits, op) {
+                                    (true, _) => wrapped,
+                                    (false, "sub") => 0,
+                                    (false, _) => (1 << w) - 1,
+                                };
+                                let expected = match kind {
+                                    "v" => Value::Int(LangU256::from_u128(wrapped)),
+                                    "ok" => Value::Bool(fits),
+                                    _ => Value::Int(LangU256::from_u128(clamped)),
+                                };
+                                let got = call_function(
+                                    &program,
+                                    &entry,
+                                    args.to_vec(),
+                                    &InterpOptions::default(),
+                                );
+                                assert_eq!(got.ok(), Some(expected), "{entry}({x}, {y})");
+                            }
+                            check_at(&lowered, &program, &entry, &args, &[a.1, b.1], &profile);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
