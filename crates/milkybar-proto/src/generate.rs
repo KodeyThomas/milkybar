@@ -202,6 +202,7 @@ pub(crate) fn goals(proto: &Protocol) -> Vec<Goal> {
                     owner,
                     var,
                     forward,
+                    ..
                 } => Goal {
                     forward: *forward,
                     ..goal("secrecy", &[owner], &[var])

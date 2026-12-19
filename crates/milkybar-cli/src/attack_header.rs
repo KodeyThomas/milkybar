@@ -40,7 +40,17 @@ pub(crate) fn lines(proto: &Protocol, sessions: usize) -> [String; 2] {
         None => "active (default)".into(),
     };
     let corrupt = t
-        .map(|t| t.corrupt.iter().map(|c| c.name.clone()).collect())
+        .map(|t| {
+            let timed = t
+                .corrupt_after
+                .iter()
+                .map(|c| format!("{} after step {}", c.role.name, c.after_step.name));
+            t.corrupt
+                .iter()
+                .map(|c| c.name.clone())
+                .chain(timed)
+                .collect()
+        })
         .unwrap_or_default();
     let leaks = t
         .map(|t| {
