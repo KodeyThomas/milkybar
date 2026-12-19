@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue tests each PR on top of the ones ahead of it before it reaches main.
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -55,6 +57,17 @@ jobs:
       # Keeps `rust-version` in Cargo.toml honest; `+1.88.0` overrides rust-toolchain.toml.
       - run: cargo +1.88.0 check --workspace --all-targets --locked
 
+  ct-asm:
+    name: constant-time ADDMOD and MULMOD in the release binary (x86-64)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Blocking: no data-dependent branch or division in the host ADDMOD/MULMOD (#185).
+      - run: cargo build --release --locked -p milkybar-cli
+      - run: scripts/check-ct-asm.sh target/release/milkybar
+
   test:
     name: build, test, examples
     runs-on: ubuntu-latest
@@ -100,6 +113,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       - run: cargo nextest run --workspace --release --locked --no-fail-fast -E "${{ matrix.shard == 'A' && env.SWEEPS_A || env.SWEEPS_B }}"
+      # Ignored by default because it takes ~2 minutes; it is one of the merge gates.
+      - if: matrix.shard == 'B'
+        run: cargo nextest run --release --locked -p milkybar-proto --test isa_stability --run-ignored ignored-only
 
   lang-libs:
     name: language libraries against generated and public hash vectors

@@ -6,7 +6,7 @@
 use std::mem;
 
 use milkybar_lang::ast::{Block, Expr, Program, Stmt, Type};
-use milkybar_lang::{Label, check, lexer, parser};
+use milkybar_lang::{Label, check, lexer, parser, stdlib};
 use milkybar_lower::lower_test_drivers;
 use milkybar_vm::Profile;
 
@@ -16,21 +16,7 @@ fn read(file: &str) -> String {
     std::fs::read_to_string(format!("{ROOT}/lib/lang/{file}")).expect("library source")
 }
 
-/// Drop top-level `test` blocks, as `scripts/check-lower-libs.sh` does.
-fn strip_tests(source: &str) -> String {
-    let mut skip = false;
-    let mut out = String::new();
-    for line in source.lines() {
-        skip |= line.starts_with("test \"");
-        if !skip {
-            out.extend([line, "\n"]);
-        }
-        skip &= line != "}";
-    }
-    out
-}
-
-/// Every library, and every bundle listed in `lib/lang/README.md` (the last file keeps its tests).
+/// Every library, and every bundle of `lib/lang/bundles.txt` (the last file keeps its tests).
 fn sources() -> Vec<(String, String)> {
     let mut paths: Vec<_> = std::fs::read_dir(format!("{ROOT}/lib/lang"))
         .expect("lib/lang")
@@ -45,22 +31,12 @@ fn sources() -> Vec<(String, String)> {
         .collect();
     paths.sort();
     let mut out: Vec<_> = paths.into_iter().map(|p| (p.clone(), read(&p))).collect();
-    let readme = read("README.md");
-    let mut in_text = false;
-    for line in readme.lines() {
-        if line.starts_with("```") {
-            in_text = line == "```text";
-            continue;
-        }
-        let Some((name, files)) = line
-            .split_once(':')
-            .filter(|_| in_text && line.contains(".mb"))
-        else {
-            continue;
-        };
-        let files: Vec<_> = files.split_whitespace().collect();
+    for (name, files) in stdlib::bundles() {
         let (last, parts) = files.split_last().expect("bundle files");
-        let mut source: String = parts.iter().map(|p| strip_tests(&read(p))).collect();
+        let mut source: String = parts
+            .iter()
+            .map(|p| stdlib::strip_tests(&read(p)))
+            .collect();
         source.push_str(&read(last));
         out.push((format!("bundle {name}"), source));
     }
