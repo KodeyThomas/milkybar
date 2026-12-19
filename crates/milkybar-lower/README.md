@@ -299,7 +299,9 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   field ops `prim_fadd` to `prim_fsqrt` and the curve ops `prim_sw_*` and
   `prim_te_*`) copies each operand to its own slots in source order (a
   `u256`, or a point or descriptor struct of `u256` fields, with one
-  `MCOPY`), runs `XOP op mode` on their addresses, and writes the output just
+  `MCOPY`; an `EC_MSM*` prim's `[u256; N]` scalars and `[<point>; N]`
+  points likewise, with `N` from 1 to 256 pushed as its term count), runs
+  `XOP op mode` on their addresses, and writes the output just
   after the result struct's `ok` word, which takes the status; `EC_EQ` and
   `EC_ON_CURVE` have no output and return the status as their `bool`. The
   body is not emitted. A function of that name whose operand slots or result
@@ -316,7 +318,8 @@ identity, off-curve and non-canonical points. The scalar multiplications take
 a test of their own, on threads, because each reference call is 256 masked
 steps: edge scalars (0, the group order, all ones) on both curves and every
 point of order 2 on small even-order and composite curves, where the
-Weierstrass fallback matters.
+Weierstrass fallback matters. The two-term `EC_MSM*` prims run the same
+cases, each paired with the next point and scalar.
 `tests/constant_time.rs` checks the scalar multiplications on both ISAs.
 
 ## Costs

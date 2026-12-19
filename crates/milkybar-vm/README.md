@@ -660,7 +660,13 @@ Each is one small PR from `main`.
    yet (section 5).
 7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT` for both shapes, 1 to 256 terms, with
    the oracle cross-check against dalek's and k256's multi-scalar arithmetic
-   and the gas and event property test for `EC_MSM`.
+   and the gas and event property test for `EC_MSM`. M6b, a separate PR,
+   lowers `EC_MSM*` prims (arrays of scalars and points) and makes
+   `emul_double_vartime` and `pmul_double_vartime` one two-term `EC_MSM_VT`
+   at isa 2. Measured at isa 2 against M6a: the ECDSA and BIP-340 suites
+   99,690 gas less each, the Ed25519 signature suite 40,402 less. No
+   `lib/lang` verifier batches signatures, and the protocol sessions
+   multiply through the generic `mbg_mul`, so they are unchanged.
 8. **M7, hash ops:** the three compression ops and the `lib/lang` switch.
 9. **M8, calibration:** final gas values from an idle reference machine,
    schedule frozen, then the owner decides when `--isa 2` becomes the default.

@@ -571,13 +571,13 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
 // a * B + b * q by Straus-Shamir interleaving: one shared run of about 256 doublings, with
 // a in width-8 NAF over the odd multiples of B in `ED_ODD_B` (about 28 additions) and b in
 // width-5 NAF over q, 3q, ..., 15q (about 43). Branches on a and b, so only for public scalars
-// (verification). Same group element as `eadd(emul(a, B), emul(b, q))`. On `vm-isa-2`, two
-// `EC_SMUL_VT` and an `EC_ADD`.
+// (verification). Same group element as `eadd(emul(a, B), emul(b, q))`. On `vm-isa-2`, one
+// two-term `EC_MSM_VT`.
 fn emul_double_vartime(a: u256, b: u256, q: EPoint) -> EPoint {
     if target_isa() == 2u16 {
+        let pb = PrimTe { x: BX, y: BY, z: 1u256, t: BT };
         let pq = PrimTe { x: q.x, y: q.y, z: q.z, t: q.t };
-        let ra = prim_te_smul_vt(ED_DESC, a, PrimTe { x: BX, y: BY, z: 1u256, t: BT }).p;
-        let r = prim_te_add(ED_DESC, ra, prim_te_smul_vt(ED_DESC, b, pq).p).p;
+        let r = prim_te_msm_vt2(ED_DESC, [a, b], [pb, pq]).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
     }
     let na = wnaf(a, 8u64);

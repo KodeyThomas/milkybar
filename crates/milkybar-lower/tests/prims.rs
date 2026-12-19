@@ -7,7 +7,9 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
 use milkybar_lower::{LoweredSet, PRIMS, lower_entries};
-use milkybar_vm::precompile::{self, EC_SMUL, EC_SMUL_VT, F_POW, F_SQR, F_SQRT, FIELD_256, SW_256};
+use milkybar_vm::precompile::{
+    self, EC_MSM, EC_MSM_VT, EC_SMUL, EC_SMUL_VT, F_POW, F_SQR, F_SQRT, FIELD_256, SW_256,
+};
 use milkybar_vm::{Outcome, Profile, U256 as Word};
 
 /// Each prim behind an entry that returns `v` when `ok`, and otherwise rejects at the second
@@ -265,6 +267,31 @@ fn a_prim_with_another_signature_is_rejected_on_isa_2_only() {
                 return prim_sw_eq(C { p: 7u256, a: 1u256, b: 3u256 }, p, p).p.x;
             }",
         ),
+        // `EC_MSM`'s scalars and points must be arrays of one length.
+        (
+            "prim_sw_msm2",
+            "fn prim_sw_msm2(c: C, ks: [u256; 2], ps: [Sw; 3]) -> Res { return Res { ok: true, p: ps[0] }; }
+            fn entry(a: u256) -> u256 {
+                let p = Sw { x: a, y: a, z: a };
+                return prim_sw_msm2(C { p: 7u256, a: 1u256, b: 3u256 }, [a, a], [p, p, p]).p.x;
+            }",
+        ),
+        (
+            "prim_sw_msm_vt2",
+            "fn prim_sw_msm_vt2(c: C, k: u256, p: Sw) -> Res { return Res { ok: true, p: p }; }
+            fn entry(a: u256) -> u256 {
+                return prim_sw_msm_vt2(C { p: 7u256, a: 1u256, b: 3u256 }, a, Sw { x: a, y: a, z: a }).p.x;
+            }",
+        ),
+        // Arrays where a single operand is expected.
+        (
+            "prim_sw_smul",
+            "fn prim_sw_smul(c: C, ks: [u256; 1], ps: [Sw; 1]) -> Res { return Res { ok: true, p: ps[0] }; }
+            fn entry(a: u256) -> u256 {
+                let p = Sw { x: a, y: a, z: a };
+                return prim_sw_smul(C { p: 7u256, a: 1u256, b: 3u256 }, [a], [p]).p.x;
+            }",
+        ),
     ];
     for (name, source) in bad {
         let program = milkybar_lang::compile(&format!("{curve}\n{source}")).expect("compiles");
@@ -354,7 +381,7 @@ fn curve_source(base: &str) -> (String, Vec<(&'static str, u8, u8)>) {
     // The scalar multiplications have their own test: their references are slow.
     let prims: Vec<_> = PRIMS
         .into_iter()
-        .filter(|p| p.2 != FIELD_256 && !matches!(p.1, EC_SMUL | EC_SMUL_VT))
+        .filter(|p| p.2 != FIELD_256 && !matches!(p.1, EC_SMUL | EC_SMUL_VT | EC_MSM | EC_MSM_VT))
         .collect();
     let mut source = base.to_owned();
     for &(name, op, mode) in &prims {
@@ -611,17 +638,37 @@ fn curve_prims_agree_with_the_precompiles_four_ways() {
 /// non-canonical points and edge scalars, and small even-order and composite curves.
 #[test]
 fn scalar_multiplication_prims_agree_four_ways() {
+    multiplication_prims_agree_four_ways(1);
+}
+
+/// The two-term `EC_MSM*` prims the same way, each case's second term taken from the next
+/// point and scalar, so terms repeat, cancel and mix invalid points.
+#[test]
+fn msm_prims_agree_four_ways() {
+    multiplication_prims_agree_four_ways(2);
+}
+
+fn multiplication_prims_agree_four_ways(terms: usize) {
     let mut source = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../lib/lang/prims.mb"
     ))
     .expect("prims.mb readable");
-    let prims = [
-        ("prim_sw_smul", EC_SMUL, SW_256),
-        ("prim_sw_smul_vt", EC_SMUL_VT, SW_256),
-        ("prim_te_smul", EC_SMUL, precompile::TE_256),
-        ("prim_te_smul_vt", EC_SMUL_VT, precompile::TE_256),
-    ];
+    let prims = if terms == 1 {
+        [
+            ("prim_sw_smul", EC_SMUL, SW_256),
+            ("prim_sw_smul_vt", EC_SMUL_VT, SW_256),
+            ("prim_te_smul", EC_SMUL, precompile::TE_256),
+            ("prim_te_smul_vt", EC_SMUL_VT, precompile::TE_256),
+        ]
+    } else {
+        [
+            ("prim_sw_msm2", EC_MSM, SW_256),
+            ("prim_sw_msm_vt2", EC_MSM_VT, SW_256),
+            ("prim_te_msm2", EC_MSM, precompile::TE_256),
+            ("prim_te_msm_vt2", EC_MSM_VT, precompile::TE_256),
+        ]
+    };
     for (name, _, mode) in prims {
         let (point, coords) = if mode == SW_256 {
             ("PrimSw", &["x", "y", "z"][..])
@@ -629,12 +676,27 @@ fn scalar_multiplication_prims_agree_four_ways() {
             ("PrimTe", &["x", "y", "z", "t"][..])
         };
         let n = coords.len();
-        let params: Vec<String> = coords.iter().map(|c| format!("{c}: u256")).collect();
-        let fields: Vec<String> = coords.iter().map(|c| format!("{c}: {c}")).collect();
+        let ks: Vec<String> = (0..terms).map(|t| format!("k{t}")).collect();
+        let params: Vec<String> = ks
+            .iter()
+            .map(|k| format!("{k}: u256"))
+            .chain((0..terms).flat_map(|t| coords.iter().map(move |c| format!("{c}{t}: u256"))))
+            .collect();
+        let pts: Vec<String> = (0..terms)
+            .map(|t| {
+                let fields: Vec<String> = coords.iter().map(|c| format!("{c}: {c}{t}")).collect();
+                format!("{point} {{ {} }}", fields.join(", "))
+            })
+            .collect();
+        let call_args = if terms == 1 {
+            format!("k0, {}", pts[0])
+        } else {
+            format!("[{}], [{}]", ks.join(", "), pts.join(", "))
+        };
         let outs: Vec<String> = coords.iter().map(|c| format!("r.p.{c}")).collect();
         source.push_str(&format!(
-            "fn e_{name}(p: u256, a: u256, b: u256, k: u256, {}) -> [u8; {len}] {{
-                let r = {name}(PrimCurve {{ p: p, a: a, b: b }}, k, {point} {{ {} }});
+            "fn e_{name}(p: u256, a: u256, b: u256, {}) -> [u8; {len}] {{
+                let r = {name}(PrimCurve {{ p: p, a: a, b: b }}, {call_args});
                 let mut s = 0u256;
                 if r.ok {{ s = 1u256; }}
                 let v: [u256; {}] = [{}, s];
@@ -647,14 +709,13 @@ fn scalar_multiplication_prims_agree_four_ways() {
                 return out;
             }}\n",
             params.join(", "),
-            fields.join(", "),
             n + 1,
             outs.join(", "),
             n + 1,
             len = 32 * (n + 1),
         ));
     }
-    let program = milkybar_lang::compile(&source).expect("smul prims compile");
+    let program = milkybar_lang::compile(&source).expect("multiplication prims compile");
     let names: Vec<String> = prims.iter().map(|(name, ..)| format!("e_{name}")).collect();
     let runs = [1, 2].map(|isa| Run::entries(&program, isa, &names));
     let interp = InterpOptions {
@@ -732,14 +793,22 @@ fn scalar_multiplication_prims_agree_four_ways() {
             vec![small(2), small(7), max],
         ));
     }
-    // EC_SMUL_VT's reference is EC_SMUL's: one scalar shows it lowers to its own op.
+    // The `_VT` references are the constant-time ones: one scalar shows each lowers to its op.
     let mut jobs = vec![];
     for (k, desc, points, scalars) in cases {
-        for point in points {
-            for &scalar in &scalars {
+        for (i, point) in points.iter().enumerate() {
+            for (j, &scalar) in scalars.iter().enumerate() {
+                let mut job = vec![(scalar, point.clone())];
+                if terms == 2 {
+                    let next = (
+                        scalars[(j + 1) % scalars.len()],
+                        points[(i + 1) % points.len()].clone(),
+                    );
+                    job.push(next);
+                }
                 let vt = (scalar == max).then_some(k + 1);
                 for kk in [Some(k), vt].into_iter().flatten() {
-                    jobs.push((kk, desc, point.clone(), scalar));
+                    jobs.push((kk, desc, job.clone()));
                 }
             }
         }
@@ -751,25 +820,37 @@ fn scalar_multiplication_prims_agree_four_ways() {
         for chunk in jobs.chunks(jobs.len().div_ceil(threads)) {
             let (program, runs, interp) = (&program, &runs, &interp);
             s.spawn(move || {
-                for (kk, desc, point, scalar) in chunk {
-                    let (kk, desc, scalar) = (*kk, *desc, *scalar);
+                for (kk, desc, job) in chunk {
+                    let (kk, desc) = (*kk, *desc);
                     let (_, op, mode) = prims[kk];
-                    let mut pop: Vec<Word> = vec![Word(scalar)];
-                    pop.extend(point.iter().map(|&w| Word(w)));
-                    pop.extend(desc.iter().map(|&w| Word(w)));
+                    let scalars = job.iter().map(|t| t.0);
+                    let points = job.iter().flat_map(|t| t.1.iter().copied());
+                    let pop: Vec<Word> = scalars
+                        .clone()
+                        .chain(points.clone())
+                        .chain(desc)
+                        .map(Word)
+                        .collect();
                     let (out, ok) = precompile::run_op(op, mode, &pop);
-                    let mut want: Vec<u8> = out[..point.len()]
+                    let mut want: Vec<u8> = out[..job[0].1.len()]
                         .iter()
                         .flat_map(|w| w.to_be_bytes())
                         .collect();
                     want.extend(Word::from_u64(ok.into()).to_be_bytes());
                     let int = |w: [u64; 4]| Value::Int(U256 { limbs: w });
-                    let args = vec![
-                        Value::Struct(desc.iter().map(|&w| int(w)).collect()),
-                        int(scalar),
-                        Value::Struct(point.iter().map(|&w| int(w)).collect()),
-                    ];
-                    let what = format!("{} {desc:x?} k = {scalar:x?} {point:x?}", prims[kk].0);
+                    let point =
+                        |p: &Vec<[u64; 4]>| Value::Struct(p.iter().map(|&w| int(w)).collect());
+                    let desc_value = Value::Struct(desc.iter().map(|&w| int(w)).collect());
+                    let args = if terms == 1 {
+                        vec![desc_value, int(job[0].0), point(&job[0].1)]
+                    } else {
+                        vec![
+                            desc_value,
+                            Value::Array(job.iter().map(|t| int(t.0)).collect()),
+                            Value::Array(job.iter().map(|t| point(&t.1)).collect()),
+                        ]
+                    };
+                    let what = format!("{} {desc:x?} {job:x?}", prims[kk].0);
                     let reference: Vec<u8> = match call_function(program, prims[kk].0, args, interp)
                     {
                         Ok(Value::Struct(f)) => match f.as_slice() {
@@ -787,9 +868,8 @@ fn scalar_multiplication_prims_agree_four_ways() {
                         other => panic!("{what}: {other:?}"),
                     };
                     assert_eq!(reference, want, "interpreter, {what}");
-                    let mut words = desc.to_vec();
-                    words.push(scalar);
-                    words.extend(point.iter().copied());
+                    let words: Vec<[u64; 4]> =
+                        desc.into_iter().chain(scalars).chain(points).collect();
                     for run in runs {
                         let manifest = &run.set.entries[kk];
                         let args: Vec<Value> = words.iter().map(|&w| int(w)).collect();
