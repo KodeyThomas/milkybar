@@ -107,7 +107,7 @@ fn rejections() {
         (vec![0; 10], "ArtifactTooShort"),
         (vec![0; MAX_ARTIFACT_BYTES as usize + 1], "ArtifactTooLarge"),
         (with(stop.clone(), 0, b"X"), "BadMagic"),
-        (with(stop.clone(), 4, &[0, 2]), "BadIsaVersion(2)"),
+        (with(stop.clone(), 4, &[0, 3]), "BadIsaVersion(3)"),
         (with(stop.clone(), 6, &[0, 1]), "BadFlags(1)"),
         (
             with(stop.clone(), 8, &7u32.to_be_bytes()),

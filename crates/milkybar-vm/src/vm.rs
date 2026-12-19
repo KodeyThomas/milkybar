@@ -5,7 +5,7 @@ use std::fmt;
 
 use crate::gas::{self, memexp};
 use crate::observe::{Event, NoObserver, Observer};
-use crate::opcode;
+use crate::opcode::{self, Isa};
 use crate::outcome::{Outcome, TrapKind};
 use crate::profile::{AdmissionError, FRAME_OVERHEAD_BYTES, Profile, ProfileError};
 use crate::u256::U256;
@@ -69,6 +69,7 @@ struct Machine<'a, O: Observer> {
     code: &'a [u8],
     funcs: &'a [FuncMeta],
     region_end: &'a [u32],
+    isa: Isa,
     profile: &'a Profile,
     frames: Vec<Frame>,
     remaining: u64,
@@ -282,7 +283,7 @@ impl<O: Observer> Machine<'_, O> {
             Some(op) => *op,
             None => trap_at!(self, TrapKind::InvalidOpcode, pc),
         };
-        let info = match opcode::info(op) {
+        let info = match self.isa.info(op) {
             Some(info) => info,
             None => trap_at!(self, TrapKind::InvalidOpcode, pc),
         };
@@ -791,6 +792,7 @@ impl VerifiedArtifact {
             code: self.code(),
             funcs: self.funcs(),
             region_end: self.region_ends(),
+            isa: self.isa(),
             profile,
             frames: vec![Frame {
                 func: entry,
@@ -844,6 +846,7 @@ mod tests {
             code,
             funcs,
             region_end,
+            isa: Isa::V1,
             profile,
             frames: vec![Frame {
                 func: 0,

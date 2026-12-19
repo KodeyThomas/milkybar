@@ -8,6 +8,16 @@ only normal rejection. An `Observer` sees every step, branch, memory access,
 call and dynamic gas charge without changing the outcome. The crate has no
 dependencies.
 
+`vm-isa-2` exists as a versioning skeleton (milestone M1 below): the verifier
+accepts `(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only;
+`XOP` (`0xC0`) stays `InvalidOpcode` in version 1 and is
+`InvalidPrecompile` in version 2 until precompiles are assigned; and
+`mb-vm-gas-v2` equals `mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8).
+`crates/milkybar-proto/tests/isa_stability.rs` runs every library test block
+and example session under both versions and requires identical outcomes,
+outputs and `TraceDigest`, and gas that differs only by the `MULMOD` repricing
+(a sample by default, everything with `--ignored`).
+
 ## Design: general cryptographic precompiles (`vm-isa-2`)
 
 Status: approved by the owner on 2026-12-18 (plan workstream WS11, decision

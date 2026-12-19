@@ -1,10 +1,11 @@
 //! Container decoding and static verification: the only way to obtain an
 //! executable artifact.
 
-use crate::opcode::{self, is_terminal};
+use crate::opcode::{self, Isa, is_terminal};
 use crate::profile::{MAX_ARTIFACT_BYTES, MAX_CODE_BYTES, MAX_FUNC_COUNT, Profile};
 
 pub const MAGIC: [u8; 4] = *b"MBVM";
+/// The version the assembler and lowering emit; the verifier also accepts 2.
 pub const ISA_VERSION: u16 = 1;
 pub const HEADER_BYTES: usize = 24;
 pub const FUNC_ENTRY_BYTES: usize = 16;
@@ -24,8 +25,7 @@ pub struct VerifiedArtifact {
     funcs: Vec<FuncMeta>,
     /// Exclusive end of each function region.
     region_end: Vec<u32>,
-    isa_version: u16,
-    gas_schedule_id: u32,
+    isa: Isa,
     profile_stack_limit: u64,
     artifact_hash: [u8; 32],
 }
@@ -76,6 +76,12 @@ pub enum RejectReason {
     InvalidOpcode {
         pc: u32,
         op: u8,
+    },
+    /// A `vm-isa-2` `XOP` whose `(op, mode)` names no precompile.
+    InvalidPrecompile {
+        pc: u32,
+        op: u8,
+        mode: u8,
     },
     BadJumpTarget {
         pc: u32,
@@ -170,6 +176,12 @@ impl std::fmt::Display for RejectReason {
             }
             TruncatedInstruction { pc } => write!(f, "TruncatedInstruction(pc {pc})"),
             InvalidOpcode { pc, op } => write!(f, "InvalidOpcode(pc {pc}, {op:#04x})"),
+            InvalidPrecompile { pc, op, mode } => {
+                write!(
+                    f,
+                    "InvalidPrecompile(pc {pc}, op {op:#04x}, mode {mode:#04x})"
+                )
+            }
             BadJumpTarget { pc, target } => write!(f, "BadJumpTarget(pc {pc}, {target})"),
             JumpTargetNotJumpdest { pc, target } => {
                 write!(f, "JumpTargetNotJumpdest(pc {pc}, {target})")
@@ -283,15 +295,13 @@ pub fn verify(
         return Err(RejectReason::BadMagic);
     }
     let isa_version = be_u16(&bytes[4..6]);
-    if isa_version != ISA_VERSION {
-        return Err(RejectReason::BadIsaVersion(isa_version));
-    }
+    let isa = Isa::from_version(isa_version).ok_or(RejectReason::BadIsaVersion(isa_version))?;
     let flags = be_u16(&bytes[6..8]);
     if flags != 0 {
         return Err(RejectReason::BadFlags(flags));
     }
     let gas_schedule_id = be_u32(&bytes[8..12]);
-    if gas_schedule_id != crate::gas::GAS_SCHEDULE_ID {
+    if gas_schedule_id != isa.gas_schedule_id() {
         return Err(RejectReason::UnknownGasSchedule(gas_schedule_id));
     }
     let code_len = be_u32(&bytes[12..16]);
@@ -367,11 +377,19 @@ pub fn verify(
     let mut pc = 0usize;
     while pc < code_len {
         let op = code[pc];
-        let len = opcode::info(op)
+        let len = isa
+            .info(op)
             .ok_or(RejectReason::InvalidOpcode { pc: pc as u32, op })?
             .len;
         if pc + len > code_len {
             return Err(RejectReason::TruncatedInstruction { pc: pc as u32 });
+        }
+        if op == opcode::XOP {
+            return Err(RejectReason::InvalidPrecompile {
+                pc: pc as u32,
+                op: code[pc + 1],
+                mode: code[pc + 2],
+            });
         }
         len_at[pc] = len as u8;
         pc += len;
@@ -503,7 +521,8 @@ pub fn verify(
                 }
                 0
             } else {
-                let (needed, pushes) = opcode::info(op)
+                let (needed, pushes) = isa
+                    .info(op)
                     .and_then(|i| i.stack)
                     .ok_or(RejectReason::InvalidOpcode { pc: pc as u32, op })?;
                 if h < needed {
@@ -581,8 +600,7 @@ pub fn verify(
         code: code.to_vec(),
         funcs,
         region_end,
-        isa_version,
-        gas_schedule_id,
+        isa,
         profile_stack_limit: profile.stack_words_per_frame,
         artifact_hash: crate::sha256::digest(bytes),
     })
@@ -605,12 +623,16 @@ impl VerifiedArtifact {
         &self.region_end
     }
 
+    pub fn isa(&self) -> Isa {
+        self.isa
+    }
+
     pub fn isa_version(&self) -> u16 {
-        self.isa_version
+        self.isa.version()
     }
 
     pub fn gas_schedule_id(&self) -> u32 {
-        self.gas_schedule_id
+        self.isa.gas_schedule_id()
     }
 
     /// Stack limit the artifact was verified against; executing under a
