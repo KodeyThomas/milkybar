@@ -267,7 +267,7 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
     let entry = manifest.function_index;
     let artifact = milkybar_vm::verify(&bytes, profile, Some(entry)).unwrap_or_else(|reason| {
         eprintln!("error: the declared profile cannot verify the artifact: {reason}");
-        process::exit(2);
+        process::exit(1);
     });
     if artifact.artifact_hash() != manifest.artifact_hash {
         fail(format!(

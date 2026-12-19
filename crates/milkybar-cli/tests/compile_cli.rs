@@ -2,7 +2,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+mod common;
 
 fn run(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_milkybar"))
@@ -21,14 +22,7 @@ fn text(o: &Output) -> String {
 }
 
 fn temp_dir(name: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "milkybar-compile-{}-{name}-{nanos}",
-        std::process::id()
-    ))
+    common::temp_path("compile", name)
 }
 
 #[test]
@@ -217,7 +211,7 @@ fn profile_flags_are_checked() {
         ),
     ] {
         let out = run(&[&["compile", "examples/schnorr.mb"][..], args].concat());
-        assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
         assert!(text(&out).contains(message), "{}", text(&out));
     }
 }
