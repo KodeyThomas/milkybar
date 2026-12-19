@@ -134,3 +134,5 @@ bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto2
 bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): generator 0 is the basepoint: 2189
 bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb): secp256k1 wide reduction: 30398
 bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb): secp256k1 encodings: 582697
+bundle Protocol-secp256k1-runtime (prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb): item layout: 38740
+bundle Protocol-secp256k1-runtime (prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb): scalar decode is canonical: 79312
