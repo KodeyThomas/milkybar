@@ -7,6 +7,22 @@ details the syntax leaves implicit.
 `src/attack/README.md` holds the WS15 design for a general equational engine,
 interleaved sessions and time-based corruption.
 
+## Ill-formed and discipline errors
+
+The analyzer's errors come in two kinds (`Diagnostic::discipline`):
+
+- **ill-formed**: parse, types, scoping, unbound names, and what the generator
+  needs of each role (an acting role holds state; no two roles generate the
+  same entry name). Nothing compiles.
+- **discipline**: an unsafe flow in a well-formed protocol: a secret or nonce
+  sent without `reveal`, nonce reuse, a bare `random(...)` inside an
+  expression, a constant `inv(0)`. `check`, `run` and `compile` refuse it like
+  any error, but `attack` still compiles the protocol to replay its ATTACKs on
+  the VM.
+
+`proto/tests/examples.rs` requires every example without an ill-formed error
+to generate source that type-checks.
+
 ## `Bytes` is a 32-byte digest or draw
 
 `Bytes` has no width. Every `Bytes` value is either the 32-byte SHA-256 output

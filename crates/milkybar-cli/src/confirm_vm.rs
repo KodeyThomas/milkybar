@@ -132,6 +132,18 @@ impl ConfirmVm {
         milkybar_lower::target_isa(&self.profile).version()
     }
 
+    /// Skip every replay: an ill-formed protocol is never compiled (symvm README §3, C3).
+    pub fn ill_formed(&mut self, errors: &[milkybar_core::span::Diagnostic]) {
+        if let Some(first) = errors.first() {
+            let why = format!(
+                "{} ill-formed error(s), first: {}",
+                errors.len(),
+                first.message
+            );
+            self.lowered = Some(Err(why));
+        }
+    }
+
     /// Replay one attack of `proto` (whose text is `source`) on the VM.
     pub fn confirm(&mut self, proto: &Protocol, source: &str, trace: &AttackTrace) -> Replay {
         let profile = &self.profile;
