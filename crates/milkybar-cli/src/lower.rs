@@ -702,6 +702,10 @@ pub(crate) fn report_outcome(
     }
     println!("gas_used: {gas_used}");
     println!("gas_limit: {}", profile.gas_limit);
+    if crate::tty::stdout_is_tty() {
+        let bar = crate::tty::gas_bars(&[("gas", gas_used)], Some(profile.gas_limit));
+        println!("{}", bar[0]);
+    }
     exit_code
 }
 
@@ -826,6 +830,18 @@ fn lower_run_tests(
         report.agree_count(),
         report.disagree_count()
     );
+    let gas: Vec<_> = report
+        .tests
+        .iter()
+        .filter(|run| !matches!(run.compiled, CompiledTestOutcome::LowerRejected { .. }))
+        .map(|run| (run.name.as_str(), run.gas_used))
+        .collect();
+    if crate::tty::stdout_is_tty() && !gas.is_empty() {
+        println!("compiled gas:");
+        for bar in crate::tty::gas_bars(&gas, None) {
+            println!("  {bar}");
+        }
+    }
     if passed != total || report.disagree_count() != 0 {
         eprintln!("{} test(s) did not pass or did not agree", total - passed);
         process::exit(1);

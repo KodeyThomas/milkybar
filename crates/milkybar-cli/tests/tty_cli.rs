@@ -109,3 +109,238 @@ fn json_stdout_is_the_same_on_a_terminal() {
     assert_eq!(piped.stdout, tty.stdout);
     assert_eq!(piped.status.code(), tty.status.code());
 }
+
+fn milkybar(args: &[&str], env: &[(&str, &str)]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));
+    cmd.args(args)
+        .env_remove("NO_COLOR")
+        .env_remove("TERM")
+        .env("LC_ALL", "C");
+    for (k, v) in env {
+        cmd.env(k, v);
+    }
+    cmd.output().expect("run milkybar")
+}
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
+}
+
+/// The lines of the `ATTACK` goal's trace, from the chart's header or the first trace line on.
+fn trace_lines(out: &Output) -> Vec<String> {
+    let stdout = text(&out.stdout);
+    let lines: Vec<&str> = stdout.lines().collect();
+    let start = lines
+        .iter()
+        .position(|l| {
+            l.trim_end_matches("\x1b[0m").ends_with(" attacker") || l.contains("session 0 [")
+        })
+        .expect("a trace");
+    lines[start..].iter().map(|l| l.to_string()).collect()
+}
+
+#[test]
+fn piped_attack_trace_is_text() {
+    let out = attack(&[], &[]);
+    assert_eq!(
+        trace_lines(&out),
+        [
+            "        session 0 [commit] Signer -> User: R  <TAMPERED (+1 / +G)>",
+            "        session 0 [blind] User -> Signer: c  <honest>",
+            "        session 0 [respond] Signer -> User: s  <honest>",
+            "        session 0 [unblind] User -> Verifier: R2  <honest>",
+            "        session 0 [unblind] User -> Verifier: s2  <TAMPERED (+1 / +G)>",
+        ]
+    );
+}
+
+#[test]
+fn terminal_attack_trace_is_a_chart() {
+    let ascii = [
+        "          Signer      User     Verifier   attacker",
+        "             |          |          |          |  session 0 [commit]",
+        "             |----------+----------+--------->|  R, intercepted",
+        "             |          |          |          *  R' = R +1 / +G",
+        "             |          |<---------+----------|  R'",
+        "             |          |          |          |  session 0 [blind]",
+        "             |<---------|          |          |  c",
+        "             |          |          |          |  session 0 [respond]",
+        "             |--------->|          |          |  s",
+        "             |          |          |          |  session 0 [unblind]",
+        "             |          |--------->|          |  R2",
+        "             |          |----------+--------->|  s2, intercepted",
+        "             |          |          |          *  s2' = s2 +1 / +G",
+        "             |          |          |<---------|  s2'",
+        "             |          |          !          |  Verifier accepts in session 0; no distinct User session ran with its values",
+    ];
+    // ASCII under the C locale, without color.
+    for (env, flags) in [
+        (&[TTY, ("NO_COLOR", "1")][..], &[][..]),
+        (&[TTY], &["--color", "never"]),
+    ] {
+        assert_eq!(trace_lines(&attack(env, flags)), ascii, "{env:?} {flags:?}");
+    }
+    let utf8 = attack(&[TTY, ("NO_COLOR", "1"), ("LC_ALL", "en_US.UTF-8")], &[]);
+    let utf8 = trace_lines(&utf8);
+    assert_eq!(
+        utf8[2],
+        "             │──────────┼──────────┼─────────▶│  R, intercepted"
+    );
+    assert_eq!(
+        utf8[14],
+        "             │          │          ★          │  Verifier accepts in session 0; no distinct User session ran with its values"
+    );
+    let color = trace_lines(&attack(&[TTY], &[]));
+    assert_eq!(
+        color[0],
+        "        \x1b[1m  Signer      User     Verifier   attacker\x1b[0m"
+    );
+    assert_eq!(
+        color[3],
+        "             |          |          |          \x1b[31m*\x1b[0m  \x1b[31mR' = R +1 / +G\x1b[0m"
+    );
+    // The exit code is the same on a terminal.
+    assert_eq!(attack(&[TTY], &[]).status.code(), Some(2));
+}
+
+/// `name  [###...]  gas`: a bar row of the ASCII fallback.
+fn is_bar(line: &str, indent: &str, name: &str) -> bool {
+    let Some(rest) = line.strip_prefix(indent).and_then(|l| l.strip_prefix(name)) else {
+        return false;
+    };
+    let Some((bar, gas)) = rest.trim_start().split_once("] ") else {
+        return false;
+    };
+    bar.len() == 25
+        && bar.starts_with("[#")
+        && bar[1..].chars().all(|c| c == '#' || c == '.')
+        && gas
+            .trim_start()
+            .split("  ")
+            .next()
+            .unwrap()
+            .parse::<u64>()
+            .is_ok()
+}
+
+#[test]
+fn terminal_replay_gets_gas_bars() {
+    let confirm = |env: &[(&str, &str)]| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));
+        cmd.args(["attack", EXAMPLE, "--seed", SEED])
+            .env_remove("NO_COLOR")
+            .env("LC_ALL", "C");
+        cmd.envs(env.iter().copied());
+        cmd.output().expect("run milkybar")
+    };
+    let piped = text(&confirm(&[]).stdout);
+    let tty = text(&confirm(&[TTY, ("NO_COLOR", "1")]).stdout);
+    assert!(!piped.contains("[#"), "{piped}");
+    let bars: Vec<&str> = tty.lines().filter(|l| l.contains("[#")).collect();
+    let names = [
+        "Signer_setup",
+        "User_setup",
+        "Verifier_setup",
+        "Verifier_verify",
+    ];
+    for name in names {
+        assert!(
+            bars.iter().any(|l| is_bar(l, "        ", name)),
+            "{name}: {bars:#?}"
+        );
+    }
+    // The largest call fills its bar.
+    assert!(
+        bars.iter()
+            .any(|l| l.contains(&format!("[{}]", "#".repeat(24))))
+    );
+}
+
+const MODMUL: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../examples/lang/modmul256.mb"
+);
+
+#[test]
+fn terminal_lower_gets_gas_bars() {
+    let tests = ["lower", "run-tests", MODMUL, "--profile", "default"];
+    let piped = milkybar(&tests, &[]);
+    let tty = milkybar(&tests, &[TTY, ("NO_COLOR", "1")]);
+    assert_eq!(piped.status.code(), tty.status.code());
+    let (piped, tty) = (text(&piped.stdout), text(&tty.stdout));
+    assert!(!piped.contains("compiled gas:"), "{piped}");
+    // On a terminal, the piped text and then one bar per test.
+    let (head, bars) = tty.split_once("compiled gas:\n").expect("bars");
+    assert_eq!(head, piped);
+    let bars: Vec<&str> = bars.lines().collect();
+    assert_eq!(bars.len(), 5, "{bars:#?}");
+    assert!(is_bar(
+        bars[0],
+        "  ",
+        "mulmod matches reference (p-1)^2 mod p = 1"
+    ));
+    assert!(is_bar(bars[1], "  ", "mulmod identity and small cases"));
+
+    let run = [
+        "lower",
+        "run",
+        MODMUL,
+        "--profile",
+        "default",
+        "--entry",
+        "mulmod",
+        "--arg",
+        "3",
+        "--arg",
+        "4",
+        "--arg",
+        "5",
+    ];
+    let piped = text(&milkybar(&run, &[]).stdout);
+    let tty = text(&milkybar(&run, &[TTY, ("NO_COLOR", "1")]).stdout);
+    let bar = tty.strip_prefix(&piped).expect("the piped text first");
+    assert!(
+        bar.starts_with(&format!("gas [#{}] ", ".".repeat(23))),
+        "{bar:?}"
+    );
+    assert!(bar.ends_with("  <0.01% of the limit\n"), "{bar:?}");
+    // With color, the fill is cyan.
+    let color = text(&milkybar(&run, &[TTY]).stdout);
+    assert!(color.contains("gas [\x1b[36m#\x1b[0m......."), "{color:?}");
+}
+
+#[test]
+fn terminal_vm_run_trace_gets_gas_bars() {
+    let schnorr = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/schnorr.mb");
+    let args = [
+        "vm-run",
+        schnorr,
+        "--profile",
+        "default",
+        "--trace",
+        "--seed",
+        SEED,
+    ];
+    let piped = milkybar(&args, &[]);
+    let tty = milkybar(&args, &[TTY, ("NO_COLOR", "1"), ("TERM", "dumb")]);
+    assert_eq!(piped.stdout, tty.stdout);
+    assert_eq!(piped.status.code(), tty.status.code());
+    let (piped, tty) = (text(&piped.stderr), text(&tty.stderr));
+    let setup = piped
+        .lines()
+        .find(|l| l.ends_with(" Prover_setup"))
+        .unwrap();
+    assert!(setup.starts_with("  gas "), "{piped}");
+    assert!(is_bar(
+        tty.lines().find(|l| l.contains("Prover_setup")).unwrap(),
+        "  ",
+        "Prover_setup"
+    ));
+    // UTF-8 bars, in eighths of a cell.
+    let utf8 = text(&milkybar(&args, &[TTY, ("NO_COLOR", "1"), ("LC_ALL", "en_US.UTF-8")]).stderr);
+    let line = utf8.lines().find(|l| l.contains("Prover_setup")).unwrap();
+    assert!(line.contains(" ▕█") && line.contains("▏ "), "{line}");
+    // The total keeps its plain line.
+    let total = |s: &str| s.lines().last().unwrap().to_string();
+    assert_eq!(total(&tty), total(&piped));
+}

@@ -1,4 +1,5 @@
-//! Terminal graphics: verdict badges on stdout and a progress line on stderr.
+//! Terminal graphics: verdict badges and gas bars on stdout, a progress line
+//! on stderr (the attack chart is in [`crate::chart`]).
 //!
 //! Both are drawn only when their stream is a terminal; anywhere else (a pipe,
 //! a file, CI) the output is the plain text, byte for byte. Color follows
@@ -17,7 +18,7 @@ fn forced() -> bool {
     std::env::var_os(FORCE_TTY).is_some()
 }
 
-fn stdout_is_tty() -> bool {
+pub fn stdout_is_tty() -> bool {
     forced() || std::io::stdout().is_terminal()
 }
 
@@ -27,7 +28,7 @@ pub fn stderr_is_tty() -> bool {
 
 /// Whether the terminal takes UTF-8: the first set of `LC_ALL`, `LC_CTYPE`
 /// and `LANG` names it. Unset everywhere means the C locale, so ASCII.
-fn unicode() -> bool {
+pub fn unicode() -> bool {
     ["LC_ALL", "LC_CTYPE", "LANG"]
         .iter()
         .find_map(|k| std::env::var(k).ok().filter(|v| !v.is_empty()))
@@ -117,6 +118,57 @@ fn frame(tick: usize, elapsed: Duration, message: &str, unicode: bool, color: bo
     }
 }
 
+/// One gas bar per row, `name  ▕███▍    ▏ gas`, each scaled to the largest
+/// gas, or with `limit` to the limit, followed by the percentage of it.
+pub fn gas_bars(rows: &[(&str, u64)], limit: Option<u64>) -> Vec<String> {
+    let (unicode, color) = (unicode(), crate::diag::use_color());
+    let scale = limit.unwrap_or_else(|| rows.iter().map(|r| r.1).max().unwrap_or(0));
+    let name_width = rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
+    let gas_width = rows
+        .iter()
+        .map(|r| r.1.to_string().len())
+        .max()
+        .unwrap_or(0);
+    rows.iter()
+        .map(|&(name, gas)| {
+            let bar = render_bar(gas, scale, unicode, color);
+            let row = format!("{name:<name_width$} {bar} {gas:>gas_width$}");
+            match limit.filter(|&l| l > 0) {
+                None => row,
+                Some(limit) => match gas as f64 * 100.0 / limit as f64 {
+                    p if gas > 0 && p < 0.01 => format!("{row}  <0.01% of the limit"),
+                    p => format!("{row}  {p:.2}% of the limit"),
+                },
+            }
+        })
+        .collect()
+}
+
+/// A bar 24 cells wide, filled in `gas / scale`: in eighths of a cell between
+/// `▕` and `▏`, or in whole `#` cells between `[` and `]` without UTF-8.
+fn render_bar(gas: u64, scale: u64, unicode: bool, color: bool) -> String {
+    const WIDTH: u64 = 24;
+    let steps = if unicode { 8 } else { 1 };
+    // Rounded up, so any gas at all shows.
+    let filled = match scale {
+        0 => 0,
+        s => (u128::from(gas.min(s)) * u128::from(WIDTH * steps)).div_ceil(u128::from(s)) as u64,
+    };
+    let (full, part) = (filled / steps, filled % steps);
+    let mut fill = (if unicode { "█" } else { "#" }).repeat(full as usize);
+    if part > 0 {
+        fill.push([' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉'][part as usize]);
+    }
+    let empty = WIDTH as usize - full as usize - usize::from(part > 0);
+    let rest = (if unicode { " " } else { "." }).repeat(empty);
+    let (open, close) = if unicode { ('▕', '▏') } else { ('[', ']') };
+    if color {
+        format!("{open}\x1b[36m{fill}\x1b[0m{rest}{close}")
+    } else {
+        format!("{open}{fill}{rest}{close}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +197,37 @@ mod tests {
                 "\x1b[1;30;47m UNSUPPORTED \x1b[0m",
                 "\x1b[1;30;47m VACUOUS     \x1b[0m"
             ]
+        );
+    }
+
+    #[test]
+    fn bars_snapshot() {
+        assert_eq!(render_bar(3, 8, true, false), "▕█████████               ▏");
+        assert_eq!(
+            render_bar(1, 100, true, false),
+            format!("▕▎{}▏", " ".repeat(23))
+        );
+        assert_eq!(
+            render_bar(5, 7, true, false),
+            format!("▕{}▎{}▏", "█".repeat(17), " ".repeat(6))
+        );
+        assert_eq!(
+            render_bar(0, 0, true, false),
+            format!("▕{}▏", " ".repeat(24))
+        );
+        // A sliver of gas still shows; ASCII rounds up to a whole cell.
+        assert_eq!(
+            render_bar(1, 1000, false, false),
+            format!("[#{}]", ".".repeat(23))
+        );
+        // ASCII fallback, and color.
+        assert_eq!(
+            render_bar(1, 2, false, false),
+            format!("[{}{}]", "#".repeat(12), ".".repeat(12))
+        );
+        assert_eq!(
+            render_bar(2, 2, false, true),
+            format!("[\x1b[36m{}\x1b[0m]", "#".repeat(24))
         );
     }
 
