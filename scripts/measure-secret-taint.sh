@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # Measurements for the WS14 design (crates/milkybar-lang/README.md, "Secrets (WS14 design)").
-# Builds a throwaway crate against the workspace crates; not run in CI.
+# Builds a throwaway crate against the workspace crates. CI runs only `timing`, in the advisory
+# Tier H workflow (.github/workflows/tier-h.yml).
 #   taint:  a prototype of the proposed taint rules over lib/lang. Per function it infers which
 #           parameter leaves must be public and which flow to the result, seeds the secret
 #           parameters of each bundle's entry points, and lists every sink a secret reaches.
 #           SKIP=file:line,... ignores sinks at those lines (to try a fix); VERBOSE=1 lists more.
-#   timing: a dudect-style probe of host time: the VM running `key / m`, `key < m`, a secret shift
-#           and controls, a fixed against a random secret class, Welch's t-test, and the gas of
-#           each class.
+#   timing: a dudect-style probe of host time (Tier H): the VM running `<`, the shifts, ADDMOD
+#           and MULMOD on a secret, plus controls, a fixed against a random secret class, Welch's
+#           t-test over several percentile crops, and the gas of each class. Exits 1 when an op
+#           expected constant-time shows max |t| > 4.5 or a gas difference, or when the `key / m`
+#           harness check does not leak; `%` and `==` are reported only. Each op also runs a
+#           random-vs-random null case, reported only, as the run's own false-positive baseline.
 # Usage: scripts/measure-secret-taint.sh [taint | timing [samples-per-class]]
 set -euo pipefail
 
@@ -575,12 +579,10 @@ fn main() {
     let root = std::env::args()
         .nth(1)
         .expect("usage: measure-secret-taint ROOT");
-    let lib = |f: &str| format!("lib/lang/{f}.mb");
-    // (bundle, files, [(entry, secret params)])
-    let bundles: Vec<(&str, Vec<&str>, Vec<(&str, Vec<&str>)>)> = vec![
+    // (lib/lang/bundles.txt bundle, [(entry, secret params)])
+    let bundles: Vec<(&str, Vec<(&str, Vec<&str>)>)> = vec![
         (
             "Curve25519",
-            vec!["prims", "ed25519"],
             vec![
                 ("emul", vec!["k"]),
                 ("emul_base", vec!["k"]),
@@ -589,7 +591,6 @@ fn main() {
         ),
         (
             "secp256k1",
-            vec!["prims", "secp256k1"],
             vec![
                 ("pmul", vec!["k"]),
                 ("pmul_base", vec!["k"]),
@@ -598,12 +599,10 @@ fn main() {
         ),
         (
             "Ristretto255",
-            vec!["prims", "ed25519", "ristretto255"],
             vec![("rist_encode", vec!["p"]), ("rist_eq", vec!["a"])],
         ),
         (
             "Ed25519",
-            vec!["prims", "ed25519", "sha512", "ed25519_sig"],
             vec![
                 ("ed25519_sign", vec!["seed"]),
                 ("ed25519_public_key", vec!["seed"]),
@@ -611,12 +610,10 @@ fn main() {
         ),
         (
             "ECDSA",
-            vec!["prims", "secp256k1", "sha256", "ecdsa_secp256k1"],
             vec![("ecdsa_sign", vec!["sk"]), ("ecdsa_public_key", vec!["sk"])],
         ),
         (
             "BIP-340",
-            vec!["prims", "secp256k1", "sha256", "bip340"],
             vec![
                 ("bip340_sign", vec!["sk", "aux"]),
                 ("bip340_key", vec!["sk"]),
@@ -624,20 +621,10 @@ fn main() {
         ),
         (
             "ECDH",
-            vec!["prims", "secp256k1", "ecdh_secp256k1"],
             vec![("ecdh_shared", vec!["scalar"])],
         ),
         (
             "Protocol-ristretto255",
-            vec![
-                "prims",
-                "ed25519",
-                "sha256",
-                "sha512",
-                "ristretto255",
-                "mb_protocol",
-                "mb_ristretto255",
-            ],
             vec![
                 ("mbg_mul", vec!["k"]),
                 ("mbg_encode", vec!["p"]),
@@ -648,13 +635,6 @@ fn main() {
         ),
         (
             "Protocol-secp256k1",
-            vec![
-                "prims",
-                "secp256k1",
-                "sha256",
-                "mb_protocol",
-                "mb_secp256k1",
-            ],
             vec![
                 ("mbg_mul", vec!["k"]),
                 ("mbg_encode", vec!["p"]),
@@ -677,13 +657,13 @@ fn main() {
     let mut secret_rets: BTreeSet<String> = BTreeSet::new();
     let mut mixed: BTreeSet<String> = BTreeSet::new();
     let mut sites: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for (bundle, names, seeds) in &bundles {
+    for (bundle, seeds) in &bundles {
         let mut files = Files {
             parts: vec![],
             source: String::new(),
         };
-        for n in names {
-            let path = lib(n);
+        for n in milkybar_lang::stdlib::bundle(bundle).expect("bundle in lib/lang/bundles.txt") {
+            let path = format!("lib/lang/{n}");
             files.parts.push((files.source.len(), path.clone()));
             files.source += &std::fs::read_to_string(format!("{root}/{path}")).unwrap();
             files.source.push('\n');
@@ -872,7 +852,7 @@ cat >"$work/src/bin/timing.rs" <<'RUST'
 //! versus random secret class, Welch t-test. Also checks the VM-level channel (gas) per class.
 use std::time::Instant;
 
-use milkybar_vm::{Outcome, Profile, U256};
+use milkybar_vm::{Outcome, Profile, U256, VerifiedArtifact};
 
 struct Rng(u64);
 impl Rng {
@@ -900,72 +880,74 @@ fn welch(a: &[f64], b: &[f64]) -> f64 {
     (m1 - m2) / (v1 / n1 + v2 / n2).sqrt()
 }
 
+/// What a case must show: a constant-time op (or control) must pass, `key / m` must leak so a
+/// broken harness is noticed, and the rest is reported only.
+#[derive(Clone, Copy, PartialEq)]
+enum Expect {
+    Pass,
+    Leak,
+    Info,
+}
+
+/// `key op key mod m` (or `m sar (key & 255)`) as hand-written bytecode: milkybar-lang does not
+/// emit `ADDMOD`, `MULMOD` or `SAR`.
+fn bytecode(op: u8, profile: &Profile) -> (VerifiedArtifact, usize) {
+    use milkybar_vm::opcode::{AND, DUP1, MSTORE, RETURN, SAR};
+    let mut p = milkybar_vm::asm::Program::new();
+    let f = p.func(2, 0);
+    if op == SAR {
+        f.op(DUP1 + 1).push_u64(255).op(AND).op(SAR);
+    } else {
+        f.op(DUP1 + 1).op(DUP1).op(op);
+    }
+    f.push_u64(0).op(MSTORE).push_u64(32).push_u64(0).op(RETURN);
+    (p.build(profile, Some(0)).unwrap(), 0)
+}
+
 fn main() {
     let n: usize = std::env::args()
         .nth(1)
         .map_or(100_000, |s| s.parse().unwrap());
-    // (name, source, fixed class: the key, or the public `m` itself)
+    let profile = Profile::researcher(1_000_000);
+    let lang = |src: &str| {
+        let prog = milkybar_lang::compile(src).unwrap();
+        let l = milkybar_lower::lower_program(&prog, "f", &profile).unwrap();
+        (l.artifact, l.entry)
+    };
     let m = U256::from_be_slice(&[0x7f; 32]);
     let one = U256::from_u64(1);
+    use Expect::*;
+    use milkybar_vm::opcode::{ADDMOD, MULMOD, SAR};
+    // (name, expectation, function of (key, m), fixed class: the key, or the public `m` itself)
     let cases = [
-        (
-            "key / m",
-            "fn f(key: u256, m: u256) -> u256 { return key / m; }",
-            one,
-        ),
-        (
-            "key % m",
-            "fn f(key: u256, m: u256) -> u256 { return key % m; }",
-            one,
-        ),
-        (
-            "key < m",
-            "fn f(key: u256, m: u256) -> bool { return key < m; }",
-            m,
-        ),
-        (
-            "key == m",
-            "fn f(key: u256, m: u256) -> bool { return key == m; }",
-            m,
-        ),
-        (
-            "m >> (key & 255)",
-            "fn f(key: u256, m: u256) -> u256 { return m >> (key & 255u256); }",
-            U256::ZERO,
-        ),
-        (
-            "key * m (control)",
-            "fn f(key: u256, m: u256) -> u256 { return key * m; }",
-            one,
-        ),
-        (
-            "key ^ m (control)",
-            "fn f(key: u256, m: u256) -> u256 { return key ^ m; }",
-            one,
-        ),
+        ("key / m", Leak, lang("fn f(key: u256, m: u256) -> u256 { return key / m; }"), one),
+        ("key % m", Info, lang("fn f(key: u256, m: u256) -> u256 { return key % m; }"), one),
+        ("key < m", Pass, lang("fn f(key: u256, m: u256) -> bool { return key < m; }"), m),
+        ("key == m", Info, lang("fn f(key: u256, m: u256) -> bool { return key == m; }"), m),
+        ("m >> (key & 255)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return m >> (key & 255u256); }"), U256::ZERO),
+        ("m << (key & 255)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return m << (key & 255u256); }"), U256::ZERO),
+        ("SAR m (key & 255)", Pass, bytecode(SAR, &profile), U256::ZERO),
+        ("ADDMOD key key m", Pass, bytecode(ADDMOD, &profile), one),
+        ("MULMOD key key m", Pass, bytecode(MULMOD, &profile), one),
+        ("key * m (control)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return key * m; }"), one),
+        ("key ^ m (control)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return key ^ m; }"), one),
     ];
-    let profile = Profile::researcher(1_000_000);
-    for (name, src, fixed) in cases {
-        let prog = milkybar_lang::compile(src).unwrap();
-        let lowered = milkybar_lower::lower_program(&prog, "f", &profile).unwrap();
+    // One run of the probe: class 0 is the fixed input, or with `fixed` None a second random
+    // class, the null case whose |t| is this report's own false-positive baseline.
+    let probe = |artifact: &VerifiedArtifact, entry: usize, fixed: Option<U256>| {
         let mut rng = Rng(7);
         let (mut t0, mut t1, mut gas) = (vec![], vec![], [0u64; 2]);
         let inputs: Vec<(usize, U256)> = (0..2 * n)
             .map(|_| {
                 let class = (rng.next() & 1) as usize;
-                (class, if class == 0 { fixed } else { rng.word() })
+                (class, fixed.filter(|_| class == 0).unwrap_or_else(|| rng.word()))
             })
             .collect();
         for &(class, key) in &inputs {
             let start = Instant::now();
             let mut out = None;
             for _ in 0..8 {
-                out = Some(
-                    lowered
-                        .artifact
-                        .execute(lowered.entry, &[key, m], &profile)
-                        .unwrap(),
-                );
+                out = Some(artifact.execute(entry, &[key, m], &profile).unwrap());
             }
             let ns = start.elapsed().as_nanos() as f64 / 8.0;
             if let Some(Outcome::Success { gas_used, .. }) = out {
@@ -975,20 +957,42 @@ fn main() {
         }
         let mut all: Vec<f64> = t0.iter().chain(&t1).copied().collect();
         all.sort_by(|a, b| a.partial_cmp(b).unwrap());
-        let cut = all[all.len() * 95 / 100];
-        let crop = |x: &[f64]| x.iter().copied().filter(|&y| y <= cut).collect::<Vec<_>>();
-        let (c0, c1) = (crop(&t0), crop(&t1));
+        // dudect's crops: the test runs on each percentile cut and the largest |t| counts.
+        let ts: Vec<f64> = [50, 75, 90, 95, 99]
+            .iter()
+            .map(|p| {
+                let cut = all[all.len() * p / 100];
+                let crop = |x: &[f64]| x.iter().copied().filter(|&y| y <= cut).collect::<Vec<_>>();
+                welch(&crop(&t0), &crop(&t1))
+            })
+            .collect();
+        let t = ts.iter().copied().fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
         let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
+        (t, ts, gas, mean(&t0), mean(&t1))
+    };
+    let mut failed = vec![];
+    for (name, expect, (artifact, entry), fixed) in cases {
+        let (t, ts, gas, mean0, mean1) = probe(&artifact, entry, Some(fixed));
+        let (null, ..) = probe(&artifact, entry, None);
+        let leaks = t.abs() > 4.5 || gas[0] != gas[1];
+        let verdict = match (expect, leaks) {
+            (Pass, false) | (Leak, true) => "ok",
+            (Info, _) => "info",
+            _ => {
+                failed.push(name);
+                "FAIL"
+            }
+        };
         println!(
-            "{name:18} gas fixed/random {}/{}  mean ns fixed {:.1} random {:.1}  t = {:.1} (n = {} + {})",
+            "{verdict:4} {name:18} gas {}/{}  mean ns fixed {mean0:.1} random {mean1:.1}  max |t| {t:.1} over crops {:?}  null (random vs random, reported only) max |t| {null:.1}",
             gas[0],
             gas[1],
-            mean(&c0),
-            mean(&c1),
-            welch(&c0, &c1),
-            c0.len(),
-            c1.len()
+            ts.iter().map(|t| (t * 10.0).round() / 10.0).collect::<Vec<_>>()
         );
+    }
+    if !failed.is_empty() {
+        println!("Tier H: unexpected result for {}", failed.join(", "));
+        std::process::exit(1);
     }
 }
 RUST

@@ -12,6 +12,7 @@ pub mod parser;
 pub mod pretty;
 pub mod secrecy;
 pub mod span;
+pub mod stdlib;
 pub mod token;
 pub mod types;
 pub mod u256;

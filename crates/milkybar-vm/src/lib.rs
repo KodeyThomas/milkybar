@@ -1,6 +1,6 @@
 //! `vm-isa-1`: a deterministic, gas-metered 256-bit stack VM with no
-//! precompiles, and `vm-isa-2`, which adds the `XOP` precompile prefix (the
-//! 256-bit field ops so far; see `README.md`). Any trap or limit exhaustion
+//! precompiles, and `vm-isa-2`, which adds the `XOP` precompile prefix (field,
+//! curve, MSM and hash ops at 256 bits; see `README.md`). Any trap or limit exhaustion
 //! maps to `UNKNOWN`; only `REVERT` is a normal rejection.
 
 pub mod asm;

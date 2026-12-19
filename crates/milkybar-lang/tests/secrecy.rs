@@ -221,15 +221,9 @@ fn one_report_per_statement() {
 }
 
 #[test]
-fn library_without_annotations_reports_only_the_precompile_references() {
+fn precompile_references_meet_their_contract() {
+    // The `prim_*_smul` references scan all 256 bits of the scalar (decision 7).
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
     let source = std::fs::read_to_string(format!("{root}/prims.mb")).unwrap();
-    let names: Vec<String> = warnings(&source).into_iter().map(|w| w.1).collect();
-    assert_eq!(
-        names,
-        [
-            "a secret argument reaches the `if` condition in `pc_sw_mul`",
-            "a secret argument reaches the `if` condition in `pc_te_mul`",
-        ]
-    );
+    assert_eq!(warnings(&source), []);
 }
