@@ -896,9 +896,9 @@ The owner approved every recommendation:
    `target_isa()`.
 8. **Default ISA:** `--isa 2` becomes the default once the full differential
    and constant-time suites pass. Done in M8b: `milkybar lower` and
-   `milkybar compile` default to `vm-isa-2` and schedule 2. `milkybar vm-run`,
-   `attack --confirm-vm` and `fuzz` lower and run in one step, take no
-   `--isa`, and stay on `vm-isa-1`.
+   `milkybar compile` default to `vm-isa-2` and schedule 2, and so do
+   `milkybar vm-run`, `fuzz` and `attack --confirm-vm`; all five share one
+   `--isa 1|2` parser.
 
 Later decisions, during M2:
 

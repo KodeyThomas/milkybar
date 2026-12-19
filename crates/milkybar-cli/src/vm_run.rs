@@ -1,6 +1,6 @@
-//! `milkybar vm-run <file.mb> --profile P [--gas N] [--tamper VAR]... [--drop VAR]... [--seed S]
-//! [--unchecked] [--trace]`: `milkybar run` on the lowered roles, one session on the VM through
-//! `milkybar-host`, printing the same lines so the two can be diffed.
+//! `milkybar vm-run <file.mb> --profile P [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]...
+//! [--seed S] [--unchecked] [--trace]`: `milkybar run` on the lowered roles, one session on the VM
+//! through `milkybar-host`, printing the same lines so the two can be diffed.
 
 use std::fs;
 use std::process;
@@ -12,7 +12,7 @@ use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
 
-const USAGE: &str = "usage: milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--tamper VAR]... [--drop VAR]... [--seed HEX|N] [--unchecked] [--trace]";
+const USAGE: &str = "usage: milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]... [--seed HEX|N] [--unchecked] [--trace]";
 
 fn fail(message: &str, code: i32) -> ! {
     eprintln!("error: {message}");
@@ -44,7 +44,7 @@ pub fn vm_run_main(args: &[String]) {
     let Some(path) = args.get(2) else {
         usage("missing protocol file")
     };
-    let (mut name, mut gas, mut seed) = (None, None, None);
+    let (mut name, mut gas, mut seed, mut isa) = (None, None, None, crate::isa::DEFAULT);
     let (mut faults, mut unchecked, mut trace) = (Vec::new(), false, false);
     let mut it = args[3..].iter();
     while let Some(flag) = it.next() {
@@ -55,6 +55,7 @@ pub fn vm_run_main(args: &[String]) {
         match flag.as_str() {
             "--profile" => name = Some(value().as_str()),
             "--gas" => gas = Some(number(flag, value())),
+            "--isa" => isa = crate::isa::parse(Some(value())).unwrap_or_else(|e| usage(e)),
             "--seed" => seed = Some(seeded(value())),
             "--tamper" => faults.push(Fault::Tamper(value().clone())),
             "--drop" => faults.push(Fault::Drop(value().clone())),
@@ -71,6 +72,7 @@ pub fn vm_run_main(args: &[String]) {
         (Some(other), _) => usage(&format!("unknown profile '{other}'")),
         (None, _) => usage("--profile is required"),
     };
+    let profile = crate::isa::apply(profile, isa);
     if let Err(e) = profile.validate() {
         usage(&format!("invalid profile: {e}"));
     }

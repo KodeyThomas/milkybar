@@ -1,5 +1,6 @@
-//! `milkybar fuzz <file.mb> --role R [--profile P] [--gas N] [--iterations N] [--seed HEX]
-//! [--replay SCRIPT] [--unchecked]`: the implementation-level attacker of `milkybar-fuzz` on one role.
+//! `milkybar fuzz <file.mb> --role R [--profile P] [--gas N] [--isa 1|2] [--iterations N]
+//! [--seed HEX] [--replay SCRIPT] [--unchecked]`: the implementation-level attacker of
+//! `milkybar-fuzz` on one role.
 
 use std::fs;
 use std::process;
@@ -14,7 +15,7 @@ const ERROR: i32 = 1;
 const FINDINGS: i32 = 2;
 const CANNOT_FUZZ: i32 = 3;
 
-const USAGE: &str = "usage: milkybar fuzz <file.mb> --role R [--profile <default|researcher>] [--gas N] [--iterations N] [--seed HEX] [--replay SCRIPT] [--unchecked]";
+const USAGE: &str = "usage: milkybar fuzz <file.mb> --role R [--profile <default|researcher>] [--gas N] [--isa 1|2] [--iterations N] [--seed HEX] [--replay SCRIPT] [--unchecked]";
 
 fn fail(message: &str, code: i32) -> ! {
     eprintln!("error: {message}");
@@ -32,6 +33,7 @@ pub fn fuzz_main(args: &[String]) {
     };
     let (mut role, mut name, mut gas, mut seed) = (None, "default", None, None);
     let (mut iterations, mut replay, mut unchecked) = (500, None, false);
+    let mut isa = crate::isa::DEFAULT;
     let mut it = args[3..].iter();
     while let Some(flag) = it.next() {
         if flag == "--unchecked" {
@@ -49,6 +51,7 @@ pub fn fuzz_main(args: &[String]) {
             "--role" => role = Some(value.clone()),
             "--profile" => name = value,
             "--gas" => gas = Some(number(10)),
+            "--isa" => isa = crate::isa::parse(Some(value)).unwrap_or_else(|e| usage(e)),
             "--seed" => seed = Some(number(16)),
             "--iterations" => iterations = number(10) as usize,
             "--replay" => replay = Some(value),
@@ -62,6 +65,7 @@ pub fn fuzz_main(args: &[String]) {
         ("default", Some(_)) => usage("`--profile default` takes no --gas"),
         (other, _) => usage(&format!("unknown profile '{other}'")),
     };
+    let profile = crate::isa::apply(profile, isa);
     let read =
         |p: &str| fs::read_to_string(p).unwrap_or_else(|e| fail(&format!("{p}: {e}"), ERROR));
     let script = replay.map(|p| Script::parse(&read(p)).unwrap_or_else(|e| fail(&e, ERROR)));

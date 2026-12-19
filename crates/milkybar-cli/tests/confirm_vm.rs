@@ -1,5 +1,6 @@
 //! `milkybar attack --confirm-vm`: every `ATTACK` in `examples/goals` and `examples/heldout`, and
-//! in their secp256k1 twins, is confirmed on the VM, and the flag changes no other verdict line.
+//! in their secp256k1 twins, is confirmed on the VM at both ISAs, and the flag changes no other
+//! verdict line.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -68,7 +69,8 @@ fn every_secp256k1_twin_attack_is_confirmed_on_the_vm() {
     assert_eq!(confirmed, 39);
 }
 
-/// Every `ATTACK` of `files` confirmed, every other verdict line unchanged; the number confirmed.
+/// Every `ATTACK` of `files` confirmed at `--isa 1` and `--isa 2`, every other verdict line
+/// unchanged; the number confirmed.
 fn confirm_all(files: &[PathBuf]) -> usize {
     std::thread::scope(|scope| {
         let handles: Vec<_> = files
@@ -76,37 +78,46 @@ fn confirm_all(files: &[PathBuf]) -> usize {
             .map(|path| {
                 scope.spawn(move || {
                     let (plain, plain_code) = attack(path, &[]);
-                    let (vm, vm_code) = attack(path, &["--confirm-vm", "--profile", "default"]);
                     let name = path.display();
-                    assert_eq!(vm_code, plain_code, "{name}");
-                    let mut confirmed = 0;
-                    // Concrete values vary between runs: compare the verdict lines.
-                    let verdicts = |out: &str| -> Vec<String> {
-                        out.lines()
-                            .filter(|l| l.starts_with("  line "))
-                            .map(String::from)
-                            .collect()
-                    };
-                    for (p, v) in verdicts(&plain).into_iter().zip(verdicts(&vm)) {
-                        if p.ends_with("  ATTACK") {
-                            assert!(
-                                v.starts_with(&format!(
-                                    "{p}  confirmed on vm-isa-1 (artifact sha256="
-                                )),
-                                "{name}: {v}"
-                            );
-                            confirmed += 1;
-                        } else {
-                            assert_eq!(p, v, "{name}");
-                        }
-                    }
-                    assert_eq!(verdicts(&plain).len(), verdicts(&vm).len(), "{name}");
-                    confirmed
+                    let confirmed = ["1", "2"].map(|isa| {
+                        let flags = ["--confirm-vm", "--profile", "default", "--isa", isa];
+                        let (vm, vm_code) = attack(path, &flags);
+                        assert_eq!(vm_code, plain_code, "{name} --isa {isa}");
+                        confirmed_lines(&plain, &vm, isa, &name.to_string())
+                    });
+                    assert_eq!(confirmed[0], confirmed[1], "{name}");
+                    confirmed[0]
                 })
             })
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).sum()
     })
+}
+
+/// The `ATTACK` lines of `plain` confirmed on `vm-isa-{isa}` in `vm`, and every other verdict
+/// line the same; how many were confirmed.
+fn confirmed_lines(plain: &str, vm: &str, isa: &str, name: &str) -> usize {
+    let mut confirmed = 0;
+    // Concrete values vary between runs: compare the verdict lines.
+    let verdicts = |out: &str| -> Vec<String> {
+        out.lines()
+            .filter(|l| l.starts_with("  line "))
+            .map(String::from)
+            .collect()
+    };
+    for (p, v) in verdicts(plain).into_iter().zip(verdicts(vm)) {
+        if p.ends_with("  ATTACK") {
+            assert!(
+                v.starts_with(&format!("{p}  confirmed on vm-isa-{isa} (artifact sha256=")),
+                "{name}: {v}"
+            );
+            confirmed += 1;
+        } else {
+            assert_eq!(p, v, "{name}");
+        }
+    }
+    assert_eq!(verdicts(plain).len(), verdicts(vm).len(), "{name}");
+    confirmed
 }
 
 #[test]

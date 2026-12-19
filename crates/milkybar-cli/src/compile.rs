@@ -29,7 +29,7 @@ fn write(path: &Path, bytes: impl AsRef<[u8]>) {
     }
 }
 
-fn profile(name: Option<&str>, gas: Option<u64>, isa: Option<u32>) -> Profile {
+fn profile(name: Option<&str>, gas: Option<u64>, isa: Option<u16>) -> Profile {
     let profile = match (name, gas) {
         (Some("default"), None) => Profile::default_profile(),
         (Some("researcher"), Some(gas)) => Profile::researcher(gas),
@@ -38,10 +38,7 @@ fn profile(name: Option<&str>, gas: Option<u64>, isa: Option<u32>) -> Profile {
         (Some(other), _) => fail(&format!("unknown profile '{other}'"), 2),
         (None, _) => fail("--profile is required unless --emit-source-only", 2),
     };
-    let profile = Profile {
-        gas_schedule_id: isa.unwrap_or(2),
-        ..profile
-    };
+    let profile = crate::isa::apply(profile, isa.unwrap_or(crate::isa::DEFAULT));
     profile
         .validate()
         .unwrap_or_else(|e| fail(&format!("invalid profile: {e}"), 2));
@@ -73,11 +70,8 @@ pub fn compile_main(args: &[String]) {
                 }));
             }
             "--isa" => {
-                isa = Some(match value().as_str() {
-                    "1" => 1,
-                    "2" => 2,
-                    _ => fail("--isa needs 1 or 2", 2),
-                });
+                isa =
+                    Some(crate::isa::parse(Some(value().as_str())).unwrap_or_else(|e| fail(e, 2)));
             }
             other => fail(&format!("unknown flag '{other}'"), 2),
         }
