@@ -377,13 +377,16 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
 
     let ast = parse_or_exit(path, source);
 
-    let static_errors = milkybar_core::analyzer::analyze(&ast)
-        .iter()
+    let errors: Vec<_> = milkybar_core::analyzer::analyze(&ast)
+        .into_iter()
         .filter(|d| d.severity == milkybar_core::span::Severity::Error)
-        .count();
+        .collect();
+    let static_errors = errors.len();
 
     let report = match milkybar_core::attack::attack(&ast, &options, &mut seeded_rng(seed)) {
         Ok(r) => r,
+        // The analyzer names the root cause of a protocol the engine cannot run.
+        Err(_) if static_errors > 0 => exit_with(&errors, path, source),
         Err(d) => {
             eprint!("{}", d.render(path, source));
             process::exit(1);

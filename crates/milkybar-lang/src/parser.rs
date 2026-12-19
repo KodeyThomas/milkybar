@@ -115,7 +115,7 @@ impl<'t> Parser<'t> {
                 }
                 tok => {
                     let span = self.peek_span();
-                    let msg = format!("expected an item, found `{}`", display_kind(tok));
+                    let msg = format!("expected an item, found {}", display_kind(tok));
                     self.error(Diagnostic::error(msg, span));
                     self.recover_item();
                 }
@@ -656,7 +656,7 @@ impl<'t> Parser<'t> {
             TokenKind::LBracket => self.parse_array_lit(),
             _ => {
                 self.error_here(&format!(
-                    "expected an expression, found `{}`",
+                    "expected an expression, found {}",
                     display_kind(&tok)
                 ));
                 None
@@ -762,7 +762,7 @@ impl<'t> Parser<'t> {
             Some(self.prev_span())
         } else {
             self.error_here(&format!(
-                "expected `{}`, found `{}`",
+                "expected {}, found {}",
                 display_kind(kind),
                 display_kind(self.peek())
             ));

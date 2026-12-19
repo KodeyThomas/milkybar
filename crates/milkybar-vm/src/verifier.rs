@@ -159,43 +159,69 @@ impl std::fmt::Display for RejectReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use RejectReason::*;
         match self {
-            BadFlags(v) => write!(f, "BadFlags({v:#06x})"),
+            ArtifactTooShort => write!(f, "artifact is shorter than its header"),
+            ArtifactTooLarge => write!(f, "artifact exceeds the maximum size"),
+            BadMagic => write!(f, "artifact does not start with `MBVM`"),
+            BadIsaVersion(v) => write!(f, "unsupported ISA version {v}"),
+            BadFlags(v) => write!(f, "unknown header flags {v:#06x}"),
+            UnknownGasSchedule(v) => write!(f, "unknown gas schedule {v}"),
+            NonZeroReservedHeader => write!(f, "reserved header bytes are not zero"),
+            CodeLenOutOfRange(n) => write!(f, "code length {n} is out of range"),
+            FuncCountOutOfRange(n) => write!(f, "function count {n} is out of range"),
             LengthMismatch { expected, actual } => {
-                write!(f, "LengthMismatch({expected} expected, {actual} actual)")
-            }
-            EntryPcOutOfRange { func, entry_pc } => {
-                write!(f, "EntryPcOutOfRange(func {func}, {entry_pc})")
-            }
-            EntryPcNotIncreasing { func } => write!(f, "EntryPcNotIncreasing(func {func})"),
-            EntryPcNotBoundary { func, entry_pc } => {
-                write!(f, "EntryPcNotBoundary(func {func}, {entry_pc})")
-            }
-            NargsTooLarge { func, nargs } => write!(f, "NargsTooLarge(func {func}, {nargs})"),
-            NretsTooLarge { func, nrets } => write!(f, "NretsTooLarge(func {func}, {nrets})"),
-            DeclaredMaxStackTooLarge { func, value } => {
-                write!(f, "DeclaredMaxStackTooLarge(func {func}, {value})")
-            }
-            TruncatedInstruction { pc } => write!(f, "TruncatedInstruction(pc {pc})"),
-            InvalidOpcode { pc, op } => write!(f, "InvalidOpcode(pc {pc}, {op:#04x})"),
-            InvalidPrecompile { pc, op, mode } => {
                 write!(
                     f,
-                    "InvalidPrecompile(pc {pc}, op {op:#04x}, mode {mode:#04x})"
+                    "artifact is {actual} bytes; its header implies {expected}"
                 )
             }
-            BadJumpTarget { pc, target } => write!(f, "BadJumpTarget(pc {pc}, {target})"),
+            NonZeroReservedEntry(func) => {
+                write!(f, "function {func}: reserved table bytes are not zero")
+            }
+            EntryPcOutOfRange { func, entry_pc } => {
+                write!(f, "function {func}: entry pc {entry_pc} is past the code")
+            }
+            FunctionZeroEntryNotZero => write!(f, "function 0 does not start at pc 0"),
+            EntryPcNotIncreasing { func } => {
+                write!(f, "function {func}: entry pc does not increase")
+            }
+            EntryPcNotBoundary { func, entry_pc } => write!(
+                f,
+                "function {func}: entry pc {entry_pc} is not an instruction boundary"
+            ),
+            NargsTooLarge { func, nargs } => {
+                write!(f, "function {func}: {nargs} arguments is too many")
+            }
+            NretsTooLarge { func, nrets } => {
+                write!(f, "function {func}: {nrets} results is too many")
+            }
+            DeclaredMaxStackTooLarge { func, value } => {
+                write!(
+                    f,
+                    "function {func}: declared max stack {value} is too large"
+                )
+            }
+            TruncatedInstruction { pc } => write!(f, "pc {pc}: instruction is truncated"),
+            InvalidOpcode { pc, op } => write!(f, "pc {pc}: invalid opcode {op:#04x}"),
+            InvalidPrecompile { pc, op, mode } => write!(
+                f,
+                "pc {pc}: no precompile for op {op:#04x}, mode {mode:#04x}"
+            ),
+            BadJumpTarget { pc, target } => {
+                write!(f, "pc {pc}: jump target {target} is not an instruction")
+            }
             JumpTargetNotJumpdest { pc, target } => {
-                write!(f, "JumpTargetNotJumpdest(pc {pc}, {target})")
+                write!(f, "pc {pc}: jump target {target} is not a JUMPDEST")
             }
             JumpCrossesFunction { pc, target } => {
-                write!(f, "JumpCrossesFunction(pc {pc}, {target})")
+                write!(f, "pc {pc}: jump to {target} leaves the function")
             }
-            FallthroughPastRegion { pc } => write!(f, "FallthroughPastRegion(pc {pc})"),
-            RegionEndNotTerminal { func, pc } => {
-                write!(f, "RegionEndNotTerminal(func {func}, pc {pc})")
-            }
+            FallthroughPastRegion { pc } => write!(f, "pc {pc}: execution falls past the function"),
+            RegionEndNotTerminal { func, pc } => write!(
+                f,
+                "function {func}, pc {pc}: function does not end in a terminal instruction or JUMP"
+            ),
             UnreachableInstruction { func, pc } => {
-                write!(f, "UnreachableInstruction(func {func}, pc {pc})")
+                write!(f, "function {func}, pc {pc}: unreachable instruction")
             }
             StackUnderflow {
                 func,
@@ -204,7 +230,7 @@ impl std::fmt::Display for RejectReason {
                 needed,
             } => write!(
                 f,
-                "StackUnderflow(func {func}, pc {pc}, height {height}, needed {needed})"
+                "function {func}, pc {pc}: stack underflow, height {height} but {needed} needed"
             ),
             StackOverflow {
                 func,
@@ -213,7 +239,7 @@ impl std::fmt::Display for RejectReason {
                 limit,
             } => write!(
                 f,
-                "StackOverflow(func {func}, pc {pc}, height {height}, limit {limit})"
+                "function {func}, pc {pc}: stack height {height} exceeds the limit {limit}"
             ),
             HeightJoinMismatch {
                 func,
@@ -222,7 +248,7 @@ impl std::fmt::Display for RejectReason {
                 second,
             } => write!(
                 f,
-                "HeightJoinMismatch(func {func}, pc {pc}, {first} vs {second})"
+                "function {func}, pc {pc}: paths join with stack heights {first} and {second}"
             ),
             ReturnHeightMismatch {
                 func,
@@ -231,16 +257,22 @@ impl std::fmt::Display for RejectReason {
                 nrets,
             } => write!(
                 f,
-                "ReturnHeightMismatch(func {func}, pc {pc}, height {height}, nrets {nrets})"
+                "function {func}, pc {pc}: returns with stack height {height}, not {nrets}"
             ),
             CallIndexOutOfRange { pc, index } => {
-                write!(f, "CallIndexOutOfRange(pc {pc}, index {index})")
+                write!(f, "pc {pc}: call to function {index}, which does not exist")
             }
             CallHeightUnderflow { func, pc } => {
-                write!(f, "CallHeightUnderflow(func {func}, pc {pc})")
+                write!(
+                    f,
+                    "function {func}, pc {pc}: too few stack values for the call"
+                )
             }
             CallResultStackOverflow { func, pc } => {
-                write!(f, "CallResultStackOverflow(func {func}, pc {pc})")
+                write!(
+                    f,
+                    "function {func}, pc {pc}: call results overflow the stack"
+                )
             }
             DeclaredMaxStackMismatch {
                 func,
@@ -248,23 +280,15 @@ impl std::fmt::Display for RejectReason {
                 computed,
             } => write!(
                 f,
-                "DeclaredMaxStackMismatch(func {func}, declared {declared}, computed {computed})"
+                "function {func}: declared max stack {declared}, but the code needs {computed}"
             ),
-            TopLevelEntryReturnsValues { func, nrets } => {
-                write!(f, "TopLevelEntryReturnsValues(func {func}, nrets {nrets})")
+            TopLevelEntryOutOfRange(func) => {
+                write!(f, "top-level entry {func} is not a function")
             }
-            // Unit and tuple variants print exactly as their `Debug` form.
-            ArtifactTooShort
-            | ArtifactTooLarge
-            | BadMagic
-            | BadIsaVersion(_)
-            | UnknownGasSchedule(_)
-            | NonZeroReservedHeader
-            | CodeLenOutOfRange(_)
-            | FuncCountOutOfRange(_)
-            | NonZeroReservedEntry(_)
-            | FunctionZeroEntryNotZero
-            | TopLevelEntryOutOfRange(_) => write!(f, "{self:?}"),
+            TopLevelEntryReturnsValues { func, nrets } => write!(
+                f,
+                "top-level entry {func} returns {nrets} values; it must return none"
+            ),
         }
     }
 }

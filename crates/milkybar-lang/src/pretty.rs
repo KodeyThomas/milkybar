@@ -354,7 +354,7 @@ fn unop_str(op: UnOp) -> &'static str {
     }
 }
 
-fn binop_str(op: BinOp) -> &'static str {
+pub(crate) fn binop_str(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
         BinOp::Sub => "-",
