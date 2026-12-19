@@ -232,11 +232,22 @@ impl<O: Observer> Machine<'_, O> {
         )
     }
 
-    fn jump(&mut self, target: u32, pc: u32) -> Step {
+    /// Jumps to the target of the `JUMP`/`JUMPI` at `pc`, whose immediate
+    /// counts from [`Isa::jump_base`].
+    fn jump(&mut self, pc: u32) -> Step {
         let f = self.frames[self.depth()].func;
-        let valid = (self.funcs[f].entry_pc..self.region_end[f]).contains(&target)
-            && self.code.get(target as usize) == Some(&Op::JumpDest.byte());
-        self.check(!valid, TrapKind::InvalidJump, pc)?;
+        let entry_pc = self.funcs[f].entry_pc;
+        let target = self
+            .isa
+            .jump_base(entry_pc)
+            .checked_add(self.imm_u32(pc))
+            .filter(|&t| {
+                (entry_pc..self.region_end[f]).contains(&t)
+                    && self.code.get(t as usize) == Some(&Op::JumpDest.byte())
+            });
+        let Some(target) = target else {
+            return Err(self.trap(TrapKind::InvalidJump, pc));
+        };
         self.frame().pc = target;
         Ok(())
     }
@@ -364,12 +375,12 @@ impl<O: Observer> Machine<'_, O> {
                 s.swap(top, top - n as usize);
                 Ok(())
             }
-            Op::Jump => self.jump(self.imm_u32(pc), pc),
+            Op::Jump => self.jump(pc),
             Op::JumpI => {
                 let taken = !self.pop().is_zero();
                 self.obs.event(Event::Branch { pc, taken });
                 match taken {
-                    true => self.jump(self.imm_u32(pc), pc),
+                    true => self.jump(pc),
                     false => Ok(()),
                 }
             }
