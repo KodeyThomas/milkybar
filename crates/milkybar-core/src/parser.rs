@@ -119,7 +119,7 @@ impl<'tok> Parser<'tok> {
         } else {
             let found = self.peek();
             Err(Diagnostic::error(
-                format!("expected `{expected:?}`, found `{:?}`", found.kind),
+                format!("expected {expected}, found {}", found.kind),
                 found.span,
             ))
         }
@@ -136,7 +136,7 @@ impl<'tok> Parser<'tok> {
                 })
             }
             other => Err(Diagnostic::error(
-                format!("expected identifier, found `{other:?}`"),
+                format!("expected identifier, found {other}"),
                 tok.span,
             )),
         }
@@ -189,10 +189,7 @@ impl<'tok> Parser<'tok> {
                 TokenKind::Ident(w) if w == "goal" => goals.push(self.parse_goal_decl()?),
                 other => {
                     return Err(Diagnostic::error(
-                        format!(
-                            "unexpected token `{other:?}` inside protocol `{}`",
-                            name.name
-                        ),
+                        format!("unexpected token {other} inside protocol `{}`", name.name),
                         self.peek().span,
                     )
                     .with_help(
@@ -571,7 +568,7 @@ impl<'tok> Parser<'tok> {
                 }
                 other => {
                     return Err(Diagnostic::error(
-                        format!("unexpected token `{other:?}` inside role `{}`", name.name),
+                        format!("unexpected token {other} inside role `{}`", name.name),
                         self.peek().span,
                     )
                     .with_help("expected `knows`, `secret`, `public`, `nonce`, or `let`"));
@@ -609,7 +606,7 @@ impl<'tok> Parser<'tok> {
             TokenKind::Let => BindingKind::Let,
             other => {
                 return Err(Diagnostic::error(
-                    format!("expected binding keyword, found `{other:?}`"),
+                    format!("expected binding keyword, found {other}"),
                     tok.span,
                 ));
             }
@@ -652,7 +649,7 @@ impl<'tok> Parser<'tok> {
                         let next = self.peek_at(1);
                         return Err(Diagnostic::error(
                             format!(
-                                "expected `{{` for role block or `->` for message send, found `{:?}`",
+                                "expected `{{` for role block or `->` for message send, found {}",
                                 next.kind
                             ),
                             next.span,
@@ -661,7 +658,7 @@ impl<'tok> Parser<'tok> {
                 },
                 other => {
                     return Err(Diagnostic::error(
-                        format!("unexpected token `{other:?}` inside step `{}`", name.name),
+                        format!("unexpected token {other} inside step `{}`", name.name),
                         self.peek().span,
                     )
                     .with_help("expected a role block (`Role { ... }`) or send (`A -> B: x;`)"));
@@ -692,10 +689,7 @@ impl<'tok> Parser<'tok> {
                 }
                 other => {
                     return Err(Diagnostic::error(
-                        format!(
-                            "unexpected token `{other:?}` inside role block `{}`",
-                            role.name
-                        ),
+                        format!("unexpected token {other} inside role block `{}`", role.name),
                         self.peek().span,
                     )
                     .with_help(
@@ -917,7 +911,7 @@ impl<'tok> Parser<'tok> {
                 Ok(inner)
             }
             other => Err(Diagnostic::error(
-                format!("expected expression, found `{other:?}`"),
+                format!("expected expression, found {other}"),
                 tok.span,
             )),
         }
@@ -979,7 +973,10 @@ mod tests {
                 "group G = Ristretto255 encoding ristretto255;",
                 "expected `hash`",
             ),
-            ("group G = Ristretto255 hash sha256;", "expected `Semi`"),
+            (
+                "group G = Ristretto255 hash sha256;",
+                "expected `;`, found identifier `hash`",
+            ),
             (
                 "group Ristretto255 encoding ristretto255 hash sha256; group Ristretto255 encoding ristretto255 hash sha256;",
                 "duplicate `group` declaration",
@@ -1101,6 +1098,23 @@ mod tests {
                 .contains("nesting exceeds the limit of 256 levels")
         );
         assert_eq!(diags[0].span.start, src.find('G').unwrap());
+    }
+
+    #[test]
+    fn names_tokens_as_written() {
+        for (src, message) in [
+            ("", "expected `protocol`, found end of file"),
+            (
+                "protocol P { role A { let x = 1 } }",
+                "expected `;`, found `}`",
+            ),
+            (
+                "protocol P { 7 }",
+                "unexpected token integer `7` inside protocol `P`",
+            ),
+        ] {
+            assert_eq!(parse_str(src).unwrap_err()[0].message, message);
+        }
     }
 
     #[test]

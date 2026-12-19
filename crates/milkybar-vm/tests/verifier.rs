@@ -226,3 +226,20 @@ fn artifact_hash_covers_the_exact_bytes() {
     let other = verify(&container(&[(0, 1, 0, 2)], &code), &profile, None).unwrap();
     assert_ne!(one.artifact_hash(), other.artifact_hash());
 }
+
+#[test]
+fn reasons_display_in_words() {
+    let mut entry = func_entry((0, 0, 0, 0));
+    entry[12] = 1;
+    let reason = verify(
+        &cat(&[&header(1, 1), &entry, &[STOP]]),
+        &Profile::default_profile(),
+        None,
+    )
+    .unwrap_err();
+    assert_eq!(reason, RejectReason::NonZeroReservedEntry(0));
+    assert_eq!(
+        reason.to_string(),
+        "function 0: reserved table bytes are not zero"
+    );
+}

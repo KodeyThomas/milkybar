@@ -425,6 +425,17 @@ pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
     }
 }
 
+/// `line L, column C: <error>`, or just the error when it has no source span.
+fn located(error: &LowerError, source: &str) -> String {
+    match error.source_span() {
+        Some(span) => {
+            let (line, col) = span.line_col(source);
+            format!("line {line}, column {col}: {error}")
+        }
+        None => error.to_string(),
+    }
+}
+
 fn report_lower_errors(errors: &[LowerError], source: &str) -> ! {
     let mut profile_errors = 0usize;
     for error in errors {
@@ -432,8 +443,7 @@ fn report_lower_errors(errors: &[LowerError], source: &str) -> ! {
             eprintln!("error: the declared profile cannot verify the lowered artifact: {reason}");
             profile_errors += 1;
         } else {
-            let (line, col) = error.span.line_col(source);
-            eprintln!("error: line {line}, column {col}: {error}");
+            eprintln!("error: {}", located(error, source));
         }
     }
     if profile_errors == errors.len() {
@@ -849,8 +859,7 @@ fn lower_run_tests(
         }
         if let CompiledTestOutcome::LowerRejected { errors } = &run.compiled {
             for error in errors {
-                let (line, col) = error.span.line_col(source);
-                println!("  lowering error line {line}, column {col}: {error}");
+                println!("  lowering error {}", located(error, source));
             }
         }
     }

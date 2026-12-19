@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, UnOp};
 use crate::ir::{self, ConstValue};
+use crate::pretty::binop_str;
 use crate::span::{Diagnostic, Span};
 use crate::types::{Bits, Type};
 use crate::u256::U256;
@@ -884,8 +885,10 @@ impl<'a> Checker<'a> {
                 }
             }
             let mut edges = Vec::new();
+            let errors = self.errors.len();
             let body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
-            if !ret.is_unit() && !block_returns(&body) {
+            // A statement with an error is dropped from `body`, so only judge an error-free body.
+            if !ret.is_unit() && errors == self.errors.len() && !block_returns(&body) {
                 self.errors.push(Diagnostic::error(
                     format!(
                         "function `{}` must return a value of type `{}` on all paths",
@@ -968,7 +971,14 @@ impl<'a> Checker<'a> {
                     Some(t) => Some(self.resolve_type(t, *span)?),
                     None => None,
                 };
-                let value = self.check_expr(value, declared.clone(), scope, edges)?;
+                let Some(value) = self.check_expr(value, declared.clone(), scope, edges) else {
+                    // Keep a typed name bound so later uses do not repeat the error.
+                    if let Some(ty) = declared {
+                        let mutable = *mutable;
+                        scope.declare(name, LocalInfo { ty, mutable });
+                    }
+                    return None;
+                };
                 let vty = ir::expr_type(&value);
                 let final_ty = declared.unwrap_or(vty);
                 if !scope.declare(
@@ -1726,8 +1736,7 @@ impl<'a> Checker<'a> {
                         span,
                     });
                 }
-                let lhs_expected = expected.clone().filter(|t| t.is_int());
-                let l = self.check_expr(lhs, lhs_expected, scope, edges)?;
+                let l = self.check_expr(lhs, literal_width(lhs, &expected), scope, edges)?;
                 let lt = ir::expr_type(&l);
                 if op == BinOp::Add && lt == Type::Bytes {
                     let r = self.check_expr(rhs, Some(Type::Bytes), scope, edges)?;
@@ -1746,10 +1755,23 @@ impl<'a> Checker<'a> {
                     ));
                     return None;
                 }
-                let r = self.check_expr(rhs, Some(lt.clone()), scope, edges)?;
+                let r =
+                    self.check_expr(rhs, literal_width(rhs, &Some(lt.clone())), scope, edges)?;
                 let rt = ir::expr_type(&r);
                 if rt != lt {
-                    self.type_mismatch(&lt, &rt, rhs.span());
+                    self.errors.push(
+                        Diagnostic::error(
+                            format!(
+                                "type mismatch: `{}` operands are `{}` and `{}`",
+                                binop_str(op),
+                                self.type_str(&lt),
+                                self.type_str(&rt)
+                            ),
+                            span,
+                        )
+                        .with_help("convert one operand with `as`"),
+                    );
+                    return None;
                 }
                 Some(ir::Expr::Binary {
                     op,
@@ -1760,8 +1782,7 @@ impl<'a> Checker<'a> {
                 })
             }
             BinOp::Shl | BinOp::Shr => {
-                let lhs_expected = expected.clone().filter(|t| t.is_int());
-                let l = self.check_expr(lhs, lhs_expected, scope, edges)?;
+                let l = self.check_expr(lhs, literal_width(lhs, &expected), scope, edges)?;
                 let lt = ir::expr_type(&l);
                 if !lt.is_int() {
                     self.errors.push(Diagnostic::error(
@@ -1902,7 +1923,7 @@ impl<'a> Checker<'a> {
             self.errors.push(Diagnostic::error(
                 format!("recursion is not supported in this subset (function `{name}` is part of a recursive call cycle)"),
                 self.fn_spans.get(name).copied().unwrap_or(Span::new(0, 0)),
-            ).with_help("the North Star admits general recursion only when fuel-gated; recursion is deferred to the Turing-complete tier"));
+            ).with_help("rewrite the recursion as a bounded `for` loop"));
             return true;
         }
         visiting.insert(name.to_string());
@@ -1919,6 +1940,21 @@ impl<'a> Checker<'a> {
 
 fn is_untyped_int_literal(e: &ast::Expr) -> bool {
     matches!(e, ast::Expr::Int { ty: None, .. })
+}
+
+/// The width an operand of unsuffixed literals takes from the context. Any other operand keeps its
+/// own type, so a width mismatch is reported once, where the operands meet, and not again at
+/// each leaf.
+fn literal_width(e: &ast::Expr, expected: &Option<Type>) -> Option<Type> {
+    fn literals_only(e: &ast::Expr) -> bool {
+        match e {
+            ast::Expr::Int { ty, .. } => ty.is_none(),
+            ast::Expr::Unary { operand, .. } => literals_only(operand),
+            ast::Expr::Binary { lhs, rhs, .. } => literals_only(lhs) && literals_only(rhs),
+            _ => false,
+        }
+    }
+    expected.clone().filter(|t| t.is_int() && literals_only(e))
 }
 
 fn block_returns(b: &ir::Block) -> bool {
