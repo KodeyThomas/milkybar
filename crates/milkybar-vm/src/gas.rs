@@ -1,7 +1,8 @@
 //! Gas schedules `mb-vm-gas-v1` (`gas_schedule_id = 1`, for `vm-isa-1`) and
 //! `mb-vm-gas-v2` (`2`, for `vm-isa-2`), which reprices `MULMOD`
-//! ([`G_MULMOD_V2`]) and adds the precompiles (`G_F_*`, `G_EC_*`). Changing any value
-//! requires a new schedule id.
+//! ([`G_MULMOD_V2`]) and adds the precompiles (`G_F_*`, `G_EC_*`), `CSELECT`,
+//! `ARGDATA*` and the call-buffer copies at the existing tiers (`README.md`, R9).
+//! Changing any value requires a new schedule id.
 
 use crate::u256::U256;
 

@@ -18,6 +18,8 @@ pub(crate) struct Frame {
     stack: Vec<U256>,
     mem: Vec<u8>,
     returndata: Vec<u8>,
+    /// The argument buffer of a `MARGS` call.
+    argdata: Vec<u8>,
 }
 
 impl Frame {
@@ -28,6 +30,7 @@ impl Frame {
             stack,
             mem: Vec::new(),
             returndata: Vec::new(),
+            argdata: Vec::new(),
         }
     }
 
@@ -37,6 +40,7 @@ impl Frame {
             + 32 * self.stack.len() as u64
             + self.mem.len() as u64
             + self.returndata.len() as u64
+            + self.argdata.len() as u64
     }
 }
 
@@ -390,7 +394,13 @@ impl<O: Observer> Machine<'_, O> {
             Op::Ret => self.ret(pc),
             Op::Return => self.return_(pc),
             Op::Revert => self.revert(pc),
-            Op::ReturnDataCopy => self.returndata_copy(pc),
+            Op::ReturnDataCopy => self.data_copy(pc, false),
+            Op::ArgDataSize => {
+                let n = self.frames[self.depth()].argdata.len() as u64;
+                self.push_checked(U256::from_u64(n), pc)
+            }
+            Op::ArgDataCopy => self.data_copy(pc, true),
+            Op::CSelect => self.ternary(U256::cselect),
             Op::Trap => Err(self.trap(TrapKind::User(self.code[pc as usize + 1]), pc)),
             Op::Add => self.binary(U256::wrapping_add),
             Op::Sub => self.binary(U256::wrapping_sub),
@@ -499,33 +509,58 @@ impl<O: Observer> Machine<'_, O> {
             .get(index)
             .ok_or_else(|| self.trap(TrapKind::InvalidCallTarget, pc))?;
         let p = self.profile;
-        let (nargs, nrets) = (u64::from(callee.nargs), u64::from(callee.nrets));
+        let (pops, nrets) = (callee.call_pops(), u64::from(callee.nrets));
         let h = self.height();
-        let after = (h + nrets + self.isa.call_status_words()).saturating_sub(nargs);
+        let after = (h + nrets + self.isa.call_status_words()).saturating_sub(pops);
         self.check(
             self.frames.len() as u64 + 1 > p.call_depth,
             TrapKind::CallDepth,
             pc,
         )?;
-        self.check(h < nargs, TrapKind::StackUnderflow, pc)?;
+        self.check(h < pops, TrapKind::StackUnderflow, pc)?;
         self.check(after > p.stack_words_per_frame, TrapKind::StackOverflow, pc)?;
-        // Live memory must fit during the call and after a normal return.
+        let buffer = match callee.margs() {
+            true => self.out_range(self.peek(1), self.peek(0), pc)?,
+            false => None,
+        };
+        // Live memory must fit during the call and after a normal return. A buffer grows the
+        // caller's memory and is copied to the callee, and its two operands leave the stack.
         let cap = i128::from(p.memory_bytes);
-        let live = i128::from(self.live_mem()) - self.frames[self.depth()].returndata.len() as i128;
-        let during = live + i128::from(FRAME_OVERHEAD_BYTES);
+        let own = self.frames[self.depth()].mem.len() as i128;
+        let (grow, copied) = buffer
+            .as_ref()
+            .map_or((0, 0), |b| (b.mem as i128 - own, i128::from(b.len)));
+        let live =
+            i128::from(self.live_mem()) - self.frames[self.depth()].returndata.len() as i128 + grow;
+        let operands = 32 * (pops - u64::from(callee.nargs));
+        let during = live + i128::from(FRAME_OVERHEAD_BYTES) + copied - i128::from(operands);
         self.check(during > cap, TrapKind::MemoryLimit, pc)?;
         let returned = live + 32 * (i128::from(after) - i128::from(h));
         self.check(returned > cap, TrapKind::MemoryLimit, pc)?;
+        let argdata = match &buffer {
+            Some(b) => self.read_out(b, pc)?,
+            None => Vec::new(),
+        };
         let caller = self.frame();
-        let args = caller.stack.split_off(caller.stack.len() - nargs as usize);
+        let mut args = caller.stack.split_off(caller.stack.len() - pops as usize);
+        args.truncate(callee.nargs.into());
         caller.returndata.clear();
-        self.frames.push(Frame::new(index, callee.entry_pc, args));
+        let mut frame = Frame::new(index, callee.entry_pc, args);
+        frame.argdata = argdata;
+        self.frames.push(frame);
         self.obs.event(Event::Call { target: index });
         Ok(())
     }
 
+    /// The `depth`-th word below the top.
+    fn peek(&self, depth: usize) -> U256 {
+        let s = &self.frames[self.depth()].stack;
+        s[s.len() - 1 - depth]
+    }
+
     /// The caller's stack height and live memory once the top frame returns `nrets` words and
-    /// the ISA's status words, with `output` bytes of return data.
+    /// the ISA's status words, with `output` bytes of return data (a `vm-isa-1` revert's
+    /// output, or an `MRETS` result buffer).
     fn check_return(&self, nrets: u64, output: u64, pc: u32) -> Step {
         let top = self.depth();
         let nrets = nrets + self.isa.call_status_words();
@@ -561,14 +596,40 @@ impl<O: Observer> Machine<'_, O> {
     }
 
     fn ret(&mut self, pc: u32) -> Step {
-        let nrets = self.nrets();
-        self.check(self.height() != nrets, TrapKind::InvalidReturn, pc)?;
+        let callee = self.funcs[self.frames[self.depth()].func];
+        self.check(
+            self.height() != callee.ret_height(),
+            TrapKind::InvalidReturn,
+            pc,
+        )?;
         if self.depth() == 0 {
             return Err(self.success(Vec::new()));
         }
-        self.check_return(nrets, 0, pc)?;
-        let rets = std::mem::take(&mut self.frame().stack);
-        self.pop_frame(rets, U256::ONE, Vec::new());
+        let nrets = u64::from(callee.nrets);
+        // `check_return`'s stack check comes before the buffer's, its memory check after.
+        let top = self.depth();
+        let after = self.frames[top - 1].stack.len() as u64 + nrets + self.isa.call_status_words();
+        self.check(
+            after > self.profile.stack_words_per_frame,
+            TrapKind::StackOverflow,
+            pc,
+        )?;
+        let buffer = match callee.mrets() {
+            true => self.out_range(self.peek(1), self.peek(0), pc)?,
+            false => None,
+        };
+        if let Some(b) = &buffer {
+            // The callee's grown memory and the copy coexist until the frame goes.
+            self.check_output(b.mem, b.len, pc)?;
+        }
+        self.check_return(nrets, buffer.as_ref().map_or(0, |b| b.len), pc)?;
+        let returndata = match &buffer {
+            Some(b) => self.read_out(b, pc)?,
+            None => Vec::new(),
+        };
+        let mut rets = std::mem::take(&mut self.frame().stack);
+        rets.truncate(nrets as usize);
+        self.pop_frame(rets, U256::ONE, returndata);
         Ok(())
     }
 
@@ -651,23 +712,32 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    fn returndata_copy(&mut self, pc: u32) -> Step {
+    /// `RETURNDATACOPY`, or `ARGDATACOPY` when `args`.
+    fn data_copy(&mut self, pc: u32, args: bool) -> Step {
         let (dest, src, len) = (self.pop(), self.pop(), self.pop());
         if len.is_zero() {
             return Ok(());
         }
         // The exact `src + len` bound precedes the destination checks.
-        let available = self.frames[self.depth()].returndata.len() as u64;
+        let frame = &self.frames[self.depth()];
+        let (available, oob) = match args {
+            false => (frame.returndata.len(), TrapKind::ReturndataOutOfBounds),
+            true => (frame.argdata.len(), TrapKind::ArgdataOutOfBounds),
+        };
         let sum = src.wrapping_add(len);
-        let in_bounds = sum >= src && sum <= U256::from_u64(available);
-        self.check(!in_bounds, TrapKind::ReturndataOutOfBounds, pc)?;
+        let in_bounds = sum >= src && sum <= U256::from_u64(available as u64);
+        self.check(!in_bounds, oob, pc)?;
         let n = self.size(len, pc)?;
         let end = self.end_offset(dest, n, pc)?;
         self.expand(end, gas::copy_gas(n), pc)?;
         let (s, d) = (sum.0[0] as usize - n as usize, (end - n) as usize);
         self.mem_event(true, d, n);
         let frame = self.frame();
-        frame.mem[d..d + n as usize].copy_from_slice(&frame.returndata[s..s + n as usize]);
+        let data = match args {
+            false => &frame.returndata,
+            true => &frame.argdata,
+        };
+        frame.mem[d..d + n as usize].copy_from_slice(&data[s..s + n as usize]);
         Ok(())
     }
 

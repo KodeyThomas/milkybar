@@ -36,6 +36,8 @@ impl Item {
 pub struct FuncAsm {
     pub nargs: u16,
     pub nrets: u16,
+    /// `vm-isa-2` function flags (`FuncMeta::MARGS`, `FuncMeta::MRETS`).
+    pub fflags: u8,
     items: Vec<Item>,
     len: u32,
 }
@@ -56,6 +58,12 @@ impl FuncAsm {
 
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// Sets the function's `fflags`.
+    pub fn flags(&mut self, fflags: u8) -> &mut Self {
+        self.fflags = fflags;
+        self
     }
 
     fn add(&mut self, item: Item) -> &mut Self {
@@ -257,7 +265,7 @@ impl Program {
             out.extend_from_slice(&f.nrets.to_be_bytes());
             out.extend_from_slice(&declared[i].to_be_bytes());
             out.extend_from_slice(&(imports[i].len() as u16).to_be_bytes());
-            out.extend_from_slice(&[0, 0]); // fflags, reserved
+            out.extend_from_slice(&[f.fflags, 0]); // fflags, reserved
         }
         for g in imports.iter().flatten() {
             out.extend_from_slice(&g.to_be_bytes());
