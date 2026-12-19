@@ -312,10 +312,11 @@ impl<'t> Parser<'t> {
 
     fn parse_stmt(&mut self) -> Option<Stmt> {
         match self.peek() {
-            TokenKind::LBrace => self.parse_block().map(Stmt::Block),
+            // `Stmt::Block` and `Stmt::For` wrap a block, so they cost a level of their own.
+            TokenKind::LBrace => self.nested(Self::parse_block).map(Stmt::Block),
             TokenKind::Let => self.parse_let(),
             TokenKind::If => self.parse_if(),
-            TokenKind::For => self.parse_for(),
+            TokenKind::For => self.nested(Self::parse_for),
             TokenKind::Return => self.parse_return(),
             TokenKind::Assert => self.parse_assert(),
             _ => self.parse_assign_or_expr(),

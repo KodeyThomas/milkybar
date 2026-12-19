@@ -143,6 +143,12 @@ fn nesting_bombs() {
             " else if true {}".repeat(n)
         )),
         lang(&format!(
+            "{}return 1u8;{}",
+            "for i in 0..1 { ".repeat(n),
+            "}".repeat(n)
+        )),
+        lang(&format!("{}return 1u8;{}", "{ ".repeat(n), "}".repeat(n))),
+        lang(&format!(
             "let y: {}u8{} = 0; return 1u8;",
             "[".repeat(n),
             "; 1]".repeat(n)
