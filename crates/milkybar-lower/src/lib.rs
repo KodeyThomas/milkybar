@@ -105,8 +105,8 @@ use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, StructDef, Type};
 use milkybar_vm::precompile::{
     EC_ADD, EC_DBL, EC_EQ, EC_MSM, EC_MSM_VT, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT,
-    EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, SW_256,
-    TE_256,
+    EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, KECCAK_F1600,
+    SHA256_BLOCK, SHA512_BLOCK, SW_256, TE_256,
 };
 use milkybar_vm::{Isa, Profile, U256, VerifiedArtifact};
 
@@ -144,9 +144,11 @@ pub const TRAP_SLICE_OUT_OF_BOUNDS: u8 = 0x04;
 /// coordinates; `EC_MSM*` takes a `[u256; N]` of scalars and a `[<point>; N]`
 /// with the same `N`, which becomes its term count. A field op returns
 /// `{ ok: bool, v: u256 }`, a curve op with an output `{ ok: bool, p: <point> }`,
-/// and `EC_EQ` and `EC_ON_CURVE` their status as a `bool`. On `vm-isa-1` they
-/// lower as ordinary functions.
-pub const PRIMS: [(&str, u8, u8); 28] = [
+/// and `EC_EQ` and `EC_ON_CURVE` their status as a `bool`. The hash prims live
+/// in `sha256.mb`, `sha512.mb` and `keccak.mb`: they take the state and the
+/// block as arrays of `u32` or `u64` words and return the new state. On
+/// `vm-isa-1` they lower as ordinary functions.
+pub const PRIMS: [(&str, u8, u8); 31] = [
     ("prim_fadd", F_ADD, FIELD_256),
     ("prim_fsub", F_SUB, FIELD_256),
     ("prim_fneg", F_NEG, FIELD_256),
@@ -175,6 +177,9 @@ pub const PRIMS: [(&str, u8, u8); 28] = [
     ("prim_te_smul_vt", EC_SMUL_VT, TE_256),
     ("prim_te_msm2", EC_MSM, TE_256),
     ("prim_te_msm_vt2", EC_MSM_VT, TE_256),
+    ("prim_sha256_block", SHA256_BLOCK, 0),
+    ("prim_sha512_block", SHA512_BLOCK, 0),
+    ("prim_keccak_f1600", KECCAK_F1600, 0),
 ];
 
 /// The precompile `(op, mode)` a call to `name` lowers to on `vm-isa-2`.

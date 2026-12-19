@@ -8,7 +8,8 @@ use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
 use milkybar_lower::{LoweredSet, PRIMS, lower_entries};
 use milkybar_vm::precompile::{
-    self, EC_MSM, EC_MSM_VT, EC_SMUL, EC_SMUL_VT, F_POW, F_SQR, F_SQRT, FIELD_256, SW_256,
+    self, EC_MSM, EC_MSM_VT, EC_SMUL, EC_SMUL_VT, F_POW, F_SQR, F_SQRT, FIELD_256, SHA256_BLOCK,
+    SW_256,
 };
 use milkybar_vm::{Outcome, Profile, U256 as Word};
 
@@ -34,7 +35,7 @@ fn source() -> String {
 fn field_prims() -> impl Iterator<Item = (&'static str, u8)> {
     PRIMS
         .into_iter()
-        .filter(|&(.., mode)| mode == FIELD_256)
+        .filter(|&(_, op, mode)| mode == FIELD_256 && op < SHA256_BLOCK)
         .map(|(name, op, _)| (name, op))
 }
 
@@ -293,7 +294,25 @@ fn a_prim_with_another_signature_is_rejected_on_isa_2_only() {
             }",
         ),
     ];
-    for (name, source) in bad {
+    let hash = [
+        // `SHA256_BLOCK` works on 32-bit words.
+        (
+            "prim_sha256_block",
+            "fn prim_sha256_block(h: [u64; 8], w: [u64; 16]) -> [u64; 8] { return h; }
+            fn entry(a: u256) -> u256 { return prim_sha256_block([0u64; 8], [0u64; 16])[0] as u256; }",
+        ),
+        (
+            "prim_sha512_block",
+            "fn prim_sha512_block(h: [u64; 8], w: [u64; 8]) -> [u64; 8] { return h; }
+            fn entry(a: u256) -> u256 { return prim_sha512_block([0u64; 8], [0u64; 8])[0] as u256; }",
+        ),
+        (
+            "prim_keccak_f1600",
+            "fn prim_keccak_f1600(a: [u64; 25]) -> [u32; 25] { return [0u32; 25]; }
+            fn entry(a: u256) -> u256 { return prim_keccak_f1600([0u64; 25])[0] as u256; }",
+        ),
+    ];
+    for (name, source) in bad.into_iter().chain(hash) {
         let program = milkybar_lang::compile(&format!("{curve}\n{source}")).expect("compiles");
         let entries = [("entry", Default::default())];
         assert!(lower_entries(&program, &entries, &profile(1)).is_ok());
@@ -893,4 +912,87 @@ fn multiplication_prims_agree_four_ways(terms: usize) {
             });
         }
     });
+}
+
+/// The hash prims of `sha256.mb`, `sha512.mb` and `keccak.mb` four ways: the interpreter and
+/// `vm-isa-1` running each reference body, `vm-isa-2` running `XOP`, and `precompile::run_hash`,
+/// on zero, all-ones and random states and blocks.
+#[test]
+fn hash_prims_agree_four_ways() {
+    let lib = |f: &str| {
+        let path = format!("{}/../../lib/lang/{f}", env!("CARGO_MANIFEST_DIR"));
+        std::fs::read_to_string(path).expect("library readable")
+    };
+    let mut source = ["sha256.mb", "sha512.mb", "keccak.mb"].map(lib).join("\n");
+    let prims: Vec<_> = PRIMS
+        .into_iter()
+        .filter(|p| p.2 == 0 && p.1 >= SHA256_BLOCK)
+        .collect();
+    assert_eq!(prims.len(), 3);
+    for &(name, op, _) in &prims {
+        let layout = precompile::operands(op, 0).expect("assigned");
+        let word = if op == SHA256_BLOCK { "u32" } else { "u64" };
+        let mut params = vec!["i: u64".to_owned()];
+        let mut args = Vec::new();
+        let mut k = 0;
+        for &n in layout.inputs {
+            let names: Vec<String> = (k..k + n).map(|j| format!("w{j}")).collect();
+            params.extend(names.iter().map(|w| format!("{w}: u256")));
+            let items: Vec<String> = names.iter().map(|w| format!("{w} as {word}")).collect();
+            args.push(format!("[{}]", items.join(", ")));
+            k += n;
+        }
+        source.push_str(&format!(
+            "fn e_{name}({}) -> u256 {{ let r = {name}({}); return r[i] as u256; }}\n",
+            params.join(", "),
+            args.join(", ")
+        ));
+    }
+    let program = milkybar_lang::compile(&source).expect("hash libraries compile");
+    let names: Vec<String> = prims.iter().map(|p| format!("e_{}", p.0)).collect();
+    let (v1, v2) = (
+        Run::entries(&program, 1, &names),
+        Run::entries(&program, 2, &names),
+    );
+    let interp = InterpOptions {
+        fuel: u64::MAX / 2,
+        ..InterpOptions::default()
+    };
+    let mut rng = Rng(0x5EED);
+    for (k, &(name, op, _)) in prims.iter().enumerate() {
+        let layout = precompile::operands(op, 0).unwrap();
+        let mask = if op == SHA256_BLOCK {
+            u32::MAX as u64
+        } else {
+            u64::MAX
+        };
+        let slots: usize = layout.inputs.iter().sum();
+        for case in 0..6 {
+            let words: Vec<[u64; 4]> = (0..slots)
+                .map(|_| match case {
+                    0 => small(0),
+                    1 => small(mask),
+                    _ => small(rng.next() & mask),
+                })
+                .collect();
+            let input: Vec<Word> = words.iter().map(|&w| Word(w)).collect();
+            let want = precompile::run_hash(op, &input);
+            for (i, want) in want
+                .iter()
+                .enumerate()
+                .take(if case < 2 { usize::MAX } else { 3 })
+            {
+                let what = format!("{name} case {case} word {i}");
+                let mut args = vec![Value::Int(U256::from_u64(i as u64))];
+                args.extend(words.iter().map(|&limbs| Value::Int(U256 { limbs })));
+                let reference = match call_function(&program, &names[k], args, &interp) {
+                    Ok(Value::Int(v)) => v.limbs,
+                    other => panic!("{what}: {other:?}"),
+                };
+                assert_eq!(reference, want.0, "interpreter, {what}");
+                assert_eq!(v1.word(k, i as u64, &words), want.0, "vm-isa-1, {what}");
+                assert_eq!(v2.word(k, i as u64, &words), want.0, "vm-isa-2, {what}");
+            }
+        }
+    }
 }

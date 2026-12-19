@@ -36,6 +36,13 @@ fn rot(x: u64, n: u32) -> u64 {
 
 // Keccak-f[1600] on a flat state (`i = x + 5*y`).
 fn keccak_f(a: [u64; 25]) -> [u64; 25] {
+    return prim_keccak_f1600(a);
+}
+
+// The permutation behind `keccak_f`, which the sponges here call directly. A prim: `--isa 2`
+// lowers each call to one `XOP KECCAK_F1600` (crates/milkybar-vm/README.md, section 3),
+// `--isa 1` runs this body.
+fn prim_keccak_f1600(a: [u64; 25]) -> [u64; 25] {
     let mut s = a;
     let mut c: [u64; 5] = [0u64; 5];
     let mut d: [u64; 5] = [0u64; 5];
@@ -113,7 +120,7 @@ fn absorb(msg: bytes, suffix: u8) -> [u64; 25] {
         for k in 0..RATE {
             s[k / 8u64] = s[k / 8u64] ^ ((msg[base + k] as u64) << ((k % 8u64) * 8u64));
         }
-        s = keccak_f(s);
+        s = prim_keccak_f1600(s);
     }
     let base = full * RATE;
     let rem = n - base;
@@ -124,7 +131,7 @@ fn absorb(msg: bytes, suffix: u8) -> [u64; 25] {
     // (offset 135 = lane 16, shift 56). If `rem == 135` both land on one byte.
     s[rem / 8u64] = s[rem / 8u64] ^ ((suffix as u64) << ((rem % 8u64) * 8u64));
     s[16] = s[16] ^ (0x80u64 << 56u64);
-    return keccak_f(s);
+    return prim_keccak_f1600(s);
 }
 
 // First 32 bytes of the state, little-endian per lane.
@@ -162,7 +169,7 @@ fn shake256(msg: bytes, out_len: u64) -> [u8; 512] {
                 }
             }
             if base + RATE < out_len {
-                s = keccak_f(s);
+                s = prim_keccak_f1600(s);
             }
         }
     }
@@ -250,12 +257,18 @@ test "sha3_256 448-bit message (FIPS 202)" {
 // Zero state permutation, lane 0 (published Keccak-f[1600] test data), via the
 // byte-level load/store path.
 test "keccak_f zero state via load/store" {
-    let s = keccak_f(load_state(b""));
+    let s = prim_keccak_f1600(load_state(b""));
     assert(s[0] == 0xF1258F7940E1DDE7u64);
     assert(s[24] == 0xEAF1FF7B5CECA249u64);
     let out = store_state(s);
     assert(out[0] == 0xE7u8);
     assert(out[7] == 0xF1u8);
+}
+
+test "keccak_f is the permutation" {
+    let s = keccak_f([0u64; 25]);
+    assert(s[0] == 0xF1258F7940E1DDE7u64);
+    assert(s[24] == 0xEAF1FF7B5CECA249u64);
 }
 
 // load/store round trip on a non-trivial 200-byte state (byte i = 7*i + 3 mod 256).

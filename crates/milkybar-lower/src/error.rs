@@ -64,7 +64,7 @@ impl fmt::Display for LowerErrorKind {
             LowerErrorKind::UnknownFunction(name) => write!(f, "unknown function `{name}`"),
             LowerErrorKind::PrimSignature(name) => write!(
                 f,
-                "`{name}` must take its precompile's descriptor and then its operands, each `u256` or a struct of `u256` coordinates, and return `bool` or a struct `{{ ok: bool, .. }}` holding its output (`lib/lang/prims.mb`)"
+                "`{name}` must take its precompile's descriptor and then its operands, each `u256` or a struct of `u256` coordinates, and return `bool` or a struct `{{ ok: bool, .. }}` holding its output (`lib/lang/prims.mb`); a hash prim takes and returns its state and block as `[u32; N]` (SHA-256) or `[u64; N]` arrays"
             ),
             LowerErrorKind::UnknownConstant(name) => write!(f, "unknown constant `{name}`"),
             LowerErrorKind::UnsupportedType { what, ty } => {

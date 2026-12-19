@@ -1774,6 +1774,9 @@ impl<'a> FuncEmitter<'a> {
             _ => slots(ty).map(|s| (1, s)),
         };
         let layout = precompile::operands(op, mode);
+        if let Some(layout) = layout.filter(|l| l.in_place) {
+            return self.lower_hash_prim(name, (op, mode), layout, args, span);
+        }
         let func = program.function(name);
         // A multi-term op's term count: its arrays' common length, 1 to 256.
         let mut terms = None;
@@ -1849,6 +1852,56 @@ impl<'a> FuncEmitter<'a> {
             self.store_slot(result);
             self.push_u64(self.byte_offset(result));
         }
+        Ok(())
+    }
+
+    /// A hash prim on `vm-isa-2`: `XOP` on copies of its state and block, then
+    /// the state's copy, which the op updates in place, is the result. The
+    /// prim takes and returns arrays of `u32` (`SHA256_BLOCK`) or `u64`
+    /// words, one slot each.
+    fn lower_hash_prim(
+        &mut self,
+        name: &str,
+        (op, mode): (u8, u8),
+        layout: precompile::Layout,
+        args: &[Expr],
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let bits = if op == precompile::SHA256_BLOCK {
+            Bits::B32
+        } else {
+            Bits::B64
+        };
+        let array = |n: usize| Type::Array(Box::new(Type::U(bits)), n as u64);
+        let valid = self.program().function(name).is_some_and(|f| {
+            f.ret == array(layout.output)
+                && f.params.len() == args.len()
+                && args.len() == layout.inputs.len()
+                && f.params
+                    .iter()
+                    .zip(layout.inputs)
+                    .all(|((_, ty), &n)| *ty == array(n))
+        });
+        if !valid {
+            return Err(LowerError {
+                span,
+                kind: LowerErrorKind::PrimSignature(name.to_string()),
+            });
+        }
+        let mut slots = Vec::with_capacity(args.len());
+        for (arg, &n) in args.iter().zip(layout.inputs) {
+            self.eval_expr(arg)?;
+            let slot = self.alloc_words(n as u64, span)?;
+            self.store_value(slot, &array(n));
+            slots.push(slot);
+        }
+        // `XOP` pops the state, then the block.
+        for &slot in slots.iter().rev() {
+            self.push_u64(self.byte_offset(slot));
+        }
+        self.record(span);
+        self.emit(Item::Xop(op, mode));
+        self.push_u64(self.byte_offset(slots[0]));
         Ok(())
     }
 

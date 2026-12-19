@@ -477,6 +477,25 @@ fn compiled_secp256k1_roles_match_the_runtime() {
     sweep(common::secp256k1(), Some(&Profile::default_profile()));
 }
 
+/// `vm-isa-2`, where the curve arithmetic and the hash compressions are precompiles: the same
+/// wire bytes, so the frozen v1 protocol hash is unchanged.
+fn isa_2() -> Profile {
+    Profile {
+        gas_schedule_id: 2,
+        ..Profile::default_profile()
+    }
+}
+
+#[test]
+fn compiled_roles_match_the_runtime_on_vm_isa_2() {
+    sweep(common::runnable(), Some(&isa_2()));
+}
+
+#[test]
+fn compiled_secp256k1_roles_match_the_runtime_on_vm_isa_2() {
+    sweep(common::secp256k1(), Some(&isa_2()));
+}
+
 #[test]
 fn inverse_of_zero_traps() {
     let src = "protocol T { role A { secret x = random(Scalar); let y = inv(x - x); } }";
