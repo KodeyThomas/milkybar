@@ -2,9 +2,9 @@ use std::collections::HashMap;
 
 use super::algebra::{Mono, Poly};
 use super::budget::{MAX_KNOW_CELLS, WorkBudget};
-use crate::group::Field;
+use crate::group::Coeff;
 
-pub(super) struct Echelon<F: Field> {
+pub(super) struct Echelon<F: Coeff> {
     pub(super) rows: Vec<(usize, Vec<F>, Vec<F>)>,
     nb: usize,
     track: bool,
@@ -12,7 +12,7 @@ pub(super) struct Echelon<F: Field> {
     pub(super) truncated: bool,
 }
 
-impl<F: Field> Echelon<F> {
+impl<F: Coeff> Echelon<F> {
     #[cfg(test)]
     pub(super) fn new(nb: usize, track: bool) -> Self {
         Echelon {
@@ -122,12 +122,12 @@ impl<F: Field> Echelon<F> {
     }
 }
 
-pub(super) struct Space<F: Field> {
+pub(super) struct Space<F: Coeff> {
     pub(super) echelon: Echelon<F>,
     pub(super) monos: HashMap<Mono, usize>,
 }
 
-impl<F: Field> Space<F> {
+impl<F: Coeff> Space<F> {
     #[cfg(test)]
     pub(super) fn build(polys: &[Poly<F>], track: bool) -> Self {
         Space::build_bounded(polys, track, WorkBudget::unlimited()).0

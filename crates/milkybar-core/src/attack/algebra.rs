@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::budget::{MAX_POLY_PAIRS, MAX_SUBST_TERMS};
-use crate::group::Field;
+use crate::group::{Coeff, Field};
 use crate::runtime::Value;
 use crate::span::Span;
 
@@ -55,9 +55,9 @@ impl Mono {
 /// A polynomial over the atoms with coefficients in `F`, the engine's field,
 /// monomorphised per group.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub(super) struct Poly<F: Field>(pub(super) BTreeMap<Mono, F>);
+pub(super) struct Poly<F: Coeff>(pub(super) BTreeMap<Mono, F>);
 
-impl<F: Field> Default for Poly<F> {
+impl<F: Coeff> Default for Poly<F> {
     fn default() -> Self {
         Poly(BTreeMap::new())
     }
@@ -67,7 +67,7 @@ impl<F: Field> Default for Poly<F> {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct StepsCut;
 
-impl<F: Field> Poly<F> {
+impl<F: Coeff> Poly<F> {
     pub(super) fn constant(s: F) -> Self {
         let mut p = Poly::default();
         p.add_term(Mono::one(), s);
@@ -214,7 +214,7 @@ pub(super) type Env<F> = HashMap<String, Dual<F>>;
 /// polynomial that names it relative to that generator. Returns `None` when the
 /// polynomial is not uniformly one generator deep (an identity point or a value
 /// mixing generators), where the linear attacker model does not apply.
-pub(super) fn strip_gen0<F: Field>(p: &Poly<F>, gen0: Option<usize>) -> Option<Poly<F>> {
+pub(super) fn strip_gen0<F: Coeff>(p: &Poly<F>, gen0: Option<usize>) -> Option<Poly<F>> {
     let Some(g) = gen0 else {
         return Some(p.clone());
     };
@@ -245,12 +245,12 @@ pub(super) fn strip_gen0<F: Field>(p: &Poly<F>, gen0: Option<usize>) -> Option<P
     Some(out)
 }
 
-pub(super) fn poly_has<F: Field>(p: &Poly<F>, atoms: &BTreeSet<usize>) -> bool {
+pub(super) fn poly_has<F: Coeff>(p: &Poly<F>, atoms: &BTreeSet<usize>) -> bool {
     p.0.keys()
         .any(|m| m.0.iter().any(|(a, _)| atoms.contains(a)))
 }
 
-pub(super) fn poly_mul_bounded<F: Field>(a: &Poly<F>, b: &Poly<F>) -> Option<Poly<F>> {
+pub(super) fn poly_mul_bounded<F: Coeff>(a: &Poly<F>, b: &Poly<F>) -> Option<Poly<F>> {
     if a.0.is_empty() || b.0.is_empty() {
         return Some(Poly::default());
     }
@@ -267,7 +267,7 @@ pub(super) fn poly_mul_bounded<F: Field>(a: &Poly<F>, b: &Poly<F>) -> Option<Pol
 /// Replace the given atoms by polynomials, expanding monomials. Substitutions are
 /// applied in delivery order, so one pass is enough. Returns `None` if the
 /// expansion exceeds the term budget.
-pub(super) fn subst_poly<F: Field>(p: &Poly<F>, map: &HashMap<usize, Poly<F>>) -> Option<Poly<F>> {
+pub(super) fn subst_poly<F: Coeff>(p: &Poly<F>, map: &HashMap<usize, Poly<F>>) -> Option<Poly<F>> {
     if map.is_empty() {
         return Some(p.clone());
     }
@@ -291,7 +291,7 @@ pub(super) fn subst_poly<F: Field>(p: &Poly<F>, map: &HashMap<usize, Poly<F>>) -
     Some(out)
 }
 
-pub(super) fn marker_linear_poly<F: Field>(p: &Poly<F>, markers: &BTreeSet<usize>) -> bool {
+pub(super) fn marker_linear_poly<F: Coeff>(p: &Poly<F>, markers: &BTreeSet<usize>) -> bool {
     for m in p.0.keys() {
         let mut count = 0u32;
         for (a, e) in &m.0 {
