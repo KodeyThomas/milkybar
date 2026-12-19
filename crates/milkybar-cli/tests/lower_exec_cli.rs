@@ -130,8 +130,9 @@ fn exec_reproduces_run_result_and_gas_for_mulmod() {
     ]);
     let all = text(&out);
     assert!(out.status.success(), "{all}");
-    // 1025 zero-divisor checks of 14 gas each: `% m` in `mulmod` and twice per `addmod` call.
-    assert!(all.contains("gas_used: 171742"), "{all}");
+    // 1025 zero-divisor checks of 14 gas each: `% m` in `mulmod` and twice per `addmod` call;
+    // and two overflow checks (WS16) per `addmod` call: `m - y`, then `x - gap` or `x + y`.
+    assert!(all.contains("gas_used: 192722"), "{all}");
     assert!(all.contains("source: examples/lang/modmul256.mb"), "{all}");
     assert!(!all.contains("HOLDS") && !all.contains("ATTACK"), "{all}");
     cleanup(&artifact);

@@ -61,9 +61,11 @@ fn pf_halve(u: u256, m: u256) -> u256 {
 
 // ---- Montgomery arithmetic, R = 2^256 ------------------------------------------
 
+const PF_MASK64: u256 = 0xFFFFFFFFFFFFFFFFu256;
+
 // -m^-1 mod 2^64 by Newton's iteration; an odd m is its own inverse mod 8.
 fn pf_n0(m: u256) -> u64 {
-    let m0 = m as u64;
+    let m0 = (m & PF_MASK64) as u64;
     let mut x = m0;
     for i in 0..5u64 {
         x = x *% (2u64 -% m0 *% x);
@@ -88,14 +90,14 @@ fn pf_r2(m: u256) -> u256 {
 // CIOS Montgomery product a * b * R^-1 mod m for a, b < m, with limbs in u128.
 fn pf_mont(a: u256, b: u256, m: u256, n0: u64) -> u256 {
     let mask: u128 = 0xFFFFFFFFFFFFFFFFu128;
-    let a0 = (a as u128) & mask;
-    let a1 = ((a >> 64u64) as u128) & mask;
-    let a2 = ((a >> 128u64) as u128) & mask;
-    let a3 = ((a >> 192u64) as u128) & mask;
-    let m0 = (m as u128) & mask;
-    let m1 = ((m >> 64u64) as u128) & mask;
-    let m2 = ((m >> 128u64) as u128) & mask;
-    let m3 = ((m >> 192u64) as u128) & mask;
+    let a0 = (a & PF_MASK64) as u128;
+    let a1 = ((a >> 64u64) & PF_MASK64) as u128;
+    let a2 = ((a >> 128u64) & PF_MASK64) as u128;
+    let a3 = (a >> 192u64) as u128;
+    let m0 = (m & PF_MASK64) as u128;
+    let m1 = ((m >> 64u64) & PF_MASK64) as u128;
+    let m2 = ((m >> 128u64) & PF_MASK64) as u128;
+    let m3 = (m >> 192u64) as u128;
     let n0w = n0 as u128;
     let mut t0: u128 = 0u128;
     let mut t1: u128 = 0u128;
@@ -103,7 +105,7 @@ fn pf_mont(a: u256, b: u256, m: u256, n0: u64) -> u256 {
     let mut t3: u128 = 0u128;
     let mut t4: u128 = 0u128;
     for i in 0..4u64 {
-        let bi = ((b >> (64u64 * i)) as u128) & mask;
+        let bi = ((b >> (64u64 * i)) & PF_MASK64) as u128;
         let mut s = t0 + a0 * bi;
         t0 = s & mask;
         let mut c = s >> 64u64;

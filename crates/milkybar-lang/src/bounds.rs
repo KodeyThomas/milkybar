@@ -2,16 +2,18 @@
 //!
 //! [`annotate`] sets the [`Bound`] of every `Binary` and `Cast` in a body. The analysis is
 //! flow-insensitive: a local's bound joins every value given to it, iterated to a fixpoint. Every
-//! rule is an upper bound, so the result is sound. Nothing consumes the annotation yet (WS16 M4
-//! will elide the overflow checks it proves).
+//! rule is an upper bound, so the result is sound. The interpreter checks every operation; the
+//! lowering skips the overflow checks the bounds prove (`fits`), which therefore never fire.
 
 use std::collections::HashMap;
 
 use crate::ir::{BinOp, Block, Bound, ConstDef, Expr, Place, Stmt, Type, const_int, expr_type};
+use crate::span::Span;
 use crate::u256::U256;
 
-/// Annotates a function or test body; `params` start at their type width.
-pub fn annotate(consts: &[ConstDef], params: &[(String, Type)], body: &mut Block) {
+/// Annotates a function or test body; `params` start at their type width. Returns the spans of
+/// the `+%` and `*%` that the bounds prove can never wrap (L0428).
+pub fn annotate(consts: &[ConstDef], params: &[(String, Type)], body: &mut Block) -> Vec<Span> {
     let mut analysis = Analysis {
         consts,
         locals: params
@@ -19,13 +21,16 @@ pub fn annotate(consts: &[ConstDef], params: &[(String, Type)], body: &mut Block
             .map(|(name, ty)| (name.clone(), width(ty)))
             .collect(),
         changed: true,
+        needless_wraps: Vec::new(),
     };
     // Bounds only grow and are capped at 256, so this terminates; the last pass, which changed
     // nothing, wrote the annotations from the fixpoint.
     while analysis.changed {
         analysis.changed = false;
+        analysis.needless_wraps.clear();
         analysis.block(body);
     }
+    analysis.needless_wraps
 }
 
 /// The bound of `lhs op rhs` from the operand bounds `a` and `b`; `k` is a constant shift amount.
@@ -71,6 +76,7 @@ struct Analysis<'a> {
     consts: &'a [ConstDef],
     locals: HashMap<String, u32>,
     changed: bool,
+    needless_wraps: Vec<Span>,
 }
 
 impl Analysis<'_> {
@@ -159,11 +165,14 @@ impl Analysis<'_> {
                 rhs,
                 ty,
                 bound,
-                ..
+                span,
             } => {
                 let (a, b) = (self.expr(lhs), self.expr(rhs));
                 let k = const_int(self.consts, rhs).map(U256::shift_amount);
                 *bound = binary(*op, a, b, k, ty);
+                if bound.fits && matches!(op, BinOp::WrapAdd | BinOp::WrapMul) {
+                    self.needless_wraps.push(*span);
+                }
                 bound.bits
             }
             Expr::Cast {
@@ -173,10 +182,11 @@ impl Analysis<'_> {
                 *bound = cast(x, width(ty));
                 bound.bits
             }
+            // The identity at run time, so qualifiers never change the bytecode.
+            Expr::Declassify { value, .. } => self.expr(value),
             Expr::Unary { operand: v, .. }
             | Expr::Field { base: v, .. }
-            | Expr::ArrayRepeat { element: v, .. }
-            | Expr::Declassify { value: v, .. } => {
+            | Expr::ArrayRepeat { element: v, .. } => {
                 self.expr(v);
                 w
             }
