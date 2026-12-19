@@ -8,11 +8,14 @@ only normal rejection. An `Observer` sees every step, branch, memory access,
 call and dynamic gas charge without changing the outcome. The crate has no
 dependencies.
 
-`vm-isa-2` exists as a versioning skeleton (milestone M1 below): the verifier
-accepts `(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only;
-`XOP` (`0xC0`) stays `InvalidOpcode` in version 1 and is
-`InvalidPrecompile` in version 2 until precompiles are assigned; and
-`mb-vm-gas-v2` equals `mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8).
+`vm-isa-2` is implemented through milestone M2a below: the verifier accepts
+`(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only; `XOP`
+(`0xC0`) stays `InvalidOpcode` in version 1; in version 2 it runs the 256-bit
+field ops `F_ADD`, `F_SUB`, `F_NEG`, `F_MUL` and `F_SQR` (`src/precompile/`),
+and any other `(op, mode)` is `InvalidPrecompile`. `mb-vm-gas-v2` equals
+`mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8) and adds the precompile
+prices of section 6. `crates/milkybar-precompile-oracle` checks the ops
+against `crypto-bigint`.
 `crates/milkybar-proto/tests/isa_stability.rs` runs every library test block
 and example session under both versions and requires identical outcomes,
 outputs and `TraceDigest`, and gas that differs only by the `MULMOD` repricing
@@ -550,7 +553,9 @@ Each is one small PR from `main`.
    with an empty table and `InvalidPrecompile`, the `vm-isa-1`/`vm-isa-2`
    differential stability test. No ops, and so no `Event::Precompile` yet.
 3. **M2, field ops at 256 bits:** `F_ADD` to `F_SQRT`, `Event::Precompile`,
-   unit, invalid-input and constant-time tests, calibration harness.
+   unit, invalid-input and constant-time tests, calibration harness. Split
+   in two: M2a adds `F_ADD` to `F_SQR` and the machinery, M2b `F_INV`,
+   `F_POW` and `F_SQRT`.
 4. **M3, language and lowering:** `prims.mb` field bodies, `--isa` in
    `milkybar lower` and `milkybar compile`, `target_isa()`, the three-way
    differential; `ed25519.mb` and `secp256k1.mb` field ops switch at isa 2;

@@ -1,6 +1,7 @@
 //! Gas schedules `mb-vm-gas-v1` (`gas_schedule_id = 1`, for `vm-isa-1`) and
-//! `mb-vm-gas-v2` (`2`, for `vm-isa-2`), which differs only in
-//! [`G_MULMOD_V2`]. Changing any value requires a new schedule id.
+//! `mb-vm-gas-v2` (`2`, for `vm-isa-2`), which reprices `MULMOD`
+//! ([`G_MULMOD_V2`]) and adds the precompiles (`G_F_*`). Changing any value
+//! requires a new schedule id.
 
 use crate::u256::U256;
 
@@ -26,6 +27,13 @@ pub const G_RETURN_BASE: u64 = 5;
 /// measured time at the bytecode throughput (`crates/milkybar-vm/README.md`,
 /// sections 1 and 6). `mb-vm-gas-v1` keeps `G_MID`.
 pub const G_MULMOD_V2: u64 = 52;
+
+/// `F_ADD`, `F_SUB`, `F_NEG` at 256 bits (`README.md`, section 6). Like
+/// every precompile price, recalibrated at M8.
+pub const G_F_ADD: u64 = 8;
+/// `F_MUL`, `F_SQR` at 256 bits: `ceil(1.5 * 0.32 gas/ns * 80 ns)`, most of
+/// it computing `2^512 mod m` for an arbitrary modulus.
+pub const G_F_MUL: u64 = 39;
 
 /// `C_mem(w) = 3*w + floor(w*w/512)`.
 pub fn c_mem(words: u64) -> u64 {

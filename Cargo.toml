@@ -12,6 +12,7 @@ members = [
     "crates/milkybar-keccak-acceptance",
     "crates/milkybar-cert",
     "crates/milkybar-record",
+    "crates/milkybar-precompile-oracle",
 ]
 
 [workspace.package]

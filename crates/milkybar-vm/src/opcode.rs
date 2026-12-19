@@ -138,10 +138,11 @@ impl Isa {
     /// [`info`] under this ISA and its schedule; `None` for an unassigned byte.
     pub fn info(self, op: u8) -> Option<Info> {
         match (self, op) {
+            // Gas and stack effect depend on `(op, mode)`: `precompile::info`.
             (Isa::V2, XOP) => Some(Info {
                 len: 3,
                 gas: G_ZERO,
-                stack: Some((0, 0)),
+                stack: None,
             }),
             (Isa::V2, MULMOD) => info(op).map(|i| Info {
                 gas: G_MULMOD_V2,
