@@ -1,17 +1,27 @@
-//! The symbolic VM (WS18; see `README.md`). At M7 it is the concrete half only: a step loop of
-//! its own over a [`VerifiedArtifact`], whose outcome (output, status, trap and gas) and event
-//! trace equal [`VerifiedArtifact::execute`]'s. M8 adds tags to this loop; [`lockstep`] is the
-//! cross-check every lifted call runs (section 4.9, rule 3).
+//! The symbolic VM (WS18; see `README.md`). A step loop of its own over a
+//! [`VerifiedArtifact`], whose outcome (output, status, trap and gas) and event trace equal
+//! [`VerifiedArtifact::execute`]'s; [`lockstep`] is the cross-check every lifted call runs
+//! (section 4.9, rule 3). [`lift`] runs it with tags (M8a, sections 4.2, 4.3 and 4.5).
 
+mod cfg;
+mod group;
+mod lift;
 mod step;
+mod term;
 
 use std::fmt;
 
+use milkybar_vm::opcode::Isa;
 use milkybar_vm::{
     HostError, NoObserver, Observer, Outcome, Profile, TrapKind, U256, VerifiedArtifact,
 };
 
-use step::{Frame, Machine};
+pub use group::{Group, Point};
+pub use lift::{Reason, Unknown};
+pub use term::{ByteTag, Node, NodeId, Tag, Val};
+
+use lift::Lifter;
+use step::{Frame, Hook, Machine};
 
 /// Runs `entry` with `args` under `profile` on this crate's step loop, with the host checks of
 /// [`VerifiedArtifact::execute`].
@@ -33,6 +43,19 @@ pub fn execute_observed<O: Observer + ?Sized>(
     profile: &Profile,
     observer: &mut O,
 ) -> Result<Outcome, HostError> {
+    run(artifact, entry, args, profile, observer, ()).map(|(outcome, ())| outcome)
+}
+
+/// The step loop with the host checks of [`VerifiedArtifact::execute`], and `hook` around
+/// every instruction.
+fn run<O: Observer, H: Hook>(
+    artifact: &VerifiedArtifact,
+    entry: usize,
+    args: &[U256],
+    profile: &Profile,
+    observer: O,
+    hook: H,
+) -> Result<(Outcome, H), HostError> {
     let funcs = artifact.funcs();
     let f = funcs.get(entry).ok_or(HostError::EntryOutOfRange(entry))?;
     if args.len() != f.nargs as usize {
@@ -63,15 +86,89 @@ pub fn execute_observed<O: Observer + ?Sized>(
         frames: vec![Frame::new(entry, f.entry_pc, args.to_vec())],
         remaining: profile.gas_limit,
         obs: observer,
+        hook,
     };
     if m.live_mem() > profile.memory_bytes {
-        return Ok(Outcome::Trap {
+        let trap = Outcome::Trap {
             kind: TrapKind::MemoryLimit,
             pc: f.entry_pc,
             gas_used: 0,
-        });
+        };
+        return Ok((trap, m.hook));
     }
-    Ok(m.run())
+    let outcome = m.run();
+    Ok((outcome, m.hook))
+}
+
+/// One argument group of a lifted entry, with its concrete words.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// A word that is no input: a constant.
+    Clear(U256),
+    /// A scalar below the group order: one input node.
+    Scalar(U256),
+    /// A point's coordinates, as the precompiles hold them: one input node.
+    Point(Vec<U256>),
+    /// A `[u8; N]`, packed 32 bytes a word as `Manifest::encode_args` packs it: one input
+    /// node, each byte a part of it.
+    Bytes(Vec<u8>),
+}
+
+/// One concrete run of an entry with tags: the nodes over its inputs, what must hold for it
+/// to succeed, the branch directions it assumed, and the tag of every output byte.
+#[derive(Clone, Debug)]
+pub struct Lift {
+    pub outcome: Outcome,
+    /// The node arena, each node with its concrete value on this run.
+    pub nodes: Vec<(Node, Val)>,
+    /// Bool nodes and the value each must have, or the entry rejects (asserts, decode and
+    /// `inv(0)` checks).
+    pub constraints: Vec<(NodeId, bool)>,
+    /// Bool nodes and the direction this run took; the lift holds only along them.
+    pub guards: Vec<(NodeId, bool)>,
+    /// The tag of each byte the entry returned.
+    pub output: Vec<ByteTag>,
+}
+
+/// Lifts `entry` on `inputs` over `group`: one tagged run of this crate's step loop, also run
+/// on [`VerifiedArtifact::execute`] and compared (section 4.9, rule 3). `Err` is the host's
+/// refusal; `Ok(Err)` an `UNKNOWN` lift.
+pub fn lift(
+    artifact: &VerifiedArtifact,
+    entry: usize,
+    inputs: &[Input],
+    group: &Group,
+    profile: &Profile,
+) -> Result<Result<Lift, Unknown>, HostError> {
+    let unknown = |reason| Ok(Err(Unknown { pc: 0, reason }));
+    match artifact.isa() {
+        Isa::V1 => return unknown(Reason::Isa1),
+        Isa::V2 => {}
+    }
+    let mut lifter = Lifter::new(artifact, group, profile.memory_bytes);
+    let mut args = Vec::new();
+    for (i, input) in (0..).zip(inputs) {
+        match lifter.input(i, input) {
+            Some(words) => args.extend(words),
+            None => return unknown(Reason::BadInput),
+        }
+    }
+    let (words, tags): (Vec<U256>, Vec<Tag>) = args.into_iter().unzip();
+    lifter.seed(tags);
+    let (outcome, lifter) = run(artifact, entry, &words, profile, NoObserver, lifter)?;
+    if artifact.execute(entry, &words, profile).as_ref() != Ok(&outcome) {
+        return unknown(Reason::Drift);
+    }
+    if let Some(u) = lifter.unknown {
+        return Ok(Err(u));
+    }
+    Ok(Ok(Lift {
+        outcome,
+        nodes: lifter.nodes,
+        constraints: lifter.constraints,
+        guards: lifter.guards,
+        output: lifter.output,
+    }))
 }
 
 /// The two step loops disagreed on one call.

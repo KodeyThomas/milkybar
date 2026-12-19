@@ -355,6 +355,8 @@ dependencies = [
 name = "milkybar-symvm"
 version = "0.1.0"
 dependencies = [
+ "curve25519-dalek",
+ "k256",
  "milkybar-core",
  "milkybar-lang",
  "milkybar-lower",
