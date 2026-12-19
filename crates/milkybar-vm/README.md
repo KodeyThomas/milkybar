@@ -215,7 +215,7 @@ Each row names what it replaces in today's measurements.
 | 0x13 | `EC_EQ` | P Q C | 1 iff equal as group elements (cross-multiplied) | `epoint_eq`, `point_eq` |
 | 0x14 | `EC_ON_CURVE` | P C | 1 iff canonical, on the curve, `Z != 0` (Edwards) and `XY = ZT` | `on_curve` |
 | 0x15 | `EC_TO_AFFINE` | dst P C | normalised `Z = 1`, `T = XY`; identity as above | the inversions in `pmul`, `padd`, `encode` |
-| 0x20 | `EC_SMUL` | dst k P C | `k * P`, constant time, normalised | `emul`, `pmul` (55% to 94% outermost) |
+| 0x20 | `EC_SMUL` | dst k P C | `k * P` for any 256-bit `k`, constant time, normalised | `emul`, `pmul` (55% to 94% outermost) |
 | 0x21 | `EC_SMUL_VT` | dst k P C | same result, variable time | `emul_vartime` |
 | 0x22 | `EC_MSM` | dst ks Ps n C | `sum k_i * P_i`, constant time, normalised | `s*G - c*X` in verification, batch checks |
 | 0x23 | `EC_MSM_VT` | dst ks Ps n C | same result, variable time | public-scalar verification |
@@ -310,7 +310,9 @@ There are two levels.
    `MemWrite` events for its operand ranges (offsets are public by
    construction). The event has a new tag, so `vm-isa-1` trace digests do
    not change. For constant-time ops `digest` is 0. For `EC_SMUL_VT` and
-   `EC_MSM_VT` it is a 64-bit hash of the scalars; `milkybar lower ct` adds
+   `EC_MSM_VT` it is a 64-bit hash of the scalars (for `EC_SMUL_VT`, the
+   first 8 bytes of SHA-256 over the 32-byte big-endian scalar, read before
+   the event is emitted); `milkybar lower ct` adds
    the event to its control-flow channel and so reports a leak exactly when a
    secret reaches a variable-time op, which keeps WS3's checker sound
    without seeing inside the op.
@@ -351,8 +353,8 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | `EC_EQ` / `EC_ON_CURVE` (Edwards) | 5,778 / 5,778 | `c^3` |
 | `EC_EQ` / `EC_ON_CURVE` (Weierstrass) | 228 / 228 | `c^2` |
 | `EC_TO_AFFINE` (Edwards / Weierstrass) | 8,550 / 3,000 | `c^3` |
-| `EC_SMUL` (Edwards / Weierstrass) | 36,000 / 40,000 | `c^3` |
-| `EC_SMUL_VT` | 27,000 / 30,000 | `c^3` |
+| `EC_SMUL` (Edwards / Weierstrass) | 25,650 / 45,300 | `c^3` |
+| `EC_SMUL_VT` (Edwards / Weierstrass) | 23,850 / 40,900 | `c^3` |
 | `EC_MSM` | `EC_SMUL + 12,000 (n - 1)` (Edwards), `+ 15,500 (n - 1)` (Weierstrass) | `c^3` |
 | `EC_MSM_VT` | `EC_SMUL_VT + 6,000 (n - 1)` / `+ 7,800 (n - 1)` | `c^3` |
 | `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 120 / 150 / 150 | none |
@@ -377,7 +379,25 @@ pinned formulas are homogeneous of degree 4 in the coordinates, so their raw
 outputs are `R^-3` times the true ones and one product by `R^4` per output
 restores them; the curve equation and `EC_EQ` compare homogeneous sides and
 need no conversion, and `EC_NEG` none at all. Converting every coordinate in
-and out cost about 60 ns more per `EC_ADD`. MSM
+and out cost about 60 ns more per `EC_ADD`.
+
+The scalar multiplications measured at M5 (validation included, worst-case
+public scalar): `EC_SMUL` 53.4 µs on Edwards and 94.4 µs on Weierstrass,
+`EC_SMUL_VT` 49.6 and 85.1 µs, against `F_MUL` at 75 ns in the same runs. Each
+price is `V` plus the rest of `ceil(1.5 k t)`, rounded up to 100: 20,000 and
+45,200 for `EC_SMUL`, 18,200 and 40,800 for `EC_SMUL_VT`. Edwards comes in
+below the first estimate and Weierstrass above it. `EC_SMUL` works in
+Montgomery form throughout: 256 doublings and 64 additions from a 16-entry
+table chosen by a masked scan, then one inversion to normalise.
+`EC_SMUL_VT` uses a width-5 NAF over 8 odd multiples, about 43 additions,
+skips zero digits and indexes the table directly. The doublings dominate,
+so it saves only about 8%. A Weierstrass addition inside them costs about 25
+products, not 12: algorithm 1 is complete only on curves of odd order. When
+`P - Q` has order 2 it returns `(0 : 0 : 0)`, so every addition also
+computes the chord sum (`add-1998-cmo-2`) and selects it by mask. An
+exhaustive check over every non-singular curve with `p <= 29` confirmed that
+these are the only failures and that the fallback is right in every one.
+MSM
 pricing is linear, which overcharges Pippenger at large `n` and is safe.
 
 Descriptor validation is metered per call, never amortised. Each group op's
@@ -400,7 +420,7 @@ check before every group op. Per-call validation keeps every op a pure
 function of its operands, and the verifier stays a per-instruction table
 lookup. It costs little: the ops that validate run a few times per role, the
 hot ops (`EC_ADD`, `EC_DBL`, the field ops) do not validate, and validation
-is about 16% of an Edwards `EC_SMUL`. The projections in section 9 replace
+is 22% of an Edwards `EC_SMUL` (5,650 of 25,650). The projections in section 9 replace
 none of `EC_EQ`, `EC_ON_CURVE` or `EC_TO_AFFINE`, so they do not change.
 
 Calibration: `gas = ceil(1.5 * k * t)`, where `k` is the `vm-isa-1` bytecode

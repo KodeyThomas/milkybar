@@ -4,8 +4,8 @@
 //! coordinates: every formula, check and selection runs on all inputs, and only
 //! the descriptor's modulus steers control flow (`README.md`, sections 3 to 5).
 
-use super::field::{Field, Limbs, Mont, eq, select};
-use super::{EC_ADD, EC_DBL, EC_EQ, EC_NEG, EC_ON_CURVE, EC_TO_AFFINE};
+use super::field::{Field, Limbs, Mont, eq, mask, select};
+use super::{EC_ADD, EC_DBL, EC_EQ, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT, EC_TO_AFFINE};
 use crate::u256::U256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -26,12 +26,44 @@ impl Shape {
 
 type Point = [Limbs; 4];
 
+fn pick(mask: u64, a: Point, b: Point) -> Point {
+    std::array::from_fn(|i| select(mask, a[i], b[i]))
+}
+
+/// Width-5 NAF of `k`, least significant digit first: odd digits in
+/// `-15..=15` or zero. Variable time in `k`.
+fn wnaf(k: Limbs) -> [i8; 257] {
+    let mut d = [k[0], k[1], k[2], k[3], 0];
+    let mut out = [0i8; 257];
+    for digit in out.iter_mut() {
+        if d[0] & 1 == 1 {
+            let z = (d[0] & 31) as i8;
+            *digit = if z >= 16 { z - 32 } else { z };
+            // d -= digit: a borrow or a carry, propagated up the limbs.
+            let (mut v, neg) = (u64::from(digit.unsigned_abs()), *digit < 0);
+            for limb in d.iter_mut() {
+                let (r, over) = if neg {
+                    limb.overflowing_add(v)
+                } else {
+                    limb.overflowing_sub(v)
+                };
+                (*limb, v) = (r, u64::from(over));
+            }
+        }
+        for i in 0..5 {
+            d[i] = (d[i] >> 1) | d.get(i + 1).map_or(0, |n| n << 63);
+        }
+    }
+    out
+}
+
 /// The descriptor's constants and arithmetic in Montgomery form.
 struct Curve<'a> {
     m: Mont<'a>,
     shape: Shape,
     a: Limbs,
     b: Limbs,
+    one: Limbs,
 }
 
 impl Curve<'_> {
@@ -162,6 +194,94 @@ impl Curve<'_> {
         }
     }
 
+    /// The identity in Montgomery form.
+    fn identity(&self) -> Point {
+        let (zero, one) = ([0; 4], self.one);
+        match self.shape {
+            Shape::Weierstrass => [zero, one, zero, zero],
+            Shape::Edwards => [zero, one, one, zero],
+        }
+    }
+
+    fn neg(&self, p: Point) -> Point {
+        let f = self.f();
+        match self.shape {
+            Shape::Weierstrass => [p[0], f.neg(p[1]), p[2], p[3]],
+            Shape::Edwards => [f.neg(p[0]), p[1], p[2], f.neg(p[3])],
+        }
+    }
+
+    /// `p + q` for every pair of points on a valid curve. The Edwards formula
+    /// is complete. Weierstrass algorithm 1 fails only when `p - q` has order
+    /// 2 (an even-order curve), and then gives `(0 : 0 : 0)`; the chord sum
+    /// (`add-1998-cmo-2`) replaces it, with an identity operand selected by
+    /// mask. There `p != q`, so for `p = -q` the chord gives `(0 : -u^3 Z1 Z2 : 0)`,
+    /// the identity.
+    fn sum(&self, p: Point, q: Point) -> Point {
+        let r = self.add_points(p, q);
+        if self.shape == Shape::Edwards {
+            return r;
+        }
+        let (m, z) = (|x, y| self.mul(x, y), |x| self.zero_mask(x));
+        let (d, s) = (|x, y| self.sub(x, y), |x, y| self.add(x, y));
+        let [x1, y1, z1, _] = p;
+        let [x2, y2, z2, _] = q;
+        let (y1z2, x1z2, zz) = (m(y1, z2), m(x1, z2), m(z1, z2));
+        let (u, v) = (d(m(y2, z1), y1z2), d(m(x2, z1), x1z2));
+        let vv = m(v, v);
+        let (vvv, r2) = (m(v, vv), m(vv, x1z2));
+        let a = d(d(m(m(u, u), zz), vvv), s(r2, r2));
+        let chord = [m(v, a), d(m(u, d(r2, a)), m(vvv, y1z2)), m(vvv, zz), [0; 4]];
+        let fallback = pick(z(z1), q, pick(z(z2), p, chord));
+        pick(z(r[0]) & z(r[1]) & z(r[2]), fallback, r)
+    }
+
+    /// `k p` in constant time: a 4-bit fixed window over all 256 bits of `k`,
+    /// each multiple chosen by a masked scan of all 16.
+    fn smul(&self, k: Limbs, p: Point) -> Point {
+        let mut table = [self.identity(); 16];
+        for i in 1..16 {
+            table[i] = self.sum(table[i - 1], p);
+        }
+        let mut acc = self.identity();
+        for w in (0..64).rev() {
+            for _ in 0..4 {
+                acc = self.dbl_point(acc);
+            }
+            let digit = (k[w / 16] >> (4 * (w % 16))) & 15;
+            // `i ^ digit` is below 16, so `- 1` borrows into bit 63 iff it is 0.
+            let t = (0..16).fold([[0; 4]; 4], |t, i| {
+                pick(
+                    mask((i ^ digit).wrapping_sub(1) >> 63),
+                    table[i as usize],
+                    t,
+                )
+            });
+            acc = self.sum(acc, t);
+        }
+        acc
+    }
+
+    /// `k p` in variable time, for public `k`: width-5 NAF over the odd
+    /// multiples `p, 3p, ..., 15p`, skipping zero digits.
+    fn smul_vt(&self, k: Limbs, p: Point) -> Point {
+        let p2 = self.dbl_point(p);
+        let mut odd = [p; 8];
+        for i in 1..8 {
+            odd[i] = self.sum(odd[i - 1], p2);
+        }
+        let mut acc: Option<Point> = None;
+        for &digit in wnaf(k).iter().rev() {
+            acc = acc.map(|a| self.dbl_point(a));
+            if digit != 0 {
+                let e = odd[usize::from(digit.unsigned_abs() / 2)];
+                let e = if digit < 0 { self.neg(e) } else { e };
+                acc = Some(acc.map_or(e, |a| self.sum(a, e)));
+            }
+        }
+        acc.unwrap_or_else(|| self.identity())
+    }
+
     /// All ones when the descriptor describes a curve the group ops accept:
     /// Weierstrass `4a^3 + 27b^2 != 0`; Edwards `a != 0`, `d != 0`, `a != d`,
     /// `a` a square and `d` a non-square (Euler's criterion).
@@ -226,7 +346,7 @@ impl Curve<'_> {
     /// mask is all ones unless `Z` is a non-zero non-unit (only for composite `p`).
     fn to_affine(&self, p: Point) -> (Point, u64) {
         let [x, y, z, _] = p;
-        let one = self.m.to([1, 0, 0, 0]);
+        let one = self.one;
         let (zi, unit) = self.m.inv(z);
         let (ax, ay) = (self.mul(x, zi), self.mul(y, zi));
         match self.shape {
@@ -255,6 +375,11 @@ impl Curve<'_> {
 /// one multiplication by `R^4` restores.
 pub fn run(op: u8, shape: Shape, words: &[U256]) -> ([U256; 4], bool) {
     let (coords, desc) = words.split_at(words.len() - 3);
+    // A scalar comes first and may be any 256-bit value.
+    let (scalar, coords) = match op {
+        EC_SMUL | EC_SMUL_VT => (coords[0].0, &coords[1..]),
+        _ => ([0; 4], coords),
+    };
     let Some(f) = Field::new(desc[0]) else {
         return ([U256::ZERO; 4], false);
     };
@@ -283,6 +408,7 @@ pub fn run(op: u8, shape: Shape, words: &[U256]) -> ([U256; 4], bool) {
     let c = Curve {
         a: mont.to(desc[1].0),
         b: mont.to(desc[2].0),
+        one: mont.to([1, 0, 0, 0]),
         m: mont,
         shape,
     };
@@ -316,6 +442,18 @@ pub fn run(op: u8, shape: Shape, words: &[U256]) -> ([U256; 4], bool) {
                 r.map(|x| c.m.from(x)),
                 ok & c.valid() & c.on_curve(p) & unit,
             )
+        }
+        EC_SMUL | EC_SMUL_VT => {
+            // Into Montgomery form, multiply, then normalise as EC_TO_AFFINE.
+            let pm = p.map(|x| c.m.to(x));
+            let ok = ok & c.valid() & c.on_curve(pm);
+            let q = if op == EC_SMUL {
+                c.smul(scalar, pm)
+            } else {
+                c.smul_vt(scalar, pm)
+            };
+            let (r, unit) = c.to_affine(q);
+            done(r.map(|x| c.m.from(x)), ok & unit)
         }
         _ => unreachable!("unassigned curve op {op:#04x}"),
     }

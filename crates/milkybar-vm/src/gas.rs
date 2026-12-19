@@ -60,6 +60,15 @@ pub const G_EC_NEG: u64 = 16;
 pub const G_EC_EQ: u64 = 128;
 pub const G_EC_ON_CURVE: u64 = 128;
 pub const G_EC_TO_AFFINE: u64 = 2_900;
+/// `EC_SMUL` and `EC_SMUL_VT` at 256 bits, before the validation `V` their
+/// price adds (`README.md`, section 6). Measured at M5 with `V` included:
+/// `EC_SMUL` 53.4 µs (Edwards) and 94.4 µs (Weierstrass), `EC_SMUL_VT` on its
+/// worst-case scalar 49.6 and 85.1 µs; each price is the rest of
+/// `ceil(1.5 * 0.32 gas/ns * t)` rounded up to a multiple of 100.
+pub const G_EC_SMUL_SW: u64 = 45_200;
+pub const G_EC_SMUL_TE: u64 = 20_000;
+pub const G_EC_SMUL_VT_SW: u64 = 40_800;
+pub const G_EC_SMUL_VT_TE: u64 = 18_200;
 /// `V`, the worst-case descriptor validation every group op pays on every
 /// call: the Weierstrass discriminant, or the Edwards checks with two
 /// Euler-criterion exponentiations (`README.md`, section 6).

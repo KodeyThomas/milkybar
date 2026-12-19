@@ -651,12 +651,26 @@ fn prices_include_the_shape_validation() {
     assert_eq!(price(EC_ON_CURVE, SW_256), 228);
     assert_eq!(price(EC_TO_AFFINE, TE_256), 8_550);
     assert_eq!(price(EC_TO_AFFINE, SW_256), 3_000);
+    assert_eq!(price(EC_SMUL, TE_256), 25_650);
+    assert_eq!(price(EC_SMUL, SW_256), 45_300);
+    assert_eq!(price(EC_SMUL_VT, TE_256), 23_850);
+    assert_eq!(price(EC_SMUL_VT, SW_256), 40_900);
     assert_eq!(G_EC_EQ + G_EC_V_TE, 5_778);
 }
 
 #[test]
 fn the_verifier_knows_each_curve_op_and_mode() {
-    for op in [EC_ADD, EC_DBL, EC_NEG, EC_EQ, EC_ON_CURVE, EC_TO_AFFINE] {
+    let ops = [
+        EC_ADD,
+        EC_DBL,
+        EC_NEG,
+        EC_EQ,
+        EC_ON_CURVE,
+        EC_TO_AFFINE,
+        EC_SMUL,
+        EC_SMUL_VT,
+    ];
+    for op in ops {
         for mode in [SW_256, TE_256] {
             let layout = operands(op, mode).unwrap();
             let k = layout.pops() as u64;
@@ -809,6 +823,304 @@ fn formula_ops_return_the_exact_projective_coordinates() {
                 pinned(&c, EC_DBL, &q, &q),
                 "{name}: EC_DBL"
             );
+        }
+    }
+}
+
+/// `k P` by double-and-add on the affine law, over all 256 bits of `k`.
+fn mul_ref(c: &Curve, k: U256, p: Aff) -> Aff {
+    (0..256).rev().fold(c.identity(), |acc, i| {
+        let acc = c.add(acc, acc);
+        if (k.0[i / 64] >> (i % 64)) & 1 == 1 {
+            c.add(acc, p)
+        } else {
+            acc
+        }
+    })
+}
+
+/// The group order `n` of the named curves with a known one.
+fn order(name: &str) -> Option<U256> {
+    match name {
+        "secp256k1" => Some(hex(
+            "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+        )),
+        "P-256" => Some(hex(
+            "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+        )),
+        // Ed25519's prime subgroup order; the curve's is 8 times it.
+        "Ed25519" => Some(hex(
+            "1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed",
+        )),
+        _ => None,
+    }
+}
+
+/// Scalars every multiplication test runs: the small ones, multiples of the
+/// Edwards cofactor 8, `n - 1`, `n`, `n + 1` where `n` is known, all ones, and
+/// random 256-bit values (not reduced).
+fn scalars(name: &str, rng: &mut Rng) -> Vec<U256> {
+    let mut ks = vec![
+        U256::ZERO,
+        n(1),
+        n(2),
+        n(3),
+        n(8),
+        n(15),
+        n(16),
+        n(17),
+        n(64),
+    ];
+    ks.push(U256([u64::MAX; 4]));
+    if let Some(o) = order(name) {
+        let one = U256::ONE;
+        ks.extend([
+            o.wrapping_sub(one),
+            o,
+            o.wrapping_add(one),
+            o.wrapping_add(o),
+        ]);
+        ks.push(
+            o.wrapping_add(o)
+                .wrapping_add(o)
+                .wrapping_add(o)
+                .wrapping_add(o),
+        );
+    }
+    ks.extend((0..3).map(|_| rng.word()));
+    ks
+}
+
+/// `EC_SMUL` and `EC_SMUL_VT` of `k` and `p` (coordinates), checked to agree.
+fn smul(c: &Curve, k: U256, p: &[U256]) -> (Vec<U256>, bool) {
+    let ct = c.run(EC_SMUL, &[&[k], p]);
+    assert_eq!(
+        c.run(EC_SMUL_VT, &[&[k], p]),
+        ct,
+        "EC_SMUL_VT against EC_SMUL"
+    );
+    ct
+}
+
+#[test]
+fn scalar_multiplication_follows_the_group_law() {
+    let mut rng = Rng(7);
+    for (name, c) in curves(&mut rng) {
+        let p = c.point(&mut rng);
+        for k in scalars(name, &mut rng) {
+            let want = c.normal(mul_ref(&c, k, p));
+            assert_eq!(
+                smul(&c, k, &c.proj(p, &mut rng)),
+                (want, true),
+                "{name}: k = {k:?}"
+            );
+        }
+        let id = c.proj(c.identity(), &mut rng);
+        assert_eq!(smul(&c, rng.word(), &id), (c.normal(c.identity()), true));
+        if let Some(order) = order(name) {
+            // n P is the identity for P in the prime-order subgroup: P = 8 Q on Ed25519.
+            let q = if c.shape == Shape::Edwards {
+                mul_ref(&c, n(8), p)
+            } else {
+                p
+            };
+            let r = smul(&c, order, &c.proj(q, &mut rng));
+            assert_eq!(r, (c.normal(c.identity()), true), "{name}: n P");
+        }
+    }
+}
+
+/// Small curves with every point: Weierstrass curves with a point of order 2,
+/// where the pinned addition fails when `P - Q` has order 2, and an Edwards
+/// curve, against the affine law for every point and many scalars.
+#[test]
+fn scalar_multiplication_on_small_curves_with_two_torsion() {
+    let mut rng = Rng(8);
+    let mut curves = Vec::new();
+    for p in [13u64, 17, 19, 23] {
+        let found = (0..p)
+            .flat_map(|a| (0..p).map(move |b| (a, b)))
+            .filter(|&(a, b)| {
+                (4 * a * a * a + 27 * b * b) % p != 0
+                    && (0..p).any(|x| (x * x * x + a * x + b) % p == 0)
+            });
+        let f = Fp {
+            p: n(p),
+            z: U256::ZERO,
+        };
+        curves.extend(found.take(3).map(|(a, b)| Curve {
+            shape: Shape::Weierstrass,
+            f,
+            a: n(a),
+            b: n(b),
+        }));
+    }
+    curves.push(Curve {
+        shape: Shape::Edwards,
+        f: Fp {
+            p: n(13),
+            z: U256::ZERO,
+        },
+        a: n(1),
+        b: n(2),
+    });
+    let mut checked = 0;
+    for c in curves {
+        let p = c.f.p.0[0];
+        let on = |x: u64, y: u64| match c.shape {
+            Shape::Weierstrass => {
+                (y * y + p * p * p) % p == (x * x * x + c.a.0[0] * x + c.b.0[0]) % p
+            }
+            Shape::Edwards => (x * x + y * y) % p == (1 + c.b.0[0] * x * x % p * y * y) % p,
+        };
+        let mut points: Vec<Aff> = (0..p)
+            .flat_map(|x| (0..p).map(move |y| (x, y)))
+            .filter(|&(x, y)| on(x, y))
+            .map(|(x, y)| Some((n(x), n(y))))
+            .collect();
+        if c.shape == Shape::Weierstrass {
+            points.push(None);
+        }
+        let ks: Vec<U256> = (0..2 * points.len() as u64 + 2)
+            .map(n)
+            .chain([U256([u64::MAX; 4]), rng.word()])
+            .collect();
+        for &pt in &points {
+            for &k in &ks {
+                let want = c.normal(mul_ref(&c, k, pt));
+                let got = smul(&c, k, &c.proj(pt, &mut rng));
+                assert_eq!(
+                    got,
+                    (want, true),
+                    "p = {p}, a = {:?}, b = {:?}, {pt:?}, k = {k:?}",
+                    c.a,
+                    c.b
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 5_000, "{checked}");
+}
+
+#[test]
+fn scalar_multiplication_validates_its_inputs() {
+    let mut rng = Rng(9);
+    for (name, c) in curves(&mut rng) {
+        let p = c.proj(c.point(&mut rng), &mut rng);
+        let k = rng.word();
+        let zeros = vec![U256::ZERO; c.shape.coords()];
+        let fails =
+            |c: &Curve, p: &[U256]| assert_eq!(smul(c, k, p), (zeros.clone(), false), "{name}");
+        fails(&c, &off_curve(&c, &p));
+        let mut big = p.clone();
+        big[1] = big[1].wrapping_add(c.f.p);
+        fails(&c, &big);
+        fails(&Curve { a: c.f.p, ..c }, &p);
+        let invalid = match c.shape {
+            Shape::Weierstrass => Curve {
+                a: U256::ZERO,
+                b: U256::ZERO,
+                ..c
+            },
+            // d = a is never a valid Edwards descriptor.
+            Shape::Edwards => Curve { b: c.a, ..c },
+        };
+        fails(&invalid, &p);
+        fails(
+            &Curve {
+                f: Fp {
+                    p: n(1 << 20),
+                    ..c.f
+                },
+                ..c
+            },
+            &p,
+        );
+    }
+}
+
+#[test]
+fn scalar_multiplication_through_the_vm_and_its_digest() {
+    let mut rng = Rng(10);
+    for (name, c) in curves(&mut rng) {
+        let p = c.proj(c.point(&mut rng), &mut rng);
+        let mut digests = Vec::new();
+        for op in [EC_SMUL, EC_SMUL_VT] {
+            let layout = operands(op, c.mode()).unwrap();
+            assert_eq!(layout.inputs, [1, c.shape.coords(), 3]);
+            for k in [n(5), rng.word()] {
+                let args: Vec<U256> = [k]
+                    .into_iter()
+                    .chain(p.iter().copied())
+                    .chain(c.desc())
+                    .collect();
+                let (want, ok) = c.run(op, &[&[k], &p]);
+                let mut rec = TraceRecorder::new(usize::MAX);
+                let out = program(op, c.mode(), false)
+                    .execute_observed(0, &args, &profile(), &mut rec)
+                    .unwrap();
+                let Outcome::Success { output, .. } = out else {
+                    panic!("{out}")
+                };
+                let words: Vec<U256> = output.chunks(32).map(U256::from_be_slice).collect();
+                assert_eq!(
+                    (words[..layout.output].to_vec(), words[layout.output]),
+                    (want, n(ok.into()))
+                );
+                let digest = rec
+                    .events
+                    .iter()
+                    .find_map(|e| match *e {
+                        Event::Precompile { digest, gas, .. } => {
+                            assert_eq!(gas, precompile::info(op, c.mode()).unwrap().gas);
+                            Some(digest)
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                assert_eq!(digest, precompile::digest(op, &args), "{name}");
+                digests.push((op, digest));
+            }
+        }
+        // Zero for the constant-time op; the scalar's for the variable-time one.
+        assert!(digests[..2].iter().all(|&(_, d)| d == 0), "{name}");
+        assert!(digests[2].1 != 0 && digests[2].1 != digests[3].1, "{name}");
+    }
+}
+
+#[test]
+fn secret_scalars_and_points_do_not_change_ec_smul_gas_or_events() {
+    let mut rng = Rng(11);
+    for (name, c) in curves(&mut rng) {
+        let art = program(EC_SMUL, c.mode(), false);
+        // A point of order 2 on Ed25519, (0, -1).
+        let small = vec![U256::ZERO, c.f.neg(U256::ONE), U256::ONE, U256::ZERO];
+        let mut first = None;
+        for (i, k) in scalars(name, &mut rng).into_iter().enumerate() {
+            for j in 0..5 {
+                let pt = match j {
+                    0 => c.proj(c.point(&mut rng), &mut rng),
+                    1 => c.proj(c.identity(), &mut rng),
+                    2 if c.shape == Shape::Edwards => small.clone(),
+                    3 => (0..c.shape.coords()).map(|_| c.f.rand(&mut rng)).collect(),
+                    _ => (0..c.shape.coords()).map(|_| rng.word()).collect(),
+                };
+                let args: Vec<U256> = [k].into_iter().chain(pt).chain(c.desc()).collect();
+                let mut digest = TraceDigest::new();
+                let out = art
+                    .execute_observed(0, &args, &profile(), &mut digest)
+                    .unwrap();
+                let Outcome::Success { gas_used, .. } = out else {
+                    panic!("{out}")
+                };
+                let seen = (gas_used, digest.finish());
+                assert_eq!(
+                    *first.get_or_insert(seen),
+                    seen,
+                    "{name}: scalar {i}, point {j}"
+                );
+            }
         }
     }
 }
