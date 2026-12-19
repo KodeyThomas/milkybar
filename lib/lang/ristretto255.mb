@@ -40,7 +40,7 @@ fn rist_is_neg(x: u256) -> bool {
 }
 
 fn rist_abs(x: u256) -> u256 {
-    return ct_select(0u256 - (x & 1u256), fe_sub(0u256, x), x);
+    return ct_select(0u256 -% (x & 1u256), fe_sub(0u256, x), x);
 }
 
 // SQRT_RATIO_M1(u, v) with a fixed exponent: `r` is the nonnegative sqrt(u/v), or sqrt(SQRT_M1 * u/v).
@@ -95,11 +95,11 @@ fn rist_encode(p: EPoint) -> [u8; 32] {
     let den1 = fe_mul(inv, u1);
     let den2 = fe_mul(inv, u2);
     let z_inv = fe_mul(fe_mul(den1, den2), p.t);
-    let rotate = 0u256 - (fe_mul(p.t, z_inv) & 1u256);
+    let rotate = 0u256 -% (fe_mul(p.t, z_inv) & 1u256);
     let x = ct_select(rotate, fe_mul(p.y, SQRTM1), p.x);
     let y = ct_select(rotate, fe_mul(p.x, SQRTM1), p.y);
     let den_inv = ct_select(rotate, fe_mul(den1, RIST_INVSQRT_A_MINUS_D), den2);
-    let y_signed = ct_select(0u256 - (fe_mul(x, z_inv) & 1u256), fe_sub(0u256, y), y);
+    let y_signed = ct_select(0u256 -% (fe_mul(x, z_inv) & 1u256), fe_sub(0u256, y), y);
     return to_le32(rist_abs(fe_mul(den_inv, fe_sub(p.z, y_signed))));
 }
 

@@ -50,7 +50,7 @@ fn prim_sha256_block(h: [u32; 8], w: [u32; 16]) -> [u32; 8] {
         let y = ww[i - 2u64];
         let s0 = sha256_rotr(x, 7u64) ^ sha256_rotr(x, 18u64) ^ (x >> 3u64);
         let s1 = sha256_rotr(y, 17u64) ^ sha256_rotr(y, 19u64) ^ (y >> 10u64);
-        ww[i] = ww[i - 16u64] + s0 + ww[i - 7u64] + s1;
+        ww[i] = ww[i - 16u64] +% s0 +% ww[i - 7u64] +% s1;
     }
     let mut a = h[0];
     let mut b = h[1];
@@ -63,22 +63,22 @@ fn prim_sha256_block(h: [u32; 8], w: [u32; 16]) -> [u32; 8] {
     for i in 0..64u64 {
         let big1 = sha256_rotr(e, 6u64) ^ sha256_rotr(e, 11u64) ^ sha256_rotr(e, 25u64);
         let ch = (e & f) ^ ((~e) & g);
-        let t1 = hh + big1 + ch + SHA256_K[i] + ww[i];
+        let t1 = hh +% big1 +% ch +% SHA256_K[i] +% ww[i];
         let big0 = sha256_rotr(a, 2u64) ^ sha256_rotr(a, 13u64) ^ sha256_rotr(a, 22u64);
         let maj = (a & b) ^ (a & c) ^ (b & c);
-        let t2 = big0 + maj;
+        let t2 = big0 +% maj;
         hh = g;
         g = f;
         f = e;
-        e = d + t1;
+        e = d +% t1;
         d = c;
         c = b;
         b = a;
-        a = t1 + t2;
+        a = t1 +% t2;
     }
     return [
-        h[0] + a, h[1] + b, h[2] + c, h[3] + d,
-        h[4] + e, h[5] + f, h[6] + g, h[7] + hh,
+        h[0] +% a, h[1] +% b, h[2] +% c, h[3] +% d,
+        h[4] +% e, h[5] +% f, h[6] +% g, h[7] +% hh,
     ];
 }
 
