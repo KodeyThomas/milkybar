@@ -4,12 +4,14 @@
 //! rejections and sticky bounds traps. Compiled gas and memory are
 //! deliberately not compared.
 
+mod common;
+
+use common::compile_ok;
 use milkybar_lang::ir::Program;
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_lang::value::Value;
 use milkybar_lang::{
     CallFailure, InterpOptions, Outcome as LangOutcome, TrapKind as LangTrapKind, call_function,
-    compile,
 };
 use milkybar_lower::{Lowered, TRAP_INDEX_OUT_OF_BOUNDS, lower_program};
 use milkybar_vm::u256::U256 as VmU256;
@@ -17,19 +19,6 @@ use milkybar_vm::{Outcome as VmOutcome, OutcomeClass, Profile, TrapKind as VmTra
 
 fn profile() -> Profile {
     Profile::researcher(10_000_000)
-}
-
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("compile failed:\n{}", rendered.join("\n"));
-        }
-    }
 }
 
 fn lower_ok(program: &Program, entry: &str) -> Lowered {

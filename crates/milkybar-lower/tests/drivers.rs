@@ -1,7 +1,9 @@
 //! Test-block drivers and the interpreter differential.
 
-use milkybar_lang::ir::Program;
-use milkybar_lang::{InterpOptions, compile};
+mod common;
+
+use common::compile_ok;
+use milkybar_lang::InterpOptions;
 use milkybar_lower::{
     CompiledTestOutcome, DifferentialVerdict, InterpTestOutcome, TEST_DRIVER_PREFIX,
     TRAP_DIVISION_BY_ZERO, TRAP_INDEX_OUT_OF_BOUNDS, lower_test_drivers, run_tests_differential,
@@ -10,19 +12,6 @@ use milkybar_vm::Profile;
 
 fn profile() -> Profile {
     Profile::default_profile()
-}
-
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("compile failed:\n{}", rendered.join("\n"));
-        }
-    }
 }
 
 #[test]
