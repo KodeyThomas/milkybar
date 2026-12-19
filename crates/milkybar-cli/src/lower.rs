@@ -15,7 +15,7 @@ use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 pub fn usage() -> &'static str {
-    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --secret-arg NAME... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom); --isa 1|2 (any profile: vm-isa-N and gas schedule N, default 2)"
+    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--secret-arg NAME]... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom); --isa 1|2 (any profile: vm-isa-N and gas schedule N, default 2)"
 }
 
 pub(crate) struct Parsed {
@@ -203,8 +203,8 @@ fn validate_action(parsed: &Parsed) {
     }
     match parsed.action.as_str() {
         "ct" => {
-            if parsed.entry.is_none() || parsed.secret_args.is_empty() {
-                fail_usage("`lower ct` needs --entry NAME and at least one --secret-arg NAME");
+            if parsed.entry.is_none() {
+                fail_usage("`lower ct` needs --entry NAME");
             }
             if parsed.out.is_some()
                 || parsed.fuel.is_some()
@@ -543,7 +543,7 @@ pub fn lower_main(args: &[String]) {
         "ct" => {
             let entry = parsed.entry.as_deref().expect("validated entry");
             let lowered = run_lower(&program, &source, entry, &parsed, &profile);
-            crate::ct::lower_ct(&parsed, &source, &lowered, &profile);
+            crate::ct::lower_ct(&parsed, &program, &source, &lowered, &profile);
         }
         _ => unreachable!(),
     }
