@@ -24,9 +24,10 @@ fn mbg_scalar_from32(b: [u8; 32]) -> u256 {
     return from_le32(b);
 }
 
-// (lo + hi * 2^256) mod L: the runtime's wide reduction of 64 bytes to a scalar.
+// (lo + hi * 2^256) mod L: the runtime's wide reduction of 64 bytes to a scalar. The bytes
+// may be secret, so the reductions are `ct_reduce`, not `%`.
 fn mb_scalar_wide(lo: u256, hi: u256) -> u256 {
-    return addmod(lo % L, mulmod(hi % L, MB_R256, L), L);
+    return addmod(ct_reduce(lo, L, 3u64), smul(ct_reduce(hi, L, 3u64), MB_R256).v, L);
 }
 
 fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {

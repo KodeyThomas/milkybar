@@ -58,6 +58,23 @@ pub fn const_int(consts: &[ConstDef], e: &Expr) -> Option<U256> {
     }
 }
 
+/// The WS16 §2.3 bit-length bound of an integer `Binary` or `Cast`, set by [`crate::bounds`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bound {
+    /// An upper bound on the bit length of the result, at most the type width.
+    pub bits: u32,
+    /// The exact result provably fits the type, so an overflow check here can never fire.
+    pub fits: bool,
+}
+
+impl Bound {
+    /// No information: the bound of a non-integer operation, and the checker's placeholder.
+    pub const UNKNOWN: Bound = Bound {
+        bits: 256,
+        fits: false,
+    };
+}
+
 #[derive(Debug, Clone)]
 pub struct FuncDef {
     pub name: String,
@@ -203,6 +220,7 @@ pub enum Expr {
         lhs: Box<Expr>,
         rhs: Box<Expr>,
         ty: Type,
+        bound: Bound,
         span: Span,
     },
     Call {
@@ -231,6 +249,7 @@ pub enum Expr {
     Cast {
         value: Box<Expr>,
         ty: Type,
+        bound: Bound,
         span: Span,
     },
     StructLit {

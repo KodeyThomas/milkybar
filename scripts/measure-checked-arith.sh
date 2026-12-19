@@ -26,10 +26,10 @@ trap cleanup EXIT
 git -C "$root" worktree add --quiet --detach "$tree" HEAD
 git -C "$tree" apply <<'PATCH'
 diff --git a/crates/milkybar-cli/src/lower.rs b/crates/milkybar-cli/src/lower.rs
-index 62bbf0da..c98d16da 100644
+index 90159d71..b7f7d185 100644
 --- a/crates/milkybar-cli/src/lower.rs
 +++ b/crates/milkybar-cli/src/lower.rs
-@@ -504,11 +504,15 @@ pub fn lower_main(args: &[String]) {
+@@ -509,11 +509,15 @@ pub fn lower_main(args: &[String]) {
  
      let source = crate::read_source(&parsed.path);
      let program = compile_source(&parsed.path, &source);
@@ -314,10 +314,10 @@ index 00000000..f3baca85
 +        && ENV.with(|env| bits(p, &env.borrow(), value) <= to)
 +}
 diff --git a/crates/milkybar-lang/src/interpret.rs b/crates/milkybar-lang/src/interpret.rs
-index 4a8f0049..cb25e2e0 100644
+index c560e264..da9c44d4 100644
 --- a/crates/milkybar-lang/src/interpret.rs
 +++ b/crates/milkybar-lang/src/interpret.rs
-@@ -611,6 +611,11 @@ impl<'p> Machine<'p> {
+@@ -616,6 +616,11 @@ impl<'p> Machine<'p> {
                  if matches!(op, BinOp::Div | BinOp::Rem) && r == Value::Int(U256::ZERO) {
                      return Err(Control::Trap(TrapKind::DivisionByZero, e.span()));
                  }
@@ -329,7 +329,7 @@ index 4a8f0049..cb25e2e0 100644
                  self.eval_binary(*op, l, r, ty)
              }
              ir::Expr::Call {
-@@ -668,6 +673,9 @@ impl<'p> Machine<'p> {
+@@ -673,6 +678,9 @@ impl<'p> Machine<'p> {
                      return Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span()));
                  };
                  let bits = ty.int_bits().unwrap_or(256);
@@ -340,38 +340,38 @@ index 4a8f0049..cb25e2e0 100644
              }
              ir::Expr::StructLit { fields, span, .. } => {
 diff --git a/crates/milkybar-lang/src/lib.rs b/crates/milkybar-lang/src/lib.rs
-index 812dca93..3e796d8d 100644
+index a6081d97..84736f7e 100644
 --- a/crates/milkybar-lang/src/lib.rs
 +++ b/crates/milkybar-lang/src/lib.rs
-@@ -2,6 +2,7 @@
- //! reference interpreter.
+@@ -3,6 +3,7 @@
  
  pub mod ast;
+ pub mod audit;
 +pub mod census;
  pub mod check;
+ pub mod codes;
  pub mod interpret;
- pub mod ir;
 diff --git a/crates/milkybar-lower/src/emit.rs b/crates/milkybar-lower/src/emit.rs
-index 57c6f380..1c37818e 100644
+index c2f86a83..21cf79cf 100644
 --- a/crates/milkybar-lower/src/emit.rs
 +++ b/crates/milkybar-lower/src/emit.rs
-@@ -593,6 +593,7 @@ fn lower_function(
-     );
+@@ -599,6 +599,7 @@ fn lower_function(
      emitter.ret = sig.ret;
      emitter.isa = ctx.isa;
+     emitter.prims = ctx.prims;
 +    milkybar_lang::census::set_function(ctx.program, func);
      emitter.function_prologue(&sig.params, func.span)?;
      emitter.record(func.span);
      let flow = emitter.lower_block(&func.body)?;
-@@ -634,6 +635,7 @@ fn lower_entry_function(
-     );
+@@ -641,6 +642,7 @@ fn lower_entry_function(
      emitter.ret = RetConv::entry_ret(&plan.result);
      emitter.isa = ctx.isa;
+     emitter.prims = ctx.prims;
 +    milkybar_lang::census::set_function(ctx.program, func);
      emitter.entry_prologue(&plan.params, func.span)?;
      emitter.record(func.span);
      let flow = emitter.lower_block(&func.body)?;
-@@ -1367,6 +1369,34 @@ impl<'a> FuncEmitter<'a> {
+@@ -1378,6 +1380,34 @@ impl<'a> FuncEmitter<'a> {
                          kind: LowerErrorKind::Internal("non-integer cast target in the IR"),
                      });
                  }
@@ -406,7 +406,7 @@ index 57c6f380..1c37818e 100644
                  self.mask(ty);
                  Ok(())
              }
-@@ -1613,6 +1643,30 @@ impl<'a> FuncEmitter<'a> {
+@@ -1624,6 +1654,30 @@ impl<'a> FuncEmitter<'a> {
                  {
                      self.trap_if_zero(span);
                  }
@@ -435,9 +435,9 @@ index 57c6f380..1c37818e 100644
 +                    return Ok(());
 +                }
                  match op {
-                     BinOp::Add => self.op(opcode::ADD),
-                     BinOp::Sub => {
-@@ -2460,6 +2514,72 @@ impl<'a> FuncEmitter<'a> {
+                     BinOp::Add | BinOp::WrapAdd => self.op(opcode::ADD),
+                     BinOp::Sub | BinOp::WrapSub => {
+@@ -2471,6 +2525,72 @@ impl<'a> FuncEmitter<'a> {
          self.label(&ok);
      }
  

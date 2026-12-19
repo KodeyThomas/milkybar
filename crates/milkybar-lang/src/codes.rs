@@ -1,7 +1,8 @@
 //! Diagnostic codes. They live here until WS19's error-code registry in
 //! `milkybar-core` takes them over. `L0400`–`L0419` is the secrecy block of the
-//! WS14 design (README, "Secrets (WS14 design)", §7), and `L0420`–`L0439` the
-//! block of the WS16 design (README, "Arithmetic (WS16 design)", §7).
+//! WS14 design (README, "Secrets (WS14 design)", §7), `L0420`–`L0439` the block of the WS16
+//! design (README, "Arithmetic (WS16 design)", §7), and `L0440`–`L0459` the modules block of the
+//! WS17 design ("Modules (WS17 design)", §8).
 
 /// A secret `if` condition, loop bound or left operand of `&&`/`||`.
 pub const SECRET_BRANCH: &str = "L0401";
@@ -40,3 +41,5 @@ pub const FIELD_LITERAL: &str = "L0425";
 pub const FIELD_DECL: &str = "L0426";
 /// A secret divisor of a field `/`, or a secret argument of `inv`: the zero test is a branch.
 pub const SECRET_FIELD_ZERO: &str = "L0427";
+/// An import that does not resolve. Until WS17 M3 adds the loader, every import is one.
+pub const IMPORT_NOT_FOUND: &str = "L0440";

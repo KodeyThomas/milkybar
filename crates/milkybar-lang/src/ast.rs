@@ -1,4 +1,7 @@
 //! Untyped abstract syntax tree produced by the parser.
+//!
+//! A name in an expression or a type is an identifier or a path `a::b::c`, held as one string with
+//! its segments joined by `::`. An identifier never contains `:`, so the two cannot be confused.
 
 use crate::span::Span;
 use crate::types::{Bits, Label};
@@ -21,6 +24,8 @@ pub enum Type {
 
 #[derive(Debug, Clone)]
 pub struct StructDef {
+    /// Marked `pub`. Visibility is checked from WS17 M3; until then it changes nothing.
+    pub public: bool,
     pub name: String,
     pub fields: Vec<(String, Type, Span)>,
     pub span: Span,
@@ -47,6 +52,8 @@ pub struct CertFactor {
 
 #[derive(Debug, Clone)]
 pub struct ConstDef {
+    /// Marked `pub`. Visibility is checked from WS17 M3; until then it changes nothing.
+    pub public: bool,
     pub name: String,
     pub ty: Type,
     pub value: Expr,
@@ -62,6 +69,8 @@ pub struct Param {
 
 #[derive(Debug, Clone)]
 pub struct FuncDef {
+    /// Marked `pub`. Visibility is checked from WS17 M3; until then it changes nothing.
+    pub public: bool,
     pub name: String,
     pub params: Vec<Param>,
     pub ret: Type,
@@ -76,9 +85,18 @@ pub struct TestDef {
     pub span: Span,
 }
 
+/// `import "PATH" as ALIAS;`
+#[derive(Debug, Clone)]
+pub struct Import {
+    pub path: String,
+    pub alias: String,
+    pub span: Span,
+}
+
 #[derive(Debug, Clone)]
 pub struct Program {
     pub fields: Vec<FieldDecl>,
+    pub imports: Vec<Import>,
     pub structs: Vec<StructDef>,
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,

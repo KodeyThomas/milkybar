@@ -136,7 +136,7 @@ fn ecdh_spki_point(der: bytes) -> PRes {
 }
 
 // Shared secret from a strict SPKI public key and a canonical 32-byte scalar.
-fn ecdh_shared(public_der: bytes, scalar: bytes) -> EcdhRes {
+fn ecdh_shared(public_der: bytes, scalar: secret bytes) -> EcdhRes {
     if len(scalar) != 32u64 {
         return ecdh_res_bad();
     }

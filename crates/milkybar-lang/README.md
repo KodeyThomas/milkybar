@@ -18,8 +18,9 @@ milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and sec
 
 Status: M1 (syntax), M2 (the report-only checker, `milkybar lang check
 --secrecy`, in `secrecy.rs`) and M3 (`milkybar lang audit`, in `audit.rs`)
-are implemented; M4 onwards are design. The owner approved all 13 numbered
-decisions in §9 on 2026-12-19.
+are implemented, and M4 (the `lib/lang` cleanup) is done: no secret reaches
+a sink in any bundle (`lib/lang/README.md`, "Secrets"). M5 onwards are
+design. The owner approved all 13 numbered decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
 `lib/lang` bundle is. Each `--secret FN.PARAM` marks a parameter `secret`, as
@@ -575,7 +576,9 @@ test.
 ## Arithmetic (WS16 design)
 
 Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
-`+ - *` and the same bytecode) is implemented; M2 onwards are design. The
+`+ - *` and the same bytecode) and M2 (§2.3's bounds, `src/bounds.rs`, as an
+`ir::Bound` on every `Binary` and `Cast`; nothing consumes it yet) are
+implemented; M3 onwards are design. The
 owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
 
@@ -1246,9 +1249,13 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest) is implemented; nothing else below is. The owner
-approved all 16 decisions in §10 on 2026-12-19, with decision 14 changed: the
+Status: M1 (the manifest) and M2 (syntax) are implemented; the rest is design. The owner approved
+all 16 decisions in §10 on 2026-12-19, with decision 14 changed: the
 restriction of precompile recognition to `std/` lands now, before M3.
+
+Until M3, `pub` is parsed and ignored, every `import` is L0440, and a path
+`a::b` fails as an unknown name. The AST holds a path as one string with its
+segments joined by `::`.
 
 ### 1. Today, measured
 

@@ -35,12 +35,12 @@ fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
     for i in 16u64..48u64 {
         lo = (lo << 8u64) | (b[i] as u256);
     }
-    return addmod(lo % N, mulmod(hi, MBG_R256, N), N);
+    return addmod(ct_reduce(lo, N, 0u64), smul(hi, MBG_R256).v, N);
 }
 
 // `02|03 || x`; the identity has no encoding, so encoding it traps (a sender REVERT).
 fn mbg_encode(p: Point) -> [u8; 33] {
-    assert(!p.inf);
+    assert(!declassify(p.inf, "the identity is k = 0 mod N, which every protocol rejects"));
     let e = encode(p, true);
     let mut out: [u8; 33] = [0u8; 33];
     for i in 0..33u64 {

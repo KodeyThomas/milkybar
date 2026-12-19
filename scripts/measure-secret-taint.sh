@@ -343,6 +343,10 @@ impl Cx<'_> {
                 self.sink(b, Why::Local("slice bound", *span));
                 T::Leaf(t)
             }
+            Expr::Declassify { value, .. } => {
+                self.expr(value);
+                shape(self.prog, &expr_type(value), T::Leaf(0))
+            }
         }
     }
 

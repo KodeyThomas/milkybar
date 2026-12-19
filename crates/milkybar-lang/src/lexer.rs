@@ -396,6 +396,25 @@ mod tests {
     }
 
     #[test]
+    fn path_separator() {
+        use TokenKind::{Colon, ColonColon, Ident};
+        let id = |s: &str| Ident(s.into());
+        assert_eq!(
+            kinds("a::b: c :::"),
+            [
+                id("a"),
+                ColonColon,
+                id("b"),
+                Colon,
+                id("c"),
+                ColonColon,
+                Colon,
+                TokenKind::Eof
+            ]
+        );
+    }
+
+    #[test]
     fn int_literals() {
         let k = kinds("0 42 0x1f 0b101 1_000 7u8 1u256");
         let ints: Vec<_> = k

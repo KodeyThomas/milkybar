@@ -74,6 +74,18 @@ fn ct_select(mask: u256, a: u256, b: u256) -> u256 {
     return b ^ (mask & (a ^ b));
 }
 
+// a mod m for any u256 `a`, branch-free: masked subtractions of m * 2^k, ..., 2m, m, where
+// m * 2^(k + 1) >= 2^256 > a and m * 2^k does not overflow (k = 0 for P and N).
+// `%` would put a secret dividend in the host's running time.
+fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
+    let mut r = a;
+    for i in 0..k + 1u64 {
+        let s = m << (k - i);
+        r = r - (s & ~borrow_mask(r, s));
+    }
+    return r;
+}
+
 // On `vm-isa-2` `addmod`, `submod` and `mulmod` are `F_ADD`, `F_SUB` and `F_MUL` (symvm M6):
 // the operands must then be reduced (a, b < m) and m odd, or the result is 0.
 
@@ -198,7 +210,7 @@ fn powmod(a: u256, e: u256, m: u256) -> u256 {
 
 fn mont_pow(a: u256, e: u256, m: u256, n0: u64, r2: u256) -> u256 {
     let mut r = mont_mul(1u256, r2, m, n0);
-    let mut x = mont_mul(a % m, r2, m, n0);
+    let mut x = mont_mul(a, r2, m, n0);
     for i in 0..256u64 {
         if ((e >> i) & 1u256) == 1u256 {
             r = mont_mul(r, x, m, n0);
@@ -254,9 +266,10 @@ fn fe_pow_sqrt(a: u256) -> u256 {
 }
 
 // Montgomery-domain helpers for the fixed addition chains below: values are x * 2^256 mod P,
-// so a product costs one Montgomery multiplication instead of the two of `fe_mul`.
+// so a product costs one Montgomery multiplication instead of the two of `fe_mul`. `fm_in`
+// takes any u256: a * P_R2 < 2^256 * P, which is all `mont_mul` needs for a reduced result.
 fn fm_in(a: u256) -> u256 {
-    return mont_mul(a % P, P_R2, P, P_N0);
+    return mont_mul(a, P_R2, P, P_N0);
 }
 
 fn fm_out(a: u256) -> u256 {
@@ -705,7 +718,7 @@ fn pto_affine(r: PPoint) -> Point {
 // `SECP_BASE`, no doublings. Row i is scanned in full under masks; a zero nibble adds a
 // placeholder whose sum is then discarded by a select, so no branch or memory address
 // depends on k.
-fn pmul_base(k: u256) -> Point {
+fn pmul_base(k: secret u256) -> Point {
     if target_isa() == 2u16 {
         return pfrom_prim(prim_sw_smul(SECP_DESC, k, PrimSw { x: GX, y: GY, z: 1u256 }).p);
     }
@@ -733,7 +746,7 @@ fn pmul_base(k: u256) -> Point {
 // nibbles of k (4 doublings and one addition each), with the multiple chosen by a full masked
 // scan, so no branch or memory address depends on k. k = 0 (mod N) gives infinity. The
 // generator `G` itself takes `pmul_base`.
-fn pmul(k: u256, p: Point) -> Point {
+fn pmul(k: secret u256, p: Point) -> Point {
     if target_isa() == 2u16 {
         return pfrom_prim(prim_sw_smul(SECP_DESC, k, pto_prim(p)).p);
     }
@@ -814,7 +827,7 @@ fn enc_put32(e: Enc, off: u64, v: u256) -> Enc {
 fn encode(p: Point, compressed: bool) -> Enc {
     let mut e = Enc { len: 1u64, b: [0u8; 65] };
     // Branches on a secret point only when it is infinity, which every protocol rejects.
-    if p.inf {
+    if declassify(p.inf, "the identity is k = 0 mod N, which every protocol rejects") {
         return e;
     }
     if compressed {
@@ -2191,6 +2204,21 @@ fn is_non_residue(z: u256, m: u256) -> bool {
 // One modulus per test: each runs within the interpreter's default fuel.
 test "moduli: P is prime" {
     assert(is_probable_prime(P));
+}
+
+// `ct_reduce` and `fm_in` take any u256 (WS14 M4 B): compare with `%` at the edges.
+test "reduction: ct_reduce and fm_in agree with % on unreduced operands" {
+    for i in 0..6u64 {
+        let a = [0u256, P - 1u256, P, P + 1u256, 0u256 - 1u256, 0u256 - P][i];
+        assert(ct_reduce(a, P, 0u64) == a % P);
+    }
+    for i in 0..6u64 {
+        let a = [0u256, N - 1u256, N, N + 1u256, 0u256 - 1u256, 0u256 - N][i];
+        assert(ct_reduce(a, N, 0u64) == a % N);
+    }
+    let top = 0u256 - 1u256;
+    assert(fm_out(fm_in(top)) == top % P);
+    assert(fm_out(fm_in(P + 5u256)) == 5u256);
 }
 
 test "moduli: N is prime" {
