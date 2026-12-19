@@ -171,7 +171,7 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
         if t.passive {
             return Err("the network is passive".into());
         }
-        if !t.corrupt.is_empty() {
+        if t.corrupts() {
             return Err("the threat model corrupts a role".into());
         }
         if !t.leaks.is_empty() {

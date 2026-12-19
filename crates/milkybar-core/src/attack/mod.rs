@@ -25,6 +25,7 @@ mod soundness;
 mod special;
 mod syntax;
 mod theory;
+mod timed;
 
 #[cfg(test)]
 mod bind_tests;
@@ -50,6 +51,8 @@ mod special_tests;
 mod tests;
 #[cfg(test)]
 mod theory_tests;
+#[cfg(test)]
+mod timed_tests;
 
 use crate::runtime::Value;
 use crate::span::Span;

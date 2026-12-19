@@ -24,8 +24,9 @@ use super::sim::{
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
 use super::special::special_soundness;
 use super::syntax::{role_exists, shadowed_generator_binding};
+use super::timed::{self, Grant};
 use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
-use crate::ast::{GoalKind, Protocol, RoleItem, StepItem};
+use crate::ast::{GoalKind, Ident, Protocol, RoleItem, StepItem};
 use crate::group::{Field, GroupId};
 use crate::runtime::Value;
 use crate::span::Diagnostic;
@@ -35,8 +36,42 @@ struct Settings {
     passive: bool,
     corrupt: BTreeSet<String>,
     leaks: Vec<(String, String)>,
+    /// `corrupt .. after step` and `leak .. after step`, placed in time.
+    grants: Vec<Grant>,
+    /// The roles corrupted after a step: role, step and the first slot after it.
+    timed_corrupt: Vec<(String, String, usize)>,
+    /// Why a timed corruption's revealed session state is inexact, if it is.
+    inexact: Option<String>,
     /// `interleave` with more than one session on an active network.
     interleave: bool,
+}
+
+/// What a secrecy goal's attacker learns beyond the threat block.
+#[derive(Default)]
+struct GoalTiming {
+    grants: Vec<Grant>,
+    /// The first slot of a `forward after` compromise.
+    forward_at: Option<usize>,
+    /// The first slot of a `healing` corruption: every later delivery is honest.
+    heal_at: Option<usize>,
+    /// What the attacker did, for an ATTACK's summary.
+    label: Option<String>,
+    /// The `healing` corruption's revealed state leaves out a rebound value.
+    inexact: bool,
+}
+
+impl GoalTiming {
+    /// Whether `config` keeps every delivery after a `healing` corruption honest.
+    fn honest_after<F: Field>(&self, config: &[Opt<F>]) -> bool {
+        self.heal_at
+            .is_none_or(|at| config.iter().skip(at).all(|o| matches!(o, Opt::Honest)))
+    }
+}
+
+/// The index of the step an `after step` names.
+fn after_step(proto: &Protocol, step: &Ident) -> Result<usize, Diagnostic> {
+    timed::step_index(proto, &step.name)
+        .ok_or_else(|| Diagnostic::error(format!("unknown step `{}`", step.name), step.span))
 }
 
 /// Run the bounded attacker search, monomorphised over the protocol's group.
@@ -61,6 +96,9 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         passive: false,
         corrupt: BTreeSet::new(),
         leaks: Vec::new(),
+        grants: Vec::new(),
+        timed_corrupt: Vec::new(),
+        inexact: None,
         interleave: false,
     };
     if let Some(t) = &proto.threat {
@@ -73,11 +111,33 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             role_exists(proto, c)?;
             settings.corrupt.insert(c.name.clone());
         }
+        for c in &t.corrupt_after {
+            role_exists(proto, &c.role)?;
+            let step = after_step(proto, &c.after_step)?;
+            let (grant, exact) = timed::corruption(proto, &c.role.name, step);
+            if !exact && settings.inexact.is_none() {
+                settings.inexact = Some(format!(
+                    "`{}` rebinds a value across step `{}`, so the state its corruption reveals is not exact",
+                    c.role.name, c.after_step.name
+                ));
+            }
+            settings
+                .timed_corrupt
+                .push((c.role.name.clone(), c.after_step.name.clone(), grant.at));
+            settings.grants.push(grant);
+        }
         for l in &t.leaks {
             role_exists(proto, &l.owner)?;
-            settings
-                .leaks
-                .push((l.owner.name.clone(), l.var.name.clone()));
+            match &l.after_step {
+                Some(st) => {
+                    let step = after_step(proto, st)?;
+                    let grant = timed::leak(proto, &l.owner.name, &l.var.name, step);
+                    settings.grants.push(grant);
+                }
+                None => settings
+                    .leaks
+                    .push((l.owner.name.clone(), l.var.name.clone())),
+            }
         }
         settings.interleave = t.interleave && settings.sessions > 1 && !t.passive;
     }
@@ -119,6 +179,56 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             )
             .with_help("a role accepts when every assert in its `verify` block holds"));
         }
+    }
+
+    let mut timing: Vec<GoalTiming> = Vec::with_capacity(proto.goals.len());
+    for g in &proto.goals {
+        let GoalKind::Secrecy {
+            owner,
+            var,
+            timed: Some(t),
+            ..
+        } = &g.kind
+        else {
+            timing.push(GoalTiming::default());
+            continue;
+        };
+        let step = after_step(proto, &t.step)?;
+        timing.push(if t.healing {
+            if timed::bound_by(proto, &owner.name, &var.name, step) {
+                return Err(Diagnostic::error(
+                    format!(
+                        "`{}.{}` is already held when step `{}` ends, so the corruption there reveals it",
+                        owner.name, var.name, t.step.name
+                    ),
+                    var.span,
+                )
+                .with_help("a `healing after step` goal is about a value bound only after that step"));
+            }
+            let (grant, exact) = timed::corruption(proto, &owner.name, step);
+            GoalTiming {
+                heal_at: Some(grant.at),
+                inexact: !exact,
+                grants: vec![grant],
+                label: Some(format!(
+                    "{} corrupted after step {}, every later delivery honest",
+                    owner.name, t.step.name
+                )),
+                ..GoalTiming::default()
+            }
+        } else {
+            GoalTiming {
+                forward_at: Some(timed::cut(proto, step)),
+                label: Some(format!(
+                    "every role's long-term state revealed after step {}",
+                    t.step.name
+                )),
+                ..GoalTiming::default()
+            }
+        });
+    }
+    for t in &mut timing {
+        t.grants.extend(settings.grants.iter().cloned());
     }
 
     // Resolve every role reference and reject generator shadowing before any
@@ -257,6 +367,17 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         }
     }
 
+    // Every `verify` block runs after the last step, so a role corrupted after
+    // any step is corrupted before it accepts.
+    let late_corrupt = |role: &str| {
+        settings
+            .timed_corrupt
+            .iter()
+            .find(|(r, ..)| r == role)
+            .map(|(r, step, _)| {
+                format!("{r} is corrupted after step {step}, before any role accepts")
+            })
+    };
     for (i, g) in proto.goals.iter().enumerate() {
         match &g.kind {
             GoalKind::ZeroKnowledge { .. } => results[i] = Some(Verdict::Unsupported(
@@ -281,6 +402,18 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             {
                 results[i] = Some(Verdict::Vacuous(
                     "a corrupted role takes part in the goal".into(),
+                ))
+            }
+            GoalKind::Agreement { peer, verifier, .. } => {
+                results[i] = late_corrupt(&peer.name)
+                    .or_else(|| late_corrupt(&verifier.name))
+                    .map(Verdict::Vacuous)
+            }
+            GoalKind::Secrecy {
+                timed: Some(t), ..
+            } if t.healing && settings.interleave => {
+                results[i] = Some(Verdict::Unknown(
+                    "a `healing` goal is decided over the sequential schedule only, where the deliveries after the corruption are known".into(),
                 ))
             }
             _ => {}
@@ -315,7 +448,8 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             } if settings.sessions == 1
                 && !settings.passive
                 && settings.corrupt.is_empty()
-                && settings.leaks.is_empty() =>
+                && settings.leaks.is_empty()
+                && settings.grants.is_empty() =>
             {
                 let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
                 let goal = Agreement {
@@ -396,15 +530,20 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     owner,
                     var,
                     forward,
+                    ..
                 } => {
                     if goal_work[i].exhausted() {
                         product_cut[i] = true;
+                        continue;
+                    }
+                    if !timing[i].honest_after(&config) {
                         continue;
                     }
                     let spec = KnowledgeSpec {
                         corrupt: &settings.corrupt,
                         leaks: &settings.leaks,
                         forward: *forward,
+                        timed: &timing[i].grants,
                     };
                     let (found, cut, gap) =
                         check_secrecy(&run, &spec, &owner.name, &var.name, goal_work[i].clone());
@@ -427,6 +566,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                             corrupt: &settings.corrupt,
                             leaks: &settings.leaks,
                             forward: false,
+                            timed: &settings.grants,
                         };
                         b.keys.retain(|k| {
                             let (found, cut, gap) =
@@ -512,6 +652,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                             owner,
                             var,
                             forward,
+                            ..
                         } = &g.kind
                         else {
                             continue;
@@ -520,10 +661,14 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                             product_cut[i] = true;
                             continue;
                         }
+                        if !timing[i].honest_after(&config) {
+                            continue;
+                        }
                         let spec = KnowledgeSpec {
                             corrupt: &settings.corrupt,
                             leaks: &settings.leaks,
                             forward: *forward,
+                            timed: &timing[i].grants,
                         };
                         let (found, cut, gap) = check_secrecy(
                             &run,
@@ -578,6 +723,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 owner,
                 var,
                 forward,
+                ..
             } => Some((i, owner.name.as_str(), var.name.as_str(), *forward)),
             _ => None,
         })
@@ -586,7 +732,13 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         let own_view = settings.corrupt.is_empty() && settings.leaks.is_empty();
         let goals: Vec<(&str, &str, bool)> = pending
             .iter()
-            .map(|(_, owner, var, forward)| (*owner, *var, own_view && !forward))
+            .map(|(i, owner, var, forward)| {
+                (
+                    *owner,
+                    *var,
+                    own_view && !forward && timing[*i].grants.is_empty(),
+                )
+            })
             .collect();
         let budgets: Vec<WorkBudget> = pending.iter().map(|p| goal_work[p.0].clone()).collect();
         let facts = delivery_facts(proto, rng, settings.sessions, &goals, &budgets);
@@ -603,6 +755,9 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                         *slot = Opt::Derived(d.clone());
                     }
                 }
+                if !timing[i].honest_after(&config) {
+                    continue;
+                }
                 let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
                     continue;
                 };
@@ -610,6 +765,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     corrupt: &settings.corrupt,
                     leaks: &settings.leaks,
                     forward,
+                    timed: &timing[i].grants,
                 };
                 let (found, cut, gap) =
                     check_secrecy(&run, &spec, owner, var, goal_work[i].clone());
@@ -670,6 +826,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             corrupt: &settings.corrupt,
             leaks: &settings.leaks,
             forward: false,
+            timed: &settings.grants,
         };
         let mut state = DerivState::Tried { free_hashes: 0 };
         for target in 0..settings.sessions {
@@ -826,6 +983,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         corrupt: &settings.corrupt,
         leaks: &settings.leaks,
         forward: false,
+        timed: &settings.grants,
     };
     for (i, g) in proto.goals.iter().enumerate() {
         let GoalKind::Agreement {
@@ -870,6 +1028,10 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 "{} is corrupted by the threat model",
                 verifier.name
             )));
+            continue;
+        }
+        if let Some(why) = late_corrupt(&verifier.name) {
+            results[i] = Some(Verdict::Vacuous(why));
             continue;
         }
         // The rewind extractor is only meaningful when the proof structure is
@@ -921,6 +1083,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             corrupt: &no_corrupt,
             leaks: &[],
             forward: false,
+            timed: &[],
         };
         let know = build_knowledge_with_budget(&run, &spec, goal_work[i].clone());
         if let Err(why) = two_session_facts(proto, &run, &verifier.name, &owner.name, &var.name) {
@@ -1200,6 +1363,56 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             };
             r.verdict = Verdict::Unknown(format!("{m}; but {why}"));
         }
+    }
+    // Timed compromise (`timed.rs`): every explored run is one of the timed
+    // model, but no delivery is ever forged with compromised values, so a
+    // HOLDS stands only while no attacker-chosen delivery follows the
+    // compromise, on the sequential schedule the times are placed on, and
+    // with the revealed state exact. Only secrecy is judged on that knowledge:
+    // a corruption or leak takes agreement out of the derivation search's
+    // fragment (`in_fragment`), and soundness ignores it, timed or not.
+    let corrupt_at = settings.timed_corrupt.iter().map(|(.., at)| *at).min();
+    for ((r, t), g) in results.iter_mut().zip(&timing).zip(&proto.goals) {
+        if !matches!(g.kind, GoalKind::Secrecy { .. }) {
+            continue;
+        }
+        let labels: Vec<String> = settings
+            .timed_corrupt
+            .iter()
+            .map(|(role, step, _)| format!("{role} corrupted after step {step}"))
+            .chain(t.label.clone())
+            .collect();
+        if !labels.is_empty() {
+            let l = labels.join("; ");
+            match &mut r.verdict {
+                Verdict::Attack { summary, .. } => summary.push_str(&format!(" ({l})")),
+                Verdict::Holds(m) | Verdict::Unknown(m) => m.push_str(&format!("; timed: {l}")),
+                _ => {}
+            }
+        }
+        let Verdict::Holds(m) = &r.verdict else {
+            continue;
+        };
+        let chosen_until = match settings.passive {
+            true => 0,
+            false => t.heal_at.unwrap_or(total_slots),
+        };
+        let compromised = corrupt_at.into_iter().chain(t.forward_at).min();
+        let timed = !t.grants.is_empty() || t.forward_at.is_some() || t.heal_at.is_some();
+        let why = if settings.interleave && timed {
+            "timed compromise is placed on the sequential schedule only".to_string()
+        } else if let Some(at) = compromised.filter(|at| *at < chosen_until) {
+            format!(
+                "the attacker holds compromised keys from slot {at} on and may forge a later delivery with them, which the search does not synthesise"
+            )
+        } else if let Some(why) = &settings.inexact {
+            why.clone()
+        } else if t.inexact {
+            "the `healing` corruption rebinds a value across its step, so the state it reveals is not exact".to_string()
+        } else {
+            continue;
+        };
+        r.verdict = Verdict::Unknown(format!("{m}; but {why}"));
     }
     if let Some(d) = Declared::of(proto) {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
