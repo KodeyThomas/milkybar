@@ -548,3 +548,655 @@ test.
     open a separate VM item to make those four routines constant-time, with
     Tier H as its acceptance test. Until then, the guarantee of §3 is stated
     for VM traces and gas, and for host time only under the §3 assumption.
+
+## Arithmetic (WS16 design)
+
+Status: design only. Nothing below is implemented. The owner approved all 14
+decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
+every modulus (a built-in list of standard primes, or a certificate).
+
+This section fits three other designs:
+
+- **#174 (merged):** traps division and modulo by zero (`TRAP` reason 5), and
+  rejects constant out-of-bounds indices and over-wide constant shifts.
+- **#178 (merged):** the "Secrets (WS14 design)" section above, cited here as
+  #178 §n. It defines the `secret` qualifier and its sink table for `/`, `%`,
+  shifts and ordering comparisons. Its decision 12 adds `bool as u256`.
+- **#175 (merged):** the WS18 symbolic VM. Its decision 4 moves scalar
+  arithmetic onto the `F_*` precompiles at isa 2 (symvm M6).
+
+Like the Secrets section, this section lives in this crate because the rules
+belong to the type checker. `scripts/measure-checked-arith.sh` reproduces every measurement in §1 and §5.
+It applies a throwaway patch to a detached worktree, builds it, and runs every
+test block of `scripts/check-lower-libs.sh` at both ISAs.
+
+### 1. The problem, measured
+
+Audit finding H4: integer semantics fail silently. #174 removed
+`x % 0 == 0`. Two silent behaviours remain on `main` today (`4cb674a7`):
+
+```
+$ cat wrap.mb
+fn inc(a: u8) -> u8 { return a + 1u8; }
+fn low(x: u256) -> u64 { return x as u64; }
+test "wraps" { assert(inc(255u8) == 0u8); }
+test "truncates" { assert(low(0x10000000000000001u256) == 1u64); }
+$ milkybar lang run wrap.mb
+ok: wraps (fuel 19, allocated 0 B)
+ok: truncates (fuel 18, allocated 0 B)
+$ milkybar lower run-tests wrap.mb --profile researcher --gas 1000000
+ok: wraps (class RETURN; interpreter fuel 19, mem 0 B; compiled gas 174)
+ok: truncates (class RETURN; interpreter fuel 18, mem 0 B; compiled gas 169)
+```
+
+The libraries depend on wrapping, and they depend on it everywhere. The
+census below records, for each `+`, `-`, `*` and narrowing `as` site, how
+often it ran and how often it overflowed. It covers all 134 test blocks of
+`check-lower-libs.sh` at both ISAs. Sites are keyed by source line, so a line
+that appears in both curve libraries counts once.
+
+| | `+` | `-` | `*` | narrowing `as` | total |
+|---|---:|---:|---:|---:|---:|
+| sites executed | 196 | 157 | 97 | 30 | 480 |
+| sites that overflowed at least once | 29 | 38 | 2 | 6 | **75** |
+| executions (millions) | 108.9 | 25.9 | 65.8 | 15.2 | 215.8 |
+| executions that overflowed (millions) | 4.0 | 17.2 | 0.1 | 5.9 | 27.2 |
+
+The 75 sites fall into five groups. All of them wrap on purpose:
+
+| Group | Keys | Where |
+|---|---:|---|
+| Hash compressions, mod 2^32 and 2^64 | 22 | `prim_sha256_block`, `prim_sha512_block`: `t1`, `t2`, `a`, `e`, the schedule `ww[i]`, the final `h[k] + a` |
+| Masks from a bit or a flag (`0u256 - bit`, `x - 1u256`) | 20 | `borrow_mask`, `ct_eq_mask`, `pf_lt`, `pf_eq`, the table scans in `emul`/`pmul` (`hit`), `rist_abs`, `rist_encode`, `fsqrt`, `bip340_sign`, `pfrom_prim`, `prim_finv`, `prim_fsqrt`, `pf_mont_pow`, `pf_one`, `pc_*_mul`, `modmul256_ct.mb` |
+| Modular arithmetic through the borrow | 19 | `addmod` (`m - b`, `a - gap + ...`), `submod`, `pf_add`, `pf_sub`, `pf_halve`, `prim_finv`, the final subtraction of `mont_mul` and `pf_mont`, `modmul256_ct.mb` |
+| Montgomery limbs, mod 2^64 and 2^128 | 10 | `pf_mont` (`(a as u128) & mask`, five casts), `pf_n0` (Newton's iteration `x * (2 - m0 * x)` mod 2^64) |
+| Other | 4 | `wnaf` (`d + (full - z)`, which detects its own carry with `s < d`); `ecdsa_put_int` (two masked offsets on out-of-range positions); one `assert` in a secp256k1 self-test |
+
+Two observations shape the design:
+
+- **Branch-free code computes on invalid inputs.** `prim_fadd` computes
+  `pf_add(a, b, m)` and only then masks the result with `a < m & b < m`. With
+  `b >= m`, `m - b` wraps (the census saw 2 such runs). This is the
+  constant-time idiom, so the checked semantics cannot simply trap there. Code
+  like this uses the wrapping operators, or field types that make the invalid
+  input unrepresentable.
+- **The census is a lower bound.** `let gap = m - b;` ran 4.0 million times
+  and overflowed 4 times, all in the invalid-input tests of `prims.mb`.
+  Without those tests the census would have missed the site. A site that
+  never overflowed in a test can still overflow in production, so the
+  migration (M3) goes by review rather than by census. Every addition in a
+  hash compression is wrapping by specification, for example, and the 22
+  hash keys are the compressions' complete set of additions.
+
+**Gas.** The patch emits the success path of each check: the overflow test,
+then a `JUMPI` whose target is the next instruction. Results are unchanged,
+and the gas is exactly that of a check that does not fire. The 75 sites above
+stay unchecked, as wrapping operators. "Elided" also skips every check that
+the bit-length bounds of §2.3 prove cannot fire. Total gas over the 134 test
+blocks:
+
+| file or bundle | isa 1 gas | checked | elided | isa 2 gas | checked | elided |
+|---|---:|---:|---:|---:|---:|---:|
+| `keccak.mb` | 8,091,621 | +18.5% | +1.0% | 650,148 | +9.2% | +0.4% |
+| `prims.mb` | 263,275,512 | +21.4% | +10.8% | 858,059 | +0.0% | +0.0% |
+| `sha256.mb` | 6,498,775 | +5.2% | +4.8% | 1,317,721 | +6.3% | +3.9% |
+| `sha512.mb` | 6,342,653 | +5.4% | +4.7% | 1,778,702 | +6.7% | +4.2% |
+| `keccak_f.mb` | 2,417,607 | +5.9% | +0.8% | 2,417,607 | +5.9% | +0.8% |
+| `keccak_flat.mb` | 2,237,032 | +19.0% | +0.9% | 2,237,032 | +19.0% | +0.9% |
+| `modmul256.mb` | 818,245 | +11.2% | +11.2% | 818,245 | +11.2% | +11.2% |
+| `modmul256_ct.mb` | 1,185,649 | +6.1% | +6.1% | 1,185,649 | +6.1% | +6.1% |
+| Curve25519 | 507,124,718 | +85.5% | +0.3% | 39,019,175 | +6.9% | +0.0% |
+| secp256k1 | 487,451,902 | +84.2% | +0.0% | 49,325,478 | +7.3% | +0.0% |
+| ECDSA | 119,265,581 | +87.2% | +0.7% | 4,365,520 | +6.2% | +4.8% |
+| ECDH | 100,981,227 | +97.4% | +0.0% | 600,594 | +2.7% | +2.4% |
+| BIP-340 | 111,134,404 | +92.0% | +0.3% | 2,105,631 | +4.8% | +3.2% |
+| Ed25519 | 122,765,308 | +95.4% | +0.2% | 2,331,651 | +6.3% | +4.8% |
+| Ristretto255 | 7,353,750 | +105.0% | +0.0% | 180,720 | +3.1% | +0.1% |
+| Protocol | 116,558 | +6.4% | +0.0% | 116,558 | +6.4% | +0.0% |
+| Protocol-ristretto255 | 1,127,273 | +100.8% | +0.0% | 101,703 | +43.9% | +0.0% |
+| Protocol-secp256k1 | 1,497,342 | +64.3% | +0.3% | 621,549 | +4.9% | +0.7% |
+| **total** | 1,749,685,157 | **+76.3%** | **+1.9%** | 110,031,742 | **+7.2%** | **+0.7%** |
+
+`check-lower-libs.sh --gas-report`:
+
+| | isa 1 | checked | elided | isa 2 | checked | elided |
+|---|---:|---:|---:|---:|---:|---:|
+| `gas emul` | 3,665,123 | 6,809,187 | 3,665,123 | 34,198 | 34,198 | 34,198 |
+| `gas sha256-64-bytes` | 522,204 | 550,218 | 547,642 | 90,424 | 96,934 | 94,358 |
+
+Without elision, checked arithmetic nearly doubles the cost of isa-1 curve
+code. Almost all of that comes from the limb products and column sums of
+`mont_mul` (`a0 * bi` with both factors below 2^64). The bounds prove every
+one of them safe. With elision, the constant-time scalar multiplications
+`emul`, `emul_base`, `pmul` and `pmul_base` run no check at all (`gas emul` is
+unchanged), and the ECDH and Ristretto255 bundles add +0.0% at isa 1. At isa 2
+the multiplications are one `EC_SMUL`, so the few checks outside them weigh
+more against a much smaller total (ECDH +2.4%). What remains is mostly
+index arithmetic such as `ww[i - 16u64]`, which needs a lower bound on `i`
+(§2.3); the two modmul examples, which are reference code; and the `prims.mb`
+references (+10.8%: the `u128` column sums of `pf_mont` and the extended
+Euclid of `prim_finv`), which only tests run, since the libraries call a prim
+only at isa 2, where it is one `XOP`. The lowering
+checks 232 of the 491 sites it emits, elides 184, and leaves 75 wrapping.
+
+Cost of one check that does not fire, from single-operation entries:
+
+| | isa 1 | isa 2 | sequence |
+|---|---:|---:|---|
+| `u256` `+` | +23 | +23 | `DUP2 ADD SWAP1 DUP2 LT JUMPI` |
+| `u256` `-` | +20 | +20 | `DUP2 DUP2 GT JUMPI`, then `SWAP1 SUB` |
+| `u256` `*` | +63 | +107 | low word `MUL`; overflow iff `MULMOD(a, b, 2^256-1)` differs from the low word mod `2^256-1` (exact, since the high word is below `2^256-1`). `MULMOD` costs 52 at isa 2 |
+| `uN` `+ - *`, N < 256 | about +14 | about +14 | `DUP1 PUSH N SHR JUMPI`, replacing the result mask `PUSH AND` |
+| narrowing `as` | about +14 | about +14 | the same high-bits test, replacing the mask |
+
+### 2. Integer semantics
+
+#### 2.1 Operators
+
+| Operation | Today (`main`) | WS16 |
+|---|---|---|
+| `a + b`, `a - b`, `a * b` on `uN` | wraps mod 2^N | traps on overflow: sticky `ArithmeticOverflow` in the interpreter, lowered `TRAP 6` (next to #174's 5). Lowering classes it `UNKNOWN`, as it does every sticky trap |
+| `a +% b`, `a -% b`, `a *% b` | n/a | wraps mod 2^N: today's `+ - *`, byte for byte the same bytecode |
+| `checked_add(a, b)`, `checked_sub`, `checked_mul` | n/a | `Checked<uN> { ok, v }`. `v` is the wrapped result and `ok` is false on overflow, so these also serve as Rust's `overflowing_*`. Branch-free |
+| `saturating_add(a, b)`, `saturating_sub`, `saturating_mul` | n/a | clamps to `0` or `2^N - 1`. Branch-free (a mask over the `checked_*` flag) |
+| `x as uM`, M ≥ N | zero-extends | unchanged |
+| `x as uM`, M < N | keeps the low bits | traps when `x >= 2^M`. The check is elided when the bounds prove that `x` fits. `(x & 0xFFFFFFFFu256) as u32` is the way to truncate, and it costs what today's `as` costs (one `AND`) |
+| `<<`, `>>` | #174's rules | unchanged. A left shift drops high bits, as in Rust. It is a bit operation, not arithmetic |
+| `/`, `%` | #174: trap on a zero divisor | unchanged |
+| constant expressions | wrap, then the `const` type check catches only values that do not fit | an overflowing `+ - *` or narrowing `as` is a compile error (L0420, L0421). One `const` in `lib/lang` has arithmetic (`P - 1u256` in `ED_DESC`), and it does not overflow |
+| `for` loop counter | internal increment | unchanged; the bound is the end value |
+
+The wrapping operators are new tokens. `a + %b` does not parse today,
+because `%` cannot start an expression, so `+%` breaks no existing program.
+Their names follow Zig. Rust spells them `wrapping_add`, but the 22 hash keys
+would then read `wrapping_add(wrapping_add(wrapping_add(hh, big1), ch), ..)`
+(decision 2).
+
+#### 2.2 Lowering
+
+Each checked operation computes its overflow flag on the stack. A taken
+`JUMPI` goes to one out-of-line `TRAP 6` block per function, recorded against
+the operator's span in the source map, as #174 does for reason 5. The success
+path therefore costs the sequence in §1 and nothing else. The interpreter
+checks every operation dynamically; a check that the bounds elide can never
+fire, so the interpreter and the bytecode trap at the same span. The test
+drivers' differential maps `ArithmeticOverflow` to reason 6 in the same way
+#174 maps reason 5.
+
+#### 2.3 Bit-length bounds (normative)
+
+The checker computes an upper bound `bits(e)` on the bit length of every
+integer expression. A check is elided exactly when the bound proves the
+operation cannot overflow:
+
+| Expression | `bits` |
+|---|---|
+| literal, integer `const` | its bit length |
+| `len(..)` | 64 |
+| `a & b` | min |
+| `a \| b`, `a ^ b` | max |
+| `a >> k`, `a << k`, constant `k` | `bits(a) - k`, `bits(a) + k` |
+| `a + b` (checked or `+%`) | `max + 1` |
+| `a * b` | `bits(a) + bits(b)` |
+| `a / b`, `a % b` | `bits(a)`, `min(bits(a), bits(b))` |
+| `x as uM` | `bits(x)` |
+| local | the join over every `let`, every assignment and, for a loop variable, the end bound; iterated to a fixpoint per function |
+| anything else (`-`, `~`, calls, fields, indices) | the type width |
+
+Every result is capped at the type width. `a + b` needs no check when
+`max(bits) < N`, `a * b` when `bits(a) + bits(b) <= N`, and `x as uM` when
+`bits(x) <= M`. `-` is never elided by bit lengths. The analysis is
+flow-insensitive per function. It is about 150 lines in the prototype, and it
+is sound because every rule is an upper bound. The rules are normative (decision
+5) because WS14 depends on them (§3): an operation the bounds prove is
+not a branch, so its operands may be secret.
+
+**A known gap, left for later:** `ww[i - 16u64]` in a loop `for i in 16..64`
+needs lower bounds. An interval domain (`[lo, hi]` per local) would elide it,
+and it is what remains of SHA's +4 to 5%. It is an extension that only removes
+checks, so it can come after M4 without changing semantics.
+
+### 3. Checks on secrets (WS14)
+
+A check that is not elided branches on its operands. #178 already names the
+consequence (§5 there): on a secret operand, a trap is a secret-dependent
+exit. There are two ways to resolve it:
+
+- **(a) Reject.** A checked `+ - *` or narrowing `as` that the bounds do not
+  prove, with a secret operand, is a sink (L0422). The help points to `+%`, a
+  field type, or a mask that makes the bound provable. Proven operations, the
+  wrapping operators, `checked_*`, `saturating_*` and every field operation are
+  not sinks.
+- **(b) Flag and mask.** OR each overflow flag into a frame-local sticky word
+  without branching, and trap once at function exit. This costs about as much
+  as (a): a branch-free carry is about 6 operations, against 4 plus a
+  `JUMPI`. It still leaks one bit at exit (whether any overflow happened), and
+  the trap loses its span.
+
+**Recommended: (a)** (decision 6). On the host, the checks use `LT`/`GT`, and
+`u256` `*` uses `MULMOD`. Both are variable-time (#178 §1; VM README §5), so a
+check on a secret also leaks on the host even if it never fires. Per §1, the
+constant-time scalar multiplications run no unproven check, so (a) adds no
+site there. The signing bundles still execute a few unproven checks (ECDSA
++0.7% at isa 1). M4 lists them, and #178's taint prototype decides which of
+them see a secret before M4 merges. A row joins #178's sink table:
+
+| Sink | Why it leaks in the VM | Lowering |
+|---|---|---|
+| operand of an unproven checked `+ - *` or narrowing `as` | the overflow `JUMPI`; host `LT`/`GT`/`MULMOD` | §2.2 |
+
+### 4. Field types
+
+#### 4.1 Declaration
+
+```text
+const P: u256 = 0x7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDu256;
+field Fe = P;                 // GF(2^255 - 19)
+field Scalar = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256;
+```
+
+A `field` declaration introduces a nominal type. Two declarations with the same
+modulus are different types. The modulus is an integer constant expression
+(literal or `const`). The checker requires:
+
+- `m` odd, `3 <= m < 2^256`. This is the precompile's descriptor rule (VM
+  README §3).
+- **`m` prime, and proven so** at compile time (decision 8). For `m < 2^64`
+  the test is a proof: deterministic Miller-Rabin with Sinclair's 7 bases.
+  Above 2^64, `m` must either be on a built-in list of standard primes, or
+  carry a primality certificate in the declaration. The list holds the field
+  primes and group orders of Curve25519/Ristretto255, secp256k1, P-256 and
+  BN254, plus any WS20 adds; each entry cites its published primality proof
+  (SafeCurves for the curve primes and orders). A certificate is Pocklington's:
+  a factorisation `m - 1 = F * R` with `F > sqrt(m)`, the prime factors of
+  `F`, and a witness `a` for each, checked by the checker in a few modular
+  exponentiations. Each factor above 2^64 needs its own certificate, nested
+  in the same clause (a Pratt tree). A probable-prime test is never accepted,
+  so the precompiles' field guarantees, which hold for prime `m` only (VM
+  README §4, "Composite moduli"), always apply.
+- the least quadratic non-residue `z`, the operand `F_SQRT` needs, is found
+  by Euler's criterion. A search over `2..2^16` finds it for every modulus
+  in the repository; failing it is L0426.
+
+The checker also computes the Montgomery constants `n0 = -m^-1 mod 2^64`,
+`R mod m` and `R^2 mod m` (R = 2^256). The libraries hold these today as
+hand-written `P_N0`, `P_R2`, `L_N0` and the like, checked by self-tests. Those
+constants and self-tests go away.
+
+**Why per-field declarations, not a generic `Fp<M>`** (decision 7): the
+language has no generics, no type aliases and no imports. A generic modulus
+would still need a per-field place for `z` and the Montgomery constants. It
+would also need generic functions before a single helper could be written
+once. The libraries are written per field already: `fe_*` and `s*` in each
+curve library, and the two curve libraries share function names. A nominal
+type also gives the diagnostics a name (`Fe`, not `Fp<0x7FF..ED>`). If WS17
+brings generics, `Fp<M>` can be added as sugar for a declaration.
+
+#### 4.2 Values, operators and built-ins
+
+A field value is one word, always canonical (`0 <= v < m`). That is a type
+invariant, so no operation needs a range check, and #178's group C (`a >= L
+|| b >= L` on secrets) disappears.
+
+| Form | Meaning | isa 2 | isa 1 |
+|---|---|---|---|
+| `a + b`, `a - b`, `a * b` | mod `m` | `F_ADD`, `F_SUB`, `F_MUL` (`F_SQR` when both operands are the same local) | branch-free bytecode (§4.4) |
+| `-a` | `m - a`, or 0 | `F_NEG` | branch-free |
+| `a / b` | `a * b^-1`; **traps** if `b = 0` (`TRAP 5`, the reason #174 uses for division) | `F_INV`, then `F_MUL`; the trap jump reads `F_INV`'s status | constant-time inversion, then the status test |
+| `inv(a)` | `a^-1`; traps if `a = 0` | `F_INV` | as above |
+| `try_inv(a)` | `Checked<Fe>`, `{ false, 0 }` for 0 | `F_INV`, status as `ok` | constant time |
+| `sqrt(a)` | `Checked<Fe>`: the even root, `{ false, 0 }` for a non-square (`F_SQRT`'s semantics) | `F_SQRT` with the declaration's `z` | constant-time Tonelli-Shanks, or the closed forms for `m = 3 mod 4` and `5 mod 8` |
+| `pow(a, e: u256)` | `a^e`, `0^0 = 1` | `F_POW` | a fixed 256-step ladder |
+| `a == b`, `a != b` | equality of the values | `EQ` | `EQ` (on Montgomery words, §4.4) |
+| `select(c: bool, a, b)` | `a` if `c`, else `b`, for any one-word type (fields and integers); branch-free, so `c` may be secret | `ct_select` over the 0/1 word | the same |
+| `<`, `%`, `&`, shifts, `+%`, `~` | not defined (L0424) | | |
+| unsuffixed literal where an `Fe` is expected, `const X: Fe = ...` | the value; L0425 if it is `>= m` | constant | constant (pre-converted) |
+
+The `+ - *` and `-a` status of `F_*` is always 1 for canonical operands and a
+valid declared modulus, so lowering pops it without a check. Field arithmetic
+never overflows, so it never traps; only `/` and `inv` trap. Mixing a field
+with an integer or with another field is a type error (L0423), with no
+implicit conversion.
+
+`Checked<T>` is a built-in struct `{ ok: bool, v: T }`, and it is the
+language's only generic type (decision 12). It appears in `checked_*`,
+`try_inv`, `sqrt` and the conversions below. Users can name it in
+annotations. Today each library declares its own `FRes`, `PrimRes` and `ERes`
+for this, and `FRes` becomes `Checked<Fe>`.
+
+#### 4.3 Conversions
+
+Each conversion is an associated built-in of the field type. The path syntax
+`Fe::name(..)` is new, and it is shared with WS17's namespaces (decision 11).
+
+| Built-in | Result | Notes |
+|---|---|---|
+| `Fe::from_u256(x)` | `Checked<Fe>`; `ok` iff `x < m` | canonical check, branch-free (`borrow_mask`) |
+| `Fe::reduce(x: u256)` | `x mod m` | branch-free. When `2^256 / m` is small (every curve modulus here: at most 3 for `2^255 - 19`), that many masked subtractions. Otherwise a Barrett reduction with checker-computed constants. This holds at both ISAs, since no precompile reduces a non-canonical operand. It is #178's `ct_reduce` (group B) |
+| `Fe::reduce_wide(lo: u256, hi: u256)` | `(hi * 2^256 + lo) mod m` | branch-free: `reduce(hi) * (2^256 mod m) + reduce(lo)`, which is one `F_MUL` and one `F_ADD` at isa 2. Replaces `mb_scalar_wide`, `ed25519_mod_l_64` and `mbg_scalar_from_wide` |
+| `Fe::from_le_bytes(b: [u8; K])`, `Fe::from_be_bytes` | `Checked<Fe>`; `ok` iff the integer is `< m` | **the canonical check**: non-canonical encodings (`S >= L` in Ed25519, `r >= N` in ECDSA, `x >= P` in a point encoding) are rejected, never reduced. `K = ceil(bits(m) / 8)`, so 32 for every current field and 2 for `q = 3329` |
+| `Fe::reduce_le_bytes(b: [u8; 2K])`, `Fe::reduce_be_bytes` | wide reduction from bytes | hash-to-scalar, RNG draws |
+| `to_u256(x)` | the canonical integer | a free built-in resolved by the argument's type, like `len` (decision 11) |
+| `to_le_bytes(x)`, `to_be_bytes(x)` | `[u8; K]` | canonical encoding |
+
+There is no `as` between fields and integers. `as` keeps its meaning of
+integer width conversion.
+
+#### 4.4 Representation: Montgomery, hidden
+
+The language never exposes the representation. Only the conversions of §4.3
+observe a field value, so the lowering may choose the representation per ISA:
+
+- **isa 2 and the interpreter: canonical.** This is the `F_*` operand format.
+  The interpreter implements field arithmetic natively on `U256`, separately
+  from any library code, so it stays an independent oracle (plan §3 rule 4).
+- **isa 1: Montgomery** (`x R mod m`). Then `a * b` is one `mont_mul`: 3,031
+  gas against 6,433 for today's `fe_mul`, which converts back after every
+  product. The fixed addition chains (`fm_pow250`, `fm_pow223`) already work
+  this way by hand. `+`, `-` and `==` work unchanged on Montgomery words.
+  `from_*` and `to_*` each cost one `mont_mul`, and constants are converted at
+  compile time. This is milestone M8b. M8a ships canonical form at isa 1 first.
+
+The entry ABI stays canonical at both ISAs. The lowering converts a
+field-typed entry parameter or result at the boundary, so a manifest, a
+differential test or a host sees the same bytes at isa 1 and isa 2.
+
+The isa-1 bodies are a **prelude**: `lib/lang`'s own branch-free routines
+(`addmod`, `submod`, `mont_mul`, `mont_pow`, the Barrett reduction), held as
+one language-source template in this crate (`include_str!`). It is
+instantiated per declared field with the checker's constants, as hidden
+functions (`$Fe.mul`). The prelude is constant-time by construction, because
+it is the same code that `lower ct` already checks for `emul`. Its tests are
+differential: prelude at isa 1, `F_*` at isa 2, and the native interpreter
+agree on random, edge (0, 1, `m - 1`) and non-residue inputs. They run for
+every field in `lib/lang`, plus 3329, 8380417 and the BLS12-381 scalar order.
+
+#### 4.5 Secrets
+
+Every field operation is constant-time: the `F_*` precompiles fall under the
+VM's constant-time contract (VM README §5), and the prelude is branch-free.
+None of them is a sink. The modulus is a compile-time constant, so #178's
+rule "the modulus of a `prim_*` is public" holds by construction. Two forms
+test for zero, and so are sinks for a secret operand:
+
+- `/` and `inv` trap on zero, and the trap is a branch on `x == 0` (L0427).
+  `try_inv` is the constant-time form.
+- For a secret nonce or key, zero has negligible probability. #178's pattern
+  applies: `let r = try_inv(k); if declassify(!r.ok, "k = 0 has probability 2^-252") { ... }`.
+
+`from_*` computes its canonical flag branch-free. Branching on the flag of a
+secret input is the ordinary `if` sink.
+
+### 5. Migration of `lib/lang`
+
+#### 5.1 Checked arithmetic (M3, before M4 switches the default)
+
+- **22 hash keys** (§1): all 36 additions of `prim_sha256_block` and
+  `prim_sha512_block` become `+%`.
+- **20 mask sites** become `0u256 -% bit`. Where the bit is a comparison,
+  they use #178's `bool as u256` (decision 12 there).
+- **19 modular-borrow sites** become `-%`/`+%`. Most of them disappear later,
+  in M9, when the curve code moves to field types.
+- **10 Montgomery-limb sites** in `prims.mb`: the five casts become
+  `(a & MASK64) as u128` (provable, so no check), and `pf_n0` uses `*%`/`-%`.
+- **`wnaf`** uses `checked_add`: its `s < d` test is exactly the `ok` flag.
+  `ecdsa_put_int` uses `-%`.
+
+Counting each copy in the two curve libraries and `prims.mb`, that is about
+110 operator edits, with no change in gas. Wrapping operators
+lower to today's bytecode, and the narrowing casts cost the same `AND`. The M4
+PR then changes only the compiler, and every test block passes with the gas
+of the "elided" column in §1.
+
+#### 5.2 Field types (M9, one PR per library)
+
+| Library | Becomes field-typed | Goes away |
+|---|---|---|
+| `ed25519.mb` | `field Fe = P; field Scalar = L;`. `EPoint`'s coordinates are `Fe`, and `eadd`, `edbl`, `eneg`, `on_curve`, `encode`, `decode` and the niels tables use operators | `fe_add`, `fe_sub`, `fe_mul`, `fe_inv`, `fe_pow_p58`, `fm_*`, `fadd`, `fsub`, `fmul`, `fmul_ref`, `fmul_mont`, `fneg`, `finv`, `fsqrt`, the `s*` family, `P_N0`, `P_R2`, `L_N0`, `L_R2`, `P_Z`, `L_Z` and their self-tests; `FRes` becomes `Checked<Fe>` |
+| `secp256k1.mb` | `field Fe = P; field Scalar = N;`, with `Point` and `PPoint` coordinates as `Fe` | the same family, plus `fe_pow_sqrt` and `fm_pow223` |
+| `ristretto255.mb` | `rist_sqrt_ratio`, `rist_abs`, `rist_encode`, `rist_map` on `Fe` | the `ct_select(0u256 - bit, ..)` negations become `select(is_neg, -x, x)`, with the parity from `to_u256(x) & 1u256` |
+| `ed25519_sig.mb`, `ecdsa_secp256k1.mb`, `bip340.mb`, `ecdh_secp256k1.mb` | scalar arithmetic on `Scalar`, with `from_*_bytes` for `S`, `r`, `s` and keys | the range checks `a >= L`, `>= N`, `ed25519_mod_l_64`/`_u256` (`Scalar::reduce_le_bytes`) |
+| `mb_ristretto255.mb`, `mb_secp256k1.mb`, `mb_protocol.mb` | the adapters name the scalar type (§6) | `mb_scalar_wide`, the `v >= MBG_Q` decode check |
+| `prims.mb` | nothing. It stays the precompile contract over `u256` | |
+| `addmod`, `submod`, `mulmod`, `mulmod_ref`, `mulmod_mont`, `mont_mul`, `powmod`, `mont_pow`, `is_probable_prime`, `is_non_residue` | stay as `u256` helpers with explicit `+%`/`-%`, used by the self-tests on arbitrary moduli and, until it moves into the prelude, by nothing else | |
+
+**Churn estimate.** Outside the tables and tests, 384 lines call one of the
+helpers above: 155 in `ed25519.mb`, 156 in `secp256k1.mb`, 45 in
+`ristretto255.mb`, 15 in `prims.mb`, and 13 in the signature libraries and
+adapters. Adding struct and signature changes, about
+450 changed lines, with roughly 250 lines deleted (the helpers, constants and
+their self-tests). The rewrite is mechanical: `fe_mul(fe_add(a, b), c)`
+becomes `(a + b) * c`. Conformance vectors do not change, because the
+encodings are the same bytes.
+
+**Gas per operation, before and after**, single-operation entries with the
+117-gas entry overhead subtracted:
+
+| | isa 1 today | isa 1 after | isa 2 today | isa 2 after |
+|---|---:|---:|---:|---:|
+| base field `+` (`fe_add`) | 404 | about 311 (one prelude call) | 164 (`fe_add` → XOP) | 71 (inline `F_ADD`) |
+| base field `*` (`fe_mul`) | 6,433 | 3,031 (Montgomery, M8b) | 212 | 119 (`F_MUL`) |
+| base field inverse (`fe_inv`) | 856,763 (fixed chain) | about the same (chain in the prelude) | 3,423 | 3,345 (`F_INV`) |
+| scalar `+` (`addmod(a, b, L)`, generated code) | 311 | about 311 | 311 (bytecode) | 71 |
+| scalar `-` (`submod`) | 284 | about 284 | 284 (bytecode) | 71 |
+| scalar `*` (`mulmod(a, b, L)`) | 6,371 | 3,031 | 6,371 (bytecode) | 119 |
+| scalar inverse (`powmod(a, L - 2, L)`) | 1,042,491 | about 1,042,000 | 3,505 | 3,345 |
+| for scale: `addmod` written inline, no call | 111 | | 111 | |
+
+At isa 2, `F_ADD` (71, including its memory operands) is cheaper than
+`addmod` written out inline (111). Lowering every field operation to `F_*` at
+isa 2 therefore costs nothing, and it is the hook symvm wants (§6).
+
+**Whole protocols.** A throwaway prototype of the scalar half of M9, which
+is also symvm M6, has 18 lines in which `addmod`, `submod` and `mulmod` call `prim_f*` at isa 2.
+With it, `scripts/measure-vm-coverage.sh 8 2` reports, for the honest sessions of
+all 135 protocols that generate, 391,157,531 gas before and 387,934,832 after
+(**−0.82%**). Every run still agrees with `milkybar run`, and every ATTACK
+replays as before. Sessions spend their gas on hashing, codecs and `EC_*`, not
+on scalar arithmetic. So field types are worth having for safety and for
+symvm. Their gas benefit is large at isa 1 (multiplication halves) and small
+at isa 2.
+
+### 6. Protocol tier, symvm and WS20
+
+**Protocol `Scalar`.** `milkybar-proto`'s generator turns `a + b` on scalars
+into `addmod(a, b, MBG_Q)`, `-a` into `submod(0u256, a, MBG_Q)`, `inv(a)` into
+`mbp_inv`, and a literal into `{n}u256`. `mbp_inv` traps on zero with an
+out-of-bounds read (`guard[past]`), because the language has no trap
+statement. With field types:
+
+- the scalar type comes from the curve library (`field Scalar = L;` in
+  `ed25519.mb`, `= N;` in `secp256k1.mb`), and `MBG_Q` stays the adapter's
+  constant;
+- the generator emits `Scalar` for scalar state fields and draws, and emits
+  `a + b`, `-a` and `inv(a)` directly. Literals are unsuffixed, and L0425
+  rejects one that is not below `q`;
+- `mbp_inv` goes away, and the protocol tier's `inv(0)` error becomes `TRAP 5`
+  at the generated line, which symvm M2's source map points back to the
+  protocol span;
+- `mb_scalar_decode` becomes `Scalar::from_le_bytes` (or `_be_`), and
+  `mb_scalar_from_wide` becomes `Scalar::reduce_le_bytes`;
+- under WS14 (#178 §5), a secret scalar's `inv` is emitted as `try_inv` plus
+  one `declassify` of the zero test, with reason `inv(0) is a protocol runtime
+  error`.
+
+`Point` stays the curve library's struct; a group is not a field.
+
+**symvm (#175).** At isa 2, every scalar operation of a generated program is
+then an `F_*` op mod `q`. §4.3 there already lifts those to `Poly` add, sub,
+neg, mul and `inv`. The intrinsic rows for `addmod`, `submod`, `mulmod`,
+`powmod` and `mbp_inv` are not needed, which is decision 4 there reached
+through types rather than hand-written dispatch. The manifest can carry
+the field type of each slot (`Scalar`, canonical mod `q`), so the lifter's tag
+for a word comes from the type rather than from pattern-matching bytecode.
+The 18-line prototype of §5.2 is enough for symvm's M6 by itself: decision 13
+recommends landing it now and letting WS16 M9 turn it into types later.
+
+**WS20, small moduli.** The declaration takes any odd prime below 2^256, so
+`field Zq = 3329;` (ML-KEM) and `field Zq = 8380417;` (ML-DSA) are fields,
+and their arithmetic is constant-time and canonical with no new rule. What
+fits and what does not:
+
+- **Fits:** coefficients as `Zq` values, and polynomials as `[Zq; 256]` with
+  library NTT code. The bytes conversions give the 12-bit and 23-bit packing
+  only per coefficient (`K = 2` or `3` bytes). The bit-packed encodings of
+  FIPS 203 and 204 stay library code over integers.
+- **Costly:** at isa 2, `F_MUL` is priced for 256-bit operands (56 gas plus
+  memory operands) whatever the modulus. For `m < 2^128`, a product fits one
+  word, so a single-word Montgomery or Barrett sequence in bytecode is cheaper
+  (`MUL`, two shifts, a masked subtraction). The lowering may pick it per
+  field. That is an optimisation with no semantic change, and it waits until
+  WS20 has a benchmark.
+- **Does not fit:** polynomial rings as types, noise, approximate equality,
+  decryption failure, and an NTT precompile. These are WS20's, and they need
+  vm-isa-3 (decision W1). WS16 provides only the coefficient field.
+
+### 7. Diagnostics
+
+Messages follow WS19 (rustc style, the registry in `milkybar-core`). #178
+reserved `L0400–L0419`, and this design reserves **`L0420–L0439`**. WS19's
+registry assigns the final numbers. The programs below are illustrative.
+
+```text
+error[L0422]: overflow check on a secret value
+  --> sig.mb:9:13
+   |
+ 4 | fn sign(seed: secret bytes, msg: bytes) -> public [u8; 64] {
+   |         ---- `seed` is secret here
+...
+ 9 |     let s = r + h;
+   |             ^^^^^ the overflow check branches on `r`, which depends on `seed`
+   |
+   = note: `r` may need all 256 bits; the bounds cannot prove that `r + h` fits `u256`
+   = help: for arithmetic mod L, make `r` and `h` a `Scalar` (`field Scalar = L;`)
+   = help: if wrapping is intended, write `r +% h`
+
+error[L0423]: mismatched types: `Fe` and `u256`
+  --> fe.mb:12:19
+   |
+12 |     let x = a.x * 2u256;
+   |             ---   ^^^^^ `u256`
+   |             |
+   |             `Fe`
+   |
+   = help: write `2` (an `Fe` literal) or `Fe::reduce(2u256)`
+
+error[L0425]: literal is not below the modulus of `Scalar`
+  --> k.mb:3:21
+   |
+ 3 |     let k: Scalar = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EE;
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ this is `L + 1`
+   |
+   = note: field values are canonical; `Scalar::reduce(..)` reduces explicitly
+```
+
+| Code | Error |
+|---|---|
+| L0420 | `+ - *` overflows in a constant expression |
+| L0421 | narrowing `as` of a constant that does not fit |
+| L0422 | an overflow check that the bounds do not prove, on a secret operand (WS14) |
+| L0423 | a field mixed with an integer or with another field |
+| L0424 | an operator that fields do not have (`<`, `%`, bit operators, shifts, `+%`); the help names the conversion |
+| L0425 | a field literal or constant not below the modulus |
+| L0426 | an invalid `field` declaration: a non-constant modulus, even, below 3, composite (the note gives the witness), above 2^64 with neither a built-in entry nor a valid certificate (the note names the failing check), or no non-residue below 2^16 |
+| L0427 | `/` or `inv` on a secret divisor (the zero test); the help suggests `try_inv` |
+| L0428 | (warning) a wrapping operator that the bounds prove can never wrap; use the checked form |
+
+Run-time overflow is not a diagnostic. It is `TRAP 6`, which `lower run`,
+`run-tests` and the symvm M2 source map report as `trap_site` with the
+operator's span, as for #174's reason 5.
+
+### 8. Milestones
+
+Each milestone is one small PR with its own tests. M1–M5 (integers) and
+M6–M10 (fields) are independent tracks.
+
+- **M0** (this PR): the design and `scripts/measure-checked-arith.sh`.
+- **M1, wrapping operators:** the `+% -% *%` tokens, AST, IR, pretty-printer,
+  interpreter and lowering. They have today's semantics, and there is no other
+  change.
+- **M2, bounds:** §2.3 in the checker, as an IR annotation per operation, with
+  a unit test per rule and a soundness property test (random programs, the
+  interpreter's values never exceed the bound). Nothing consumes it yet.
+- **M3, `lib/lang` migration:** the ~110 edits of §5.1. Gas is identical, and a
+  test pins the gas of all 134 test blocks.
+- **M4, checked by default:** the interpreter trap, the lowering checks with
+  elision, `TRAP 6`, checked narrowing `as`, L0420/L0421/L0428, and a
+  differential test that both sides trap at the same span. The gas report
+  before and after must match §1's "elided" column. `lib/lang/README.md`'s
+  integer table (from #174) is updated.
+- **M5, `checked_*`, `saturating_*` and `Checked<T>`**.
+- **M6, field types in the front end:** `field` declarations with the
+  primality test, the type rules, the operators, the built-ins and
+  conversions, and the interpreter's native arithmetic. L0423–L0427.
+- **M7, isa 2 lowering:** inline `F_*`, with differential tests against the
+  interpreter on every field in `lib/lang` and on the WS20 moduli.
+- **M8a, isa 1 lowering, canonical form:** the prelude. **M8b, Montgomery
+  form at isa 1.** Gas is reported before and after.
+- **M9, `lib/lang` on field types:** one PR each for scalars (both curves and
+  the signature libraries), the Ed25519 field, the secp256k1 field and
+  Ristretto255. Each PR reports `check-lower-libs.sh --gas-report` and the
+  per-bundle gas at both ISAs, with conformance unchanged.
+- **M10, the generator emits `Scalar`** (`milkybar-proto`), and `mbp_inv` is
+  removed. Every protocol session is byte-identical on the wire, the gas of
+  the honest sessions is reported, and the ATTACK replays are unchanged.
+- **With WS14 M2:** L0422 and L0427 join #178's checker, and §3's sink row
+  joins its table.
+
+### 9. Owner decisions
+
+Each decision has a recommendation.
+
+1. **Checked by default.** Recommended: `+ - *` trap on overflow. Wrapping is
+   explicit, as Rust does it in debug builds and as Swift and Zig always do.
+   The measured cost after elision is +1.9% at isa 1 and +0.7% at isa 2
+   (§1). The alternative, wrapping by default with opt-in checks, keeps H4's
+   silent failure for user code.
+2. **Wrapping syntax.** Recommended: the operators `+% -% *%` (Zig), and
+   functions only for `checked_*` and `saturating_*`. The 22 hash keys would
+   be unreadable as nested `wrapping_add` calls.
+3. **Narrowing `as`.** Recommended: a checked conversion that traps, elided
+   when proven. Truncation is spelled with a mask, `(x & MASK) as u32`, at no
+   extra cost. The alternative, a compile error unless proven, would reject
+   correct narrowing of values that the bounds cannot see, such as array
+   elements.
+4. **Constant expressions.** Recommended: overflow is a compile error. No
+   constant in `lib/lang` changes.
+5. **Bounds are normative.** Recommended: yes. The rules of §2.3 are part of
+   the language, because WS14's L0422 depends on them, and a user must be able
+   to predict which code is accepted. Interval bounds (the `i - 16` gap) can
+   be added later; they only accept more programs.
+6. **Checks on secrets.** Recommended: (a) reject unproven checked arithmetic
+   on secrets (L0422), and no flag-and-mask mode (§3).
+7. **Per-field declarations** `field Fe = P;` rather than a generic `Fp<M>`
+   (§4.1). Recommended: declarations.
+8. **Prime moduli only, and how they are checked.** **Approved with a
+   change:** prime moduli only, and every modulus is proven. Below 2^64 by
+   deterministic Miller-Rabin; above 2^64 by membership in a built-in list of
+   standard primes, or by a Pocklington/Pratt certificate in the declaration
+   (§4.1). The design's original recommendation, BPSW with probable-prime
+   acceptance in the contract, was not taken. Composite rings (RSA, Paillier)
+   do not fit 256 bits anyway (W1), and an explicit `ring` declaration can
+   come later if one does.
+9. **Zero in division.** Recommended: `/` and `inv` trap (`TRAP 5`, like
+   integer division), and `try_inv` is the constant-time `Checked` form.
+   The alternative, RFC 9380's `inv0` (0 maps to 0), would bring back the
+   silent `x % 0 == 0` failure for fields.
+10. **Representation.** Recommended: hidden, canonical at isa 2 and in the
+    interpreter, Montgomery at isa 1 (M8b, which halves multiplication gas).
+11. **Path syntax `Fe::from_le_bytes(..)`** for associated built-ins, agreed
+    with WS17 so modules use the same `::`. Recommended: yes. The
+    instance-like forms are free built-ins resolved by argument type
+    (`to_u256(x)`, `to_le_bytes(x)`), as `len` is today. Method syntax waits
+    for WS17.
+12. **`Checked<T>`** as the only built-in generic type. Recommended: yes. On
+    failure, `v` is the wrapped result for integers (the `overflowing_*`
+    meaning) and 0 for fields (the `F_*` status meaning, as `FRes` and
+    `PrimRes` already define it).
+13. **symvm M6 now or via M9.** Recommended: land the 18-line dispatch now as
+    symvm M6. It is measured in §5.2: −0.82% gas, and all 135 protocols
+    agree. WS16 M9 replaces it with types later. Waiting would block symvm's
+    lift work on this whole track.
+14. **Small moduli (WS20).** Recommended: allowed by the same declaration.
+    The single-word lowering waits for a WS20 benchmark. Polynomial rings,
+    noise and an NTT precompile stay in WS20, with vm-isa-3.
