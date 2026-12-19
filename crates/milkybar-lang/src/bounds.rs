@@ -191,7 +191,9 @@ impl Analysis<'_> {
                 }
                 w
             }
-            Expr::Call { args: vs, .. } | Expr::ArrayLit { elements: vs, .. } => {
+            Expr::Call { args: vs, .. }
+            | Expr::Builtin { args: vs, .. }
+            | Expr::ArrayLit { elements: vs, .. } => {
                 for v in vs {
                     self.expr(v);
                 }
