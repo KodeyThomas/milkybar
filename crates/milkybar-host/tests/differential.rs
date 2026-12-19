@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use milkybar_core::ast::Protocol;
-use milkybar_core::group::GroupId;
+use milkybar_core::group::{self, GroupId, twin};
 use milkybar_core::runtime::{self, Fault, RunOptions};
 use milkybar_core::span::Severity;
 use milkybar_host::report::{Output, host_output, runtime_output};
@@ -25,21 +25,6 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
-}
-
-const SECP: &str = "Secp256k1 encoding sec1_compressed hash sha256;";
-
-/// The protocol over secp256k1: each `= Ristretto255;` declaration becomes a secp256k1 one,
-/// and a protocol without one gets the generator-less form.
-fn twin(src: &str) -> String {
-    if src.contains("= Ristretto255;") {
-        return src.replace("= Ristretto255;", &format!("= {SECP}"));
-    }
-    let open = src
-        .find("protocol")
-        .and_then(|p| src[p..].find('{').map(|b| p + b + 1))
-        .expect("a protocol");
-    format!("{} group {SECP}{}", &src[..open], &src[open..])
 }
 
 /// Every example (outside `examples/lang/`) that `milkybar run` accepts, sorted.
@@ -257,7 +242,7 @@ fn secp256k1_twins_match_the_runtime() {
                 .is_ok_and(|p| p.group == GroupId::Ristretto255)
         })
         .filter_map(|(name, source, _)| {
-            let source = twin(&source);
+            let source = twin(&source, group::Profile::SECP256K1)?;
             let proto = milkybar_core::parser::parse_str(&source).ok()?;
             let report = runtime::run(&proto, &RunOptions::default(), &mut SplitMix64(1)).ok()?;
             report

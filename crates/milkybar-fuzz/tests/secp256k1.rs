@@ -5,27 +5,13 @@
 
 use std::path::{Path, PathBuf};
 
+use milkybar_core::group::{self, twin};
 use milkybar_core::runtime::{self, RunOptions};
 use milkybar_core::span::Severity;
 use milkybar_fuzz::{Config, Fuzzer};
 use milkybar_host::SplitMix64;
 use milkybar_proto::{Channel, artifact};
 use milkybar_vm::Profile;
-
-const SECP: &str = "Secp256k1 encoding sec1_compressed hash sha256;";
-
-/// The protocol over secp256k1: each `= Ristretto255;` declaration becomes a secp256k1 one,
-/// and a protocol without one gets the generator-less form.
-fn twin(src: &str) -> String {
-    if src.contains("= Ristretto255;") {
-        return src.replace("= Ristretto255;", &format!("= {SECP}"));
-    }
-    let open = src
-        .find("protocol")
-        .and_then(|p| src[p..].find('{').map(|b| p + b + 1))
-        .expect("a protocol");
-    format!("{} group {SECP}{}", &src[..open], &src[open..])
-}
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -47,7 +33,10 @@ fn twins() -> Vec<(String, String)> {
     files
         .into_iter()
         .filter_map(|path| {
-            let source = twin(&std::fs::read_to_string(&path).ok()?);
+            let source = twin(
+                &std::fs::read_to_string(&path).ok()?,
+                group::Profile::SECP256K1,
+            )?;
             let proto = milkybar_core::parser::parse_str(&source).ok()?;
             let analysis = milkybar_core::analyzer::analyze(&proto);
             if analysis.iter().any(|d| d.severity == Severity::Error) {
@@ -115,7 +104,9 @@ fn honest_secp256k1_verifiers_give_no_finding() {
         (schnorr, "Prover"),
         (fiat_shamir, "Verifier"),
     ] {
-        let proto = milkybar_core::parser::parse_str(&twin(src)).unwrap();
+        let proto =
+            milkybar_core::parser::parse_str(&twin(src, group::Profile::SECP256K1).unwrap())
+                .unwrap();
         let g = milkybar_proto::generate(&proto).unwrap();
         let artifacts = artifact::lower(&g, &profile).unwrap();
         let config = Config::new(role, 7);

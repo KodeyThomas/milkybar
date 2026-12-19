@@ -52,7 +52,7 @@ fn a_script_replays() {
     assert_eq!(o.status.code(), Some(0), "{o:?}");
     let out = stdout(&o);
     assert!(out.contains("role Verifier rejects on the VM"), "{out}");
-    assert!(out.contains("dalek runtime: rejects"), "{out}");
+    assert!(out.contains("reference runtime: rejects"), "{out}");
 }
 
 #[test]

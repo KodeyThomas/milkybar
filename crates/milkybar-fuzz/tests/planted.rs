@@ -182,7 +182,7 @@ fn a_run_is_a_function_of_its_seed() {
         let trials = f.trials(&cases);
         trials
             .iter()
-            .map(|t| (t.accepted, t.dalek, t.verdict.is_some(), t.rejection))
+            .map(|t| (t.accepted, t.reference, t.verdict.is_some(), t.rejection))
             .collect::<Vec<_>>()
     };
     assert_eq!(outcomes(&a), outcomes(&b));
