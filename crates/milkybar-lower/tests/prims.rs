@@ -16,7 +16,7 @@ fn source() -> String {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang/prims.mb");
     let mut source = std::fs::read_to_string(path).expect("prims.mb readable");
     source.push_str(
-        "fn pf_out(r: FRes) -> u256 { assert(r.ok || r.v == 0u256); assert(r.ok); return r.v; }\n",
+        "fn pf_out(r: PrimRes) -> u256 { assert(r.ok || r.v == 0u256); assert(r.ok); return r.v; }\n",
     );
     for (name, op) in PRIMS {
         let n = precompile::inputs(op, 0).expect("assigned");
@@ -265,4 +265,48 @@ fn target_isa_is_the_profile_isa_in_both_runs() {
         assert!(matches!(value, Value::Int(v) if v.limbs == [isa.into(), 0, 0, 0]));
     }
     assert!(milkybar_lang::compile("fn target_isa() -> u16 { return 3u16; }").is_err());
+}
+
+#[test]
+fn an_isa_test_is_resolved_before_lowering() {
+    // `slow` is reachable only on isa 1, `prim_fmul` only on isa 2; on isa 1 the guarded
+    // program lowers to the same bytes as the unguarded one.
+    let body = "fn slow(a: u256) -> u256 { return (a * a) % 7u256; }
+        fn entry(a: u256) -> u256 {
+            GUARD
+            let r = slow(a);
+            return r;
+        }";
+    let lib = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../lib/lang/prims.mb"
+    ))
+    .expect("prims.mb readable");
+    let guard = "if !(2u16 != target_isa()) { return prim_fmul(7u256, a, a).v; }";
+    let lower = |guard: &str, isa| {
+        let program = milkybar_lang::compile(&format!("{lib}{}", body.replace("GUARD", guard)))
+            .expect("compiles");
+        lower_entries(&program, &[("entry", Default::default())], &profile(isa)).expect("lowers")
+    };
+    let functions = |set: &LoweredSet| {
+        set.functions
+            .iter()
+            .map(|f| f.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(lower(guard, 1).bytes, lower("", 1).bytes);
+    let isa2 = lower(guard, 2);
+    assert!(
+        !functions(&isa2).contains(&"slow".to_owned()),
+        "{:?}",
+        functions(&isa2)
+    );
+    let outcome = isa2.artifact.execute(
+        isa2.entries[0].function_index,
+        &[Word::from_u64(5)],
+        &profile(2),
+    );
+    assert!(
+        matches!(outcome, Ok(Outcome::Success { output, .. }) if output == Word::from_u64(4).to_be_bytes())
+    );
 }

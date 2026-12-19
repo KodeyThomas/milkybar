@@ -3,7 +3,8 @@
 # vm-isa-1 gas of one honest Schnorr and Diffie-Hellman session per role, and of the lib/lang test
 # suites, to lib/lang function classes through the VM observer, and project gas under the
 # precompile scenarios. Builds a throwaway crate against the workspace crates; not run in CI.
-# Usage: scripts/profile-crypto-gas.sh [proto] [suites]
+# isa2 lowers for vm-isa-2, where the curve libraries' field arithmetic is the precompiles.
+# Usage: scripts/profile-crypto-gas.sh [proto] [suites] [isa2]
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -387,8 +388,13 @@ fn row(label: &str, cells: impl IntoIterator<Item = String>) {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let root = args[0].as_str();
-    let want = |k: &str| args.len() == 1 || args[1..].iter().any(|a| a == k);
-    let profile = Profile::researcher(1_000_000_000_000);
+    let isa2 = args.iter().any(|a| a == "isa2");
+    let picks: Vec<&String> = args[1..].iter().filter(|a| *a != "isa2").collect();
+    let want = |k: &str| picks.is_empty() || picks.iter().any(|a| *a == k);
+    let profile = Profile {
+        gas_schedule_id: if isa2 { 2 } else { 1 },
+        ..Profile::researcher(1_000_000_000_000)
+    };
     let mut rows = Vec::new();
     if want("proto") {
         for file in ["examples/schnorr.mb", "examples/diffie_hellman.mb"] {
@@ -399,19 +405,19 @@ fn main() {
         ("sha256", &["sha256.mb"]),
         ("sha512", &["sha512.mb"]),
         ("keccak", &["keccak.mb"]),
-        ("ed25519", &["ed25519.mb"]),
-        ("ristretto255", &["ed25519.mb", "ristretto255.mb"]),
+        ("ed25519", &["prims.mb", "ed25519.mb"]),
+        ("ristretto255", &["prims.mb", "ed25519.mb", "ristretto255.mb"]),
         (
             "Ed25519 sig",
-            &["ed25519.mb", "sha512.mb", "ed25519_sig.mb"],
+            &["prims.mb", "ed25519.mb", "sha512.mb", "ed25519_sig.mb"],
         ),
-        ("secp256k1", &["secp256k1.mb"]),
+        ("secp256k1", &["prims.mb", "secp256k1.mb"]),
         (
             "ECDSA",
-            &["secp256k1.mb", "sha256.mb", "ecdsa_secp256k1.mb"],
+            &["prims.mb", "secp256k1.mb", "sha256.mb", "ecdsa_secp256k1.mb"],
         ),
-        ("BIP-340", &["secp256k1.mb", "sha256.mb", "bip340.mb"]),
-        ("ECDH", &["secp256k1.mb", "ecdh_secp256k1.mb"]),
+        ("BIP-340", &["prims.mb", "secp256k1.mb", "sha256.mb", "bip340.mb"]),
+        ("ECDH", &["prims.mb", "secp256k1.mb", "ecdh_secp256k1.mb"]),
     ];
     if want("suites") {
         for (label, files) in suites {

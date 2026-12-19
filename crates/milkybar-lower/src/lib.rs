@@ -97,6 +97,7 @@ mod abi;
 mod driver;
 mod emit;
 mod error;
+mod fold;
 mod validate;
 
 use milkybar_lang::ir;
@@ -329,6 +330,8 @@ pub fn lower_entries(
     entries: &[(&str, EntryShape)],
     profile: &Profile,
 ) -> Result<LoweredSet, Vec<LowerError>> {
+    let folded = fold::resolve(program, target_isa(profile));
+    let program = folded.as_ref().unwrap_or(program);
     let at_start = |kind| LowerError {
         span: Span::new(0, 0),
         kind,

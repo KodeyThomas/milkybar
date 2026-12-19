@@ -8,8 +8,7 @@ only normal rejection. An `Observer` sees every step, branch, memory access,
 call and dynamic gas charge without changing the outcome. The crate has no
 dependencies.
 
-`vm-isa-2` is implemented through milestone M3 below (the switch of
-`ed25519.mb` and `secp256k1.mb` to the prims is still to come): the verifier accepts
+`vm-isa-2` is implemented through milestone M3b below: the verifier accepts
 `(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only; `XOP`
 (`0xC0`) stays `InvalidOpcode` in version 1; in version 2 it runs the 256-bit
 field ops `F_ADD` to `F_SQRT` (`src/precompile/`),
@@ -563,7 +562,9 @@ Each is one small PR from `main`.
    `milkybar lower` and `milkybar compile`, `target_isa()`, the three-way
    differential; a test that every field modulus `lib/lang` passes as a
    descriptor is prime. M3b, a separate PR, switches the `ed25519.mb` and
-   `secp256k1.mb` field ops at isa 2.
+   `secp256k1.mb` field and scalar ops at isa 2 (`--isa 1` bytecode
+   unchanged). Measured at isa 2: the curve suites cost 5.6x (ECDSA) to 12x (ECDH)
+   less gas, one honest session 3.3x (Schnorr prover) to 6.6x (verifier) less.
 5. **M4, curve ops:** `EC_ADD` to `EC_TO_AFFINE` for both shapes, with the
    dalek/k256 oracle crate; the primality test extends to curve descriptors.
 6. **M5, scalar multiplication:** `EC_SMUL`, `EC_SMUL_VT`; `emul`, `pmul`
