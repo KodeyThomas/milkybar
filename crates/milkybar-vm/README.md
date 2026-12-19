@@ -363,20 +363,24 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | Op | Gas at 256 bits | Scaling |
 |---|---:|---|
 | `F_ADD`, `F_SUB`, `F_NEG` | 8 | `2l` |
-| `F_MUL`, `F_SQR` | 39 | `l^2` |
-| `F_POW`, `F_INV` | 2,900 | `2,900 c^3` |
-| `F_SQRT` | 6,000 + 16 s^2 | `6,000 c^3 + l^2 s^2` |
-| `EC_ADD` / `EC_DBL` (Edwards) | 144 / 136 | `c^2` |
-| `EC_ADD` / `EC_DBL` (Weierstrass) | 200 / 200 | `c^2` |
-| `EC_NEG` | 16 | `c^2` |
-| `EC_EQ` / `EC_ON_CURVE` (Edwards) | 5,778 / 5,778 | `c^3` |
-| `EC_EQ` / `EC_ON_CURVE` (Weierstrass) | 228 / 228 | `c^2` |
-| `EC_TO_AFFINE` (Edwards / Weierstrass) | 8,550 / 3,000 | `c^3` |
-| `EC_SMUL` (Edwards / Weierstrass) | 25,750 / 45,300 | `c^3` |
-| `EC_SMUL_VT` (Edwards / Weierstrass) | 24,050 / 40,900 | `c^3` |
-| `EC_MSM` | `EC_SMUL + 5,600 (n - 1)` (Edwards), `+ 16,600 (n - 1)` (Weierstrass) | `c^3` |
-| `EC_MSM_VT` | `EC_SMUL_VT + 4,200 (n - 1)` / `+ 12,200 (n - 1)` | `c^3` |
-| `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 120 / 150 / 150 | none |
+| `F_MUL`, `F_SQR` | 56 | `l^2` |
+| `F_POW`, `F_INV` | 3,300 | `3,300 c^3` |
+| `F_SQRT` | 6,600 + 16 s^2 | `6,600 c^3 + l^2 s^2` |
+| `EC_ADD` / `EC_DBL` (Edwards) | 184 / 168 | `c^2` |
+| `EC_ADD` / `EC_DBL` (Weierstrass) | 256 / 240 | `c^2` |
+| `EC_NEG` | 8 | `c^2` |
+| `EC_EQ` / `EC_ON_CURVE` (Edwards) | 6,816 / 6,688 | `c^3` |
+| `EC_EQ` / `EC_ON_CURVE` (Weierstrass) | 316 / 188 | `c^2` |
+| `EC_TO_AFFINE` (Edwards / Weierstrass) | 8,800 / 2,300 | `c^3` |
+| `EC_SMUL` (Edwards / Weierstrass) | 33,400 / 57,800 | `c^3` |
+| `EC_SMUL_VT` (Edwards / Weierstrass) | 31,300 / 52,100 | `c^3` |
+| `EC_MSM` | `EC_SMUL + 7,200 (n - 1)` (Edwards), `+ 20,700 (n - 1)` (Weierstrass) | `c^3` |
+| `EC_MSM_VT` | `EC_SMUL_VT + 5,400 (n - 1)` / `+ 15,500 (n - 1)` | `c^3` |
+| `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 96 / 216 / 112 | none |
+
+These are the M8 calibrated values; schedule 2 is frozen at them. The
+paragraphs below record how the earlier milestones arrived at their
+provisional prices.
 
 Multiplication is quadratic in limbs; anything that walks all `w` bits of an
 exponent or scalar is cubic. `F_MUL` and `F_SQR` cost 39, not the 16 first
@@ -454,10 +458,10 @@ SHA-256 (for `TraceDigest`) and `SHA256_BLOCK` share one compression.
 
 Descriptor validation is metered per call, never amortised. Each group op's
 price is its own work plus the worst-case validation cost `V` for its shape:
-`V = 5,650` for Edwards (two Euler-criterion exponentiations, for `a` square
+`V = 6,600` for Edwards (two Euler-criterion exponentiations, for `a` square
 and `d` non-square, plus the comparisons) and `V = 100` for Weierstrass (the
-discriminant, about five multiplications). So `EC_EQ` is `128 + V`,
-`EC_ON_CURVE` `128 + V`, `EC_TO_AFFINE` `2,900 + V`, and `V` is part of the
+discriminant, about five multiplications). So `EC_EQ` is `216 + V`,
+`EC_ON_CURVE` `88 + V`, `EC_TO_AFFINE` `2,200 + V`, and `V` is part of the
 `EC_SMUL*` and `EC_MSM*` base prices. `EC_ADD`, `EC_DBL` and `EC_NEG` have
 formula semantics and check only canonical inputs and an odd modulus, which
 their price covers. No sequence of ops can make the host validate more than
@@ -472,20 +476,193 @@ check before every group op. Per-call validation keeps every op a pure
 function of its operands, and the verifier stays a per-instruction table
 lookup. It costs little: the ops that validate run a few times per role, the
 hot ops (`EC_ADD`, `EC_DBL`, the field ops) do not validate, and validation
-is 22% of an Edwards `EC_SMUL` (5,650 of 25,750). The projections in section 9 replace
+is 20% of an Edwards `EC_SMUL` (6,600 of 33,400). The projections in section 9 replace
 none of `EC_EQ`, `EC_ON_CURVE` or `EC_TO_AFFINE`, so they do not change.
 
 Calibration: `gas = ceil(1.5 * k * t)`, where `k` is the `vm-isa-1` bytecode
-throughput in gas per ns (0.32 here, the median over the lowered `lib/lang`
-suites) and `t` is the worst-case time of the op on the slowest permitted
-backend (the generic one), with worst-case public parameters (all-ones
-exponent, maximal `s`). The numbers above come from the measurements in
-section 1 on a loaded machine and are placeholders until a calibration run on
-an idle reference machine. A calibration harness in the precompile test crate
-re-measures `k` and every `t`; a non-gating CI job fails if any op's gas falls
-below `k * t`, which would let a program buy wall time below the bytecode
-rate. `mb-vm-gas-v2` is frozen once published; changing a value needs schedule
-3. Schedule 2 reprices `MULMOD` for version 2 artifacts (decision 6).
+throughput in gas per ns (the median over lowered `lib/lang` workloads:
+`emul`, Ed25519 `fe_inv`, `pmul`, secp256k1 `fe_mul`, `sha256_msg` and
+`keccak_256`) and `t` is the worst-case time of the op with worst-case public
+parameters (all-ones exponent, the largest 2-adicity tried, a dense or
+all-ones scalar, 256 terms). `scripts/calibrate-precompiles.sh` runs the
+harness in `crates/milkybar-precompile-oracle/tests/calibration.rs`: before
+each run it waits for the one-minute load average to fall below 1, keeps
+each case's worst time over the runs and the largest `k`, prints
+`ceil(1.5 k t)` beside every price with the constants derived from them, and
+fails if any price is below its `ceil(1.5 k t)`. A non-gating CI job runs it
+on the shared runner to flag drift. Each constant is rounded up to a
+multiple of 8 below 1,000 gas and of 100 above. `V` for Weierstrass stays
+100 (a discriminant); the Edwards `V` is what Edwards `EC_ON_CURVE` costs
+beyond the shared `G_EC_ON_CURVE`. `F_SQRT` keeps `16 s^2`, above the
+measured slope (about 4 s^2 gas) at every `s` up to 255.
+
+**M8 calibration** (Apple M5 Pro, macOS, one core, 2026-12-19). Prices come
+from two sessions on this machine, every run at a one-minute load average
+below 1. The first (05:39 UTC) ran 5 runs and set the prices. The second
+(07:01 UTC) verified them. Its later runs waited on the load: an unrelated
+system process held a core for over 30 minutes, and the harness then kept
+its report only at the end, so 2 runs were kept. Those 2 runs put four
+Edwards `EC_SMUL` / `EC_SMUL_VT` cases 1 to 2% above their prices, so the
+prices are the derivation over both sessions together (7 runs,
+`--prior`), which raised only the Edwards `EC_SMUL` and `EC_SMUL_VT` bases,
+by 600 each; the harness now prints a full report after every run. `k` was
+0.397 to 0.409 gas/ns (0.4089 is used), well above the 0.32 measured under
+load in section 1, so most prices rose: a precompile must not run faster
+per gas than the bytecode it replaces.
+
+Runs (session 1, then session 2):
+
+```text
+run 1: load 0.95 after 750 s, k = 0.4049 gas/ns (emul 0.405, ed25519 fe_inv 0.379, pmul 0.381, secp256k1 fe_mul 0.380, sha256_msg 0.476, keccak_256 0.490)
+run 2: load 0.80 after 15 s, k = 0.4089 gas/ns (emul 0.409, ed25519 fe_inv 0.382, pmul 0.384, secp256k1 fe_mul 0.381, sha256_msg 0.481, keccak_256 0.484)
+run 3: load 0.92 after 525 s, k = 0.4036 gas/ns (emul 0.404, ed25519 fe_inv 0.386, pmul 0.386, secp256k1 fe_mul 0.387, sha256_msg 0.480, keccak_256 0.495)
+run 4: load 0.92 after 0 s, k = 0.4057 gas/ns (emul 0.406, ed25519 fe_inv 0.378, pmul 0.383, secp256k1 fe_mul 0.382, sha256_msg 0.472, keccak_256 0.486)
+run 5: load 0.93 after 30 s, k = 0.4038 gas/ns (emul 0.404, ed25519 fe_inv 0.377, pmul 0.383, secp256k1 fe_mul 0.382, sha256_msg 0.472, keccak_256 0.489)
+run 1: load 0.96 after 585 s, k = 0.3973 gas/ns (emul 0.397, ed25519 fe_inv 0.377, pmul 0.381, secp256k1 fe_mul 0.381, sha256_msg 0.476, keccak_256 0.491)
+run 2: load 0.96 after 0 s, k = 0.4073 gas/ns (emul 0.407, ed25519 fe_inv 0.384, pmul 0.387, secp256k1 fe_mul 0.388, sha256_msg 0.481, keccak_256 0.498)
+```
+
+<details><summary>Every case: worst time over both sessions, `ceil(1.5 k t)` at k = 0.4089, and the frozen price</summary>
+
+| op | shape | n | input | worst ns | `ceil(1.5 k t)` | price |
+|---|---|---:|---|---:|---:|---:|
+| `F_ADD` |  | 1 | 2^255-19 | 6 | 4 | 8 |
+| `F_SUB` |  | 1 | 2^255-19 | 6 | 4 | 8 |
+| `F_MUL` |  | 1 | 2^255-19 | 79 | 49 | 56 |
+| `F_NEG` |  | 1 | 2^255-19 | 6 | 4 | 8 |
+| `F_SQR` |  | 1 | 2^255-19 | 78 | 48 | 56 |
+| `F_INV` |  | 1 | 2^255-19 | 3282 | 2014 | 3300 |
+| `F_POW` |  | 1 | 2^255-19 | 5314 | 3260 | 3300 |
+| `F_ADD` |  | 1 | secp256k1 p | 6 | 4 | 8 |
+| `F_SUB` |  | 1 | secp256k1 p | 6 | 4 | 8 |
+| `F_MUL` |  | 1 | secp256k1 p | 78 | 48 | 56 |
+| `F_NEG` |  | 1 | secp256k1 p | 7 | 5 | 8 |
+| `F_SQR` |  | 1 | secp256k1 p | 79 | 49 | 56 |
+| `F_INV` |  | 1 | secp256k1 p | 3352 | 2056 | 3300 |
+| `F_POW` |  | 1 | secp256k1 p | 5319 | 3263 | 3300 |
+| `F_ADD` |  | 1 | 2^256-1 | 6 | 4 | 8 |
+| `F_SUB` |  | 1 | 2^256-1 | 6 | 4 | 8 |
+| `F_MUL` |  | 1 | 2^256-1 | 73 | 45 | 56 |
+| `F_NEG` |  | 1 | 2^256-1 | 6 | 4 | 8 |
+| `F_SQR` |  | 1 | 2^256-1 | 74 | 46 | 56 |
+| `F_INV` |  | 1 | 2^256-1 | 3351 | 2056 | 3300 |
+| `F_POW` |  | 1 | 2^256-1 | 5313 | 3259 | 3300 |
+| `F_SQRT` |  | 1 | s = 1 | 10662 | 6540 | 6616 |
+| `F_SQRT` |  | 1 | s = 2 | 10702 | 6565 | 6664 |
+| `F_SQRT` |  | 1 | s = 32 | 18395 | 11283 | 22984 |
+| `F_SQRT` |  | 1 | s = 64 | 42636 | 26151 | 72136 |
+| `F_SQRT` |  | 1 | s = 128 | 124747 | 76514 | 268744 |
+| `F_SQRT` |  | 1 | s = 192 | 263135 | 161394 | 596424 |
+| `F_SQRT` |  | 1 | s = 224 | 353077 | 216560 | 809416 |
+| `EC_ADD` | TE | 1 | edwards25519 | 294 | 181 | 184 |
+| `EC_DBL` | TE | 1 | edwards25519 | 268 | 165 | 168 |
+| `EC_NEG` | TE | 1 | edwards25519 | 9 | 6 | 8 |
+| `EC_EQ` | TE | 1 | edwards25519 | 11102 | 6810 | 6816 |
+| `EC_ON_CURVE` | TE | 1 | edwards25519 | 10841 | 6650 | 6688 |
+| `EC_TO_AFFINE` | TE | 1 | edwards25519 | 14141 | 8674 | 8800 |
+| `EC_SMUL` | TE | 1 | edwards25519, random | 53391 | 32748 | 33400 |
+| `EC_SMUL_VT` | TE | 1 | edwards25519, random | 50419 | 30925 | 31300 |
+| `EC_SMUL` | TE | 1 | edwards25519, dense | 54397 | 33365 | 33400 |
+| `EC_SMUL_VT` | TE | 1 | edwards25519, dense | 51023 | 31295 | 31300 |
+| `EC_SMUL` | TE | 1 | edwards25519, ones | 54379 | 33354 | 33400 |
+| `EC_SMUL_VT` | TE | 1 | edwards25519, ones | 44202 | 27112 | 31300 |
+| `EC_MSM` | TE | 1 | edwards25519 | 53317 | 32702 | 33400 |
+| `EC_MSM_VT` | TE | 1 | edwards25519 | 50000 | 30668 | 31300 |
+| `EC_MSM` | TE | 2 | edwards25519 | 64650 | 39654 | 40600 |
+| `EC_MSM_VT` | TE | 2 | edwards25519 | 58379 | 35807 | 36700 |
+| `EC_MSM` | TE | 3 | edwards25519 | 76277 | 46785 | 47800 |
+| `EC_MSM_VT` | TE | 3 | edwards25519 | 66960 | 41070 | 42100 |
+| `EC_MSM` | TE | 4 | edwards25519 | 87827 | 53869 | 55000 |
+| `EC_MSM_VT` | TE | 4 | edwards25519 | 75431 | 46266 | 47500 |
+| `EC_MSM` | TE | 8 | edwards25519 | 133193 | 81694 | 83800 |
+| `EC_MSM_VT` | TE | 8 | edwards25519 | 109337 | 67062 | 69100 |
+| `EC_MSM` | TE | 16 | edwards25519 | 224331 | 137594 | 141400 |
+| `EC_MSM_VT` | TE | 16 | edwards25519 | 177419 | 108820 | 112300 |
+| `EC_MSM` | TE | 32 | edwards25519 | 406426 | 249282 | 256600 |
+| `EC_MSM_VT` | TE | 32 | edwards25519 | 319741 | 196114 | 198700 |
+| `EC_MSM` | TE | 64 | edwards25519 | 792112 | 485842 | 487000 |
+| `EC_MSM_VT` | TE | 64 | edwards25519 | 583582 | 357941 | 371500 |
+| `EC_MSM` | TE | 128 | edwards25519 | 1504917 | 923041 | 947800 |
+| `EC_MSM_VT` | TE | 128 | edwards25519 | 1145630 | 702673 | 717100 |
+| `EC_MSM` | TE | 256 | edwards25519 | 3015576 | 1849604 | 1869400 |
+| `EC_MSM_VT` | TE | 256 | edwards25519 | 2274531 | 1395084 | 1408300 |
+| `EC_ADD` | SW | 1 | secp256k1 | 408 | 251 | 256 |
+| `EC_DBL` | SW | 1 | secp256k1 | 389 | 239 | 240 |
+| `EC_NEG` | SW | 1 | secp256k1 | 8 | 5 | 8 |
+| `EC_EQ` | SW | 1 | secp256k1 | 453 | 278 | 316 |
+| `EC_ON_CURVE` | SW | 1 | secp256k1 | 294 | 181 | 188 |
+| `EC_TO_AFFINE` | SW | 1 | secp256k1 | 3707 | 2274 | 2300 |
+| `EC_SMUL` | SW | 1 | secp256k1, random | 94128 | 57734 | 57800 |
+| `EC_SMUL_VT` | SW | 1 | secp256k1, random | 82345 | 50507 | 52100 |
+| `EC_SMUL` | SW | 1 | secp256k1, dense | 94167 | 57758 | 57800 |
+| `EC_SMUL_VT` | SW | 1 | secp256k1, dense | 84918 | 52085 | 52100 |
+| `EC_SMUL` | SW | 1 | secp256k1, ones | 94186 | 57769 | 57800 |
+| `EC_SMUL_VT` | SW | 1 | secp256k1, ones | 64038 | 39278 | 52100 |
+| `EC_MSM` | SW | 1 | secp256k1 | 94075 | 57701 | 57800 |
+| `EC_MSM_VT` | SW | 1 | secp256k1 | 84838 | 52036 | 52100 |
+| `EC_MSM` | SW | 2 | secp256k1 | 127847 | 78415 | 78500 |
+| `EC_MSM_VT` | SW | 2 | secp256k1 | 110092 | 67525 | 67600 |
+| `EC_MSM` | SW | 3 | secp256k1 | 161439 | 99019 | 99200 |
+| `EC_MSM_VT` | SW | 3 | secp256k1 | 135471 | 83092 | 83100 |
+| `EC_MSM` | SW | 4 | secp256k1 | 194758 | 119455 | 119900 |
+| `EC_MSM_VT` | SW | 4 | secp256k1 | 160551 | 98474 | 98600 |
+| `EC_MSM` | SW | 8 | secp256k1 | 329108 | 201859 | 202700 |
+| `EC_MSM_VT` | SW | 8 | secp256k1 | 261196 | 160205 | 160600 |
+| `EC_MSM` | SW | 16 | secp256k1 | 596960 | 366146 | 368300 |
+| `EC_MSM_VT` | SW | 16 | secp256k1 | 462195 | 283488 | 284600 |
+| `EC_MSM` | SW | 32 | secp256k1 | 1132412 | 694565 | 699500 |
+| `EC_MSM_VT` | SW | 32 | secp256k1 | 865068 | 530590 | 532600 |
+| `EC_MSM` | SW | 64 | secp256k1 | 2205028 | 1352454 | 1361900 |
+| `EC_MSM_VT` | SW | 64 | secp256k1 | 1668383 | 1023303 | 1028600 |
+| `EC_MSM` | SW | 128 | secp256k1 | 4344114 | 2664463 | 2686700 |
+| `EC_MSM_VT` | SW | 128 | secp256k1 | 3285847 | 2015375 | 2020600 |
+| `EC_MSM` | SW | 256 | secp256k1 | 8638361 | 5298339 | 5336300 |
+| `EC_MSM_VT` | SW | 256 | secp256k1 | 6517847 | 3997722 | 4004600 |
+| `SHA256_BLOCK` |  | 1 |  | 146 | 90 | 96 |
+| `SHA512_BLOCK` |  | 1 |  | 288 | 177 | 216 |
+| `KECCAK_F1600` |  | 1 |  | 138 | 85 | 112 |
+
+</details>
+
+**`F_SQRT` up to s = 255.** The descriptor takes any odd modulus, so `s` runs
+to 255 (`2^255 + 1`), past the largest prime above (s = 224), and the price
+charges the actual `s`. The harness now also times the composite moduli
+`2^255 + 2^s + 1` for s = 232, 240, 248 and `2^255 + 1` (s = 255; any `z`,
+since the loop is constant-time on every odd modulus). These were measured
+under load, on the same machine on 2026-12-19 at 09:07 UTC: 3 runs at
+one-minute loads 23.8, 24.8 and 23.3 (k 0.264, 0.358, 0.378). Load inflates
+the times, so they are upper bounds, and they are checked against the idle
+k = 0.4089, which makes the check conservative:
+
+| s | worst ns (under load) | `ceil(1.5 k t)`, k = 0.4089 | price |
+|---:|---:|---:|---:|
+| 232 | 649956 | 398651 | 867784 |
+| 240 | 505508 | 310054 | 928200 |
+| 248 | 794935 | 487574 | 990664 |
+| 255 | 563630 | 345703 | 1047000 |
+
+Every price is at least twice its bound, so no constant changes. The other
+cases in that loaded run took 1.1 to 2.4 times their idle times above. They are
+not used, since a loaded run alone does not move a frozen price.
+
+**Hash ops on x86.** The advisory CI job ran the harness on the GitHub x86
+runners. On the faster class (k = 0.25 gas/ns), the bytecode is relatively
+faster than the hash compressions, and two prices fell below
+`ceil(1.5 k t)` twice:
+
+| run | machine | k | `SHA256_BLOCK` need / price | `SHA512_BLOCK` need / price | `KECCAK_F1600` need / price |
+|---|---|---:|---:|---:|---:|
+| 50470527185, job 155730340584 | Intel Xeon 6973P-C | 0.2526 | 87 / 96 | 205 / 184 | 101 / 88 |
+| job 155738445984 | AMD EPYC 9V45 | 0.2567 | 78 / 96 | 190 / 184 | 100 / 88 |
+
+The slower runner class (k = 0.14) passed both times. So `SHA512_BLOCK`
+rises to 216 and `KECCAK_F1600` to 112. Each is the next multiple of 8 at or
+above 1.05 times the worst need (205 and 101), and both are above the
+Apple M5 need. `SHA256_BLOCK` stays at 96, 10% above its worst need (87).
+
+`mb-vm-gas-v2` is frozen at these values; changing one needs schedule 3.
+`tests/isa.rs` pins every price. Schedule 2 also reprices `MULMOD` for
+version 2 artifacts (decision 6).
 
 ### 7. Verifier rules
 
@@ -697,8 +874,9 @@ Each is one small PR from `main`.
    2.26M, and each Diffie-Hellman role 2.02M to 1.59M (its key derivation
    hashes with SHA-256). The Schnorr roles hash nothing and are unchanged.
    Wire bytes are identical on both ISAs, so the v1 protocol hash holds.
-9. **M8, calibration:** final gas values from an idle reference machine,
-   schedule frozen, then the owner decides when `--isa 2` becomes the default.
+9. **M8, calibration:** final gas values from an idle reference machine
+   (section 6, `scripts/calibrate-precompiles.sh`), schedule 2 frozen, then
+   the owner decides when `--isa 2` becomes the default.
 10. **Later, by decision:** 384 and 512 bits, fast paths.
 
 ### 12. Decisions (2026-12-18)

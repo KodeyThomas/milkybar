@@ -28,65 +28,58 @@ pub const G_RETURN_BASE: u64 = 5;
 /// sections 1 and 6). `mb-vm-gas-v1` keeps `G_MID`.
 pub const G_MULMOD_V2: u64 = 52;
 
-/// `F_ADD`, `F_SUB`, `F_NEG` at 256 bits (`README.md`, section 6). Like
-/// every precompile price, recalibrated at M8.
-pub const G_F_ADD: u64 = 8;
-/// `F_MUL`, `F_SQR` at 256 bits: `ceil(1.5 * 0.32 gas/ns * 80 ns)`, most of
-/// it computing `2^512 mod m` for an arbitrary modulus.
-pub const G_F_MUL: u64 = 39;
-/// `F_INV`, `F_POW` at 256 bits: `F_POW` measured 5.9 µs; `F_INV` is faster.
-pub const G_F_EXP: u64 = 2_900;
-/// `F_SQRT` at 256 bits: two exponentiations (Euler's criterion on the
-/// non-residue and the Tonelli-Shanks start) and the loop, 12 µs for
-/// `2^255 - 19`, plus `G_F_SQRT_STEP * s^2` charged dynamically for the
-/// public 2-adicity `s` of `m - 1`.
-pub const G_F_SQRT: u64 = 6_000;
-pub const G_F_SQRT_STEP: u64 = 16;
+// The `vm-isa-2` precompile prices, calibrated at M8 (`README.md`, section 6;
+// `scripts/calibrate-precompiles.sh`): each is `ceil(1.5 k t)` for the
+// worst-case time `t` measured on an idle reference machine and the
+// `vm-isa-1` bytecode throughput `k` = 0.409 gas/ns measured with it,
+// rounded up to a multiple of 8 below 1,000 and of 100 above. `SHA512_BLOCK`
+// and `KECCAK_F1600` are raised further, to cover the x86 CI runners, where
+// bytecode is relatively faster than these ops. A group op
+// adds the descriptor validation `V` of its shape; `EC_MSM*` adds a
+// per-term price for each term after the first, and `F_SQRT`
+// `G_F_SQRT_STEP * s^2` for the public 2-adicity `s` of `m - 1`. Schedule 2
+// is frozen: changing any value needs schedule 3.
 
-/// `EC_ADD` and `EC_DBL` at 256 bits, Weierstrass (Renes-Costello-Batina 2016
-/// algorithms 1 and 3) and Edwards (`add-2008-hwcd`, `dbl-2008-hwcd`); formula
-/// semantics, so no descriptor validation. Measured at M4 (410, 400, 293 and
-/// 270 ns, most of it `R^2 mod m` and about 13 ns per Montgomery product),
-/// `ceil(1.5 * 0.32 gas/ns * t)` rounded up to a multiple of 8.
-pub const G_EC_ADD_SW: u64 = 200;
-pub const G_EC_DBL_SW: u64 = 200;
-pub const G_EC_ADD_TE: u64 = 144;
-pub const G_EC_DBL_TE: u64 = 136;
-/// `EC_NEG` at 256 bits.
-pub const G_EC_NEG: u64 = 16;
-/// The group ops' own work at 256 bits: `EC_EQ`, `EC_ON_CURVE` and
-/// `EC_TO_AFFINE` (one inversion) before validation. `EC_EQ` checks both
-/// points on the curve: Weierstrass `EC_EQ` measured 458 ns in all.
-pub const G_EC_EQ: u64 = 128;
-pub const G_EC_ON_CURVE: u64 = 128;
-pub const G_EC_TO_AFFINE: u64 = 2_900;
-/// `EC_SMUL` and `EC_SMUL_VT` at 256 bits, before the validation `V` their
-/// price adds (`README.md`, section 6), and the first term of `EC_MSM` and
-/// `EC_MSM_VT`, which share their code. Measured at M6 with `V` included:
-/// `EC_SMUL` 53.5 µs (Edwards) and 93.9 µs (Weierstrass), `EC_SMUL_VT` on its
-/// worst-case scalar 49.9 and 84.9 µs; each price is the rest of
-/// `ceil(1.5 * 0.32 gas/ns * t)` rounded up to a multiple of 100, and never
-/// lower than M5's.
-pub const G_EC_SMUL_SW: u64 = 45_200;
-pub const G_EC_SMUL_TE: u64 = 20_100;
-pub const G_EC_SMUL_VT_SW: u64 = 40_800;
-pub const G_EC_SMUL_VT_TE: u64 = 18_400;
-/// Each `EC_MSM` / `EC_MSM_VT` term after the first: the largest
-/// `(ceil(1.5 * 0.32 gas/ns * t(n)) - base) / (n - 1)` over n = 2 to 256 at M6,
-/// rounded up to a multiple of 100 (`README.md`, section 6).
-pub const G_EC_MSM_SW: u64 = 16_600;
-pub const G_EC_MSM_TE: u64 = 5_600;
-pub const G_EC_MSM_VT_SW: u64 = 12_200;
-pub const G_EC_MSM_VT_TE: u64 = 4_200;
-/// The hash compressions, per block or permutation: 145, 287 and 143 ns at M7.
-pub const G_SHA256_BLOCK: u64 = 120;
-pub const G_SHA512_BLOCK: u64 = 150;
-pub const G_KECCAK_F1600: u64 = 150;
-/// `V`, the worst-case descriptor validation every group op pays on every
-/// call: the Weierstrass discriminant, or the Edwards checks with two
-/// Euler-criterion exponentiations (`README.md`, section 6).
+/// `F_ADD`, `F_SUB`, `F_NEG`.
+pub const G_F_ADD: u64 = 8;
+/// `F_MUL`, `F_SQR`.
+pub const G_F_MUL: u64 = 56;
+/// `F_INV`, `F_POW` (all-ones exponent).
+pub const G_F_EXP: u64 = 3_300;
+/// `F_SQRT`, plus `G_F_SQRT_STEP * s^2`.
+pub const G_F_SQRT: u64 = 6_600;
+pub const G_F_SQRT_STEP: u64 = 16;
+/// `EC_ADD` / `EC_DBL`, Weierstrass then Edwards; formula semantics, no
+/// validation.
+pub const G_EC_ADD_SW: u64 = 256;
+pub const G_EC_DBL_SW: u64 = 240;
+pub const G_EC_ADD_TE: u64 = 184;
+pub const G_EC_DBL_TE: u64 = 168;
+/// `EC_NEG`, both shapes.
+pub const G_EC_NEG: u64 = 8;
+/// The group ops' own work before `V`: `EC_EQ`, `EC_ON_CURVE`, `EC_TO_AFFINE`.
+pub const G_EC_EQ: u64 = 216;
+pub const G_EC_ON_CURVE: u64 = 88;
+pub const G_EC_TO_AFFINE: u64 = 2_200;
+/// `EC_SMUL` / `EC_SMUL_VT` before `V`, also the first term of `EC_MSM` /
+/// `EC_MSM_VT`.
+pub const G_EC_SMUL_SW: u64 = 57_700;
+pub const G_EC_SMUL_TE: u64 = 26_800;
+pub const G_EC_SMUL_VT_SW: u64 = 52_000;
+pub const G_EC_SMUL_VT_TE: u64 = 24_700;
+/// Each `EC_MSM` / `EC_MSM_VT` term after the first.
+pub const G_EC_MSM_SW: u64 = 20_700;
+pub const G_EC_MSM_TE: u64 = 7_200;
+pub const G_EC_MSM_VT_SW: u64 = 15_500;
+pub const G_EC_MSM_VT_TE: u64 = 5_400;
+/// The hash compressions, per block or permutation.
+pub const G_SHA256_BLOCK: u64 = 96;
+pub const G_SHA512_BLOCK: u64 = 216;
+pub const G_KECCAK_F1600: u64 = 112;
+/// `V`: the Weierstrass discriminant check, and the Edwards checks with two
+/// Euler-criterion exponentiations.
 pub const G_EC_V_SW: u64 = 100;
-pub const G_EC_V_TE: u64 = 5_650;
+pub const G_EC_V_TE: u64 = 6_600;
 
 /// `C_mem(w) = 3*w + floor(w*w/512)`.
 pub fn c_mem(words: u64) -> u64 {
