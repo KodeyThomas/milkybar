@@ -124,6 +124,11 @@ fn cases() -> Vec<(Case, Vec<U256>)> {
     let bls = hex("73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001");
     let mut sqrt = vec![(psecp, n(3)), (p25519, n(2)), (bls, n(7))];
     sqrt.extend([64, 128, 192, 224].map(prime_with_two_adicity));
+    // The descriptor takes any odd modulus, so `s` runs to 255 (`2^255 + 1`), past the last prime
+    // (224); a composite modulus runs the same constant-time loop, with any `z`.
+    let top = U256::ONE.shift_left(255).wrapping_add(U256::ONE);
+    sqrt.extend([232, 240, 248].map(|s| (top.wrapping_add(U256::ONE.shift_left(s)), n(3))));
+    sqrt.push((top, n(3)));
     for (m, z) in sqrt {
         push(F_SQRT, FIELD_256, 1, "", vec![n(4), z, m]);
     }
@@ -306,7 +311,7 @@ fn calibrate() {
     let mut worst = vec![0f64; cases.len()];
     let mut k_runs = Vec::new();
     // Earlier reports (`CALIBRATION_PRIOR`, comma-separated paths) count as runs too: the
-    // last report in each gives its `k` and every case's worst time, in case order.
+    // last report in each gives its `k` and the worst time of every case it has, by row.
     let prior = std::env::var("CALIBRATION_PRIOR").unwrap_or_default();
     for path in prior.split(',').filter(|p| !p.is_empty()) {
         let text = std::fs::read_to_string(path).expect("prior report readable");
@@ -317,14 +322,18 @@ fn calibrate() {
             .unwrap()
             .parse()
             .unwrap();
-        let times: Vec<f64> = last
+        let times: BTreeMap<String, f64> = last
             .lines()
             .filter(|l| l.starts_with("| 0x"))
-            .map(|l| l.split('|').nth(5).unwrap().trim().parse().unwrap())
+            .map(|l| {
+                let cols: Vec<&str> = l.split('|').map(str::trim).collect();
+                (cols[1..5].join(" | "), cols[5].parse().unwrap())
+            })
             .collect();
-        assert_eq!(times.len(), cases.len(), "{path}: another case list");
-        for (w, t) in worst.iter_mut().zip(times) {
-            *w = w.max(t);
+        for (w, case) in worst.iter_mut().zip(&cases) {
+            if let Some(&t) = times.get(&row(&case.0, &case.1)) {
+                *w = w.max(t);
+            }
         }
         println!("prior report {path}: k = {k:.4} gas/ns");
         k_runs.push(k);
@@ -378,22 +387,22 @@ fn report(cases: &[(Case, Vec<U256>)], worst: &[f64], k_runs: &[f64]) -> Vec<Str
     println!("|---|---:|---:|---|---:|---:|---:|");
     let mut need: BTreeMap<(u8, u8, usize, String), f64> = BTreeMap::new();
     let mut under = Vec::new();
-    for (((op, mode, terms, label), words), &t) in cases.iter().zip(worst) {
-        let g = needs(t);
-        let mut label = label.clone();
-        if *op == F_SQRT {
-            label = format!("s = {}", two_adicity(*words.last().unwrap()));
-        }
-        let p = price(*op, *mode, *terms, words);
-        println!("| {op:#04x} | {mode} | {terms} | {label} | {t:.0} | {g:.0} | {p} |");
+    for ((case @ (op, mode, terms, _), words), &t) in cases.iter().zip(worst) {
+        let (g, p, row) = (needs(t), price(*op, *mode, *terms, words), row(case, words));
+        println!("| {row} | {t:.0} | {g:.0} | {p} |");
         if (p as f64) < g {
-            under.push(format!("{op:#04x}/{mode} n {terms} {label}: {p} < {g}"));
+            under.push(format!("{row}: {p} < {g}"));
         }
+        let label = row.rsplit(" | ").next().unwrap();
         let key = (
             *op,
             *mode,
             *terms,
-            if *op == F_SQRT { label } else { String::new() },
+            if *op == F_SQRT {
+                label.to_owned()
+            } else {
+                String::new()
+            },
         );
         let e = need.entry(key).or_default();
         *e = e.max(g);
@@ -521,4 +530,13 @@ fn report(cases: &[(Case, Vec<U256>)], worst: &[f64], k_runs: &[f64]) -> Vec<Str
         println!("| `{name}` | {cur} | {new}{mark} |");
     }
     under
+}
+
+/// A case's row key in the report: op, mode, terms and its input label (`s` for `F_SQRT`).
+fn row(&(op, mode, terms, ref label): &Case, words: &[U256]) -> String {
+    let label = match op {
+        F_SQRT => format!("s = {}", two_adicity(*words.last().unwrap())),
+        _ => label.clone(),
+    };
+    format!("{op:#04x} | {mode} | {terms} | {label}")
 }

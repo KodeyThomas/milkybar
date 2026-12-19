@@ -494,7 +494,7 @@ on the shared runner to flag drift. Each constant is rounded up to a
 multiple of 8 below 1,000 gas and of 100 above. `V` for Weierstrass stays
 100 (a discriminant); the Edwards `V` is what Edwards `EC_ON_CURVE` costs
 beyond the shared `G_EC_ON_CURVE`. `F_SQRT` keeps `16 s^2`, above the
-measured slope (about 4 s^2 gas) at every `s` up to 224.
+measured slope (about 4 s^2 gas) at every `s` up to 255.
 
 **M8 calibration** (Apple M5 Pro, macOS, one core, 2026-12-19). Prices come
 from two sessions on this machine, every run at a one-minute load average
@@ -623,6 +623,27 @@ run 2: load 0.96 after 0 s, k = 0.4073 gas/ns (emul 0.407, ed25519 fe_inv 0.384,
 | `KECCAK_F1600` |  | 1 |  | 138 | 85 | 88 |
 
 </details>
+
+**`F_SQRT` up to s = 255.** The descriptor takes any odd modulus, so `s` runs
+to 255 (`2^255 + 1`), past the largest prime above (s = 224), and the price
+charges the actual `s`. The harness now also times the composite moduli
+`2^255 + 2^s + 1` for s = 232, 240, 248 and `2^255 + 1` (s = 255; any `z`,
+since the loop is constant-time on every odd modulus). These were measured
+under load, on the same machine on 2026-12-19 at 09:07 UTC: 3 runs at
+one-minute loads 23.8, 24.8 and 23.3 (k 0.264, 0.358, 0.378). Load inflates
+the times, so they are upper bounds, and they are checked against the idle
+k = 0.4089, which makes the check conservative:
+
+| s | worst ns (under load) | `ceil(1.5 k t)`, k = 0.4089 | price |
+|---:|---:|---:|---:|
+| 232 | 649956 | 398651 | 867784 |
+| 240 | 505508 | 310054 | 928200 |
+| 248 | 794935 | 487574 | 990664 |
+| 255 | 563630 | 345703 | 1047000 |
+
+Every price is at least twice its bound, so no constant changes. The other
+cases in that loaded run took 1.1 to 2.4 times their idle times above. They are
+not used, since a loaded run alone does not move a frozen price.
 
 `mb-vm-gas-v2` is frozen at these values; changing one needs schedule 3.
 `tests/isa.rs` pins every price. Schedule 2 also reprices `MULMOD` for
