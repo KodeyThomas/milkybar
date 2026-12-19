@@ -20,7 +20,7 @@ use milkybar_lang::value::Value;
 use milkybar_vm::u256::U256 as VmU256;
 
 use crate::error::{LowerError, LowerErrorKind};
-use crate::{RejectTag, fixed_byte_array_len, is_scalar};
+use crate::{RejectTag, fixed_byte_array_len};
 
 pub(crate) fn ceil_words(len: u64) -> u64 {
     len.div_ceil(32)
@@ -585,6 +585,14 @@ impl EntryPlan {
     }
 }
 
+/// The scalars the entry ABI carries: integers and `bool`. A field-typed entry
+/// parameter would need a canonical check at the boundary (WS16 §4.4), so it is
+/// rejected, like a field result; an entry converts with `F::from_u256` and
+/// `to_u256` instead.
+fn is_entry_scalar(ty: &Type) -> bool {
+    matches!(ty, Type::U(_) | Type::Bool)
+}
+
 /// Check the selected entry's signature and shape, returning its lowering
 /// plan. Signature errors are reported at the function span because the IR
 /// does not keep per-parameter spans.
@@ -666,7 +674,7 @@ pub(crate) fn entry_plan(
                 }
                 ArgLayout::FixedBytes { len, packed_words }
             }
-            _ if is_scalar(ty) => ArgLayout::Scalar { ty: ty.clone() },
+            _ if is_entry_scalar(ty) => ArgLayout::Scalar { ty: ty.clone() },
             _ => {
                 errors.push(LowerError {
                     span: func.span,
@@ -718,7 +726,7 @@ pub(crate) fn entry_plan(
 
     let result = match &func.ret {
         Type::Unit => Some(EntryResultPlan::Unit),
-        _ if is_scalar(&func.ret) => Some(EntryResultPlan::Scalar {
+        _ if is_entry_scalar(&func.ret) => Some(EntryResultPlan::Scalar {
             ty: func.ret.clone(),
         }),
         _ if fixed_byte_array_len(&func.ret).is_some() => {

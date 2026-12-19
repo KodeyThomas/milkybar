@@ -207,9 +207,9 @@ fn a_profile_below_the_generated_stack_fails_verification() {
     );
 }
 
-/// Field types lower from WS16 M7; until then every use fails closed.
+/// Field types lower on `vm-isa-2` from WS16 M7; on `vm-isa-1` every use fails closed until M8.
 #[test]
-fn field_types_are_rejected() {
+fn field_types_are_rejected_below_isa_2() {
     let fields = "field Zq = 3329;\n";
     for (source, entry) in [
         (
@@ -218,10 +218,6 @@ fn field_types_are_rejected() {
         ),
         (
             "fn f(a: u256) -> bool { let x: Zq = 3; return x == x; }",
-            "f",
-        ),
-        (
-            "fn f(c: bool, a: u256) -> u256 { return select(c, a, 1u256); }",
             "f",
         ),
         (
@@ -244,6 +240,6 @@ fn field_types_are_rejected() {
     );
     assert!(has_expression(
         &errors,
-        "field built-in or `select` (WS16 M7)"
+        "field built-in below vm-isa-2 (WS16 M8)"
     ));
 }

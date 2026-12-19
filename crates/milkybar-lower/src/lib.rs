@@ -371,7 +371,8 @@ pub fn lower_entries(
 ) -> Result<LoweredSet, Vec<LowerError>> {
     let folded = fold::resolve(program, target_isa(profile));
     let program = folded.as_ref().unwrap_or(program);
-    let prims = contract::Precompiles::of(program, target_isa(profile));
+    let isa = target_isa(profile);
+    let prims = contract::Precompiles::of(program, isa);
     let at_start = |kind| LowerError {
         span: Span::new(0, 0),
         kind,
@@ -383,7 +384,7 @@ pub fn lower_entries(
             errors.push(at_start(LowerErrorKind::DuplicateEntry(entry.to_string())));
             continue;
         }
-        match validate::reachable_functions(program, entry, shape, prims) {
+        match validate::reachable_functions(program, entry, shape, prims, isa) {
             Ok(graph) => reachable.extend(graph),
             Err(mut e) => errors.append(&mut e),
         }
@@ -391,7 +392,7 @@ pub fn lower_entries(
     for &(entry, _) in entries {
         for &(other, ref shape) in entries {
             let calls = other != entry
-                && validate::reachable_functions(program, other, shape, prims)
+                && validate::reachable_functions(program, other, shape, prims, isa)
                     .is_ok_and(|graph| graph.iter().any(|&i| program.funcs[i].name == entry));
             if calls {
                 errors.push(at_start(LowerErrorKind::EntryCalled(entry.to_string())));
@@ -432,9 +433,10 @@ pub fn entry_manifest(
     Ok(abi::entry_plan(&signature, shape)?.manifest(symbol, 0, 0, Vec::new(), [0; 32]))
 }
 
-/// Whether `ty` is one of the scalar types the VM carries in a stack word.
+/// Whether `ty` is one of the scalar types the VM carries in a stack word: an
+/// integer, a `bool`, or a field element (canonical, WS16 §4.4).
 pub(crate) fn is_scalar(ty: &Type) -> bool {
-    matches!(ty, Type::U(_) | Type::Bool)
+    matches!(ty, Type::U(_) | Type::Bool | Type::Field(_))
 }
 
 /// Static length of a fixed byte array `[u8; N]`, the only aggregate type

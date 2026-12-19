@@ -16,9 +16,10 @@
 use std::collections::{HashMap, HashSet};
 
 use milkybar_lang::TARGET_ISA;
-use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt};
+use milkybar_lang::ir::{self, BinOp, Builtin, Expr, Place, Stmt};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, Type};
+use milkybar_vm::Isa;
 
 use crate::abi::{EntryShape, entry_plan};
 use crate::contract::Precompiles;
@@ -44,14 +45,42 @@ enum ValueMode {
     Bytes,
 }
 
+/// The program being validated and the ISA it lowers for.
+struct Cx<'a> {
+    program: &'a ir::Program,
+    isa: Isa,
+}
+
+impl Cx<'_> {
+    /// Field types lower on `vm-isa-2` only (WS16 M7); `vm-isa-1` waits for M8.
+    fn admits(&self, ty: &Type) -> bool {
+        self.isa == Isa::V2 || !has_field(self.program, ty)
+    }
+}
+
+/// Whether `ty` is or contains a field type.
+fn has_field(program: &ir::Program, ty: &Type) -> bool {
+    match ty {
+        Type::Field(_) => true,
+        Type::Array(elem, _) => has_field(program, elem),
+        Type::Struct(id) => program
+            .structs
+            .get(*id)
+            .is_some_and(|s| s.fields.iter().any(|(_, ty)| has_field(program, ty))),
+        _ => false,
+    }
+}
+
 /// The value mode of `ty`, or `None` for a type no position supports.
-fn mode_of(program: &ir::Program, ty: &Type) -> Option<ValueMode> {
-    if is_scalar(ty) {
+fn mode_of(cx: &Cx, ty: &Type) -> Option<ValueMode> {
+    if !cx.admits(ty) {
+        None
+    } else if is_scalar(ty) {
         Some(ValueMode::Scalar)
     } else if *ty == Type::Bytes {
         Some(ValueMode::Bytes)
     } else {
-        aggregate_words(ty, &program.structs).map(|_| ValueMode::Aggregate)
+        aggregate_words(ty, &cx.program.structs).map(|_| ValueMode::Aggregate)
     }
 }
 
@@ -88,7 +117,9 @@ pub(crate) fn reachable_functions(
     entry: &str,
     shape: &EntryShape,
     prims: Precompiles,
+    isa: Isa,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
+    let cx = &Cx { program, isa };
     if milkybar_lang::module::check_entry(entry).is_err() {
         return Err(vec![LowerError {
             span: Span::new(0, 0),
@@ -125,7 +156,7 @@ pub(crate) fn reachable_functions(
                 errors.append(&mut plan_errors);
             }
         } else {
-            check_signature(program, func, &mut errors);
+            check_signature(cx, func, &mut errors);
         }
 
         let mut scopes = Scopes::new();
@@ -135,7 +166,7 @@ pub(crate) fn reachable_functions(
         }
         let mut calls = Vec::new();
         check_block(
-            program,
+            cx,
             &mut scopes,
             &func.ret,
             &func.body,
@@ -164,7 +195,7 @@ pub(crate) fn reachable_functions(
     Ok(reachable)
 }
 
-fn check_signature(program: &ir::Program, func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
+fn check_signature(cx: &Cx, func: &ir::FuncDef, errors: &mut Vec<LowerError>) {
     if func.params.len() > u16::MAX as usize {
         errors.push(LowerError {
             span: func.span,
@@ -172,7 +203,7 @@ fn check_signature(program: &ir::Program, func: &ir::FuncDef, errors: &mut Vec<L
         });
     }
     for (_, ty) in &func.params {
-        if mode_of(program, ty).is_none() {
+        if mode_of(cx, ty).is_none() {
             errors.push(LowerError {
                 span: func.span,
                 kind: LowerErrorKind::UnsupportedType {
@@ -182,7 +213,7 @@ fn check_signature(program: &ir::Program, func: &ir::FuncDef, errors: &mut Vec<L
             });
         }
     }
-    if !func.ret.is_unit() && mode_of(program, &func.ret).is_none() {
+    if !func.ret.is_unit() && mode_of(cx, &func.ret).is_none() {
         errors.push(LowerError {
             span: func.span,
             kind: LowerErrorKind::UnsupportedType {
@@ -194,7 +225,7 @@ fn check_signature(program: &ir::Program, func: &ir::FuncDef, errors: &mut Vec<L
 }
 
 fn check_block(
-    program: &ir::Program,
+    cx: &Cx,
     scopes: &mut Scopes,
     ret_ty: &Type,
     block: &ir::Block,
@@ -203,13 +234,13 @@ fn check_block(
 ) {
     scopes.push();
     for stmt in &block.stmts {
-        check_stmt(program, scopes, ret_ty, stmt, calls, errors);
+        check_stmt(cx, scopes, ret_ty, stmt, calls, errors);
     }
     scopes.pop();
 }
 
 fn check_stmt(
-    program: &ir::Program,
+    cx: &Cx,
     scopes: &mut Scopes,
     ret_ty: &Type,
     stmt: &Stmt,
@@ -224,7 +255,7 @@ fn check_stmt(
             span,
             ..
         } => {
-            let mode = mode_of(program, ty).unwrap_or_else(|| {
+            let mode = mode_of(cx, ty).unwrap_or_else(|| {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -234,18 +265,18 @@ fn check_stmt(
                 });
                 ValueMode::Scalar
             });
-            check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
+            check_expr(cx, value, mode, ExprPosition::Operand, calls, errors);
             scopes.declare(name, ty.clone());
         }
         Stmt::Assign { place, value, span } => {
-            let dest = check_place(program, scopes, place, *span, calls, errors);
-            let mode = dest.and_then(|ty| mode_of(program, &ty));
+            let dest = check_place(cx, scopes, place, *span, calls, errors);
+            let mode = dest.and_then(|ty| mode_of(cx, &ty));
             let mode = mode.unwrap_or(ValueMode::Scalar);
-            check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
+            check_expr(cx, value, mode, ExprPosition::Operand, calls, errors);
         }
         Stmt::Call(expr) => {
             check_expr(
-                program,
+                cx,
                 expr,
                 ValueMode::Scalar,
                 ExprPosition::Statement,
@@ -253,21 +284,21 @@ fn check_stmt(
                 errors,
             );
         }
-        Stmt::Block(block) => check_block(program, scopes, ret_ty, block, calls, errors),
+        Stmt::Block(block) => check_block(cx, scopes, ret_ty, block, calls, errors),
         Stmt::If {
             cond, then, els, ..
         } => {
             check_expr(
-                program,
+                cx,
                 cond,
                 ValueMode::Scalar,
                 ExprPosition::Operand,
                 calls,
                 errors,
             );
-            check_block(program, scopes, ret_ty, then, calls, errors);
+            check_block(cx, scopes, ret_ty, then, calls, errors);
             if let Some(els) = els {
-                check_stmt(program, scopes, ret_ty, els, calls, errors);
+                check_stmt(cx, scopes, ret_ty, els, calls, errors);
             }
         }
         Stmt::For {
@@ -288,7 +319,7 @@ fn check_stmt(
                 });
             }
             check_expr(
-                program,
+                cx,
                 start,
                 ValueMode::Scalar,
                 ExprPosition::Operand,
@@ -296,7 +327,7 @@ fn check_stmt(
                 errors,
             );
             check_expr(
-                program,
+                cx,
                 end,
                 ValueMode::Scalar,
                 ExprPosition::Operand,
@@ -305,7 +336,7 @@ fn check_stmt(
             );
             scopes.push();
             scopes.declare(var, ty.clone());
-            check_block(program, scopes, ret_ty, body, calls, errors);
+            check_block(cx, scopes, ret_ty, body, calls, errors);
             scopes.pop();
         }
         Stmt::Return { value, .. } => {
@@ -315,13 +346,13 @@ fn check_stmt(
                 } else {
                     ExprPosition::Operand
                 };
-                let mode = mode_of(program, ret_ty).unwrap_or(ValueMode::Scalar);
-                check_expr(program, value, mode, position, calls, errors);
+                let mode = mode_of(cx, ret_ty).unwrap_or(ValueMode::Scalar);
+                check_expr(cx, value, mode, position, calls, errors);
             }
         }
         Stmt::Assert { cond, .. } => {
             check_expr(
-                program,
+                cx,
                 cond,
                 ValueMode::Scalar,
                 ExprPosition::Operand,
@@ -334,7 +365,7 @@ fn check_stmt(
 
 /// Check one assignment target and return the type being assigned into.
 fn check_place(
-    program: &ir::Program,
+    cx: &Cx,
     scopes: &mut Scopes,
     place: &Place,
     fallback: Span,
@@ -353,7 +384,7 @@ fn check_place(
             }
         },
         Place::Index { base, index } => {
-            let dest = match check_place(program, scopes, base, fallback, calls, errors) {
+            let dest = match check_place(cx, scopes, base, fallback, calls, errors) {
                 Some(Type::Array(elem, _)) => Some(*elem),
                 Some(Type::Bytes) => Some(Type::U(Bits::B8)),
                 Some(_) => {
@@ -366,7 +397,7 @@ fn check_place(
                 None => None,
             };
             check_expr(
-                program,
+                cx,
                 index,
                 ValueMode::Scalar,
                 ExprPosition::Operand,
@@ -376,8 +407,8 @@ fn check_place(
             dest
         }
         Place::Field { base, field, .. } => {
-            match check_place(program, scopes, base, fallback, calls, errors)? {
-                Type::Struct(id) => Some(program.structs[id].fields[*field].1.clone()),
+            match check_place(cx, scopes, base, fallback, calls, errors)? {
+                Type::Struct(id) => Some(cx.program.structs[id].fields[*field].1.clone()),
                 _ => None,
             }
         }
@@ -385,7 +416,7 @@ fn check_place(
 }
 
 fn check_expr(
-    program: &ir::Program,
+    cx: &Cx,
     expr: &Expr,
     mode: ValueMode,
     position: ExprPosition,
@@ -393,14 +424,40 @@ fn check_expr(
     errors: &mut Vec<LowerError>,
 ) {
     match expr {
-        Expr::Declassify { value, .. } => check_expr(program, value, mode, position, calls, errors),
-        // Field types and their built-ins lower from WS16 M7.
-        Expr::Builtin { span, .. } => errors.push(LowerError {
-            span: *span,
-            kind: LowerErrorKind::UnsupportedExpression("field built-in or `select` (WS16 M7)"),
-        }),
+        Expr::Declassify { value, .. } => check_expr(cx, value, mode, position, calls, errors),
+        // A built-in takes and returns scalars, except the byte arrays of the conversions and
+        // the `Checked` structs.
+        Expr::Builtin {
+            builtin,
+            args,
+            ty,
+            span,
+        } => {
+            if matches!(builtin, Builtin::Field(..)) && cx.isa != Isa::V2 {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedExpression(
+                        "field built-in below vm-isa-2 (WS16 M8)",
+                    ),
+                });
+                return;
+            }
+            if mode_of(cx, ty).filter(|m| *m != ValueMode::Bytes) != Some(mode) {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedType {
+                        what: "built-in result type",
+                        ty: ty.clone(),
+                    },
+                });
+            }
+            for arg in args {
+                let mode = mode_of(cx, &ir::expr_type(arg)).unwrap_or(ValueMode::Scalar);
+                check_expr(cx, arg, mode, ExprPosition::Operand, calls, errors);
+            }
+        }
         Expr::Int { ty, span, .. } => {
-            if !matches!(ty, Type::U(_)) {
+            if !matches!(ty, Type::U(_)) && !(ty.is_field() && cx.admits(ty)) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -424,7 +481,7 @@ fn check_expr(
             kind: LowerErrorKind::UnsupportedExpression("unit literal"),
         }),
         Expr::Local { ty, span, .. } => {
-            if mode_of(program, ty) != Some(mode) {
+            if mode_of(cx, ty) != Some(mode) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -435,7 +492,7 @@ fn check_expr(
             }
         }
         Expr::Const { name, ty, span } => {
-            if mode_of(program, ty).is_none() {
+            if mode_of(cx, ty).is_none() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -444,8 +501,8 @@ fn check_expr(
                     },
                 });
             }
-            match program.const_by_name(name) {
-                Some(def) => check_const_value(program, def, *span, errors),
+            match cx.program.const_by_name(name) {
+                Some(def) => check_const_value(cx, def, *span, errors),
                 None => errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnknownConstant(name.clone()),
@@ -455,7 +512,7 @@ fn check_expr(
         Expr::Unary {
             operand, ty, span, ..
         } => {
-            if !is_scalar(ty) {
+            if mode_of(cx, ty) != Some(ValueMode::Scalar) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -465,7 +522,7 @@ fn check_expr(
                 });
             }
             check_expr(
-                program,
+                cx,
                 operand,
                 ValueMode::Scalar,
                 ExprPosition::Operand,
@@ -483,13 +540,13 @@ fn check_expr(
         } => {
             // `==`/`!=` also compare aggregates and `bytes`, and `+` concatenates
             // `bytes`; every other operator takes scalars.
-            let operands = match (op, mode_of(program, &ir::expr_type(lhs))) {
+            let operands = match (op, mode_of(cx, &ir::expr_type(lhs))) {
                 (BinOp::Eq | BinOp::Ne, Some(mode)) => mode,
                 (BinOp::Add, Some(ValueMode::Bytes)) => ValueMode::Bytes,
                 _ => ValueMode::Scalar,
             };
             let concat = *op == BinOp::Add && *ty == Type::Bytes;
-            if !(is_scalar(ty) || concat && mode == ValueMode::Bytes) {
+            if !(mode_of(cx, ty) == Some(ValueMode::Scalar) || concat && mode == ValueMode::Bytes) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -499,14 +556,7 @@ fn check_expr(
                 });
             }
             for operand in [lhs, rhs] {
-                check_expr(
-                    program,
-                    operand,
-                    operands,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
+                check_expr(cx, operand, operands, ExprPosition::Operand, calls, errors);
             }
         }
         Expr::Call {
@@ -515,7 +565,7 @@ fn check_expr(
             ret,
             span,
         } => {
-            if !ret.is_unit() && mode_of(program, ret).is_none() {
+            if !ret.is_unit() && mode_of(cx, ret).is_none() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -533,8 +583,8 @@ fn check_expr(
                 });
             }
             for arg in args {
-                let mode = mode_of(program, &ir::expr_type(arg)).unwrap_or(ValueMode::Scalar);
-                check_expr(program, arg, mode, ExprPosition::Operand, calls, errors);
+                let mode = mode_of(cx, &ir::expr_type(arg)).unwrap_or(ValueMode::Scalar);
+                check_expr(cx, arg, mode, ExprPosition::Operand, calls, errors);
             }
             calls.push((name.clone(), *span));
         }
@@ -551,7 +601,7 @@ fn check_expr(
                 });
             }
             check_expr(
-                program,
+                cx,
                 value,
                 ValueMode::Scalar,
                 ExprPosition::Operand,
@@ -561,14 +611,14 @@ fn check_expr(
         }
         Expr::Field { base, ty, span, .. } => {
             check_expr(
-                program,
+                cx,
                 base,
                 ValueMode::Aggregate,
                 ExprPosition::Operand,
                 calls,
                 errors,
             );
-            if mode_of(program, ty) != Some(mode) {
+            if mode_of(cx, ty) != Some(mode) {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -586,7 +636,7 @@ fn check_expr(
         } => {
             let base_ty = ir::expr_type(base);
             if matches!(base_ty, Type::Array(..)) {
-                if mode_of(program, ty) != Some(mode) {
+                if mode_of(cx, ty) != Some(mode) {
                     errors.push(LowerError {
                         span: *span,
                         kind: LowerErrorKind::UnsupportedType {
@@ -596,7 +646,7 @@ fn check_expr(
                     });
                 }
                 for (operand, mode) in [(base, ValueMode::Aggregate), (index, ValueMode::Scalar)] {
-                    check_expr(program, operand, mode, ExprPosition::Operand, calls, errors);
+                    check_expr(cx, operand, mode, ExprPosition::Operand, calls, errors);
                 }
             } else if base_ty == Type::Bytes {
                 if !is_scalar(ty) {
@@ -609,7 +659,7 @@ fn check_expr(
                     });
                 }
                 check_expr(
-                    program,
+                    cx,
                     base,
                     ValueMode::Bytes,
                     ExprPosition::Operand,
@@ -617,7 +667,7 @@ fn check_expr(
                     errors,
                 );
                 check_expr(
-                    program,
+                    cx,
                     index,
                     ValueMode::Scalar,
                     ExprPosition::Operand,
@@ -635,7 +685,7 @@ fn check_expr(
             let target_ty = ir::expr_type(target);
             if matches!(target_ty, Type::Array(..)) {
                 check_expr(
-                    program,
+                    cx,
                     target,
                     ValueMode::Aggregate,
                     ExprPosition::Operand,
@@ -644,7 +694,7 @@ fn check_expr(
                 );
             } else if target_ty == Type::Bytes {
                 check_expr(
-                    program,
+                    cx,
                     target,
                     ValueMode::Bytes,
                     ExprPosition::Operand,
@@ -661,7 +711,7 @@ fn check_expr(
         Expr::StructLit {
             id, fields, span, ..
         } => {
-            if aggregate_words(&Type::Struct(*id), &program.structs).is_none() {
+            if aggregate_words(&Type::Struct(*id), &cx.program.structs).is_none() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -678,8 +728,8 @@ fn check_expr(
                 });
             }
             for (_, _, value) in fields {
-                let mode = mode_of(program, &ir::expr_type(value)).unwrap_or(ValueMode::Scalar);
-                check_expr(program, value, mode, ExprPosition::Operand, calls, errors);
+                let mode = mode_of(cx, &ir::expr_type(value)).unwrap_or(ValueMode::Scalar);
+                check_expr(cx, value, mode, ExprPosition::Operand, calls, errors);
             }
         }
         Expr::ArrayLit { elem_ty, span, .. } | Expr::ArrayRepeat { elem_ty, span, .. } => {
@@ -692,8 +742,7 @@ fn check_expr(
                 });
                 return;
             }
-            let Some(elem_mode) = mode_of(program, elem_ty).filter(|m| *m != ValueMode::Bytes)
-            else {
+            let Some(elem_mode) = mode_of(cx, elem_ty).filter(|m| *m != ValueMode::Bytes) else {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -709,14 +758,7 @@ fn check_expr(
                 _ => unreachable!("matched an array expression"),
             };
             for element in elements {
-                check_expr(
-                    program,
-                    element,
-                    elem_mode,
-                    ExprPosition::Operand,
-                    calls,
-                    errors,
-                );
+                check_expr(cx, element, elem_mode, ExprPosition::Operand, calls, errors);
             }
         }
         Expr::Slice {
@@ -738,19 +780,14 @@ fn check_expr(
                 (lo, ValueMode::Scalar),
                 (hi, ValueMode::Scalar),
             ] {
-                check_expr(program, operand, mode, ExprPosition::Operand, calls, errors);
+                check_expr(cx, operand, mode, ExprPosition::Operand, calls, errors);
             }
         }
     }
 }
 
-fn check_const_value(
-    program: &ir::Program,
-    def: &ir::ConstDef,
-    span: Span,
-    errors: &mut Vec<LowerError>,
-) {
-    if !const_matches(program, &def.value, &def.ty) {
+fn check_const_value(cx: &Cx, def: &ir::ConstDef, span: Span, errors: &mut Vec<LowerError>) {
+    if !const_matches(cx, &def.value, &def.ty) {
         errors.push(LowerError {
             span,
             kind: LowerErrorKind::UnsupportedType {
@@ -762,20 +799,20 @@ fn check_const_value(
 }
 
 /// Whether a folded constant has exactly the shape of its flat-layout type.
-fn const_matches(program: &ir::Program, value: &ir::ConstValue, ty: &Type) -> bool {
+fn const_matches(cx: &Cx, value: &ir::ConstValue, ty: &Type) -> bool {
     use ir::ConstValue as C;
     match (value, ty) {
         (C::Int(..), Type::U(_)) | (C::Bool(_), Type::Bool) | (C::Bytes(_), Type::Bytes) => true,
+        (C::Field(_, a), Type::Field(b)) => a == b && cx.admits(ty),
         (C::Array(items), Type::Array(elem, len)) => {
-            items.len() as u64 == *len
-                && items.iter().all(|item| const_matches(program, item, elem))
+            items.len() as u64 == *len && items.iter().all(|item| const_matches(cx, item, elem))
         }
-        (C::Struct(items), Type::Struct(id)) => program.structs.get(*id).is_some_and(|def| {
+        (C::Struct(items), Type::Struct(id)) => cx.program.structs.get(*id).is_some_and(|def| {
             items.len() == def.fields.len()
                 && items
                     .iter()
                     .zip(&def.fields)
-                    .all(|(item, (_, ty))| const_matches(program, item, ty))
+                    .all(|(item, (_, ty))| const_matches(cx, item, ty))
         }),
         _ => false,
     }
