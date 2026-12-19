@@ -584,6 +584,13 @@ Each is one small PR from `main`.
    less gas, one honest session 3.3x (Schnorr prover) to 6.6x (verifier) less.
 5. **M4, curve ops:** `EC_ADD` to `EC_TO_AFFINE` for both shapes, with the
    dalek/k256 oracle crate; the primality test extends to curve descriptors.
+   M4b, a separate PR, adds the `prims.mb` curve bodies and switches the
+   projective `eadd`, `edbl`, `eneg`, `ppadd`, `ppmadd` and `ppdbl` at isa 2.
+   Measured at isa 2 against M3b: a doubling costs 593 gas (Edwards, was
+   3,007) and 575 (secp256k1, was 3,730); the ECDH suite 2.8x less, the
+   Ed25519 signature suite 1.5x, a Schnorr verifier session 1.3x. The
+   libraries keep their own equality, curve checks and affine conversions,
+   because the group ops pay the descriptor validation `V` on every call.
 6. **M5, scalar multiplication:** `EC_SMUL`, `EC_SMUL_VT`; `emul`, `pmul`
    and Ristretto switch at isa 2; `lower ct` and dudect tests.
 7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT`; verification paths use them.

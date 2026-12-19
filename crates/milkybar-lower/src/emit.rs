@@ -15,7 +15,7 @@ use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, StructDef, Type};
 use milkybar_vm::opcode;
-use milkybar_vm::precompile::{self, FIELD_256};
+use milkybar_vm::precompile;
 use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Isa, asm};
@@ -1668,8 +1668,8 @@ impl<'a> FuncEmitter<'a> {
             self.push_u64(self.isa.version().into());
             return Ok(());
         }
-        if let Some(op) = crate::prim_op(name).filter(|_| self.isa == Isa::V2) {
-            return self.lower_prim(name, op, args, span);
+        if let Some(prim) = crate::prim_op(name).filter(|_| self.isa == Isa::V2) {
+            return self.lower_prim(name, prim, args, span);
         }
         let Some(&index) = self.functions.get(name) else {
             return Err(LowerError {
@@ -1746,61 +1746,80 @@ impl<'a> FuncEmitter<'a> {
         }
     }
 
-    /// A `prim_*` call on `vm-isa-2`: each operand stored to its own slot in
-    /// source order, then `XOP` on their addresses, and the status and the
-    /// result word gathered into the `{ ok, v }` struct the body returns.
+    /// A `prim_*` call on `vm-isa-2`: each operand copied to its own slots in
+    /// source order, then `XOP` on their addresses with the output written
+    /// after the result's `ok` word, which takes the status. `EC_EQ` and
+    /// `EC_ON_CURVE` have no output: the status is the `bool` they return.
     fn lower_prim(
         &mut self,
         name: &str,
-        op: u8,
+        (op, mode): (u8, u8),
         args: &[Expr],
         span: Span,
     ) -> Result<(), LowerError> {
         let program = self.program();
         let u256 = Type::U(Bits::B256);
-        let fres = |ty: &Type| match ty {
-            Type::Struct(id) => program.structs.get(*id).is_some_and(|s| {
-                matches!(s.fields.as_slice(), [(ok, Type::Bool), (v, word)]
-                    if ok == "ok" && v == "v" && *word == u256)
-            }),
-            _ => false,
+        // Slots of a `u256` or of a struct of `u256` fields.
+        let slots = |ty: &Type| match ty {
+            Type::Struct(id) => program
+                .structs
+                .get(*id)
+                .filter(|s| s.fields.iter().all(|(_, field)| *field == u256))
+                .map(|s| s.fields.len()),
+            _ => (*ty == u256).then_some(1),
         };
-        let valid = program.function(name).is_some_and(|f| {
-            fres(&f.ret)
-                && precompile::inputs(op, FIELD_256) == Some(f.params.len())
-                && f.params.iter().all(|(_, ty)| *ty == u256)
-                && f.params.len() == args.len()
+        let layout = precompile::operands(op, mode);
+        let func = program.function(name);
+        let valid = func.zip(layout).is_some_and(|(f, layout)| {
+            let ret = match (&f.ret, layout.output) {
+                (Type::Bool, 0) => true,
+                (Type::Struct(id), n) => program.structs.get(*id).is_some_and(|s| {
+                    matches!(s.fields.as_slice(), [(ok, Type::Bool), (_, out)]
+                        if ok == "ok" && n > 0 && slots(out) == Some(n))
+                }),
+                _ => false,
+            };
+            // The VM pops the operands, then the descriptor.
+            let pops = f.params[1.min(f.params.len())..]
+                .iter()
+                .chain(&f.params[..1]);
+            ret && f.params.len() == args.len()
+                && pops
+                    .map(|(_, ty)| slots(ty))
+                    .eq(layout.inputs.iter().map(|&n| Some(n)))
         });
-        if !valid {
+        let (Some(f), Some(layout), true) = (func, layout, valid) else {
             return Err(LowerError {
                 span,
                 kind: LowerErrorKind::PrimSignature(name.to_string()),
             });
-        }
-        let mut slots = Vec::with_capacity(args.len());
-        for arg in args {
+        };
+        let mut operands = Vec::with_capacity(args.len());
+        for (arg, (_, ty)) in args.iter().zip(&f.params) {
             self.eval_expr(arg)?;
-            let slot = self.alloc_words(1, span)?;
-            self.store_slot(slot);
-            slots.push(slot);
+            let slot = self.alloc_words(slots(ty).unwrap_or(1) as u64, span)?;
+            self.store_value(slot, ty);
+            operands.push(slot);
         }
-        let dst = self.alloc_words(1, span)?;
-        // `XOP` pops `dst`, the elements in order, then the modulus.
-        let (modulus, elements) = slots.split_first().expect("at least two operands");
-        for &slot in [modulus]
-            .into_iter()
-            .chain(elements.iter().rev())
-            .chain([&dst])
-        {
+        let output = layout.output as u64;
+        let result = match output {
+            0 => None,
+            n => Some(self.alloc_words(1 + n, span)?),
+        };
+        // `XOP` pops `dst`, the operands in order, then the descriptor.
+        let (descriptor, rest) = operands.split_first().expect("a descriptor");
+        for &slot in [descriptor].into_iter().chain(rest.iter().rev()) {
             self.push_u64(self.byte_offset(slot));
         }
+        if let Some(result) = result {
+            self.push_u64(self.byte_offset(result + 1));
+        }
         self.record(span);
-        self.emit(Item::Xop(op, FIELD_256));
-        let result = self.alloc_words(2, span)?;
-        self.store_slot(result);
-        self.load_slot(dst);
-        self.store_slot(result + 1);
-        self.push_u64(self.byte_offset(result));
+        self.emit(Item::Xop(op, mode));
+        if let Some(result) = result {
+            self.store_slot(result);
+            self.push_u64(self.byte_offset(result));
+        }
         Ok(())
     }
 
