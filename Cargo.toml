@@ -13,6 +13,7 @@ members = [
     "crates/milkybar-cert",
     "crates/milkybar-record",
     "crates/milkybar-precompile-oracle",
+    "crates/milkybar-oracle",
     "crates/milkybar-symvm",
 ]
 

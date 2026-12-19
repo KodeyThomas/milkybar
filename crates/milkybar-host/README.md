@@ -109,7 +109,7 @@ Exit codes: 0 every check passed, 1 a check failed, a role stopped or a
 message was dropped, 3 UNKNOWN (the reason on stderr).
 
 `report::host_output` prints a host run as `milkybar run` does
-(`report::runtime_output` is the runtime's side): the wire values, with
+(`milkybar_oracle::runtime_output` is the runtime's side): the wire values, with
 `--trace` every role's final values, and one PASS/FAIL line per check. Where
 the runtime evaluates every check, the host stops a role at its first failed
 `assert`, so its later checks print `NOT RUN` and its unsent messages

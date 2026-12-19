@@ -17,7 +17,7 @@ use super::know::{KnowledgeSpec, build_knowledge_until};
 use super::sim::{Opt, options_for, simulate};
 use crate::ast::{BinaryOp, Expr, ExprKind, Protocol, StepItem};
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 /// A recording RNG: rewinding it replays the same draws, so a run can be
 /// repeated with one delivery changed and every honest value kept.

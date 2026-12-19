@@ -5,7 +5,7 @@ use rand_core::{CryptoRng, RngCore};
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym, poly_mul_bounded};
 use crate::ast::{BinaryOp, Expr, ExprKind, Ident};
 use crate::group::{Elem, Field, Fq, Profile};
-use crate::runtime::{Value, apply_binary, hash};
+use crate::term::{Value, apply_binary, hash};
 
 pub(super) struct Ctx<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) rng: &'a mut R,

@@ -51,8 +51,8 @@ mod tests;
 #[cfg(test)]
 mod theory_tests;
 
-use crate::runtime::Value;
 use crate::span::Span;
+use crate::term::Value;
 
 pub use budget::{MAX_ATTACK_WORK, MAX_SECRECY_EXTRA};
 pub use driver::attack;

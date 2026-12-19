@@ -238,6 +238,7 @@ dependencies = [
  "milkybar-host",
  "milkybar-lang",
  "milkybar-lower",
+ "milkybar-oracle",
  "milkybar-proto",
  "milkybar-record",
  "milkybar-vm",
@@ -250,6 +251,7 @@ version = "0.1.0"
 dependencies = [
  "curve25519-dalek",
  "k256",
+ "milkybar-core",
  "rand_core",
  "sha2",
 ]
@@ -261,6 +263,7 @@ dependencies = [
  "curve25519-dalek",
  "milkybar-core",
  "milkybar-host",
+ "milkybar-oracle",
  "milkybar-proto",
  "milkybar-vm",
  "rand_core",
@@ -274,6 +277,7 @@ dependencies = [
  "milkybar-core",
  "milkybar-lang",
  "milkybar-lower",
+ "milkybar-oracle",
  "milkybar-proto",
  "milkybar-vm",
  "rand_core",
@@ -301,6 +305,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "milkybar-oracle"
+version = "0.1.0"
+dependencies = [
+ "milkybar-core",
+ "milkybar-host",
+]
+
+[[package]]
 name = "milkybar-precompile-oracle"
 version = "0.1.0"
 dependencies = [
@@ -323,6 +335,7 @@ dependencies = [
  "milkybar-core",
  "milkybar-lang",
  "milkybar-lower",
+ "milkybar-oracle",
  "milkybar-vm",
  "rand_core",
  "sha2",

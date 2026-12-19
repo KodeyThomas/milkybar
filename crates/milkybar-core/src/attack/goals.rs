@@ -10,7 +10,7 @@ use super::sim::RunData;
 use super::theory::{Answer, GroupTheory, Recipe, Theory};
 use super::{AttackClaim, Verdict};
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 /// An agreement goal: `verifier` accepts with `peer` on `vars`.
 pub(super) struct Agreement<'a> {
