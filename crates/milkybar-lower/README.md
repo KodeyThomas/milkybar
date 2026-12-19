@@ -512,7 +512,7 @@ every precompile's operand digest (non-zero only for the `*_VT` ops, so a
 secret reaching `EC_SMUL_VT` is a control-flow leak at its call), the
 frame-memory access sequence,
 and total gas. The first divergence is reported with its source line and the
-secret values that caused it (`LEAK`, exit 1). Agreement over all samples is
+secret values that caused it (`LEAK`, exit 2). Agreement over all samples is
 `NO LEAK OBSERVED` (exit 0); that is evidence, not a proof. A sample that traps
 or runs out of gas makes the result `UNKNOWN` (exit 3). Channels are hashed in
 1024-event blocks, so a run keeps one word per block rather than its trace. A
