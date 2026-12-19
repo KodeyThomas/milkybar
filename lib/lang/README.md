@@ -2,18 +2,7 @@
 
 Library code in the implementation subset. There are no imports: a program includes library files verbatim, one curve library at a time (`secp256k1.mb` and `ed25519.mb` share names), and `prims.mb` before it: the curve libraries call its field and curve precompiles.
 
-```text
-Curve25519: prims.mb  ed25519.mb
-secp256k1:  prims.mb  secp256k1.mb
-ECDSA:    prims.mb  secp256k1.mb  sha256.mb  ecdsa_secp256k1.mb
-ECDH:     prims.mb  secp256k1.mb  ecdh_secp256k1.mb
-BIP-340:  prims.mb  secp256k1.mb  sha256.mb  bip340.mb
-Ed25519:  prims.mb  ed25519.mb    sha512.mb  ed25519_sig.mb
-Ristretto255: prims.mb  ed25519.mb  ristretto255.mb
-Protocol:  prims.mb  ed25519.mb  sha256.mb  sha512.mb  ristretto255.mb  mb_ristretto255.mb  mb_protocol.mb
-Protocol-ristretto255:  prims.mb  ed25519.mb  sha256.mb  sha512.mb  ristretto255.mb  mb_protocol.mb  mb_ristretto255.mb
-Protocol-secp256k1:  prims.mb  secp256k1.mb  sha256.mb  mb_protocol.mb  mb_secp256k1.mb
-```
+The bundles, each `NAME: FILE...` in include order, are listed in [`bundles.txt`](bundles.txt), which `milkybar_lang::stdlib` embeds with every `.mb` file here (a test checks that its table lists exactly this directory). `milkybar-proto`'s backends name the bundle they prepend to generated code (`Protocol`, `Protocol-secp256k1-runtime`), and the scripts and tests that combine libraries read their file lists from it.
 
 `mb_protocol.mb` reproduces the protocol runtime byte for byte over a group adapter: `mb_hash_bytes`/`mb_hash_scalar` (`hash`/`hash_scalar`; the payload is the concatenation of `mb_item_scalar`/`mbg_item_point`/`mb_item_bytes` in argument order), `mb_scalar_from_wide` (`random(Scalar)`) and `mb_scalar_decode` (canonical scalars). The adapters `mb_ristretto255.mb` (the legacy `milkybar-v1` profile) and `mb_secp256k1.mb` (`Secp256k1 encoding sec1_compressed hash sha256`, the `milkybar-v2` domain) define the same names for everything group-specific:
 
@@ -32,7 +21,7 @@ The hash libraries need no `prims.mb`: each names its own compression as a prim,
 
 Fallible operations return a struct with an `ok` flag. Each file has standalone self-tests (`milkybar lang run lib/lang/sha256.mb`; a curve library runs with `prims.mb` before it, as in the Curve25519 and secp256k1 bundles; signature files need raised `--fuel`/`--mem`).
 
-`scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1`, `ed25519`, `ristretto255` and `mb_protocol` over both adapters against the conformance vectors (RFC 9496 appendix A included; the `mb_protocol` and `mb_protocol_secp256k1` vectors come from running the protocol runtime); `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library and bundle above through the bytecode compiler against the interpreter.
+`scripts/check-lang-libs.sh [--public] [--tier-a] [--negative]` checks `keccak`, `secp256k1`, `ed25519`, `ristretto255` and `mb_protocol` over both adapters against the conformance vectors (RFC 9496 appendix A included; the `mb_protocol` and `mb_protocol_secp256k1` vectors come from running the protocol runtime); `scripts/check-lang-signatures.py [--tier-b]` checks the signature libraries. `scripts/check-lower-libs.sh` runs every library and every bundle of `bundles.txt` through the bytecode compiler against the interpreter.
 
 ## Integer semantics
 
