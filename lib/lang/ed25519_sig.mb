@@ -1,5 +1,6 @@
 // Ed25519 RFC 8032 key/sign/verify (include ed25519.mb, sha512.mb first). Verify requires canonical
-// pk and R, S < L, non-identity prime-order pk and R, and S*B == R + k*A. Variable-time.
+// pk and R, S < L, non-identity prime-order pk and R, and S*B == R + k*A. Key derivation and
+// signing are constant-time in the seed; verification is variable-time.
 
 struct Ed25519Key {
     ok: bool,
@@ -72,6 +73,7 @@ fn ed25519_prefix32(h: [u8; 64]) -> [u8; 32] {
 }
 
 // 64-byte little-endian integer mod L, MSB-first shift-and-subtract (remainder < 2^253).
+// The subtraction is masked, not branched: the input is a secret-derived hash.
 fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
     let mut rem: u256 = 0u256;
     for i in 0..64u64 {
@@ -79,21 +81,17 @@ fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
         for j in 0..8u64 {
             let bit = ((byte >> (7u64 - j)) & 1u8) as u256;
             rem = (rem << 1u64) | bit;
-            if rem >= L {
-                rem = rem - L;
-            }
+            rem = rem - (L & ~borrow_mask(rem, L));
         }
     }
     return rem;
 }
 
-// Reduce a clamped scalar (< 2^255 < 8L) modulo L.
+// Reduce a clamped scalar (< 2^255 < 8L) modulo L, by masked subtraction (the scalar is secret).
 fn ed25519_mod_l_u256(a: u256) -> u256 {
     let mut r = a;
     for i in 0..8u64 {
-        if r >= L {
-            r = r - L;
-        }
+        r = r - (L & ~borrow_mask(r, L));
     }
     return r;
 }

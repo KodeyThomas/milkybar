@@ -1,5 +1,7 @@
 // ECDSA secp256k1/SHA-256 (include secp256k1.mb, sha256.mb first): RFC 6979 signing with a
-// 256-attempt retry bound, low-S strict-DER output; strict-DER verify accepts low and high S. Variable-time.
+// 256-attempt retry bound, low-S strict-DER output; strict-DER verify accepts low and high S.
+// Signing is constant-time in the key and the nonce (the retry loop branches only with
+// negligible probability); verification is variable-time.
 
 struct EcdsaKeyRes {
     ok: bool,
@@ -39,57 +41,61 @@ fn ecdsa_sig_bad() -> EcdsaSig {
     return EcdsaSig { ok: false, len: 0u64, b: [0u8; 72] };
 }
 
+// All-ones unless 0 < d < N, computed without branching on the secret d; callers reject once.
+fn ecdsa_bad_key_mask(d: u256) -> u256 {
+    return ct_eq_mask(d, 0u256) | ~borrow_mask(d, N);
+}
+
 fn ecdsa_public_key(sk: bytes) -> EcdsaKeyRes {
     if len(sk) != 32u64 {
         return ecdsa_key_bad();
     }
     let d = be_at(sk, 0u64);
-    if d == 0u256 || d >= N {
+    if ecdsa_bad_key_mask(d) != 0u256 {
         return ecdsa_key_bad();
     }
     let p = pmul(d, G);
     return EcdsaKeyRes { ok: true, e: encode(p, true) };
 }
 
-// Append one DER INTEGER for a positive nonzero scalar. `len` starts at 2
-// (the SEQUENCE tag and a placeholder length byte).
+// Append one minimal DER INTEGER for `v` at `buf.len`; `len` starts at 2 (the SEQUENCE tag
+// and a placeholder length byte). The signature values are secret until returned, so every
+// one of the 72 bytes is visited and written under masks: control flow and addresses are
+// fixed, only the values differ.
 fn ecdsa_put_int(buf: EcdsaDerBuf, v: u256) -> EcdsaDerBuf {
     let mut b = buf;
-    let mut pos = b.len;
-    if v == 0u256 {
-        b.b[pos] = 0x02u8;
-        b.b[pos + 1u64] = 0x01u8;
-        b.b[pos + 2u64] = 0x00u8;
-        b.len = pos + 3u64;
-        return b;
-    }
-    let be = to_be32(v);
-    let mut start = 31u64;
-    let mut found = false;
+    // Significant bytes of v (at least one), then a 0x00 pad if the top one has its high bit.
+    let mut sig: u256 = 0u256;
     for j in 0..32u64 {
-        if !found && be[j] != 0u8 {
-            start = j;
-            found = true;
-        }
+        sig = sig + (1u256 & ~ct_eq_mask(v >> (8u64 * j), 0u256));
     }
-    let n = 32u64 - start;
-    let pad = (be[start] & 0x80u8) != 0u8;
-    let mut enc_len = n;
-    if pad {
-        enc_len = enc_len + 1u64;
+    sig = sig + (1u256 & ct_eq_mask(sig, 0u256));
+    let top = (v >> (8u64 * ((sig - 1u256) as u64))) & 0xFFu256;
+    let n = sig + (top >> 7u64);
+    let pos = b.len as u256;
+    for i in 0..72u64 {
+        let rel = (i as u256) - pos;
+        let content = ~borrow_mask(rel, 2u256) & borrow_mask(rel, n + 2u256);
+        // Byte q of the n-byte big-endian encoding: v >> 8 * (n - 1 - q), in two shifts so
+        // neither reaches 256 (the pad byte is v >> 8 * sig = 0).
+        let half = 4u64 * (((n + 1u256 - rel) & content) as u64);
+        let byte = ((v >> half) >> half) & 0xFFu256 & content;
+        let tag = 0x02u256 & ct_eq_mask(rel, 0u256);
+        let length = n & ct_eq_mask(rel, 1u256);
+        b.b[i] = b.b[i] | ((byte | tag | length) as u8);
     }
-    b.b[pos] = 0x02u8;
-    b.b[pos + 1u64] = enc_len as u8;
-    pos = pos + 2u64;
-    if pad {
-        b.b[pos] = 0x00u8;
-        pos = pos + 1u64;
-    }
-    for j in 0..n {
-        b.b[pos + j] = be[start + j];
-    }
-    b.len = pos + n;
+    b.len = b.len + 2u64 + (n as u64);
     return b;
+}
+
+// The DER SEQUENCE of r and s.
+fn ecdsa_der_of(r: u256, s: u256) -> EcdsaSig {
+    let mut buf = EcdsaDerBuf { b: [0u8; 72], len: 2u64 };
+    buf.b[0] = 0x30u8;
+    buf = ecdsa_put_int(buf, r);
+    buf = ecdsa_put_int(buf, s);
+    buf.b[1] = (buf.len - 2u64) as u8;
+    return EcdsaSig { ok: true, len: buf.len, b: buf.b };
 }
 
 fn ecdsa_der_eq(sig: EcdsaSig, want: bytes) -> bool {
@@ -113,7 +119,7 @@ fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
         return ecdsa_sig_bad();
     }
     let d = be_at(sk, 0u64);
-    if d == 0u256 || d >= N {
+    if ecdsa_bad_key_mask(d) != 0u256 {
         return ecdsa_sig_bad();
     }
     let z = from_be32(sha256_msg(msg));
@@ -149,17 +155,9 @@ fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
                     let sum = sadd(z_mod, rd.v);
                     let s0 = smul(kinv.v, sum.v);
                     if s0.v != 0u256 {
-                        let mut s = s0.v;
-                        if s > N / 2u256 {
-                            s = N - s;
-                        }
-                        let mut buf = EcdsaDerBuf { b: [0u8; 72], len: 2u64 };
-                        buf.b[0] = 0x30u8;
-                        buf.b[1] = 0x00u8;
-                        buf = ecdsa_put_int(buf, r);
-                        buf = ecdsa_put_int(buf, s);
-                        buf.b[1] = (buf.len - 2u64) as u8;
-                        out = EcdsaSig { ok: true, len: buf.len, b: buf.b };
+                        // Low S, selected without branching on s.
+                        let s = ct_select(borrow_mask(N / 2u256, s0.v), N - s0.v, s0.v);
+                        out = ecdsa_der_of(r, s);
                         found = true;
                     }
                 }
@@ -319,6 +317,16 @@ test "ecdsa: strict DER parser accepts minimal and rejects malformed" {
     assert(ecdsa_parse_der(b"\x30\x06\x02\x02\x00\x02\x01\x01").ok == false);
     // wrong tag
     assert(ecdsa_parse_der(b"\x31\x06\x02\x01\x01\x02\x01\x01").ok == false);
+}
+
+// The masked DER writer on boundary values: zero, pad and no pad, 1 to 32 significant bytes.
+test "ecdsa: DER integers at the boundaries" {
+    assert(ecdsa_der_eq(ecdsa_der_of(0x0u256, 0x1u256), b"\x30\x06\x02\x01\x00\x02\x01\x01"));
+    assert(ecdsa_der_eq(ecdsa_der_of(0x1u256, 0x7fu256), b"\x30\x06\x02\x01\x01\x02\x01\x7f"));
+    assert(ecdsa_der_eq(ecdsa_der_of(0x80u256, 0xffu256), b"\x30\x08\x02\x02\x00\x80\x02\x02\x00\xff"));
+    assert(ecdsa_der_eq(ecdsa_der_of(0x1234u256, 0x8000000000000000000000000000000000000000000000000000000000000000u256), b"\x30\x27\x02\x02\x12\x34\x02\x21\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"));
+    assert(ecdsa_der_eq(ecdsa_der_of(0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffu256, 0x80000000000000000000000000000000000000000000000000000000000000u256), b"\x30\x45\x02\x21\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x02\x20\x00\x80\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"));
+    assert(ecdsa_der_eq(ecdsa_der_of(0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140u256, 0x100u256), b"\x30\x27\x02\x21\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xba\xae\xdc\xe6\xaf\x48\xa0\x3b\xbf\xd2\x5e\x8c\xd0\x36\x41\x40\x02\x02\x01\x00"));
 }
 
 test "ecdsa: verify accepts own signature and rejects tampering" {
