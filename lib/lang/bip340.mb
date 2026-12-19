@@ -1,5 +1,6 @@
 // BIP-340 Schnorr over secp256k1 (include secp256k1.mb, sha256.mb first).
-// x-only even-y keys, 64-byte r || s, 32-byte aux on signing. Variable-time.
+// x-only even-y keys, 64-byte r || s, 32-byte aux on signing. Key derivation and signing are
+// constant-time in the key and the nonce; verification is variable-time.
 
 struct Bip340Key {
     ok: bool,
@@ -69,15 +70,13 @@ fn bip340_prepare(sk: bytes) -> Bip340Prep {
     if len(sk) != 32u64 {
         return bad;
     }
+    // The range check and the even-y negation are masks over the secret d; reject once.
     let d = be_at(sk, 0u64);
-    if d == 0u256 || d >= N {
+    if (ct_eq_mask(d, 0u256) | ~borrow_mask(d, N)) != 0u256 {
         return bad;
     }
     let p = pmul(d, G);
-    let mut dp = d;
-    if (p.y & 1u256) == 1u256 {
-        dp = N - d;
-    }
+    let dp = ct_select(0u256 - (p.y & 1u256), N - d, d);
     return Bip340Prep { ok: true, d: dp, pk: to_be32(p.x) };
 }
 
@@ -132,18 +131,14 @@ fn bip340_sign(sk: bytes, msg: bytes, aux: bytes) -> Bip340Sig {
     s = sha256_update_arr32(s, p.pk);
     s = sha256_update_bytes(s, msg);
     let rand = sha256_final(s);
-    let mut kp = from_be32(rand);
-    if kp >= N {
-        kp = kp - N;
-    }
+    // The nonce is secret: reduce and negate under masks (k' = 0 has negligible probability).
+    let raw = from_be32(rand);
+    let kp = raw - (N & ~borrow_mask(raw, N));
     if kp == 0u256 {
         return bip340_sig_bad();
     }
     let rp = pmul(kp, G);
-    let mut k = kp;
-    if (rp.y & 1u256) == 1u256 {
-        k = N - kp;
-    }
+    let k = ct_select(0u256 - (rp.y & 1u256), N - kp, kp);
     let r_arr = to_be32(rp.x);
     let e = bip340_challenge(r_arr, p.pk, msg);
     let ed = smul(e, p.d);
