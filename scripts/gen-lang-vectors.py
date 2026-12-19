@@ -20,10 +20,23 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 VEC_DIR = os.path.join(ROOT, "conformance", "vectors", "generated")
 LIB_DIR = os.path.join(ROOT, "lib", "lang")
 
+
+
+def manifest_bundle(name):
+    """The files of the lib/lang/bundles.txt bundle `name`, in include order."""
+    with open(os.path.join(LIB_DIR, "bundles.txt"), "r", encoding="utf-8") as fh:
+        for line in fh:
+            head, _, files = line.partition(":")
+            if not line.startswith("#") and head == name:
+                return tuple(files.split())
+    raise KeyError("no bundle %s in lib/lang/bundles.txt" % name)
+
+
+# A curve library goes after the rest of its bundle (prims.mb, whose field precompiles it calls),
+# tests stripped; the suites below list bundles without that prefix, which read_library adds.
+CURVE_LIBS = {b[-1]: b[:-1] for b in map(manifest_bundle, ("Curve25519", "secp256k1"))}
 # SUITE name -> (vector file under generated/, library file(s), pinned data-line count, curve tag)
-RISTRETTO_LIBS = ("ed25519.mb", "ristretto255.mb")
-# The curve libraries call the field precompiles of prims.mb, included before them, tests stripped.
-CURVE_LIBS = ("secp256k1.mb", "ed25519.mb")
+RISTRETTO_LIBS = manifest_bundle("Ristretto255")[1:]
 SUITES = {
     "keccak_f": ("keccak_f.vec", "keccak.mb", 64, "keccak"),
     "hashes": ("hashes.vec", "keccak.mb", 208, "keccak"),
@@ -31,10 +44,9 @@ SUITES = {
     "ed25519_arith": ("ed25519_arith.vec", "ed25519.mb", 109, "ed"),
     "ristretto255": ("ristretto255.vec", RISTRETTO_LIBS, 800, "rist"),
     "rfc9496": ("../upstream/rfc9496/ristretto255.json", RISTRETTO_LIBS, 77, "rist"),
-    "mb_protocol": ("mb_protocol.vec", ("ed25519.mb", "sha256.mb", "sha512.mb", "ristretto255.mb",
-                                        "mb_ristretto255.mb", "mb_protocol.mb"), 1000, "mb"),
-    "mb_protocol_secp256k1": ("mb_protocol_secp256k1.vec", ("secp256k1.mb", "sha256.mb", "mb_secp256k1.mb",
-                                                            "mb_protocol.mb"), 1200, "mbsecp"),
+    "mb_protocol": ("mb_protocol.vec", manifest_bundle("Protocol")[1:], 1000, "mb"),
+    "mb_protocol_secp256k1": ("mb_protocol_secp256k1.vec", manifest_bundle("Protocol-secp256k1-runtime")[1:],
+                              1200, "mbsecp"),
 }
 
 # Public pinned suites: name -> (path relative to conformance/vectors/,
@@ -984,20 +996,21 @@ TIER_A_SUITES = {
 
 
 def read_library(lib_file):
-    """A lib/lang file, after prims.mb without its tests for a curve library."""
+    """A lib/lang file, after the rest of its bundle without tests for a curve library."""
     with open(os.path.join(LIB_DIR, lib_file), "r", encoding="utf-8") as fh:
         src = fh.read()
     if lib_file not in CURVE_LIBS:
         return src
-    with open(os.path.join(LIB_DIR, "prims.mb"), "r", encoding="utf-8") as fh:
-        prims, skip = [], False
-        for line in fh:
-            skip = skip or line.startswith('test "')
-            if not skip:
-                prims.append(line)
-            elif line.rstrip("\n") == "}":
-                skip = False
-    return "".join(prims) + "\n" + src
+    prefix, skip = [], False
+    for dep in CURVE_LIBS[lib_file]:
+        with open(os.path.join(LIB_DIR, dep), "r", encoding="utf-8") as fh:
+            for line in fh:
+                skip = skip or line.startswith('test "')
+                if not skip:
+                    prefix.append(line)
+                elif line.rstrip("\n") == "}":
+                    skip = False
+    return "".join(prefix) + "\n" + src
 
 
 def build_tier_a_suite(name, tamper_index):

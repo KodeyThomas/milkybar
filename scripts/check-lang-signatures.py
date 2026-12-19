@@ -123,14 +123,24 @@ def read_text(path):
         return fh.read()
 
 
-# The curve libraries call the field precompiles of prims.mb, included before them.
-CURVE_LIBRARIES = ("secp256k1.mb", "ed25519.mb")
+def manifest_bundle(name):
+    """The files of the lib/lang/bundles.txt bundle `name`, in include order."""
+    for line in read_text(os.path.join(LIB, "bundles.txt")).splitlines():
+        head, _, files = line.partition(":")
+        if not line.startswith("#") and head == name:
+            return files.split()
+    raise RunnerError("no bundle %s in lib/lang/bundles.txt" % name)
+
+
+# A curve library goes after the rest of its bundle: prims.mb, whose field precompiles it calls.
+CURVE_LIBRARIES = {b[-1]: b[:-1] for b in map(manifest_bundle, ("Curve25519", "secp256k1"))}
 
 
 def library(name):
     text = read_text(os.path.join(LIB, name))
     if name in CURVE_LIBRARIES:
-        return strip_tests(read_text(os.path.join(LIB, "prims.mb"))) + "\n" + text
+        deps = "".join(strip_tests(read_text(os.path.join(LIB, d))) for d in CURVE_LIBRARIES[name])
+        return deps + "\n" + text
     return text
 
 

@@ -26,8 +26,8 @@ outputs and `TraceDigest`, and gas that differs only by the `MULMOD` repricing
 ## Design: general cryptographic precompiles (`vm-isa-2`)
 
 Status: approved by the owner on 2026-12-18 (plan workstream WS11, decision
-D6; section 12 lists the decisions). Implementation follows the milestones
-in section 11.
+D6; section 12 lists the decisions). Milestones M0 to M8 (section 11) have
+landed; only 384- and 512-bit widths and fast paths remain, by decision.
 
 The owner decided on 2026-12-18 that the VM gets precompiles for field and
 group operations, and that they must be general: parameterised by modulus and
@@ -744,37 +744,24 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
 ### 8. Implementation plan and backend
 
 The precompiles live in `crates/milkybar-vm/src/precompile/` (`field.rs`,
-`curve.rs`, `msm.rs`, `hash.rs`, `table.rs`), behind the opcode table. Three
-backend options were considered; the owner chose A (decision 1):
+`curve.rs`, `msm.rs`, `hash.rs`, `table.rs`), behind the opcode table. The
+backend is in-tree with zero dependencies (decision 1): const-generic limb
+arrays (`[u64; 4 | 6 | 8]`), CIOS Montgomery, constant-time safegcd inversion
+and fixed-window exponentiation, the pinned formulas, a 4-bit fixed-window
+ladder with a masked table scan, Straus with masked table scans for
+constant-time MSM and Pippenger for the variable-time one (bucket indices
+depend on the scalars), and the hash compressions. dalek and k256 are test
+oracles only, in `crates/milkybar-precompile-oracle`, so `milkybar-vm` keeps
+no dependencies.
 
-- **A. In-tree, zero dependencies (recommended).** Const-generic limb arrays
-  (`[u64; 4 | 6 | 8]`), CIOS Montgomery, constant-time safegcd inversion and
-  fixed-window exponentiation, the pinned formulas, a 4-bit fixed-window
-  ladder with a masked table scan (as `lib/lang` `emul` does today), Straus
-  with masked table scans for constant-time MSM and Pippenger for the
-  variable-time one (bucket indices depend on the scalars), and the hash
-  compressions (the crate already has SHA-256 for `TraceDigest`). About 2,000
-  to 2,500 lines plus tests. Keeps the no-new-dependency rule. Projected
-  59 µs per 256-bit scalar multiplication, about 1/1,700 of the bytecode's
-  wall time.
-- **B. `crypto-bigint` for the bignum layer.** RustCrypto's constant-time
-  `Uint`, Montgomery form, inversion and exponentiation, with our curve and
-  MSM code on top. Removes the riskiest 800 lines and reuses audited code, but
-  adds `crypto-bigint` and `subtle` to `milkybar-vm`, which needs an
-  exception to the rule.
-- **C. Known-curve fast paths behind the general interface.**
-  curve25519-dalek (already a workspace dependency through `milkybar-core`)
-  and k256 (new), selected when the descriptor equals a known curve byte for
-  byte. Because group ops return normalised results the bytes are identical,
-  and gas is the same as the generic path (priced for it), so the fast path
-  only buys wall time: about 3.3 times for Ed25519 scalar multiplication. It
-  adds two dependencies and a second path to test, so it is worth it only if
-  the session host shows precompile time dominating. After S2 the remaining
-  1.7M gas of protocol glue per Schnorr role (byte packing such as
-  `from_le32`) takes longer than its two scalar multiplications, so not now.
-
-Recommendation: A, with dalek and k256 used only as test oracles in a
-separate test crate, so `milkybar-vm` keeps an empty `[dependencies]`.
+Two backends were rejected. `crypto-bigint` for the bignum layer would add
+`crypto-bigint` and `subtle` to `milkybar-vm`, against the no-dependency rule.
+Known-curve fast paths (dalek, k256) behind the general interface, selected
+when the descriptor equals a known curve byte for byte, give identical bytes
+and gas and about 3.3 times the wall-time speed of Ed25519 scalar
+multiplication, but add two dependencies and a second path to test; they are
+worth it only if precompile time comes to dominate a session, which it does
+not (protocol glue such as `from_le32` outweighs the scalar multiplications).
 
 Language and lowering, which own the selection by target ISA:
 
@@ -790,7 +777,7 @@ Language and lowering, which own the selection by target ISA:
   `target_isa()`, folded by the lowering and settable in the interpreter's
   options, lets `ed25519.mb` and `secp256k1.mb` keep today's specialised
   bytecode on `vm-isa-1` and call the primitives on `vm-isa-2`.
-  `milkybar compile` gains the same flag, and the manifest records the ISA.
+  `milkybar compile` takes the same flag, and the manifest records the ISA.
 - WS3 and WS7 keep running code under test as pure bytecode by compiling at
   `--isa 1`, as D6 requires; the observer events above cover `--isa 2` runs.
 
@@ -869,9 +856,9 @@ the roles' cost stops being cryptography.
 
 ### 11. Milestones
 
-Each is one small PR from `main`.
+All landed except item 10.
 
-1. **M0, this PR:** design and measurement script.
+1. **M0:** design and measurement script.
 2. **M1, versioning skeleton:** `isa_version`/`gas_schedule_id` pairs,
    `mb-vm-gas-v2` equal to v1 except `MULMOD` (decision 6), `XOP` decoding
    with an empty table and `InvalidPrecompile`, the `vm-isa-1`/`vm-isa-2`
@@ -905,8 +892,7 @@ Each is one small PR from `main`.
    M4b: an `emul` costs 26,137 gas (was 767,852) and a `pmul` 46,186 (was
    599,907); the ECDH suite 5.0x less, the Ed25519 signature suite 2.3x, a
    Schnorr session 1.7x to 1.8x. `lower ct` shows no leak on Ed25519, ECDSA
-   and BIP-340 signing, ECDH, `emul` and `pmul`. No dudect harness exists
-   yet (section 5).
+   and BIP-340 signing, ECDH, `emul` and `pmul`.
 7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT` for both shapes, 1 to 256 terms, with
    the oracle cross-check against dalek's and k256's multi-scalar arithmetic
    and the gas and event property test for `EC_MSM`. M6b, a separate PR,

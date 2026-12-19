@@ -1,7 +1,7 @@
 //! The secrecy checker over `lib/lang` (WS14 M2). The secret parameters of each bundle's
 //! entry points are annotated `secret`, as in the design's §4. Every sink they reach is then
-//! listed and compared with the golden list: the prototype's 30 lines, plus the two
-//! precompile references that §3 expects to fail their contract.
+//! listed and compared with the golden list: what is left of the prototype's 30 lines and the
+//! two precompile references as the M4 cleanup fixes or declassifies them.
 
 use std::collections::BTreeSet;
 
@@ -12,11 +12,8 @@ mod libs;
 
 use libs::{BUNDLES, ROOT};
 
-/// `pc_sw_mul` and `pc_te_mul`: the references behind `prim_*_smul` skip leading zero bits, so
-/// they break the contract that the scalar may be secret (§3, decision 7). Found in every bundle.
-const PRIM_REFERENCES: &[&str] = &["prims.mb:565", "prims.mb:711"];
-
-/// The 30 lines of the design's §4.
+/// The sinks a secret still reaches. M4 A+C removed the dead generic `mulmod` arm under
+/// `fe_mul` and `sinv`, the scalar range checks and the two `prim_*_smul` references.
 const GOLDEN: &[&str] = &[
     "bip340.mb:112",
     "bip340.mb:137",
@@ -31,23 +28,14 @@ const GOLDEN: &[&str] = &[
     "ecdsa_secp256k1.mb:82",
     "ed25519.mb:235",
     "ed25519.mb:244",
-    "ed25519.mb:368",
-    "ed25519.mb:391",
     "ed25519.mb:91",
-    "ed25519.mb:93",
     "mb_ristretto255.mb:29",
     "mb_secp256k1.mb:38",
     "mb_secp256k1.mb:43",
     "secp256k1.mb:102",
-    "secp256k1.mb:104",
-    "secp256k1.mb:180",
-    "secp256k1.mb:189",
     "secp256k1.mb:201",
     "secp256k1.mb:259",
-    "secp256k1.mb:384",
-    "secp256k1.mb:407",
-    "secp256k1.mb:433",
-    "secp256k1.mb:814",
+    "secp256k1.mb:817",
 ];
 
 #[test]
@@ -87,10 +75,8 @@ fn lib_sinks_match_the_golden_list() {
             sites.insert(at(sink));
         }
     }
-    assert_eq!(GOLDEN.len(), 30);
-    let golden: BTreeSet<&str> = GOLDEN.iter().chain(PRIM_REFERENCES).copied().collect();
     assert_eq!(
         sites.iter().map(String::as_str).collect::<BTreeSet<_>>(),
-        golden
+        GOLDEN.iter().copied().collect()
     );
 }
