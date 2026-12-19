@@ -40,7 +40,7 @@ const COMMANDS: [(&[&str], i32); 5] = [
     ),
     (&["vm-run", SCHNORR, "--profile", "default"], 2),
     (&["fuzz", SCHNORR, "--role", "Verifier"], 1),
-    (&["attack", SCHNORR, "--confirm-vm"], 1),
+    (&["attack", SCHNORR], 1),
 ];
 
 #[test]
@@ -73,8 +73,8 @@ fn every_lowering_command_lists_isa_in_its_help() {
 }
 
 #[test]
-fn isa_needs_confirm_vm_in_attack() {
-    let out = run(&["attack", SCHNORR, "--isa", "1"]);
+fn isa_is_refused_without_the_vm_replay() {
+    let out = run(&["attack", SCHNORR, "--no-confirm-vm", "--isa", "1"]);
     assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("need --confirm-vm"));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--no-confirm-vm takes no"));
 }

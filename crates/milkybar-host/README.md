@@ -99,7 +99,7 @@ milkybar vm-run FILE --profile researcher --gas N [--isa 1|2] [--drop VAR]... [-
 `milkybar vm-run` runs one session through `FaultNetwork` and prints
 `host_output` on stdout; `--trace` also lists each entry's gas on stderr.
 `--isa 1|2` lowers for `vm-isa-N` on gas schedule N (default 2), as in
-`milkybar compile`, `lower`, `fuzz` and `attack --confirm-vm`, which share
+`milkybar compile`, `lower`, `fuzz` and `attack` (its VM replay), which share
 the flag; both ISAs print the same lines.
 `--seed 0x<64 hex digits>` draws from the same DRBG as `milkybar run --seed`,
 so the two print byte-for-byte the same output for one seed. A decimal
@@ -134,10 +134,10 @@ out-of-gas.
 ## Confirming attacks on the VM
 
 ```sh
-milkybar attack FILE --confirm-vm [--profile default | --profile researcher --gas N] [--isa 1|2]
+milkybar attack FILE [--profile default | --profile researcher --gas N] [--isa 1|2]
 ```
 
-replays each `ATTACK`'s trace (its draws, deliveries and injections, with
+replays, by default at `vm-isa-2`, each `ATTACK`'s trace (its draws, deliveries and injections, with
 `Derived` deliveries taken as recorded, never re-derived) and then checks the
 claim on the VM run:
 
@@ -149,7 +149,7 @@ claim on the VM run:
   for injective agreement) peer session's state holds them;
 - soundness: the verifier's `verify` entry accepted in the forged session.
 
-The verdict line gains one of
+A `vm:` line under the verdict's summary says one of
 
 - `confirmed on vm-isa-N (artifact sha256=..., gas=...)`: the ISA it ran on,
   the artifact of the claim's role (owner or verifier) and the gas of the
@@ -158,11 +158,17 @@ The verdict line gains one of
   session, expected and got, and why a stopped sender stopped) or the failed
   claim. The model and the implementation disagree; the command also says so
   on stderr and exits 4, ahead of `milkybar attack`'s other codes;
-- `vm replay UNKNOWN: ...`: a trap, out-of-gas, generation or lowering failure,
-  or a no-extractor claim, whose programmed hash oracle the VM does not run.
+- `replay UNKNOWN: ...`: a trap, out-of-gas, or a no-extractor claim, whose
+  programmed hash oracle the VM does not run;
+- `replay skipped, the protocol does not compile (...)`: generation or lowering
+  failed, so the `ATTACK` stands unconfirmed. Protocols with only discipline
+  errors from `milkybar check` still compile here.
 
-Without `--confirm-vm` the output is unchanged. Every `ATTACK` in
-`examples/goals` and `examples/heldout` is confirmed at both ISAs
-(`crates/milkybar-cli/tests/confirm_vm.rs`); a role whose generated code skips
-the `assert` the trace relies on is not
+`--no-confirm-vm` skips the replay and prints no `vm:` line; `--confirm-vm`,
+the old opt-in, is accepted as a no-op. `--json` reports the replay as
+`vm_replay` (`crates/milkybar-cli/README.md`). Every `ATTACK` in `examples/`
+is confirmed: `crates/milkybar-cli/tests/confirm_vm.rs` checks goals and
+heldout at both ISAs, and `scripts/check-examples.sh`, `check-heldout.sh` and
+`check-corpus.sh` fail otherwise. A role whose generated code skips the
+`assert` the trace relies on is not confirmed
 (`crates/milkybar-cli/src/confirm_vm_tests.rs`).

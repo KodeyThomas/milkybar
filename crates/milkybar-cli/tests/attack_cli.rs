@@ -54,7 +54,10 @@ fn usage_and_parse_errors_exit_1() {
     let file = "examples/goals/schnorr_fiat_shamir.mb";
     assert_eq!(code(&attack(&[file, "--budget"])), 1);
     assert_eq!(code(&attack(&[file, "--nope"])), 1);
-    assert_eq!(code(&attack(&[file, "--json", "--confirm-vm"])), 1);
+    assert_eq!(
+        code(&attack(&[file, "--json", "--no-confirm-vm", "--gas", "5"])),
+        1
+    );
     assert_eq!(code(&attack(&["examples/no-such-file.mb"])), 1);
     let broken = schnorr_with_goals("broken", "    goal goal;\n");
     assert_eq!(code(&attack(&[broken.to_str().unwrap()])), 1);

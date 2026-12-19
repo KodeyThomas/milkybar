@@ -1,6 +1,6 @@
-//! `milkybar attack <file.mb> --confirm-vm [--profile P] [--gas N]`: replays each `ATTACK`'s
-//! trace on the protocol's lowered roles through `milkybar-host`, then checks its claim against
-//! the roles' serialised states on the VM.
+//! `milkybar attack <file.mb> [--profile P] [--gas N] [--isa 1|2]`: replays each `ATTACK`'s trace
+//! on the protocol's lowered roles through `milkybar-host`, then checks its claim against the
+//! roles' serialised states on the VM. On by default; `--no-confirm-vm` turns it off.
 
 use std::cell::RefCell;
 use std::process;
@@ -27,8 +27,10 @@ pub enum Replay {
     Confirmed { sha256: String, gas: u64 },
     /// The first point where the VM run departs from the trace or its claim.
     NotReproduced(String),
-    /// A trap, exhaustion, lowering failure or a claim the VM cannot run: no evidence either way.
+    /// A trap, exhaustion or a claim the VM cannot run: no evidence either way.
     Unknown(String),
+    /// The protocol does not compile, so nothing ran: the AST verdict stands unconfirmed.
+    Skipped(String),
 }
 
 impl Replay {
@@ -39,12 +41,25 @@ impl Replay {
                 format!("confirmed on vm-isa-{isa} (artifact sha256={sha256}, gas={gas})")
             }
             Replay::NotReproduced(why) => format!("NOT reproduced on vm-isa-{isa}: {why}"),
-            Replay::Unknown(why) => format!("vm replay UNKNOWN: {why}"),
+            Replay::Unknown(why) => format!("replay UNKNOWN: {why}"),
+            Replay::Skipped(why) => format!(
+                "replay skipped, the protocol does not compile ({why}); the AST verdict stands unconfirmed"
+            ),
+        }
+    }
+
+    /// The stable `status` of `milkybar attack --json`'s `vm_replay` field.
+    pub fn status(&self) -> &'static str {
+        match self {
+            Replay::Confirmed { .. } => "confirmed",
+            Replay::NotReproduced(_) => "not_reproduced",
+            Replay::Unknown(_) => "unknown",
+            Replay::Skipped(_) => "skipped",
         }
     }
 }
 
-/// `--confirm-vm` for one `milkybar attack` run: the profile, the protocol lowered on first use,
+/// The VM replay of one `milkybar attack` run: the profile, the protocol lowered on first use,
 /// and how many attacks failed to reproduce.
 pub struct ConfirmVm {
     profile: Profile,
@@ -53,16 +68,17 @@ pub struct ConfirmVm {
 }
 
 impl ConfirmVm {
-    /// Takes `--confirm-vm`, `--profile P`, `--gas N` and `--isa 1|2` out of the `attack` flags;
-    /// `None` without `--confirm-vm`. Exits 1 on a usage error, as `milkybar attack` does.
+    /// Takes `--no-confirm-vm`, `--confirm-vm` (the default, kept as a no-op), `--profile P`,
+    /// `--gas N` and `--isa 1|2` out of the `attack` flags; `None` with `--no-confirm-vm`. Exits 1
+    /// on a usage error, as `milkybar attack` does.
     pub fn from_flags(flags: &[String]) -> (Option<ConfirmVm>, Vec<String>) {
         let usage = |m: &str| -> ! {
             eprintln!(
-                "error: {m}\nusage: milkybar attack <file.mb> [--budget N] [--confirm-vm [--profile <default|researcher>] [--gas N] [--isa 1|2]]"
+                "error: {m}\nusage: milkybar attack <file.mb> [--budget N] [--no-confirm-vm | [--profile <default|researcher>] [--gas N] [--isa 1|2]]"
             );
             process::exit(1);
         };
-        let (mut confirm, mut name, mut gas, mut rest) = (false, None, None, Vec::new());
+        let (mut on, mut off, mut name, mut gas, mut rest) = (false, false, None, None, Vec::new());
         let mut isa = None;
         let mut it = flags.iter();
         while let Some(flag) = it.next() {
@@ -71,7 +87,8 @@ impl ConfirmVm {
                     .unwrap_or_else(|| usage(&format!("{flag} needs a value")))
             };
             match flag.as_str() {
-                "--confirm-vm" => confirm = true,
+                "--confirm-vm" => on = true,
+                "--no-confirm-vm" => off = true,
                 "--profile" => name = Some(value().clone()),
                 "--gas" => {
                     let raw = value();
@@ -85,9 +102,9 @@ impl ConfirmVm {
                 _ => rest.push(flag.clone()),
             }
         }
-        if !confirm {
-            if name.is_some() || gas.is_some() || isa.is_some() {
-                usage("--profile, --gas and --isa need --confirm-vm");
+        if off {
+            if on || name.is_some() || gas.is_some() || isa.is_some() {
+                usage("--no-confirm-vm takes no --confirm-vm, --profile, --gas or --isa");
             }
             return (None, rest);
         }
@@ -123,7 +140,12 @@ impl ConfirmVm {
             .get_or_insert_with(|| Lowered::new(proto, source, profile))
         {
             Ok(lowered) => lowered.replay(profile, trace),
-            Err(e) => Replay::Unknown(e.clone()),
+            Err(e) => Replay::Skipped(e.clone()),
+        };
+        // Test-only hook: a replay that disagrees with the engine, to check it is never silent.
+        let replay = match std::env::var_os("MILKYBAR_TEST_FORCE_VM_MISMATCH") {
+            Some(_) => Replay::NotReproduced("forced by MILKYBAR_TEST_FORCE_VM_MISMATCH".into()),
+            None => replay,
         };
         self.not_reproduced += matches!(replay, Replay::NotReproduced(_)) as usize;
         replay

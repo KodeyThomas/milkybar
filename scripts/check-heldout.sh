@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Compare `milkybar attack` on examples/heldout with expected-ground-truth.txt.
-# False HOLDS/ATTACK, missing or unlisted goals and crashes fail; UNKNOWN is reported as open.
+# False HOLDS/ATTACK, missing or unlisted goals, crashes and an ATTACK its VM replay does not
+# confirm fail; UNKNOWN is reported as open.
 set -euo pipefail
 export LC_ALL=C
 
@@ -62,6 +63,12 @@ while IFS= read -r file; do
         echo "FAIL $file: attack exited $rc" >>"$tmp/report"
         failures=$((failures + 1))
         continue
+    fi
+    attacks=$(grep -cE '^ +line [0-9]+: .*  ATTACK$' "$tmp/attack.out" || true)
+    confirmed=$(grep -c '^      vm: confirmed on ' "$tmp/attack.out" || true)
+    if [ "$attacks" -ne "$confirmed" ]; then
+        echo "FAIL $file: $confirmed of $attacks ATTACK(s) confirmed on the VM" >>"$tmp/report"
+        failures=$((failures + 1))
     fi
     sed -n -E 's/^ +line [0-9]+: (.*)  (HOLDS|ATTACK|UNKNOWN|UNSUPPORTED|VACUOUS)$/\1|\2/p' \
         "$tmp/attack.out" | while IFS='|' read -r goal verdict; do
