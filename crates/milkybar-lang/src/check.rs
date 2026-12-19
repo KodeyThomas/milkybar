@@ -46,6 +46,8 @@ struct LocalInfo {
 #[derive(Debug, Clone, Default)]
 struct Scope {
     frames: Vec<HashMap<String, LocalInfo>>,
+    /// Names whose `let` failed with an error: a use of one reports nothing more.
+    failed: HashSet<String>,
 }
 
 impl Scope {
@@ -173,6 +175,7 @@ impl<'a> Checker<'a> {
             for (fname, fty, fspan) in &s.fields {
                 if !seen.insert(fname.as_str()) {
                     self.errors.push(Diagnostic::error(
+                        codes::DUPLICATE,
                         format!("duplicate field `{fname}` in struct `{}`", s.name),
                         *fspan,
                     ));
@@ -224,12 +227,14 @@ impl<'a> Checker<'a> {
     fn claim_top(&mut self, name: &str, span: Span) -> bool {
         if [crate::TARGET_ISA, crate::DECLASSIFY].contains(&name) {
             self.errors.push(Diagnostic::error(
+                codes::BUILTIN_REDEFINED,
                 format!("`{name}` is a built-in and cannot be redefined"),
                 span,
             ));
             false
         } else if self.top_names.contains(name) {
             self.errors.push(Diagnostic::error(
+                codes::DUPLICATE,
                 format!("duplicate definition of `{name}`"),
                 span,
             ));
@@ -279,6 +284,7 @@ impl<'a> Checker<'a> {
         if has_cycle {
             let names: Vec<String> = self.structs.iter().map(|s| s.name.clone()).collect();
             self.errors.push(Diagnostic::error(
+                codes::RECURSION,
                 format!(
                     "recursive struct type (a struct cannot contain itself by value): {}",
                     names.join(", ")
@@ -305,8 +311,11 @@ impl<'a> Checker<'a> {
             ast::Type::Named(name) => match self.struct_ids.get(name) {
                 Some(&id) => Some(Type::Struct(id)),
                 None => {
-                    self.errors
-                        .push(Diagnostic::error(format!("unknown type `{name}`"), span));
+                    self.errors.push(Diagnostic::error(
+                        codes::UNKNOWN_NAME,
+                        format!("unknown type `{name}`"),
+                        span,
+                    ));
                     None
                 }
             },
@@ -348,8 +357,7 @@ impl<'a> Checker<'a> {
 
     fn qualifier_error(&mut self, message: String, span: Span) {
         self.errors.push(
-            Diagnostic::error(message, span)
-                .with_code(codes::QUALIFIER)
+            Diagnostic::error(codes::QUALIFIER, message, span)
                 .with_help("qualify a `let`, parameter, result or field type once, as `secret T` or `public T`"),
         );
     }
@@ -363,6 +371,7 @@ impl<'a> Checker<'a> {
 
     fn type_mismatch(&mut self, expected: &Type, actual: &Type, span: Span) {
         self.errors.push(Diagnostic::error(
+            codes::TYPE_MISMATCH,
             format!(
                 "type mismatch: expected `{}`, found `{}`",
                 self.type_str(expected),
@@ -408,6 +417,7 @@ impl<'a> Checker<'a> {
                 let max = U256::mask(b.width());
                 if *x > max {
                     self.errors.push(Diagnostic::error(
+                        codes::OUT_OF_RANGE,
                         format!(
                             "constant `{name}` value {} does not fit `{}`",
                             x.to_hex(),
@@ -458,6 +468,7 @@ impl<'a> Checker<'a> {
 
     fn const_mismatch(&mut self, name: &str, ty: &Type, span: Span) {
         self.errors.push(Diagnostic::error(
+            codes::TYPE_MISMATCH,
             format!(
                 "constant `{name}` does not match its declared type `{}`",
                 self.type_str(ty)
@@ -480,6 +491,7 @@ impl<'a> Checker<'a> {
                 };
                 let Some(bits) = width.int_bits().and_then(Bits::from_width) else {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         "integer literal used where an integer type is required",
                         *span,
                     ));
@@ -487,6 +499,7 @@ impl<'a> Checker<'a> {
                 };
                 if *value > U256::mask(bits.width()) {
                     self.errors.push(Diagnostic::error(
+                        codes::OUT_OF_RANGE,
                         format!(
                             "integer literal {} does not fit `{}`",
                             value.to_hex(),
@@ -519,7 +532,7 @@ impl<'a> Checker<'a> {
                     .find(|c| &c.name == name)
                     .map(|c| c.value.clone())
                 else {
-                    self.errors.push(Diagnostic::error(
+                    self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
                         format!(
                             "`{name}` is not a constant in scope here (constants may only reference constants declared earlier)"
                         ),
@@ -585,6 +598,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => {
                         self.errors.push(Diagnostic::error(
+                            codes::NOT_CONSTANT,
                             "cast in a constant must be between integer types",
                             *span,
                         ));
@@ -600,6 +614,7 @@ impl<'a> Checker<'a> {
                 for (fname, fexpr) in fields {
                     let Some(idx) = sdef.fields.iter().position(|(n, _)| n == fname) else {
                         self.errors.push(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
                             format!("unknown field `{fname}` in struct `{name}`"),
                             *span,
                         ));
@@ -607,6 +622,7 @@ impl<'a> Checker<'a> {
                     };
                     if !seen.insert(idx) {
                         self.errors.push(Diagnostic::error(
+                            codes::DUPLICATE,
                             format!("field `{fname}` specified more than once"),
                             *span,
                         ));
@@ -619,6 +635,7 @@ impl<'a> Checker<'a> {
                 }
                 if ordered.iter().any(|o| o.is_none()) {
                     self.errors.push(Diagnostic::error(
+                        codes::MISSING_FIELDS,
                         format!("struct literal `{name}` is missing fields"),
                         *span,
                     ));
@@ -656,7 +673,7 @@ impl<'a> Checker<'a> {
                     .checked_mul(*count)
                     .and_then(|w| w.checked_add(1));
                 let Some(words) = words else {
-                    self.errors.push(Diagnostic::error(
+                    self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
                         "constant is too large to fold (element count overflows the compile-time budget)",
                         *span,
                     ));
@@ -670,14 +687,18 @@ impl<'a> Checker<'a> {
                 let i = self.eval_const(index, None)?;
                 let ConstValue::Int(ix, _) = &i else {
                     self.errors.push(Diagnostic::error(
+                        codes::NOT_CONSTANT,
                         "constant index requires an integer index into a constant array",
                         *span,
                     ));
                     return None;
                 };
                 let Some(ix) = ix.to_u64() else {
-                    self.errors
-                        .push(Diagnostic::error("constant index does not fit u64", *span));
+                    self.errors.push(Diagnostic::error(
+                        codes::NOT_CONSTANT,
+                        "constant index does not fit u64",
+                        *span,
+                    ));
                     return None;
                 };
                 // Projection from a bare constant reference charges only the retained element.
@@ -700,6 +721,7 @@ impl<'a> Checker<'a> {
                 }
                 if let Some(len) = table_len {
                     self.errors.push(Diagnostic::error(
+                        codes::NOT_CONSTANT,
                         format!("constant index {ix} out of bounds (length {len})"),
                         *span,
                     ));
@@ -708,6 +730,7 @@ impl<'a> Checker<'a> {
                 let b = self.eval_const(base, None)?;
                 let ConstValue::Array(items) = &b else {
                     self.errors.push(Diagnostic::error(
+                        codes::NOT_CONSTANT,
                         "constant index requires an integer index into a constant array",
                         *span,
                     ));
@@ -720,6 +743,7 @@ impl<'a> Checker<'a> {
                     }
                     None => {
                         self.errors.push(Diagnostic::error(
+                            codes::NOT_CONSTANT,
                             format!("constant index {ix} out of bounds (length {})", items.len()),
                             *span,
                         ));
@@ -744,6 +768,7 @@ impl<'a> Checker<'a> {
                     }
                     _ => {
                         self.errors.push(Diagnostic::error(
+                            codes::NOT_CONSTANT,
                             "`len` requires bytes or an array in a constant",
                             *span,
                         ));
@@ -764,6 +789,7 @@ impl<'a> Checker<'a> {
                     (&l, &h, &t)
                 else {
                     self.errors.push(Diagnostic::error(
+                        codes::NOT_CONSTANT,
                         "constant slice requires integer bounds into constant bytes",
                         *span,
                     ));
@@ -773,8 +799,11 @@ impl<'a> Checker<'a> {
                     return None;
                 };
                 if l > h || h > b.len() as u64 {
-                    self.errors
-                        .push(Diagnostic::error("constant slice out of bounds", *span));
+                    self.errors.push(Diagnostic::error(
+                        codes::NOT_CONSTANT,
+                        "constant slice out of bounds",
+                        *span,
+                    ));
                     return None;
                 }
                 let out = ConstValue::Bytes(b[l as usize..h as usize].to_vec());
@@ -783,6 +812,7 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::Field { span, .. } => {
                 self.errors.push(Diagnostic::error(
+                    codes::NOT_CONSTANT,
                     "field access is not allowed in a constant",
                     *span,
                 ));
@@ -790,6 +820,7 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::Call { name, span, .. } => {
                 self.errors.push(Diagnostic::error(
+                    codes::NOT_CONSTANT,
                     format!("function call `{name}()` is not allowed in a constant"),
                     *span,
                 ));
@@ -797,6 +828,7 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::Declassify { span, .. } => {
                 self.errors.push(Diagnostic::error(
+                    codes::NOT_CONSTANT,
                     "`declassify` is not allowed in a constant (constants are public)",
                     *span,
                 ));
@@ -825,7 +857,7 @@ impl<'a> Checker<'a> {
     /// Charge folded constant storage against the compile-time budget.
     fn charge_const_size(&mut self, words: u64, span: Span) -> Option<()> {
         if words > self.const_budget_words {
-            self.errors.push(Diagnostic::error(
+            self.errors.push(Diagnostic::error(codes::NOT_CONSTANT,
                 format!(
                     "constant is too large to fold (needs {words} word{}, {} remain of the {} word compile-time budget)",
                     if words == 1 { "" } else { "s" },
@@ -849,6 +881,7 @@ impl<'a> Checker<'a> {
             }
             _ => {
                 self.errors.push(Diagnostic::error(
+                    codes::NOT_CONSTANT,
                     "invalid unary operator for constant operand type",
                     span,
                 ));
@@ -871,6 +904,7 @@ impl<'a> Checker<'a> {
             && lw != rw
         {
             self.errors.push(Diagnostic::error(
+                codes::TYPE_MISMATCH,
                 format!(
                     "type mismatch: expected `{}`, found `{}`",
                     lw.name(),
@@ -899,7 +933,8 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         if let Some(message) = invalid {
-            self.errors.push(Diagnostic::error(message, span));
+            self.errors
+                .push(Diagnostic::error(codes::NOT_CONSTANT, message, span));
             return None;
         }
         // Operations wrap at the left operand width, as in the interpreter.
@@ -916,6 +951,7 @@ impl<'a> Checker<'a> {
         };
         if folded.is_none() {
             self.errors.push(Diagnostic::error(
+                codes::NOT_CONSTANT,
                 "unsupported or mismatched operator in constant expression",
                 span,
             ));
@@ -940,6 +976,7 @@ impl<'a> Checker<'a> {
                     },
                 ) {
                     self.errors.push(Diagnostic::error(
+                        codes::DUPLICATE,
                         format!("duplicate parameter name `{}`", p.name),
                         p.span,
                     ));
@@ -948,9 +985,11 @@ impl<'a> Checker<'a> {
             let mut edges = Vec::new();
             let errors = self.errors.len();
             let body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
+            self.drop_repeated_unknown_names(errors);
             // A statement with an error is dropped from `body`, so only judge an error-free body.
             if !ret.is_unit() && errors == self.errors.len() && !block_returns(&body) {
                 self.errors.push(Diagnostic::error(
+                    codes::MISSING_RETURN,
                     format!(
                         "function `{}` must return a value of type `{}` on all paths",
                         f.name,
@@ -977,13 +1016,26 @@ impl<'a> Checker<'a> {
         out
     }
 
+    /// Keeps the first report of each unknown name since `errors[from]`: later
+    /// uses of the name in one body are the same mistake, not new ones.
+    fn drop_repeated_unknown_names(&mut self, from: usize) {
+        let mut seen = HashSet::new();
+        let mut i = 0;
+        self.errors.retain(|d| {
+            i += 1;
+            i <= from || d.code != codes::UNKNOWN_NAME || seen.insert(d.message.clone())
+        });
+    }
+
     fn check_tests(&mut self) -> Vec<ir::TestDef> {
         let mut out = Vec::new();
         for t in &self.ast.tests {
             let mut scope = Scope::default();
             scope.push();
             let mut edges = Vec::new();
+            let errors = self.errors.len();
             let body = self.check_block(&t.body, &Type::Unit, &mut scope, &mut edges);
+            self.drop_repeated_unknown_names(errors);
             out.push(ir::TestDef {
                 name: t.name.clone(),
                 body,
@@ -1029,17 +1081,31 @@ impl<'a> Checker<'a> {
                 value,
                 span,
             } => {
+                // A failed `let` silences later uses only once some error is
+                // reported, so the program is still rejected.
                 let (declared, label) = match ty {
-                    Some(t) => self
-                        .resolve_declared(t, *span)
-                        .map(|(t, label)| (Some(t), label))?,
+                    Some(t) => match self.resolve_declared(t, *span) {
+                        Some((t, label)) => (Some(t), label),
+                        None => {
+                            if !self.errors.is_empty() {
+                                scope.failed.insert(name.clone());
+                            }
+                            return None;
+                        }
+                    },
                     None => (None, None),
                 };
                 let Some(value) = self.check_expr(value, declared.clone(), scope, edges) else {
                     // Keep a typed name bound so later uses do not repeat the error.
-                    if let Some(ty) = declared {
-                        let mutable = *mutable;
-                        scope.declare(name, LocalInfo { ty, mutable });
+                    match declared {
+                        Some(ty) => {
+                            let mutable = *mutable;
+                            scope.declare(name, LocalInfo { ty, mutable });
+                        }
+                        None if !self.errors.is_empty() => {
+                            scope.failed.insert(name.clone());
+                        }
+                        None => {}
                     }
                     return None;
                 };
@@ -1053,6 +1119,7 @@ impl<'a> Checker<'a> {
                     },
                 ) {
                     self.errors.push(Diagnostic::error(
+                        codes::DUPLICATE,
                         format!("`{name}` is already defined in this scope"),
                         *span,
                     ));
@@ -1081,6 +1148,7 @@ impl<'a> Checker<'a> {
                     Some(ir::Stmt::Call(checked))
                 } else {
                     self.errors.push(Diagnostic::error(
+                        codes::NO_EFFECT,
                         "expression has no effect; only a function call is a valid statement",
                         e.span(),
                     ));
@@ -1124,6 +1192,7 @@ impl<'a> Checker<'a> {
                     let et = ir::expr_type(&end);
                     if !et.is_int() {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             "loop bounds must be unsigned integers",
                             end.span(),
                         ));
@@ -1136,6 +1205,7 @@ impl<'a> Checker<'a> {
                     let st = ir::expr_type(&start);
                     if !st.is_int() {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             "loop bounds must be unsigned integers",
                             start.span(),
                         ));
@@ -1170,6 +1240,7 @@ impl<'a> Checker<'a> {
                     None => {
                         if !ret_ty.is_unit() {
                             self.errors.push(Diagnostic::error(
+                                codes::MISSING_RETURN,
                                 format!(
                                     "`return;` in a function returning `{}`",
                                     self.type_str(ret_ty)
@@ -1199,14 +1270,18 @@ impl<'a> Checker<'a> {
         match place {
             ast::Place::Local { name, span } => {
                 let Some(info) = scope.lookup(name) else {
-                    self.errors.push(Diagnostic::error(
-                        format!("unknown variable `{name}`"),
-                        *span,
-                    ));
+                    if !scope.failed.contains(name) {
+                        self.errors.push(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
+                            format!("unknown variable `{name}`"),
+                            *span,
+                        ));
+                    }
                     return None;
                 };
                 if !info.mutable {
                     self.errors.push(Diagnostic::error(
+                        codes::IMMUTABLE,
                         format!(
                             "cannot assign to immutable variable `{name}` (declare it `let mut`)"
                         ),
@@ -1223,6 +1298,7 @@ impl<'a> Checker<'a> {
                     Type::Bytes => Type::U(Bits::B8),
                     _ => {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!("cannot index into `{}`", self.type_str(&bty)),
                             *span,
                         ));
@@ -1232,6 +1308,7 @@ impl<'a> Checker<'a> {
                 let index = self.check_expr(index, None, scope, edges)?;
                 if !ir::expr_type(&index).is_int() {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         "index must be an unsigned integer",
                         index.span(),
                     ));
@@ -1250,6 +1327,7 @@ impl<'a> Checker<'a> {
                 let (base, bty) = self.check_place(base, scope, edges)?;
                 let Type::Struct(id) = &bty else {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         format!("cannot access field on `{}`", self.type_str(&bty)),
                         *span,
                     ));
@@ -1258,6 +1336,7 @@ impl<'a> Checker<'a> {
                 let sdef = &self.structs[*id];
                 let Some(idx) = sdef.field(field) else {
                     self.errors.push(Diagnostic::error(
+                        codes::UNKNOWN_NAME,
                         format!("no field `{field}` on struct `{}`", sdef.name),
                         *span,
                     ));
@@ -1315,10 +1394,13 @@ impl<'a> Checker<'a> {
                         span: *span,
                     }
                 } else {
-                    self.errors.push(Diagnostic::error(
-                        format!("unknown variable or constant `{name}`"),
-                        *span,
-                    ));
+                    if !scope.failed.contains(name) {
+                        self.errors.push(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
+                            format!("unknown variable or constant `{name}`"),
+                            *span,
+                        ));
+                    }
                     return None;
                 }
             }
@@ -1328,14 +1410,20 @@ impl<'a> Checker<'a> {
                 let ty = match (op, &oty) {
                     (UnOp::Not, Type::Bool) => Type::Bool,
                     (UnOp::Not, _) => {
-                        self.errors
-                            .push(Diagnostic::error("`!` requires a `bool` operand", *span));
+                        self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
+                            "`!` requires a `bool` operand",
+                            *span,
+                        ));
                         Type::Bool
                     }
                     (UnOp::BitNot, Type::U(_)) => oty.clone(),
                     (UnOp::BitNot, _) => {
-                        self.errors
-                            .push(Diagnostic::error("`~` requires an integer operand", *span));
+                        self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
+                            "`~` requires an integer operand",
+                            *span,
+                        ));
                         Type::U(Bits::B64)
                     }
                 };
@@ -1367,6 +1455,7 @@ impl<'a> Checker<'a> {
             ast::Expr::Call { name, args, span } if name == crate::TARGET_ISA => {
                 if !args.is_empty() {
                     self.errors.push(Diagnostic::error(
+                        codes::ARITY,
                         format!("`{name}` takes no arguments"),
                         *span,
                     ));
@@ -1382,6 +1471,7 @@ impl<'a> Checker<'a> {
             ast::Expr::Call { name, args, span } => {
                 let Some((params, ret)) = self.fn_sigs.get(name).cloned() else {
                     self.errors.push(Diagnostic::error(
+                        codes::UNKNOWN_NAME,
                         format!("unknown function `{name}`"),
                         *span,
                     ));
@@ -1389,6 +1479,7 @@ impl<'a> Checker<'a> {
                 };
                 if args.len() != params.len() {
                     self.errors.push(Diagnostic::error(
+                        codes::ARITY,
                         format!(
                             "`{name}` expects {} argument(s), found {}",
                             params.len(),
@@ -1415,6 +1506,7 @@ impl<'a> Checker<'a> {
                 let bty = ir::expr_type(&base);
                 let Type::Struct(id) = &bty else {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         format!("cannot access field on `{}`", self.type_str(&bty)),
                         *span,
                     ));
@@ -1423,6 +1515,7 @@ impl<'a> Checker<'a> {
                 let sdef = &self.structs[*id];
                 let Some(idx) = sdef.field(field) else {
                     self.errors.push(Diagnostic::error(
+                        codes::UNKNOWN_NAME,
                         format!("no field `{field}` on struct `{}`", sdef.name),
                         *span,
                     ));
@@ -1442,6 +1535,7 @@ impl<'a> Checker<'a> {
                 let index = self.check_expr(index, None, scope, edges)?;
                 if !ir::expr_type(&index).is_int() {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         "index must be an unsigned integer",
                         index.span(),
                     ));
@@ -1453,6 +1547,7 @@ impl<'a> Checker<'a> {
                     Type::Bytes => Type::U(Bits::B8),
                     _ => {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!("cannot index into `{}`", self.type_str(&bty)),
                             *span,
                         ));
@@ -1473,6 +1568,7 @@ impl<'a> Checker<'a> {
                     Type::Bytes | Type::Array(_, _) => {}
                     _ => {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!(
                                 "`len` requires bytes or an array, found `{}`",
                                 self.type_str(&tty)
@@ -1491,6 +1587,7 @@ impl<'a> Checker<'a> {
                 let vty = ir::expr_type(&value);
                 if !vty.is_int() {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         "`as` can only cast between unsigned integer types",
                         *span,
                     ));
@@ -1499,6 +1596,7 @@ impl<'a> Checker<'a> {
                 let t = self.resolve_type(ty, *span)?;
                 if !t.is_int() {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         "cast target must be an unsigned integer type",
                         *span,
                     ));
@@ -1512,8 +1610,11 @@ impl<'a> Checker<'a> {
             }
             ast::Expr::StructLit { name, fields, span } => {
                 let Some(&id) = self.struct_ids.get(name) else {
-                    self.errors
-                        .push(Diagnostic::error(format!("unknown struct `{name}`"), *span));
+                    self.errors.push(Diagnostic::error(
+                        codes::UNKNOWN_NAME,
+                        format!("unknown struct `{name}`"),
+                        *span,
+                    ));
                     return None;
                 };
                 let sdef = self.structs[id].clone();
@@ -1521,6 +1622,7 @@ impl<'a> Checker<'a> {
                 for (fname, _) in fields {
                     let Some(idx) = sdef.field(fname) else {
                         self.errors.push(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
                             format!("no field `{fname}` on struct `{name}`"),
                             *span,
                         ));
@@ -1528,6 +1630,7 @@ impl<'a> Checker<'a> {
                     };
                     if !seen.insert(idx) {
                         self.errors.push(Diagnostic::error(
+                            codes::DUPLICATE,
                             format!("field `{fname}` specified more than once"),
                             *span,
                         ));
@@ -1543,6 +1646,7 @@ impl<'a> Checker<'a> {
                     .collect();
                 if !missing.is_empty() {
                     self.errors.push(Diagnostic::error(
+                        codes::MISSING_FIELDS,
                         format!(
                             "struct literal `{name}` is missing field(s): {}",
                             missing.join(", ")
@@ -1570,6 +1674,7 @@ impl<'a> Checker<'a> {
                 Some(Type::Array(elem, n)) => {
                     if elements.len() as u64 != *n {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!(
                                 "array literal has {} element(s), expected {}",
                                 elements.len(),
@@ -1591,7 +1696,7 @@ impl<'a> Checker<'a> {
                 }
                 _ => {
                     if elements.is_empty() {
-                        self.errors.push(Diagnostic::error(
+                        self.errors.push(Diagnostic::error(codes::CANNOT_INFER,
                                 "cannot infer the element type of an empty array literal (add a type annotation)",
                                 *span,
                             ));
@@ -1621,6 +1726,7 @@ impl<'a> Checker<'a> {
                     Some(Type::Array(elem, n)) => {
                         if *n != *count {
                             self.errors.push(Diagnostic::error(
+                                codes::TYPE_MISMATCH,
                                 format!("array repeat has count {count}, expected {n}"),
                                 *span,
                             ));
@@ -1650,6 +1756,7 @@ impl<'a> Checker<'a> {
                 let tty = ir::expr_type(&target);
                 if tty != Type::Bytes {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         format!("slicing requires `bytes`, found `{}`", self.type_str(&tty)),
                         *span,
                     ));
@@ -1659,6 +1766,7 @@ impl<'a> Checker<'a> {
                 for b in [&lo, &hi] {
                     if !ir::expr_type(b).is_int() {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             "slice bounds must be unsigned integers",
                             b.span(),
                         ));
@@ -1699,6 +1807,7 @@ impl<'a> Checker<'a> {
         };
         let Some(bits) = ty.int_bits() else {
             self.errors.push(Diagnostic::error(
+                codes::TYPE_MISMATCH,
                 "integer literal used where an integer type is required",
                 span,
             ));
@@ -1708,6 +1817,7 @@ impl<'a> Checker<'a> {
         if value > max {
             self.errors.push(
                 Diagnostic::error(
+                    codes::OUT_OF_RANGE,
                     format!(
                         "integer literal {} does not fit `{}`",
                         value.to_hex(),
@@ -1729,6 +1839,7 @@ impl<'a> Checker<'a> {
             && i >= U256::from_u64(*n)
         {
             self.errors.push(Diagnostic::error(
+                codes::OUT_OF_RANGE,
                 format!("index {i} is out of bounds for `{}`", self.type_str(base)),
                 index.span(),
             ));
@@ -1742,6 +1853,7 @@ impl<'a> Checker<'a> {
             && k.shift_amount() >= width
         {
             self.errors.push(Diagnostic::error(
+                codes::OUT_OF_RANGE,
                 format!(
                     "shift amount {k} is not below the width of `{}`",
                     self.type_str(ty)
@@ -1804,6 +1916,7 @@ impl<'a> Checker<'a> {
                     }
                     if !rt.is_int() {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             "arithmetic and bitwise operators require unsigned integer operands",
                             span,
                         ));
@@ -1832,6 +1945,7 @@ impl<'a> Checker<'a> {
                 }
                 if !lt.is_int() {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         "arithmetic and bitwise operators require unsigned integer operands",
                         span,
                     ));
@@ -1843,6 +1957,7 @@ impl<'a> Checker<'a> {
                 if rt != lt {
                     self.errors.push(
                         Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!(
                                 "type mismatch: `{}` operands are `{}` and `{}`",
                                 binop_str(op),
@@ -1868,6 +1983,7 @@ impl<'a> Checker<'a> {
                 let lt = ir::expr_type(&l);
                 if !lt.is_int() {
                     self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         "shift left operand must be an integer",
                         span,
                     ));
@@ -1875,8 +1991,11 @@ impl<'a> Checker<'a> {
                 }
                 let r = self.check_expr(rhs, None, scope, edges)?;
                 if !ir::expr_type(&r).is_int() {
-                    self.errors
-                        .push(Diagnostic::error("shift amount must be an integer", span));
+                    self.errors.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
+                        "shift amount must be an integer",
+                        span,
+                    ));
                     return None;
                 }
                 self.check_const_shift(&r, &lt);
@@ -1905,6 +2024,7 @@ impl<'a> Checker<'a> {
                     let rt = ir::expr_type(&r);
                     if !rt.is_equatable() {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!("`{}` does not support equality", self.type_str(&rt)),
                             span,
                         ));
@@ -1923,6 +2043,7 @@ impl<'a> Checker<'a> {
                     let lt = ir::expr_type(&l);
                     if !lt.is_equatable() {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!("`{}` does not support equality", self.type_str(&lt)),
                             span,
                         ));
@@ -1944,6 +2065,7 @@ impl<'a> Checker<'a> {
                     let rt = ir::expr_type(&r);
                     if !rt.is_int() {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             "comparison requires integer operands",
                             span,
                         ));
@@ -1962,6 +2084,7 @@ impl<'a> Checker<'a> {
                     let lt = ir::expr_type(&l);
                     if !lt.is_int() {
                         self.errors.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             "comparison requires integer operands",
                             span,
                         ));
@@ -2002,7 +2125,7 @@ impl<'a> Checker<'a> {
             return false;
         }
         if visiting.contains(name) {
-            self.errors.push(Diagnostic::error(
+            self.errors.push(Diagnostic::error(codes::RECURSION,
                 format!("recursion is not supported in this subset (function `{name}` is part of a recursive call cycle)"),
                 self.fn_spans.get(name).copied().unwrap_or(Span::new(0, 0)),
             ).with_help("rewrite the recursion as a bounded `for` loop"));

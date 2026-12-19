@@ -46,7 +46,7 @@ pub enum Severity {
 pub struct Diagnostic {
     pub severity: Severity,
     /// A registry code such as `L0410` (see `codes`), rendered as `error[L0410]`.
-    pub code: Option<&'static str>,
+    pub code: &'static str,
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
@@ -55,10 +55,10 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn error(message: impl Into<String>, span: Span) -> Self {
+    pub fn error(code: &'static str, message: impl Into<String>, span: Span) -> Self {
         Self {
             severity: Severity::Error,
-            code: None,
+            code,
             message: message.into(),
             span,
             help: None,
@@ -66,10 +66,10 @@ impl Diagnostic {
         }
     }
 
-    pub fn warning(message: impl Into<String>, span: Span) -> Self {
+    pub fn warning(code: &'static str, message: impl Into<String>, span: Span) -> Self {
         Self {
             severity: Severity::Warning,
-            code: None,
+            code,
             message: message.into(),
             span,
             help: None,
@@ -79,11 +79,6 @@ impl Diagnostic {
 
     pub fn with_note(mut self, note: impl Into<String>, at: Option<Span>) -> Self {
         self.notes.push((note.into(), at));
-        self
-    }
-
-    pub fn with_code(mut self, code: &'static str) -> Self {
-        self.code = Some(code);
         self
     }
 
@@ -99,10 +94,7 @@ impl Diagnostic {
             Severity::Error => "error",
             Severity::Warning => "warning",
         };
-        let label = match self.code {
-            Some(code) => format!("{severity}[{code}]"),
-            None => severity.to_string(),
-        };
+        let label = format!("{severity}[{}]", self.code);
         let line_text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
         let line_chars = line_text.chars().count();
         let span_chars = source[self.span.start.min(source.len())..self.span.end.min(source.len())]

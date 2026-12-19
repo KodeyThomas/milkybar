@@ -63,6 +63,7 @@ impl<'t> Parser<'t> {
     fn depth_error(&mut self, span: Span) {
         self.error(
             Diagnostic::error(
+                codes::TOO_DEEP,
                 format!("nesting exceeds the limit of {MAX_DEPTH} levels"),
                 span,
             )
@@ -117,7 +118,7 @@ impl<'t> Parser<'t> {
                 tok => {
                     let span = self.peek_span();
                     let msg = format!("expected an item, found {}", display_kind(tok));
-                    self.error(Diagnostic::error(msg, span));
+                    self.error(Diagnostic::error(codes::SYNTAX, msg, span));
                     self.recover_item();
                 }
             }
@@ -271,7 +272,11 @@ impl<'t> Parser<'t> {
                 if self.eat(&TokenKind::RParen) {
                     return Some(Type::Unit);
                 }
-                self.error(Diagnostic::error("expected `)` in unit type `()`", span));
+                self.error(Diagnostic::error(
+                    codes::SYNTAX,
+                    "expected `)` in unit type `()`",
+                    span,
+                ));
                 None
             }
             TokenKind::LBracket => {
@@ -466,6 +471,7 @@ impl<'t> Parser<'t> {
             }
             other => {
                 self.error(Diagnostic::error(
+                    codes::SYNTAX,
                     "invalid assignment target (expected a variable, field, or index)",
                     other.span(),
                 ));
@@ -690,9 +696,12 @@ impl<'t> Parser<'t> {
             _ => {
                 let span = self.peek_span();
                 self.errors.push(
-                    Diagnostic::error("`declassify` needs a non-empty string-literal reason", span)
-                        .with_code(codes::DECLASSIFY_REASON)
-                        .with_help("write `declassify(value, \"why this may be public\")`"),
+                    Diagnostic::error(
+                        codes::DECLASSIFY_REASON,
+                        "`declassify` needs a non-empty string-literal reason",
+                        span,
+                    )
+                    .with_help("write `declassify(value, \"why this may be public\")`"),
                 );
                 String::new()
             }
@@ -840,7 +849,7 @@ impl<'t> Parser<'t> {
 
     fn error_here(&mut self, msg: &str) {
         let span = self.peek_span();
-        self.error(Diagnostic::error(msg, span));
+        self.error(Diagnostic::error(codes::SYNTAX, msg, span));
     }
 
     fn span_from(&self, start: Span) -> Span {
