@@ -81,7 +81,7 @@ fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
         for j in 0..8u64 {
             let bit = ((byte >> (7u64 - j)) & 1u8) as u256;
             rem = (rem << 1u64) | bit;
-            rem = rem - (L & ~borrow_mask(rem, L));
+            rem = rem -% (L & ~borrow_mask(rem, L));
         }
     }
     return rem;
@@ -91,7 +91,7 @@ fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
 fn ed25519_mod_l_u256(a: u256) -> u256 {
     let mut r = a;
     for i in 0..8u64 {
-        r = r - (L & ~borrow_mask(r, L));
+        r = r -% (L & ~borrow_mask(r, L));
     }
     return r;
 }

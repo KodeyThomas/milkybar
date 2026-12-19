@@ -76,7 +76,7 @@ fn bip340_prepare(sk: bytes) -> Bip340Prep {
         return bad;
     }
     let p = pmul(d, G);
-    let dp = ct_select(0u256 -% (p.y & 1u256), N - d, d);
+    let dp = ct_select(0u256 -% (p.y & 1u256), N -% d, d);
     let pk = to_be32(declassify(p.x, "the x-only public key is published"));
     return Bip340Prep { ok: true, d: dp, pk: pk };
 }
@@ -134,12 +134,13 @@ fn bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> Bip340Sig {
     let rand = sha256_final(s);
     // The nonce is secret: reduce and negate under masks (k' = 0 has negligible probability).
     let raw = from_be32(rand);
-    let kp = raw - (N & ~borrow_mask(raw, N));
+    // Wrapping: N is subtracted only when raw >= N, so this never wraps (L0422).
+    let kp = raw -% (N & ~borrow_mask(raw, N));
     if declassify(kp == 0u256, "k' = 0 has probability < 2^-128") {
         return bip340_sig_bad();
     }
     let rp = pmul(kp, G);
-    let k = ct_select(0u256 -% (rp.y & 1u256), N - kp, kp);
+    let k = ct_select(0u256 -% (rp.y & 1u256), N -% kp, kp);
     let r_arr = to_be32(declassify(rp.x, "R.x is published in the signature"));
     let e = bip340_challenge(r_arr, p.pk, msg);
     let ed = smul(e, p.d);

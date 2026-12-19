@@ -40,7 +40,7 @@ examples/lang/modmul256_ct.mb: mulmod mixed 128-bit halves: 169288
 examples/lang/modmul256_ct.mb: mulmod of 2^200 squares into the top of the field: 169275
 examples/lang/modmul256_ct.mb: mulmod is not constant: 338511
 bundle Curve25519 (prims.mb ed25519.mb): moduli: P is prime: 63371
-bundle Curve25519 (prims.mb ed25519.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 30670
+bundle Curve25519 (prims.mb ed25519.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 29986
 bundle Curve25519 (prims.mb ed25519.mb): moduli: L is prime: 63360
 bundle Curve25519 (prims.mb ed25519.mb): moduli: P_Z and L_Z are non-residues; controls fail: 46253
 bundle Curve25519 (prims.mb ed25519.mb): descriptor: ED_DESC is a valid curve through B: 77153
@@ -70,15 +70,15 @@ bundle Curve25519 (prims.mb ed25519.mb): emul_vartime: L * P = identity, (L - 1)
 bundle Curve25519 (prims.mb ed25519.mb): odd-multiples table of B: 205407
 bundle Curve25519 (prims.mb ed25519.mb): emul_double_vartime: a * B + b * P, signs and carries: 73856
 bundle Curve25519 (prims.mb ed25519.mb): emul_vartime agrees with emul: 67913
-bundle Curve25519 (prims.mb ed25519.mb): encode/decode round trip of the base point: 131143
-bundle Curve25519 (prims.mb ed25519.mb): decode rejects non-canonical and malformed input: 181269
-bundle Curve25519 (prims.mb ed25519.mb): decode_strict accepts prime-order points and rejects the identity: 130399
-bundle Curve25519 (prims.mb ed25519.mb): decode_strict rejects an order-2 point: 95780
-bundle Curve25519 (prims.mb ed25519.mb): decode_strict rejects an order-4 point: 96046
+bundle Curve25519 (prims.mb ed25519.mb): encode/decode round trip of the base point: 131067
+bundle Curve25519 (prims.mb ed25519.mb): decode rejects non-canonical and malformed input: 181117
+bundle Curve25519 (prims.mb ed25519.mb): decode_strict accepts prime-order points and rejects the identity: 130285
+bundle Curve25519 (prims.mb ed25519.mb): decode_strict rejects an order-2 point: 95704
+bundle Curve25519 (prims.mb ed25519.mb): decode_strict rejects an order-4 point: 95970
 bundle Curve25519 (prims.mb ed25519.mb): fmul_mont agrees with fmul_ref on a spread of operands: 16644422
 bundle Curve25519 (prims.mb ed25519.mb): smul_mont agrees with smul_ref on a spread of operands: 6795987
 bundle secp256k1 (prims.mb secp256k1.mb): moduli: P is prime: 60553
-bundle secp256k1 (prims.mb secp256k1.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 22448
+bundle secp256k1 (prims.mb secp256k1.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 22220
 bundle secp256k1 (prims.mb secp256k1.mb): moduli: N is prime: 74557
 bundle secp256k1 (prims.mb secp256k1.mb): moduli: P_Z and N_Z are non-residues; controls fail: 46253
 bundle secp256k1 (prims.mb secp256k1.mb): descriptor: SECP_DESC is a valid curve through G: 61276
@@ -112,27 +112,27 @@ bundle secp256k1 (prims.mb secp256k1.mb): encode/decode round trip: 168143
 bundle secp256k1 (prims.mb secp256k1.mb): decode rejects non-canonical and malformed input: 39988
 bundle secp256k1 (prims.mb secp256k1.mb): fmul_mont agrees with fmul_ref on a spread of operands: 16942538
 bundle secp256k1 (prims.mb secp256k1.mb): smul_mont agrees with smul_ref on a spread of operands: 14442059
-bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: public key and deterministic low-S sign (sk=1): 2818983
+bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: public key and deterministic low-S sign (sk=1): 2818945
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: strict DER parser accepts minimal and rejects malformed: 13483
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: DER integers at the boundaries: 1215662
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: verify accepts own signature and rejects tampering: 508234
 bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: uncompressed SPKI shared secret: 108928
 bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: compressed SPKI shared secret: 106508
 bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: strict SPKI and scalar rejections: 397893
-bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: official vector 0 key, sign and verify: 1325831
-bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: public key for sk=1 and rejects bad inputs: 839090
-bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 2329425
-bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 107497
+bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: official vector 0 key, sign and verify: 1325755
+bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: public key for sk=1 and rejects bad inputs: 839071
+bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 2290209
+bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 107459
 bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): ristretto constants: 1986
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): generator and identity encodings round trip: 131518
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 50627
+bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): generator and identity encodings round trip: 131328
+bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 50551
 bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): decode rejects bad lengths: 1708
 bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): item layout: 37428
 bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): scalar decode is canonical: 77776
-bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): wide reduction: 15300
-bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): ristretto255 item layout: 72037
+bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): wide reduction: 14692
+bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): ristretto255 item layout: 71999
 bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): generator 0 is the basepoint: 2189
-bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb): secp256k1 wide reduction: 30398
+bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb): secp256k1 wide reduction: 30360
 bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb): secp256k1 encodings: 582697
 bundle Protocol-secp256k1-runtime (prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb): item layout: 38740
 bundle Protocol-secp256k1-runtime (prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb): scalar decode is canonical: 79312
