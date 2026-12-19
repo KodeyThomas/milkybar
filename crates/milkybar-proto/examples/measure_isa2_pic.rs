@@ -322,7 +322,7 @@ fn bodies(
             let index = ins
                 .iter()
                 .enumerate()
-                .map(|(i, &(pc, _))| (pc, i))
+                .map(|(i, &(pc, _))| (pc - isa.jump_base(meta.entry_pc) as usize, i))
                 .collect();
             let text = source.get(f.span.start..f.span.end).unwrap_or_default();
             Body {
