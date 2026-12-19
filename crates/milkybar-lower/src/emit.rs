@@ -23,6 +23,7 @@ use milkybar_vm::{Isa, asm};
 use crate::abi::{
     self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape, ceil_words,
 };
+use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{
     LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_DIVISION_BY_ZERO,
@@ -386,6 +387,7 @@ struct LowerContext<'a> {
     signatures: &'a [Option<FunctionSig>],
     bytes_capacity: u64,
     isa: Isa,
+    prims: Precompiles,
 }
 
 /// Lowers `entries`, each with its entry ABI shape, into one artifact: the
@@ -396,6 +398,7 @@ pub(crate) fn lower(
     entries: &[(&str, &EntryShape)],
     profile: &Profile,
     reachable: &[usize],
+    prims: Precompiles,
 ) -> Result<LoweredSet, Vec<LowerError>> {
     let internal = |kind| {
         vec![LowerError {
@@ -452,6 +455,7 @@ pub(crate) fn lower(
         signatures: &signatures,
         bytes_capacity,
         isa: crate::target_isa(profile),
+        prims,
     };
     let mut state = EmitState {
         next_tag: 1,
@@ -594,6 +598,7 @@ fn lower_function(
     );
     emitter.ret = sig.ret;
     emitter.isa = ctx.isa;
+    emitter.prims = ctx.prims;
     emitter.function_prologue(&sig.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
@@ -635,6 +640,7 @@ fn lower_entry_function(
     );
     emitter.ret = RetConv::entry_ret(&plan.result);
     emitter.isa = ctx.isa;
+    emitter.prims = ctx.prims;
     emitter.entry_prologue(&plan.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
@@ -818,6 +824,7 @@ struct FuncEmitter<'a> {
     returns: u32,
     ret: RetConv,
     isa: Isa,
+    prims: Precompiles,
     state: &'a mut EmitState,
 }
 
@@ -868,6 +875,7 @@ impl<'a> FuncEmitter<'a> {
             returns: 0,
             ret: RetConv::Unit,
             isa: Isa::V1,
+            prims: Precompiles::default(),
             state,
         }
     }
@@ -1677,7 +1685,7 @@ impl<'a> FuncEmitter<'a> {
             self.push_u64(self.isa.version().into());
             return Ok(());
         }
-        if let Some(prim) = crate::prim_op(name).filter(|_| self.isa == Isa::V2) {
+        if let Some(prim) = self.prims.op(name) {
             return self.lower_prim(name, prim, args, span);
         }
         let Some(&index) = self.functions.get(name) else {

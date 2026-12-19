@@ -94,6 +94,7 @@
 //! and the interfaces this slice still misses.
 
 mod abi;
+mod contract;
 mod driver;
 mod emit;
 mod error;
@@ -151,7 +152,9 @@ pub const TRAP_DIVISION_BY_ZERO: u8 = 0x05;
 /// and `EC_EQ` and `EC_ON_CURVE` their status as a `bool`. The hash prims live
 /// in `sha256.mb`, `sha512.mb` and `keccak.mb`: they take the state and the
 /// block as arrays of `u32` or `u64` words and return the new state. On
-/// `vm-isa-1` they lower as ordinary functions.
+/// `vm-isa-1` they lower as ordinary functions, and so on `vm-isa-2` does any
+/// `prim_*` that is not the `lib/lang` definition with everything it reaches,
+/// such as a program's own `prim_fadd` (WS17 decision 14).
 pub const PRIMS: [(&str, u8, u8); 31] = [
     ("prim_fadd", F_ADD, FIELD_256),
     ("prim_fsub", F_SUB, FIELD_256),
@@ -185,14 +188,6 @@ pub const PRIMS: [(&str, u8, u8); 31] = [
     ("prim_sha512_block", SHA512_BLOCK, 0),
     ("prim_keccak_f1600", KECCAK_F1600, 0),
 ];
-
-/// The precompile `(op, mode)` a call to `name` lowers to on `vm-isa-2`.
-pub fn prim_op(name: &str) -> Option<(u8, u8)> {
-    PRIMS
-        .iter()
-        .find(|(prim, ..)| *prim == name)
-        .map(|&(_, op, mode)| (op, mode))
-}
 
 /// The ISA lowering targets for `profile`: `vm-isa-2` on gas schedule 2,
 /// `vm-isa-1` otherwise (schedule 1 is the only other one a profile admits).
@@ -370,6 +365,7 @@ pub fn lower_entries(
 ) -> Result<LoweredSet, Vec<LowerError>> {
     let folded = fold::resolve(program, target_isa(profile));
     let program = folded.as_ref().unwrap_or(program);
+    let prims = contract::Precompiles::of(program, target_isa(profile));
     let at_start = |kind| LowerError {
         span: Span::new(0, 0),
         kind,
@@ -381,7 +377,7 @@ pub fn lower_entries(
             errors.push(at_start(LowerErrorKind::DuplicateEntry(entry.to_string())));
             continue;
         }
-        match validate::reachable_functions(program, entry, shape, target_isa(profile)) {
+        match validate::reachable_functions(program, entry, shape, prims) {
             Ok(graph) => reachable.extend(graph),
             Err(mut e) => errors.append(&mut e),
         }
@@ -389,7 +385,7 @@ pub fn lower_entries(
     for &(entry, _) in entries {
         for &(other, ref shape) in entries {
             let calls = other != entry
-                && validate::reachable_functions(program, other, shape, target_isa(profile))
+                && validate::reachable_functions(program, other, shape, prims)
                     .is_ok_and(|graph| graph.iter().any(|&i| program.funcs[i].name == entry));
             if calls {
                 errors.push(at_start(LowerErrorKind::EntryCalled(entry.to_string())));
@@ -402,7 +398,7 @@ pub fn lower_entries(
     }
     let reachable: Vec<usize> = reachable.into_iter().collect();
     let shapes: Vec<(&str, &EntryShape)> = entries.iter().map(|(e, s)| (*e, s)).collect();
-    emit::lower(program, &shapes, profile, &reachable)
+    emit::lower(program, &shapes, profile, &reachable, prims)
 }
 
 /// The typed argument and result layout lowering assigns to an entry with

@@ -239,8 +239,10 @@ fn prims_agree_with_the_precompiles_four_ways() {
     assert!(checked > 600, "{checked} cases");
 }
 
+/// A program's own `prim_*` is an ordinary function on both ISAs (WS17 decision 14): its body
+/// is lowered and runs, even where its signature is not the precompile's.
 #[test]
-fn a_prim_with_another_signature_is_rejected_on_isa_2_only() {
+fn a_programs_own_prim_runs_its_body_on_both_isas() {
     let curve = "struct C { p: u256, a: u256, b: u256 }
         struct Sw { x: u256, y: u256, z: u256 }
         struct Res { ok: bool, p: Sw }";
@@ -312,12 +314,69 @@ fn a_prim_with_another_signature_is_rejected_on_isa_2_only() {
             fn entry(a: u256) -> u256 { return prim_keccak_f1600([0u64; 25])[0] as u256; }",
         ),
     ];
-    for (name, source) in bad.into_iter().chain(hash) {
+    let own = bad.map(|(name, source)| (name, source, 5));
+    for (name, source, expected) in own.into_iter().chain(hash.map(|(n, s)| (n, s, 0))) {
         let program = milkybar_lang::compile(&format!("{curve}\n{source}")).expect("compiles");
-        let entries = [("entry", Default::default())];
-        assert!(lower_entries(&program, &entries, &profile(1)).is_ok());
-        let errors = lower_entries(&program, &entries, &profile(2)).expect_err("rejected");
-        assert!(errors[0].to_string().contains(name), "{}", errors[0]);
+        for isa in [1, 2] {
+            let (functions, output) = run_entry(&program, isa, 5);
+            assert!(functions.iter().any(|f| f == name), "{name} on isa {isa}");
+            assert_eq!(
+                output,
+                Some(Word::from_u64(expected)),
+                "{name} on isa {isa}"
+            );
+        }
+    }
+}
+
+/// The lowered function names of `entry(a)` and its output, if it succeeds.
+fn run_entry(
+    program: &milkybar_lang::ir::Program,
+    isa: u32,
+    a: u64,
+) -> (Vec<String>, Option<Word>) {
+    let set =
+        lower_entries(program, &[("entry", Default::default())], &profile(isa)).expect("lowers");
+    let outcome = set.artifact.execute(
+        set.entries[0].function_index,
+        &[Word::from_u64(a)],
+        &profile(isa),
+    );
+    let output = match outcome {
+        Ok(Outcome::Success { output, .. }) => {
+            Some(Word::from_be_bytes(&output.try_into().unwrap()))
+        }
+        _ => None,
+    };
+    (set.functions.into_iter().map(|f| f.name).collect(), output)
+}
+
+/// Only the `prims.mb` definition, with everything it reaches, lowers to `XOP`: a changed
+/// helper of `prim_fsub` makes it an ordinary function, and `prim_fmul` stays a precompile.
+#[test]
+fn only_the_contract_definition_is_a_precompile() {
+    let lib = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../lib/lang/prims.mb"
+    ))
+    .expect("prims.mb readable");
+    let helper =
+        "fn pf_sub(a: u256, b: u256, m: u256) -> u256 {\n    return a - b + (m & pf_lt(a, b));";
+    assert!(lib.contains(helper));
+    let changed = lib.replace(helper, &format!("{helper}\n    return 1u256;"));
+    let entry = "fn entry(a: u256) -> u256 {
+        return prim_fsub(7u256, a, 1u256).v + prim_fmul(7u256, a, a).v;
+    }";
+    // 5 - 1 = 4 and 5 * 5 = 4 mod 7; the changed helper keeps its first `return`.
+    for (source, ordinary) in [(lib, false), (changed, true)] {
+        let program = milkybar_lang::compile(&format!("{source}\n{entry}")).expect("compiles");
+        for isa in [1, 2] {
+            let (functions, output) = run_entry(&program, isa, 5);
+            let lowered = |name: &str| functions.iter().any(|f| f == name);
+            assert_eq!(lowered("prim_fsub"), isa == 1 || ordinary, "isa {isa}");
+            assert_eq!(lowered("prim_fmul"), isa == 1, "isa {isa}");
+            assert_eq!(output, Some(Word::from_u64(8)), "isa {isa}");
+        }
     }
 }
 
