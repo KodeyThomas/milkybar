@@ -12,9 +12,10 @@ use super::budget::{
 };
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath, ratio_coef, render_deriv};
 use super::goals::agreement_violated_target;
-use super::know::KnowledgeSpec;
+use super::know::{KnowledgeSpec, build_knowledge_until, build_knowledge_with_budget, is_inv_atom};
 use super::linalg::Echelon;
 use super::sim::{MarkerPlan, Opt, derived_terms_allowed, send_slots, simulate};
+use super::theory::{GroupTheory, Theory};
 use crate::ast::{BindingKind, LocalStmt, Protocol, StepItem};
 use crate::group::Field;
 
@@ -51,6 +52,17 @@ pub(super) enum DerivState {
     /// The solver stopped for a non-budget reason (for example a message that
     /// would need bilinear scaling); recorded as a note only.
     Stopped(String),
+}
+
+impl DerivState {
+    /// Whether the derivation search covered the goal's whole delivery space:
+    /// it either confirmed an attack or ran out its candidate span. Every other
+    /// state means some deliveries were never examined, so the menu's miss is
+    /// not evidence on its own and an independent argument has to carry the
+    /// verdict.
+    pub(super) fn covered(&self) -> bool {
+        matches!(self, DerivState::Found | DerivState::Tried)
+    }
 }
 
 /// What the best-effort derivation search found for one goal.
@@ -593,6 +605,94 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
             &mut restricted,
             "a step-level `public` binding is not in the attacker's basis",
         );
+    }
+
+    // A `hash_scalar` whose inputs the attacker holds is a value it can compute
+    // and use, though it is neither a wire nor a public binding. Leaving it out
+    // of the span would under-approximate the attacker, and a search that then
+    // finds nothing would read as HOLDS. Each one joins the span from the first
+    // slot at which the timed closure derives it; one the closure derives only
+    // untimed (a leak, forward compromise) is not placed in time, so the search
+    // stays restricted. A hash that is also a wire or a public binding joins
+    // here too when the attacker computes it before that item arrives. A hash
+    // of a delivered value is excluded: it is a function of the unknowns, and
+    // the acceptance checks below stop wherever one reaches a delivered
+    // message or an assert, the only places the solver could use it.
+    let hash_atoms: Vec<usize> = probe
+        .ctx
+        .atoms
+        .iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            matches!(&a.key, Some((true, _, _)))
+                && !is_inv_atom(a)
+                && !probe.ctx.marker_deps.contains(i)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let arrives = |a: usize, items: &[SolverItem<F>]| {
+        items
+            .iter()
+            .filter(|it| it.poly == Poly::atom(a))
+            .map(|it| it.avail)
+            .min()
+    };
+    if !hash_atoms.is_empty() {
+        let mut limits: Vec<usize> = trace.slots.iter().map(|s| s.slot).collect();
+        limits.sort_unstable();
+        limits.dedup();
+        let mut placed: BTreeSet<usize> = BTreeSet::new();
+        for &limit in &limits {
+            let know = build_knowledge_until(&probe, spec, Some(limit + 1), budget.clone());
+            if know.is_truncated() {
+                set_budget(
+                    &mut restricted,
+                    "the attacker's computable hashes were cut by a budget",
+                );
+            }
+            for &a in hash_atoms.iter().filter(|a| know.known.contains(a)) {
+                if placed.insert(a) && arrives(a, &items).is_none_or(|at| limit < at) {
+                    items.push(SolverItem {
+                        path: ItemPath::Hash { atom: a },
+                        name: probe.ctx.atoms[a].label.clone(),
+                        is_point: false,
+                        poly: Poly::atom(a),
+                        avail: limit,
+                    });
+                }
+            }
+        }
+        let untimed = build_knowledge_with_budget(&probe, spec, budget.clone());
+        if untimed.is_truncated() {
+            set_budget(
+                &mut restricted,
+                "the attacker's computable hashes were cut by a budget",
+            );
+        }
+        if hash_atoms
+            .iter()
+            .any(|a| !placed.contains(a) && untimed.known.contains(a))
+        {
+            set_non_budget(
+                &mut restricted,
+                "the attacker computes a hash it can only reach outside the timed view",
+            );
+        }
+        // A hash the closure does not derive is left out of the span, which is
+        // sound only if the closure is complete for its inputs: the same test
+        // `check_secrecy` applies before a failed derivation counts.
+        if let Some(why) = hash_atoms
+            .iter()
+            .filter(|a| !untimed.known.contains(a))
+            .find_map(|&a| GroupTheory.complete_for_target(&untimed, &Sym::Scalar(Poly::atom(a))))
+        {
+            set_non_budget(
+                &mut restricted,
+                &format!(
+                    "a hash the attacker may compute is outside the closure's fragment: {why}"
+                ),
+            );
+        }
     }
 
     // `Bytes` messages cannot be rewritten algebraically. They only matter if the
