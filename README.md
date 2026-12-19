@@ -52,6 +52,8 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 | `UNSUPPORTED` | The goal is parsed but not checked (`zero_knowledge`, `never`). |
 | `VACUOUS` | The goal involves a corrupted role. |
 
+The engine finds attacks; it does not prove protocols correct. A `HOLDS` holds only within the bounds the `threat:` line above the verdicts prints. Without a `threat` block that is one session, so declare `threat { sessions A = N, B = N; }` to search more. `UNKNOWN` is common for correct designs built on MACs or Fiat-Shamir hashes: hashes are opaque to the engine, so it cannot rule out every attack through them.
+
 ## Limits
 
 - **Model.** One group per protocol (Ristretto255, or `Secp256k1 encoding sec1_compressed hash sha256`; the engine is monomorphised per group) and a random-oracle hash. `hash` and `inv` are opaque atoms. Sessions run sequentially. Every delivery goes through the group's wire codec: over secp256k1 the identity point has no encoding, so a role that would send or hash it aborts, and an attacker's identity delivery is bytes that do not decode, which aborts the receiver.

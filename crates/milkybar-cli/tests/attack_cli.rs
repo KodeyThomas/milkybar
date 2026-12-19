@@ -192,7 +192,7 @@ fn the_header_marks_undeclared_threat_settings_default() {
     );
     assert_eq!(
         threat(&stdout("examples/docs/corrupt_goal.mb")),
-        "  threat: sessions 1 (default), network active (default), corrupt Alice, leaks none (default)"
+        "  threat: sessions 1 (default: a HOLDS covers 1 session; declare `threat { sessions <Role> = N; }` for more), network active (default), corrupt Alice, leaks none (default)"
     );
     let json = attack(&["examples/goals/schnorr.mb", "--json"]);
     let stderr = String::from_utf8(json.stderr).unwrap();
