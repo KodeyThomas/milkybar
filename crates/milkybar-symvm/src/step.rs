@@ -48,6 +48,8 @@ pub(crate) struct Machine<'a, O> {
     pub(crate) funcs: &'a [FuncMeta],
     /// Exclusive end of each function's region.
     pub(crate) region_end: Vec<u32>,
+    /// Each function's import list (empty in `vm-isa-1`).
+    pub(crate) imports: Vec<&'a [u32]>,
     pub(crate) isa: Isa,
     pub(crate) profile: &'a Profile,
     pub(crate) frames: Vec<Frame>,
@@ -487,7 +489,11 @@ impl<O: Observer> Machine<'_, O> {
     }
 
     fn call(&mut self, pc: u32) -> Step {
-        let index = self.imm_u32(pc) as usize;
+        let caller = self.frames[self.depth()].func;
+        let index = self
+            .isa
+            .call_target(self.imports[caller], self.imm_u32(pc))
+            .map_or(usize::MAX, |g| g as usize);
         let callee = *self
             .funcs
             .get(index)

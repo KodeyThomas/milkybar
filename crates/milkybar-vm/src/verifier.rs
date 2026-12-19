@@ -26,6 +26,11 @@ pub struct VerifiedArtifact {
     funcs: Vec<FuncMeta>,
     /// Exclusive end of each function region.
     region_end: Vec<u32>,
+    /// Each function's import list, as global function indices: empty in
+    /// `vm-isa-1`, where a `CALL` immediate is the global index.
+    imports: Vec<Vec<u32>>,
+    /// `vm-isa-2`: [`VerifiedArtifact::function_hash`] of each function.
+    hashes: Vec<[u8; 32]>,
     isa: Isa,
     profile_stack_limit: u64,
     artifact_hash: [u8; 32],
@@ -47,6 +52,30 @@ pub enum RejectReason {
         actual: usize,
     },
     NonZeroReservedEntry(usize),
+    /// `vm-isa-2`: the header's `import_count` is not the sum of the table's
+    /// `imports`.
+    ImportCountMismatch {
+        header: u32,
+        table: u64,
+    },
+    /// `vm-isa-2`: an import entry names no function.
+    ImportOutOfRange {
+        func: usize,
+        slot: u32,
+        index: u32,
+    },
+    /// `vm-isa-2`: an import list that is not the canonical one: `slot`
+    /// repeats an earlier entry, is never called, or is first called before
+    /// a lower slot.
+    ImportNotCanonical {
+        func: usize,
+        slot: u32,
+    },
+    /// `vm-isa-2`: the import graph has a cycle through two or more
+    /// functions, one of which is `func`. A self-import is allowed.
+    CallCycle {
+        func: usize,
+    },
     /// A `vm-isa-2` function-table `fflags` byte with a bit this verifier
     /// does not define.
     UnknownFuncFlags {
@@ -142,6 +171,8 @@ pub enum RejectReason {
         height: u64,
         nrets: u16,
     },
+    /// A `CALL` immediate past the function table (`vm-isa-1`) or the
+    /// caller's import list (`vm-isa-2`).
     CallIndexOutOfRange {
         pc: u32,
         index: u32,
@@ -188,6 +219,22 @@ impl std::fmt::Display for RejectReason {
             NonZeroReservedEntry(func) => {
                 write!(f, "function {func}: reserved table bytes are not zero")
             }
+            ImportCountMismatch { header, table } => write!(
+                f,
+                "header import count {header}, but the function table lists {table}"
+            ),
+            ImportOutOfRange { func, slot, index } => write!(
+                f,
+                "function {func}: import {slot} names function {index}, which does not exist"
+            ),
+            ImportNotCanonical { func, slot } => write!(
+                f,
+                "function {func}: import {slot} is a duplicate, unused or out of first-use order"
+            ),
+            CallCycle { func } => write!(
+                f,
+                "function {func} is on a call cycle through two or more functions"
+            ),
             UnknownFuncFlags { func, fflags } => {
                 write!(f, "function {func}: unknown function flags {fflags:#04x}")
             }
@@ -276,9 +323,10 @@ impl std::fmt::Display for RejectReason {
                 f,
                 "function {func}, pc {pc}: returns with stack height {height}, not {nrets}"
             ),
-            CallIndexOutOfRange { pc, index } => {
-                write!(f, "pc {pc}: call to function {index}, which does not exist")
-            }
+            CallIndexOutOfRange { pc, index } => write!(
+                f,
+                "pc {pc}: call index {index} names no function (or, in vm-isa-2, no import)"
+            ),
             CallHeightUnderflow { func, pc } => {
                 write!(
                     f,
@@ -325,6 +373,138 @@ fn jump_target(code: &[u8], pc: usize, base: u32) -> usize {
     base as usize + be_u32(&code[pc + 1..pc + 5]) as usize
 }
 
+/// Splits the import section into one list per function, in table order.
+fn read_imports(
+    section: &[u8],
+    lens: &[u16],
+    import_count: u32,
+) -> Result<Vec<Vec<u32>>, RejectReason> {
+    let table: u64 = lens.iter().map(|&n| u64::from(n)).sum();
+    if table != u64::from(import_count) {
+        return Err(RejectReason::ImportCountMismatch {
+            header: import_count,
+            table,
+        });
+    }
+    // `seen[g]` is the last function that imported `g`, to find duplicates.
+    let mut seen = vec![usize::MAX; lens.len()];
+    let mut words = section
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|w| u32::from_be_bytes(*w));
+    lens.iter()
+        .enumerate()
+        .map(|(func, &n)| {
+            (0..u32::from(n))
+                .map(|slot| {
+                    let index = words.next().expect("the length check sized the section");
+                    match seen.get_mut(index as usize) {
+                        None => Err(RejectReason::ImportOutOfRange { func, slot, index }),
+                        Some(last) if *last == func => {
+                            Err(RejectReason::ImportNotCanonical { func, slot })
+                        }
+                        Some(last) => {
+                            *last = func;
+                            Ok(index)
+                        }
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Every function, each after all of its callees: the order the hashes are
+/// computed in. Self-imports are ignored; any other cycle is `CallCycle`.
+fn callees_first(imports: &[Vec<u32>]) -> Result<Vec<usize>, RejectReason> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Mark {
+        New,
+        Open,
+        Done,
+    }
+    let mut mark = vec![Mark::New; imports.len()];
+    let mut order = Vec::with_capacity(imports.len());
+    // Iterative depth-first search: (function, next import slot to visit).
+    let mut path: Vec<(usize, usize)> = Vec::new();
+    for root in 0..imports.len() {
+        if mark[root] != Mark::New {
+            continue;
+        }
+        mark[root] = Mark::Open;
+        path.push((root, 0));
+        while let Some((f, slot)) = path.last_mut() {
+            let f = *f;
+            let Some(&callee) = imports[f].get(*slot) else {
+                mark[f] = Mark::Done;
+                order.push(f);
+                path.pop();
+                continue;
+            };
+            *slot += 1;
+            let callee = callee as usize;
+            match mark[callee] {
+                _ if callee == f => {}
+                Mark::Open => return Err(RejectReason::CallCycle { func: callee }),
+                Mark::Done => {}
+                Mark::New => {
+                    mark[callee] = Mark::Open;
+                    path.push((callee, 0));
+                }
+            }
+        }
+    }
+    Ok(order)
+}
+
+/// Domain separator of the R7 function hash.
+const FN_HASH_DOMAIN: &[u8] = b"milkybar.vm.fn/1\0";
+/// R7 import-slot tags. `0x02`, a member of a recursive group, is reserved:
+/// the verifier rejects every cycle that would need it, so nothing writes it.
+const TAG_SELF: u8 = 0x00;
+const TAG_CALLEE: u8 = 0x01;
+
+/// R7's hash of every function, computed callees first. Only the function's
+/// signature, its code region and its callees' hashes go in, so a body hashes
+/// the same wherever it sits.
+fn function_hashes(
+    code: &[u8],
+    funcs: &[FuncMeta],
+    region_end: &[u32],
+    imports: &[Vec<u32>],
+    callees_first: &[usize],
+) -> Vec<[u8; 32]> {
+    let mut hashes = vec![[0u8; 32]; funcs.len()];
+    for &i in callees_first {
+        let f = &funcs[i];
+        let body = &code[f.entry_pc as usize..region_end[i] as usize];
+        let mut h = crate::sha256::Sha256::new();
+        h.update(FN_HASH_DOMAIN);
+        h.update(&Isa::V2.version().to_be_bytes());
+        h.update(&Isa::V2.gas_schedule_id().to_be_bytes());
+        h.update(&f.nargs.to_be_bytes());
+        h.update(&f.nrets.to_be_bytes());
+        h.update(&[0]); // fflags: no bit is defined yet
+        h.update(&f.declared_max_stack.to_be_bytes());
+        h.update(&0u16.to_be_bytes()); // labels_len: reserved, no labels
+        h.update(&(body.len() as u32).to_be_bytes());
+        h.update(body);
+        h.update(&(imports[i].len() as u16).to_be_bytes());
+        for &callee in &imports[i] {
+            match callee as usize {
+                c if c == i => h.update(&[TAG_SELF]),
+                c => {
+                    h.update(&[TAG_CALLEE]);
+                    h.update(&hashes[c]);
+                }
+            }
+        }
+        hashes[i] = h.finish();
+    }
+    hashes
+}
+
 /// Verifies `bytes` against `profile`. `top_entry`, when given, is the
 /// manifest-selected top-level function and must declare `nrets == 0`.
 pub fn verify(
@@ -359,12 +539,14 @@ pub fn verify(
     if func_count == 0 || func_count > MAX_FUNC_COUNT {
         return Err(RejectReason::FuncCountOutOfRange(func_count));
     }
-    // Reserved in `vm-isa-1`; `vm-isa-2`'s `import_count`, which stays zero
-    // until import tables land.
-    if be_u32(&bytes[20..24]) != 0 {
+    // Reserved in `vm-isa-1`; `vm-isa-2`'s `import_count`.
+    let import_count = be_u32(&bytes[20..24]);
+    if isa == Isa::V1 && import_count != 0 {
         return Err(RejectReason::NonZeroReservedHeader);
     }
-    let expected = HEADER_BYTES + FUNC_ENTRY_BYTES * func_count as usize + code_len as usize;
+    let imports_at = HEADER_BYTES + FUNC_ENTRY_BYTES * func_count as usize;
+    let code_at = imports_at + 4 * import_count as usize;
+    let expected = code_at + code_len as usize;
     if bytes.len() != expected {
         return Err(RejectReason::LengthMismatch {
             expected,
@@ -373,6 +555,7 @@ pub fn verify(
     }
 
     let mut funcs: Vec<FuncMeta> = Vec::with_capacity(func_count as usize);
+    let mut import_lens: Vec<u16> = Vec::with_capacity(func_count as usize);
     for i in 0..func_count as usize {
         let off = HEADER_BYTES + i * FUNC_ENTRY_BYTES;
         let e = &bytes[off..off + FUNC_ENTRY_BYTES];
@@ -380,8 +563,8 @@ pub fn verify(
         let nargs = be_u16(&e[4..6]);
         let nrets = be_u16(&e[6..8]);
         let declared_max_stack = be_u32(&e[8..12]);
-        // Reserved in `vm-isa-1`. In `vm-isa-2`: `imports` (zero until import
-        // tables land), `fflags` (no bits defined yet) and a reserved byte.
+        // Reserved in `vm-isa-1`. In `vm-isa-2`: `imports`, `fflags` (no bits
+        // defined yet) and a reserved byte.
         match isa {
             Isa::V2 if e[14] != 0 => {
                 return Err(RejectReason::UnknownFuncFlags {
@@ -389,9 +572,13 @@ pub fn verify(
                     fflags: e[14],
                 });
             }
-            _ if be_u32(&e[12..16]) != 0 => return Err(RejectReason::NonZeroReservedEntry(i)),
+            Isa::V2 if e[15] != 0 => return Err(RejectReason::NonZeroReservedEntry(i)),
+            Isa::V1 if be_u32(&e[12..16]) != 0 => {
+                return Err(RejectReason::NonZeroReservedEntry(i));
+            }
             _ => {}
         }
+        import_lens.push(be_u16(&e[12..14]));
         if entry_pc >= code_len {
             return Err(RejectReason::EntryPcOutOfRange { func: i, entry_pc });
         }
@@ -427,7 +614,8 @@ pub fn verify(
         });
     }
 
-    let code = &bytes[HEADER_BYTES + FUNC_ENTRY_BYTES * func_count as usize..];
+    let imports = read_imports(&bytes[imports_at..code_at], &import_lens, import_count)?;
+    let code = &bytes[code_at..];
     let code_len = code_len as usize;
 
     // Linear decode: instruction boundaries, immediates, opcode validity.
@@ -472,13 +660,28 @@ pub fn verify(
         }
     }
 
-    // Jump targets: same region, instruction boundary, JUMPDEST.
+    // Jump targets: same region, instruction boundary, JUMPDEST. `vm-isa-2`
+    // calls: in the import list, which is in first-use order and fully used.
     for (i, f) in funcs.iter().enumerate() {
         let start = f.entry_pc as usize;
         let end = region_end[i] as usize;
         let mut pc = start;
+        let mut next_slot = 0u32;
         while pc < end {
             let op = code[pc];
+            if op == opcode::CALL && isa == Isa::V2 {
+                let slot = be_u32(&code[pc + 1..pc + 5]);
+                if slot as usize >= imports[i].len() {
+                    return Err(RejectReason::CallIndexOutOfRange {
+                        pc: pc as u32,
+                        index: slot,
+                    });
+                }
+                if slot > next_slot {
+                    return Err(RejectReason::ImportNotCanonical { func: i, slot });
+                }
+                next_slot += u32::from(slot == next_slot);
+            }
             if op == opcode::JUMP || op == opcode::JUMPI {
                 let imm = be_u32(&code[pc + 1..pc + 5]);
                 if isa == Isa::V2 && imm as usize >= end - start {
@@ -522,7 +725,14 @@ pub fn verify(
                 pc: last as u32,
             });
         }
+        if (next_slot as usize) < imports[i].len() {
+            return Err(RejectReason::ImportNotCanonical {
+                func: i,
+                slot: next_slot,
+            });
+        }
     }
+    let callees_first = callees_first(&imports)?;
 
     // Static stack-height dataflow per function.
     for (fi, f) in funcs.iter().enumerate() {
@@ -551,7 +761,8 @@ pub fn verify(
             let op = code[pc];
             let len = len_at[pc] as usize;
             let after = if op == opcode::CALL {
-                let index = be_u32(&code[pc + 1..pc + 5]) as usize;
+                let imm = be_u32(&code[pc + 1..pc + 5]);
+                let index = isa.call_target(&imports[fi], imm).unwrap_or(u32::MAX) as usize;
                 if index >= funcs.len() {
                     return Err(RejectReason::CallIndexOutOfRange {
                         pc: pc as u32,
@@ -660,10 +871,16 @@ pub fn verify(
         }
     }
 
+    let hashes = match isa {
+        Isa::V1 => Vec::new(),
+        Isa::V2 => function_hashes(code, &funcs, &region_end, &imports, &callees_first),
+    };
     Ok(VerifiedArtifact {
         code: code.to_vec(),
         funcs,
         region_end,
+        imports,
+        hashes,
         isa,
         profile_stack_limit: profile.stack_words_per_frame,
         artifact_hash: crate::sha256::digest(bytes),
@@ -687,6 +904,24 @@ impl VerifiedArtifact {
         &self.region_end
     }
 
+    /// The global indices `func`'s `CALL k` names: empty in `vm-isa-1`.
+    pub fn imports(&self, func: usize) -> &[u32] {
+        &self.imports[func]
+    }
+
+    pub(crate) fn import_lists(&self) -> &[Vec<u32>] {
+        &self.imports
+    }
+
+    /// The function hash of R7 (`vm-isa-2` only; `None` in `vm-isa-1`):
+    /// SHA-256 over the function's signature, its code region and, for each
+    /// import slot, `SELF` or the callee's hash. It never depends on
+    /// `entry_pc`, global indices or anything outside the function's region
+    /// and its callees, so a body hashes the same in every artifact.
+    pub fn function_hash(&self, func: usize) -> Option<[u8; 32]> {
+        self.hashes.get(func).copied()
+    }
+
     pub fn isa(&self) -> Isa {
         self.isa
     }
@@ -707,5 +942,122 @@ impl VerifiedArtifact {
 
     pub fn artifact_hash(&self) -> [u8; 32] {
         self.artifact_hash
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::asm::{FuncAsm, Program};
+    use crate::opcode::*;
+    use crate::sha256::digest;
+
+    fn profile() -> Profile {
+        Profile {
+            gas_schedule_id: 2,
+            ..Profile::default_profile()
+        }
+    }
+
+    /// `n -> n == 0 ? 0 : 1 + f(n - 1)`, calling itself through import slot 0.
+    fn countdown(me: u32) -> FuncAsm {
+        let mut f = FuncAsm::new(1, 1);
+        f.op(DUP1).op(ISZERO).jumpi("base");
+        f.push_u64(1).op(SWAP1).op(SUB).call(me).op(POP);
+        f.push_u64(1).op(ADD).op(RET);
+        f.label("base").op(RET);
+        f
+    }
+
+    /// Function 0 calls 1, which calls itself.
+    fn two() -> VerifiedArtifact {
+        let mut p = Program::with_isa(Isa::V2);
+        p.func(0, 0).push_u64(3).call(1).op(POP).op(POP).op(STOP);
+        p.push_func(countdown(1));
+        p.build(&profile(), Some(0)).unwrap()
+    }
+
+    /// R7's preimage, written out field by field from the artifact.
+    fn preimage(art: &VerifiedArtifact, i: usize, slots: &[u8]) -> Vec<u8> {
+        let f = art.funcs()[i];
+        let body = &art.code()[f.entry_pc as usize..art.region_end(i) as usize];
+        [
+            &b"milkybar.vm.fn/1\0"[..],
+            &[0, 2],
+            &[0, 0, 0, 2],
+            &f.nargs.to_be_bytes(),
+            &f.nrets.to_be_bytes(),
+            &[0],
+            &f.declared_max_stack.to_be_bytes(),
+            &[0, 0],
+            &(body.len() as u32).to_be_bytes(),
+            body,
+            &(art.imports(i).len() as u16).to_be_bytes(),
+            slots,
+        ]
+        .concat()
+    }
+
+    fn hex(b: &[u8]) -> String {
+        b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    #[test]
+    fn function_hash_known_answer() {
+        let art = two();
+        assert_eq!(art.imports(0), &[1]);
+        assert_eq!(art.imports(1), &[1]);
+        // The self-import is the `SELF` tag; the ordinary callee is `0x01 || H`.
+        let h1 = digest(&preimage(&art, 1, &[TAG_SELF]));
+        let h0 = digest(&preimage(&art, 0, &[&[TAG_CALLEE][..], &h1].concat()));
+        assert_eq!(art.function_hash(1), Some(h1));
+        assert_eq!(art.function_hash(0), Some(h0));
+        // Pinned with an independent SHA-256 (Python's `hashlib`) over the same preimages.
+        assert_eq!(
+            hex(&h1),
+            "df9a690da86e087941e1a1bf792a499e6581415787e1824941287a93c807cc96"
+        );
+        assert_eq!(
+            hex(&h0),
+            "5b4e411ac4bc5623b4bc41977bf350d4b21222033772fd1281ac2b553d085656"
+        );
+        // Version 1 has no function hash.
+        let mut p = Program::new();
+        p.func(0, 0).op(STOP);
+        let v1 = p.build(&Profile::default_profile(), Some(0)).unwrap();
+        assert_eq!(v1.function_hash(0), None);
+    }
+
+    /// The tags are `SELF` and `0x01` only: the reserved recursive-group tag
+    /// `0x02` has no producer, because every cycle that would need one is
+    /// rejected before the hashes are computed.
+    #[test]
+    fn reserved_group_tag_is_never_written() {
+        assert_eq!((TAG_SELF, TAG_CALLEE), (0x00, 0x01));
+        // 0 calls 1 and 2; 1 calls 2, then itself; 2 is a leaf.
+        let mut p = Program::with_isa(Isa::V2);
+        let f0 = p.func(0, 0).push_u64(2).call(1).call(2);
+        f0.op(POP).op(POP).op(POP).op(STOP);
+        let f1 = p.func(1, 1);
+        f1.call(2).op(POP).op(DUP1).op(ISZERO).jumpi("out");
+        f1.push_u64(1).op(SWAP1).op(SUB).call(1).op(POP);
+        f1.label("out").op(RET);
+        p.func(1, 1).op(RET);
+        let art = p.build(&profile(), Some(0)).unwrap();
+        assert_eq!(art.imports(1), &[2, 1]);
+        // Recompute each hash with the two produced tags only.
+        let mut want = [[0u8; 32]; 3];
+        for i in [2, 1, 0] {
+            let slots: Vec<u8> = art
+                .imports(i)
+                .iter()
+                .flat_map(|&g| match g as usize {
+                    g if g == i => vec![0x00],
+                    g => [&[0x01][..], &want[g]].concat(),
+                })
+                .collect();
+            want[i] = digest(&preimage(&art, i, &slots));
+            assert_eq!(art.function_hash(i), Some(want[i]), "function {i}");
+        }
     }
 }
