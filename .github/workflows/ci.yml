@@ -113,15 +113,3 @@ jobs:
         with:
           workspaces: conformance -> target
       - run: scripts/check-conformance.sh
-
-
-  calibration:
-    name: precompile prices against ceil(1.5 k t) (advisory, non-required)
-    runs-on: ubuntu-latest
-    # A shared runner is not an idle reference machine: this flags drift, it does not gate.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/calibrate-precompiles.sh --runs 1 --max-load 1000
