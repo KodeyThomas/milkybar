@@ -71,6 +71,85 @@ fn wrapping_arithmetic_per_width() {
 }
 
 #[test]
+fn wrapping_operators_match_plain_arithmetic() {
+    let src = r#"
+        fn add8(a: u8, b: u8) -> u8 { return a +% b; }
+        fn sub8(a: u8, b: u8) -> u8 { return a -% b; }
+        fn mul8(a: u8, b: u8) -> u8 { return a *% b; }
+        fn add256(a: u256, b: u256) -> u256 { return a +% b; }
+        fn sub256(a: u256, b: u256) -> u256 { return a -% b; }
+        fn mul256(a: u256, b: u256) -> u256 { return a *% b; }
+        fn lit(a: u16) -> u16 { return 1 -% a; }
+        const K: u8 = 200u8 +% 100u8;
+        fn k() -> u8 { return K; }
+        test "const" { assert(K == 44u8 && 0u32 -% 1u32 == 0xFFFFFFFFu32); }
+    "#;
+    assert_eq!(call_int(src, "add8", &[u(200), u(100)]), u(44));
+    assert_eq!(call_int(src, "sub8", &[u(1), u(2)]), u(255));
+    assert_eq!(call_int(src, "mul8", &[u(20), u(20)]), u(144));
+    assert_eq!(call_int(src, "add256", &[U256::MAX, U256::ONE]), U256::ZERO);
+    assert_eq!(call_int(src, "sub256", &[U256::ZERO, U256::ONE]), U256::MAX);
+    assert_eq!(call_int(src, "mul256", &[U256::MAX, U256::MAX]), U256::ONE);
+    assert_eq!(call_int(src, "lit", &[u(2)]), u(0xFFFF));
+    assert_eq!(call_int(src, "k", &[]), u(44));
+    assert_tests_pass(src);
+    // Every operand pair agrees with `+ - *` at every width.
+    let plain = src.replace("+%", "+").replace("-%", "-").replace("*%", "*");
+    let vals = [0u64, 1, 2, 7, 127, 128, 200, 255, 256, 65_535, u64::MAX];
+    for f in ["add8", "sub8", "mul8", "add256", "sub256", "mul256"] {
+        for &a in &vals {
+            for &b in &vals {
+                let args = [u(a), u(b)].map(|x| if f.ends_with('8') { x.truncate(8) } else { x });
+                assert_eq!(
+                    call_int(src, f, &args),
+                    call_int(&plain, f, &args),
+                    "{f}({a}, {b})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn wrapping_operators_share_precedence_with_plain_arithmetic() {
+    let src = r#"
+        fn f(a: u8, b: u8, c: u8) -> u8 {
+            let p = a +% b *% c;
+            let q = a *% b + c;
+            let r = a - b +% c;
+            let s = a +% b - c;
+            let t = a * b -% c * a;
+            let v = a << 1u8 +% b;
+            return p ^ q ^ r ^ s ^ t ^ v;
+        }
+    "#;
+    let printed = milkybar_lang::pretty_program(&compile(src).unwrap());
+    for expected in [
+        "(a +% (b *% c))",
+        "((a *% b) + c)",
+        "((a - b) +% c)",
+        "((a +% b) - c)",
+        "((a * b) -% (c * a))",
+        "(a << (0x1 +% b))",
+    ] {
+        assert!(printed.contains(expected), "{expected} not in {printed}");
+    }
+}
+
+#[test]
+fn wrapping_operators_reject_bytes_and_bools() {
+    for src in [
+        "fn f(a: bytes, b: bytes) -> bytes { return a +% b; }",
+        "fn f(a: bool, b: bool) -> bool { return a -% b; }",
+        "fn f(a: u8, b: u16) -> u8 { return a *% b; }",
+    ] {
+        assert!(!compile_errors(src).is_empty(), "{src}");
+    }
+    // `+ %b` is still `+` followed by a `%` that cannot start an expression.
+    assert!(!compile_errors("fn f(a: u8, b: u8) -> u8 { return a + %b; }").is_empty());
+}
+
+#[test]
 fn division_and_remainder_by_zero_trap() {
     let src = r#"
         fn d(a: u64, b: u64) -> u64 { return a / b; }
