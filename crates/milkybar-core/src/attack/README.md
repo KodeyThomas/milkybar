@@ -1,0 +1,807 @@
+# WS15 design: general equational engine, interleaving and time-based corruption
+
+Status: **design only** (plan workstream WS15, with 15.a, 15.b and 15.c, and the
+theory half of WS20 20.a–20.g). No code changes in this PR. The owner signs this
+off before any milestone starts.
+
+**Where this lives.** `crates/milkybar-core/README.md` documents the protocol
+language for users; this is a design note about one module, so it sits next to
+the module it describes and the crate README links to it. Nothing here is a new
+`docs/` directory (plan rule 7).
+
+**Fit with WS18.** PR #175 (`crates/milkybar-symvm/README.md`, owner-approved
+2026-12-19) decided that the search stops reading the AST and reads *entry
+summaries* lifted from bytecode, that `RunData` is the seam, and that a `Theory`
+trait plus `Sym::App` constructor nodes land at **M9** with the group theory as
+their only implementation. WS15 is the body of work behind that trait. The two
+designs share three contracts, and this document holds to all three:
+
+1. `RunData` stays the solver's input, so `know.rs`, `linalg.rs`, `goals.rs` and
+   `budget.rs` are reused by both engines unchanged.
+2. Terms are nodes in one arena: `Sym::{Scalar(Poly), Point(Poly), Bytes(atom),
+   Bool, Str}` today, `Sym::App { theory, f, args }` from M9.
+3. Interleaving and corruption change **the schedule** `simulate`/`simulate_vm`
+   runs, never the summaries. Entries are pure, so any interleaving is another
+   order of summary evaluations (WS18 §4.8).
+
+Every file and line reference below is `origin/main` at 193da210.
+
+---
+
+## 1. The engine today, and the two walls
+
+### 1.1 One theory, hard-wired
+
+`attack/algebra.rs` is a polynomial ring over atoms, with `Sym::Scalar`/`Point`
+carrying `Poly<F>` and everything else (hashes, inverses, byte strings) carrying
+an atom id. `eval.rs:197 intern` gives every `hash`/`hash_scalar`/`inv` call an
+atom keyed by `(to_scalar, tag, arg syms)`, so **hash terms already exist and are
+already compared by congruence**: two calls with equal arguments intern to one
+atom, two calls with different arguments never do. `algebra.rs:311 atom_closure`
+walks through those atoms' `deps`.
+
+So the free-function theory of hashes is half-built. The deduction rule is built
+too: `know.rs:399` marks an atom known once every `dep` is derivable, which is
+exactly "the attacker computes `H(x, y)` when it has `x` and `y`". What is
+missing is a *theory interface*: the rules are open-coded in `know.rs::close`,
+the equality is open-coded in `intern`, and nothing else can be added without
+editing both.
+
+### 1.2 Wall one: a hash anywhere disables the derivation search (audit H2)
+
+`fragment::in_fragment` is a default-deny whitelist over the **whole protocol**,
+not over the goal: `fragment.rs:32`–`:34` and `:135`–`:137` reject any `hash`, `hash_scalar`
+or `inv`, in *any* role binding, step statement or verify assert. `driver.rs:611`
+calls it before `derive_for_session` and, on rejection, sets
+`DerivState::NotApplicable` (`search.rs:41`), which surfaces as the note at
+`driver.rs:968`: "derivation search not applied for `<goal>`: hash_scalar appears
+in a protocol expression".
+
+Two consequences, and only the second is the real problem:
+
+- The *attack-finding* half loses the algebraic solver. The menu search
+  (`sim.rs:86 options_for`: honest, replay, chosen, offset, identity) still runs,
+  so obvious attacks are still found.
+- The *HOLDS* half loses its completeness argument. `driver.rs:991–1090` will
+  not report HOLDS for an agreement goal while `fragment_cut` is set; it reports
+  `UNKNOWN` with "the affine closure cannot be shown complete for this goal".
+  That is correct fail-closed behaviour — and it is why every Fiat-Shamir
+  signature and every MAC confirmation lands on `UNKNOWN`.
+
+One narrow hash path does reach HOLDS: `bind.rs` (`tag_binding`) settles an
+agreement goal when the verifier checks `t == H(L, a..)`, the label `L` is used
+only by the peer's binding, and one hash argument is a network-independent key
+the attacker never derives. `driver.rs:283–300` allows it only at
+`sessions == 1`, active network, no corrupt role and no leak. It is a
+hand-proved special case of what §3 generalises.
+
+The whitelist is also protocol-wide rather than goal-wide: a protocol with one
+hash in an unrelated role loses the search for every goal. WS20 makes that
+untenable, because a KEM or a signature protocol has *no* polynomial content at
+all.
+
+### 1.3 Wall two: sessions run one after another
+
+`mod.rs:60` states it: "Sessions run one after another, `0..sessions`, on top of
+role-level bindings evaluated once and shared by every session." In code that is
+`sim.rs:499`, `for s in 0..sessions`, whose body runs every step of session `s`
+to completion before session `s+1` starts. Two things follow:
+
+- `sim.rs:86 options_for(session, ..)` offers `Opt::Replay(j)` only for `j <
+  session`, i.e. copying a value *backwards in time* is impossible by
+  construction. A value of session 1 can never reach session 0.
+- A role's state is per session (`RunData::envs`), and role-level state is
+  computed once (`sim.rs:401–480`), so nothing carries across sessions except
+  long-term keys. There is no notion of a session being *suspended* mid-run.
+
+Attacks that need one party to hold two sessions open simultaneously — relaying
+a challenge from a session that has not yet finished, combining responses from
+two live sessions into one — are therefore outside the model, not merely
+unfound. Plan risk 5 and the WS13.8 guard both name this. WS13.8 (not yet on
+main; another agent is building it; this design does not edit it) refuses HOLDS
+for aggregated-nonce, blind/unblind and multi-session-response shapes and
+returns UNKNOWN with the reason. §4.7 says when that guard can lift and when it
+must stay.
+
+### 1.4 Time is almost modelled already
+
+`know.rs:618 build_knowledge_until` takes `before: Option<usize>`, a global slot,
+and already builds a *timed* view of the attacker's knowledge: wires before that
+slot, plus public and corrupted values. The timed view deliberately drops leaks
+and forward compromise (`know.rs:620`), which under-approximates it. The parser
+already accepts `leak A.x after step_name` (`ast.rs:221 after_step`,
+`parser.rs:262`) and `goal secrecy A.x forward` (`ast.rs`, `GoalKind::Secrecy
+{ forward }`), but the engine ignores the timing: `search.rs:560` takes any
+protocol with a timed leak out of fragment, and `know.rs:641` grants an untimed
+leak from slot zero. So 15.b is mostly about honouring a syntax that exists.
+
+---
+
+## 2. Term algebra and theories
+
+### 2.1 The `Theory` interface
+
+One trait, defined in `attack/theory.rs`, with the three methods WS18 §4.8
+promised plus the two the existing code needs (equality and a completeness
+declaration). `Answer` is what makes it fail closed.
+
+```rust
+pub(crate) enum Answer<T> {
+    /// A witness: a recipe, a solution, a decided equality.
+    Yes(T),
+    /// Proved impossible *within a fragment the theory declares complete*.
+    No(Reason),
+    /// Undecided: a budget, an unmodelled construct, an unreviewed primitive.
+    Unknown(Reason),
+}
+
+pub(crate) trait Theory<F: Coeff> {
+    fn id(&self) -> TheoryId;                 // `group.ristretto255/1`, `hash.free/1`, ...
+    fn sorts(&self) -> &[Sort];               // Scalar, Point, Bytes(n), Key, Ct, Sig, Bool
+    fn signature(&self) -> &[FnSig];          // constructors and destructors, with sorts
+
+    /// Rewrite to the theory's normal form; `None` when no rule applies.
+    fn normalise(&self, s: &mut Store<F>, n: NodeId) -> Option<NodeId>;
+
+    /// Equality modulo the theory, for two nodes of one of its sorts.
+    fn equal(&self, s: &Store<F>, a: NodeId, b: NodeId) -> Answer<bool>;
+
+    /// Can the attacker compute `target` from `k`? `Yes` carries the recipe the
+    /// report prints; `No` is the only answer that can license a HOLDS.
+    fn deduce(&self, k: &Knowledge<F>, target: NodeId, w: &WorkBudget) -> Answer<Recipe>;
+
+    /// Solve acceptance constraints for the marker unknowns (`sim.rs::SolveTrace`).
+    fn solve(&self, c: &[Constraint], unknowns: &[NodeId], w: &WorkBudget)
+        -> Answer<Solution<F>>;
+
+    /// The fragment in which `No` is sound. Outside it, `deduce` returns `Unknown`.
+    fn complete_for(&self) -> Completeness;
+}
+```
+
+`Completeness` is a value, not a bool: `Complete { fragment: FragmentId, note:
+&'static str }` or `BestEffort`. The driver's HOLDS gate requires, for each goal,
+that every theory touching the goal's terms answered `No` **and** declared
+completeness for the fragment those terms lie in. A `BestEffort` theory can only
+produce attacks, never HOLDS. This is the generalisation of today's
+`in_fragment`, moved from "one syntactic whitelist for the whole protocol" to
+"one per-theory, per-goal predicate".
+
+### 2.2 The theories
+
+| Theory id | Sorts | Constructors | Destructors / equations | Completeness |
+|---|---|---|---|---|
+| `group.<curve>/1` | Scalar, Point | `+ - * neg`, `smul`, `msm`, generators | `inv`: `inv(x)*x = 1` (x ≠ 0), bounded exact division (`algebra.rs:125 exact_div`) | `Complete { affine-deg2 }`: today's `fragment.rs` fragment, restated per goal |
+| `hash.free/1` | Bytes(n), Scalar | `h[tag](items..)`, `hs[tag](items..)` | none (free) | `Complete { subterm }`, see §3.1 |
+| `senc/1` | Key, Ct, Msg | `senc(k, m)` | `sdec(k, senc(k, m)) = m` | `Complete { subterm-convergent }` |
+| `aead/1` | Key, Nonce, Ad, Ct | `aenc(k, n, ad, m)` | `adec(k, n, ad, aenc(k, n, ad, m)) = m`; `adec_ok(..) : Bool` | same |
+| `mac/1` (HMAC, KMAC) | Key, Bytes | `mac(k, m)` | `mac_ok(k, m, mac(k, m)) = true` | same |
+| `kdf/1` (HKDF) | Key, Bytes | `extract(salt, ikm)`, `expand(prk, info, n)` | free, length-indexed | `Complete { subterm }` |
+| `sig/<scheme>/1` | Sk, Pk, Msg, Sig | `pk(sk)`, `sign(sk, m, r)` | `verify(pk(sk), m, sign(sk, m, r)) = true`; optional `msg(sign(sk,m,r)) = m` | `Complete { subterm-convergent }` only with `strong = true` (§6.5) |
+| `kem/<scheme>/1` | Sk, Pk, Ct, Key | `pk(sk)`, `encaps(pk, r)` | `decaps(sk, encaps(pk(sk), r)) = key(r)`; implicit rejection `decaps(sk, c) = kdf_rej(sk, c)` | `Complete { subterm-convergent }` when the rejection rule is declared, else `BestEffort` |
+| `xor/1` | Bytes(n) | `xor` (AC, unit `0`, `x ⊕ x = 0`) | linear over GF(2) | `Complete { linear-f2 }` alone; `BestEffort` combined with `group` (§2.4) |
+| `weak/1` (20.d) | Guess | low-entropy atoms | offline guessing: any weak secret appearing in a verifiable term is derivable | `Complete { guessable }` |
+| `pairing/1` (20.c) | G1, G2, Gt | `e(P, Q)` bilinear | bilinear polynomial algebra, degree ≤ 2 per side | **later**: `BestEffort` at first (§2.5) |
+
+Hashes stay free functions: no preimages, no collisions, no length extension.
+That is an explicit model assumption, already implicit in `eval.rs:197`, and it
+is now stated in the report's bounds line (§6.1).
+
+### 2.3 How theories combine
+
+The signatures are **disjoint**: no symbol belongs to two theories, and sorts are
+distinct except `Bytes(n)`, the common carrier. Combination is by purification
+(the standard Baader–Schulz shape):
+
+1. **Purify.** Each node is assigned the theory of its head symbol. A subterm
+   whose head belongs to another theory is replaced by a fresh *alien constant*
+   of the right sort, and the substitution is remembered. A protocol's term set
+   becomes one pure problem per theory, sharing alien constants. This is already
+   how the current engine treats a hash inside a polynomial: `hs("c", R, m)` is
+   an atom in `Poly`.
+2. **Saturate.** Run every theory's `deduce` on its pure problem. A theory that
+   derives an alien constant publishes it, and the others rerun. Iterate to a
+   fixpoint, charged to the goal's `WorkBudget`. Today's `know.rs::close` loop is
+   this fixpoint with two theories hard-coded; it becomes the generic driver.
+3. **Answer.** `Yes` from any theory wins. `No` is reported only when the
+   fixpoint is reached, *every* participating theory answered `No`, and every
+   participating theory declared completeness for its fragment. Any `Unknown`,
+   any budget cut, any `BestEffort` participant, or a fixpoint that did not
+   converge, gives `Unknown`.
+
+Step 3 is sound for disjoint, subterm-convergent theories combined with the
+group theory under the alien-constant abstraction (no shared equational
+structure to transfer). It is **not** sound in general for a theory with its own
+AC operator, so XOR is the exception in §2.4.
+
+### 2.4 What the existing linear algebra needs
+
+`linalg::{Echelon, Space}` and `algebra::Poly` are generic over
+`crate::group::Field`, which carries `GROUP: GroupId`, an associated `Point`,
+`Into<Fq>` and `from_elem` (`group/field.rs:274`). GF(2) cannot implement it.
+Three changes, all mechanical and each its own PR:
+
+1. **Split `Coeff` out of `Field`.** `Coeff` holds exactly what elimination needs
+   — `Copy + Eq + Add + Sub + Mul + Neg + AddAssign + SubAssign + MulAssign +
+   From<u64> + Sum`, `ZERO`, `ONE`, `invert` — and `Field: Coeff` keeps every
+   existing bound working. `Echelon`, `Space`, `Poly`, `Mono` and the budget
+   charges move to `Coeff`. No behaviour change; the existing
+   `linalg_tests.rs` (1,434 lines) is the regression suite.
+2. **`F2` as a `Coeff`.** One byte-sized type, `invert(1) = 1`, `invert(0) = 0`
+   as `Fq::invert` already does. Rows stay `Vec<F2>` at first; a bitset row
+   representation is an optimisation for later, gated on a measurement.
+3. **A second space per run.** `Know` grows from one scalar space and one point
+   space to a map from `(TheoryId, Sort)` to a space. `MAX_KNOW_CELLS` and
+   `MAX_ATTACK_WORK` (`budget.rs`) are shared across all of them, so adding
+   theories cannot increase the total work bound.
+
+XOR needs no products, only the linear span of byte-string atoms, so it is one
+`Echelon<F2>` whose columns are atoms of sort `Bytes(n)`. Mixing XOR with the
+group theory (`x ⊕ H(k*G)` style constructions) is where purification stops being
+complete: an alien constant can be xored into several equations, and the
+combination result for AC theories plus a polynomial ring is not one we are
+prepared to claim. The XOR theory therefore declares `Complete { linear-f2 }`
+only when no group-sorted term flows into an XOR node in the goal's term set,
+and `BestEffort` otherwise. Owner decision 4.
+
+### 2.5 Pairings later
+
+The pairing theory needs `Poly` over three sorts with a bilinear product
+(`e(aP, bQ) = e(P, Q)^{ab}`), i.e. degree bookkeeping per source group, and
+`search.rs` already declines messages that "would need bilinear scaling"
+(`DerivOutcome::Stopped`). It ships as `BestEffort` (attacks only, never HOLDS)
+whenever it is introduced, and a completeness fragment is a separate design.
+WS20 20.c also waits on VM-side decision W1 for BN254.
+
+---
+
+## 3. Deduction and search with hashes in checks
+
+The goal is narrow and testable: **a protocol whose verify block contains a hash
+must be able to reach HOLDS**, with the same fail-closed discipline as today.
+Targets are WS8 priority 1, narrowed to what is still open on 193da210. Heldout
+has one open goal left, `q10_challenge_resp_auth.mb`'s agreement; the corpus has
+14 advisory mismatches, and 13 of them are "ground truth HOLDS, engine UNKNOWN"
+on protocols whose checks hash:
+
+```text
+dh_mac_hash.mb                   secrecy Alice.K_a / Bob.K_b / Alice.S_a / Bob.S_b
+kex_static_auth_fix_ok.mb        secrecy Alice.K_a / Bob.K_b / Alice.S_a / Bob.S_b
+key_confusion_unknown_key_share  secrecy Alice.K_a
+replay_fs_verifier_nonce_ok.mb   secrecy Prover.x, agreement Verifier/Prover {n, R, s}
+pedersen_opening.mb              agreement Bob/Alice {C, x, r}
+multiple_generators_distinct.mb  agreement Bob/Alice {X}
+```
+
+The fourteenth, `or_proof.mb`'s soundness goal, is WS8 priority 2 and is not a
+WS15 target. `multiple_generators_distinct.mb` is blocked by the
+single-basepoint refusal (`sim.rs:324 derived_terms_allowed`) rather than by a
+hash, so it is a bonus, not an acceptance criterion.
+
+### 3.1 Why `No` is sound for free hashes
+
+For a convergent subterm theory — free symbols included — deduction is *local*:
+if the attacker can derive `t` from knowledge `K`, it can do so using only
+subterms of `K ∪ {t}` (the standard locality result behind ProVerif's and
+Tamarin's deduction rules). Two consequences the design leans on:
+
+- The saturation of §2.3 needs no constructor applications beyond the subterms
+  already present, so the fixpoint is finite and `No` at the fixpoint is a proof,
+  not a timeout.
+- A hash atom whose argument list contains one underivable, non-public subterm
+  that occurs nowhere else is underivable. This is precisely the hand-proof in
+  `bind.rs`, now a theory rule rather than a syntactic special case.
+
+The group theory keeps its own completeness argument (affine/degree-2 span with
+the product closure, `know.rs:76 push_products` and `budget.rs`
+`MAX_PRODUCT_SINGLES`). Hash atoms occurring inside polynomials are independent
+indeterminates: that is the random-oracle abstraction, stated in the bounds line.
+
+### 3.2 What changes in the code
+
+- **`fragment.rs` becomes per-goal and per-theory.** `in_fragment(proto,
+  verifier)` is replaced by `fragment_of(goal_terms) -> Result<FragmentId,
+  Reason>`, computed from the goal's term set (its polynomials, its atoms, their
+  `deps` closure), not from a syntactic walk of the whole protocol. A hash in an
+  unrelated role stops mattering. The construct whitelist survives as the
+  group theory's own fragment test, applied to the group-sorted part only.
+- **`know.rs::close` becomes the generic fixpoint** of §2.3; today's hash rule
+  (`know.rs:399`), inversion rule (`:422`) and quotient rule (`:474`) become the
+  free, group and group theories' `deduce` steps respectively.
+- **Acceptance solving keeps its linearity guard.** `eval.rs:30 marker_deps`
+  records opaque atoms whose inputs involve a marker, and the solver refuses a
+  condition that mixes them (`algebra.rs:294 marker_linear_poly`). With hashes
+  admitted, an acceptance condition of the form `t == H(c, x)` where `c` is a
+  marker is *not* linear in the attacker's choice, and must stay refused:
+  inverting a hash is not an attacker capability. The fix for Fiat-Shamir is not
+  to relax this, it is the programmable-oracle mode of §4.6, which is explicitly
+  labelled as a different attacker model.
+- **`bind.rs` is kept and re-derived.** During migration a HOLDS from the general
+  rule that `bind.rs` does not also produce is a harness failure, and vice versa,
+  mirroring WS18 §6 item 10. `bind.rs` is deleted only after a release.
+
+### 3.3 Termination bounds
+
+Every bound gives `UNKNOWN`, never a verdict. New constants go in `budget.rs`
+next to the existing ones and are printed in the bounds line:
+
+| Bound | Default | What it limits |
+|---|---:|---|
+| `MAX_THEORY_ROUNDS` | 16 | purify/saturate fixpoint rounds in §2.3 |
+| `MAX_THEORY_NODES` | 200,000 | nodes in the store per goal |
+| `MAX_DESTRUCTOR_DEPTH` | 8 | nested destructor applications in one recipe |
+| `MAX_CONSTRUCTOR_DEPTH` | 2 | constructor applications *beyond* the subterm set (0 suffices for subterm theories; 2 is slack for `Unknown`-free reporting) |
+| `MAX_THEORY_EQUATIONS` | 64 | rewrite rules per theory, so a user-declared primitive cannot be unbounded |
+| `MAX_XOR_ROWS` | 2,048 | rows in the GF(2) echelon |
+
+All of them are charged against the same per-goal `WorkBudget`
+(`MAX_ATTACK_WORK / active goals`, `driver.rs:270`), so total work is unchanged.
+
+---
+
+## 4. Interleaving (15.a)
+
+### 4.1 Session model
+
+The loop at `sim.rs:499` is replaced by an explicit scheduler over **session
+instances**. One instance is `(role, session index)` with its own environment and
+a program counter over that role's ordered items (role block statements, sends,
+receives, verify). The run state is:
+
+```text
+Schedule := [Event]
+Event    := Step { inst, item }        // run one role-block statement or verify
+          | Send { inst, slot }        // put a value on the wire
+          | Deliver { slot, opt }      // attacker hands a value to the receiver
+          | Corrupt { role, inst? }    // §5
+```
+
+Sequential composition is the schedule that emits every event of session 0,
+then session 1, and so on; it must produce byte-identical `RunData` to today's,
+which is the migration test (§6.4). Interleaving relaxes two things, both of
+which are what the attacks need:
+
+- A send may be delivered at any later point, including into another session, so
+  `Opt::Replay(j)` generalises from `j < session` to any *already observed* slot.
+- A role instance may be suspended between items, so two instances of one role
+  can be open at once and the attacker can choose which one receives next.
+
+Long-term state stays shared and computed once; per-session state stays per
+instance. WS20 20.f (counters, ratchets, persistent state) adds a third tier,
+per-role state that survives a session, which the scheduler threads between
+instances in schedule order. That tier is listed as a milestone, not designed
+here.
+
+### 4.2 Scheduling and partial-order reduction
+
+The naive schedule count is the multinomial of per-session event counts: for the
+corpus's common shape (4 steps, 3 sends, 2 sessions) it is `C(8,4) = 70`
+schedules times the existing `4^3 · 5^3 = 8,000` delivery configurations, i.e.
+560,000 runs where today there are 8,000. Three reductions, applied in this
+order:
+
+1. **Independence (classical POR).** Two events commute when they touch disjoint
+   state: different instances, no shared wire slot, no shared long-term write.
+   Only one representative of each equivalence class ("Mazurkiewicz trace") is
+   explored, by a sleep-set/persistent-set walk. Local computation steps of one
+   instance are merged into the send or verify that consumes them, which alone
+   collapses the shape above from 70 schedules to the 6 interleavings of the
+   three *observable* events per session.
+2. **Delivery-driven scheduling.** Only an event the attacker can observe or
+   influence — a send, a delivery, a verify, a corrupt — is a choice point. A
+   role runs as far as it can until it needs a delivery. This is the standard
+   "attacker-driven" reduction and it is sound because honest roles are
+   deterministic given their deliveries and draws (the WS18 summaries make this
+   explicit: entries are pure functions).
+3. **Symmetry.** Sessions of one role with no distinguishing input are
+   interchangeable, so schedules that differ only by a permutation of equal-role
+   sessions are explored once. `declared.rs`'s collapse already relies on a
+   related symmetry.
+
+A conservative but important rule: POR is applied to *exploration*, not to the
+verdict. If the reduction's independence test is unsure about two events (a
+shared alien constant, an unmodelled state write), they are treated as
+dependent, which only costs time.
+
+### 4.3 Budgets
+
+Interleaving is **off by default**. `threat { ... }` grows one knob,
+`interleave` (owner decision 5), and a protocol with `sessions > 1` and no
+`interleave` is analysed exactly as today, with a note saying so. With
+`interleave`:
+
+| Bound | Default | Effect when hit |
+|---|---:|---|
+| `MAX_SCHEDULES` | 4,096 after POR | `UNKNOWN` for every undecided goal, with the count in the bounds line |
+| `MAX_OPEN_INSTANCES` | 4 | refuse to suspend a fifth instance; `UNKNOWN` |
+| `MAX_INTERLEAVED_SESSIONS` | 3 | above this, `UNKNOWN` rather than a partial exploration |
+| per-protocol wall clock | 20 s | soft cap; on expiry undecided goals are `UNKNOWN` |
+| `MAX_ATTACK_WORK` | unchanged | shared with everything else |
+
+The existing `AttackOptions::budget` (20,000 configurations, `mod.rs:168`) keeps
+its meaning and now bounds schedules × deliveries jointly. Exhaustiveness is
+reported as it is today (`driver.rs` `menu_bounds`, "(exhaustive)" vs "(random
+sample)"); a sampled schedule space can never give HOLDS.
+
+### 4.4 What interleaving buys
+
+Three classes move from "outside the model" to "in reach", each with an
+acceptance example:
+
+- **Cross-session relay while a session is open.** A challenge taken from a live
+  session and relayed into another, which today's backwards-replay ban forbids.
+  Corpus `interleaving_dual_confirmation.mb` is the standing case (it is also the
+  engine's most expensive file, 5.3 s).
+- **Two live sessions of one role combined in one response**, the shape WS13.8
+  guards.
+- **Reflection into an unfinished session**, where the sender has not aborted yet
+  — related to the delivery-order gap recorded in the header of
+  `corpus/reflection_symmetric.mb`.
+
+### 4.5 ROS-style attacks on MuSig/blind Schnorr: the honest answer
+
+A ROS attack (Benhamouda–Lepoint–Loss–Orrù–Raykova; Drijvers et al. for two-round
+MuSig) opens `ℓ` concurrent signing sessions, obtains `ℓ` commitments, and finds
+coefficients `a_1..a_ℓ` and a message such that `Σ a_i c_i = c*` where `c* =
+H(...)` is the challenge of a *forged* signature. Its two essential ingredients
+are (a) concurrency and (b) *solving for a hash output*: finding inputs whose
+hash satisfies an algebraic relation, by `O(2^{√})` Wagner-style search.
+
+Ingredient (b) is not a Dolev-Yao capability. With a free hash, no symbolic
+engine can find it — ProVerif and Tamarin cannot either. So:
+
+- **Interleaving alone will not find ROS.** Promising otherwise would be
+  dishonest, and reporting HOLDS after an interleaved search that cannot express
+  ROS would be a false HOLDS.
+- **The reachable version is the programmable-oracle model** (§4.6). Under it,
+  ROS becomes a *linear feasibility question* that the engine's existing
+  machinery can decide: the attacker chooses each challenge, so the acceptance
+  conditions of `ℓ` concurrent sessions plus the forgery form a linear system in
+  the markers, which `search.rs`'s `Echelon` solves. This is the same abstraction
+  the engine already uses for `AttackClaim::NoExtractor`
+  (`eval.rs:291 program_oracle`, `sim.rs:542`), where a programmed
+  `hash_scalar` becomes a fresh attacker-known scalar.
+- **Verdict class.** Such a finding is reported as an ATTACK with the claim
+  `RosLinear { verifier, sessions }` and the explicit bound "in the programmable
+  random-oracle model; not replayable on the VM", exactly as `NoExtractor` is
+  today. `--confirm-vm` reports `vm replay UNKNOWN` for it rather than failing
+  (WS18 §3 C1 already carves out `NoExtractor`).
+- **If milestone M15.6's acceptance test fails** — a two-session blind Schnorr
+  and a two-round MuSig example must come out ATTACK — the design's answer is to
+  report them out of reach: those shapes keep the WS13.8 UNKNOWN, with the reason
+  naming ROS, and the README says the engine does not decide them. That outcome
+  is acceptable; a HOLDS there is not.
+
+### 4.6 Programmable-oracle mode
+
+A second attacker model, selected per goal and always reported in the bounds
+line: `threat { rom programmable; }`. Under it, `hash_scalar` nodes reachable by
+the attacker become fresh attacker-known scalars, as `eval.rs:291` already does
+while rewinding. Rules:
+
+- It is only ever used to find attacks. A HOLDS is never reported from a
+  programmable-oracle run; the standard run decides HOLDS.
+- Its attacks are labelled and are not concretely replayable, so they never
+  enter `--confirm-vm`'s "not reproduced" exit 4 path.
+- The corpus/heldout expectation files gain a column for this class only if the
+  owner approves new examples (decision 7).
+
+### 4.7 When the WS13.8 guard lifts
+
+The guard refuses HOLDS for aggregated-nonce, blind/unblind and multi-session
+response shapes. It lifts **per shape**, each with a test, and only when all
+three hold for that shape:
+
+1. interleaved scheduling covers it (the schedule space includes the concurrent
+   witness), and the exploration was exhaustive, not sampled;
+2. the goal's terms lie in a fragment every participating theory declares
+   complete;
+3. the programmable-oracle run for the same goal found no attack, *and* for
+   shapes whose known attacks are ROS-class the report states that ROS-class
+   attacks are not decided — so the verdict is `UNKNOWN`, not `HOLDS`.
+
+In practice: blind Schnorr and two-round MuSig keep their UNKNOWN (condition 3
+fails by design). Three-round MuSig2-style shapes with binding commitments, and
+multi-session confirmation protocols, can reach HOLDS once interleaving is
+exhaustive for them. Every change to a heldout verdict remains a STOP for owner
+review, as WS13.8 requires.
+
+---
+
+## 5. Time-based corruption (15.b)
+
+### 5.1 Corrupt events in a trace
+
+`Corrupt { role, inst }` becomes a schedule event. When it fires, the attacker
+gains that role's long-term state and, if `inst` is given, that instance's
+session state at that point. Knowledge is then **time-indexed**: the existing
+`build_knowledge_until(run, spec, before, budget)` (`know.rs:618`) already slices
+knowledge at a global slot; the change is to make the slice the normal path
+rather than a special case, and to stop granting leaks and forward compromise
+from slot zero (`know.rs:641`). A corrupt event contributes only the values the
+role held *at that event*, which the scheduler knows exactly.
+
+Soundness note: granting knowledge earlier than it is due over-approximates the
+attacker and risks a **false ATTACK**, not a false HOLDS. Today that risk is
+contained because `search.rs:560` takes a timed leak out of fragment and because
+every ATTACK is confirmed concretely. Timed corruption must keep that: an attack
+whose claim depends on a corrupt event is replayed with the corruption applied at
+the same point, or it is `UNKNOWN`.
+
+### 5.2 Goals
+
+Two goal kinds, both expressible once corruption has a time:
+
+- **Forward secrecy**: `goal secrecy A.k forward after step s` — `A.k` stays
+  secret against an attacker that corrupts every role *after* `s`. Today's
+  `forward` flag (`GoalKind::Secrecy { forward }`) is the untimed version; the
+  timed one subsumes it, and the bare `forward` keeps meaning "corrupt at the end
+  of the run".
+- **Post-compromise security**: `goal secrecy A.k healing after step s` — `A.k`
+  (drawn after `s`) stays secret although the attacker corrupted `A` *before*
+  `s`, provided an honest exchange happened in between. The engine checks it as
+  secrecy under a knowledge view that includes the corruption and then requires
+  the goal's term to be underivable with the post-`s` draws treated as fresh.
+
+### 5.3 Syntax
+
+Minimal, and it extends forms the parser already has:
+
+```text
+threat {
+    sessions A = 2, B = 2;
+    network active;
+    corrupt B after step confirm;      // new: `after step <name>`, as `leak` has
+    leak A.k after step confirm;       // already parsed; now honoured
+    interleave;                        // §4.3
+    rom programmable;                  // §4.6
+}
+
+goal secrecy A.k forward after step confirm;
+goal secrecy A.k healing after step rekey;
+```
+
+`corrupt B` without `after` keeps today's meaning (corrupt from the start), and
+`driver.rs:250–261` keeps declining goals whose own role is corrupt from the
+start. A timed corrupt makes those goals meaningful again, which is the point.
+
+Analyzer work: unknown step names in `after step` become errors (the WS13.2
+pattern, PR #176), and `forward after` on a value with no post-`s` draw warns.
+
+---
+
+## 6. Probabilistic failure (15.c)
+
+Lattice KEMs and signatures fail with small probability (decryption failure,
+rejection sampling). The engine has no probability and will not grow one here.
+The rule is one line in the theory table and one in the driver:
+
+- A theory may mark an equation `probabilistic`. `kem.ml-kem-768/1`'s decapsulation
+  equation is marked; so is any scheme declared with a failure bound.
+- A goal whose derivation or whose acceptance condition **uses** a probabilistic
+  equation is reported `UNKNOWN` with the reason "the verdict would depend on a
+  decryption-failure event, which is not modelled". It is never HOLDS and never
+  ATTACK.
+- Attacks that do *not* traverse a probabilistic equation are unaffected.
+
+That keeps ML-KEM protocols analysable for everything except failure-boosting
+attacks, and says so.
+
+---
+
+## 7. Soundness
+
+### 7.1 New ways a false HOLDS could arise, and what closes each
+
+| # | New risk | What closes it |
+|---|---|---|
+| 1 | A theory answers `No` outside the fragment where `No` is sound | `Answer::No` carries a `FragmentId`; the driver's HOLDS gate requires each participating theory to declare completeness *for the fragment the goal's terms actually lie in*. Unit test per theory: a term outside the fragment yields `Unknown`. |
+| 2 | A missing equation (implicit KEM rejection, malleable signature, length extension) lets the implementation satisfy a relation the theory omits, so the attacker's `No` is wrong | Only reviewed primitives may declare completeness; everything else is `BestEffort`. WS18 §4.4's per-call dynamic check compares the declared normal form with the bytecode's bytes on every lifted call, which catches an implementation that breaks a declared equation. A scheme without strong unforgeability declares `BestEffort` (decision 6). |
+| 3 | Combination: purification loses an inference across theories (the XOR + group case) | §2.4's rule — XOR declares completeness only with no group-sorted input; otherwise `BestEffort`. A fixpoint that did not converge within `MAX_THEORY_ROUNDS` is `Unknown`. |
+| 4 | Interleaving explores fewer schedules than it claims (a POR bug drops the witness) | POR independence is conservative (unsure ⇒ dependent); a sampled or capped schedule space can never give HOLDS; and a differential test runs the unreduced schedule space on small protocols (≤ 2 sessions, ≤ 4 events each) and requires identical verdicts. |
+| 5 | A HOLDS from the sequential model is kept while the interleaved search was cut | Verdicts are per *(goal, model)*: when `interleave` is on, a sequential-only HOLDS is downgraded to `UNKNOWN` unless the interleaved space was exhaustive. |
+| 6 | Timed corruption grants too little knowledge (the mirror of §5.1) and so hides a derivation | The timed view must be a superset of the untimed view restricted to the prefix; a property test asserts `knowledge(before = ∞) ⊇ knowledge(before = t)` for every `t`, and that corruption at the end equals today's untimed corruption. |
+| 7 | Post-compromise goals treat post-`s` draws as fresh when the attacker influenced them | The healing check requires the draws to be honest (`random` in a non-corrupt instance) in the explored run; an attacker-influenced draw makes the goal `UNKNOWN`. |
+| 8 | A probabilistic equation silently supports a HOLDS | §6's rule, enforced where the recipe is assembled: any probabilistic step taints the whole answer to `Unknown`. |
+| 9 | New budgets quietly decide a goal | Every bound in §3.3 and §4.3 sets a note and forces `UNKNOWN`, following `driver.rs:900–1050`; the bounds line prints every one that was hit. `milkybar-record` writes them into certificates as `attack_work_total` does today. |
+| 10 | The rewritten `fragment.rs`/`bind.rs` rules match more loosely than the hand-proved ones | During migration, a HOLDS from the general rule that `bind.rs` does not also produce (or the reverse) is a harness failure; `bind.rs` is removed only one release after the general rule ships. |
+
+Fail-closed by default stays literal: a theory with no `complete_for`
+implementation returns `BestEffort`, a sort with no theory is `Unknown`, and an
+unrecognised primitive name is a `check` error rather than a silent free symbol.
+
+### 7.2 The verdict gate
+
+Same shape as WS18 §7, so one gate serves both:
+
+- **0 false HOLDS and 0 false ATTACK on `examples/heldout` and
+  `examples/corpus`**, enforced by `scripts/check-heldout.sh` and
+  `scripts/check-corpus.sh --soundness-only` in CI, which is already a required
+  job.
+- No goal is weaker than before. Measured on 193da210: `check-heldout.sh` reports
+  34 goals, 33 agree, 1 open UNKNOWN, 0 failures; `check-corpus.sh
+  --soundness-only` reports 0 false HOLDS, 0 false ATTACK and 14 advisory
+  mismatches. Neither open count may rise.
+- Every newly decided goal has a unit test naming the theory and the fragment
+  that decided it.
+- Any change to a heldout verdict is a STOP for owner review (WS13.8's rule,
+  kept).
+- `--confirm-vm` still replays every ATTACK, except the explicitly labelled
+  programmable-oracle and `NoExtractor` classes.
+
+### 7.3 Differential tests against ProVerif and Tamarin
+
+CI already has `.github/workflows/crosscheck.yml`: an advisory, non-required
+ProVerif 2.05 job pinned by sha256, running `scripts/crosscheck.sh` on
+`examples/crosscheck` and failing loudly on a non-gap Milkybar-HOLDS vs
+ProVerif-ATTACK contradiction. WS15 extends it rather than adding anything new:
+
+- **ProVerif, extended.** The new theories map almost directly onto ProVerif's
+  `fun`/`reduc` declarations: hash as a free `fun`, `senc`/`adec`/`sign`/`verify`
+  as its standard destructors, KEM as a pair of equations, XOR left out (ProVerif
+  handles it poorly). The translator gains one case per theory, and a protocol
+  using a theory the translator cannot express is skipped with a recorded reason,
+  not silently dropped.
+- **Tamarin, new and advisory.** Tamarin is the better oracle for the WS15
+  features ProVerif cannot express: interleaving is native to its multiset
+  rewriting, `Reveal`/`Corrupt` facts give time-indexed corruption, and XOR has
+  built-in support. Proposal: a second advisory workflow,
+  `.github/workflows/crosscheck-tamarin.yml`, pinned by version and hash exactly
+  as the ProVerif job is, covering the interleaving and forward-secrecy corpus
+  only, and non-required (it needs Maude and can be slow). Milestone M15.10;
+  owner decision 8 covers whether to add a second external tool at all.
+- **Contradiction policy.** Unchanged: a Milkybar HOLDS against an external
+  ATTACK is a P0; the reverse is a gap note.
+
+---
+
+## 8. Performance
+
+### 8.1 Today's cost, measured
+
+`origin/main` 193da210, release build, Apple M5 Pro, one fixed seed, per-file
+wall clock of `milkybar attack <file> --seed 0x11..11` (which includes process
+start, parse and `check`, about 30 ms of the floor):
+
+| Set | Files | Total | Median | p90 | Max |
+|---|---:|---:|---:|---:|---:|
+| `examples/corpus` | 57 | 51.7 s | 36 ms | 0.55 s | 23.7 s (`reflection_symmetric.mb`) |
+| `examples/heldout` | 30 | 1.9 s | 24 ms | 0.10 s | 0.74 s (`q10_challenge_resp_auth.mb`) |
+| `examples/goals` | 9 | 20.4 s | 36 ms | 20.1 s | 20.1 s (`schnorr.mb`) |
+| **all three** | **96** | **74.0 s** | **36 ms** | **0.54 s** | **23.7 s** |
+
+79 of 96 files finish under 100 ms; four files are 91% of the total. This agrees
+with WS18 §1.3, which counted 59,782 symbolic runs for all of `examples/` in 53 s
+on one thread, with the same four files dominating.
+
+Session scaling, measured on `reflection_symmetric.mb` with only the `sessions`
+count edited (copies in a scratch directory, nothing in the repo):
+
+| Sessions | Wall | Verdicts |
+|---:|---:|---|
+| 1 | 0.44 s | 3 HOLDS, 2 ATTACK |
+| 2 | 32.6 s | 3 HOLDS, 1 ATTACK |
+| 3 | 59.7 s | 2 ATTACK, 6 UNKNOWN (budget exhausted) |
+
+So the configuration budget already binds at three sessions, and the cost per
+added session is roughly two orders of magnitude. Interleaving multiplies the
+schedule space on top of that: 70 raw schedules for this shape, and 6 after the
+POR of §4.2 — hence the hard caps rather than an open-ended search.
+
+Reproduce with:
+
+```sh
+cargo build --release --locked
+for f in examples/corpus/*.mb examples/heldout/*.mb examples/goals/*.mb; do
+    s=$(python3 -c 'import time;print(time.time())')
+    target/release/milkybar attack "$f" --seed "0x$(printf '11%.0s' $(seq 32))" >/dev/null 2>&1
+    python3 -c "import time;print('$f', round((time.time()-$s)*1000))"
+done
+```
+
+### 8.2 Budgets this design accepts
+
+- **Theories, no interleaving: ≤ 1.2× today's total** on corpus + heldout +
+  goals (74.0 s → at most 89 s). The new work is one generic fixpoint in place of
+  three hard-coded rules plus extra echelons that are empty for group-only
+  protocols.
+- **Per-file ceiling of 30 s** at the default threat settings, which today's worst
+  file (23.7 s) already approaches; a file crossing it reports `UNKNOWN` for
+  undecided goals rather than running longer. This caps the worst case that CI
+  can see.
+- **`interleave` on: ≤ 20 s per protocol**, soft cap, `UNKNOWN` on expiry; and no
+  more than 4,096 schedules after POR. CI exercises interleaving on a small
+  dedicated set, not on the whole corpus, so the required jobs stay inside their
+  current runtime.
+- **A performance regression is a blocker for the milestone that caused it.**
+  `scripts/check-corpus.sh` gains an optional `--time` mode printing the per-file
+  table above, so a regression is visible in the job summary.
+
+---
+
+## 9. Milestones, mapped onto WS18 M6–M12
+
+Each is one small PR (a few are a short series), with tests, from `main`. The
+mapping column names the WS18 milestone each one must land with or after, so the
+AST engine and the VM engine stay in step.
+
+| # | Milestone | WS18 | Notes |
+|---|---|---|---|
+| M15.0 | **This design.** | M0 | No code. |
+| M15.1 | **`Coeff` split** (§2.4 item 1): `Coeff` extracted from `Field`; `Poly`, `Mono`, `Echelon`, `Space` generic over it. | — | Pure refactor, no verdict change; `linalg_tests.rs` is the gate. |
+| M15.2 | **`Theory` trait and the group theory** (§2.1): the trait, `Answer`, `Completeness`, and today's rules wrapped as `group.<curve>/1`, still the only implementation. | **M9** | WS18 decision 11 puts the trait and `Sym::App` at M9; this is that PR on the AST side. |
+| M15.3 | **Free-hash theory** (§3): `hash.free/1`, the generic saturation fixpoint, per-goal fragments replacing `in_fragment`, `bind.rs` kept and cross-checked. | M9 | Acceptance: the 12 hash-blocked corpus advisories of §3 and heldout `q10` decided; 0 false HOLDS. This is audit finding H2. |
+| M15.4 | **Scheduler** (§4.1): explicit event schedule, sequential composition only. | M9 | Acceptance: byte-identical `RunData` and verdicts on all 96 files. |
+| M15.5 | **Interleaving + POR** (§4.2–4.4) behind `threat { interleave; }`, off by default. | M9–M10 | Acceptance: the cross-session relay example; unreduced-vs-POR differential on small protocols. |
+| M15.6 | **Programmable-oracle mode and the ROS class** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Either an ATTACK with the ROS claim, or a recorded "out of reach" and the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |
+| M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. |
+| M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |
+| M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. |
+| M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. |
+| M15.11 | **Differential and gate** (§7.2): `scripts/check-engines.sh` rows for theories and schedules; `--time` mode; the gate run. | **M11–M12** | Shares WS18's harness; one gate, not two. |
+| M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. |
+| later | Pairings (20.c), weak secrets (20.d), hash-to-curve (20.e), persistent state (20.f), n-party loops (20.g). | after M12 | Each is its own design; 20.c also waits on W1. |
+
+Nothing before M15.11 changes a default, so the AST engine remains the reference
+while WS18 builds the VM engine, and the two meet at the same gate.
+
+---
+
+## 10. Owner decisions
+
+Each has a recommendation; agents assume the recommendation unless told
+otherwise.
+
+1. **Where this design lives.** Recommended: this file,
+   `crates/milkybar-core/src/attack/README.md`, linked from the crate README.
+   `attack/` is 16,188 lines across 28 files and the crate README is a
+   user-facing language note; mixing them would bury both. Alternative: append a
+   section to `crates/milkybar-core/README.md`.
+2. **One `Theory` trait shared by both engines, defined in `milkybar-core`.**
+   Recommended: yes, landing at WS18 M9 as decision 11 of #175 says, with the
+   group theory as its only implementation at first. Alternative: define it in
+   `milkybar-symvm` and leave the AST engine as is — rejected, because then the
+   theories would have to be written twice and the differential harness could not
+   compare them.
+3. **`Answer::No` requires a declared completeness fragment.** Recommended: yes;
+   a theory with no reviewed fragment can only find attacks. This is the single
+   rule that keeps "0 false HOLDS" true as theories multiply. Cost: several
+   protocols stay `UNKNOWN` until a fragment is proved and reviewed.
+4. **XOR combined with group algebra.** Recommended: ship XOR as complete only
+   when no group-sorted term reaches an XOR node, `BestEffort` otherwise. The
+   combination result we would need for the mixed case is not one we are prepared
+   to claim. Alternative: refuse mixed protocols outright (`UNSUPPORTED`), which
+   is simpler to explain but loses attack-finding.
+5. **Interleaving off by default, behind `threat { interleave; }`.**
+   Recommended: off, for one release. Today's verdicts and the per-file budget
+   stay as they are, and the interleaved model is opt-in while its POR is earning
+   trust; `check` warns when a protocol's shape (WS13.8's shapes) would need it.
+   Alternative: on by default once M15.5 lands, at an expected 10–50× cost on
+   multi-session files.
+6. **Signature strength.** Recommended: a signature theory declares completeness
+   only for schemes marked strongly unforgeable with non-malleable encodings
+   (Ed25519 with canonical-`s` checks, for example); everything else is
+   `BestEffort`. Alternative: assume strong unforgeability everywhere, which
+   would hide malleability attacks.
+7. **New examples for the concurrent shapes.** M15.6 needs a blind Schnorr and a
+   two-round MuSig example with hand-derived ground truth. Recommended: add them
+   under a new `examples/concurrent/` with its own expectation file and check
+   script, leaving `examples/corpus` and `examples/heldout` untouched (plan rule
+   6). Alternative: add corpus rows, which needs explicit owner approval.
+8. **A second external oracle (Tamarin).** Recommended: yes, advisory and
+   non-required, pinned by version and hash like the ProVerif job, covering the
+   interleaving and forward-secrecy sets only — those are exactly what ProVerif
+   cannot express. Cost: one more CI workflow and a second translator.
+   Alternative: extend ProVerif coverage only, and accept no external check on
+   interleaving.
+9. **The ROS class as its own verdict label.** Recommended: yes — `ATTACK` with
+   the claim `RosLinear`, the bound "programmable random-oracle model", and no VM
+   replay, mirroring `NoExtractor`. Alternative: report it as `UNKNOWN` with a
+   note, which hides a real and publishable attack class.
+10. **Probabilistic equations.** Recommended: any verdict whose reasoning
+    traverses one is `UNKNOWN` (§6). Alternative: a `--assume-no-failure` flag;
+    not recommended, since it is a false-HOLDS switch.
+11. **Performance budgets** (§8.2): ≤ 1.2× today's total without interleaving, a
+    30 s per-protocol ceiling, 20 s and 4,096 schedules with `interleave`.
+    Recommended as stated, measured by `check-corpus.sh --time` in CI alongside
+    WS18 decision 8's 1.5× gate.
