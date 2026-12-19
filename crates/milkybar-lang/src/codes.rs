@@ -40,7 +40,8 @@ pub const FIELD_LITERAL: &str = "L0425";
 /// non-residue below 2^16.
 pub const FIELD_DECL: &str = "L0426";
 /// A secret divisor of a field `/`, or a secret argument of `inv`: the zero test is a branch.
-pub const SECRET_FIELD_ZERO: &str = "L0427";/// An import that does not resolve: no such file, or a relative import where only `std/` does.
+pub const SECRET_FIELD_ZERO: &str = "L0427";
+/// An import that does not resolve: no such file, or a relative import where only `std/` does.
 pub const IMPORT_NOT_FOUND: &str = "L0440";
 /// An import cycle; a note gives the chain.
 pub const IMPORT_CYCLE: &str = "L0441";

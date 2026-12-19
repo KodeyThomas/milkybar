@@ -608,7 +608,7 @@ impl<'a> Checker<'a> {
         if let Some(f) = FieldFn::FREE.into_iter().find(|f| f.name() == name) {
             return Some(Resolved::Free(f));
         }
-        let (ty, member) = name.split_once("::")?;
+        let (ty, member) = name.rsplit_once("::")?;
         let &id = self.field_ids.get(ty)?;
         let f = FieldFn::ASSOCIATED
             .into_iter()

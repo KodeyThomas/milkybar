@@ -121,6 +121,7 @@ fn normalise(path: &str) -> Option<String> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Struct,
+    Field,
     Const,
     Fn,
 }
@@ -199,6 +200,8 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             .structs
             .iter()
             .map(|s| (&s.name, Kind::Struct, s.public))
+            // Fields have no `pub` yet.
+            .chain(ast.fields.iter().map(|f| (&f.name, Kind::Field, false)))
             .chain(ast.consts.iter().map(|c| (&c.name, Kind::Const, c.public)))
             .chain(ast.funcs.iter().map(|f| (&f.name, Kind::Fn, f.public)));
         for (name, kind, public) in defs {
@@ -208,6 +211,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             .structs
             .iter()
             .map(|s| s.span.start)
+            .chain(ast.fields.iter().map(|f| f.span.start))
             .chain(ast.consts.iter().map(|c| c.span.start))
             .chain(ast.funcs.iter().map(|f| f.span.start))
             .chain(ast.tests.iter().map(|t| t.span.start))
@@ -275,6 +279,7 @@ fn parse(text: &str, base: usize) -> Result<Program, Vec<Diagnostic>> {
 /// root's tests are kept.
 fn flatten(modules: &[Module]) -> Result<Program, Vec<Diagnostic>> {
     let mut out = Program {
+        fields: Vec::new(),
         imports: Vec::new(),
         structs: Vec::new(),
         consts: Vec::new(),
@@ -294,6 +299,12 @@ fn flatten(modules: &[Module]) -> Result<Program, Vec<Diagnostic>> {
         let ast = &modules[m].ast;
         if m != root {
             r.private_in_public();
+        }
+        for f in &ast.fields {
+            let mut f = f.clone();
+            f.name = r.ir_name(m, &f.name);
+            r.expr(&mut f.modulus);
+            out.fields.push(f);
         }
         for s in &ast.structs {
             let mut s = s.clone();
@@ -361,6 +372,10 @@ impl Resolver<'_> {
         let Some((alias, item)) = name.split_once("::") else {
             return self.ir_name(self.m, name);
         };
+        // `F::member` calls a built-in of this module's field type `F`.
+        if let Some((Kind::Field, _)) = module.items.get(alias) {
+            return format!("{}::{item}", self.ir_name(self.m, alias));
+        }
         let error = |msg: String| Diagnostic::error(msg, span).with_code(codes::UNRESOLVED_PATH);
         let Some(&t) = module.aliases.get(alias) else {
             self.errors.push(error(format!(
@@ -430,7 +445,7 @@ impl Resolver<'_> {
     fn ty(&mut self, ty: &mut Type, span: Span) {
         match ty {
             Type::Named(name) => *name = self.resolve(name, span),
-            Type::Array(t, _) | Type::Qualified(_, t) => self.ty(t, span),
+            Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) => self.ty(t, span),
             Type::U(_) | Type::Bool | Type::Bytes | Type::Unit => {}
         }
     }
