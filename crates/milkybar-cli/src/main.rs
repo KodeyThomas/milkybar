@@ -55,8 +55,9 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "lang",
-        "milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]
+        "milkybar lang <check|run|ir> <file.mb> [--secrecy] [--fuel N] [--mem N] [--depth N]
   Type-check an implementation-language file, run its `test` blocks or print its IR.
+  --secrecy (check only) reports every sink a secret reaches, as warnings.
   The limits apply to `run`.",
     ),
     (
@@ -482,8 +483,13 @@ fn lang_main(args: &[String]) {
     let Some(path) = args.get(3) else { usage() };
     let source = read_source(path);
     let mut options = milkybar_lang::InterpOptions::default();
+    let mut secrecy = false;
     let mut rest = args[4..].iter();
     while let Some(flag) = rest.next() {
+        if flag == "--secrecy" && action == "check" {
+            secrecy = true;
+            continue;
+        }
         if !matches!(flag.as_str(), "--fuel" | "--mem" | "--depth") {
             eprintln!("error: unknown `lang` option '{flag}' (expected --fuel, --mem, or --depth)");
             process::exit(2);
@@ -505,14 +511,27 @@ fn lang_main(args: &[String]) {
             _ => options.call_depth = value.min(u32::MAX as u64) as u32,
         }
     }
-    lang_cmd(action, path, &source, &options);
+    lang_cmd(action, path, &source, &options, secrecy);
 }
 
-fn lang_cmd(action: &str, path: &str, source: &str, options: &milkybar_lang::InterpOptions) {
+fn lang_cmd(
+    action: &str,
+    path: &str,
+    source: &str,
+    options: &milkybar_lang::InterpOptions,
+    secrecy: bool,
+) {
     let program = lower::compile_source(path, source);
 
     match action {
         "check" => {
+            if secrecy {
+                let warnings = milkybar_lang::secrecy::check(&program);
+                for w in &warnings {
+                    eprintln!("{}", w.render(path, source));
+                }
+                eprintln!("secrecy: {} warning(s) (report-only)", warnings.len());
+            }
             println!(
                 "ok: typed IR built ({} function(s), {} test(s))",
                 program.funcs.len(),

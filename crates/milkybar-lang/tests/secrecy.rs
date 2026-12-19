@@ -1,0 +1,230 @@
+//! The secrecy checker (WS14 M2): one fixture per sink of the design's §3, and the inference,
+//! annotation and reporting rules around them.
+
+use milkybar_lang::{Severity, compile, secrecy};
+
+/// `(code, message)` of every secrecy warning for `src`.
+fn warnings(src: &str) -> Vec<(&'static str, String)> {
+    let program = compile(src).unwrap_or_else(|d| panic!("{src}: {d:?}"));
+    secrecy::check(&program)
+        .into_iter()
+        .inspect(|d| assert_eq!(d.severity, Severity::Warning))
+        .map(|d| (d.code.expect("code"), d.message))
+        .collect()
+}
+
+fn one(src: &str) -> (&'static str, String) {
+    let w = warnings(src);
+    assert_eq!(w.len(), 1, "{src}: {w:?}");
+    w.into_iter().next().unwrap()
+}
+
+const PRIMS: &str = "
+fn prim_fmul(m: u256, a: u256, b: u256) -> u256 { return a; }
+fn prim_sw_smul_vt(c: u256, k: u256, p: u256) -> u256 { return p; }
+fn prim_sha256_block(h: u256, w: u256) -> u256 { return h ^ w; }
+";
+
+#[test]
+fn every_sink_is_reported_with_its_code() {
+    let cases: &[(&str, &str, &str)] = &[
+        ("if k == 1u256 { return 1u256; }", "L0401", "`if` condition"),
+        ("for i in 0u64..(k as u64) { }", "L0401", "loop bound"),
+        (
+            "if k == 1u256 && p == 1u256 { return 1u256; }",
+            "L0401",
+            "`if` condition",
+        ),
+        (
+            "let b = k == 1u256 || p == 1u256;",
+            "L0401",
+            "left operand of `&&`/`||`",
+        ),
+        ("assert(k != 0u256);", "L0408", "`assert` condition"),
+        (
+            "let a = [0u8; 4]; let x = a[k as u64];",
+            "L0403",
+            "array or `bytes` index",
+        ),
+        (
+            "let mut a = [0u8; 4]; a[k as u64] = 1u8;",
+            "L0403",
+            "array or `bytes` index",
+        ),
+        ("let s = bs[0u64..(k as u64)];", "L0403", "slice bound"),
+        ("let x = k / p;", "L0404", "dividend of `/` or `%`"),
+        ("let x = p % k;", "L0404", "divisor of `/` or `%`"),
+        ("let x = p << k;", "L0405", "shift amount"),
+        ("let x = k < p;", "L0405", "operand of `<`"),
+        ("let x = sb == bs;", "L0406", "`==` on `bytes`"),
+        (
+            "let x = prim_fmul(k, p, p);",
+            "L0407",
+            "modulus or descriptor",
+        ),
+        (
+            "let x = prim_sw_smul_vt(p, k, p);",
+            "L0407",
+            "variable-time precompile",
+        ),
+        ("let x: public u256 = k + p;", "L0409", "`public` value"),
+    ];
+    for (body, code, message) in cases {
+        let src = format!(
+            "{PRIMS}fn f(k: secret u256, p: u256, sb: secret bytes, bs: bytes) -> u256 {{ {body} return 0u256; }}"
+        );
+        let (c, m) = one(&src);
+        assert_eq!((c, m.contains(message)), (*code, true), "{body}: {m}");
+    }
+}
+
+#[test]
+fn constant_time_operations_are_allowed() {
+    let src = format!(
+        "{PRIMS}fn f(k: secret u256, p: u256, sb: secret bytes) -> u256 {{
+            let e = k == p;
+            let m = [e, k != p];
+            let n = len(sb);
+            let h = prim_sha256_block(k, p);
+            let x = prim_fmul(p, k, k);
+            let s = k >> 3u256;
+            if n == 0u64 {{ return x ^ h ^ s; }}
+            return (k * p + k - p) ^ ~k ^ (k & p) | x;
+        }}"
+    );
+    assert_eq!(warnings(&src), []);
+}
+
+#[test]
+fn unannotated_programs_have_no_secrets() {
+    let src = "fn f(k: u256) -> u256 { if k == 1u256 { return k / 3u256; } return k; }";
+    assert_eq!(warnings(src), []);
+}
+
+#[test]
+fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
+    let src = "fn leaf(b: u256) -> u256 { if b == 0u256 { return 1u256; } return b; }
+        fn mid(a: u256, b: u256) -> u256 { return leaf(b) + a; }
+        fn top(k: secret u256) -> u256 { return mid(k, 1u256) + mid(1u256, k); }";
+    let program = compile(src).unwrap();
+    let diags = secrecy::check(&program);
+    // One report for the one sink, although two calls reach it.
+    assert_eq!(diags.len(), 1, "{diags:?}");
+    let d = &diags[0];
+    assert_eq!(d.code, Some("L0402"));
+    assert!(
+        d.message.contains("the `if` condition in `leaf`"),
+        "{}",
+        d.message
+    );
+    assert_eq!(
+        d.notes[0].0,
+        "mid(b) -> leaf(b) -> the `if` condition in `leaf`"
+    );
+    let rendered = d.render("f.mb", src);
+    assert!(rendered.contains("warning[L0402]"), "{rendered}");
+    assert!(rendered.contains("(f.mb:1:31)"), "{rendered}");
+}
+
+#[test]
+fn polymorphic_callees_follow_their_arguments() {
+    let src = "fn sel(a: u256, b: u256) -> u256 { return a ^ b; }
+        fn f(k: secret u256, p: u256) -> u256 {
+            let public_only = sel(p, 1u256);
+            if public_only == 0u256 { return 0u256; }
+            let s = sel(k, p);
+            if s == 0u256 { return 1u256; }
+            return 2u256;
+        }";
+    let (code, message) = one(src);
+    assert_eq!(code, "L0401");
+    assert!(message.contains("`if` condition"));
+}
+
+#[test]
+fn declassify_ends_the_taint_and_warns_when_redundant() {
+    let src = "fn f(k: secret u256, p: u256) -> public u256 {
+        if declassify(k == 0u256, \"the zero key is rejected\") { return 0u256; }
+        let q = declassify(p + 7u256, \"a constant is already public\") ^ declassify(7u256, \"already public\");
+        return declassify(k ^ q, \"test\");
+    }";
+    let (code, message) = one(src);
+    assert_eq!(code, "L0412");
+    assert!(message.contains("already public"));
+}
+
+#[test]
+fn qualified_results_fields_and_parameters() {
+    let structs = "struct Out { state: secret u256, outbox: public u256 }";
+    let cases: &[(&str, Option<&str>)] = &[
+        // A `public` result must not return a secret.
+        (
+            "fn f(k: secret u256) -> public u256 { return k; }",
+            Some("L0409"),
+        ),
+        // A `secret` result is secret at the caller, whatever went in.
+        (
+            "fn s() -> secret u256 { return 1u256; } fn f() -> u256 { if s() == 1u256 { return 1u256; } return 0u256; }",
+            Some("L0401"),
+        ),
+        // A `secret` field is secret when read; the public field next to it is not.
+        (
+            "fn f(o: Out) -> u256 { if o.outbox == 0u256 { return 1u256; } if o.state == 0u256 { return 2u256; } return 0u256; }",
+            Some("L0401"),
+        ),
+        // Writing a secret to a `public` field, by literal or by assignment.
+        (
+            "fn f(k: secret u256) -> Out { return Out { state: k, outbox: k }; }",
+            Some("L0409"),
+        ),
+        (
+            "fn f(k: secret u256, o: Out) -> Out { let mut p = o; p.outbox = k; return p; }",
+            Some("L0409"),
+        ),
+        (
+            "fn f(k: secret u256, o: Out) -> Out { let mut p = o; p.state = k; return p; }",
+            None,
+        ),
+        // A `public` parameter is a sink for its callers.
+        (
+            "fn g(x: public u256) -> u256 { return x; } fn f(k: secret u256) -> u256 { return g(k); }",
+            Some("L0402"),
+        ),
+        // Struct fields are tracked separately.
+        (
+            "struct P { a: u256, b: u256 } fn f(k: secret u256) -> u256 { let p = P { a: k, b: 1u256 }; if p.b == 1u256 { return p.a; } return 0u256; }",
+            None,
+        ),
+    ];
+    for (src, code) in cases {
+        let src = format!("{structs}\n{src}");
+        let codes: Vec<_> = warnings(&src).into_iter().map(|w| w.0).collect();
+        assert_eq!(codes, code.iter().copied().collect::<Vec<_>>(), "{src}");
+    }
+}
+
+#[test]
+fn one_report_per_statement() {
+    // A branch, a short circuit and two ordering comparisons on one line: one report.
+    let src = "fn f(a: secret u256, b: secret u256) -> u256 {
+        if a >= 7u256 || b >= 7u256 { return 1u256; }
+        return 0u256;
+    }";
+    let (code, message) = one(src);
+    assert_eq!(code, "L0401");
+    assert!(message.contains("`if` condition"));
+}
+
+#[test]
+fn library_without_annotations_reports_only_the_precompile_references() {
+    let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
+    let source = std::fs::read_to_string(format!("{root}/prims.mb")).unwrap();
+    let names: Vec<String> = warnings(&source).into_iter().map(|w| w.1).collect();
+    assert_eq!(
+        names,
+        [
+            "a secret argument reaches the `if` condition in `pc_sw_mul`",
+            "a secret argument reaches the `if` condition in `pc_te_mul`",
+        ]
+    );
+}
