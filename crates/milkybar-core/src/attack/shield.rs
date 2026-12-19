@@ -143,7 +143,7 @@ pub(super) fn certify<R: RngCore + CryptoRng, F: Field>(
 ) -> Result<&'static str, String> {
     let (mut sessions, mut active) = (1, true);
     if let Some(t) = &proto.threat {
-        if !t.corrupt.is_empty() || !t.leaks.is_empty() {
+        if t.corrupts() || !t.leaks.is_empty() {
             return Err("S0: a corrupt role or a leak".into());
         }
         sessions = t
@@ -216,6 +216,7 @@ pub(super) fn certify<R: RngCore + CryptoRng, F: Field>(
         corrupt: &none,
         leaks: &[],
         forward: false,
+        timed: &[],
     };
     let know = build_knowledge_with_budget(&run, &spec, budget);
     if know.is_truncated() {

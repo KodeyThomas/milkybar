@@ -539,9 +539,17 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
             let corrupt = spec.corrupt.contains(role);
             let leaked = spec.leaks.iter().any(|(r, v)| r == role && v == n);
             let public = probe.role_publics.get(role).is_some_and(|s| s.contains(n));
-            if !(public || corrupt || leaked || spec.forward) {
-                continue;
-            }
+            let timed = spec
+                .timed
+                .iter()
+                .filter(|g| g.longterm(role, n))
+                .map(|g| g.at)
+                .min();
+            let avail = match timed {
+                _ if public || corrupt || leaked || spec.forward => 0,
+                Some(at) => at,
+                None => continue,
+            };
             let (poly, is_point) = match &d.sym {
                 Sym::Scalar(p) => (p.clone(), false),
                 Sym::Point(p) => match strip_gen0(p, probe_gen0) {
@@ -558,7 +566,7 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
                 name: format!("{role}.{n}"),
                 is_point,
                 poly,
-                avail: 0,
+                avail,
                 blocked: Vec::new(),
             });
         }
@@ -579,28 +587,27 @@ pub(super) fn derive_for_session<R: RngCore + CryptoRng, F: Field>(
             set_non_budget(&mut restricted, &why);
         }
     }
-    if proto
-        .threat
-        .as_ref()
-        .is_some_and(|t| t.leaks.iter().any(|l| l.after_step.is_some()))
-    {
-        set_non_budget(
-            &mut restricted,
-            "a leak happens after a named step, which the search does not model in time",
-        );
-    }
     for (role, env) in &probe.longterm {
-        if spec.corrupt.contains(role) {
-            let extra = probe.envs.iter().any(|se| {
+        let timed = |s: usize, n: &str| spec.timed.iter().any(|g| g.session(s, role, n));
+        if spec.corrupt.contains(role) || spec.timed.iter().any(|g| g.role == *role) {
+            let extra = probe.envs.iter().enumerate().any(|(s, se)| {
                 se.get(role).is_some_and(|senv| {
-                    senv.iter()
-                        .any(|(n, d)| env.get(n).map(|e| &e.sym) != Some(&d.sym))
+                    senv.iter().any(|(n, d)| {
+                        (spec.corrupt.contains(role) || timed(s, n))
+                            && env.get(n).map(|e| &e.sym) != Some(&d.sym)
+                    })
                 })
             });
             if extra {
-                let why = format!(
-                    "the corrupted role `{role}` holds a session-local value, which the search does not model"
-                );
+                let why = if spec.corrupt.contains(role) {
+                    format!(
+                        "the corrupted role `{role}` holds a session-local value, which the search does not model"
+                    )
+                } else {
+                    format!(
+                        "a timed compromise of `{role}` reveals a session-local value, which the search does not model"
+                    )
+                };
                 set_non_budget(&mut restricted, &why);
             }
         }

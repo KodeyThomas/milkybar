@@ -34,7 +34,7 @@ protocol Schnorr {
 - **Group.** `group G = <group> encoding <id> hash <id>;` names the generator and the profile; `group G = Ristretto255;` is a permanent alias of the line above.
 - **Values and labels.** `Scalar` and `Point` values with `+ - *`, plus `random`, `hash`, `hash_scalar` and `inv`. `secret`, `nonce`, `public`, `knows` and `reveal A -> B: v` label values.
 - **Helpers.** `fn` helpers are pure, hygienic macros.
-- **Goals.** `secrecy [forward]`, `agreement`, `soundness`, `zero_knowledge` and `never { ... }`.
+- **Goals.** `secrecy [forward]`, `agreement`, `soundness`, `zero_knowledge` and `never { ... }`; `secrecy R.v forward after step s` and `secrecy R.v healing after step s` place the compromise in time, as `corrupt R after step s;` does in `threat` (`examples/timed/`).
 
 ## Verdicts
 
