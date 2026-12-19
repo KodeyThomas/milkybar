@@ -320,6 +320,15 @@ pub struct AssertSite {
     pub kind: AssertKind,
 }
 
+/// Lines `first..=last` (1-based) of [`Generated::source`] implement the protocol code at `span`:
+/// a binding, an `assert`, a message's send or receive, or an `inv` call site.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceRange {
+    pub first: usize,
+    pub last: usize,
+    pub span: Span,
+}
+
 /// A role in the host's call order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Call {
@@ -339,6 +348,8 @@ pub struct Generated {
     pub asserts: Vec<AssertSite>,
     /// The generated code alone; [`Generated::program`] prepends the library prelude.
     pub source: String,
+    /// The protocol span of each generated line range, in line order without overlaps.
+    pub source_map: Vec<SourceRange>,
     /// Words of `bytes` capacity the lowering needs: the longest hash input, which the program
     /// builds by concatenating computed values (see the `milkybar-lower` README).
     pub bytes_capacity: u64,
@@ -355,5 +366,15 @@ impl Generated {
     pub fn assert_at(&self, program_line: usize) -> Option<&AssertSite> {
         let line = program_line.checked_sub(self.backend.prelude().lines().count())?;
         self.asserts.iter().find(|a| a.line == line)
+    }
+
+    /// The protocol span that `line` of [`Generated::program`] implements, if any.
+    pub fn span_at(&self, program_line: usize) -> Option<Span> {
+        let line = program_line.checked_sub(self.backend.prelude().lines().count())?;
+        let at = self.source_map.partition_point(|r| r.last < line);
+        self.source_map
+            .get(at)
+            .filter(|r| r.first <= line)
+            .map(|r| r.span)
     }
 }

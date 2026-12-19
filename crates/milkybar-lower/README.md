@@ -47,7 +47,7 @@ unchanged and runs through the compiled acceptance arm.
   slices `b[lo..hi]`, and `==`/`!=`. Initialization, assignment and every
   operation copy into the destination's static slot, so `bytes` values have
   value semantics.
-- Integer `+ - * / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
+- Integer `+ - * +% -% *% / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`. A `/` or `%` whose divisor is not a
   nonzero constant first checks it and, for zero, executes the sticky
   `TRAP TRAP_DIVISION_BY_ZERO` (reason `5`) at the operator, as the
@@ -312,10 +312,20 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   `sha512.mb`, `prim_keccak_f1600` in `keccak.mb`) take the state and the
   block as `[u32; N]` (SHA-256) or `[u64; N]` arrays, one word per slot; the
   call copies them likewise, runs `XOP` with no status, and its result is the
-  state's copy, which the op overwrote. The body is not emitted. A function of that name whose operand slots or result
-  do not match the precompile's layout is a lowering error on `vm-isa-2`. On
+  state's copy, which the op overwrote. The body is not emitted. On
   `vm-isa-1` the call lowers like any other, so `--isa 1` output is the same
   as before these existed.
+- Only the `lib/lang` definition is a precompile (WS17 decision 14). The
+  program is one source string, so where a function came from is not known;
+  `src/contract.rs` checks what it is instead. A `prim_*` lowers to `XOP` only
+  when it, and every function, struct and constant it reaches, matches the
+  definition in `prims.mb`, `sha256.mb`, `sha512.mb` or `keccak.mb` (embedded
+  with `include_str!`), compared as IR with spans, struct numbering and
+  secrecy qualifiers left out. Anything else, such as a program's own
+  `prim_fadd` or a library copy with a changed helper, is an ordinary
+  function whose body runs on both ISAs. The precompile thus only ever
+  replaces the body it is checked against in `tests/prims.rs`. Every library
+  bundle and protocol lowers to the same bytes as before.
 
 `scripts/check-lower-libs.sh --isa 2` runs the library check on `vm-isa-2`,
 in CI too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`,

@@ -4,13 +4,13 @@ warning[L0402] prims.mb:565:13 in `pc_sw_mul`: a secret argument reaches the `if
 warning[L0402] prims.mb:711:13 in `pc_te_mul`: a secret argument reaches the `if` condition in `pc_te_mul`
   flow: prim_te_smul(k), which the precompile contract lets be secret, -> pc_te_mul(k) -> the `if` condition in `pc_te_mul` (prims.mb:711:13)
 warning[L0402] ed25519_sig.mb:107:38 in `ed25519_public_key`: a secret argument reaches the dividend of `/` or `%` in `mulmod_ref`
-  flow: encode(p.x) -> fe_mul(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (ed25519.mb:82:17)
+  flow: encode(p.x) -> fe_mul(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (ed25519.mb:91:17)
 warning[L0402] ed25519_sig.mb:107:38 in `ed25519_public_key`: a secret argument reaches the `if` condition in `mulmod_ref`
-  flow: encode(p.z) -> fe_mul(b) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (ed25519.mb:84:14)
+  flow: encode(p.z) -> fe_mul(b) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (ed25519.mb:93:14)
 warning[L0402] ed25519_sig.mb:107:38 in `ed25519_public_key`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
-  flow: encode(p.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (ed25519.mb:232:21)
+  flow: encode(p.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (ed25519.mb:244:21)
 warning[L0402] ed25519_sig.mb:136:14 in `ed25519_sign`: a secret argument reaches the `if` condition in `smul_mont`
-  flow: smul(a) -> smul_mont(a) -> the `if` condition in `smul_mont` (ed25519.mb:379:8)
+  flow: smul(a) -> smul_mont(a) -> the `if` condition in `smul_mont` (ed25519.mb:391:8)
 warning[L0402] ed25519_sig.mb:137:14 in `ed25519_sign`: a secret argument reaches the `if` condition in `sadd`
-  flow: sadd(a) -> the `if` condition in `sadd` (ed25519.mb:356:8)
+  flow: sadd(a) -> the `if` condition in `sadd` (ed25519.mb:368:8)
 0 declassification(s), 7 secrecy warning(s)

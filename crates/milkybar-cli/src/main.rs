@@ -30,7 +30,8 @@ const HELP: &[(&str, &str)] = &[
     (
         "run",
         "milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace] [--seed HEX]
-  Run the protocol on concrete values and check every assert. Exits 1 if one fails.
+  Run the protocol's lowered roles on the VM, one session on concrete values, and check
+  every assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.
   --tamper VAR   corrupt every message carrying VAR
   --drop VAR     drop every message carrying VAR
   --unchecked    run despite static errors
@@ -255,9 +256,19 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
     let mut unchecked = false;
     let mut trace = false;
     let mut seed = None;
+    let mut runtime = false;
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
+            // Hidden: the AST runtime, the oracle the VM run is checked against (WS18 M2).
+            "--engine" => match it.next().map(String::as_str) {
+                Some("vm") => runtime = false,
+                Some("runtime") => runtime = true,
+                _ => {
+                    eprintln!("error: --engine needs `vm` or `runtime`");
+                    process::exit(2);
+                }
+            },
             "--tamper" | "--drop" => {
                 let Some(var) = it.next() else {
                     eprintln!("error: {flag} needs a variable name");
@@ -302,6 +313,15 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
         }
     }
 
+    if !runtime {
+        let profile = isa::apply(milkybar_vm::Profile::default_profile(), isa::DEFAULT);
+        let mut rng = seeded_rng(seed);
+        let faults = options.faults;
+        if let Err(u) = vm_run::session(path, source, &ast, profile, faults, &mut rng, trace) {
+            process::exit(if u.exhausted { 3 } else { 1 });
+        }
+        return;
+    }
     let report = match milkybar_core::runtime::run(&ast, &options, &mut seeded_rng(seed)) {
         Ok(r) => r,
         Err(d) => {

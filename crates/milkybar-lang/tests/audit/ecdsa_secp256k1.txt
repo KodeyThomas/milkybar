@@ -5,29 +5,29 @@ warning[L0402] prims.mb:711:13 in `pc_te_mul`: a secret argument reaches the `if
   flow: prim_te_smul(k), which the precompile contract lets be secret, -> pc_te_mul(k) -> the `if` condition in `pc_te_mul` (prims.mb:711:13)
 warning[L0401] ecdsa_secp256k1.mb:54:8 in `ecdsa_public_key`: the `if` condition depends on a secret
 warning[L0402] ecdsa_secp256k1.mb:57:13 in `ecdsa_public_key`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
-  flow: pmul(k) -> pmul_base(k) -> pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:247:21)
+  flow: pmul(k) -> pmul_base(k) -> pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:259:21)
 warning[L0402] ecdsa_secp256k1.mb:58:39 in `ecdsa_public_key`: a secret argument reaches the `if` condition in `encode`
-  flow: encode(p.inf) -> the `if` condition in `encode` (secp256k1.mb:797:8)
+  flow: encode(p.inf) -> the `if` condition in `encode` (secp256k1.mb:814:8)
 warning[L0401] ecdsa_secp256k1.mb:122:8 in `ecdsa_sign`: the `if` condition depends on a secret
 warning[L0401] ecdsa_secp256k1.mb:146:16 in `ecdsa_sign`: the `if` condition depends on a secret
 warning[L0401] ecdsa_secp256k1.mb:149:20 in `ecdsa_sign`: the `if` condition depends on a secret
 warning[L0401] ecdsa_secp256k1.mb:152:20 in `ecdsa_sign`: the `if` condition depends on a secret
 warning[L0402] ecdsa_secp256k1.mb:153:32 in `ecdsa_sign`: a secret argument reaches the dividend of `/` or `%` in `mulmod_ref`
-  flow: sinv(a) -> powmod(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (secp256k1.mb:93:17)
+  flow: sinv(a) -> powmod(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (secp256k1.mb:102:17)
 warning[L0402] ecdsa_secp256k1.mb:153:32 in `ecdsa_sign`: a secret argument reaches the `if` condition in `mulmod_ref`
-  flow: sinv(a) -> powmod(a) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (secp256k1.mb:95:14)
+  flow: sinv(a) -> powmod(a) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (secp256k1.mb:104:14)
 warning[L0402] ecdsa_secp256k1.mb:153:32 in `ecdsa_sign`: a secret argument reaches the dividend of `/` or `%` in `powmod`
-  flow: sinv(a) -> powmod(a) -> the dividend of `/` or `%` in `powmod` (secp256k1.mb:168:29)
+  flow: sinv(a) -> powmod(a) -> the dividend of `/` or `%` in `powmod` (secp256k1.mb:180:29)
 warning[L0402] ecdsa_secp256k1.mb:153:32 in `ecdsa_sign`: a secret argument reaches the dividend of `/` or `%` in `powmod`
-  flow: sinv(a) -> powmod(a) -> the dividend of `/` or `%` in `powmod` (secp256k1.mb:177:17)
+  flow: sinv(a) -> powmod(a) -> the dividend of `/` or `%` in `powmod` (secp256k1.mb:189:17)
 warning[L0402] ecdsa_secp256k1.mb:153:32 in `ecdsa_sign`: a secret argument reaches the dividend of `/` or `%` in `mont_pow`
-  flow: sinv(a) -> powmod(a) -> mont_pow(a) -> the dividend of `/` or `%` in `mont_pow` (secp256k1.mb:189:26)
+  flow: sinv(a) -> powmod(a) -> mont_pow(a) -> the dividend of `/` or `%` in `mont_pow` (secp256k1.mb:201:26)
 warning[L0402] ecdsa_secp256k1.mb:153:32 in `ecdsa_sign`: a secret argument reaches the `if` condition in `sinv`
-  flow: sinv(a) -> the `if` condition in `sinv` (secp256k1.mb:421:8)
+  flow: sinv(a) -> the `if` condition in `sinv` (secp256k1.mb:433:8)
 warning[L0402] ecdsa_secp256k1.mb:154:30 in `ecdsa_sign`: a secret argument reaches the `if` condition in `smul_mont`
-  flow: smul(a) -> smul_mont(a) -> the `if` condition in `smul_mont` (secp256k1.mb:395:8)
+  flow: smul(a) -> smul_mont(a) -> the `if` condition in `smul_mont` (secp256k1.mb:407:8)
 warning[L0402] ecdsa_secp256k1.mb:155:31 in `ecdsa_sign`: a secret argument reaches the `if` condition in `sadd`
-  flow: sadd(b) -> the `if` condition in `sadd` (secp256k1.mb:372:8)
+  flow: sadd(b) -> the `if` condition in `sadd` (secp256k1.mb:384:8)
 warning[L0401] ecdsa_secp256k1.mb:157:24 in `ecdsa_sign`: the `if` condition depends on a secret
 warning[L0402] ecdsa_secp256k1.mb:160:31 in `ecdsa_sign`: a secret argument reaches the shift amount in `ecdsa_put_int`
   flow: ecdsa_der_of(r) -> ecdsa_put_int(v) -> the shift amount in `ecdsa_put_int` (ecdsa_secp256k1.mb:73:22)

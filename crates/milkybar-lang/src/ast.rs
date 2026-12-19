@@ -146,6 +146,10 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
+    /// `+%`, `-%`, `*%`: wrap mod 2^N, as `+ - *` do until WS16 M4.
+    WrapAdd,
+    WrapSub,
+    WrapMul,
     Div,
     Rem,
     Shl,
@@ -167,9 +171,9 @@ impl BinOp {
     /// Unmasked integer result of an arithmetic, bitwise or shift operator.
     pub(crate) fn wrapping(self, a: U256, b: U256) -> Option<U256> {
         Some(match self {
-            BinOp::Add => a.wrapping_add(b),
-            BinOp::Sub => a.wrapping_sub(b),
-            BinOp::Mul => a.wrapping_mul(b),
+            BinOp::Add | BinOp::WrapAdd => a.wrapping_add(b),
+            BinOp::Sub | BinOp::WrapSub => a.wrapping_sub(b),
+            BinOp::Mul | BinOp::WrapMul => a.wrapping_mul(b),
             BinOp::Div => a.div_rem(b).0,
             BinOp::Rem => a.div_rem(b).1,
             BinOp::Shl => a.wrapping_shl(b.shift_amount()),

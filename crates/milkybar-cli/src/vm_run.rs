@@ -1,13 +1,15 @@
 //! `milkybar vm-run <file.mb> --profile P [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]...
 //! [--seed S] [--unchecked] [--trace]`: `milkybar run` on the lowered roles, one session on the VM
-//! through `milkybar-host`, printing the same lines so the two can be diffed.
+//! through `milkybar-host`, printing the same lines so the two can be diffed. `milkybar run` runs
+//! [`session`] under the default profile.
 
 use std::fs;
 use std::process;
 
+use milkybar_core::ast::Protocol;
 use milkybar_core::runtime::{Fault, OsRng};
-use milkybar_core::span::Severity;
-use milkybar_host::{FaultNetwork, Host, RngDraws, SplitMix64};
+use milkybar_core::span::{Diagnostic, Severity};
+use milkybar_host::{FaultNetwork, Host, RngDraws, SplitMix64, Unknown};
 use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
@@ -101,7 +103,29 @@ pub fn vm_run_main(args: &[String]) {
             );
         }
     }
-    let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| exit(&[d]));
+    let mut rng = seed.unwrap_or_else(|| Box::new(OsRng));
+    let run = session(path, &source, &proto, profile, faults, rng.as_mut(), trace);
+    if run.is_err() {
+        process::exit(3);
+    }
+}
+
+/// Lower `proto` and run one session on the VM, printing `milkybar run`'s report. A trap or
+/// exhaustion is printed, at the protocol code its line maps to, and returned; any other failure
+/// exits.
+pub(crate) fn session(
+    path: &str,
+    source: &str,
+    proto: &Protocol,
+    profile: Profile,
+    faults: Vec<Fault>,
+    rng: &mut dyn RngCore,
+    trace: bool,
+) -> Result<(), Unknown> {
+    let g = milkybar_proto::generate(proto).unwrap_or_else(|d| {
+        eprint!("{}", crate::diag::render(&d, path, source));
+        process::exit(1);
+    });
     let artifacts = milkybar_proto::artifact::lower(&g, &profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
     let host = Host::new(&g, &artifacts, profile);
@@ -110,14 +134,16 @@ pub fn vm_run_main(args: &[String]) {
         group: g.backend.profile.group,
         faults,
     };
-    let mut rng = seed.unwrap_or_else(|| Box::new(OsRng));
-    let run = host
-        .run(&mut RngDraws(rng.as_mut()), &mut net)
-        .unwrap_or_else(|u| {
-            eprintln!("{u}");
-            process::exit(3);
-        });
-    let out = milkybar_host::report::host_output(&host, &proto, &source, &run, trace)
+    let run = host.run(&mut RngDraws(rng), &mut net).inspect_err(|u| {
+        match u.line.and_then(|line| g.span_at(line)) {
+            Some(span) => {
+                let d = Diagnostic::error(u.to_string(), span);
+                eprint!("{}", crate::diag::render(&d, path, source));
+            }
+            None => eprintln!("{u}"),
+        }
+    })?;
+    let out = milkybar_host::report::host_output(&host, proto, source, &run, trace)
         .unwrap_or_else(|e| fail(&e, 1));
     print!("{}", out.stdout);
     if trace {
@@ -133,4 +159,5 @@ pub fn vm_run_main(args: &[String]) {
     if !out.ok {
         fail("a role stopped before the end of the session", 1);
     }
+    Ok(())
 }
