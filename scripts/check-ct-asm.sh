@@ -35,7 +35,7 @@ function target(ops) {
     ins = $0; sub(/^[^\t]*\t/, "", ins); gsub(/\t/, " ", ins); sub(/^ +/, "", ins); sub(/ +#.*$/, "", ins)
     m = ins; sub(/ .*$/, "", m)
     ops = ins; sub(/^[^ ]+ */, "", ops); gsub(/ /, "", ops)
-    if (base(m) == "call" && target(ops) ~ /^<milkybar_vm::u256::U256>::(addmod|mulmod)$/ && fn != target(ops))
+    if (m ~ /^callq?$/ && target(ops) ~ /^<milkybar_vm::u256::U256>::(addmod|mulmod)$/ && fn != target(ops))
         called[target(ops)]++
     if (!keep) next
     n[fn]++; A[fn, n[fn]] = addr; M[fn, n[fn]] = m; O[fn, n[fn]] = ops
@@ -54,8 +54,8 @@ END {
     for (h = 1; h <= q; h++) {
         fn = todo[h]; first = 1; setter = ""
         for (i = 1; i <= n[fn]; i++) {
-            m = M[fn, i]; ops = O[fn, i]; b = base(m); at = fn "+" A[fn, i] ": " m " " ops
-            if (b == "call") {
+            m = M[fn, i]; ops = O[fn, i]; b = base(m); at = fn " @" A[fn, i] ": " m " " ops
+            if (m ~ /^callq?$/) {
                 c = target(ops)
                 if (ops ~ /^\*/) { print "FAIL indirect call  " at; bad = 1 }
                 else if (c ~ /__(u?div|u?mod)ti3$/) { print "FAIL 128-bit division call  " at; bad = 1 }
@@ -78,7 +78,7 @@ END {
                 else print "allowed (" why ")  " at "  (flags from: " setter ")"
                 first = 0
             }
-            if (m !~ /^(mov|lea|cmov|set|nop|j|call|push|pop)/) setter = m " " ops
+            if (m !~ /^(mov|lea|cmov|set|nop|j|push|pop)/) setter = m " " ops
         }
         print "checked " fn " (" n[fn] " instructions)"
     }
