@@ -83,11 +83,43 @@ requires:
 - `verify_global`: a global `verify { ... }` block over the final states of
   the roles it names (`Role.var`), one `[u8; S]` parameter each.
 
-Signature: `symbol(state: [u8; S]?, msgs: [u8; M]?, rand: [u8; 64k]?) ->
-[u8; S + O]`, where the result is the new state followed by the outbox, each
-parameter is present only when non-empty, the first setup entry starts from the
-zero state, and verify entries return `()`. `Entry` records the inbox and
+Signature: `symbol(state: secret [u8; S]?, msgs: [u8; M]?, rand: secret
+[u8; 64k]?) -> <symbol>_Out`, where `struct <symbol>_Out { state: secret
+[u8; S], outbox: public [u8; O] }` is the new state followed by the outbox
+(`secret [u8; S]` when there is no outbox). The lowering flattens it to the
+`[u8; S + O]` it always was (`milkybar-lower` README, "Entry ABI and
+manifest"), so the bytes, the gas and the manifest offsets are unchanged. Each
+parameter is present only when non-empty, the first setup entry starts from
+the zero state, and verify entries return `()`. `Entry` records the inbox and
 outbox slots (message index and byte offset) and `Role` the state offsets.
+
+**Qualifiers** (WS14 M8, `milkybar-lang` README, "Secrets (WS14 design)" §5).
+The qualifiers come from the labels below, so the two cannot drift
+(`tests/secrecy.rs` checks that each state field is `secret` exactly when its
+label is). `msgs` is public; `state` and `rand` are secret, and every
+`declassify` the generator writes has one of these reasons:
+
+- `label:<origin>` as a field is loaded: a field whose label is not `secret`,
+  except a secret the role sends in this entry or a later one, which stays
+  secret until its send (`label:<origin>, sent` once it has been sent). A draw a
+  `let` binds is `label:let`, since the labels count it public.
+- `public binding` on the value of a `public X = ...` (the analyzer checks it).
+- `reveal`, `protocol send` or `knows export` on a value sent while it is
+  secret. A `secret` or `nonce` sent without `reveal` gets none, so the send is
+  an L0409, the language's form of the analyzer's error.
+- `the outcome of a protocol check is public` on an `assert` that reads a
+  secret; and `the identity is k = 0 mod N, which every protocol rejects` on
+  a secp256k1 encodability check or state flag of a secret point, as
+  `mbg_encode` declassifies it.
+
+The generator tracks which fields hold a secret at each statement as the
+checker does, so it writes no needless `declassify` (L0412). The checker
+accepts every runnable example's program except where a secret reaches a
+library function that is not yet constant-time (`mulmod`'s reference arm, which
+the summary cannot rule out for `MBG_Q`, and secp256k1's `padd`, `pdbl`,
+`pneg`, `point_eq` and `pto_prim`), or a secret `Bool` is stored in state,
+which needs a branch until a `bool` can become a byte without one (WS14
+decision 12). `tests/secrecy.rs` pins that list.
 
 `Generated::schedule` lists every role entry in an order that delivers each
 message before it is read: setup entries in resolution order, then each step's
@@ -260,8 +292,8 @@ come with the symbolic VM's lifting, WS18 M8) and `primitives` (WS20).
 over-approximates the attacker. `secret` marks the role's own secrets: a
 `secret` or `nonce` binding, or a `let` computed from one, that the role never
 sends on the wire (every send declassifies; a `knows` export does not). The
-fuzzer's timing oracle reads the `secret` flag of `assert`s, and WS14 M8's
-generated qualifiers will read the same function. `tests/labels.rs` checks the
+fuzzer's timing oracle reads the `secret` flag of `assert`s, and the generated
+qualifiers (see Entries) read the same function. `tests/labels.rs` checks the
 labels against the analyzer (a `secret` it lets a role send is revealed) and
 the manifest group against `milkybar-core`'s reference group and generators.
 

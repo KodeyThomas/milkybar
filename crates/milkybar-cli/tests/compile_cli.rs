@@ -43,7 +43,7 @@ fn emits_a_program_that_type_checks() {
     assert!(
         std::fs::read_to_string(&file)
             .unwrap()
-            .contains("fn Verifier_verify(state: [u8; 320]) -> ()")
+            .contains("fn Verifier_verify(state: secret [u8; 320]) -> ()")
     );
     let check = run(&["lang", "check", file.to_str().unwrap()]);
     assert!(check.status.success(), "{}", text(&check));
