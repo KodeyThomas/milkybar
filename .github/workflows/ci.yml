@@ -19,8 +19,9 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   # The slow whole-corpus sweeps, split so each runner gets about the same CPU time (CI timings,
-  # 2026-12-19): A ~1,290 CPU-s, B ~1,240 CPU-s; everything else runs in `test`.
-  SWEEPS_A: binary_id(milkybar-proto::differential)
+  # 2026-12-19): A ~1,290 CPU-s, B ~1,240 CPU-s; everything else runs in `test`. A also runs
+  # milkybar-symvm's lockstep sweep (~240 CPU-s on an Apple M5 Pro).
+  SWEEPS_A: binary_id(milkybar-proto::differential) | binary_id(milkybar-symvm::lockstep)
   SWEEPS_B: binary_id(milkybar-core::attack_replay) | binary_id(milkybar-host::differential) | binary_id(milkybar-fuzz::secp256k1) | binary_id(milkybar-lower::prims)
 
 jobs:

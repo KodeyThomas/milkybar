@@ -1,0 +1,19 @@
+[package]
+name = "milkybar-symvm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Symbolic VM (WS18): its own step loop over verified artifacts, in lockstep with milkybar-vm"
+
+[dependencies]
+milkybar-vm = { path = "../milkybar-vm" }
+
+[dev-dependencies]
+milkybar-core = { path = "../milkybar-core" }
+milkybar-lang = { path = "../milkybar-lang" }
+milkybar-lower = { path = "../milkybar-lower" }
+milkybar-proto = { path = "../milkybar-proto" }
+
+[lints]
+workspace = true
