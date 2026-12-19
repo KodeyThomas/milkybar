@@ -313,9 +313,9 @@ indeterminates: that is the random-oracle abstraction, stated in the bounds line
   condition that mixes them (`algebra.rs:294 marker_linear_poly`). With hashes
   admitted, an acceptance condition of the form `t == H(c, x)` where `c` is a
   marker is *not* linear in the attacker's choice, and must stay refused:
-  inverting a hash is not an attacker capability. The fix for Fiat-Shamir is not
-  to relax this, it is the programmable-oracle mode of §4.6, which is explicitly
-  labelled as a different attacker model.
+  inverting a hash is not an attacker capability. Nothing in this design relaxes
+  it; §4.6's programmable oracle sidesteps it only to emit a note, never a
+  verdict.
 - **`bind.rs` is kept and re-derived.** During migration a HOLDS from the general
   rule that `bind.rs` does not also produce is a harness failure, and vice versa,
   mirroring WS18 §6 item 10. `bind.rs` is deleted only after a release.
@@ -453,38 +453,60 @@ engine can find it — ProVerif and Tamarin cannot either. So:
 - **Interleaving alone will not find ROS.** Promising otherwise would be
   dishonest, and reporting HOLDS after an interleaved search that cannot express
   ROS would be a false HOLDS.
-- **The reachable version is the programmable-oracle model** (§4.6). Under it,
-  ROS becomes a *linear feasibility question* that the engine's existing
-  machinery can decide: the attacker chooses each challenge, so the acceptance
-  conditions of `ℓ` concurrent sessions plus the forgery form a linear system in
-  the markers, which `search.rs`'s `Echelon` solves. This is the same abstraction
-  the engine already uses for `AttackClaim::NoExtractor`
-  (`eval.rs:291 program_oracle`, `sim.rs:542`), where a programmed
-  `hash_scalar` becomes a fresh attacker-known scalar.
-- **Verdict class.** Such a finding is reported as an ATTACK with the claim
-  `RosLinear { verifier, sessions }` and the explicit bound "in the programmable
-  random-oracle model; not replayable on the VM", exactly as `NoExtractor` is
-  today. `--confirm-vm` reports `vm replay UNKNOWN` for it rather than failing
-  (WS18 §3 C1 already carves out `NoExtractor`).
-- **If milestone M15.6's acceptance test fails** — a two-session blind Schnorr
-  and a two-round MuSig example must come out ATTACK — the design's answer is to
+- **What is detectable is the *precondition*, not the attack.** Split the ROS
+  witness in two. The part the attacker really controls is the values it puts on
+  the wire: in blind Schnorr the blinded challenges it sends to the signer, in
+  two-round MuSig its own nonce contribution. The part it does not control is the
+  oracle's output, `c*`: making `Σ a_i c_i = c*` hold needs the Wagner search,
+  which is a computational capability outside the symbolic model. So the engine
+  can decide the first part — "the `ℓ` concurrent acceptance conditions plus the
+  forgery form a solvable linear system in the attacker's wire choices, with the
+  challenge left free" — and cannot decide the second.
+- **That is a vulnerability signal, not a demonstrated attack.** A solvable
+  system means the scheme has the structure ROS exploits (a challenge that is a
+  linear form the attacker can span). It does not mean the attacker can force the
+  needed challenge value, so reporting it as an ATTACK would risk a false ATTACK,
+  which plan rule 2 forbids as firmly as a false HOLDS.
+- **Verdict class.** The finding is reported as **`UNKNOWN` carrying a
+  `RosLinear { verifier, sessions, relation }` note**: "the challenge is a linear
+  form the attacker can span over `n` concurrent sessions; a ROS-class forgery
+  needs a hash relation (Wagner-style search, outside the symbolic model), so
+  this is not decided". It does not set exit code 2, it never enters
+  `--confirm-vm`, and it never becomes a HOLDS. The report prints the relation so
+  a human can judge it.
+- **Why `NoExtractor` is different.** `AttackClaim::NoExtractor` is an ATTACK
+  today, under a programmed oracle (`eval.rs:291`, `sim.rs:542`), because it is a
+  statement about the *proof structure* of a `soundness` goal — no extractor
+  exists for the rewound owner — and not a claim that an attacker reaches a
+  state. A secrecy or agreement claim cannot borrow that licence.
+- **If milestone M15.6 cannot produce a concrete witness** — and on this design's
+  own reasoning it cannot, for blind Schnorr or two-round MuSig — the answer is to
   report them out of reach: those shapes keep the WS13.8 UNKNOWN, with the reason
-  naming ROS, and the README says the engine does not decide them. That outcome
-  is acceptable; a HOLDS there is not.
+  naming ROS and, where it applies, the `RosLinear` relation. That outcome is
+  acceptable; a HOLDS there is not, and nor is an ATTACK.
 
-### 4.6 Programmable-oracle mode
+### 4.6 Programmable-oracle mode is a proof abstraction, not an attacker
 
-A second attacker model, selected per goal and always reported in the bounds
-line: `threat { rom programmable; }`. Under it, `hash_scalar` nodes reachable by
-the attacker become fresh attacker-known scalars, as `eval.rs:291` already does
-while rewinding. Rules:
+Letting a `hash_scalar` node become a fresh attacker-known scalar
+(`eval.rs:291`, as `sim.rs:542` already does while rewinding) gives the
+*reduction's* power to program oracle answers, which a real attacker does not
+have: it may query the oracle, not choose its outputs. The mode is therefore
+labelled as an analysis abstraction and fenced in:
 
-- It is only ever used to find attacks. A HOLDS is never reported from a
-  programmable-oracle run; the standard run decides HOLDS.
-- Its attacks are labelled and are not concretely replayable, so they never
-  enter `--confirm-vm`'s "not reproduced" exit 4 path.
-- The corpus/heldout expectation files gain a column for this class only if the
-  owner approves new examples (decision 7).
+- It is selected explicitly — `threat { rom programmable; }` — and the setting is
+  printed in every bounds line of that run, so no verdict from it can be read as
+  an ordinary Dolev-Yao result.
+- **It never produces a HOLDS and never produces an ATTACK.** Its only output is
+  a note class (`RosLinear`, and any later sibling) attached to an `UNKNOWN`
+  verdict. The exit code of such a run is 3, not 2.
+- A note from it is never confirmed on the VM, so it cannot reach
+  `--confirm-vm`'s "not reproduced" exit 4 path.
+- Its findings therefore need no ground-truth column: the expectation files see
+  `UNKNOWN`, which is what they already express. New examples (decision 7) are
+  still wanted so the notes have regression tests.
+
+The one pre-existing use of the programmed oracle, `NoExtractor`, keeps its
+current ATTACK status for the reason in §4.5 and is not widened.
 
 ### 4.7 When the WS13.8 guard lifts
 
@@ -496,9 +518,10 @@ three hold for that shape:
    witness), and the exploration was exhaustive, not sampled;
 2. the goal's terms lie in a fragment every participating theory declares
    complete;
-3. the programmable-oracle run for the same goal found no attack, *and* for
-   shapes whose known attacks are ROS-class the report states that ROS-class
-   attacks are not decided — so the verdict is `UNKNOWN`, not `HOLDS`.
+3. the programmable-oracle run for the same goal produced no `RosLinear` note.
+   A note means the challenge is a linear form the attacker can span, which is
+   the structure ROS exploits, so the verdict stays `UNKNOWN` with that note
+   rather than becoming `HOLDS`.
 
 In practice: blind Schnorr and two-round MuSig keep their UNKNOWN (condition 3
 fails by design). Three-round MuSig2-style shapes with binding commitments, and
@@ -610,6 +633,14 @@ Fail-closed by default stays literal: a theory with no `complete_for`
 implementation returns `BestEffort`, a sort with no theory is `Unknown`, and an
 unrecognised primitive name is a `check` error rather than a silent free symbol.
 
+**And the new way a false ATTACK could arise**, which matters just as much under
+plan rule 2: a model that gives the attacker more than it has. Two sources, both
+closed above. Timed corruption applied too early (§5.1) is closed by replaying
+the attack with the corruption at the same point, or reporting `UNKNOWN`. The
+programmable-oracle abstraction (§4.6) is closed by construction: it emits notes
+on `UNKNOWN` verdicts and cannot emit an ATTACK, because programming the
+oracle's answers is a reduction's power and not an attacker's.
+
 ### 7.2 The verdict gate
 
 Same shape as WS18 §7, so one gate serves both:
@@ -626,8 +657,9 @@ Same shape as WS18 §7, so one gate serves both:
   that decided it.
 - Any change to a heldout verdict is a STOP for owner review (WS13.8's rule,
   kept).
-- `--confirm-vm` still replays every ATTACK, except the explicitly labelled
-  programmable-oracle and `NoExtractor` classes.
+- `--confirm-vm` still replays every ATTACK, except the `NoExtractor` class.
+  The programmable-oracle mode produces no ATTACK at all (§4.6), so nothing from
+  it reaches the replay.
 
 ### 7.3 Differential tests against ProVerif and Tamarin
 
@@ -733,7 +765,7 @@ AST engine and the VM engine stay in step.
 | M15.3 | **Free-hash theory** (§3): `hash.free/1`, the generic saturation fixpoint, per-goal fragments replacing `in_fragment`, `bind.rs` kept and cross-checked. | M9 | Acceptance: the 12 hash-blocked corpus advisories of §3 and heldout `q10` decided; 0 false HOLDS. This is audit finding H2. |
 | M15.4 | **Scheduler** (§4.1): explicit event schedule, sequential composition only. | M9 | Acceptance: byte-identical `RunData` and verdicts on all 96 files. |
 | M15.5 | **Interleaving + POR** (§4.2–4.4) behind `threat { interleave; }`, off by default. | M9–M10 | Acceptance: the cross-session relay example; unreduced-vs-POR differential on small protocols. |
-| M15.6 | **Programmable-oracle mode and the ROS class** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Either an ATTACK with the ROS claim, or a recorded "out of reach" and the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |
+| M15.6 | **Programmable-oracle mode and the `RosLinear` note** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Acceptance: both examples report `UNKNOWN` with the `RosLinear` relation printed, and no ATTACK or HOLDS; the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |
 | M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. |
 | M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |
 | M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. |
@@ -794,10 +826,16 @@ otherwise.
    cannot express. Cost: one more CI workflow and a second translator.
    Alternative: extend ProVerif coverage only, and accept no external check on
    interleaving.
-9. **The ROS class as its own verdict label.** Recommended: yes — `ATTACK` with
-   the claim `RosLinear`, the bound "programmable random-oracle model", and no VM
-   replay, mirroring `NoExtractor`. Alternative: report it as `UNKNOWN` with a
-   note, which hides a real and publishable attack class.
+9. **How a ROS finding is reported.** Recommended: `UNKNOWN` carrying a
+   `RosLinear` note that prints the linear relation, never an ATTACK. The
+   engine can decide that the challenge is a form the attacker can span; it
+   cannot decide that the attacker can force the challenge value the forgery
+   needs, since that requires a Wagner-style hash search outside the symbolic
+   model. Calling it an ATTACK would risk a false ATTACK, which plan rule 2
+   forbids. The cost is that a real and publishable attack class is reported as
+   a signal rather than a demonstration. Alternative: a fourth verdict beside
+   HOLDS/ATTACK/UNKNOWN for "structurally vulnerable, not demonstrated", which
+   is clearer but changes every exit code, script and certificate.
 10. **Probabilistic equations.** Recommended: any verdict whose reasoning
     traverses one is `UNKNOWN` (§6). Alternative: a `--assume-no-failure` flag;
     not recommended, since it is a false-HOLDS switch.
