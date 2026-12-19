@@ -29,14 +29,48 @@ fn parse_raw(tokens: &[Token]) -> Result<Protocol, Diagnostic> {
     Ok(protocol)
 }
 
+/// Deepest expression tree the parser builds, counting each link of an operator chain. Later
+/// passes recurse on expressions, so this bounds their stack use too.
+pub const MAX_DEPTH: usize = 256;
+
 struct Parser<'tok> {
     tokens: &'tok [Token],
     pos: usize,
+    /// Nesting of the expression being parsed; see [`MAX_DEPTH`].
+    depth: usize,
 }
 
 impl<'tok> Parser<'tok> {
     fn new(tokens: &'tok [Token]) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            depth: 0,
+        }
+    }
+
+    fn depth_error(span: Span) -> Diagnostic {
+        Diagnostic::error(
+            format!("nesting exceeds the limit of {MAX_DEPTH} levels"),
+            span,
+        )
+        .with_help("split the expression into `let` bindings")
+    }
+
+    /// Wrap `left op right`, failing if the chain grows past [`MAX_DEPTH`].
+    fn binary(&self, op: BinaryOp, left: Expr, right: Expr) -> Result<Expr, Diagnostic> {
+        let expr = Expr {
+            span: left.span.merge(right.span),
+            kind: ExprKind::Binary {
+                op,
+                left: Box::new(left),
+                right: Box::new(right),
+            },
+        };
+        if self.depth + height(&expr) > MAX_DEPTH {
+            return Err(Self::depth_error(expr.span));
+        }
+        Ok(expr)
     }
 
     // -------------------------------------------------------------------------
@@ -750,15 +784,7 @@ impl<'tok> Parser<'tok> {
             };
             self.advance();
             let right = self.parse_additive()?;
-            let span = left.span.merge(right.span);
-            left = Expr {
-                kind: ExprKind::Binary {
-                    op,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
-                span,
-            };
+            left = self.binary(op, left, right)?;
         }
         Ok(left)
     }
@@ -773,15 +799,7 @@ impl<'tok> Parser<'tok> {
             };
             self.advance();
             let right = self.parse_multiplicative()?;
-            let span = left.span.merge(right.span);
-            left = Expr {
-                kind: ExprKind::Binary {
-                    op,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
-                span,
-            };
+            left = self.binary(op, left, right)?;
         }
         Ok(left)
     }
@@ -790,20 +808,22 @@ impl<'tok> Parser<'tok> {
         let mut left = self.parse_unary()?;
         while self.match_kind(&TokenKind::Star).is_some() {
             let right = self.parse_unary()?;
-            let span = left.span.merge(right.span);
-            left = Expr {
-                kind: ExprKind::Binary {
-                    op: BinaryOp::Mul,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                },
-                span,
-            };
+            left = self.binary(BinaryOp::Mul, left, right)?;
         }
         Ok(left)
     }
 
     fn parse_unary(&mut self) -> Result<Expr, Diagnostic> {
+        if self.depth >= MAX_DEPTH {
+            return Err(Self::depth_error(self.peek().span));
+        }
+        self.depth += 1;
+        let result = self.parse_unary_inner();
+        self.depth -= 1;
+        result
+    }
+
+    fn parse_unary_inner(&mut self) -> Result<Expr, Diagnostic> {
         if let Some(minus_span) = self.match_kind(&TokenKind::Minus) {
             let expr = self.parse_unary()?;
             let span = minus_span.merge(expr.span);
@@ -901,6 +921,16 @@ impl<'tok> Parser<'tok> {
                 tok.span,
             )),
         }
+    }
+}
+
+/// Height of an expression tree; only called on trees already bounded by [`MAX_DEPTH`].
+fn height(expr: &Expr) -> usize {
+    1 + match &expr.kind {
+        ExprKind::Unary { expr, .. } => height(expr),
+        ExprKind::Binary { left, right, .. } => height(left).max(height(right)),
+        ExprKind::Call { args, .. } => args.iter().map(height).max().unwrap_or(0),
+        _ => 0,
     }
 }
 
@@ -1058,6 +1088,19 @@ mod tests {
             .expect("bad_secret_leak.mb should parse");
         parse_str(include_str!("../../../examples/bad_nonce_reuse.mb"))
             .expect("bad_nonce_reuse.mb should parse");
+    }
+
+    #[test]
+    fn deep_nesting_is_a_diagnostic() {
+        let chain = vec!["G"; MAX_DEPTH + 9].join(" + ");
+        let src = format!("protocol P {{ role A {{ let x = {chain}; }} }}");
+        let diags = parse_str(&src).unwrap_err();
+        assert!(
+            diags[0]
+                .message
+                .contains("nesting exceeds the limit of 256 levels")
+        );
+        assert_eq!(diags[0].span.start, src.find('G').unwrap());
     }
 
     #[test]
