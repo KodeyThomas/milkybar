@@ -113,13 +113,20 @@ impl fmt::Display for LowerErrorKind {
     }
 }
 
+impl LowerError {
+    /// The source span, or `None` for an error about the whole program (such as an unknown entry),
+    /// which carries the placeholder span `0..0`.
+    pub fn source_span(&self) -> Option<Span> {
+        (self.span != Span::new(0, 0)).then_some(self.span)
+    }
+}
+
 impl fmt::Display for LowerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{} at bytes {}..{}",
-            self.kind, self.span.start, self.span.end
-        )
+        match self.source_span() {
+            Some(span) => write!(f, "{} at bytes {}..{}", self.kind, span.start, span.end),
+            None => write!(f, "{}", self.kind),
+        }
     }
 }
 

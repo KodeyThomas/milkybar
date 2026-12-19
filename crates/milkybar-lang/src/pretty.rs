@@ -3,7 +3,7 @@
 use std::fmt::Write;
 
 use crate::ir::{self, BinOp, ConstValue, UnOp};
-use crate::types::Type;
+use crate::types::{Label, Type};
 
 pub fn pretty_program(p: &ir::Program) -> String {
     let mut out = String::new();
@@ -17,7 +17,8 @@ pub fn pretty_program(p: &ir::Program) -> String {
         let fields: Vec<String> = s
             .fields
             .iter()
-            .map(|(n, t)| format!("{n}: {}", w.ty(t)))
+            .zip(&s.labels)
+            .map(|((n, t), l)| format!("{n}: {}", w.labeled(*l, t)))
             .collect();
         let _ = writeln!(w.out, "struct {} {{ {} }}", s.name, fields.join(", "));
     }
@@ -42,14 +43,18 @@ pub fn pretty_program(p: &ir::Program) -> String {
         let params: Vec<String> = f
             .params
             .iter()
-            .map(|(n, t)| format!("{n}: {}", w.ty(t)))
+            .enumerate()
+            .map(|(i, (n, t))| {
+                let label = f.labels.params.get(i).copied().flatten();
+                format!("{n}: {}", w.labeled(label, t))
+            })
             .collect();
         let _ = writeln!(
             w.out,
             "fn {}({}) -> {} {{",
             f.name,
             params.join(", "),
-            w.ty(&f.ret)
+            w.labeled(f.labels.ret, &f.ret)
         );
         w.indent += 1;
         w.block(&f.body);
@@ -131,6 +136,13 @@ impl<'a> Writer<'a> {
         }
     }
 
+    fn labeled(&self, label: Option<Label>, t: &Type) -> String {
+        match label {
+            Some(l) => format!("{l} {}", self.ty(t)),
+            None => self.ty(t),
+        }
+    }
+
     fn block(&mut self, b: &ir::Block) {
         for s in &b.stmts {
             self.stmt(s);
@@ -144,6 +156,7 @@ impl<'a> Writer<'a> {
                 name,
                 mutable,
                 ty,
+                label,
                 value,
                 span,
             } => {
@@ -151,7 +164,7 @@ impl<'a> Writer<'a> {
                 let _ = writeln!(
                     self.out,
                     "let {m}{name}: {} = {};{}",
-                    self.ty(ty),
+                    self.labeled(*label, ty),
                     self.expr(value),
                     self.span(span)
                 );
@@ -331,6 +344,9 @@ impl<'a> Writer<'a> {
             ir::Expr::ArrayRepeat { element, count, .. } => {
                 format!("[{}; {}]", self.expr(element), count)
             }
+            ir::Expr::Declassify { value, reason, .. } => {
+                format!("declassify({}, {reason:?})", self.expr(value))
+            }
             ir::Expr::Slice { target, lo, hi, .. } => {
                 format!(
                     "{}[{}..{}]",
@@ -354,11 +370,14 @@ fn unop_str(op: UnOp) -> &'static str {
     }
 }
 
-fn binop_str(op: BinOp) -> &'static str {
+pub(crate) fn binop_str(op: BinOp) -> &'static str {
     match op {
         BinOp::Add => "+",
         BinOp::Sub => "-",
         BinOp::Mul => "*",
+        BinOp::WrapAdd => "+%",
+        BinOp::WrapSub => "-%",
+        BinOp::WrapMul => "*%",
         BinOp::Div => "/",
         BinOp::Rem => "%",
         BinOp::Shl => "<<",

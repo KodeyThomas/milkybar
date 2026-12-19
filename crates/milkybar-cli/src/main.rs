@@ -10,10 +10,12 @@ mod attack_json;
 mod compile;
 mod confirm_vm;
 mod ct;
+mod diag;
 mod exec;
 mod fuzz;
 mod isa;
 mod json;
+mod lang_audit;
 mod lower;
 mod vm_run;
 
@@ -28,7 +30,8 @@ const HELP: &[(&str, &str)] = &[
     (
         "run",
         "milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace] [--seed HEX]
-  Run the protocol on concrete values and check every assert. Exits 1 if one fails.
+  Run the protocol's lowered roles on the VM, one session on concrete values, and check
+  every assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.
   --tamper VAR   corrupt every message carrying VAR
   --drop VAR     drop every message carrying VAR
   --unchecked    run despite static errors
@@ -43,21 +46,32 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "attack",
-        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N] [--isa 1|2]]
+        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N] [--isa 1|2]]
   Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an
   error, 2 on any ATTACK, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), and 4 when
-  --confirm-vm cannot reproduce an attack on the VM.
+  the VM cannot reproduce an attack. Each ATTACK is replayed on the lowered roles; a protocol
+  that does not compile keeps its verdict, marked unconfirmed.
   --budget N     attacker configurations to search (default 20000)
   --seed HEX     0x plus 64 hex digits; the seed used is printed to stderr
   --json         one JSON object per goal (see crates/milkybar-cli/README.md)
-  --confirm-vm   replay each attack on the lowered roles (--profile, --gas as for vm-run)
-  --isa 1|2      with --confirm-vm: lower for vm-isa-N on gas schedule N (default 2)",
+  --no-confirm-vm
+                 skip the VM replay (--confirm-vm, the default, is a no-op)
+  --profile P    the replay's VM profile, with --gas N as for vm-run
+  --isa 1|2      the replay lowers for vm-isa-N on gas schedule N (default 2)",
+    ),
+    (
+        "explain",
+        "milkybar explain <CODE>\n  Explain a diagnostic code, such as M0004.",
     ),
     (
         "lang",
-        "milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]
+        "milkybar lang <check|run|ir> <file.mb> [--secrecy] [--fuel N] [--mem N] [--depth N]
+       milkybar lang audit <file.mb>... [--secret FN.PARAM]...
   Type-check an implementation-language file, run its `test` blocks or print its IR.
-  The limits apply to `run`.",
+  --secrecy (check only) reports every sink a secret reaches, as warnings.
+  The limits apply to `run`.
+  `audit` compiles the files as one program and lists every `declassify` and every sink a
+  secret reaches, one per line; --secret marks a parameter `secret`. Exits 1 on an error.",
     ),
     (
         "compile",
@@ -87,7 +101,8 @@ fn help(cmd: &str) -> Option<String> {
 fn usage() -> String {
     let lines: Vec<&str> = HELP
         .iter()
-        .filter_map(|(_, text)| text.lines().next())
+        .flat_map(|(_, text)| text.lines().map(str::trim_start))
+        .filter(|line| line.starts_with("milkybar "))
         .collect();
     format!(
         "Usage: {}\n{}\nRun `milkybar <command> --help` for details.",
@@ -97,7 +112,8 @@ fn usage() -> String {
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let mut args: Vec<String> = env::args().collect();
+    diag::take_color_flag(&mut args);
     let cmd = args.get(1).map_or("", String::as_str);
     if matches!(cmd, "-h" | "--help" | "help") {
         let topic = args.get(2).map_or("", String::as_str);
@@ -127,11 +143,17 @@ fn main() {
     if cmd == "compile" {
         return compile::compile_main(&args);
     }
+    if cmd == "explain" {
+        return diag::explain_main(&args);
+    }
     if cmd == "lower" {
         lower::lower_main(&args);
         return;
     }
 
+    if cmd == "lang" && args[2] == "audit" {
+        return lang_audit::audit_main(&args[3..]);
+    }
     if cmd == "lang" {
         lang_main(&args);
         return;
@@ -175,7 +197,7 @@ fn main() {
                 let mut errors = 0usize;
                 let mut warnings = 0usize;
                 for d in &diags {
-                    eprint!("{}", d.render(path, &source));
+                    eprint!("{}", diag::render(d, path, &source));
                     match d.severity {
                         milkybar_core::span::Severity::Error => errors += 1,
                         milkybar_core::span::Severity::Warning => warnings += 1,
@@ -205,7 +227,7 @@ fn read_source(path: &str) -> String {
 
 fn exit_with(diags: &[milkybar_core::span::Diagnostic], path: &str, source: &str) -> ! {
     for d in diags {
-        eprint!("{}", d.render(path, source));
+        eprint!("{}", diag::render(d, path, source));
     }
     process::exit(1);
 }
@@ -234,9 +256,19 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
     let mut unchecked = false;
     let mut trace = false;
     let mut seed = None;
+    let mut runtime = false;
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
+            // Hidden: the AST runtime, the oracle the VM run is checked against (WS18 M2).
+            "--engine" => match it.next().map(String::as_str) {
+                Some("vm") => runtime = false,
+                Some("runtime") => runtime = true,
+                _ => {
+                    eprintln!("error: --engine needs `vm` or `runtime`");
+                    process::exit(2);
+                }
+            },
             "--tamper" | "--drop" => {
                 let Some(var) = it.next() else {
                     eprintln!("error: {flag} needs a variable name");
@@ -270,7 +302,7 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
         let diags = milkybar_core::analyzer::analyze(&ast);
         let mut errors = 0;
         for d in &diags {
-            eprint!("{}", d.render(path, source));
+            eprint!("{}", diag::render(d, path, source));
             if d.severity == milkybar_core::span::Severity::Error {
                 errors += 1;
             }
@@ -281,10 +313,19 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
         }
     }
 
+    if !runtime {
+        let profile = isa::apply(milkybar_vm::Profile::default_profile(), isa::DEFAULT);
+        let mut rng = seeded_rng(seed);
+        let faults = options.faults;
+        if let Err(u) = vm_run::session(path, source, &ast, profile, faults, &mut rng, trace) {
+            process::exit(if u.exhausted { 3 } else { 1 });
+        }
+        return;
+    }
     let report = match milkybar_core::runtime::run(&ast, &options, &mut seeded_rng(seed)) {
         Ok(r) => r,
         Err(d) => {
-            eprint!("{}", d.render(path, source));
+            eprint!("{}", diag::render(&d, path, source));
             process::exit(1);
         }
     };
@@ -347,7 +388,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
 
     let usage = || -> ! {
         eprintln!(
-            "error: usage: milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N]]"
+            "error: usage: milkybar attack <file.mb> [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N] [--isa 1|2]]"
         );
         process::exit(1);
     };
@@ -370,22 +411,20 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
             _ => usage(),
         }
     }
-    // JSON mode does not replay attacks, so it must not silently drop `--confirm-vm`.
-    if json && vm.is_some() {
-        usage();
-    }
-
     let ast = parse_or_exit(path, source);
 
-    let static_errors = milkybar_core::analyzer::analyze(&ast)
-        .iter()
+    let errors: Vec<_> = milkybar_core::analyzer::analyze(&ast)
+        .into_iter()
         .filter(|d| d.severity == milkybar_core::span::Severity::Error)
-        .count();
+        .collect();
+    let static_errors = errors.len();
 
     let report = match milkybar_core::attack::attack(&ast, &options, &mut seeded_rng(seed)) {
         Ok(r) => r,
+        // The analyzer names the root cause of a protocol the engine cannot run.
+        Err(_) if static_errors > 0 => exit_with(&errors, path, source),
         Err(d) => {
-            eprint!("{}", d.render(path, source));
+            eprint!("{}", diag::render(&d, path, source));
             process::exit(1);
         }
     };
@@ -402,7 +441,17 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
             eprintln!("note: {n}");
         }
         for r in &report.results {
-            println!("{}", attack_json::goal(r.span.line_col(source).0, r));
+            let replay = match (&r.verdict, vm.as_mut()) {
+                (Verdict::Attack { attack_trace, .. }, Some(vm)) => {
+                    Some((vm.confirm(&ast, source, attack_trace), vm.isa()))
+                }
+                _ => None,
+            };
+            let line = r.span.line_col(source).0;
+            println!("{}", attack_json::goal(line, r, replay.as_ref()));
+        }
+        if let Some(vm) = &vm {
+            vm.exit_if_not_reproduced();
         }
         attack_exit(&report);
     }
@@ -428,11 +477,11 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
                 derivation,
                 attack_trace,
             } => {
-                let replay = vm.as_mut().map_or(String::new(), |vm| {
-                    let r = vm.confirm(&ast, source, attack_trace);
-                    format!("  {}", r.line(vm.isa()))
-                });
-                println!("  line {line}: {}  ATTACK{replay}\n      {summary}", r.goal);
+                println!("  line {line}: {}  ATTACK\n      {summary}", r.goal);
+                if let Some(vm) = vm.as_mut() {
+                    let replay = vm.confirm(&ast, source, attack_trace);
+                    println!("      vm: {}", replay.line(vm.isa()));
+                }
                 for d in derivation {
                     println!("        attacker derivation: {d}");
                 }
@@ -479,8 +528,13 @@ fn lang_main(args: &[String]) {
     let Some(path) = args.get(3) else { usage() };
     let source = read_source(path);
     let mut options = milkybar_lang::InterpOptions::default();
+    let mut secrecy = false;
     let mut rest = args[4..].iter();
     while let Some(flag) = rest.next() {
+        if flag == "--secrecy" && action == "check" {
+            secrecy = true;
+            continue;
+        }
         if !matches!(flag.as_str(), "--fuel" | "--mem" | "--depth") {
             eprintln!("error: unknown `lang` option '{flag}' (expected --fuel, --mem, or --depth)");
             process::exit(2);
@@ -502,14 +556,27 @@ fn lang_main(args: &[String]) {
             _ => options.call_depth = value.min(u32::MAX as u64) as u32,
         }
     }
-    lang_cmd(action, path, &source, &options);
+    lang_cmd(action, path, &source, &options, secrecy);
 }
 
-fn lang_cmd(action: &str, path: &str, source: &str, options: &milkybar_lang::InterpOptions) {
+fn lang_cmd(
+    action: &str,
+    path: &str,
+    source: &str,
+    options: &milkybar_lang::InterpOptions,
+    secrecy: bool,
+) {
     let program = lower::compile_source(path, source);
 
     match action {
         "check" => {
+            if secrecy {
+                let warnings = milkybar_lang::secrecy::check(&program);
+                for w in &warnings {
+                    eprintln!("{}", w.render(path, source));
+                }
+                eprintln!("secrecy: {} warning(s) (report-only)", warnings.len());
+            }
             println!(
                 "ok: typed IR built ({} function(s), {} test(s))",
                 program.funcs.len(),

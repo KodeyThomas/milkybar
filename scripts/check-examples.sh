@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # check/run every example protocol (including the examples/groups twins) and diff attack verdicts against examples/goals/expected.txt.
+# Every ATTACK must be confirmed by its VM replay.
 # Record intended verdict changes with UPDATE_GOLDEN=1.
 set -euo pipefail
 
@@ -54,6 +55,12 @@ for file in examples/goals/*.mb; do
         failures=$((failures + 1))
     fi
     rows=$(printf '%s\n' "$report" | grep -E '^ +line [0-9]+: ' | sed -E 's/^ +line [0-9]+: +//')
+    attacks=$(printf '%s\n' "$report" | grep -cE '^ +line [0-9]+: .*  ATTACK$' || true)
+    confirmed=$(printf '%s\n' "$report" | grep -c '^      vm: confirmed on ' || true)
+    if [ "$attacks" -ne "$confirmed" ]; then
+        echo "FAIL $file: $confirmed of $attacks ATTACK(s) confirmed on the VM"
+        failures=$((failures + 1))
+    fi
     if [ -z "$rows" ]; then
         echo "FAIL attack reported no goals for $file"
         failures=$((failures + 1))

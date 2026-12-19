@@ -1,6 +1,6 @@
 //! Every `ATTACK` in `examples/goals/`, and in their secp256k1 twins, replays on the VM through
 //! `ScriptedNetwork` and `TraceDraws`: each session's wire bytes are the trace's, and every
-//! scripted delivery is used. `milkybar attack --confirm-vm` checks the claims.
+//! scripted delivery is used. `milkybar attack`'s VM replay checks the claims.
 
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::group::{self, twin};

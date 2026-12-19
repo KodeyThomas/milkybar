@@ -1,0 +1,13 @@
+audit: prims.mb secp256k1.mb --secret pmul.k --secret pmul_base.k --secret encode.p
+warning[L0402] prims.mb:565:13 in `pc_sw_mul`: a secret argument reaches the `if` condition in `pc_sw_mul`
+  flow: prim_sw_smul(k), which the precompile contract lets be secret, -> pc_sw_mul(k) -> the `if` condition in `pc_sw_mul` (prims.mb:565:13)
+warning[L0402] prims.mb:711:13 in `pc_te_mul`: a secret argument reaches the `if` condition in `pc_te_mul`
+  flow: prim_te_smul(k), which the precompile contract lets be secret, -> pc_te_mul(k) -> the `if` condition in `pc_te_mul` (prims.mb:711:13)
+warning[L0402] secp256k1.mb:721:19 in `pmul_base`: a secret argument reaches the dividend of `/` or `%` in `mulmod_ref`
+  flow: ppmadd(a.x) -> fe_mul(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (secp256k1.mb:102:17)
+warning[L0402] secp256k1.mb:721:19 in `pmul_base`: a secret argument reaches the `if` condition in `mulmod_ref`
+  flow: ppmadd(a.x) -> fe_mul(b) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (secp256k1.mb:104:14)
+warning[L0402] secp256k1.mb:725:12 in `pmul_base`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
+  flow: pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:259:21)
+warning[L0401] secp256k1.mb:814:8 in `encode`: the `if` condition depends on a secret
+0 declassification(s), 6 secrecy warning(s)

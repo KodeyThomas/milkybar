@@ -292,8 +292,8 @@ fn nonlinear_acceptance_gets_no_invented_derivation() {
     assert!(
         r.notes
             .iter()
-            .any(|n| n.contains("derivation search not applied")),
-        "the report must say the derivation search did not apply: {:?}",
+            .any(|n| n.contains("derivation search not applied") || n.contains("stopped early")),
+        "the report must say the derivation search did not cover the goal: {:?}",
         r.notes
     );
     // Fiat-Shamir Schnorr really holds, but nothing synthesised a hashed
@@ -301,7 +301,8 @@ fn nonlinear_acceptance_gets_no_invented_derivation() {
     match verdict(&r, "agreement") {
         Verdict::Unknown(msg) => {
             assert!(
-                msg.contains("derivation search does not cover this protocol"),
+                msg.contains("derivation search does not cover this protocol")
+                    || msg.contains("derivation search stopped early"),
                 "{msg}"
             );
             assert!(

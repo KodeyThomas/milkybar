@@ -301,7 +301,10 @@ fn b7_step_level_hash_is_seen_as_nonlinear() {
             goal agreement Verifier accepts with Prover on { a, h, d, c };
         }"#,
     );
-    assert_out_of_fragment(&r, &["hash_scalar"]);
+    // Since M15.3 the reason names the condition rather than the call: the
+    // search runs, sees that acceptance compares a hash of the delivered `a`,
+    // and stops there.
+    assert_out_of_fragment(&r, &["hashes or inverts a delivered value"]);
     assert_oracle_attack(only(&r));
 }
 
@@ -655,12 +658,19 @@ fn a_plain_run_has_no_markers() {
 // Round-2 review regressions (R2-B1..R2-B8 + advisories)
 // ---------------------------------------------------------------------------
 
+/// The derivation search did not cover the goal, and the report says so. Since
+/// WS15 M15.3 a hash is inside the fragment, so a protocol whose acceptance
+/// condition hashes a delivered value is no longer refused wholesale: the search
+/// runs and then stops on that condition. Both are "did not cover", and either
+/// reason satisfies this assertion; what must never happen is a HOLDS that
+/// claims a coverage the search did not have.
 fn assert_out_of_fragment(r: &AttackReport, needles: &[&str]) {
     assert!(
         r.notes
             .iter()
-            .any(|n| n.contains("derivation search not applied")),
-        "the report must say the derivation search did not apply: {:?}",
+            .any(|n| n.contains("derivation search not applied")
+                || n.contains("derivation search for") && n.contains("stopped early")),
+        "the report must say the derivation search did not cover the goal: {:?}",
         r.notes
     );
     for n in needles {
@@ -687,7 +697,8 @@ fn assert_out_of_fragment(r: &AttackReport, needles: &[&str]) {
 fn assert_unknown_out_of_fragment(v: &Verdict) {
     match v {
         Verdict::Unknown(why) => assert!(
-            why.contains("derivation search does not cover this protocol"),
+            why.contains("derivation search does not cover this protocol")
+                || why.contains("derivation search stopped early"),
             "{why}"
         ),
         other => panic!("an out-of-fragment agreement miss must be UNKNOWN: {other:?}"),
@@ -1621,7 +1632,7 @@ fn r3_secrecy_and_out_of_fragment_agreement() {
     assert!(
         r.notes
             .iter()
-            .any(|n| n.contains("derivation search not applied") && n.contains("hash_scalar")),
+            .any(|n| n.contains("stopped early") && n.contains("hashes or inverts")),
         "{:?}",
         r.notes
     );
@@ -3318,12 +3329,18 @@ fn wire_computable_inv_gap_is_unknown_but_secret_inverse_holds() {
 
 /// A wire-delivered alias to a role-level `public` binding holding a hash or
 /// inverse of a secret derivation is not wire-computable; the gate must not
-/// treat the public label as proof that the call inputs are attacker-known. The
-/// goals really hold; they are `UNKNOWN` only by the general out-of-fragment
-/// rule.
+/// treat the public label as proof that the call inputs are attacker-known.
+///
+/// Both goals really hold. Before WS15 M15.3 both were `UNKNOWN` by the
+/// out-of-fragment rule alone. The hash one is now decided: `h` is a role-level
+/// constant Bob holds over the authenticated `knows` channel, the acceptance
+/// condition `y == h` is linear in the one delivered value, and no hash of a
+/// delivered value appears — so the search covers every delivery, and the only
+/// accepting one is the value Alice herself sent. The `inv` case still has no
+/// theory behind it and stays conservative.
 #[test]
 fn public_hash_and_inv_generation_aliases_hold() {
-    for src in [
+    let hash_alias = attack_report(
         r#"protocol PublicHashGenAlias {
             group G = Ristretto255;
             role Alice { secret x = random(Scalar); public h = hash("t", x * G); }
@@ -3332,6 +3349,12 @@ fn public_hash_and_inv_generation_aliases_hold() {
             verify Bob { assert y == h; }
             goal agreement Bob accepts with Alice on { y };
         }"#,
+    );
+    match only(&hash_alias) {
+        Verdict::Holds(_) => {}
+        other => panic!("the hash alias goal is decided since M15.3: {other:?}"),
+    }
+    let inv_alias = attack_report(
         r#"protocol PublicInvGenAlias {
             group G = Ristretto255;
             role Alice { secret x = random(Scalar); public h = inv(hash_scalar("t", x * G)); }
@@ -3340,10 +3363,8 @@ fn public_hash_and_inv_generation_aliases_hold() {
             verify Bob { assert y == h; }
             goal agreement Bob accepts with Alice on { y };
         }"#,
-    ] {
-        let r = attack_report(src);
-        assert_unknown_out_of_fragment(only(&r));
-    }
+    );
+    assert_unknown_out_of_fragment(only(&inv_alias));
 }
 
 /// A wire-computable `hash_scalar` nested inside arithmetic is matched by the
@@ -3538,4 +3559,258 @@ fn kod33_challenge_binding_a_decoy_wire_forges() {
         "a decoy wire is not the commitment, so this must not be HOLDS: {:?}",
         only(&r)
     );
+}
+
+// ---------------------------------------------------------------------------
+// WS15 M15.3: a hash no longer takes the whole protocol out of fragment.
+// ---------------------------------------------------------------------------
+
+/// A `hash_scalar` in a verify block used to refuse the derivation search for
+/// every goal in the protocol (audit finding H2). It is now an opaque atom
+/// inside the fragment, so the search runs; whether it can *decide* the goal is
+/// a separate question that the solver answers per run.
+#[test]
+fn ws15_a_hash_in_verify_is_inside_the_fragment() {
+    let proto = crate::parser::parse_str(
+        r#"protocol HashInVerify {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover { nonce k = random(Scalar); let R = k * G;
+                         let c = hash_scalar("ch", R, X); let s = k + c * x; }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar("ch", R, X) * X; }
+            goal agreement Verifier accepts with Prover on { R, s };
+        }"#,
+    )
+    .expect("parse");
+    assert!(
+        in_fragment(&proto, "Verifier").is_ok(),
+        "a tagged hash is an opaque atom, not an unsupported construct: {:?}",
+        in_fragment(&proto, "Verifier")
+    );
+}
+
+/// The engine's hashes are tagged: `hash(tag, ..)` with a string literal first.
+/// Anything else is not the construct the symbolic model interns, so it stays
+/// out of fragment rather than being guessed at.
+#[test]
+fn ws15_a_hash_without_a_string_tag_stays_out_of_fragment() {
+    let proto = crate::parser::parse_str(
+        r#"protocol UntaggedHash {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover { nonce k = random(Scalar); let R = k * G; let s = k + x; }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + hash_scalar(X) * X; }
+            goal agreement Verifier accepts with Prover on { R, s };
+        }"#,
+    )
+    .expect("parse");
+    let why = in_fragment(&proto, "Verifier").expect_err("an untagged hash is refused");
+    assert!(why.contains("string tag"), "{why}");
+}
+
+/// An `inv` in a verify block is still out of fragment: the closure models only
+/// one inversion identity, so admitting it would weaken a HOLDS.
+#[test]
+fn ws15_inv_in_verify_is_still_out_of_fragment() {
+    let proto = crate::parser::parse_str(
+        r#"protocol InvInVerify {
+            group G = Ristretto255;
+            role Prover { secret x = random(Scalar); public X = x * G; }
+            role Verifier { knows Prover.X; }
+            step prove {
+                Prover { nonce k = random(Scalar); let R = k * G; let s = k + x; }
+                Prover -> Verifier: R, s;
+            }
+            verify Verifier { assert s * G == R + inv(s) * X; }
+            goal agreement Verifier accepts with Prover on { R, s };
+        }"#,
+    )
+    .expect("parse");
+    let why = in_fragment(&proto, "Verifier").expect_err("inv is refused");
+    assert!(why.contains("inv"), "{why}");
+}
+
+/// The hash-recomputation attack finder (`oracle.rs`) used to run only when the
+/// fragment whitelist refused the protocol, so admitting hashes to the fragment
+/// silently disabled it and lost four attacks (heldout `r08_dh_mac_bound_tag`
+/// among them). It now runs whenever the derivation search did not cover the
+/// goal, so the two finders compose.
+#[test]
+fn ws15_hash_recomputation_attack_survives_hashes_being_in_fragment() {
+    let r = attack_report(
+        r#"protocol RecomputableTag {
+            group G = Ristretto255;
+            role Alice { public ka = 7; }
+            role Bob { knows Alice.ka; }
+            step msg {
+                Alice { let m = random(Scalar); let t = hash_scalar("mac", m, ka); }
+                Alice -> Bob: m;
+                reveal Alice -> Bob: t;
+            }
+            verify Bob { assert t == hash_scalar("mac", m, ka); }
+            goal agreement Bob accepts with Alice on { m };
+        }"#,
+    );
+    assert!(
+        r.has_attack(),
+        "every input of the tag is public, so the attacker recomputes it: {:?}",
+        only(&r)
+    );
+}
+
+// ---------------------------------------------------------------------------
+// WS15 M15.3a follow-up: a hash the attacker can compute is in the solver's
+// span even when it is neither a wire nor a public binding.
+// ---------------------------------------------------------------------------
+
+/// Each protocol has a real forgery that uses a `hash_scalar` of values the
+/// attacker holds, at a slot where that hash is neither a wire nor a public
+/// binding. The verdict may be ATTACK or UNKNOWN, never HOLDS.
+/// `ComputableHashNeeded` is built so that the forgery needs the hash itself:
+/// `M` is authenticated and `m` is secret, so `d' = d + 1, s' = s + h(X)` is the
+/// only way to move `d`, and the oracle cannot rebuild `s'` because it does not
+/// hold `m`. Today the replay budget also stops these searches, so the cases
+/// guard the verdict, not the span: they stay correct if that budget grows.
+#[test]
+fn ws15_a_computable_hash_outside_the_span_never_holds() {
+    let cases: [(&str, Option<bool>); 9] = [
+        (
+            r#"protocol HashOfDeliveredNonce {
+                group G = Ristretto255;
+                role A {}
+                role B {}
+                step ch { B { let n = random(Scalar); } B -> A: n; }
+                step resp { A { let m = random(Scalar); let s = hash_scalar("h", n) * m; } A -> B: m, s; }
+                verify B { assert s == hash_scalar("h", n) * m; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { m, s };
+            }"#,
+            Some(true),
+        ),
+        (
+            r#"protocol HashOfConstant {
+                group G = Ristretto255;
+                role A {}
+                role B { public p = random(Scalar); }
+                step resp { A { let m = random(Scalar); let s = hash_scalar("h", 5) * m; } A -> B: m, s; }
+                verify B { assert s == hash_scalar("h", 5) * m; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { m, s };
+            }"#,
+            Some(true),
+        ),
+        (
+            r#"protocol HashOfNonceScalesAPoint {
+                group G = Ristretto255;
+                role A { secret x = random(Scalar); public X = x * G; }
+                role B { knows A.X; }
+                step ch { B { let n = random(Scalar); } B -> A: n; }
+                step resp { A { let m = random(Scalar); let M = m * G; let s = hash_scalar("h", n) * m + x; } A -> B: M; reveal A -> B: s; }
+                verify B { assert s * G == hash_scalar("h", n) * M + X; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { M, s };
+            }"#,
+            None,
+        ),
+        (
+            r#"protocol HashOfPublicKeyScalesAPoint {
+                group G = Ristretto255;
+                role A { secret x = random(Scalar); public X = x * G; }
+                role B { knows A.X; }
+                step resp { A { let m = random(Scalar); let M = m * G; let s = hash_scalar("h", X) * m + x; } A -> B: M; reveal A -> B: s; }
+                verify B { assert s * G == hash_scalar("h", X) * M + X; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { M, s };
+            }"#,
+            None,
+        ),
+        (
+            r#"protocol HashTimesAZeroWire {
+                group G = Ristretto255;
+                role A { secret x = random(Scalar); public X = x * G; }
+                role B { knows A.X; }
+                step resp { A { let m = random(Scalar); let d = m - m; let s = m + hash_scalar("h", X) * d; } A -> B: m, d, s; }
+                verify B { assert s == m + hash_scalar("h", X) * d; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { d };
+            }"#,
+            Some(true),
+        ),
+        (
+            r#"protocol ComputableHashNeeded {
+                group G = Ristretto255;
+                role A { secret m = random(Scalar); public M = m * G; secret x = random(Scalar); public X = x * G; }
+                role B { knows A.M; knows A.X; }
+                step resp { A { let d = random(Scalar); let s = m + hash_scalar("h", X) * d; } A -> B: d; reveal A -> B: s; }
+                verify B { assert s * G == M + hash_scalar("h", X) * d * G; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { d };
+            }"#,
+            None,
+        ),
+        // The hash is also a later wire: it joins the span when the attacker
+        // computes it, not when the wire arrives.
+        (
+            r#"protocol ComputableHashSentLater {
+                group G = Ristretto255;
+                role A { secret m = random(Scalar); public M = m * G; secret x = random(Scalar); public X = x * G; }
+                role B { knows A.M; knows A.X; }
+                step resp { A { let d = random(Scalar); let s = m + hash_scalar("h", X) * d; } A -> B: d; reveal A -> B: s; }
+                step late { A { let t = hash_scalar("h", X); } A -> B: t; }
+                verify B { assert s * G == M + hash_scalar("h", X) * d * G; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { d };
+            }"#,
+            None,
+        ),
+        // The attacker recovers `p` as a square root of the wire `w`, which the
+        // closure does not model, so it cannot show the hash underivable.
+        (
+            r#"protocol HashOfASquareRoot {
+                group G = Ristretto255;
+                role A { secret m = random(Scalar); public M = m * G; secret p = random(Scalar); }
+                role B { knows A.M; knows A.p; }
+                step one { A { let w = p * p; } A -> B: w; }
+                step resp { A { let d = random(Scalar); let s = m + hash_scalar("h", p) * d; } A -> B: d; reveal A -> B: s; }
+                verify B { assert s * G == M + hash_scalar("h", p) * d * G; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { d };
+            }"#,
+            None,
+        ),
+        // A hash of a delivered value unmasks a secret on the wire: it is left
+        // out of the span, and the search must stop rather than miss it.
+        (
+            r#"protocol HashOfDeliveredUnmasks {
+                group G = Ristretto255;
+                role A { knows B.b; }
+                role B { secret b = random(Scalar); }
+                step one { A { let n = random(Scalar); } A -> B: n; }
+                step two { B { let u = hash_scalar("h", n) + b; } B -> A: u; }
+                step three { A { let m = random(Scalar); let s = b * m + b * b; } A -> B: m, s; }
+                verify B { assert s == b * m + b * b; }
+                threat { sessions A = 1, B = 1; network active; }
+                goal agreement B accepts with A on { m };
+            }"#,
+            None,
+        ),
+    ];
+    for (src, attack_expected) in cases {
+        let r = attack_report(src);
+        match only(&r) {
+            Verdict::Holds(why) => panic!("a forgery exists, so HOLDS is false: {why}\n{src}"),
+            v if attack_expected == Some(true) => {
+                assert!(r.has_attack(), "the forgery is found today: {v:?}\n{src}")
+            }
+            _ => {}
+        }
+    }
 }

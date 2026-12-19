@@ -1,7 +1,7 @@
 //! Untyped abstract syntax tree produced by the parser.
 
 use crate::span::Span;
-use crate::types::Bits;
+use crate::types::{Bits, Label};
 use crate::u256::U256;
 
 /// A source-level (unresolved) type annotation.
@@ -13,6 +13,8 @@ pub enum Type {
     Unit,
     Array(Box<Type>, u64),
     Named(String),
+    /// `secret T` or `public T`.
+    Qualified(Label, Box<Type>),
 }
 
 #[derive(Debug, Clone)]
@@ -144,6 +146,10 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
+    /// `+%`, `-%`, `*%`: wrap mod 2^N, as `+ - *` do until WS16 M4.
+    WrapAdd,
+    WrapSub,
+    WrapMul,
     Div,
     Rem,
     Shl,
@@ -165,9 +171,9 @@ impl BinOp {
     /// Unmasked integer result of an arithmetic, bitwise or shift operator.
     pub(crate) fn wrapping(self, a: U256, b: U256) -> Option<U256> {
         Some(match self {
-            BinOp::Add => a.wrapping_add(b),
-            BinOp::Sub => a.wrapping_sub(b),
-            BinOp::Mul => a.wrapping_mul(b),
+            BinOp::Add | BinOp::WrapAdd => a.wrapping_add(b),
+            BinOp::Sub | BinOp::WrapSub => a.wrapping_sub(b),
+            BinOp::Mul | BinOp::WrapMul => a.wrapping_mul(b),
             BinOp::Div => a.div_rem(b).0,
             BinOp::Rem => a.div_rem(b).1,
             BinOp::Shl => a.wrapping_shl(b.shift_amount()),
@@ -270,6 +276,12 @@ pub enum Expr {
         hi: Box<Expr>,
         span: Span,
     },
+    /// `declassify(value, "reason")`.
+    Declassify {
+        value: Box<Expr>,
+        reason: String,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -290,7 +302,8 @@ impl Expr {
             | Expr::StructLit { span, .. }
             | Expr::ArrayLit { span, .. }
             | Expr::ArrayRepeat { span, .. }
-            | Expr::Slice { span, .. } => *span,
+            | Expr::Slice { span, .. }
+            | Expr::Declassify { span, .. } => *span,
         }
     }
 }

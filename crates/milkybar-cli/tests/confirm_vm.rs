@@ -1,6 +1,7 @@
-//! `milkybar attack --confirm-vm`: every `ATTACK` in `examples/goals` and `examples/heldout`, and
-//! in their secp256k1 twins, is confirmed on the VM at both ISAs, and the flag changes no other
-//! verdict line.
+//! `milkybar attack` replays every `ATTACK` on the VM by default: every one in `examples/goals`
+//! and `examples/heldout`, and in their secp256k1 twins, is confirmed at both ISAs, and the replay
+//! changes no verdict line. A protocol that does not compile keeps its verdict, and a replay that
+//! disagrees is never silent.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,13 +9,27 @@ use std::process::Command;
 use milkybar_core::group::{self, twin};
 
 fn attack(path: &Path, flags: &[&str]) -> (String, Option<i32>) {
-    let out = Command::new(env!("CARGO_BIN_EXE_milkybar"))
-        .arg("attack")
-        .arg(path)
-        .args(flags)
-        .output()
-        .unwrap();
-    (String::from_utf8(out.stdout).unwrap(), out.status.code())
+    let (out, _, code) = attack_env(path, flags, false);
+    (out, code)
+}
+
+/// `milkybar attack`, with the test hook that forces every replay to disagree if `mismatch`:
+/// stdout, stderr and the exit code.
+fn attack_env(path: &Path, flags: &[&str], mismatch: bool) -> (String, String, Option<i32>) {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));
+    cmd.arg("attack").arg(path).args(flags);
+    if mismatch {
+        cmd.env("MILKYBAR_TEST_FORCE_VM_MISMATCH", "1");
+    }
+    let out = cmd.output().unwrap();
+    let text = |b: Vec<u8>| String::from_utf8(b).unwrap();
+    (text(out.stdout), text(out.stderr), out.status.code())
+}
+
+fn example(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../examples")
+        .join(name)
 }
 
 /// The examples under `examples/goals` and `examples/heldout`, sorted.
@@ -69,19 +84,19 @@ fn every_secp256k1_twin_attack_is_confirmed_on_the_vm() {
     assert_eq!(confirmed, 41);
 }
 
-/// Every `ATTACK` of `files` confirmed at `--isa 1` and `--isa 2`, every other verdict line
-/// unchanged; the number confirmed.
+/// Every `ATTACK` of `files` confirmed by default (`vm-isa-2`) and with `--isa 1`, and the verdict
+/// lines and exit code the same as with `--no-confirm-vm`; the number confirmed.
 fn confirm_all(files: &[PathBuf]) -> usize {
     std::thread::scope(|scope| {
         let handles: Vec<_> = files
             .iter()
             .map(|path| {
                 scope.spawn(move || {
-                    let (plain, plain_code) = attack(path, &[]);
+                    let (plain, plain_code) = attack(path, &["--no-confirm-vm"]);
                     let name = path.display();
                     let confirmed = ["1", "2"].map(|isa| {
-                        let flags = ["--confirm-vm", "--profile", "default", "--isa", isa];
-                        let (vm, vm_code) = attack(path, &flags);
+                        let flags: &[&str] = if isa == "1" { &["--isa", "1"] } else { &[] };
+                        let (vm, vm_code) = attack(path, flags);
                         assert_eq!(vm_code, plain_code, "{name} --isa {isa}");
                         confirmed_lines(&plain, &vm, isa, &name.to_string())
                     });
@@ -94,10 +109,9 @@ fn confirm_all(files: &[PathBuf]) -> usize {
     })
 }
 
-/// The `ATTACK` lines of `plain` confirmed on `vm-isa-{isa}` in `vm`, and every other verdict
-/// line the same; how many were confirmed.
+/// `vm` has the verdict lines of `plain` and a `vm: confirmed on vm-isa-{isa}` line for each
+/// `ATTACK`; how many.
 fn confirmed_lines(plain: &str, vm: &str, isa: &str, name: &str) -> usize {
-    let mut confirmed = 0;
     // Concrete values vary between runs: compare the verdict lines.
     let verdicts = |out: &str| -> Vec<String> {
         out.lines()
@@ -105,27 +119,119 @@ fn confirmed_lines(plain: &str, vm: &str, isa: &str, name: &str) -> usize {
             .map(String::from)
             .collect()
     };
-    for (p, v) in verdicts(plain).into_iter().zip(verdicts(vm)) {
-        if p.ends_with("  ATTACK") {
-            assert!(
-                v.starts_with(&format!("{p}  confirmed on vm-isa-{isa} (artifact sha256=")),
-                "{name}: {v}"
-            );
-            confirmed += 1;
-        } else {
-            assert_eq!(p, v, "{name}");
-        }
-    }
-    assert_eq!(verdicts(plain).len(), verdicts(vm).len(), "{name}");
+    assert_eq!(verdicts(plain), verdicts(vm), "{name}");
+    let attacks = verdicts(vm)
+        .iter()
+        .filter(|l| l.ends_with("  ATTACK"))
+        .count();
+    let prefix = format!("      vm: confirmed on vm-isa-{isa} (artifact sha256=");
+    let confirmed = vm.lines().filter(|l| l.starts_with(&prefix)).count();
+    assert_eq!(confirmed, attacks, "{name}: {vm}");
+    assert!(!plain.contains("      vm: "), "{name}");
     confirmed
 }
 
 #[test]
-fn profile_flags_need_confirm_vm() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/goals/schnorr.mb");
-    assert_eq!(attack(&path, &["--profile", "default"]).1, Some(1));
-    assert_eq!(
-        attack(&path, &["--confirm-vm", "--profile", "x"]).1,
-        Some(1)
+fn replay_flags() {
+    let path = example("goals/bad_nonce_reuse.mb");
+    for bad in [
+        &["--no-confirm-vm", "--profile", "default"][..],
+        &["--no-confirm-vm", "--gas", "5"],
+        &["--no-confirm-vm", "--confirm-vm"],
+        &["--profile", "x"],
+        &["--no-confirm-vm", "--isa", "2"],
+    ] {
+        assert_eq!(attack(&path, bad).1, Some(1), "{bad:?}");
+    }
+    // `--confirm-vm` is the default, kept for compatibility.
+    for flags in [&[][..], &["--confirm-vm"], &["--profile", "default"]] {
+        let (out, code) = attack(&path, flags);
+        assert_eq!(code, Some(2), "{flags:?}");
+        assert!(out.contains("\n      vm: confirmed on vm-isa-2 "), "{out}");
+    }
+}
+
+/// `--json` carries the replay in a stable `vm_replay` field on each `ATTACK`.
+#[test]
+fn json_reports_the_replay() {
+    let path = example("goals/bad_nonce_reuse.mb");
+    let status = |flags: &[&str]| {
+        let (out, code) = attack(&path, &[&["--json"], flags].concat());
+        assert_eq!(code, Some(2));
+        let at = out.find("\"vm_replay\":{").expect("vm_replay");
+        out[at..]
+            .split_once("\"status\":\"")
+            .unwrap()
+            .1
+            .split('"')
+            .next()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(status(&[]), "confirmed");
+    assert_eq!(status(&["--no-confirm-vm"]), "disabled");
+}
+
+/// A protocol the generator rejects (a role that acts but holds no state) keeps its `ATTACK`,
+/// with a note that the replay was skipped and why; the exit code is unchanged.
+#[test]
+fn an_uncompilable_protocol_keeps_its_verdict_unconfirmed() {
+    let source = std::fs::read_to_string(example("goals/bad_nonce_reuse.mb"))
+        .unwrap()
+        .replace(
+            "    role Verifier {",
+            "    role Idle { }\n\n    role Verifier {",
+        )
+        .replace(
+            "    goal secrecy",
+            "    step idle { Idle { assert G == G; } }\n\n    goal secrecy",
+        );
+    let path =
+        std::env::temp_dir().join(format!("milkybar-uncompilable-{}.mb", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let (out, code) = attack(&path, &[]);
+    let (json, json_code) = attack(&path, &["--json"]);
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!((code, json_code), (Some(2), Some(2)));
+    assert!(
+        out.contains("  line 44: secrecy Prover.x  ATTACK\n"),
+        "{out}"
     );
+    assert!(
+        out.contains(
+            "\n      vm: replay skipped, the protocol does not compile (generation: role `Idle` acts but holds no state); the AST verdict stands unconfirmed\n"
+        ),
+        "{out}"
+    );
+    assert!(json.contains("\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"generation: role `Idle` acts but holds no state\",\"status\":\"skipped\"}"), "{json}");
+}
+
+/// A replay that disagrees (forced by the test hook) keeps the `ATTACK`, says so on its line and
+/// in an error, and exits 4, in text and JSON.
+#[test]
+fn a_replay_mismatch_is_never_silent() {
+    let path = example("goals/bad_nonce_reuse.mb");
+    let (out, err, code) = attack_env(&path, &[], true);
+    assert_eq!(code, Some(4));
+    assert!(
+        out.contains("  line 40: secrecy Prover.x  ATTACK\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains(
+            "\n      vm: NOT reproduced on vm-isa-2: forced by MILKYBAR_TEST_FORCE_VM_MISMATCH\n"
+        ),
+        "{out}"
+    );
+    let holds = |l: &str| l.starts_with("  line ") && l.ends_with("  HOLDS");
+    assert!(!out.lines().any(holds), "{out}");
+    let error =
+        "error: 1 attack(s) NOT reproduced on vm-isa-2: the model and the implementation disagree";
+    assert!(err.contains(error), "{err}");
+    let (json, err, code) = attack_env(&path, &["--json"], true);
+    assert_eq!(code, Some(4));
+    assert!(json.contains("\"verdict\":\"ATTACK\",\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"forced by MILKYBAR_TEST_FORCE_VM_MISMATCH\",\"status\":\"not_reproduced\"}"), "{json}");
+    assert!(err.contains(error), "{err}");
+    // Off, nothing is replayed, so the hook has nothing to disagree with.
+    assert_eq!(attack_env(&path, &["--no-confirm-vm"], true).2, Some(2));
 }

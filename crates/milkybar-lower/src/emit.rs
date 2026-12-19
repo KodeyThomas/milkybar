@@ -23,6 +23,7 @@ use milkybar_vm::{Isa, asm};
 use crate::abi::{
     self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape, ceil_words,
 };
+use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{
     LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_DIVISION_BY_ZERO,
@@ -356,6 +357,7 @@ impl<'p> LiteralScan<'p> {
             | Expr::Field { base: e, .. }
             | Expr::Len { target: e, .. }
             | Expr::Cast { value: e, .. }
+            | Expr::Declassify { value: e, .. }
             | Expr::ArrayRepeat { element: e, .. } => vec![e],
             Expr::Binary {
                 op, lhs, rhs, ty, ..
@@ -385,6 +387,7 @@ struct LowerContext<'a> {
     signatures: &'a [Option<FunctionSig>],
     bytes_capacity: u64,
     isa: Isa,
+    prims: Precompiles,
 }
 
 /// Lowers `entries`, each with its entry ABI shape, into one artifact: the
@@ -395,6 +398,7 @@ pub(crate) fn lower(
     entries: &[(&str, &EntryShape)],
     profile: &Profile,
     reachable: &[usize],
+    prims: Precompiles,
 ) -> Result<LoweredSet, Vec<LowerError>> {
     let internal = |kind| {
         vec![LowerError {
@@ -451,6 +455,7 @@ pub(crate) fn lower(
         signatures: &signatures,
         bytes_capacity,
         isa: crate::target_isa(profile),
+        prims,
     };
     let mut state = EmitState {
         next_tag: 1,
@@ -593,6 +598,7 @@ fn lower_function(
     );
     emitter.ret = sig.ret;
     emitter.isa = ctx.isa;
+    emitter.prims = ctx.prims;
     emitter.function_prologue(&sig.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
@@ -634,6 +640,7 @@ fn lower_entry_function(
     );
     emitter.ret = RetConv::entry_ret(&plan.result);
     emitter.isa = ctx.isa;
+    emitter.prims = ctx.prims;
     emitter.entry_prologue(&plan.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
@@ -817,6 +824,7 @@ struct FuncEmitter<'a> {
     returns: u32,
     ret: RetConv,
     isa: Isa,
+    prims: Precompiles,
     state: &'a mut EmitState,
 }
 
@@ -867,6 +875,7 @@ impl<'a> FuncEmitter<'a> {
             returns: 0,
             ret: RetConv::Unit,
             isa: Isa::V1,
+            prims: Precompiles::default(),
             state,
         }
     }
@@ -1279,6 +1288,8 @@ impl<'a> FuncEmitter<'a> {
 
     fn eval_expr(&mut self, expr: &Expr) -> Result<(), LowerError> {
         match expr {
+            // The identity: no bytecode, so annotated and unannotated programs lower alike.
+            Expr::Declassify { value, .. } => self.eval_expr(value),
             Expr::Int { value, ty, span } => {
                 let Type::U(bits) = ty else {
                     return Err(LowerError {
@@ -1614,12 +1625,12 @@ impl<'a> FuncEmitter<'a> {
                     self.trap_if_zero(span);
                 }
                 match op {
-                    BinOp::Add => self.op(opcode::ADD),
-                    BinOp::Sub => {
+                    BinOp::Add | BinOp::WrapAdd => self.op(opcode::ADD),
+                    BinOp::Sub | BinOp::WrapSub => {
                         self.op(opcode::SWAP1);
                         self.op(opcode::SUB);
                     }
-                    BinOp::Mul => self.op(opcode::MUL),
+                    BinOp::Mul | BinOp::WrapMul => self.op(opcode::MUL),
                     BinOp::Div => {
                         self.op(opcode::SWAP1);
                         self.op(opcode::DIV);
@@ -1674,7 +1685,7 @@ impl<'a> FuncEmitter<'a> {
             self.push_u64(self.isa.version().into());
             return Ok(());
         }
-        if let Some(prim) = crate::prim_op(name).filter(|_| self.isa == Isa::V2) {
+        if let Some(prim) = self.prims.op(name) {
             return self.lower_prim(name, prim, args, span);
         }
         let Some(&index) = self.functions.get(name) else {

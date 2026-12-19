@@ -3,6 +3,40 @@
 The `milkybar` binary. `milkybar --help` prints the usage of every subcommand and
 `milkybar <command> --help` (or `-h`, or `milkybar help <command>`) explains one.
 
+## Diagnostics
+
+Every diagnostic code lives in one registry, `milkybar_core::codes`. A code is
+a prefix and four digits: `M` for the protocol language, `L` for the
+implementation language, `V` for the VM. `L0400`–`L0459` are reserved for
+WS14, WS16 and WS17; WS14's secrecy codes (`L0401`–`L0412`) are still defined
+in `milkybar-lang`'s `codes.rs` until they move into the registry.
+`milkybar explain CODE` prints a code's entry, and exits 1 for a code with no
+entry.
+
+When stderr is a terminal, diagnostics are drawn with `annotate-snippets`,
+with the code in the title (`error[M0004]: ...`) and a pointer to
+`milkybar explain`. `--color auto|always|never` (also `--color=WHEN`, accepted
+anywhere on the command line) sets their color; under `auto`, the default, a
+non-empty `NO_COLOR` turns color off. When stderr is not a terminal (a pipe, a
+file, CI), the output is the plain format, byte for byte as before, whatever
+`--color` says, so scripts that read it see no change.
+
+### Milestones (WS19)
+
+- **M1:** the code registry in `milkybar-core`, `milkybar explain`, and the
+  `annotate-snippets` renderer with `--color` and `NO_COLOR`. Piped output is
+  byte-identical for every example, proven by a diff. Seeded with the lexer's
+  codes, `M0001`–`M0004`.
+- **M2:** every diagnostic gets a code, with no cascades; WS14's `L04xx` codes
+  move into the registry.
+- **M3:** one shared flag parser, including 13.7: `fuzz` appears in usage;
+  unknown commands and flags are rejected before any file is read;
+  `--version`; every usage error exits 1; `vm-run --seed` takes hex only.
+- **M4:** TTY progress on stderr, and verdict badges.
+- **M5:** a sequence chart for ATTACK traces, and gas bars.
+- **M6:** a documented `--json` schema with snapshot tests, and an ASCII
+  fallback audit.
+
 ## Seeds
 
 `attack` and `run` draw every honest `random(...)` value from a SHA-256
@@ -13,6 +47,17 @@ the seed comes from the OS. Either way it is printed to stderr as
 `seed: 0x...`, so any run can be repeated. `vm-run --seed` takes the same hex
 seed and draws the same values as `run`, so their outputs diff cleanly. It
 also still takes a decimal seed for its older `SplitMix64` stream.
+
+## `milkybar run`
+
+`run` lowers the protocol under the default profile (`vm-isa-2`) and runs one
+session on the VM: `vm-run --profile default`. Its stdout is byte-identical to
+the AST runtime's on every honest run of `examples/`. With `--tamper` or
+`--drop` a role stops at its first failed check, so its later checks print
+`NOT RUN` where the runtime prints `FAIL`. A trap prints the protocol code it
+maps to through the manifest `source_map` and exits 1; running out of gas
+exits 3. The hidden `--engine runtime` runs the AST runtime instead, the
+oracle until WS18 M5 (`--engine vm` is the default).
 
 ## `milkybar attack` header
 
@@ -49,7 +94,12 @@ for a dropped message) and `claim`. `action` and `claim` carry a `kind`
 (`honest`, `replay`, `chosen`, `offset`, `identity`, `derived`;
 `secrecy_derived`, `agreement_violated`, `soundness_forged`, `no_extractor`)
 and that variant's fields. Values are strings in the text report's form, such
-as `Scalar(<hex>)`. Exit codes are the same as without `--json`.
+as `Scalar(<hex>)`. An `ATTACK` also has `vm_replay`, its replay on the VM
+(see `crates/milkybar-host/README.md`): `status` is `confirmed` (with
+`artifact_sha256` and `gas`), `not_reproduced`, `unknown`, `skipped` (the
+protocol does not compile; each of these three with a `reason`) or `disabled`
+(`--no-confirm-vm`); all but `disabled` name the `isa` (`vm-isa-N`). Exit codes
+are the same as without `--json`.
 
 ## `milkybar attack` exit codes
 
@@ -59,7 +109,12 @@ as `Scalar(<hex>)`. Exit codes are the same as without `--json`.
 | 1 | Usage, read, parse or model error; no verdicts were reached. |
 | 2 | At least one goal is `ATTACK`. |
 | 3 | No goal is `ATTACK`, but at least one is `UNKNOWN` or `UNSUPPORTED`, or the protocol has no goals. |
-| 4 | `--confirm-vm` could not reproduce a reported attack on the lowered VM roles. |
+| 4 | The VM replay could not reproduce a reported attack on the lowered roles (not with `--no-confirm-vm`). |
+
+Test-only hook: with the environment variable `MILKYBAR_TEST_FORCE_VM_MISMATCH`
+set, every VM replay reports "NOT reproduced", so tests can check that a
+disagreement is never silent (exit 4, an error on stderr, the `ATTACK` kept). It
+can only force a failure, never a confirmation; do not set it outside tests.
 
 `ATTACK` takes precedence over `UNKNOWN`, so a CI gate can treat 2 as "broken"
 and 3 as "not decided". `VACUOUS` exits 0: the protocol's own threat model

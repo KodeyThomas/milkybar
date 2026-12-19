@@ -17,10 +17,12 @@ mod linalg;
 mod oracle;
 mod report;
 mod search;
+mod shield;
 mod sim;
 mod soundness;
 mod special;
 mod syntax;
+mod theory;
 
 #[cfg(test)]
 mod bind_tests;
@@ -37,9 +39,13 @@ mod oracle_tests;
 #[cfg(test)]
 mod quotient_tests;
 #[cfg(test)]
+mod shield_tests;
+#[cfg(test)]
 mod special_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod theory_tests;
 
 use crate::runtime::Value;
 use crate::span::Span;

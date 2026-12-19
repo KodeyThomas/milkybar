@@ -16,6 +16,10 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
+  # The slow whole-corpus sweeps, split so each runner gets about the same CPU time (CI timings,
+  # 2026-12-19): A ~1,290 CPU-s, B ~1,240 CPU-s; everything else runs in `test`.
+  SWEEPS_A: binary_id(milkybar-proto::differential)
+  SWEEPS_B: binary_id(milkybar-core::attack_replay) | binary_id(milkybar-host::differential) | binary_id(milkybar-fuzz::secp256k1) | binary_id(milkybar-lower::prims)
 
 jobs:
   fmt:
@@ -69,8 +73,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
       - run: cargo build --workspace --all-targets --release --locked
-      - run: cargo test --workspace --release --locked
+      # nextest runs tests from every binary in parallel. The whole-corpus sweeps (~2,900 CPU-s on
+      # a 4-core runner) run in the `sweeps` job below, on their own runners.
+      - run: cargo nextest run --workspace --release --locked --no-fail-fast -E "not ($SWEEPS_A | $SWEEPS_B)"
+      - run: cargo test --workspace --release --locked --doc
       - name: Checker dependency guard
         run: |
           if cargo tree -p milkybar-cert --locked | grep -E 'milkybar-(core|lang|vm|lower|record)'; then
@@ -89,6 +97,20 @@ jobs:
       - run: scripts/check-lower-libs.sh --gas-report target/release/milkybar
       # The same on vm-isa-2, where lib/lang/prims.mb calls lower to precompiles.
       - run: scripts/check-lower-libs.sh --isa 2 target/release/milkybar
+
+  sweeps:
+    name: test sweeps (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [A, B]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
+      - run: cargo nextest run --workspace --release --locked --no-fail-fast -E "${{ matrix.shard == 'A' && env.SWEEPS_A || env.SWEEPS_B }}"
 
   lang-libs:
     name: language libraries against generated and public hash vectors
@@ -124,15 +146,3 @@ jobs:
         with:
           workspaces: conformance -> target
       - run: scripts/check-conformance.sh
-
-
-  calibration:
-    name: precompile prices against ceil(1.5 k t) (advisory, non-required)
-    runs-on: ubuntu-latest
-    # A shared runner is not an idle reference machine: this flags drift, it does not gate.
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - run: scripts/calibrate-precompiles.sh --runs 1 --max-load 1000

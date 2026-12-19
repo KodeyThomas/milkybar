@@ -27,7 +27,8 @@ pub(crate) fn field(name: &str) -> String {
 }
 
 pub(crate) enum Op {
-    Code(String),
+    /// A statement and the protocol binding it implements.
+    Code(String, Span),
     Assert(String, Span, AssertKind),
     Recv(usize),
     Send(usize),
@@ -85,6 +86,9 @@ pub(crate) struct Gen<'p> {
     /// Points the expression being generated hashes, which the statement checks are encodable
     /// first when the group's encoding cannot carry every point.
     hashed: Vec<(String, Span)>,
+    /// The span of each `inv` call site; call site `i` goes through its own `mbp_inv_{i}`, so a
+    /// trap on a zero input names its protocol span.
+    pub(crate) invs: Vec<Span>,
 }
 
 /// Generate the implementation-language source for every role of a macro-expanded protocol.
@@ -111,6 +115,7 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
         created: 0,
         backend,
         hashed: Vec::new(),
+        invs: Vec::new(),
     };
     for r in &proto.roles {
         if g.role_index(&r.name).is_ok() {
@@ -449,7 +454,7 @@ impl<'p> Gen<'p> {
         self.push(
             r,
             e,
-            Op::Code(format!("st.{} = {code};", field(&b.name.name))),
+            Op::Code(format!("st.{} = {code};", field(&b.name.name)), b.span),
         );
         Ok(())
     }
@@ -699,7 +704,17 @@ impl<'p> Gen<'p> {
                 })
             }
             ("inv", [a]) => match self.expr(scope, a)? {
-                (c, Ty::Scalar) => Ok((format!("mbp_inv({c})"), Ty::Scalar)),
+                (c, Ty::Scalar) => {
+                    let i = self
+                        .invs
+                        .iter()
+                        .position(|&s| s == span)
+                        .unwrap_or_else(|| {
+                            self.invs.push(span);
+                            self.invs.len() - 1
+                        });
+                    Ok((format!("mbp_inv_{i}({c})"), Ty::Scalar))
+                }
                 (_, t) => reject(format!("inv expects Scalar, found {}", t.name()), span),
             },
             (

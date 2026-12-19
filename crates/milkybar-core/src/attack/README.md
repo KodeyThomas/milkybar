@@ -58,6 +58,14 @@ calls it before `derive_for_session` and, on rejection, sets
 `driver.rs:968`: "derivation search not applied for `<goal>`: hash_scalar appears
 in a protocol expression".
 
+**Since M15.3a** a tagged `hash`/`hash_scalar` is admitted as an opaque atom, so
+only `inv` still refuses a protocol outright. The search now runs on these
+protocols and, where acceptance hashes a delivered value, stops there instead
+(`search.rs`, "the acceptance condition hashes or inverts a delivered value") —
+the same fail-closed `UNKNOWN`, reached with a reason about the goal rather than
+about the whole protocol. Deciding those goals is M15.3b. The rest of this
+section describes the wall as the design found it.
+
 Two consequences, and only the second is the real problem:
 
 - The *attack-finding* half loses the algebraic solver. The menu search
@@ -260,24 +268,47 @@ WS20 20.c also waits on VM-side decision W1 for BN254.
 
 The goal is narrow and testable: **a protocol whose verify block contains a hash
 must be able to reach HOLDS**, with the same fail-closed discipline as today.
-Targets are WS8 priority 1, narrowed to what is still open on 193da210. Heldout
-has one open goal left, `q10_challenge_resp_auth.mb`'s agreement; the corpus has
-14 advisory mismatches, and 13 of them are "ground truth HOLDS, engine UNKNOWN"
-on protocols whose checks hash:
+
+**Correction (2026-12-19).** An earlier draft of this section claimed that 13 of
+the corpus's 14 advisory mismatches were blocked by a hash in a check. That was
+inferred from the protocols' shape — they do hash in their checks — and not from
+their notes. Reading every goal's note on all 96 files gives the real breakdown:
+
+| Blocker | Goals | Which |
+|---|---:|---|
+| Cross-wire delivery coverage gap (`coverage.rs`): "X multiplies a delivered value by one the attacker cannot compute, and deliveries related across wires are not searched" | 9 | `dh_mac_hash` ×4, `kex_static_auth_fix_ok` ×4, `key_confusion_unknown_key_share` ×1 |
+| Product-closure budget (the `MAX_PRODUCT_SINGLES` 14-row cap) | 1 | `replay_fs_verifier_nonce_ok` secrecy |
+| **A hash in a check (this section)** | **1** | `replay_fs_verifier_nonce_ok` agreement |
+| Multiple generators, single-basepoint model (`sim.rs:324 derived_terms_allowed`) | 1 | `pedersen_opening` |
+| "a verify assert is not an equality" | 1 | `multiple_generators_distinct` |
+| Soundness, WS8 priority 2 | 1 | `or_proof` |
+
+So the acceptance list for this section is **two goals**, not thirteen:
 
 ```text
-dh_mac_hash.mb                   secrecy Alice.K_a / Bob.K_b / Alice.S_a / Bob.S_b
-kex_static_auth_fix_ok.mb        secrecy Alice.K_a / Bob.K_b / Alice.S_a / Bob.S_b
-key_confusion_unknown_key_share  secrecy Alice.K_a
-replay_fs_verifier_nonce_ok.mb   secrecy Prover.x, agreement Verifier/Prover {n, R, s}
-pedersen_opening.mb              agreement Bob/Alice {C, x, r}
-multiple_generators_distinct.mb  agreement Bob/Alice {X}
+examples/heldout/q10_challenge_resp_auth.mb   agreement B accepts with A on {n}
+examples/corpus/replay_fs_verifier_nonce_ok.mb  agreement Verifier accepts with Prover on {n, R, s}
 ```
 
-The fourteenth, `or_proof.mb`'s soundness goal, is WS8 priority 2 and is not a
-WS15 target. `multiple_generators_distinct.mb` is blocked by the
-single-basepoint refusal (`sim.rs:324 derived_terms_allowed`) rather than by a
-hash, so it is a bonus, not an acceptance criterion.
+Both report "derivation search not applied ...: in verify: hash_scalar appears in
+a protocol expression" today. `q10` is a heldout goal, so deciding it is a STOP
+for owner review before it lands, however well-argued the change.
+
+The nine goals in the first row are the largest single block of undecided
+corpus goals, and they are **not** this section's work: they need the delivery
+menu to carry a value observed on one wire onto another, which is WS8 priority
+1. They are tracked there, not here.
+
+**The case for this section does not rest on that count.** Across `examples/`,
+14 goals lose the derivation search entirely, because one unsupported call
+anywhere in the protocol takes the *whole protocol* out of fragment: 12 for a
+hash in a verify block (6 `hash`, 6 `hash_scalar`), 1 for an `inv` in a verify
+block, and 1 for an `inv` in a step. Most of them are decided by other
+means today — `bind.rs`'s tag rule, or an attack the menu finds — so the lost
+search shows up as missing attack-finding power rather than as UNKNOWN. Since
+hashing in a check is what most real protocols do, and since WS20's primitives
+have no polynomial content at all, a per-goal fragment is a prerequisite for the
+theories rather than a yield play.
 
 ### 3.1 Why `No` is sound for free hashes
 
@@ -763,7 +794,8 @@ AST engine and the VM engine stay in step.
 | M15.0 | **This design.** | M0 | No code. |
 | M15.1 | **`Coeff` split** (§2.4 item 1): `Coeff` extracted from `Field`; `Poly`, `Mono`, `Echelon`, `Space` generic over it. | — | Pure refactor, no verdict change; `linalg_tests.rs` is the gate. |
 | M15.2 | **`Theory` trait and the group theory** (§2.1): the trait, `Answer`, `Completeness`, and today's rules wrapped as `group.<curve>/1`, still the only implementation. | **M9** | WS18 decision 11 puts the trait and `Sym::App` at M9; this is that PR on the AST side. |
-| M15.3 | **Free-hash theory** (§3): `hash.free/1`, the generic saturation fixpoint, per-goal fragments replacing `in_fragment`, `bind.rs` kept and cross-checked. | M9 | Acceptance: the 12 hash-blocked corpus advisories of §3 and heldout `q10` decided; 0 false HOLDS. This is audit finding H2. |
+| M15.3a | **Hashes inside the fragment** (§3): a tagged `hash`/`hash_scalar` is an opaque atom the whitelist admits, so one hash no longer switches the derivation search off for the whole protocol. The two verdict rules that keyed off "the whitelist refused this protocol" — the `oracle.rs` attack finder and the `bind.rs` tag-binding HOLDS — key off `DerivState::covered()` instead. Every `hash_scalar` the attacker can compute joins the solver's span from the first slot at which the timed closure derives it, even when it is also a later wire, so the span still over-approximates the attacker now that hashes reach the search. A hash the closure does not derive stays out only when `GroupTheory::complete_for_target` accepts it, and a candidate that uses a computed hash cannot be replayed, so it is never confirmed and ends `UNKNOWN`, never `HOLDS`. | M9 | Landed. No verdict change on any of the 96 files; the search now reaches 13 goals it used to refuse outright. This is the structural half of audit finding H2. |
+| M15.3b | **Free-hash deduction** (§3): `hash.free/1` and the saturation fixpoint, so an acceptance condition that hashes a *delivered* value can be decided instead of stopping. Per-goal fragments for the remaining protocol-wide clauses. | M9 | Acceptance: the two goals of §3 decided (corpus `replay_fs_verifier_nonce_ok`'s agreement, and heldout `q10`, whose change is a STOP for owner review); 0 false HOLDS. This is audit finding H2. |
 | M15.4 | **Scheduler** (§4.1): explicit event schedule, sequential composition only. | M9 | Acceptance: byte-identical `RunData` and verdicts on all 96 files. |
 | M15.5 | **Interleaving + POR** (§4.2–4.4) behind `threat { interleave; }`, off by default. | M9–M10 | Acceptance: the cross-session relay example; unreduced-vs-POR differential on small protocols. |
 | M15.6 | **Programmable-oracle mode and the `RosLinear` note** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Acceptance: both examples report `UNKNOWN` with the `RosLinear` relation printed, and no ATTACK or HOLDS; the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |

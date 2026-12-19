@@ -76,6 +76,7 @@ pub fn lower_test_drivers(program: &ir::Program, profile: &Profile) -> Vec<Lower
                 name: name.clone(),
                 params: Vec::new(),
                 ret: Type::Unit,
+                labels: ir::Labels::default(),
                 body: test.body.clone(),
                 span: test.span,
             });

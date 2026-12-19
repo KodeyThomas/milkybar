@@ -94,7 +94,7 @@ pub(super) fn delivery_facts<R: RngCore + CryptoRng, F: Field>(
 /// The generic run is every run's superset of observations only when no role
 /// aborted in it and every wire carried a scalar, point or bytes value, each
 /// delivered as a marker.
-fn completed<R: RngCore + CryptoRng, F: Field>(
+pub(super) fn completed<R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
     run: &RunData<'_, R, F>,
     sessions: usize,

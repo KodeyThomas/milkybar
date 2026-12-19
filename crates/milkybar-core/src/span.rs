@@ -42,6 +42,8 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
+    /// Its code in [`crate::codes::REGISTRY`], if it has one yet.
+    pub code: Option<&'static str>,
 }
 
 impl Diagnostic {
@@ -51,6 +53,7 @@ impl Diagnostic {
             message: message.into(),
             span,
             help: None,
+            code: None,
         }
     }
 
@@ -60,11 +63,17 @@ impl Diagnostic {
             message: message.into(),
             span,
             help: None,
+            code: None,
         }
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
+        self
+    }
+
+    pub fn with_code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
         self
     }
 

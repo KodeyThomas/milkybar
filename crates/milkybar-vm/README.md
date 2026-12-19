@@ -538,8 +538,8 @@ harness in `crates/milkybar-precompile-oracle/tests/calibration.rs`: before
 each run it waits for the one-minute load average to fall below 1, keeps
 each case's worst time over the runs and the largest `k`, prints
 `ceil(1.5 k t)` beside every price with the constants derived from them, and
-fails if any price is below its `ceil(1.5 k t)`. A non-gating CI job runs it
-on the shared runner to flag drift. Each constant is rounded up to a
+fails if any price is below its `ceil(1.5 k t)`. It runs locally, not in CI:
+shared runners swing `k` by about 30% between runs, too much to flag drift. Each constant is rounded up to a
 multiple of 8 below 1,000 gas and of 100 above. `V` for Weierstrass stays
 100 (a discriminant); the Edwards `V` is what Edwards `EC_ON_CURVE` costs
 beyond the shared `G_EC_ON_CURVE`. `F_SQRT` keeps `16 s^2`, above the
@@ -858,7 +858,7 @@ the roles' cost stops being cryptography.
   schedule 2; the examples, held-out set and corpus gates pass unchanged;
   verifier rejection tests for every new reason.
 - **Constant time:** section 5.
-- **Gas:** a table test pins every schedule entry; the calibration job of
+- **Gas:** a table test pins every schedule entry; the calibration run of
   section 6.
 
 ### 11. Milestones
@@ -946,7 +946,7 @@ The owner approved every recommendation:
 8. **Default ISA:** `--isa 2` becomes the default once the full differential
    and constant-time suites pass. Done in M8b: `milkybar lower` and
    `milkybar compile` default to `vm-isa-2` and schedule 2, and so do
-   `milkybar vm-run`, `fuzz` and `attack --confirm-vm`; all five share one
+   `milkybar vm-run`, `fuzz` and `attack` (its VM replay); all five share one
    `--isa 1|2` parser.
 
 Later decisions, during M2:

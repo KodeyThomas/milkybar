@@ -10,6 +10,7 @@ name = "milkybar"
 path = "src/main.rs"
 
 [dependencies]
+annotate-snippets = "0.12.18"
 milkybar-core = { path = "../milkybar-core" }
 milkybar-fuzz = { path = "../milkybar-fuzz" }
 milkybar-host = { path = "../milkybar-host" }

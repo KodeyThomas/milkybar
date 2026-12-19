@@ -4,7 +4,7 @@ use crate::span::Span;
 use crate::u256::U256;
 
 pub use crate::ast::{BinOp, UnOp};
-pub use crate::types::{StructDef, Type};
+pub use crate::types::{Label, StructDef, Type};
 
 #[derive(Debug, Clone)]
 pub struct Program {
@@ -60,8 +60,17 @@ pub struct FuncDef {
     pub name: String,
     pub params: Vec<(String, Type)>,
     pub ret: Type,
+    pub labels: Labels,
     pub body: Block,
     pub span: Span,
+}
+
+/// The qualifiers of a function signature; the default is unannotated.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Labels {
+    /// Parallel to `FuncDef::params`; may be shorter when unannotated.
+    pub params: Vec<Option<Label>>,
+    pub ret: Option<Label>,
 }
 
 #[derive(Debug, Clone)]
@@ -83,6 +92,7 @@ pub enum Stmt {
         name: String,
         mutable: bool,
         ty: Type,
+        label: Option<Label>,
         value: Expr,
         span: Span,
     },
@@ -246,6 +256,12 @@ pub enum Expr {
         hi: Box<Expr>,
         span: Span,
     },
+    /// `declassify(value, "reason")`: the identity at run time.
+    Declassify {
+        value: Box<Expr>,
+        reason: String,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -267,7 +283,8 @@ impl Expr {
             | Expr::StructLit { span, .. }
             | Expr::ArrayLit { span, .. }
             | Expr::ArrayRepeat { span, .. }
-            | Expr::Slice { span, .. } => *span,
+            | Expr::Slice { span, .. }
+            | Expr::Declassify { span, .. } => *span,
         }
     }
 }
@@ -293,5 +310,6 @@ pub fn expr_type(e: &Expr) -> Type {
         Expr::ArrayLit { elem_ty, len, .. } => Type::Array(Box::new(elem_ty.clone()), *len),
         Expr::ArrayRepeat { elem_ty, count, .. } => Type::Array(Box::new(elem_ty.clone()), *count),
         Expr::Slice { .. } => Type::Bytes,
+        Expr::Declassify { value, .. } => expr_type(value),
     }
 }

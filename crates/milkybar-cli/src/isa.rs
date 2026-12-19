@@ -1,5 +1,5 @@
 //! `--isa 1|2`, spelled and checked the same way by every command that lowers: `compile`, `lower`,
-//! `vm-run`, `fuzz` and `attack --confirm-vm`. `vm-isa-N` runs on gas schedule N (the only pairs
+//! `vm-run`, `fuzz` and `attack`'s VM replay. `vm-isa-N` runs on gas schedule N (the only pairs
 //! the verifier accepts); `vm-isa-2` is the default.
 
 use milkybar_vm::Profile;

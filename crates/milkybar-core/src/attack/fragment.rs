@@ -29,8 +29,12 @@ fn check_construct(e: &Expr) -> Result<(), String> {
                     _ => Err("unsupported random argument".into()),
                 }
             }
-            "hash" => Err("hash appears in a protocol expression".into()),
-            "hash_scalar" => Err("hash_scalar appears in a protocol expression".into()),
+            "hash" | "hash_scalar" => match args.split_first() {
+                Some((tag, payload)) if matches!(tag.kind, ExprKind::String(_)) => {
+                    payload.iter().try_for_each(check_construct)
+                }
+                _ => Err("a hash without a string tag appears".into()),
+            },
             "inv" => Err("inv appears in a protocol expression".into()),
             other => Err(format!("unsupported function `{other}` appears")),
         },
@@ -69,6 +73,7 @@ fn expr_degree_raw(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u3
         {
             1
         }
+        ExprKind::Call { callee, .. } if callee.name == "hash" || callee.name == "hash_scalar" => 1,
         _ => 3,
     }
 }
@@ -132,8 +137,15 @@ fn check_expr(
                     _ => Err("unsupported random argument".into()),
                 }
             }
-            "hash" => Err("hash appears in a protocol expression".into()),
-            "hash_scalar" => Err("hash_scalar appears in a protocol expression".into()),
+            "hash" | "hash_scalar" => match args.split_first() {
+                Some((tag, payload)) if matches!(tag.kind, ExprKind::String(_)) => {
+                    for a in payload {
+                        check_expr(a, gens, degs)?;
+                    }
+                    Ok(1)
+                }
+                _ => Err("a hash without a string tag appears".into()),
+            },
             "inv" => Err("inv appears in a protocol expression".into()),
             other => Err(format!("unsupported function `{other}` appears")),
         },
