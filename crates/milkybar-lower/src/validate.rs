@@ -21,9 +21,9 @@ use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, Type};
 
 use crate::abi::{EntryShape, entry_plan};
+use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{aggregate_words, is_scalar};
-use milkybar_vm::Isa;
 
 /// Where an expression sits. A unit-valued call produces no operand word, so
 /// it is only legal as a discarded statement or as the value of a unit
@@ -87,7 +87,7 @@ pub(crate) fn reachable_functions(
     program: &ir::Program,
     entry: &str,
     shape: &EntryShape,
-    isa: Isa,
+    prims: Precompiles,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
     let mut by_name: HashMap<&str, usize> = HashMap::with_capacity(program.funcs.len());
     for (index, func) in program.funcs.iter().enumerate() {
@@ -136,9 +136,8 @@ pub(crate) fn reachable_functions(
             &mut calls,
             &mut errors,
         );
-        // `target_isa()` is a constant and a `vm-isa-2` prim is an `XOP`.
-        let inline =
-            |name: &str| name == TARGET_ISA || (isa == Isa::V2 && crate::prim_op(name).is_some());
+        // `target_isa()` is a constant and a contract prim an `XOP`.
+        let inline = |name: &str| name == TARGET_ISA || prims.op(name).is_some();
         for (name, span) in calls.into_iter().filter(|(name, _)| !inline(name)) {
             match by_name.get(name.as_str()) {
                 Some(&target) => queue.push(target),
