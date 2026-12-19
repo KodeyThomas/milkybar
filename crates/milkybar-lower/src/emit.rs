@@ -1768,8 +1768,15 @@ impl<'a> FuncEmitter<'a> {
                 .map(|s| s.fields.len()),
             _ => (*ty == u256).then_some(1),
         };
+        // (elements, slots per element): one element, or an array of them.
+        let shape = |ty: &Type| match ty {
+            Type::Array(elem, n) => slots(elem).map(|s| (*n, s)),
+            _ => slots(ty).map(|s| (1, s)),
+        };
         let layout = precompile::operands(op, mode);
         let func = program.function(name);
+        // A multi-term op's term count: its arrays' common length, 1 to 256.
+        let mut terms = None;
         let valid = func.zip(layout).is_some_and(|(f, layout)| {
             let ret = match (&f.ret, layout.output) {
                 (Type::Bool, 0) => true,
@@ -1780,15 +1787,31 @@ impl<'a> FuncEmitter<'a> {
                 _ => false,
             };
             // The VM pops the operands, then the descriptor.
-            let pops = f.params[1.min(f.params.len())..]
+            let pops: Vec<_> = f.params[1.min(f.params.len())..]
                 .iter()
-                .chain(&f.params[..1]);
+                .chain(&f.params[..1])
+                .map(|(_, ty)| shape(ty))
+                .collect();
+            let n = match pops.first() {
+                Some(Some((n, _))) if layout.terms => *n,
+                _ => 1,
+            };
+            terms = Some(n);
+            let arrays = |i| layout.terms && i < 2;
             ret && f.params.len() == args.len()
+                && (1..=precompile::MAX_TERMS).contains(&n)
+                && pops.len() == layout.inputs.len()
                 && pops
-                    .map(|(_, ty)| slots(ty))
-                    .eq(layout.inputs.iter().map(|&n| Some(n)))
+                    .iter()
+                    .zip(layout.inputs)
+                    .enumerate()
+                    .all(|(i, (p, &s))| {
+                        let is_array =
+                            matches!(f.params[(i + 1) % f.params.len()].1, Type::Array(..));
+                        *p == Some((if arrays(i) { n } else { 1 }, s)) && is_array == arrays(i)
+                    })
         });
-        let (Some(f), Some(layout), true) = (func, layout, valid) else {
+        let (Some(f), Some(layout), true, Some(terms)) = (func, layout, valid, terms) else {
             return Err(LowerError {
                 span,
                 kind: LowerErrorKind::PrimSignature(name.to_string()),
@@ -1797,7 +1820,8 @@ impl<'a> FuncEmitter<'a> {
         let mut operands = Vec::with_capacity(args.len());
         for (arg, (_, ty)) in args.iter().zip(&f.params) {
             self.eval_expr(arg)?;
-            let slot = self.alloc_words(slots(ty).unwrap_or(1) as u64, span)?;
+            let (n, s) = shape(ty).unwrap_or((1, 1));
+            let slot = self.alloc_words(n * s as u64, span)?;
             self.store_value(slot, ty);
             operands.push(slot);
         }
@@ -1806,9 +1830,14 @@ impl<'a> FuncEmitter<'a> {
             0 => None,
             n => Some(self.alloc_words(1 + n, span)?),
         };
-        // `XOP` pops `dst`, the operands in order, then the descriptor.
+        // `XOP` pops `dst`, the operands in order (a multi-term op's count
+        // after its arrays), then the descriptor.
         let (descriptor, rest) = operands.split_first().expect("a descriptor");
-        for &slot in [descriptor].into_iter().chain(rest.iter().rev()) {
+        self.push_u64(self.byte_offset(*descriptor));
+        if layout.terms {
+            self.push_u64(terms);
+        }
+        for &slot in rest.iter().rev() {
             self.push_u64(self.byte_offset(slot));
         }
         if let Some(result) = result {

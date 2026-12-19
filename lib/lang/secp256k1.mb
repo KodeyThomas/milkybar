@@ -595,12 +595,11 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
 // run of about 256 doublings, with a in width-8 NAF over the odd multiples of G in `SECP_ODD_G`
 // (about 28 mixed additions) and b in width-5 NAF over q, 3q, ..., 15q (about 43), and one
 // inversion at the end. Branches on a and b, so only for public scalars (verification). Same
-// point as `padd(pmul(a, G), pmul(b, q))`. On `vm-isa-2`, two `EC_SMUL_VT` and an `EC_ADD`.
+// point as `padd(pmul(a, G), pmul(b, q))`. On `vm-isa-2`, one two-term `EC_MSM_VT`.
 fn pmul_double_vartime(a: u256, b: u256, q: Point) -> Point {
     if target_isa() == 2u16 {
-        let ra = prim_sw_smul_vt(SECP_DESC, a, PrimSw { x: GX, y: GY, z: 1u256 }).p;
-        let rb = prim_sw_smul_vt(SECP_DESC, b, pto_prim(q)).p;
-        return pto_affine(ppadd(PPoint { x: ra.x, y: ra.y, z: ra.z }, PPoint { x: rb.x, y: rb.y, z: rb.z }));
+        let pg = PrimSw { x: GX, y: GY, z: 1u256 };
+        return pfrom_prim(prim_sw_msm_vt2(SECP_DESC, [a, b], [pg, pto_prim(q)]).p);
     }
     if q.inf {
         return pmul_base(a);

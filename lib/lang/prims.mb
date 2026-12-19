@@ -555,26 +555,57 @@ fn pc_te_pick(mask: u256, a: PrimTe, b: PrimTe) -> PrimTe {
     return PrimTe { x: x, y: y, z: pf_select(mask, a.z, b.z), t: pf_select(mask, a.t, b.t) };
 }
 
-// EC_SMUL, Weierstrass: `k P` for any 256-bit `k`, normalised as EC_TO_AFFINE. The reference
-// doubles and adds for every bit from the top, keeping the sum by mask.
+// `k p` (raw projective) by double-and-add from the top set bit of `k`, keeping each sum by
+// mask. The leading zero bits are skipped, so the reference's running time depends on the
+// length of `k`: only the interpreter and `vm-isa-1` run it (tests), never a library on a
+// secret, since on `vm-isa-2` every `prim_*` call is one `XOP`.
+fn pc_sw_mul(f: PcField, c: PrimCurve, k: u256, p: PrimSw) -> PrimSw {
+    let mut acc = PrimSw { x: 0u256, y: 1u256, z: 0u256 };
+    for i in 0..256u64 {
+        if (k >> (255u64 - i)) != 0u256 {
+            acc = pc_sw_dbl(f, c, acc);
+            acc = pc_sw_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_sw_sum(f, c, acc, p), acc);
+        }
+    }
+    return acc;
+}
+
+// The status and normalised result of a multiplication's raw sum `acc` of points `p` and
+// `q` (pass `p` twice for one term).
+fn pc_sw_done(f: PcField, c: PrimCurve, p: PrimSw, q: PrimSw, acc: PrimSw) -> PrimSwRes {
+    let unit = pc_unit(f, acc.z) | pf_eq(acc.z, 0u256);
+    let ok = pc_sw_ok(c, p) & pc_sw_ok(c, q) & pc_sw_valid(f, c) & pc_sw_on(f, c, p) & pc_sw_on(f, c, q);
+    return pc_sw_res(ok & unit, pc_sw_norm(f, acc));
+}
+
+// EC_SMUL, Weierstrass: `k P` for any 256-bit `k`, normalised as EC_TO_AFFINE.
 fn prim_sw_smul(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
     if !pf_valid(c.p) {
         return pc_sw_bad();
     }
     let f = pc_field(c.p);
-    let mut acc = PrimSw { x: 0u256, y: 1u256, z: 0u256 };
-    for i in 0..256u64 {
-        acc = pc_sw_dbl(f, c, acc);
-        acc = pc_sw_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_sw_sum(f, c, acc, p), acc);
-    }
-    let unit = pc_unit(f, acc.z) | pf_eq(acc.z, 0u256);
-    let ok = pc_sw_ok(c, p) & pc_sw_valid(f, c) & pc_sw_on(f, c, p) & unit;
-    return pc_sw_res(ok, pc_sw_norm(f, acc));
+    return pc_sw_done(f, c, p, p, pc_sw_mul(f, c, k, p));
 }
 
 // EC_SMUL_VT, Weierstrass: the same result; only the precompile's running time differs.
 fn prim_sw_smul_vt(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
     return prim_sw_smul(c, k, p);
+}
+
+// EC_MSM with two terms, Weierstrass: `k0 P0 + k1 P1`. The precompile takes 1 to 256 terms;
+// `lib/lang` uses two, and a prim of another length is lowered the same way.
+fn prim_sw_msm2(c: PrimCurve, ks: [u256; 2], ps: [PrimSw; 2]) -> PrimSwRes {
+    if !pf_valid(c.p) {
+        return pc_sw_bad();
+    }
+    let f = pc_field(c.p);
+    let acc = pc_sw_sum(f, c, pc_sw_mul(f, c, ks[0], ps[0]), pc_sw_mul(f, c, ks[1], ps[1]));
+    return pc_sw_done(f, c, ps[0], ps[1], acc);
+}
+
+// EC_MSM_VT with two terms, Weierstrass.
+fn prim_sw_msm_vt2(c: PrimCurve, ks: [u256; 2], ps: [PrimSw; 2]) -> PrimSwRes {
+    return prim_sw_msm2(c, ks, ps);
 }
 
 // EC_ADD, Edwards: add-2008-hwcd, any `a`.
@@ -673,24 +704,50 @@ fn prim_te_to_affine(c: PrimCurve, p: PrimTe) -> PrimTeRes {
     return pc_te_res(ok, pc_te_norm(f, p));
 }
 
-// EC_SMUL, Edwards: as for Weierstrass, with the complete add-2008-hwcd.
+// `k p` (raw), as `pc_sw_mul` with the complete add-2008-hwcd.
+fn pc_te_mul(f: PcField, c: PrimCurve, k: u256, p: PrimTe) -> PrimTe {
+    let mut acc = PrimTe { x: 0u256, y: 1u256, z: 1u256, t: 0u256 };
+    for i in 0..256u64 {
+        if (k >> (255u64 - i)) != 0u256 {
+            acc = pc_te_dbl(f, c, acc);
+            acc = pc_te_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_te_add(f, c, acc, p), acc);
+        }
+    }
+    return acc;
+}
+
+fn pc_te_done(f: PcField, c: PrimCurve, p: PrimTe, q: PrimTe, acc: PrimTe) -> PrimTeRes {
+    let ok = pc_te_ok(c, p) & pc_te_ok(c, q) & pc_te_valid(c) & pc_te_on(f, c, p) & pc_te_on(f, c, q);
+    return pc_te_res(ok & pc_unit(f, acc.z), pc_te_norm(f, acc));
+}
+
+// EC_SMUL, Edwards.
 fn prim_te_smul(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
     if !pf_valid(c.p) {
         return pc_te_bad();
     }
     let f = pc_field(c.p);
-    let mut acc = PrimTe { x: 0u256, y: 1u256, z: 1u256, t: 0u256 };
-    for i in 0..256u64 {
-        acc = pc_te_dbl(f, c, acc);
-        acc = pc_te_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_te_add(f, c, acc, p), acc);
-    }
-    let ok = pc_te_ok(c, p) & pc_te_valid(c) & pc_te_on(f, c, p) & pc_unit(f, acc.z);
-    return pc_te_res(ok, pc_te_norm(f, acc));
+    return pc_te_done(f, c, p, p, pc_te_mul(f, c, k, p));
 }
 
 // EC_SMUL_VT, Edwards.
 fn prim_te_smul_vt(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
     return prim_te_smul(c, k, p);
+}
+
+// EC_MSM with two terms, Edwards.
+fn prim_te_msm2(c: PrimCurve, ks: [u256; 2], ps: [PrimTe; 2]) -> PrimTeRes {
+    if !pf_valid(c.p) {
+        return pc_te_bad();
+    }
+    let f = pc_field(c.p);
+    let acc = pc_te_add(f, c, pc_te_mul(f, c, ks[0], ps[0]), pc_te_mul(f, c, ks[1], ps[1]));
+    return pc_te_done(f, c, ps[0], ps[1], acc);
+}
+
+// EC_MSM_VT with two terms, Edwards.
+fn prim_te_msm_vt2(c: PrimCurve, ks: [u256; 2], ps: [PrimTe; 2]) -> PrimTeRes {
+    return prim_te_msm2(c, ks, ps);
 }
 
 // ---- self-tests --------------------------------------------------------------------
@@ -864,14 +921,13 @@ test "curve descriptors and coordinates" {
     assert(!big_t.ok && big_t.p.y == 0u256);
 }
 
-// The EC_SMUL references take 256 steps whatever the scalar: these two tests need raised
-// --fuel (about 70M and 32M).
-test "secp256k1: 3G, n G and an off-curve point by EC_SMUL" {
+// The references run from the top set bit of the scalar: small scalars keep these within the
+// default fuel. `tests/prims.rs` in milkybar-lower checks full-width scalars.
+test "secp256k1: 3G, 0G and an off-curve point by EC_SMUL" {
     let c = PF_SECP;
-    let n = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
     let g3 = prim_sw_smul(c, 3u256, PF_SECP_G);
     assert(pc_sw_is(g3, 0xF9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9u256, 0x388F7B0F632DE8140FE337E62A37F3566500A99934C2231B6CB9FD7584B8E672u256, 1u256));
-    assert(pc_sw_is(prim_sw_smul_vt(c, n, PF_SECP_G), 0u256, 1u256, 0u256));
+    assert(pc_sw_is(prim_sw_smul_vt(c, 0u256, PF_SECP_G), 0u256, 1u256, 0u256));
     let off = prim_sw_smul(c, 3u256, PrimSw { x: 1u256, y: 1u256, z: 1u256 });
     assert(!off.ok && off.p.x == 0u256 && off.p.y == 0u256 && off.p.z == 0u256);
 }
@@ -883,5 +939,25 @@ test "edwards25519: 3B and the order-2 point by EC_SMUL" {
     // (0, -1) has order 2: an odd multiple is itself, an even one the identity.
     let t = PrimTe { x: 0u256, y: P25519 - 1u256, z: 1u256, t: 0u256 };
     assert(pc_te_is(prim_te_smul_vt(c, 5u256, t), 0u256, P25519 - 1u256));
-    assert(pc_te_is(prim_te_smul(c, ~0u256 - 1u256, t), 0u256, 1u256));
+    assert(pc_te_is(prim_te_smul(c, 6u256, t), 0u256, 1u256));
+}
+
+test "secp256k1: 2G + 1G, cancelling terms and an off-curve term by EC_MSM" {
+    let c = PF_SECP;
+    let g2 = prim_sw_dbl(c, PF_SECP_G).p;
+    let g3 = prim_sw_msm2(c, [1u256, 1u256], [g2, PF_SECP_G]);
+    assert(pc_sw_is(g3, 0xF9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9u256, 0x388F7B0F632DE8140FE337E62A37F3566500A99934C2231B6CB9FD7584B8E672u256, 1u256));
+    let neg = prim_sw_neg(c, PF_SECP_G).p;
+    assert(pc_sw_is(prim_sw_msm_vt2(c, [3u256, 3u256], [PF_SECP_G, neg]), 0u256, 1u256, 0u256));
+    let off = prim_sw_msm2(c, [1u256, 1u256], [PF_SECP_G, PrimSw { x: 1u256, y: 1u256, z: 1u256 }]);
+    assert(!off.ok && off.p.x == 0u256 && off.p.y == 0u256 && off.p.z == 0u256);
+}
+
+test "edwards25519: B + 2B and an order-2 term by EC_MSM" {
+    let c = PF_ED;
+    let b3 = prim_te_msm_vt2(c, [1u256, 2u256], [PF_ED_B, PF_ED_B]);
+    assert(pc_te_is(b3, 0x67AE9C4A22928F491FF4AE743EDAC83A6343981981624886AC62485FD3F8E25Cu256, 0x1267B1D177EE69ABA126A18E60269EF79F16EC176724030402C3684878F5B4D4u256));
+    let t = PrimTe { x: 0u256, y: P25519 - 1u256, z: 1u256, t: 0u256 };
+    let r = prim_te_msm2(c, [2u256, 3u256], [t, t]);
+    assert(pc_te_is(r, 0u256, P25519 - 1u256));
 }

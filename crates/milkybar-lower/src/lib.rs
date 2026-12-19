@@ -104,8 +104,9 @@ use milkybar_lang::ir;
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, StructDef, Type};
 use milkybar_vm::precompile::{
-    EC_ADD, EC_DBL, EC_EQ, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT, EC_TO_AFFINE, F_ADD, F_INV,
-    F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, SW_256, TE_256,
+    EC_ADD, EC_DBL, EC_EQ, EC_MSM, EC_MSM_VT, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT,
+    EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, SW_256,
+    TE_256,
 };
 use milkybar_vm::{Isa, Profile, U256, VerifiedArtifact};
 
@@ -140,10 +141,12 @@ pub const TRAP_SLICE_OUT_OF_BOUNDS: u8 = 0x04;
 /// `vm-isa-2`, with their `op` and `mode`. Each takes the descriptor first
 /// (the modulus, or a curve's `{ p, a, b }`), then the operands in the
 /// precompile's order: `u256` elements, or points as structs of `u256`
-/// coordinates. A field op returns `{ ok: bool, v: u256 }`, a curve op with an
-/// output `{ ok: bool, p: <point> }`, and `EC_EQ` and `EC_ON_CURVE` their
-/// status as a `bool`. On `vm-isa-1` they lower as ordinary functions.
-pub const PRIMS: [(&str, u8, u8); 24] = [
+/// coordinates; `EC_MSM*` takes a `[u256; N]` of scalars and a `[<point>; N]`
+/// with the same `N`, which becomes its term count. A field op returns
+/// `{ ok: bool, v: u256 }`, a curve op with an output `{ ok: bool, p: <point> }`,
+/// and `EC_EQ` and `EC_ON_CURVE` their status as a `bool`. On `vm-isa-1` they
+/// lower as ordinary functions.
+pub const PRIMS: [(&str, u8, u8); 28] = [
     ("prim_fadd", F_ADD, FIELD_256),
     ("prim_fsub", F_SUB, FIELD_256),
     ("prim_fneg", F_NEG, FIELD_256),
@@ -160,6 +163,8 @@ pub const PRIMS: [(&str, u8, u8); 24] = [
     ("prim_sw_to_affine", EC_TO_AFFINE, SW_256),
     ("prim_sw_smul", EC_SMUL, SW_256),
     ("prim_sw_smul_vt", EC_SMUL_VT, SW_256),
+    ("prim_sw_msm2", EC_MSM, SW_256),
+    ("prim_sw_msm_vt2", EC_MSM_VT, SW_256),
     ("prim_te_add", EC_ADD, TE_256),
     ("prim_te_dbl", EC_DBL, TE_256),
     ("prim_te_neg", EC_NEG, TE_256),
@@ -168,6 +173,8 @@ pub const PRIMS: [(&str, u8, u8); 24] = [
     ("prim_te_to_affine", EC_TO_AFFINE, TE_256),
     ("prim_te_smul", EC_SMUL, TE_256),
     ("prim_te_smul_vt", EC_SMUL_VT, TE_256),
+    ("prim_te_msm2", EC_MSM, TE_256),
+    ("prim_te_msm_vt2", EC_MSM_VT, TE_256),
 ];
 
 /// The precompile `(op, mode)` a call to `name` lowers to on `vm-isa-2`.
