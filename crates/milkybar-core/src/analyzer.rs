@@ -13,7 +13,7 @@
 //! logical passes (structural / type / security) are collected and reported
 //! together, with cascade suppression on poisoned expressions.
 
-use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, Protocol, UnaryOp};
+use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, GoalKind, Ident, Protocol, UnaryOp};
 use crate::span::{Diagnostic, Severity, Span};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -317,6 +317,7 @@ pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     ctx.validate_global();
     ctx.process_roles_and_steps();
     ctx.process_verifies();
+    ctx.process_goals();
     ctx.finish()
 }
 
@@ -2912,6 +2913,86 @@ impl<'a> Ctx<'a> {
         self.dlog_warnings_disabled = prev_dlog_warnings_disabled;
     }
 
+    // Goals ------------------------------------------------------------------
+
+    /// Resolve every role and variable a goal names, as `attack` does, so `check` rejects the
+    /// same mistakes; warn on a secrecy goal for a value declared `public`.
+    fn process_goals(&mut self) {
+        let proto = self.proto;
+        for goal in &proto.goals {
+            match &goal.kind {
+                GoalKind::Secrecy { owner, var, .. } => {
+                    let Some(id) = self.goal_var(owner, var) else {
+                        continue;
+                    };
+                    let mut root = &self.bindings[id];
+                    while let SyntheticTag::Knows { owner_binding, .. } = root.synthetic {
+                        root = &self.bindings[owner_binding];
+                    }
+                    if root.synthetic == SyntheticTag::Normal && root.kind == BindingKind::Public {
+                        self.diags.push(
+                            Diagnostic::warning(
+                                format!(
+                                    "secrecy goal for `{}.{}`, which is declared `public`",
+                                    owner.name, var.name
+                                ),
+                                var.span,
+                            )
+                            .with_help("a `public` value is known to the attacker"),
+                        );
+                    }
+                }
+                GoalKind::ZeroKnowledge { owner, var } => {
+                    self.goal_var(owner, var);
+                }
+                GoalKind::Soundness {
+                    verifier,
+                    owner,
+                    var,
+                } => {
+                    self.goal_role(verifier);
+                    self.goal_var(owner, var);
+                }
+                GoalKind::Agreement {
+                    verifier,
+                    peer,
+                    vars,
+                    ..
+                } => {
+                    for role in [verifier, peer] {
+                        if self.goal_role(role).is_some() {
+                            vars.iter().for_each(|var| _ = self.goal_var(role, var));
+                        }
+                    }
+                }
+                GoalKind::Never { .. } => {}
+            }
+        }
+    }
+
+    fn goal_role(&mut self, role: &Ident) -> Option<usize> {
+        let found = self.roles_by_name.get(&role.name).copied();
+        if found.is_none() {
+            self.error(format!("unknown role `{}` in goal", role.name), role.span);
+        }
+        found
+    }
+
+    fn goal_var(&mut self, role: &Ident, var: &Ident) -> Option<usize> {
+        let role_idx = self.goal_role(role)?;
+        let found = self.roles[role_idx].scope.get(&var.name).copied();
+        if found.is_none() {
+            self.error(
+                format!(
+                    "role `{}` never holds a value named `{}`",
+                    role.name, var.name
+                ),
+                var.span,
+            );
+        }
+        found
+    }
+
     // Diagnostics finish -----------------------------------------------------
 
     fn finish(mut self) -> Vec<Diagnostic> {
@@ -3035,6 +3116,48 @@ mod tests {
             errors.iter().any(|d| d.message.contains(needle)),
             "expected an error containing `{needle}` in {file}, got: {:?}",
             errors.iter().map(|d| &d.message).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn goals_resolve_roles_and_variables() {
+        let src = "protocol P { group G = Ristretto255; \
+            role A { secret x = random(Scalar); public X = x * G; } role B { knows A.X; } \
+            verify B { assert X == X; } \
+            goal secrecy A.nope; goal agreement B accepts with C on {X}; goal secrecy A.X; \
+            goal secrecy B.X; goal soundness D accepts => knows A.x; goal secrecy A.x; }";
+        let diags = analyze(&parse_str(src).unwrap());
+        let found: Vec<_> = diags
+            .iter()
+            .map(|d| {
+                (
+                    d.severity,
+                    d.message.as_str(),
+                    &src[d.span.start..d.span.end],
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (
+                    Severity::Error,
+                    "role `A` never holds a value named `nope`",
+                    "nope"
+                ),
+                (Severity::Error, "unknown role `C` in goal", "C"),
+                (
+                    Severity::Warning,
+                    "secrecy goal for `A.X`, which is declared `public`",
+                    "X"
+                ),
+                (
+                    Severity::Warning,
+                    "secrecy goal for `B.X`, which is declared `public`",
+                    "X"
+                ),
+                (Severity::Error, "unknown role `D` in goal", "D"),
+            ]
         );
     }
 
