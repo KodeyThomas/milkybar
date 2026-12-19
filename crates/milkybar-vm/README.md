@@ -335,8 +335,39 @@ There are two levels.
    iteration counts (all `w` bits of a scalar or exponent), constant-time
    inversion and square root. This matters because the WS6b session host runs
    roles with real secrets. Both levels hold for composite moduli too: the
-   code path never depends on whether `m` is prime. `MULMOD` already fails it, which is one reason not
-   to stop at scenario S0.
+   code path never depends on whether `m` is prime.
+
+The `vm-isa-1` word ops follow the host level too, with stated exceptions
+(WS14 decision 13, `src/u256.rs`). `ADDMOD`, `MULMOD`, `LT`, `GT`, `SLT`,
+`SGT`, `SHL`, `SHR`, `SAR`, `ROL` and `ROR` run in time independent of their
+operand values, bar two public-input checks: a shift amount of 256 or more,
+and an `ADDMOD`/`MULMOD` modulus of zero, so the modulus must be public (as
+every library modulus is). Comparisons go by borrow, shifts by masked limb
+selection, and `ADDMOD`/`MULMOD` by a fixed-shape Knuth division with masked
+corrections. `DIV`, `SDIV`, `MOD` and `SMOD` are **variable-time on the host
+and for public operands only**: they keep the early-exit Knuth division, whose
+time depends on the operand lengths, and a secret operand leaks through host
+time. WS14 decision 3 makes both operands of `/` and `%` secret sinks once
+secret qualifiers land; until then milkybar-lang does not stop a secret
+reaching them, and `lower ct` (VM traces) does not see host time.
+
+Tier H (`crates/milkybar-lang/README.md` §6; 10^5 samples per class, fixed
+versus random secret, |t| > 4.5 fails; `ADDMOD`/`MULMOD` as `key op key mod
+m` with a public `m`): **2 of 4 runs clean on a heavily loaded machine; the
+failures are attributed to noise but not proven.** The settling run is the
+nightly Tier H job (WS14 T2) on CI runners.
+
+| Run | Load | `<` | `>>` | `*`, `^` (controls) | `ADDMOD` | `MULMOD` | `/`, `%` (must leak) |
+|---|---|---|---|---|---|---|---|
+| 1 | 9.5 | -0.6 | 0.2 | -1.5, -0.9 | 0.3 | -2.2 | -228, -103 |
+| 2 | 16 | -0.4 | -0.5 | -0.7, 0.9 | **-11.8** | **-8.3** | -236, -187 |
+| 3 | 34 | -0.9 | -0.9 | -1.4, -2.3 | -0.8 | -2.0 | -144, -135 |
+| 4 | 34 | **-6.4** | 0.1 | 2.1, 2.0 | **-4.8** | **-5.5** | -271, -291 |
+
+The failing differences are 0.1 to 0.2 ns of about 200 ns, the controls drift
+the same way, and the `addmod`/`mulmod` aarch64 code has no data-dependent
+branch.
+`EXP` is variable-time in the exponent, whose byte length gas already prices.
 
 Tests: (a) a property test per op runs random secret operands under a fixed
 public descriptor and requires identical gas and event streams; (b)
