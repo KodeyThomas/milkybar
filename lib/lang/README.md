@@ -17,7 +17,7 @@ Protocol-secp256k1:  secp256k1.mb  sha256.mb  mb_protocol.mb  mb_secp256k1.mb
 
 - `MBG_Q`, the group order; `MBG_POINT_LEN` (32 or 33) and `MBG_WIDE_LEN` (64 or 48), the bytes of a wire point and of the RNG output reduced to a scalar;
 - `mbg_domain`, the hash domain prefix; `mbg_scalar_encode`/`mbg_scalar_from32`, 32-byte scalars little-endian (Ristretto255) or big-endian (secp256k1); `mbg_scalar_from_wide`;
-- `mbg_encode`/`mbg_point_bytes`/`mbg_item_point` and `mbg_decode` (`.ok`, `.p`), the point codec: secp256k1 decodes only 33-byte `02|03 || x` and traps on encoding the identity, which has no encoding (a sender REVERT);
+- `mbg_encode`/`mbg_point_bytes`/`mbg_item_point`, `mbg_decode` (`.ok`, `.p`), `mbg_wire_bytes` (a wire point's bytes, for `mbg_decode`) and `mbg_encodable`, the point codec: secp256k1 decodes only 33-byte `02|03 || x` and traps on encoding the identity, which has no encoding (a sender REVERT);
 - `mbg_add`, `mbg_neg`, `mbg_mul`, `mbg_eq` and `mbg_generator(index, curve, name)`: derived generators under `milkybar/generator/v1` (hash to group) or `milkybar/generator/v2` (try and increment).
 
 The point type stays the curve library's (`EPoint` or `Point`); the language has no type aliases.

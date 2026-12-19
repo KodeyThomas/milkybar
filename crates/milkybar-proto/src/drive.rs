@@ -163,7 +163,7 @@ pub fn run(
                 }
                 for slot in &e.outbox {
                     let at = role.state_len + slot.offset;
-                    let bytes = &out[at..at + g.messages[slot.message].ty.wire_len()];
+                    let bytes = &out[at..at + g.backend.wire_len(g.messages[slot.message].ty)];
                     s.sent[slot.message] = Some(bytes.to_vec());
                     s.delivered[slot.message] = network(slot.message, bytes);
                 }

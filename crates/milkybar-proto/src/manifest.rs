@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::artifact::Artifacts;
 use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty};
 
-pub const FORMAT: &str = "milkybar-proto-manifest-3";
+pub const FORMAT: &str = "milkybar-proto-manifest-4";
 
 /// Where `milkybar compile` writes a role's artifact (`None`: the global `verify`), relative to
 /// the output directory. Role names hold no `.`, so the two never collide.
@@ -118,6 +118,7 @@ fn hex(bytes: &[u8]) -> String {
 /// The JSON manifest of a lowered protocol. `source` is the protocol text, for line numbers.
 pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) -> String {
     let line = |span: Span| span.line_col(source).0;
+    let group = g.backend.profile;
     let ty = |t: Ty| J::from(t.name());
     let slot = |s: &crate::Slot| {
         let m = &g.messages[s.message];
@@ -126,7 +127,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("var", m.var.as_str().into()),
             ("type", ty(m.ty)),
             ("offset", s.offset.into()),
-            ("len", m.ty.wire_len().into()),
+            ("len", g.backend.wire_len(m.ty).into()),
         ])
     };
     let artifact = |role: Option<&str>, set: &LoweredSet| {
@@ -158,6 +159,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
                 let (kind, message) = match site.kind {
                     AssertKind::Protocol => ("assert", None),
                     AssertKind::Decode(m) => ("decode", Some(m)),
+                    AssertKind::Encode(m) => ("encode", m),
                 };
                 Some(J::Obj(vec![
                     ("tag", t.tag.into()),
@@ -202,7 +204,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
                 ("var", v.name.as_str().into()),
                 ("type", ty(v.ty)),
                 ("offset", v.offset.into()),
-                ("len", v.ty.state_len().into()),
+                ("len", g.backend.state_len(v.ty).into()),
             ])
         });
         let mut fields = vec![
@@ -226,8 +228,8 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("to", m.to.as_str().into()),
             ("var", m.var.as_str().into()),
             ("type", ty(m.ty)),
-            ("encoding", m.ty.encoding().into()),
-            ("len", m.ty.wire_len().into()),
+            ("encoding", g.backend.encoding(m.ty).into()),
+            ("len", g.backend.wire_len(m.ty).into()),
             ("channel", channel.into()),
             ("step", step.into()),
             ("reveal", J::Bool(reveal)),
@@ -282,12 +284,20 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
                 ("memory_bytes", profile.memory_bytes.into()),
             ]),
         ),
+        (
+            "group",
+            J::Obj(vec![
+                ("group", group.group.spec().name.into()),
+                ("encoding", group.encoding.spec().name.into()),
+                ("hash", group.hash.spec().name.into()),
+            ]),
+        ),
         ("bytes_capacity_words", g.bytes_capacity.into()),
         (
             "randomness",
             J::Obj(vec![
                 ("draw_len", DRAW_LEN.into()),
-                ("Scalar", "wide-reduce-le64".into()),
+                ("Scalar", g.backend.scalar_draw.into()),
                 ("Bytes", "first-32".into()),
             ]),
         ),

@@ -153,9 +153,11 @@ fn show(ty: Ty, bytes: Option<&[u8]>) -> String {
 
 impl Lowered {
     pub fn new(proto: &Protocol, source: &str, profile: &Profile) -> Result<Lowered, String> {
-        let g =
-            milkybar_proto::generate(proto).map_err(|d| format!("generation: {}", d.message))?;
-        Lowered::from_generated(source, g, profile)
+        // The host replays values over Ristretto255 only.
+        milkybar_core::group::require_legacy(proto, "the VM host")
+            .and_then(|()| milkybar_proto::generate(proto))
+            .map_err(|d| format!("generation: {}", d.message))
+            .and_then(|g| Lowered::from_generated(source, g, profile))
     }
 
     /// Lower an already generated program (a test may alter it first).
@@ -273,7 +275,7 @@ impl Lowered {
         else {
             return Ok(None);
         };
-        let raw = &state[v.offset..v.offset + v.ty.state_len()];
+        let raw = &state[v.offset..v.offset + self.g.backend.state_len(v.ty)];
         match v.ty {
             Ty::Point => self
                 .interp

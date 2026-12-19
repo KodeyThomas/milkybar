@@ -78,15 +78,26 @@ pub(crate) struct Gen<'p> {
     /// Roles a global `verify` block reads.
     pub(crate) referenced: BTreeSet<usize>,
     wire: usize,
-    /// Longest `bytes` value a hash builds: `"milkybar-v1"`, counter, tag and payload items.
+    /// Longest `bytes` value a hash builds: the domain, counter, tag and payload items.
     pub(crate) hash_input: usize,
     created: usize,
+    pub(crate) backend: &'static Backend,
+    /// Points the expression being generated hashes, which the statement checks are encodable
+    /// first when the group's encoding cannot carry every point.
+    hashed: Vec<(String, Span)>,
 }
 
 /// Generate the implementation-language source for every role of a macro-expanded protocol.
 pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
-    milkybar_core::group::require_legacy(proto, "proto")?;
-    let (generators, consts) = generator_points(&proto.groups)?;
+    let profile = proto.group_profile()?;
+    let Some(backend) = Backend::of(profile) else {
+        let span = proto.group_span().unwrap_or(proto.name.span);
+        return reject(
+            format!("group profile `{profile}` is not yet supported in proto"),
+            span,
+        );
+    };
+    let (generators, consts) = generator_points(backend, &proto.groups)?;
     let mut g = Gen {
         proto,
         roles: Vec::new(),
@@ -98,6 +109,8 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
         wire: 0,
         hash_input: 0,
         created: 0,
+        backend,
+        hashed: Vec::new(),
     };
     for r in &proto.roles {
         if g.role_index(&r.name).is_ok() {
@@ -118,14 +131,19 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
     g.emit(consts, global)
 }
 
-/// Each declared generator as code: the first is the basepoint `B`, every further one a constant
-/// computed once by the reference interpreter from `mbg_generator` (the runtime's construction).
-fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, String)> {
+/// Each declared generator as code: the first is the standard generator, every further one a
+/// constant computed once by the reference interpreter from `mbg_generator` (the runtime's
+/// construction).
+fn generator_points(
+    b: &'static Backend,
+    groups: &[GroupDecl],
+) -> Res<(HashMap<String, String>, String)> {
+    let curve = b.profile.group.spec().name;
     let mut names = HashMap::new();
     let mut src = String::new();
     for (i, g) in groups.iter().enumerate() {
         let code = if i == 0 {
-            "B".to_string()
+            b.base.to_string()
         } else {
             format!("MBP_GEN_{i}")
         };
@@ -138,7 +156,8 @@ fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, Strin
         if i > 0 {
             let _ = writeln!(
                 src,
-                "fn mbp_gen_{i}() -> EPoint {{ return mbg_generator({i}u64, b\"Ristretto255\", {}); }}",
+                "fn mbp_gen_{i}() -> {} {{ return mbg_generator({i}u64, b\"{curve}\", {}); }}",
+                b.point,
                 bytes_literal(&g.generator.name)
             );
         }
@@ -146,7 +165,7 @@ fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, Strin
     if src.is_empty() {
         return Ok((names, String::new()));
     }
-    let program = milkybar_lang::compile(&format!("{}{src}", prelude())).map_err(|d| {
+    let program = milkybar_lang::compile(&format!("{}{src}", b.prelude())).map_err(|d| {
         Diagnostic::error(
             format!("generator prelude: {}", d[0].message),
             groups[0].span,
@@ -162,17 +181,25 @@ fn generator_points(groups: &[GroupDecl]) -> Res<(HashMap<String, String>, Strin
         let Ok(Value::Struct(coords)) = point else {
             return reject("could not evaluate this generator", g.span);
         };
-        let c: Vec<String> = coords
+        let fields: Vec<String> = b
+            .coords
             .iter()
-            .map(|v| match v {
-                Value::Int(x) => format!("{}u256", x.to_hex()),
+            .chain(&b.flag)
+            .zip(&coords)
+            .map(|(name, v)| match v {
+                Value::Int(x) => format!("{name}: {}u256", x.to_hex()),
+                Value::Bool(f) => format!("{name}: {f}"),
                 _ => String::new(),
             })
             .collect();
         let _ = writeln!(
             consts,
-            "// `group {} = Ristretto255`: mbg_generator({i}, \"Ristretto255\", \"{}\").\nconst MBP_GEN_{i}: EPoint = EPoint {{ x: {}, y: {}, z: {}, t: {} }};",
-            g.generator.name, g.generator.name, c[0], c[1], c[2], c[3]
+            "// `group {} = {curve}`: mbg_generator({i}, \"{curve}\", \"{}\").\nconst MBP_GEN_{i}: {} = {} {{ {} }};",
+            g.generator.name,
+            g.generator.name,
+            b.point,
+            b.point,
+            fields.join(", ")
         );
     }
     Ok((names, consts))
@@ -245,7 +272,7 @@ impl<'p> Gen<'p> {
 
     fn push(&mut self, role: usize, entry: usize, op: Op) {
         let b = &mut self.roles[role].entries[entry];
-        let ty = |m: usize| self.messages[m].ty.wire_len();
+        let ty = |m: usize| self.backend.wire_len(self.messages[m].ty);
         match op {
             Op::Recv(m) => {
                 b.entry.inbox.push(Slot {
@@ -418,12 +445,26 @@ impl<'p> Gen<'p> {
             );
         }
         self.bind_field(r, &b.name.name, ty, b.span)?;
+        self.check_hashed(r, e);
         self.push(
             r,
             e,
             Op::Code(format!("st.{} = {code};", field(&b.name.name))),
         );
         Ok(())
+    }
+
+    /// Before the statement that hashes them, each point the group cannot encode is the role's
+    /// `REVERT`, as the runtime aborts the role (`EvalError::Unencodable`).
+    fn check_hashed(&mut self, r: usize, e: usize) {
+        for (code, span) in std::mem::take(&mut self.hashed) {
+            let op = Op::Assert(
+                format!("mbg_encodable({code})"),
+                span,
+                AssertKind::Encode(None),
+            );
+            self.push(r, e, op);
+        }
     }
 
     fn assertion(&mut self, scope: &Scope, a: &AssertStmt) -> Res<String> {
@@ -461,6 +502,7 @@ impl<'p> Gen<'p> {
                             LocalStmt::Binding(b) => self.bind(r, e, b, Some(name))?,
                             LocalStmt::Assert(a) => {
                                 let code = self.assertion(&Scope::Role(r, None), a)?;
+                                self.check_hashed(r, e);
                                 self.push(r, e, Op::Assert(code, a.span, AssertKind::Protocol));
                             }
                         }
@@ -512,14 +554,19 @@ impl<'p> Gen<'p> {
 
     /// Role `verify` blocks become one entry per role; global blocks are returned as asserts
     /// over the roles they read (see `referenced`).
-    fn verify(&mut self) -> Res<Option<Vec<(String, Span)>>> {
-        let mut global: Option<Vec<(String, Span)>> = None;
+    fn verify(&mut self) -> Res<Option<Vec<(String, Span, AssertKind)>>> {
+        let mut global: Option<Vec<(String, Span, AssertKind)>> = None;
         let mut entries: Vec<Option<usize>> = vec![None; self.roles.len()];
         for v in &self.proto.verifies {
             let Some(role) = &v.role else {
                 for a in &v.asserts {
                     let code = self.assertion(&Scope::Global, a)?;
-                    global.get_or_insert_default().push((code, a.span));
+                    let asserts = global.get_or_insert_default();
+                    for (point, span) in std::mem::take(&mut self.hashed) {
+                        let check = format!("mbg_encodable({point})");
+                        asserts.push((check, span, AssertKind::Encode(None)));
+                    }
+                    asserts.push((code, a.span, AssertKind::Protocol));
                 }
                 continue;
             };
@@ -530,6 +577,7 @@ impl<'p> Gen<'p> {
             };
             for a in &v.asserts {
                 let code = self.assertion(&Scope::Role(r, None), a)?;
+                self.check_hashed(r, e);
                 self.push(r, e, Op::Assert(code, a.span, AssertKind::Protocol));
             }
         }
@@ -575,8 +623,8 @@ impl<'p> Gen<'p> {
                 );
             }
             ExprKind::Unary { expr, .. } => match self.expr(scope, expr)? {
-                (c, Ty::Scalar) => (format!("submod(0u256, {c}, L)"), Ty::Scalar),
-                (c, Ty::Point) => (format!("eneg({c})"), Ty::Point),
+                (c, Ty::Scalar) => (format!("submod(0u256, {c}, MBG_Q)"), Ty::Scalar),
+                (c, Ty::Point) => (format!("mbg_neg({c})"), Ty::Point),
                 (_, t) => return reject(format!("cannot negate {}", t.name()), e.span),
             },
             ExprKind::Binary { op, left, right } => {
@@ -584,15 +632,15 @@ impl<'p> Gen<'p> {
                 let (r, rt) = self.expr(scope, right)?;
                 use {BinaryOp::*, Ty::*};
                 match (op, lt, rt) {
-                    (Add, Scalar, Scalar) => (format!("addmod({l}, {r}, L)"), Scalar),
-                    (Sub, Scalar, Scalar) => (format!("submod({l}, {r}, L)"), Scalar),
-                    (Mul, Scalar, Scalar) => (format!("mulmod({l}, {r}, L)"), Scalar),
-                    (Add, Point, Point) => (format!("eadd({l}, {r})"), Point),
-                    (Sub, Point, Point) => (format!("eadd({l}, eneg({r}))"), Point),
-                    (Mul, Scalar, Point) => (format!("emul({l}, {r})"), Point),
-                    (Mul, Point, Scalar) => (format!("emul({r}, {l})"), Point),
-                    (Eq, Point, Point) => (format!("rist_eq({l}, {r})"), Bool),
-                    (Neq, Point, Point) => (format!("!rist_eq({l}, {r})"), Bool),
+                    (Add, Scalar, Scalar) => (format!("addmod({l}, {r}, MBG_Q)"), Scalar),
+                    (Sub, Scalar, Scalar) => (format!("submod({l}, {r}, MBG_Q)"), Scalar),
+                    (Mul, Scalar, Scalar) => (format!("mulmod({l}, {r}, MBG_Q)"), Scalar),
+                    (Add, Point, Point) => (format!("mbg_add({l}, {r})"), Point),
+                    (Sub, Point, Point) => (format!("mbg_add({l}, mbg_neg({r}))"), Point),
+                    (Mul, Scalar, Point) => (format!("mbg_mul({l}, {r})"), Point),
+                    (Mul, Point, Scalar) => (format!("mbg_mul({r}, {l})"), Point),
+                    (Eq, Point, Point) => (format!("mbg_eq({l}, {r})"), Bool),
+                    (Neq, Point, Point) => (format!("!mbg_eq({l}, {r})"), Bool),
                     (Eq, a, b) if a == b => (format!("({l} == {r})"), Bool),
                     (Neq, a, b) if a == b => (format!("({l} != {r})"), Bool),
                     _ => {
@@ -661,8 +709,14 @@ impl<'p> Gen<'p> {
                 ],
             ) => {
                 let mut items = Vec::new();
+                let mut len = self.backend.domain_len() + 5 + tag.len();
                 for a in rest {
-                    items.push(match self.expr(scope, a)? {
+                    let (c, ty) = self.expr(scope, a)?;
+                    len += 5 + self.backend.wire_len(ty);
+                    if ty == Ty::Point && !self.backend.encodes_identity {
+                        self.hashed.push((c.clone(), a.span));
+                    }
+                    items.push(match (c, ty) {
                         (c, Ty::Scalar) => format!("mb_item_scalar({c})"),
                         (c, Ty::Point) => format!("mbg_item_point({c})"),
                         (c, Ty::Bytes) => format!("mb_item_bytes(mb_bytes32({c}))"),
@@ -679,7 +733,7 @@ impl<'p> Gen<'p> {
                 } else {
                     items.join(" + ")
                 };
-                self.hash_input = self.hash_input.max(16 + tag.len() + 37 * items.len());
+                self.hash_input = self.hash_input.max(len);
                 let tag = bytes_literal(tag);
                 Ok(if callee.name == "hash" {
                     (format!("mb_hash_bytes({tag}, {payload})"), Ty::Bytes)
