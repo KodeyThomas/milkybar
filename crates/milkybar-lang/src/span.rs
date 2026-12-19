@@ -45,6 +45,8 @@ pub enum Severity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
     pub severity: Severity,
+    /// A registry code such as `L0410` (see `codes`), rendered as `error[L0410]`.
+    pub code: Option<&'static str>,
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
@@ -54,6 +56,7 @@ impl Diagnostic {
     pub fn error(message: impl Into<String>, span: Span) -> Self {
         Self {
             severity: Severity::Error,
+            code: None,
             message: message.into(),
             span,
             help: None,
@@ -63,10 +66,16 @@ impl Diagnostic {
     pub fn warning(message: impl Into<String>, span: Span) -> Self {
         Self {
             severity: Severity::Warning,
+            code: None,
             message: message.into(),
             span,
             help: None,
         }
+    }
+
+    pub fn with_code(mut self, code: &'static str) -> Self {
+        self.code = Some(code);
+        self
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
@@ -77,9 +86,13 @@ impl Diagnostic {
     /// Render a source snippet with carets.
     pub fn render(&self, filename: &str, source: &str) -> String {
         let (line, col) = self.span.line_col(source);
-        let label = match self.severity {
+        let severity = match self.severity {
             Severity::Error => "error",
             Severity::Warning => "warning",
+        };
+        let label = match self.code {
+            Some(code) => format!("{severity}[{code}]"),
+            None => severity.to_string(),
         };
         let line_text = source.lines().nth(line.saturating_sub(1)).unwrap_or("");
         let line_chars = line_text.chars().count();

@@ -388,6 +388,7 @@ fn check_expr(
     errors: &mut Vec<LowerError>,
 ) {
     match expr {
+        Expr::Declassify { value, .. } => check_expr(program, value, mode, position, calls, errors),
         Expr::Int { ty, span, .. } => {
             if !matches!(ty, Type::U(_)) {
                 errors.push(LowerError {

@@ -108,6 +108,7 @@ fn test(e: &Expr, isa: u64) -> Option<bool> {
         _ => None,
     };
     match e {
+        Expr::Declassify { value, .. } => test(value, isa),
         Expr::Unary {
             op: UnOp::Not,
             operand,

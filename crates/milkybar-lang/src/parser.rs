@@ -1,9 +1,10 @@
 //! Recursive-descent parser for the implementation-tier language.
 
 use crate::ast::*;
+use crate::codes;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
-use crate::types::Bits;
+use crate::types::{Bits, Label};
 
 pub fn parse(tokens: &[Token]) -> Result<Program, Vec<Diagnostic>> {
     Parser::new(tokens).parse_program()
@@ -189,6 +190,18 @@ impl<'t> Parser<'t> {
     fn parse_type(&mut self) -> Option<Type> {
         let tok = self.peek().clone();
         match tok {
+            // `secret`/`public` qualify only when a type follows, so a struct may still use the name.
+            TokenKind::Ident(s)
+                if Label::from_name(&s).is_some()
+                    && matches!(
+                        self.peek_nth(1),
+                        TokenKind::Ident(_) | TokenKind::LParen | TokenKind::LBracket
+                    ) =>
+            {
+                self.pos += 1;
+                let label = Label::from_name(&s)?;
+                Some(Type::Qualified(label, Box::new(self.parse_type()?)))
+            }
             TokenKind::Ident(s) => {
                 self.pos += 1;
                 match s.as_str() {
@@ -556,6 +569,7 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 let span = self.prev_span();
                 match name.as_str() {
+                    crate::DECLASSIFY if self.at(&TokenKind::LParen) => self.parse_declassify(span),
                     "len" if self.at(&TokenKind::LParen) => {
                         self.pos += 1;
                         let target = self.parse_expr()?;
@@ -600,6 +614,33 @@ impl<'t> Parser<'t> {
                 None
             }
         }
+    }
+
+    /// `declassify(value, "reason")`; the name is already consumed.
+    fn parse_declassify(&mut self, start: Span) -> Option<Expr> {
+        self.pos += 1; // consume `(`
+        let value = self.parse_expr()?;
+        let reason = match (self.eat(&TokenKind::Comma), self.peek().clone()) {
+            (true, TokenKind::Str(reason)) if !reason.is_empty() => {
+                self.pos += 1;
+                reason
+            }
+            _ => {
+                let span = self.peek_span();
+                self.errors.push(
+                    Diagnostic::error("`declassify` needs a non-empty string-literal reason", span)
+                        .with_code(codes::DECLASSIFY_REASON)
+                        .with_help("write `declassify(value, \"why this may be public\")`"),
+                );
+                String::new()
+            }
+        };
+        self.expect(&TokenKind::RParen)?;
+        Some(Expr::Declassify {
+            value: Box::new(value),
+            reason,
+            span: self.span_from(start),
+        })
     }
 
     fn parse_struct_lit(&mut self, name: String, name_span: Span) -> Option<Expr> {
@@ -670,11 +711,15 @@ impl<'t> Parser<'t> {
     }
 
     fn peek(&self) -> &TokenKind {
-        &self.tokens[self.pos.min(self.tokens.len() - 1)].kind
+        self.peek_nth(0)
     }
 
     fn at(&self, kind: &TokenKind) -> bool {
         self.peek() == kind
+    }
+
+    fn peek_nth(&self, n: usize) -> &TokenKind {
+        &self.tokens[(self.pos + n).min(self.tokens.len() - 1)].kind
     }
 
     fn peek_span(&self) -> Span {

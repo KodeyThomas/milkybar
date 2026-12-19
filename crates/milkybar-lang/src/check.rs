@@ -4,9 +4,10 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, UnOp};
+use crate::codes;
 use crate::ir::{self, ConstValue};
 use crate::span::{Diagnostic, Span};
-use crate::types::{Bits, Type};
+use crate::types::{Bits, Label, Type};
 use crate::u256::U256;
 
 /// Compile-time budget for folded constant storage (2 MiB); folding has no runtime memory cap.
@@ -93,6 +94,7 @@ struct Checker<'a> {
     const_ids: HashMap<String, usize>,
 
     fn_sigs: HashMap<String, (Vec<Type>, Type)>,
+    fn_labels: HashMap<String, ir::Labels>,
     fn_spans: HashMap<String, Span>,
     fn_bodies: HashMap<String, (Vec<ast::Param>, ast::Type, &'a ast::Block)>,
 
@@ -116,6 +118,7 @@ impl<'a> Checker<'a> {
             consts: Vec::new(),
             const_ids: HashMap::new(),
             fn_sigs: HashMap::new(),
+            fn_labels: HashMap::new(),
             fn_spans: HashMap::new(),
             fn_bodies: HashMap::new(),
             top_names: HashSet::new(),
@@ -157,12 +160,14 @@ impl<'a> Checker<'a> {
             self.structs.push(ir::StructDef {
                 name: s.name.clone(),
                 fields: Vec::new(),
+                labels: Vec::new(),
             });
             struct_slot.push(Some(id));
         }
         for (s, slot) in self.ast.structs.iter().zip(&struct_slot) {
             let Some(id) = *slot else { continue };
             let mut fields = Vec::new();
+            let mut labels = Vec::new();
             let mut seen: HashSet<&str> = HashSet::new();
             for (fname, fty, fspan) in &s.fields {
                 if !seen.insert(fname.as_str()) {
@@ -172,11 +177,13 @@ impl<'a> Checker<'a> {
                     ));
                     continue;
                 }
-                if let Some(t) = self.resolve_type(fty, *fspan) {
+                if let Some((t, label)) = self.resolve_declared(fty, *fspan) {
                     fields.push((fname.clone(), t));
+                    labels.push(label);
                 }
             }
             self.structs[id].fields = fields;
+            self.structs[id].labels = labels;
         }
 
         // Consts fold in declaration order, so a const sees only earlier consts.
@@ -193,12 +200,18 @@ impl<'a> Checker<'a> {
                 continue;
             }
             let mut params = Vec::new();
+            let mut labels = ir::Labels::default();
             for p in &f.params {
-                if let Some(t) = self.resolve_type(&p.ty, p.span) {
+                if let Some((t, label)) = self.resolve_declared(&p.ty, p.span) {
                     params.push(t);
+                    labels.params.push(label);
                 }
             }
-            let ret = self.resolve_type(&f.ret, f.span).unwrap_or(Type::Unit);
+            let (ret, ret_label) = self
+                .resolve_declared(&f.ret, f.span)
+                .unwrap_or((Type::Unit, None));
+            labels.ret = ret_label;
+            self.fn_labels.insert(f.name.clone(), labels);
             self.fn_sigs
                 .insert(f.name.clone(), (params.clone(), ret.clone()));
             self.fn_spans.insert(f.name.clone(), f.span);
@@ -208,7 +221,7 @@ impl<'a> Checker<'a> {
     }
 
     fn claim_top(&mut self, name: &str, span: Span) -> bool {
-        if name == crate::TARGET_ISA {
+        if [crate::TARGET_ISA, crate::DECLASSIFY].contains(&name) {
             self.errors.push(Diagnostic::error(
                 format!("`{name}` is a built-in and cannot be redefined"),
                 span,
@@ -296,7 +309,48 @@ impl<'a> Checker<'a> {
                     None
                 }
             },
+            ast::Type::Qualified(label, inner) => {
+                self.qualifier_error(format!("`{label}` is not allowed here"), span);
+                self.resolve_type(inner, span)
+            }
         }
+    }
+
+    /// Resolve the type of a `let`, parameter, result or field, with its qualifier. A type carries
+    /// at most one: an array has one label for all its elements, so `[secret u8; 32]` is
+    /// `secret [u8; 32]`.
+    fn resolve_declared(&mut self, t: &ast::Type, span: Span) -> Option<(Type, Option<Label>)> {
+        let mut label = None;
+        let bare = self.unqualified(t, span, &mut label);
+        Some((self.resolve_type(&bare, span)?, label))
+    }
+
+    fn unqualified(&mut self, t: &ast::Type, span: Span, label: &mut Option<Label>) -> ast::Type {
+        match t {
+            ast::Type::Qualified(l, inner) => {
+                if let Some(first) = label.replace(*l) {
+                    self.qualifier_error(
+                        format!("`{l}` on a type that is already `{first}`"),
+                        span,
+                    );
+                } else if **inner == ast::Type::Unit {
+                    self.qualifier_error(format!("`()` cannot be `{l}`"), span);
+                }
+                self.unqualified(inner, span, label)
+            }
+            ast::Type::Array(elem, n) => {
+                ast::Type::Array(Box::new(self.unqualified(elem, span, label)), *n)
+            }
+            other => other.clone(),
+        }
+    }
+
+    fn qualifier_error(&mut self, message: String, span: Span) {
+        self.errors.push(
+            Diagnostic::error(message, span)
+                .with_code(codes::QUALIFIER)
+                .with_help("qualify a `let`, parameter, result or field type once, as `secret T` or `public T`"),
+        );
     }
 
     fn type_str(&self, t: &Type) -> String {
@@ -740,6 +794,13 @@ impl<'a> Checker<'a> {
                 ));
                 None
             }
+            ast::Expr::Declassify { span, .. } => {
+                self.errors.push(Diagnostic::error(
+                    "`declassify` is not allowed in a constant (constants are public)",
+                    *span,
+                ));
+                None
+            }
         }
     }
 
@@ -897,6 +958,7 @@ impl<'a> Checker<'a> {
             }
             self.call_edges.insert(f.name.clone(), edges);
             out.push(ir::FuncDef {
+                labels: self.fn_labels.remove(&f.name).unwrap_or_default(),
                 name: f.name.clone(),
                 params: f
                     .params
@@ -964,9 +1026,11 @@ impl<'a> Checker<'a> {
                 value,
                 span,
             } => {
-                let declared = match ty {
-                    Some(t) => Some(self.resolve_type(t, *span)?),
-                    None => None,
+                let (declared, label) = match ty {
+                    Some(t) => self
+                        .resolve_declared(t, *span)
+                        .map(|(t, label)| (Some(t), label))?,
+                    None => (None, None),
                 };
                 let value = self.check_expr(value, declared.clone(), scope, edges)?;
                 let vty = ir::expr_type(&value);
@@ -987,6 +1051,7 @@ impl<'a> Checker<'a> {
                     name: name.clone(),
                     mutable: *mutable,
                     ty: final_ty,
+                    label,
                     value,
                     span: *span,
                 })
@@ -1270,6 +1335,20 @@ impl<'a> Checker<'a> {
                     ty,
                     span: *span,
                 }
+            }
+            ast::Expr::Declassify {
+                value,
+                reason,
+                span,
+            } => {
+                // The inner expression checks against `expected`, so no second mismatch is reported.
+                return self.check_expr(value, expected, scope, edges).map(|value| {
+                    ir::Expr::Declassify {
+                        value: Box::new(value),
+                        reason: reason.clone(),
+                        span: *span,
+                    }
+                });
             }
             ast::Expr::Binary { op, lhs, rhs, span } => {
                 let flow = ExprFlow { scope, edges };
