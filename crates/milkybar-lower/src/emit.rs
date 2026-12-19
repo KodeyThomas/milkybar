@@ -73,6 +73,9 @@ impl RetConv {
             EntryResultPlan::Scalar { .. } => RetConv::Scalar,
             EntryResultPlan::FixedBytes {
                 len, packed_words, ..
+            }
+            | EntryResultPlan::ByteStruct {
+                len, packed_words, ..
             } => RetConv::EntryFixedBytes {
                 len: *len,
                 packed_words: *packed_words,
@@ -421,7 +424,11 @@ pub(crate) fn lower(
         let (Some(source), Some(&vm)) = (source, name_to_vm.get(name)) else {
             return Err(internal("validated entry is missing from the VM table"));
         };
-        targets.push((source, vm, abi::entry_plan(&program.funcs[source], shape)?));
+        targets.push((
+            source,
+            vm,
+            abi::entry_plan(&program.funcs[source], &program.structs, shape)?,
+        ));
     }
     let bytes_capacity = targets
         .iter()
@@ -704,6 +711,9 @@ fn lower_wrapper(
             emitter.op(opcode::RETURN);
         }
         EntryResultPlan::FixedBytes {
+            len, packed_words, ..
+        }
+        | EntryResultPlan::ByteStruct {
             len, packed_words, ..
         } => {
             for j in (0..*packed_words).rev() {

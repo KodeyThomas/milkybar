@@ -1,5 +1,5 @@
 //! `milkybar vm-run <file.mb> --profile P [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]...
-//! [--seed S] [--unchecked] [--trace]`: `milkybar run` on the lowered roles, one session on the VM
+//! [--seed HEX] [--unchecked] [--trace]`: `milkybar run` on the lowered roles, one session on the VM
 //! through `milkybar-host`, printing the same lines so the two can be diffed. `milkybar run` runs
 //! [`session`] under the default profile.
 
@@ -9,12 +9,10 @@ use std::process;
 use milkybar_core::ast::Protocol;
 use milkybar_core::runtime::{Fault, OsRng};
 use milkybar_core::span::{Diagnostic, Severity};
-use milkybar_host::{FaultNetwork, Host, RngDraws, SplitMix64, Unknown};
+use milkybar_host::{FaultNetwork, Host, RngDraws, Unknown};
 use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
-
-const USAGE: &str = "usage: milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]... [--seed HEX|N] [--unchecked] [--trace]";
 
 fn fail(message: &str, code: i32) -> ! {
     eprintln!("error: {message}");
@@ -22,8 +20,7 @@ fn fail(message: &str, code: i32) -> ! {
 }
 
 fn usage(message: &str) -> ! {
-    eprintln!("error: {message}\n{USAGE}");
-    process::exit(2);
+    crate::flags::usage("vm-run", message)
 }
 
 fn number(flag: &str, raw: &str) -> u64 {
@@ -31,41 +28,30 @@ fn number(flag: &str, raw: &str) -> u64 {
         .unwrap_or_else(|_| usage(&format!("{flag} needs a non-negative integer, got `{raw}`")))
 }
 
-/// `0x` plus 64 hex digits seeds the DRBG `run` and `attack` use, so `run --seed` with the same
-/// seed draws the same values; a decimal number seeds `SplitMix64`, as it always has.
-fn seeded(raw: &str) -> Box<dyn RngCore> {
-    if raw.starts_with("0x") {
-        let seed = parse_seed_arg(raw).unwrap_or_else(|e| usage(&format!("--seed: {e}")));
-        Box::new(Sha256CtrDrbg::new(seed))
-    } else {
-        Box::new(SplitMix64(number("--seed", raw)))
-    }
+/// The `--tamper VAR` and `--drop VAR` faults of `run` and `vm-run`, in command-line order.
+pub(crate) fn faults(args: &crate::flags::Args) -> Vec<Fault> {
+    args.flags()
+        .filter_map(|(flag, var)| match flag {
+            "--tamper" => Some(Fault::Tamper(var?.to_string())),
+            "--drop" => Some(Fault::Drop(var?.to_string())),
+            _ => None,
+        })
+        .collect()
 }
 
-pub fn vm_run_main(args: &[String]) {
-    let Some(path) = args.get(2) else {
-        usage("missing protocol file")
-    };
-    let (mut name, mut gas, mut seed, mut isa) = (None, None, None, crate::isa::DEFAULT);
-    let (mut faults, mut unchecked, mut trace) = (Vec::new(), false, false);
-    let mut it = args[3..].iter();
-    while let Some(flag) = it.next() {
-        let mut value = || {
-            it.next()
-                .unwrap_or_else(|| usage(&format!("{flag} needs a value")))
-        };
-        match flag.as_str() {
-            "--profile" => name = Some(value().as_str()),
-            "--gas" => gas = Some(number(flag, value())),
-            "--isa" => isa = crate::isa::parse(Some(value())).unwrap_or_else(|e| usage(e)),
-            "--seed" => seed = Some(seeded(value())),
-            "--tamper" => faults.push(Fault::Tamper(value().clone())),
-            "--drop" => faults.push(Fault::Drop(value().clone())),
-            "--unchecked" => unchecked = true,
-            "--trace" => trace = true,
-            other => usage(&format!("unknown flag '{other}'")),
-        }
-    }
+pub fn vm_run_main(args: &crate::flags::Args) {
+    let path = &args.operands[0];
+    let name = args.value("--profile");
+    let gas = args.value("--gas").map(|raw| number("--gas", raw));
+    let isa = args
+        .value("--isa")
+        .map_or(Ok(crate::isa::DEFAULT), |v| crate::isa::parse(Some(v)));
+    let isa = isa.unwrap_or_else(|e| usage(e));
+    // The DRBG `run` and `attack` use, so `run --seed` with the same seed draws the same values.
+    let seed = args.value("--seed").map(|raw| {
+        Sha256CtrDrbg::new(parse_seed_arg(raw).unwrap_or_else(|e| usage(&format!("--seed: {e}"))))
+    });
+    let (faults, unchecked, trace) = (faults(args), args.has("--unchecked"), args.has("--trace"));
     let profile = match (name, gas) {
         (Some("default"), None) => Profile::default_profile(),
         (Some("researcher"), Some(gas)) => Profile::researcher(gas),
@@ -103,10 +89,13 @@ pub fn vm_run_main(args: &[String]) {
             );
         }
     }
-    let mut rng = seed.unwrap_or_else(|| Box::new(OsRng));
-    let run = session(path, &source, &proto, profile, faults, rng.as_mut(), trace);
-    if run.is_err() {
-        process::exit(3);
+    let mut rng: Box<dyn RngCore> = match seed {
+        Some(drbg) => Box::new(drbg),
+        None => Box::new(OsRng),
+    };
+    // As `run`: a trap exits 1, running out of gas 3.
+    if let Err(u) = session(path, &source, &proto, profile, faults, rng.as_mut(), trace) {
+        process::exit(if u.exhausted { 3 } else { 1 });
     }
 }
 

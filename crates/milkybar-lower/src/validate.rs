@@ -152,7 +152,7 @@ pub(crate) fn reachable_functions(
                     kind: LowerErrorKind::TooManyParameters(func.params.len()),
                 });
             }
-            if let Err(mut plan_errors) = entry_plan(func, shape) {
+            if let Err(mut plan_errors) = entry_plan(func, &program.structs, shape) {
                 errors.append(&mut plan_errors);
             }
         } else {

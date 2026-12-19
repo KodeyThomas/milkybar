@@ -1,5 +1,5 @@
 //! `--isa 1|2` is one flag across every command that lowers: each lists it in `--help` and
-//! rejects a bad value with the same message, under its own usage-error exit code.
+//! rejects a bad value with the same message, as a usage error that exits 1.
 
 use std::process::{Command, Output};
 
@@ -13,7 +13,7 @@ fn run(args: &[&str]) -> Output {
         .unwrap()
 }
 
-/// Each command with its required flags, and its usage-error exit code.
+/// Each command with its required flags, and its usage-error exit code (1 for all).
 const COMMANDS: [(&[&str], i32); 5] = [
     (
         &[
@@ -24,7 +24,7 @@ const COMMANDS: [(&[&str], i32); 5] = [
             "--out",
             "unused",
         ],
-        2,
+        1,
     ),
     (
         &[
@@ -36,9 +36,9 @@ const COMMANDS: [(&[&str], i32); 5] = [
             "--profile",
             "default",
         ],
-        2,
+        1,
     ),
-    (&["vm-run", SCHNORR, "--profile", "default"], 2),
+    (&["vm-run", SCHNORR, "--profile", "default"], 1),
     (&["fuzz", SCHNORR, "--role", "Verifier"], 1),
     (&["attack", SCHNORR], 1),
 ];
