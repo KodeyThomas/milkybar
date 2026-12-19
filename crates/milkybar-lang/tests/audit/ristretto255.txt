@@ -4,11 +4,11 @@ warning[L0402] prims.mb:565:13 in `pc_sw_mul`: a secret argument reaches the `if
 warning[L0402] prims.mb:711:13 in `pc_te_mul`: a secret argument reaches the `if` condition in `pc_te_mul`
   flow: prim_te_smul(k), which the precompile contract lets be secret, -> pc_te_mul(k) -> the `if` condition in `pc_te_mul` (prims.mb:711:13)
 warning[L0402] ristretto255.mb:92:14 in `rist_encode`: a secret argument reaches the dividend of `/` or `%` in `mulmod_ref`
-  flow: fe_mul(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (ed25519.mb:82:17)
+  flow: fe_mul(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (ed25519.mb:91:17)
 warning[L0402] ristretto255.mb:92:14 in `rist_encode`: a secret argument reaches the `if` condition in `mulmod_ref`
-  flow: fe_mul(b) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (ed25519.mb:84:14)
+  flow: fe_mul(b) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (ed25519.mb:93:14)
 warning[L0402] ristretto255.mb:94:15 in `rist_encode`: a secret argument reaches the dividend of `/` or `%` in `fe_pow_p58`
-  flow: rist_sqrt_ratio(v) -> rist_sqrt_ratio_mask(v) -> fe_pow_p58(a) -> the dividend of `/` or `%` in `fe_pow_p58` (ed25519.mb:223:29)
+  flow: rist_sqrt_ratio(v) -> rist_sqrt_ratio_mask(v) -> fe_pow_p58(a) -> the dividend of `/` or `%` in `fe_pow_p58` (ed25519.mb:235:29)
 warning[L0402] ristretto255.mb:94:15 in `rist_encode`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
-  flow: rist_sqrt_ratio(v) -> rist_sqrt_ratio_mask(v) -> fe_pow_p58(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (ed25519.mb:232:21)
+  flow: rist_sqrt_ratio(v) -> rist_sqrt_ratio_mask(v) -> fe_pow_p58(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (ed25519.mb:244:21)
 0 declassification(s), 6 secrecy warning(s)

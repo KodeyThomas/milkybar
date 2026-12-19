@@ -74,8 +74,14 @@ fn ct_select(mask: u256, a: u256, b: u256) -> u256 {
     return b ^ (mask & (a ^ b));
 }
 
+// On `vm-isa-2` `addmod`, `submod` and `mulmod` are `F_ADD`, `F_SUB` and `F_MUL` (symvm M6):
+// the operands must then be reduced (a, b < m) and m odd, or the result is 0.
+
 // (a + b) mod m with no 257-bit intermediate: `a - (m - b)`, plus m if it borrows.
 fn addmod(a: u256, b: u256, m: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_fadd(m, a, b).v;
+    }
     let gap = m - b;
     return a - gap + (m & borrow_mask(a, gap));
 }
@@ -83,6 +89,9 @@ fn addmod(a: u256, b: u256, m: u256) -> u256 {
 // (a - b) mod m. If a < b the u256 subtraction wraps to 2^256 + a - b, and
 // adding m wraps back to the true value a - b + m < m.
 fn submod(a: u256, b: u256, m: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_fsub(m, a, b).v;
+    }
     return a - b + (m & borrow_mask(a, b));
 }
 
@@ -152,6 +161,9 @@ fn mulmod_mont(a: u256, b: u256, m: u256, n0: u64, r2: u256) -> u256 {
 
 // (a * b) mod m by Montgomery for m = P or N; any other modulus uses the reference path.
 fn mulmod(a: u256, b: u256, m: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_fmul(m, a, b).v;
+    }
     if m == P {
         return mulmod_mont(a, b, P, P_N0, P_R2);
     }
@@ -461,8 +473,13 @@ fn pdbl(a: Point) -> Point {
     return Point { x: x3, y: y3, inf: false };
 }
 
-// a + b for affine points on the curve (one field inversion).
+// a + b for affine points on the curve (one field inversion). On `vm-isa-2`, the complete
+// `EC_ADD` and then `EC_TO_AFFINE`, with no branch on the coordinates.
 fn padd(a: Point, b: Point) -> Point {
+    if target_isa() == 2u16 {
+        let s = prim_sw_add(SECP_DESC, pto_prim(a), pto_prim(b)).p;
+        return pfrom_prim(prim_sw_to_affine(SECP_DESC, s).p);
+    }
     if a.inf {
         return b;
     }
