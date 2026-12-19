@@ -38,6 +38,7 @@ function target(ops) {
     # A call or tail jump to the function entry itself (no +offset) from another function.
     if (m ~ /^(call|jmp)q?$/ && ops ~ /<<milkybar_vm::u256::U256>::(addmod|mulmod)>$/ && fn != target(ops))
         called[target(ops)]++
+    if (ops ~ /U256>::(addmod|mulmod)/ && fn != target(ops) && nref++ < 8) print "reference  " fn ": " ins
     if (!keep) next
     n[fn]++; A[fn, n[fn]] = addr; M[fn, n[fn]] = m; O[fn, n[fn]] = ops
     if ((m ~ /^(inc|dec)[bwlq]?$/ && ops ~ /^%[a-z0-9]+$/) || \
