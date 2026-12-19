@@ -79,7 +79,7 @@ pub fn fuzz_main(args: &[String]) {
     let exit = |diags: &[milkybar_core::span::Diagnostic]| -> ! {
         diags
             .iter()
-            .for_each(|d| eprint!("{}", d.render(path, &source)));
+            .for_each(|d| eprint!("{}", crate::diag::render(d, path, &source)));
         process::exit(ERROR);
     };
     let proto = milkybar_core::parser::parse_str(&source).unwrap_or_else(|d| exit(&d));

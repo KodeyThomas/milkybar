@@ -10,6 +10,7 @@ mod attack_json;
 mod compile;
 mod confirm_vm;
 mod ct;
+mod diag;
 mod exec;
 mod fuzz;
 mod isa;
@@ -56,6 +57,10 @@ const HELP: &[(&str, &str)] = &[
                  skip the VM replay (--confirm-vm, the default, is a no-op)
   --profile P    the replay's VM profile, with --gas N as for vm-run
   --isa 1|2      the replay lowers for vm-isa-N on gas schedule N (default 2)",
+    ),
+    (
+        "explain",
+        "milkybar explain <CODE>\n  Explain a diagnostic code, such as M0004.",
     ),
     (
         "lang",
@@ -106,7 +111,8 @@ fn usage() -> String {
 }
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let mut args: Vec<String> = env::args().collect();
+    diag::take_color_flag(&mut args);
     let cmd = args.get(1).map_or("", String::as_str);
     if matches!(cmd, "-h" | "--help" | "help") {
         let topic = args.get(2).map_or("", String::as_str);
@@ -135,6 +141,9 @@ fn main() {
     }
     if cmd == "compile" {
         return compile::compile_main(&args);
+    }
+    if cmd == "explain" {
+        return diag::explain_main(&args);
     }
     if cmd == "lower" {
         lower::lower_main(&args);
@@ -187,7 +196,7 @@ fn main() {
                 let mut errors = 0usize;
                 let mut warnings = 0usize;
                 for d in &diags {
-                    eprint!("{}", d.render(path, &source));
+                    eprint!("{}", diag::render(d, path, &source));
                     match d.severity {
                         milkybar_core::span::Severity::Error => errors += 1,
                         milkybar_core::span::Severity::Warning => warnings += 1,
@@ -217,7 +226,7 @@ fn read_source(path: &str) -> String {
 
 fn exit_with(diags: &[milkybar_core::span::Diagnostic], path: &str, source: &str) -> ! {
     for d in diags {
-        eprint!("{}", d.render(path, source));
+        eprint!("{}", diag::render(d, path, source));
     }
     process::exit(1);
 }
@@ -282,7 +291,7 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
         let diags = milkybar_core::analyzer::analyze(&ast);
         let mut errors = 0;
         for d in &diags {
-            eprint!("{}", d.render(path, source));
+            eprint!("{}", diag::render(d, path, source));
             if d.severity == milkybar_core::span::Severity::Error {
                 errors += 1;
             }
@@ -296,7 +305,7 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
     let report = match milkybar_core::runtime::run(&ast, &options, &mut seeded_rng(seed)) {
         Ok(r) => r,
         Err(d) => {
-            eprint!("{}", d.render(path, source));
+            eprint!("{}", diag::render(&d, path, source));
             process::exit(1);
         }
     };
@@ -395,7 +404,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         // The analyzer names the root cause of a protocol the engine cannot run.
         Err(_) if static_errors > 0 => exit_with(&errors, path, source),
         Err(d) => {
-            eprint!("{}", d.render(path, source));
+            eprint!("{}", diag::render(&d, path, source));
             process::exit(1);
         }
     };

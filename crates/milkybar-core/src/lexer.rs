@@ -1,3 +1,4 @@
+use crate::codes;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 
@@ -106,7 +107,8 @@ impl<'src> Lexer<'src> {
             Err(_) => Err(Diagnostic::error(
                 format!("integer literal `{text}` overflows u64"),
                 span,
-            )),
+            )
+            .with_code(codes::INT_OVERFLOW)),
         }
     }
 
@@ -126,7 +128,8 @@ impl<'src> Lexer<'src> {
                     return Err(Diagnostic::error(
                         "unterminated string literal",
                         Span::new(start, self.pos),
-                    ));
+                    )
+                    .with_code(codes::UNTERMINATED_STRING));
                 }
                 b'\\' => {
                     self.pos += 1;
@@ -140,13 +143,15 @@ impl<'src> Lexer<'src> {
                             return Err(Diagnostic::error(
                                 format!("unknown escape sequence `\\{}`", other as char),
                                 esc_span,
-                            ));
+                            )
+                            .with_code(codes::UNKNOWN_ESCAPE));
                         }
                         None => {
                             return Err(Diagnostic::error(
                                 "unterminated string literal",
                                 Span::new(start, self.pos),
-                            ));
+                            )
+                            .with_code(codes::UNTERMINATED_STRING));
                         }
                     }
                 }
@@ -158,10 +163,10 @@ impl<'src> Lexer<'src> {
             }
         }
 
-        Err(Diagnostic::error(
-            "unterminated string literal",
-            Span::new(start, self.pos),
-        ))
+        Err(
+            Diagnostic::error("unterminated string literal", Span::new(start, self.pos))
+                .with_code(codes::UNTERMINATED_STRING),
+        )
     }
 
     fn tokenize(&mut self) -> Result<Vec<Token>, Vec<Diagnostic>> {
@@ -225,7 +230,8 @@ impl<'src> Lexer<'src> {
                                 "unexpected character `!`",
                                 Span::new(start, self.pos),
                             )
-                            .with_help("did you mean `!=`?"),
+                            .with_help("did you mean `!=`?")
+                            .with_code(codes::UNEXPECTED_CHAR),
                         );
                     }
                 }
@@ -245,10 +251,13 @@ impl<'src> Lexer<'src> {
                     self.pos = start;
                     let ch = self.source[start..].chars().next().unwrap();
                     self.pos += ch.len_utf8();
-                    diagnostics.push(Diagnostic::error(
-                        format!("unexpected character `{ch}`"),
-                        Span::new(start, self.pos),
-                    ));
+                    diagnostics.push(
+                        Diagnostic::error(
+                            format!("unexpected character `{ch}`"),
+                            Span::new(start, self.pos),
+                        )
+                        .with_code(codes::UNEXPECTED_CHAR),
+                    );
                 }
             }
         }
