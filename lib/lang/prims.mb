@@ -555,17 +555,14 @@ fn pc_te_pick(mask: u256, a: PrimTe, b: PrimTe) -> PrimTe {
     return PrimTe { x: x, y: y, z: pf_select(mask, a.z, b.z), t: pf_select(mask, a.t, b.t) };
 }
 
-// `k p` (raw projective) by double-and-add from the top set bit of `k`, keeping each sum by
-// mask. The leading zero bits are skipped, so the reference's running time depends on the
-// length of `k`: only the interpreter and `vm-isa-1` run it (tests), never a library on a
-// secret, since on `vm-isa-2` every `prim_*` call is one `XOP`.
+// `k p` (raw projective) by double-and-add over all 256 bits of `k`, keeping each sum by mask,
+// so the reference is constant-time in `k` as the precompile contract requires (doubling the
+// identity gives the identity). Only the interpreter and `vm-isa-1` run it.
 fn pc_sw_mul(f: PcField, c: PrimCurve, k: u256, p: PrimSw) -> PrimSw {
     let mut acc = PrimSw { x: 0u256, y: 1u256, z: 0u256 };
     for i in 0..256u64 {
-        if (k >> (255u64 - i)) != 0u256 {
-            acc = pc_sw_dbl(f, c, acc);
-            acc = pc_sw_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_sw_sum(f, c, acc, p), acc);
-        }
+        acc = pc_sw_dbl(f, c, acc);
+        acc = pc_sw_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_sw_sum(f, c, acc, p), acc);
     }
     return acc;
 }
@@ -708,10 +705,8 @@ fn prim_te_to_affine(c: PrimCurve, p: PrimTe) -> PrimTeRes {
 fn pc_te_mul(f: PcField, c: PrimCurve, k: u256, p: PrimTe) -> PrimTe {
     let mut acc = PrimTe { x: 0u256, y: 1u256, z: 1u256, t: 0u256 };
     for i in 0..256u64 {
-        if (k >> (255u64 - i)) != 0u256 {
-            acc = pc_te_dbl(f, c, acc);
-            acc = pc_te_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_te_add(f, c, acc, p), acc);
-        }
+        acc = pc_te_dbl(f, c, acc);
+        acc = pc_te_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_te_add(f, c, acc, p), acc);
     }
     return acc;
 }

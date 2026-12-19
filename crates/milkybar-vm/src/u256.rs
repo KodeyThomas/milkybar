@@ -413,7 +413,9 @@ fn div_2by1(u1: u64, u0: u64, d: u64, v: u64) -> u64 {
         (u128::from(v) * u128::from(u1)).wrapping_add((u128::from(u1 + 1) << 64) | u128::from(u0));
     let (mut q1, q0) = ((q >> 64) as u64, q as u64);
     let mut r = u0.wrapping_sub(q1.wrapping_mul(d));
-    let m = lt_mask(q0, r);
+    // `black_box` hides that `m` is all ones or zero: otherwise LLVM turns `d & m` back into
+    // `cmp; jb` on x86-64 (scripts/check-ct-asm.sh).
+    let m = black_box(lt_mask(q0, r));
     q1 = q1.wrapping_add(m);
     r = r.wrapping_add(d & m);
     q1.wrapping_sub(!lt_mask(r, d))
