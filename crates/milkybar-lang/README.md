@@ -1340,8 +1340,8 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI) and M5
-(transitional bundles) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
+(transitional bundles) and M6 (dead-code guarantees) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1405,6 +1405,27 @@ stay on concatenation until their roots can import `pub` items (M7(a), §6).
 The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
 analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
 concatenated AST, which is its subject.
+
+**As implemented (M6).** No lowering change: `emit` already lowers only the
+entries' call graph (§5). Flattening records what each item, and each `test`
+block of every module, names. L0450 warns about an import whose alias no path
+of its module uses; an imported module's tests count, though they are neither
+kept nor checked. L0451 warns about a private struct, constant or function of
+an imported module that no `pub` item, `test` block or root item reaches,
+transitively, so a private item that only dead code uses warns too. Root
+modules and the files of a transitional bundle never warn: a bundle's private
+items are its line's, as in the concatenation. `target_isa` and `declassify`
+count as reached. Both warnings are computed only when resolution succeeds.
+Until M7(a) marks items `pub`, importing a `lib/lang` file directly warns for
+the helpers its own tests do not reach: two each in `sha256.mb`, `ed25519.mb`
+and `secp256k1.mb`. The import-invariance test
+(`milkybar-lower/tests/modules.rs`) lowers every root function of each
+`examples/lang` program and each bundle as modules, and every test driver,
+with and without an import of every standalone `lib/lang` file the case does
+not already load (`keccak.mb`, `prims.mb`, `sha256.mb`, `sha512.mb`), half
+before the root's own imports and half after: bytes and gas are identical at
+both ISAs. A failed entry is compared by its error count, since its spans and
+struct indices move.
 
 ### 1. Today, measured
 
