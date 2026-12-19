@@ -3,7 +3,8 @@
 # listed in lib/lang/bundles.txt, and run its `test` blocks on the interpreter and on the VM
 # (`milkybar lower run-tests`). Exit 1 on any disagreement, lowering error or failing test.
 # A bundle runs as its last file with `--bundle NAME`: the loader takes each file as a module
-# (WS17 M5), and only the last keeps its tests.
+# (WS17 M5), and only the last keeps its tests. A library that imports what it uses (M7) is a
+# one-file bundle, run as a root.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
 # --isa 2 lowers for vm-isa-2, where lib/lang/prims.mb calls become precompiles.
 # Every test's compiled gas must match lib/lang/test-gas-isaN.txt; MILKYBAR_BLESS=1 rewrites it.
@@ -74,13 +75,15 @@ while read -r name files; do
 done <<<"$bundles"
 
 if [ "$gas_report" = 1 ]; then
-    # One-line roots after a bundle (`--bundle`). Lowering emits only the functions an entry
-    # reaches, so the rest of a bundle changes no byte and no gas.
-    echo 'fn emul_x(k: u256) -> u256 { return emul(k, B).x; }' >"$work/emul.mb"
+    # Small roots: one that imports ed25519.mb, one after a bundle (`--bundle`). Lowering emits
+    # only the functions an entry reaches, so the rest of a library or bundle changes no byte
+    # and no gas.
+    printf '%s\n' 'import "std/ed25519.mb" as ed;' \
+        'fn emul_x(k: u256) -> u256 { return ed::emul(k, ed::B).x; }' >"$work/emul.mb"
     echo 'fn digest(m: bytes) -> [u8; 32] { return sha256_final(sha256_update_bytes(sha256_init(), m)); }' >"$work/sha.mb"
     scalar=0x$(printf 'f%.0s' {1..63})
     message=0x$(printf '61%.0s' {1..64})
-    for run in "emul $work/emul.mb emul_x $scalar --bundle Curve25519" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2 --bundle ECDSA"; do
+    for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2 --bundle ECDSA"; do
         read -ra args <<<"$run"
         gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:6}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
         echo "gas ${args[0]}: ${gas:?no gas reported}"

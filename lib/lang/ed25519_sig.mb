@@ -1,6 +1,9 @@
-// Ed25519 RFC 8032 key/sign/verify (include ed25519.mb, sha512.mb first). Verify requires canonical
+// Ed25519 RFC 8032 key/sign/verify on ed25519.mb and sha512.mb. Verify requires canonical
 // pk and R, S < L, non-identity prime-order pk and R, and S*B == R + k*A. Key derivation and
 // signing are constant-time in the seed; verification is variable-time.
+
+import "ed25519.mb" as ed;
+import "sha512.mb" as sha512;
 
 pub struct Ed25519Key {
     ok: bool,
@@ -61,7 +64,7 @@ fn ed25519_clamp_scalar(h: [u8; 64]) -> u256 {
     }
     a[0] = a[0] & 248u8;
     a[31] = (a[31] & 127u8) | 64u8;
-    return from_le32(a);
+    return ed::from_le32(a);
 }
 
 fn ed25519_prefix32(h: [u8; 64]) -> [u8; 32] {
@@ -76,7 +79,7 @@ fn ed25519_prefix32(h: [u8; 64]) -> [u8; 32] {
 // The subtraction is masked, not branched: the input is a secret-derived hash.
 fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
     if target_isa() == 2u16 {
-        return sreduce_le64(h);
+        return ed::sreduce_le64(h);
     }
     let mut rem: u256 = 0u256;
     for i in 0..64u64 {
@@ -84,7 +87,7 @@ fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
         for j in 0..8u64 {
             let bit = ((byte >> (7u64 - j)) & 1u8) as u256;
             rem = (rem << 1u64) | bit;
-            rem = rem -% (L & ~borrow_mask(rem, L));
+            rem = rem -% (ed::L & ~ed::borrow_mask(rem, ed::L));
         }
     }
     return rem;
@@ -93,11 +96,11 @@ fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
 // Reduce a clamped scalar (< 2^255 < 8L) modulo L, by masked subtraction (the scalar is secret).
 fn ed25519_mod_l_u256(a: u256) -> u256 {
     if target_isa() == 2u16 {
-        return sreduce(a);
+        return ed::sreduce(a);
     }
     let mut r = a;
     for i in 0..8u64 {
-        r = r -% (L & ~borrow_mask(r, L));
+        r = r -% (ed::L & ~ed::borrow_mask(r, ed::L));
     }
     return r;
 }
@@ -106,42 +109,42 @@ pub fn ed25519_public_key(seed: secret bytes) -> Ed25519Key {
     if len(seed) != 32u64 {
         return ed25519_key_bad();
     }
-    let mut s = sha512_init();
-    s = sha512_update_bytes(s, seed);
-    let h = sha512_final(s);
+    let mut s = sha512::sha512_init();
+    s = sha512::sha512_update_bytes(s, seed);
+    let h = sha512::sha512_final(s);
     let a = ed25519_clamp_scalar(h);
-    return Ed25519Key { ok: true, b: encode(emul(a, B)) };
+    return Ed25519Key { ok: true, b: ed::encode(ed::emul(a, ed::B)) };
 }
 
 pub fn ed25519_sign(seed: secret bytes, msg: bytes) -> Ed25519Sig {
     if len(seed) != 32u64 {
         return ed25519_sig_bad();
     }
-    let mut s = sha512_init();
-    s = sha512_update_bytes(s, seed);
-    let h = sha512_final(s);
+    let mut s = sha512::sha512_init();
+    s = sha512::sha512_update_bytes(s, seed);
+    let h = sha512::sha512_final(s);
     let a = ed25519_clamp_scalar(h);
     let prefix = ed25519_prefix32(h);
-    let pk = encode(emul(a, B));
+    let pk = ed::encode(ed::emul(a, ed::B));
 
-    let mut rs = sha512_init();
-    rs = sha512_update_arr32(rs, prefix);
-    rs = sha512_update_bytes(rs, msg);
-    let rh = sha512_final(rs);
+    let mut rs = sha512::sha512_init();
+    rs = sha512::sha512_update_arr32(rs, prefix);
+    rs = sha512::sha512_update_bytes(rs, msg);
+    let rh = sha512::sha512_final(rs);
     let r = ed25519_mod_l_64(rh);
-    let rr = encode(emul(r, B));
+    let rr = ed::encode(ed::emul(r, ed::B));
 
-    let mut ks = sha512_init();
-    ks = sha512_update_arr32(ks, rr);
-    ks = sha512_update_arr32(ks, pk);
-    ks = sha512_update_bytes(ks, msg);
-    let kh = sha512_final(ks);
+    let mut ks = sha512::sha512_init();
+    ks = sha512::sha512_update_arr32(ks, rr);
+    ks = sha512::sha512_update_arr32(ks, pk);
+    ks = sha512::sha512_update_bytes(ks, msg);
+    let kh = sha512::sha512_final(ks);
     let k = ed25519_mod_l_64(kh);
 
     let a_mod = ed25519_mod_l_u256(a);
-    let ka = smul(k, a_mod);
-    let sv = sadd(r, ka.v);
-    let s_arr = to_le32(sv.v);
+    let ka = ed::smul(k, a_mod);
+    let sv = ed::sadd(r, ka.v);
+    let s_arr = ed::to_le32(sv.v);
     let mut out: [u8; 64] = [0u8; 64];
     for i in 0..32u64 {
         out[i] = rr[i];
@@ -152,12 +155,12 @@ pub fn ed25519_sign(seed: secret bytes, msg: bytes) -> Ed25519Sig {
 
 // Non-identity and L*P == identity. L is prime and the group order is 8L, so
 // this accepts exactly the points of prime order L.
-fn ed25519_prime_order(p: EPoint) -> bool {
-    if epoint_eq(p, identity()) {
+fn ed25519_prime_order(p: ed::EPoint) -> bool {
+    if ed::epoint_eq(p, ed::identity()) {
         return false;
     }
-    let lp = emul_vartime(L, p);
-    return epoint_eq(lp, identity());
+    let lp = ed::emul_vartime(ed::L, p);
+    return ed::epoint_eq(lp, ed::identity());
 }
 
 pub fn ed25519_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
@@ -167,32 +170,32 @@ pub fn ed25519_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     let pk_arr = ed25519_arr32_from_bytes(pk, 0u64);
     let r_arr = ed25519_arr32_from_bytes(sig, 0u64);
     let s_arr = ed25519_arr32_from_bytes(sig, 32u64);
-    let s_val = from_le32(s_arr);
-    if s_val >= L {
+    let s_val = ed::from_le32(s_arr);
+    if s_val >= ed::L {
         return false;
     }
-    let pkd = decode(pk);
+    let pkd = ed::decode(pk);
     if pkd.ok == false {
         return false;
     }
     if ed25519_prime_order(pkd.p) == false {
         return false;
     }
-    let rd = decode(sig[0..32u64]);
+    let rd = ed::decode(sig[0..32u64]);
     if rd.ok == false {
         return false;
     }
     if ed25519_prime_order(rd.p) == false {
         return false;
     }
-    let mut s = sha512_init();
-    s = sha512_update_arr32(s, r_arr);
-    s = sha512_update_arr32(s, pk_arr);
-    s = sha512_update_bytes(s, msg);
-    let h = sha512_final(s);
+    let mut s = sha512::sha512_init();
+    s = sha512::sha512_update_arr32(s, r_arr);
+    s = sha512::sha512_update_arr32(s, pk_arr);
+    s = sha512::sha512_update_bytes(s, msg);
+    let h = sha512::sha512_final(s);
     let k = ed25519_mod_l_64(h);
     // s * B == R + k * A, as R == s * B + k * (-A).
-    return epoint_eq(emul_double_vartime(s_val, k, eneg(pkd.p)), rd.p);
+    return ed::epoint_eq(ed::emul_double_vartime(s_val, k, ed::eneg(pkd.p)), rd.p);
 }
 
 // ---- self-tests (run with raised --fuel/--mem; each verify is 4 emul) --------

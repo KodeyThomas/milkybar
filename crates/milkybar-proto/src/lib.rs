@@ -102,7 +102,7 @@ impl Backend {
             .find(|b| b.profile == profile)
     }
 
-    /// The library bundle with its `test` blocks removed ([`stdlib::strip_tests`]).
+    /// The library bundle as one legacy text, without tests or imports ([`stdlib::legacy_text`]).
     pub fn prelude(&'static self) -> &'static str {
         static PRELUDES: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
         let slot = usize::from(!std::ptr::eq(self, &RISTRETTO255));
@@ -113,7 +113,7 @@ impl Backend {
             for name in files {
                 let text = stdlib::file(name).expect("bundle file in lib/lang");
                 out.push_str(&format!("// ---- lib/lang/{name} ----\n"));
-                out.push_str(&stdlib::strip_tests(text));
+                out.push_str(&stdlib::legacy_text(text));
             }
             out
         })

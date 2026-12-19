@@ -2,7 +2,8 @@
 //! and M3): each `lib/lang` bundle, rewritten into one module per file by [`split`], and each
 //! bundle line loaded as a transitional bundle (§6, M5), gives every test driver the same bytes
 //! and gas as the concatenated bundle, at both ISAs. An unused import costs nothing (§5, M6).
-//! Also: an imported function cannot be an entry (L0449).
+//! A library that imports (M7) runs with its imports before it and its aliases blanked, as it
+//! did as a bundle. Also: an imported function cannot be an entry (L0449).
 
 use std::collections::HashMap;
 
@@ -18,11 +19,15 @@ fn profile(isa: u32) -> Profile {
     }
 }
 
+/// A `lib/lang` file as a legacy file: imports and their aliases blanked (WS17 M7).
+fn text(f: &str) -> String {
+    stdlib::unimported(stdlib::file(f).unwrap())
+}
+
 /// The bundle as one source: every file but the last without its tests.
 fn concatenate(files: &[&str]) -> String {
     let (last, rest) = files.split_last().unwrap();
-    let text = |f: &str| stdlib::file(f).unwrap();
-    let mut out: String = rest.iter().map(|f| stdlib::strip_tests(text(f))).collect();
+    let mut out: String = rest.iter().map(|f| stdlib::strip_tests(&text(f))).collect();
     out.extend(text(last).lines().map(|l| format!("{l}\n")));
     out
 }
@@ -73,17 +78,13 @@ fn split(files: &[&str]) -> (HashMap<String, String>, String) {
     let owner: HashMap<String, usize> = files
         .iter()
         .enumerate()
-        .flat_map(|(i, f)| {
-            items(stdlib::file(f).unwrap())
-                .into_iter()
-                .map(move |n| (n, i))
-        })
+        .flat_map(|(i, f)| items(&text(f)).into_iter().map(move |n| (n, i)))
         .collect();
     let mut groups: Vec<&[&str]> = Vec::new();
     let mut start = 0;
     let mut reach = 0;
     for (i, f) in files.iter().enumerate() {
-        let refs = edits(stdlib::file(f).unwrap()).into_iter();
+        let refs = edits(&text(f)).into_iter();
         reach = refs
             .filter_map(|(_, n)| owner.get(&n?).copied())
             .fold(reach.max(i), usize::max);
@@ -144,6 +145,7 @@ fn drivers(program: &milkybar_lang::ir::Program, isa: u32) -> Vec<Driver> {
 #[test]
 fn every_bundle_lowers_as_its_concatenation() {
     for (name, files) in stdlib::bundles() {
+        let files = stdlib::import_closure(&files);
         let joined = compile(&concatenate(&files)).expect("the bundle compiles");
         let (modules, root) = split(&files);
         // Only the protocol adapters' cycle keeps two files in one module.
@@ -252,7 +254,7 @@ fn an_unused_import_changes_no_byte() {
         cases.push((name.clone(), HashMap::from([(name.clone(), text)]), name));
     }
     for (name, files) in stdlib::bundles() {
-        let (modules, root) = split(&files);
+        let (modules, root) = split(&stdlib::import_closure(&files));
         cases.push((name.to_string(), modules, root));
     }
     let mut entries = 0;

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use milkybar_lang::ast::Type;
-use milkybar_lang::{Label, Span, lexer, parser, secrecy};
+use milkybar_lang::{Label, Span, lexer, parser, secrecy, stdlib};
 
 mod libs;
 
@@ -20,7 +20,8 @@ fn no_secret_reaches_a_lib_sink() {
         let mut source = String::new();
         for f in *files {
             parts.push((source.len(), format!("{f}.mb")));
-            source += &std::fs::read_to_string(format!("{ROOT}/lib/lang/{f}.mb")).expect("lib");
+            let text = std::fs::read_to_string(format!("{ROOT}/lib/lang/{f}.mb")).expect("lib");
+            source += &stdlib::unimported(&text);
             source.push('\n');
         }
         let mut ast = parser::parse(&lexer::lex(&source).expect("lex")).expect("parse");

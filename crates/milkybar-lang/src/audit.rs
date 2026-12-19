@@ -4,7 +4,7 @@
 
 use crate::ast::{self, Type};
 use crate::span::{Diagnostic, Severity, SourceMap, Span};
-use crate::{Label, ir, lexer, parser, secrecy};
+use crate::{Label, ir, lexer, parser, secrecy, stdlib};
 
 /// Files compiled as one program, in order, as the `lib/lang` bundles are.
 pub struct Bundle {
@@ -13,13 +13,14 @@ pub struct Bundle {
 }
 
 impl Bundle {
-    /// Concatenate `(name, text)` files, each followed by a newline.
+    /// Concatenate `(name, text)` files, each followed by a newline. A file that imports pastes
+    /// in as [`stdlib::unimported`]: its imports and their `ALIAS::` blanked, spans unmoved.
     pub fn new<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut source = String::new();
         let mut map = SourceMap::default();
         for (name, text) in files {
             map.add(name, text);
-            source += text;
+            source += &stdlib::unimported(text);
             source.push('\n');
         }
         Bundle { source, map }

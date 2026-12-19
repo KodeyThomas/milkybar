@@ -213,11 +213,12 @@ fn measure_op((op, mode, _, _): &Case, words: &[U256]) -> f64 {
     }
 }
 
-/// `k`: gas per ns of `vm-isa-1` bytecode on lowered `lib/lang` workloads.
+/// `k`: gas per ns of `vm-isa-1` bytecode on lowered `lib/lang` workloads. The files are pasted
+/// together, a library that imports (WS17 M7) with its imports blanked.
 fn throughput() -> Vec<(&'static str, f64)> {
     let lib = |f: &str| {
         let path = format!("{}/../../lib/lang/{f}", env!("CARGO_MANIFEST_DIR"));
-        std::fs::read_to_string(path).expect("library readable")
+        milkybar_lang::stdlib::unimported(&std::fs::read_to_string(path).expect("library readable"))
     };
     let workloads: [(&str, &[&str], &str); 6] = [
         ("emul", &["prims.mb", "ed25519.mb"], "emul(a, B).x"),

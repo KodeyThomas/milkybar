@@ -125,7 +125,9 @@ fn secp256k1_pmul_trace_is_independent_of_the_scalar() {
 fn ristretto255_encode_of_a_secret_multiple_is_constant_time() {
     assert_constant_time(
         "Ristretto255",
-        "fn secret_mul(k: u256) -> [u8; 32] { return rist_encode(emul(k, B)); }",
+        "import \"std/ed25519.mb\" as ed;
+        import \"std/ristretto255.mb\" as rist;
+        fn secret_mul(k: u256) -> [u8; 32] { return rist::rist_encode(ed::emul(k, ed::B)); }",
         &[
             "1",
             "1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EC",

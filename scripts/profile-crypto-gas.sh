@@ -354,11 +354,13 @@ fn protocol(root: &str, file: &str, profile: &Profile) -> Vec<(String, Totals)> 
         .collect()
 }
 
-/// Every `test` block of the library files concatenated, all but the last without tests.
+/// Every `test` block of the library files concatenated, all but the last without tests; a
+/// library that imports (WS17 M7) with its imports blanked.
 fn suite(root: &str, files: &[&str], profile: &Profile) -> Totals {
     let mut source = String::new();
     for (i, file) in files.iter().enumerate() {
         let text = std::fs::read_to_string(format!("{root}/lib/lang/{file}")).expect("read");
+        let text = milkybar_lang::stdlib::unimported(&text);
         let mut skip = false;
         for line in text.lines() {
             skip |= i + 1 < files.len() && line.starts_with("test \"");

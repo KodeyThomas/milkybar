@@ -31,13 +31,15 @@ fn sources() -> Vec<(String, String)> {
         .collect();
     paths.sort();
     let mut out: Vec<_> = paths.into_iter().map(|p| (p.clone(), read(&p))).collect();
+    // A library that imports (WS17 M7) pastes in after its imports, with them blanked.
     for (name, files) in stdlib::bundles() {
+        let files = stdlib::import_closure(&files);
         let (last, parts) = files.split_last().expect("bundle files");
         let mut source: String = parts
             .iter()
-            .map(|p| stdlib::strip_tests(&read(p)))
+            .map(|p| stdlib::strip_tests(&stdlib::unimported(&read(p))))
             .collect();
-        source.push_str(&read(last));
+        source.push_str(&stdlib::unimported(&read(last)));
         out.push((format!("bundle {name}"), source));
     }
     out
