@@ -2,6 +2,8 @@
 # Lower every standalone lib/lang library, every examples/lang program and every signature bundle
 # listed in lib/lang/bundles.txt, and run its `test` blocks on the interpreter and on the VM
 # (`milkybar lower run-tests`). Exit 1 on any disagreement, lowering error or failing test.
+# A bundle runs as its last file with `--bundle NAME`: the loader takes each file as a module
+# (WS17 M5), and only the last keeps its tests.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
 # --isa 2 lowers for vm-isa-2, where lib/lang/prims.mb calls become precompiles.
 # Usage: scripts/check-lower-libs.sh [--gas-report] [--isa 1|2] [milkybar-binary]
@@ -40,13 +42,11 @@ trap 'rm -rf "$work"' EXIT
 # Signature tests need far more than the default budgets; neither run is a performance claim.
 budget=(--profile researcher --gas 1000000000000 --isa "$isa" --fuel 20000000000 --interp-mem 2147483648)
 
-# Drop top-level `test "..." { ... }` blocks; in lib/lang they close with `}` in column 0.
-strip_tests() { awk '/^test "/ { skip = 1 } !skip { print } skip && /^}$/ { skip = 0 }' "$1"; }
-
 failures=0
 check() {
     local label=$1 file=$2 out
-    if out=$("$bin" lower run-tests "$file" "${budget[@]}" 2>&1); then
+    shift 2
+    if out=$("$bin" lower run-tests "$file" "$@" "${budget[@]}" 2>&1); then
         echo "ok $label: $(grep '^differential:' <<<"$out")"
     else
         echo "FAIL $label"
@@ -68,21 +68,17 @@ for example in examples/lang/*.mb; do
 done
 while read -r name files; do
     read -ra parts <<<"$files"
-    last=$((${#parts[@]} - 1))
-    program="$work/${name%:}.mb"
-    for part in "${parts[@]:0:last}"; do
-        strip_tests "lib/lang/$part"
-    done >"$program"
-    cat "lib/lang/${parts[last]}" >>"$program"
-    check "bundle ${name%:} (${parts[*]})" "$program"
+    check "bundle ${name%:} (${parts[*]})" "lib/lang/${parts[${#parts[@]} - 1]}" --bundle "${name%:}"
 done <<<"$bundles"
 
 if [ "$gas_report" = 1 ]; then
-    { strip_tests lib/lang/prims.mb; strip_tests lib/lang/ed25519.mb; echo 'fn emul_x(k: u256) -> u256 { return emul(k, B).x; }'; } >"$work/emul.mb"
-    { strip_tests lib/lang/sha256.mb; echo 'fn digest(m: bytes) -> [u8; 32] { return sha256_final(sha256_update_bytes(sha256_init(), m)); }'; } >"$work/sha.mb"
+    # One-line roots after a bundle (`--bundle`). Lowering emits only the functions an entry
+    # reaches, so the rest of a bundle changes no byte and no gas.
+    echo 'fn emul_x(k: u256) -> u256 { return emul(k, B).x; }' >"$work/emul.mb"
+    echo 'fn digest(m: bytes) -> [u8; 32] { return sha256_final(sha256_update_bytes(sha256_init(), m)); }' >"$work/sha.mb"
     scalar=0x$(printf 'f%.0s' {1..63})
     message=0x$(printf '61%.0s' {1..64})
-    for run in "emul $work/emul.mb emul_x $scalar" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2"; do
+    for run in "emul $work/emul.mb emul_x $scalar --bundle Curve25519" "sha256-64-bytes $work/sha.mb digest $message --bytes-arg m=2 --bundle ECDSA"; do
         read -ra args <<<"$run"
         gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:6}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
         echo "gas ${args[0]}: ${gas:?no gas reported}"

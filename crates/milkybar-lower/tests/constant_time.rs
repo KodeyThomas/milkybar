@@ -5,9 +5,9 @@
 //! so gas is equal too, on `vm-isa-1` and on `vm-isa-2`, where the field arithmetic is the
 //! precompiles.
 
-use milkybar_lang::stdlib;
 use milkybar_lang::u256::U256;
 use milkybar_lang::value::Value;
+use milkybar_lang::{module, stdlib};
 use milkybar_lower::lower_program;
 use milkybar_vm::{Outcome, Profile, TraceDigest};
 
@@ -22,13 +22,18 @@ fn assert_constant_time(bundle: &str, entry_src: &str, scalars: &[&str]) {
 
 fn assert_constant_time_on(isa: u32, bundle: &str, entry_src: &str, scalars: &[&str]) {
     let lib = format!("isa {isa}: {bundle}");
-    let source: String = stdlib::bundle(bundle)
+    let line: Vec<String> = stdlib::bundle(bundle)
         .expect("bundle in lib/lang/bundles.txt")
         .into_iter()
-        .map(|f| stdlib::file(f).expect("library file"))
-        .chain([entry_src])
+        .map(|f| format!("std/{f}"))
         .collect();
-    let program = milkybar_lang::compile(&source).expect("library compiles");
+    let line: Vec<&str> = line.iter().map(String::as_str).collect();
+    let program = milkybar_lang::compile_bundle(&line, "entry.mb", |p| match p {
+        "entry.mb" => Some(entry_src.to_string()),
+        _ => module::std_file(p),
+    })
+    .program
+    .expect("library compiles");
     let profile = Profile {
         gas_schedule_id: isa,
         ..Profile::researcher(1_000_000_000)
