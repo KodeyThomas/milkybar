@@ -1206,13 +1206,30 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             d.settle(proto, &g.kind, r, &sessions_work);
         }
     }
+    let rom = proto.threat.as_ref().is_some_and(|t| t.rom_programmable);
     if let Some(shape) = super::concurrency::shape(proto) {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
-            if let (GoalKind::Agreement { .. } | GoalKind::Soundness { .. }, Verdict::Holds(m)) =
-                (&g.kind, &r.verdict)
-            {
+            if !matches!(
+                g.kind,
+                GoalKind::Agreement { .. } | GoalKind::Soundness { .. }
+            ) {
+                continue;
+            }
+            if let Verdict::Holds(m) = &r.verdict {
                 r.verdict =
                     Verdict::Unknown(format!("{m}; but {} ({shape})", super::concurrency::REASON));
+            }
+            if rom && matches!(r.verdict, Verdict::Unknown(_)) {
+                notes.push(super::concurrency::ros_note(&r.goal, &shape));
+            }
+        }
+    }
+    if rom {
+        for r in &mut results {
+            if let Verdict::Holds(m) = &r.verdict {
+                r.verdict = Verdict::Unknown(format!(
+                    "{m}; but `rom programmable` is an analysis abstraction that never gives HOLDS (attack README §4.6)"
+                ));
             }
         }
     }
