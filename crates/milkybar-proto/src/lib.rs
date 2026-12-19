@@ -288,6 +288,9 @@ pub struct Draw {
     pub var: String,
     pub step: Option<String>,
     pub ty: Ty,
+    /// Bytes the runtime draws, at the start of the 64-byte slot: the group's wide length for a
+    /// `Scalar` (64 for Ristretto255, 48 for secp256k1), 32 for `Bytes`.
+    pub len: usize,
 }
 
 /// A global `verify { ... }` block: `symbol(state of each listed role) -> ()`.

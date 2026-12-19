@@ -685,6 +685,10 @@ impl<'p> Gen<'p> {
                     var: site.var.to_string(),
                     step: site.step.map(str::to_string),
                     ty,
+                    len: match ty {
+                        Ty::Scalar => self.backend.profile.group.spec().wide_len,
+                        _ => 32,
+                    },
                 });
                 let draws = &mut self.roles[*r].entries[site.entry].entry.draws;
                 draws.push(self.draws.len() - 1);

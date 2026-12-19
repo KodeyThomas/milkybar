@@ -1,9 +1,10 @@
-//! Structure-aware mutators: candidate wire encodings for one field, by its protocol type, and
-//! the seed corpus adapted from the pinned RFC 9496 and Wycheproof vectors.
+//! Structure-aware mutators: candidate wire encodings for one field, by its protocol type and
+//! group, and the seed corpus adapted from the pinned RFC 9496 and Wycheproof vectors.
 
 use std::sync::OnceLock;
 
 use curve25519_dalek::ristretto::CompressedRistretto;
+use milkybar_core::group::{Elem, Fq, GroupId};
 use milkybar_host::SplitMix64;
 use milkybar_proto::Ty;
 
@@ -66,8 +67,13 @@ fn field() -> Vec<u8> {
     le("7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed")
 }
 
-/// The deterministic candidates for a field whose honest encoding is `h`.
-pub fn fixed(ty: Ty, h: &[u8]) -> Vec<Candidate> {
+/// The deterministic candidates for a field of `group` whose honest encoding is `h`.
+pub fn fixed(group: GroupId, ty: Ty, h: &[u8]) -> Vec<Candidate> {
+    if group == GroupId::Secp256k1
+        && let Some(out) = secp256k1(ty, h)
+    {
+        return out;
+    }
     let named = |name: &str, b: Vec<u8>| (name.to_string(), b);
     let mut high = h.to_vec();
     match ty {
@@ -132,11 +138,76 @@ pub fn fixed(ty: Ty, h: &[u8]) -> Vec<Candidate> {
     }
 }
 
+/// The secp256k1 candidates for a big-endian scalar or a compressed point `h`; `None` for the
+/// other types, whose candidates do not depend on the group.
+fn secp256k1(ty: Ty, h: &[u8]) -> Option<Vec<Candidate>> {
+    let named = |name: &str, b: Vec<u8>| (name.to_string(), b);
+    // Big-endian arithmetic through the little-endian helpers.
+    let be = |f: &dyn Fn(Vec<u8>) -> Option<Vec<u8>>, b: &[u8]| {
+        let mut r = f(b.iter().rev().copied().collect())?;
+        r.reverse();
+        Some(r)
+    };
+    let n = bytes("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
+    let p = bytes("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f");
+    let rev = |b: &[u8]| b.iter().rev().copied().collect::<Vec<u8>>();
+    let one = rev(&small(1));
+    Some(match ty {
+        Ty::Scalar => {
+            let mut high = h.to_vec();
+            high[0] |= 0x80;
+            let mut out = vec![
+                named("0", vec![0; 32]),
+                named("1", one.clone()),
+                named("order-1", rev(&sub(&rev(&n), &small(1)))),
+                named("order", n.clone()),
+                named("order+1", rev(&add(&rev(&n), &small(1)).expect("small"))),
+                named("2^255", bytes(&format!("8{}", "0".repeat(63)))),
+                named("2^256-1", vec![0xff; 32]),
+                named("high bit set", high),
+            ];
+            out.extend(be(&|x| add(&x, &rev(&n)), h).map(|b| named("honest+order", b)));
+            out
+        }
+        Ty::Point => {
+            let with = |prefix: u8, x: &[u8]| [&[prefix][..], x].concat();
+            let x = &h[1..];
+            let mut out = vec![
+                named("all-zero (the identity has no encoding)", vec![0; 33]),
+                named("negated (prefix 02/03 swapped)", with(h[0] ^ 1, x)),
+                named("uncompressed prefix 04", with(4, x)),
+                named("prefix 00", with(0, x)),
+                named("prefix 05", with(5, x)),
+                named("all-ones", vec![0xff; 33]),
+            ];
+            out.extend(
+                be(&|x| add(&x, &rev(&p)), x).map(|b| named("x+p (non-canonical)", with(h[0], &b))),
+            );
+            let off_curve = (1..=255u8)
+                .map(|k| with(2, &rev(&small(k))))
+                .filter(|b| Elem::decode(GroupId::Secp256k1, b).is_none())
+                .take(3);
+            out.extend(
+                (1..)
+                    .zip(off_curve)
+                    .map(|(i, b)| (format!("off-curve #{i}"), b)),
+            );
+            let g = Elem::generator(GroupId::Secp256k1);
+            out.extend((1..16).filter_map(|k| {
+                let kg = Fq::from_u64(GroupId::Secp256k1, k) * g;
+                Some((format!("{k}*G"), kg.encode()?))
+            }));
+            out
+        }
+        _ => return None,
+    })
+}
+
 /// A random candidate: a fixed one, a bit flip, or a seed-corpus value of the field's type.
-pub fn random(ty: Ty, h: &[u8], rng: &mut SplitMix64) -> Candidate {
+pub fn random(group: GroupId, ty: Ty, h: &[u8], rng: &mut SplitMix64) -> Candidate {
     let mut pick = |n: usize| crate::pick(rng, n);
     match pick(4) {
-        0 if ty == Ty::Scalar => {
+        0 if ty == Ty::Scalar && group == GroupId::Ristretto255 => {
             let s = &corpus().wycheproof;
             let i = pick(s.len());
             (format!("Wycheproof Ed25519 S #{i}"), s[i].clone())
@@ -153,7 +224,7 @@ pub fn random(ty: Ty, h: &[u8], rng: &mut SplitMix64) -> Candidate {
             (format!("flip bit {bit}"), b)
         }
         _ => {
-            let all = fixed(ty, h);
+            let all = fixed(group, ty, h);
             all[pick(all.len())].clone()
         }
     }
@@ -232,5 +303,20 @@ mod tests {
         assert_eq!(sub(&order(), &small(1))[0], 0xec);
         assert_eq!(add(&[0xff; 32], &small(1)), None);
         assert_eq!(off_curve().len(), 3);
+    }
+
+    #[test]
+    fn secp256k1_candidates_have_the_wire_lengths() {
+        let g = Elem::generator(GroupId::Secp256k1).encode().unwrap();
+        let s = Fq::from_u64(GroupId::Secp256k1, 9).to_bytes().to_vec();
+        let (points, scalars) = (
+            fixed(GroupId::Secp256k1, Ty::Point, &g),
+            fixed(GroupId::Secp256k1, Ty::Scalar, &s),
+        );
+        assert!(points.iter().all(|(_, b)| b.len() == 33) && points.len() > 15);
+        assert!(scalars.iter().all(|(_, b)| b.len() == 32));
+        let decodes = |b: &[u8]| Fq::from_canonical(GroupId::Secp256k1, b).is_some();
+        let named = |n: &str| &scalars.iter().find(|(m, _)| m == n).unwrap().1;
+        assert!(decodes(named("order-1")) && !decodes(named("order")));
     }
 }

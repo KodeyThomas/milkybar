@@ -39,7 +39,8 @@ count.
 
 ## Mutators
 
-Per field type of the manifest (`mutate::fixed`, `mutate::random`):
+Per field type of the manifest (`mutate::fixed`, `mutate::random`), for
+Ristretto255:
 
 - scalar: 0, 1, order - 1, order, order + 1, 2^255, 2^256 - 1, the honest
   value with the high bit set, honest + order (a non-canonical encoding of the
@@ -54,6 +55,15 @@ Per field type of the manifest (`mutate::fixed`, `mutate::random`):
 - bool: bytes 0, 1, 2, 0xff;
 - any type: a random bit flip, a swap with another received field of the same
   type, a replay of the field from another pool session.
+
+Over secp256k1, scalars and points have their own candidates instead:
+
+- scalar (32 bytes big-endian): the same edges against the order n, without
+  the Wycheproof Ed25519 values;
+- point (33 bytes compressed): all zero (the identity has no encoding), the
+  negation (prefix `02`/`03` swapped), prefixes `04`, `00` and `05` with the
+  honest x, x + p (non-canonical), small x off the curve, all ones, and
+  `k * G` for `k` in `1..16`.
 
 `Fuzzer::cases(n)` is a sweep of every fixed candidate, swap and replay over
 the targets in pool session 0, then random cases of one or two fields, all

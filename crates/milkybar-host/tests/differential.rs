@@ -1,12 +1,14 @@
 //! `milkybar vm-run` against `milkybar run`: under the same seeded RNG, the host's output for the
 //! lowered roles on the VM equals the runtime's, honest and under `--tamper` / `--drop`.
 //!
-//! The default test covers Schnorr and Diffie-Hellman with every fault; the full sweep over every
-//! runnable example is `cargo test -p milkybar-host --release -- --ignored`.
+//! The default tests cover Schnorr and Diffie-Hellman with every fault, and the secp256k1 twin of
+//! every runnable example (each `= Ristretto255;` becomes `Secp256k1 encoding sec1_compressed
+//! hash sha256;`); the full legacy sweep is `cargo test -p milkybar-host --release -- --ignored`.
 
 use std::path::{Path, PathBuf};
 
 use milkybar_core::ast::Protocol;
+use milkybar_core::group::GroupId;
 use milkybar_core::runtime::{self, Fault, RunOptions};
 use milkybar_core::span::Severity;
 use milkybar_host::report::{Output, host_output, runtime_output};
@@ -23,6 +25,21 @@ fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
             out.push(path);
         }
     }
+}
+
+const SECP: &str = "Secp256k1 encoding sec1_compressed hash sha256;";
+
+/// The protocol over secp256k1: each `= Ristretto255;` declaration becomes a secp256k1 one,
+/// and a protocol without one gets the generator-less form.
+fn twin(src: &str) -> String {
+    if src.contains("= Ristretto255;") {
+        return src.replace("= Ristretto255;", &format!("= {SECP}"));
+    }
+    let open = src
+        .find("protocol")
+        .and_then(|p| src[p..].find('{').map(|b| p + b + 1))
+        .expect("a protocol");
+    format!("{} group {SECP}{}", &src[..open], &src[open..])
 }
 
 /// Every example (outside `examples/lang/`) that `milkybar run` accepts, sorted.
@@ -77,6 +94,7 @@ fn outputs(
         .map_err(|d| d.message);
     let mut net = FaultNetwork {
         messages: &host.g.messages,
+        group: host.g.backend.profile.group,
         faults: faults.to_vec(),
     };
     let run = host
@@ -164,6 +182,10 @@ fn check(
 
 fn sweep(filter: impl Fn(&str) -> bool, strict: bool) {
     let examples: Vec<_> = runnable().into_iter().filter(|e| filter(&e.0)).collect();
+    sweep_over(examples, strict);
+}
+
+fn sweep_over(examples: Vec<(String, String, Protocol)>, strict: bool) {
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
     let started = std::time::Instant::now();
     let results: Vec<(Vec<String>, Tally)> = std::thread::scope(|scope| {
@@ -222,4 +244,26 @@ fn schnorr_and_diffie_hellman_match_the_runtime() {
 #[ignore = "every runnable example on the VM: minutes in release"]
 fn every_example_matches_the_runtime() {
     sweep(|_| true, false);
+}
+
+/// The secp256k1 twin of every runnable legacy example that `milkybar run` accepts.
+#[test]
+fn secp256k1_twins_match_the_runtime() {
+    let twins = runnable()
+        .into_iter()
+        .filter(|(_, _, proto)| {
+            proto
+                .group_profile()
+                .is_ok_and(|p| p.group == GroupId::Ristretto255)
+        })
+        .filter_map(|(name, source, _)| {
+            let source = twin(&source);
+            let proto = milkybar_core::parser::parse_str(&source).ok()?;
+            let report = runtime::run(&proto, &RunOptions::default(), &mut SplitMix64(1)).ok()?;
+            report
+                .all_passed()
+                .then(|| (format!("{name}@secp256k1"), source, proto))
+        })
+        .collect();
+    sweep_over(twins, false);
 }

@@ -153,9 +153,7 @@ fn show(ty: Ty, bytes: Option<&[u8]>) -> String {
 
 impl Lowered {
     pub fn new(proto: &Protocol, source: &str, profile: &Profile) -> Result<Lowered, String> {
-        // The host replays values over Ristretto255 only.
-        milkybar_core::group::require_legacy(proto, "the VM host")
-            .and_then(|()| milkybar_proto::generate(proto))
+        milkybar_proto::generate(proto)
             .map_err(|d| format!("generation: {}", d.message))
             .and_then(|g| Lowered::from_generated(source, g, profile))
     }

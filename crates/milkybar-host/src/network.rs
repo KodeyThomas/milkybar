@@ -3,10 +3,8 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use curve25519_dalek::constants::RISTRETTO_BASEPOINT_POINT;
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar;
 use milkybar_core::attack::AttackTrace;
+use milkybar_core::group::{Elem, Fq, GroupId};
 use milkybar_core::runtime::{Fault, Value};
 use milkybar_proto::{Channel, Draw, Generated, Message, Ty};
 use rand_core::{CryptoRng, RngCore};
@@ -41,9 +39,11 @@ impl Network for HonestNetwork {
 
 /// `milkybar run --tamper VAR --drop VAR`: corrupts or drops every wire message carrying a named
 /// variable, with the runtime's corruption (scalar `+ 1`, point `+ G`, first byte `^ 1`, bool
-/// negated). A drop wins over a tamper, as in the runtime.
+/// negated). A drop wins over a tamper, as in the runtime; a corruption the group cannot encode
+/// (the secp256k1 identity) is lost, as the runtime's codec loses it.
 pub struct FaultNetwork<'a> {
     pub messages: &'a [Message],
+    pub group: GroupId,
     pub faults: Vec<Fault>,
 }
 
@@ -54,41 +54,33 @@ impl Network for FaultNetwork<'_> {
         if has(Fault::Drop(m.var.clone())) {
             Delivery::Drop
         } else if has(Fault::Tamper(m.var.clone())) {
-            Delivery::Deliver(corrupt(m.ty, sent))
+            corrupt(self.group, m.ty, sent).map_or(Delivery::Drop, Delivery::Deliver)
         } else {
             Delivery::Deliver(sent.to_vec())
         }
     }
 }
 
-/// The runtime's `--tamper` corruption of a wire encoding. A sender only encodes valid values;
-/// an undecodable one is returned unchanged, so its receiver rejects it.
-fn corrupt(ty: Ty, b: &[u8]) -> Vec<u8> {
+/// The runtime's `--tamper` corruption of a wire encoding: `None` when the corrupted value has
+/// no encoding. A sender only encodes valid values; an undecodable one is returned unchanged, so
+/// its receiver rejects it.
+fn corrupt(group: GroupId, ty: Ty, b: &[u8]) -> Option<Vec<u8>> {
     let mut out = b.to_vec();
     match ty {
         Ty::Scalar => {
-            if let Some(s) = <[u8; 32]>::try_from(b)
-                .ok()
-                .and_then(|b| Option::<Scalar>::from(Scalar::from_canonical_bytes(b)))
-            {
-                out = (s + Scalar::ONE).to_bytes().to_vec();
+            if let Some(s) = Fq::from_canonical(group, b) {
+                out = (s + Fq::one(group)).to_bytes().to_vec();
             }
         }
         Ty::Point => {
-            if let Some(p) = CompressedRistretto::from_slice(b)
-                .ok()
-                .and_then(|c| c.decompress())
-            {
-                out = (p + RISTRETTO_BASEPOINT_POINT)
-                    .compress()
-                    .to_bytes()
-                    .to_vec();
+            if let Some(p) = Elem::decode(group, b) {
+                out = (p + Elem::generator(group)).encode()?;
             }
         }
         Ty::Bytes => out[0] ^= 1,
         Ty::Bool => out[0] = (b[0] == 0) as u8,
     }
-    out
+    Some(out)
 }
 
 /// A runtime value's wire encoding (`None` for a string, which never travels, or a
@@ -310,7 +302,8 @@ pub trait Draws {
 }
 
 /// Draws from an RNG exactly as `milkybar run` does: every binding of a session, in the runtime's
-/// order, 64 bytes for a scalar and 32 for bytes, one `fill_bytes` call each. Under the same RNG
+/// order, the draw's length (the group's wide length for a scalar, 32 for bytes), one
+/// `fill_bytes` call each. Under the same RNG
 /// a single session sees the runtime's values, even after the host stops a role.
 pub struct RngDraws<'a>(pub &'a mut dyn RngCore);
 
@@ -321,8 +314,7 @@ impl Draws for RngDraws<'_> {
 
     fn draw(&mut self, _: Option<usize>, _: usize, d: &Draw) -> Result<[u8; 64], String> {
         let mut slot = [0u8; 64];
-        let len = if d.ty == Ty::Scalar { 64 } else { 32 };
-        self.0.fill_bytes(&mut slot[..len]);
+        self.0.fill_bytes(&mut slot[..d.len]);
         Ok(slot)
     }
 }
@@ -349,14 +341,19 @@ impl Draws for TraceDraws {
             Some(s) => format!("{}.{}#{s}", d.role, d.var),
         };
         let value = self.0.get_mut(&label).and_then(VecDeque::pop_front);
-        // A canonical scalar in the low half reduces to itself.
         let bytes = value
             .as_ref()
             .and_then(wire_bytes)
             .filter(|b| b.len() == 32)
             .ok_or_else(|| format!("the trace has no draw {label}"))?;
+        // A canonical scalar reduces to itself from the low end of the draw: the front for
+        // little-endian Ristretto255, the end of the 48 bytes for big-endian secp256k1.
+        let at = match value {
+            Some(Value::Scalar(s)) if s.group() == GroupId::Secp256k1 => d.len - 32,
+            _ => 0,
+        };
         let mut slot = [0u8; 64];
-        slot[..32].copy_from_slice(&bytes);
+        slot[at..at + 32].copy_from_slice(&bytes);
         Ok(slot)
     }
 }
