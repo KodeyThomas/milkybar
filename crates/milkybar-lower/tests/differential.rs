@@ -13,9 +13,9 @@ use milkybar_lang::{
     CallFailure, InterpOptions, Outcome as LangOutcome, TrapKind as LangTrapKind, call_function,
 };
 use milkybar_lower::{Lowered, TRAP_DIVISION_BY_ZERO, lower_program};
-use milkybar_vm::Profile;
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, TrapKind as VmTrapKind};
+use milkybar_vm::{Profile, opcode};
 
 fn profile() -> Profile {
     Profile::researcher(10_000_000)
@@ -89,12 +89,12 @@ fn check_at(
         }
         (
             Err(CallFailure::Exit(LangOutcome::Reject { span, .. })),
-            VmOutcome::Revert { output, .. },
+            VmOutcome::Revert { output, origin, .. },
         ) => {
             assert_eq!(output.len(), 32, "a rejection is one tag word");
             let tag_word = VmU256::from_be_slice(&output);
             let tag = lowered
-                .rejection_tag(tag_word)
+                .rejection_tag(origin, tag_word)
                 .expect("compiled rejection tag");
             assert_eq!(tag.span, span, "rejection site mismatch for {entry}");
         }
@@ -451,6 +451,10 @@ fn first_rejects() -> u64 { return tag_a() + tag_b(); }
     check(&lowered, &program, "first_rejects", &[], &[]);
 }
 
+/// `vm-isa-1` numbers asserts across the artifact and re-raises a callee's
+/// rejection; `vm-isa-2` numbers them within each function, and the VM's
+/// revert origin names the function. Both resolve every rejection to its
+/// source site.
 #[test]
 fn assert_tags_and_propagation_differential() {
     let source = r#"
@@ -459,30 +463,59 @@ fn check(a: u64) -> u64 {
     assert(a < 100u64);
     return a + 1u64;
 }
-fn entry(a: u64) -> u64 { return check(a); }
+fn entry(a: u64) -> u64 {
+    let b: u64 = check(a);
+    assert(b != 50u64);
+    return b;
+}
 "#;
     let program = compile_ok(source);
-    let lowered = lower_ok(&program, "entry");
-    assert_eq!(lowered.rejection_tags.len(), 2);
-    assert_eq!(lowered.rejection_tags[0].tag, 1);
-    assert_eq!(lowered.rejection_tags[1].tag, 2);
-    assert!(
-        lowered
+    for isa in [1, 2] {
+        let profile = Profile {
+            gas_schedule_id: isa,
+            ..profile()
+        };
+        let lowered = match lower_program(&program, "entry", &profile) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("lowering failed: {errors:?}"),
+        };
+        let index = |name| lowered.function(name).unwrap().vm_index;
+        let tags: Vec<_> = lowered
             .rejection_tags
             .iter()
-            .all(|tag| tag.function == "check")
-    );
+            .map(|t| (t.function.as_str(), t.tag, t.scope))
+            .collect();
+        let want = match isa {
+            1 => vec![("check", 1, None), ("check", 2, None), ("entry", 3, None)],
+            _ => vec![
+                ("check", 1, Some(index("check"))),
+                ("check", 2, Some(index("check"))),
+                ("entry", 1, Some(index("entry"))),
+            ],
+        };
+        assert_eq!(tags, want, "isa {isa}");
+        // `vm-isa-2` has no re-raise: no call site reads the return data.
+        let code = lowered.artifact.code();
+        let mut pc = 0;
+        let mut reads = 0;
+        while pc < code.len() {
+            reads += usize::from(code[pc] == opcode::RETURNDATASIZE);
+            pc += lowered.artifact.isa().info(code[pc]).map_or(3, |i| i.len);
+        }
+        assert_eq!(reads, if isa == 1 { 4 } else { 0 }, "isa {isa}");
 
-    let mut values: Vec<u64> = (0..=105).collect();
-    values.push(u64::MAX);
-    for value in values {
-        check(
-            &lowered,
-            &program,
-            "entry",
-            &[narrow_arg(value, 64)],
-            &[word(value)],
-        );
+        let mut values: Vec<u64> = (0..=105).collect();
+        values.push(u64::MAX);
+        for value in values {
+            check_at(
+                &lowered,
+                &program,
+                "entry",
+                &[narrow_arg(value, 64)],
+                &[word(value)],
+                &profile,
+            );
+        }
     }
 }
 

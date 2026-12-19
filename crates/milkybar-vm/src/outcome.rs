@@ -51,6 +51,15 @@ impl fmt::Display for TrapKind {
     }
 }
 
+/// Where a `REVERT` executed: the function's global index and the `REVERT`'s pc relative to
+/// that function's `entry_pc`. In `vm-isa-1`, where a callee's `REVERT` returns to its caller,
+/// it is the top-level `REVERT` that ended the execution.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+pub struct RevertOrigin {
+    pub function: u32,
+    pub offset: u32,
+}
+
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Outcome {
     Success {
@@ -60,6 +69,7 @@ pub enum Outcome {
     Revert {
         output: Vec<u8>,
         gas_used: u64,
+        origin: RevertOrigin,
     },
     Trap {
         kind: TrapKind,
@@ -116,11 +126,17 @@ impl fmt::Display for Outcome {
                     output.len()
                 )
             }
-            Outcome::Revert { output, gas_used } => {
+            Outcome::Revert {
+                output,
+                gas_used,
+                origin,
+            } => {
                 write!(
                     f,
-                    "Revert {{ output: {} bytes, gas_used: {gas_used} }}",
-                    output.len()
+                    "Revert {{ output: {} bytes, gas_used: {gas_used}, function: {}, offset: {} }}",
+                    output.len(),
+                    origin.function,
+                    origin.offset
                 )
             }
             Outcome::Trap { kind, pc, gas_used } => {

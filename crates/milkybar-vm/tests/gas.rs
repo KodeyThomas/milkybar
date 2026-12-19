@@ -6,7 +6,7 @@ use milkybar_vm::asm::FuncAsm;
 use milkybar_vm::opcode::*;
 use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256;
-use milkybar_vm::{Outcome, OutcomeClass, RejectReason, TrapKind};
+use milkybar_vm::{Outcome, OutcomeClass, RejectReason, RevertOrigin, TrapKind};
 use support::{return_top, run, single};
 
 fn profile(gas: u64, memory: u64) -> Profile {
@@ -188,7 +188,11 @@ fn revert_charges_only_what_ran() {
         got,
         Outcome::Revert {
             output: vec![],
-            gas_used: 2 + 2 + 5
+            gas_used: 2 + 2 + 5,
+            origin: RevertOrigin {
+                function: 0,
+                offset: 2
+            }
         }
     );
 }

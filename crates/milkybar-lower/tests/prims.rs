@@ -6,7 +6,7 @@
 
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
-use milkybar_lower::{LoweredSet, PRIMS, lower_entries};
+use milkybar_lower::{LoweredSet, PRIMS, RejectTag, lower_entries};
 use milkybar_vm::precompile::{
     self, EC_MSM, EC_MSM_VT, EC_SMUL, EC_SMUL_VT, F_POW, F_SQR, F_SQRT, FIELD_256, SHA256_BLOCK,
     SW_256,
@@ -49,7 +49,8 @@ fn profile(isa: u32) -> Profile {
 struct Run {
     set: LoweredSet,
     profile: Profile,
-    status0: Vec<u8>,
+    /// The `assert` that `pf_out` fails for status 0.
+    status0: Option<RejectTag>,
 }
 
 impl Run {
@@ -65,12 +66,12 @@ impl Run {
             .collect();
         let profile = profile(isa);
         let set = lower_entries(program, &entries, &profile).expect("prims lower");
-        let tag = set
+        let status0 = set
             .rejection_tags
             .iter()
             .filter(|t| t.function == "pf_out")
-            .max_by_key(|t| t.span.start);
-        let status0 = tag.map_or(Vec::new(), |t| Word::from_u64(t.tag).to_be_bytes().to_vec());
+            .max_by_key(|t| t.span.start)
+            .cloned();
         Run {
             set,
             profile,
@@ -95,7 +96,13 @@ impl Run {
             Outcome::Success { output, .. } => {
                 Some(Word::from_be_bytes(&output.try_into().expect("one word")).0)
             }
-            Outcome::Revert { output, .. } if output == self.status0 => None,
+            Outcome::Revert { output, origin, .. }
+                if self.status0.is_some()
+                    && manifest.rejection_tag_from_output(origin, &output)
+                        == self.status0.as_ref() =>
+            {
+                None
+            }
             other => panic!("{}: {other:?}", manifest.symbol),
         }
     }

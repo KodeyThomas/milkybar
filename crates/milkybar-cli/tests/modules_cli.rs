@@ -104,7 +104,11 @@ fn lower_compile_marks_imported_lines_unknown_in_the_sidecar() {
     assert_eq!(code, 0, "{out}");
     let sidecar = fs::read_to_string(dir.join("a.mbvm.manifest.json")).expect("sidecar");
     assert!(sidecar.contains("\"source_path\":\"main.mb\""), "{sidecar}");
-    assert!(sidecar.contains("[1,\"lib/math.mb::half\",0]"), "{sidecar}");
+    // Tag 1 of VM function 0: a `vm-isa-2` tag is an ordinal within its function.
+    assert!(
+        sidecar.contains("[1,\"lib/math.mb::half\",0,0]"),
+        "{sidecar}"
+    );
 
     let mut args = vec!["lower", "exec", "a.mbvm", "--arg", "3"];
     args.extend(PROFILE);

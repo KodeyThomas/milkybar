@@ -131,7 +131,9 @@ fn exec_reproduces_run_result_and_gas_for_mulmod() {
     let all = text(&out);
     assert!(out.status.success(), "{all}");
     // 1025 zero-divisor checks of 14 gas each: `% m` in `mulmod` and twice per `addmod` call.
-    assert!(all.contains("gas_used: 171742"), "{all}");
+    // 166099 = 171742 - 11 * 513: no success check after the 512 `addmod` calls and the
+    // wrapper's call (rework M3).
+    assert!(all.contains("gas_used: 166099"), "{all}");
     assert!(all.contains("source: examples/lang/modmul256.mb"), "{all}");
     assert!(!all.contains("HOLDS") && !all.contains("ATTACK"), "{all}");
     cleanup(&artifact);
@@ -230,6 +232,17 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
         text(&out)
     );
     assert!(!text(&out).contains("outcome:"), "{}", text(&out));
+
+    // A version 1 manifest, whose tags carry no scope, is refused.
+    let v1 = original.replace("milkybar-lower-manifest-2", "milkybar-lower-manifest-1");
+    std::fs::write(&manifest, v1).expect("write manifest");
+    let out = exec(&["--arg", "1", "--arg", "2", "--arg", "3"]);
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
+    assert!(
+        text(&out).contains("unsupported manifest format"),
+        "{}",
+        text(&out)
+    );
 
     // A malformed manifest is refused.
     std::fs::write(&manifest, "{\"format\":").expect("write manifest");

@@ -778,7 +778,7 @@ pub fn verify(
                         pc: pc as u32,
                     });
                 }
-                let after = h - nargs + nrets + 1;
+                let after = h - nargs + nrets + isa.call_status_words();
                 if after > profile.stack_words_per_frame {
                     return Err(RejectReason::CallResultStackOverflow {
                         func: fi,
@@ -963,7 +963,7 @@ mod tests {
     fn countdown(me: u32) -> FuncAsm {
         let mut f = FuncAsm::new(1, 1);
         f.op(DUP1).op(ISZERO).jumpi("base");
-        f.push_u64(1).op(SWAP1).op(SUB).call(me).op(POP);
+        f.push_u64(1).op(SWAP1).op(SUB).call(me);
         f.push_u64(1).op(ADD).op(RET);
         f.label("base").op(RET);
         f
@@ -972,7 +972,7 @@ mod tests {
     /// Function 0 calls 1, which calls itself.
     fn two() -> VerifiedArtifact {
         let mut p = Program::with_isa(Isa::V2);
-        p.func(0, 0).push_u64(3).call(1).op(POP).op(POP).op(STOP);
+        p.func(0, 0).push_u64(3).call(1).op(POP).op(STOP);
         p.push_func(countdown(1));
         p.build(&profile(), Some(0)).unwrap()
     }
@@ -1015,11 +1015,11 @@ mod tests {
         // Pinned with an independent SHA-256 (Python's `hashlib`) over the same preimages.
         assert_eq!(
             hex(&h1),
-            "df9a690da86e087941e1a1bf792a499e6581415787e1824941287a93c807cc96"
+            "0f46604695210dfcaf09fde2e64dc04de26885d7caf1537260dc8f147cde4af0"
         );
         assert_eq!(
             hex(&h0),
-            "5b4e411ac4bc5623b4bc41977bf350d4b21222033772fd1281ac2b553d085656"
+            "46639554043ebe0ee4f83cd375fcdaf1d506bc6c520535b6ac1e110afa473abb"
         );
         // Version 1 has no function hash.
         let mut p = Program::new();
@@ -1036,11 +1036,10 @@ mod tests {
         assert_eq!((TAG_SELF, TAG_CALLEE), (0x00, 0x01));
         // 0 calls 1 and 2; 1 calls 2, then itself; 2 is a leaf.
         let mut p = Program::with_isa(Isa::V2);
-        let f0 = p.func(0, 0).push_u64(2).call(1).call(2);
-        f0.op(POP).op(POP).op(POP).op(STOP);
+        p.func(0, 0).push_u64(2).call(1).call(2).op(POP).op(STOP);
         let f1 = p.func(1, 1);
-        f1.call(2).op(POP).op(DUP1).op(ISZERO).jumpi("out");
-        f1.push_u64(1).op(SWAP1).op(SUB).call(1).op(POP);
+        f1.call(2).op(DUP1).op(ISZERO).jumpi("out");
+        f1.push_u64(1).op(SWAP1).op(SUB).call(1);
         f1.label("out").op(RET);
         p.func(1, 1).op(RET);
         let art = p.build(&profile(), Some(0)).unwrap();

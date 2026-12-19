@@ -73,11 +73,11 @@ fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value], vm_a
         }
         (
             Err(CallFailure::Exit(LangOutcome::Reject { span, .. })),
-            VmOutcome::Revert { output, .. },
+            VmOutcome::Revert { output, origin, .. },
         ) => {
             assert_eq!(output.len(), 32, "a rejection is one tag word");
             let tag = lowered
-                .rejection_tag(VmU256::from_be_slice(&output))
+                .rejection_tag(origin, VmU256::from_be_slice(&output))
                 .expect("compiled rejection tag");
             assert_eq!(tag.span, span, "rejection site mismatch for {entry}");
         }

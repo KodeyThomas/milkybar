@@ -228,11 +228,14 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `entries`: `symbol`, `kind` (`setup`, `step`, `verify`), `step`, `index`,
   `takes_state`, `inbox`/`outbox` with their lengths (`message`, `var`,
   `type`, `offset`, `len`; the outbox follows the state in the result),
-  `rand_len`, `draws`, the VM `function_index`, `nargs`, `args` (`name`,
+  `rand_len`, `draws`, the VM `function_index` (the entry's wrapper) and
+  `source_function` (its lowered body), `nargs`, `args` (`name`,
   `type`, `first_word`, `words`), `result` (its type), and `rejections`, the
   `assert`s of that entry (`tag`, `kind` `assert`, `decode` or `encode`, protocol
   `line`, `message`, and `secret` for an `assert` that reads a secret of its
-  role); tags are unique within the artifact;
+  role). At `vm-isa-2` a tag is the `assert`'s ordinal in `source_function`,
+  and a `REVERT` names it only when the VM reports that function as its
+  origin; at `vm-isa-1` tags are unique within the artifact;
 - `messages` (`from`, `to`, `var`, `type`, `encoding`, `len`, `channel`
   `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order,
   `authenticated` (true for `knows`), `decode`, the bundle function that

@@ -34,7 +34,9 @@ the protocol span); a role whose entry needs an undelivered message stops
 
 `Run::steps` keeps every VM call: session (`None` for setup), role, entry
 symbol, the VM `Outcome` (hence gas) and, for a `REVERT`, the protocol
-`assert`. A trap, out-of-gas, a `REVERT` without a protocol tag or a harness
+`assert`, resolved from the tag word and the VM's revert origin (at
+`vm-isa-2` a tag is an ordinal within the function the origin names). A trap,
+out-of-gas, a `REVERT` without a protocol tag at its origin or a harness
 error ends the whole run as `Unknown`, naming the role, entry, session and, for
 a trap, the line of the generated program (`<Protocol>.mb` from
 `milkybar compile`). Never a pass, never a rejection.

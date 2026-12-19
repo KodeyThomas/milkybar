@@ -77,7 +77,9 @@ pub fn run_both_artifact(
     let want = reference::run(bytes, entry, &words, refp);
     let as_ref = match &got {
         Outcome::Success { output, gas_used } => RefOutcome::Success(output.clone(), *gas_used),
-        Outcome::Revert { output, gas_used } => RefOutcome::Revert(output.clone(), *gas_used),
+        Outcome::Revert {
+            output, gas_used, ..
+        } => RefOutcome::Revert(output.clone(), *gas_used),
         Outcome::Trap { kind, pc, gas_used } => RefOutcome::Trap(kind.as_str(), *pc, *gas_used),
         Outcome::OutOfGas { gas_used } => RefOutcome::OutOfGas(*gas_used),
     };
