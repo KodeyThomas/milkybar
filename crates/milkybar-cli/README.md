@@ -68,3 +68,10 @@ It also prints informational `note:`s, such as the one saying a legacy
 `group G = Ristretto255;` is an exact alias of
 `Ristretto255 encoding ristretto255 hash sha256`. Notes never count toward the
 warning total or the exit status.
+
+It then prints each declared generator to stdout, with its point and how the
+point is derived. The first `group` line is the group's standard generator.
+Each later one hashes its line's index, under `milkybar/generator/v1` for the
+legacy profile (frozen) and `milkybar/generator/v2` for the others, so moving a
+`group` line changes the points; the analyzer warns about this on every derived
+generator.

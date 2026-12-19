@@ -469,6 +469,24 @@ impl<'a> Ctx<'a> {
             });
         }
 
+        // A derived generator hashes its `group` line's index (runtime::generator),
+        // so moving a line moves the points; the v1 derivation is frozen.
+        if self.proto.groups.len() > 1 {
+            for (index, g) in self.proto.groups.iter().enumerate().skip(1) {
+                self.diags.push(
+                    Diagnostic::warning(
+                        format!(
+                            "generator `{}` is derived from its position (`group` line {}); reordering the `group` lines changes the points",
+                            g.generator.name,
+                            index + 1
+                        ),
+                        g.span,
+                    )
+                    .with_help("the first `group` line is the group's standard generator; `milkybar check` prints every derived point"),
+                );
+            }
+        }
+
         // Roles
         let mut role_names = HashMap::new();
         for role in &self.proto.roles {
@@ -3118,6 +3136,23 @@ mod tests {
             warnings
                 .iter()
                 .any(|d| d.message.contains("dictionary/brute-force risk"))
+        );
+    }
+
+    #[test]
+    fn a_derived_generator_warns_on_position() {
+        let src = "protocol T { group G = Ristretto255; group H = Ristretto255; role A {} }";
+        let diags = analyze(&parse_str(src).unwrap());
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].severity, Severity::Warning);
+        assert!(
+            diags[0]
+                .message
+                .starts_with("generator `H` is derived from its position")
+        );
+        assert!(
+            analyze(&parse_str("protocol T { group G = Ristretto255; role A {} }").unwrap())
+                .is_empty()
         );
     }
 

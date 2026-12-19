@@ -823,6 +823,34 @@ pub(crate) fn generator(profile: Profile, index: usize, g: &GroupDecl) -> Elem {
     RistrettoPoint::from_uniform_bytes(&wide).into()
 }
 
+/// Each declared generator as every run uses it: its name, its point, and how
+/// the point is derived. A derived point depends on its `group` line's position.
+pub fn generator_points(proto: &Protocol) -> Result<Vec<(String, Value, String)>, Diagnostic> {
+    let profile = proto.group_profile()?;
+    let domain = match profile.domain() {
+        Domain::V1 => "milkybar/generator/v1",
+        Domain::V2 => "milkybar/generator/v2",
+    };
+    Ok(proto
+        .groups
+        .iter()
+        .enumerate()
+        .map(|(index, g)| {
+            let how = match index {
+                0 => "the group's standard generator".to_string(),
+                _ => format!(
+                    "derived under `{domain}` from index {index}, its `group` line's position"
+                ),
+            };
+            (
+                g.generator.name.clone(),
+                Value::Point(generator(profile, index, g)),
+                how,
+            )
+        })
+        .collect())
+}
+
 /// `hash`/`hash_scalar` in the profile's domain (decision D7):
 /// `domain || counter || LE32(len(tag)) || tag || items`, each item
 /// `type || LE32(len) || encoding`. The domain is `milkybar-v1` for the legacy

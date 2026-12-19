@@ -148,9 +148,19 @@ fn main() {
                 eprint!("note: {}", r.strip_prefix("warning: ").unwrap_or(&r));
             }
             let diags = milkybar_core::analyzer::analyze(&ast);
+            // Informational, like the alias notes: the points every run uses.
+            let points = || {
+                for (name, point, how) in
+                    milkybar_core::runtime::generator_points(&ast).unwrap_or_default()
+                {
+                    println!("generator {name} = {} ({how})", point.display());
+                }
+            };
             if diags.is_empty() {
                 println!("ok: `{}` passes static analysis", ast.name.name);
+                points();
             } else {
+                points();
                 let mut errors = 0usize;
                 let mut warnings = 0usize;
                 for d in &diags {

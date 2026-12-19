@@ -36,3 +36,14 @@ fn check_prints_the_alias_note_without_failing() {
     assert!(stderr.starts_with("note: `group G = Ristretto255;` means"));
     assert!(String::from_utf8(out.stdout).unwrap().starts_with("ok: "));
 }
+
+#[test]
+fn check_prints_each_generator_and_warns_on_position() {
+    let out = milkybar(&["check", "examples/corpus/pedersen_opening.mb"]);
+    assert_eq!(code(&out), 0);
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("generator G = Point(e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76) (the group's standard generator)"));
+    assert!(stdout.contains("generator H = Point(e2fc46446bbab3fe9179c23b935a395180e15894fae35fe13064eb53967c747e) (derived under `milkybar/generator/v1` from index 1"));
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(stderr.contains("generator `H` is derived from its position"));
+}
