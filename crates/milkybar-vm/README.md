@@ -8,10 +8,10 @@ only normal rejection. An `Observer` sees every step, branch, memory access,
 call and dynamic gas charge without changing the outcome. The crate has no
 dependencies.
 
-`vm-isa-2` is implemented through milestone M2a below: the verifier accepts
+`vm-isa-2` is implemented through milestone M2b below: the verifier accepts
 `(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only; `XOP`
 (`0xC0`) stays `InvalidOpcode` in version 1; in version 2 it runs the 256-bit
-field ops `F_ADD`, `F_SUB`, `F_NEG`, `F_MUL` and `F_SQR` (`src/precompile/`),
+field ops `F_ADD` to `F_POW` (`src/precompile/`; `F_SQRT` comes next),
 and any other `(op, mode)` is `InvalidPrecompile`. `mb-vm-gas-v2` equals
 `mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8) and adds the precompile
 prices of section 6. `crates/milkybar-precompile-oracle` checks the ops
@@ -554,8 +554,8 @@ Each is one small PR from `main`.
    differential stability test. No ops, and so no `Event::Precompile` yet.
 3. **M2, field ops at 256 bits:** `F_ADD` to `F_SQRT`, `Event::Precompile`,
    unit, invalid-input and constant-time tests, calibration harness. Split
-   in two: M2a adds `F_ADD` to `F_SQR` and the machinery, M2b `F_INV`,
-   `F_POW` and `F_SQRT`.
+   in three: M2a adds `F_ADD` to `F_SQR` and the machinery, M2b `F_INV` and
+   `F_POW`, M2c `F_SQRT`.
 4. **M3, language and lowering:** `prims.mb` field bodies, `--isa` in
    `milkybar lower` and `milkybar compile`, `target_isa()`, the three-way
    differential; `ed25519.mb` and `secp256k1.mb` field ops switch at isa 2;

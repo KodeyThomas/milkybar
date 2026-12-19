@@ -38,6 +38,17 @@ fn sub(a: Limbs, b: Limbs) -> (Limbs, u64) {
     (diff, borrow)
 }
 
+/// `a >> 1`, shifting `top` in as the new top bit.
+fn half(a: Limbs, top: u64) -> Limbs {
+    std::array::from_fn(|i| a[i] >> 1 | a.get(i + 1).map_or(top, |&h| h) << 63)
+}
+
+/// All ones when `a == b`.
+fn eq(a: Limbs, b: Limbs) -> u64 {
+    let x = a.iter().zip(&b).fold(0, |x, (a, b)| x | (a ^ b));
+    mask(((x | x.wrapping_neg()) >> 63) ^ 1)
+}
+
 /// A valid field descriptor: `m` odd and at least 3.
 pub struct Field {
     m: Limbs,
@@ -66,6 +77,63 @@ impl Field {
 
     pub fn neg(&self, a: Limbs) -> Limbs {
         self.sub([0; 4], a)
+    }
+
+    /// `u / 2 mod m`.
+    fn halve(&self, u: Limbs) -> Limbs {
+        let (s, carry) = add(u, self.m.map(|l| l & mask(u[0] & 1)));
+        half(s, carry)
+    }
+
+    /// `a^-1 mod m` and an all-ones mask when `gcd(a, m) = 1`. A binary
+    /// extended Euclid that keeps `u a0 = a` and `v a0 = b (mod m)` while
+    /// `(a, b)` runs from `(a0, m)` to `(0, gcd)`; each step shrinks
+    /// `bits(a) + bits(b)`, so `256 + bits(m)` steps, a public count, suffice.
+    pub fn inv(&self, a: Limbs) -> (Limbs, u64) {
+        let (mut a, mut b, mut u, mut v) = (a, self.m, [1, 0, 0, 0], [0; 4]);
+        for _ in 0..256 + U256(self.m).bit_len() {
+            // When `a` is odd: swap so that `a >= b`, then `a -= b`.
+            let odd = mask(a[0] & 1);
+            let (d, borrow) = sub(a, b);
+            let swap = odd & mask(borrow);
+            let (a0, u0, v0) = (a, u, v);
+            b = select(swap, a0, b);
+            v = select(swap, u0, v0);
+            let diff = select(swap, sub([0; 4], d).0, d);
+            let du = select(swap, self.sub(v0, u0), self.sub(u0, v0));
+            a = half(select(odd, diff, a0), 0);
+            u = self.halve(select(odd, du, u0));
+        }
+        (v, eq(b, [1, 0, 0, 0]))
+    }
+
+    /// `a^e mod m`, `0^0 = 1`: a 4-bit fixed window over all 256 bits of `e`,
+    /// each table entry chosen by a masked scan of all 16.
+    pub fn pow(&self, a: Limbs, e: Limbs) -> Limbs {
+        let mont = Mont::new(self);
+        let one = mont.mul(mont.r2, [1, 0, 0, 0]);
+        let mut table = [one; 16];
+        table[1] = mont.mul(a, mont.r2);
+        for i in 2..16 {
+            table[i] = mont.mul(table[i - 1], table[1]);
+        }
+        let mut x = one;
+        for w in (0..64).rev() {
+            for _ in 0..4 {
+                x = mont.mul(x, x);
+            }
+            let digit = (e[w / 16] >> (4 * (w % 16))) & 15;
+            // `i ^ digit` is below 16, so `- 1` borrows into bit 63 iff it is 0.
+            let t = (0..16).fold([0; 4], |t, i| {
+                select(
+                    mask((i ^ digit).wrapping_sub(1) >> 63),
+                    table[i as usize],
+                    t,
+                )
+            });
+            x = mont.mul(x, t);
+        }
+        mont.mul(x, [1, 0, 0, 0])
     }
 
     /// `a * b mod m` as two Montgomery products: `a b R^-1`, then times

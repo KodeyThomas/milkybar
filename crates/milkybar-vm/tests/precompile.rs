@@ -20,6 +20,8 @@ fn profile() -> Profile {
     }
 }
 
+const OPS: [u8; 7] = [F_ADD, F_SUB, F_NEG, F_MUL, F_SQR, F_INV, F_POW];
+
 fn arity(op: u8) -> usize {
     inputs(op, FIELD_256).expect("assigned")
 }
@@ -97,6 +99,18 @@ fn field_ops_compute_modulo_m() {
         (F_MUL, vec![n(2), n(2), n(3)], n(1)),
         (F_SQR, vec![n(5), n(13)], n(12)),
         (F_SQR, vec![pm1, p], U256::ONE),
+        (F_INV, vec![n(3), n(13)], n(9)),
+        (F_INV, vec![n(2), n(15)], n(8)),
+        (F_INV, vec![pm1, p], pm1),
+        (
+            F_INV,
+            vec![top.wrapping_sub(n(1)), top],
+            top.wrapping_sub(n(1)),
+        ),
+        (F_POW, vec![n(2), n(10), n(13)], n(10)),
+        (F_POW, vec![U256::ZERO, U256::ZERO, n(13)], U256::ONE),
+        (F_POW, vec![n(2), top, n(13)], n(8)),
+        (F_POW, vec![n(2), pm1, p], U256::ONE),
     ];
     for (op, args, want) in cases {
         assert_eq!(eval(op, &args), (want, true), "op {op} on {args:?}");
@@ -106,7 +120,7 @@ fn field_ops_compute_modulo_m() {
 #[test]
 fn invalid_operands_give_status_zero_and_a_zeroed_result() {
     let p = p25519();
-    for op in [F_ADD, F_SUB, F_NEG, F_MUL, F_SQR] {
+    for op in OPS {
         let k = arity(op) - 1;
         // Invalid moduli: zero, one, even, and 2^256 - 2.
         for m in [
@@ -120,15 +134,19 @@ fn invalid_operands_give_status_zero_and_a_zeroed_result() {
             args.push(m);
             assert_eq!(eval(op, &args), (U256::ZERO, false), "op {op} m {m:?}");
         }
-        // Each element at m, at 2^256 - 1, and both.
+        // Each element (not `F_POW`'s exponent) at m and at 2^256 - 1.
         for bad in [p, U256::MAX] {
-            for i in 0..k {
+            for i in 0..if op == F_POW { 1 } else { k } {
                 let mut args = vec![U256::ONE; k];
                 args[i] = bad;
                 args.push(p);
                 assert_eq!(eval(op, &args), (U256::ZERO, false), "op {op} {args:?}");
             }
         }
+    }
+    // No inverse of zero or of a non-unit modulo a composite.
+    for (a, m) in [(0, 13), (5, 15), (3, 15)] {
+        assert_eq!(eval(F_INV, &[n(a), n(m)]), (U256::ZERO, false));
     }
 }
 
@@ -297,7 +315,7 @@ fn words(seed: u64) -> impl Iterator<Item = U256> {
 #[test]
 fn secret_operands_do_not_change_gas_or_events() {
     let moduli = [p25519(), n(13), U256::MAX, n(2)];
-    for op in [F_ADD, F_SUB, F_NEG, F_MUL, F_SQR] {
+    for op in OPS {
         let art = field_program(op);
         let k = arity(op) - 1;
         for (mi, &m) in moduli.iter().enumerate() {

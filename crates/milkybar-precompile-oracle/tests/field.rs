@@ -3,9 +3,11 @@
 
 use crypto_bigint::{NonZero, U256 as Big};
 use milkybar_vm::U256;
-use milkybar_vm::precompile::{F_ADD, F_MUL, F_NEG, F_SQR, F_SUB, FIELD_256, inputs, run};
+use milkybar_vm::precompile::{
+    F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SUB, FIELD_256, inputs, run,
+};
 
-const OPS: [u8; 5] = [F_ADD, F_SUB, F_NEG, F_MUL, F_SQR];
+const OPS: [u8; 7] = [F_ADD, F_SUB, F_NEG, F_MUL, F_SQR, F_INV, F_POW];
 
 fn big(x: U256) -> Big {
     Big::from_words(x.0)
@@ -14,7 +16,8 @@ fn big(x: U256) -> Big {
 /// The oracle: `None` when the status must be 0.
 fn oracle(op: u8, args: &[U256]) -> Option<U256> {
     let (&m, xs) = args.split_last().unwrap();
-    if m.0[0] & 1 == 0 || m < U256::from_u64(3) || xs.iter().any(|&x| x >= m) {
+    let elements = if op == F_POW { &xs[..1] } else { xs };
+    if m.0[0] & 1 == 0 || m < U256::from_u64(3) || elements.iter().any(|&x| x >= m) {
         return None;
     }
     let (m, a, b) = (big(m), big(xs[0]), xs.get(1).map_or(Big::ZERO, |&x| big(x)));
@@ -29,6 +32,15 @@ fn oracle(op: u8, args: &[U256]) -> Option<U256> {
         F_NEG => a.neg_mod(&m),
         F_MUL => mul(a, b),
         F_SQR => mul(a, a),
+        F_INV => {
+            let (r, exists) = a.inv_odd_mod(&m);
+            bool::from(exists).then_some(r)?
+        }
+        // Square and multiply from the top bit of the exponent.
+        F_POW => (0..256).rev().fold(Big::ONE, |x, i| {
+            let x = mul(x, x);
+            if b.bit_vartime(i) { mul(x, a) } else { x }
+        }),
         _ => unreachable!(),
     };
     Some(U256(r.to_words()))
@@ -131,6 +143,9 @@ fn random_moduli_and_operands_match_the_oracle() {
         for op in OPS {
             let k = inputs(op, FIELD_256).unwrap() - 1;
             let mut args: Vec<U256> = (0..k).map(|_| rng.element(m)).collect();
+            if op == F_POW {
+                args[1] = rng.word(256);
+            }
             args.push(m);
             check(op, &args);
         }
