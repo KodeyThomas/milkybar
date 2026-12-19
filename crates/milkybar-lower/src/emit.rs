@@ -575,6 +575,7 @@ pub(crate) fn lower(
         rejection_tags: state.tags,
         source_map,
         entries: manifests,
+        bytes_capacity,
     })
 }
 
