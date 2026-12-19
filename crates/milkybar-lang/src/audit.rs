@@ -3,66 +3,36 @@
 //! golden lists of `lib/lang` (`tests/audit/`) are this output.
 
 use crate::ast::{self, Type};
-use crate::span::{Diagnostic, Severity, Span};
+use crate::span::{Diagnostic, Severity, SourceMap, Span};
 use crate::{Label, ir, lexer, parser, secrecy};
 
 /// Files compiled as one program, in order, as the `lib/lang` bundles are.
 pub struct Bundle {
     source: String,
-    /// The start offset and name of each file.
-    parts: Vec<(usize, String)>,
+    map: SourceMap,
 }
 
 impl Bundle {
     /// Concatenate `(name, text)` files, each followed by a newline.
     pub fn new<'a>(files: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut source = String::new();
-        let mut parts = Vec::new();
+        let mut map = SourceMap::default();
         for (name, text) in files {
-            parts.push((source.len(), name.to_string()));
+            map.add(name, text);
             source += text;
             source.push('\n');
         }
-        Bundle { source, parts }
-    }
-
-    /// The range and name of the file that holds `offset`.
-    fn file(&self, offset: usize) -> (usize, usize, &str) {
-        let i = self
-            .parts
-            .partition_point(|(start, _)| *start <= offset)
-            .max(1)
-            - 1;
-        let end = self.parts.get(i + 1).map_or(self.source.len(), |p| p.0);
-        (self.parts[i].0, end, &self.parts[i].1)
+        Bundle { source, map }
     }
 
     /// `file:line:col` of the start of `span`.
     pub fn locate(&self, span: Span) -> String {
-        let (start, end, name) = self.file(span.start);
-        let (line, col) =
-            Span::new(span.start - start, span.end - start).line_col(&self.source[start..end]);
-        format!("{name}:{line}:{col}")
+        self.map.locate(span)
     }
 
     /// Render `d` against the file its span falls in.
     pub fn render(&self, d: &Diagnostic) -> String {
-        let (start, end, name) = self.file(d.span.start);
-        let inside = |s: Span| (start..end).contains(&s.start);
-        let shift = |s: Span| Span::new(s.start - start, s.end.min(end) - start);
-        let mut d = d.clone();
-        d.span = shift(d.span);
-        for (note, at) in &mut d.notes {
-            match *at {
-                Some(s) if inside(s) => *at = Some(shift(s)),
-                Some(s) => {
-                    *note = format!("{note} ({})", self.locate(s));
-                    *at = None;
-                }
-                None => {}
-            }
-        }
-        d.render(name, &self.source[start..end])
+        self.map.render(d)
     }
 
     /// Compile with each `(function, parameter)` of `secrets` marked `secret`, and list every
@@ -81,7 +51,7 @@ impl Bundle {
     fn report(&self, prog: &ir::Program, secrets: &[(String, String)]) -> String {
         let audit = secrecy::audit(prog);
         let mut out = String::from("audit:");
-        for (_, name) in &self.parts {
+        for name in self.map.paths() {
             out += &format!(" {name}");
         }
         for (func, param) in secrets {

@@ -2,84 +2,19 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use milkybar_core::ast::{BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
-use milkybar_proto::{AssertKind, Generated};
+use milkybar_host::Host;
+use milkybar_proto::Generated;
 
 use crate::{Case, Class, Finding, Fuzzer, Trial};
 
-/// Lines of [`Generated::program`] holding an `assert` of `role`'s `verify` block that reads one of
-/// its secrets: a `secret` or `nonce` binding, or a `let` computed from one, that it never sends.
-pub(crate) fn secret_lines(proto: &Protocol, g: &Generated, role: &str) -> BTreeSet<usize> {
-    let sent: BTreeSet<&str> = proto
-        .steps
-        .iter()
-        .flat_map(|s| &s.items)
-        .filter_map(|i| match i {
-            StepItem::Send(s) if s.from.name == role => Some(&s.vars),
-            _ => None,
-        })
-        .flatten()
-        .map(|v| v.name.as_str())
-        .collect();
-    let own = proto
-        .roles
-        .iter()
-        .filter(|r| r.name.name == role)
-        .flat_map(|r| &r.items)
-        .filter_map(|i| match i {
-            RoleItem::Binding(b) => Some(b),
-            RoleItem::Knows(_) => None,
-        });
-    let local = proto
-        .steps
-        .iter()
-        .flat_map(|s| &s.items)
-        .filter_map(|i| match i {
-            StepItem::RoleBlock(b) if b.role.name == role => Some(&b.stmts),
-            _ => None,
-        })
-        .flatten()
-        .filter_map(|s| match s {
-            LocalStmt::Binding(b) => Some(b),
-            LocalStmt::Assert(_) => None,
-        });
-    let mut secret = BTreeSet::new();
-    for b in own.chain(local) {
-        let tainted = match b.kind {
-            BindingKind::Secret | BindingKind::Nonce => true,
-            BindingKind::Let => reads(&b.value, role, &secret),
-            BindingKind::Public => false,
-        };
-        if tainted && !sent.contains(b.name.name.as_str()) {
-            secret.insert(b.name.name.clone());
-        }
-    }
-    let spans: Vec<_> = proto
-        .verifies
-        .iter()
-        .filter(|v| v.role.as_ref().is_some_and(|r| r.name == role))
-        .flat_map(|v| &v.asserts)
-        .filter(|a| reads(&a.expr, role, &secret))
-        .map(|a| a.span)
-        .collect();
+/// Lines of [`Generated::program`] holding an `assert` of the `verify` entry that reads a secret
+/// of its role ([`milkybar_proto::AssertSite::secret`]).
+pub(crate) fn secret_lines(g: &Generated, host: &Host, verify: Option<&str>) -> BTreeSet<usize> {
     g.asserts
         .iter()
-        .filter(|a| a.kind == AssertKind::Protocol && spans.contains(&a.span))
+        .filter(|a| a.secret && verify.is_some() && host.entry_of(a) == verify)
         .map(|a| crate::program_line(a.line))
         .collect()
-}
-
-fn reads(e: &Expr, role: &str, names: &BTreeSet<String>) -> bool {
-    match &e.kind {
-        ExprKind::Ident(n) => names.contains(n),
-        ExprKind::Qualified { role: r, var } => r.name == role && names.contains(&var.name),
-        ExprKind::Unary { expr, .. } => reads(expr, role, names),
-        ExprKind::Binary { left, right, .. } => {
-            reads(left, role, names) || reads(right, role, names)
-        }
-        ExprKind::Call { args, .. } => args.iter().any(|a| reads(a, role, names)),
-        ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => false,
-    }
 }
 
 /// Within one pool session (so with the role's secrets fixed): a secret-dependent check whose

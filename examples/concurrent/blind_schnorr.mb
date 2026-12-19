@@ -1,0 +1,62 @@
+// Concurrent twin of examples/goals/blind_schnorr.mb: Signer runs two interleaved sessions
+// under the programmable-oracle abstraction (attack README §4.5–4.6). The ROS-style
+// concurrent forgery is out of the symbolic model, so its goals must never be HOLDS.
+// Blind Schnorr: the user blinds the commitment and challenge, then unblinds the response.
+protocol BlindSchnorr {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    threat { sessions Signer = 2; interleave; rom programmable; }
+
+    role Signer {
+        secret x = random(Scalar);
+        public X = x * G;
+    }
+
+    role User {
+        knows Signer.X;
+    }
+
+    role Verifier {
+        knows Signer.X;
+    }
+
+    step commit {
+        Signer {
+            nonce k = random(Scalar);
+            let R = k * G;
+        }
+        Signer -> User: R;
+    }
+
+    step blind {
+        User {
+            let alpha = random(Scalar);
+            let beta = random(Scalar);
+            let R2 = R + alpha * G + beta * X;
+            let c = hash_scalar("blind", X, R2) + beta;
+        }
+        User -> Signer: c;
+    }
+
+    step respond {
+        Signer {
+            let s = k + c * x;
+        }
+        Signer -> User: s;
+    }
+
+    step unblind {
+        User {
+            let s2 = s + alpha;
+        }
+        User -> Verifier: R2, s2;
+    }
+
+    verify Verifier {
+        assert s2 * G == R2 + hash_scalar("blind", X, R2) * X;
+    }
+
+    goal secrecy Signer.x;
+    goal soundness Verifier accepts => knows Signer.x;
+    goal agreement Verifier accepts with User on { R2, s2 };
+}

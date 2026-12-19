@@ -11,7 +11,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::codes;
-use crate::ir::{BinOp, Block, Expr, Label, Labels, Place, Program, Stmt, Type, expr_type};
+use crate::ir::{
+    BinOp, Block, Builtin, Expr, FieldFn, Label, Labels, Place, Program, Stmt, Type, expr_type,
+};
 use crate::span::{Diagnostic, Span};
 
 type Mask = u128;
@@ -29,6 +31,7 @@ enum Kind {
     Slice,
     Dividend,
     Divisor,
+    FieldZero,
     Shift,
     Order,
     BytesEq,
@@ -43,6 +46,7 @@ impl Kind {
             Kind::Branch | Kind::Loop | Kind::ShortCircuit => codes::SECRET_BRANCH,
             Kind::Index | Kind::Slice => codes::SECRET_INDEX,
             Kind::Dividend | Kind::Divisor => codes::SECRET_DIVISION,
+            Kind::FieldZero => codes::SECRET_FIELD_ZERO,
             Kind::Shift | Kind::Order => codes::SECRET_SHIFT_OR_ORDER,
             Kind::BytesEq => codes::SECRET_BYTES_EQ,
             Kind::PrimOperand | Kind::PrimVt => codes::SECRET_PRECOMPILE,
@@ -61,6 +65,7 @@ impl Kind {
             Kind::Slice => "slice bound",
             Kind::Dividend => "dividend of `/` or `%`",
             Kind::Divisor => "divisor of `/` or `%`",
+            Kind::FieldZero => "divisor of a field `/`, or argument of `inv`",
             Kind::Shift => "shift amount",
             Kind::Order => "operand of `<`, `<=`, `>` or `>=`",
             Kind::BytesEq => "operand of `==` on `bytes`",
@@ -81,6 +86,7 @@ impl Kind {
             }
             Kind::Dividend => "the host's DIV and MOD take time that depends on the dividend",
             Kind::Divisor => "the zero-divisor check is a branch on the secret",
+            Kind::FieldZero => "the trap on zero is a branch on the secret",
             Kind::Shift | Kind::Order => {
                 "the host's shifts and comparisons take time that depends on the operands"
             }
@@ -100,6 +106,9 @@ impl Kind {
                 "index with a public value, or select every element under masks"
             }
             Kind::Dividend | Kind::Divisor => "reduce with masked conditional subtractions instead",
+            Kind::FieldZero => {
+                "use `try_inv`, and `declassify` its `ok` flag if zero has negligible probability"
+            }
             Kind::Shift => "shift by a public amount",
             Kind::Order => "compare with `borrow_mask`",
             Kind::BytesEq => "compare with `ct_eq`",
@@ -393,6 +402,10 @@ impl Cx<'_> {
                 }
                 let r = self.expr(rhs).flat();
                 match op {
+                    // Field arithmetic is constant-time; only `/` tests its divisor for zero.
+                    BinOp::Div if expr_type(lhs).is_field() => {
+                        self.sink(r, Kind::FieldZero, rhs.span())
+                    }
                     BinOp::Div | BinOp::Rem => {
                         self.sink(l, Kind::Dividend, lhs.span());
                         self.sink(r, Kind::Divisor, rhs.span());
@@ -454,6 +467,15 @@ impl Cx<'_> {
                     self.sink(b, Kind::Slice, bound.span());
                 }
                 Tree::Leaf(t)
+            }
+            Expr::Builtin {
+                builtin, args, ty, ..
+            } => {
+                let all = args.iter().fold(0, |a, x| a | self.expr(x).flat());
+                if let Builtin::Field(_, FieldFn::Inv) = builtin {
+                    self.sink(all, Kind::FieldZero, args[0].span());
+                }
+                shape(self.prog, ty, Tree::Leaf(all))
             }
             Expr::Declassify {
                 value,

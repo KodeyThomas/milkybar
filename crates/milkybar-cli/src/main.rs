@@ -17,6 +17,7 @@ mod isa;
 mod json;
 mod lang_audit;
 mod lower;
+mod root;
 mod vm_run;
 
 /// Help for each subcommand: its usage line, then what it does. `lower` has its own.
@@ -181,12 +182,25 @@ fn main() {
                 eprint!("note: {}", r.strip_prefix("warning: ").unwrap_or(&r));
             }
             let diags = milkybar_core::analyzer::analyze(&ast);
-            // Informational, like the alias notes: the points every run uses.
+            // Informational, like the alias notes: the points every run uses, as the manifest's
+            // `group.generators` records them (none if the protocol does not generate).
             let points = || {
-                for (name, point, how) in
-                    milkybar_core::runtime::generator_points(&ast).unwrap_or_default()
-                {
-                    println!("generator {name} = {} ({how})", point.display());
+                let Ok(g) = milkybar_proto::generate(&ast) else {
+                    return;
+                };
+                let domain = match g.backend.profile.domain() {
+                    milkybar_core::group::Domain::V1 => "milkybar/generator/v1",
+                    milkybar_core::group::Domain::V2 => "milkybar/generator/v2",
+                };
+                for p in &g.curve.generators {
+                    let how = match p.index {
+                        0 => "the group's standard generator".to_string(),
+                        i => format!(
+                            "derived under `{domain}` from index {i}, its `group` line's position"
+                        ),
+                    };
+                    let hex: String = p.encoding.iter().map(|b| format!("{b:02x}")).collect();
+                    println!("generator {} = Point({hex}) ({how})", p.name);
                 }
             };
             if diags.is_empty() {
@@ -531,7 +545,6 @@ fn lang_main(args: &[String]) {
     };
     let Some(action) = args.get(2) else { usage() };
     let Some(path) = args.get(3) else { usage() };
-    let source = read_source(path);
     let mut options = milkybar_lang::InterpOptions::default();
     let mut secrecy = false;
     let mut rest = args[4..].iter();
@@ -561,21 +574,15 @@ fn lang_main(args: &[String]) {
             _ => options.call_depth = value.min(u32::MAX as u64) as u32,
         }
     }
-    lang_cmd(action, path, &source, &options, secrecy);
+    lang_cmd(action, path, &options, secrecy);
 }
 
-fn lang_cmd(
-    action: &str,
-    path: &str,
-    source: &str,
-    options: &milkybar_lang::InterpOptions,
-    secrecy: bool,
-) {
-    let program = lower::compile_source(path, source);
+fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions, secrecy: bool) {
+    let (program, sources) = root::compile(path);
 
     match action {
         "check" => {
-            lower::enforce_secrecy(path, source, &program, secrecy);
+            lower::enforce_secrecy(&sources, &program, secrecy);
             if secrecy {
                 eprintln!("secrecy: 0 error(s), 0 warning(s)");
             }
@@ -594,10 +601,10 @@ fn lang_cmd(
             }
             let mut failures = 0usize;
             for t in &results {
-                let line = match t.outcome.span() {
-                    Some(span) => span.line_col(source).0,
-                    None => 0,
-                };
+                let line = t
+                    .outcome
+                    .span()
+                    .map_or("0".to_string(), |span| root::site(&sources, span).line());
                 match &t.outcome {
                     milkybar_lang::Outcome::Ok {
                         fuel_used,

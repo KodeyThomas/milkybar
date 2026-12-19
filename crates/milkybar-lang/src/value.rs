@@ -6,7 +6,7 @@ use crate::u256::U256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
-    /// An integer already masked to its declared width.
+    /// An integer already masked to its declared width, or a canonical field value.
     Int(U256),
     Bool(bool),
     Bytes(Vec<u8>),
@@ -36,6 +36,7 @@ impl Value {
 pub fn const_to_value(cv: &ConstValue, ty: &Type, structs: &[StructDef]) -> Value {
     match (cv, ty) {
         (ConstValue::Int(x, _), Type::U(b)) => Value::Int(x.truncate(b.width())),
+        (ConstValue::Field(x, _), Type::Field(_)) => Value::Int(*x),
         (ConstValue::Bool(b), Type::Bool) => Value::Bool(*b),
         (ConstValue::Bytes(b), Type::Bytes) => Value::Bytes(b.clone()),
         (ConstValue::Unit, Type::Unit) => Value::Unit,

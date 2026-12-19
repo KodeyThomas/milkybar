@@ -16,13 +16,13 @@ struct PrimRes {
 
 // All-ones if `a - b` borrows (a < b), else zero (Hacker's Delight 2-13).
 fn pf_lt(a: u256, b: u256) -> u256 {
-    return 0u256 - (((~a & b) | (~(a ^ b) & (a - b))) >> 255u64);
+    return 0u256 -% (((~a & b) | (~(a ^ b) & (a -% b))) >> 255u64);
 }
 
 // All-ones if a == b, else zero.
 fn pf_eq(a: u256, b: u256) -> u256 {
     let x = a ^ b;
-    return ((x | (0u256 - x)) >> 255u64) - 1u256;
+    return ((x | (0u256 -% x)) >> 255u64) -% 1u256;
 }
 
 // `a` where `mask` is all-ones, `b` where it is zero.
@@ -45,17 +45,17 @@ fn pf_res(ok: u256, v: u256) -> PrimRes {
 }
 
 fn pf_add(a: u256, b: u256, m: u256) -> u256 {
-    let gap = m - b;
-    return a - gap + (m & pf_lt(a, gap));
+    let gap = m -% b;
+    return a -% gap +% (m & pf_lt(a, gap));
 }
 
 fn pf_sub(a: u256, b: u256, m: u256) -> u256 {
-    return a - b + (m & pf_lt(a, b));
+    return a -% b +% (m & pf_lt(a, b));
 }
 
 // u / 2 mod m: add m when u is odd, then shift the 257-bit sum right.
 fn pf_halve(u: u256, m: u256) -> u256 {
-    let s = u + (m & (0u256 - (u & 1u256)));
+    let s = u +% (m & (0u256 -% (u & 1u256)));
     return (s >> 1u64) | (pf_lt(s, u) & (1u256 << 255u64));
 }
 
@@ -66,14 +66,14 @@ fn pf_n0(m: u256) -> u64 {
     let m0 = m as u64;
     let mut x = m0;
     for i in 0..5u64 {
-        x = x * (2u64 - m0 * x);
+        x = x *% (2u64 -% m0 *% x);
     }
-    return 0u64 - x;
+    return 0u64 -% x;
 }
 
 // R mod m, the Montgomery form of 1.
 fn pf_one(m: u256) -> u256 {
-    return (0u256 - m) % m;
+    return (0u256 -% m) % m;
 }
 
 // R^2 mod m: R mod m doubled 256 times.
@@ -137,7 +137,7 @@ fn pf_mont(a: u256, b: u256, m: u256, n0: u64) -> u256 {
         t4 = t5 + c;
     }
     let r = (t0 as u256) | ((t1 as u256) << 64u64) | ((t2 as u256) << 128u64) | ((t3 as u256) << 192u64);
-    return r - (m & ~(pf_lt(r, m) & ((t4 as u256) - 1u256)));
+    return r -% (m & ~(pf_lt(r, m) & ((t4 as u256) -% 1u256)));
 }
 
 // x^e in Montgomery form, x in Montgomery form: square, then multiply and keep the
@@ -147,7 +147,7 @@ fn pf_mont_pow(x: u256, e: u256, m: u256, n0: u64) -> u256 {
     for i in 0..256u64 {
         acc = pf_mont(acc, acc, m, n0);
         let bit = (e >> (255u64 - i)) & 1u256;
-        acc = pf_select(0u256 - bit, pf_mont(acc, x, m, n0), acc);
+        acc = pf_select(0u256 -% bit, pf_mont(acc, x, m, n0), acc);
     }
     return acc;
 }
@@ -207,15 +207,15 @@ fn prim_finv(m: u256, a: u256) -> PrimRes {
     let mut v = 0u256;
     for i in 0..512u64 {
         // When x is odd: swap so that x >= y, then x -= y.
-        let odd = 0u256 - (x & 1u256);
-        let d = x - y;
+        let odd = 0u256 -% (x & 1u256);
+        let d = x -% y;
         let swap = odd & pf_lt(x, y);
         let x0 = x;
         let u0 = u;
         let v0 = v;
         y = pf_select(swap, x0, y);
         v = pf_select(swap, u0, v0);
-        let diff = pf_select(swap, 0u256 - d, d);
+        let diff = pf_select(swap, 0u256 -% d, d);
         let du = pf_select(swap, pf_sub(v0, u0, m), pf_sub(u0, v0, m));
         x = pf_select(odd, diff, x0) >> 1u64;
         u = pf_halve(pf_select(odd, du, u0), m);
@@ -278,7 +278,7 @@ fn prim_fsqrt(m: u256, a: u256, z: u256) -> PrimRes {
     }
     let found = pf_eq(pf_mont(r, r, m, n0), am);
     let root = pf_mont(r, 1u256, m, n0);
-    let even = pf_select(0u256 - (root & 1u256), pf_sub(0u256, root, m), root);
+    let even = pf_select(0u256 -% (root & 1u256), pf_sub(0u256, root, m), root);
     return pf_res(pf_lt(a, m) & pf_lt(z, m) & euler_ok & found, even);
 }
 
@@ -562,7 +562,7 @@ fn pc_sw_mul(f: PcField, c: PrimCurve, k: u256, p: PrimSw) -> PrimSw {
     let mut acc = PrimSw { x: 0u256, y: 1u256, z: 0u256 };
     for i in 0..256u64 {
         acc = pc_sw_dbl(f, c, acc);
-        acc = pc_sw_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_sw_sum(f, c, acc, p), acc);
+        acc = pc_sw_pick(0u256 -% ((k >> (255u64 - i)) & 1u256), pc_sw_sum(f, c, acc, p), acc);
     }
     return acc;
 }
@@ -706,7 +706,7 @@ fn pc_te_mul(f: PcField, c: PrimCurve, k: u256, p: PrimTe) -> PrimTe {
     let mut acc = PrimTe { x: 0u256, y: 1u256, z: 1u256, t: 0u256 };
     for i in 0..256u64 {
         acc = pc_te_dbl(f, c, acc);
-        acc = pc_te_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_te_add(f, c, acc, p), acc);
+        acc = pc_te_pick(0u256 -% ((k >> (255u64 - i)) & 1u256), pc_te_add(f, c, acc, p), acc);
     }
     return acc;
 }

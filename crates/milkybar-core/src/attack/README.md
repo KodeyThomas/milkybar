@@ -441,6 +441,27 @@ order:
    sessions are explored once. `declared.rs`'s collapse already relies on a
    related symmetry.
 
+**As landed (M15.5).** `schedule::interleaved` takes the configuration's
+reads-from map (which session's send each replayed delivery copies) and returns
+one topological order of three kinds of edge: each role instance's events in
+protocol order, each delivery after its own send, each copying delivery after
+the send it copies. Instances share no state but the sent values (`Run::sent`),
+so every schedule respecting those edges yields the same run up to the order of
+fresh draws; the configuration *is* the Mazurkiewicz trace, and the menu walks
+configurations, never raw schedules. Reductions 1 and 2 are that quotient;
+reduction 3 (symmetry) is not applied. Lowest sequential position first makes
+the order exactly `sequential` when every copy reads an earlier session, so an
+interleaved run of a backward-only configuration is the sequential run.
+
+Every configuration has a schedule: a copy reads the same position in another
+session, and every edge strictly increases an event's position within its
+session's layout (identical for all sessions), so no cycle exists. A miss is
+therefore reported as an engine error, never skipped. `interleave_tests.rs`
+holds the differential of §7.1 risk 4: on two sessions it runs every
+order-preserving merge of the two sessions' events that realises each relay
+configuration and requires the reduced schedule's outcome (acceptances and the
+agreement verdict) from each.
+
 A conservative but important rule: POR is applied to *exploration*, not to the
 verdict. If the reduction's independence test is unsure about two events (a
 shared alien constant, an unmodelled state write), they are treated as
@@ -462,7 +483,28 @@ Interleaving is **off by default**. `threat { ... }` grows one knob,
 | `MAX_ATTACK_WORK` | unchanged | shared with everything else |
 
 The existing `AttackOptions::budget` (20,000 configurations, `mod.rs:168`) keeps
-its meaning and now bounds schedules × deliveries jointly. Exhaustiveness is
+its meaning and now bounds schedules × deliveries jointly.
+
+**As landed (M15.5).** The menu gives every session `Honest`, `Replay(j)` for
+each other session `j`, `Chosen`, `Offset` and `Identity`. When the whole menu
+exceeds the budget, the walk first covers every relay-only configuration (each
+delivery honest or a copy) if those fit in half the budget, then samples the
+rest. `MAX_OPEN_INSTANCES` has no counterpart: a configuration's representative
+never pays for suspending an instance, and the configuration budget bounds the
+walk. There is no wall clock, so verdicts stay a function of the seed.
+`MAX_INTERLEAVED_SESSIONS` (`budget.rs`) is 3. The derivation search, the
+oracle, the secrecy constant deliveries and `delivery_facts` still run on the
+sequential schedule; they only add attacks, but their misses are no evidence
+once sessions interleave, so under `interleave` an agreement `HOLDS` becomes
+`UNKNOWN`, secrecy ignores the masking fact, and a secrecy `HOLDS` above 3
+sessions becomes `UNKNOWN`. Soundness keeps its proof rule, still under the
+WS13.8 guard. `interleave` with one session or a passive network
+changes nothing. A replay copies a session's wire as delivered if it already
+was, else as sent; a value injected for an aborted sender is copied only once
+delivered. `Declared` counts a copy of a wire later in the trace as tainted. When
+`Declared` rejects a menu attack, the interleaved walk keeps searching for one
+that holds under the declared counts, and settles the first rejected one only
+if none does. Exhaustiveness is
 reported as it is today (`driver.rs` `menu_bounds`, "(exhaustive)" vs "(random
 sample)"); a sampled schedule space can never give HOLDS.
 
@@ -550,6 +592,19 @@ labelled as an analysis abstraction and fenced in:
 
 The one pre-existing use of the programmed oracle, `NoExtractor`, keeps its
 current ATTACK status for the reason in §4.5 and is not widened.
+
+**What M15.6 landed (narrowed, owner decision 2026-12-19).** The scope is
+defensive: no ROS relation is solved and no forgery is built. `threat { rom
+programmable; }` parses and is printed in the threat line; under it every HOLDS
+becomes UNKNOWN, and each agreement or soundness goal left UNKNOWN on a shape
+the WS13.8 guard matches carries a `RosLinear:` note naming the concurrent-session
+risk and pointing here (`concurrency::ros_note`). The note prints no linear
+relation yet. The oracle is not programmed: verdicts still come from the ordinary
+search, so an ATTACK it finds (and the VM confirms) stands. Without the setting
+the output is unchanged. `examples/concurrent/` holds interleaved twins of the
+blind Schnorr and two-round MuSig goals examples, checked against
+`examples/concurrent/expected.txt` by `scripts/check-examples.sh`, which also
+fails on any HOLDS there.
 
 ### 4.7 When the WS13.8 guard lifts
 
@@ -808,7 +863,7 @@ AST engine and the VM engine stay in step.
 | M15.3a | **Hashes inside the fragment** (§3): a tagged `hash`/`hash_scalar` is an opaque atom the whitelist admits, so one hash no longer switches the derivation search off for the whole protocol. The two verdict rules that keyed off "the whitelist refused this protocol" — the `oracle.rs` attack finder and the `bind.rs` tag-binding HOLDS — key off `DerivState::covered()` instead. Every `hash_scalar` the attacker can compute joins the solver's span from the first slot at which the timed closure derives it, even when it is also a later wire, so the span still over-approximates the attacker now that hashes reach the search. A hash the closure does not derive stays out only when `GroupTheory::complete_for_target` accepts it, and a candidate that uses a computed hash cannot be replayed, so it is never confirmed and ends `UNKNOWN`, never `HOLDS`. | M9 | Landed. No verdict change on any of the 96 files; the search now reaches 13 goals it used to refuse outright. This is the structural half of audit finding H2. |
 | M15.3b | **Free-hash deduction** (§3): `hash.free/1` and the saturation fixpoint, so an acceptance condition that hashes a *delivered* value can be decided instead of stopping. Per-goal fragments for the remaining protocol-wide clauses. | M9 | Acceptance: the two goals of §3 decided (corpus `replay_fs_verifier_nonce_ok`'s agreement, and heldout `q10`, whose change is a STOP for owner review); 0 false HOLDS. This is audit finding H2. Implemented in `freehash.rs`: both goals move `UNKNOWN` → `HOLDS`, matching ground truth, and no other verdict on the 96 files moves. A hash the timed closure derives only after the target session's last delivery no longer restricts the search; one derived only untimed (a leak, a session value) still does. A candidate that uses a fresh oracle answer is not replayed, so it ends `UNKNOWN`. |
 | M15.4 | **Scheduler** (§4.1): explicit event schedule, sequential composition only. | M9 | Acceptance: byte-identical `RunData` and verdicts on all 96 files. |
-| M15.5 | **Interleaving + POR** (§4.2–4.4) behind `threat { interleave; }`, off by default. | M9–M10 | Acceptance: the cross-session relay example; unreduced-vs-POR differential on small protocols. |
+| M15.5 | **Interleaving + POR** (§4.2–4.4) behind `threat { interleave; }`, off by default. | M9–M10 | Acceptance: the cross-session relay example; unreduced-vs-POR differential on small protocols. Landed: with `interleave`, corpus `interleaving_dual_confirmation` reports the splice of §4.4 (Bob's session 0 takes Alice's session 1 answers to its own challenge), confirmed on the VM; without it every report is byte-identical. |
 | M15.6 | **Programmable-oracle mode and the `RosLinear` note** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Acceptance: both examples report `UNKNOWN` with the `RosLinear` relation printed, and no ATTACK or HOLDS; the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |
 | M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. |
 | M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |

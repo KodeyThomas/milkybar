@@ -146,18 +146,23 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
     );
     let manifest = std::fs::read_to_string(dir.join("Schnorr.manifest.json")).unwrap();
     for needle in [
-        "\"format\": \"milkybar-proto-manifest-4\"",
-        "\"group\": { \"group\": \"Ristretto255\", \"encoding\": \"ristretto255\", \"hash\": \"sha256\" }",
+        "\"format\": \"milkybar-proto-manifest-5\"",
+        "\"group\": \"Ristretto255\",\n    \"encoding\": \"ristretto255\",\n    \"hash\": \"sha256\",",
+        "\"shape\": \"twisted-edwards\"",
+        "\"encoding\": \"e2f2ae0a6abc4e71a884a961c500515f58e30b6aa582dd8db6a65945e08d2d76\"",
         "\"source_sha256\": \"2e09a6c5664e2da34f64d1c5656774e6fb3c10fdd17bbd57d078d901d6a1f1ba\"",
         "\"isa\": \"vm-isa-1\"",
         "\"gas_schedule\": \"mb-vm-gas-v1\"",
         "\"profile\": { \"name\": \"default\", \"gas_limit\": ",
         "\"randomness\": { \"draw_len\": 64, \"Scalar\": \"wide-reduce-le64\", \"Bytes\": \"first-32\" }",
         "\"var\": \"R\", \"type\": \"Point\", \"encoding\": \"point-ristretto255\", \"len\": 32",
-        "{ \"var\": \"R\", \"type\": \"Point\", \"offset\": 192, \"len\": 128 }",
+        "{ \"var\": \"R\", \"type\": \"Point\", \"offset\": 192, \"len\": 128, \"label\": \"let\", \"secret\": false }",
+        "{ \"var\": \"x\", \"type\": \"Scalar\", \"offset\": 0, \"len\": 32, \"label\": \"secret\", \"secret\": true }",
+        "\"authenticated\": true, \"decode\": \"mbg_decode\"",
+        "{ \"path\": \"schnorr.mb\", \"start\": 0, \"end\": 713,",
         "\"artifact\": \"Verifier.mbvm\"",
         "{ \"name\": \"state\", \"type\": \"[u8; 384]\", \"first_word\": 0, \"words\": 12 }",
-        "{ \"tag\": 4, \"kind\": \"assert\", \"line\": 37, \"message\": null }",
+        "{ \"tag\": 4, \"kind\": \"assert\", \"line\": 37, \"message\": null, \"secret\": false }",
         "\"source_map\": [",
         "\"schedule\": [\"Prover_setup\", \"Verifier_setup\", \"Prover_step_commit_0\"",
     ] {

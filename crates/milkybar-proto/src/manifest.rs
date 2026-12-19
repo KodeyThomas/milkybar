@@ -3,6 +3,7 @@
 use std::fmt::{self, Write};
 
 use milkybar_core::span::Span;
+use milkybar_lang::U256;
 use milkybar_lower::LoweredSet;
 use milkybar_vm::Profile;
 use sha2::{Digest, Sha256};
@@ -10,7 +11,7 @@ use sha2::{Digest, Sha256};
 use crate::artifact::Artifacts;
 use crate::{AssertKind, Channel, DRAW_LEN, Entry, EntryKind, Generated, Ty};
 
-pub const FORMAT: &str = "milkybar-proto-manifest-4";
+pub const FORMAT: &str = "milkybar-proto-manifest-5";
 
 /// Where `milkybar compile` writes a role's artifact (`None`: the global `verify`), relative to
 /// the output directory. Role names hold no `.`, so the two never collide.
@@ -113,8 +114,15 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// The JSON manifest of a lowered protocol. `source` is the protocol text, for line numbers.
-pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) -> String {
+/// The JSON manifest of a lowered protocol. `source` is the protocol text, for line numbers, and
+/// `path` its file name, the root (and so far only) entry of the `files` table.
+pub fn to_json(
+    g: &Generated,
+    a: &Artifacts,
+    profile: &Profile,
+    path: &str,
+    source: &str,
+) -> String {
     let line = |span: Span| span.line_col(source).0;
     let group = g.backend.profile;
     let ty = |t: Ty| J::from(t.name());
@@ -164,6 +172,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
                     ("kind", kind.into()),
                     ("line", line(site.span).into()),
                     ("message", message.into()),
+                    ("secret", J::Bool(site.secret)),
                 ]))
             });
         vec![
@@ -197,12 +206,14 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
         J::Obj(fields)
     };
     let roles = g.roles.iter().zip(&a.roles).map(|(r, set)| {
-        let state = r.state.iter().map(|v| {
+        let state = r.state.iter().zip(&r.labels).map(|(v, l)| {
             J::Obj(vec![
                 ("var", v.name.as_str().into()),
                 ("type", ty(v.ty)),
                 ("offset", v.offset.into()),
                 ("len", g.backend.state_len(v.ty).into()),
+                ("label", l.origin.name().into()),
+                ("secret", J::Bool(l.secret)),
             ])
         });
         let mut fields = vec![
@@ -232,6 +243,8 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("step", step.into()),
             ("reveal", J::Bool(reveal)),
             ("wire", wire.into()),
+            ("authenticated", J::Bool(m.channel == Channel::Known)),
+            ("decode", m.ty.decode().into()),
         ])
     });
     let draws = g.draws.iter().map(|d| {
@@ -271,6 +284,54 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             ("line", line(r.span).into()),
         ])
     });
+    let names = |v: &[String]| J::Arr(v.iter().map(|n| n.as_str().into()).collect());
+    let goals = g.goals.iter().map(|goal| {
+        J::Obj(vec![
+            ("kind", goal.kind.into()),
+            ("roles", names(&goal.roles)),
+            ("vars", names(&goal.vars)),
+            ("injective", J::Bool(goal.injective)),
+            ("forward", J::Bool(goal.forward)),
+            ("line", line(goal.span).into()),
+        ])
+    });
+    let threat = g.threat.as_ref().map(|t| {
+        let sessions = t.sessions.iter().map(|(role, n)| {
+            J::Obj(vec![
+                ("role", role.as_str().into()),
+                ("sessions", u64::from(*n).into()),
+            ])
+        });
+        let leaks = t.leaks.iter().map(|l| {
+            J::Obj(vec![
+                ("owner", l.owner.as_str().into()),
+                ("var", l.var.as_str().into()),
+                ("after_step", l.after_step.as_deref().into()),
+            ])
+        });
+        J::Obj(vec![
+            ("sessions", J::Arr(sessions.collect())),
+            ("network", t.network.as_deref().into()),
+            ("passive", J::Bool(t.passive)),
+            ("corrupt", names(&t.corrupt)),
+            ("leaks", J::Arr(leaks.collect())),
+        ])
+    });
+    let word = |x: &U256| J::Str(x.to_hex());
+    let generators = g.curve.generators.iter().map(|p| {
+        J::Obj(vec![
+            ("name", p.name.as_str().into()),
+            ("index", p.index.into()),
+            ("affine", J::Arr(p.affine.iter().map(word).collect())),
+            ("encoding", J::Str(hex(&p.encoding))),
+        ])
+    });
+    let files = [J::Obj(vec![
+        ("path", path.into()),
+        ("start", 0usize.into()),
+        ("end", source.len().into()),
+        ("sha256", J::Str(hex(&Sha256::digest(source)))),
+    ])];
     let json = J::Obj(vec![
         ("format", FORMAT.into()),
         ("protocol", g.protocol.as_str().into()),
@@ -305,6 +366,18 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
                 ("group", group.group.spec().name.into()),
                 ("encoding", group.encoding.spec().name.into()),
                 ("hash", group.hash.spec().name.into()),
+                ("order", word(&g.curve.order)),
+                (
+                    "descriptor",
+                    J::Obj(vec![
+                        ("shape", g.curve.shape.into()),
+                        (
+                            "params",
+                            J::Arr(g.curve.descriptor.iter().map(word).collect()),
+                        ),
+                    ]),
+                ),
+                ("generators", J::Arr(generators.collect())),
             ]),
         ),
         ("bytes_capacity_words", g.bytes_capacity.into()),
@@ -321,6 +394,9 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
         ("draws", J::Arr(draws.collect())),
         ("schedule", J::Arr(schedule.collect())),
         ("global_verify", global.into()),
+        ("goals", J::Arr(goals.collect())),
+        ("threat", threat.into()),
+        ("files", J::Arr(files.into())),
         ("source_map", J::Arr(source_map.collect())),
     ]);
     let mut out = String::new();

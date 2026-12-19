@@ -149,6 +149,8 @@ pub fn compile_main(args: &[String]) {
     let artifacts = milkybar_proto::artifact::lower(&g, &profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
     let source_path = program_path.display().to_string();
+    let mut sources = milkybar_lang::SourceMap::default();
+    sources.add(&source_path, &program);
     // The artifact, then one `lower exec` sidecar per entry, so each entry also runs on its own.
     let emit = |role: Option<&str>, set: &LoweredSet| {
         let file = out.join(milkybar_proto::manifest::artifact_path(&g, role));
@@ -161,7 +163,7 @@ pub fn compile_main(args: &[String]) {
                 &set.functions,
                 &set.source_map,
                 m,
-                &program,
+                &sources,
                 &source_path,
             );
             write(Path::new(&sidecar), json);
@@ -190,7 +192,15 @@ pub fn compile_main(args: &[String]) {
     let manifest = out.join(format!("{}.manifest.json", g.protocol));
     write(
         &manifest,
-        milkybar_proto::manifest::to_json(&g, &artifacts, &profile, &source),
+        milkybar_proto::manifest::to_json(
+            &g,
+            &artifacts,
+            &profile,
+            &Path::new(path)
+                .file_name()
+                .map_or(path.into(), |f| f.to_string_lossy()),
+            &source,
+        ),
     );
     println!("  manifest {}", manifest.display());
 }

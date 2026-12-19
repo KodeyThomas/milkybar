@@ -1,0 +1,12 @@
+examples/concurrent/blind_schnorr.mb
+note: RosLinear: `soundness Verifier accepts => knows Signer.x` stays UNKNOWN on a concurrency-sensitive shape (`s2` in User unblinds the response of Signer); concurrent signing sessions risk a ROS-style forgery, which needs a hash relation (Wagner-style search) outside the symbolic model, so it is neither confirmed nor ruled out; see crates/milkybar-core/src/attack/README.md §4.5
+secrecy Signer.x  UNKNOWN
+soundness Verifier accepts => knows Signer.x  UNKNOWN
+agreement Verifier accepts with User on {R2, s2}  ATTACK
+examples/concurrent/musig_2of2.mb
+note: RosLinear: `soundness Verifier accepts => knows A.xa` stays UNKNOWN on a concurrency-sensitive shape (`R` in A sums nonces of A and B); concurrent signing sessions risk a ROS-style forgery, which needs a hash relation (Wagner-style search) outside the symbolic model, so it is neither confirmed nor ruled out; see crates/milkybar-core/src/attack/README.md §4.5
+note: RosLinear: `soundness A accepts => knows B.xb` stays UNKNOWN on a concurrency-sensitive shape (`R` in A sums nonces of A and B); concurrent signing sessions risk a ROS-style forgery, which needs a hash relation (Wagner-style search) outside the symbolic model, so it is neither confirmed nor ruled out; see crates/milkybar-core/src/attack/README.md §4.5
+secrecy A.xa  UNKNOWN
+soundness Verifier accepts => knows A.xa  UNKNOWN
+soundness A accepts => knows B.xb  UNKNOWN
+agreement Verifier accepts with A on {R, s}  ATTACK

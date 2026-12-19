@@ -430,3 +430,486 @@ Each decision has a recommendation.
 13. **Where this lives.** Recommended: this section of the crate README,
     next to the `Bytes` note, since it is mostly language surface; the
     theory changes go into `src/attack/README.md` with M15.9.
+
+## Byte strings and state (WS20 design, part b)
+
+Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. Nothing below is implemented yet. It covers `Bytes<N>` and
+WS20 20.f (counters, sequence numbers, timestamps and persistent per-role
+state, with a `state` qualifier). Hash-based signatures (part c) need both.
+It builds on part a's declarations (#212) and on WS15's timed corruption and
+interleaving (`src/attack/README.md` §4–5). §9 lists the decisions for the
+owner.
+
+Every reference below is `origin/main` at `9c9434f1`.
+
+### 1. Today, measured
+
+- **`Bytes` is 32 bytes** (see "`Bytes` is a 32-byte digest or draw"
+  above): a SHA-256 output or a `random(Bytes)` draw. There are no byte
+  literals, no concatenation, no slicing and no length. 44 `hash(`/
+  `random(Bytes)` uses in `examples/corpus` all fit that.
+- **Every binding is immutable.** A variable keeps one value and one type
+  for the run (`crates/milkybar-proto/README.md`, "Entries").
+- **Nothing crosses sessions except long-term keys.** Role-level bindings
+  are evaluated once and shared by every session; each session starts from
+  a copy of them (`runtime.rs::replay`: `rt.envs = longterm.clone()` per
+  session; the engine's `sim.rs`, WS15 §1.3). A counter, a ratchet or a
+  one-time key index cannot be written.
+- **The protocol language has no ordering.** `BinaryOp` is `+ - * == !=`, so
+  a replay window (`seq > last`) cannot be written either.
+- **The implementation tier already has** `[u8; N]`, variable-length
+  `bytes` with public lengths, `u64` and loops, so the generated code needs
+  no new language feature.
+
+### 2. `Bytes<N>`
+
+#### 2.1 Syntax and semantics
+
+```text
+let tag: Bytes<16> = random(Bytes<16>);
+let both = a ++ b;              // Bytes<N> ++ Bytes<M> : Bytes<N + M>
+let k1 = okm[0..32];            // constant bounds only : Bytes<32>
+let ctx = b"milkybar/ctx";      // byte literal : Bytes<12>
+let id = 0x0102ff;              // hex literal : Bytes<3>
+```
+
+- `Bytes<N>` for `1 <= N <= 65536` (decision 1). `Bytes` is a permanent
+  alias of `Bytes<32>`, so every existing protocol means what it meant.
+- Types of different widths are distinct; there is no implicit padding or
+  truncation.
+- `++` concatenates; `b[i..j]` slices with **constant** bounds, `0 <= i < j
+  <= N`; literals are public constants. `==` and `!=` compare equal widths.
+- `hash` keeps returning the hash's output width: `Bytes<32>` for the
+  part-a hashes, `Bytes<64>` once `sha512` is a declarable hash, and
+  `H.hash<N>(..)` for an extendable-output hash (`shake256`).
+- `K.expand(prk, info)` may be bound to a `Bytes<N>` (HKDF's `L = N`).
+- A `Bytes<N>` item in a `hash` is framed with its length, so `a ++ b` and
+  the two items `a, b` hash differently.
+- **Variable-length strings are not in this part** (decision 2). Protocol
+  messages are typed values; a signature or MAC over several values takes
+  them as items, and nothing in the WS20 list needs a length known only at
+  run time.
+
+#### 2.2 Wire, state and generated code
+
+`Bytes<N>` is `[u8; N]` in the generated code and `N` raw bytes on the wire,
+so the manifest's lengths stay per slot. `++` and constant slices lower to
+copies. A secret `Bytes<N>` is `secret [u8; N]` under WS14; constant slice
+bounds keep L0403 (secret index) out of it.
+
+#### 2.3 Attacker theory: byte ranges
+
+A new theory `bytes/1`, with constructors `concat` and `slice(i, j)` and
+the equations `slice(concat(a, b), 0, |a|) = a`, `slice(concat(a, b), |a|,
+|a| + |b|) = b`, `slice(slice(x, i, j), k, l) = slice(x, i + k, i + l)` and
+`concat(slice(x, i, j), slice(x, j, k)) = slice(x, i, k)`.
+
+Normal form: every `Bytes<N>` node is a sequence of maximal parts `(atom,
+range)` and constants; WS18 symvm already tags byte parts this way (§4.2
+there). Deduction is per atom: the attacker knows `slice(x, i, j)` when it
+knows a set of parts of `x` whose ranges cover `[i, j)`, or knows `x`
+itself. It can build any `concat` of known values and any slice of a known
+value.
+
+Completeness: `Complete { byte-ranges }`, provided every atom is opaque
+(a draw, a free-hash output, a theory constructor), which is the
+random-oracle assumption WS15 already states. Partial knowledge of an atom
+then reveals nothing about its other bytes. An atom with internal structure
+the engine does not model (an XOR, 20.b) is outside the fragment.
+
+### 3. State (20.f)
+
+#### 3.1 Syntax
+
+```text
+role Client { state public seq: Counter = 0; }
+role Server {
+    secret sk = random(S.Sk);
+    state public last: Counter = 0;          // persists across sessions
+    state secret ck: Bytes<32> = hash("ck", sk);
+}
+step data {
+    Client { set seq = seq + 1; let c = E.enc(k, 0x00000000 ++ be_bytes(seq), "", m); }
+    Client -> Server: seq; Client -> Server: c;
+    Server { assert seq > last; set last = seq; set ck = hash("ratchet", ck); }
+}
+```
+
+- `state` is a modifier on a **role-level** binding, combined with a label
+  (`state secret`, `state public`). It is the only mutable kind.
+- `set NAME = EXPR;` assigns a state binding of the same role inside a role
+  block. A role block (one generated entry) may `set` a binding at most
+  once; reads before the `set` see the old value, reads after it the new one.
+- **`Counter`** is a type of non-negative integers below 2^64 with `+ 1`,
+  `==`, `!=`, `<`, `<=`, `>`, `>=`, and nothing else. The four orderings are
+  new operators, defined on `Counter` only. Overflow aborts the role (the
+  WS16 checked-arithmetic trap).
+- **Encodings.** A `Counter` is 8 bytes big-endian on the wire and as a
+  `hash` item; `be_bytes(c)` gives the `Bytes<8>`, so a nonce can be built
+  as `0x00000000 ++ be_bytes(seq)` (`Bytes<12>`).
+- **Time.** `now()` returns a `Counter` chosen by the attacker, under one
+  rule: per role, successive `now()` values never decrease (decision 6).
+  There is no real time.
+- **Stateful signing** (part c): a `sig` scheme marked stateful (XMSS) signs
+  as `S.sign(sk, i, items..)`, where `i` must be a `state Counter` of the
+  signing role that the same block increments after the call. Anything else
+  is an error. This makes index reuse impossible in honest code, so what is
+  left to find is reuse caused by the environment (§3.3).
+
+#### 3.2 Semantics
+
+- **One state per role.** A role is one long-term identity with `sessions
+  R = n` sessions, as today; its `state` bindings belong to that identity
+  and are shared by all its sessions.
+- **Atomic per entry.** A generated entry loads the role's persistent
+  fields at its start and stores them at its end. With sequential sessions
+  (today) session `s` sees the state left by session `s - 1`. With
+  `interleave` (WS15 M15.5) two sessions can both load before either
+  stores, which is exactly the lost-update bug real implementations have;
+  the scheduler explores it.
+- **Corruption** reveals the role's state at the corruption event (WS15
+  timed corruption, M15.7); an untimed `corrupt` reveals the initial state,
+  as today.
+
+#### 3.3 Threats and goals
+
+```text
+threat { sessions A = 3, B = 3; network active; rollback A; }
+goal once A.i;
+```
+
+- `rollback R` lets the attacker restore any earlier persistent state of
+  `R` before any entry (a VM snapshot, a backup restored). It is an event in
+  the WS15 schedule, so it composes with interleaving and timed corruption.
+- `goal once R.i` holds when no two stateful-sign calls of `R` in one run
+  use the same value of `i`. It is decided by the schedule search alone: a
+  violation is two concrete calls with equal `i`, which replays exactly, so
+  ATTACK needs no forgery. Without `rollback` and with the static rule of
+  §3.1, `once` holds by construction, and the engine reports HOLDS citing the
+  rule (no session bound, like special soundness).
+- `goal secrecy R.ck forward after step s` and `healing after step s` (WS15
+  §5.2) apply unchanged to state bindings: a ratchet's forward secrecy is
+  secrecy of the pre-`s` value against corruption after `s`.
+
+#### 3.4 Generated code and host
+
+- The role's state struct gains the persistent fields, and the manifest
+  marks them `persistent` (`roles[].state[].persistent`).
+- The host keeps one persistent blob per role and copies it into the state
+  input of each entry and back out of its result. Today the host already
+  threads the state through a session's entries; the change is that the
+  persistent fields come from, and go back to, the role's store rather than
+  the session's.
+- `rollback` in `vm-run` and the replay restores a recorded blob. Nothing
+  changes in the VM, the entry ABI or the gas schedule.
+- Order operators lower to `LT`/`GT` on `u64`; `+ 1` to checked `+`.
+
+### 4. Attack engine
+
+- **State terms.** A state binding is a sequence of nodes, one per `set`,
+  indexed by schedule position. Sessions are bounded (`MAX_SESSIONS` = 8), so
+  a ratchet of depth 8 is eight nested hash nodes, well inside
+  `MAX_THEORY_NODES`.
+- **Counters: interval abstraction.** In a bounded run every honest counter
+  value is a known constant (the number of increments). Attacker-chosen
+  counters (from a wire or `now()`) are unknowns. Every acceptance condition
+  on counters is an order or equality comparison against those constants, so
+  its truth depends only on which interval between consecutive constants
+  the unknown lies in. The solver splits each unknown into those finitely
+  many intervals (each constant is a point interval) and picks one
+  representative per interval. This is complete for counters that reach
+  other primitives only through equality-preserving positions (`hash` and
+  `enc` items, nonces), since two representatives of one open interval are
+  indistinguishable there except through a hash, and two different values
+  hash to unrelated atoms anyway. It declares `Complete { counter-intervals
+  }`; arithmetic on counters other than `+ 1` is not in the language.
+- **`once`** is a property of the schedule (§3.3).
+- **WS18 symvm.** Persistent fields are memory the lifter already tags;
+  rollback and the load/store are host actions in `simulate_vm`, not in
+  summaries, consistent with WS15's rule that schedules change and summaries
+  do not.
+
+### 5. Soundness
+
+| # | Risk | What closes it |
+|---|---|---|
+| 1 | A slice of an atom is treated as revealing the whole atom, or the reverse | per-range deduction (§2.3); unit tests for partial cover, full cover and nested slices |
+| 2 | A structured atom (XOR, a group element's encoding) is sliced as if opaque | the fragment requires opaque atoms; slicing a `Point`'s encoding or an XOR node is `BestEffort` |
+| 3 | The interval abstraction misses a counter value that matters | representatives cover every interval between the run's constants, including below the least and above the greatest; property test against brute force on runs with values below 16 |
+| 4 | State updates assumed atomic where the host is not | the host implements exactly the per-entry load/store the engine assumes; a differential test runs the same schedule in the AST runtime and on the VM and compares persistent blobs |
+| 5 | A HOLDS for `once` without rollback is read as security against rollback | the bounds line prints whether `rollback` was in the threat; HOLDS by the static rule says so |
+| 6 | Timestamps assumed honest | `now()` is attacker-chosen; only monotonicity is assumed, and it is printed |
+| 7 | Overflow wraps and a counter repeats | `Counter` overflow aborts (checked), in both runtimes |
+
+### 6. Milestones
+
+- **M0** (this PR): the design.
+- **M1, `Bytes<N>` surface:** type, literals, `++`, slices, framing,
+  generator. Acceptance: all 146 example files unchanged in check, run,
+  attack and artifacts; a byte-level example (a 16-byte nonce, a split HKDF
+  output) runs on the VM equal to the runtime.
+- **M2, `bytes/1` theory** on the WS15 trait; unit tests per equation and
+  for partial knowledge.
+- **M3, `state`, `set`, `Counter`, order operators:** checker, runtime,
+  generator, host persistence and the manifest flag. Acceptance: a
+  sequence-number example decided both ways (with and without the replay
+  check), sequential sessions only.
+- **M4, engine:** state terms, the interval abstraction, `now()`.
+- **M5, `rollback` and `once`**, with an XMSS-shaped example whose rollback
+  ATTACK replays on the VM (needs part c's library, or a stand-in one-time
+  scheme).
+- **M6, with WS15 M15.5 and M15.7:** interleaved lost updates and ratchet
+  forward secrecy; examples under `examples/primitives/`.
+
+### 7. Effects on other workstreams
+
+- **WS14.** `state secret` fields are secret in the generated state struct.
+  The order comparisons on public counters are public branches.
+- **WS15.** Adds `bytes/1` and the counter abstraction as theories; uses
+  `rollback` and persistent state as schedule events (M15.4).
+- **WS16.** `Counter` lowers to checked `u64`.
+- **WS18.** Manifest flag `persistent`; host load/store; symvm unchanged.
+- **WS19.** Codes M0220–M0239.
+
+### 8. Interactions with part a
+
+With this part, `E.Nonce` becomes `Bytes<12>` (a nonce is public, and the
+distinct-type rule of part a matters for keys, not nonces), so a nonce can
+be built from a counter as in §3.1. AEAD nonce uniqueness (part a §3.3
+item 2) accepts a `state Counter`
+incremented by the same block as a unique nonce source. A `psk` may be a
+`state` binding (a resumption secret that ratchets).
+
+### 9. Decisions for the owner
+
+Each decision has a recommendation.
+
+1. **Width bound.** Recommended: `1 <= N <= 65536`. It covers every WS20
+   value (SLH-DSA-256f signatures are 49,856 bytes) and keeps a state struct
+   within the default profile's memory. Alternative: 4096, which keeps
+   SLH-DSA out of the protocol tier.
+2. **Variable-length strings.** Recommended: not now. Every WS20 item has a
+   fixed size per wire slot, and variable lengths would need a length theory
+   and length-dependent wire framing. Revisit if a target protocol needs one.
+3. **Byte operations.** Recommended: `++`, constant-bound slices, byte and
+   hex literals, `be_bytes` on counters; no runtime indices, no XOR (20.b).
+4. **`state` form.** Recommended: a modifier on role-level bindings plus
+   `set`, at most one `set` per binding per role block, one state per role.
+   Alternative: per-session state with explicit hand-off, which cannot
+   express a long-term counter.
+5. **`Counter` and the order operators.** Recommended: a dedicated `Counter`
+   type below 2^64, `+ 1` and the four orderings only, checked overflow.
+   Alternative: orderings on `Scalar`, which has no order mod `q`.
+6. **Time.** Recommended: `now()` attacker-chosen and monotone per role.
+   Alternative: a global clock the engine schedules, which is more faithful
+   for expiry protocols but adds a clock to every schedule.
+7. **Persistence semantics.** Recommended: per-entry load/store, host-
+   managed, no VM change.
+8. **Stateful signatures.** Recommended: explicit index, the static
+   increment rule, the `rollback` threat and the `once` goal, with `once`
+   HOLDS by rule when there is no rollback. Alternative: an implicit index
+   hidden in `S.sign`, which reads better and hides the state the attack is
+   about.
+9. **Counter abstraction.** Recommended: the interval split of §4, declared
+   `Complete { counter-intervals }`.
+10. **Diagnostic codes.** Recommended: `M0220–M0239`, inside part a's WS20
+    block.
+
+## Hash-to-curve (WS20 design, part d)
+
+Status: design signed off by the owner on 2026-12-19, all 9 decisions as recommended except decision 5, changed: the suites are implemented only in `lib/lang`, and the AST runtime uses an ideal stand-in. Nothing below is implemented yet. It covers WS20 20.e:
+RFC 9380 hash-to-curve as a protocol primitive, for OPRFs, OPAQUE, CPace,
+BLS-style and VRF constructions. It proposes no VM, ISA or gas change; the
+VM README already says hash-to-curve "is built from `F_SQRT`, `F_INV` and
+the hash ops". §9 lists the decisions for the owner.
+
+Every reference below is `origin/main` at `9c9434f1`.
+
+### 1. Today, measured
+
+- **Points come only from the generator.** A protocol `Point` is a scalar
+  times a declared generator, a received value, or a sum of those. There is
+  no way to hash to a point. A protocol that needs `H(x)` as a point has to
+  write `hash_scalar(x) * G`, whose discrete log the attacker knows, which is
+  a different and usually broken protocol.
+- **Extra generators turn the derivation search off.**
+  `attack/sim.rs:324 derived_terms_allowed` is `proto.groups.len() <= 1`: with
+  two declared generators, derived attacker terms are refused ("derived
+  attacker terms are disabled for protocols with multiple generators"),
+  because the engine's `Point(Poly)` is a polynomial times the one base
+  point. A hash-to-curve output is in effect a new generator per input, so
+  modelling it as one would hit the same wall.
+- **The pieces exist in `lib/lang`.** `ristretto255.mb` has
+  `rist_from_uniform`, branch-free (RFC 9496's one-way map from 64 uniform
+  bytes); `sha256.mb` and `sha512.mb` have the hashes `expand_message_xmd`
+  needs; `secp256k1.mb` has a constant-time square root (`fe_pow_sqrt`) and,
+  at isa 2, `F_SQRT` and `F_INV`.
+- **The concrete runtime's dependencies cover it.** `curve25519-dalek` has
+  `RistrettoPoint::from_uniform_bytes`; `k256` has RFC 9380 hashing behind
+  its `hash2curve` feature, which the workspace does not enable.
+
+### 2. Syntax
+
+```text
+let P = hash_point("oprf", x);                     // the group's RO suite
+let Q = hash_point_raw("QUUX-V01-CS02-with-secp256k1_XMD:SHA-256_SSWU_RO_", m);
+```
+
+- `hash_point(tag, items..)` returns a `Point`. Items are framed exactly as
+  `hash` frames them, and the DST is the profile's domain string, `/h2c/`,
+  then the tag. It needs a `group` (part a, #212).
+- `hash_point_raw(dst, m)` takes a string-literal DST used verbatim and one
+  `Bytes<N>` message (part b, #213) hashed as its raw bytes, so that a
+  protocol can match an external specification byte for byte (decision 3).
+
+### 3. Semantics and implementation
+
+| Group profile | Suite | `lib/lang` work |
+|---|---|---|
+| Ristretto255 | RFC 9496 §4.3.4 `hash_to_ristretto255`: `expand_message_xmd(SHA-512, msg, DST, 64)`, then the one-way map | `std/h2c/xmd.mb` (`expand_message_xmd` over SHA-256 and SHA-512); the map exists |
+| secp256k1 | RFC 9380 `secp256k1_XMD:SHA-256_SSWU_RO_`: `hash_to_field` (two elements, `L = 48`), simplified SWU on the 3-isogenous curve, the 3-isogeny map, one point addition | `std/h2c/sswu_secp256k1.mb`: `sqrt_ratio` (p = 3 mod 4), straight-line SSWU (RFC 9380 appendix F.2), the 13 isogeny constants |
+
+Only random-oracle suites (`_RO_`) are offered, never `encode_to_curve`
+(`_NU_`), whose output is not indifferentiable from a random point and so
+does not satisfy the engine's model below (decision 2).
+
+**Constant time (WS14).** The input is often secret (a password in OPAQUE
+and CPace). `expand_message_xmd` has public control flow for a public
+length; the SSWU path is the straight-line version with masked selects; the
+square root is a fixed exponentiation or `F_SQRT`. The result point is
+secret when the input is. `milkybar lower ct --secret-arg` on the message
+must show identical traces (M2's acceptance).
+
+**Generated code.** Each adapter gains `mbg_hash_point(tag, payload)` and
+`mbg_hash_point_raw(dst, m)`; the generator calls them as it calls
+`mb_hash_scalar` today. The identity has negligible probability as an RO
+output; if it occurs on secp256k1, sending it aborts as any identity does.
+
+**Runtime.** The AST runtime does not compute hash-to-curve bytes. Like every
+WS20 primitive (part a, decision 5), it uses an ideal stand-in: a fresh point
+per distinct input (decision 5). The concrete bytes come only from `lib/lang`
+on the VM, checked against the RFC vectors at both ISAs.
+
+**Generators are unchanged.** `mbg_generator` keeps deriving extra
+generators as today (`milkybar/generator/v1` and `v2`), so no artifact,
+transcript or verdict changes (decision 6).
+
+### 4. Attack engine
+
+**The model: a point of unknown discrete log.** `hash_point(tag, a..)` is
+interned (as `hash_scalar` is, `eval.rs:197`) to an atom `d` of a new kind,
+*dlog-unknown*, keyed by `(h2c, tag, arg syms)`, and its value is the
+point polynomial `d * G`. Then:
+
+- **Equal inputs give equal points** by interning, and different inputs give
+  independent atoms: the random-oracle assumption, stated in the bounds line.
+- **The attacker can compute the point.** When every argument is derivable,
+  the point `d * G` joins the attacker's known points, as a hash atom joins
+  its known scalars (`know.rs:399`). Without this, the engine would
+  under-approximate the attacker, a false HOLDS risk.
+- **Nobody learns `d`.** A dlog-unknown atom never enters the scalar
+  knowledge, whatever is known about its arguments, and the scalar span,
+  products and quotients never contain it. If `d` became derivable, the
+  attacker would hold discrete logs it does not have, and the engine would
+  propose attacks that cannot replay (lost search power, and a modelling
+  bug).
+- **One base point.** Every hashed point is a multiple of `G` with an
+  unknown coefficient, so `derived_terms_allowed` is untouched and the
+  derivation search stays on. `k * hash_point(..)` is the degree-2 term
+  `k * d * G`, inside the existing affine-degree-2 fragment; a product of
+  three or more factors is outside it and reports `UNKNOWN`, as today.
+
+For 2HashDH (the OPRF under OPAQUE), the attacker that queries `x` sees
+`d_x * G` and `k * d_x * G`; it can derive `k * d_y * G` for a new `y` only
+as a linear combination of known points with known scalars, which does not
+exist. That is the one-more-DH problem in the generic group model, and the
+engine reports HOLDS for the server key's secrecy and UNKNOWN for anything
+that would need more than the affine-degree-2 fragment.
+
+**symvm (WS18).** The adapter's `mbg_hash_point` is an intrinsic row,
+`h2c.ristretto255-xmd-sha512/1` and `h2c.secp256k1-xmd-sha256-sswu-ro/1`,
+whose result node is `d * G` with `d` keyed by the argument nodes; the
+dynamic check runs the body and compares the point with the concrete map.
+
+### 5. Soundness
+
+| # | Risk | What closes it |
+|---|---|---|
+| 1 | The attacker cannot compute `H(x)` for an `x` it knows (false HOLDS) | the derivation rule above; a unit test per derivable argument shape |
+| 2 | The attacker gets `d` (wrong model; failed replays) | dlog-unknown atoms are excluded from scalar knowledge by kind; a unit test that no closure step produces one |
+| 3 | The implementation is not RFC 9380 | RFC 9380 appendix J and RFC 9496 vectors in `conformance/`, run on the VM at both ISAs |
+| 4 | A non-uniform encoding treated as a random point | RO suites only (decision 2) |
+| 5 | A low-entropy input (a password) is treated as unguessable | until 20.d lands, a goal whose terms contain `hash_point` of a value the checker marks weak is `BestEffort` (part a §7 item 10); until then the bounds line states that inputs are assumed high-entropy |
+| 6 | A secret input leaks through timing | §3: straight-line SSWU, `lower ct` traces |
+
+### 6. Milestones
+
+- **M0** (this PR): the design.
+- **M1, `expand_message_xmd`** over SHA-256 and SHA-512, against RFC 9380
+  appendix K; **`hash_to_ristretto255`** against RFC 9496's vectors.
+- **M2, secp256k1 SSWU** with the 3-isogeny, against RFC 9380 appendix J.8.1,
+  on both ISAs; constant-time traces in the message.
+- **M3, protocol surface:** `hash_point`, `hash_point_raw` (after part b's
+  M1), the analyzer, the runtime stand-in and the adapters. Acceptance: the VM
+  matches the RFC vectors on both profiles; every existing artifact is
+  unchanged.
+- **M4, engine:** dlog-unknown atoms and the two rules of §4. Acceptance:
+  new examples under `examples/primitives/`, with hand-derived ground truth:
+  2HashDH (server key secrecy HOLDS), a misuse trap that writes
+  `hash_scalar(x) * G` instead (ATTACK on the OPRF output), and a CPace-shaped
+  exchange with a high-entropy input; 0 false HOLDS and 0 false ATTACK on
+  heldout and corpus.
+- **M5, symvm rows**, with WS18 M9 or later.
+
+### 7. Effects on other workstreams
+
+- **WS14.** The two map functions are secret-polymorphic and need no
+  `declassify`: the output stays secret when the input is.
+- **WS15.** A new atom kind in the group theory; no new theory.
+- **WS16.** The SSWU field arithmetic uses the secp256k1 field type when M9
+  lands.
+- **WS18.** Two intrinsic rows.
+- **WS20 20.d.** PAKEs (CPace, OPAQUE) hash passwords to points; 20.d decides
+  how guessing interacts with `hash_point`.
+- **WS19.** Codes M0240–M0249.
+
+### 8. A side effect worth taking separately
+
+The dlog-unknown representation also fits a protocol's extra declared
+generators: `H` would be `d_H * G` with `d_H` known to no one, which is what
+"no one knows a discrete-log relation between them" already assumes. That
+would let `derived_terms_allowed` go, and with it the "multiple generators"
+corpus blocker (closeout §1 item 7). It can change corpus and heldout
+verdicts, so it is not part of this design (decision 8).
+
+### 9. Decisions for the owner
+
+Each decision has a recommendation.
+
+1. **Surface.** Recommended: built-ins `hash_point(tag, items..)` with the
+   group's standard suite, and `hash_point_raw(dst, m)` for interoperable
+   DSTs. Alternative: a declaration `h2c P = <suite>;` as in part a, which
+   only pays off once a protocol needs two suites on one group.
+2. **Suites.** Recommended: RFC 9496 `hash_to_ristretto255` and
+   `secp256k1_XMD:SHA-256_SSWU_RO_`, random-oracle suites only. The
+   edwards25519 suite waits for an edwards25519 group profile.
+3. **DST.** Recommended: framed calls use the profile's domain, `/h2c/` and
+   the tag; `hash_point_raw` takes a verbatim DST and raw bytes.
+4. **Engine model.** Recommended: `d * G` with a dlog-unknown atom `d`, one
+   base point, no new theory.
+5. **Runtime.** Approved with a change (owner, 2026-12-19): the suites live
+   only in `lib/lang` (`std/h2c/`) and run on the VM; the AST runtime uses an
+   ideal stand-in, as part a's decision 5 does for every WS20 primitive. One
+   concrete implementation, and no new crate feature in core. The design had
+   recommended `expand_message_xmd` in Rust plus `k256`'s `hash2curve`
+   feature.
+6. **Generator derivation.** Recommended: unchanged. Moving
+   `milkybar/generator/v2` to SSWU would change every secp256k1 artifact
+   with an extra generator for no gain in soundness.
+7. **Weak inputs.** Recommended: high-entropy assumption printed in the
+   bounds line now; 20.d decides guessing.
+8. **Extra generators as dlog-unknown atoms (§8).** Recommended: a separate
+   PR after M4, under the rule that any heldout verdict change is a STOP for
+   owner review.
+9. **Diagnostic codes.** Recommended: `M0240–M0249`, inside part a's WS20
+   block.
