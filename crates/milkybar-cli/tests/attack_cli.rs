@@ -106,7 +106,7 @@ fn an_unseeded_run_prints_a_seed_that_reproduces_it() {
             "--seed",
             "0x12"
         ])),
-        2
+        1
     );
     assert_eq!(
         code(&attack(&["examples/goals/schnorr.mb", "--seed", "0x12"])),
@@ -153,7 +153,8 @@ fn json_matches_the_text_report() {
 #[test]
 fn every_subcommand_has_help() {
     for cmd in [
-        "lex", "parse", "check", "run", "vm-run", "attack", "lang", "compile", "lower",
+        "lex", "parse", "check", "run", "vm-run", "attack", "explain", "lang", "compile", "fuzz",
+        "lower",
     ] {
         for flag in ["--help", "-h"] {
             let out = milkybar(&[cmd, flag]);

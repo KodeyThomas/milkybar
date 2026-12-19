@@ -5,31 +5,18 @@ use std::process;
 
 use milkybar_lang::audit::Bundle;
 
-pub fn audit_main(args: &[String]) {
-    let fail = |msg: &str| -> ! {
-        eprintln!("error: {msg}");
-        process::exit(2);
-    };
-    let mut files = Vec::new();
-    let mut secrets = Vec::new();
-    let mut rest = args.iter();
-    while let Some(arg) = rest.next() {
-        match arg.as_str() {
-            "--secret" => {
-                let Some((func, param)) = rest.next().and_then(|v| v.split_once('.')) else {
-                    fail("`--secret` needs a value FN.PARAM")
-                };
-                secrets.push((func.to_string(), param.to_string()));
-            }
-            flag if flag.starts_with("--") => fail(&format!(
-                "unknown `lang audit` option '{flag}' (expected --secret)"
-            )),
-            path => files.push((path, crate::read_source(path))),
-        }
-    }
-    if files.is_empty() {
-        fail("usage: milkybar lang audit <file.mb>... [--secret FN.PARAM]...");
-    }
+pub fn audit_main(args: &crate::flags::Args) {
+    let secrets: Vec<_> = args
+        .flags()
+        .map(|(_, v)| match v.and_then(|v| v.split_once('.')) {
+            Some((func, param)) => (func.to_string(), param.to_string()),
+            None => crate::flags::usage("lang", "`--secret` needs a value FN.PARAM"),
+        })
+        .collect();
+    let files: Vec<_> = args.operands[1..]
+        .iter()
+        .map(|path| (path.as_str(), crate::read_source(path)))
+        .collect();
     let bundle = Bundle::new(files.iter().map(|(p, s)| (*p, s.as_str())));
     match bundle.audit(&secrets) {
         Ok(report) => print!("{report}"),

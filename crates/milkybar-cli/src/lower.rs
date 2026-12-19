@@ -42,15 +42,10 @@ pub(crate) struct Parsed {
 }
 
 fn fail_usage(message: &str) -> ! {
-    eprintln!("error: {message}");
-    eprintln!("{}", usage());
-    process::exit(2);
+    crate::flags::usage("lower", message)
 }
 
-fn parse_u64(flag: &str, raw: Option<&String>) -> u64 {
-    let Some(raw) = raw else {
-        fail_usage(&format!("{flag} needs a value"));
-    };
+fn parse_u64(flag: &str, raw: &str) -> u64 {
     match raw.parse::<u64>() {
         Ok(v) => v,
         Err(_) => fail_usage(&format!(
@@ -59,7 +54,7 @@ fn parse_u64(flag: &str, raw: Option<&String>) -> u64 {
     }
 }
 
-fn parse_positive_u64(flag: &str, raw: Option<&String>) -> u64 {
+fn parse_positive_u64(flag: &str, raw: &str) -> u64 {
     let v = parse_u64(flag, raw);
     if v == 0 {
         fail_usage(&format!("{flag} needs a positive integer value"));
@@ -67,11 +62,9 @@ fn parse_positive_u64(flag: &str, raw: Option<&String>) -> u64 {
     v
 }
 
-fn parse_args(args: &[String]) -> Parsed {
-    let Some(action) = args.get(2) else {
-        fail_usage("missing `lower` action (expected compile, run, run-tests, exec, or ct)");
-    };
-    if matches!(action.as_str(), "--help" | "-h" | "help") {
+fn parse_args(args: &crate::flags::Args) -> Parsed {
+    let action = &args.operands[0];
+    if action == "help" {
         println!("{}", usage());
         process::exit(0);
     }
@@ -83,7 +76,7 @@ fn parse_args(args: &[String]) -> Parsed {
             "unknown `lower` action '{action}' (expected compile, run, run-tests, exec, or ct)"
         ));
     }
-    let Some(path) = args.get(3) else {
+    let Some(path) = args.operands.get(1) else {
         if action == "exec" {
             fail_usage("missing artifact file");
         }
@@ -111,85 +104,51 @@ fn parse_args(args: &[String]) -> Parsed {
         seed: None,
         isa: crate::isa::DEFAULT,
     };
-    let mut rest = args[4..].iter();
-    while let Some(flag) = rest.next() {
-        match flag.as_str() {
-            "--entry" => {
-                let Some(value) = rest.next() else {
-                    fail_usage("--entry needs a function name");
-                };
-                parsed.entry = Some(value.clone());
-            }
+    for (flag, value) in args.flags() {
+        let value = value.unwrap_or_default();
+        match flag {
+            "--entry" => parsed.entry = Some(value.to_string()),
             "--profile" => {
-                let Some(value) = rest.next() else {
-                    fail_usage("--profile needs default, researcher, or custom");
-                };
                 if parsed.profile.is_some() {
                     fail_usage("--profile was given more than once");
                 }
-                parsed.profile = Some(value.clone());
+                parsed.profile = Some(value.to_string());
             }
-            "--gas" => parsed.gas = Some(parse_positive_u64("--gas", rest.next())),
-            "--mem" => parsed.mem = Some(parse_positive_u64("--mem", rest.next())),
-            "--stack" => parsed.stack = Some(parse_positive_u64("--stack", rest.next())),
-            "--depth" => parsed.depth = Some(parse_positive_u64("--depth", rest.next())),
+            "--gas" => parsed.gas = Some(parse_positive_u64(flag, value)),
+            "--mem" => parsed.mem = Some(parse_positive_u64(flag, value)),
+            "--stack" => parsed.stack = Some(parse_positive_u64(flag, value)),
+            "--depth" => parsed.depth = Some(parse_positive_u64(flag, value)),
             "--allow-over-hard-cap" => parsed.allow_over_hard_cap = true,
             "--bytes-arg" => {
-                let Some(value) = rest.next() else {
-                    fail_usage("--bytes-arg needs NAME=WORDS");
-                };
                 let Some((name, words)) = value.split_once('=') else {
                     fail_usage("--bytes-arg needs NAME=WORDS");
                 };
                 if name.is_empty() {
                     fail_usage("--bytes-arg needs a parameter name before `=`");
                 }
-                let words = match words.parse::<u64>() {
-                    Ok(v) => v,
-                    Err(_) => fail_usage(&format!(
+                let words = words.parse::<u64>().unwrap_or_else(|_| {
+                    fail_usage(&format!(
                         "--bytes-arg word count must be a non-negative integer, got `{words}`"
-                    )),
-                };
+                    ))
+                });
                 parsed.bytes_args.push((name.to_string(), words));
             }
-            "--bytes-result" => {
-                parsed.bytes_result = Some(parse_u64("--bytes-result", rest.next()));
-            }
-            "--arg" => {
-                let Some(value) = rest.next() else {
-                    fail_usage("--arg needs a value");
-                };
-                parsed.values.push(value.clone());
-            }
-            "--out" => {
-                let Some(value) = rest.next() else {
-                    fail_usage("--out needs a path");
-                };
-                parsed.out = Some(value.clone());
-            }
-            "--fuel" => parsed.fuel = Some(parse_positive_u64("--fuel", rest.next())),
-            "--interp-mem" => {
-                parsed.interp_mem = Some(parse_positive_u64("--interp-mem", rest.next()));
-            }
+            "--bytes-result" => parsed.bytes_result = Some(parse_u64(flag, value)),
+            "--arg" => parsed.values.push(value.to_string()),
+            "--out" => parsed.out = Some(value.to_string()),
+            "--fuel" => parsed.fuel = Some(parse_positive_u64(flag, value)),
+            "--interp-mem" => parsed.interp_mem = Some(parse_positive_u64(flag, value)),
             "--interp-depth" => {
-                let v = parse_positive_u64("--interp-depth", rest.next());
+                let v = parse_positive_u64(flag, value);
                 parsed.interp_depth = Some(v.min(u32::MAX as u64) as u32);
             }
-            "--secret-arg" => {
-                let Some(value) = rest.next() else {
-                    fail_usage("--secret-arg needs a parameter name");
-                };
-                parsed.secret_args.push(value.clone());
-            }
-            "--samples" => {
-                parsed.samples = Some(parse_positive_u64("--samples", rest.next()) as usize);
-            }
-            "--seed" => parsed.seed = Some(parse_u64("--seed", rest.next())),
+            "--secret-arg" => parsed.secret_args.push(value.to_string()),
+            "--samples" => parsed.samples = Some(parse_positive_u64(flag, value) as usize),
+            "--seed" => parsed.seed = Some(parse_u64(flag, value)),
             "--isa" => {
-                parsed.isa = crate::isa::parse(rest.next().map(String::as_str))
-                    .unwrap_or_else(|e| fail_usage(e));
+                parsed.isa = crate::isa::parse(Some(value)).unwrap_or_else(|e| fail_usage(e))
             }
-            other => fail_usage(&format!("unknown `lower` option '{other}'")),
+            _ => unreachable!("flags::parse knows every `lower` flag"),
         }
     }
     parsed
@@ -450,7 +409,7 @@ fn report_lower_errors(errors: &[LowerError], sources: &SourceMap) -> ! {
     }
     if profile_errors == errors.len() {
         eprintln!("\nthe declared profile cannot verify the lowered artifact");
-        process::exit(2);
+        process::exit(1);
     }
     eprintln!("\n{} lowering error(s)", errors.len());
     process::exit(1);
@@ -487,7 +446,7 @@ pub(crate) fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
     })
 }
 
-pub fn lower_main(args: &[String]) {
+pub fn lower_main(args: &crate::flags::Args) {
     let parsed = parse_args(args);
     validate_action(&parsed);
     let profile = build_profile(&parsed);
@@ -612,7 +571,7 @@ fn lower_run(
     }
 }
 
-/// Parse and encode `--arg` values against an entry manifest; exits 2 on a mismatch.
+/// Parse and encode `--arg` values against an entry manifest; exits 1 on a mismatch.
 pub(crate) fn encode_cli_args(
     manifest: &Manifest,
     entry: &str,
@@ -630,7 +589,7 @@ pub(crate) fn encode_cli_args(
             signature.join(", "),
             raw_values.len()
         );
-        process::exit(2);
+        process::exit(1);
     }
     let mut values = Vec::with_capacity(raw_values.len());
     for (spec, raw) in manifest.args.iter().zip(raw_values) {
@@ -638,7 +597,7 @@ pub(crate) fn encode_cli_args(
             Ok(value) => values.push(value),
             Err(message) => {
                 eprintln!("error: {message}");
-                process::exit(2);
+                process::exit(1);
             }
         }
     }
@@ -646,7 +605,7 @@ pub(crate) fn encode_cli_args(
         Ok(words) => words,
         Err(error) => {
             eprintln!("error: argument encoding failed: {error}");
-            process::exit(2);
+            process::exit(1);
         }
     }
 }

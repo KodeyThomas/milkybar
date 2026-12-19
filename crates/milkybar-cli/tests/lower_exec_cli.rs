@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+mod common;
 
 const SECP_P: &str = "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f";
 const ALL_ONES: &str = "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
@@ -32,14 +33,7 @@ fn text(output: &Output) -> String {
 }
 
 fn temp_path(name: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "milkybar-lower-exec-{}-{name}-{nanos}",
-        std::process::id()
-    ))
+    common::temp_path("lower-exec", name)
 }
 
 /// The outcome block of a `run`/`exec` report: everything from `outcome:` on.
@@ -193,11 +187,11 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
 
     // Wrong argument count is a usage error.
     let out = exec(&["--arg", "1"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
 
     // Shape flags belong to the manifest.
     let out = exec(&["--bytes-result", "1"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
 
     // `--entry NAME` reads `<artifact>.NAME.manifest.json`, which must describe NAME.
     let other = format!("{}.other.manifest.json", artifact.display());
