@@ -284,6 +284,8 @@ dependencies = [
  "curve25519-dalek",
  "k256",
  "keccak",
+ "milkybar-lang",
+ "milkybar-lower",
  "milkybar-vm",
  "sha2",
  "sha3",

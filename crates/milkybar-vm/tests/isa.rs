@@ -139,3 +139,65 @@ fn xop_is_invalid_in_v1_and_checks_op_and_mode_in_v2() {
         RejectReason::TruncatedInstruction { pc: 1 }
     );
 }
+
+/// `mb-vm-gas-v2` is frozen (`README.md`, section 6): every precompile price as calibrated at
+/// M8. Changing one needs schedule 3, not an edit here.
+#[test]
+fn schedule_2_precompile_prices_are_frozen() {
+    use milkybar_vm::precompile::*;
+    let fixed: [(u8, u8, u64); 31] = [
+        (F_ADD, FIELD_256, 8),
+        (F_SUB, FIELD_256, 8),
+        (F_NEG, FIELD_256, 8),
+        (F_MUL, FIELD_256, 56),
+        (F_SQR, FIELD_256, 56),
+        (F_INV, FIELD_256, 3_300),
+        (F_POW, FIELD_256, 3_300),
+        (F_SQRT, FIELD_256, 6_600),
+        (EC_ADD, SW_256, 256),
+        (EC_ADD, TE_256, 184),
+        (EC_DBL, SW_256, 240),
+        (EC_DBL, TE_256, 168),
+        (EC_NEG, SW_256, 8),
+        (EC_NEG, TE_256, 8),
+        (EC_EQ, SW_256, 316),
+        (EC_EQ, TE_256, 6_816),
+        (EC_ON_CURVE, SW_256, 188),
+        (EC_ON_CURVE, TE_256, 6_688),
+        (EC_TO_AFFINE, SW_256, 2_300),
+        (EC_TO_AFFINE, TE_256, 8_800),
+        (EC_SMUL, SW_256, 57_800),
+        (EC_SMUL, TE_256, 33_400),
+        (EC_SMUL_VT, SW_256, 52_100),
+        (EC_SMUL_VT, TE_256, 31_300),
+        (EC_MSM, SW_256, 57_800),
+        (EC_MSM, TE_256, 33_400),
+        (EC_MSM_VT, SW_256, 52_100),
+        (EC_MSM_VT, TE_256, 31_300),
+        (SHA256_BLOCK, 0, 96),
+        (SHA512_BLOCK, 0, 184),
+        (KECCAK_F1600, 0, 88),
+    ];
+    for (op, mode, gas) in fixed {
+        assert_eq!(info(op, mode).unwrap().gas, gas, "op {op:#04x} mode {mode}");
+    }
+    let per_term = [
+        (EC_MSM, SW_256, 20_700),
+        (EC_MSM, TE_256, 7_200),
+        (EC_MSM_VT, SW_256, 15_500),
+        (EC_MSM_VT, TE_256, 5_400),
+    ];
+    for (op, mode, gas) in per_term {
+        assert_eq!(
+            dynamic_gas(op, mode, 2, &[]),
+            gas,
+            "op {op:#04x} mode {mode}"
+        );
+    }
+    // `F_SQRT` adds 16 s^2: s = 2 for 2^255 - 19.
+    let p25519 = milkybar_vm::U256::MAX
+        .shift_right(1)
+        .wrapping_sub(milkybar_vm::U256::from_u64(18));
+    assert_eq!(dynamic_gas(F_SQRT, FIELD_256, 1, &[p25519]), 64);
+    assert_eq!(G_MULMOD_V2, 52);
+}

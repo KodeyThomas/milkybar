@@ -653,22 +653,22 @@ fn through_the_vm_the_layout_gas_and_events_match() {
 #[test]
 fn prices_include_the_shape_validation() {
     let price = |op, mode| precompile::info(op, mode).unwrap().gas;
-    assert_eq!(price(EC_ADD, TE_256), 144);
-    assert_eq!(price(EC_ADD, SW_256), 200);
-    assert_eq!(price(EC_DBL, TE_256), 136);
-    assert_eq!(price(EC_DBL, SW_256), 200);
-    assert_eq!(price(EC_NEG, TE_256), 16);
-    assert_eq!(price(EC_NEG, SW_256), 16);
-    assert_eq!(price(EC_EQ, TE_256), 5_778);
-    assert_eq!(price(EC_EQ, SW_256), 228);
-    assert_eq!(price(EC_ON_CURVE, TE_256), 5_778);
-    assert_eq!(price(EC_ON_CURVE, SW_256), 228);
-    assert_eq!(price(EC_TO_AFFINE, TE_256), 8_550);
-    assert_eq!(price(EC_TO_AFFINE, SW_256), 3_000);
-    assert_eq!(price(EC_SMUL, TE_256), 25_750);
-    assert_eq!(price(EC_SMUL, SW_256), 45_300);
-    assert_eq!(price(EC_SMUL_VT, TE_256), 24_050);
-    assert_eq!(price(EC_SMUL_VT, SW_256), 40_900);
+    assert_eq!(price(EC_ADD, TE_256), 184);
+    assert_eq!(price(EC_ADD, SW_256), 256);
+    assert_eq!(price(EC_DBL, TE_256), 168);
+    assert_eq!(price(EC_DBL, SW_256), 240);
+    assert_eq!(price(EC_NEG, TE_256), 8);
+    assert_eq!(price(EC_NEG, SW_256), 8);
+    assert_eq!(price(EC_EQ, TE_256), 6_816);
+    assert_eq!(price(EC_EQ, SW_256), 316);
+    assert_eq!(price(EC_ON_CURVE, TE_256), 6_688);
+    assert_eq!(price(EC_ON_CURVE, SW_256), 188);
+    assert_eq!(price(EC_TO_AFFINE, TE_256), 8_800);
+    assert_eq!(price(EC_TO_AFFINE, SW_256), 2_300);
+    assert_eq!(price(EC_SMUL, TE_256), 33_400);
+    assert_eq!(price(EC_SMUL, SW_256), 57_800);
+    assert_eq!(price(EC_SMUL_VT, TE_256), 31_300);
+    assert_eq!(price(EC_SMUL_VT, SW_256), 52_100);
     // An MSM's static price is one term's; each further term is dynamic.
     assert_eq!(price(EC_MSM, TE_256), price(EC_SMUL, TE_256));
     assert_eq!(price(EC_MSM, SW_256), price(EC_SMUL, SW_256));
@@ -680,7 +680,7 @@ fn prices_include_the_shape_validation() {
     assert_eq!(term(EC_MSM_VT, TE_256), G_EC_MSM_VT_TE);
     assert_eq!(term(EC_MSM_VT, SW_256), G_EC_MSM_VT_SW);
     assert_eq!(precompile::dynamic_gas(EC_MSM, TE_256, 1, &[]), 0);
-    assert_eq!(G_EC_EQ + G_EC_V_TE, 5_778);
+    assert_eq!(G_EC_EQ + G_EC_V_TE, 6_816);
 }
 
 #[test]
