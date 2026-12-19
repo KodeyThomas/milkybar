@@ -537,8 +537,9 @@ test.
 
 ## Arithmetic (WS16 design)
 
-Status: design only. Nothing below is implemented. The owner signs off on the
-numbered decisions in §9 before M1 starts.
+Status: design only. Nothing below is implemented. The owner approved all 14
+decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
+every modulus (a built-in list of standard primes, or a certificate).
 
 This section fits three other designs:
 
@@ -786,17 +787,19 @@ modulus are different types. The modulus is an integer constant expression
 
 - `m` odd, `3 <= m < 2^256`. This is the precompile's descriptor rule (VM
   README §3).
-- **`m` prime**, checked at compile time. For `m < 2^64` the test is a
-  proof: deterministic Miller-Rabin with Sinclair's 7 bases. Above 2^64 it is
-  a probable-prime test: Baillie-PSW (no known counterexample) plus the 8
-  small-prime bases that `lib/lang`'s `is_probable_prime` uses today. The
-  contract says exactly this: a 256-bit `field` is a BPSW probable prime, not
-  a proven one (decision 8). The precompiles' field guarantees hold for prime
-  `m` only (VM README §4, "Composite moduli"). For a BPSW pseudoprime, every
-  `F_*` op would stay deterministic and constant-time, and only the field
-  laws (inverses, square roots) would fail. Every modulus in the repository
-  is a standard prime whose primality is established independently (SafeCurves
-  publishes primality proofs for the curve primes and group orders).
+- **`m` prime, and proven so** at compile time (decision 8). For `m < 2^64`
+  the test is a proof: deterministic Miller-Rabin with Sinclair's 7 bases.
+  Above 2^64, `m` must either be on a built-in list of standard primes, or
+  carry a primality certificate in the declaration. The list holds the field
+  primes and group orders of Curve25519/Ristretto255, secp256k1, P-256 and
+  BN254, plus any WS20 adds; each entry cites its published primality proof
+  (SafeCurves for the curve primes and orders). A certificate is Pocklington's:
+  a factorisation `m - 1 = F * R` with `F > sqrt(m)`, the prime factors of
+  `F`, and a witness `a` for each, checked by the checker in a few modular
+  exponentiations. Each factor above 2^64 needs its own certificate, nested
+  in the same clause (a Pratt tree). A probable-prime test is never accepted,
+  so the precompiles' field guarantees, which hold for prime `m` only (VM
+  README §4, "Composite moduli"), always apply.
 - the least quadratic non-residue `z`, the operand `F_SQRT` needs, is found
   by Euler's criterion. A search over `2..2^16` finds it for every modulus
   in the repository; failing it is L0426.
@@ -1081,7 +1084,7 @@ error[L0425]: literal is not below the modulus of `Scalar`
 | L0423 | a field mixed with an integer or with another field |
 | L0424 | an operator that fields do not have (`<`, `%`, bit operators, shifts, `+%`); the help names the conversion |
 | L0425 | a field literal or constant not below the modulus |
-| L0426 | an invalid `field` declaration: a non-constant modulus, even, below 3, composite (the note gives the witness), or no non-residue below 2^16 |
+| L0426 | an invalid `field` declaration: a non-constant modulus, even, below 3, composite (the note gives the witness), above 2^64 with neither a built-in entry nor a valid certificate (the note names the failing check), or no non-residue below 2^16 |
 | L0427 | `/` or `inv` on a secret divisor (the zero test); the help suggests `try_inv` |
 | L0428 | (warning) a wrapping operator that the bounds prove can never wrap; use the checked form |
 
@@ -1153,17 +1156,14 @@ Each decision has a recommendation.
    on secrets (L0422), and no flag-and-mask mode (§3).
 7. **Per-field declarations** `field Fe = P;` rather than a generic `Fp<M>`
    (§4.1). Recommended: declarations.
-8. **Prime moduli only, and how they are checked.** Recommended: prime
-   moduli only, checked by a proof below 2^64 and by BPSW above it, with
-   probable-prime acceptance stated in the contract (§4.1). The alternative
-   is a verifiable proof for every modulus: an optional Pocklington or Pratt
-   certificate in the declaration (the factorisation of `m - 1`, checked by
-   the checker in a few modular exponentiations), made mandatory above 2^64.
-   It is sound, but each new field then needs a hand-supplied factorisation.
-   A middle path is to require a certificate only for moduli outside a
-   built-in list of standard primes. Composite rings (RSA, Paillier) do not
-   fit 256 bits anyway (W1), and an explicit `ring` declaration can come
-   later if one does.
+8. **Prime moduli only, and how they are checked.** **Approved with a
+   change:** prime moduli only, and every modulus is proven. Below 2^64 by
+   deterministic Miller-Rabin; above 2^64 by membership in a built-in list of
+   standard primes, or by a Pocklington/Pratt certificate in the declaration
+   (§4.1). The design's original recommendation, BPSW with probable-prime
+   acceptance in the contract, was not taken. Composite rings (RSA, Paillier)
+   do not fit 256 bits anyway (W1), and an explicit `ring` declaration can
+   come later if one does.
 9. **Zero in division.** Recommended: `/` and `inv` trap (`TRAP 5`, like
    integer division), and `try_inv` is the constant-time `Checked` form.
    The alternative, RFC 9380's `inv0` (0 maps to 0), would bring back the
