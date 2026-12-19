@@ -728,7 +728,8 @@ Language and lowering, which own the selection by target ISA:
   body is the pure-bytecode reference with exactly the precompile's
   semantics, including the status and normalisation rules. The interpreter
   runs the bodies, so it remains the semantic oracle.
-- `milkybar lower --isa 1|2` (default 1 until the owner switches it). At
+- `milkybar lower --isa 1|2` (default 2 since M8; `--isa 1` still selects
+  `vm-isa-1`, with the same bytes and gas). At
   `--isa 2` a call to a `prim_*` function lowers to the operand stores plus
   `XOP`; at `--isa 1` it lowers the body. A front-end constant
   `target_isa()`, folded by the lowering and settable in the interpreter's
@@ -894,7 +895,10 @@ The owner approved every recommendation:
 7. **Language binding:** `prims.mb` reference bodies, `--isa 1|2` and
    `target_isa()`.
 8. **Default ISA:** `--isa 2` becomes the default once the full differential
-   and constant-time suites pass.
+   and constant-time suites pass. Done in M8b: `milkybar lower` and
+   `milkybar compile` default to `vm-isa-2` and schedule 2. `milkybar vm-run`,
+   `attack --confirm-vm` and `fuzz` lower and run in one step, take no
+   `--isa`, and stay on `vm-isa-1`.
 
 Later decisions, during M2:
 

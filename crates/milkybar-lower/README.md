@@ -287,7 +287,8 @@ sites is future work.
 
 The profile picks the ISA: gas schedule 1 lowers for `vm-isa-1`, schedule 2
 for `vm-isa-2` (the only pairs the verifier accepts). The CLI's `--isa 1|2`
-(default 1) sets it in `milkybar lower` and `milkybar compile`; the protocol
+(default 2; `--isa 1` for `vm-isa-1`) sets it in `milkybar lower` and
+`milkybar compile`; the protocol
 manifest records `isa` and `gas_schedule`. Three things depend on it:
 
 - The built-in `target_isa()` lowers to the constant 1 or 2.
