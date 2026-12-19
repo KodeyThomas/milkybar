@@ -947,7 +947,7 @@ impl<'a> Checker<'a> {
             }
             let mut edges = Vec::new();
             let errors = self.errors.len();
-            let body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
+            let mut body = self.check_block(&f.body, &ret, &mut scope, &mut edges);
             // A statement with an error is dropped from `body`, so only judge an error-free body.
             if !ret.is_unit() && errors == self.errors.len() && !block_returns(&body) {
                 self.errors.push(Diagnostic::error(
@@ -960,15 +960,17 @@ impl<'a> Checker<'a> {
                 ));
             }
             self.call_edges.insert(f.name.clone(), edges);
+            let params: Vec<_> = f
+                .params
+                .iter()
+                .zip(&param_types)
+                .map(|(p, t)| (p.name.clone(), t.clone()))
+                .collect();
+            crate::bounds::annotate(&self.consts, &params, &mut body);
             out.push(ir::FuncDef {
                 labels: self.fn_labels.remove(&f.name).unwrap_or_default(),
                 name: f.name.clone(),
-                params: f
-                    .params
-                    .iter()
-                    .zip(&param_types)
-                    .map(|(p, t)| (p.name.clone(), t.clone()))
-                    .collect(),
+                params,
                 ret,
                 body,
                 span: f.span,
@@ -983,7 +985,8 @@ impl<'a> Checker<'a> {
             let mut scope = Scope::default();
             scope.push();
             let mut edges = Vec::new();
-            let body = self.check_block(&t.body, &Type::Unit, &mut scope, &mut edges);
+            let mut body = self.check_block(&t.body, &Type::Unit, &mut scope, &mut edges);
+            crate::bounds::annotate(&self.consts, &[], &mut body);
             out.push(ir::TestDef {
                 name: t.name.clone(),
                 body,
@@ -1507,6 +1510,7 @@ impl<'a> Checker<'a> {
                 ir::Expr::Cast {
                     value: Box::new(value),
                     ty: t,
+                    bound: ir::Bound::UNKNOWN,
                     span: *span,
                 }
             }
@@ -1785,6 +1789,7 @@ impl<'a> Checker<'a> {
                         lhs: Box::new(l),
                         rhs: Box::new(r),
                         ty: Type::Bytes,
+                        bound: ir::Bound::UNKNOWN,
                         span,
                     });
                 }
@@ -1799,6 +1804,7 @@ impl<'a> Checker<'a> {
                             lhs: Box::new(l),
                             rhs: Box::new(r),
                             ty: Type::Bytes,
+                            bound: ir::Bound::UNKNOWN,
                             span,
                         });
                     }
@@ -1815,6 +1821,7 @@ impl<'a> Checker<'a> {
                         lhs: Box::new(l),
                         rhs: Box::new(r),
                         ty: rt,
+                        bound: ir::Bound::UNKNOWN,
                         span,
                     });
                 }
@@ -1827,6 +1834,7 @@ impl<'a> Checker<'a> {
                         lhs: Box::new(l),
                         rhs: Box::new(r),
                         ty: Type::Bytes,
+                        bound: ir::Bound::UNKNOWN,
                         span,
                     });
                 }
@@ -1860,6 +1868,7 @@ impl<'a> Checker<'a> {
                     lhs: Box::new(l),
                     rhs: Box::new(r),
                     ty: lt,
+                    bound: ir::Bound::UNKNOWN,
                     span,
                 })
             }
@@ -1885,6 +1894,7 @@ impl<'a> Checker<'a> {
                     lhs: Box::new(l),
                     rhs: Box::new(r),
                     ty: lt,
+                    bound: ir::Bound::UNKNOWN,
                     span,
                 })
             }
@@ -1896,6 +1906,7 @@ impl<'a> Checker<'a> {
                     lhs: Box::new(l),
                     rhs: Box::new(r),
                     ty: Type::Bool,
+                    bound: ir::Bound::UNKNOWN,
                     span,
                 })
             }
@@ -1916,6 +1927,7 @@ impl<'a> Checker<'a> {
                         lhs: Box::new(l),
                         rhs: Box::new(r),
                         ty: Type::Bool,
+                        bound: ir::Bound::UNKNOWN,
                         span,
                     })
                 } else {
@@ -1934,6 +1946,7 @@ impl<'a> Checker<'a> {
                         lhs: Box::new(l),
                         rhs: Box::new(r),
                         ty: Type::Bool,
+                        bound: ir::Bound::UNKNOWN,
                         span,
                     })
                 }
@@ -1955,6 +1968,7 @@ impl<'a> Checker<'a> {
                         lhs: Box::new(l),
                         rhs: Box::new(r),
                         ty: Type::Bool,
+                        bound: ir::Bound::UNKNOWN,
                         span,
                     })
                 } else {
@@ -1973,6 +1987,7 @@ impl<'a> Checker<'a> {
                         lhs: Box::new(l),
                         rhs: Box::new(r),
                         ty: Type::Bool,
+                        bound: ir::Bound::UNKNOWN,
                         span,
                     })
                 }

@@ -1364,6 +1364,7 @@ impl<'a> FuncEmitter<'a> {
                 rhs,
                 ty,
                 span,
+                ..
             } => self.eval_binary(*op, lhs, rhs, ty, *span),
             Expr::Call {
                 name, args, span, ..

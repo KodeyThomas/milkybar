@@ -468,6 +468,7 @@ fn check_expr(
             rhs,
             ty,
             span,
+            ..
         } => {
             // `==`/`!=` also compare aggregates and `bytes`, and `+` concatenates
             // `bytes`; every other operator takes scalars.

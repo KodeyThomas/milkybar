@@ -431,6 +431,11 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
         .filter(|d| d.severity == milkybar_core::span::Severity::Error)
         .collect();
     let static_errors = errors.len();
+    // A discipline error still compiles for analysis; an ill-formed protocol never does.
+    if let Some(vm) = vm.as_mut() {
+        let ill_formed: Vec<_> = errors.iter().filter(|d| !d.discipline).cloned().collect();
+        vm.ill_formed(&ill_formed);
+    }
 
     let report = match milkybar_core::attack::attack(&ast, &options, &mut seeded_rng(seed)) {
         Ok(r) => r,

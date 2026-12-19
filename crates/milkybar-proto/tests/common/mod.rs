@@ -79,3 +79,16 @@ pub fn secp256k1() -> Vec<(String, String, Protocol)> {
         .map(|(name, proto, source)| (name, source, proto))
         .collect()
 }
+
+/// `(path relative to the repository, source, protocol)` for every example that parses with no
+/// ill-formed error, discipline errors and failing honest runs included: what `attack` compiles.
+pub fn checked() -> Vec<(String, String, Protocol)> {
+    sources()
+        .into_iter()
+        .filter_map(|(name, source)| {
+            let proto = milkybar_core::parser::parse_str(&source).ok()?;
+            let analysis = milkybar_core::analyzer::analyze(&proto);
+            (!analysis.iter().any(|d| d.is_ill_formed())).then_some((name, source, proto))
+        })
+        .collect()
+}

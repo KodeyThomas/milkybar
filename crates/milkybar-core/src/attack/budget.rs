@@ -68,6 +68,9 @@ pub(super) const MAX_DERIV_ROWS: usize = 4096;
 pub(super) const MAX_DERIV_REPLAYS: usize = 8;
 pub(super) const MAX_DERIV_ELIM_OPS: usize = 50_000_000;
 pub(super) const MAX_DERIV_WIRES: usize = 4096;
+/// Resolutions of the acceptance condition's hashes of delivered values the
+/// derivation search solves, one per combination of collisions (`freehash.rs`).
+pub(super) const MAX_FREE_HASH_CASES: usize = 64;
 /// Menu configurations the oracle search tries per agreement goal.
 pub(super) const MAX_ORACLE_CONFIGS: usize = 4096;
 

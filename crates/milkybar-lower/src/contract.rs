@@ -144,8 +144,8 @@ impl<'a> Items<'a> {
     }
 }
 
-/// `f` without its secrecy qualifiers and `declassify` wrappers: lowering
-/// ignores both, so they do not change what `f` computes.
+/// `f` without its secrecy qualifiers, `declassify` wrappers and bit-length
+/// bounds: lowering ignores the first two, and the bounds derive from the rest.
 fn erase(f: &ir::FuncDef) -> ir::FuncDef {
     let mut f = f.clone();
     f.labels = ir::Labels::default();
@@ -215,13 +215,27 @@ fn erase_expr(e: &mut ir::Expr) {
         | Expr::Local { .. }
         | Expr::Const { .. }
         | Expr::Declassify { .. } => {}
+        Expr::Cast {
+            value: a, bound, ..
+        } => {
+            *bound = ir::Bound::UNKNOWN;
+            erase_expr(a);
+        }
         Expr::Unary { operand: a, .. }
         | Expr::Field { base: a, .. }
         | Expr::Len { target: a, .. }
-        | Expr::Cast { value: a, .. }
         | Expr::ArrayRepeat { element: a, .. } => erase_expr(a),
-        Expr::Binary { lhs: a, rhs: b, .. }
-        | Expr::Index {
+        Expr::Binary {
+            lhs: a,
+            rhs: b,
+            bound,
+            ..
+        } => {
+            *bound = ir::Bound::UNKNOWN;
+            erase_expr(a);
+            erase_expr(b);
+        }
+        Expr::Index {
             base: a, index: b, ..
         } => {
             erase_expr(a);

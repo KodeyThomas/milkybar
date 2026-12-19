@@ -618,7 +618,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             leaks: &settings.leaks,
             forward: false,
         };
-        let mut state = DerivState::Tried;
+        let mut state = DerivState::Tried { free_hashes: 0 };
         for target in 0..settings.sessions {
             match derive_for_session(
                 proto,
@@ -641,7 +641,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     }
                     let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
                     else {
-                        if matches!(state, DerivState::Tried) {
+                        if matches!(state, DerivState::Tried { .. }) {
                             state = DerivState::Stopped(
                                 "a derived delivery could not be replayed on the final run".into(),
                             );
@@ -658,7 +658,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                         *injective,
                         target,
                     ) {
-                        if matches!(state, DerivState::Tried) {
+                        if matches!(state, DerivState::Tried { .. }) {
                             state = DerivState::Stopped(
                                 "a derived delivery accepted but no longer violated agreement on the target session".into(),
                             );
@@ -737,14 +737,18 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     state = DerivState::Found;
                     break;
                 }
-                DerivOutcome::NoAttack => {}
+                DerivOutcome::NoAttack { free_hashes } => {
+                    if let DerivState::Tried { free_hashes: n } = &mut state {
+                        *n = (*n).max(free_hashes);
+                    }
+                }
                 DerivOutcome::BudgetCut(why) => {
                     if !matches!(state, DerivState::Found | DerivState::BudgetCut(_)) {
                         state = DerivState::BudgetCut(why);
                     }
                 }
                 DerivOutcome::Stopped(why) => {
-                    if matches!(state, DerivState::Tried) {
+                    if matches!(state, DerivState::Tried { .. }) {
                         state = DerivState::Stopped(why);
                     }
                 }
@@ -974,6 +978,10 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 "derivation search not applied for `{}`: {why}",
                 describe(g)
             )),
+            DerivState::Tried { free_hashes } if *free_hashes > 0 => notes.push(format!(
+                "the derivation search for `{}` treated {free_hashes} hash(es) of a delivered value as free (hash.free/1): each equals a hash of the run with equal arguments or is a fresh oracle answer, and it solved every case",
+                describe(g)
+            )),
             _ => {}
         }
     }
@@ -1090,7 +1098,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 }
                 if matches!(
                     st,
-                    DerivState::Tried
+                    DerivState::Tried { .. }
                         | DerivState::Stopped(_)
                         | DerivState::BudgetCut(_)
                         | DerivState::Found

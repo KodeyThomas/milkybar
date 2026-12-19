@@ -3,6 +3,7 @@
 
 pub mod ast;
 pub mod audit;
+pub mod bounds;
 pub mod check;
 pub mod codes;
 pub mod interpret;
