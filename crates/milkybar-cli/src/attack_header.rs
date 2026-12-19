@@ -61,9 +61,14 @@ pub(crate) fn lines(proto: &Protocol, sessions: usize) -> [String; 2] {
         }
         .into(),
         format!(
-            "threat: {sessions}, network {network}, corrupt {}, leaks {}",
+            "threat: {sessions}, network {network}, corrupt {}, leaks {}{}",
             list(corrupt),
-            list(leaks)
+            list(leaks),
+            if t.is_some_and(|t| t.rom_programmable) {
+                ", rom programmable (an analysis abstraction: never HOLDS; attack README §4.6)"
+            } else {
+                ""
+            }
         ),
     ]
 }

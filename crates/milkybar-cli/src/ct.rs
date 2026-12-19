@@ -15,7 +15,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::process;
 
 use milkybar_lang::value::Value;
-use milkybar_lang::{Type, U256};
+use milkybar_lang::{SourceMap, Type, U256};
 use milkybar_lower::{ArgLayout, ArgSpec, Lowered};
 use milkybar_vm::{Event, Observer, Outcome, Profile, U256 as Word};
 
@@ -245,7 +245,7 @@ fn fail_usage(message: &str) -> ! {
 
 struct Checker<'a> {
     lowered: &'a Lowered,
-    source: &'a str,
+    sources: &'a SourceMap,
     profile: &'a Profile,
 }
 
@@ -278,10 +278,13 @@ impl Checker<'_> {
         let Some(span) = self.lowered.span_at(obs.pc()) else {
             return format!("{obs:?}");
         };
-        let line = span.line_col(self.source).0;
-        let text = self.source.lines().nth(line - 1).unwrap_or("").trim();
+        let site = crate::root::site(self.sources, span);
         let func = function_at(self.lowered, obs.pc()).unwrap_or("<unknown>");
-        format!("{obs:?} in {func} at line {line}: {text}")
+        format!(
+            "{obs:?} in {func} at line {}: {}",
+            site.line(),
+            site.source_line()
+        )
     }
 
     /// Compares every sample with sample 0 and reports the first leak. `Ok(Some(i))`: sample
@@ -347,7 +350,7 @@ fn public_args(parsed: &Parsed, args: &[ArgSpec], symbol: &str) -> Vec<(String, 
         .collect()
 }
 
-pub(crate) fn lower_ct(parsed: &Parsed, source: &str, lowered: &Lowered, profile: &Profile) {
+pub(crate) fn lower_ct(parsed: &Parsed, sources: &SourceMap, lowered: &Lowered, profile: &Profile) {
     let manifest = &lowered.manifest;
     let public = public_args(parsed, &manifest.args, &manifest.symbol);
     let secret = |spec: &ArgSpec| parsed.secret_args.contains(&spec.name);
@@ -396,7 +399,7 @@ pub(crate) fn lower_ct(parsed: &Parsed, source: &str, lowered: &Lowered, profile
     }
     match (Checker {
         lowered,
-        source,
+        sources,
         profile,
     })
     .run(&words)

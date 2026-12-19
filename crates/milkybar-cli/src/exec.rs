@@ -10,7 +10,7 @@
 use std::fs;
 use std::process;
 
-use milkybar_lang::{Bits, Span, Type};
+use milkybar_lang::{Bits, SourceMap, Span, Type};
 use milkybar_lower::{
     ArgLayout, EntryShape, LoweredFunction, Manifest, RejectTag, ResultLayout, SourcePos,
 };
@@ -29,16 +29,21 @@ pub(crate) fn sidecar_path(artifact: &str, entry: Option<&str>) -> String {
     }
 }
 
-/// Render the sidecar manifest for entry `m` of a lowered artifact.
+/// Render the sidecar manifest for entry `m` of a lowered artifact. Its lines are lines of the
+/// root, `source_path`; a span in an imported module has line 0, unknown, since the format
+/// names one file.
 pub(crate) fn sidecar_json(
     artifact: &VerifiedArtifact,
     functions: &[LoweredFunction],
     source_map: &[SourcePos],
     m: &Manifest,
-    source: &str,
+    sources: &SourceMap,
     source_path: &str,
 ) -> String {
-    let line = |span: Span| span.line_col(source).0 as u64;
+    let line = |span: Span| {
+        let site = crate::root::site(sources, span);
+        site.module.map_or(site.line as u64, |_| 0)
+    };
     let params = m.args.iter().map(|arg| {
         let words = match arg.layout {
             ArgLayout::Bytes { message_words } => Some(message_words),
@@ -113,14 +118,15 @@ pub(crate) struct Sidecar {
 }
 
 impl ReportSites for Sidecar {
-    fn reject_line(&self, tag: &RejectTag) -> usize {
+    fn reject_line(&self, tag: &RejectTag) -> String {
         self.tag_lines
             .iter()
             .find(|(t, _)| *t == tag.tag)
             .map_or(0, |&(_, line)| line)
+            .to_string()
     }
 
-    fn trap_site(&self, pc: u32) -> Option<(String, usize)> {
+    fn trap_site(&self, pc: u32) -> Option<(String, String)> {
         let pc = u64::from(pc);
         let (name, start, _) = self
             .functions
@@ -131,7 +137,7 @@ impl ReportSites for Sidecar {
             .iter()
             .rev()
             .find(|(at, _)| (*start..=pc).contains(at))?;
-        Some((name.clone(), *line))
+        Some((name.clone(), line.to_string()))
     }
 }
 

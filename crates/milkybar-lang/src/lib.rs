@@ -6,6 +6,7 @@ pub mod audit;
 pub mod bounds;
 pub mod check;
 pub mod codes;
+pub mod field;
 pub mod interpret;
 pub mod ir;
 pub mod lexer;

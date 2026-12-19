@@ -6,7 +6,7 @@ use std::fs;
 use std::process;
 
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, Type, U256};
+use milkybar_lang::{InterpOptions, SourceMap, Type, U256};
 use milkybar_lower::{
     ArgLayout, ArgSpec, CompiledTestOutcome, DifferentialVerdict, EntryShape, InterpTestOutcome,
     LowerError, LowerErrorKind, Lowered, Manifest, RejectTag, ResultLayout, run_tests_differential,
@@ -384,25 +384,27 @@ pub(crate) fn parse_arg(spec: &ArgSpec, raw: &str) -> Result<Value, String> {
     }
 }
 
-/// `line L, column C: <error>`, or just the error when it has no source span.
-fn located(error: &LowerError, source: &str) -> String {
+/// `line L, column C: <error>` (`in PATH` after the column outside the root), or just the error
+/// when it has no source span.
+fn located(error: &LowerError, sources: &SourceMap) -> String {
     match error.source_span() {
         Some(span) => {
-            let (line, col) = span.line_col(source);
-            format!("line {line}, column {col}: {error}")
+            let site = crate::root::site(sources, span);
+            let file = site.module.map(|p| format!(" in {p}")).unwrap_or_default();
+            format!("line {}, column {}{file}: {error}", site.line, site.col)
         }
         None => error.to_string(),
     }
 }
 
-fn report_lower_errors(errors: &[LowerError], source: &str) -> ! {
+fn report_lower_errors(errors: &[LowerError], sources: &SourceMap) -> ! {
     let mut profile_errors = 0usize;
     for error in errors {
         if let LowerErrorKind::Verification(reason) = &error.kind {
             eprintln!("error: the declared profile cannot verify the lowered artifact: {reason}");
             profile_errors += 1;
         } else {
-            eprintln!("error: {}", located(error, source));
+            eprintln!("error: {}", located(error, sources));
         }
     }
     if profile_errors == errors.len() {
@@ -444,19 +446,6 @@ pub(crate) fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
     })
 }
 
-pub(crate) fn compile_source(path: &str, source: &str) -> milkybar_lang::ir::Program {
-    match milkybar_lang::compile(source) {
-        Ok(program) => program,
-        Err(diags) => {
-            for d in &diags {
-                eprint!("{}", d.render(path, source));
-            }
-            eprintln!("\n{} error(s)", diags.len());
-            process::exit(1);
-        }
-    }
-}
-
 pub fn lower_main(args: &crate::flags::Args) {
     let parsed = parse_args(args);
     validate_action(&parsed);
@@ -466,17 +455,16 @@ pub fn lower_main(args: &crate::flags::Args) {
         return;
     }
 
-    let source = crate::read_source(&parsed.path);
-    let program = compile_source(&parsed.path, &source);
+    let (program, sources) = crate::root::compile(&parsed.path);
 
     match parsed.action.as_str() {
-        "compile" => lower_compile(&parsed, &source, &program, &profile),
-        "run" => lower_run(&parsed, &source, &program, &profile),
-        "run-tests" => lower_run_tests(&parsed, &source, &program, &profile),
+        "compile" => lower_compile(&parsed, &sources, &program, &profile),
+        "run" => lower_run(&parsed, &sources, &program, &profile),
+        "run-tests" => lower_run_tests(&parsed, &sources, &program, &profile),
         "ct" => {
             let entry = parsed.entry.as_deref().expect("validated entry");
-            let lowered = run_lower(&program, &source, entry, &parsed, &profile);
-            crate::ct::lower_ct(&parsed, &source, &lowered, &profile);
+            let lowered = run_lower(&program, &sources, entry, &parsed, &profile);
+            crate::ct::lower_ct(&parsed, &sources, &lowered, &profile);
         }
         _ => unreachable!(),
     }
@@ -484,7 +472,7 @@ pub fn lower_main(args: &crate::flags::Args) {
 
 fn run_lower(
     program: &milkybar_lang::ir::Program,
-    source: &str,
+    sources: &SourceMap,
     entry: &str,
     parsed: &Parsed,
     profile: &Profile,
@@ -498,18 +486,18 @@ fn run_lower(
     }
     match milkybar_lower::lower_program_with_shape(program, entry, profile, &shape) {
         Ok(lowered) => lowered,
-        Err(errors) => report_lower_errors(&errors, source),
+        Err(errors) => report_lower_errors(&errors, sources),
     }
 }
 
 fn lower_compile(
     parsed: &Parsed,
-    source: &str,
+    sources: &SourceMap,
     program: &milkybar_lang::ir::Program,
     profile: &Profile,
 ) {
     let entry = parsed.entry.as_deref().expect("validated entry");
-    let lowered = run_lower(program, source, entry, parsed, profile);
+    let lowered = run_lower(program, sources, entry, parsed, profile);
     match milkybar_vm::verify(&lowered.bytes, profile, Some(lowered.entry)) {
         Ok(verified) => {
             if verified.artifact_hash() != lowered.artifact.artifact_hash() {
@@ -533,7 +521,7 @@ fn lower_compile(
         &lowered.functions,
         &lowered.source_map,
         &lowered.manifest,
-        source,
+        sources,
         &parsed.path,
     );
     if let Err(err) = fs::write(&manifest_path, manifest) {
@@ -558,12 +546,12 @@ fn summary_header(lowered: &Lowered, entry: &str, profile: &Profile) -> String {
 
 fn lower_run(
     parsed: &Parsed,
-    source: &str,
+    sources: &SourceMap,
     program: &milkybar_lang::ir::Program,
     profile: &Profile,
 ) {
     let entry = parsed.entry.as_deref().expect("validated entry");
-    let lowered = run_lower(program, source, entry, parsed, profile);
+    let lowered = run_lower(program, sources, entry, parsed, profile);
     let args = encode_cli_args(&lowered.manifest, entry, &parsed.values);
     println!("{}", summary_header(&lowered, entry, profile));
     let outcome = match lowered.artifact.execute(lowered.entry, &args, profile) {
@@ -575,7 +563,7 @@ fn lower_run(
     };
     let sites = LoweredSites {
         lowered: &lowered,
-        source,
+        sources,
     };
     let code = report_outcome(outcome, &lowered.manifest, &sites, profile);
     if code != 0 {
@@ -626,24 +614,23 @@ pub(crate) fn encode_cli_args(
 /// sidecar manifest (`exec`).
 pub(crate) trait ReportSites {
     /// Source line of an `assert` rejection tag.
-    fn reject_line(&self, tag: &RejectTag) -> usize;
+    fn reject_line(&self, tag: &RejectTag) -> String;
     /// Function name and source line of a trap pc.
-    fn trap_site(&self, pc: u32) -> Option<(String, usize)>;
+    fn trap_site(&self, pc: u32) -> Option<(String, String)>;
 }
 
 struct LoweredSites<'a> {
     lowered: &'a Lowered,
-    source: &'a str,
+    sources: &'a SourceMap,
 }
 
 impl ReportSites for LoweredSites<'_> {
-    fn reject_line(&self, tag: &RejectTag) -> usize {
-        tag.span.line_col(self.source).0
+    fn reject_line(&self, tag: &RejectTag) -> String {
+        crate::root::site(self.sources, tag.span).line()
     }
 
-    fn trap_site(&self, pc: u32) -> Option<(String, usize)> {
-        let span = self.lowered.span_at(pc)?;
-        let line = span.line_col(self.source).0;
+    fn trap_site(&self, pc: u32) -> Option<(String, String)> {
+        let line = crate::root::site(self.sources, self.lowered.span_at(pc)?).line();
         let site = function_at(self.lowered, pc).unwrap_or("<unknown>");
         Some((site.to_string(), line))
     }
@@ -710,20 +697,21 @@ pub(crate) fn report_outcome(
     exit_code
 }
 
-fn describe_compiled(outcome: &CompiledTestOutcome, source: &str) -> String {
+fn describe_compiled(outcome: &CompiledTestOutcome, sources: &SourceMap) -> String {
+    let line = |span| crate::root::site(sources, span).line();
     match outcome {
         CompiledTestOutcome::Return => "RETURN".to_string(),
         CompiledTestOutcome::Reject { tag, .. } => match tag {
             Some(tag) => format!(
                 "REVERT (assert in {} at line {}, tag {})",
                 tag.function,
-                tag.span.line_col(source).0,
+                line(tag.span),
                 tag.tag
             ),
             None => "REVERT".to_string(),
         },
         CompiledTestOutcome::Trap { kind, pc, span, .. } => match span {
-            Some(span) => format!("TRAP {kind} at pc {pc} (line {})", span.line_col(source).0),
+            Some(span) => format!("TRAP {kind} at pc {pc} (line {})", line(*span)),
             None => format!("TRAP {kind} at pc {pc}"),
         },
         CompiledTestOutcome::OutOfGas => "OutOfGas".to_string(),
@@ -735,14 +723,15 @@ fn describe_compiled(outcome: &CompiledTestOutcome, source: &str) -> String {
     }
 }
 
-fn describe_interp(outcome: &InterpTestOutcome, source: &str) -> String {
+fn describe_interp(outcome: &InterpTestOutcome, sources: &SourceMap) -> String {
+    let line = |span| crate::root::site(sources, span).line();
     match outcome {
         InterpTestOutcome::Ok { .. } => "Ok".to_string(),
         InterpTestOutcome::Reject { span, .. } => {
-            format!("Reject (assert failed at line {})", span.line_col(source).0)
+            format!("Reject (assert failed at line {})", line(*span))
         }
         InterpTestOutcome::Trap { kind, span, .. } => {
-            format!("Trap {kind:?} at line {}", span.line_col(source).0)
+            format!("Trap {kind:?} at line {}", line(*span))
         }
         InterpTestOutcome::OutOfGas { .. } => "OutOfGas".to_string(),
     }
@@ -750,7 +739,7 @@ fn describe_interp(outcome: &InterpTestOutcome, source: &str) -> String {
 
 fn lower_run_tests(
     parsed: &Parsed,
-    source: &str,
+    sources: &SourceMap,
     program: &milkybar_lang::ir::Program,
     profile: &Profile,
 ) {
@@ -776,9 +765,9 @@ fn lower_run_tests(
         let interp_desc = run
             .interpreter
             .as_ref()
-            .map(|o| describe_interp(o, source))
+            .map(|o| describe_interp(o, sources))
             .unwrap_or_else(|| "no outcome".to_string());
-        let compiled_desc = describe_compiled(&run.compiled, source);
+        let compiled_desc = describe_compiled(&run.compiled, sources);
         let fuel = run.interpreter.as_ref().map(|o| o.fuel_used()).unwrap_or(0);
         let mem = run.interpreter.as_ref().map(|o| o.mem_used()).unwrap_or(0);
         match &run.verdict {
@@ -818,7 +807,7 @@ fn lower_run_tests(
         }
         if let CompiledTestOutcome::LowerRejected { errors } = &run.compiled {
             for error in errors {
-                println!("  lowering error {}", located(error, source));
+                println!("  lowering error {}", located(error, sources));
             }
         }
     }

@@ -714,3 +714,202 @@ Each decision has a recommendation.
    `Complete { counter-intervals }`.
 10. **Diagnostic codes.** Recommended: `M0220–M0239`, inside part a's WS20
     block.
+
+## Hash-to-curve (WS20 design, part d)
+
+Status: design signed off by the owner on 2026-12-19, all 9 decisions as recommended except decision 5, changed: the suites are implemented only in `lib/lang`, and the AST runtime uses an ideal stand-in. Nothing below is implemented yet. It covers WS20 20.e:
+RFC 9380 hash-to-curve as a protocol primitive, for OPRFs, OPAQUE, CPace,
+BLS-style and VRF constructions. It proposes no VM, ISA or gas change; the
+VM README already says hash-to-curve "is built from `F_SQRT`, `F_INV` and
+the hash ops". §9 lists the decisions for the owner.
+
+Every reference below is `origin/main` at `9c9434f1`.
+
+### 1. Today, measured
+
+- **Points come only from the generator.** A protocol `Point` is a scalar
+  times a declared generator, a received value, or a sum of those. There is
+  no way to hash to a point. A protocol that needs `H(x)` as a point has to
+  write `hash_scalar(x) * G`, whose discrete log the attacker knows, which is
+  a different and usually broken protocol.
+- **Extra generators turn the derivation search off.**
+  `attack/sim.rs:324 derived_terms_allowed` is `proto.groups.len() <= 1`: with
+  two declared generators, derived attacker terms are refused ("derived
+  attacker terms are disabled for protocols with multiple generators"),
+  because the engine's `Point(Poly)` is a polynomial times the one base
+  point. A hash-to-curve output is in effect a new generator per input, so
+  modelling it as one would hit the same wall.
+- **The pieces exist in `lib/lang`.** `ristretto255.mb` has
+  `rist_from_uniform`, branch-free (RFC 9496's one-way map from 64 uniform
+  bytes); `sha256.mb` and `sha512.mb` have the hashes `expand_message_xmd`
+  needs; `secp256k1.mb` has a constant-time square root (`fe_pow_sqrt`) and,
+  at isa 2, `F_SQRT` and `F_INV`.
+- **The concrete runtime's dependencies cover it.** `curve25519-dalek` has
+  `RistrettoPoint::from_uniform_bytes`; `k256` has RFC 9380 hashing behind
+  its `hash2curve` feature, which the workspace does not enable.
+
+### 2. Syntax
+
+```text
+let P = hash_point("oprf", x);                     // the group's RO suite
+let Q = hash_point_raw("QUUX-V01-CS02-with-secp256k1_XMD:SHA-256_SSWU_RO_", m);
+```
+
+- `hash_point(tag, items..)` returns a `Point`. Items are framed exactly as
+  `hash` frames them, and the DST is the profile's domain string, `/h2c/`,
+  then the tag. It needs a `group` (part a, #212).
+- `hash_point_raw(dst, m)` takes a string-literal DST used verbatim and one
+  `Bytes<N>` message (part b, #213) hashed as its raw bytes, so that a
+  protocol can match an external specification byte for byte (decision 3).
+
+### 3. Semantics and implementation
+
+| Group profile | Suite | `lib/lang` work |
+|---|---|---|
+| Ristretto255 | RFC 9496 §4.3.4 `hash_to_ristretto255`: `expand_message_xmd(SHA-512, msg, DST, 64)`, then the one-way map | `std/h2c/xmd.mb` (`expand_message_xmd` over SHA-256 and SHA-512); the map exists |
+| secp256k1 | RFC 9380 `secp256k1_XMD:SHA-256_SSWU_RO_`: `hash_to_field` (two elements, `L = 48`), simplified SWU on the 3-isogenous curve, the 3-isogeny map, one point addition | `std/h2c/sswu_secp256k1.mb`: `sqrt_ratio` (p = 3 mod 4), straight-line SSWU (RFC 9380 appendix F.2), the 13 isogeny constants |
+
+Only random-oracle suites (`_RO_`) are offered, never `encode_to_curve`
+(`_NU_`), whose output is not indifferentiable from a random point and so
+does not satisfy the engine's model below (decision 2).
+
+**Constant time (WS14).** The input is often secret (a password in OPAQUE
+and CPace). `expand_message_xmd` has public control flow for a public
+length; the SSWU path is the straight-line version with masked selects; the
+square root is a fixed exponentiation or `F_SQRT`. The result point is
+secret when the input is. `milkybar lower ct --secret-arg` on the message
+must show identical traces (M2's acceptance).
+
+**Generated code.** Each adapter gains `mbg_hash_point(tag, payload)` and
+`mbg_hash_point_raw(dst, m)`; the generator calls them as it calls
+`mb_hash_scalar` today. The identity has negligible probability as an RO
+output; if it occurs on secp256k1, sending it aborts as any identity does.
+
+**Runtime.** The AST runtime does not compute hash-to-curve bytes. Like every
+WS20 primitive (part a, decision 5), it uses an ideal stand-in: a fresh point
+per distinct input (decision 5). The concrete bytes come only from `lib/lang`
+on the VM, checked against the RFC vectors at both ISAs.
+
+**Generators are unchanged.** `mbg_generator` keeps deriving extra
+generators as today (`milkybar/generator/v1` and `v2`), so no artifact,
+transcript or verdict changes (decision 6).
+
+### 4. Attack engine
+
+**The model: a point of unknown discrete log.** `hash_point(tag, a..)` is
+interned (as `hash_scalar` is, `eval.rs:197`) to an atom `d` of a new kind,
+*dlog-unknown*, keyed by `(h2c, tag, arg syms)`, and its value is the
+point polynomial `d * G`. Then:
+
+- **Equal inputs give equal points** by interning, and different inputs give
+  independent atoms: the random-oracle assumption, stated in the bounds line.
+- **The attacker can compute the point.** When every argument is derivable,
+  the point `d * G` joins the attacker's known points, as a hash atom joins
+  its known scalars (`know.rs:399`). Without this, the engine would
+  under-approximate the attacker, a false HOLDS risk.
+- **Nobody learns `d`.** A dlog-unknown atom never enters the scalar
+  knowledge, whatever is known about its arguments, and the scalar span,
+  products and quotients never contain it. If `d` became derivable, the
+  attacker would hold discrete logs it does not have, and the engine would
+  propose attacks that cannot replay (lost search power, and a modelling
+  bug).
+- **One base point.** Every hashed point is a multiple of `G` with an
+  unknown coefficient, so `derived_terms_allowed` is untouched and the
+  derivation search stays on. `k * hash_point(..)` is the degree-2 term
+  `k * d * G`, inside the existing affine-degree-2 fragment; a product of
+  three or more factors is outside it and reports `UNKNOWN`, as today.
+
+For 2HashDH (the OPRF under OPAQUE), the attacker that queries `x` sees
+`d_x * G` and `k * d_x * G`; it can derive `k * d_y * G` for a new `y` only
+as a linear combination of known points with known scalars, which does not
+exist. That is the one-more-DH problem in the generic group model, and the
+engine reports HOLDS for the server key's secrecy and UNKNOWN for anything
+that would need more than the affine-degree-2 fragment.
+
+**symvm (WS18).** The adapter's `mbg_hash_point` is an intrinsic row,
+`h2c.ristretto255-xmd-sha512/1` and `h2c.secp256k1-xmd-sha256-sswu-ro/1`,
+whose result node is `d * G` with `d` keyed by the argument nodes; the
+dynamic check runs the body and compares the point with the concrete map.
+
+### 5. Soundness
+
+| # | Risk | What closes it |
+|---|---|---|
+| 1 | The attacker cannot compute `H(x)` for an `x` it knows (false HOLDS) | the derivation rule above; a unit test per derivable argument shape |
+| 2 | The attacker gets `d` (wrong model; failed replays) | dlog-unknown atoms are excluded from scalar knowledge by kind; a unit test that no closure step produces one |
+| 3 | The implementation is not RFC 9380 | RFC 9380 appendix J and RFC 9496 vectors in `conformance/`, run on the VM at both ISAs |
+| 4 | A non-uniform encoding treated as a random point | RO suites only (decision 2) |
+| 5 | A low-entropy input (a password) is treated as unguessable | until 20.d lands, a goal whose terms contain `hash_point` of a value the checker marks weak is `BestEffort` (part a §7 item 10); until then the bounds line states that inputs are assumed high-entropy |
+| 6 | A secret input leaks through timing | §3: straight-line SSWU, `lower ct` traces |
+
+### 6. Milestones
+
+- **M0** (this PR): the design.
+- **M1, `expand_message_xmd`** over SHA-256 and SHA-512, against RFC 9380
+  appendix K; **`hash_to_ristretto255`** against RFC 9496's vectors.
+- **M2, secp256k1 SSWU** with the 3-isogeny, against RFC 9380 appendix J.8.1,
+  on both ISAs; constant-time traces in the message.
+- **M3, protocol surface:** `hash_point`, `hash_point_raw` (after part b's
+  M1), the analyzer, the runtime stand-in and the adapters. Acceptance: the VM
+  matches the RFC vectors on both profiles; every existing artifact is
+  unchanged.
+- **M4, engine:** dlog-unknown atoms and the two rules of §4. Acceptance:
+  new examples under `examples/primitives/`, with hand-derived ground truth:
+  2HashDH (server key secrecy HOLDS), a misuse trap that writes
+  `hash_scalar(x) * G` instead (ATTACK on the OPRF output), and a CPace-shaped
+  exchange with a high-entropy input; 0 false HOLDS and 0 false ATTACK on
+  heldout and corpus.
+- **M5, symvm rows**, with WS18 M9 or later.
+
+### 7. Effects on other workstreams
+
+- **WS14.** The two map functions are secret-polymorphic and need no
+  `declassify`: the output stays secret when the input is.
+- **WS15.** A new atom kind in the group theory; no new theory.
+- **WS16.** The SSWU field arithmetic uses the secp256k1 field type when M9
+  lands.
+- **WS18.** Two intrinsic rows.
+- **WS20 20.d.** PAKEs (CPace, OPAQUE) hash passwords to points; 20.d decides
+  how guessing interacts with `hash_point`.
+- **WS19.** Codes M0240–M0249.
+
+### 8. A side effect worth taking separately
+
+The dlog-unknown representation also fits a protocol's extra declared
+generators: `H` would be `d_H * G` with `d_H` known to no one, which is what
+"no one knows a discrete-log relation between them" already assumes. That
+would let `derived_terms_allowed` go, and with it the "multiple generators"
+corpus blocker (closeout §1 item 7). It can change corpus and heldout
+verdicts, so it is not part of this design (decision 8).
+
+### 9. Decisions for the owner
+
+Each decision has a recommendation.
+
+1. **Surface.** Recommended: built-ins `hash_point(tag, items..)` with the
+   group's standard suite, and `hash_point_raw(dst, m)` for interoperable
+   DSTs. Alternative: a declaration `h2c P = <suite>;` as in part a, which
+   only pays off once a protocol needs two suites on one group.
+2. **Suites.** Recommended: RFC 9496 `hash_to_ristretto255` and
+   `secp256k1_XMD:SHA-256_SSWU_RO_`, random-oracle suites only. The
+   edwards25519 suite waits for an edwards25519 group profile.
+3. **DST.** Recommended: framed calls use the profile's domain, `/h2c/` and
+   the tag; `hash_point_raw` takes a verbatim DST and raw bytes.
+4. **Engine model.** Recommended: `d * G` with a dlog-unknown atom `d`, one
+   base point, no new theory.
+5. **Runtime.** Approved with a change (owner, 2026-12-19): the suites live
+   only in `lib/lang` (`std/h2c/`) and run on the VM; the AST runtime uses an
+   ideal stand-in, as part a's decision 5 does for every WS20 primitive. One
+   concrete implementation, and no new crate feature in core. The design had
+   recommended `expand_message_xmd` in Rust plus `k256`'s `hash2curve`
+   feature.
+6. **Generator derivation.** Recommended: unchanged. Moving
+   `milkybar/generator/v2` to SSWU would change every secp256k1 artifact
+   with an extra generator for no gain in soundness.
+7. **Weak inputs.** Recommended: high-entropy assumption printed in the
+   bounds line now; 20.d decides guessing.
+8. **Extra generators as dlog-unknown atoms (§8).** Recommended: a separate
+   PR after M4, under the rule that any heldout verdict change is a STOP for
+   owner review.
+9. **Diagnostic codes.** Recommended: `M0240–M0249`, inside part a's WS20
+   block.

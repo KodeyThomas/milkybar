@@ -244,6 +244,7 @@ impl<'tok> Parser<'tok> {
         let mut corrupt = Vec::new();
         let mut leaks = Vec::new();
         let mut interleave = false;
+        let mut rom_programmable = false;
         while !self.check(&TokenKind::RBrace) && !self.check(&TokenKind::Eof) {
             let kw = self.expect_ident()?;
             match kw.name.as_str() {
@@ -308,13 +309,23 @@ impl<'tok> Parser<'tok> {
                     });
                 }
                 "interleave" => interleave = true,
+                "rom" => {
+                    let mode = self.expect_ident()?;
+                    if mode.name != "programmable" {
+                        return Err(Diagnostic::error(
+                            "the only `rom` setting is `programmable`",
+                            mode.span,
+                        ));
+                    }
+                    rom_programmable = true;
+                }
                 other => {
                     return Err(Diagnostic::error(
                         format!("unknown threat setting `{other}`"),
                         kw.span,
                     )
                     .with_help(
-                        "expected `sessions`, `network`, `corrupt`, `leak`, or `interleave`",
+                        "expected `sessions`, `network`, `corrupt`, `leak`, `interleave`, or `rom`",
                     ));
                 }
             }
@@ -328,6 +339,7 @@ impl<'tok> Parser<'tok> {
             corrupt,
             leaks,
             interleave,
+            rom_programmable,
             span: start.merge(end),
         })
     }
@@ -949,6 +961,25 @@ mod tests {
         assert_eq!(proto.steps.len(), 3);
         assert_eq!(proto.verifies.len(), 1);
         assert_eq!(proto.verifies[0].role.as_ref().unwrap().name, "Verifier");
+    }
+
+    #[test]
+    fn parses_rom_programmable() {
+        let threat = |t: &str| parse_str(&format!("protocol P {{ threat {{ {t} }} }}"));
+        let t = threat("interleave; rom programmable;")
+            .unwrap()
+            .threat
+            .unwrap();
+        assert!(t.interleave && t.rom_programmable);
+        assert!(
+            !threat("interleave;")
+                .unwrap()
+                .threat
+                .unwrap()
+                .rom_programmable
+        );
+        let err = threat("rom fixed;").unwrap_err();
+        assert!(err[0].message.contains("`programmable`"), "{err:?}");
     }
 
     #[test]

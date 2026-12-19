@@ -79,3 +79,46 @@ fn a_sum_inside_a_product_is_an_aggregate() {
     let s = shape(&crate::parser::parse_str(&inline).unwrap()).expect("shape");
     assert_eq!(s, "`S` in Agg sums nonces of A and B");
 }
+
+/// `name` with `threat { rom programmable; }` added after its group line.
+fn rom_programmable(name: &str) -> super::AttackReport {
+    let path = format!("{}/../../examples/{name}.mb", env!("CARGO_MANIFEST_DIR"));
+    let src = std::fs::read_to_string(path).unwrap().replacen(
+        "hash sha256;",
+        "hash sha256;\n    threat { rom programmable; }",
+        1,
+    );
+    super::tests::run_src(&src)
+}
+
+/// Under `rom programmable` a guarded HOLDS carries a RosLinear note.
+#[test]
+fn rom_programmable_notes_the_guarded_goals() {
+    let plain = run_file("goals/half_aggregate");
+    assert!(!plain.notes.iter().any(|n| n.starts_with("RosLinear")));
+    let r = rom_programmable("goals/half_aggregate");
+    for g in ["soundness VA", "soundness VB"] {
+        assert!(guarded(verdict(&r, g)), "{g}");
+        assert!(
+            r.notes
+                .iter()
+                .any(|n| n.starts_with(&format!("RosLinear: `{g}")) && n.contains("README.md §4.5")),
+            "{g}: {:?}",
+            r.notes
+        );
+    }
+}
+
+/// `rom programmable` never gives HOLDS, and notes nothing off the guarded shapes.
+#[test]
+fn rom_programmable_never_holds() {
+    let r = rom_programmable("goals/two_signers");
+    assert!(!r.notes.iter().any(|n| n.starts_with("RosLinear")));
+    for g in ["secrecy A", "secrecy B", "soundness VA", "soundness VB"] {
+        let v = verdict(&r, g);
+        assert!(
+            matches!(v, Verdict::Unknown(m) if m.contains("rom programmable")),
+            "{g}: {v:?}"
+        );
+    }
+}
