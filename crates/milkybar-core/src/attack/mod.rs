@@ -21,6 +21,7 @@ mod sim;
 mod soundness;
 mod special;
 mod syntax;
+mod theory;
 
 #[cfg(test)]
 mod bind_tests;
@@ -40,6 +41,8 @@ mod quotient_tests;
 mod special_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod theory_tests;
 
 use crate::runtime::Value;
 use crate::span::Span;
