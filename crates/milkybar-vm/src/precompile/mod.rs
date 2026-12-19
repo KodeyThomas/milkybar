@@ -5,16 +5,19 @@
 //! one per coordinate of a point, three for a curve descriptor. `EC_MSM*` also
 //! pops a term count `n` (a value) before the descriptor, and its scalars and
 //! points are runs of `n` such operands. Invalid operands give status 0 and a
-//! zero result, never a trap.
+//! zero result, never a trap. The hash ops (`SHA256_BLOCK`, `SHA512_BLOCK`,
+//! `KECCAK_F1600`) pop only their state's and block's offsets, update the
+//! state in place and push nothing: they have no failure.
 
 mod curve;
 mod field;
+mod hash;
 
 use crate::gas::{
     G_EC_ADD_SW, G_EC_ADD_TE, G_EC_DBL_SW, G_EC_DBL_TE, G_EC_EQ, G_EC_MSM_SW, G_EC_MSM_TE,
     G_EC_MSM_VT_SW, G_EC_MSM_VT_TE, G_EC_NEG, G_EC_ON_CURVE, G_EC_SMUL_SW, G_EC_SMUL_TE,
     G_EC_SMUL_VT_SW, G_EC_SMUL_VT_TE, G_EC_TO_AFFINE, G_EC_V_SW, G_EC_V_TE, G_F_ADD, G_F_EXP,
-    G_F_MUL, G_F_SQRT, G_F_SQRT_STEP,
+    G_F_MUL, G_F_SQRT, G_F_SQRT_STEP, G_KECCAK_F1600, G_SHA256_BLOCK, G_SHA512_BLOCK,
 };
 use crate::opcode::Info;
 use crate::u256::U256;
@@ -39,6 +42,9 @@ pub const EC_SMUL: u8 = 0x20;
 pub const EC_SMUL_VT: u8 = 0x21;
 pub const EC_MSM: u8 = 0x22;
 pub const EC_MSM_VT: u8 = 0x23;
+pub const SHA256_BLOCK: u8 = 0x30;
+pub const SHA512_BLOCK: u8 = 0x31;
+pub const KECCAK_F1600: u8 = 0x32;
 
 /// `mode` for a field op at 256 bits: width 0, shape 0.
 pub const FIELD_256: u8 = 0;
@@ -49,9 +55,9 @@ pub const TE_256: u8 = 2 << 2;
 
 /// The most operands (descriptor included) any op reads.
 pub const MAX_OPERANDS: usize = 3;
-/// The most input slots a fixed-size op reads: two Edwards points and a
-/// descriptor. `EC_MSM*` reads up to `5 * MAX_TERMS + 3`.
-pub const MAX_INPUT_SLOTS: usize = 11;
+/// The most input slots a fixed-size op reads: a Keccak state. `EC_MSM*`
+/// reads up to `5 * MAX_TERMS + 3`.
+pub const MAX_INPUT_SLOTS: usize = 25;
 /// The most terms an `EC_MSM*` takes; `n` outside `1..=MAX_TERMS` gives status 0.
 pub const MAX_TERMS: u64 = 256;
 /// The most output slots any op writes: an Edwards point.
@@ -60,19 +66,27 @@ pub const MAX_OUTPUT_SLOTS: usize = 4;
 /// Where an op's operands live: the slots of its output at `dst` (0 when it
 /// has none and pops no `dst`) and of each input, in pop order. With `terms`
 /// (`EC_MSM*`) the first two inputs hold that many slots per term, and the
-/// term count `n` is popped after them, before the descriptor.
+/// term count `n` is popped after them, before the descriptor. With
+/// `in_place` (the hash ops) there is no `dst`: the output overwrites the
+/// first input, and no status is pushed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub output: usize,
     pub inputs: &'static [usize],
     pub terms: bool,
+    pub in_place: bool,
 }
 
 impl Layout {
     /// Stack words the op pops: `dst` if it has an output, one offset per
     /// input, and `n` for a multi-term op.
     pub fn pops(&self) -> usize {
-        usize::from(self.output > 0) + self.inputs.len() + usize::from(self.terms)
+        usize::from(self.output > 0 && !self.in_place) + self.inputs.len() + usize::from(self.terms)
+    }
+
+    /// Stack words the op pushes: the status, except for an in-place op.
+    pub fn pushes(&self) -> usize {
+        usize::from(!self.in_place)
     }
 
     /// Input slots for `n` terms (ignored by a fixed-size op).
@@ -95,6 +109,14 @@ const fn layout(output: usize, inputs: &'static [usize]) -> Layout {
         output,
         inputs,
         terms: false,
+        in_place: false,
+    }
+}
+
+const fn in_place(output: usize, inputs: &'static [usize]) -> Layout {
+    Layout {
+        in_place: true,
+        ..layout(output, inputs)
     }
 }
 
@@ -168,6 +190,9 @@ fn spec(op: u8, mode: u8) -> Option<(Layout, u64)> {
             (MSM_SW, G_EC_SMUL_VT_SW + G_EC_V_SW),
             (MSM_TE, G_EC_SMUL_VT_TE + G_EC_V_TE),
         ),
+        (SHA256_BLOCK, 0) => Some((in_place(8, &[8, 16]), G_SHA256_BLOCK)),
+        (SHA512_BLOCK, 0) => Some((in_place(8, &[8, 16]), G_SHA512_BLOCK)),
+        (KECCAK_F1600, 0) => Some((in_place(25, &[25]), G_KECCAK_F1600)),
         _ => None,
     }
 }
@@ -178,7 +203,7 @@ pub fn info(op: u8, mode: u8) -> Option<Info> {
     spec(op, mode).map(|(layout, gas)| Info {
         len: 3,
         gas,
-        stack: Some((layout.pops() as u64, 1)),
+        stack: Some((layout.pops() as u64, layout.pushes() as u64)),
     })
 }
 
@@ -224,6 +249,12 @@ pub fn dynamic_gas(op: u8, mode: u8, n: usize, words: &[U256]) -> u64 {
             .map_or(0, |f| G_F_SQRT_STEP * u64::from(f.two_adicity()).pow(2)),
         _ => 0,
     }
+}
+
+/// Runs a hash op on its input slots (the state, then any block) and returns
+/// the new state's slots.
+pub fn run_hash(op: u8, words: &[U256]) -> Vec<U256> {
+    hash::run(op, words)
 }
 
 /// Runs an assigned op on its input slots, in pop order (the descriptor

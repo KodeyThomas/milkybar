@@ -226,6 +226,15 @@ Each row names what it replaces in today's measurements.
 Field ops accept `shape = 0`; curve ops accept shapes 1 and 2; hash ops ignore
 `width` and `shape`, which must be zero.
 
+A hash op pops the offset of its state `st`, then that of its block `blk`
+(none for `KECCAK_F1600`), and overwrites `st`. Each state word, block word
+or lane fills one slot: 8 + 16 slots for SHA-256 (big-endian 32-bit words),
+8 + 16 for SHA-512 (64-bit words), and 25 lanes `x + 5y` for Keccak, each the
+little-endian load of its 8 state bytes. Only the low 32 or 64 bits of a slot
+are read; the outputs are written with the rest zero. This is the layout of a
+`lib/lang` `[u32; N]` or `[u64; N]` array, so the libraries pass their arrays
+unchanged.
+
 Notes on the semantics:
 
 - `F_INV` is defined for any odd modulus, so it is specified by `gcd`, not by
@@ -435,6 +444,13 @@ one-term price now prices the shared code, the Edwards `EC_SMUL` and
 price went down. The static price is the one-term price, and the VM charges
 `(n - 1)` per-term prices as `DynamicGas` once `n` is known, before running
 the op.
+
+M7 measured the hash ops (worst of three runs on an idle machine):
+`SHA256_BLOCK` 145 ns, `SHA512_BLOCK` 287 ns and `KECCAK_F1600` 143 ns, which
+need 70, 138 and 69 gas, within the first estimates of 120, 150 and 150, so
+those stay. The code is straight-line: rounds, schedule and lane order are
+fixed, so the time and the events depend only on the op. The VM's own
+SHA-256 (for `TraceDigest`) and `SHA256_BLOCK` share one compression.
 
 Descriptor validation is metered per call, never amortised. Each group op's
 price is its own work plus the worst-case validation cost `V` for its shape:
@@ -667,7 +683,13 @@ Each is one small PR from `main`.
    99,690 gas less each, the Ed25519 signature suite 40,402 less. No
    `lib/lang` verifier batches signatures, and the protocol sessions
    multiply through the generic `mbg_mul`, so they are unchanged.
-8. **M7, hash ops:** the three compression ops and the `lib/lang` switch.
+8. **M7, hash ops:** `SHA256_BLOCK`, `SHA512_BLOCK` and `KECCAK_F1600`,
+   checked in the oracle crate against the FIPS 180-4 and FIPS 202 known
+   answers (hashed through the ops), every message length to 300 bytes and
+   longer ones against the `sha2` and `sha3` crates, and random states and
+   blocks against their raw compressions; a property test shows gas and
+   events are the same for every input. M7b switches the `lib/lang`
+   compressions.
 9. **M8, calibration:** final gas values from an idle reference machine,
    schedule frozen, then the owner decides when `--isa 2` becomes the default.
 10. **Later, by decision:** 384 and 512 bits, fast paths.

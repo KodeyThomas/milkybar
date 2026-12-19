@@ -76,15 +76,17 @@ impl Sha256 {
 }
 
 fn compress(h: &mut [u32; 8], chunk: &[u8; 64]) {
+    let block: [u32; 16] = std::array::from_fn(|i| {
+        u32::from_be_bytes(chunk[4 * i..4 * i + 4].try_into().expect("4 bytes"))
+    });
+    compress_words(h, &block);
+}
+
+/// The FIPS 180-4 compression of one block of 16 big-endian words into `h`
+/// (`SHA256_BLOCK`).
+pub(crate) fn compress_words(h: &mut [u32; 8], block: &[u32; 16]) {
     let mut w = [0u32; 64];
-    for i in 0..16 {
-        w[i] = u32::from_be_bytes([
-            chunk[4 * i],
-            chunk[4 * i + 1],
-            chunk[4 * i + 2],
-            chunk[4 * i + 3],
-        ]);
-    }
+    w[..16].copy_from_slice(block);
     for i in 16..64 {
         let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
         let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);

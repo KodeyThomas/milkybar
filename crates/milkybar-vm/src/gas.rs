@@ -78,6 +78,10 @@ pub const G_EC_MSM_SW: u64 = 16_600;
 pub const G_EC_MSM_TE: u64 = 5_600;
 pub const G_EC_MSM_VT_SW: u64 = 12_200;
 pub const G_EC_MSM_VT_TE: u64 = 4_200;
+/// The hash compressions, per block or permutation: 145, 287 and 143 ns at M7.
+pub const G_SHA256_BLOCK: u64 = 120;
+pub const G_SHA512_BLOCK: u64 = 150;
+pub const G_KECCAK_F1600: u64 = 150;
 /// `V`, the worst-case descriptor validation every group op pays on every
 /// call: the Weierstrass discriminant, or the Edwards checks with two
 /// Euler-criterion exponentiations (`README.md`, section 6).
