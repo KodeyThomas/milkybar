@@ -145,7 +145,7 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
     for needle in [
         "\"format\": \"milkybar-proto-manifest-4\"",
         "\"group\": { \"group\": \"Ristretto255\", \"encoding\": \"ristretto255\", \"hash\": \"sha256\" }",
-        "\"source_sha256\": \"98ccfbabbd82277fe56f7ba3e87da43f1e25328e46870a8786c6108bb040bf8c\"",
+        "\"source_sha256\": \"2e09a6c5664e2da34f64d1c5656774e6fb3c10fdd17bbd57d078d901d6a1f1ba\"",
         "\"isa\": \"vm-isa-1\"",
         "\"gas_schedule\": \"mb-vm-gas-v1\"",
         "\"profile\": { \"name\": \"default\", \"gas_limit\": ",

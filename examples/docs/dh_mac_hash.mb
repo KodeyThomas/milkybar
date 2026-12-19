@@ -3,7 +3,7 @@
 // Adapted from examples/corpus/dh_mac_hash.mb; protocol body unchanged.
 // `check` emits two deterministic-hash warnings for the revealed tags.
 protocol DHMacHash {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Alice {
         secret a = random(Scalar);

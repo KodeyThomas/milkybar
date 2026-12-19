@@ -1,6 +1,6 @@
 // Ephemeral Diffie-Hellman Key Exchange
 protocol DiffieHellman {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Alice {
         secret a = random(Scalar);

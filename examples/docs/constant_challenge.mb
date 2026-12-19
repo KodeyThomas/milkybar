@@ -4,7 +4,7 @@
 //
 // (Two blank comment lines below keep the line numbers stable for docs.)
 protocol ConstantChallenge {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover {
         secret x = random(Scalar);

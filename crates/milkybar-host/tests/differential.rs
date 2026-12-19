@@ -2,8 +2,8 @@
 //! lowered roles on the VM equals the runtime's, honest and under `--tamper` / `--drop`.
 //!
 //! The default tests cover Schnorr and Diffie-Hellman with every fault, and the secp256k1 twin of
-//! every runnable example (each `= Ristretto255;` becomes `Secp256k1 encoding sec1_compressed
-//! hash sha256;`); the full legacy sweep is `cargo test -p milkybar-host --release -- --ignored`.
+//! every runnable example (`group::twin`: each Ristretto255 declaration names
+//! `Secp256k1 encoding sec1_compressed hash sha256` instead); the full legacy sweep is `cargo test -p milkybar-host --release -- --ignored`.
 
 use std::path::{Path, PathBuf};
 

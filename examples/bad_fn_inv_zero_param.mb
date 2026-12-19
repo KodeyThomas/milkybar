@@ -1,6 +1,8 @@
 // Expected: REJECTED by static analyzer after expansion (B2: `inv(0)` passed
 // through a `fn` parameter must still be rejected statically).
 protocol BadFnInvZeroParam {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
     fn my_inv(x: Scalar) -> Scalar {
         inv(x)
     }

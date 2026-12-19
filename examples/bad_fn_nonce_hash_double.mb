@@ -1,7 +1,7 @@
 // Expected: REJECTED by static analyzer after expansion (B1: reusing a nonce
 // passed through a `fn` in a second commitment and then revealing it).
 protocol BadFnNonceHashDouble {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     fn id(x: Scalar) -> Scalar {
         x

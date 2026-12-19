@@ -1,6 +1,6 @@
 // Expected: REJECTED at expansion (wrong arity at call site).
 protocol BadFnArity {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     fn add2(a: Scalar, b: Scalar) -> Scalar {
         a + b

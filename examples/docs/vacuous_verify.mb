@@ -2,7 +2,7 @@
 // so the engine refuses to extract a witness from it and reports ATTACK.
 // (Blank comment line keeps the line numbers stable for the docs page.)
 protocol VacuousVerify {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover {
         secret x = random(Scalar);

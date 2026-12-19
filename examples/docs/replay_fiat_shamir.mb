@@ -3,7 +3,7 @@
 // Fiat-Shamir transcripts are publicly replayable: session 0's (R, s) is accepted
 // again in session 1, so injective agreement fails.
 protocol ReplayFiatShamir {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover {
         secret x = random(Scalar);

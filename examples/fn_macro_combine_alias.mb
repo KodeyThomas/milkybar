@@ -1,6 +1,8 @@
 // Expected: ACCEPTED (combine(x, v) bound to z and aliased as z2 is hashed as z;
 // revealing z closes the commitment without a spurious A-2/B-11 warning).
 protocol FnMacroCombineAlias {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
     fn combine(a: Scalar, b: Scalar) -> Scalar {
         a + b
     }

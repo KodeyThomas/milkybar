@@ -2,7 +2,7 @@
 // through a `fn` into `hash(...)` is still a direct nonce blinder, so hashing
 // it after it was linearly consumed is nonce reuse).
 protocol BadFnNonceHashLinear {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     fn id(x: Scalar) -> Scalar {
         x

@@ -23,8 +23,8 @@ fn root() -> &'static Path {
 
 fn schnorr(group_line: &str) -> (String, Protocol) {
     let src = fs::read_to_string(root().join("examples/schnorr.mb")).unwrap();
-    assert!(src.contains("group G = Ristretto255;"));
-    let src = src.replace("group G = Ristretto255;", group_line);
+    assert!(src.contains(FULL));
+    let src = src.replace(FULL, group_line);
     let proto = parse_str(&src).expect("parses");
     (src, proto)
 }
@@ -117,7 +117,11 @@ fn hash_choice_cannot_change_a_verdict() {
         files.sort();
         for path in files {
             let src = fs::read_to_string(&path).unwrap();
-            if !src.contains("hash") {
+            // The explicit profile names its hash; only the protocol's own use counts.
+            if !src
+                .replace(&Profile::LEGACY.to_string(), "")
+                .contains("hash")
+            {
                 continue;
             }
             let verdicts = |src: &str| -> Vec<&'static str> {

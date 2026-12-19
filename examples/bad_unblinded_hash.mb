@@ -1,6 +1,6 @@
 // Intentionally buggy: sends an unblinded deterministic hash of a secret without reveal
 protocol BadUnblindedHash {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Alice {
         secret choice = random(Scalar);

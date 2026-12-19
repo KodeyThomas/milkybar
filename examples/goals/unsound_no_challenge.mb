@@ -1,6 +1,6 @@
 // Broken "proof": there is no challenge, so a transcript proves nothing about knowledge of x.
 protocol NoChallenge {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover {
         secret x = random(Scalar);

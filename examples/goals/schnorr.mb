@@ -1,6 +1,6 @@
 // Interactive Schnorr Proof of Knowledge
 protocol Schnorr {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover {
         secret x = random(Scalar);

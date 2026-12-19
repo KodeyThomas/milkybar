@@ -1,6 +1,6 @@
 // Stage S1 `fn` macro example: Schnorr proof helpers using hygienic call-by-value macros.
 protocol SchnorrFnMacro {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     fn pubkey(s: Scalar) -> Point {
         s * G

@@ -3,7 +3,7 @@
 // The derivation search finds the rerandomisation attack:
 // C1' = C1 + G and C2' = C2 + Bob.B.
 protocol ElGamalExchange {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Alice {
         secret m = random(Scalar);

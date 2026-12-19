@@ -1,6 +1,8 @@
 // Expected: ACCEPTED (a named derived macro result stays its own committed
 // binding, so revealing `y` closes the commitment without a spurious warning).
 protocol FnMacroNamedResultReveal {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
     fn tweak(m: Scalar) -> Scalar {
         m + 1
     }

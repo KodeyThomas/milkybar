@@ -15,7 +15,7 @@ target/release/milkybar attack examples/goals/schnorr.mb  # bounded attacker sea
 
 ```milkybar
 protocol Schnorr {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
     role Prover   { secret x = random(Scalar); public X = x * G; }
     role Verifier { knows Prover.X; }
 
@@ -31,6 +31,7 @@ protocol Schnorr {
 }
 ```
 
+- **Group.** `group G = <group> encoding <id> hash <id>;` names the generator and the profile; `group G = Ristretto255;` is a permanent alias of the line above.
 - **Values and labels.** `Scalar` and `Point` values with `+ - *`, plus `random`, `hash`, `hash_scalar` and `inv`. `secret`, `nonce`, `public`, `knows` and `reveal A -> B: v` label values.
 - **Helpers.** `fn` helpers are pure, hygienic macros.
 - **Goals.** `secrecy [forward]`, `agreement`, `soundness`, `zero_knowledge` and `never { ... }`.
