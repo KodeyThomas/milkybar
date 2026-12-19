@@ -593,6 +593,19 @@ labelled as an analysis abstraction and fenced in:
 The one pre-existing use of the programmed oracle, `NoExtractor`, keeps its
 current ATTACK status for the reason in §4.5 and is not widened.
 
+**What M15.6 landed (narrowed, owner decision 2026-12-19).** The scope is
+defensive: no ROS relation is solved and no forgery is built. `threat { rom
+programmable; }` parses and is printed in the threat line; under it every HOLDS
+becomes UNKNOWN, and each agreement or soundness goal left UNKNOWN on a shape
+the WS13.8 guard matches carries a `RosLinear:` note naming the concurrent-session
+risk and pointing here (`concurrency::ros_note`). The note prints no linear
+relation yet. The oracle is not programmed: verdicts still come from the ordinary
+search, so an ATTACK it finds (and the VM confirms) stands. Without the setting
+the output is unchanged. `examples/concurrent/` holds interleaved twins of the
+blind Schnorr and two-round MuSig goals examples, checked against
+`examples/concurrent/expected.txt` by `scripts/check-examples.sh`, which also
+fails on any HOLDS there.
+
 ### 4.7 When the WS13.8 guard lifts
 
 The guard refuses HOLDS for aggregated-nonce, blind/unblind and multi-session

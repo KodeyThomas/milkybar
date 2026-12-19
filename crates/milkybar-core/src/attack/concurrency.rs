@@ -28,6 +28,15 @@ use crate::ast::{
 
 pub(super) const REASON: &str = "sessions run sequentially; concurrent (ROS-style) attacks on multi-signature and blind-signature protocols are not modelled";
 
+/// The `RosLinear` note for `goal`, left UNKNOWN on the concurrency-sensitive
+/// `shape` under `rom programmable` (README §4.5–4.6). It names the risk and
+/// decides nothing: no relation is solved and no forgery is built.
+pub(super) fn ros_note(goal: &str, shape: &str) -> String {
+    format!(
+        "RosLinear: `{goal}` stays UNKNOWN on a concurrency-sensitive shape ({shape}); concurrent signing sessions risk a ROS-style forgery, which needs a hash relation (Wagner-style search) outside the symbolic model, so it is neither confirmed nor ruled out; see crates/milkybar-core/src/attack/README.md §4.5"
+    )
+}
+
 /// A value a role draws: its owner, its name, and whether it is a secret
 /// rather than a fresh draw (`nonce`, or `random(..)` in any other binding).
 type Origin = (String, String, bool);

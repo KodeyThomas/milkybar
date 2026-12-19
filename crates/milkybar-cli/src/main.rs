@@ -17,6 +17,7 @@ mod isa;
 mod json;
 mod lang_audit;
 mod lower;
+mod root;
 mod vm_run;
 
 /// Help for each subcommand: its usage line, then what it does. `lower` has its own.
@@ -544,7 +545,6 @@ fn lang_main(args: &[String]) {
     };
     let Some(action) = args.get(2) else { usage() };
     let Some(path) = args.get(3) else { usage() };
-    let source = read_source(path);
     let mut options = milkybar_lang::InterpOptions::default();
     let mut secrecy = false;
     let mut rest = args[4..].iter();
@@ -574,17 +574,11 @@ fn lang_main(args: &[String]) {
             _ => options.call_depth = value.min(u32::MAX as u64) as u32,
         }
     }
-    lang_cmd(action, path, &source, &options, secrecy);
+    lang_cmd(action, path, &options, secrecy);
 }
 
-fn lang_cmd(
-    action: &str,
-    path: &str,
-    source: &str,
-    options: &milkybar_lang::InterpOptions,
-    secrecy: bool,
-) {
-    let program = lower::compile_source(path, source);
+fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions, secrecy: bool) {
+    let (program, sources) = root::compile(path);
 
     match action {
         "check" => {
@@ -594,7 +588,7 @@ fn lang_cmd(
             if secrecy {
                 let warnings = milkybar_lang::secrecy::check(&program);
                 for w in &warnings {
-                    eprintln!("{}", w.render(path, source));
+                    eprintln!("{}", sources.render(w));
                 }
                 eprintln!("secrecy: {} warning(s) (report-only)", warnings.len());
             }
@@ -613,10 +607,10 @@ fn lang_cmd(
             }
             let mut failures = 0usize;
             for t in &results {
-                let line = match t.outcome.span() {
-                    Some(span) => span.line_col(source).0,
-                    None => 0,
-                };
+                let line = t
+                    .outcome
+                    .span()
+                    .map_or("0".to_string(), |span| root::site(&sources, span).line());
                 match &t.outcome {
                     milkybar_lang::Outcome::Ok {
                         fuel_used,
