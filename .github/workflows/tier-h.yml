@@ -1,0 +1,48 @@
+name: Tier H timing probe (advisory)
+
+# WS14 T2, minimal: the dudect-style host-time probe of scripts/measure-secret-taint.sh on a
+# GitHub runner. Not a required status check: timing on shared runners is noisy, so a red run is
+# a prompt to look, not a merge block. It fails when `<`, a shift, ADDMOD, MULMOD or a control
+# shows max |t| > 4.5 or a gas difference between classes, or when `key / m` (variable-time by
+# design) does not leak, which would mean the harness is broken.
+
+on:
+  pull_request:
+    paths:
+      - 'crates/milkybar-vm/src/u256.rs'
+      - 'scripts/measure-secret-taint.sh'
+      - '.github/workflows/tier-h.yml'
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+    inputs:
+      samples:
+        description: 'Samples per class'
+        default: '1000000'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tier-h-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  tier-h:
+    name: Tier H timing probe (advisory, non-required)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Probe (fixed vs random secret, Welch's t over percentile crops)
+        env:
+          SAMPLES: ${{ inputs.samples || '1000000' }}
+        run: |
+          [[ "$SAMPLES" =~ ^[0-9]+$ ]] || { echo "samples must be a number" >&2; exit 2; }
+          nproc; uptime
+          scripts/measure-secret-taint.sh timing "$SAMPLES"
