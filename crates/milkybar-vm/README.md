@@ -364,11 +364,16 @@ The gating evidence for `ADDMOD`/`MULMOD` is `scripts/check-ct-asm.sh` (CI job
 `u256` functions they call out of line in the x86-64 release binary, confirms
 the interpreter calls those copies, and fails on any conditional jump other
 than the `n == 0` test and loop-counter branches, on any `div`/`idiv` or
-`__udivti3`/`__umodti3` call, and on any other call. **It fails today:** LLVM
-lowers the `r + (d & lt_mask(q0, r))` correction in `div_2by1`, inlined into
+`__udivti3`/`__umodti3` call, and on any other call. It passes: LLVM had
+lowered the `r + (d & lt_mask(q0, r))` correction in `div_2by1`, inlined into
 both functions, to `cmp; jb`, a branch on values derived from the secret
-dividend. So on x86-64 the host-level claim for `ADDMOD`/`MULMOD` does not yet
-hold; removing the branch is a VM change awaiting an owner decision.
+dividend, and the mask now passes through `black_box` at that use site, so the
+correction stays `sbb; and; add`. **Timing does not yet confirm the claim:**
+after the fix, three Tier H runs at 10^6 samples (2026-12-19) still flag
+`MULMOD` at |t| 18.8, 32.7 and 24.0 (51.9 before) and `ADDMOD` at 3.4, 7.5 and
+5.9 (10.0 before), with nulls at most 2.3 and the `*`, `^` controls clean in two
+of the three. The remaining difference (about 0.3 ns of 380 ns, the fixed class
+faster) is not a branch the check can see, and its source is open.
 
 | Run | Load | `<` | `>>` | `*`, `^` (controls) | `ADDMOD` | `MULMOD` | `/`, `%` (must leak) |
 |---|---|---|---|---|---|---|---|
