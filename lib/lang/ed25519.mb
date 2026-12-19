@@ -217,7 +217,7 @@ fn fe_mul(a: u256, b: u256) -> u256 {
     if target_isa() == 2u16 {
         return prim_fmul(P, a, b).v;
     }
-    return mulmod(a, b, P);
+    return mulmod_mont(a, b, P, P_N0, P_R2);
 }
 
 fn fe_inv(a: u256) -> u256 {
@@ -286,6 +286,12 @@ fn fm_pow250(z: u256) -> Pow250 {
 
 fn fres_bad() -> FRes {
     return FRes { ok: false, v: 0u256 };
+}
+
+// `v` with `ok` where `mask` is all-ones, else `fres_bad()`: a range check on a secret
+// operand, taken without branching (the value is computed either way and masked out).
+fn fres_mask(mask: u256, v: u256) -> FRes {
+    return FRes { ok: mask != 0u256, v: v & mask };
 }
 
 // A `prims.mb` result as an `FRes`.
@@ -365,10 +371,7 @@ fn fsqrt(a: u256) -> FRes {
 // ---- scalar field F_L -------------------------------------------------------------
 
 fn sadd(a: u256, b: u256) -> FRes {
-    if a >= L || b >= L {
-        return fres_bad();
-    }
-    return FRes { ok: true, v: addmod(a, b, L) };
+    return fres_mask(borrow_mask(a, L) & borrow_mask(b, L), addmod(a, b, L));
 }
 
 fn ssub(a: u256, b: u256) -> FRes {
@@ -388,10 +391,7 @@ fn smul_ref(a: u256, b: u256) -> FRes {
 
 // Scalar multiplication by Montgomery (CIOS, 4 x 64-bit limbs).
 fn smul_mont(a: u256, b: u256) -> FRes {
-    if a >= L || b >= L {
-        return fres_bad();
-    }
-    return FRes { ok: true, v: mulmod_mont(a, b, L, L_N0, L_R2) };
+    return fres_mask(borrow_mask(a, L) & borrow_mask(b, L), mulmod_mont(a, b, L, L_N0, L_R2));
 }
 
 // The multiplication the rest of the library uses: Montgomery. The vectors

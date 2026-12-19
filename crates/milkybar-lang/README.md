@@ -215,9 +215,9 @@ the contract, not the body: every operand flows to the result; for the field
 and curve prims the first operand (modulus or descriptor) is public; `_vt`
 scalars are public; the hash compressions have no public operand. Their
 bodies are still checked as ordinary functions, since they run at isa 1 and
-in the interpreter. Only two sites fail: `pc_sw_mul` (`prims.mb:565`) and
-`pc_te_mul` (`prims.mb:711`), the references that skip leading zero bits, as
-`lib/lang/README.md` already notes (decision 7).
+in the interpreter. Only two sites failed: `pc_sw_mul` (`prims.mb:565`) and
+`pc_te_mul` (`prims.mb:711`), the references that skipped leading zero bits.
+M4 made both scan all 256 bits (decision 7).
 
 **What a well-typed entry guarantees.** Take two runs whose public inputs and
 declassified values are equal. They have the same control flow, the same
@@ -473,7 +473,7 @@ statement are secret, the report names the one in that statement before one
 in a callee, and a branch before an operand. A `secret` parameter is reported
 at the library line; its callers see it as an ordinary polymorphic
 parameter. The `prim_*` reference bodies are checked against their contract,
-which reports `pc_sw_mul` and `pc_te_mul` (decision 7).
+which reported `pc_sw_mul` and `pc_te_mul` until M4 (decision 7).
 
 ### 8. Milestones
 
