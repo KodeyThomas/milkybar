@@ -46,8 +46,9 @@ or `Delivery::Drop` for each wire message; `knows` imports never reach it.
 
 - `HonestNetwork` delivers as sent.
 - `FaultNetwork` is `milkybar run --tamper VAR --drop VAR`, with the
-  runtime's corruption (scalar `+ 1`, point `+ G`, first byte `^ 1`, bool
-  negated); a drop wins.
+  runtime's corruption in the protocol's group (scalar `+ 1`, point `+ G`,
+  first byte `^ 1`, bool negated); a drop wins, and a corruption with no
+  encoding (the secp256k1 identity) is lost, as the runtime's codec loses it.
 - `ScriptedNetwork::new(&g, &AttackTrace)` delivers the trace's values by run
   slot (`session * wire messages per session + wire index`) and records each
   `Divergence`: a slot whose sent bytes differ from the trace's, that only one
@@ -68,14 +69,17 @@ source follows its own:
 
 - `RngDraws` is eager (`Draws::whole_session`), like `milkybar run`, which
   never stops a role and draws for every binding. At the start of the setup
-  and of each session it draws every binding in `Generated::draws` order: 64
-  bytes for a scalar, 32 for bytes, one `fill_bytes` call each. The same RNG
+  and of each session it draws every binding in `Generated::draws` order,
+  `Draw::len` bytes (a scalar takes the group's wide length, 64 bytes for
+  Ristretto255 and 48 for secp256k1; bytes take 32), one `fill_bytes` call each. The same RNG
   therefore gives the runtime's values, and a stopped role shifts no other
   value. `SplitMix64` is a seeded, non-cryptographic RNG for reproducible
   runs.
 - `TraceDraws` is lazy, like `runtime::replay`, which evaluates no binding of a
   stopped role. It takes an `AttackTrace`'s labelled draws (`Role.var`,
-  `Role.var#s`) only when the entry holding them runs. An entry gets all its
+  `Role.var#s`) only when the entry holding them runs, a scalar placed where
+  the draw's reduction gives it back (the front of the slot for little-endian
+  Ristretto255, the end of the 48 bytes for big-endian secp256k1). An entry gets all its
   draws as an argument before it runs, so a missing draw reads as zeros. That
   is accepted only if the entry then stops at an `assert` on a line before the
   one that first reads the draw. Otherwise the run is `Unknown`. A present

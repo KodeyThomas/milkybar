@@ -8,9 +8,8 @@ mod timing;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use curve25519_dalek::ristretto::CompressedRistretto;
-use curve25519_dalek::scalar::Scalar;
 use milkybar_core::ast::Protocol;
+use milkybar_core::group::{Elem, Fq, GroupId};
 use milkybar_core::runtime::{self, Replay, Value};
 use milkybar_host::{Delivery, Draws, HonestNetwork, Host, Network, Run, SplitMix64, wire_bytes};
 use milkybar_proto::artifact::Artifacts;
@@ -202,7 +201,7 @@ impl<'a> Fuzzer<'a> {
     }
 
     fn honest(&self, session: usize) -> Result<Honest, String> {
-        let mut draws = PoolDraws::new(self.config.seed, session);
+        let mut draws = PoolDraws::new(self.group(), self.config.seed, session);
         let run = self
             .host
             .run(&mut draws, &mut HonestNetwork)
@@ -234,6 +233,10 @@ impl<'a> Fuzzer<'a> {
 
     pub fn generated(&self) -> &'a Generated {
         self.g
+    }
+
+    fn group(&self) -> GroupId {
+        self.g.backend.profile.group
     }
 
     /// The honest bytes of message `m` in pool session `session`.
@@ -282,7 +285,7 @@ impl<'a> Fuzzer<'a> {
 
     /// Run one case on the VM and the dalek runtime, and apply every per-case oracle.
     pub fn trial(&self, case: &Case) -> Trial {
-        let mut draws = PoolDraws::new(self.config.seed, case.session);
+        let mut draws = PoolDraws::new(self.group(), self.config.seed, case.session);
         let mut net = Mutating(&case.fields);
         let dalek = self.dalek(case);
         let mut trial = Trial {
@@ -376,7 +379,7 @@ impl<'a> Fuzzer<'a> {
             let Channel::Wire { wire, .. } = m.channel else {
                 return None;
             };
-            let Some(value) = decode(m.ty, &f.bytes) else {
+            let Some(value) = decode(self.group(), m.ty, &f.bytes) else {
                 return Some(false);
             };
             deliveries.insert(wire, Some(value));
@@ -407,7 +410,7 @@ impl<'a> Fuzzer<'a> {
         for &m in &self.targets {
             let ty = self.g.messages[m].ty;
             sweep.extend(
-                mutate::fixed(ty, self.sent(0, m))
+                mutate::fixed(self.group(), ty, self.sent(0, m))
                     .into_iter()
                     .map(|c| one(m, c)),
             );
@@ -466,7 +469,7 @@ impl<'a> Fuzzer<'a> {
                     self.replay(m, session, (session + other) % self.honest.len())
                 }
                 1 if !same.is_empty() => self.replay(same[pick(rng, same.len())], session, session),
-                _ => mutate::random(ty, self.sent(session, m), rng),
+                _ => mutate::random(self.group(), ty, self.sent(session, m), rng),
             };
             case.fields.push(self.field(m, candidate));
         }
@@ -550,14 +553,10 @@ pub(crate) fn pick(rng: &mut SplitMix64, n: usize) -> usize {
 }
 
 /// A value from a wire encoding as the dalek runtime decodes it; `None` if it rejects it.
-pub fn decode(ty: Ty, b: &[u8]) -> Option<Value> {
+pub fn decode(group: GroupId, ty: Ty, b: &[u8]) -> Option<Value> {
     match ty {
-        Ty::Scalar => Option::<Scalar>::from(Scalar::from_canonical_bytes(b.try_into().ok()?))
-            .map(|s| Value::Scalar(s.into())),
-        Ty::Point => CompressedRistretto::from_slice(b)
-            .ok()?
-            .decompress()
-            .map(|p| Value::Point(p.into())),
+        Ty::Scalar => Fq::from_canonical(group, b).map(Value::Scalar),
+        Ty::Point => Elem::decode(group, b).map(Value::Point),
         Ty::Bytes => Some(Value::Bytes(b.to_vec())),
         Ty::Bool => match b {
             [0] => Some(Value::Bool(false)),
@@ -576,14 +575,16 @@ fn mix(seed: u64, i: u64) -> u64 {
 /// pool (so its sessions are sessions of the same parties), the session's from its own stream.
 /// Each draw is recorded under the runtime's label so `runtime::replay` reproduces it.
 struct PoolDraws {
+    group: GroupId,
     long: SplitMix64,
     session: SplitMix64,
     labels: Vec<(String, Value)>,
 }
 
 impl PoolDraws {
-    fn new(seed: u64, session: usize) -> PoolDraws {
+    fn new(group: GroupId, seed: u64, session: usize) -> PoolDraws {
         PoolDraws {
+            group,
             long: SplitMix64(mix(seed, 0)),
             session: SplitMix64(mix(seed, session as u64 + 1)),
             labels: Vec::new(),
@@ -607,11 +608,9 @@ impl Draws for PoolDraws {
         let mut slot = [0u8; 64];
         let (label, value) = match d.ty {
             Ty::Scalar => {
-                rng.fill_bytes(&mut slot);
-                (
-                    d.var.clone(),
-                    Value::Scalar(Scalar::from_bytes_mod_order_wide(&slot).into()),
-                )
+                rng.fill_bytes(&mut slot[..d.len]);
+                let s = Fq::from_wide(self.group, &slot[..d.len]);
+                (d.var.clone(), Value::Scalar(s))
             }
             Ty::Bytes => {
                 rng.fill_bytes(&mut slot[..32]);

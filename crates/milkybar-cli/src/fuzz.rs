@@ -86,10 +86,7 @@ pub fn fuzz_main(args: &[String]) {
     if !unchecked && !errors.is_empty() {
         exit(&errors);
     }
-    // The host's network and RNG model Ristretto255 only.
-    let g = milkybar_core::group::require_legacy(&proto, "the VM host")
-        .and_then(|()| milkybar_proto::generate(&proto))
-        .unwrap_or_else(|d| exit(&[d]));
+    let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| exit(&[d]));
     let artifacts = milkybar_proto::artifact::lower(&g, &profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), CANNOT_FUZZ));
     if !g.roles.iter().any(|r| r.name == role) {

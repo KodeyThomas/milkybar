@@ -99,15 +99,13 @@ pub fn vm_run_main(args: &[String]) {
             );
         }
     }
-    // The host's network and RNG model Ristretto255 only.
-    let g = milkybar_core::group::require_legacy(&proto, "the VM host")
-        .and_then(|()| milkybar_proto::generate(&proto))
-        .unwrap_or_else(|d| exit(&[d]));
+    let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| exit(&[d]));
     let artifacts = milkybar_proto::artifact::lower(&g, &profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
     let host = Host::new(&g, &artifacts, profile);
     let mut net = FaultNetwork {
         messages: &g.messages,
+        group: g.backend.profile.group,
         faults,
     };
     let mut rng = seed.unwrap_or_else(|| Box::new(OsRng));
