@@ -72,10 +72,7 @@ pub(super) fn shape(proto: &Protocol) -> Option<String> {
         it.next().filter(|_| it.next().is_none())
     };
     for (role, what, e) in computations(proto) {
-        let sums: Vec<BTreeSet<Origin>> = terms(e, false)
-            .into_iter()
-            .map(|t| origins(proto, role, t, false))
-            .collect();
+        let sums = sum_terms(proto, role, e);
         for (i, a) in sums.iter().enumerate() {
             for b in &sums[i + 1..] {
                 // Two signers' nonces summed (`R1 + R2`), hash inputs aside.
@@ -103,7 +100,7 @@ pub(super) fn shape(proto: &Protocol) -> Option<String> {
         if what == ASSERT {
             continue;
         }
-        let factors = terms(e, true);
+        let factors = factors(e);
         for a in &factors {
             let Some(s) = response(&origins(proto, role, a, false)).filter(|s| *s != role) else {
                 continue;
@@ -185,19 +182,46 @@ fn computations(proto: &Protocol) -> Vec<(&str, String, &Expr)> {
     out
 }
 
-/// The terms of a sum, flattened; with `products`, the factors of each too.
-fn terms(e: &Expr, products: bool) -> Vec<&Expr> {
+/// The origins of each term of `e` as a sum, hash inputs aside, with products
+/// multiplied out: `(ka + kb) * G` has the terms `ka*G` and `kb*G`.
+fn sum_terms(proto: &Protocol, role: &str, e: &Expr) -> Vec<BTreeSet<Origin>> {
     match &e.kind {
-        ExprKind::Binary { op, left, right }
-            if matches!(op, BinaryOp::Add | BinaryOp::Sub)
-                || (products && *op == BinaryOp::Mul) =>
-        {
-            [terms(left, products), terms(right, products)].concat()
+        ExprKind::Binary {
+            op: BinaryOp::Add | BinaryOp::Sub,
+            left,
+            right,
+        } => [sum_terms(proto, role, left), sum_terms(proto, role, right)].concat(),
+        ExprKind::Binary {
+            op: BinaryOp::Mul,
+            left,
+            right,
+        } => {
+            let right = sum_terms(proto, role, right);
+            sum_terms(proto, role, left)
+                .iter()
+                .flat_map(|l| right.iter().map(move |r| l.union(r).cloned().collect()))
+                .collect()
         }
         ExprKind::Unary {
             op: UnaryOp::Neg,
             expr,
-        } => terms(expr, products),
+        } => sum_terms(proto, role, expr),
+        _ => vec![origins(proto, role, e, false)],
+    }
+}
+
+/// The operands of a sum or product, flattened.
+fn factors(e: &Expr) -> Vec<&Expr> {
+    match &e.kind {
+        ExprKind::Binary {
+            op: BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul,
+            left,
+            right,
+        } => [factors(left), factors(right)].concat(),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr,
+        } => factors(expr),
         _ => vec![e],
     }
 }

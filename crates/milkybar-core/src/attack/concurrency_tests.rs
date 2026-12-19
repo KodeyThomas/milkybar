@@ -65,3 +65,17 @@ fn single_proofs_are_not_guarded() {
         assert_eq!(shape_of(name), None, "{name}");
     }
 }
+
+/// A sum inside a product is multiplied out: `(sa + sb) * G` aggregates too.
+#[test]
+fn a_sum_inside_a_product_is_an_aggregate() {
+    let path = format!(
+        "{}/../../examples/goals/half_aggregate.mb",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let src = std::fs::read_to_string(path).unwrap();
+    let inline = src.replace("let s = sa + sb;", "let S = (sa + sb) * G;");
+    assert_ne!(inline, src);
+    let s = shape(&crate::parser::parse_str(&inline).unwrap()).expect("shape");
+    assert_eq!(s, "`S` in Agg sums nonces of A and B");
+}
