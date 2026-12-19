@@ -40,7 +40,7 @@ Integers are unsigned `u8` to `u256`; both operands of an operator except a shif
 
 | Operation | Result |
 |---|---|
-| `+ - *` | Wraps modulo `2^N` for `uN`. |
+| `+ - *`, `+% -% *%` | Wraps modulo `2^N` for `uN`. The wrapping operators `+% -% *%` share the precedence of `+ - *` and lower to the same bytecode; they keep wrapping when `+ - *` become checked (WS16 M4, `crates/milkybar-lang/README.md`). |
 | `/ %` | Truncating quotient and remainder. A zero divisor is a sticky `DivisionByZero` trap (lowered: `TRAP` reason `5`), never a value; a zero divisor in a constant expression is a compile error. Lowering skips the check for a nonzero constant divisor. |
 | `<< >>` | Logical shifts; bits shifted past the width are lost. A constant amount at or above the width is a compile error; a computed one gives `0`. The amount may have any width. |
 | `as` | Zero-extends to a wider type, keeps the low bits for a narrower one. |

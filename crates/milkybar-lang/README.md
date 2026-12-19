@@ -574,8 +574,9 @@ test.
 
 ## Arithmetic (WS16 design)
 
-Status: design only. Nothing below is implemented. The owner approved all 14
-decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
+Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
+`+ - *` and the same bytecode) is implemented; M2 onwards are design. The
+owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
 
 This section fits three other designs:

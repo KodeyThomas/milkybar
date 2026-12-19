@@ -47,7 +47,7 @@ unchanged and runs through the compiled acceptance arm.
   slices `b[lo..hi]`, and `==`/`!=`. Initialization, assignment and every
   operation copy into the destination's static slot, so `bytes` values have
   value semantics.
-- Integer `+ - * / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
+- Integer `+ - * +% -% *% / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`. A `/` or `%` whose divisor is not a
   nonzero constant first checks it and, for zero, executes the sticky
   `TRAP TRAP_DIVISION_BY_ZERO` (reason `5`) at the operator, as the

@@ -1617,12 +1617,12 @@ impl<'a> FuncEmitter<'a> {
                     self.trap_if_zero(span);
                 }
                 match op {
-                    BinOp::Add => self.op(opcode::ADD),
-                    BinOp::Sub => {
+                    BinOp::Add | BinOp::WrapAdd => self.op(opcode::ADD),
+                    BinOp::Sub | BinOp::WrapSub => {
                         self.op(opcode::SWAP1);
                         self.op(opcode::SUB);
                     }
-                    BinOp::Mul => self.op(opcode::MUL),
+                    BinOp::Mul | BinOp::WrapMul => self.op(opcode::MUL),
                     BinOp::Div => {
                         self.op(opcode::SWAP1);
                         self.op(opcode::DIV);

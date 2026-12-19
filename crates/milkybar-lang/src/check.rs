@@ -1766,6 +1766,9 @@ impl<'a> Checker<'a> {
             BinOp::Add
             | BinOp::Sub
             | BinOp::Mul
+            | BinOp::WrapAdd
+            | BinOp::WrapSub
+            | BinOp::WrapMul
             | BinOp::Div
             | BinOp::Rem
             | BinOp::BitAnd

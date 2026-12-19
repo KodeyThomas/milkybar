@@ -55,6 +55,9 @@ pub enum TokenKind {
     Plus,
     Minus,
     Star,
+    PlusPercent,  // +%
+    MinusPercent, // -%
+    StarPercent,  // *%
     Slash,
     Percent,
     Shl,    // <<

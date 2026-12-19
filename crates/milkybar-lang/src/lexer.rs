@@ -112,9 +112,12 @@ impl<'src> Lexer<'src> {
             b',' => self.single(TokenKind::Comma, start),
             b':' => self.single(TokenKind::Colon, start),
             b';' => self.single(TokenKind::Semicolon, start),
+            b'+' if self.peek_next() == Some(b'%') => self.double(TokenKind::PlusPercent, start),
             b'+' => self.single(TokenKind::Plus, start),
             b'-' if self.peek_next() == Some(b'>') => self.double(TokenKind::Arrow, start),
+            b'-' if self.peek_next() == Some(b'%') => self.double(TokenKind::MinusPercent, start),
             b'-' => self.single(TokenKind::Minus, start),
+            b'*' if self.peek_next() == Some(b'%') => self.double(TokenKind::StarPercent, start),
             b'*' => self.single(TokenKind::Star, start),
             b'/' => self.single(TokenKind::Slash, start),
             b'%' => self.single(TokenKind::Percent, start),
@@ -422,6 +425,26 @@ mod tests {
     fn comments() {
         let k = kinds("// line\n/* block */ let x = 1; // tail");
         assert!(k.contains(&TokenKind::Let));
+    }
+
+    #[test]
+    fn wrapping_operators() {
+        use TokenKind as T;
+        let k = kinds("a+%b -% c*%d + %e");
+        let ops: Vec<_> = k
+            .into_iter()
+            .filter(|t| !matches!(t, T::Ident(_) | T::Eof))
+            .collect();
+        assert_eq!(
+            ops,
+            [
+                T::PlusPercent,
+                T::MinusPercent,
+                T::StarPercent,
+                T::Plus,
+                T::Percent
+            ]
+        );
     }
 
     #[test]

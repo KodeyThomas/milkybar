@@ -64,8 +64,19 @@ fn u128_word(value: u128) -> VmU256 {
 }
 
 fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value], vm_args: &[VmU256]) {
+    check_at(lowered, program, entry, args, vm_args, &profile());
+}
+
+fn check_at(
+    lowered: &Lowered,
+    program: &Program,
+    entry: &str,
+    args: &[Value],
+    vm_args: &[VmU256],
+    profile: &Profile,
+) {
     let interpreted = call_function(program, entry, args.to_vec(), &InterpOptions::default());
-    let executed = match lowered.artifact.execute(lowered.entry, vm_args, &profile()) {
+    let executed = match lowered.artifact.execute(lowered.entry, vm_args, profile) {
         Ok(outcome) => outcome,
         Err(error) => panic!("host error for {entry}: {error}"),
     };
@@ -218,6 +229,56 @@ fn divmix(a: u32, b: u32) -> u64 {
             let args = [narrow_arg(a, 32), narrow_arg(b, 32)];
             let vm_args = [word(a), word(b)];
             check(&lowered, &program, "divmix", &args, &vm_args);
+        }
+    }
+}
+
+/// `+% -% *%` lower to exactly the bytecode of `+ - *` (WS16 M1) and agree
+/// with the interpreter at both ISAs.
+#[test]
+fn wrapping_operators_differential_at_both_isas() {
+    let source = r#"
+fn w8(a: u8, b: u8) -> u8 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
+fn w64(a: u64, b: u64) -> u64 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
+fn w128(a: u128, b: u128) -> u128 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
+fn w256(a: u256, b: u256) -> u256 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
+"#;
+    let plain = source
+        .replace("+%", "+")
+        .replace("-%", "-")
+        .replace("*%", "*");
+    let program = compile_ok(source);
+    let plain = compile_ok(&plain);
+    let limbs = [0, 1, 2, 0xFF, 0x100, u64::MAX];
+    for isa in [1, 2] {
+        let profile = Profile {
+            gas_schedule_id: isa,
+            ..profile()
+        };
+        for (entry, bits) in [("w8", 8), ("w64", 64), ("w128", 128), ("w256", 256)] {
+            let lower = |program| match lower_program(program, entry, &profile) {
+                Ok(lowered) => lowered,
+                Err(errors) => panic!("lowering failed: {errors:?}"),
+            };
+            let lowered = lower(&program);
+            assert_eq!(lowered.bytes, lower(&plain).bytes, "{entry} at isa {isa}");
+            for a in limbs {
+                for b in limbs {
+                    let word = |x: u64| [x, x >> 3, x, x >> 7];
+                    let [a, b] = [word(a), word(b)].map(|w| {
+                        let v = LangU256 { limbs: w }.truncate(bits);
+                        (Value::Int(v), VmU256(v.limbs))
+                    });
+                    check_at(
+                        &lowered,
+                        &program,
+                        entry,
+                        &[a.0, b.0],
+                        &[a.1, b.1],
+                        &profile,
+                    );
+                }
+            }
         }
     }
 }
