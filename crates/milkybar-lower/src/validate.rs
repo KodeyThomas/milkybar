@@ -89,6 +89,12 @@ pub(crate) fn reachable_functions(
     shape: &EntryShape,
     prims: Precompiles,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
+    if milkybar_lang::module::check_entry(entry).is_err() {
+        return Err(vec![LowerError {
+            span: Span::new(0, 0),
+            kind: LowerErrorKind::ImportedEntry(entry.to_string()),
+        }]);
+    }
     let mut by_name: HashMap<&str, usize> = HashMap::with_capacity(program.funcs.len());
     for (index, func) in program.funcs.iter().enumerate() {
         by_name.insert(func.name.as_str(), index);

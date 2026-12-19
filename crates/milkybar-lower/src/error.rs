@@ -15,6 +15,8 @@ pub struct LowerError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LowerErrorKind {
     UnknownEntry(String),
+    /// An entry that names a function of an imported module (L0449).
+    ImportedEntry(String),
     /// An entry reachable from another entry of the same artifact.
     EntryCalled(String),
     /// The same entry listed twice for one artifact.
@@ -53,6 +55,12 @@ impl fmt::Display for LowerErrorKind {
         match self {
             LowerErrorKind::UnknownEntry(name) => {
                 write!(f, "entry function `{name}` not found")
+            }
+            LowerErrorKind::ImportedEntry(name) => {
+                write!(
+                    f,
+                    "entry `{name}` is a function of an imported module (L0449); wrap it in a root function"
+                )
             }
             LowerErrorKind::EntryCalled(name) => {
                 write!(
