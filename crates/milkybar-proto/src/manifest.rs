@@ -187,6 +187,7 @@ pub fn to_json(
             });
         vec![
             ("function_index", m.function_index.into()),
+            ("source_function", m.source_function.into()),
             ("nargs", usize::from(m.nargs).into()),
             ("args", J::Arr(args.collect())),
             ("result", J::Str(m.result.wire_type().to_string())),

@@ -70,9 +70,9 @@ fn entries_share_one_artifact_and_run_as_when_lowered_alone() {
                 Outcome::Success { output, .. } => {
                     Ok(manifest.decode_result(&output).expect("decode"))
                 }
-                Outcome::Revert { output, .. } => {
-                    Err(manifest.rejection_tag_from_output(&output).map(|t| t.span))
-                }
+                Outcome::Revert { output, origin, .. } => Err(manifest
+                    .rejection_tag_from_output(origin, &output)
+                    .map(|t| t.span)),
                 other => panic!("{name}: {other:?}"),
             }
         };

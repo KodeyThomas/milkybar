@@ -378,8 +378,7 @@ fn container_v2(funcs: &[(Vec<u8>, &[u32])]) -> Vec<u8> {
     v[20..24].copy_from_slice(&(count as u32).to_be_bytes());
     let mut entry_pc = 0;
     for (c, list) in funcs {
-        let max_stack = u32::from(c[0] == CALL);
-        let mut entry = func_entry((entry_pc, 0, 0, max_stack));
+        let mut entry = func_entry((entry_pc, 0, 0, 0));
         entry[12..14].copy_from_slice(&(list.len() as u16).to_be_bytes());
         v.extend(entry);
         entry_pc += c.len() as u32;
@@ -393,12 +392,10 @@ fn container_v2(funcs: &[(Vec<u8>, &[u32])]) -> Vec<u8> {
     v
 }
 
-/// `CALL k; POP` for each import slot `k` in turn, then `STOP`.
+/// `CALL k` for each import slot `k` in turn, then `STOP`. A `vm-isa-2`
+/// `CALL` of a function with no results pushes nothing.
 fn calls(slots: &[u32]) -> Vec<u8> {
-    let mut v: Vec<u8> = slots
-        .iter()
-        .flat_map(|&k| cat(&[&imm(CALL, k), &[POP]]))
-        .collect();
+    let mut v: Vec<u8> = slots.iter().flat_map(|&k| imm(CALL, k)).collect();
     v.push(STOP);
     v
 }
@@ -442,7 +439,7 @@ fn isa2_import_tables() {
         ),
         (
             container_v2(&[(calls(&[0, 1]), &[1]), leaf.clone()]),
-            RejectReason::CallIndexOutOfRange { pc: 6, index: 1 },
+            RejectReason::CallIndexOutOfRange { pc: 5, index: 1 },
         ),
         // 0 and 1 call each other.
         (
@@ -496,12 +493,12 @@ fn isa2_self_import_is_accepted() {
     // Function 1 imports itself; the call is never taken, so it verifies and runs.
     let skipped = cat(&[
         &[PUSH1, 1],
-        &imm(JUMPI, 13),
+        &imm(JUMPI, 12),
         &imm(CALL, 0),
-        &[POP, JUMPDEST, STOP],
+        &[JUMPDEST, STOP],
     ]);
     let mut bytes = container_v2(&[(calls(&[0]), &[1]), (skipped, &[1])]);
-    // Function 1's `declared_max_stack` is 1: the condition, then the call's status word.
+    // Function 1's `declared_max_stack` is 1: the condition.
     bytes[24 + 16 + 8..24 + 16 + 12].copy_from_slice(&1u32.to_be_bytes());
     let art = verify(&bytes, &profile_v2(), Some(0)).unwrap();
     assert_eq!(art.imports(1), &[1]);

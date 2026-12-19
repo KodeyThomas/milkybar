@@ -70,11 +70,13 @@
 //! formula. Out-of-range words passed straight to `Artifact::execute` are
 //! outside this typed ABI.
 //!
-//! `assert` lowers to the only normal-rejection path, `REVERT` with a unique
-//! 32-byte rejection tag assigned per source site. [`Lowered::rejection_tags`]
-//! maps each tag back to its function and span. A `REVERT` from a callee is
-//! re-raised by the caller with its returndata byte-for-byte intact; sticky
-//! traps are never converted.
+//! `assert` lowers to the only normal-rejection path, `REVERT` with a 32-byte
+//! rejection tag. [`Lowered::rejection_tags`] maps each tag back to its
+//! function and span. In `vm-isa-1` a tag is unique in the artifact, and a
+//! `REVERT` from a callee is re-raised by the caller with its returndata
+//! byte-for-byte intact. In `vm-isa-2` a tag is the assert's ordinal in its
+//! function, and any `REVERT` ends the execution with its origin, which names
+//! the function. Sticky traps are never converted.
 //!
 //! # Costs and props
 //!
@@ -109,7 +111,7 @@ use milkybar_vm::precompile::{
     EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, KECCAK_F1600,
     SHA256_BLOCK, SHA512_BLOCK, SW_256, TE_256,
 };
-use milkybar_vm::{Isa, Profile, U256, VerifiedArtifact};
+use milkybar_vm::{Isa, Profile, RevertOrigin, U256, VerifiedArtifact};
 
 pub use abi::{
     ArgLayout, ArgSpec, DecodeError, EncodeError, EntryShape, Manifest, ResultLayout, ResultSpec,
@@ -221,12 +223,25 @@ pub struct LoweredFunction {
     pub is_wrapper: bool,
 }
 
-/// A compiler-assigned `assert` rejection tag.
+/// A compiler-assigned `assert` rejection tag: the `REVERT` word.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RejectTag {
     pub tag: u64,
     pub function: String,
+    /// `None` when `tag` is unique in the artifact (`vm-isa-1`); in `vm-isa-2`, the VM index
+    /// of the function whose `assert` ordinal `tag` is, which must be the revert's origin.
+    pub scope: Option<usize>,
     pub span: Span,
+}
+
+impl RejectTag {
+    /// Whether a `REVERT` of the word `tag` at `origin` is this `assert`.
+    pub fn matches(&self, origin: RevertOrigin, tag: u64) -> bool {
+        self.tag == tag
+            && self
+                .scope
+                .is_none_or(|f| u32::try_from(f) == Ok(origin.function))
+    }
 }
 
 /// A source-map entry: the bytecode `pc` at which the source construct at
@@ -310,10 +325,10 @@ impl Lowered {
         self.functions.iter().find(|f| f.name == name)
     }
 
-    /// Resolve a 32-byte `REVERT` word to its `assert` site.
-    pub fn rejection_tag(&self, word: U256) -> Option<&RejectTag> {
+    /// Resolve a 32-byte `REVERT` word at `origin` to its `assert` site.
+    pub fn rejection_tag(&self, origin: RevertOrigin, word: U256) -> Option<&RejectTag> {
         let tag = word.as_u64()?;
-        self.rejection_tags.iter().find(|t| t.tag == tag)
+        self.rejection_tags.iter().find(|t| t.matches(origin, tag))
     }
 
     /// Resolve a trap `pc` to the source span recorded at that pc, or to the
