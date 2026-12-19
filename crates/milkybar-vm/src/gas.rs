@@ -32,7 +32,9 @@ pub const G_MULMOD_V2: u64 = 52;
 // `scripts/calibrate-precompiles.sh`): each is `ceil(1.5 k t)` for the
 // worst-case time `t` measured on an idle reference machine and the
 // `vm-isa-1` bytecode throughput `k` = 0.409 gas/ns measured with it,
-// rounded up to a multiple of 8 below 1,000 and of 100 above. A group op
+// rounded up to a multiple of 8 below 1,000 and of 100 above. `SHA512_BLOCK`
+// and `KECCAK_F1600` are raised further, to cover the x86 CI runners, where
+// bytecode is relatively faster than these ops. A group op
 // adds the descriptor validation `V` of its shape; `EC_MSM*` adds a
 // per-term price for each term after the first, and `F_SQRT`
 // `G_F_SQRT_STEP * s^2` for the public 2-adicity `s` of `m - 1`. Schedule 2
@@ -72,8 +74,8 @@ pub const G_EC_MSM_VT_SW: u64 = 15_500;
 pub const G_EC_MSM_VT_TE: u64 = 5_400;
 /// The hash compressions, per block or permutation.
 pub const G_SHA256_BLOCK: u64 = 96;
-pub const G_SHA512_BLOCK: u64 = 184;
-pub const G_KECCAK_F1600: u64 = 88;
+pub const G_SHA512_BLOCK: u64 = 216;
+pub const G_KECCAK_F1600: u64 = 112;
 /// `V`: the Weierstrass discriminant check, and the Edwards checks with two
 /// Euler-criterion exponentiations.
 pub const G_EC_V_SW: u64 = 100;

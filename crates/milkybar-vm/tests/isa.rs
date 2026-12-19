@@ -175,8 +175,8 @@ fn schedule_2_precompile_prices_are_frozen() {
         (EC_MSM_VT, SW_256, 52_100),
         (EC_MSM_VT, TE_256, 31_300),
         (SHA256_BLOCK, 0, 96),
-        (SHA512_BLOCK, 0, 184),
-        (KECCAK_F1600, 0, 88),
+        (SHA512_BLOCK, 0, 216),
+        (KECCAK_F1600, 0, 112),
     ];
     for (op, mode, gas) in fixed {
         assert_eq!(info(op, mode).unwrap().gas, gas, "op {op:#04x} mode {mode}");

@@ -376,7 +376,7 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | `EC_SMUL_VT` (Edwards / Weierstrass) | 31,300 / 52,100 | `c^3` |
 | `EC_MSM` | `EC_SMUL + 7,200 (n - 1)` (Edwards), `+ 20,700 (n - 1)` (Weierstrass) | `c^3` |
 | `EC_MSM_VT` | `EC_SMUL_VT + 5,400 (n - 1)` / `+ 15,500 (n - 1)` | `c^3` |
-| `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 96 / 184 / 88 | none |
+| `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 96 / 216 / 112 | none |
 
 These are the M8 calibrated values; schedule 2 is frozen at them. The
 paragraphs below record how the earlier milestones arrived at their
@@ -619,8 +619,8 @@ run 2: load 0.96 after 0 s, k = 0.4073 gas/ns (emul 0.407, ed25519 fe_inv 0.384,
 | `EC_MSM` | SW | 256 | secp256k1 | 8638361 | 5298339 | 5336300 |
 | `EC_MSM_VT` | SW | 256 | secp256k1 | 6517847 | 3997722 | 4004600 |
 | `SHA256_BLOCK` |  | 1 |  | 146 | 90 | 96 |
-| `SHA512_BLOCK` |  | 1 |  | 288 | 177 | 184 |
-| `KECCAK_F1600` |  | 1 |  | 138 | 85 | 88 |
+| `SHA512_BLOCK` |  | 1 |  | 288 | 177 | 216 |
+| `KECCAK_F1600` |  | 1 |  | 138 | 85 | 112 |
 
 </details>
 
@@ -644,6 +644,21 @@ k = 0.4089, which makes the check conservative:
 Every price is at least twice its bound, so no constant changes. The other
 cases in that loaded run took 1.1 to 2.4 times their idle times above. They are
 not used, since a loaded run alone does not move a frozen price.
+
+**Hash ops on x86.** The advisory CI job ran the harness on the GitHub x86
+runners. On the faster class (k = 0.25 gas/ns), the bytecode is relatively
+faster than the hash compressions, and two prices fell below
+`ceil(1.5 k t)` twice:
+
+| run | machine | k | `SHA256_BLOCK` need / price | `SHA512_BLOCK` need / price | `KECCAK_F1600` need / price |
+|---|---|---:|---:|---:|---:|
+| 50470527185, job 155730340584 | Intel Xeon 6973P-C | 0.2526 | 87 / 96 | 205 / 184 | 101 / 88 |
+| job 155738445984 | AMD EPYC 9V45 | 0.2567 | 78 / 96 | 190 / 184 | 100 / 88 |
+
+The slower runner class (k = 0.14) passed both times. So `SHA512_BLOCK`
+rises to 216 and `KECCAK_F1600` to 112. Each is the next multiple of 8 at or
+above 1.05 times the worst need (205 and 101), and both are above the
+Apple M5 need. `SHA256_BLOCK` stays at 96, 10% above its worst need (87).
 
 `mb-vm-gas-v2` is frozen at these values; changing one needs schedule 3.
 `tests/isa.rs` pins every price. Schedule 2 also reprices `MULMOD` for
