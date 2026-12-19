@@ -211,6 +211,8 @@ pub struct ThreatDecl {
     pub passive: bool,
     pub corrupt: Vec<Ident>,
     pub leaks: Vec<LeakDecl>,
+    /// `interleave;`: sessions may run concurrently (attack README §4).
+    pub interleave: bool,
     pub span: Span,
 }
 

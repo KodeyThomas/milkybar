@@ -14,7 +14,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::goals::max_matching;
-use super::{AttackClaim, AttackTrace, GoalResult, Verdict, WireAction};
+use super::{AttackClaim, AttackTrace, GoalResult, Verdict, WireAction, WireEvent};
 use crate::ast::{GoalKind, Protocol};
 use crate::runtime::{Replay, replay};
 
@@ -92,15 +92,18 @@ impl Declared {
                 !present(&w.from, w.session) || tainted.contains(&(w.from.as_str(), w.session));
             let delivered = match &w.action {
                 WireAction::Honest | WireAction::Offset => src,
-                WireAction::Replay { from_session } => trace
-                    .wires
-                    .iter()
-                    .zip(&bad)
-                    .find(|(v, _)| {
+                WireAction::Replay { from_session } => {
+                    let source = |v: &&WireEvent| {
                         (v.session, &v.step, &v.from, &v.to, &v.var)
                             == (*from_session, &w.step, &w.from, &w.to, &w.var)
-                    })
-                    .map_or(src, |(_, b)| *b),
+                    };
+                    match trace.wires.iter().zip(&bad).find(|(v, _)| source(v)) {
+                        Some((_, b)) => *b,
+                        // An interleaved copy of a wire not yet walked, whose
+                        // taint is unknown here: count it tainted.
+                        None => src || trace.wires.iter().any(|v| source(&v)),
+                    }
+                }
                 WireAction::Chosen | WireAction::Identity => false,
                 WireAction::Derived { .. } => seen,
             };
