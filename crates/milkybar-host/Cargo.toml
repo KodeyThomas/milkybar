@@ -13,3 +13,6 @@ milkybar-lower = { path = "../milkybar-lower" }
 milkybar-proto = { path = "../milkybar-proto" }
 milkybar-vm = { path = "../milkybar-vm" }
 rand_core = "0.6.4"
+
+[lints]
+workspace = true

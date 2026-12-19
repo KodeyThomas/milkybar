@@ -7,3 +7,6 @@ license.workspace = true
 description = "VM-independent front end of the Milkybar implementation tier: lexer, parser, type checker, typed IR, pretty-printer, and reference interpreter."
 
 [dependencies]
+
+[lints]
+workspace = true
