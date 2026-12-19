@@ -1227,9 +1227,9 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: design only. Nothing below is implemented. The owner approved all 16
-decisions in §10 on 2026-12-19, with decision 14 changed: the restriction of
-precompile recognition to `std/` lands now, before M3.
+Status: M1 (the manifest) is implemented; nothing else below is. The owner
+approved all 16 decisions in §10 on 2026-12-19, with decision 14 changed: the
+restriction of precompile recognition to `std/` lands now, before M3.
 
 ### 1. Today, measured
 
