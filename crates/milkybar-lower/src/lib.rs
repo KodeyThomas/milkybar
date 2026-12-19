@@ -420,6 +420,7 @@ pub fn entry_manifest(
         name: symbol.to_string(),
         params: params.to_vec(),
         ret: ret.clone(),
+        labels: ir::Labels::default(),
         body: ir::Block {
             stmts: Vec::new(),
             span,

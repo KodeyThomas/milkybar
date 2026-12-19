@@ -60,6 +60,34 @@ impl fmt::Display for Bits {
     }
 }
 
+/// A `secret` or `public` type qualifier (WS14). Declarations keep it as an
+/// `Option<Label>`, where `None` means unannotated. The interpreter and the
+/// lowering ignore it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Label {
+    Public,
+    Secret,
+}
+
+impl Label {
+    pub fn from_name(s: &str) -> Option<Label> {
+        match s {
+            "public" => Some(Label::Public),
+            "secret" => Some(Label::Secret),
+            _ => None,
+        }
+    }
+}
+
+impl fmt::Display for Label {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Label::Public => "public",
+            Label::Secret => "secret",
+        })
+    }
+}
+
 /// A resolved type. Structs are referred to by index into `Program::structs`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Type {
@@ -126,6 +154,8 @@ impl fmt::Display for Type {
 pub struct StructDef {
     pub name: String,
     pub fields: Vec<(String, Type)>,
+    /// The qualifier of each field, parallel to `fields`.
+    pub labels: Vec<Option<Label>>,
 }
 
 impl StructDef {

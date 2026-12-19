@@ -546,9 +546,14 @@ impl<'p> Machine<'p> {
         }
     }
 
-    fn eval_expr(&mut self, e: &ir::Expr) -> Result<Value, Control> {
+    fn eval_expr(&mut self, mut e: &ir::Expr) -> Result<Value, Control> {
+        // `declassify` is the identity and, like its zero bytecode, costs no fuel.
+        while let ir::Expr::Declassify { value, .. } = e {
+            e = value;
+        }
         self.charge(FUEL_NODE)?;
         match e {
+            ir::Expr::Declassify { value, .. } => self.eval_expr(value),
             ir::Expr::Int { value, ty, .. } => {
                 Ok(Value::Int(value.truncate(ty.int_bits().unwrap_or(256))))
             }
