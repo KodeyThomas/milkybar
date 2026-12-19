@@ -7,7 +7,7 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
 use milkybar_lower::{LoweredSet, PRIMS, lower_entries};
-use milkybar_vm::precompile::{self, F_POW, F_SQR, F_SQRT};
+use milkybar_vm::precompile::{self, F_POW, F_SQR, F_SQRT, FIELD_256, SW_256};
 use milkybar_vm::{Outcome, Profile, U256 as Word};
 
 /// Each prim behind an entry that returns `v` when `ok`, and otherwise rejects at the second
@@ -18,7 +18,7 @@ fn source() -> String {
     source.push_str(
         "fn pf_out(r: PrimRes) -> u256 { assert(r.ok || r.v == 0u256); assert(r.ok); return r.v; }\n",
     );
-    for (name, op) in PRIMS {
+    for (name, op) in field_prims() {
         let n = precompile::inputs(op, 0).expect("assigned");
         let params = ["m", "a", "b"][..n].join(": u256, ");
         let args = ["m", "a", "b"][..n].join(", ");
@@ -27,6 +27,13 @@ fn source() -> String {
         ));
     }
     source
+}
+
+fn field_prims() -> impl Iterator<Item = (&'static str, u8)> {
+    PRIMS
+        .into_iter()
+        .filter(|&(.., mode)| mode == FIELD_256)
+        .map(|(name, op, _)| (name, op))
 }
 
 fn profile(isa: u32) -> Profile {
@@ -44,7 +51,11 @@ struct Run {
 
 impl Run {
     fn new(program: &milkybar_lang::ir::Program, isa: u32) -> Run {
-        let names: Vec<String> = PRIMS.iter().map(|(name, _)| format!("e_{name}")).collect();
+        let names: Vec<String> = field_prims().map(|(name, _)| format!("e_{name}")).collect();
+        Run::entries(program, isa, &names)
+    }
+
+    fn entries(program: &milkybar_lang::ir::Program, isa: u32, names: &[String]) -> Run {
         let entries: Vec<_> = names
             .iter()
             .map(|n| (n.as_str(), Default::default()))
@@ -55,9 +66,8 @@ impl Run {
             .rejection_tags
             .iter()
             .filter(|t| t.function == "pf_out")
-            .max_by_key(|t| t.span.start)
-            .expect("pf_out asserts");
-        let status0 = Word::from_u64(tag.tag).to_be_bytes().to_vec();
+            .max_by_key(|t| t.span.start);
+        let status0 = tag.map_or(Vec::new(), |t| Word::from_u64(t.tag).to_be_bytes().to_vec());
         Run {
             set,
             profile,
@@ -172,7 +182,7 @@ fn prims_agree_with_the_precompiles_four_ways() {
             elements.push(Word(m).wrapping_sub(Word::from_u64(1)).0);
         }
         let z = non_residue(m).unwrap_or(small(2));
-        for (k, &(name, op)) in PRIMS.iter().enumerate() {
+        for (k, (name, op)) in field_prims().enumerate() {
             let arity = precompile::inputs(op, 0).expect("assigned");
             let cases: Vec<Vec<[u64; 4]>> = match op {
                 F_SQRT => {
@@ -228,14 +238,41 @@ fn prims_agree_with_the_precompiles_four_ways() {
 
 #[test]
 fn a_prim_with_another_signature_is_rejected_on_isa_2_only() {
-    let source = "struct FRes { ok: bool, v: u256 }
-        fn prim_fadd(m: u256, a: u256) -> FRes { return FRes { ok: true, v: a }; }
-        fn entry(a: u256) -> u256 { return prim_fadd(7u256, a).v; }";
-    let program = milkybar_lang::compile(source).expect("compiles");
-    let entries = [("entry", Default::default())];
-    assert!(lower_entries(&program, &entries, &profile(1)).is_ok());
-    let errors = lower_entries(&program, &entries, &profile(2)).expect_err("rejected");
-    assert!(errors[0].to_string().contains("prim_fadd"), "{}", errors[0]);
+    let curve = "struct C { p: u256, a: u256, b: u256 }
+        struct Sw { x: u256, y: u256, z: u256 }
+        struct Res { ok: bool, p: Sw }";
+    let bad = [
+        (
+            "prim_fadd",
+            "struct FRes { ok: bool, v: u256 }
+            fn prim_fadd(m: u256, a: u256) -> FRes { return FRes { ok: true, v: a }; }
+            fn entry(a: u256) -> u256 { return prim_fadd(7u256, a).v; }",
+        ),
+        // An Edwards op on a three-coordinate point.
+        (
+            "prim_te_neg",
+            "fn prim_te_neg(c: C, p: Sw) -> Res { return Res { ok: true, p: p }; }
+            fn entry(a: u256) -> u256 {
+                return prim_te_neg(C { p: 7u256, a: 1u256, b: 3u256 }, Sw { x: a, y: a, z: a }).p.x;
+            }",
+        ),
+        // `EC_EQ` answers with its status, a `bool`.
+        (
+            "prim_sw_eq",
+            "fn prim_sw_eq(c: C, p: Sw, q: Sw) -> Res { return Res { ok: true, p: p }; }
+            fn entry(a: u256) -> u256 {
+                let p = Sw { x: a, y: a, z: a };
+                return prim_sw_eq(C { p: 7u256, a: 1u256, b: 3u256 }, p, p).p.x;
+            }",
+        ),
+    ];
+    for (name, source) in bad {
+        let program = milkybar_lang::compile(&format!("{curve}\n{source}")).expect("compiles");
+        let entries = [("entry", Default::default())];
+        assert!(lower_entries(&program, &entries, &profile(1)).is_ok());
+        let errors = lower_entries(&program, &entries, &profile(2)).expect_err("rejected");
+        assert!(errors[0].to_string().contains(name), "{}", errors[0]);
+    }
 }
 
 #[test]
@@ -309,4 +346,253 @@ fn an_isa_test_is_resolved_before_lowering() {
     assert!(
         matches!(outcome, Ok(Outcome::Success { output, .. }) if output == Word::from_u64(4).to_be_bytes())
     );
+}
+
+/// Each curve prim behind `e_<name>(i, descriptor and coordinates...)`, which returns output
+/// coordinate `i`, or the status as 0 or 1 for `i` = the number of output coordinates.
+fn curve_source(base: &str) -> (String, Vec<(&'static str, u8, u8)>) {
+    let prims: Vec<_> = PRIMS.into_iter().filter(|p| p.2 != FIELD_256).collect();
+    let mut source = base.to_owned();
+    for &(name, op, mode) in &prims {
+        let layout = precompile::operands(op, mode).expect("assigned");
+        let (point, coords) = if mode == SW_256 {
+            ("PrimSw", &["x", "y", "z"][..])
+        } else {
+            ("PrimTe", &["x", "y", "z", "t"][..])
+        };
+        let points = layout.inputs.len() - 1;
+        let mut params = vec!["i: u64".to_owned(), "p: u256, a: u256, b: u256".to_owned()];
+        let mut args = vec!["PrimCurve { p: p, a: a, b: b }".to_owned()];
+        for k in 0..points {
+            let names: Vec<String> = coords.iter().map(|c| format!("{c}{k}")).collect();
+            params.push(
+                names
+                    .iter()
+                    .map(|n| format!("{n}: u256"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            let fields: Vec<String> = coords
+                .iter()
+                .zip(&names)
+                .map(|(c, n)| format!("{c}: {n}"))
+                .collect();
+            args.push(format!("{point} {{ {} }}", fields.join(", ")));
+        }
+        let call = format!("{name}({})", args.join(", "));
+        let body = if layout.output == 0 {
+            format!("let ok = {call}; if ok {{ return 1u256; }} return 0u256;")
+        } else {
+            let outs: Vec<String> = coords.iter().map(|c| format!("r.p.{c}")).collect();
+            format!(
+                "let r = {call}; let mut s = 0u256; if r.ok {{ s = 1u256; }} \
+                 let v: [u256; {}] = [{}, s]; return v[i];",
+                coords.len() + 1,
+                outs.join(", ")
+            )
+        };
+        source.push_str(&format!(
+            "fn e_{name}({}) -> u256 {{ {body} }}\n",
+            params.join(", ")
+        ));
+    }
+    (source, prims)
+}
+
+impl Run {
+    fn word(&self, k: usize, i: u64, words: &[[u64; 4]]) -> [u64; 4] {
+        let manifest = &self.set.entries[k];
+        let mut args = vec![Value::Int(U256::from_u64(i))];
+        args.extend(words.iter().map(|&limbs| Value::Int(U256 { limbs })));
+        let args = manifest.encode_args(&args).expect("scalar args");
+        match self
+            .set
+            .artifact
+            .execute(manifest.function_index, &args, &self.profile)
+        {
+            Ok(Outcome::Success { output, .. }) => {
+                Word::from_be_bytes(&output.try_into().expect("one word")).0
+            }
+            other => panic!("{}: {other:?}", manifest.symbol),
+        }
+    }
+}
+
+fn mul(a: [u64; 4], b: [u64; 4], m: [u64; 4]) -> [u64; 4] {
+    run_op(precompile::F_MUL, &[a, b, m]).expect("canonical")
+}
+
+/// Affine points of a small curve, by search: `(x, y)` with `y^2 = x^3 + ax + b`, or
+/// `ax^2 + y^2 = 1 + dx^2y^2`.
+fn small_points(sw: bool, p: u64, a: u64, b: u64) -> Vec<(u64, u64)> {
+    let on = |x: u64, y: u64| {
+        if sw {
+            (y * y) % p == (x * x * x + a * x + b) % p
+        } else {
+            (a * x * x + y * y) % p == (1 + b * x * x % p * y % p * y) % p
+        }
+    };
+    (0..p)
+        .flat_map(|x| (0..p).map(move |y| (x, y)))
+        .filter(|&(x, y)| on(x, y))
+        .collect()
+}
+
+/// Weierstrass or not, the descriptor, and affine points on the curve.
+type TestCurve = (bool, [[u64; 4]; 3], Vec<([u64; 4], [u64; 4])>);
+
+#[test]
+fn curve_prims_agree_with_the_precompiles_four_ways() {
+    let base = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../lib/lang/prims.mb"
+    ))
+    .expect("prims.mb readable");
+    let (source, prims) = curve_source(&base);
+    let program = milkybar_lang::compile(&source).expect("curve prims compile");
+    let names: Vec<String> = prims.iter().map(|(name, ..)| format!("e_{name}")).collect();
+    let (v1, v2) = (
+        Run::entries(&program, 1, &names),
+        Run::entries(&program, 2, &names),
+    );
+    let interp = InterpOptions {
+        fuel: u64::MAX / 2,
+        ..InterpOptions::default()
+    };
+    let pk = hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F");
+    let p25519 = hex("7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFED");
+    let ed_d = hex("52036CEE2B6FFE738CC740797779E89800700A4D4141D8AB75EB4DCA135978A3");
+    let minus = |m: [u64; 4], v: u64| Word(m).wrapping_sub(Word::from_u64(v)).0;
+    let g = [
+        hex("79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798"),
+        hex("483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8"),
+    ];
+    let b = [
+        hex("216936D3CD6E53FEC0A4E231FDD6DC5C692CC7609525A7B2C9562D608F25D51A"),
+        hex("6666666666666666666666666666666666666666666666666666666666666658"),
+    ];
+    // Small curves reach the identity, 2-torsion and doubling cases; d = 4 is a square, so
+    // the group ops refuse that descriptor; modulus 15 is composite.
+    let mut curves: Vec<TestCurve> = vec![
+        (true, [pk, small(0), small(7)], vec![(g[0], g[1])]),
+        (false, [p25519, minus(p25519, 1), ed_d], vec![(b[0], b[1])]),
+        (
+            false,
+            [p25519, minus(p25519, 1), small(4)],
+            vec![(b[0], b[1])],
+        ),
+        (true, [pk, minus(pk, 3), small(0)], vec![]),
+    ];
+    // y^2 = x^3 - 3x + 2 = (x - 1)^2 (x + 2) is singular with b != 0; d = 14 passes
+    // Euler's criterion mod 15, so the group ops accept that composite descriptor.
+    let small_curves = [
+        (true, 13, 2, 3),
+        (true, 13, 0, 0),
+        (true, 13, 10, 2),
+        (true, 15, 2, 3),
+        (false, 13, 1, 2),
+        (false, 15, 1, 2),
+        (false, 15, 1, 14),
+    ];
+    for (sw, p, a, d) in small_curves {
+        let pts = small_points(sw, p, a, d)
+            .into_iter()
+            .map(|(x, y)| (small(x), small(y)));
+        curves.push((sw, [small(p), small(a), small(d)], pts.collect()));
+    }
+    let mut rng = Rng(0x5EED_0000_2026_1219);
+    let mut checked = 0;
+    for (sw, desc, affine) in curves {
+        let m = desc[0];
+        let n = if sw { 3 } else { 4 };
+        // Projective forms at random scales (3 for the second), the identity, an off-curve point, a
+        // non-canonical coordinate and an all-zero point.
+        let mut points: Vec<Vec<[u64; 4]>> = affine
+            .iter()
+            .take(6)
+            .enumerate()
+            .map(|(i, &(x, y))| {
+                // Scale 3 is not a unit mod 15.
+                let z = Word(rng.below(minus(m, 1)))
+                    .wrapping_add(Word::from_u64(1))
+                    .0;
+                let z = if i == 1 { small(3) } else { z };
+                // T = xyz keeps XY = ZT without an inverse.
+                let mut p = vec![mul(x, z, m), mul(y, z, m), z];
+                if !sw {
+                    p.push(mul(mul(x, y, m), z, m));
+                }
+                p
+            })
+            .collect();
+        points.push(if sw {
+            vec![small(0), small(1), small(0)]
+        } else {
+            vec![small(0), small(1), small(1), small(0)]
+        });
+        points.push((0..n).map(|_| rng.below(m)).collect());
+        points.push((0..n).map(|i| if i == 1 { m } else { small(1) }).collect());
+        points.push(vec![small(0); n]);
+        let descriptors = [
+            desc,
+            [desc[0], m, desc[2]],
+            [minus(m, 0).map(|l| l & !1), desc[1], desc[2]],
+        ];
+        for (k, &(name, op, mode)) in prims.iter().enumerate() {
+            if (mode == SW_256) != sw {
+                continue;
+            }
+            let layout = precompile::operands(op, mode).expect("assigned");
+            let arity = layout.inputs.len() - 1;
+            let pairs: Vec<Vec<&Vec<[u64; 4]>>> = match arity {
+                1 => points.iter().map(|p| vec![p]).collect(),
+                _ => points
+                    .iter()
+                    .flat_map(|p| points.iter().map(move |q| vec![p, q]))
+                    .collect(),
+            };
+            for (j, operands) in pairs.iter().enumerate() {
+                // Other descriptors on a few cases only: the invalid ones fail early.
+                for d in descriptors.iter().take(if j < 2 { 3 } else { 1 }) {
+                    let coords: Vec<[u64; 4]> =
+                        operands.iter().flat_map(|p| p.iter().copied()).collect();
+                    let mut pop_order: Vec<Word> = coords.iter().map(|&w| Word(w)).collect();
+                    pop_order.extend(d.iter().map(|&w| Word(w)));
+                    let (out, ok) = precompile::run_op(op, mode, &pop_order);
+                    let mut expected: Vec<[u64; 4]> =
+                        out[..layout.output].iter().map(|w| w.0).collect();
+                    expected.push(small(ok.into()));
+                    let mut words = d.to_vec();
+                    words.extend(&coords);
+                    let what = format!("{name} {words:x?}");
+                    let args: Vec<Value> = [small(0)]
+                        .iter()
+                        .chain(&words)
+                        .map(|&limbs| Value::Int(U256 { limbs }))
+                        .collect();
+                    for (i, want) in expected.iter().enumerate() {
+                        let mut args = args.clone();
+                        args[0] = Value::Int(U256::from_u64(i as u64));
+                        let reference = match call_function(&program, &names[k], args, &interp) {
+                            Ok(Value::Int(v)) => v.limbs,
+                            other => panic!("{what}: {other:?}"),
+                        };
+                        assert_eq!(reference, *want, "interpreter, word {i}, {what}");
+                        assert_eq!(
+                            v1.word(k, i as u64, &words),
+                            *want,
+                            "vm-isa-1, word {i}, {what}"
+                        );
+                        assert_eq!(
+                            v2.word(k, i as u64, &words),
+                            *want,
+                            "vm-isa-2, word {i}, {what}"
+                        );
+                    }
+                    checked += 1;
+                }
+            }
+        }
+    }
+    assert!(checked > 1000, "{checked} cases");
 }

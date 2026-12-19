@@ -103,7 +103,10 @@ mod validate;
 use milkybar_lang::ir;
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, StructDef, Type};
-use milkybar_vm::precompile::{F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB};
+use milkybar_vm::precompile::{
+    EC_ADD, EC_DBL, EC_EQ, EC_NEG, EC_ON_CURVE, EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW,
+    F_SQR, F_SQRT, F_SUB, FIELD_256, SW_256, TE_256,
+};
 use milkybar_vm::{Isa, Profile, U256, VerifiedArtifact};
 
 pub use abi::{
@@ -133,27 +136,42 @@ pub const TRAP_ENTRY_BYTES_OVERFLOW: u8 = 0x03;
 /// `hi > len(b)`. Sticky, never converted to a rejection.
 pub const TRAP_SLICE_OUT_OF_BOUNDS: u8 = 0x04;
 
-/// The `lib/lang/prims.mb` functions that lower to `XOP op FIELD_256` on
-/// `vm-isa-2`, and their `op`. Each takes the modulus first, then the operands
-/// in the precompile's order, all `u256`, and returns `{ ok: bool, v: u256 }`.
-/// On `vm-isa-1` they lower as ordinary functions.
-pub const PRIMS: [(&str, u8); 8] = [
-    ("prim_fadd", F_ADD),
-    ("prim_fsub", F_SUB),
-    ("prim_fneg", F_NEG),
-    ("prim_fmul", F_MUL),
-    ("prim_fsqr", F_SQR),
-    ("prim_finv", F_INV),
-    ("prim_fpow", F_POW),
-    ("prim_fsqrt", F_SQRT),
+/// The `lib/lang/prims.mb` functions that lower to one `XOP op mode` on
+/// `vm-isa-2`, with their `op` and `mode`. Each takes the descriptor first
+/// (the modulus, or a curve's `{ p, a, b }`), then the operands in the
+/// precompile's order: `u256` elements, or points as structs of `u256`
+/// coordinates. A field op returns `{ ok: bool, v: u256 }`, a curve op with an
+/// output `{ ok: bool, p: <point> }`, and `EC_EQ` and `EC_ON_CURVE` their
+/// status as a `bool`. On `vm-isa-1` they lower as ordinary functions.
+pub const PRIMS: [(&str, u8, u8); 20] = [
+    ("prim_fadd", F_ADD, FIELD_256),
+    ("prim_fsub", F_SUB, FIELD_256),
+    ("prim_fneg", F_NEG, FIELD_256),
+    ("prim_fmul", F_MUL, FIELD_256),
+    ("prim_fsqr", F_SQR, FIELD_256),
+    ("prim_finv", F_INV, FIELD_256),
+    ("prim_fpow", F_POW, FIELD_256),
+    ("prim_fsqrt", F_SQRT, FIELD_256),
+    ("prim_sw_add", EC_ADD, SW_256),
+    ("prim_sw_dbl", EC_DBL, SW_256),
+    ("prim_sw_neg", EC_NEG, SW_256),
+    ("prim_sw_eq", EC_EQ, SW_256),
+    ("prim_sw_on_curve", EC_ON_CURVE, SW_256),
+    ("prim_sw_to_affine", EC_TO_AFFINE, SW_256),
+    ("prim_te_add", EC_ADD, TE_256),
+    ("prim_te_dbl", EC_DBL, TE_256),
+    ("prim_te_neg", EC_NEG, TE_256),
+    ("prim_te_eq", EC_EQ, TE_256),
+    ("prim_te_on_curve", EC_ON_CURVE, TE_256),
+    ("prim_te_to_affine", EC_TO_AFFINE, TE_256),
 ];
 
-/// The precompile `op` a call to `name` lowers to on `vm-isa-2`.
-pub fn prim_op(name: &str) -> Option<u8> {
+/// The precompile `(op, mode)` a call to `name` lowers to on `vm-isa-2`.
+pub fn prim_op(name: &str) -> Option<(u8, u8)> {
     PRIMS
         .iter()
-        .find(|(prim, _)| *prim == name)
-        .map(|&(_, op)| op)
+        .find(|(prim, ..)| *prim == name)
+        .map(|&(_, op, mode)| (op, mode))
 }
 
 /// The ISA lowering targets for `profile`: `vm-isa-2` on gas schedule 2,

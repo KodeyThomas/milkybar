@@ -30,6 +30,8 @@ const BX: u256 = 0x216936D3CD6E53FEC0A4E231FDD6DC5C692CC7609525A7B2C9562D608F25D
 const BY: u256 = 0x6666666666666666666666666666666666666666666666666666666666666658u256;
 const BT: u256 = 0x67875F0FD78B766566EA4E8E64ABE37D20F09F80775152F56DDE8AB3A5B7DDA3u256;
 const B: EPoint = EPoint { x: BX, y: BY, z: 1u256, t: BT };
+// The curve as a precompile descriptor `[p, a, d]` with a = -1.
+const ED_DESC: PrimCurve = PrimCurve { p: P, a: P - 1u256, b: D };
 // Montgomery constants: n0 = -m^-1 mod 2^64, r2 = 2^512 mod m.
 const P_N0: u64 = 0x86BCA1AF286BCA1Bu64;
 const P_R2: u256 = 0x00000000000000000000000000000000000000000000000000000000000005A4u256;
@@ -416,8 +418,14 @@ fn identity() -> EPoint {
     return EPoint { x: 0u256, y: 1u256, z: 1u256, t: 0u256 };
 }
 
-// RFC 8032 section 5.1.4 extended-coordinate addition (a = -1, complete).
+// RFC 8032 section 5.1.4 extended-coordinate addition (a = -1, complete). On `vm-isa-2` it
+// is `EC_ADD` (add-2008-hwcd): the same point, in other projective coordinates.
 fn eadd(a: EPoint, b: EPoint) -> EPoint {
+    if target_isa() == 2u16 {
+        let pa = PrimTe { x: a.x, y: a.y, z: a.z, t: a.t };
+        let r = prim_te_add(ED_DESC, pa, PrimTe { x: b.x, y: b.y, z: b.z, t: b.t }).p;
+        return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
+    }
     let aa = fe_mul(fe_sub(a.y, a.x), fe_sub(b.y, b.x));
     let bb = fe_mul(fe_add(a.y, a.x), fe_add(b.y, b.x));
     let cc = fe_mul(fe_mul(a.t, D2), b.t);
@@ -430,8 +438,12 @@ fn eadd(a: EPoint, b: EPoint) -> EPoint {
     return EPoint { x: fe_mul(e, f), y: fe_mul(g, h), z: fe_mul(f, g), t: fe_mul(e, h) };
 }
 
-// RFC 8032 section 5.1.4 doubling.
+// RFC 8032 section 5.1.4 doubling; `EC_DBL` on `vm-isa-2`.
 fn edbl(a: EPoint) -> EPoint {
+    if target_isa() == 2u16 {
+        let r = prim_te_dbl(ED_DESC, PrimTe { x: a.x, y: a.y, z: a.z, t: a.t }).p;
+        return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
+    }
     let aa = fe_mul(a.x, a.x);
     let bb = fe_mul(a.y, a.y);
     let zz = fe_mul(a.z, a.z);
@@ -445,6 +457,10 @@ fn edbl(a: EPoint) -> EPoint {
 }
 
 fn eneg(a: EPoint) -> EPoint {
+    if target_isa() == 2u16 {
+        let r = prim_te_neg(ED_DESC, PrimTe { x: a.x, y: a.y, z: a.z, t: a.t }).p;
+        return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
+    }
     return EPoint { x: fe_sub(0u256, a.x), y: a.y, z: a.z, t: fe_sub(0u256, a.t) };
 }
 
@@ -2049,6 +2065,15 @@ test "moduli: P_Z and L_Z are non-residues; controls fail" {
     assert(!is_non_residue(4u256, P));
     // 561 = 3 * 11 * 17, a Carmichael number.
     assert(!is_probable_prime(561u256));
+}
+
+// The descriptor's modulus is prime, its constants pass the group ops' validation
+// (a = -1 a square, d a non-square) and B is on the curve.
+test "descriptor: ED_DESC is a valid curve through B" {
+    assert(is_probable_prime(ED_DESC.p));
+    let b = PrimTe { x: BX, y: BY, z: 1u256, t: BT };
+    assert(prim_te_on_curve(ED_DESC, b));
+    assert(!prim_te_on_curve(PrimCurve { p: P, a: P - 1u256, b: 4u256 }, b));
 }
 
 test "constants: d, 2d, sqrt(-1), base point" {

@@ -295,17 +295,24 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   it always returns, the statements after it go too. The other branch's
   calls never reach the artifact, so the `vm-isa-2` guards in `ed25519.mb`
   and `secp256k1.mb` leave their `--isa 1` bytecode exactly as it was.
-- On `vm-isa-2` a call to one of the `PRIMS` (`lib/lang/prims.mb`,
-  `prim_fadd` to `prim_fsqrt`) stores each operand to its own slot in source
-  order, runs `XOP op 0` on the slots, and builds the `{ ok, v }` result from
-  the status and the destination word; the body is not emitted. A function of
-  that name with another signature is a lowering error on `vm-isa-2`. On
+- On `vm-isa-2` a call to one of the `PRIMS` (`lib/lang/prims.mb`: the
+  field ops `prim_fadd` to `prim_fsqrt` and the curve ops `prim_sw_*` and
+  `prim_te_*`) copies each operand to its own slots in source order (a
+  `u256`, or a point or descriptor struct of `u256` fields, with one
+  `MCOPY`), runs `XOP op mode` on their addresses, and writes the output just
+  after the result struct's `ok` word, which takes the status; `EC_EQ` and
+  `EC_ON_CURVE` have no output and return the status as their `bool`. The
+  body is not emitted. A function of that name whose operand slots or result
+  do not match the precompile's layout is a lowering error on `vm-isa-2`. On
   `vm-isa-1` the call lowers like any other, so `--isa 1` output is the same
   as before these existed.
 
 `scripts/check-lower-libs.sh --isa 2` runs the library check on `vm-isa-2`,
 in CI too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`,
-`vm-isa-2`, `precompile::run`) on prime, composite and invalid moduli.
+`vm-isa-2`, `precompile::run`): the field ops on prime, composite and invalid
+moduli, the curve ops on secp256k1, edwards25519 and small curves (singular,
+composite, a square `d`) with points at random projective scales, the
+identity, off-curve and non-canonical points.
 `tests/constant_time.rs` checks the scalar multiplications on both ISAs.
 
 ## Costs

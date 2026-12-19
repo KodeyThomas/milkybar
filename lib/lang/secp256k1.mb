@@ -41,6 +41,8 @@ const GX: u256 = 0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81
 const GY: u256 = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8u256;
 const G: Point = Point { x: GX, y: GY, inf: false };
 const INF: Point = Point { x: 0u256, y: 0u256, inf: true };
+// The curve as a precompile descriptor `[p, a, b]`.
+const SECP_DESC: PrimCurve = PrimCurve { p: P, a: 0u256, b: 7u256 };
 // Montgomery constants: n0 = -m^-1 mod 2^64, r2 = 2^512 mod m.
 const P_N0: u64 = 0xD838091DD2253531u64;
 const P_R2: u256 = 0x000000000000000000000000000000000000000000000001000007A2000E90A1u256;
@@ -487,8 +489,16 @@ fn pinf() -> PPoint {
     return PPoint { x: 0u256, y: 1u256, z: 0u256 };
 }
 
+// On `vm-isa-2` `ppadd`, `ppmadd` and `ppdbl` are `EC_ADD` and `EC_DBL`, algorithms 1 and 3
+// with a = 0: the same points, possibly in other projective coordinates.
+
 // Algorithm 7.
 fn ppadd(a: PPoint, b: PPoint) -> PPoint {
+    if target_isa() == 2u16 {
+        let pa = PrimSw { x: a.x, y: a.y, z: a.z };
+        let r = prim_sw_add(SECP_DESC, pa, PrimSw { x: b.x, y: b.y, z: b.z }).p;
+        return PPoint { x: r.x, y: r.y, z: r.z };
+    }
     let t0 = fe_mul(a.x, b.x);
     let t1 = fe_mul(a.y, b.y);
     let zz = fe_mul(a.z, b.z);
@@ -509,6 +519,11 @@ fn ppadd(a: PPoint, b: PPoint) -> PPoint {
 
 // Algorithm 8: a + (x2, y2) for an affine, finite (x2, y2).
 fn ppmadd(a: PPoint, x2: u256, y2: u256) -> PPoint {
+    if target_isa() == 2u16 {
+        let pa = PrimSw { x: a.x, y: a.y, z: a.z };
+        let r = prim_sw_add(SECP_DESC, pa, PrimSw { x: x2, y: y2, z: 1u256 }).p;
+        return PPoint { x: r.x, y: r.y, z: r.z };
+    }
     let t0 = fe_mul(a.x, x2);
     let t1 = fe_mul(a.y, y2);
     let t3 = fe_sub(fe_mul(fe_add(x2, y2), fe_add(a.x, a.y)), fe_add(t0, t1));
@@ -528,6 +543,10 @@ fn ppmadd(a: PPoint, x2: u256, y2: u256) -> PPoint {
 
 // Algorithm 9.
 fn ppdbl(a: PPoint) -> PPoint {
+    if target_isa() == 2u16 {
+        let r = prim_sw_dbl(SECP_DESC, PrimSw { x: a.x, y: a.y, z: a.z }).p;
+        return PPoint { x: r.x, y: r.y, z: r.z };
+    }
     let t0 = fe_mul(a.y, a.y);
     let z2 = fe_add(t0, t0);
     let z4 = fe_add(z2, z2);
@@ -2135,6 +2154,13 @@ test "moduli: P_Z and N_Z are non-residues; controls fail" {
     assert(!is_non_residue(4u256, N));
     // 561 = 3 * 11 * 17, a Carmichael number.
     assert(!is_probable_prime(561u256));
+}
+
+// The descriptor's modulus is prime, the curve is non-singular and G is on it.
+test "descriptor: SECP_DESC is a valid curve through G" {
+    assert(is_probable_prime(SECP_DESC.p));
+    assert(prim_sw_on_curve(SECP_DESC, PrimSw { x: GX, y: GY, z: 1u256 }));
+    assert(!prim_sw_on_curve(PrimCurve { p: P, a: 0u256, b: 0u256 }, PrimSw { x: 1u256, y: 1u256, z: 1u256 }));
 }
 
 test "constants: P, N and G are consistent" {
