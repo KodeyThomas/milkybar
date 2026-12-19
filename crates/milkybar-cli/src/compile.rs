@@ -180,7 +180,15 @@ pub fn compile_main(args: &[String]) {
     let manifest = out.join(format!("{}.manifest.json", g.protocol));
     write(
         &manifest,
-        milkybar_proto::manifest::to_json(&g, &artifacts, &profile, &source),
+        milkybar_proto::manifest::to_json(
+            &g,
+            &artifacts,
+            &profile,
+            &Path::new(path)
+                .file_name()
+                .map_or(path.into(), |f| f.to_string_lossy()),
+            &source,
+        ),
     );
     println!("  manifest {}", manifest.display());
 }
