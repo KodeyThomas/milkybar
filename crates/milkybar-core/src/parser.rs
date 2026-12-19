@@ -219,13 +219,15 @@ impl<'tok> Parser<'tok> {
                     let role = self.expect_ident()?;
                     self.expect(&TokenKind::Eq)?;
                     let n = match self.peek_kind().clone() {
-                        TokenKind::Int(n) if (1..=8).contains(&n) => {
+                        TokenKind::Int(n) if (1..=MAX_SESSIONS as u64).contains(&n) => {
                             self.advance();
                             n as u32
                         }
                         _ => {
                             return Err(Diagnostic::error(
-                                "session count must be an integer between 1 and 8",
+                                format!(
+                                    "session count must be an integer between 1 and {MAX_SESSIONS}"
+                                ),
                                 self.peek().span,
                             ));
                         }

@@ -40,6 +40,7 @@ mod tests;
 use crate::runtime::Value;
 use crate::span::Span;
 
+pub use budget::{MAX_ATTACK_WORK, MAX_SECRECY_EXTRA};
 pub use driver::attack;
 
 #[derive(Debug, Clone)]
