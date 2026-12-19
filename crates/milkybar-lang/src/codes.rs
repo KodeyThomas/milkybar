@@ -1,8 +1,8 @@
 //! Diagnostic codes. They live here until WS19's error-code registry in
 //! `milkybar-core` takes them over. `L0400`–`L0419` is the secrecy block of the
-//! WS14 design (README, "Secrets (WS14 design)", §7), `L0420`–`L0439` the arithmetic block of the
-//! WS16 design (§7 there), and `L0440`–`L0459` the modules block of the WS17 design ("Modules
-//! (WS17 design)", §8).
+//! WS14 design (README, "Secrets (WS14 design)", §7), `L0420`–`L0439` the block of the WS16
+//! design (README, "Arithmetic (WS16 design)", §7), and `L0440`–`L0459` the modules block of the
+//! WS17 design ("Modules (WS17 design)", §8).
 
 /// A secret `if` condition, loop bound or left operand of `&&`/`||`.
 pub const SECRET_BRANCH: &str = "L0401";
@@ -29,6 +29,18 @@ pub const DECLASSIFY_REASON: &str = "L0410";
 pub const QUALIFIER: &str = "L0411";
 /// (warning) `declassify` of a value that is already public.
 pub const DECLASSIFY_PUBLIC: &str = "L0412";
+/// A field mixed with an integer or with another field (WS16).
+pub const FIELD_MISMATCH: &str = "L0423";
+/// An operator or conversion that fields do not have: `<`, `%`, bit operators, shifts, wrapping
+/// operators, `~` or `as`.
+pub const FIELD_OPERATOR: &str = "L0424";
+/// A field literal or constant not below the modulus.
+pub const FIELD_LITERAL: &str = "L0425";
+/// An invalid `field` declaration: a non-constant, even, too small or unproven modulus, or no
+/// non-residue below 2^16.
+pub const FIELD_DECL: &str = "L0426";
+/// A secret divisor of a field `/`, or a secret argument of `inv`: the zero test is a branch.
+pub const SECRET_FIELD_ZERO: &str = "L0427";
 /// An import that does not resolve: no such file, or a relative import where only `std/` does.
 pub const IMPORT_NOT_FOUND: &str = "L0440";
 /// An import cycle; a note gives the chain.

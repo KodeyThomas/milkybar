@@ -370,6 +370,7 @@ impl<'p> LiteralScan<'p> {
                 Self::add(acc, callee, scale);
                 args.iter().collect()
             }
+            Expr::Builtin { args, .. } => args.iter().collect(),
             Expr::ArrayLit { elements, .. } => elements.iter().collect(),
             Expr::Index { base, index, .. } => vec![base, index],
             Expr::StructLit { fields, .. } => fields.iter().map(|(_, _, e)| e).collect(),
@@ -574,6 +575,7 @@ pub(crate) fn lower(
         rejection_tags: state.tags,
         source_map,
         entries: manifests,
+        bytes_capacity,
     })
 }
 
@@ -1295,6 +1297,11 @@ impl<'a> FuncEmitter<'a> {
         match expr {
             // The identity: no bytecode, so annotated and unannotated programs lower alike.
             Expr::Declassify { value, .. } => self.eval_expr(value),
+            // Field types lower from WS16 M7; validation rejects them first.
+            Expr::Builtin { span, .. } => Err(LowerError {
+                span: *span,
+                kind: LowerErrorKind::Internal("field built-in in the IR"),
+            }),
             Expr::Int { value, ty, span } => {
                 let Type::U(bits) = ty else {
                     return Err(LowerError {
@@ -1359,6 +1366,12 @@ impl<'a> FuncEmitter<'a> {
                     UnOp::BitNot => {
                         self.op(opcode::NOT);
                         self.mask(ty);
+                    }
+                    UnOp::Neg => {
+                        return Err(LowerError {
+                            span: expr.span(),
+                            kind: LowerErrorKind::Internal("field negation in the IR"),
+                        });
                     }
                 }
                 Ok(())

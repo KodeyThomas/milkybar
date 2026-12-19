@@ -255,6 +255,9 @@ pub struct LoweredSet {
     /// One manifest per requested entry, in request order; each names its
     /// wrapper's function index and carries the shared artifact hash.
     pub entries: Vec<Manifest>,
+    /// The program-wide `bytes` capacity `K` in words (`emit.rs`,
+    /// `internal_bytes_capacity`), reported for measurement only.
+    pub bytes_capacity: u64,
 }
 
 impl From<LoweredSet> for Lowered {
@@ -269,6 +272,7 @@ impl From<LoweredSet> for Lowered {
             rejection_tags: set.rejection_tags,
             source_map: set.source_map,
             manifest,
+            bytes_capacity: set.bytes_capacity,
         }
     }
 }
@@ -297,6 +301,8 @@ pub struct Lowered {
     /// Entry selection, typed argument/result layout and rejection-tag
     /// reporting for this artifact.
     pub manifest: Manifest,
+    /// The program-wide `bytes` capacity `K` in words, as in [`LoweredSet`].
+    pub bytes_capacity: u64,
 }
 
 impl Lowered {

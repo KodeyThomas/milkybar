@@ -586,6 +586,25 @@ design. The
 owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
 
+M6 (field types in the front end, §4) is implemented: `field` declarations,
+the type rules, the operators, the built-ins and conversions, `Checked<T>`,
+the interpreter's native arithmetic (`src/field.rs`), L0423–L0426 in the
+checker and L0427 in the secrecy checker. The lowering rejects every field
+type and built-in, and `select`, until M7. A certificate is written after the
+modulus, one `q^e: a` per prime factor of `F` (`^e` defaults to 1); a factor
+above 2^64 that is not on the built-in list carries its own `by { .. }`:
+
+```text
+field R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001u256 by {
+    2^32: 5, 3: 2, 11: 2, 19: 2, 10177: 2, 125527: 2, 859267: 2, 906349^2: 2,
+};
+```
+
+The built-in list (`field::STANDARD_PRIMES`) holds the field primes and group
+orders of Curve25519, secp256k1 and P-256, which SafeCurves proves prime. BN254
+is not on it, for want of a published proof to cite. Its two primes are
+declared with certificates instead, as `tests/fields.rs` shows.
+
 This section fits three other designs:
 
 - **#174 (merged):** traps division and modulo by zero (`TRAP` reason 5), and

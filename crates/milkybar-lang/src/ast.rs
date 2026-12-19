@@ -16,6 +16,8 @@ pub enum Type {
     Unit,
     Array(Box<Type>, u64),
     Named(String),
+    /// `Checked<T>`, the built-in struct `{ ok: bool, v: T }`.
+    Checked(Box<Type>),
     /// `secret T` or `public T`.
     Qualified(Label, Box<Type>),
 }
@@ -26,6 +28,25 @@ pub struct StructDef {
     pub public: bool,
     pub name: String,
     pub fields: Vec<(String, Type, Span)>,
+    pub span: Span,
+}
+
+/// `field NAME = MODULUS;`, optionally with a Pocklington certificate: `... by { q^e: a, ... }`.
+#[derive(Debug, Clone)]
+pub struct FieldDecl {
+    pub name: String,
+    pub modulus: Expr,
+    pub cert: Option<Vec<CertFactor>>,
+    pub span: Span,
+}
+
+/// `q^e: a`, or `q^e: a by { ... }` with the certificate of `q`.
+#[derive(Debug, Clone)]
+pub struct CertFactor {
+    pub prime: Expr,
+    pub exp: u32,
+    pub witness: Expr,
+    pub cert: Option<Vec<CertFactor>>,
     pub span: Span,
 }
 
@@ -74,6 +95,7 @@ pub struct Import {
 
 #[derive(Debug, Clone)]
 pub struct Program {
+    pub fields: Vec<FieldDecl>,
     pub imports: Vec<Import>,
     pub structs: Vec<StructDef>,
     pub consts: Vec<ConstDef>,
@@ -157,6 +179,8 @@ pub enum Place {
 pub enum UnOp {
     Not,    // !
     BitNot, // ~
+    /// `-a`, on field values only.
+    Neg,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

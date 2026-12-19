@@ -140,6 +140,7 @@ fn passthrough(msg: bytes) -> bytes {
         let lowered = lower_ok(&program, "via", &shape);
         let inner = lowered.function("inner").expect("inner lowered");
         assert_eq!((inner.nargs as u64, inner.nrets), (words + 2, 1));
+        assert_eq!(lowered.bytes_capacity, words);
         let message: Vec<u8> = (0..msg_len).map(|i| (i * 7 + 11) as u8).collect();
         for i in [0u64, 1, 31, 32, 33, 99, 100, 200] {
             let args = [
