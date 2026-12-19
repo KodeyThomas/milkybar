@@ -718,7 +718,7 @@ fn pto_affine(r: PPoint) -> Point {
 // `SECP_BASE`, no doublings. Row i is scanned in full under masks; a zero nibble adds a
 // placeholder whose sum is then discarded by a select, so no branch or memory address
 // depends on k.
-fn pmul_base(k: u256) -> Point {
+fn pmul_base(k: secret u256) -> Point {
     if target_isa() == 2u16 {
         return pfrom_prim(prim_sw_smul(SECP_DESC, k, PrimSw { x: GX, y: GY, z: 1u256 }).p);
     }
@@ -746,7 +746,7 @@ fn pmul_base(k: u256) -> Point {
 // nibbles of k (4 doublings and one addition each), with the multiple chosen by a full masked
 // scan, so no branch or memory address depends on k. k = 0 (mod N) gives infinity. The
 // generator `G` itself takes `pmul_base`.
-fn pmul(k: u256, p: Point) -> Point {
+fn pmul(k: secret u256, p: Point) -> Point {
     if target_isa() == 2u16 {
         return pfrom_prim(prim_sw_smul(SECP_DESC, k, pto_prim(p)).p);
     }

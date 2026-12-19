@@ -46,7 +46,7 @@ fn ecdsa_bad_key_mask(d: u256) -> u256 {
     return ct_eq_mask(d, 0u256) | ~borrow_mask(d, N);
 }
 
-fn ecdsa_public_key(sk: bytes) -> EcdsaKeyRes {
+fn ecdsa_public_key(sk: secret bytes) -> EcdsaKeyRes {
     if len(sk) != 32u64 {
         return ecdsa_key_bad();
     }
@@ -114,7 +114,7 @@ fn ecdsa_der_eq(sig: EcdsaSig, want: bytes) -> bool {
     return ok;
 }
 
-fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
+fn ecdsa_sign(sk: secret bytes, msg: bytes) -> EcdsaSig {
     if len(sk) != 32u64 {
         return ecdsa_sig_bad();
     }

@@ -30,11 +30,9 @@ fn no_secret_reaches_a_lib_sink() {
                 .iter_mut()
                 .find(|f| f.name == *entry)
                 .expect("entry");
-            for p in f
-                .params
-                .iter_mut()
-                .filter(|p| secret.contains(&p.name.as_str()))
-            {
+            for p in f.params.iter_mut().filter(|p| {
+                secret.contains(&p.name.as_str()) && !matches!(p.ty, Type::Qualified(..))
+            }) {
                 p.ty = Type::Qualified(Label::Secret, Box::new(p.ty.clone()));
             }
         }

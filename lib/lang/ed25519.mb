@@ -506,7 +506,7 @@ fn eadd_niels(a: EPoint, ypx: u256, ymx: u256, xy2d: u256) -> EPoint {
 // k * B for any 256-bit k in constant time: `EC_SMUL` on `vm-isa-2`; otherwise one addition per
 // nibble of k from `ED_BASE`, no doublings. Row i of the table is scanned in full under masks, so no branch or memory address
 // depends on k.
-fn emul_base(k: u256) -> EPoint {
+fn emul_base(k: secret u256) -> EPoint {
     if target_isa() == 2u16 {
         let r = prim_te_smul(ED_DESC, k, PrimTe { x: BX, y: BY, z: 1u256, t: BT }).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
@@ -535,7 +535,7 @@ fn emul_base(k: u256) -> EPoint {
 // over all 64 nibbles of k (4 doublings and one addition each), with the multiple chosen by a
 // full masked scan, so no branch or memory address depends on k. The base point `B` itself
 // (recognised by its public coordinates) takes `emul_base`.
-fn emul(k: u256, p: EPoint) -> EPoint {
+fn emul(k: secret u256, p: EPoint) -> EPoint {
     if target_isa() == 2u16 {
         let r = prim_te_smul(ED_DESC, k, PrimTe { x: p.x, y: p.y, z: p.z, t: p.t }).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };

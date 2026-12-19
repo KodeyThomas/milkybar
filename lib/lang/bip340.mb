@@ -81,7 +81,7 @@ fn bip340_prepare(sk: bytes) -> Bip340Prep {
     return Bip340Prep { ok: true, d: dp, pk: pk };
 }
 
-fn bip340_key(sk: bytes) -> Bip340Key {
+fn bip340_key(sk: secret bytes) -> Bip340Key {
     let p = bip340_prepare(sk);
     if p.ok == false {
         return bip340_key_bad();
@@ -116,7 +116,7 @@ fn bip340_challenge(r_arr: [u8; 32], pk_arr: [u8; 32], msg: bytes) -> u256 {
     return e;
 }
 
-fn bip340_sign(sk: bytes, msg: bytes, aux: bytes) -> Bip340Sig {
+fn bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> Bip340Sig {
     let p = bip340_prepare(sk);
     if p.ok == false || len(aux) != 32u64 {
         return bip340_sig_bad();

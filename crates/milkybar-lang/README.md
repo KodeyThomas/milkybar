@@ -18,8 +18,9 @@ milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and sec
 
 Status: M1 (syntax), M2 (the report-only checker, `milkybar lang check
 --secrecy`, in `secrecy.rs`) and M3 (`milkybar lang audit`, in `audit.rs`)
-are implemented; M4 onwards are design. The owner approved all 13 numbered
-decisions in §9 on 2026-12-19.
+are implemented, and M4 (the `lib/lang` cleanup) is done: no secret reaches
+a sink in any bundle (`lib/lang/README.md`, "Secrets"). M5 onwards are
+design. The owner approved all 13 numbered decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
 `lib/lang` bundle is. Each `--secret FN.PARAM` marks a parameter `secret`, as
