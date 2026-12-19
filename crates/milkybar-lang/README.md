@@ -575,7 +575,9 @@ test.
 ## Arithmetic (WS16 design)
 
 Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
-`+ - *` and the same bytecode) is implemented; M2 onwards are design. The
+`+ - *` and the same bytecode) and M2 (§2.3's bounds, `src/bounds.rs`, as an
+`ir::Bound` on every `Binary` and `Cast`; nothing consumes it yet) are
+implemented; M3 onwards are design. The
 owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
 
