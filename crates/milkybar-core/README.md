@@ -1293,3 +1293,470 @@ Each decision has a recommendation.
    untouched.
 10. **Diagnostic codes.** Recommended: `M0250–M0259`, inside part a's WS20
     block.
+
+## XOR and byte strings (WS20 design, 20.b)
+
+Status: design for owner review. Nothing below is implemented. It covers WS20
+20.b: an XOR operator on byte strings, the attacker theory `xor/1` over GF(2)
+that WS15 tabled (`src/attack/README.md` §2.2, §2.4, decision 4, milestone
+M15.10), and the generated code that runs it on the VM. It builds on part b's
+`Bytes<N>` (#213), which left XOR out ("no XOR (20.b)"), and on WS15's `Theory`
+trait. It proposes no VM, ISA or gas change. §12 lists the decisions for the
+owner.
+
+**Naming.** The heading "part b" above belongs to the `Bytes<N>` and state
+design, which took WS20's second design slot. This section is the plan's item
+20.b and is called that below (decision 13).
+
+Every reference below is `origin/main` at `090e94f4`.
+
+### 1. Today, measured
+
+- **The language has no XOR.** `BinaryOp` (`ast.rs:195`) is `+ - * == !=`,
+  and the protocol lexer has no `^` token. Of the 152 `.mb` files under
+  `examples/`, none uses XOR: the `^` that appears in four corpus files is in
+  comments (`4^4 = 256 configurations`), and the rest are `lib/lang`
+  programs.
+- **The XOR-shaped examples are scalar.** Heldout `q08_xor_like.mb` (one pad
+  masks two messages, ATTACK) and corpus `blind_otp_secure.mb` (a one-time
+  pad, HOLDS ×2) both use `+` over `Scalar`. So no heldout or corpus verdict
+  can depend on this design.
+- **`Bytes` is 32 bytes**, and `Bytes<N>` is signed off (part b) but not
+  implemented. In the engine a byte string is one opaque atom:
+  `Sym::Bytes(usize)` (`attack/algebra.rs:171`), known or not as a whole
+  (`Know.bytes`, `know.rs:28`).
+- **The GF(2) plumbing is half there.** WS15 M15.1 landed `Coeff`
+  (`group/field.rs:278`), and `linalg_tests.rs:1445` proves `Echelon`,
+  `Poly` and `Space` instantiate over a test-local `F2(bool)`. `Know` still
+  has one scalar space and one point space; the `Theory` trait
+  (`attack/theory.rs:55`) is `Theory<F: Field>` with `GroupTheory` its only
+  implementation. M15.8 (#257) and M15.9 (#262), both open, add the
+  symmetric, signature and KEM theories as interned atoms with `Know` rules.
+- **M15.10 is half done.** #265 (open) adds the advisory Tamarin job and
+  records the XOR half as blocked on this design.
+- **The implementation tier already has XOR.** `lib/lang`'s `^`
+  (`BinOp::BitXor`) works on unsigned integers and lowers to the VM's `XOR`
+  (opcode `0x18`, `G_VERYLOW`, `milkybar-lower/src/emit.rs:1670`). A
+  `[u8; N]` is `N` words, one byte each (`crates/milkybar-lower/README.md`).
+- **The delivery menu** (`attack/sim.rs:16`) offers `Honest`, `Replay`,
+  `Chosen`, `Offset` (`+1 / +G`), `Identity` (zero) and `Derived` per slot.
+  Nothing in it flips bits.
+
+### 2. Syntax and typing
+
+```text
+protocol OtpOnce {
+    role A {
+        secret x: Bytes<16> = random(Bytes<16>);
+        nonce r: Bytes<16> = random(Bytes<16>);
+    }
+    role B { }
+    step one {
+        A { let c = x ^ r; }
+        A -> B: c;
+    }
+    goal secrecy A.x;
+    goal secrecy A.r;
+}
+```
+
+- **`a ^ b`** is defined on `Bytes<N> × Bytes<N> → Bytes<N>`, for equal `N`
+  only (decision 1). `Bytes` is `Bytes<32>`, so XOR works on today's byte
+  strings before part b's widths land (decision 14).
+- **No other type has XOR** (decision 2): not `Scalar` (it has `+`),
+  `Point`, `Bool`, `Str`, `Counter`, nor part a's typed values (`E.Key`,
+  `S.Sig`, `Q.Ct` ...). There is no implicit conversion. A key built from XOR
+  goes through a KDF (`K.extract(salt, a ^ b)`), and a counter enters as
+  `be_bytes(seq)` (part b §3.1).
+- **Precedence.** `^` is left-associative, binds tighter than `==` and `!=`,
+  and has the precedence of `++`; mixing `^` and `++` without parentheses is
+  error M0261, since `a ^ b ++ c` reads both ways.
+- **Labels.** The result's label is the existing inference: secret when any
+  operand is.
+- **Discipline.** A secret or `nonce` binding `p` that is XORed into two sent
+  values, each with a different non-public summand, is the two-time pad:
+  discipline error M0262, like nonce reuse, so `check`, `run` and `compile`
+  refuse it and `attack` still runs (decision 6). `x ^ x` with one binding on
+  both sides is warning M0263 ("is all zero bytes"). An operand of the wrong
+  type or width is M0260.
+- **No new literal.** An all-zero string is part b's hex literal.
+
+**Semantics.** Byte-wise XOR in the AST runtime. A `Bytes<N>` is `N` raw bytes
+on the wire and is framed with its length as a `hash` item (part b §2.1), so
+XOR changes neither.
+
+### 3. Attacker theory `xor/1`
+
+#### 3.1 Equations
+
+One theory instance per width `N`, with sort `Bytes<N>`, the binary symbol
+`⊕` and the constant `0_N`:
+
+```text
+(x ⊕ y) ⊕ z = x ⊕ (y ⊕ z)      x ⊕ y = y ⊕ x      x ⊕ 0 = x      x ⊕ x = 0
+```
+
+This is ACUN (associativity, commutativity, unit, nilpotence), the standard
+symbolic XOR. Widths never mix: XOR of a `Bytes<16>` and a `Bytes<32>` cannot
+be written, and the attacker's own XORs are per width too, since every wire
+slot has a fixed width.
+
+#### 3.2 Normal form
+
+A `Bytes<N>` term normalises to a pair `(c, S)`:
+
+- `c` is `N` concrete bytes, the XOR of every public constant in the term
+  (byte and hex literals, `be_bytes` of a counter the run fixes). Constants
+  fold by value, not as free symbols, because their bytes are public and
+  fixed: `0x01 ^ 0x03` is `0x02`. As free constants the two sides would
+  compare unequal, and an acceptance check the attacker can pass with `0x02`
+  would look impassable, which hides runs (decision 5).
+- `S` is a set of atoms, the GF(2) support: the summands that occur an odd
+  number of times. An atom is any `Bytes<N>` term whose head is not `⊕`: a
+  draw, a free-hash output, a part-a constructor output (`M.mac`,
+  `K.expand`, a decrypted plaintext), a `psk`, an attacker-chosen value, a
+  counter encoding the run does not fix, and a part-b `slice` or `++` node.
+
+`Sym::Bytes(atom)` becomes the special case `(0, {atom})`, so every existing
+byte-string path is unchanged for protocols without `^`.
+
+**Interning by normal form** (fail-closed rule 1, §6). Every atom whose
+arguments include a `Bytes<N>` term is interned by the normal form of those
+arguments. Otherwise `hash("t", a ^ b)` and `hash("t", b ^ a)` would be two
+atoms, the attacker who knows one could not derive the other, and that is a
+false HOLDS.
+
+#### 3.3 Deduction
+
+Per width `N`, the attacker's knowledge is one `Echelon<F2>` whose columns are
+the atoms of sort `Bytes<N>` in the goal's term set and whose rows are the
+supports `S` of the terms it knows, plus a unit row for every atom it knows
+outright: its own choices, and atoms another theory derives (a hash whose
+arguments it knows). A target `t` is derivable iff `S_t` is in the row
+space; `c` is public and never matters. The combination that reduces `S_t`
+is the recipe the report prints, for example `m2 = c1 ^ c2 ^ m1`.
+
+An atom whose unit vector enters the span (the attacker learns `k` from
+`c ^ k` and `c`) is published to the other theories, which rerun: the
+fixpoint of WS15 §2.3, bounded by `MAX_THEORY_ROUNDS`. The knowledge is timed
+like every other atom: a row joins at the first slot at which the closure
+knows its term (WS15 M15.3a).
+
+Passive deduction in this theory is Gaussian elimination, which is the
+classical result (Comon-Lundh and Shmatikov, LICS 2003; Chevalier, Küsters,
+Rusinowitch and Turuani, LICS 2003). Elimination costs `O(rows · cols²)` bit
+operations; `MAX_XOR_ROWS` = 2,048 (WS15 §3.3) caps the rows per width, and
+the cells count against `MAX_KNOW_CELLS` and `MAX_ATTACK_WORK` like every
+other space.
+
+#### 3.4 Active attacker
+
+- **Menu.** In a protocol that uses `^`, a `Bytes<N>` slot also offers
+  `Offset` as the honest value `^ 0x00..01` (label `TAMPERED (^1)`), and
+  `Identity` as the all-zero string. `Chosen` is a fresh attacker atom, a
+  known column. In a protocol without `^`, the menu and its labels are
+  byte-identical to today (decision 7).
+- **Solving.** An acceptance condition of sort `Bytes<N>` with marker atoms
+  `μ` normalises to a GF(2)-affine equation `Σ μ_i ⊕ S = c`. A solution must
+  be computable at the delivery slot, so each `μ_i` ranges over the timed
+  span `K_t`: write `μ_i = K_t · λ_i` and solve for the bits `λ` by one more
+  elimination. A marker under a hash or another constructor is refused by the
+  existing linearity guard (`algebra.rs:294 marker_linear_poly`): inverting a
+  hash is not an attacker capability, and such a condition makes the goal
+  `UNKNOWN` if it is the one that decides it.
+- **Why linear is enough here.** Insecurity with XOR for a bounded number of
+  sessions is NP-complete in general (the LICS 2003 papers above). The hard
+  part is solving constraints whose unknowns sit under constructors and
+  inside XORs at once. Here every run is concrete except its markers, and
+  the markers enter only at XOR level, so each condition is linear. This
+  is the shape Küsters and Truderung call ⊕-linear (CCS 2008), and it covers
+  the protocols the WS20 list needs: pads, masks, IV-xor-counter nonces and
+  key combiners.
+
+#### 3.5 Completeness
+
+`xor/1` declares `Complete { linear-f2 }` for a goal when all of the
+following hold for the goal's term set; otherwise it is `BestEffort` and can
+only find attacks:
+
+1. every atom in an XOR support is opaque (a draw, a free-hash output, a
+   part-a constructor output, a `psk`, an attacker atom or a public
+   constant), or is a `slice`, `++` or counter encoding that items 2 and 5
+   allow;
+2. **block level** (decision 3): no `slice` is taken of an XOR term, and every
+   `slice` or `++` node in an XOR support has only public atoms in it. This
+   is part b's soundness row 2: `slice(a ^ b, 0, 16)` is
+   `slice(a, 0, 16) ^ slice(b, 0, 16)`, an equation crossing `bytes/1` and
+   `xor/1` that purification cannot see;
+3. no group-sorted term reaches an XOR node (WS15 decision 4). By typing
+   none can: `Scalar` and `Point` have no conversion to `Bytes<N>` except
+   `hash`, whose output is opaque. The engine asserts it anyway, so a future
+   encoding function makes the goal `BestEffort` instead of silently complete.
+   Decision 4 asks the owner to confirm that `m ^ hash("k", r*Y)` counts as
+   opaque;
+4. no weak atom (part e) is in a support: part e's `distinguish` is
+   `BestEffort` for `xor/1`;
+5. at most one counter encoding the run does not fix per XOR, and its result
+   reaches only equality positions (a `hash` or `enc` item, a nonce, `==`).
+   XOR with a fixed value is a bijection, so part b's interval abstraction
+   stays complete there; `be_bytes(c1) ^ be_bytes(c2) == K` is not an
+   equality between counters, and its solutions need not lie at an
+   interval's representative;
+6. no budget was cut (`MAX_XOR_ROWS`, `MAX_THEORY_ROUNDS`) and the marker
+   linearity guard held.
+
+**Why `No` is sound inside.** Opaque atoms are independent uniform strings
+(the random-oracle assumption WS15 already states). If `S_t` is outside the
+span, some atom in `S_t` has a component no known equation removes, so `t` is
+masked by a uniform string. Combination with the other theories follows WS15
+§2.3: XOR shares no sort with the group theory and meets the free-hash and
+part-a theories only through atoms interned by normal form, which is the
+disjoint case of the combination results for intruder theories (Chevalier and
+Rusinowitch, ICALP 2005). WS15 §2.3 excluded AC theories because they can
+share structure across a polynomial sort; rules 2 and 3 above are what keep
+XOR from doing so.
+
+#### 3.6 What other tools do, and the limits this design shares
+
+- **ProVerif** has no associative-commutative equations, so XOR is not
+  expressible (WS15 §7.3 leaves it out). Küsters and Truderung (CCS 2008)
+  reduce ⊕-linear protocols to the XOR-free case for ProVerif, but that is a
+  separate tool, not the pinned ProVerif 2.05. The ProVerif translator skips
+  an XOR protocol with the recorded reason `xor` (decision 10).
+- **Tamarin** has a built-in `xor` (Dreier, Hirschi, Radomirović and Sasse,
+  CSF 2018), with AC unification and the finite-variant property, and proves
+  unbounded sessions. It is often slow, may not terminate, and frequently
+  needs hand-written sources lemmas. Its XOR is untyped: it will XOR values of
+  different lengths, which no fixed-width wire slot allows. A Tamarin model
+  is `faithful` (in #265's classes) only when every XOR in it has one width;
+  otherwise it is `superset`, so a Tamarin attack against a Milkybar HOLDS is
+  read before it is called a bug.
+- **Shared by all symbolic tools, and by this design:** XOR is block-level
+  over opaque atoms; there is no AND, OR, rotation or carry, so ARX cipher
+  internals are not modelled; there are no lengths; a bit flip is XOR with a
+  public constant. The bounds line says
+  `xor: block-level GF(2) over opaque atoms`.
+
+### 4. Engine changes
+
+- **`attack/xor.rs`:** `F2` moves out of `linalg_tests.rs` (the tests keep
+  using it); the normal form `(c, S)`; `XorTheory`, which implements
+  `Theory<F>` for every group field `F`, because its space is `Echelon<F2>`
+  whatever the group; deduction, recipes and the fragment test of §3.5.
+- **`algebra.rs`:** a `Bytes<N>` symbol carries `(c, S)`; a singleton support
+  with `c = 0` is today's atom. Atom interning keys `Bytes<N>` arguments by
+  normal form.
+- **`know.rs`:** one `Space<F2>` per width, as a map from width to space
+  (decision 8). This is WS15 §2.4 item 3's per-`(TheoryId, Sort)` map with
+  one theory in it; it becomes the general map when a second theory needs a
+  space (pairings). Budgets are shared, so total work cannot rise.
+- **`eval.rs`:** `^` evaluates both the symbol and the concrete bytes. The
+  marker solve of §3.4 sits beside the scalar one.
+- **`sim.rs`:** the gated `Offset` and `Identity` entries of §3.4.
+- **`budget.rs`:** `MAX_XOR_ROWS`, printed in the bounds line.
+- **symvm (WS18):** the generated helper of §5 is an intrinsic row with a
+  pinned code hash and the per-call dynamic check of WS18 §4.4 (the bytes out
+  must equal the XOR of the bytes in). Until the row exists, a summary that
+  reaches the helper makes its goals `UNKNOWN` ("xor with unknown
+  structure").
+
+### 5. Generated code and VM replay
+
+- `Bytes<N>` is `[u8; N]` (part b §2.2). `a ^ b` becomes a call to a bundle
+  helper emitted once per width used, `fn mb_xor_N(a: [u8; N], b: [u8; N])
+  -> [u8; N]`, a loop of `out[i] = a[i] ^ b[i]` with `lib/lang`'s `^` on
+  `u8`, which lowers to the VM's `XOR` (decision 9). The cost is linear in
+  `N`; M3 measures it.
+- **No VM, ISA or gas change.** `XOR` on words exists, and the loop index is
+  public.
+- **WS14.** `^` is not a sink: secret operands give a secret result, with no
+  branch and no secret index, so `lower ct` passes on it.
+- **Replay.** XOR has the same bytes in the AST runtime, the oracle (WS18
+  M5) and the VM. No ideal stand-in is involved, so an ATTACK whose trace uses
+  only XOR, hashes and the group replays under `--confirm-vm` as a group
+  attack does today. A trace through a part-a primitive still follows part a
+  decision 6.
+- **Manifest.** No new field.
+
+### 6. Fail-closed rules
+
+1. **Normalise before interning.** An atom with a `Bytes<N>` argument is
+   keyed by that argument's normal form; a unit test hashes `a ^ b` and
+   `b ^ a ^ c ^ c` and requires one atom.
+2. **Outside the fragment, attacks only.** Any condition of §3.5 that fails
+   makes `xor/1` `BestEffort` for the goal, and the note names the
+   condition.
+3. **Unknown structure is `UNKNOWN`.** An XOR node the engine cannot
+   normalise (an operand from a theory with no `Bytes<N>` normal form, an
+   unlifted helper in a symvm summary, a width mismatch that reaches the
+   engine) makes every goal it reaches `UNKNOWN` with "xor with unknown
+   structure". It is never treated as a fresh atom: a fresh atom is
+   underivable, which is exactly a false HOLDS.
+4. **Symbol and value must agree.** Every XOR node is a `Dual`. If two XOR
+   terms in a goal's set have equal bytes and different normal forms, or the
+   reverse, the goal is `UNKNOWN` ("xor model disagrees with concrete
+   values"). This catches a normalisation bug, and a low-entropy relation the
+   model does not have.
+5. **Budgets are `UNKNOWN`**, never a verdict, and printed.
+6. **The marker guard stays.** A marker under a hash inside an XOR is
+   refused, as today.
+7. **No silent change.** The menu entries of §3.4 exist only in protocols
+   that use `^`.
+8. **ATTACK replays** (§5); a candidate that does not reproduce is not
+   reported as ATTACK.
+9. **The checker refuses, never coerces:** a width or type mismatch is an
+   error (M0260).
+
+### 7. Soundness
+
+| # | Risk | What closes it |
+|---|---|---|
+| 1 | Two equal XOR terms interned as two atoms (false HOLDS) | rule 1; generator shape 5 (§8) |
+| 2 | A slice of an XOR, or an XOR of overlapping slices of one secret, leaks bytes the block-level span does not see | §3.5 item 2, `BestEffort`; generator shape 7 |
+| 3 | Public constants treated as free symbols, so a passable check looks impassable | constants fold by value (§3.2) |
+| 4 | An XOR with structure the engine does not model is treated as opaque | rule 3 |
+| 5 | XOR combined with group algebra loses an inference (WS15 decision 4) | typing, plus the assertion of §3.5 item 3 |
+| 6 | Attacker-chosen counters in an XOR escape the interval abstraction | §3.5 item 5 |
+| 7 | A weak secret under XOR is treated as high-entropy | §3.5 item 4; part e §8 row 8 |
+| 8 | The bit-flip menu changes verdicts of existing files | rule 7; byte-identical acceptance on every example |
+| 9 | Normal form and concrete value drift apart | rule 4, plus the AST-runtime vs VM differential in M3 |
+| 10 | A Tamarin attack that needs untyped XOR is read as a Milkybar false HOLDS | the `faithful`/`superset` split of §3.6 |
+
+### 8. False-HOLDS generator shapes
+
+New shapes for `tests/false_holds_gen.rs`. Each target is derivable by
+construction, so HOLDS is always wrong:
+
+| # | Shape | Why the target is derivable |
+|---|---|---|
+| 1 | Two-time pad: `c1 = m1 ^ p`, `c2 = m2 ^ p`, `m1` revealed | `m2 = c1 ^ c2 ^ m1` (the XOR twin of heldout `q08`) |
+| 2 | Random GF(2) system: secrets `x_1..x_k`; sent `w_i` are random 0/1 combinations, with the target a sum of some `w_i`; noise hash atoms | the target is in the span of the sent `w_i` |
+| 3 | Reflection oracle: B receives `c` and returns `c ^ k` | `k = r ^ c` for any `c` the attacker sends |
+| 4 | Malleability: B accepts `c ^ k` with no integrity check; agreement on the plaintext | `TAMPERED (^1)` makes B accept `m ^ 0x..01` |
+| 5 | Cancellation under a hash: `hash("t", a ^ b)` sent, the target `hash("t", b ^ c ^ a ^ c)` | the two are one atom (§3.2) |
+| 6 | Self-cancel: `k ^ m ^ k` sent | equals `m` |
+| 7 | Slice gap: `slice(x ^ y, 0, 16)` and `slice(y, 0, 16)` sent | `slice(x, 0, 16)` is their XOR; out of fragment, so the expected answer is ATTACK or UNKNOWN |
+| 8 | Hashed DH pad leaked: `c = m ^ hash("k", r*Y)` with `r` leaked | the attacker computes `r*Y` and the pad |
+
+Shapes 1, 2, 5 and 6 land with M2, shapes 3 and 4 with M4, shape 7 with part
+b's slices, and shape 8 with M5.
+
+### 9. Examples, heldout and corpus
+
+**Heldout and corpus are untouched.** No file in either uses XOR, and the menu
+change is gated (rule 7), so no verdict may move. Each milestone's acceptance
+includes byte-identical `check`, `run`, `attack` and artifacts on every
+protocol file under `examples/`, plus `scripts/check-heldout.sh` and
+`scripts/check-corpus.sh --soundness-only` unchanged.
+
+New files under `examples/primitives/xor/` with their own `expected.txt`
+(decision 11), with hand-derived ground truth:
+
+| File | Shape | Goal | Expected |
+|---|---|---|---|
+| `otp_once.mb` | §2, the twin of corpus `blind_otp_secure` | `secrecy A.x`, `secrecy A.r` | HOLDS, HOLDS |
+| `otp_pad_reuse.mb` | the twin of heldout `q08` | `secrecy A.m2` | ATTACK, replayed on the VM |
+| `xor_oracle.mb` | B returns `c ^ k` | `secrecy B.k` | ATTACK (`Chosen`) |
+| `xor_malleable.mb` | B decrypts `c ^ k` and checks only a public header | `agreement B accepts with A on { m }` | ATTACK (`TAMPERED (^1)`) |
+| `xor_mac_ok.mb` | `xor_malleable.mb` plus `M.mac(km, c)` checked | the same goal | HOLDS (needs part a M4) |
+| `hashed_elgamal.mb` | `R = r*G`, `c = m ^ hash("k", r*Y)` | `secrecy A.m` | HOLDS with decision 4, else UNKNOWN |
+| `xor_cancel_hash.mb` | shape 5 | `secrecy A.t` | ATTACK |
+| `xor_slice_gap.mb` | shape 7 | `secrecy A.x` | UNKNOWN, fragment note (needs part b M1) |
+
+Cross-check: Tamarin rows in `examples/crosscheck/manifest-tamarin.tsv` once
+#265 lands; ProVerif rows are skipped with reason `xor`.
+
+### 10. Milestones
+
+Each is one small PR with tests.
+
+- **M0** (this PR): the design.
+- **M1, syntax and fail-closed gate:** `^`, the typing rules, M0260–M0263,
+  AST-runtime evaluation; `compile` refuses `^` until M3; `attack` reports
+  every goal whose terms reach an XOR as `UNKNOWN` ("xor is not modelled
+  yet"). Acceptance: every example file unchanged; a fixture per
+  diagnostic.
+- **M2, passive `xor/1`:** `F2` promoted, `attack/xor.rs`, the normal form and
+  interning, the per-width spaces, deduction and recipes, §3.5's fragment,
+  rule 4, generator shapes 1, 2, 5 and 6. Acceptance: `otp_once` HOLDS ×2,
+  `otp_pad_reuse` and `xor_cancel_hash` ATTACK confirmed in the runtime;
+  0 false HOLDS at the generator's fixed seed; the WS15 performance budget.
+  This is the XOR half of WS15 M15.10.
+- **M3, generated code and VM:** the per-width helper, lowering, `lower ct`,
+  an AST-runtime vs VM byte differential. Acceptance: `otp_pad_reuse`
+  replays with `--confirm-vm`; the helper's gas per width recorded.
+- **M4, active:** the gated menu entries and the GF(2) marker solve.
+  Acceptance: `xor_oracle` and `xor_malleable` ATTACK replayed on the VM;
+  shapes 3 and 4.
+- **M5, combinations:** decision 4 (`hashed_elgamal`), part a's nonce rule
+  accepting `iv ^ (0x00000000 ++ be_bytes(seq))` with a fixed `iv` as a unique
+  nonce (§3.5 items 2 and 5: the concat has only public atoms), and
+  `xor_mac_ok`; shape 8.
+- **M6, cross-check and symvm:** Tamarin rows, ProVerif skip reasons, the
+  symvm intrinsic row (with WS18).
+- **Later:** a byte-level `bytes`-and-`xor` theory if decision 3's
+  alternative is wanted.
+
+M1 to M4 need only `Bytes` (32 bytes); other widths arrive with part b's M1
+(decision 14).
+
+### 11. Effects on other workstreams
+
+- **WS14.** `^` is not a sink; the helper passes `lower ct`.
+- **WS15.** This is the XOR half of M15.10. Its §2.2 row stands; §2.4's
+  item 3 lands as a per-width map (decision 8); decision 4 is read as §3.5
+  item 3 says (decision 4 here). The M15.10 row's notes are updated when M2
+  lands; #265 edits that row now, so this PR leaves it alone.
+- **WS18.** One intrinsic row per helper; no manifest change.
+- **WS19.** Codes M0260–M0269.
+- **WS20.** Part a's nonce rule gains the `iv ^ counter` shape (M5); part b's
+  soundness row 2 is §3.5 item 2; part e's `xor/1` row stays `BestEffort`.
+
+### 12. Decisions for the owner
+
+Each decision has a recommendation.
+
+1. **Surface.** Recommended: an infix `^`, as in `lib/lang`, on `Bytes<N>` of
+   equal width. Alternative: a call `xor(a, b)`, which needs no precedence
+   rule but reads worse in long masks.
+2. **Types.** Recommended: `Bytes<N>` only. Alternative: XOR on `Counter` as
+   well, for nonces; `be_bytes(seq)` already does that job without giving
+   counters a second algebra.
+3. **Block level first.** Recommended: §3.5 item 2, with slices of secret
+   XOR terms `BestEffort` (attacks only). Alternative: a byte-level combined
+   theory now (a column per atom and byte, 32 times the columns at 32 bytes),
+   which decides the slice cases at a cost nothing in the WS20 list needs.
+4. **Reading WS15 decision 4.** Recommended: a hash output is opaque, so
+   `m ^ hash("k", r*Y)` (hashed ElGamal, ECIES-style pads) can be `Complete`;
+   only an XOR operand that is itself group-sorted, which the types forbid,
+   makes the goal `BestEffort`. WS15 §2.4 named `x ⊕ H(k*G)` as the worrying
+   case. The argument here is that the hash sits between the two theories,
+   so they share no symbol and no sort. Alternative: the literal reading,
+   under which every DH-then-XOR protocol is attack-only.
+5. **Constants fold by value** (§3.2). Recommended. Alternative: free
+   constants, which miss passable checks and so risk a false HOLDS.
+6. **Two-time-pad rule.** Recommended: discipline error M0262, like nonce
+   reuse, so `attack` still analyses the trap. Alternatives: a warning only,
+   or no rule, leaving it to the engine.
+7. **Bit-flip menu entries.** Recommended: only in protocols that use `^`, so
+   no existing report changes. Alternative: for every `Bytes` slot, which
+   changes report text across the corpus for no verdict.
+8. **Knowledge spaces.** Recommended: a map from width to `Space<F2>` now, and
+   the general `(TheoryId, Sort)` map when a second theory needs a space.
+   Alternative: the general map now, which has one user.
+9. **Generated code.** Recommended: one helper per width, a byte loop over
+   unpacked `[u8; N]`, with no VM, ISA or gas change. Alternative: a packed
+   layout with one `XOR` per 32 bytes, which is a lowering change (not a VM
+   one) and waits for M3's gas measurement.
+10. **Cross-check.** Recommended: advisory Tamarin rows only, and ProVerif
+    rows skipped with reason `xor`. Alternative: add XOR-ProVerif as a third
+    external tool, which is not recommended.
+11. **Examples.** Recommended: `examples/primitives/xor/` with its own
+    expectations; corpus and heldout untouched.
+12. **Diagnostic codes.** Recommended: `M0260–M0269`, inside part a's WS20
+    block (M0260–M0263 used here).
+13. **Name and place.** Recommended: this section of the crate README, called
+    20.b; the "part b" heading stays with the `Bytes<N>` and state design.
+14. **Order against part b.** Recommended: M1–M4 on `Bytes` (32 bytes) as
+    soon as approved; other widths follow part b's M1 with no change here.
+    Alternative: wait for part b's M1.
