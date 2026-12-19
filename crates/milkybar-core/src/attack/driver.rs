@@ -753,9 +753,18 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         deriv_state[i] = state;
     }
 
-    // Outside the derivation fragment, let wires to the verifier carry a copy of
-    // an earlier wire, or the very value its assert expects when the attacker
-    // can derive it in time (a recomputed hash, an inverse of its own choice).
+    // Wherever the derivation search did not cover the goal, let wires to the
+    // verifier carry a copy of an earlier wire, or the very value its assert
+    // expects when the attacker can derive it in time (a recomputed hash, an
+    // inverse of its own choice).
+    //
+    // "Did not cover" is every outcome but `Tried`: the search was refused
+    // (`NotApplicable`), gave up (`Stopped`) or ran out of budget
+    // (`BudgetCut`). The oracle returns only `Verdict::Attack`, confirmed
+    // against the concrete run, so widening the gate can add attacks and never
+    // a HOLDS. It used to run for `NotApplicable` alone, which tied it to the
+    // fragment whitelist: admitting hashes to the fragment then moved these
+    // protocols to `Stopped` and silently lost the attacks the oracle finds.
     let spec = KnowledgeSpec {
         corrupt: &settings.corrupt,
         leaks: &settings.leaks,
@@ -771,10 +780,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         else {
             continue;
         };
-        if results[i].is_some()
-            || settings.passive
-            || !matches!(deriv_state[i], DerivState::NotApplicable(_))
-        {
+        if results[i].is_some() || settings.passive || deriv_state[i].covered() {
             continue;
         }
         let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
@@ -1010,8 +1016,14 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                         "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
                     ));
                 }
+                // The tag binding is a proof in its own right: the verifier's
+                // acceptance compares a hash whose tag commits to exactly the
+                // agreed values, so accepting pins them whatever the attacker
+                // delivers. It stands wherever the derivation search did not
+                // settle the goal itself, not only where the whitelist refused
+                // the protocol outright.
                 if exhaustive
-                    && matches!(st, DerivState::NotApplicable(_))
+                    && !st.covered()
                     && let Some(b) = tag_bindings[i].as_ref().filter(|b| b.holds())
                 {
                     return Verdict::Holds(format!(

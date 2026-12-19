@@ -58,6 +58,14 @@ calls it before `derive_for_session` and, on rejection, sets
 `driver.rs:968`: "derivation search not applied for `<goal>`: hash_scalar appears
 in a protocol expression".
 
+**Since M15.3a** a tagged `hash`/`hash_scalar` is admitted as an opaque atom, so
+only `inv` still refuses a protocol outright. The search now runs on these
+protocols and, where acceptance hashes a delivered value, stops there instead
+(`search.rs`, "the acceptance condition hashes or inverts a delivered value") —
+the same fail-closed `UNKNOWN`, reached with a reason about the goal rather than
+about the whole protocol. Deciding those goals is M15.3b. The rest of this
+section describes the wall as the design found it.
+
 Two consequences, and only the second is the real problem:
 
 - The *attack-finding* half loses the algebraic solver. The menu search
@@ -786,7 +794,8 @@ AST engine and the VM engine stay in step.
 | M15.0 | **This design.** | M0 | No code. |
 | M15.1 | **`Coeff` split** (§2.4 item 1): `Coeff` extracted from `Field`; `Poly`, `Mono`, `Echelon`, `Space` generic over it. | — | Pure refactor, no verdict change; `linalg_tests.rs` is the gate. |
 | M15.2 | **`Theory` trait and the group theory** (§2.1): the trait, `Answer`, `Completeness`, and today's rules wrapped as `group.<curve>/1`, still the only implementation. | **M9** | WS18 decision 11 puts the trait and `Sym::App` at M9; this is that PR on the AST side. |
-| M15.3 | **Free-hash theory** (§3): `hash.free/1`, the generic saturation fixpoint, per-goal fragments replacing `in_fragment`, `bind.rs` kept and cross-checked. | M9 | Acceptance: the two goals of §3 decided (corpus `replay_fs_verifier_nonce_ok`'s agreement, and heldout `q10`, whose change is a STOP for owner review); 0 false HOLDS. This is audit finding H2. |
+| M15.3a | **Hashes inside the fragment** (§3): a tagged `hash`/`hash_scalar` is an opaque atom the whitelist admits, so one hash no longer switches the derivation search off for the whole protocol. The two verdict rules that keyed off "the whitelist refused this protocol" — the `oracle.rs` attack finder and the `bind.rs` tag-binding HOLDS — key off `DerivState::covered()` instead. Every `hash_scalar` the attacker can compute joins the solver's span from the first slot at which the timed closure derives it, even when it is also a later wire, so the span still over-approximates the attacker now that hashes reach the search. A hash the closure does not derive stays out only when `GroupTheory::complete_for_target` accepts it, and a candidate that uses a computed hash cannot be replayed, so it is never confirmed and ends `UNKNOWN`, never `HOLDS`. | M9 | Landed. No verdict change on any of the 96 files; the search now reaches 13 goals it used to refuse outright. This is the structural half of audit finding H2. |
+| M15.3b | **Free-hash deduction** (§3): `hash.free/1` and the saturation fixpoint, so an acceptance condition that hashes a *delivered* value can be decided instead of stopping. Per-goal fragments for the remaining protocol-wide clauses. | M9 | Acceptance: the two goals of §3 decided (corpus `replay_fs_verifier_nonce_ok`'s agreement, and heldout `q10`, whose change is a STOP for owner review); 0 false HOLDS. This is audit finding H2. |
 | M15.4 | **Scheduler** (§4.1): explicit event schedule, sequential composition only. | M9 | Acceptance: byte-identical `RunData` and verdicts on all 96 files. |
 | M15.5 | **Interleaving + POR** (§4.2–4.4) behind `threat { interleave; }`, off by default. | M9–M10 | Acceptance: the cross-session relay example; unreduced-vs-POR differential on small protocols. |
 | M15.6 | **Programmable-oracle mode and the `RosLinear` note** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Acceptance: both examples report `UNKNOWN` with the `RosLinear` relation printed, and no ATTACK or HOLDS; the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |

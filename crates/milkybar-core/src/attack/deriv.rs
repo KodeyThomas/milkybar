@@ -18,6 +18,11 @@ pub(super) enum ItemPath {
     Wire { slot: usize },
     /// A role-level `public` binding.
     Public { role: String, var: String },
+    /// A `hash_scalar` the attacker computes from values it already holds;
+    /// `atom` indexes the probe run's atom table. Replay cannot rebuild it, so
+    /// a candidate that uses one is never confirmed: it fails closed to
+    /// `UNKNOWN`, and the hash-recomputation oracle gets its turn.
+    Hash { atom: usize },
 }
 
 #[derive(Clone, Debug)]
@@ -257,6 +262,7 @@ fn resolve_path<F: Field>(
             .find(|w| w.slot_index == *slot)
             .map(|w| w.sent.clone()),
         ItemPath::Public { role, var } => longterm.get(role).and_then(|e| e.get(var)).cloned(),
+        ItemPath::Hash { .. } => None,
     }
 }
 
