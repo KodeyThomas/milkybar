@@ -421,6 +421,14 @@ fn format_value(layout: &ResultLayout, value: &Value) -> String {
         (_, Value::Int(v)) => v.to_string(),
         (_, Value::Bool(b)) => b.to_string(),
         (_, Value::Bytes(bytes)) => hex_of(bytes),
+        (ResultLayout::ByteStruct { name, fields, .. }, Value::Struct(items)) => {
+            let fields: Vec<String> = fields
+                .iter()
+                .zip(items)
+                .map(|((field, _), item)| format!("{field}: {}", format_value(layout, item)))
+                .collect();
+            format!("{name} {{ {} }}", fields.join(", "))
+        }
         (_, Value::Array(items)) => {
             let mut bytes = Vec::with_capacity(items.len());
             for item in items {

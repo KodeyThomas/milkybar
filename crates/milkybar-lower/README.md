@@ -19,8 +19,9 @@ unchanged and runs through the compiled acceptance arm.
   `bool`; a result may also be `()`.
 - Non-entry functions may take and return flat aggregates and `bytes`, using
   the internal calling convention described below. Entry functions use scalars
-  plus the manifest ABI types: `bytes` and fixed byte arrays `[u8; N]` (see
-  "Entry ABI and manifest"); other arrays and structs are not entry types.
+  plus the manifest ABI types: `bytes` and fixed byte arrays `[u8; N]`, and as
+  a result a struct whose fields are all fixed byte arrays (see "Entry ABI and
+  manifest"); other arrays and structs are not entry types.
 - `bytes` entry parameters and results need an `EntryShape` with a declared
   word capacity; `lower_program` uses an empty shape and rejects them with
   `MissingEntryCapacity`.
@@ -203,6 +204,20 @@ Result encoding over `RETURN`:
 - fixed byte array `[u8; N]`: the source entry packs its `N` element words
   into `ceil(N / 32)` packed words; the wrapper stores them in memory order
   and emits `RETURN(0, N)`. For `[u8; 32]` this is `RETURN(offset, 32)`.
+- struct of fixed byte arrays, `struct S { a: [u8; A], b: [u8; B], .. }`
+  (WS14 M7): its flat layout is the element words of its fields in order, so
+  it is returned exactly as a `[u8; A + B + ..]`, with the same wrapper,
+  output bytes and gas. Only the manifest differs: layout `ByteStruct` names
+  the struct and its fields, `decode_result` splits the output into a
+  `Value::Struct` of byte arrays, and `ResultSpec::wire_type` is the
+  `[u8; A + B + ..]` the bytes encode. The `lower compile` sidecar records
+  that wire type, so `lower exec` prints the bytes unsplit. This lets a role's
+  result be `RoleOut { state: secret [u8; S], outbox: [u8; O] }`, with a label
+  per field, while the host and manifest offsets keep the `[u8; S + O]` ABI
+  (`milkybar-lang` README, "Secrets (WS14 design)", decision 9). A struct
+  with any other field, and a struct parameter, stay unsupported; the
+  vm-isa-2 rework keeps per-shape stack words for entries (`milkybar-vm`
+  README, decision 9), so this needs no VM change.
 - `bytes`: the source entry returns `capacity_words` packed words followed by
   a length word; if the value is longer than `32 * capacity_words`, the source
   entry executes a sticky `TRAP TRAP_ENTRY_BYTES_OVERFLOW` (reason `3`) before
