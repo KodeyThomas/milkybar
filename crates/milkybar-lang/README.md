@@ -162,12 +162,12 @@ operands. A **sink** demands a public operand:
 | either operand of `/`, `%` | divisor: the #174 zero check; dividend: host time (§1) | `DIV`, `MOD` |
 | shift amount of `<<`, `>>` | static gas, but host time depends on the amount (§1) | `SHL`, `SHR` |
 | operands of `<`, `<=`, `>`, `>=` | static gas, but host `LT`/`GT` exit early (§1); `borrow_mask` is the branch-free form | `LT`, `GT` |
-| `==`/`!=` on `bytes` | the comparison exits early at the first differing byte | `bytes_eq` |
+| `==`/`!=` on `bytes`, or on an array or struct that contains `bytes` | the comparison exits early at the first differing byte; aggregates holding `bytes` do not lower today, but the rule is by type so it holds once they do | `bytes_eq` |
 | modulus or descriptor of a `prim_*` | the precompile's gas depends on the public `m` and descriptor | `XOP` |
 | scalar operands of `prim_*_vt`, `prim_*_msm_vt2` (`EC_SMUL_VT`, `EC_MSM_VT`) | variable time by contract (VM README §5) | `XOP` |
 
-`==` on integers, arrays and structs is constant-time: the lowering ANDs the
-words together, so secrets may be compared and the resulting `bool` is
+`==` on integers, and on arrays and structs of fixed-word leaves (no `bytes`),
+is constant-time: the lowering ANDs the words together, so secrets may be compared and the resulting `bool` is
 secret. A secret `bool` can be stored, compared and returned, but it cannot be
 branched on. The libraries use masks instead (`ct_select`, `borrow_mask`).
 `bytes` lengths are public by definition. `len(b)` is public even for

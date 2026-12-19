@@ -93,6 +93,16 @@ impl T {
     }
 }
 
+/// Whether `ty` is `bytes` or an aggregate holding one: its `==` is not a fixed-word fold.
+fn has_bytes(prog: &Program, ty: &Type) -> bool {
+    match ty {
+        Type::Bytes => true,
+        Type::Array(elem, _) => has_bytes(prog, elem),
+        Type::Struct(id) => prog.structs[*id].fields.iter().any(|(_, f)| has_bytes(prog, f)),
+        _ => false,
+    }
+}
+
 fn shape(prog: &Program, ty: &Type, t: T) -> T {
     match (ty, t) {
         (Type::Struct(id), T::Leaf(m)) => T::Fields(
@@ -233,7 +243,7 @@ impl Cx<'_> {
                     BinOp::Shl | BinOp::Shr if SHIFT_IS_SINK => {
                         self.sink(r, Why::Local("shift amount", *span))
                     }
-                    BinOp::Eq | BinOp::Ne if expr_type(lhs) == Type::Bytes => {
+                    BinOp::Eq | BinOp::Ne if has_bytes(self.prog, &expr_type(lhs)) => {
                         self.sink(l | r, Why::Local("`==` on bytes (early exit)", *span))
                     }
                     _ => {}
