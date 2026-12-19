@@ -1,5 +1,7 @@
 // Goals that parse but are not checked on main: zero_knowledge and never.
 protocol UnsupportedGoals {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
     role Prover {
         secret x = random(Scalar);
     }

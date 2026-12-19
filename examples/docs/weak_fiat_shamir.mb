@@ -5,7 +5,7 @@
 // Adapted from examples/corpus/weak_fiat_shamir.mb; protocol body unchanged.
 // The soundness checker forges an accepting transcript: ATTACK.
 protocol WeakFiatShamir {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover {
         secret x = random(Scalar);

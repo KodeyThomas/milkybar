@@ -1,6 +1,8 @@
 // Expected: ACCEPTED (a named derived macro result passed to a `fn` that hashes
 // it stays the revealed committed binding; no spurious A-2/B-11 warning).
 protocol FnMacroCommitNamedArg {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
     fn tweak(m: Scalar) -> Scalar {
         m + 1
     }

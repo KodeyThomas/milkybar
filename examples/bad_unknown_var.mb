@@ -1,6 +1,6 @@
 // Intentionally buggy: references an unknown identifier
 protocol BadUnknownVar {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Alice {
         secret x = random(Scalar);

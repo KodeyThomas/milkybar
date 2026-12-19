@@ -1,7 +1,7 @@
 // Expected: REJECTED by static analyzer after expansion (nonce passed through
 // a `fn` argument and reused across two outputs).
 protocol BadFnNonceReuse {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     fn mask(n: Scalar, c: Scalar, s: Scalar) -> Scalar {
         let cs = c * s;

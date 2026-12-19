@@ -2,6 +2,8 @@
 // result `y = tweak(x)` and revealing only `x` leaves `y` unrevealed, matching
 // hand-expanded `let y = x + 1;`).
 protocol FnMacroNamedResultUnrevealed {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
     fn tweak(m: Scalar) -> Scalar {
         m + 1
     }

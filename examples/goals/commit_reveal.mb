@@ -1,5 +1,7 @@
 // Hash-based Commit-Reveal with explicit `reveal`
 protocol CommitReveal {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
     role Alice {
         secret choice = random(Scalar);
         nonce blind = random(Scalar);

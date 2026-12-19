@@ -1,6 +1,6 @@
 // Intentionally buggy: cancellation attack — m1 - m2 over the same nonce cancels k
 protocol BadMaskCancel {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Alice {
         secret x = random(Scalar);

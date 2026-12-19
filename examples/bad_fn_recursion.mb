@@ -1,6 +1,6 @@
 // Expected: REJECTED at expansion (mutual recursion cycle).
 protocol BadFnRecursion {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     fn ping(x: Scalar) -> Scalar {
         pong(x + 1)

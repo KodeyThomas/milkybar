@@ -1,6 +1,6 @@
 // Intentionally buggy: sends the DH shared secret point WITHOUT reveal
 protocol BadEcdhLeak {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Alice {
         secret a = random(Scalar);

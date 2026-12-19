@@ -1,7 +1,7 @@
 // Expected: ACCEPTED (B3: `fn` calls hoisted out of a step `assert` must keep
 // the assertion's DLog-warning suppression, matching hand expansion).
 protocol FnMacroAssertDlog {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     fn pubkey(s: Scalar) -> Point {
         s * G

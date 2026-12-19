@@ -27,7 +27,7 @@ group (see `lib/lang/README.md`):
 | `Secp256k1 encoding sec1_compressed hash sha256` | `secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb` | `milkybar-v2` |
 
 `tests/differential.rs` runs both: the legacy examples, and the secp256k1
-twin of each (every `= Ristretto255;` becomes the secp256k1 profile) together
+twin of each (`group::twin` names the secp256k1 profile in every Ristretto255 declaration) together
 with `examples/groups/`. `milkybar-host` (`milkybar vm-run`, `milkybar fuzz`,
 `milkybar attack --confirm-vm`) runs both profiles. `milkybar compile` refuses a protocol with static errors
 (it runs the analyzer and prints its diagnostics, as `milkybar run` does, but

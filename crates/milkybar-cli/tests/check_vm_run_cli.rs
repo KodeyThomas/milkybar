@@ -30,7 +30,8 @@ fn vm_run_with_a_hex_seed_matches_run() {
 
 #[test]
 fn check_prints_the_alias_note_without_failing() {
-    let out = milkybar(&["check", "examples/schnorr.mb"]);
+    // The one example left in the legacy form; its certificate pins its bytes.
+    let out = milkybar(&["check", "examples/checks/paired_echo.mb"]);
     assert_eq!(code(&out), 0);
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(stderr.starts_with("note: `group G = Ristretto255;` means"));

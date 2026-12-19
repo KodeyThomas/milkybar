@@ -1,6 +1,6 @@
 // Non-interactive Schnorr: the challenge is a hash of the statement and commitment.
 protocol SchnorrFS {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover {
         secret x = random(Scalar);

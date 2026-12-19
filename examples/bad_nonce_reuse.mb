@@ -1,6 +1,6 @@
 // Intentionally buggy: reuses `nonce k` across two challenges (enables key recovery!)
 protocol BadNonceReuse {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     role Prover {
         secret x = random(Scalar);

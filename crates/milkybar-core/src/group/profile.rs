@@ -94,12 +94,17 @@ impl Protocol {
     }
 }
 
-/// The same protocol over another group profile, as source: each `= Ristretto255;` declaration
-/// names `profile` instead, and a protocol without a `group` line gets the generator-less
-/// `group <profile>;`. The rewrite is textual, so the rest of the source keeps its bytes. `None`
-/// if the source has no `protocol ... {`.
+/// The same protocol over another group profile, as source: each legacy profile declaration,
+/// `= Ristretto255;` or the explicit `Ristretto255 encoding ristretto255 hash sha256;` (with or
+/// without a generator), names `profile` instead, and a protocol without a `group` line gets the
+/// generator-less `group <profile>;`. The rewrite is textual, so the rest of the source keeps
+/// its bytes. `None` if the source has no `protocol ... {`.
 pub fn twin(source: &str, profile: Profile) -> Option<String> {
     let decl = format!("{profile};");
+    let explicit = format!("{};", Profile::LEGACY);
+    if source.contains(&explicit) {
+        return Some(source.replace(&explicit, &decl));
+    }
     if source.contains("= Ristretto255;") {
         return Some(source.replace("= Ristretto255;", &format!("= {decl}")));
     }
@@ -294,7 +299,10 @@ mod tests {
     fn a_twin_names_the_other_profile() {
         let declared = "protocol P { group G = Ristretto255; group H = Ristretto255; role A {} }";
         let bare = "protocol P { role A {} }";
-        for src in [declared, bare] {
+        let explicit =
+            "protocol P { group G = Ristretto255 encoding ristretto255 hash sha256; role A {} }";
+        let spec = "protocol P { group Ristretto255 encoding ristretto255 hash sha256; role A {} }";
+        for src in [declared, bare, explicit, spec] {
             let twin = twin(src, Profile::SECP256K1).unwrap();
             let proto = parse_str(&twin).unwrap();
             assert_eq!(proto.group_profile().unwrap(), Profile::SECP256K1, "{twin}");
@@ -302,6 +310,10 @@ mod tests {
         assert_eq!(
             twin(bare, Profile::SECP256K1).unwrap(),
             "protocol P { group Secp256k1 encoding sec1_compressed hash sha256; role A {} }"
+        );
+        assert_eq!(
+            twin(spec, Profile::SECP256K1),
+            twin(bare, Profile::SECP256K1)
         );
         assert_eq!(twin("role A {}", Profile::SECP256K1), None);
     }

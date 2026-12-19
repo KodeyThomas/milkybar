@@ -2,6 +2,8 @@
 // salt is a fresh nonce that is never revealed.
 // Adapted from examples/corpus/trap_salted_commit.mb; protocol body unchanged.
 protocol TrapSaltedCommit {
+    group Ristretto255 encoding ristretto255 hash sha256;
+
     role Alice {
         secret choice = random(Scalar);
         nonce salt = random(Scalar);

@@ -1,7 +1,7 @@
 // Expected: ACCEPTED (B4: `x * gen()` returned by a `fn` is recognized as a
 // DLog carve-out, so `x` is not recorded as a committed secret).
 protocol FnMacroHashDlogGen {
-    group G = Ristretto255;
+    group G = Ristretto255 encoding ristretto255 hash sha256;
 
     fn gen() -> Point {
         G

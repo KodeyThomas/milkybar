@@ -1,5 +1,5 @@
-//! The fuzzer over secp256k1: for the twin of every runnable example (each `= Ristretto255;`
-//! becomes `Secp256k1 encoding sec1_compressed hash sha256;`), every role that receives a wire
+//! The fuzzer over secp256k1: for the twin of every runnable example (`group::twin`: each
+//! Ristretto255 declaration names `Secp256k1 encoding sec1_compressed hash sha256` instead), every role that receives a wire
 //! message gets its honest sessions, which accept and send the runtime's bytes; and the honest
 //! Schnorr and Fiat-Shamir twins give no finding.
 
