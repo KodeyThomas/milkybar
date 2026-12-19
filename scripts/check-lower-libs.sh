@@ -4,6 +4,7 @@
 # (`milkybar lower run-tests`). Exit 1 on any disagreement, lowering error or failing test.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
 # --isa 2 lowers for vm-isa-2, where lib/lang/prims.mb calls become precompiles.
+# Every test's compiled gas must match lib/lang/test-gas-isaN.txt; MILKYBAR_BLESS=1 rewrites it.
 # Usage: scripts/check-lower-libs.sh [--gas-report] [--isa 1|2] [milkybar-binary]
 set -euo pipefail
 export LC_ALL=C
@@ -48,6 +49,7 @@ check() {
     local label=$1 file=$2 out
     if out=$("$bin" lower run-tests "$file" "${budget[@]}" 2>&1); then
         echo "ok $label: $(grep '^differential:' <<<"$out")"
+        sed -nE "s|^ok: (.*) \(class .*; compiled gas ([0-9]+)\)$|$label: \1: \2|p" <<<"$out" >>"$work/gas"
     else
         echo "FAIL $label"
         grep -vE '^(ok|profile|interpreter profile):' <<<"$out" || true
@@ -87,6 +89,14 @@ if [ "$gas_report" = 1 ]; then
         gas=$("$bin" lower run "${args[1]}" --entry "${args[2]}" "${budget[@]:0:6}" --arg "${args[3]}" "${args[@]:4}" | awk '/^gas_used:/ { print $2 }')
         echo "gas ${args[0]}: ${gas:?no gas reported}"
     done
+fi
+
+golden=lib/lang/test-gas-isa$isa.txt
+if [ "${MILKYBAR_BLESS:-}" = 1 ]; then
+    cp "$work/gas" "$golden"
+elif ! diff -u "$golden" "$work/gas"; then
+    echo "FAIL test gas differs from $golden"
+    failures=$((failures + 1))
 fi
 
 if [ "$failures" -ne 0 ]; then
