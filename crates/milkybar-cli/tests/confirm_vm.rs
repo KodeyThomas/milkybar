@@ -32,8 +32,8 @@ fn goals_and_heldout() -> Vec<PathBuf> {
 
 #[test]
 fn every_example_attack_is_confirmed_on_the_vm() {
-    // 9 in examples/goals/expected.txt, 30 in examples/heldout/expected-ground-truth.txt.
-    assert_eq!(confirm_all(&goals_and_heldout()), 39);
+    // 11 in examples/goals/expected.txt, 30 in examples/heldout/expected-ground-truth.txt.
+    assert_eq!(confirm_all(&goals_and_heldout()), 41);
 }
 
 #[test]
@@ -66,7 +66,7 @@ fn every_secp256k1_twin_attack_is_confirmed_on_the_vm() {
     let confirmed = confirm_all(&twins);
     std::fs::remove_dir_all(&dir).unwrap();
     println!("confirmed {confirmed} secp256k1 attacks on the VM");
-    assert_eq!(confirmed, 39);
+    assert_eq!(confirmed, 41);
 }
 
 /// Every `ATTACK` of `files` confirmed at `--isa 1` and `--isa 2`, every other verdict line
