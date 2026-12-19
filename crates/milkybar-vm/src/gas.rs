@@ -36,6 +36,12 @@ pub const G_F_ADD: u64 = 8;
 pub const G_F_MUL: u64 = 39;
 /// `F_INV`, `F_POW` at 256 bits: `F_POW` measured 5.9 µs; `F_INV` is faster.
 pub const G_F_EXP: u64 = 2_900;
+/// `F_SQRT` at 256 bits: two exponentiations (Euler's criterion on the
+/// non-residue and the Tonelli-Shanks start) and the loop, 12 µs for
+/// `2^255 - 19`, plus `G_F_SQRT_STEP * s^2` charged dynamically for the
+/// public 2-adicity `s` of `m - 1`.
+pub const G_F_SQRT: u64 = 6_000;
+pub const G_F_SQRT_STEP: u64 = 16;
 
 /// `C_mem(w) = 3*w + floor(w*w/512)`.
 pub fn c_mem(words: u64) -> u64 {

@@ -8,10 +8,10 @@ only normal rejection. An `Observer` sees every step, branch, memory access,
 call and dynamic gas charge without changing the outcome. The crate has no
 dependencies.
 
-`vm-isa-2` is implemented through milestone M2b below: the verifier accepts
+`vm-isa-2` is implemented through milestone M2c below: the verifier accepts
 `(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only; `XOP`
 (`0xC0`) stays `InvalidOpcode` in version 1; in version 2 it runs the 256-bit
-field ops `F_ADD` to `F_POW` (`src/precompile/`; `F_SQRT` comes next),
+field ops `F_ADD` to `F_SQRT` (`src/precompile/`),
 and any other `(op, mode)` is `InvalidPrecompile`. `mb-vm-gas-v2` equals
 `mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8) and adds the precompile
 prices of section 6. `crates/milkybar-precompile-oracle` checks the ops
