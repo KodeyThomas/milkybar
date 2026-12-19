@@ -37,6 +37,12 @@ enum Obs {
         pc: u32,
         taken: bool,
     },
+    /// A precompile's digest of the operands its running time depends on: non-zero only for
+    /// the `*_VT` ops, so a secret reaching one diverges here.
+    Precompile {
+        pc: u32,
+        digest: u64,
+    },
     Mem {
         pc: u32,
         write: bool,
@@ -49,7 +55,10 @@ enum Obs {
 impl Obs {
     fn pc(self) -> u32 {
         match self {
-            Obs::Op { pc, .. } | Obs::Branch { pc, .. } | Obs::Mem { pc, .. } => pc,
+            Obs::Op { pc, .. }
+            | Obs::Branch { pc, .. }
+            | Obs::Precompile { pc, .. }
+            | Obs::Mem { pc, .. } => pc,
         }
     }
 }
@@ -123,6 +132,10 @@ impl Observer for Probe {
             }
             Event::Branch { pc, taken } => {
                 return self.streams[Channel::Control as usize].push(Obs::Branch { pc, taken });
+            }
+            Event::Precompile { pc, digest, .. } => {
+                let obs = Obs::Precompile { pc, digest };
+                return self.streams[Channel::Control as usize].push(obs);
             }
             Event::MemRead {
                 frame_depth,
@@ -438,5 +451,28 @@ mod tests {
             a.streams[control].first_difference(&run(false).streams[control]),
             None
         );
+    }
+
+    /// A secret scalar reaching `EC_SMUL_VT` is a control divergence; at `EC_SMUL` it is not.
+    #[test]
+    fn a_secret_scalar_is_flagged_at_ec_smul_vt_only() {
+        use milkybar_vm::precompile::{EC_SMUL, EC_SMUL_VT, SW_256, digest};
+        let run = |op, k: u64| {
+            let mut probe = Probe::default();
+            let words = [milkybar_vm::u256::U256::from_u64(k)];
+            probe.event(Event::Precompile {
+                pc: 9,
+                op,
+                mode: SW_256,
+                gas: 45_300,
+                digest: digest(op, &words),
+            });
+            probe
+        };
+        let control = Channel::Control as usize;
+        let differ =
+            |op| run(op, 1).streams[control].first_difference(&run(op, 2).streams[control]);
+        assert_eq!(differ(EC_SMUL_VT), Some(0));
+        assert_eq!(differ(EC_SMUL), None);
     }
 }

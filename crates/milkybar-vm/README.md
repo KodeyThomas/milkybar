@@ -381,8 +381,8 @@ restores them; the curve equation and `EC_EQ` compare homogeneous sides and
 need no conversion, and `EC_NEG` none at all. Converting every coordinate in
 and out cost about 60 ns more per `EC_ADD`.
 
-The scalar multiplications measured at M5 (validation included, worst-case
-public scalar): `EC_SMUL` 53.4 µs on Edwards and 94.4 µs on Weierstrass,
+Milestone M5 measured the scalar multiplications (validation included,
+worst-case public scalar): `EC_SMUL` 53.4 µs on Edwards and 94.4 µs on Weierstrass,
 `EC_SMUL_VT` 49.6 and 85.1 µs, against `F_MUL` at 75 ns in the same runs. Each
 price is `V` plus the rest of `ceil(1.5 k t)`, rounded up to 100: 20,000 and
 45,200 for `EC_SMUL`, 18,200 and 40,800 for `EC_SMUL_VT`. Edwards comes in
@@ -611,8 +611,17 @@ Each is one small PR from `main`.
    Ed25519 signature suite 1.5x, a Schnorr verifier session 1.3x. The
    libraries keep their own equality, curve checks and affine conversions,
    because the group ops pay the descriptor validation `V` on every call.
-6. **M5, scalar multiplication:** `EC_SMUL`, `EC_SMUL_VT`; `emul`, `pmul`
-   and Ristretto switch at isa 2; `lower ct` and dudect tests.
+6. **M5, scalar multiplication:** `EC_SMUL`, `EC_SMUL_VT` for both shapes,
+   with the oracle cross-check and a test that `EC_SMUL` gas and events do
+   not depend on its operands. M5b, a separate PR, switches `emul`,
+   `emul_base`, `pmul` and `pmul_base` to `EC_SMUL` and the public-scalar
+   multiplications to `EC_SMUL_VT` at isa 2 (Ristretto goes through
+   `emul`), and `lower ct` reads the `*_VT` digest. Measured at isa 2 against
+   M4b: an `emul` costs 26,137 gas (was 767,852) and a `pmul` 46,186 (was
+   599,907); the ECDH suite 5.0x less, the Ed25519 signature suite 2.3x, a
+   Schnorr session 1.7x to 1.8x. `lower ct` shows no leak on Ed25519, ECDSA
+   and BIP-340 signing, ECDH, `emul` and `pmul`. No dudect harness exists
+   yet.
 7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT`; verification paths use them.
 8. **M7, hash ops:** the three compression ops and the `lib/lang` switch.
 9. **M8, calibration:** final gas values from an idle reference machine,

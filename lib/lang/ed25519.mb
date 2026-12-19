@@ -478,10 +478,14 @@ fn eadd_niels(a: EPoint, ypx: u256, ymx: u256, xy2d: u256) -> EPoint {
     return EPoint { x: fe_mul(e, f), y: fe_mul(g, h), z: fe_mul(f, g), t: fe_mul(e, h) };
 }
 
-// k * B for any 256-bit k in constant time: one addition per nibble of k from `ED_BASE`, no
-// doublings. Row i of the table is scanned in full under masks, so no branch or memory address
+// k * B for any 256-bit k in constant time: `EC_SMUL` on `vm-isa-2`; otherwise one addition per
+// nibble of k from `ED_BASE`, no doublings. Row i of the table is scanned in full under masks, so no branch or memory address
 // depends on k.
 fn emul_base(k: u256) -> EPoint {
+    if target_isa() == 2u16 {
+        let r = prim_te_smul(ED_DESC, k, PrimTe { x: BX, y: BY, z: 1u256, t: BT }).p;
+        return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
+    }
     let tab = ED_BASE;
     let mut r = identity();
     for i in 0..64u64 {
@@ -501,11 +505,16 @@ fn emul_base(k: u256) -> EPoint {
     return r;
 }
 
-// k * p for any 256-bit k in constant time: a fixed 4-bit window over all 64
-// nibbles of k (4 doublings and one addition each), with the multiple
-// chosen by a full masked scan, so no branch or memory address depends on k.
-// The base point `B` itself (recognised by its public coordinates) takes `emul_base`.
+// k * p for any 256-bit k in constant time. On `vm-isa-2` it is `EC_SMUL`, for a point on the
+// curve (normalised, Z = 1; any other point gives (0, 0, 0, 0)). Otherwise a fixed 4-bit window
+// over all 64 nibbles of k (4 doublings and one addition each), with the multiple chosen by a
+// full masked scan, so no branch or memory address depends on k. The base point `B` itself
+// (recognised by its public coordinates) takes `emul_base`.
 fn emul(k: u256, p: EPoint) -> EPoint {
+    if target_isa() == 2u16 {
+        let r = prim_te_smul(ED_DESC, k, PrimTe { x: p.x, y: p.y, z: p.z, t: p.t }).p;
+        return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
+    }
     if p.x == BX && p.y == BY && p.z == 1u256 && p.t == BT {
         return emul_base(k);
     }
@@ -562,8 +571,15 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
 // a * B + b * q by Straus-Shamir interleaving: one shared run of about 256 doublings, with
 // a in width-8 NAF over the odd multiples of B in `ED_ODD_B` (about 28 additions) and b in
 // width-5 NAF over q, 3q, ..., 15q (about 43). Branches on a and b, so only for public scalars
-// (verification). Same group element as `eadd(emul(a, B), emul(b, q))`.
+// (verification). Same group element as `eadd(emul(a, B), emul(b, q))`. On `vm-isa-2`, two
+// `EC_SMUL_VT` and an `EC_ADD`.
 fn emul_double_vartime(a: u256, b: u256, q: EPoint) -> EPoint {
+    if target_isa() == 2u16 {
+        let pq = PrimTe { x: q.x, y: q.y, z: q.z, t: q.t };
+        let ra = prim_te_smul_vt(ED_DESC, a, PrimTe { x: BX, y: BY, z: 1u256, t: BT }).p;
+        let r = prim_te_add(ED_DESC, ra, prim_te_smul_vt(ED_DESC, b, pq).p).p;
+        return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
+    }
     let na = wnaf(a, 8u64);
     let nb = wnaf(b, 5u64);
     let tab = ED_ODD_B;
@@ -605,8 +621,13 @@ fn emul_double_vartime(a: u256, b: u256, q: EPoint) -> EPoint {
 
 // k * p by width-5 wNAF (`emul_double_vartime` with a = 0): about 256 doublings and 43
 // additions. Branches on k, so only for public scalars (verification, subgroup checks). Same
-// group element as `emul`. The base point takes the cheaper `emul_base`.
+// group element as `emul`. The base point takes the cheaper `emul_base`. `EC_SMUL_VT` on
+// `vm-isa-2`.
 fn emul_vartime(k: u256, p: EPoint) -> EPoint {
+    if target_isa() == 2u16 {
+        let r = prim_te_smul_vt(ED_DESC, k, PrimTe { x: p.x, y: p.y, z: p.z, t: p.t }).p;
+        return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
+    }
     if p.x == BX && p.y == BY && p.z == 1u256 && p.t == BT {
         return emul_base(k);
     }

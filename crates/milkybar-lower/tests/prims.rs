@@ -7,7 +7,7 @@
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
 use milkybar_lower::{LoweredSet, PRIMS, lower_entries};
-use milkybar_vm::precompile::{self, F_POW, F_SQR, F_SQRT, FIELD_256, SW_256};
+use milkybar_vm::precompile::{self, EC_SMUL, EC_SMUL_VT, F_POW, F_SQR, F_SQRT, FIELD_256, SW_256};
 use milkybar_vm::{Outcome, Profile, U256 as Word};
 
 /// Each prim behind an entry that returns `v` when `ok`, and otherwise rejects at the second
@@ -351,7 +351,11 @@ fn an_isa_test_is_resolved_before_lowering() {
 /// Each curve prim behind `e_<name>(i, descriptor and coordinates...)`, which returns output
 /// coordinate `i`, or the status as 0 or 1 for `i` = the number of output coordinates.
 fn curve_source(base: &str) -> (String, Vec<(&'static str, u8, u8)>) {
-    let prims: Vec<_> = PRIMS.into_iter().filter(|p| p.2 != FIELD_256).collect();
+    // The scalar multiplications have their own test: their references are slow.
+    let prims: Vec<_> = PRIMS
+        .into_iter()
+        .filter(|p| p.2 != FIELD_256 && !matches!(p.1, EC_SMUL | EC_SMUL_VT))
+        .collect();
     let mut source = base.to_owned();
     for &(name, op, mode) in &prims {
         let layout = precompile::operands(op, mode).expect("assigned");
@@ -437,6 +441,10 @@ fn small_points(sw: bool, p: u64, a: u64, b: u64) -> Vec<(u64, u64)> {
         .filter(|&(x, y)| on(x, y))
         .collect()
 }
+
+/// The shape's index into the scalar-multiplication prims, the descriptor, points as words, and
+/// scalars.
+type SmulCase = (usize, [[u64; 4]; 3], Vec<Vec<[u64; 4]>>, Vec<[u64; 4]>);
 
 /// Weierstrass or not, the descriptor, and affine points on the curve.
 type TestCurve = (bool, [[u64; 4]; 3], Vec<([u64; 4], [u64; 4])>);
@@ -595,4 +603,214 @@ fn curve_prims_agree_with_the_precompiles_four_ways() {
         }
     }
     assert!(checked > 1000, "{checked} cases");
+}
+
+/// The scalar multiplication prims four ways, one call per runner and case: the interpreter
+/// calls the prim itself, and each VM runs an entry returning every output word and the
+/// status as bytes. Cases: secp256k1 and edwards25519 with the identity, order-2, off-curve and
+/// non-canonical points and edge scalars, and small even-order and composite curves.
+#[test]
+fn scalar_multiplication_prims_agree_four_ways() {
+    let mut source = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../lib/lang/prims.mb"
+    ))
+    .expect("prims.mb readable");
+    let prims = [
+        ("prim_sw_smul", EC_SMUL, SW_256),
+        ("prim_sw_smul_vt", EC_SMUL_VT, SW_256),
+        ("prim_te_smul", EC_SMUL, precompile::TE_256),
+        ("prim_te_smul_vt", EC_SMUL_VT, precompile::TE_256),
+    ];
+    for (name, _, mode) in prims {
+        let (point, coords) = if mode == SW_256 {
+            ("PrimSw", &["x", "y", "z"][..])
+        } else {
+            ("PrimTe", &["x", "y", "z", "t"][..])
+        };
+        let n = coords.len();
+        let params: Vec<String> = coords.iter().map(|c| format!("{c}: u256")).collect();
+        let fields: Vec<String> = coords.iter().map(|c| format!("{c}: {c}")).collect();
+        let outs: Vec<String> = coords.iter().map(|c| format!("r.p.{c}")).collect();
+        source.push_str(&format!(
+            "fn e_{name}(p: u256, a: u256, b: u256, k: u256, {}) -> [u8; {len}] {{
+                let r = {name}(PrimCurve {{ p: p, a: a, b: b }}, k, {point} {{ {} }});
+                let mut s = 0u256;
+                if r.ok {{ s = 1u256; }}
+                let v: [u256; {}] = [{}, s];
+                let mut out: [u8; {len}] = [0u8; {len}];
+                for w in 0..{}u64 {{
+                    for j in 0..32u64 {{
+                        out[32u64 * w + j] = ((v[w] >> (8u64 * (31u64 - j))) & 0xFFu256) as u8;
+                    }}
+                }}
+                return out;
+            }}\n",
+            params.join(", "),
+            fields.join(", "),
+            n + 1,
+            outs.join(", "),
+            n + 1,
+            len = 32 * (n + 1),
+        ));
+    }
+    let program = milkybar_lang::compile(&source).expect("smul prims compile");
+    let names: Vec<String> = prims.iter().map(|(name, ..)| format!("e_{name}")).collect();
+    let runs = [1, 2].map(|isa| Run::entries(&program, isa, &names));
+    let interp = InterpOptions {
+        fuel: u64::MAX / 2,
+        ..InterpOptions::default()
+    };
+    let pk = hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F");
+    let n_secp = hex("FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141");
+    let p25519 = hex("7FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFED");
+    let l = hex("1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3ED");
+    let minus = |m: [u64; 4], v: u64| Word(m).wrapping_sub(Word::from_u64(v)).0;
+    let eight_l = Word(l).shift_left(3).0;
+    let (g, b) = (
+        [
+            hex("79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798"),
+            hex("483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8"),
+        ],
+        [
+            hex("216936D3CD6E53FEC0A4E231FDD6DC5C692CC7609525A7B2C9562D608F25D51A"),
+            hex("6666666666666666666666666666666666666666666666666666666666666658"),
+        ],
+    );
+    let ed_d = hex("52036CEE2B6FFE738CC740797779E89800700A4D4141D8AB75EB4DCA135978A3");
+    let extended = |m, (x, y): ([u64; 4], [u64; 4]), z| {
+        vec![mul(x, z, m), mul(y, z, m), z, mul(mul(x, y, m), z, m)]
+    };
+    let max = [u64::MAX; 4];
+    let mut cases: Vec<SmulCase> = vec![
+        (
+            0,
+            [pk, small(0), small(7)],
+            vec![
+                vec![mul(g[0], small(5), pk), mul(g[1], small(5), pk), small(5)],
+                vec![small(0), small(1), small(0)],
+                vec![small(1), small(1), small(1)],
+                vec![g[0], pk, small(1)],
+            ],
+            vec![small(0), small(3), n_secp, max],
+        ),
+        (
+            2,
+            [p25519, minus(p25519, 1), ed_d],
+            vec![
+                extended(p25519, (b[0], b[1]), small(9)),
+                vec![small(0), minus(p25519, 1), small(1), small(0)],
+                vec![small(0), small(1), small(1), small(0)],
+                vec![small(1), small(1), small(1), small(1)],
+            ],
+            vec![small(0), small(3), eight_l, max],
+        ),
+    ];
+    // Small curves: Weierstrass with a point of order 2 (mod 13, and composite mod 15), and
+    // Edwards mod 13 and composite mod 15, each point at scale 3 (a non-unit mod 15).
+    for (k, p, a, d) in [(0, 13, 2, 3), (0, 15, 2, 3), (2, 13, 1, 2), (2, 15, 1, 14)] {
+        let pts = small_points(k == 0, p, a, d);
+        let (m, three) = (small(p), small(3));
+        let points = pts
+            .iter()
+            .enumerate()
+            // Every point of order 2 (y = 0, or x = 0 for Edwards), where algorithm 1 fails.
+            .filter(|&(i, &(x, y))| i % 6 == 0 || if k == 0 { y == 0 } else { x == 0 })
+            .map(|(_, &(x, y))| {
+                let (x, y) = (small(x), small(y));
+                if k == 0 {
+                    vec![mul(x, three, m), mul(y, three, m), three]
+                } else {
+                    extended(m, (x, y), three)
+                }
+            })
+            .collect();
+        cases.push((
+            k,
+            [m, small(a), small(d)],
+            points,
+            vec![small(2), small(7), max],
+        ));
+    }
+    // EC_SMUL_VT's reference is EC_SMUL's: one scalar shows it lowers to its own op.
+    let mut jobs = vec![];
+    for (k, desc, points, scalars) in cases {
+        for point in points {
+            for &scalar in &scalars {
+                let vt = (scalar == max).then_some(k + 1);
+                for kk in [Some(k), vt].into_iter().flatten() {
+                    jobs.push((kk, desc, point.clone(), scalar));
+                }
+            }
+        }
+    }
+    assert!(jobs.len() > 50, "{} cases", jobs.len());
+    // Each case runs the 256-step reference twice: spread them over threads.
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
+    std::thread::scope(|s| {
+        for chunk in jobs.chunks(jobs.len().div_ceil(threads)) {
+            let (program, runs, interp) = (&program, &runs, &interp);
+            s.spawn(move || {
+                for (kk, desc, point, scalar) in chunk {
+                    let (kk, desc, scalar) = (*kk, *desc, *scalar);
+                    let (_, op, mode) = prims[kk];
+                    let mut pop: Vec<Word> = vec![Word(scalar)];
+                    pop.extend(point.iter().map(|&w| Word(w)));
+                    pop.extend(desc.iter().map(|&w| Word(w)));
+                    let (out, ok) = precompile::run_op(op, mode, &pop);
+                    let mut want: Vec<u8> = out[..point.len()]
+                        .iter()
+                        .flat_map(|w| w.to_be_bytes())
+                        .collect();
+                    want.extend(Word::from_u64(ok.into()).to_be_bytes());
+                    let int = |w: [u64; 4]| Value::Int(U256 { limbs: w });
+                    let args = vec![
+                        Value::Struct(desc.iter().map(|&w| int(w)).collect()),
+                        int(scalar),
+                        Value::Struct(point.iter().map(|&w| int(w)).collect()),
+                    ];
+                    let what = format!("{} {desc:x?} k = {scalar:x?} {point:x?}", prims[kk].0);
+                    let reference: Vec<u8> = match call_function(program, prims[kk].0, args, interp)
+                    {
+                        Ok(Value::Struct(f)) => match f.as_slice() {
+                            [Value::Bool(ok), Value::Struct(p)] => p
+                                .iter()
+                                .map(|v| match v {
+                                    Value::Int(v) => Word(v.limbs),
+                                    other => panic!("{other:?}"),
+                                })
+                                .chain([Word::from_u64((*ok).into())])
+                                .flat_map(|w| w.to_be_bytes())
+                                .collect(),
+                            other => panic!("{what}: {other:?}"),
+                        },
+                        other => panic!("{what}: {other:?}"),
+                    };
+                    assert_eq!(reference, want, "interpreter, {what}");
+                    let mut words = desc.to_vec();
+                    words.push(scalar);
+                    words.extend(point.iter().copied());
+                    for run in runs {
+                        let manifest = &run.set.entries[kk];
+                        let args: Vec<Value> = words.iter().map(|&w| int(w)).collect();
+                        let args = manifest.encode_args(&args).expect("scalar args");
+                        let out =
+                            run.set
+                                .artifact
+                                .execute(manifest.function_index, &args, &run.profile);
+                        match out {
+                            Ok(Outcome::Success { output, .. }) => {
+                                assert_eq!(
+                                    output, want,
+                                    "isa {}, {what}",
+                                    run.profile.gas_schedule_id
+                                )
+                            }
+                            other => panic!("{what}: {other:?}"),
+                        }
+                    }
+                }
+            });
+        }
+    });
 }

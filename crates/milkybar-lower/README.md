@@ -312,7 +312,11 @@ in CI too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`
 `vm-isa-2`, `precompile::run`): the field ops on prime, composite and invalid
 moduli, the curve ops on secp256k1, edwards25519 and small curves (singular,
 composite, a square `d`) with points at random projective scales, the
-identity, off-curve and non-canonical points.
+identity, off-curve and non-canonical points. The scalar multiplications take
+a test of their own, on threads, because each reference call is 256 masked
+steps: edge scalars (0, the group order, all ones) on both curves and every
+point of order 2 on small even-order and composite curves, where the
+Weierstrass fallback matters.
 `tests/constant_time.rs` checks the scalar multiplications on both ISAs.
 
 ## Costs
@@ -392,7 +396,9 @@ interpreter path is unchanged.
 [--arg NAME=VALUE]... [--samples N] [--seed N]` is a dynamic leak checker. It
 fixes the public arguments, runs the entry on edge-case then seeded-random
 secret values, and compares three channels through the VM observer: the
-executed `(function, pc, opcode)` sequence with every branch direction, the
+executed `(function, pc, opcode)` sequence with every branch direction and
+every precompile's operand digest (non-zero only for the `*_VT` ops, so a
+secret reaching `EC_SMUL_VT` is a control-flow leak at its call), the
 frame-memory access sequence,
 and total gas. The first divergence is reported with its source line and the
 secret values that caused it (`LEAK`, exit 1). Agreement over all samples is
