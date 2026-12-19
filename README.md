@@ -52,7 +52,7 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 | `UNSUPPORTED` | The goal is parsed but not checked (`zero_knowledge`, `never`). |
 | `VACUOUS` | The goal involves a corrupted role. |
 
-The engine finds attacks; it does not prove protocols correct. A `HOLDS` holds only within the bounds the `threat:` line above the verdicts prints. Without a `threat` block that is one session, so declare `threat { sessions A = N, B = N; }` to search more. `UNKNOWN` is common for correct designs built on MACs or Fiat-Shamir hashes: hashes are opaque to the engine, so it cannot rule out every attack through them.
+The engine finds attacks; it does not prove protocols correct. A `HOLDS` found by search holds only within the bounds the `threat:` line above the verdicts prints. Without a `threat` block that is one session, so declare `threat { sessions A = N, B = N; }` to search more. A `HOLDS` by a proof rule, such as special soundness, says so in its reason and has no session bound. `UNKNOWN` is common for correct designs built on MACs or Fiat-Shamir hashes: hashes are opaque to the engine, so it cannot rule out every attack through them.
 
 ## Limits
 

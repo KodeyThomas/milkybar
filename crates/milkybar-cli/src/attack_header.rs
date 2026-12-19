@@ -19,7 +19,7 @@ pub(crate) fn lines(proto: &Protocol, sessions: usize) -> [String; 2] {
     let counts = t.map_or(&[][..], |t| &t.sessions);
     let sessions = match counts {
         [] => format!(
-            "sessions {sessions} (default: a HOLDS covers {sessions} session; declare `threat {{ sessions <Role> = N; }}` for more)"
+            "sessions {sessions} (default: a HOLDS from the search covers {sessions} session; declare `threat {{ sessions <Role> = N; }}` for more)"
         ),
         _ if counts.iter().all(|(_, n)| *n as usize == sessions) => format!("sessions {sessions}"),
         _ => {
