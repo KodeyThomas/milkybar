@@ -28,6 +28,21 @@ non-empty `NO_COLOR` turns color off. When stderr is not a terminal (a pipe, a
 file, CI), the output is the plain format, byte for byte as before, whatever
 `--color` says, so scripts that read it see no change.
 
+### Terminal graphics
+
+When stdout is a terminal, `attack` puts a badge before each goal instead of the
+verdict after it: `HOLDS`, `ATTACK`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` in
+bold black on green, red, yellow or grey, or `[HOLDS]` and so on without color
+(`--color never`, `NO_COLOR`). When stderr is a terminal (and `TERM` is not
+`dumb`), a progress line shows what `attack` is doing (the search, each VM
+replay) with a spinner and the time taken, redrawn at most ten times a second
+and cleared when the step ends; stdout never carries it. The spinner is
+Braille when the locale (`LC_ALL`, `LC_CTYPE`, `LANG`) is UTF-8, else ASCII
+`|/-\`. Piped stdout and stderr keep the plain text, byte for byte, and
+`--json` is the same on a terminal. Test-only hook: the environment variable
+`MILKYBAR_TEST_FORCE_TTY` makes both streams count as terminals; do not set it
+outside tests.
+
 ### Milestones (WS19)
 
 - **M1:** the code registry in `milkybar-core`, `milkybar explain`, and the
