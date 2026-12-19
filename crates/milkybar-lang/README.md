@@ -14,8 +14,8 @@ milkybar lang ir FILE.mb          # print the typed IR
 
 ## Secrets (WS14 design)
 
-Status: design only. Nothing below is implemented. The owner signs off on the
-numbered decisions in §9 before M1 starts.
+Status: design only. Nothing below is implemented. The owner approved all 13
+numbered decisions in §9 on 2026-12-19.
 
 The design lives in this crate rather than in `lib/lang/README.md` because the
 rules are part of the type checker. `lib/lang/README.md` will gain one
@@ -478,7 +478,11 @@ is independent of the language track.
 
 ### 9. Owner decisions
 
-Each decision has a recommendation.
+Each decision has a recommendation. All 13 recommendations below were
+approved by the owner on 2026-12-19. That includes decision 13: a separate
+`milkybar-vm` item makes the host's `divrem`, `impl Ord for U256` and the
+shifts constant-time, with no ISA or gas change and Tier H as its acceptance
+test.
 
 1. **Inference or mandatory annotations.** Recommended: inference with
    secrecy-polymorphic summaries, and optional checked annotations. Mandatory
