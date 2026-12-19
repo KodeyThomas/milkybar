@@ -96,7 +96,7 @@ fn ed25519_mod_l_u256(a: u256) -> u256 {
     return r;
 }
 
-fn ed25519_public_key(seed: bytes) -> Ed25519Key {
+fn ed25519_public_key(seed: secret bytes) -> Ed25519Key {
     if len(seed) != 32u64 {
         return ed25519_key_bad();
     }
@@ -107,7 +107,7 @@ fn ed25519_public_key(seed: bytes) -> Ed25519Key {
     return Ed25519Key { ok: true, b: encode(emul(a, B)) };
 }
 
-fn ed25519_sign(seed: bytes, msg: bytes) -> Ed25519Sig {
+fn ed25519_sign(seed: secret bytes, msg: bytes) -> Ed25519Sig {
     if len(seed) != 32u64 {
         return ed25519_sig_bad();
     }
