@@ -198,3 +198,53 @@ fn the_header_marks_undeclared_threat_settings_default() {
     let stderr = String::from_utf8(json.stderr).unwrap();
     assert!(stderr.contains("\nnote: model: ") && stderr.contains("\nnote: threat: sessions 2,"));
 }
+
+/// `A*B*C*P` from public products `A`, `B`, `C` and public point `P` is public, but the point
+/// closure multiplies a point by one scalar row at a time, so it cannot derive it. That was a
+/// false HOLDS; the fragment check now reports the gap. The siblings are `A*B*P`, a hash over
+/// it, and an unknown scalar on a second generator.
+#[test]
+fn point_targets_outside_the_closure_fragment_are_unknown() {
+    let cases = [
+        (
+            "public C = u * v; public P = t * G;",
+            "A * B * C * P",
+            "degree 7",
+        ),
+        ("public P = t * G;", "A * B * P", "degree 5"),
+        ("public P = t * G;", "hash(\"k\", A * B * P)", "degree 5"),
+        ("", "A * H", "first generator"),
+    ];
+    for (i, (publics, key, note)) in cases.into_iter().enumerate() {
+        let path =
+            std::env::temp_dir().join(format!("milkybar-attack-{}-frag{i}.mb", std::process::id()));
+        std::fs::write(
+            &path,
+            format!(
+                "protocol P {{ group G = Ristretto255; group H = Ristretto255;
+  role Alice {{
+    secret x = random(Scalar); secret y = random(Scalar); secret z = random(Scalar);
+    secret w = random(Scalar); secret u = random(Scalar); secret v = random(Scalar);
+    secret t = random(Scalar);
+    public A = x * y; public B = z * w; {publics}
+    let K = {key};
+  }}
+  threat {{ sessions Alice = 1; network active; }}
+  goal secrecy Alice.K; }}\n"
+            ),
+        )
+        .expect("write protocol");
+        let out = attack(&[path.to_str().unwrap()]);
+        let text = String::from_utf8_lossy(&out.stdout);
+        let line = text
+            .lines()
+            .find(|l| l.contains("secrecy Alice.K"))
+            .expect("goal line");
+        assert!(line.contains("UNKNOWN"), "{key}: {text}");
+        assert!(
+            text.contains("affine closure cannot be shown complete") && text.contains(note),
+            "{key}: {text}"
+        );
+        std::fs::remove_file(path).expect("remove protocol");
+    }
+}

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Dual, Mono, Poly, Sym};
@@ -7,6 +9,7 @@ use super::report::{attack_trace, trace_of};
 use super::sim::RunData;
 use super::{AttackClaim, Verdict};
 use crate::group::Field;
+use crate::runtime::Value;
 
 /// An agreement goal: `verifier` accepts with `peer` on `vars`.
 pub(super) struct Agreement<'a> {
@@ -140,11 +143,30 @@ pub(super) fn targets<R: RngCore + CryptoRng, F: Field>(
 ///   pairwise products cannot reach (`prod3_leak`);
 /// * a row is a product of the target and another row, so the attacker would
 ///   recover the target by dividing two observed rows (`ratio_composite_divisor`).
-fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>) -> Option<String> {
+///
+/// A point target is held to the same rules, with its base point not counted as a factor:
+/// the point closure multiplies an observed point by one observed scalar row at a time, so
+/// `A*B*P` is outside it. Only the first generator gets every scalar row, products included,
+/// so an unknown scalar on any other base point (a second generator, say) is outside it too.
+fn fragment_gap<F: Field>(know: &Know<F>, target: &Poly<F>, gen0: Option<usize>) -> Option<String> {
     let t = know.reduce(target);
+    let is_point = |a: usize| matches!(know.atoms[a].val, Value::Point(_));
+    if t.0.keys().any(|m| {
+        m.0.iter().any(|(a, _)| is_point(*a) && Some(*a) != gen0)
+            && m.0.iter().any(|(a, _)| !is_point(*a))
+    }) {
+        return Some(
+            "the target puts an attacker-unknown scalar on a base point other than the first generator, and the closure multiplies every scalar row only into the first generator".into(),
+        );
+    }
     let degree =
         t.0.keys()
-            .map(|m| m.0.iter().map(|(_, e)| *e).sum::<u32>())
+            .map(|m| {
+                m.0.iter()
+                    .filter(|(a, _)| !is_point(*a))
+                    .map(|(_, e)| *e)
+                    .sum::<u32>()
+            })
             .max()
             .unwrap_or(0);
     if degree >= 3 {
@@ -264,6 +286,31 @@ fn divide_by_atom<F: Field>(p: &Poly<F>, atom: usize) -> Option<Poly<F>> {
     (!out.0.is_empty()).then_some(out)
 }
 
+/// The target and, through every hash the attacker has not derived, the inputs that
+/// hash is over: the attacker learns the hash exactly when it derives all of them, so
+/// each one must be inside the closure's fragment for a failed derivation to count.
+fn inputs<F: Field>(know: &Know<F>, target: &Sym<F>) -> Vec<Sym<F>> {
+    let (mut out, mut seen, mut i) = (vec![target.clone()], HashSet::new(), 0);
+    while let Some(sym) = out.get(i) {
+        let atoms: Vec<usize> = match sym {
+            Sym::Scalar(p) | Sym::Point(p) => {
+                p.0.keys()
+                    .flat_map(|m| m.0.iter().map(|(a, _)| *a))
+                    .collect()
+            }
+            Sym::Bytes(a) => vec![*a],
+            Sym::Bool | Sym::Str(_) => Vec::new(),
+        };
+        for a in atoms {
+            if !know.known.contains(&a) && seen.insert(a) {
+                out.extend(know.atoms[a].deps.iter().flatten().cloned());
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
     run: &RunData<'_, R, F>,
     spec: &KnowledgeSpec<'_>,
@@ -276,11 +323,13 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
     }
     let mut know = build_knowledge_with_budget(run, spec, budget);
     let gap = targets(run, owner, var).iter().find_map(|(_, _, t)| {
-        let affine = match &t.sym {
-            Sym::Scalar(p) => fragment_gap(&know, p),
-            _ => None,
-        };
-        affine.or_else(|| inv_gap(&know, &t.sym))
+        inputs(&know, &t.sym).iter().find_map(|sym| {
+            let affine = match sym {
+                Sym::Scalar(p) | Sym::Point(p) => fragment_gap(&know, p, run.ctx.gen0),
+                _ => None,
+            };
+            affine.or_else(|| inv_gap(&know, sym))
+        })
     });
     for (name, session, t) in targets(run, owner, var) {
         if know.derivable(&t.sym) {
