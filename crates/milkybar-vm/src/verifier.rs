@@ -47,6 +47,12 @@ pub enum RejectReason {
         actual: usize,
     },
     NonZeroReservedEntry(usize),
+    /// A `vm-isa-2` function-table `fflags` byte with a bit this verifier
+    /// does not define.
+    UnknownFuncFlags {
+        func: usize,
+        fflags: u8,
+    },
     EntryPcOutOfRange {
         func: usize,
         entry_pc: u32,
@@ -95,6 +101,11 @@ pub enum RejectReason {
     JumpCrossesFunction {
         pc: u32,
         target: u32,
+    },
+    /// A `vm-isa-2` jump whose entry-relative offset is past its function.
+    JumpOutOfFunction {
+        pc: u32,
+        offset: u32,
     },
     FallthroughPastRegion {
         pc: u32,
@@ -177,6 +188,9 @@ impl std::fmt::Display for RejectReason {
             NonZeroReservedEntry(func) => {
                 write!(f, "function {func}: reserved table bytes are not zero")
             }
+            UnknownFuncFlags { func, fflags } => {
+                write!(f, "function {func}: unknown function flags {fflags:#04x}")
+            }
             EntryPcOutOfRange { func, entry_pc } => {
                 write!(f, "function {func}: entry pc {entry_pc} is past the code")
             }
@@ -214,6 +228,9 @@ impl std::fmt::Display for RejectReason {
             }
             JumpCrossesFunction { pc, target } => {
                 write!(f, "pc {pc}: jump to {target} leaves the function")
+            }
+            JumpOutOfFunction { pc, offset } => {
+                write!(f, "pc {pc}: jump offset {offset} is past the function")
             }
             FallthroughPastRegion { pc } => write!(f, "pc {pc}: execution falls past the function"),
             RegionEndNotTerminal { func, pc } => write!(
@@ -303,6 +320,11 @@ fn be_u32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }
 
+/// The pc a `JUMP`/`JUMPI` at `pc` names, counting its immediate from `base`.
+fn jump_target(code: &[u8], pc: usize, base: u32) -> usize {
+    base as usize + be_u32(&code[pc + 1..pc + 5]) as usize
+}
+
 /// Verifies `bytes` against `profile`. `top_entry`, when given, is the
 /// manifest-selected top-level function and must declare `nrets == 0`.
 pub fn verify(
@@ -322,7 +344,7 @@ pub fn verify(
     let isa_version = be_u16(&bytes[4..6]);
     let isa = Isa::from_version(isa_version).ok_or(RejectReason::BadIsaVersion(isa_version))?;
     let flags = be_u16(&bytes[6..8]);
-    if flags != 0 {
+    if flags != isa.header_flags() {
         return Err(RejectReason::BadFlags(flags));
     }
     let gas_schedule_id = be_u32(&bytes[8..12]);
@@ -337,6 +359,8 @@ pub fn verify(
     if func_count == 0 || func_count > MAX_FUNC_COUNT {
         return Err(RejectReason::FuncCountOutOfRange(func_count));
     }
+    // Reserved in `vm-isa-1`; `vm-isa-2`'s `import_count`, which stays zero
+    // until import tables land.
     if be_u32(&bytes[20..24]) != 0 {
         return Err(RejectReason::NonZeroReservedHeader);
     }
@@ -356,8 +380,17 @@ pub fn verify(
         let nargs = be_u16(&e[4..6]);
         let nrets = be_u16(&e[6..8]);
         let declared_max_stack = be_u32(&e[8..12]);
-        if be_u32(&e[12..16]) != 0 {
-            return Err(RejectReason::NonZeroReservedEntry(i));
+        // Reserved in `vm-isa-1`. In `vm-isa-2`: `imports` (zero until import
+        // tables land), `fflags` (no bits defined yet) and a reserved byte.
+        match isa {
+            Isa::V2 if e[14] != 0 => {
+                return Err(RejectReason::UnknownFuncFlags {
+                    func: i,
+                    fflags: e[14],
+                });
+            }
+            _ if be_u32(&e[12..16]) != 0 => return Err(RejectReason::NonZeroReservedEntry(i)),
+            _ => {}
         }
         if entry_pc >= code_len {
             return Err(RejectReason::EntryPcOutOfRange { func: i, entry_pc });
@@ -447,8 +480,15 @@ pub fn verify(
         while pc < end {
             let op = code[pc];
             if op == opcode::JUMP || op == opcode::JUMPI {
-                let target = be_u32(&code[pc + 1..pc + 5]);
-                let t = target as usize;
+                let imm = be_u32(&code[pc + 1..pc + 5]);
+                if isa == Isa::V2 && imm as usize >= end - start {
+                    return Err(RejectReason::JumpOutOfFunction {
+                        pc: pc as u32,
+                        offset: imm,
+                    });
+                }
+                let t = jump_target(code, pc, isa.jump_base(f.entry_pc));
+                let target = t as u32;
                 if t >= code_len || len_at[t] == 0 {
                     return Err(RejectReason::BadJumpTarget {
                         pc: pc as u32,
@@ -580,13 +620,9 @@ pub fn verify(
             };
             match op {
                 _ if is_terminal(op) => {}
-                opcode::JUMP => {
-                    let target = be_u32(&code[pc + 1..pc + 5]) as usize;
-                    push(target)?;
-                }
+                opcode::JUMP => push(jump_target(code, pc, isa.jump_base(f.entry_pc)))?,
                 opcode::JUMPI => {
-                    let target = be_u32(&code[pc + 1..pc + 5]) as usize;
-                    push(target)?;
+                    push(jump_target(code, pc, isa.jump_base(f.entry_pc)))?;
                     push(next)?;
                 }
                 _ => push(next)?,

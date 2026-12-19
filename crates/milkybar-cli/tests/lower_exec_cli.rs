@@ -3,7 +3,8 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
+
+mod common;
 
 const SECP_P: &str = "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f";
 const ALL_ONES: &str = "0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
@@ -32,14 +33,7 @@ fn text(output: &Output) -> String {
 }
 
 fn temp_path(name: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "milkybar-lower-exec-{}-{name}-{nanos}",
-        std::process::id()
-    ))
+    common::temp_path("lower-exec", name)
 }
 
 /// The outcome block of a `run`/`exec` report: everything from `outcome:` on.
@@ -193,11 +187,11 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
 
     // Wrong argument count is a usage error.
     let out = exec(&["--arg", "1"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
 
     // Shape flags belong to the manifest.
     let out = exec(&["--bytes-result", "1"]);
-    assert_eq!(out.status.code(), Some(2), "{}", text(&out));
+    assert_eq!(out.status.code(), Some(1), "{}", text(&out));
 
     // `--entry NAME` reads `<artifact>.NAME.manifest.json`, which must describe NAME.
     let other = format!("{}.other.manifest.json", artifact.display());
@@ -248,4 +242,59 @@ fn exec_fails_closed_on_missing_or_mismatched_manifest() {
     );
 
     cleanup(&artifact);
+}
+
+#[test]
+fn exec_returns_a_struct_of_byte_arrays_as_its_flattened_bytes() {
+    let source = temp_path("role.mb");
+    std::fs::write(
+        &source,
+        "struct RoleOut { state: [u8; 2], outbox: [u8; 3] }\n\
+         fn step(x: u8) -> RoleOut { return RoleOut { state: [x, 1u8], outbox: [2u8, 3u8, x] }; }\n",
+    )
+    .expect("write source");
+    let source = source.to_str().expect("utf8");
+    let artifact = temp_path("role.mbvm");
+    compile(source, "step", &artifact);
+    let ran = run(&[
+        "lower",
+        "run",
+        source,
+        "--entry",
+        "step",
+        "--profile",
+        "default",
+        "--arg",
+        "0x09",
+    ]);
+    let ran_text = text(&ran);
+    assert!(ran.status.success(), "{ran_text}");
+    assert!(
+        ran_text.contains("result: RoleOut { state: 0x0901, outbox: 0x020309 }"),
+        "{ran_text}"
+    );
+    // The sidecar records the wire type, so `exec` prints the same bytes, unsplit, at the same gas.
+    let sidecar =
+        std::fs::read_to_string(format!("{}.manifest.json", artifact.display())).expect("sidecar");
+    assert!(sidecar.contains(r#""ret":"[u8; 5]""#), "{sidecar}");
+    let executed = run(&[
+        "lower",
+        "exec",
+        artifact.to_str().expect("utf8"),
+        "--profile",
+        "default",
+        "--arg",
+        "0x09",
+    ]);
+    let exec_text = text(&executed);
+    assert!(executed.status.success(), "{exec_text}");
+    assert!(exec_text.contains("result: 0x0901020309"), "{exec_text}");
+    let gas = |out: &str| {
+        out.lines()
+            .find(|l| l.starts_with("gas_used:"))
+            .map(str::to_string)
+    };
+    assert_eq!(gas(&ran_text), gas(&exec_text));
+    cleanup(&artifact);
+    let _ = std::fs::remove_file(source);
 }

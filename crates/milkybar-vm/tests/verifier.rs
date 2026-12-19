@@ -243,3 +243,115 @@ fn reasons_display_in_words() {
         "function 0: reserved table bytes are not zero"
     );
 }
+
+/// `bytes` re-declared as a `vm-isa-2` container: version 2, flags bit 0 and
+/// schedule 2.
+fn v2(bytes: Vec<u8>) -> Vec<u8> {
+    let bytes = with(bytes, 4, &[0, 2, 0, 1]);
+    with(bytes, 8, &2u32.to_be_bytes())
+}
+
+fn profile_v2() -> Profile {
+    Profile {
+        gas_schedule_id: 2,
+        ..Profile::default_profile()
+    }
+}
+
+/// Function 1 at pc 1 jumps over itself to `JUMPDEST` at offset 5 (pc 6).
+fn two_with_jump(offset: u32) -> Vec<u8> {
+    container(
+        &[(0, 0, 0, 0), (1, 0, 0, 0)],
+        &cat(&[&[STOP], &imm(JUMP, offset), &[JUMPDEST, STOP]]),
+    )
+}
+
+#[test]
+fn isa2_jumps_are_entry_relative() {
+    let art = verify(&v2(two_with_jump(5)), &profile_v2(), None).expect("valid");
+    assert_eq!((art.isa_version(), art.gas_schedule_id()), (2, 2));
+    // The same bytes at version 1 name absolute pc 5, inside the immediate.
+    let v1 = verify(&two_with_jump(5), &Profile::default_profile(), None).unwrap_err();
+    assert_eq!(v1, RejectReason::BadJumpTarget { pc: 1, target: 5 });
+    // And version 1's absolute target 6 is past function 1's 7 bytes at version 2.
+    let v1 = verify(&two_with_jump(6), &Profile::default_profile(), None);
+    assert!(v1.is_ok());
+    let v2_abs = verify(&v2(two_with_jump(6)), &profile_v2(), None).unwrap_err();
+    assert_eq!(
+        v2_abs,
+        RejectReason::JumpTargetNotJumpdest { pc: 1, target: 7 }
+    );
+}
+
+#[test]
+fn isa2_rejections() {
+    let ok = v2(two_with_jump(5));
+    // Byte offsets of function 1's table entry fields.
+    let (imports, fflags, reserved) = (24 + 16 + 12, 24 + 16 + 14, 24 + 16 + 15);
+    let cases: Vec<(Vec<u8>, RejectReason)> = vec![
+        (with(ok.clone(), 6, &[0, 0]), RejectReason::BadFlags(0)),
+        (with(ok.clone(), 6, &[0, 3]), RejectReason::BadFlags(3)),
+        (
+            with(ok.clone(), 6, &[0x80, 1]),
+            RejectReason::BadFlags(0x8001),
+        ),
+        (
+            with(ok.clone(), 20, &1u32.to_be_bytes()),
+            RejectReason::NonZeroReservedHeader,
+        ),
+        (
+            with(ok.clone(), reserved, &[1]),
+            RejectReason::NonZeroReservedEntry(1),
+        ),
+        (
+            with(ok.clone(), imports, &[0, 1]),
+            RejectReason::NonZeroReservedEntry(1),
+        ),
+        (
+            with(ok.clone(), fflags, &[1]),
+            RejectReason::UnknownFuncFlags { func: 1, fflags: 1 },
+        ),
+        (
+            with(ok.clone(), fflags, &[0x80]),
+            RejectReason::UnknownFuncFlags {
+                func: 1,
+                fflags: 0x80,
+            },
+        ),
+        (
+            v2(two_with_jump(7)),
+            RejectReason::JumpOutOfFunction { pc: 1, offset: 7 },
+        ),
+        (
+            v2(two_with_jump(u32::MAX)),
+            RejectReason::JumpOutOfFunction {
+                pc: 1,
+                offset: u32::MAX,
+            },
+        ),
+        (
+            v2(two_with_jump(2)),
+            RejectReason::BadJumpTarget { pc: 1, target: 3 },
+        ),
+        (
+            v2(two_with_jump(0)),
+            RejectReason::JumpTargetNotJumpdest { pc: 1, target: 1 },
+        ),
+    ];
+    for (bytes, expected) in cases {
+        let got = verify(&bytes, &profile_v2(), None).unwrap_err();
+        assert_eq!(got, expected);
+    }
+    // Version 1 keeps all four entry bytes reserved and its flags zero.
+    let v1 = with(two_with_jump(6), 24 + 16 + 14, &[1]);
+    let got = verify(&v1, &Profile::default_profile(), None).unwrap_err();
+    assert_eq!(got, RejectReason::NonZeroReservedEntry(1));
+    assert_eq!(
+        RejectReason::UnknownFuncFlags { func: 1, fflags: 2 }.to_string(),
+        "function 1: unknown function flags 0x02"
+    );
+    assert_eq!(
+        RejectReason::JumpOutOfFunction { pc: 1, offset: 7 }.to_string(),
+        "pc 1: jump offset 7 is past the function"
+    );
+}

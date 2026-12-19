@@ -12,6 +12,7 @@ mod confirm_vm;
 mod ct;
 mod diag;
 mod exec;
+mod flags;
 mod fuzz;
 mod isa;
 mod json;
@@ -41,8 +42,9 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "vm-run",
-        "milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]... [--seed N] [--unchecked] [--trace]
+        "milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]... [--seed HEX] [--unchecked] [--trace]
   `milkybar run` on the lowered roles, one session on the VM, printing the same lines.
+  Exits as `run` does.
   --isa 1|2      lower for vm-isa-N on gas schedule N (default 2)",
     ),
     (
@@ -106,7 +108,7 @@ fn usage() -> String {
         .filter(|line| line.starts_with("milkybar "))
         .collect();
     format!(
-        "Usage: {}\n{}\nRun `milkybar <command> --help` for details.",
+        "Usage: {}\n{}\n       milkybar --version\nRun `milkybar <command> --help` for details.",
         lines.join("\n       "),
         lower::usage().replacen("Usage:", "      ", 1)
     )
@@ -121,6 +123,10 @@ fn main() {
         println!("{}", help(topic).unwrap_or_else(usage));
         return;
     }
+    if cmd == "--version" {
+        println!("milkybar {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if args
         .iter()
         .skip(2)
@@ -130,10 +136,13 @@ fn main() {
         println!("{text}");
         return;
     }
-    if args.len() < 3 {
+    if args.len() < 2 {
         eprintln!("{}", usage());
         process::exit(1);
     }
+    // Every usage error, an unknown command or flag among them, exits 1 before any file is read.
+    let args = flags::parse(cmd, &args[2..]);
+    let path = &args.operands[0];
 
     if cmd == "vm-run" {
         return vm_run::vm_run_main(&args);
@@ -145,22 +154,27 @@ fn main() {
         return compile::compile_main(&args);
     }
     if cmd == "explain" {
-        return diag::explain_main(&args);
+        return diag::explain_main(path);
     }
     if cmd == "lower" {
         lower::lower_main(&args);
         return;
     }
 
-    if cmd == "lang" && args[2] == "audit" {
-        return lang_audit::audit_main(&args[3..]);
+    if cmd == "lang" && args.operands[0] == "audit" {
+        return lang_audit::audit_main(&args);
     }
     if cmd == "lang" {
         lang_main(&args);
         return;
     }
+    if cmd == "run" {
+        return run_cmd(path, &args);
+    }
+    if cmd == "attack" {
+        return attack_cmd(path, &args);
+    }
 
-    let path = &args[2];
     let source = read_source(path);
 
     match cmd {
@@ -223,12 +237,7 @@ fn main() {
                 }
             }
         }
-        "run" => run_cmd(path, &source, &args[3..]),
-        "attack" => attack_cmd(path, &source, &args[3..]),
-        other => {
-            eprintln!("error: unknown command '{other}'");
-            process::exit(1);
-        }
+        _ => unreachable!("flags::parse knows every command"),
     }
 }
 
@@ -263,50 +272,18 @@ fn seeded_rng(seed: Option<[u8; 32]>) -> Sha256CtrDrbg {
     Sha256CtrDrbg::new(seed)
 }
 
-fn run_cmd(path: &str, source: &str, flags: &[String]) {
-    use milkybar_core::runtime::Fault;
-
-    let mut faults = Vec::new();
-    let mut unchecked = false;
-    let mut trace = false;
-    let mut seed = None;
-    let mut it = flags.iter();
-    while let Some(flag) = it.next() {
-        match flag.as_str() {
-            // Hidden: the AST runtime is a test oracle only (`milkybar-oracle`, WS18 M5).
-            "--engine" => {
-                if it.next().map(String::as_str) != Some("vm") {
-                    eprintln!("error: --engine needs `vm`");
-                    process::exit(2);
-                }
-            }
-            "--tamper" | "--drop" => {
-                let Some(var) = it.next() else {
-                    eprintln!("error: {flag} needs a variable name");
-                    process::exit(2);
-                };
-                faults.push(if flag == "--tamper" {
-                    Fault::Tamper(var.clone())
-                } else {
-                    Fault::Drop(var.clone())
-                });
-            }
-            "--unchecked" => unchecked = true,
-            "--trace" => trace = true,
-            "--seed" => match it.next().map(|v| parse_seed_arg(v)) {
-                Some(Ok(s)) => seed = Some(s),
-                _ => {
-                    eprintln!("error: --seed needs 0x plus 64 lowercase hex digits");
-                    process::exit(2);
-                }
-            },
-            other => {
-                eprintln!("error: unknown flag '{other}'");
-                process::exit(2);
-            }
-        }
+fn run_cmd(path: &str, args: &flags::Args) {
+    let usage = |m: &str| -> ! { flags::usage("run", m) };
+    let faults = vm_run::faults(args);
+    let (unchecked, trace) = (args.has("--unchecked"), args.has("--trace"));
+    let seed = args.value("--seed").map(|v| {
+        parse_seed_arg(v).unwrap_or_else(|_| usage("--seed needs 0x plus 64 lowercase hex digits"))
+    });
+    // Hidden: the AST runtime is a test oracle only (`milkybar-oracle`, WS18 M5).
+    if args.value("--engine").is_some_and(|e| e != "vm") {
+        usage("--engine needs `vm`");
     }
-
+    let source = &read_source(path);
     let ast = parse_or_exit(path, source);
 
     if !unchecked {
@@ -331,34 +308,24 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
     }
 }
 
-fn attack_cmd(path: &str, source: &str, flags: &[String]) {
+fn attack_cmd(path: &str, args: &flags::Args) {
     use milkybar_core::attack::{AttackOptions, Verdict};
 
-    let usage = || -> ! {
-        eprintln!(
-            "error: usage: milkybar attack <file.mb> [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N] [--isa 1|2]]"
-        );
-        process::exit(1);
-    };
+    let usage = |m: &str| -> ! { flags::usage("attack", m) };
     let mut options = AttackOptions::default();
-    let (mut vm, flags) = confirm_vm::ConfirmVm::from_flags(flags);
-    let mut seed = None;
-    let mut json = false;
-    let mut it = flags.iter();
-    while let Some(flag) = it.next() {
-        match flag.as_str() {
-            "--json" => json = true,
-            "--budget" => match it.next().and_then(|v| v.parse().ok()) {
-                Some(n) if n > 0 => options.budget = n,
-                _ => usage(),
-            },
-            "--seed" => match it.next().map(|v| parse_seed_arg(v)) {
-                Some(Ok(s)) => seed = Some(s),
-                _ => usage(),
-            },
-            _ => usage(),
-        }
+    let mut vm = confirm_vm::ConfirmVm::from_flags(args);
+    if let Some(v) = args.value("--budget") {
+        options.budget = v
+            .parse()
+            .ok()
+            .filter(|&n| n > 0)
+            .unwrap_or_else(|| usage("--budget needs a positive integer"));
     }
+    let seed = args.value("--seed").map(|v| {
+        parse_seed_arg(v).unwrap_or_else(|_| usage("--seed needs 0x plus 64 lowercase hex digits"))
+    });
+    let json = args.has("--json");
+    let source = &read_source(path);
     let ast = parse_or_exit(path, source);
 
     let errors: Vec<_> = milkybar_core::analyzer::analyze(&ast)
@@ -471,38 +438,31 @@ fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
     })
 }
 
-/// `milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]`.
-fn lang_main(args: &[String]) {
-    let usage = || -> ! {
-        eprintln!("error: usage: milkybar lang <check|run|ir> <file.mb>");
-        process::exit(2);
+/// `milkybar lang <check|run|ir> <file.mb> [--secrecy] [--fuel N] [--mem N] [--depth N]`.
+fn lang_main(args: &flags::Args) {
+    let usage = |m: &str| -> ! { flags::usage("lang", m) };
+    let [action, path] = &args.operands[..] else {
+        unreachable!("`lang` takes two operands")
     };
-    let Some(action) = args.get(2) else { usage() };
-    let Some(path) = args.get(3) else { usage() };
+    if !matches!(action.as_str(), "check" | "run" | "ir") {
+        usage(&format!(
+            "unknown `lang` action '{action}' (expected check, run, or ir)"
+        ));
+    }
     let mut options = milkybar_lang::InterpOptions::default();
-    let mut secrecy = false;
-    let mut rest = args[4..].iter();
-    while let Some(flag) = rest.next() {
-        if flag == "--secrecy" && action == "check" {
-            secrecy = true;
-            continue;
-        }
-        if !matches!(flag.as_str(), "--fuel" | "--mem" | "--depth") {
-            eprintln!("error: unknown `lang` option '{flag}' (expected --fuel, --mem, or --depth)");
-            process::exit(2);
-        }
+    let secrecy = args.has("--secrecy");
+    if secrecy && action != "check" {
+        usage("`--secrecy` only applies to `milkybar lang check`");
+    }
+    for (flag, value) in args.flags().filter(|(f, _)| *f != "--secrecy") {
         if action != "run" {
-            eprintln!("error: `{flag}` only applies to `milkybar lang run`");
-            process::exit(2);
+            usage(&format!("`{flag}` only applies to `milkybar lang run`"));
         }
-        let value = match rest.next().and_then(|v| v.parse::<u64>().ok()) {
+        let value = match value.and_then(|v| v.parse::<u64>().ok()) {
             Some(v) if v > 0 => v,
-            _ => {
-                eprintln!("error: `{flag}` needs a positive integer value");
-                process::exit(2);
-            }
+            _ => usage(&format!("`{flag}` needs a positive integer value")),
         };
-        match flag.as_str() {
+        match flag {
             "--fuel" => options.fuel = value,
             "--mem" => options.mem_bytes = value,
             _ => options.call_depth = value.min(u32::MAX as u64) as u32,
@@ -570,9 +530,6 @@ fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions, se
                 process::exit(1);
             }
         }
-        other => {
-            eprintln!("error: unknown `lang` action '{other}' (expected check, run, or ir)");
-            process::exit(2);
-        }
+        _ => unreachable!("lang_main checks the action"),
     }
 }

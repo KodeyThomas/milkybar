@@ -355,15 +355,13 @@ impl<O: Observer> Machine<'_, O> {
                 self.frames[fi].pc = pc + 1;
             }
             opcode::JUMP => {
-                let target = self.imm_u32(pc);
-                if !self.jump_valid(target) {
+                let Some(target) = self.jump_target(pc) else {
                     trap_at!(self, TrapKind::InvalidJump, pc);
-                }
+                };
                 self.set_pc(target);
             }
             opcode::JUMPI => {
                 let cond = self.pop();
-                let target = self.imm_u32(pc);
                 self.obs.event(Event::Branch {
                     pc,
                     taken: !cond.is_zero(),
@@ -371,9 +369,9 @@ impl<O: Observer> Machine<'_, O> {
                 if cond.is_zero() {
                     self.set_pc(pc + 5);
                 } else {
-                    if !self.jump_valid(target) {
+                    let Some(target) = self.jump_target(pc) else {
                         trap_at!(self, TrapKind::InvalidJump, pc);
-                    }
+                    };
                     self.set_pc(target);
                 }
             }
@@ -808,13 +806,15 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    fn jump_valid(&self, target: u32) -> bool {
-        let fi = self.top();
-        let f = self.frames[fi].func;
-        target < self.code.len() as u32
-            && target >= self.funcs[f].entry_pc
-            && target < self.region_end[f]
-            && self.code[target as usize] == opcode::JUMPDEST
+    /// The target of the jump at `pc`, if it is a `JUMPDEST` in the current
+    /// function; the verifier already guarantees this.
+    fn jump_target(&self, pc: u32) -> Option<u32> {
+        let f = self.frames[self.top()].func;
+        let entry_pc = self.funcs[f].entry_pc;
+        let target = self.isa.jump_base(entry_pc).checked_add(self.imm_u32(pc))?;
+        ((entry_pc..self.region_end[f]).contains(&target)
+            && self.code.get(target as usize) == Some(&opcode::JUMPDEST))
+        .then_some(target)
     }
 
     fn bool_op(&mut self, pc: u32, f: impl Fn(U256, U256) -> bool) {

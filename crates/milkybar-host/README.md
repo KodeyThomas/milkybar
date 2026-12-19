@@ -102,11 +102,11 @@ milkybar vm-run FILE --profile researcher --gas N [--isa 1|2] [--drop VAR]... [-
 `milkybar compile`, `lower`, `fuzz` and `attack` (its VM replay), which share
 the flag; both ISAs print the same lines.
 `--seed 0x<64 hex digits>` draws from the same DRBG as `milkybar run --seed`,
-so the two print byte-for-byte the same output for one seed. A decimal
-`--seed N` draws from `SplitMix64(N)`, as before. Without `--seed` it draws
-from the OS RNG.
-Exit codes: 0 every check passed, 1 a check failed, a role stopped or a
-message was dropped, 3 UNKNOWN (the reason on stderr).
+so the two print byte-for-byte the same output for one seed; it takes no
+other seed. Without `--seed` it draws from the OS RNG.
+Exit codes, as `milkybar run`'s: 0 every check passed, 1 a usage error, a
+check failed, a role trapped or stopped, or a message was dropped, 3 the VM
+ran out of gas or hit a profile limit (the reason on stderr).
 
 `report::host_output` prints a host run as `milkybar run` does
 (`milkybar_oracle::runtime_output` is the runtime's side): the wire values, with

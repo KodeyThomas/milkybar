@@ -24,28 +24,40 @@ fn vm_run_with_a_hex_seed_matches_run() {
     assert_eq!((code(&run), &run.stdout), (code(&vm), &vm.stdout));
     let engine = milkybar(&["run", file, "--engine", "vm", "--seed", seed]);
     assert_eq!((code(&run), &run.stdout), (code(&engine), &engine.stdout));
+    // The AST runtime is a test oracle only (WS18 M5); usage errors exit 1 (WS19 M3).
     for gone in ["runtime", "ast"] {
         assert_eq!(
             code(&milkybar(&["run", file, "--engine", gone])),
-            2,
+            1,
             "{gone}"
         );
     }
-    let decimal = milkybar(&["vm-run", file, "--profile", "default", "--seed", "5"]);
-    assert_eq!(code(&decimal), 0);
-    let bad = milkybar(&["vm-run", file, "--profile", "default", "--seed", "0x12"]);
-    assert_eq!(code(&bad), 2);
+    // Hex only: the decimal `SplitMix64` seed is gone (WS19 M3).
+    for bad in ["5", "0x12"] {
+        let out = milkybar(&["vm-run", file, "--profile", "default", "--seed", bad]);
+        assert_eq!(code(&out), 1, "--seed {bad}");
+    }
 }
 
-/// A VM trap names the protocol code behind it, as the runtime's error does.
+/// A VM trap names the protocol code behind it, as the runtime's error does, and exits 1 from
+/// `run` and `vm-run` alike.
 #[test]
 fn run_maps_an_inv_zero_trap_to_its_protocol_line() {
     let file = "examples/bad_fn_inv_zero_param.mb";
-    let out = milkybar(&["run", file, "--unchecked"]);
-    assert_eq!(code(&out), 1);
-    let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.contains(&format!("--> {file}:7:9")), "{stderr}");
-    assert!(stderr.contains(" 7 |         inv(x)"), "{stderr}");
+    let vm_run = ["vm-run", file, "--unchecked", "--profile", "default"];
+    for (engine, args) in [
+        ("vm", &["run", file, "--unchecked", "--engine", "vm"][..]),
+        ("vm-run", &vm_run),
+    ] {
+        let out = milkybar(args);
+        assert_eq!(code(&out), 1, "{engine}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains(&format!("--> {file}:7:9")),
+            "{engine}: {stderr}"
+        );
+        assert!(stderr.contains(" 7 |         inv(x)"), "{engine}: {stderr}");
+    }
 }
 
 #[test]

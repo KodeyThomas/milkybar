@@ -240,7 +240,7 @@ fn show(value: &Value) -> String {
 
 fn fail_usage(message: &str) -> ! {
     eprintln!("error: {message}");
-    process::exit(2);
+    process::exit(1);
 }
 
 struct Checker<'a> {

@@ -2,9 +2,10 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use milkybar_vm::Profile;
+
+mod common;
 
 fn repo_root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -30,14 +31,7 @@ fn text(output: &Output) -> String {
 }
 
 fn temp_path(name: &str) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .expect("clock")
-        .as_nanos();
-    std::env::temp_dir().join(format!(
-        "milkybar-lower-cli-{}-{name}-{nanos}",
-        std::process::id()
-    ))
+    common::temp_path("lower-cli", name)
 }
 
 fn assert_no_verdict_words(output: &Output) {
@@ -304,7 +298,7 @@ fn profile_choice_is_explicit_and_printed() {
         "0",
     ]);
     let out = text(&missing);
-    assert_eq!(missing.status.code(), Some(2), "{out}");
+    assert_eq!(missing.status.code(), Some(1), "{out}");
     assert!(out.contains("--profile is required"), "{out}");
 
     let override_default = run(&[
@@ -320,7 +314,7 @@ fn profile_choice_is_explicit_and_printed() {
         "--arg",
         "0",
     ]);
-    assert_eq!(override_default.status.code(), Some(2));
+    assert_eq!(override_default.status.code(), Some(1));
 
     let researcher = run(&[
         "lower",
@@ -389,7 +383,7 @@ fn malformed_non_ascii_hex_is_a_clean_usage_error() {
         "😀",
     ]);
     let out = text(&bytes);
-    assert_eq!(bytes.status.code(), Some(2), "{out}");
+    assert_eq!(bytes.status.code(), Some(1), "{out}");
     assert!(!out.contains("panicked"), "{out}");
     assert!(out.contains("is not a hex value"), "{out}");
 
@@ -415,7 +409,7 @@ fn malformed_non_ascii_hex_is_a_clean_usage_error() {
         "a😀b",
     ]);
     let out = text(&fixed);
-    assert_eq!(fixed.status.code(), Some(2), "{out}");
+    assert_eq!(fixed.status.code(), Some(1), "{out}");
     assert!(!out.contains("panicked"), "{out}");
     assert!(out.contains("is not a hex value"), "{out}");
     let _ = std::fs::remove_file(&path);
@@ -437,7 +431,7 @@ fn profile_too_small_for_verification_is_a_usage_error_without_a_source_line() {
         "0",
     ]);
     let out = text(&run_output);
-    assert_eq!(run_output.status.code(), Some(2), "{out}");
+    assert_eq!(run_output.status.code(), Some(1), "{out}");
     assert!(
         out.contains("the declared profile cannot verify the lowered artifact"),
         "{out}"
@@ -470,7 +464,7 @@ fn profile_too_small_for_verification_is_a_usage_error_without_a_source_line() {
         artifact_path,
     ]);
     let out = text(&compile_output);
-    assert_eq!(compile_output.status.code(), Some(2), "{out}");
+    assert_eq!(compile_output.status.code(), Some(1), "{out}");
     assert!(
         out.contains("the declared profile cannot verify the lowered artifact"),
         "{out}"

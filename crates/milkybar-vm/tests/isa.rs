@@ -9,9 +9,12 @@ use milkybar_vm::precompile::{self, F_ADD, F_MUL, XopOp};
 use milkybar_vm::{HostError, Outcome, Profile, RejectReason, verify};
 use support::{execute, return_top, single};
 
-/// `bytes` re-declared as `(isa_version, gas_schedule_id)`.
+/// `bytes` re-declared as `(isa_version, gas_schedule_id)`, with the header
+/// flags version 2 requires. The code must not jump: version 2 jumps are
+/// entry-relative.
 fn declare(mut bytes: Vec<u8>, isa: u16, schedule: u32) -> Vec<u8> {
     bytes[4..6].copy_from_slice(&isa.to_be_bytes());
+    bytes[6..8].copy_from_slice(&u16::from(isa == 2).to_be_bytes());
     bytes[8..12].copy_from_slice(&schedule.to_be_bytes());
     bytes
 }
