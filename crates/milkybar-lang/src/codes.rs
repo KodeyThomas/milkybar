@@ -44,6 +44,8 @@ pub const PRIVATE_ITEM: &str = "L0445";
 pub const PRIVATE_IN_PUBLIC: &str = "L0446";
 /// `pub` on a `test` block, a local or an `import`.
 pub const PUB_MISPLACED: &str = "L0447";
+/// A legacy file of a transitional bundle sees one name from two other files of its line.
+pub const LEGACY_AMBIGUOUS: &str = "L0448";
 /// An entry that names a function of an imported module.
 pub const IMPORTED_ENTRY: &str = "L0449";
 /// (warning) The same file text loaded as two modules through different paths.
