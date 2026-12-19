@@ -148,6 +148,20 @@ differential test runs the existing programs under both versions and requires
 identical outcomes, outputs and `TraceDigest`, and gas that differs only by the
 `MULMOD` repricing.
 
+**Revised in place (rework M2a, 2026-12-19).** A version 2 container sets
+header `flags` bit 0 (the position-independent format), so a version 2
+artifact from before the revision fails with `BadFlags(0)`. Header bytes
+20..24 are `import_count`, and function-table bytes 12..16 are `imports`
+(u16), `fflags` (u8) and a reserved byte; until import tables land
+`import_count` and `imports` must be zero (`NonZeroReservedHeader`,
+`NonZeroReservedEntry`), `fflags` defines no bits (`UnknownFuncFlags`) and
+the reserved byte is zero (`NonZeroReservedEntry`). `JUMP`/`JUMPI`
+immediates count from the current function's `entry_pc`: the target is
+`entry_pc + offset`, and an offset at or past the function's end is
+`JumpOutOfFunction`. Encodings, gas and `Event` pcs (still absolute) are
+unchanged, so a function without calls encodes identically wherever it sits
+(`tests/pic.rs`). Version 1 is unchanged.
+
 ### 3. Operand model
 
 Operands live in frame memory; the stack carries byte offsets. Every op pops
@@ -723,7 +737,10 @@ version 2 artifacts (decision 6).
 
 In addition to every `vm-isa-1` rule, for a version 2 artifact:
 
-- `isa_version = 2` requires `gas_schedule_id = 2` and the reverse.
+- `isa_version = 2` requires `gas_schedule_id = 2` and the reverse, and
+  header `flags = 0x0001` (M2a, section 2).
+- Jump offsets are entry-relative and stay inside the function
+  (`JumpOutOfFunction`), so `JumpCrossesFunction` is version 1 only.
 - `XOP` has length 3; `(op, mode)` must be in the table and its reserved
   `mode` bits zero, else `InvalidPrecompile`.
 - The table's `(needs, pushes)` feed the existing stack-height analysis; an
