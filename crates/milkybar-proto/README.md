@@ -180,7 +180,8 @@ checked to trap on both executors and to fail the runtime.
 ## Artifacts and manifest
 
 `artifact::lower(&Generated, &Profile)` lowers each role to one verified
-`vm-isa-1` artifact holding all its entries (setup, step, verify) with
+artifact for the profile's ISA (`milkybar compile` defaults to `vm-isa-2`;
+`--isa 1` gives `vm-isa-1`) holding all its entries (setup, step, verify) with
 `milkybar-lower`'s `lower_entries`, and `verify_global` to its own; the VM
 selects an entry by its wrapper's function index, so there is no dispatcher.
 The `bytes` capacity floor is `Generated::bytes_capacity`, the longest hash
@@ -199,7 +200,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
 (`milkybar-proto-manifest-4`):
 
 - `source_sha256` of the protocol text; `isa` and `gas_schedule`, named from
-  `milkybar_vm`'s `ISA_VERSION` and `GAS_SCHEDULE_ID`; the full `profile`
+  the profile's gas schedule (`vm-isa-2` and `mb-vm-gas-v2` by default); the full `profile`
   (`name`, `gas_limit`, `stack_words_per_frame`, `call_depth`,
   `memory_bytes`), so `--gas N` is reproducible; `group` (`group`,
   `encoding`, `hash` ids of the profile); `bytes_capacity_words`;

@@ -63,7 +63,7 @@ $ milkybar attack examples/goals/bad_nonce_reuse.mb
 
 ## Implementation tier
 
-`milkybar lang` type-checks and interprets a 256-bit implementation language. `milkybar lower` compiles a slice of it to bytecode for the `vm-isa-1` stack VM, and `milkybar compile` turns a protocol into bytecode artifacts, one per role entry. Library code (Keccak, SHA-2, secp256k1, Ed25519, Ristretto255, ECDSA, ECDH, BIP-340) lives in `lib/lang/`. `scripts/check-lang-libs.sh` and `scripts/check-lang-signatures.py` run it against the pinned public and generated vectors in `conformance/vectors/`; `conformance/` checks the same vectors against independent reference crates.
+`milkybar lang` type-checks and interprets a 256-bit implementation language. `milkybar lower` compiles a slice of it to bytecode for the `vm-isa-2` stack VM (`--isa 1` for `vm-isa-1`, with no precompiles), and `milkybar compile` turns a protocol into bytecode artifacts, one per role entry. Library code (Keccak, SHA-2, secp256k1, Ed25519, Ristretto255, ECDSA, ECDH, BIP-340) lives in `lib/lang/`. `scripts/check-lang-libs.sh` and `scripts/check-lang-signatures.py` run it against the pinned public and generated vectors in `conformance/vectors/`; `conformance/` checks the same vectors against independent reference crates.
 
 | Path | Contents |
 |---|---|

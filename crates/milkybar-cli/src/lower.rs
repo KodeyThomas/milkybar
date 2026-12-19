@@ -1,4 +1,5 @@
-//! `milkybar lower <compile|run|run-tests|exec|ct>`: lower to `vm-isa-1` and run on the reference VM.
+//! `milkybar lower <compile|run|run-tests|exec|ct>`: lower to `vm-isa-2` (`--isa 1` for
+//! `vm-isa-1`) and run on the reference VM.
 //! Requires an explicit `--profile`; reports execution outcomes only, never a protocol verdict.
 
 use std::fs;
@@ -14,7 +15,7 @@ use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 pub fn usage() -> &'static str {
-    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --secret-arg NAME... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom); --isa 1|2 (any profile: vm-isa-N and gas schedule N, default 1)"
+    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --secret-arg NAME... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom); --isa 1|2 (any profile: vm-isa-N and gas schedule N, default 2)"
 }
 
 pub(crate) struct Parsed {
@@ -108,7 +109,7 @@ fn parse_args(args: &[String]) -> Parsed {
         secret_args: Vec::new(),
         samples: None,
         seed: None,
-        isa: 1,
+        isa: 2,
     };
     let mut rest = args[4..].iter();
     while let Some(flag) = rest.next() {

@@ -39,7 +39,7 @@ fn profile(name: Option<&str>, gas: Option<u64>, isa: Option<u32>) -> Profile {
         (None, _) => fail("--profile is required unless --emit-source-only", 2),
     };
     let profile = Profile {
-        gas_schedule_id: isa.unwrap_or(1),
+        gas_schedule_id: isa.unwrap_or(2),
         ..profile
     };
     profile

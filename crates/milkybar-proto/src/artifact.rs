@@ -1,5 +1,5 @@
-//! Each role lowered to one verified `vm-isa-1` artifact holding all its entries, and the VM as an
-//! [`Executor`].
+//! Each role lowered to one verified artifact for the profile's ISA holding all its entries, and
+//! the VM as an [`Executor`].
 
 use std::collections::HashMap;
 

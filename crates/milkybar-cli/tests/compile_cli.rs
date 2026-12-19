@@ -128,11 +128,14 @@ fn refuses_a_protocol_with_static_errors() {
 #[test]
 fn lowers_each_role_to_one_artifact_with_a_manifest() {
     let dir = temp_dir("lower");
+    // The golden manifest is the `vm-isa-1` one; `vm-isa-2` is the default.
     let out = run(&[
         "compile",
         "examples/schnorr.mb",
         "--profile",
         "default",
+        "--isa",
+        "1",
         "--out",
         dir.to_str().unwrap(),
     ]);
@@ -166,7 +169,7 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
         let args = [&["lower", "exec", prover.to_str().unwrap()][..], entry];
         run(&[
             &args.concat()[..],
-            &["--profile", "default", "--arg", &rand],
+            &["--profile", "default", "--isa", "1", "--arg", &rand],
         ]
         .concat())
     };
