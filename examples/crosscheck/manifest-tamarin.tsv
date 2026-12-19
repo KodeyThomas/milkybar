@@ -1,0 +1,18 @@
+# source	goal	spthy	lemma	model	ground_truth	milkybar	note
+# model: faithful = the Tamarin adversary has the same power as the Milkybar threat model, so a Milkybar HOLDS against a Tamarin ATTACK is a P0 contradiction;
+# model: superset = the Tamarin adversary is strictly stronger (unbounded sessions, or a reveal Milkybar times), so a Tamarin ATTACK against a Milkybar HOLDS is a warning to read, not a P0;
+# model: gap = not faithfully expressible in Tamarin; no verdict is taken from the tool. Rows left out of this table, and why, are listed in results-tamarin.md.
+# milkybar: the verdict recorded when the row was written; CI replaces it with a live one and refuses to fall back on it.
+examples/timed/forward_secrecy.mb	secrecy Alice.k_eph	examples/crosscheck/tamarin/forward_secrecy.spthy	secrecy_k_eph	faithful	HOLDS	HOLDS	passive network as authentic channel facts; no reveal in this lemma
+examples/timed/forward_secrecy.mb	secrecy Alice.k_eph forward after step exchange	examples/crosscheck/tamarin/forward_secrecy.spthy	fs_k_eph	faithful	HOLDS	HOLDS	reveal allowed, must precede the derivation
+examples/timed/forward_secrecy.mb	secrecy Alice.k_static forward after step exchange	examples/crosscheck/tamarin/forward_secrecy.spthy	fs_k_static	faithful	ATTACK	ATTACK	static-static key is recomputable from a revealed sa
+examples/timed/healing.mb	secrecy Alice.k_new healing after step old	examples/crosscheck/tamarin/healing.spthy	pcs_k_new	superset	HOLDS	HOLDS	the compromise may fire any time after step old, not only at it
+examples/timed/healing.mb	secrecy Alice.k_stale healing after step old	examples/crosscheck/tamarin/healing.spthy	pcs_k_stale	superset	ATTACK	ATTACK	k_stale is rebound after the compromise but only from the revealed x1
+examples/timed/corrupt_after.mb	secrecy Alice.k	examples/crosscheck/tamarin/corrupt_after.spthy	secrecy_k	faithful	ATTACK	ATTACK	the corruption reveals y, and X is public
+examples/timed/corrupt_after.mb	secrecy Alice.sa	examples/crosscheck/tamarin/corrupt_after.spthy	secrecy_sa	faithful	HOLDS	HOLDS	Alice is never corrupted
+examples/timed/corrupt_after.mb	secrecy Bob.z	examples/crosscheck/tamarin/corrupt_after.spthy	secrecy_z	faithful	HOLDS	HOLDS	z is drawn after the corruption and is not in the revealed state
+examples/corpus/dh_static_key.mb	secrecy Alice.a	examples/crosscheck/tamarin/dh_static_key.spthy	secrecy_a	faithful	HOLDS	HOLDS
+examples/corpus/dh_static_key.mb	secrecy Bob.b	examples/crosscheck/tamarin/dh_static_key.spthy	secrecy_b	faithful	HOLDS	HOLDS
+examples/corpus/dh_static_key.mb	secrecy Alice.shared_a	examples/crosscheck/tamarin/dh_static_key.spthy	secrecy_shared_a	faithful	HOLDS	HOLDS	also cross-checked against ProVerif in manifest.tsv
+examples/corpus/dh_static_key.mb	secrecy Alice.shared_a forward	examples/crosscheck/tamarin/dh_static_key.spthy	fs_shared_a	faithful	ATTACK	ATTACK	static-static DH has no forward secrecy
+examples/corpus/interleaving_dual_confirmation.mb	agreement Bob accepts with Alice on {c, n1, t1, n2, t2}	examples/crosscheck/tamarin/interleaving_dual_confirmation.spthy	agreement_bob_with_alice	superset	ATTACK	ATTACK	the splice of two concurrent Alice sessions; Tamarin's sessions are unbounded, Milkybar declares two

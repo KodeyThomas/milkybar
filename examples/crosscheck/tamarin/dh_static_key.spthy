@@ -1,0 +1,81 @@
+/*
+  Advisory Tamarin model of examples/corpus/dh_static_key.mb
+  (Milkybar attack README §7.3; WS15 M15.10). ProVerif models the same file in
+  examples/crosscheck/corpus/dh_static_key.pv and its forward variant; this is
+  the Tamarin reading of the forward-secrecy row.
+
+  Modelling notes:
+    - Static-static Diffie-Hellman with both public keys pre-distributed
+      through `knows`: the persistent `!AlicePk`/`!BobPk` facts, which the
+      adversary can read (`Out`) but not replace. There are no wires, so the
+      active network of the default threat model has nothing to act on.
+    - Long-term values are drawn once (`Setup`, restriction `once`).
+    - The three plain secrecy goals hold in a model with no corruption, so
+      their lemmas exclude a reveal; `secrecy Alice.shared_a forward` allows
+      the reveal and asks that it happened before the derivation, which is what
+      forward secrecy claims.
+*/
+theory MilkybarDHStaticKey
+begin
+
+builtins: diffie-hellman, hashing
+
+restriction once:
+  "All #i #j. OnlyOnce() @ #i & OnlyOnce() @ #j ==> #i = #j"
+
+rule Setup:
+    [ Fr(~a), Fr(~b) ]
+  --[ OnlyOnce() ]->
+    [ !AliceLtk(~a), !BobLtk(~b)
+    , !AlicePk('g'^~a), !BobPk('g'^~b)
+    , Out('g'^~a), Out('g'^~b) ]
+
+rule Reveal_a:
+    [ !AliceLtk(~a) ]
+  --[ RevealAlice() ]->
+    [ Out(~a) ]
+
+rule Reveal_b:
+    [ !BobLtk(~b) ]
+  --[ RevealBob() ]->
+    [ Out(~b) ]
+
+// step derive
+rule Alice_derive:
+    [ !AliceLtk(~a), !BobPk(pkB) ]
+  --[ SecretA(~a), SecretShared(h(<'static-dh', pkB^~a>)) ]->
+    [ ]
+
+rule Bob_derive:
+    [ !BobLtk(~b), !AlicePk(pkA) ]
+  --[ SecretB(~b), BobShared(h(<'static-dh', pkA^~b>)) ]->
+    [ ]
+
+// goal secrecy Alice.a
+lemma secrecy_a:
+  "All x #i.
+     SecretA(x) @ #i & not (Ex #r. RevealAlice() @ #r)
+   ==> not (Ex #j. K(x) @ #j)"
+
+// goal secrecy Bob.b
+lemma secrecy_b:
+  "All x #i.
+     SecretB(x) @ #i & not (Ex #r. RevealBob() @ #r)
+   ==> not (Ex #j. K(x) @ #j)"
+
+// goal secrecy Alice.shared_a
+lemma secrecy_shared_a:
+  "All k #i.
+     SecretShared(k) @ #i
+     & not (Ex #r. RevealAlice() @ #r)
+     & not (Ex #r. RevealBob() @ #r)
+   ==> not (Ex #j. K(k) @ #j)"
+
+// goal secrecy Alice.shared_a forward
+lemma fs_shared_a:
+  "All k #i #j.
+     SecretShared(k) @ #i & K(k) @ #j
+   ==> (Ex #r. RevealAlice() @ #r & #r < #i)
+     | (Ex #r. RevealBob() @ #r & #r < #i)"
+
+end

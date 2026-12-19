@@ -1,0 +1,66 @@
+/*
+  Advisory Tamarin model of examples/corpus/interleaving_dual_confirmation.mb
+  (Milkybar attack README §4.2-4.4, §7.3; WS15 M15.10). This is the row the
+  Tamarin job exists for: the splice of two concurrent Alice sessions that both
+  answer one Bob challenge is native to multiset rewriting, and ProVerif cannot
+  express it.
+
+  Modelling notes:
+    - The shared key is the static-static Diffie-Hellman value hashed once:
+      K = h(<'ic-key', B^a>) = h(<'ic-key', A^b>), equal under the built-in DH
+      equations. Milkybar's `hash_scalar` and `hash` are both the free `h`
+      here; the scalar/bytes distinction plays no part in this goal.
+    - Long-term values are drawn once (`Setup`, restriction `once`), as in the
+      Milkybar model, and the public keys arrive through `knows`
+      (`!AliceKey`/`!BobKey` carry the derived key directly).
+    - `threat { sessions Alice = 2, Bob = 2; network active; }`: Tamarin gives
+      unbounded sessions and an active adversary, a superset of the two-session
+      bound, so a falsifying trace here is not automatically one Milkybar's
+      bounded model admits. The hand-derived ground truth needs two Alice
+      sessions and one Bob session, which the bound allows.
+    - Bob's two hash checks in `verify Bob` are the `Eq` restriction.
+*/
+theory MilkybarInterleavingDualConfirmation
+begin
+
+builtins: diffie-hellman, hashing
+
+restriction once:
+  "All #i #j. OnlyOnce() @ #i & OnlyOnce() @ #j ==> #i = #j"
+
+restriction equality:
+  "All x y #i. Eq(x, y) @ #i ==> x = y"
+
+rule Setup:
+    [ Fr(~a), Fr(~b) ]
+  --[ OnlyOnce() ]->
+    [ !AliceKey(h(<'ic-key', ('g'^~b)^~a>))
+    , !BobKey(h(<'ic-key', ('g'^~a)^~b>))
+    , Out('g'^~a), Out('g'^~b) ]
+
+// step challenge
+rule Bob_challenge:
+    [ Fr(~c) ]
+  --[ BobChallenge(~c) ]->
+    [ BobWait(~c), Out(~c) ]
+
+// step respond
+rule Alice_respond:
+    [ In(c), Fr(~n1), Fr(~n2), !AliceKey(k) ]
+  --[ AliceRunning(<c, ~n1, h(<'ic-tag', c, ~n1, k>), ~n2, h(<'ic-tag', c, ~n2, k>)>) ]->
+    [ Out(<~n1, h(<'ic-tag', c, ~n1, k>), ~n2, h(<'ic-tag', c, ~n2, k>)>) ]
+
+// verify Bob
+rule Bob_accept:
+    [ BobWait(~c), In(<n1, t1, n2, t2>), !BobKey(k) ]
+  --[ Eq(t1, h(<'ic-tag', ~c, n1, k>))
+    , Eq(t2, h(<'ic-tag', ~c, n2, k>))
+    , BobCommit(<~c, n1, t1, n2, t2>) ]->
+    [ ]
+
+// goal agreement Bob accepts with Alice on { c, n1, t1, n2, t2 }
+lemma agreement_bob_with_alice:
+  "All tup #i.
+     BobCommit(tup) @ #i ==> Ex #j. AliceRunning(tup) @ #j & #j < #i"
+
+end
