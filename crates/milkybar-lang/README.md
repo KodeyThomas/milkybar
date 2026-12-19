@@ -585,8 +585,9 @@ test.
 
 Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
 `+ - *` and the same bytecode), M2 (§2.3's bounds, `src/bounds.rs`, as an
-`ir::Bound` on every `Binary` and `Cast`) and M3 (the `lib/lang` migration,
-§5.1) are implemented; the others are design. The
+`ir::Bound` on every `Binary` and `Cast`), M3 (the `lib/lang` migration,
+§5.1) and M4 (checked by default, §5.3) are implemented; the others are
+design. The
 owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
 
@@ -794,6 +795,7 @@ operation cannot overflow:
 | `a * b` | `bits(a) + bits(b)` |
 | `a / b`, `a % b` | `bits(a)`, `min(bits(a), bits(b))` |
 | `x as uM` | `bits(x)` |
+| `declassify(x, ..)` | `bits(x)` (M4: it is the identity, so qualifiers leave the bytecode unchanged) |
 | local | the join over every `let`, every assignment and, for a loop variable, the end bound; iterated to a fixpoint per function |
 | anything else (`-`, `~`, calls, fields, indices) | the type width |
 
@@ -1059,6 +1061,48 @@ replays as before. Sessions spend their gas on hashing, codecs and `EC_*`, not
 on scalar arithmetic. So field types are worth having for safety and for
 symvm. Their gas benefit is large at isa 1 (multiplication halves) and small
 at isa 2.
+
+#### 5.3 Checked by default (M4, as landed)
+
+`+ - *` and narrowing `as` trap as §2.1–2.2 describe; L0420, L0421 and L0428
+are reported. A check the bounds prove is not emitted, and a proven narrowing
+`as` emits no code at all (not even the mask), so `(a & MASK) as u128` costs
+one `AND`. The trap jump goes to an out-of-line `TRAP 6` per site, after the
+function's `RET`, so the success path has no `JUMPDEST`. `pf_mont` and `pf_n0`
+take their limbs as `(a & PF_MASK64) as u128`: one `pf_mont` call costs 5,632
+gas on M3, 5,440 with the rewritten casts alone, and 6,168 with the checks on
+its `u128` column sums; `pf_n0`'s bytecode is unchanged (890 gas). Every test
+block passes at both ISAs, and the gas of all 136 is pinned in
+`lib/lang/test-gas-isa{1,2}.txt`:
+
+| file or bundle | isa 1 | §1 elided | isa 2 | §1 elided |
+|---|---:|---:|---:|---:|
+| `keccak.mb` | +0.9% | +1.0% | −0.1% | +0.4% |
+| `prims.mb` | +8.9% | +10.8% | +0.0% | +0.0% |
+| `sha256.mb` | +4.4% | +4.8% | +3.3% | +3.9% |
+| `sha512.mb` | +4.2% | +4.7% | +3.5% | +4.2% |
+| `keccak_f.mb` | +0.7% | +0.8% | +0.7% | +0.8% |
+| `keccak_flat.mb` | +0.8% | +0.9% | +0.8% | +0.9% |
+| `modmul256.mb` | +10.7% | +11.2% | +10.7% | +11.2% |
+| `modmul256_ct.mb` | +0.0% | +6.1% | +0.0% | +6.1% |
+| Curve25519 | +0.2% | +0.3% | +0.0% | +0.0% |
+| secp256k1 | +0.0% | +0.0% | +0.0% | +0.0% |
+| ECDSA | +0.6% | +0.7% | +4.3% | +4.8% |
+| ECDH | +0.0% | +0.0% | +2.1% | +2.4% |
+| BIP-340 | +0.3% | +0.3% | +2.8% | +3.2% |
+| Ed25519 | +0.2% | +0.2% | +4.3% | +4.8% |
+| Ristretto255 | −0.0% | +0.0% | −0.1% | +0.1% |
+| Protocol | −1.2% | +0.0% | −1.2% | +0.0% |
+| Protocol-ristretto255 | +0.0% | +0.0% | +0.3% | +0.0% |
+| Protocol-secp256k1 | +0.2% | +0.3% | +0.4% | +0.7% |
+
+`gas emul` is unchanged at both ISAs (3,607,779 and 34,198), and `gas
+sha256-64-bytes` goes from 522,204 to 545,585 at isa 1 and from 90,424 to
+93,837 at isa 2. Every row is at or below §1's column except
+Protocol-ristretto255 at isa 2 (+0.3%, 264 gas). It is lower than §1 because
+the success path has no `JUMPDEST`, proven narrowing casts are free, and M3
+made `modmul256_ct.mb`'s five sites wrapping. The bases moved since §1 (WS14
+M4 changed `prims.mb` and the curve code), so the table compares percentages.
 
 ### 6. Protocol tier, symvm and WS20
 

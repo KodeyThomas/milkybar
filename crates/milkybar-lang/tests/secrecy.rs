@@ -67,7 +67,7 @@ fn every_sink_is_reported_with_its_code() {
             "L0407",
             "variable-time precompile",
         ),
-        ("let x: public u256 = k + p;", "L0409", "`public` value"),
+        ("let x: public u256 = k +% p;", "L0409", "`public` value"),
     ];
     for (body, code, message) in cases {
         let src = format!(
@@ -89,7 +89,7 @@ fn constant_time_operations_are_allowed() {
             let x = prim_fmul(p, k, k);
             let s = k >> 3u256;
             if n == 0u64 {{ return x ^ h ^ s; }}
-            return (k * p + k - p) ^ ~k ^ (k & p) | x;
+            return (k *% p +% k -% p) ^ ~k ^ (k & p) | x;
         }}"
     );
     assert_eq!(warnings(&src), []);
@@ -104,8 +104,8 @@ fn unannotated_programs_have_no_secrets() {
 #[test]
 fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
     let src = "fn leaf(b: u256) -> u256 { if b == 0u256 { return 1u256; } return b; }
-        fn mid(a: u256, b: u256) -> u256 { return leaf(b) + a; }
-        fn top(k: secret u256) -> u256 { return mid(k, 1u256) + mid(1u256, k); }";
+        fn mid(a: u256, b: u256) -> u256 { return leaf(b) +% a; }
+        fn top(k: secret u256) -> u256 { return mid(k, 1u256) +% mid(1u256, k); }";
     let program = compile(src).unwrap();
     let diags = secrecy::check(&program);
     // One report for the one sink, although two calls reach it.
@@ -226,4 +226,31 @@ fn precompile_references_meet_their_contract() {
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
     let source = std::fs::read_to_string(format!("{root}/prims.mb")).unwrap();
     assert_eq!(warnings(&source), []);
+}
+
+#[test]
+fn unproven_checks_on_secrets_are_l0422() {
+    // WS16 §3 (decision 6): an overflow check the bounds do not prove branches on its operands.
+    for body in [
+        "return k + p;",
+        "return p - k;",
+        "return k * p;",
+        "return (k as u8) as u64;",
+    ] {
+        let src = format!("fn f(k: secret u64, p: u64) -> u64 {{ {body} }}");
+        let (code, _) = one(&src);
+        assert_eq!(code, "L0422", "{body}");
+    }
+    // Proven, wrapping, widening and public checks are not sinks.
+    for body in [
+        "return (k & 255u64) + 1u64;",
+        "return k +% p;",
+        "return k -% p;",
+        "return k *% p;",
+        "return (k as u128) as u64 +% 0u64;",
+        "return p + p;",
+    ] {
+        let src = format!("fn f(k: secret u64, p: u64) -> u64 {{ {body} }}");
+        assert!(warnings(&src).is_empty(), "{body}: {:?}", warnings(&src));
+    }
 }

@@ -48,11 +48,15 @@ unchanged and runs through the compiled acceptance arm.
   slices `b[lo..hi]`, and `==`/`!=`. Initialization, assignment and every
   operation copy into the destination's static slot, so `bytes` values have
   value semantics.
-- Integer `+ - * +% -% *% / % << >> & | ^ ~`, truncating casts, unsigned comparisons,
+- Integer `+ - * +% -% *% / % << >> & | ^ ~`, casts, unsigned comparisons,
   equality, and short-circuit `&&`/`||`. A `/` or `%` whose divisor is not a
   nonzero constant first checks it and, for zero, executes the sticky
   `TRAP TRAP_DIVISION_BY_ZERO` (reason `5`) at the operator, as the
   interpreter traps `DivisionByZero` (`lib/lang/README.md`, "Integer semantics").
+  A checked `+ - *` or narrowing `as` that the front end's bit-length bounds do
+  not prove jumps on overflow to an out-of-line sticky
+  `TRAP TRAP_ARITHMETIC_OVERFLOW` (reason `6`) recorded against the operator,
+  as the interpreter traps `ArithmeticOverflow`; a proven one has no check.
 - Scalar and aggregate `const`/`table` values (`[u64; 24]`, a struct
   generator point, `[[u8; 2]; 2]`, ...) folded by the front end. An aggregate
   constant seen as a value is materialized on read, so assigning it to a

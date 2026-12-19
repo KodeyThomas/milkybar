@@ -61,3 +61,12 @@ pub const PUB_MISPLACED: &str = "L0447";
 pub const IMPORTED_ENTRY: &str = "L0449";
 /// (warning) The same file text loaded as two modules through different paths.
 pub const DUPLICATE_MODULE: &str = "L0452";
+
+/// A checked `+ - *` that overflows in a constant expression.
+pub const CONST_OVERFLOW: &str = "L0420";
+/// A narrowing `as` of a constant that does not fit.
+pub const CONST_CAST_OVERFLOW: &str = "L0421";
+/// An overflow check that the bounds do not prove, on a secret operand (WS16 §3, WS14).
+pub const SECRET_CHECKED: &str = "L0422";
+/// (warning) A wrapping operator that the bounds prove can never wrap.
+pub const NEEDLESS_WRAP: &str = "L0428";

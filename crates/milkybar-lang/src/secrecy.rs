@@ -36,6 +36,7 @@ enum Kind {
     BytesEq,
     PrimOperand,
     PrimVt,
+    Checked,
     Public,
 }
 
@@ -50,6 +51,7 @@ impl Kind {
             Kind::BytesEq => codes::SECRET_BYTES_EQ,
             Kind::PrimOperand | Kind::PrimVt => codes::SECRET_PRECOMPILE,
             Kind::Assert => codes::SECRET_ASSERT,
+            Kind::Checked => codes::SECRET_CHECKED,
             Kind::Public => codes::SECRET_TO_PUBLIC,
         }
     }
@@ -70,6 +72,7 @@ impl Kind {
             Kind::BytesEq => "operand of `==` on `bytes`",
             Kind::PrimOperand => "modulus or descriptor of a precompile",
             Kind::PrimVt => "scalar of a variable-time precompile",
+            Kind::Checked => "operand of an overflow check the bounds do not prove",
             Kind::Public => "`public` value",
         }
     }
@@ -92,6 +95,9 @@ impl Kind {
             Kind::BytesEq => "the comparison stops at the first differing byte",
             Kind::PrimOperand => "the precompile's gas depends on its modulus or descriptor",
             Kind::PrimVt => "the precompile is variable-time by contract",
+            Kind::Checked => {
+                "the overflow check is a branch on the secret, and a trap is a secret-dependent exit"
+            }
             Kind::Public => "a `public` result, field, binding or parameter must not hold a secret",
         }
     }
@@ -113,6 +119,9 @@ impl Kind {
             Kind::BytesEq => "compare with `ct_eq`",
             Kind::PrimOperand => "pass a public modulus or descriptor",
             Kind::PrimVt => "use the constant-time precompile",
+            Kind::Checked => {
+                "use `+% -% *%`, a field type, `checked_*`, or a mask that makes the bound provable"
+            }
             Kind::Public => "`declassify(value, \"reason\")` if the value may be public",
         }
     }
@@ -389,11 +398,28 @@ impl Cx<'_> {
             }
             Expr::Const { ty, .. } => shape(self.prog, ty, Tree::Leaf(0)),
             Expr::Local { name, .. } => self.env.get(name).cloned().unwrap_or(Tree::Leaf(0)),
-            Expr::Unary { operand: v, .. } | Expr::Cast { value: v, .. } => {
-                Tree::Leaf(self.expr(v).flat())
+            Expr::Unary { operand: v, .. } => Tree::Leaf(self.expr(v).flat()),
+            Expr::Cast {
+                value,
+                ty,
+                bound,
+                span,
+            } => {
+                let v = self.expr(value).flat();
+                let from = expr_type(value).int_bits().unwrap_or(256);
+                // A narrowing cast that the bounds do not prove checks, and may trap on, its value.
+                if ty.int_bits().is_some_and(|to| to < from) && !bound.fits {
+                    self.sink(v, Kind::Checked, *span);
+                }
+                Tree::Leaf(v)
             }
             Expr::Binary {
-                op, lhs, rhs, span, ..
+                op,
+                lhs,
+                rhs,
+                ty,
+                bound,
+                span,
             } => {
                 let l = self.expr(lhs).flat();
                 if matches!(op, BinOp::And | BinOp::Or) {
@@ -415,6 +441,10 @@ impl Cx<'_> {
                     }
                     BinOp::Eq | BinOp::Ne if has_bytes(self.prog, &expr_type(lhs)) => {
                         self.sink(l | r, Kind::BytesEq, *span)
+                    }
+                    // The lowering's checked `+ - *` (WS16 §3): a sink unless the bounds prove it.
+                    BinOp::Add | BinOp::Sub | BinOp::Mul if ty.is_int() && !bound.fits => {
+                        self.sink(l | r, Kind::Checked, *span)
                     }
                     _ => {}
                 }
