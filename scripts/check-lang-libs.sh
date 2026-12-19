@@ -168,21 +168,13 @@ selftest_note() {
 }
 
 # Self-tests use the interpreter's default budget: the libraries must run standalone, a curve
-# library after the rest of the lib/lang/bundles.txt bundle it ends (prims.mb, its tests
-# stripped), whose field precompiles it calls.
+# library as the last file of the lib/lang/bundles.txt bundle it ends (`--bundle`: after
+# prims.mb, whose field precompiles it calls).
 libs=(keccak secp256k1 ed25519)
 pids=()
 for lib in "${libs[@]}"; do
-    file="lib/lang/$lib.mb"
-    read -ra deps <<<"$(awk -v l="$lib.mb" '!/^#/ && $NF == l { $1 = $NF = ""; print }' lib/lang/bundles.txt)"
-    if [ "${#deps[@]}" -gt 0 ]; then
-        file="$out/selftest-$lib.mb"
-        for dep in "${deps[@]}"; do
-            awk '/^test "/ { skip = 1 } !skip { print } skip && /^}$/ { skip = 0 }' "lib/lang/$dep"
-        done >"$file"
-        cat "lib/lang/$lib.mb" >>"$file"
-    fi
-    run_lang "selftest-$lib" "$file" &
+    bundle=$(awk -v l="$lib.mb" '!/^#/ && $NF == l { sub(/:$/, "", $1); print $1 }' lib/lang/bundles.txt)
+    run_lang "selftest-$lib" "lib/lang/$lib.mb" ${bundle:+--bundle "$bundle"} &
     pids+=($!)
 done
 

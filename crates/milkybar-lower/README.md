@@ -360,9 +360,10 @@ takes the generic window, about 19M), and SHA-256 of a 64-byte message costs
 ## Library coverage
 
 `scripts/check-lower-libs.sh` lowers every standalone `lib/lang` library,
-every `examples/lang` program and every signature bundle listed in
-`lib/lang/README.md` (the files concatenated with all but the last stripped of
-tests), runs each `test` block on the interpreter and on the VM, and fails on
+every `examples/lang` program and every bundle of `lib/lang/bundles.txt`
+(its last file with `--bundle NAME`, which loads the line's files as modules
+and keeps only the last file's tests), runs each `test` block on the
+interpreter and on the VM, and fails on
 any disagreement or lowering error. CI runs it on every pull request and every
 push to `main`.
 

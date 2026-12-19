@@ -1,8 +1,9 @@
-//! Modules (WS17 M2 syntax, M3 loader and resolution): one fixture per code, the diamond, IR names
-//! and order, and spans in the global offset space.
+//! Modules (WS17 M2 syntax, M3 loader and resolution, M5 transitional bundles): one fixture per
+//! code, the diamond, IR names and order, spans in the global offset space, and names in
+//! diagnostics as the module wrote them.
 
 use milkybar_lang::module::{canonical, check_entry};
-use milkybar_lang::{Loaded, compile, compile_root, pretty_program};
+use milkybar_lang::{Loaded, compile, compile_bundle, compile_root, pretty_program};
 
 /// Load `files[0]` as the root, resolving every path among `files`.
 fn load(files: &[(&str, &str)]) -> Loaded {
@@ -120,6 +121,108 @@ fn spans_are_global_and_render_per_file() {
     let loaded = load(&[("m.mb", "fn f() -> u8 { return nope; }")]);
     let span = loaded.program.unwrap_err()[0].span;
     assert_eq!(span.start, 22, "the root starts at offset 0");
+}
+
+#[test]
+fn diagnostics_name_items_as_the_module_wrote_them() {
+    // An unknown name in an imported module is shown as written, not as its IR name.
+    let root = "import \"lib/math.mb\" as m;\nfn f() -> u8 { return m::g(); }";
+    let math = "pub fn g() -> u8 { return y; }";
+    let err = errors(&[("m.mb", root), ("lib/math.mb", math)]);
+    assert!(err.contains("unknown variable or constant `y`"), "{err}");
+    assert!(!err.contains("lib/math.mb::"), "{err}");
+    // An imported item is shown through the alias that names it.
+    let root = "import \"a.mb\" as a;\nfn f() -> u8 { let p = a::make(1u8); return p.y; }";
+    let err = errors(&[("m.mb", root), ("a.mb", A)]);
+    assert!(err.contains("`a::P`"), "{err}");
+    assert!(!err.contains("a.mb::"), "{err}");
+}
+
+/// Load `root` after the transitional bundle `line`, resolving every path among `files`.
+fn bundle(line: &[&str], root: &str, files: &[(&str, &str)]) -> Loaded {
+    compile_bundle(line, root, |p| {
+        files
+            .iter()
+            .find(|(n, _)| *n == p)
+            .map(|(_, t)| t.to_string())
+    })
+}
+
+#[test]
+fn a_legacy_line_means_its_concatenation() {
+    // `b.mb` calls `c.mb`, after it in the line, as the protocol adapters call `mb_protocol.mb`.
+    let files = [
+        (
+            "root.mb",
+            "fn f() -> u8 { return g() + K; }\ntest \"root\" { assert(f() == 9u8); }",
+        ),
+        (
+            "a.mb",
+            "const K: u8 = 4;\ntest \"dropped\" { assert(false); }",
+        ),
+        ("b.mb", "fn g() -> u8 { return h() + K; }"),
+        ("c.mb", "fn h() -> u8 { return 1u8; }"),
+    ];
+    let program = bundle(&["a.mb", "b.mb", "c.mb"], "root.mb", &files)
+        .program
+        .expect("checks");
+    let names: Vec<&str> = program.funcs.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["b.mb::g", "c.mb::h", "f"]);
+    let run = milkybar_lang::run_tests(&program, &Default::default());
+    assert_eq!(run.len(), 1, "only the root's tests");
+    assert!(
+        matches!(run[0].outcome, milkybar_lang::interpret::Outcome::Ok { .. }),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn a_file_that_imports_sees_only_its_imports() {
+    let files = [
+        ("root.mb", "fn f() -> u8 { return g(); }"),
+        ("a.mb", "pub fn h() -> u8 { return 1u8; }"),
+        (
+            "b.mb",
+            "import \"a.mb\" as a;\npub fn g() -> u8 { return h(); }",
+        ),
+    ];
+    let loaded = bundle(&["a.mb", "b.mb"], "root.mb", &files);
+    let err: String = loaded
+        .program
+        .unwrap_err()
+        .iter()
+        .map(|d| loaded.sources.render(d))
+        .collect();
+    assert!(err.contains("unknown function `h`"), "{err}");
+    assert!(err.contains("--> b.mb:2:"), "{err}");
+}
+
+#[test]
+fn l0448_a_legacy_name_from_two_files() {
+    let files = [
+        ("root.mb", "fn f() -> u8 { return g(); }"),
+        ("a.mb", "fn g() -> u8 { return 1u8; }"),
+        ("b.mb", "fn g() -> u8 { return 2u8; }"),
+    ];
+    let loaded = bundle(&["a.mb", "b.mb"], "root.mb", &files);
+    let err: String = loaded
+        .program
+        .unwrap_err()
+        .iter()
+        .map(|d| loaded.sources.render(d))
+        .collect();
+    assert!(err.contains("error[L0448]"), "{err}");
+    assert!(
+        err.contains("`g` is defined in `a.mb` and in `b.mb`"),
+        "{err}"
+    );
+    // Its own item shadows the line's, and a name nobody uses is no error.
+    let files = [
+        ("root.mb", "fn g() -> u8 { return 3u8; }"),
+        files[1],
+        files[2],
+    ];
+    assert!(bundle(&["a.mb", "b.mb"], "root.mb", &files).program.is_ok());
 }
 
 #[test]

@@ -66,9 +66,10 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "lang",
-        "milkybar lang <check|run|ir> <file.mb> [--secrecy] [--fuel N] [--mem N] [--depth N]
+        "milkybar lang <check|run|ir> <file.mb> [--bundle NAME] [--secrecy] [--fuel N] [--mem N] [--depth N]
        milkybar lang audit <file.mb>... [--secret FN.PARAM]...
   Type-check an implementation-language file, run its `test` blocks or print its IR.
+  --bundle NAME compiles the file after the files of that lib/lang/bundles.txt bundle.
   --secrecy (check only) reports every sink a secret reaches, as warnings.
   The limits apply to `run`.
   `audit` compiles the files as one program and lists every `declassify` and every sink a
@@ -537,7 +538,7 @@ fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
     })
 }
 
-/// `milkybar lang <check|run|ir> <file.mb> [--fuel N] [--mem N] [--depth N]`.
+/// `milkybar lang <check|run|ir> <file.mb> [--bundle NAME] [--fuel N] [--mem N] [--depth N]`.
 fn lang_main(args: &[String]) {
     let usage = || -> ! {
         eprintln!("error: usage: milkybar lang <check|run|ir> <file.mb>");
@@ -547,10 +548,15 @@ fn lang_main(args: &[String]) {
     let Some(path) = args.get(3) else { usage() };
     let mut options = milkybar_lang::InterpOptions::default();
     let mut secrecy = false;
+    let mut bundle = None;
     let mut rest = args[4..].iter();
     while let Some(flag) = rest.next() {
         if flag == "--secrecy" && action == "check" {
             secrecy = true;
+            continue;
+        }
+        if flag == "--bundle" {
+            bundle = Some(root::bundle_flag(rest.next()));
             continue;
         }
         if !matches!(flag.as_str(), "--fuel" | "--mem" | "--depth") {
@@ -574,11 +580,17 @@ fn lang_main(args: &[String]) {
             _ => options.call_depth = value.min(u32::MAX as u64) as u32,
         }
     }
-    lang_cmd(action, path, &options, secrecy);
+    lang_cmd(action, path, bundle.as_deref(), &options, secrecy);
 }
 
-fn lang_cmd(action: &str, path: &str, options: &milkybar_lang::InterpOptions, secrecy: bool) {
-    let (program, sources) = root::compile(path);
+fn lang_cmd(
+    action: &str,
+    path: &str,
+    bundle: Option<&str>,
+    options: &milkybar_lang::InterpOptions,
+    secrecy: bool,
+) {
+    let (program, sources) = root::compile(path, bundle);
 
     match action {
         "check" => {

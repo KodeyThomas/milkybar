@@ -2,20 +2,47 @@
 //! `std/` paths resolve to the embedded `lib/lang`, any other import to a file on disk relative
 //! to its importer. Only the root's `test` blocks are kept, and diagnostics name the module file
 //! they fall in. A single-file program's output is unchanged: the root starts at offset 0.
+//! `--bundle NAME` loads the root after the files of a `lib/lang/bundles.txt` line, as a
+//! transitional bundle (WS17 M5).
 
 use std::{fs, process};
 
-use milkybar_lang::{SourceMap, Span, ir, module};
+use milkybar_lang::{SourceMap, Span, ir, module, stdlib};
 
-/// The root's program and the files it was loaded from.
-pub(crate) fn compile(path: &str) -> (ir::Program, SourceMap) {
+/// The `--bundle` flag's value; exits 2 without one.
+pub(crate) fn bundle_flag(value: Option<&String>) -> String {
+    value.cloned().unwrap_or_else(|| {
+        eprintln!("error: --bundle needs a lib/lang/bundles.txt bundle name");
+        process::exit(2);
+    })
+}
+
+/// The root's program and the files it was loaded from. With `bundle`, the root comes after
+/// that bundle's files, from the embedded `lib/lang`, except its last when the root has that
+/// file name: `lib/lang/ed25519_sig.mb --bundle Ed25519` runs the bundle as written.
+pub(crate) fn compile(path: &str, bundle: Option<&str>) -> (ir::Program, SourceMap) {
+    let line: Vec<String> = match bundle.map(|b| (b, stdlib::bundle(b))) {
+        None => Vec::new(),
+        Some((_, Some(mut files))) => {
+            let name = path.rsplit('/').next().unwrap_or(path);
+            if files.last() == Some(&name) {
+                files.pop();
+            }
+            files.iter().map(|f| format!("std/{f}")).collect()
+        }
+        Some((b, None)) => {
+            eprintln!("error: no bundle `{b}` in lib/lang/bundles.txt");
+            process::exit(2);
+        }
+    };
+    let line: Vec<&str> = line.iter().map(String::as_str).collect();
     let text = crate::read_source(path);
     // A root under a local `std/` directory is a disk file, not the standard library.
     let root = match path.starts_with("std/") {
         true => format!("./{path}"),
         false => path.to_string(),
     };
-    let loaded = milkybar_lang::compile_root(&root, |p| match p {
+    let loaded = milkybar_lang::compile_bundle(&line, &root, |p| match p {
         _ if p == root => Some(text.clone()),
         _ if p.starts_with("std/") => module::std_file(p),
         _ => fs::read_to_string(p).ok(),
