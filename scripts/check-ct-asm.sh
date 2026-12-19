@@ -6,8 +6,8 @@
 #   - a `div`/`idiv` instruction or a call to __udivti3, __umodti3, __divti3 or __modti3
 #     (hardware and libgcc division take time that depends on the operands);
 #   - any other call except memcpy, memset and memmove;
-#   - `addmod` or `mulmod` missing, or never called: then the interpreter runs an inlined copy
-#     this check does not see.
+#   - `addmod` or `mulmod` missing, or with no call or tail jump to it: then the interpreter runs
+#     an inlined copy this check does not see.
 # Allow-list, the only public branches these functions have: (1) the `n == 0` test, the first
 # conditional jump of `addmod`/`mulmod`, a je/jne on flags set by `or` of n's limbs; and
 # (2) loop-counter branches, a conditional jump on flags set by `cmp $imm, %reg` where `%reg` is
@@ -35,7 +35,8 @@ function target(ops) {
     ins = $0; sub(/^[^\t]*\t/, "", ins); gsub(/\t/, " ", ins); sub(/^ +/, "", ins); sub(/ +#.*$/, "", ins)
     m = ins; sub(/ .*$/, "", m)
     ops = ins; sub(/^[^ ]+ */, "", ops); gsub(/ /, "", ops)
-    if (m ~ /^callq?$/ && target(ops) ~ /^<milkybar_vm::u256::U256>::(addmod|mulmod)$/ && fn != target(ops))
+    # A call or tail jump to the function entry itself (no +offset) from another function.
+    if (m ~ /^(call|jmp)q?$/ && ops ~ /<<milkybar_vm::u256::U256>::(addmod|mulmod)>$/ && fn != target(ops))
         called[target(ops)]++
     if (!keep) next
     n[fn]++; A[fn, n[fn]] = addr; M[fn, n[fn]] = m; O[fn, n[fn]] = ops
