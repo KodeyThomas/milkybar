@@ -5,7 +5,7 @@
 // encodings, in argument order.
 
 // The low `w` bytes of `n`, little-endian (w <= 8).
-fn mb_le(n: u64, w: u64) -> bytes {
+pub fn mb_le(n: u64, w: u64) -> bytes {
     let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00";
     for i in 0..8u64 {
         b[i] = ((n >> (8u64 * i)) & 0xFFu64) as u8;
@@ -13,7 +13,7 @@ fn mb_le(n: u64, w: u64) -> bytes {
     return b[0u64..w];
 }
 
-fn mb_bytes32(a: [u8; 32]) -> bytes {
+pub fn mb_bytes32(a: [u8; 32]) -> bytes {
     let mut b = mb_le(0u64, 8u64) + mb_le(0u64, 8u64) + mb_le(0u64, 8u64) + mb_le(0u64, 8u64);
     for i in 0..32u64 {
         b[i] = a[i];
@@ -22,20 +22,20 @@ fn mb_bytes32(a: [u8; 32]) -> bytes {
 }
 
 // type tag || len(v) LE32 || v: one payload item, and also the counter || tag prefix of a digest.
-fn mb_item(tag: u8, v: bytes) -> bytes {
+pub fn mb_item(tag: u8, v: bytes) -> bytes {
     return mb_le(tag as u64, 1u64) + mb_le(len(v), 4u64) + v;
 }
 
 // LE32(len(s)) || s: an id in the `milkybar-v2` domain.
-fn mb_id(s: bytes) -> bytes {
+pub fn mb_id(s: bytes) -> bytes {
     return mb_le(len(s), 4u64) + s;
 }
 
-fn mb_item_scalar(k: u256) -> bytes {
+pub fn mb_item_scalar(k: u256) -> bytes {
     return mb_item(1u8, mb_bytes32(mbg_scalar_encode(k)));
 }
 
-fn mb_item_bytes(b: bytes) -> bytes {
+pub fn mb_item_bytes(b: bytes) -> bytes {
     return mb_item(3u8, b);
 }
 
@@ -44,12 +44,12 @@ fn mb_digest(counter: u8, tag: bytes, payload: bytes) -> [u8; 32] {
 }
 
 // `hash(tag, ...)`.
-fn mb_hash_bytes(tag: bytes, payload: bytes) -> [u8; 32] {
+pub fn mb_hash_bytes(tag: bytes, payload: bytes) -> [u8; 32] {
     return mb_digest(0u8, tag, payload);
 }
 
 // `hash_scalar(tag, ...)`: the first `MBG_WIDE_LEN` bytes of digests 1 and 2, reduced mod q.
-fn mb_hash_scalar(tag: bytes, payload: bytes) -> u256 {
+pub fn mb_hash_scalar(tag: bytes, payload: bytes) -> u256 {
     let d1 = mb_digest(1u8, tag, payload);
     let d2 = mb_digest(2u8, tag, payload);
     let mut w: [u8; 64] = [0u8; 64];
@@ -61,12 +61,12 @@ fn mb_hash_scalar(tag: bytes, payload: bytes) -> u256 {
 }
 
 // `random(Scalar)`: the first `MBG_WIDE_LEN` of 64 RNG bytes, reduced mod q.
-fn mb_scalar_from_wide(b: [u8; 64]) -> u256 {
+pub fn mb_scalar_from_wide(b: [u8; 64]) -> u256 {
     return mbg_scalar_from_wide(b);
 }
 
 // A canonical 32-byte scalar (< q) in the group's scalar byte order.
-fn mb_scalar_decode(b: bytes) -> FRes {
+pub fn mb_scalar_decode(b: bytes) -> FRes {
     if len(b) != 32u64 {
         return fres_bad();
     }

@@ -7,7 +7,7 @@
 // Tonelli-Shanks with the caller's non-residue `z`, so it matches on composite moduli too.
 // Everything is branch-free in the elements; only the public modulus steers control flow.
 
-struct PrimRes {
+pub struct PrimRes {
     ok: bool,
     v: u256,
 }
@@ -158,7 +158,7 @@ fn pf_mont_pow(x: u256, e: u256, m: u256, n0: u64) -> u256 {
 // ---- the precompiles -------------------------------------------------------------
 
 // F_ADD: a + b mod m.
-fn prim_fadd(m: u256, a: u256, b: u256) -> PrimRes {
+pub fn prim_fadd(m: u256, a: u256, b: u256) -> PrimRes {
     if !pf_valid(m) {
         return pf_bad();
     }
@@ -166,7 +166,7 @@ fn prim_fadd(m: u256, a: u256, b: u256) -> PrimRes {
 }
 
 // F_SUB: a - b mod m.
-fn prim_fsub(m: u256, a: u256, b: u256) -> PrimRes {
+pub fn prim_fsub(m: u256, a: u256, b: u256) -> PrimRes {
     if !pf_valid(m) {
         return pf_bad();
     }
@@ -182,7 +182,7 @@ fn prim_fneg(m: u256, a: u256) -> PrimRes {
 }
 
 // F_MUL: a * b mod m, as the Montgomery products a b R^-1, then times R^2 R^-1.
-fn prim_fmul(m: u256, a: u256, b: u256) -> PrimRes {
+pub fn prim_fmul(m: u256, a: u256, b: u256) -> PrimRes {
     if !pf_valid(m) {
         return pf_bad();
     }
@@ -200,7 +200,7 @@ fn prim_fsqr(m: u256, a: u256) -> PrimRes {
 // v a0 = y (mod m) while (x, y) runs from (a0, m) to (0, gcd); each step shrinks
 // bits(x) + bits(y), so 256 + bits(m) steps suffice, and once x is 0 further steps change
 // only u. 512 steps, a public count, give the precompile's result.
-fn prim_finv(m: u256, a: u256) -> PrimRes {
+pub fn prim_finv(m: u256, a: u256) -> PrimRes {
     if !pf_valid(m) {
         return pf_bad();
     }
@@ -227,7 +227,7 @@ fn prim_finv(m: u256, a: u256) -> PrimRes {
 }
 
 // F_POW: a^e mod m for any exponent, 0^0 = 1.
-fn prim_fpow(m: u256, a: u256, e: u256) -> PrimRes {
+pub fn prim_fpow(m: u256, a: u256, e: u256) -> PrimRes {
     if !pf_valid(m) {
         return pf_bad();
     }
@@ -240,7 +240,7 @@ fn prim_fpow(m: u256, a: u256, e: u256) -> PrimRes {
 // z^((m-1)/2) = -1 is checked first, then constant-time Tonelli-Shanks (RFC 9380,
 // appendix I.4) over the public 2-adicity s of m - 1, and the candidate r is kept only if
 // r^2 = a. For a prime m that is exactly "a is a square".
-fn prim_fsqrt(m: u256, a: u256, z: u256) -> PrimRes {
+pub fn prim_fsqrt(m: u256, a: u256, z: u256) -> PrimRes {
     if !pf_valid(m) {
         return pf_bad();
     }
@@ -292,33 +292,33 @@ fn prim_fsqrt(m: u256, a: u256, z: u256) -> PrimRes {
 // point on the curve (crates/milkybar-vm/README.md, section 4).
 
 // `[p, a, b]` for `y^2 = x^3 + ax + b`, or `[p, a, d]` for `ax^2 + y^2 = 1 + dx^2y^2`.
-struct PrimCurve {
+pub struct PrimCurve {
     p: u256,
     a: u256,
     b: u256,
 }
 
 // Projective `(X : Y : Z)`; the identity is `(0 : 1 : 0)`.
-struct PrimSw {
+pub struct PrimSw {
     x: u256,
     y: u256,
     z: u256,
 }
 
 // Extended `(X : Y : Z : T)` with `XY = ZT`; the identity is `(0 : 1 : 1 : 0)`.
-struct PrimTe {
+pub struct PrimTe {
     x: u256,
     y: u256,
     z: u256,
     t: u256,
 }
 
-struct PrimSwRes {
+pub struct PrimSwRes {
     ok: bool,
     p: PrimSw,
 }
 
-struct PrimTeRes {
+pub struct PrimTeRes {
     ok: bool,
     p: PrimTe,
 }
@@ -431,7 +431,7 @@ fn pc_sw_add(f: PcField, c: PrimCurve, p: PrimSw, q: PrimSw) -> PrimSw {
 }
 
 // EC_ADD, Weierstrass.
-fn prim_sw_add(c: PrimCurve, p: PrimSw, q: PrimSw) -> PrimSwRes {
+pub fn prim_sw_add(c: PrimCurve, p: PrimSw, q: PrimSw) -> PrimSwRes {
     if !pf_valid(c.p) {
         return pc_sw_bad();
     }
@@ -466,7 +466,7 @@ fn pc_sw_dbl(f: PcField, c: PrimCurve, p: PrimSw) -> PrimSw {
 }
 
 // EC_DBL, Weierstrass.
-fn prim_sw_dbl(c: PrimCurve, p: PrimSw) -> PrimSwRes {
+pub fn prim_sw_dbl(c: PrimCurve, p: PrimSw) -> PrimSwRes {
     if !pf_valid(c.p) {
         return pc_sw_bad();
     }
@@ -493,7 +493,7 @@ fn prim_sw_eq(c: PrimCurve, p: PrimSw, q: PrimSw) -> bool {
 }
 
 // EC_ON_CURVE, Weierstrass.
-fn prim_sw_on_curve(c: PrimCurve, p: PrimSw) -> bool {
+pub fn prim_sw_on_curve(c: PrimCurve, p: PrimSw) -> bool {
     if !pf_valid(c.p) {
         return false;
     }
@@ -517,7 +517,7 @@ fn pc_unit(f: PcField, z: u256) -> u256 {
 }
 
 // EC_TO_AFFINE, Weierstrass.
-fn prim_sw_to_affine(c: PrimCurve, p: PrimSw) -> PrimSwRes {
+pub fn prim_sw_to_affine(c: PrimCurve, p: PrimSw) -> PrimSwRes {
     if !pf_valid(c.p) {
         return pc_sw_bad();
     }
@@ -579,7 +579,7 @@ fn pc_sw_done(f: PcField, c: PrimCurve, p: PrimSw, q: PrimSw, acc: PrimSw) -> Pr
 }
 
 // EC_SMUL, Weierstrass: `k P` for any 256-bit `k`, normalised as EC_TO_AFFINE.
-fn prim_sw_smul(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
+pub fn prim_sw_smul(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
     if !pf_valid(c.p) {
         return pc_sw_bad();
     }
@@ -588,7 +588,7 @@ fn prim_sw_smul(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
 }
 
 // EC_SMUL_VT, Weierstrass: the same result; only the precompile's running time differs.
-fn prim_sw_smul_vt(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
+pub fn prim_sw_smul_vt(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
     return prim_sw_smul(c, k, p);
 }
 
@@ -604,7 +604,7 @@ fn prim_sw_msm2(c: PrimCurve, ks: [u256; 2], ps: [PrimSw; 2]) -> PrimSwRes {
 }
 
 // EC_MSM_VT with two terms, Weierstrass.
-fn prim_sw_msm_vt2(c: PrimCurve, ks: [u256; 2], ps: [PrimSw; 2]) -> PrimSwRes {
+pub fn prim_sw_msm_vt2(c: PrimCurve, ks: [u256; 2], ps: [PrimSw; 2]) -> PrimSwRes {
     return prim_sw_msm2(c, ks, ps);
 }
 
@@ -624,7 +624,7 @@ fn pc_te_add(f: PcField, c: PrimCurve, p: PrimTe, q: PrimTe) -> PrimTe {
 }
 
 // EC_ADD, Edwards.
-fn prim_te_add(c: PrimCurve, p: PrimTe, q: PrimTe) -> PrimTeRes {
+pub fn prim_te_add(c: PrimCurve, p: PrimTe, q: PrimTe) -> PrimTeRes {
     if !pf_valid(c.p) {
         return pc_te_bad();
     }
@@ -650,7 +650,7 @@ fn pc_te_dbl(f: PcField, c: PrimCurve, p: PrimTe) -> PrimTe {
 }
 
 // EC_DBL, Edwards.
-fn prim_te_dbl(c: PrimCurve, p: PrimTe) -> PrimTeRes {
+pub fn prim_te_dbl(c: PrimCurve, p: PrimTe) -> PrimTeRes {
     if !pf_valid(c.p) {
         return pc_te_bad();
     }
@@ -659,7 +659,7 @@ fn prim_te_dbl(c: PrimCurve, p: PrimTe) -> PrimTeRes {
 }
 
 // EC_NEG, Edwards: `(-X : Y : Z : -T)`.
-fn prim_te_neg(c: PrimCurve, p: PrimTe) -> PrimTeRes {
+pub fn prim_te_neg(c: PrimCurve, p: PrimTe) -> PrimTeRes {
     if !pf_valid(c.p) {
         return pc_te_bad();
     }
@@ -678,7 +678,7 @@ fn prim_te_eq(c: PrimCurve, p: PrimTe, q: PrimTe) -> bool {
 }
 
 // EC_ON_CURVE, Edwards.
-fn prim_te_on_curve(c: PrimCurve, p: PrimTe) -> bool {
+pub fn prim_te_on_curve(c: PrimCurve, p: PrimTe) -> bool {
     if !pf_valid(c.p) {
         return false;
     }
@@ -720,7 +720,7 @@ fn pc_te_done(f: PcField, c: PrimCurve, p: PrimTe, q: PrimTe, acc: PrimTe) -> Pr
 }
 
 // EC_SMUL, Edwards.
-fn prim_te_smul(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
+pub fn prim_te_smul(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
     if !pf_valid(c.p) {
         return pc_te_bad();
     }
@@ -729,7 +729,7 @@ fn prim_te_smul(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
 }
 
 // EC_SMUL_VT, Edwards.
-fn prim_te_smul_vt(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
+pub fn prim_te_smul_vt(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
     return prim_te_smul(c, k, p);
 }
 
@@ -744,7 +744,7 @@ fn prim_te_msm2(c: PrimCurve, ks: [u256; 2], ps: [PrimTe; 2]) -> PrimTeRes {
 }
 
 // EC_MSM_VT with two terms, Edwards.
-fn prim_te_msm_vt2(c: PrimCurve, ks: [u256; 2], ps: [PrimTe; 2]) -> PrimTeRes {
+pub fn prim_te_msm_vt2(c: PrimCurve, ks: [u256; 2], ps: [PrimTe; 2]) -> PrimTeRes {
     return prim_te_msm2(c, ks, ps);
 }
 

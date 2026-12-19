@@ -3,14 +3,14 @@
 // Signing is constant-time in the key and the nonce (the retry loop branches only with
 // negligible probability); verification is variable-time.
 
-struct EcdsaKeyRes {
+pub struct EcdsaKeyRes {
     ok: bool,
     e: Enc,
 }
 
 // DER signature output: `len` bytes of `b` are the signature; bytes past
 // `len` are zero. Maximum DER ECDSA size is 72 bytes.
-struct EcdsaSig {
+pub struct EcdsaSig {
     ok: bool,
     len: u64,
     b: [u8; 72],
@@ -46,7 +46,7 @@ fn ecdsa_bad_key_mask(d: u256) -> u256 {
     return ct_eq_mask(d, 0u256) | ~borrow_mask(d, N);
 }
 
-fn ecdsa_public_key(sk: secret bytes) -> EcdsaKeyRes {
+pub fn ecdsa_public_key(sk: secret bytes) -> EcdsaKeyRes {
     if len(sk) != 32u64 {
         return ecdsa_key_bad();
     }
@@ -98,7 +98,7 @@ fn ecdsa_der_of(r: u256, s: u256) -> EcdsaSig {
     return EcdsaSig { ok: true, len: buf.len, b: buf.b };
 }
 
-fn ecdsa_der_eq(sig: EcdsaSig, want: bytes) -> bool {
+pub fn ecdsa_der_eq(sig: EcdsaSig, want: bytes) -> bool {
     if sig.ok == false {
         return false;
     }
@@ -114,7 +114,7 @@ fn ecdsa_der_eq(sig: EcdsaSig, want: bytes) -> bool {
     return ok;
 }
 
-fn ecdsa_sign(sk: secret bytes, msg: bytes) -> EcdsaSig {
+pub fn ecdsa_sign(sk: secret bytes, msg: bytes) -> EcdsaSig {
     if len(sk) != 32u64 {
         return ecdsa_sig_bad();
     }
@@ -253,7 +253,7 @@ fn ecdsa_parse_der(sig: bytes) -> EcdsaDer {
     return EcdsaDer { ok: true, r: rp.v, s: sp.v };
 }
 
-fn ecdsa_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
+pub fn ecdsa_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     let der = ecdsa_parse_der(sig);
     if der.ok == false {
         return false;

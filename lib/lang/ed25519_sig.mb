@@ -2,12 +2,12 @@
 // pk and R, S < L, non-identity prime-order pk and R, and S*B == R + k*A. Key derivation and
 // signing are constant-time in the seed; verification is variable-time.
 
-struct Ed25519Key {
+pub struct Ed25519Key {
     ok: bool,
     b: [u8; 32],
 }
 
-struct Ed25519Sig {
+pub struct Ed25519Sig {
     ok: bool,
     b: [u8; 64],
 }
@@ -28,7 +28,7 @@ fn ed25519_arr32_from_bytes(b: bytes, off: u64) -> [u8; 32] {
     return out;
 }
 
-fn ed25519_key_eq(k: Ed25519Key, want: bytes) -> bool {
+pub fn ed25519_key_eq(k: Ed25519Key, want: bytes) -> bool {
     if k.ok == false || len(want) != 32u64 {
         return false;
     }
@@ -41,7 +41,7 @@ fn ed25519_key_eq(k: Ed25519Key, want: bytes) -> bool {
     return eq;
 }
 
-fn ed25519_sig_eq(s: Ed25519Sig, want: bytes) -> bool {
+pub fn ed25519_sig_eq(s: Ed25519Sig, want: bytes) -> bool {
     if s.ok == false || len(want) != 64u64 {
         return false;
     }
@@ -102,7 +102,7 @@ fn ed25519_mod_l_u256(a: u256) -> u256 {
     return r;
 }
 
-fn ed25519_public_key(seed: secret bytes) -> Ed25519Key {
+pub fn ed25519_public_key(seed: secret bytes) -> Ed25519Key {
     if len(seed) != 32u64 {
         return ed25519_key_bad();
     }
@@ -113,7 +113,7 @@ fn ed25519_public_key(seed: secret bytes) -> Ed25519Key {
     return Ed25519Key { ok: true, b: encode(emul(a, B)) };
 }
 
-fn ed25519_sign(seed: secret bytes, msg: bytes) -> Ed25519Sig {
+pub fn ed25519_sign(seed: secret bytes, msg: bytes) -> Ed25519Sig {
     if len(seed) != 32u64 {
         return ed25519_sig_bad();
     }
@@ -160,7 +160,7 @@ fn ed25519_prime_order(p: EPoint) -> bool {
     return epoint_eq(lp, identity());
 }
 
-fn ed25519_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
+pub fn ed25519_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     if len(pk) != 32u64 || len(sig) != 64u64 {
         return false;
     }

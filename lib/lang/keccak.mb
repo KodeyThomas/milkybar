@@ -35,7 +35,7 @@ fn rot(x: u64, n: u32) -> u64 {
 }
 
 // Keccak-f[1600] on a flat state (`i = x + 5*y`).
-fn keccak_f(a: [u64; 25]) -> [u64; 25] {
+pub fn keccak_f(a: [u64; 25]) -> [u64; 25] {
     return prim_keccak_f1600(a);
 }
 
@@ -82,7 +82,7 @@ fn prim_keccak_f1600(a: [u64; 25]) -> [u64; 25] {
 
 // Little-endian load of up to 200 bytes into 25 lanes. Missing bytes (a
 // shorter input) read as zero; bytes at offsets >= 200 are ignored.
-fn load_state(b: bytes) -> [u64; 25] {
+pub fn load_state(b: bytes) -> [u64; 25] {
     let mut s: [u64; 25] = [0u64; 25];
     let n = len(b);
     for i in 0..25u64 {
@@ -99,7 +99,7 @@ fn load_state(b: bytes) -> [u64; 25] {
 }
 
 // Little-endian store of the 25 lanes into 200 bytes.
-fn store_state(s: [u64; 25]) -> [u8; 200] {
+pub fn store_state(s: [u64; 25]) -> [u8; 200] {
     let mut out: [u8; 200] = [0u8; 200];
     for i in 0..25u64 {
         let lane = s[i];
@@ -146,16 +146,16 @@ fn squeeze32(s: [u64; 25]) -> [u8; 32] {
     return out;
 }
 
-fn sha3_256(msg: bytes) -> [u8; 32] {
+pub fn sha3_256(msg: bytes) -> [u8; 32] {
     return squeeze32(absorb(msg, 0x06u8));
 }
 
-fn keccak_256(msg: bytes) -> [u8; 32] {
+pub fn keccak_256(msg: bytes) -> [u8; 32] {
     return squeeze32(absorb(msg, 0x01u8));
 }
 
 // SHAKE256 into a zero-padded 512-byte array; `out_len > 512` asserts.
-fn shake256(msg: bytes, out_len: u64) -> [u8; 512] {
+pub fn shake256(msg: bytes, out_len: u64) -> [u8; 512] {
     assert(out_len <= 512u64);
     let mut s = absorb(msg, 0x1fu8);
     let mut out: [u8; 512] = [0u8; 512];
@@ -179,7 +179,7 @@ fn shake256(msg: bytes, out_len: u64) -> [u8; 512] {
 // ---- comparison helpers (used by the self-tests and the generated suites) ----
 
 // `a == b` for a 32-byte array against a `bytes` value of length 32.
-fn eq32(a: [u8; 32], b: bytes) -> bool {
+pub fn eq32(a: [u8; 32], b: bytes) -> bool {
     if len(b) != 32u64 {
         return false;
     }
@@ -193,7 +193,7 @@ fn eq32(a: [u8; 32], b: bytes) -> bool {
 }
 
 // `a == b` for a 200-byte array against `bytes` of length 200.
-fn eq200(a: [u8; 200], b: bytes) -> bool {
+pub fn eq200(a: [u8; 200], b: bytes) -> bool {
     if len(b) != 200u64 {
         return false;
     }
@@ -207,7 +207,7 @@ fn eq200(a: [u8; 200], b: bytes) -> bool {
 }
 
 // First `n` bytes of a 512-byte array equal `b` (which must have length `n`).
-fn eq_prefix512(a: [u8; 512], n: u64, b: bytes) -> bool {
+pub fn eq_prefix512(a: [u8; 512], n: u64, b: bytes) -> bool {
     if len(b) != n {
         return false;
     }

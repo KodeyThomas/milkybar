@@ -1,6 +1,6 @@
 // Streaming SHA-512; 32-byte pieces go through `sha512_update_arr32`.
 
-struct Sha512State {
+pub struct Sha512State {
     h: [u64; 8],
     buf: [u8; 128],
     n: u64,
@@ -86,7 +86,7 @@ fn prim_sha512_block(h: [u64; 8], w: [u64; 16]) -> [u64; 8] {
     ];
 }
 
-fn sha512_init() -> Sha512State {
+pub fn sha512_init() -> Sha512State {
     return Sha512State { h: SHA512_IV, buf: [0u8; 128], n: 0u64, total: 0u64 };
 }
 
@@ -120,7 +120,7 @@ fn sha512_update_byte(s: Sha512State, b: u8) -> Sha512State {
     return st;
 }
 
-fn sha512_update_bytes(s: Sha512State, msg: bytes) -> Sha512State {
+pub fn sha512_update_bytes(s: Sha512State, msg: bytes) -> Sha512State {
     let mut st = s;
     let n = len(msg);
     for i in 0..n {
@@ -134,7 +134,7 @@ fn sha512_update_bytes(s: Sha512State, msg: bytes) -> Sha512State {
     return st;
 }
 
-fn sha512_update_arr32(s: Sha512State, a: [u8; 32]) -> Sha512State {
+pub fn sha512_update_arr32(s: Sha512State, a: [u8; 32]) -> Sha512State {
     let mut st = s;
     for i in 0..32u64 {
         st.buf[st.n] = a[i];
@@ -175,7 +175,7 @@ fn sha512_out(h: [u64; 8]) -> [u8; 64] {
 }
 
 // Pad and append the 128-bit big-endian bit length. n < 128 holds when called.
-fn sha512_final(s: Sha512State) -> [u8; 64] {
+pub fn sha512_final(s: Sha512State) -> [u8; 64] {
     let mut tail: [u8; 256] = [0u8; 256];
     for i in 0..s.n {
         tail[i] = s.buf[i];
@@ -199,7 +199,7 @@ fn sha512_final(s: Sha512State) -> [u8; 64] {
     return sha512_out(h);
 }
 
-fn sha512_msg(msg: bytes) -> [u8; 64] {
+pub fn sha512_msg(msg: bytes) -> [u8; 64] {
     let mut s = sha512_init();
     s = sha512_update_bytes(s, msg);
     return sha512_final(s);
