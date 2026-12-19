@@ -1,6 +1,7 @@
 //! Diagnostic codes. They live here until WS19's error-code registry in
 //! `milkybar-core` takes them over. `L0400`–`L0419` is the secrecy block of the
-//! WS14 design (README, "Secrets (WS14 design)", §7).
+//! WS14 design (README, "Secrets (WS14 design)", §7); `L0440`–`L0459` is the modules block of the
+//! WS17 design ("Modules (WS17 design)", §8).
 
 /// A secret `if` condition, loop bound or left operand of `&&`/`||`.
 pub const SECRET_BRANCH: &str = "L0401";
@@ -27,3 +28,5 @@ pub const DECLASSIFY_REASON: &str = "L0410";
 pub const QUALIFIER: &str = "L0411";
 /// (warning) `declassify` of a value that is already public.
 pub const DECLASSIFY_PUBLIC: &str = "L0412";
+/// An import that does not resolve. Until WS17 M3 adds the loader, every import is one.
+pub const IMPORT_NOT_FOUND: &str = "L0440";

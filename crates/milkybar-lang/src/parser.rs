@@ -87,25 +87,45 @@ impl<'t> Parser<'t> {
     }
 
     fn parse_program(mut self) -> Result<Program, Vec<Diagnostic>> {
+        let mut imports = Vec::new();
         let mut structs = Vec::new();
         let mut consts = Vec::new();
         let mut funcs = Vec::new();
         let mut tests = Vec::new();
 
         while !self.at(&TokenKind::Eof) {
+            // `import` and `pub` are keywords only here, at the start of an item.
+            if self.at_ident("import") {
+                if let Some(i) = self.parse_import() {
+                    imports.push(i);
+                }
+                continue;
+            }
+            let public = self.at_ident("pub");
+            if public {
+                self.pos += 1;
+                if !matches!(
+                    self.peek(),
+                    TokenKind::Struct | TokenKind::Const | TokenKind::Table | TokenKind::Fn
+                ) {
+                    self.error_here("expected `fn`, `struct`, `const` or `table` after `pub`");
+                    self.recover_item();
+                    continue;
+                }
+            }
             match self.peek() {
                 TokenKind::Struct => {
-                    if let Some(d) = self.parse_struct() {
+                    if let Some(d) = self.parse_struct(public) {
                         structs.push(d);
                     }
                 }
                 TokenKind::Const | TokenKind::Table => {
-                    if let Some(d) = self.parse_const() {
+                    if let Some(d) = self.parse_const(public) {
                         consts.push(d);
                     }
                 }
                 TokenKind::Fn => {
-                    if let Some(d) = self.parse_fn() {
+                    if let Some(d) = self.parse_fn(public) {
                         funcs.push(d);
                     }
                 }
@@ -125,6 +145,7 @@ impl<'t> Parser<'t> {
 
         if self.errors.is_empty() {
             Ok(Program {
+                imports,
                 structs,
                 consts,
                 funcs,
@@ -135,7 +156,26 @@ impl<'t> Parser<'t> {
         }
     }
 
-    fn parse_struct(&mut self) -> Option<StructDef> {
+    /// `import "PATH" as ALIAS;`
+    fn parse_import(&mut self) -> Option<Import> {
+        let start = self.peek_span();
+        self.pos += 1;
+        let TokenKind::Str(path) = self.peek().clone() else {
+            self.error_here("expected a path string after `import`");
+            return None;
+        };
+        self.pos += 1;
+        self.expect(&TokenKind::As)?;
+        let alias = self.expect_ident("expected an alias after `as`")?;
+        self.expect(&TokenKind::Semicolon)?;
+        Some(Import {
+            path,
+            alias,
+            span: self.span_from(start),
+        })
+    }
+
+    fn parse_struct(&mut self, public: bool) -> Option<StructDef> {
         let start = self.expect(&TokenKind::Struct)?;
         let name = self.expect_ident("expected struct name")?;
         self.expect(&TokenKind::LBrace)?;
@@ -156,13 +196,14 @@ impl<'t> Parser<'t> {
         }
         self.expect(&TokenKind::RBrace)?;
         Some(StructDef {
+            public,
             name,
             fields,
             span: self.span_from(start),
         })
     }
 
-    fn parse_const(&mut self) -> Option<ConstDef> {
+    fn parse_const(&mut self, public: bool) -> Option<ConstDef> {
         let start = self.expect_any(&[&TokenKind::Const, &TokenKind::Table])?;
         let name = self.expect_ident("expected constant name")?;
         self.expect(&TokenKind::Colon)?;
@@ -171,6 +212,7 @@ impl<'t> Parser<'t> {
         let value = self.parse_expr()?;
         self.expect(&TokenKind::Semicolon)?;
         Some(ConstDef {
+            public,
             name,
             ty,
             value,
@@ -178,7 +220,7 @@ impl<'t> Parser<'t> {
         })
     }
 
-    fn parse_fn(&mut self) -> Option<FuncDef> {
+    fn parse_fn(&mut self, public: bool) -> Option<FuncDef> {
         let start = self.expect(&TokenKind::Fn)?;
         let name = self.expect_ident("expected function name")?;
         self.expect(&TokenKind::LParen)?;
@@ -206,6 +248,7 @@ impl<'t> Parser<'t> {
         let ret = self.parse_type()?;
         let body = self.parse_block()?;
         Some(FuncDef {
+            public,
             name,
             params,
             ret,
@@ -253,6 +296,10 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 let label = Label::from_name(&s)?;
                 Some(Type::Qualified(label, Box::new(self.parse_type()?)))
+            }
+            TokenKind::Ident(s) if self.peek_nth(1) == &TokenKind::ColonColon => {
+                self.pos += 1;
+                Some(Type::Named(self.parse_path(s)?))
             }
             TokenKind::Ident(s) => {
                 self.pos += 1;
@@ -628,8 +675,10 @@ impl<'t> Parser<'t> {
                 Some(e)
             }
             TokenKind::Ident(name) => {
+                let start = self.peek_span();
                 self.pos += 1;
-                let span = self.prev_span();
+                let name = self.parse_path(name)?;
+                let span = self.span_from(start);
                 match name.as_str() {
                     crate::DECLASSIFY if self.at(&TokenKind::LParen) => self.parse_declassify(span),
                     "len" if self.at(&TokenKind::LParen) => {
@@ -676,6 +725,16 @@ impl<'t> Parser<'t> {
                 None
             }
         }
+    }
+
+    /// The rest of a path `first::b::c` whose first segment is already consumed.
+    fn parse_path(&mut self, mut path: String) -> Option<String> {
+        while self.eat(&TokenKind::ColonColon) {
+            let segment = self.expect_ident("expected a name after `::`")?;
+            path.push_str("::");
+            path.push_str(&segment);
+        }
+        Some(path)
     }
 
     /// `declassify(value, "reason")`; the name is already consumed.
@@ -792,6 +851,10 @@ impl<'t> Parser<'t> {
         self.tokens[self.pos.saturating_sub(1).min(self.tokens.len() - 1)].span
     }
 
+    fn at_ident(&self, name: &str) -> bool {
+        matches!(self.peek(), TokenKind::Ident(s) if s == name)
+    }
+
     fn eat(&mut self, kind: &TokenKind) -> bool {
         if self.at(kind) {
             self.pos += 1;
@@ -858,7 +921,9 @@ impl<'t> Parser<'t> {
                     | TokenKind::Table
                     | TokenKind::Fn
                     | TokenKind::Test
-            ) {
+            ) || self.at_ident("import")
+                || self.at_ident("pub")
+            {
                 break;
             }
             self.pos += 1;
@@ -974,6 +1039,7 @@ fn display_kind(kind: &TokenKind) -> String {
         TokenKind::RBracket => "`]`".to_string(),
         TokenKind::Comma => "`,`".to_string(),
         TokenKind::Colon => "`:`".to_string(),
+        TokenKind::ColonColon => "`::`".to_string(),
         TokenKind::Semicolon => "`;`".to_string(),
         TokenKind::Dot => "`.`".to_string(),
         TokenKind::Range => "`..`".to_string(),
@@ -1096,6 +1162,113 @@ mod tests {
             ", \"r\")".repeat(MAX_DEPTH / 4)
         );
         assert!(parse(&lex(&fits).unwrap()).is_ok());
+    }
+
+    #[test]
+    fn parses_imports_and_pub_items() {
+        let p = parse_src(
+            r#"
+            import "std/ed25519.mb" as ed;
+            import "util/encode.mb" as enc;
+            pub struct Key { d: u256, pk: ed::EPoint }
+            pub const ORDER: u256 = ed::L;
+            pub table T: [u8; 1] = [1];
+            pub fn public_key(d: u256) -> ed::EPoint { return ed::emul_base(d); }
+            fn helper(b: bytes) -> bytes { return enc::pad(b); }
+            "#,
+        );
+        let imports: Vec<_> = p.imports.iter().map(|i| (&*i.path, &*i.alias)).collect();
+        assert_eq!(
+            imports,
+            [("std/ed25519.mb", "ed"), ("util/encode.mb", "enc")]
+        );
+        assert!(p.structs[0].public && p.consts.iter().all(|c| c.public));
+        assert_eq!(
+            p.funcs.iter().map(|f| f.public).collect::<Vec<_>>(),
+            [true, false]
+        );
+        assert_eq!(p.structs[0].fields[1].1, Type::Named("ed::EPoint".into()));
+        assert!(matches!(&p.consts[0].value, Expr::Local { name, .. } if name == "ed::L"));
+        assert_eq!(p.funcs[0].ret, Type::Named("ed::EPoint".into()));
+    }
+
+    #[test]
+    fn parses_paths_wherever_a_name_goes() {
+        let src = r#"
+            fn f(p: secret ed::EPoint, q: [a::b::T; 2]) -> u8 {
+                let s = ed::EPoint { x: ed::fe_mul(p.x, ed::P), y: 0 };
+                if a::b::c(s) { return 1; }
+                return ed::L;
+            }
+            "#;
+        let f = &parse_src(src).funcs[0];
+        let named = |s: &str| Box::new(Type::Named(s.into()));
+        assert_eq!(
+            f.params[0].ty,
+            Type::Qualified(Label::Secret, named("ed::EPoint"))
+        );
+        assert_eq!(f.params[1].ty, Type::Array(named("a::b::T"), 2));
+        let Stmt::Let {
+            value: Expr::StructLit { name, fields, .. },
+            ..
+        } = &f.body.stmts[0]
+        else {
+            panic!("{:?}", f.body.stmts[0]);
+        };
+        assert_eq!(name, "ed::EPoint");
+        let Expr::Call { name, args, span } = &fields[0].1 else {
+            panic!("{fields:?}");
+        };
+        assert_eq!(name, "ed::fe_mul");
+        assert!(matches!(&args[1], Expr::Local { name, .. } if name == "ed::P"));
+        assert_eq!(&src[span.start..span.end], "ed::fe_mul(p.x, ed::P)");
+        let Stmt::If {
+            cond: Expr::Call { name, .. },
+            ..
+        } = &f.body.stmts[1]
+        else {
+            panic!("{:?}", f.body.stmts[1]);
+        };
+        assert_eq!(name, "a::b::c");
+    }
+
+    #[test]
+    fn import_and_pub_are_identifiers_inside_items() {
+        let p = parse_src(
+            r#"
+            struct S { pub: u8, import: u8 }
+            fn import(pub: u8) -> u8 {
+                let import = pub;
+                let mut pub = import;
+                pub = pub + 1;
+                return pub;
+            }
+            fn g() -> u8 { return import(S { pub: 1, import: 2 }.pub); }
+            "#,
+        );
+        assert!(p.imports.is_empty());
+        assert!(!p.structs[0].public && p.funcs.iter().all(|f| !f.public));
+        assert_eq!(p.funcs[0].name, "import");
+        assert_eq!(p.funcs[0].params[0].name, "pub");
+    }
+
+    #[test]
+    fn malformed_imports_paths_and_pub_are_errors() {
+        for src in [
+            "pub test \"t\" {}",
+            "pub import \"a.mb\" as a;",
+            "pub pub fn f() -> u8 { return 1; }",
+            "import a as a;",
+            "import \"a.mb\";",
+            "import \"a.mb\" as;",
+            "import \"a.mb\" as a",
+            "fn f() -> u8 { return a::; }",
+            "fn f() -> u8 { return a::1; }",
+            "fn f(x: a::) -> u8 { return 1; }",
+            "fn f() -> u8 { return ::a; }",
+        ] {
+            assert!(parse(&lex(src).unwrap()).is_err(), "{src}");
+        }
     }
 
     #[test]

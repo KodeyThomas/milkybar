@@ -110,6 +110,7 @@ impl<'src> Lexer<'src> {
             b'[' => self.single(TokenKind::LBracket, start),
             b']' => self.single(TokenKind::RBracket, start),
             b',' => self.single(TokenKind::Comma, start),
+            b':' if self.peek_next() == Some(b':') => self.double(TokenKind::ColonColon, start),
             b':' => self.single(TokenKind::Colon, start),
             b';' => self.single(TokenKind::Semicolon, start),
             b'+' if self.peek_next() == Some(b'%') => self.double(TokenKind::PlusPercent, start),
@@ -392,6 +393,25 @@ mod tests {
         assert!(k.contains(&TokenKind::Eq));
         assert!(k.contains(&TokenKind::AndAnd));
         assert!(k.contains(&TokenKind::Bang));
+    }
+
+    #[test]
+    fn path_separator() {
+        use TokenKind::{Colon, ColonColon, Ident};
+        let id = |s: &str| Ident(s.into());
+        assert_eq!(
+            kinds("a::b: c :::"),
+            [
+                id("a"),
+                ColonColon,
+                id("b"),
+                Colon,
+                id("c"),
+                ColonColon,
+                Colon,
+                TokenKind::Eof
+            ]
+        );
     }
 
     #[test]
