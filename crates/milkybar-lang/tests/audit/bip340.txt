@@ -2,8 +2,6 @@ audit: prims.mb secp256k1.mb sha256.mb bip340.mb --secret bip340_sign.sk --secre
 warning[L0402] bip340.mb:84:13 in `bip340_key`: a secret argument reaches the `if` condition in `bip340_prepare`
   flow: bip340_prepare(sk) -> the `if` condition in `bip340_prepare` (bip340.mb:75:9)
 warning[L0401] bip340.mb:137:8 in `bip340_sign`: the `if` condition depends on a secret
-warning[L0402] bip340.mb:140:14 in `bip340_sign`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
-  flow: pmul(k) -> pmul_base(k) -> pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:259:21)
 warning[L0402] bip340.mb:143:13 in `bip340_sign`: a secret argument reaches the `if` condition in `bip340_challenge`
   flow: bip340_challenge(r_arr) -> the `if` condition in `bip340_challenge` (bip340.mb:112:8)
-0 declassification(s), 4 secrecy warning(s)
+0 declassification(s), 3 secrecy warning(s)

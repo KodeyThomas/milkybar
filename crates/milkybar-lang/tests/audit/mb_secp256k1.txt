@@ -1,11 +1,5 @@
 audit: prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb --secret mbg_mul.k --secret mbg_encode.p --secret mb_hash_scalar.payload --secret mbg_scalar_encode.k --secret mb_item_scalar.k
-warning[L0402] mb_protocol.mb:60:12 in `mb_hash_scalar`: a secret argument reaches the dividend of `/` or `%` in `mulmod_ref`
-  flow: mbg_scalar_from_wide(b) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (secp256k1.mb:102:17)
-warning[L0402] mb_protocol.mb:60:12 in `mb_hash_scalar`: a secret argument reaches the dividend of `/` or `%` in `mbg_scalar_from_wide`
-  flow: mbg_scalar_from_wide(b) -> the dividend of `/` or `%` in `mbg_scalar_from_wide` (mb_secp256k1.mb:38:19)
 warning[L0408] mb_secp256k1.mb:43:12 in `mbg_encode`: the `assert` condition depends on a secret
 warning[L0402] mb_secp256k1.mb:44:13 in `mbg_encode`: a secret argument reaches the `if` condition in `encode`
-  flow: encode(p.inf) -> the `if` condition in `encode` (secp256k1.mb:817:8)
-warning[L0402] mb_secp256k1.mb:92:12 in `mbg_mul`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
-  flow: pmul(k) -> pmul_base(k) -> pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:259:21)
-0 declassification(s), 5 secrecy warning(s)
+  flow: encode(p.inf) -> the `if` condition in `encode` (secp256k1.mb:830:8)
+0 declassification(s), 2 secrecy warning(s)

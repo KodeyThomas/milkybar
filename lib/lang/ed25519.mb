@@ -63,6 +63,18 @@ fn ct_select(mask: u256, a: u256, b: u256) -> u256 {
     return b ^ (mask & (a ^ b));
 }
 
+// a mod m for any u256 `a`, branch-free: masked subtractions of m * 2^k, ..., 2m, m, where
+// m * 2^(k + 1) >= 2^256 > a and m * 2^k does not overflow (k = 1 for P, 3 for L).
+// `%` would put a secret dividend in the host's running time.
+fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
+    let mut r = a;
+    for i in 0..k + 1u64 {
+        let s = m << (k - i);
+        r = r - (s & ~borrow_mask(r, s));
+    }
+    return r;
+}
+
 // On `vm-isa-2` `addmod`, `submod` and `mulmod` are `F_ADD`, `F_SUB` and `F_MUL` (symvm M6):
 // the operands must then be reduced (a, b < m) and m odd, or the result is 0.
 
@@ -187,7 +199,7 @@ fn powmod(a: u256, e: u256, m: u256) -> u256 {
 
 fn mont_pow(a: u256, e: u256, m: u256, n0: u64, r2: u256) -> u256 {
     let mut r = mont_mul(1u256, r2, m, n0);
-    let mut x = mont_mul(a % m, r2, m, n0);
+    let mut x = mont_mul(a, r2, m, n0);
     for i in 0..256u64 {
         if ((e >> i) & 1u256) == 1u256 {
             r = mont_mul(r, x, m, n0);
@@ -232,16 +244,17 @@ fn fe_inv(a: u256) -> u256 {
 // a^((p - 5) / 8) = a^(2^252 - 3), for square roots.
 fn fe_pow_p58(a: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fpow(P, a % P, (P - 5u256) / 8u256).v;
+        return prim_fpow(P, ct_reduce(a, P, 1u64), (P - 5u256) / 8u256).v;
     }
     let z = fm_in(a);
     return fm_out(fm_mul(fm_sqr_n(fm_pow250(z).t, 2u64), z));
 }
 
 // Montgomery-domain helpers for the fixed addition chains below: values are x * 2^256 mod P,
-// so a product costs one Montgomery multiplication instead of the two of `fe_mul`.
+// so a product costs one Montgomery multiplication instead of the two of `fe_mul`. `fm_in`
+// takes any u256: a * P_R2 < 2^256 * P, which is all `mont_mul` needs for a reduced result.
 fn fm_in(a: u256) -> u256 {
-    return mont_mul(a % P, P_R2, P, P_N0);
+    return mont_mul(a, P_R2, P, P_N0);
 }
 
 fn fm_out(a: u256) -> u256 {
@@ -2086,6 +2099,21 @@ fn is_non_residue(z: u256, m: u256) -> bool {
 // One modulus per test: each runs within the interpreter's default fuel.
 test "moduli: P is prime" {
     assert(is_probable_prime(P));
+}
+
+// `ct_reduce` and `fm_in` take any u256 (WS14 M4 B): compare with `%` at the edges.
+test "reduction: ct_reduce and fm_in agree with % on unreduced operands" {
+    for i in 0..6u64 {
+        let a = [0u256, P - 1u256, P, P + 1u256, 0u256 - 1u256, 0u256 - P][i];
+        assert(ct_reduce(a, P, 1u64) == a % P);
+    }
+    for i in 0..6u64 {
+        let a = [0u256, L - 1u256, L, 15u256 * L, 0u256 - 1u256, 0u256 - L][i];
+        assert(ct_reduce(a, L, 3u64) == a % L);
+    }
+    let top = 0u256 - 1u256;
+    assert(fm_out(fm_in(top)) == top % P);
+    assert(fm_out(fm_in(P + 5u256)) == 5u256);
 }
 
 test "moduli: L is prime" {

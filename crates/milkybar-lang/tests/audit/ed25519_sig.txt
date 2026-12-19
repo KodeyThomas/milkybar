@@ -1,4 +1,2 @@
 audit: prims.mb ed25519.mb sha512.mb ed25519_sig.mb --secret ed25519_sign.seed --secret ed25519_public_key.seed
-warning[L0402] ed25519_sig.mb:107:38 in `ed25519_public_key`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
-  flow: encode(p.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (ed25519.mb:244:21)
-0 declassification(s), 1 secrecy warning(s)
+0 declassification(s), 0 secrecy warning(s)

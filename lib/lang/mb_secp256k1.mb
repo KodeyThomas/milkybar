@@ -35,7 +35,7 @@ fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
     for i in 16u64..48u64 {
         lo = (lo << 8u64) | (b[i] as u256);
     }
-    return addmod(lo % N, mulmod(hi, MBG_R256, N), N);
+    return addmod(ct_reduce(lo, N, 0u64), smul(hi, MBG_R256).v, N);
 }
 
 // `02|03 || x`; the identity has no encoding, so encoding it traps (a sender REVERT).

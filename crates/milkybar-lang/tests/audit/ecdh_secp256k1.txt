@@ -1,4 +1,2 @@
 audit: prims.mb secp256k1.mb ecdh_secp256k1.mb --secret ecdh_shared.scalar
-warning[L0402] ecdh_secp256k1.mb:150:16 in `ecdh_shared`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
-  flow: pmul(k) -> pmul_base(k) -> pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:259:21)
-0 declassification(s), 1 secrecy warning(s)
+0 declassification(s), 0 secrecy warning(s)

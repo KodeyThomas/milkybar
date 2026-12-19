@@ -13,7 +13,8 @@ mod libs;
 use libs::{BUNDLES, ROOT};
 
 /// The sinks a secret still reaches. M4 A+C removed the dead generic `mulmod` arm under
-/// `fe_mul` and `sinv`, the scalar range checks and the two `prim_*_smul` references.
+/// `fe_mul` and `sinv`, the scalar range checks and the two `prim_*_smul` references; M4 B the
+/// secret dividends of `%`.
 const GOLDEN: &[&str] = &[
     "bip340.mb:112",
     "bip340.mb:137",
@@ -26,16 +27,8 @@ const GOLDEN: &[&str] = &[
     "ecdsa_secp256k1.mb:54",
     "ecdsa_secp256k1.mb:73",
     "ecdsa_secp256k1.mb:82",
-    "ed25519.mb:235",
-    "ed25519.mb:244",
-    "ed25519.mb:91",
-    "mb_ristretto255.mb:29",
-    "mb_secp256k1.mb:38",
     "mb_secp256k1.mb:43",
-    "secp256k1.mb:102",
-    "secp256k1.mb:201",
-    "secp256k1.mb:259",
-    "secp256k1.mb:817",
+    "secp256k1.mb:830",
 ];
 
 #[test]
