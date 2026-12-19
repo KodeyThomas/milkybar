@@ -102,7 +102,8 @@ mod validate;
 use milkybar_lang::ir;
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, StructDef, Type};
-use milkybar_vm::{Profile, U256, VerifiedArtifact};
+use milkybar_vm::precompile::{F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB};
+use milkybar_vm::{Isa, Profile, U256, VerifiedArtifact};
 
 pub use abi::{
     ArgLayout, ArgSpec, DecodeError, EncodeError, EntryShape, Manifest, ResultLayout, ResultSpec,
@@ -130,6 +131,38 @@ pub const TRAP_ENTRY_BYTES_OVERFLOW: u8 = 0x03;
 /// `TRAP` reason for a `bytes` slice `b[lo..hi]` with `lo > hi` or
 /// `hi > len(b)`. Sticky, never converted to a rejection.
 pub const TRAP_SLICE_OUT_OF_BOUNDS: u8 = 0x04;
+
+/// The `lib/lang/prims.mb` functions that lower to `XOP op FIELD_256` on
+/// `vm-isa-2`, and their `op`. Each takes the modulus first, then the operands
+/// in the precompile's order, all `u256`, and returns `{ ok: bool, v: u256 }`.
+/// On `vm-isa-1` they lower as ordinary functions.
+pub const PRIMS: [(&str, u8); 8] = [
+    ("prim_fadd", F_ADD),
+    ("prim_fsub", F_SUB),
+    ("prim_fneg", F_NEG),
+    ("prim_fmul", F_MUL),
+    ("prim_fsqr", F_SQR),
+    ("prim_finv", F_INV),
+    ("prim_fpow", F_POW),
+    ("prim_fsqrt", F_SQRT),
+];
+
+/// The precompile `op` a call to `name` lowers to on `vm-isa-2`.
+pub fn prim_op(name: &str) -> Option<u8> {
+    PRIMS
+        .iter()
+        .find(|(prim, _)| *prim == name)
+        .map(|&(_, op)| op)
+}
+
+/// The ISA lowering targets for `profile`: `vm-isa-2` on gas schedule 2,
+/// `vm-isa-1` otherwise (schedule 1 is the only other one a profile admits).
+pub fn target_isa(profile: &Profile) -> Isa {
+    match profile.gas_schedule_id {
+        2 => Isa::V2,
+        _ => Isa::V1,
+    }
+}
 
 /// Upper bound on the static per-frame word count. Every memory offset is a
 /// `u64` byte address, so the layout must fit in `u64::MAX / 32` words. Any
@@ -307,7 +340,7 @@ pub fn lower_entries(
             errors.push(at_start(LowerErrorKind::DuplicateEntry(entry.to_string())));
             continue;
         }
-        match validate::reachable_functions(program, entry, shape) {
+        match validate::reachable_functions(program, entry, shape, target_isa(profile)) {
             Ok(graph) => reachable.extend(graph),
             Err(mut e) => errors.append(&mut e),
         }
@@ -315,7 +348,7 @@ pub fn lower_entries(
     for &(entry, _) in entries {
         for &(other, ref shape) in entries {
             let calls = other != entry
-                && validate::reachable_functions(program, other, shape)
+                && validate::reachable_functions(program, other, shape, target_isa(profile))
                     .is_ok_and(|graph| graph.iter().any(|&i| program.funcs[i].name == entry));
             if calls {
                 errors.push(at_start(LowerErrorKind::EntryCalled(entry.to_string())));

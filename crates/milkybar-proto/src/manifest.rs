@@ -5,8 +5,6 @@ use std::fmt::{self, Write};
 use milkybar_core::span::Span;
 use milkybar_lower::LoweredSet;
 use milkybar_vm::Profile;
-use milkybar_vm::gas::GAS_SCHEDULE_ID;
-use milkybar_vm::verifier::ISA_VERSION;
 use sha2::{Digest, Sha256};
 
 use crate::artifact::Artifacts;
@@ -266,10 +264,16 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
         ("format", FORMAT.into()),
         ("protocol", g.protocol.as_str().into()),
         ("source_sha256", J::Str(hex(&Sha256::digest(source)))),
-        ("isa", J::Str(format!("vm-isa-{ISA_VERSION}"))),
+        (
+            "isa",
+            J::Str(format!(
+                "vm-isa-{}",
+                milkybar_lower::target_isa(profile).version()
+            )),
+        ),
         (
             "gas_schedule",
-            J::Str(format!("mb-vm-gas-v{GAS_SCHEDULE_ID}")),
+            J::Str(format!("mb-vm-gas-v{}", profile.gas_schedule_id)),
         ),
         (
             "profile",

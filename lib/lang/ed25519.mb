@@ -34,6 +34,9 @@ const P_N0: u64 = 0x86BCA1AF286BCA1Bu64;
 const P_R2: u256 = 0x00000000000000000000000000000000000000000000000000000000000005A4u256;
 const L_N0: u64 = 0xD2B51DA312547E1Bu64;
 const L_R2: u256 = 0x0399411B7C309A3DCEEC73D217F5BE65D00E1BA768859347A40611E3449C0F01u256;
+// The least quadratic non-residues, the `z` operand of `F_SQRT` for each modulus.
+const P_Z: u256 = 2u256;
+const L_Z: u256 = 2u256;
 
 
 // ---- modular arithmetic on reduced operands (a, b < m) -----------------------
@@ -1958,7 +1961,62 @@ table ED_ODD_B: [u256; 192] = [
     0x2BA60FA9C3CDC075454B33B093C454A5C87B61E69B421C10F83E6E3F94234B1Cu256, 0x44EF4632B581B3D328AE39018D46E4A60FE6202F46F9D39DF766A138A034513Cu256, 0x7054899C44B5F3CF56F511D9C0071C9745DA3BAC65224A25A3D6491C21D364C9u256,
 ];
 
+// ---- primality of the field moduli (the self-tests check every descriptor) -----
+
+// Miller-Rabin to the first eight prime bases. Every prime passes; a composite passes one
+// base with probability at most 1/4, so this is a check of the constants, not a proof.
+fn is_probable_prime(n: u256) -> bool {
+    if n < 3u256 || (n & 1u256) == 0u256 {
+        return n == 2u256;
+    }
+    let n1 = n - 1u256;
+    let mut s = 0u64;
+    for i in 0..256u64 {
+        if s == i && ((n1 >> i) & 1u256) == 0u256 {
+            s = i + 1u64;
+        }
+    }
+    let d = n1 >> s;
+    let bases: [u256; 8] = [2u256, 3u256, 5u256, 7u256, 11u256, 13u256, 17u256, 19u256];
+    for k in 0..8u64 {
+        let mut x = powmod(bases[k] % n, d, n);
+        let mut witness = x != 1u256 && x != n1;
+        for j in 1u64..s {
+            x = mulmod(x, x, n);
+            if x == n1 {
+                witness = false;
+            }
+        }
+        if witness {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Euler's criterion: z^((m-1)/2) = -1, the condition `prim_fsqrt` checks on its `z`.
+fn is_non_residue(z: u256, m: u256) -> bool {
+    return powmod(z, (m - 1u256) / 2u256, m) == m - 1u256;
+}
+
 // ---- self-tests ---------------------------------------------------------------------
+
+// One modulus per test: each runs within the interpreter's default fuel.
+test "moduli: P is prime" {
+    assert(is_probable_prime(P));
+}
+
+test "moduli: L is prime" {
+    assert(is_probable_prime(L));
+}
+
+test "moduli: P_Z and L_Z are non-residues; controls fail" {
+    assert(is_non_residue(P_Z, P));
+    assert(is_non_residue(L_Z, L));
+    assert(!is_non_residue(4u256, P));
+    // 561 = 3 * 11 * 17, a Carmichael number.
+    assert(!is_probable_prime(561u256));
+}
 
 test "constants: d, 2d, sqrt(-1), base point" {
     assert(P == (1u256 << 255u64) - 19u256);

@@ -8,14 +8,17 @@ only normal rejection. An `Observer` sees every step, branch, memory access,
 call and dynamic gas charge without changing the outcome. The crate has no
 dependencies.
 
-`vm-isa-2` is implemented through milestone M2c below: the verifier accepts
+`vm-isa-2` is implemented through milestone M3 below (the switch of
+`ed25519.mb` and `secp256k1.mb` to the prims is still to come): the verifier accepts
 `(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only; `XOP`
 (`0xC0`) stays `InvalidOpcode` in version 1; in version 2 it runs the 256-bit
 field ops `F_ADD` to `F_SQRT` (`src/precompile/`),
 and any other `(op, mode)` is `InvalidPrecompile`. `mb-vm-gas-v2` equals
 `mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8) and adds the precompile
 prices of section 6. `crates/milkybar-precompile-oracle` checks the ops
-against `crypto-bigint`.
+against `crypto-bigint`. `lib/lang/prims.mb` and `milkybar lower --isa 2`
+(`crates/milkybar-lower/README.md`, "Target ISA") make them callable from the
+language.
 `crates/milkybar-proto/tests/isa_stability.rs` runs every library test block
 and example session under both versions and requires identical outcomes,
 outputs and `TraceDigest`, and gas that differs only by the `MULMOD` repricing
@@ -558,8 +561,9 @@ Each is one small PR from `main`.
    `F_POW`, M2c `F_SQRT`.
 4. **M3, language and lowering:** `prims.mb` field bodies, `--isa` in
    `milkybar lower` and `milkybar compile`, `target_isa()`, the three-way
-   differential; `ed25519.mb` and `secp256k1.mb` field ops switch at isa 2;
-   a test that every field modulus `lib/lang` passes as a descriptor is prime.
+   differential; a test that every field modulus `lib/lang` passes as a
+   descriptor is prime. M3b, a separate PR, switches the `ed25519.mb` and
+   `secp256k1.mb` field ops at isa 2.
 5. **M4, curve ops:** `EC_ADD` to `EC_TO_AFFINE` for both shapes, with the
    dalek/k256 oracle crate; the primality test extends to curve descriptors.
 6. **M5, scalar multiplication:** `EC_SMUL`, `EC_SMUL_VT`; `emul`, `pmul`

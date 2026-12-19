@@ -212,3 +212,55 @@ fn profile_flags_are_checked() {
         assert!(text(&out).contains(message), "{}", text(&out));
     }
 }
+
+#[test]
+fn isa_2_lowers_for_vm_isa_2_and_records_it() {
+    let dir = temp_dir("isa2");
+    let out = run(&[
+        "compile",
+        "examples/schnorr.mb",
+        "--profile",
+        "default",
+        "--isa",
+        "2",
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "{}", text(&out));
+    let manifest = std::fs::read_to_string(dir.join("Schnorr.manifest.json")).unwrap();
+    assert!(manifest.contains("\"isa\": \"vm-isa-2\""), "{manifest}");
+    assert!(manifest.contains("\"gas_schedule\": \"mb-vm-gas-v2\""));
+    let prover = dir.join("Prover.mbvm");
+    assert_eq!(std::fs::read(&prover).unwrap()[4..6], [0, 2]);
+    let rand = format!("0x{}", "01".repeat(64));
+    let exec = |isa: &str| {
+        run(&[
+            "lower",
+            "exec",
+            prover.to_str().unwrap(),
+            "--entry",
+            "Prover_setup",
+            "--profile",
+            "default",
+            "--isa",
+            isa,
+            "--arg",
+            &rand,
+        ])
+    };
+    let v2 = exec("2");
+    assert!(v2.status.success(), "{}", text(&v2));
+    assert!(text(&v2).contains("gas_schedule_id=2"), "{}", text(&v2));
+    assert!(!exec("1").status.success());
+    let source_only = run(&[
+        "compile",
+        "examples/schnorr.mb",
+        "--emit-source-only",
+        "--isa",
+        "2",
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(!source_only.status.success());
+    std::fs::remove_dir_all(dir).unwrap();
+}

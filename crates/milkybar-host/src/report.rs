@@ -177,6 +177,7 @@ pub fn host_output(
             fuel: u64::MAX / 2,
             mem_bytes: 1 << 32,
             call_depth: 64,
+            ..InterpOptions::default()
         };
         let mut interp = Interp::new(g, options)?;
         let mut roles: Vec<_> = g.roles.iter().zip(&s.states).collect();

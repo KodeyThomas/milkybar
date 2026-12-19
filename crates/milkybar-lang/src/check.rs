@@ -208,7 +208,13 @@ impl<'a> Checker<'a> {
     }
 
     fn claim_top(&mut self, name: &str, span: Span) -> bool {
-        if self.top_names.contains(name) {
+        if name == crate::TARGET_ISA {
+            self.errors.push(Diagnostic::error(
+                format!("`{name}` is a built-in and cannot be redefined"),
+                span,
+            ));
+            false
+        } else if self.top_names.contains(name) {
             self.errors.push(Diagnostic::error(
                 format!("duplicate definition of `{name}`"),
                 span,
@@ -1253,6 +1259,21 @@ impl<'a> Checker<'a> {
             ast::Expr::Binary { op, lhs, rhs, span } => {
                 let flow = ExprFlow { scope, edges };
                 self.check_binary(*op, lhs, rhs, *span, expected.clone(), flow)?
+            }
+            ast::Expr::Call { name, args, span } if name == crate::TARGET_ISA => {
+                if !args.is_empty() {
+                    self.errors.push(Diagnostic::error(
+                        format!("`{name}` takes no arguments"),
+                        *span,
+                    ));
+                    return None;
+                }
+                ir::Expr::Call {
+                    name: name.clone(),
+                    args: Vec::new(),
+                    ret: Type::U(Bits::B16),
+                    span: *span,
+                }
             }
             ast::Expr::Call { name, args, span } => {
                 let Some((params, ret)) = self.fn_sigs.get(name).cloned() else {
