@@ -11,13 +11,36 @@ milkybar lang check FILE.mb       # lex, parse, type-check
 milkybar lang check FILE.mb --secrecy  # also report every sink a secret reaches (warnings)
 milkybar lang run FILE.mb         # run the `test` blocks in the interpreter
 milkybar lang ir FILE.mb          # print the typed IR
+milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and secret flow
 ```
 
 ## Secrets (WS14 design)
 
-Status: M1 (syntax) and M2 (the report-only checker, `milkybar lang check
---secrecy`, in `secrecy.rs`) are implemented; M3 onwards are design. The
-owner approved all 13 numbered decisions in §9 on 2026-12-19.
+Status: M1 (syntax), M2 (the report-only checker, `milkybar lang check
+--secrecy`, in `secrecy.rs`) and M3 (`milkybar lang audit`, in `audit.rs`)
+are implemented; M4 onwards are design. The owner approved all 13 numbered
+decisions in §9 on 2026-12-19.
+
+**`milkybar lang audit`** compiles its files as one program, in order, as a
+`lib/lang` bundle is. Each `--secret FN.PARAM` marks a parameter `secret`, as
+an annotation would. The output has no colour or timing, so it is byte-stable
+when piped. The first line repeats the files and flags, and then come:
+
+- one `declassify FILE:LINE:COL in FUNCTION: "reason"` line per `declassify`;
+- one `warning[CODE] FILE:LINE:COL in FUNCTION: message` line per secrecy
+  warning, as `lang check --secrecy` reports it, followed by a `flow:` line
+  giving the call path when the sink is in a callee;
+- a count of each.
+
+Both lists are in source order. The golden lists in `tests/audit/` hold this
+output for every `lib/lang` bundle: the nine of §4, with their entry
+parameters marked `secret`, and `prims`, `keccak`, `sha256` and `sha512` on
+their own. `tests/audit_libs.rs` compares them byte for byte, so a new
+`declassify` or a changed secret flow in `lib/lang` shows up in review as a
+diff. After an intended change, regenerate them all with
+`MILKYBAR_BLESS=1 cargo test -p milkybar-lang --test audit_libs`. The first
+line of each list is also the command that reproduces it, run from
+`lib/lang`.
 
 The design lives in this crate rather than in `lib/lang/README.md` because the
 rules are part of the type checker. `lib/lang/README.md` will gain one

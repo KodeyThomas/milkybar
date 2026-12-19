@@ -2,6 +2,7 @@
 //! reference interpreter.
 
 pub mod ast;
+pub mod audit;
 pub mod check;
 pub mod codes;
 pub mod interpret;

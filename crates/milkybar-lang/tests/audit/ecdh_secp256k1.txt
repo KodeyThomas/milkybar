@@ -1,0 +1,12 @@
+audit: prims.mb secp256k1.mb ecdh_secp256k1.mb --secret ecdh_shared.scalar
+warning[L0402] prims.mb:565:13 in `pc_sw_mul`: a secret argument reaches the `if` condition in `pc_sw_mul`
+  flow: prim_sw_smul(k), which the precompile contract lets be secret, -> pc_sw_mul(k) -> the `if` condition in `pc_sw_mul` (prims.mb:565:13)
+warning[L0402] prims.mb:711:13 in `pc_te_mul`: a secret argument reaches the `if` condition in `pc_te_mul`
+  flow: prim_te_smul(k), which the precompile contract lets be secret, -> pc_te_mul(k) -> the `if` condition in `pc_te_mul` (prims.mb:711:13)
+warning[L0402] ecdh_secp256k1.mb:150:16 in `ecdh_shared`: a secret argument reaches the dividend of `/` or `%` in `mulmod_ref`
+  flow: pmul(k) -> pmul_base(k) -> ppmadd(a.x) -> fe_mul(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (secp256k1.mb:93:17)
+warning[L0402] ecdh_secp256k1.mb:150:16 in `ecdh_shared`: a secret argument reaches the `if` condition in `mulmod_ref`
+  flow: pmul(k) -> pmul_base(k) -> ppmadd(a.x) -> fe_mul(b) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (secp256k1.mb:95:14)
+warning[L0402] ecdh_secp256k1.mb:150:16 in `ecdh_shared`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
+  flow: pmul(k) -> pmul_base(k) -> pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:247:21)
+0 declassification(s), 5 secrecy warning(s)
