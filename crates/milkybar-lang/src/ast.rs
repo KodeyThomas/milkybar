@@ -1,7 +1,7 @@
 //! Untyped abstract syntax tree produced by the parser.
 
 use crate::span::Span;
-use crate::types::Bits;
+use crate::types::{Bits, Label};
 use crate::u256::U256;
 
 /// A source-level (unresolved) type annotation.
@@ -13,6 +13,8 @@ pub enum Type {
     Unit,
     Array(Box<Type>, u64),
     Named(String),
+    /// `secret T` or `public T`.
+    Qualified(Label, Box<Type>),
 }
 
 #[derive(Debug, Clone)]
@@ -270,6 +272,12 @@ pub enum Expr {
         hi: Box<Expr>,
         span: Span,
     },
+    /// `declassify(value, "reason")`.
+    Declassify {
+        value: Box<Expr>,
+        reason: String,
+        span: Span,
+    },
 }
 
 impl Expr {
@@ -290,7 +298,8 @@ impl Expr {
             | Expr::StructLit { span, .. }
             | Expr::ArrayLit { span, .. }
             | Expr::ArrayRepeat { span, .. }
-            | Expr::Slice { span, .. } => *span,
+            | Expr::Slice { span, .. }
+            | Expr::Declassify { span, .. } => *span,
         }
     }
 }

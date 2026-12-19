@@ -356,6 +356,7 @@ impl<'p> LiteralScan<'p> {
             | Expr::Field { base: e, .. }
             | Expr::Len { target: e, .. }
             | Expr::Cast { value: e, .. }
+            | Expr::Declassify { value: e, .. }
             | Expr::ArrayRepeat { element: e, .. } => vec![e],
             Expr::Binary {
                 op, lhs, rhs, ty, ..
@@ -1279,6 +1280,8 @@ impl<'a> FuncEmitter<'a> {
 
     fn eval_expr(&mut self, expr: &Expr) -> Result<(), LowerError> {
         match expr {
+            // The identity: no bytecode, so annotated and unannotated programs lower alike.
+            Expr::Declassify { value, .. } => self.eval_expr(value),
             Expr::Int { value, ty, span } => {
                 let Type::U(bits) = ty else {
                     return Err(LowerError {
