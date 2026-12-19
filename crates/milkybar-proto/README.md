@@ -45,7 +45,7 @@ then lowers every role (see "Artifacts and manifest").
 
 Arithmetic is `addmod`/`submod`/`mulmod` mod `MBG_Q`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
 equality `mbg_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
-with `mb_item_*`/`mbg_item_point` payloads, and `inv` through `mbp_inv`. The first declared
+with `mb_item_*`/`mbg_item_point` payloads, and `inv` through `mbp_inv_N`, one copy per call site. The first declared
 generator is the group's standard one (`B` or `G`); each further one is a point constant the
 generator computes once with the reference interpreter from `mbg_generator`, the runtime's
 construction. Points stay in coordinates in state so loading a state
@@ -114,6 +114,14 @@ maps each generated `assert` line to its protocol span: the `assert`, or the
 statement or hashed argument for an encode (`AssertKind::Encode`);
 `Generated::assert_at` resolves a line of the full program. `inv(0)`, a runtime
 error in the protocol tier, traps instead.
+
+`Generated::source_map` gives the protocol span of each generated line range:
+a binding's statement, an `assert`, a message's decode or encode, and the body
+of each `mbp_inv_N`. Each `inv` call site has its own copy (the same body and
+gas as one shared helper), because a VM trap reports only its `pc`: a shared
+helper could not say which call trapped. `Generated::span_at` resolves a line
+of the full program, so a trap maps back as pc → generated line (the lowered
+`source_map`) → protocol span. `milkybar run` prints that span (WS18 M2).
 
 The generator fails closed. It rejects, with the span of the construct:
 
@@ -221,7 +229,14 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order),
   `draws`
   (`role`, `var`, `step`, `type`), `schedule` (entry symbols) and
-  `global_verify` (`symbol`, `roles`, its artifact and entry fields).
+  `global_verify` (`symbol`, `roles`, its artifact and entry fields);
+- `source_map`: `Generated::source_map` as lines `first`..=`last` of
+  `<Protocol>.mb` and the protocol span (`start`, `end` byte offsets, and
+  `line`). Ranges are in line order and never overlap. WS18 M2 added this key
+  to version 4 as an extension readers may ignore; WS18 M4 bumps the id to
+  `-5` with the rest of the design's §5. The offsets are those of WS17's
+  global offset space, whose root file starts at 0; M4 adds the `files`
+  table for imported modules.
 
 A message is one value with no length or type tag; its `encoding` fixes the
 bytes: `scalar-le32` (canonical, 32 bytes little-endian), `scalar-be32` (the

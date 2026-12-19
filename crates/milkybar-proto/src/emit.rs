@@ -9,13 +9,16 @@ use milkybar_core::span::{Diagnostic, Span};
 use crate::generate::{Gen, Op, field};
 use crate::*;
 
-/// Source text with line tracking, so each `assert` maps back to its protocol span.
+/// Source text with line tracking, so each `assert` and statement maps back to its protocol span.
 #[derive(Default)]
 struct Out {
     text: String,
     lines: usize,
     asserts: Vec<AssertSite>,
     tmp: usize,
+    /// The protocol span of the lines being written.
+    span: Option<Span>,
+    source_map: Vec<SourceRange>,
 }
 
 impl Out {
@@ -23,10 +26,26 @@ impl Out {
         self.text.push_str(s.as_ref());
         self.text.push('\n');
         self.lines += 1;
+        let Some(span) = self.span else { return };
+        match self.source_map.last_mut() {
+            Some(r) if r.span == span && r.last + 1 == self.lines => r.last = self.lines,
+            _ => self.source_map.push(SourceRange {
+                first: self.lines,
+                last: self.lines,
+                span,
+            }),
+        }
+    }
+
+    /// Write the lines of `f` as coming from the protocol at `span`.
+    fn spanned(&mut self, span: Span, f: impl FnOnce(&mut Self)) {
+        let outer = self.span.replace(span);
+        f(self);
+        self.span = outer;
     }
 
     fn assert(&mut self, cond: &str, span: Span, kind: AssertKind) {
-        self.line(format!("    assert({cond});"));
+        self.spanned(span, |out| out.line(format!("    assert({cond});")));
         self.asserts.push(AssertSite {
             line: self.lines,
             span,
@@ -198,7 +217,7 @@ impl Gen<'_> {
                 roles: self.referenced.iter().copied().collect(),
             }
         });
-        emit_helpers(&mut out, self.backend);
+        emit_helpers(&mut out, self.backend, &self.invs);
         self.unique_names(&out.text)?;
 
         let mut schedule: Vec<(_, Call)> = self
@@ -222,6 +241,7 @@ impl Gen<'_> {
             global_verify,
             asserts: out.asserts,
             source: out.text,
+            source_map: out.source_map,
             bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
             backend: self.backend,
         })
@@ -331,29 +351,31 @@ impl Gen<'_> {
         let (mut inbox, mut outbox) = (e.inbox.iter(), e.outbox.iter());
         for op in ops {
             match op {
-                Op::Code(c) => out.line(format!("    {c}")),
+                Op::Code(c, span) => out.spanned(*span, |out| out.line(format!("    {c}"))),
                 Op::Assert(c, span, kind) => out.assert(c, *span, *kind),
-                Op::Recv(_) => {
+                Op::Recv(m) => {
                     let slot = inbox.next().expect("one slot per receive");
-                    self.emit_recv(out, slot);
+                    out.spanned(self.message_spans[*m], |out| self.emit_recv(out, slot));
                 }
                 Op::Send(m) => {
                     let slot = outbox.next().expect("one slot per send");
                     let msg = &self.messages[*m];
                     let value = format!("st.{}", field(&msg.var));
-                    if msg.ty == Ty::Point && !self.backend.encodes_identity {
-                        let kind = AssertKind::Encode(Some(*m));
-                        let check = format!("mbg_encodable({value})");
-                        out.assert(&check, self.message_spans[*m], kind);
-                    }
-                    out.store(
-                        self.backend,
-                        "out",
-                        len + slot.offset,
-                        &value,
-                        msg.ty,
-                        false,
-                    );
+                    out.spanned(self.message_spans[*m], |out| {
+                        if msg.ty == Ty::Point && !self.backend.encodes_identity {
+                            let kind = AssertKind::Encode(Some(*m));
+                            let check = format!("mbg_encodable({value})");
+                            out.assert(&check, self.message_spans[*m], kind);
+                        }
+                        out.store(
+                            self.backend,
+                            "out",
+                            len + slot.offset,
+                            &value,
+                            msg.ty,
+                            false,
+                        );
+                    });
                 }
             }
         }
@@ -403,23 +425,30 @@ impl Gen<'_> {
     }
 }
 
-fn emit_helpers(out: &mut Out, b: &Backend) {
+fn emit_helpers(out: &mut Out, b: &Backend, invs: &[Span]) {
     out.line("");
     out.line("// ---- helpers ----");
-    for l in [
+    out.line(
         "// `inv(0)` is a runtime error in the protocol tier, not a rejection: trap, never `REVERT`.",
-        "fn mbp_inv(a: u256) -> u256 {",
-        "    if a == 0u256 {",
-        "        let guard: [u8; 1] = [0u8; 1];",
-        "        let past = 1u64;",
-        "        return guard[past] as u256;",
-        "    }",
-        "    return powmod(a, MBG_Q - 2u256, MBG_Q);",
-        "}",
-        "",
-    ] {
-        out.line(l);
+    );
+    out.line("// One copy per call site, so the trap maps to the site's protocol span.");
+    for (i, &span) in invs.iter().enumerate() {
+        out.line(format!("fn mbp_inv_{i}(a: u256) -> u256 {{"));
+        out.spanned(span, |out| {
+            for l in [
+                "    if a == 0u256 {",
+                "        let guard: [u8; 1] = [0u8; 1];",
+                "        let past = 1u64;",
+                "        return guard[past] as u256;",
+                "    }",
+                "    return powmod(a, MBG_Q - 2u256, MBG_Q);",
+            ] {
+                out.line(l);
+            }
+        });
+        out.line("}");
     }
+    out.line("");
     let (state, wire, n) = (b.state_len(Ty::Point), b.point_len, b.coords.len());
     let fields: Vec<String> = b
         .coords
