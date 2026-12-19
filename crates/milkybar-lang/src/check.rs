@@ -15,7 +15,16 @@ use crate::u256::U256;
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
 
 pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
+    if !ast.imports.is_empty() {
+        return Err(ast.imports.iter().map(unresolved_import).collect());
+    }
     Checker::new(ast).run()
+}
+
+fn unresolved_import(i: &ast::Import) -> Diagnostic {
+    Diagnostic::error(format!("import not found: \"{}\"", i.path), i.span)
+        .with_code(codes::IMPORT_NOT_FOUND)
+        .with_help("imports resolve from WS17 M3; until then a program is a single source")
 }
 
 /// Storage footprint of a folded constant in 32-byte words.

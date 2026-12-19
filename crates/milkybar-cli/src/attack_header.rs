@@ -6,6 +6,8 @@ use milkybar_core::ast::Protocol;
 
 const MODEL: &str = "model: sessions run one after another, never interleaved; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with";
 
+const INTERLEAVED: &str = "model: sessions interleave, so a delivery may copy what another session sent, earlier or later; role-level values are long-term, drawn once and shared by every session; `knows` is an authenticated channel the attacker cannot tamper with";
+
 /// The header lines; `sessions` is the count the engine ran.
 pub(crate) fn lines(proto: &Protocol, sessions: usize) -> [String; 2] {
     let t = proto.threat.as_ref();
@@ -52,7 +54,12 @@ pub(crate) fn lines(proto: &Protocol, sessions: usize) -> [String; 2] {
         })
         .unwrap_or_default();
     [
-        MODEL.into(),
+        if t.is_some_and(|t| t.interleave) {
+            INTERLEAVED
+        } else {
+            MODEL
+        }
+        .into(),
         format!(
             "threat: {sessions}, network {network}, corrupt {}, leaks {}",
             list(corrupt),

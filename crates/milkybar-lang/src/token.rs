@@ -42,6 +42,7 @@ pub enum TokenKind {
     RBracket, // ]
     Comma,
     Colon,
+    ColonColon, // ::
     Semicolon,
     Dot,
     Range,  // ..

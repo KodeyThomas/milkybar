@@ -1239,9 +1239,13 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest) is implemented; nothing else below is. The owner
-approved all 16 decisions in §10 on 2026-12-19, with decision 14 changed: the
+Status: M1 (the manifest) and M2 (syntax) are implemented; the rest is design. The owner approved
+all 16 decisions in §10 on 2026-12-19, with decision 14 changed: the
 restriction of precompile recognition to `std/` lands now, before M3.
+
+Until M3, `pub` is parsed and ignored, every `import` is L0440, and a path
+`a::b` fails as an unknown name. The AST holds a path as one string with its
+segments joined by `::`.
 
 ### 1. Today, measured
 
