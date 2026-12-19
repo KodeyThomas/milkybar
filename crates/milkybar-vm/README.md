@@ -354,8 +354,26 @@ reaching them, and `lower ct` (VM traces) does not see host time.
 Tier H (`crates/milkybar-lang/README.md` §6; 10^5 samples per class, fixed
 versus random secret, |t| > 4.5 fails; `ADDMOD`/`MULMOD` as `key op key mod
 m` with a public `m`): **2 of 4 runs clean on a heavily loaded machine; the
-failures are attributed to noise but not proven.** The settling run is the
-nightly Tier H job (WS14 T2) on CI runners.
+failures are attributed to noise but not proven.** Timing stays advisory: the
+Tier H job (`.github/workflows/tier-h.yml`, WS14 T2) reruns it on CI runners,
+nightly and on demand (`gh workflow run tier-h.yml`), not on PRs, and each report carries a
+random-versus-random null case per op as its own false-positive baseline.
+
+The gating evidence for `ADDMOD`/`MULMOD` is `scripts/check-ct-asm.sh` (CI job
+`ct-asm`, blocking). It disassembles `U256::addmod`, `U256::mulmod` and the
+`u256` functions they call out of line in the x86-64 release binary, confirms
+the interpreter calls those copies, and fails on any conditional jump other
+than the `n == 0` test and loop-counter branches, on any `div`/`idiv` or
+`__udivti3`/`__umodti3` call, and on any other call. It passes: LLVM had
+lowered the `r + (d & lt_mask(q0, r))` correction in `div_2by1`, inlined into
+both functions, to `cmp; jb`, a branch on values derived from the secret
+dividend, and the mask now passes through `black_box` at that use site, so the
+correction stays `sbb; and; add`. **Timing does not yet confirm the claim:**
+after the fix, three Tier H runs at 10^6 samples (2026-12-19) still flag
+`MULMOD` at |t| 18.8, 32.7 and 24.0 (51.9 before) and `ADDMOD` at 3.4, 7.5 and
+5.9 (10.0 before), with nulls at most 2.3 and the `*`, `^` controls clean in two
+of the three. The remaining difference (about 0.3 ns of 380 ns, the fixed class
+faster) is not a branch the check can see, and its source is open.
 
 | Run | Load | `<` | `>>` | `*`, `^` (controls) | `ADDMOD` | `MULMOD` | `/`, `%` (must leak) |
 |---|---|---|---|---|---|---|---|
