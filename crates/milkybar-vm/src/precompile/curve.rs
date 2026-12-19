@@ -5,7 +5,10 @@
 //! the descriptor's modulus steers control flow (`README.md`, sections 3 to 5).
 
 use super::field::{Field, Limbs, Mont, eq, mask, select};
-use super::{EC_ADD, EC_DBL, EC_EQ, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT, EC_TO_AFFINE};
+use super::{
+    EC_ADD, EC_DBL, EC_EQ, EC_MSM, EC_MSM_VT, EC_NEG, EC_ON_CURVE, EC_SMUL, EC_SMUL_VT,
+    EC_TO_AFFINE,
+};
 use crate::u256::U256;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -236,47 +239,67 @@ impl Curve<'_> {
         pick(z(r[0]) & z(r[1]) & z(r[2]), fallback, r)
     }
 
-    /// `k p` in constant time: a 4-bit fixed window over all 256 bits of `k`,
-    /// each multiple chosen by a masked scan of all 16.
-    fn smul(&self, k: Limbs, p: Point) -> Point {
-        let mut table = [self.identity(); 16];
-        for i in 1..16 {
-            table[i] = self.sum(table[i - 1], p);
-        }
+    /// `sum k_i p_i` in constant time (Straus): a 4-bit fixed window over all
+    /// 256 bits of every `k_i`, sharing the doublings, each multiple chosen by
+    /// a masked scan of its term's 16. One term is `EC_SMUL`.
+    fn msm(&self, ks: &[Limbs], ps: &[Point]) -> Point {
+        let tables: Vec<[Point; 16]> = ps
+            .iter()
+            .map(|&p| {
+                let mut t = [self.identity(); 16];
+                for i in 1..16 {
+                    t[i] = self.sum(t[i - 1], p);
+                }
+                t
+            })
+            .collect();
         let mut acc = self.identity();
         for w in (0..64).rev() {
             for _ in 0..4 {
                 acc = self.dbl_point(acc);
             }
-            let digit = (k[w / 16] >> (4 * (w % 16))) & 15;
-            // `i ^ digit` is below 16, so `- 1` borrows into bit 63 iff it is 0.
-            let t = (0..16).fold([[0; 4]; 4], |t, i| {
-                pick(
-                    mask((i ^ digit).wrapping_sub(1) >> 63),
-                    table[i as usize],
-                    t,
-                )
-            });
-            acc = self.sum(acc, t);
+            for (k, table) in ks.iter().zip(&tables) {
+                let digit = (k[w / 16] >> (4 * (w % 16))) & 15;
+                // `i ^ digit` is below 16, so `- 1` borrows into bit 63 iff it is 0.
+                let t = (0..16).fold([[0; 4]; 4], |t, i| {
+                    pick(
+                        mask((i ^ digit).wrapping_sub(1) >> 63),
+                        table[i as usize],
+                        t,
+                    )
+                });
+                acc = self.sum(acc, t);
+            }
         }
         acc
     }
 
-    /// `k p` in variable time, for public `k`: width-5 NAF over the odd
-    /// multiples `p, 3p, ..., 15p`, skipping zero digits.
-    fn smul_vt(&self, k: Limbs, p: Point) -> Point {
-        let p2 = self.dbl_point(p);
-        let mut odd = [p; 8];
-        for i in 1..8 {
-            odd[i] = self.sum(odd[i - 1], p2);
-        }
+    /// `sum k_i p_i` in variable time, for public `k_i` (Straus): width-5 NAF
+    /// over each term's odd multiples `p, 3p, ..., 15p`, sharing the doublings
+    /// and skipping zero digits. One term is `EC_SMUL_VT`.
+    fn msm_vt(&self, ks: &[Limbs], ps: &[Point]) -> Point {
+        let odd: Vec<[Point; 8]> = ps
+            .iter()
+            .map(|&p| {
+                let p2 = self.dbl_point(p);
+                let mut odd = [p; 8];
+                for i in 1..8 {
+                    odd[i] = self.sum(odd[i - 1], p2);
+                }
+                odd
+            })
+            .collect();
+        let nafs: Vec<[i8; 257]> = ks.iter().map(|&k| wnaf(k)).collect();
         let mut acc: Option<Point> = None;
-        for &digit in wnaf(k).iter().rev() {
+        for i in (0..257).rev() {
             acc = acc.map(|a| self.dbl_point(a));
-            if digit != 0 {
-                let e = odd[usize::from(digit.unsigned_abs() / 2)];
-                let e = if digit < 0 { self.neg(e) } else { e };
-                acc = Some(acc.map_or(e, |a| self.sum(a, e)));
+            for (naf, odd) in nafs.iter().zip(&odd) {
+                let digit = naf[i];
+                if digit != 0 {
+                    let e = odd[usize::from(digit.unsigned_abs() / 2)];
+                    let e = if digit < 0 { self.neg(e) } else { e };
+                    acc = Some(acc.map_or(e, |a| self.sum(a, e)));
+                }
             }
         }
         acc.unwrap_or_else(|| self.identity())
@@ -375,19 +398,25 @@ impl Curve<'_> {
 /// one multiplication by `R^4` restores.
 pub fn run(op: u8, shape: Shape, words: &[U256]) -> ([U256; 4], bool) {
     let (coords, desc) = words.split_at(words.len() - 3);
-    // A scalar comes first and may be any 256-bit value.
-    let (scalar, coords) = match op {
-        EC_SMUL | EC_SMUL_VT => (coords[0].0, &coords[1..]),
-        _ => ([0; 4], coords),
+    let n = shape.coords();
+    // Scalars come first, one per term, and may be any 256-bit value.
+    let terms = match op {
+        EC_SMUL | EC_SMUL_VT => 1,
+        EC_MSM | EC_MSM_VT => coords.len() / (1 + n),
+        _ => 0,
     };
+    let (scalars, coords) = coords.split_at(terms);
     let Some(f) = Field::new(desc[0]) else {
         return ([U256::ZERO; 4], false);
     };
+    if coords.is_empty() {
+        // An `EC_MSM*` with an out-of-range term count.
+        return ([U256::ZERO; 4], false);
+    }
     let ok = coords
         .iter()
         .chain(&desc[1..])
         .fold(u64::MAX, |ok, w| ok & f.canonical(w.0));
-    let n = shape.coords();
     let point = |i: usize| -> Point {
         std::array::from_fn(|j| if j < n { coords[i * n + j].0 } else { [0; 4] })
     };
@@ -443,14 +472,15 @@ pub fn run(op: u8, shape: Shape, words: &[U256]) -> ([U256; 4], bool) {
                 ok & c.valid() & c.on_curve(p) & unit,
             )
         }
-        EC_SMUL | EC_SMUL_VT => {
+        EC_SMUL | EC_SMUL_VT | EC_MSM | EC_MSM_VT => {
             // Into Montgomery form, multiply, then normalise as EC_TO_AFFINE.
-            let pm = p.map(|x| c.m.to(x));
-            let ok = ok & c.valid() & c.on_curve(pm);
-            let q = if op == EC_SMUL {
-                c.smul(scalar, pm)
+            let ps: Vec<Point> = (0..terms).map(|i| point(i).map(|x| c.m.to(x))).collect();
+            let ok = ps.iter().fold(ok & c.valid(), |ok, &p| ok & c.on_curve(p));
+            let ks: Vec<Limbs> = scalars.iter().map(|k| k.0).collect();
+            let q = if matches!(op, EC_SMUL | EC_MSM) {
+                c.msm(&ks, &ps)
             } else {
-                c.smul_vt(scalar, pm)
+                c.msm_vt(&ks, &ps)
             };
             let (r, unit) = c.to_affine(q);
             done(r.map(|x| c.m.from(x)), ok & unit)

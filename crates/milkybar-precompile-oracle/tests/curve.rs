@@ -423,3 +423,152 @@ fn scalar_multiplication_agrees_with_dalek_and_k256() {
         }
     }
 }
+
+/// `EC_MSM` and `EC_MSM_VT` of `terms` (scalar, coordinates), checked to agree.
+fn msm(mode: u8, terms: &[(U256, Vec<U256>)], desc: [U256; 3]) -> (Vec<U256>, bool) {
+    use milkybar_vm::precompile::{EC_MSM, EC_MSM_VT};
+    let words: Vec<U256> = terms
+        .iter()
+        .map(|t| t.0)
+        .chain(terms.iter().flat_map(|t| t.1.iter().copied()))
+        .chain(desc)
+        .collect();
+    let n = if mode == SW_256 { 3 } else { 4 };
+    let (ct, ok) = run_op(EC_MSM, mode, &words);
+    let (vt, vt_ok) = run_op(EC_MSM_VT, mode, &words);
+    assert_eq!((ct, ok), (vt, vt_ok), "EC_MSM_VT against EC_MSM");
+    (ct[..n].to_vec(), ok)
+}
+
+/// Random terms against dalek's and k256's own multi-scalar arithmetic, then
+/// the edge cases: zero and one term, duplicate points, the identity, zero
+/// and non-reduced scalars, and cancelling terms.
+#[test]
+fn multi_scalar_multiplication_agrees_with_dalek_and_k256() {
+    use curve25519_dalek::traits::{MultiscalarMul, VartimeMultiscalarMul};
+    use k256::elliptic_curve::ops::LinearCombination;
+    let mut rng = Rng(15);
+    let ed = ed_desc();
+    let l = hex("1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed");
+    let word =
+        |k: &EdScalar| U256::from_be_slice(&k.to_bytes().iter().rev().copied().collect::<Vec<_>>());
+    let ed_msm = |terms: &[(U256, EdwardsPoint)], rng: &mut Rng| {
+        let coords: Vec<_> = terms
+            .iter()
+            .map(|(k, p)| (*k, scaled(&ed_coords(p), ed[0], rng)))
+            .collect();
+        let (out, ok) = msm(TE_256, &coords, ed);
+        assert!(ok, "status");
+        ed_encode(&out)
+    };
+    for n in [1, 2, 3, 8, 33] {
+        // Mixed-order points: prime-order multiples plus a torsion component.
+        let terms: Vec<(EdScalar, EdwardsPoint)> = (0..n)
+            .map(|i| {
+                let p = ED25519_BASEPOINT_POINT * ed_scalar(&mut rng) + EIGHT_TORSION[i % 8];
+                (ed_scalar(&mut rng), p)
+            })
+            .collect();
+        let (ks, ps): (Vec<_>, Vec<_>) = terms.iter().copied().unzip();
+        let want = EdwardsPoint::multiscalar_mul(&ks, &ps);
+        assert_eq!(EdwardsPoint::vartime_multiscalar_mul(&ks, &ps), want);
+        let words: Vec<_> = terms.iter().map(|(k, p)| (word(k), *p)).collect();
+        assert_eq!(
+            ed_msm(&words, &mut rng),
+            want.compress().to_bytes(),
+            "Ed25519, {n} terms"
+        );
+    }
+    let b = ED25519_BASEPOINT_POINT * ed_scalar(&mut rng);
+    let t = EIGHT_TORSION[1];
+    let id = EdwardsPoint::default();
+    let ks = smul_scalars(l, &mut rng);
+    let reference = |terms: &[(U256, EdwardsPoint)]| {
+        terms
+            .iter()
+            .fold(id, |acc, &(k, p)| acc + double_and_add(k, p, id))
+            .compress()
+            .to_bytes()
+    };
+    for (i, &k) in ks.iter().enumerate() {
+        let j = ks[(i + 5) % ks.len()];
+        let cases: [Vec<(U256, EdwardsPoint)>; 6] = [
+            vec![(k, b + t)],
+            vec![(k, b), (j, b), (k, b)],
+            vec![(k, id), (j, t), (U256::ZERO, b)],
+            vec![(k, b), (k, -b)],
+            vec![(k, b + t), (l.wrapping_sub(k.div_rem(l).1), b)],
+            vec![(U256::ZERO, b), (k, EIGHT_TORSION[4])],
+        ];
+        for terms in cases {
+            assert_eq!(
+                ed_msm(&terms, &mut rng),
+                reference(&terms),
+                "Ed25519 {terms:?}"
+            );
+        }
+    }
+    let (_, ok) = msm(TE_256, &[], ed);
+    assert!(!ok, "zero terms");
+
+    let secp = secp_desc();
+    let n = hex("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
+    let g = ProjectivePoint::GENERATOR;
+    let kword = |k: &KScalar| U256::from_be_slice(&k.to_bytes());
+    let secp_msm = |terms: &[(U256, ProjectivePoint)], rng: &mut Rng| {
+        let coords: Vec<_> = terms
+            .iter()
+            .map(|(k, p)| (*k, scaled(&secp_coords(p), secp[0], rng)))
+            .collect();
+        let (out, ok) = msm(SW_256, &coords, secp);
+        assert!(ok, "status");
+        out
+    };
+    for count in [1, 2, 3, 8, 33] {
+        let terms: Vec<(KScalar, ProjectivePoint)> = (0..count)
+            .map(|_| (secp_scalar(&mut rng), g * secp_scalar(&mut rng)))
+            .collect();
+        let want = terms
+            .iter()
+            .fold(ProjectivePoint::IDENTITY, |acc, (k, p)| acc + *p * k);
+        if count == 2 {
+            let lin = ProjectivePoint::lincomb(&terms[0].1, &terms[0].0, &terms[1].1, &terms[1].0);
+            assert_eq!(lin, want);
+        }
+        let words: Vec<_> = terms.iter().map(|(k, p)| (kword(k), *p)).collect();
+        assert_eq!(
+            secp_msm(&words, &mut rng),
+            secp_coords(&want),
+            "secp256k1, {count} terms"
+        );
+    }
+    let s = g * secp_scalar(&mut rng);
+    let id = ProjectivePoint::IDENTITY;
+    let ks = smul_scalars(n, &mut rng);
+    let reference = |terms: &[(U256, ProjectivePoint)]| {
+        secp_coords(
+            &terms
+                .iter()
+                .fold(id, |acc, &(k, p)| acc + double_and_add(k, p, id)),
+        )
+    };
+    for (i, &k) in ks.iter().enumerate() {
+        let j = ks[(i + 5) % ks.len()];
+        let cases: [Vec<(U256, ProjectivePoint)>; 5] = [
+            vec![(k, s)],
+            vec![(k, s), (j, s), (k, s)],
+            vec![(k, id), (j, g), (U256::ZERO, s)],
+            vec![(k, s), (k, -s)],
+            vec![(k, s), (n.wrapping_sub(k.div_rem(n).1), s)],
+        ];
+        for terms in cases {
+            assert_eq!(
+                secp_msm(&terms, &mut rng),
+                reference(&terms),
+                "secp256k1 {terms:?}"
+            );
+        }
+    }
+    let (_, ok) = msm(SW_256, &[], secp);
+    assert!(!ok, "zero terms");
+}
