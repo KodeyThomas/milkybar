@@ -786,11 +786,17 @@ modulus are different types. The modulus is an integer constant expression
 
 - `m` odd, `3 <= m < 2^256`. This is the precompile's descriptor rule (VM
   README §3).
-- **`m` prime**, checked at compile time. For `m < 2^64`, deterministic
-  Miller-Rabin with Sinclair's 7 bases. Above that, Baillie-PSW (no known
-  counterexample) plus the 8 small-prime bases that `lib/lang`'s
-  `is_probable_prime` uses today. This is decision 8. The precompiles'
-  guarantees hold for prime `m` only (VM README §4, "Composite moduli").
+- **`m` prime**, checked at compile time. For `m < 2^64` the test is a
+  proof: deterministic Miller-Rabin with Sinclair's 7 bases. Above 2^64 it is
+  a probable-prime test: Baillie-PSW (no known counterexample) plus the 8
+  small-prime bases that `lib/lang`'s `is_probable_prime` uses today. The
+  contract says exactly this: a 256-bit `field` is a BPSW probable prime, not
+  a proven one (decision 8). The precompiles' field guarantees hold for prime
+  `m` only (VM README §4, "Composite moduli"). For a BPSW pseudoprime, every
+  `F_*` op would stay deterministic and constant-time, and only the field
+  laws (inverses, square roots) would fail. Every modulus in the repository
+  is a standard prime whose primality is established independently (SafeCurves
+  publishes primality proofs for the curve primes and group orders).
 - the least quadratic non-residue `z`, the operand `F_SQRT` needs, is found
   by Euler's criterion. A search over `2..2^16` finds it for every modulus
   in the repository; failing it is L0426.
@@ -1104,7 +1110,7 @@ M6–M10 (fields) are independent tracks.
   integer table (from #174) is updated.
 - **M5, `checked_*`, `saturating_*` and `Checked<T>`**.
 - **M6, field types in the front end:** `field` declarations with the
-  primality proof, the type rules, the operators, the built-ins and
+  primality test, the type rules, the operators, the built-ins and
   conversions, and the interpreter's native arithmetic. L0423–L0427.
 - **M7, isa 2 lowering:** inline `F_*`, with differential tests against the
   interpreter on every field in `lib/lang` and on the WS20 moduli.
@@ -1147,9 +1153,17 @@ Each decision has a recommendation.
    on secrets (L0422), and no flag-and-mask mode (§3).
 7. **Per-field declarations** `field Fe = P;` rather than a generic `Fp<M>`
    (§4.1). Recommended: declarations.
-8. **Prime moduli only,** proven at compile time. Recommended: yes. Composite
-   rings (RSA, Paillier) do not fit 256 bits anyway (W1). An explicit
-   `ring` declaration can come later if one does.
+8. **Prime moduli only, and how they are checked.** Recommended: prime
+   moduli only, checked by a proof below 2^64 and by BPSW above it, with
+   probable-prime acceptance stated in the contract (§4.1). The alternative
+   is a verifiable proof for every modulus: an optional Pocklington or Pratt
+   certificate in the declaration (the factorisation of `m - 1`, checked by
+   the checker in a few modular exponentiations), made mandatory above 2^64.
+   It is sound, but each new field then needs a hand-supplied factorisation.
+   A middle path is to require a certificate only for moduli outside a
+   built-in list of standard primes. Composite rings (RSA, Paillier) do not
+   fit 256 bits anyway (W1), and an explicit `ring` declaration can come
+   later if one does.
 9. **Zero in division.** Recommended: `/` and `inv` trap (`TRAP 5`, like
    integer division), and `try_inv` is the constant-time `Checked` form.
    The alternative, RFC 9380's `inv0` (0 maps to 0), would bring back the
