@@ -100,21 +100,17 @@ impl Protocol {
 /// generator-less `group <profile>;`. The rewrite is textual, so the rest of the source keeps
 /// its bytes. `None` if the source has no `protocol ... {`.
 pub fn twin(source: &str, profile: Profile) -> Option<String> {
-    let decl = format!("{profile};");
-    let explicit = format!("{};", Profile::LEGACY);
-    if source.contains(&explicit) {
-        return Some(source.replace(&explicit, &decl));
-    }
-    if source.contains("= Ristretto255;") {
-        return Some(source.replace("= Ristretto255;", &format!("= {decl}")));
-    }
     let start = source.find("protocol")?;
     let open = start + source[start..].find('{')? + 1;
-    Some(format!(
-        "{} group {decl}{}",
-        &source[..open],
-        &source[open..]
-    ))
+    let decl = format!("{profile};");
+    let explicit = format!("{};", Profile::LEGACY);
+    Some(if source.contains(&explicit) {
+        source.replace(&explicit, &decl)
+    } else if source.contains("= Ristretto255;") {
+        source.replace("= Ristretto255;", &format!("= {decl}"))
+    } else {
+        format!("{} group {decl}{}", &source[..open], &source[open..])
+    })
 }
 
 /// Refuses every profile but [`Profile::LEGACY`] in a layer that supports only it.
@@ -316,5 +312,6 @@ mod tests {
             twin(bare, Profile::SECP256K1)
         );
         assert_eq!(twin("role A {}", Profile::SECP256K1), None);
+        assert_eq!(twin("// x = Ristretto255;", Profile::SECP256K1), None);
     }
 }
