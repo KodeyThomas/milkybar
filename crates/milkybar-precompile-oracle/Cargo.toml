@@ -15,3 +15,6 @@ keccak = "0.1.6"
 milkybar-vm = { path = "../milkybar-vm" }
 sha2 = { version = "0.10.9", features = ["compress"] }
 sha3 = "0.10.9"
+
+[lints]
+workspace = true

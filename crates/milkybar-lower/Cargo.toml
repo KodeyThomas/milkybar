@@ -9,3 +9,6 @@ description = "Typed-IR to vm-isa-1 bytecode lowering for the scalar and local-a
 [dependencies]
 milkybar-lang = { path = "../milkybar-lang" }
 milkybar-vm = { path = "../milkybar-vm" }
+
+[lints]
+workspace = true

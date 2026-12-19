@@ -19,3 +19,6 @@ milkybar-proto = { path = "../milkybar-proto" }
 milkybar-record = { path = "../milkybar-record" }
 milkybar-vm = { path = "../milkybar-vm" }
 rand_core = "0.6.4"
+
+[lints]
+workspace = true
