@@ -61,6 +61,12 @@ jobs:
       # Blocking: no data-dependent branch or division in the host ADDMOD/MULMOD (#185).
       - run: cargo build --release --locked -p milkybar-cli
       - run: scripts/check-ct-asm.sh target/release/milkybar
+      - if: always()
+        run: |
+          nm -C target/release/milkybar | grep -E 'U256>::(addmod|mulmod)|u256::reciprocal' || true
+          objdump -d --no-show-raw-insn target/release/milkybar > /tmp/d.s
+          for a in $(nm target/release/milkybar | grep -E '4U2566addmod|4U2566mulmod|addmod|mulmod' | awk '{print $1}' | sed 's/^0*//'); do echo "== $a"; grep -n "$a" /tmp/d.s | head -8; done
+          grep -c 'call.*\*' /tmp/d.s || true
 
   test:
     name: build, test, examples
