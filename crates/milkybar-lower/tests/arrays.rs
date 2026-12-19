@@ -11,7 +11,7 @@ use milkybar_lang::{
     CallFailure, InterpOptions, Outcome as LangOutcome, TrapKind as LangTrapKind, call_function,
     compile,
 };
-use milkybar_lower::{Lowered, TRAP_INDEX_OUT_OF_BOUNDS, lower_program};
+use milkybar_lower::{Lowered, TRAP_ARITHMETIC_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS, lower_program};
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, OutcomeClass, Profile, TrapKind as VmTrapKind};
 
@@ -92,6 +92,18 @@ fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value], vm_a
                 .expect("compiled rejection tag");
             assert_eq!(tag.span, span, "rejection site mismatch for {entry}");
         }
+        (
+            Err(CallFailure::Exit(LangOutcome::Trap {
+                kind: LangTrapKind::ArithmeticOverflow,
+                span,
+                ..
+            })),
+            VmOutcome::Trap {
+                kind: VmTrapKind::User(TRAP_ARITHMETIC_OVERFLOW),
+                pc,
+                ..
+            },
+        ) => assert_eq!(lowered.span_at(pc), Some(span), "overflow site for {entry}"),
         (other_interp, other_vm) => {
             panic!("outcome mismatch for {entry}: {other_interp:?} vs {other_vm:?}");
         }

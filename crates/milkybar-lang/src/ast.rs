@@ -146,7 +146,7 @@ pub enum BinOp {
     Add,
     Sub,
     Mul,
-    /// `+%`, `-%`, `*%`: wrap mod 2^N, as `+ - *` do until WS16 M4.
+    /// `+%`, `-%`, `*%`: wrap mod 2^N, where `+ - *` trap on overflow.
     WrapAdd,
     WrapSub,
     WrapMul,
@@ -183,6 +183,17 @@ impl BinOp {
             BinOp::BitXor => a.xor_bits(b),
             _ => return None,
         })
+    }
+
+    /// Whether checked `+ - *` on `bits`-bit operands overflows; false for any other operator.
+    pub(crate) fn overflows(self, a: U256, b: U256, bits: u32) -> bool {
+        match self {
+            BinOp::Sub => a < b,
+            BinOp::Add if bits == 256 => a.wrapping_add(b) < a,
+            BinOp::Mul if bits == 256 => !a.is_zero() && a.wrapping_mul(b).div_rem(a).0 != b,
+            BinOp::Add | BinOp::Mul => self.wrapping(a, b).is_some_and(|r| r > U256::mask(bits)),
+            _ => false,
+        }
     }
 
     pub(crate) fn compare<T: Ord>(self, a: &T, b: &T) -> Option<bool> {

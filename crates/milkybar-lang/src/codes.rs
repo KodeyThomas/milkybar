@@ -1,6 +1,7 @@
 //! Diagnostic codes. They live here until WS19's error-code registry in
 //! `milkybar-core` takes them over. `L0400`–`L0419` is the secrecy block of the
-//! WS14 design (README, "Secrets (WS14 design)", §7).
+//! WS14 design (README, "Secrets (WS14 design)", §7), and `L0420`–`L0439` the
+//! arithmetic block of the WS16 design (§7 there).
 
 /// A secret `if` condition, loop bound or left operand of `&&`/`||`.
 pub const SECRET_BRANCH: &str = "L0401";
@@ -27,3 +28,10 @@ pub const DECLASSIFY_REASON: &str = "L0410";
 pub const QUALIFIER: &str = "L0411";
 /// (warning) `declassify` of a value that is already public.
 pub const DECLASSIFY_PUBLIC: &str = "L0412";
+
+/// A checked `+ - *` that overflows in a constant expression.
+pub const CONST_OVERFLOW: &str = "L0420";
+/// A narrowing `as` of a constant that does not fit.
+pub const CONST_CAST_OVERFLOW: &str = "L0421";
+/// (warning) A wrapping operator that the bounds prove can never wrap.
+pub const NEEDLESS_WRAP: &str = "L0428";

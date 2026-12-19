@@ -87,6 +87,7 @@ struct ExprFlow<'s> {
 struct Checker<'a> {
     ast: &'a ast::Program,
     errors: Vec<Diagnostic>,
+    warnings: Vec<Diagnostic>,
 
     structs: Vec<ir::StructDef>,
     struct_ids: HashMap<String, usize>,
@@ -114,6 +115,7 @@ impl<'a> Checker<'a> {
         Self {
             ast,
             errors: Vec::new(),
+            warnings: Vec::new(),
             structs: Vec::new(),
             struct_ids: HashMap::new(),
             consts: Vec::new(),
@@ -142,6 +144,7 @@ impl<'a> Checker<'a> {
                 consts: self.consts,
                 funcs,
                 tests,
+                warnings: self.warnings,
             })
         } else {
             Err(self.errors)
@@ -579,9 +582,28 @@ impl<'a> Checker<'a> {
                 let v = self.eval_const(value, None)?;
                 let t = self.resolve_type(ty, *span)?;
                 match (v, t.int_bits().and_then(Bits::from_width)) {
-                    (ConstValue::Int(x, _), Some(bits)) => {
+                    (ConstValue::Int(x, from), Some(bits)) => {
+                        if x > U256::mask(bits.width()) {
+                            self.errors.push(
+                                Diagnostic::error(
+                                    format!(
+                                        "`{x} as {}` does not fit: a constant narrowing `as` must not truncate",
+                                        bits.name()
+                                    ),
+                                    *span,
+                                )
+                                .with_code(codes::CONST_CAST_OVERFLOW)
+                                .with_help(format!(
+                                    "to keep the low bits, mask first: `(x & {}{}) as {}`",
+                                    U256::mask(bits.width()).to_hex(),
+                                    from.name(),
+                                    bits.name()
+                                )),
+                            );
+                            return None;
+                        }
                         self.charge_const_size(1, *span)?;
-                        Some(ConstValue::Int(x.truncate(bits.width()), bits))
+                        Some(ConstValue::Int(x, bits))
                     }
                     _ => {
                         self.errors.push(Diagnostic::error(
@@ -902,6 +924,26 @@ impl<'a> Checker<'a> {
             self.errors.push(Diagnostic::error(message, span));
             return None;
         }
+        if let (Int(a, w), Int(b, _)) = (&l, &r)
+            && op.overflows(*a, *b, w.width())
+        {
+            self.errors.push(
+                Diagnostic::error(
+                    format!(
+                        "`{a} {} {b}` overflows `{}` in a constant expression",
+                        binop_str(op),
+                        w.name()
+                    ),
+                    span,
+                )
+                .with_code(codes::CONST_OVERFLOW)
+                .with_help(format!(
+                    "if wrapping is intended, write `{}%`",
+                    binop_str(op)
+                )),
+            );
+            return None;
+        }
         // Operations wrap at the left operand width, as in the interpreter.
         let folded = match (op, l, r) {
             (op, Int(a, w), Int(b, _)) => op
@@ -921,6 +963,17 @@ impl<'a> Checker<'a> {
             ));
         }
         folded
+    }
+
+    /// Sets the bounds of `body` (WS16 §2.3) and warns on each wrapping operator they prove.
+    fn annotate_bounds(&mut self, params: &[(String, Type)], body: &mut ir::Block) {
+        for span in crate::bounds::annotate(&self.consts, params, body) {
+            self.warnings.push(
+                Diagnostic::warning("this wrapping operator can never wrap", span)
+                    .with_code(codes::NEEDLESS_WRAP)
+                    .with_help("the bounds prove the result fits; use the checked operator"),
+            );
+        }
     }
 
     fn check_functions(&mut self) -> Vec<ir::FuncDef> {
@@ -966,7 +1019,7 @@ impl<'a> Checker<'a> {
                 .zip(&param_types)
                 .map(|(p, t)| (p.name.clone(), t.clone()))
                 .collect();
-            crate::bounds::annotate(&self.consts, &params, &mut body);
+            self.annotate_bounds(&params, &mut body);
             out.push(ir::FuncDef {
                 labels: self.fn_labels.remove(&f.name).unwrap_or_default(),
                 name: f.name.clone(),
@@ -986,7 +1039,7 @@ impl<'a> Checker<'a> {
             scope.push();
             let mut edges = Vec::new();
             let mut body = self.check_block(&t.body, &Type::Unit, &mut scope, &mut edges);
-            crate::bounds::annotate(&self.consts, &[], &mut body);
+            self.annotate_bounds(&[], &mut body);
             out.push(ir::TestDef {
                 name: t.name.clone(),
                 body,

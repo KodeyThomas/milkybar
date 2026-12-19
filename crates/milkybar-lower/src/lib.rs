@@ -142,6 +142,11 @@ pub const TRAP_SLICE_OUT_OF_BOUNDS: u8 = 0x04;
 /// constant is not checked. Sticky, never converted to a rejection.
 pub const TRAP_DIVISION_BY_ZERO: u8 = 0x05;
 
+/// `TRAP` reason for a checked `+ - *` that overflows its type, or a narrowing
+/// `as` whose operand does not fit (WS16). A check that the bit-length bounds
+/// prove cannot fire is not emitted. Sticky, never converted to a rejection.
+pub const TRAP_ARITHMETIC_OVERFLOW: u8 = 0x06;
+
 /// The `lib/lang/prims.mb` functions that lower to one `XOP op mode` on
 /// `vm-isa-2`, with their `op` and `mode`. Each takes the descriptor first
 /// (the modulus, or a curve's `{ p, a, b }`), then the operands in the

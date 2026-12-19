@@ -131,6 +131,15 @@ fn cast_keeps_the_operand_bound() {
 }
 
 #[test]
+fn declassify_keeps_the_operand_bound() {
+    assert_eq!(bound("", "declassify(C8, \"public\") + 1u64"), b(9, true));
+    assert_eq!(
+        bound("let x = declassify(a & 255u64, \"public\");", "x * x"),
+        b(16, true)
+    );
+}
+
+#[test]
 fn everything_else_is_the_type_width() {
     assert_eq!(bound("", "g(1u64) & g(2u64)"), b(64, true));
     assert_eq!(bound("", "~C8 | 0u64"), b(64, true));
@@ -219,6 +228,9 @@ struct Temp {
     name: String,
     width: u32,
     fits: Fits,
+    /// The `let` line, and the same line with wrapping semantics (`+%`, a masked `as`).
+    line: String,
+    wrapped: String,
 }
 
 struct Gen {
@@ -311,7 +323,18 @@ impl Gen {
                 (format!("{x} as u{w}"), Fits::Cast(x, from))
             }
         };
-        self.line(&format!("let {name}: u{w} = {expr};"));
+        let wrapped = match &fits {
+            Fits::Cast(x, from) if *from > w => {
+                let mask = "f".repeat(w as usize / 4);
+                format!("({x} & 0x{mask}u{from}) as u{w}")
+            }
+            _ => [" + ", " - ", " * "].iter().fold(expr.clone(), |e, op| {
+                e.replace(op, &format!("{}% ", op.trim_end()))
+            }),
+        };
+        let line = format!("let {name}: u{w} = {expr};");
+        let wrapped = format!("let {name}: u{w} = {wrapped};");
+        self.line(&line);
         // Replaced by the checks once the bounds are known.
         self.line(&format!("//@{name}"));
         self.scope.push((name.clone(), w));
@@ -319,6 +342,8 @@ impl Gen {
             name,
             width: w,
             fits,
+            line,
+            wrapped,
         });
     }
 
@@ -410,6 +435,9 @@ fn checks(t: &Temp, bound: Bound) -> String {
     out
 }
 
+/// Checked arithmetic traps where the bounds do not prove an operation, so the property runs on
+/// the same program with wrapping semantics: the bounds hold for every value it computes, and an
+/// operation they prove never wraps (so its elided check could never have fired).
 #[test]
 fn bounds_are_sound_on_random_programs() {
     let (mut tight, mut proven) = (0, 0);
@@ -422,7 +450,10 @@ fn bounds_are_sound_on_random_programs() {
             assert!(bound.bits <= t.width, "seed {seed}: `{}` {bound:?}", t.name);
             tight += usize::from(bound.bits < t.width);
             proven += usize::from(bound.fits && !matches!(t.fits, Fits::Always));
-            checked = checked.replace(&format!("//@{}\n", t.name), &(checks(t, bound) + "\n"));
+            checked = checked.replace(
+                &format!("{}\n//@{}\n", t.line, t.name),
+                &format!("{}\n{}\n", t.wrapped, checks(t, bound)),
+            );
         }
         let program = compile_ok(&checked);
         for t in run_tests(&program, &InterpOptions::default()) {
@@ -439,4 +470,14 @@ fn bounds_are_sound_on_random_programs() {
         tight > 1000 && proven > 500,
         "tight {tight}, proven {proven}"
     );
+}
+
+#[test]
+fn proven_wrapping_operators_warn() {
+    let src = "fn f(a: u64) -> u64 { let x = a & 255u64; return (x +% 1u64) *% (x -% 1u64) +% a; }";
+    let warnings = compile_ok(src).warnings;
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let w = &warnings[0];
+    assert_eq!(w.code, Some("L0428"));
+    assert_eq!(&src[w.span.start..w.span.end], "x +% 1u64");
 }
