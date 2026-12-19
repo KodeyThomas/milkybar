@@ -26,7 +26,7 @@ slots=$({ objdump -R "$bin" 2>/dev/null || true; } | awk -v e="$entries" '
 BEGIN { n = split(e, x, " "); for (i = 1; i <= n; i++) { split(x[i], p, "="); a["*ABS*+0x" p[1]] = p[2] } }
 $2 == "R_X86_64_RELATIVE" && ($3 in a) { r = $1; sub(/^0+/, "", r); print r "=" a[$3] }' | tr '\n' ' ')
 objdump -d --no-show-raw-insn -C "$bin" | awk -v sites="$entries $slots" '
-BEGIN { k = split(sites, x, " "); for (i = 1; i <= k; i++) if (split(x[i], p, "=") == 2) site[p[1]] = p[2] }
+BEGIN { k = split(sites, xs, " "); for (i = 1; i <= k; i++) if (split(xs[i], p, "=") == 2) site[p[1]] = p[2] }
 function base(m) { sub(/[bwlq]$/, "", m); return m }
 function target(ops) {
     sub(/^[^<]*</, "", ops); sub(/>$/, "", ops); sub(/\+0x[0-9a-f]+$/, "", ops); sub(/@plt$/, "", ops)
