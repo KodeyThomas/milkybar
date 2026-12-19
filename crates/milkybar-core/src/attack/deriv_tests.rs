@@ -1695,9 +1695,9 @@ fn r3_two_verifiers() {
     assert_no_complete_claim(&r);
 }
 
-/// Reviewer protocol 14 (pre-existing advisory): asymmetric session counts
-/// still use the maximum for both roles; record that behavior without any
-/// completeness claim.
+/// Reviewer protocol 14: asymmetric session counts run collapsed to the
+/// maximum, and an attack that holds under the declared counts stands, without
+/// any completeness claim.
 #[test]
 fn r3_asymmetric_sessions_advisory() {
     let r = attack_report(
@@ -1711,9 +1711,12 @@ fn r3_asymmetric_sessions_advisory() {
             goal agreement Verifier accepts with Prover on { m };
         }"#,
     );
-    assert_eq!(
-        r.sessions, 2,
-        "pre-existing behavior: max sessions for both roles"
+    assert_eq!(r.sessions, 2, "the counts collapse to their max");
+    // The forgery is in Verifier session 0, against Prover session 0.
+    assert!(
+        matches!(only(&r), Verdict::Attack { .. }),
+        "{:?}",
+        r.results
     );
     assert_no_complete_claim(&r);
 }

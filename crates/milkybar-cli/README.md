@@ -28,7 +28,12 @@ protocol Schnorr
 The `model` line lists assumptions no `threat` setting changes yet. The
 `threat` line gives the settings in effect and marks each one the protocol did
 not declare `(default)`. Per-role session counts collapse to the largest one,
-which every role then runs; when the declared counts differ, the line says so.
+which every role then runs; when the declared counts differ, the line says so,
+and `check` warns. The verdicts are then settled against the declared counts:
+an ATTACK that needs a role session beyond its count, or a value derived from
+one, becomes UNKNOWN, and an agreement whose peer runs fewer sessions than the
+largest count is never HOLDS. Secrecy and soundness HOLDS stand, since removing
+sessions only takes knowledge from the attacker.
 
 ## `milkybar attack --json`
 

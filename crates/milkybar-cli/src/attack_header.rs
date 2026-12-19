@@ -21,7 +21,14 @@ pub(crate) fn lines(proto: &Protocol, sessions: usize) -> [String; 2] {
         [] => format!("sessions {sessions} (default)"),
         _ if counts.iter().all(|(_, n)| *n as usize == sessions) => format!("sessions {sessions}"),
         _ => {
-            format!("sessions {sessions} (the largest per-role count; every role runs {sessions})")
+            let declared: Vec<String> = counts
+                .iter()
+                .map(|(r, n)| format!("{} = {n}", r.name))
+                .collect();
+            format!(
+                "sessions {sessions} (collapsed from {}: every role runs {sessions}; an ATTACK must hold under the declared counts, and agreement with a peer that runs fewer is never HOLDS)",
+                declared.join(", ")
+            )
         }
     };
     let network = match t.and_then(|t| t.network.as_ref()) {

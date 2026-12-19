@@ -469,6 +469,20 @@ impl<'a> Ctx<'a> {
             });
         }
 
+        // `attack` collapses differing counts to the largest (attack/declared.rs).
+        if let Some(t) = &self.proto.threat
+            && let Some(max) = t.sessions.iter().map(|(_, n)| *n).max()
+            && t.sessions.iter().any(|(_, n)| *n != max)
+        {
+            self.diags.push(
+                Diagnostic::warning(
+                    format!("per-role session counts differ; `attack` runs every role for {max} sessions"),
+                    t.span,
+                )
+                .with_help("an ATTACK stands only when it holds under the declared counts, and an agreement whose peer runs fewer sessions cannot HOLD"),
+            );
+        }
+
         // Roles
         let mut role_names = HashMap::new();
         for role in &self.proto.roles {
@@ -3119,6 +3133,22 @@ mod tests {
                 .iter()
                 .any(|d| d.message.contains("dictionary/brute-force risk"))
         );
+    }
+
+    #[test]
+    fn differing_session_counts_warn() {
+        let threat = |counts: &str| {
+            let src =
+                format!("protocol T {{ role A {{}} role B {{}} threat {{ sessions {counts}; }} }}");
+            analyze(&parse_str(&src).unwrap())
+        };
+        let diags = threat("A = 1, B = 2");
+        assert!(
+            diags.iter().any(|d| d.severity == Severity::Warning
+                && d.message.contains("per-role session counts differ")),
+            "{diags:?}"
+        );
+        assert!(threat("A = 2, B = 2").is_empty());
     }
 
     #[test]
