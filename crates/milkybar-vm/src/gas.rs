@@ -1,6 +1,6 @@
 //! Gas schedules `mb-vm-gas-v1` (`gas_schedule_id = 1`, for `vm-isa-1`) and
 //! `mb-vm-gas-v2` (`2`, for `vm-isa-2`), which reprices `MULMOD`
-//! ([`G_MULMOD_V2`]) and adds the precompiles (`G_F_*`). Changing any value
+//! ([`G_MULMOD_V2`]) and adds the precompiles (`G_F_*`, `G_EC_*`). Changing any value
 //! requires a new schedule id.
 
 use crate::u256::U256;
@@ -42,6 +42,29 @@ pub const G_F_EXP: u64 = 2_900;
 /// public 2-adicity `s` of `m - 1`.
 pub const G_F_SQRT: u64 = 6_000;
 pub const G_F_SQRT_STEP: u64 = 16;
+
+/// `EC_ADD` and `EC_DBL` at 256 bits, Weierstrass (Renes-Costello-Batina 2016
+/// algorithms 1 and 3) and Edwards (`add-2008-hwcd`, `dbl-2008-hwcd`); formula
+/// semantics, so no descriptor validation. Measured at M4 (410, 400, 293 and
+/// 270 ns, most of it `R^2 mod m` and about 13 ns per Montgomery product),
+/// `ceil(1.5 * 0.32 gas/ns * t)` rounded up to a multiple of 8.
+pub const G_EC_ADD_SW: u64 = 200;
+pub const G_EC_DBL_SW: u64 = 200;
+pub const G_EC_ADD_TE: u64 = 144;
+pub const G_EC_DBL_TE: u64 = 136;
+/// `EC_NEG` at 256 bits.
+pub const G_EC_NEG: u64 = 16;
+/// The group ops' own work at 256 bits: `EC_EQ`, `EC_ON_CURVE` and
+/// `EC_TO_AFFINE` (one inversion) before validation. `EC_EQ` checks both
+/// points on the curve: Weierstrass `EC_EQ` measured 458 ns in all.
+pub const G_EC_EQ: u64 = 128;
+pub const G_EC_ON_CURVE: u64 = 128;
+pub const G_EC_TO_AFFINE: u64 = 2_900;
+/// `V`, the worst-case descriptor validation every group op pays on every
+/// call: the Weierstrass discriminant, or the Edwards checks with two
+/// Euler-criterion exponentiations (`README.md`, section 6).
+pub const G_EC_V_SW: u64 = 100;
+pub const G_EC_V_TE: u64 = 5_650;
 
 /// `C_mem(w) = 3*w + floor(w*w/512)`.
 pub fn c_mem(words: u64) -> u64 {
