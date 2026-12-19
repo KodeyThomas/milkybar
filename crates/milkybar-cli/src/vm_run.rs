@@ -137,7 +137,7 @@ pub(crate) fn session(
     let run = host.run(&mut RngDraws(rng), &mut net).inspect_err(|u| {
         match u.line.and_then(|line| g.span_at(line)) {
             Some(span) => {
-                let d = Diagnostic::error(u.to_string(), span);
+                let d = Diagnostic::error(milkybar_core::codes::VM_STOPPED, u.to_string(), span);
                 eprint!("{}", crate::diag::render(&d, path, source));
             }
             None => eprintln!("{u}"),

@@ -53,7 +53,7 @@ fn check_prints_the_alias_note_without_failing() {
     let out = milkybar(&["check", "examples/checks/paired_echo.mb"]);
     assert_eq!(code(&out), 0);
     let stderr = String::from_utf8(out.stderr).unwrap();
-    assert!(stderr.starts_with("note: `group G = Ristretto255;` means"));
+    assert!(stderr.starts_with("note[M0701]: `group G = Ristretto255;` means"));
     assert!(String::from_utf8(out.stdout).unwrap().starts_with("ok: "));
 }
 

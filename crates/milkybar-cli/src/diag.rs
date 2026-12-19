@@ -2,8 +2,8 @@
 //!
 //! On a terminal a diagnostic is drawn by `annotate-snippets`, with its code
 //! and, by `--color` and `NO_COLOR`, in color. Anywhere else (a pipe, a file,
-//! a test) it is the plain text of [`Diagnostic::render`], byte for byte, so
-//! scripts that read stderr see no change.
+//! a test) it is the plain text of [`Diagnostic::render`]: `error[CODE]: `,
+//! the message, and the source line with carets.
 
 use std::io::IsTerminal;
 use std::process;
@@ -76,10 +76,7 @@ fn snippet(d: &Diagnostic, path: &str, source: &str, color: bool) -> String {
         Severity::Error => Level::ERROR,
         Severity::Warning => Level::WARNING,
     };
-    let mut title = level.primary_title(d.message.as_str());
-    if let Some(code) = d.code {
-        title = title.id(code);
-    }
+    let title = level.primary_title(d.message.as_str()).id(d.code);
     let mut group = title.element(
         Snippet::source(source)
             .path(path)
@@ -88,10 +85,8 @@ fn snippet(d: &Diagnostic, path: &str, source: &str, color: bool) -> String {
     if let Some(help) = &d.help {
         group = group.element(Level::HELP.message(help.as_str()));
     }
-    let explain = d.code.map(|c| format!("`milkybar explain {c}` says more"));
-    if let Some(note) = &explain {
-        group = group.element(Level::NOTE.message(note.as_str()));
-    }
+    let explain = format!("`milkybar explain {}` says more", d.code);
+    group = group.element(Level::NOTE.message(explain.as_str()));
     let renderer = if color {
         Renderer::styled()
     } else {
@@ -138,6 +133,16 @@ mod tests {
     use milkybar_core::span::Span;
 
     #[test]
+    fn every_lang_code_is_registered() {
+        for code in milkybar_lang::codes::ALL {
+            assert!(
+                codes::lookup(code).is_some(),
+                "{code} has no registry entry"
+            );
+        }
+    }
+
+    #[test]
     fn color_flag_is_taken_out() {
         let mut args: Vec<String> = ["mb", "--color", "never", "check", "--color=always", "f.mb"]
             .map(String::from)
@@ -149,9 +154,12 @@ mod tests {
     #[test]
     fn snippet_shows_code_help_and_explain_hint() {
         let src = "protocol P {\n  x = 1 ! 2\n}\n";
-        let d = Diagnostic::error("unexpected character `!`", Span::new(21, 22))
-            .with_help("did you mean `!=`?")
-            .with_code(codes::UNEXPECTED_CHAR);
+        let d = Diagnostic::error(
+            codes::UNEXPECTED_CHAR,
+            "unexpected character `!`",
+            Span::new(21, 22),
+        )
+        .with_help("did you mean `!=`?");
         let out = snippet(&d, "p.mb", src, false);
         assert!(
             out.starts_with("error[M0004]: unexpected character `!`\n"),
@@ -174,7 +182,7 @@ mod tests {
         let src = "é";
         for (s, e) in [(1, 2), (5, 9), (0, 0)] {
             snippet(
-                &Diagnostic::warning("w", Span::new(s, e)),
+                &Diagnostic::warning(codes::REDUNDANT_REVEAL, "w", Span::new(s, e)),
                 "p.mb",
                 src,
                 false,

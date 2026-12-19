@@ -6,6 +6,7 @@ use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym};
 use super::deriv::{Deriv, resolve_deriv};
 use super::eval::Ctx;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
+use crate::codes;
 use crate::group::{Field, GroupId};
 use crate::runtime::{Setup, Value, generator};
 use crate::span::{Diagnostic, Span};
@@ -338,7 +339,11 @@ impl SimError {
     /// A diagnostic at the failing expression, or at `fallback` when the
     /// failure has no source location.
     pub(super) fn diagnostic(self, fallback: Span) -> Diagnostic {
-        Diagnostic::error(self.message, self.span.unwrap_or(fallback))
+        Diagnostic::error(
+            codes::SIMULATION,
+            self.message,
+            self.span.unwrap_or(fallback),
+        )
     }
 }
 

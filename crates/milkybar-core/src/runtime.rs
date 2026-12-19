@@ -6,6 +6,7 @@ use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256, Sha512};
 
 use crate::ast::*;
+use crate::codes;
 use crate::group::{Domain, Elem, Fq, Profile};
 use crate::span::{Diagnostic, Span};
 
@@ -136,7 +137,11 @@ enum EvalError {
 type EvalResult<T> = Result<T, EvalError>;
 
 fn fatal<T>(msg: impl Into<String>, span: Span) -> EvalResult<T> {
-    Err(EvalError::Fatal(Diagnostic::error(msg, span)))
+    Err(EvalError::Fatal(Diagnostic::error(
+        codes::RUNTIME,
+        msg,
+        span,
+    )))
 }
 
 type Env = HashMap<String, Value>;
@@ -169,7 +174,7 @@ pub fn run<R: RngCore + CryptoRng>(
         .find(|(_, owner, var, ..)| !encodable_in(&rt.envs, owner, var));
     if let Some((_, _, var, _, span)) = unencodable_import {
         let msg = unencodable(rt.profile, &format!("the `knows` import `{var}`"));
-        return Err(Diagnostic::error(msg, *span));
+        return Err(Diagnostic::error(codes::UNENCODABLE, msg, *span));
     }
 
     for step in &proto.steps {
@@ -225,6 +230,7 @@ fn unwrap_fatal(e: EvalError) -> Diagnostic {
     match e {
         EvalError::Fatal(d) | EvalError::Unencodable(d) => d,
         EvalError::Unbound(name, span) => Diagnostic::error(
+            codes::UNAVAILABLE,
             format!("`{name}` is not available at runtime (was a message dropped?)"),
             span,
         ),
@@ -537,6 +543,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 .cloned()
                 .ok_or_else(|| {
                     Diagnostic::error(
+                        codes::UNAVAILABLE,
                         format!(
                             "`{}` is not available to `{}` at send time",
                             var.name, s.from.name
@@ -546,7 +553,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 })?;
             if sent.transmit().is_none() {
                 let msg = unencodable(self.profile, &format!("`{}`", var.name));
-                return Err(Diagnostic::error(msg, var.span));
+                return Err(Diagnostic::error(codes::UNENCODABLE, msg, var.span));
             }
             let dropped = options.faults.contains(&Fault::Drop(var.name.clone()));
             let tampered = options.faults.contains(&Fault::Tamper(var.name.clone()));
@@ -692,7 +699,11 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                     Some(h) => Ok(h),
                     None => {
                         let msg = unencodable(self.profile, "a hash input");
-                        Err(EvalError::Unencodable(Diagnostic::error(msg, span)))
+                        Err(EvalError::Unencodable(Diagnostic::error(
+                            codes::UNENCODABLE,
+                            msg,
+                            span,
+                        )))
                     }
                 }
             }

@@ -5,21 +5,28 @@ The `milkybar` binary. `milkybar --help` prints the usage of every subcommand an
 
 ## Diagnostics
 
-Every diagnostic code lives in one registry, `milkybar_core::codes`. A code is
-a prefix and four digits: `M` for the protocol language, `L` for the
-implementation language, `V` for the VM. `L0400`–`L0459` are reserved for
-WS14, WS16 and WS17; WS14's secrecy codes (`L0401`–`L0412`) are still defined
-in `milkybar-lang`'s `codes.rs` until they move into the registry.
-`milkybar explain CODE` prints a code's entry, and exits 1 for a code with no
-entry.
+Every diagnostic carries a code, and every code lives in one registry,
+`milkybar_core::codes`. A code is a prefix and four digits: `M` for the
+protocol language, `L` for the implementation language, `V` for the VM. The
+`M` blocks are `M00xx` lexer, `M01xx` syntax, `M03xx` names, `M04xx` types,
+`M05xx` secrets and nonces, `M06xx` sends, `M07xx` groups, `M08xx` threat
+models and goals, `M09xx` the runtime and `M10xx` compiling for the VM.
+`M0200`–`M0299` are reserved for WS20, and `L0400`–`L0459` for WS14, WS16 and
+WS17; WS14's secrecy codes `L0401`–`L0412` are registered, though
+`milkybar-lang`, which does not depend on `milkybar-core`, still defines their
+constants. `milkybar explain CODE` prints a code's entry, and exits 1 for a
+code with no entry.
+
+One mistake gives one diagnostic: an unknown name is reported at its first
+use only, and the parser stops at the first syntax error.
 
 When stderr is a terminal, diagnostics are drawn with `annotate-snippets`,
 with the code in the title (`error[M0004]: ...`) and a pointer to
 `milkybar explain`. `--color auto|always|never` (also `--color=WHEN`, accepted
 anywhere on the command line) sets their color; under `auto`, the default, a
 non-empty `NO_COLOR` turns color off. When stderr is not a terminal (a pipe, a
-file, CI), the output is the plain format, byte for byte as before, whatever
-`--color` says, so scripts that read it see no change.
+file, CI), the output is the plain format whatever `--color` says:
+`error[M0004]: message`, then the location and the source line with carets.
 
 ### Milestones (WS19)
 

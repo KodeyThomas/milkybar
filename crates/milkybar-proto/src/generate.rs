@@ -14,7 +14,11 @@ use crate::*;
 type Res<T> = Result<T, Diagnostic>;
 
 fn reject<T>(msg: impl Into<String>, span: Span) -> Res<T> {
-    Err(Diagnostic::error(msg, span))
+    Err(Diagnostic::error(
+        milkybar_core::codes::NOT_COMPILABLE,
+        msg,
+        span,
+    ))
 }
 
 /// The implementation-language name of a protocol variable; `$fn_N` macro temporaries get their
@@ -172,6 +176,7 @@ fn generator_points(
     }
     let program = milkybar_lang::compile(&format!("{}{src}", b.prelude())).map_err(|d| {
         Diagnostic::error(
+            milkybar_core::codes::NOT_COMPILABLE,
             format!("generator prelude: {}", d[0].message),
             groups[0].span,
         )

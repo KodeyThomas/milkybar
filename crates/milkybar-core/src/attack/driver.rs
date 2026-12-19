@@ -22,6 +22,7 @@ use super::special::special_soundness;
 use super::syntax::{role_exists, shadowed_generator_binding};
 use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::{GoalKind, Protocol, RoleItem, StepItem};
+use crate::codes;
 use crate::group::{Field, GroupId};
 use crate::runtime::Value;
 use crate::span::Diagnostic;
@@ -103,6 +104,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 .any(|d| d.role.as_ref().is_some_and(|r| r.name == v.name))
         {
             return Err(Diagnostic::error(
+                codes::GOAL_UNCHECKABLE,
                 format!(
                     "`{}` has no `verify {}` block, so it has no acceptance condition",
                     v.name, v.name
@@ -187,6 +189,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 GoalKind::Secrecy { owner, var, .. } | GoalKind::ZeroKnowledge { owner, var } => {
                     if targets(&base, &owner.name, &var.name).is_empty() {
                         return Err(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
                             format!(
                                 "role `{}` never holds a value named `{}`",
                                 owner.name, var.name
@@ -198,6 +201,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 GoalKind::Soundness { owner, var, .. } => {
                     if targets(&base, &owner.name, &var.name).is_empty() {
                         return Err(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
                             format!(
                                 "role `{}` never holds a value named `{}`",
                                 owner.name, var.name
@@ -220,6 +224,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                                 .is_none()
                             {
                                 return Err(Diagnostic::error(
+                                    codes::UNKNOWN_NAME,
                                     format!(
                                         "role `{}` never holds a value named `{}`",
                                         r.name, v.name

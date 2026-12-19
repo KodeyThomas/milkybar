@@ -1,6 +1,8 @@
-//! Diagnostic codes. They live here until WS19's error-code registry in
-//! `milkybar-core` takes them over. `L0400`–`L0419` is the secrecy block of the
-//! WS14 design (README, "Secrets (WS14 design)", §7).
+//! Diagnostic codes. Each one's entry, read by `milkybar explain`, is in the
+//! registry in `milkybar-core` (`milkybar_core::codes`), which this crate does
+//! not depend on; a `milkybar-cli` test checks that every code in [`ALL`] has
+//! one. `L0400`–`L0419` is the secrecy block of the WS14 design (README,
+//! "Secrets (WS14 design)", §7).
 
 /// A secret `if` condition, loop bound or left operand of `&&`/`||`.
 pub const SECRET_BRANCH: &str = "L0401";
@@ -27,3 +29,19 @@ pub const DECLASSIFY_REASON: &str = "L0410";
 pub const QUALIFIER: &str = "L0411";
 /// (warning) `declassify` of a value that is already public.
 pub const DECLASSIFY_PUBLIC: &str = "L0412";
+
+/// Every code above.
+pub const ALL: &[&str] = &[
+    SECRET_BRANCH,
+    SECRET_IN_CALLEE,
+    SECRET_INDEX,
+    SECRET_DIVISION,
+    SECRET_SHIFT_OR_ORDER,
+    SECRET_BYTES_EQ,
+    SECRET_PRECOMPILE,
+    SECRET_ASSERT,
+    SECRET_TO_PUBLIC,
+    DECLASSIFY_REASON,
+    QUALIFIER,
+    DECLASSIFY_PUBLIC,
+];

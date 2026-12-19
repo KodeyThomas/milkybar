@@ -14,7 +14,8 @@
 //! together, with cascade suppression on poisoned expressions.
 
 use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, GoalKind, Ident, Protocol, UnaryOp};
-use crate::span::{Diagnostic, Severity, Span};
+use crate::codes;
+use crate::span::{Diagnostic, Severity, Span, drop_repeated_unknown_names};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Identifiers that may NOT be bound, declared, or shadowed by user code.
@@ -298,7 +299,7 @@ pub fn alias_notes(proto: &Protocol) -> Vec<Diagnostic> {
         .iter()
         .filter(|g| g.clauses.is_none() && g.curve.name == "Ristretto255")
         .map(|g| {
-            Diagnostic::warning(
+            Diagnostic::warning(codes::GROUP_ALIAS,
                 format!(
                     "`group {} = Ristretto255;` means `group {0} = Ristretto255 encoding ristretto255 hash sha256;`",
                     g.generator.name
@@ -343,12 +344,12 @@ impl<'a> Ctx<'a> {
 
     // Diagnostics helpers --------------------------------------------------
 
-    fn error(&mut self, message: impl Into<String>, span: crate::span::Span) {
-        self.diags.push(Diagnostic::error(message, span));
+    fn error(&mut self, code: &'static str, message: impl Into<String>, span: crate::span::Span) {
+        self.diags.push(Diagnostic::error(code, message, span));
     }
 
-    fn warning(&mut self, message: impl Into<String>, span: crate::span::Span) {
-        self.diags.push(Diagnostic::warning(message, span));
+    fn warning(&mut self, code: &'static str, message: impl Into<String>, span: crate::span::Span) {
+        self.diags.push(Diagnostic::warning(code, message, span));
     }
 
     fn is_poison(&self, flow: &Flow) -> bool {
@@ -448,6 +449,7 @@ impl<'a> Ctx<'a> {
 
             if RESERVED_NAMES.contains(&gen_name.as_str()) {
                 self.error(
+                    codes::RESERVED_NAME,
                     format!("group generator name `{gen_name}` is reserved"),
                     g.generator.span,
                 );
@@ -455,6 +457,7 @@ impl<'a> Ctx<'a> {
             }
             if self.groups.iter().any(|g| g.name == *gen_name) {
                 self.error(
+                    codes::DUPLICATE_NAME,
                     format!("duplicate group generator name `{gen_name}`"),
                     g.generator.span,
                 );
@@ -476,7 +479,7 @@ impl<'a> Ctx<'a> {
             && t.sessions.iter().any(|(_, n)| *n != max)
         {
             self.diags.push(
-                Diagnostic::warning(
+                Diagnostic::warning(codes::SESSION_COUNTS,
                     format!("per-role session counts differ; `attack` runs every role for {max} sessions"),
                     t.span,
                 )
@@ -489,15 +492,24 @@ impl<'a> Ctx<'a> {
         for role in &self.proto.roles {
             let name = &role.name.name;
             if RESERVED_NAMES.contains(&name.as_str()) {
-                self.error(format!("role name `{name}` is reserved"), role.name.span);
+                self.error(
+                    codes::RESERVED_NAME,
+                    format!("role name `{name}` is reserved"),
+                    role.name.span,
+                );
                 continue;
             }
             if role_names.insert(name.clone(), ()).is_some() {
-                self.error(format!("duplicate role name `{name}`"), role.name.span);
+                self.error(
+                    codes::DUPLICATE_NAME,
+                    format!("duplicate role name `{name}`"),
+                    role.name.span,
+                );
                 continue;
             }
             if self.group_generator_by_name.contains_key(name) {
                 self.error(
+                    codes::NAME_CLASH,
                     format!("role name `{name}` collides with a group generator"),
                     role.name.span,
                 );
@@ -516,15 +528,24 @@ impl<'a> Ctx<'a> {
         for step in &self.proto.steps {
             let name = &step.name.name;
             if RESERVED_NAMES.contains(&name.as_str()) {
-                self.error(format!("step name `{name}` is reserved"), step.name.span);
+                self.error(
+                    codes::RESERVED_NAME,
+                    format!("step name `{name}` is reserved"),
+                    step.name.span,
+                );
                 continue;
             }
             if step_names.insert(name.clone(), ()).is_some() {
-                self.error(format!("duplicate step name `{name}`"), step.name.span);
+                self.error(
+                    codes::DUPLICATE_NAME,
+                    format!("duplicate step name `{name}`"),
+                    step.name.span,
+                );
                 continue;
             }
             if self.group_generator_by_name.contains_key(name) {
                 self.error(
+                    codes::NAME_CLASH,
                     format!("step name `{name}` collides with a group generator"),
                     step.name.span,
                 );
@@ -532,6 +553,7 @@ impl<'a> Ctx<'a> {
             }
             if self.roles_by_name.contains_key(name) {
                 self.error(
+                    codes::NAME_CLASH,
                     format!("step name `{name}` collides with a role name"),
                     step.name.span,
                 );
@@ -545,11 +567,16 @@ impl<'a> Ctx<'a> {
     fn check_binding_name(&mut self, role_idx: usize, stmt: &ast::BindingStmt, site: &str) -> bool {
         let name = stmt.name.name.as_str();
         if RESERVED_NAMES.contains(&name) {
-            self.error(format!("binding name `{name}` is reserved"), stmt.name.span);
+            self.error(
+                codes::RESERVED_NAME,
+                format!("binding name `{name}` is reserved"),
+                stmt.name.span,
+            );
             return false;
         }
         if self.group_generator_by_name.contains_key(name) {
             self.error(
+                codes::NAME_CLASH,
                 format!("binding name `{name}` shadows a global group generator"),
                 stmt.name.span,
             );
@@ -557,6 +584,7 @@ impl<'a> Ctx<'a> {
         }
         if self.roles[role_idx].scope.contains_key(name) {
             self.error(
+                codes::DUPLICATE_NAME,
                 format!(
                     "binding `{name}` already exists in role `{}` ({site})",
                     self.roles[role_idx].name
@@ -576,6 +604,7 @@ impl<'a> Ctx<'a> {
 
         if owner_name == parent_name {
             self.error(
+                codes::BAD_KNOWS,
                 format!(
                     "self-knows `knows {owner_name}.{}` is not allowed",
                     knows.var.name
@@ -589,6 +618,7 @@ impl<'a> Ctx<'a> {
             Some(&id) => id,
             None => {
                 self.error(
+                    codes::UNKNOWN_NAME,
                     format!("unknown role `{owner_name}` in knows"),
                     knows.owner.span,
                 );
@@ -599,6 +629,7 @@ impl<'a> Ctx<'a> {
         let var_name = knows.var.name.clone();
         if RESERVED_NAMES.contains(&var_name.as_str()) {
             self.error(
+                codes::RESERVED_NAME,
                 format!("knows target var `{var_name}` is reserved"),
                 knows.var.span,
             );
@@ -608,7 +639,7 @@ impl<'a> Ctx<'a> {
         let owner_binding_id = match self.roles[owner_id].scope.get(&var_name) {
             Some(&id) => id,
             None => {
-                self.error(
+                self.error(codes::UNKNOWN_NAME,
                     format!(
                         "unknown binding `{var_name}` in role `{owner_name}` (knows target must be a binding declared by {owner_name})"
                     ),
@@ -620,7 +651,7 @@ impl<'a> Ctx<'a> {
 
         let src = &self.bindings[owner_binding_id];
         if src.synthetic != SyntheticTag::Normal {
-            self.error(
+            self.error(codes::BAD_KNOWS,
                 format!(
                     "`knows {}.{var_name}` — `{var_name}` is a knows-imported binding (transitive knows are not allowed)",
                     owner_name
@@ -630,7 +661,7 @@ impl<'a> Ctx<'a> {
             return;
         }
         if src.kind != BindingKind::Public {
-            self.error(
+            self.error(codes::BAD_KNOWS,
                 format!(
                     "`knows {}.{var_name}` — `{var_name}` is not a public binding of `{owner_name}`",
                     owner_name
@@ -641,7 +672,7 @@ impl<'a> Ctx<'a> {
         }
 
         if self.roles[role_idx].scope.contains_key(&var_name) {
-            self.error(
+            self.error(codes::NAME_CLASH,
                 format!(
                     "knows target name `{var_name}` collides with an existing binding in role `{parent_name}`"
                 ),
@@ -651,6 +682,7 @@ impl<'a> Ctx<'a> {
         }
         if self.group_generator_by_name.contains_key(&var_name) {
             self.error(
+                codes::NAME_CLASH,
                 format!("knows target name `{var_name}` collides with a group generator"),
                 knows.var.span,
             );
@@ -855,7 +887,7 @@ impl<'a> Ctx<'a> {
             }
         }
         for (message, span) in errors {
-            self.error(message, span);
+            self.error(codes::CYCLE, message, span);
         }
     }
 
@@ -873,6 +905,7 @@ impl<'a> Ctx<'a> {
             Some(&id) => id,
             None => {
                 self.error(
+                    codes::UNKNOWN_NAME,
                     format!("unknown role `{}` in role block", rb.role.name),
                     rb.role.span,
                 );
@@ -962,6 +995,7 @@ impl<'a> Ctx<'a> {
         // NEW-7 cycle detection
         if !self.in_progress.insert(binding_id) {
             self.error(
+                codes::CYCLE,
                 format!(
                     "cyclic or self-referential binding `{}`",
                     self.bindings[binding_id].name
@@ -1061,6 +1095,7 @@ impl<'a> Ctx<'a> {
         // ---- reject any other random(...) occurrence in the RHS ----
         if self.contains_random(&stmt.value) {
             self.error(
+                codes::RANDOM_PLACEMENT,
                 "bare `random(...)` is only allowed as the direct RHS of a binding",
                 stmt.value.span,
             );
@@ -1090,7 +1125,7 @@ impl<'a> Ctx<'a> {
             BindingKind::Public => {
                 // strict public check (Pass 3 — errors must not modify the stored flow)
                 if !flow.is_public() {
-                    self.error(
+                    self.error(codes::SECRET_SENT,
                         "`public` RHS must be strictly public (literals, `x * G`, hashes of public data); nonce/secret-containing values require `let` + a send-site check, or `reveal`",
                         stmt.value.span,
                     );
@@ -1119,6 +1154,7 @@ impl<'a> Ctx<'a> {
             Some(t) => t,
             None => {
                 self.error(
+                    codes::RANDOM_PLACEMENT,
                     "nonce must be initialized directly from `random(Scalar)` or `random(Bytes)`",
                     stmt.span,
                 );
@@ -1185,6 +1221,7 @@ impl<'a> Ctx<'a> {
             }
             if args.len() != 1 {
                 self.error(
+                    codes::ARITY,
                     "random() takes exactly one argument: the type name (`Scalar` or `Bytes`)",
                     value.span,
                 );
@@ -1194,6 +1231,7 @@ impl<'a> Ctx<'a> {
                 ExprKind::Ident(s) => {
                     if s != "Scalar" && s != "Bytes" {
                         self.error(
+                            codes::UNKNOWN_TYPE,
                             format!("random() argument must be `Scalar` or `Bytes`, got `{s}`"),
                             args[0].span,
                         );
@@ -1203,6 +1241,7 @@ impl<'a> Ctx<'a> {
                 }
                 _ => {
                     self.error(
+                        codes::UNKNOWN_TYPE,
                         "random() argument must be the type name `Scalar` or `Bytes`",
                         args[0].span,
                     );
@@ -1225,7 +1264,7 @@ impl<'a> Ctx<'a> {
         if let Some(ann) = &stmt.ty {
             let ann_ty = Ty::from_name(&ann.name).unwrap_or(Ty::Error);
             if ann_ty == Ty::Error {
-                self.error(
+                self.error(codes::UNKNOWN_TYPE,
                     format!(
                         "unknown type annotation `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
                         ann.name
@@ -1236,6 +1275,7 @@ impl<'a> Ctx<'a> {
             }
             if flow.ty != Ty::Error && ann_ty != flow.ty {
                 self.error(
+                    codes::TYPE_MISMATCH,
                     format!(
                         "type annotation `{}` conflicts with the inferred type `{}`",
                         ann.name,
@@ -1330,7 +1370,7 @@ impl<'a> Ctx<'a> {
         match &expr.kind {
             ExprKind::Int(_) => Flow::public(Ty::Scalar),
             ExprKind::String(_) => {
-                self.error(STRING_ONLY_AS_TAG, expr.span);
+                self.error(codes::NOT_ALLOWED_HERE, STRING_ONLY_AS_TAG, expr.span);
                 Flow::poison()
             }
             ExprKind::Bool(_) => Flow::public(Ty::Bool),
@@ -1348,13 +1388,18 @@ impl<'a> Ctx<'a> {
                 match self.roles[role_idx].scope.get(name) {
                     Some(&binding_id) => self.ensure_flow(binding_id),
                     None => {
-                        self.error(format!("unknown identifier `{name}`"), expr.span);
+                        self.error(
+                            codes::UNKNOWN_NAME,
+                            format!("unknown identifier `{name}`"),
+                            expr.span,
+                        );
                         Flow::poison()
                     }
                 }
             }
             ExprKind::Qualified { .. } => {
                 self.error(
+                    codes::NOT_ALLOWED_HERE,
                     "qualified `Role.var` references are only allowed in a global `verify` block",
                     expr.span,
                 );
@@ -1369,6 +1414,7 @@ impl<'a> Ctx<'a> {
                     UnaryOp::Neg => {
                         if inner.ty != Ty::Scalar && inner.ty != Ty::Point {
                             self.error(
+                                codes::TYPE_MISMATCH,
                                 format!(
                                     "unary `-` requires a `Scalar` or `Point` operand, found `{}`",
                                     inner.ty.name()
@@ -1427,6 +1473,7 @@ impl<'a> Ctx<'a> {
                     Ty::Point
                 } else if lf.ty == Ty::Bytes && rf.ty == Ty::Bytes {
                     self.error(
+                        codes::TYPE_MISMATCH,
                         format!(
                             "type mismatch: `{}` is not defined for Bytes",
                             op_symbol(op)
@@ -1435,7 +1482,7 @@ impl<'a> Ctx<'a> {
                     );
                     return Flow::poison();
                 } else {
-                    self.error(
+                    self.error(codes::TYPE_MISMATCH,
                         format!(
                             "type mismatch: `{}` requires both sides to be `Scalar` or both `Point`, found `{}` and `{}`",
                         op_symbol(op),
@@ -1455,7 +1502,7 @@ impl<'a> Ctx<'a> {
                 {
                     Ty::Point
                 } else {
-                    self.error(
+                    self.error(codes::TYPE_MISMATCH,
                         format!(
                             "type mismatch: `{}` is valid for `Scalar * Scalar` or `Scalar * Point`, found `{} * {}`",
                         op_symbol(op),
@@ -1471,7 +1518,7 @@ impl<'a> Ctx<'a> {
                 if lf.ty == rf.ty && lf.ty != Ty::Error {
                     Ty::Bool
                 } else {
-                    self.error(
+                    self.error(codes::TYPE_MISMATCH,
                         format!(
                             "type mismatch: `{}` requires both sides to be the same comparable type (`Scalar`, `Point`, `Bytes`, or `Bool`), found `{}` and `{}`",
                         op_symbol(op),
@@ -1506,7 +1553,7 @@ impl<'a> Ctx<'a> {
                     && !scalar_side.derived_from_random
                     && !self.dlog_warnings_disabled
                 {
-                    self.warning(
+                    self.warning(codes::LOW_ENTROPY_DLOG,
                         "secret used in a DLog carve-out (`scalar * generator`) was not derived from `random(Scalar)` — at most public keys of high-entropy secrets are safe to expose (A-2)",
                         expr.span,
                     );
@@ -1762,13 +1809,14 @@ impl<'a> Ctx<'a> {
             "hash" | "hash_scalar" => self.flow_hash(callee, args, expr, role_idx),
             "random" => {
                 self.error(
+                    codes::RANDOM_PLACEMENT,
                     "bare `random(...)` is only allowed as the direct RHS of a binding",
                     expr.span,
                 );
                 Flow::poison()
             }
             other => {
-                self.error(
+                self.error(codes::UNKNOWN_NAME,
                     format!(
                         "unknown builtin `{other}` (expected `random`, `hash`, `hash_scalar`, or `inv`)"
                     ),
@@ -1782,6 +1830,7 @@ impl<'a> Ctx<'a> {
     fn flow_inv(&mut self, args: &[Expr], expr: &Expr, role_idx: usize) -> Flow {
         if args.len() != 1 {
             self.error(
+                codes::ARITY,
                 format!("`inv` expects exactly 1 argument, got {}", args.len()),
                 expr.span,
             );
@@ -1791,6 +1840,7 @@ impl<'a> Ctx<'a> {
         // expansion bindings so `my_inv(0)` matches hand-expanded `inv(0)`)
         if self.is_zero_literal_through_expansion(&args[0], role_idx) {
             self.error(
+                codes::INV_ZERO,
                 "inv(0) is not allowed (division by zero in the group)",
                 args[0].span,
             );
@@ -1802,6 +1852,7 @@ impl<'a> Ctx<'a> {
         }
         if arg_flow.ty != Ty::Scalar {
             self.error(
+                codes::TYPE_MISMATCH,
                 format!(
                     "`inv` expects a Scalar argument, found `{}`",
                     arg_flow.ty.name()
@@ -1850,6 +1901,7 @@ impl<'a> Ctx<'a> {
 
         if args.len() < 2 {
             self.error(
+                codes::HASH_ARGS,
                 format!(
                     "`{}` expects a tag and at least one payload argument",
                     callee.name
@@ -1864,6 +1916,7 @@ impl<'a> Ctx<'a> {
             ExprKind::String(s) => s.clone(),
             _ => {
                 self.error(
+                    codes::HASH_ARGS,
                     format!("`{}` tag must be a string literal (non-empty)", callee.name),
                     args[0].span,
                 );
@@ -1872,6 +1925,7 @@ impl<'a> Ctx<'a> {
         };
         if tag.is_empty() {
             self.error(
+                codes::HASH_ARGS,
                 format!("`{}` tag must be non-empty", callee.name),
                 args[0].span,
             );
@@ -1887,6 +1941,7 @@ impl<'a> Ctx<'a> {
             }
             if f.ty != Ty::Scalar && f.ty != Ty::Point && f.ty != Ty::Bytes {
                 self.error(
+                    codes::HASH_ARGS,
                     format!(
                         "`{}` payload arguments must be `Scalar`, `Point`, or `Bytes`, found `{}`",
                         callee.name,
@@ -1990,6 +2045,7 @@ impl<'a> Ctx<'a> {
             Some(&id) => id,
             None => {
                 self.error(
+                    codes::UNKNOWN_NAME,
                     format!("unknown role `{}` in send", s.from.name),
                     s.from.span,
                 );
@@ -1999,12 +2055,16 @@ impl<'a> Ctx<'a> {
         let receiver_idx = match self.roles_by_name.get(s.to.name.as_str()) {
             Some(&id) => id,
             None => {
-                self.error(format!("unknown role `{}` in send", s.to.name), s.to.span);
+                self.error(
+                    codes::UNKNOWN_NAME,
+                    format!("unknown role `{}` in send", s.to.name),
+                    s.to.span,
+                );
                 return;
             }
         };
         if sender_idx == receiver_idx {
-            self.error("self-send `A -> A` is not allowed", s.span);
+            self.error(codes::BAD_SEND, "self-send `A -> A` is not allowed", s.span);
             return;
         }
 
@@ -2013,6 +2073,7 @@ impl<'a> Ctx<'a> {
         for v in &s.vars {
             if !seen.insert(v.name.clone()) {
                 self.error(
+                    codes::DUPLICATE_NAME,
                     format!("duplicate variable `{}` in a single `SendStmt`", v.name),
                     v.span,
                 );
@@ -2087,6 +2148,7 @@ impl<'a> Ctx<'a> {
         // Generator → error
         if self.group_generator_by_name.contains_key(&name) {
             self.error(
+                codes::BAD_SEND,
                 format!("sending the global group generator `{name}` is not allowed"),
                 v.span,
             );
@@ -2098,6 +2160,7 @@ impl<'a> Ctx<'a> {
             Some(id) => id,
             None => {
                 self.error(
+                    codes::UNKNOWN_NAME,
                     format!(
                         "unknown identifier `{name}` in role `{}`",
                         self.roles[sender_idx].name
@@ -2126,6 +2189,7 @@ impl<'a> Ctx<'a> {
                 .unwrap_or(false);
             if requires_reveal && prior_reveal.is_some() && prior_reveal != Some(is_reveal) {
                 self.error(
+                    codes::BAD_SEND,
                     format!(
                         "re-send of `{name}` to `{}` must use the same reveal mode (previously {})",
                         self.roles[receiver_idx].name,
@@ -2144,7 +2208,7 @@ impl<'a> Ctx<'a> {
                 } else {
                     "redundant `reveal` of a masked value"
                 };
-                self.warning(msg, v.span);
+                self.warning(codes::REDUNDANT_REVEAL, msg, v.span);
             }
             return;
         }
@@ -2164,7 +2228,7 @@ impl<'a> Ctx<'a> {
             None => false,
         };
         if !idempotent && existing.is_some() {
-            self.error(
+            self.error(codes::BAD_SEND,
                     format!(
                         "receiver `{}` already has a binding named `{}` — sending `{}` would overwrite it",
                         self.roles[receiver_idx].name, name, name
@@ -2181,6 +2245,7 @@ impl<'a> Ctx<'a> {
         if flow.is_public() {
             if is_reveal {
                 self.warning(
+                    codes::REDUNDANT_REVEAL,
                     "redundant `reveal` of a public value (nothing to reveal)",
                     v.span,
                 );
@@ -2189,13 +2254,17 @@ impl<'a> Ctx<'a> {
         // Branch 2: Affine-Masked
         else if let Some(nonce_id) = flow.is_affine_masked() {
             if is_reveal {
-                self.warning("redundant `reveal` of a masked value", v.span);
+                self.warning(
+                    codes::REDUNDANT_REVEAL,
+                    "redundant `reveal` of a masked value",
+                    v.span,
+                );
             }
             match self.nonces[nonce_id].clone() {
                 NonceState::Unused => {
                     if let Some((role, sessions)) = self.nonce_shared_by_sessions(nonce_id) {
                         let nonce_name = self.nonce_binding_name(nonce_id);
-                        self.error(
+                        self.error(codes::NONCE_REUSE,
                             format!(
                                 "nonce `{nonce_name}` is declared at role level, so all {sessions} sessions of `{role}` reuse it to mask `{name}` (key-recovery risk); declare it inside the step that uses it"
                             ),
@@ -2208,7 +2277,7 @@ impl<'a> Ctx<'a> {
                 NonceState::LinearlyConsumed { binding_id: prev } => {
                     if prev != binding_id {
                         let nonce_name = self.nonce_binding_name(nonce_id);
-                        self.error(
+                        self.error(codes::NONCE_REUSE,
                             format!(
                                 "nonce `{nonce_name}` is already linearly consumed by a different binding (key-recovery risk)"
                             ),
@@ -2219,7 +2288,7 @@ impl<'a> Ctx<'a> {
                 }
                 NonceState::HashBlinded { .. } => {
                     let nonce_name = self.nonce_binding_name(nonce_id);
-                    self.error(
+                    self.error(codes::NONCE_REUSE,
                         format!(
                             "nonce `{nonce_name}` is already hash-blinded — can't also linearly consume it (key-recovery risk)"
                         ),
@@ -2229,7 +2298,7 @@ impl<'a> Ctx<'a> {
                 }
                 NonceState::Revealed => {
                     let nonce_name = self.nonce_binding_name(nonce_id);
-                    self.error(
+                    self.error(codes::NONCE_REUSE,
                         format!("nonce `{nonce_name}` has already been revealed — can't linearly consume it"),
                         v.span,
                     );
@@ -2240,7 +2309,11 @@ impl<'a> Ctx<'a> {
         // Branch 3: Hash-Masked
         else if let Some(hash_ids) = flow.is_hash_masked() {
             if is_reveal {
-                self.warning("redundant `reveal` of a masked value", v.span);
+                self.warning(
+                    codes::REDUNDANT_REVEAL,
+                    "redundant `reveal` of a masked value",
+                    v.span,
+                );
             }
             // Validate all blinding nonces BEFORE mutating any state (ADV-3)
             let mut precheck_failed = false;
@@ -2254,7 +2327,7 @@ impl<'a> Ctx<'a> {
                         if prev_binding != binding_id {
                             let nonce_name = self.nonce_binding_name(*nonce_id);
                             let prev_name = self.bindings[prev_binding].name.clone();
-                            self.error(
+                            self.error(codes::NONCE_REUSE,
                                 format!(
                                     "nonce `{nonce_name}` is already hash-blinded in a different commitment (`{prev_name}`)"
                                 ),
@@ -2266,7 +2339,7 @@ impl<'a> Ctx<'a> {
                     }
                     NonceState::LinearlyConsumed { .. } => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.error(codes::NONCE_REUSE,
                             format!(
                                 "nonce `{nonce_name}` is already linearly consumed — can't also hash-blind it (key-recovery risk)"
                             ),
@@ -2277,7 +2350,7 @@ impl<'a> Ctx<'a> {
                     }
                     NonceState::Revealed => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.error(codes::NONCE_REUSE,
                             format!("nonce `{nonce_name}` has already been revealed — can't hash-blind it"),
                             v.span,
                         );
@@ -2301,6 +2374,7 @@ impl<'a> Ctx<'a> {
         else if flow.base == BaseLabel::Nonce {
             if !is_reveal {
                 self.error(
+                    codes::SECRET_SENT,
                     format!("nonce `{name}` can never be sent without `reveal`"),
                     v.span,
                 );
@@ -2308,7 +2382,11 @@ impl<'a> Ctx<'a> {
             }
             // Direct nonce send — consume state per the reveal rule
             let Some(&nonce_id) = flow.affine.keys().next() else {
-                self.error(format!("cannot classify nonce-base value `{name}`"), v.span);
+                self.error(
+                    codes::UNCLASSIFIED_NONCE,
+                    format!("cannot classify nonce-base value `{name}`"),
+                    v.span,
+                );
                 return;
             };
             match self.nonces[nonce_id].clone() {
@@ -2333,7 +2411,7 @@ impl<'a> Ctx<'a> {
                         match self.nonces[other_id] {
                             NonceState::Unused => {
                                 let other_name = self.nonce_binding_name(other_id);
-                                self.error(
+                                self.error(codes::UNSAFE_REVEAL,
                                     format!(
                                         "nonce `{name}` is blinded alongside unused nonce `{other_name}` — revealing it would de-blind a commitment containing unrevealed nonce material"
                                     ),
@@ -2343,7 +2421,7 @@ impl<'a> Ctx<'a> {
                             }
                             NonceState::LinearlyConsumed { .. } => {
                                 let other_name = self.nonce_binding_name(other_id);
-                                self.error(
+                                self.error(codes::UNSAFE_REVEAL,
                                     format!(
                                         "nonce `{name}` is blinded alongside linearly consumed nonce `{other_name}` — revealing it would de-blind a commitment containing linearly consumed nonce material"
                                     ),
@@ -2366,7 +2444,7 @@ impl<'a> Ctx<'a> {
                     self.mark_revealed(binding_id);
                 }
                 NonceState::LinearlyConsumed { .. } => {
-                    self.error(
+                    self.error(codes::UNSAFE_REVEAL,
                         format!(
                             "nonce `{name}` is already linearly consumed and can never be revealed (key-recovery!)"
                         ),
@@ -2383,13 +2461,14 @@ impl<'a> Ctx<'a> {
         // Branch 5: Secret
         else if flow.base == BaseLabel::Secret {
             if flow.has_unblinded_secret_hash {
-                self.warning(
+                self.warning(codes::UNBLINDED_HASH,
                     "sending a deterministic hash of a secret without nonce blinding — dictionary/brute-force risk (A-2)",
                     v.span,
                 );
             }
             if !is_reveal {
                 self.error(
+                    codes::SECRET_SENT,
                     format!("secret `{name}` cannot be sent without `reveal`"),
                     v.span,
                 );
@@ -2405,7 +2484,7 @@ impl<'a> Ctx<'a> {
                 match self.nonces[*nonce_id].clone() {
                     NonceState::Unused => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.error(codes::UNSAFE_REVEAL,
                             format!(
                                 "secret `{name}` contains nonce `{nonce_name}` which has not been used — revealing it is unsafe"
                             ),
@@ -2415,7 +2494,7 @@ impl<'a> Ctx<'a> {
                     }
                     NonceState::LinearlyConsumed { .. } => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.error(codes::UNSAFE_REVEAL,
                             format!(
                                 "secret `{name}` contains nonce `{nonce_name}` (LinearlyConsumed) — revealing it compounds key-recovery"
                             ),
@@ -2440,7 +2519,7 @@ impl<'a> Ctx<'a> {
                             match self.nonces[other_id] {
                                 NonceState::Unused => {
                                     let other_name = self.nonce_binding_name(other_id);
-                                    self.error(
+                                    self.error(codes::UNSAFE_REVEAL,
                                         format!(
                                             "secret `{name}` reveals nonce `{nonce_name}` whose commitment contains unused nonce `{other_name}` — revealing it would de-blind the commitment"
                                         ),
@@ -2450,7 +2529,7 @@ impl<'a> Ctx<'a> {
                                 }
                                 NonceState::LinearlyConsumed { .. } => {
                                     let other_name = self.nonce_binding_name(other_id);
-                                    self.error(
+                                    self.error(codes::UNSAFE_REVEAL,
                                         format!(
                                             "secret `{name}` reveals nonce `{nonce_name}` whose commitment contains linearly consumed nonce `{other_name}` — revealing it would de-blind the commitment"
                                         ),
@@ -2484,7 +2563,11 @@ impl<'a> Ctx<'a> {
         } else {
             // Unclassified — enforce the same nonce-dep check as Branch 5 before revealing
             if !is_reveal {
-                self.error(format!("cannot send `{name}` without `reveal`"), v.span);
+                self.error(
+                    codes::SECRET_SENT,
+                    format!("cannot send `{name}` without `reveal`"),
+                    v.span,
+                );
                 return;
             }
             let all = flow.all_nonce_deps();
@@ -2492,7 +2575,7 @@ impl<'a> Ctx<'a> {
                 match self.nonces[*nonce_id] {
                     NonceState::Unused | NonceState::LinearlyConsumed { .. } => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.error(codes::UNSAFE_REVEAL,
                             format!(
                                 "secret `{name}` contains nonce `{nonce_name}` — revealing it is unsafe"
                             ),
@@ -2552,13 +2635,14 @@ impl<'a> Ctx<'a> {
     fn check_local_assert(&mut self, role_idx: usize, assert_stmt: &ast::AssertStmt) {
         if self.contains_random(&assert_stmt.expr) {
             self.error(
+                codes::RANDOM_PLACEMENT,
                 "`random(...)` is not allowed inside assertions",
                 assert_stmt.expr.span,
             );
             return;
         }
         if self.contains_qualified(&assert_stmt.expr) {
-            self.error(
+            self.error(codes::NOT_ALLOWED_HERE,
                 "qualified `Role.var` references are not allowed in a local `verify` block or a role block",
                 assert_stmt.expr.span,
             );
@@ -2575,6 +2659,7 @@ impl<'a> Ctx<'a> {
         }
         if flow.ty != Ty::Bool {
             self.error(
+                codes::TYPE_MISMATCH,
                 format!(
                     "`assert` requires a Bool expression, found `{}`",
                     flow.ty.name()
@@ -2588,6 +2673,7 @@ impl<'a> Ctx<'a> {
     fn check_global_assert(&mut self, assert_stmt: &ast::AssertStmt) {
         if self.contains_random(&assert_stmt.expr) {
             self.error(
+                codes::RANDOM_PLACEMENT,
                 "`random(...)` is not allowed inside assertions",
                 assert_stmt.expr.span,
             );
@@ -2599,6 +2685,7 @@ impl<'a> Ctx<'a> {
         }
         if flow.ty != Ty::Bool {
             self.error(
+                codes::TYPE_MISMATCH,
                 format!(
                     "`assert` requires a Bool expression, found `{}`",
                     flow.ty.name()
@@ -2613,7 +2700,7 @@ impl<'a> Ctx<'a> {
         match &expr.kind {
             ExprKind::Int(_) => Flow::public(Ty::Scalar),
             ExprKind::String(_) => {
-                self.error(STRING_ONLY_AS_TAG, expr.span);
+                self.error(codes::NOT_ALLOWED_HERE, STRING_ONLY_AS_TAG, expr.span);
                 Flow::poison()
             }
             ExprKind::Bool(_) => Flow::public(Ty::Bool),
@@ -2627,6 +2714,7 @@ impl<'a> Ctx<'a> {
                     return flow;
                 }
                 self.error(
+                    codes::UNKNOWN_NAME,
                     format!("unknown identifier `{name}` in global verify"),
                     expr.span,
                 );
@@ -2637,6 +2725,7 @@ impl<'a> Ctx<'a> {
                     Some(&id) => id,
                     None => {
                         self.error(
+                            codes::UNKNOWN_NAME,
                             format!("unknown role `{}` in qualified reference", role.name),
                             role.span,
                         );
@@ -2647,6 +2736,7 @@ impl<'a> Ctx<'a> {
                     self.ensure_flow(binding_id)
                 } else {
                     self.error(
+                        codes::UNKNOWN_NAME,
                         format!(
                             "unknown identifier `{var_name}` in role `{role_name}`",
                             var_name = var.name,
@@ -2666,6 +2756,7 @@ impl<'a> Ctx<'a> {
                     UnaryOp::Neg => {
                         if inner.ty != Ty::Scalar && inner.ty != Ty::Point {
                             self.error(
+                                codes::TYPE_MISMATCH,
                                 format!(
                                     "unary `-` requires a `Scalar` or `Point` operand, found `{}`",
                                     inner.ty.name()
@@ -2714,13 +2805,14 @@ impl<'a> Ctx<'a> {
             "hash" | "hash_scalar" => self.flow_hash_global(callee, args, expr),
             "random" => {
                 self.error(
+                    codes::RANDOM_PLACEMENT,
                     "bare `random(...)` is not allowed in a verify block",
                     expr.span,
                 );
                 Flow::poison()
             }
             other => {
-                self.error(
+                self.error(codes::UNKNOWN_NAME,
                     format!(
                         "unknown builtin `{other}` (expected `random`, `hash`, `hash_scalar`, or `inv`)"
                     ),
@@ -2734,6 +2826,7 @@ impl<'a> Ctx<'a> {
     fn flow_inv_global(&mut self, args: &[Expr], expr: &Expr) -> Flow {
         if args.len() != 1 {
             self.error(
+                codes::ARITY,
                 format!("`inv` expects exactly 1 argument, got {}", args.len()),
                 expr.span,
             );
@@ -2754,6 +2847,7 @@ impl<'a> Ctx<'a> {
         let is_zero_literal = matches!(rest, ExprKind::Int(0));
         if is_zero_literal {
             self.error(
+                codes::INV_ZERO,
                 "inv(0) is not allowed (division by zero in the group)",
                 args[0].span,
             );
@@ -2765,6 +2859,7 @@ impl<'a> Ctx<'a> {
         }
         if arg_flow.ty != Ty::Scalar {
             self.error(
+                codes::TYPE_MISMATCH,
                 format!(
                     "`inv` expects a Scalar argument, found `{}`",
                     arg_flow.ty.name()
@@ -2805,6 +2900,7 @@ impl<'a> Ctx<'a> {
 
         if args.len() < 2 {
             self.error(
+                codes::HASH_ARGS,
                 format!(
                     "`{}` expects a tag and at least one payload argument",
                     callee.name
@@ -2817,6 +2913,7 @@ impl<'a> Ctx<'a> {
             ExprKind::String(s) => s.clone(),
             _ => {
                 self.error(
+                    codes::HASH_ARGS,
                     format!("`{}` tag must be a string literal (non-empty)", callee.name),
                     args[0].span,
                 );
@@ -2825,6 +2922,7 @@ impl<'a> Ctx<'a> {
         };
         if tag.is_empty() {
             self.error(
+                codes::HASH_ARGS,
                 format!("`{}` tag must be non-empty", callee.name),
                 args[0].span,
             );
@@ -2839,6 +2937,7 @@ impl<'a> Ctx<'a> {
             }
             if f.ty != Ty::Scalar && f.ty != Ty::Point && f.ty != Ty::Bytes {
                 self.error(
+                    codes::HASH_ARGS,
                     format!(
                         "`{}` payload arguments must be `Scalar`, `Point`, or `Bytes`, found `{}`",
                         callee.name,
@@ -2889,7 +2988,11 @@ impl<'a> Ctx<'a> {
                 Some(r) => match self.roles_by_name.get(r.name.as_str()) {
                     Some(&id) => Some(id),
                     None => {
-                        self.error(format!("unknown role `{}` in verify", r.name), r.span);
+                        self.error(
+                            codes::UNKNOWN_NAME,
+                            format!("unknown role `{}` in verify", r.name),
+                            r.span,
+                        );
                         None
                     }
                 },
@@ -2932,6 +3035,7 @@ impl<'a> Ctx<'a> {
                     if root.synthetic == SyntheticTag::Normal && root.kind == BindingKind::Public {
                         self.diags.push(
                             Diagnostic::warning(
+                                codes::SECRECY_OF_PUBLIC,
                                 format!(
                                     "secrecy goal for `{}.{}`, which is declared `public`",
                                     owner.name, var.name
@@ -2977,8 +3081,12 @@ impl<'a> Ctx<'a> {
             ExprKind::Qualified { role, var } => _ = self.goal_var(role, var),
             ExprKind::Ident(name) if !self.group_generator_by_name.contains_key(name) => {
                 self.diags.push(
-                    Diagnostic::error(format!("unknown name `{name}` in goal"), expr.span)
-                        .with_help("name a role's value as `Role.x`"),
+                    Diagnostic::error(
+                        codes::UNKNOWN_NAME,
+                        format!("unknown name `{name}` in goal"),
+                        expr.span,
+                    )
+                    .with_help("name a role's value as `Role.x`"),
                 );
             }
             ExprKind::Unary { expr, .. } => self.goal_expr(expr),
@@ -2991,7 +3099,7 @@ impl<'a> Ctx<'a> {
                     callee.name.as_str(),
                     "random" | "hash" | "hash_scalar" | "inv"
                 ) {
-                    self.error(
+                    self.error(codes::UNKNOWN_NAME,
                         format!(
                             "unknown builtin `{}` (expected `random`, `hash`, `hash_scalar`, or `inv`)",
                             callee.name
@@ -3008,7 +3116,11 @@ impl<'a> Ctx<'a> {
     fn goal_role(&mut self, role: &Ident) -> Option<usize> {
         let found = self.roles_by_name.get(&role.name).copied();
         if found.is_none() {
-            self.error(format!("unknown role `{}` in goal", role.name), role.span);
+            self.error(
+                codes::UNKNOWN_NAME,
+                format!("unknown role `{}` in goal", role.name),
+                role.span,
+            );
         }
         found
     }
@@ -3018,6 +3130,7 @@ impl<'a> Ctx<'a> {
         let found = self.roles[role_idx].scope.get(&var.name).copied();
         if found.is_none() {
             self.error(
+                codes::UNKNOWN_NAME,
                 format!(
                     "role `{}` never holds a value named `{}`",
                     role.name, var.name
@@ -3038,7 +3151,8 @@ impl<'a> Ctx<'a> {
                 .iter()
                 .any(|id| !self.revealed_secrets.contains(id));
             if any_unrevealed {
-                self.diags.push(Diagnostic::warning(msg, span));
+                self.diags
+                    .push(Diagnostic::warning(codes::WEAK_COMMITMENT, msg, span));
             }
         }
         self.diags.sort_by(|a, b| {
@@ -3064,6 +3178,7 @@ impl<'a> Ctx<'a> {
             }
             deduped.push(d);
         }
+        drop_repeated_unknown_names(&mut deduped);
         deduped
     }
 }
@@ -3281,6 +3396,27 @@ mod tests {
     #[test]
     fn bad_unknown_var_errors() {
         expect_errors("bad_unknown_var.mb", "unknown identifier `nope`");
+    }
+
+    #[test]
+    fn an_unknown_name_is_reported_once() {
+        let src = "protocol P {
+            group G = Ristretto255 encoding ristretto255 hash sha256;
+            role A {} role B {}
+            step s {
+                A { let y = nope * G; let z = y + nope; let v = inv(nope); }
+                A -> C: y; A -> C: z;
+            }
+        }";
+        let diags = analyze(&parse_str(src).unwrap());
+        let got: Vec<_> = diags.iter().map(|d| (d.code, d.message.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                (crate::codes::UNKNOWN_NAME, "unknown identifier `nope`"),
+                (crate::codes::UNKNOWN_NAME, "unknown role `C` in send"),
+            ]
+        );
     }
 
     #[test]
