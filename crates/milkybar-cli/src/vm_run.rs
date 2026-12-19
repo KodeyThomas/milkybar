@@ -81,7 +81,7 @@ pub fn vm_run_main(args: &[String]) {
     let exit = |diags: &[milkybar_core::span::Diagnostic]| -> ! {
         diags
             .iter()
-            .for_each(|d| eprint!("{}", d.render(path, &source)));
+            .for_each(|d| eprint!("{}", crate::diag::render(d, path, &source)));
         process::exit(1);
     };
     let proto = milkybar_core::parser::parse_str(&source).unwrap_or_else(|d| exit(&d));
@@ -89,7 +89,7 @@ pub fn vm_run_main(args: &[String]) {
         let diags = milkybar_core::analyzer::analyze(&proto);
         diags
             .iter()
-            .for_each(|d| eprint!("{}", d.render(path, &source)));
+            .for_each(|d| eprint!("{}", crate::diag::render(d, path, &source)));
         let errors = diags
             .iter()
             .filter(|d| d.severity == Severity::Error)

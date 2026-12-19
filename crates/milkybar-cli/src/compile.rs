@@ -89,14 +89,14 @@ pub fn compile_main(args: &[String]) {
     let proto = milkybar_core::parser::parse_str(&source).unwrap_or_else(|diags| {
         diags
             .iter()
-            .for_each(|d| eprint!("{}", d.render(path, &source)));
+            .for_each(|d| eprint!("{}", crate::diag::render(d, path, &source)));
         process::exit(1);
     });
     // As `milkybar run`: a protocol with static errors is never compiled.
     let diags = milkybar_core::analyzer::analyze(&proto);
     diags
         .iter()
-        .for_each(|d| eprint!("{}", d.render(path, &source)));
+        .for_each(|d| eprint!("{}", crate::diag::render(d, path, &source)));
     let errors = diags
         .iter()
         .filter(|d| d.severity == Severity::Error)
@@ -106,7 +106,7 @@ pub fn compile_main(args: &[String]) {
         process::exit(1);
     }
     let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| {
-        eprint!("{}", d.render(path, &source));
+        eprint!("{}", crate::diag::render(&d, path, &source));
         process::exit(1);
     });
     let program = g.program();
