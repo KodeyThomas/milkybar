@@ -35,6 +35,22 @@ fn runnable_examples_generate_checked_source() {
     assert_eq!(rejected, expected);
 }
 
+/// The source map is ordered without overlaps and covers every `assert` with its own span.
+#[test]
+fn source_map_covers_every_assert() {
+    for (name, _, proto) in &common::runnable() {
+        let g = milkybar_proto::generate(proto).unwrap();
+        assert!(!g.source_map.is_empty(), "{name}");
+        for w in g.source_map.windows(2) {
+            assert!(w[0].first <= w[0].last && w[0].last < w[1].first, "{name}");
+        }
+        let prelude = g.program().lines().count() - g.source.lines().count();
+        for a in &g.asserts {
+            assert_eq!(g.span_at(prelude + a.line), Some(a.span), "{name}");
+        }
+    }
+}
+
 #[test]
 fn schnorr_layout() {
     use milkybar_proto::{Channel, EntryKind, Ty};

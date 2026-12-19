@@ -158,6 +158,7 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
         "\"artifact\": \"Verifier.mbvm\"",
         "{ \"name\": \"state\", \"type\": \"[u8; 384]\", \"first_word\": 0, \"words\": 12 }",
         "{ \"tag\": 4, \"kind\": \"assert\", \"line\": 37, \"message\": null }",
+        "\"source_map\": [",
         "\"schedule\": [\"Prover_setup\", \"Verifier_setup\", \"Prover_step_commit_0\"",
     ] {
         assert!(manifest.contains(needle), "missing {needle} in\n{manifest}");

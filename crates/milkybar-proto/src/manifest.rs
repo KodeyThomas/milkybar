@@ -260,6 +260,17 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
             fields.extend(lowered(&v.symbol));
             J::Obj(fields)
         });
+    // Lines of the compiled program (`Generated::program`), as the lowered pc map records them.
+    let prelude = g.backend.prelude().lines().count();
+    let source_map = g.source_map.iter().map(|r| {
+        J::Obj(vec![
+            ("first", (prelude + r.first).into()),
+            ("last", (prelude + r.last).into()),
+            ("start", r.span.start.into()),
+            ("end", r.span.end.into()),
+            ("line", line(r.span).into()),
+        ])
+    });
     let json = J::Obj(vec![
         ("format", FORMAT.into()),
         ("protocol", g.protocol.as_str().into()),
@@ -310,6 +321,7 @@ pub fn to_json(g: &Generated, a: &Artifacts, profile: &Profile, source: &str) ->
         ("draws", J::Arr(draws.collect())),
         ("schedule", J::Arr(schedule.collect())),
         ("global_verify", global.into()),
+        ("source_map", J::Arr(source_map.collect())),
     ]);
     let mut out = String::new();
     json.write(&mut out, 0).expect("writing to a String");
