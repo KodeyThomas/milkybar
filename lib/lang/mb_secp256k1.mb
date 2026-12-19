@@ -1,0 +1,132 @@
+// secp256k1 group adapter for mb_protocol.mb, the `milkybar-v2` profile
+// `Secp256k1 encoding sec1_compressed hash sha256`. Include after secp256k1.mb and sha256.mb.
+// Points are `Point`; decoding returns `PRes`.
+
+// The group order q.
+const MBG_Q: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
+// Bytes of a point's wire encoding, and of RNG output reduced to a scalar.
+const MBG_POINT_LEN: u64 = 33u64;
+const MBG_WIDE_LEN: u64 = 48u64;
+
+// 2^256 mod N.
+const MBG_R256: u256 = 0x14551231950B75FC4402DA1732FC9BEBFu256;
+
+// "milkybar-v2" || id(group) || id(encoding) || id(hash).
+fn mbg_domain() -> bytes {
+    return b"milkybar-v2" + mb_id(b"Secp256k1") + mb_id(b"sec1_compressed") + mb_id(b"sha256");
+}
+
+// Scalars are 32 bytes big-endian.
+fn mbg_scalar_encode(k: u256) -> [u8; 32] {
+    return to_be32(k);
+}
+
+fn mbg_scalar_from32(b: [u8; 32]) -> u256 {
+    return from_be32(b);
+}
+
+// The first 48 bytes, big-endian, mod N: hi * 2^256 + lo with hi the first 16 bytes.
+fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
+    let mut hi: u256 = 0u256;
+    for i in 0..16u64 {
+        hi = (hi << 8u64) | (b[i] as u256);
+    }
+    let mut lo: u256 = 0u256;
+    for i in 16u64..48u64 {
+        lo = (lo << 8u64) | (b[i] as u256);
+    }
+    return addmod(lo % N, mulmod(hi, MBG_R256, N), N);
+}
+
+// `02|03 || x`; the identity has no encoding, so encoding it traps (a sender REVERT).
+fn mbg_encode(p: Point) -> [u8; 33] {
+    assert(!p.inf);
+    let e = encode(p, true);
+    let mut out: [u8; 33] = [0u8; 33];
+    for i in 0..33u64 {
+        out[i] = e.b[i];
+    }
+    return out;
+}
+
+// Exactly 33 bytes `02|03 || x` with x < p on the curve; the identity and the uncompressed form
+// are rejected.
+fn mbg_decode(b: bytes) -> PRes {
+    if len(b) != 33u64 {
+        return pres_bad();
+    }
+    return decode(b);
+}
+
+fn mbg_point_bytes(p: Point) -> bytes {
+    let e = mbg_encode(p);
+    let mut b = mb_bytes32(to_be32(0u256)) + b"\x00";
+    for i in 0..33u64 {
+        b[i] = e[i];
+    }
+    return b;
+}
+
+fn mbg_item_point(p: Point) -> bytes {
+    return mb_item(2u8, mbg_point_bytes(p));
+}
+
+fn mbg_add(a: Point, b: Point) -> Point {
+    return padd(a, b);
+}
+
+fn mbg_neg(a: Point) -> Point {
+    return pneg(a);
+}
+
+fn mbg_mul(k: u256, p: Point) -> Point {
+    return pmul(k, p);
+}
+
+fn mbg_eq(a: Point, b: Point) -> bool {
+    return point_eq(a, b);
+}
+
+// Generator `index` (declaration order) of `group <name> = Secp256k1 ...`: G first, then try and
+// increment, the first c for which 02 || SHA-256("milkybar/generator/v2" || id(curve) ||
+// index LE64 || id(name) || c LE32) decodes.
+fn mbg_generator(index: u64, curve: bytes, name: bytes) -> Point {
+    if index == 0u64 {
+        return G;
+    }
+    let prefix = b"milkybar/generator/v2" + mb_id(curve) + mb_le(index, 8u64) + mb_id(name);
+    for c in 0..256u64 {
+        let d = decode(b"\x02" + mb_bytes32(sha256_msg(prefix + mb_le(c, 4u64))));
+        if d.ok {
+            return d.p;
+        }
+    }
+    assert(false);
+    return INF;
+}
+
+// ---- self-tests ----
+
+test "secp256k1 wide reduction" {
+    let mut w: [u8; 64] = [0u8; 64];
+    w[15] = 1u8;
+    assert(mbg_scalar_from_wide(w) == MBG_R256);
+    for i in 0..48u64 {
+        w[i] = 0xFFu8;
+    }
+    // (2^384 - 1) mod N; bytes past the first 48 are ignored.
+    w[63] = 7u8;
+    assert(mbg_scalar_from_wide(w) == 0x4551231950B75FC4402DA1732FC9BEC04551231950B75FC4402DA1732FC9BEBEu256);
+}
+
+test "secp256k1 encodings" {
+    assert(MBG_Q == N);
+    assert(mb_item_scalar(1u256)[0u64..5u64] == b"\x01\x20\x00\x00\x00");
+    assert(mb_item_scalar(1u256)[36u64] == 1u8);
+    let g = mbg_item_point(G);
+    assert(len(g) == 5u64 + MBG_POINT_LEN);
+    assert(g[5u64] == 2u8);
+    assert(!mbg_decode(b"\x00").ok);
+    assert(mbg_eq(mbg_decode(g[5u64..38u64]).p, G));
+    assert(mbg_eq(mbg_generator(0u64, b"Secp256k1", b"G"), G));
+}

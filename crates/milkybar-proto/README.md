@@ -14,7 +14,7 @@ milkybar compile examples/schnorr.mb --emit-source-only --out DIR   # source onl
 `generate(&Protocol) -> Generated` returns the generated code, the per-role
 layouts, the messages, the draws and a call schedule. `Generated::program()` is
 the self-contained program: the `lib/lang` bundle `ed25519.mb sha256.mb
-sha512.mb ristretto255.mb mb_protocol.mb` with its `test` blocks removed,
+sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb` with its `test` blocks removed,
 followed by the generated code. `milkybar compile` refuses a protocol with static errors
 (it runs the analyzer and prints its diagnostics, as `milkybar run` does, but
 has no `--unchecked`), refuses to write a program that does not type-check,
@@ -33,7 +33,7 @@ Arithmetic is `addmod`/`submod`/`mulmod` mod `L`, `eadd`/`eneg`/`emul`, point
 equality `rist_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
 with `mb_item_*` payloads, and `inv` through `mbp_inv`. The first declared
 generator is `B`; each further one is an `EPoint` constant the generator
-computes once with the reference interpreter from `mb_generator`, the runtime's
+computes once with the reference interpreter from `mbg_generator`, the runtime's
 construction. Points stay in extended coordinates in state so loading a state
 never re-decodes; `mbp_point_wire` turns a 128-byte state point into its wire
 encoding.
