@@ -228,7 +228,7 @@ fn fe_mul(a: u256, b: u256) -> u256 {
     if target_isa() == 2u16 {
         return prim_fmul(P, a, b).v;
     }
-    return mulmod(a, b, P);
+    return mulmod_mont(a, b, P, P_N0, P_R2);
 }
 
 fn fe_inv(a: u256) -> u256 {
@@ -302,6 +302,12 @@ fn fm_pow223(x: u256) -> Pow223 {
 
 fn fres_bad() -> FRes {
     return FRes { ok: false, v: 0u256 };
+}
+
+// `v` with `ok` where `mask` is all-ones, else `fres_bad()`: a range check on a secret
+// operand, taken without branching (the value is computed either way and masked out).
+fn fres_mask(mask: u256, v: u256) -> FRes {
+    return FRes { ok: mask != 0u256, v: v & mask };
 }
 
 // A `prims.mb` result as an `FRes`.
@@ -381,10 +387,7 @@ fn fsqrt(a: u256) -> FRes {
 // ---- scalar field F_n -----------------------------------------------------------
 
 fn sadd(a: u256, b: u256) -> FRes {
-    if a >= N || b >= N {
-        return fres_bad();
-    }
-    return FRes { ok: true, v: addmod(a, b, N) };
+    return fres_mask(borrow_mask(a, N) & borrow_mask(b, N), addmod(a, b, N));
 }
 
 fn ssub(a: u256, b: u256) -> FRes {
@@ -404,10 +407,7 @@ fn smul_ref(a: u256, b: u256) -> FRes {
 
 // Scalar multiplication by Montgomery (CIOS, 4 x 64-bit limbs).
 fn smul_mont(a: u256, b: u256) -> FRes {
-    if a >= N || b >= N {
-        return fres_bad();
-    }
-    return FRes { ok: true, v: mulmod_mont(a, b, N, N_N0, N_R2) };
+    return fres_mask(borrow_mask(a, N) & borrow_mask(b, N), mulmod_mont(a, b, N, N_N0, N_R2));
 }
 
 // The multiplication the rest of the library uses: Montgomery. The vectors
@@ -429,11 +429,14 @@ fn sneg(a: u256) -> FRes {
     return FRes { ok: true, v: N - a };
 }
 
+// a^(n-2), with the range check masked and the exponentiation called directly: through
+// `powmod`, the generic-modulus arm would put the secret `a` in a branch.
 fn sinv(a: u256) -> FRes {
-    if a >= N || a == 0u256 {
-        return fres_bad();
+    let ok = borrow_mask(a, N) & ~ct_eq_mask(a, 0u256);
+    if target_isa() == 2u16 {
+        return fres_mask(ok, prim_fpow(N, a, N - 2u256).v);
     }
-    return FRes { ok: true, v: powmod(a, N - 2u256, N) };
+    return fres_mask(ok, mont_pow(a, N - 2u256, N, N_N0, N_R2));
 }
 
 fn scalar_canonical(k: u256) -> bool {

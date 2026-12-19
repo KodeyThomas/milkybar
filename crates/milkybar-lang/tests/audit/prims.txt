@@ -1,6 +1,2 @@
 audit: prims.mb
-warning[L0402] prims.mb:565:13 in `pc_sw_mul`: a secret argument reaches the `if` condition in `pc_sw_mul`
-  flow: prim_sw_smul(k), which the precompile contract lets be secret, -> pc_sw_mul(k) -> the `if` condition in `pc_sw_mul` (prims.mb:565:13)
-warning[L0402] prims.mb:711:13 in `pc_te_mul`: a secret argument reaches the `if` condition in `pc_te_mul`
-  flow: prim_te_smul(k), which the precompile contract lets be secret, -> pc_te_mul(k) -> the `if` condition in `pc_te_mul` (prims.mb:711:13)
-0 declassification(s), 2 secrecy warning(s)
+0 declassification(s), 0 secrecy warning(s)

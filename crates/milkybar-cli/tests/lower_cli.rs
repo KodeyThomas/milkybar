@@ -353,16 +353,25 @@ fn lang_run_interpreter_path_is_unchanged() {
 
 #[test]
 fn lang_check_secrecy_reports_warnings_and_succeeds() {
-    let output = run(&["lang", "check", "lib/lang/prims.mb", "--secrecy"]);
+    let path = temp_path("secrecy.mb");
+    let source = "fn f(k: secret u256) -> u256 {\n    if k == 0u256 {\n        return 1u256;\n    }\n    return k;\n}\n";
+    std::fs::write(&path, source).expect("write source");
+    let file = path.to_str().expect("utf8 path");
+    let output = run(&["lang", "check", file, "--secrecy"]);
     let out = text(&output);
     assert!(output.status.success(), "{out}");
     assert!(
-        out.contains("warning[L0402]: a secret argument reaches the `if` condition in `pc_sw_mul`"),
+        out.contains("warning[L0401]: the `if` condition depends on a secret"),
         "{out}"
     );
-    assert!(out.contains("secrecy: 2 warning(s) (report-only)"), "{out}");
-    let run_flag = run(&["lang", "run", "lib/lang/prims.mb", "--secrecy"]);
+    assert!(out.contains("secrecy: 1 warning(s) (report-only)"), "{out}");
+    let prims = run(&["lang", "check", "lib/lang/prims.mb", "--secrecy"]);
+    let out = text(&prims);
+    assert!(prims.status.success(), "{out}");
+    assert!(out.contains("secrecy: 0 warning(s) (report-only)"), "{out}");
+    let run_flag = run(&["lang", "run", file, "--secrecy"]);
     assert!(!run_flag.status.success());
+    let _ = std::fs::remove_file(path);
 }
 #[test]
 fn malformed_non_ascii_hex_is_a_clean_usage_error() {
