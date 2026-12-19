@@ -1,8 +1,9 @@
 # WS15 design: general equational engine, interleaving and time-based corruption
 
 Status: **design only** (plan workstream WS15, with 15.a, 15.b and 15.c, and the
-theory half of WS20 20.a–20.g). No code changes in this PR. The owner signs this
-off before any milestone starts.
+theory half of WS20 20.a–20.g). No code changes in this PR. **The owner approved
+this design, and all 11 recommendations in §10, on 2026-12-19**; the milestones
+below can start.
 
 **Where this lives.** `crates/milkybar-core/README.md` documents the protocol
 language for users; this is a design note about one module, so it sits next to
@@ -781,8 +782,9 @@ while WS18 builds the VM engine, and the two meet at the same gate.
 
 ## 10. Owner decisions
 
-Each has a recommendation; agents assume the recommendation unless told
-otherwise.
+The owner approved all 11 recommendations below on 2026-12-19, decision 9
+included: a ROS finding is an `UNKNOWN` carrying a `RosLinear` note, never an
+ATTACK. Agents follow the recommendations unless told otherwise.
 
 1. **Where this design lives.** Recommended: this file,
    `crates/milkybar-core/src/attack/README.md`, linked from the crate README.
