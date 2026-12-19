@@ -3,6 +3,7 @@
 mod algebra;
 mod bind;
 mod budget;
+mod concurrency;
 mod coverage;
 mod declared;
 mod delivery;
@@ -23,6 +24,8 @@ mod syntax;
 
 #[cfg(test)]
 mod bind_tests;
+#[cfg(test)]
+mod concurrency_tests;
 #[cfg(test)]
 mod delivery_tests;
 #[cfg(test)]

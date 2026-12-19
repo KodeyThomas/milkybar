@@ -1097,6 +1097,16 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             d.settle(proto, &g.kind, r, &sessions_work);
         }
     }
+    if let Some(shape) = super::concurrency::shape(proto) {
+        for (r, g) in results.iter_mut().zip(&proto.goals) {
+            if let (GoalKind::Agreement { .. } | GoalKind::Soundness { .. }, Verdict::Holds(m)) =
+                (&g.kind, &r.verdict)
+            {
+                r.verdict =
+                    Verdict::Unknown(format!("{m}; but {} ({shape})", super::concurrency::REASON));
+            }
+        }
+    }
     if proto.goals.is_empty() {
         notes.push("no goals declared; add `goal ...;` lines to check something".into());
     }

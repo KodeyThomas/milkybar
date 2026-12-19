@@ -1,0 +1,63 @@
+// Two signers as in two_signers.mb, plus an aggregator that sums their responses
+// into one half-aggregated signature.
+protocol HalfAggregate {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role A {
+        secret xa = random(Scalar);
+        public XA = xa * G;
+    }
+
+    role B {
+        secret xb = random(Scalar);
+        public XB = xb * G;
+    }
+
+    role VA {
+        knows A.XA;
+    }
+
+    role VB {
+        knows B.XB;
+    }
+
+    role Agg {
+    }
+
+    step sign_a {
+        A {
+            nonce ka = random(Scalar);
+            let RA = ka * G;
+            let sa = ka + hash_scalar("sig-a", XA, RA) * xa;
+        }
+        A -> VA: RA, sa;
+    }
+
+    step sign_b {
+        B {
+            nonce kb = random(Scalar);
+            let RB = kb * G;
+            let sb = kb + hash_scalar("sig-b", XB, RB) * xb;
+        }
+        B -> VB: RB, sb;
+    }
+
+    step aggregate {
+        A -> Agg: RA, sa;
+        B -> Agg: RB, sb;
+        Agg {
+            let s = sa + sb;
+        }
+    }
+
+    verify VA {
+        assert sa * G == RA + hash_scalar("sig-a", XA, RA) * XA;
+    }
+
+    verify VB {
+        assert sb * G == RB + hash_scalar("sig-b", XB, RB) * XB;
+    }
+
+    goal soundness VA accepts => knows A.xa;
+    goal soundness VB accepts => knows B.xb;
+}
