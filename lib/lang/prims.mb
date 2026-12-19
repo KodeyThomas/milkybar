@@ -404,11 +404,7 @@ fn pc_same(f: PcField, x1: u256, y1: u256, z1: u256, x2: u256, y2: u256, z2: u25
 }
 
 // EC_ADD, Weierstrass: Renes-Costello-Batina 2016, algorithm 1, any `a`.
-fn prim_sw_add(c: PrimCurve, p: PrimSw, q: PrimSw) -> PrimSwRes {
-    if !pf_valid(c.p) {
-        return pc_sw_bad();
-    }
-    let f = pc_field(c.p);
+fn pc_sw_add(f: PcField, c: PrimCurve, p: PrimSw, q: PrimSw) -> PrimSw {
     let m = c.p;
     let b3 = pf_add(pf_add(c.b, c.b, m), c.b, m);
     let mut t0 = pc_mul(f, p.x, q.x);
@@ -428,15 +424,20 @@ fn prim_sw_add(c: PrimCurve, p: PrimSw, q: PrimSw) -> PrimSwRes {
     y3 = pf_add(y3, pc_mul(f, t1, t4), m);
     x3 = pf_sub(pc_mul(f, t3, x3), pc_mul(f, t5, t4), m);
     z3 = pf_add(pc_mul(f, t5, z3), pc_mul(f, t3, t1), m);
-    return pc_sw_res(pc_sw_ok(c, p) & pc_sw_ok(c, q), PrimSw { x: x3, y: y3, z: z3 });
+    return PrimSw { x: x3, y: y3, z: z3 };
 }
 
-// EC_DBL, Weierstrass: algorithm 3, any `a`.
-fn prim_sw_dbl(c: PrimCurve, p: PrimSw) -> PrimSwRes {
+// EC_ADD, Weierstrass.
+fn prim_sw_add(c: PrimCurve, p: PrimSw, q: PrimSw) -> PrimSwRes {
     if !pf_valid(c.p) {
         return pc_sw_bad();
     }
     let f = pc_field(c.p);
+    return pc_sw_res(pc_sw_ok(c, p) & pc_sw_ok(c, q), pc_sw_add(f, c, p, q));
+}
+
+// EC_DBL, Weierstrass: algorithm 3, any `a`.
+fn pc_sw_dbl(f: PcField, c: PrimCurve, p: PrimSw) -> PrimSw {
     let m = c.p;
     let b3 = pf_add(pf_add(c.b, c.b, m), c.b, m);
     let t0 = pc_mul(f, p.x, p.x);
@@ -458,7 +459,16 @@ fn prim_sw_dbl(c: PrimCurve, p: PrimSw) -> PrimSwRes {
     z3 = pc_mul(f, yz2, t1);
     z3 = pf_add(z3, z3, m);
     z3 = pf_add(z3, z3, m);
-    return pc_sw_res(pc_sw_ok(c, p), PrimSw { x: x3, y: y3, z: z3 });
+    return PrimSw { x: x3, y: y3, z: z3 };
+}
+
+// EC_DBL, Weierstrass.
+fn prim_sw_dbl(c: PrimCurve, p: PrimSw) -> PrimSwRes {
+    if !pf_valid(c.p) {
+        return pc_sw_bad();
+    }
+    let f = pc_field(c.p);
+    return pc_sw_res(pc_sw_ok(c, p), pc_sw_dbl(f, c, p));
 }
 
 // EC_NEG, Weierstrass: `(X : -Y : Z)`.
@@ -488,28 +498,87 @@ fn prim_sw_on_curve(c: PrimCurve, p: PrimSw) -> bool {
     return (pc_sw_ok(c, p) & pc_sw_valid(f, c) & pc_sw_on(f, c, p)) != 0u256;
 }
 
-// EC_TO_AFFINE, Weierstrass: `Z = 1`, and the identity stays `(0 : 1 : 0)`. A non-zero
-// `Z` must be a unit (always, for a prime `p`): its inverse times `Z` is then 1.
+// `Z = 1`, and the identity stays `(0 : 1 : 0)`.
+fn pc_sw_norm(f: PcField, p: PrimSw) -> PrimSw {
+    let zi = prim_finv(f.m, p.z).v;
+    let id = pf_eq(p.z, 0u256);
+    let x = pf_select(id, 0u256, pc_mul(f, p.x, zi));
+    let y = pf_select(id, 1u256, pc_mul(f, p.y, zi));
+    return PrimSw { x: x, y: y, z: ~id & 1u256 };
+}
+
+// All-ones if `z` is a unit (always, for a prime `p`, unless zero): its inverse times `z`
+// is then 1.
+fn pc_unit(f: PcField, z: u256) -> u256 {
+    return pf_eq(pc_mul(f, z, prim_finv(f.m, z).v), 1u256);
+}
+
+// EC_TO_AFFINE, Weierstrass.
 fn prim_sw_to_affine(c: PrimCurve, p: PrimSw) -> PrimSwRes {
     if !pf_valid(c.p) {
         return pc_sw_bad();
     }
     let f = pc_field(c.p);
-    let zi = prim_finv(c.p, p.z).v;
-    let id = pf_eq(p.z, 0u256);
-    let unit = pf_eq(pc_mul(f, p.z, zi), 1u256) | id;
-    let x = pf_select(id, 0u256, pc_mul(f, p.x, zi));
-    let y = pf_select(id, 1u256, pc_mul(f, p.y, zi));
+    let unit = pc_unit(f, p.z) | pf_eq(p.z, 0u256);
     let ok = pc_sw_ok(c, p) & pc_sw_valid(f, c) & pc_sw_on(f, c, p) & unit;
-    return pc_sw_res(ok, PrimSw { x: x, y: y, z: ~id & 1u256 });
+    return pc_sw_res(ok, pc_sw_norm(f, p));
+}
+
+// p + q for every pair on a valid curve: algorithm 1, and where it gives (0 : 0 : 0) (p - q of
+// order 2, on an even-order curve) the chord sum add-1998-cmo-2, with an identity operand
+// selected by mask; for p = -q the chord gives (0 : -u^3 Z1 Z2 : 0), the identity.
+fn pc_sw_sum(f: PcField, c: PrimCurve, p: PrimSw, q: PrimSw) -> PrimSw {
+    let m = c.p;
+    let r = pc_sw_add(f, c, p, q);
+    let y1z2 = pc_mul(f, p.y, q.z);
+    let x1z2 = pc_mul(f, p.x, q.z);
+    let zz = pc_mul(f, p.z, q.z);
+    let u = pf_sub(pc_mul(f, q.y, p.z), y1z2, m);
+    let v = pf_sub(pc_mul(f, q.x, p.z), x1z2, m);
+    let vv = pc_mul(f, v, v);
+    let vvv = pc_mul(f, v, vv);
+    let r2 = pc_mul(f, vv, x1z2);
+    let a = pf_sub(pf_sub(pc_mul(f, pc_mul(f, u, u), zz), vvv, m), pf_add(r2, r2, m), m);
+    let cy = pf_sub(pc_mul(f, u, pf_sub(r2, a, m)), pc_mul(f, vvv, y1z2), m);
+    let chord = PrimSw { x: pc_mul(f, v, a), y: cy, z: pc_mul(f, vvv, zz) };
+    let fb = pc_sw_pick(pf_eq(p.z, 0u256), q, pc_sw_pick(pf_eq(q.z, 0u256), p, chord));
+    return pc_sw_pick(pf_eq(r.x, 0u256) & pf_eq(r.y, 0u256) & pf_eq(r.z, 0u256), fb, r);
+}
+
+fn pc_sw_pick(mask: u256, a: PrimSw, b: PrimSw) -> PrimSw {
+    return PrimSw { x: pf_select(mask, a.x, b.x), y: pf_select(mask, a.y, b.y), z: pf_select(mask, a.z, b.z) };
+}
+
+fn pc_te_pick(mask: u256, a: PrimTe, b: PrimTe) -> PrimTe {
+    let x = pf_select(mask, a.x, b.x);
+    let y = pf_select(mask, a.y, b.y);
+    return PrimTe { x: x, y: y, z: pf_select(mask, a.z, b.z), t: pf_select(mask, a.t, b.t) };
+}
+
+// EC_SMUL, Weierstrass: `k P` for any 256-bit `k`, normalised as EC_TO_AFFINE. The reference
+// doubles and adds for every bit from the top, keeping the sum by mask.
+fn prim_sw_smul(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
+    if !pf_valid(c.p) {
+        return pc_sw_bad();
+    }
+    let f = pc_field(c.p);
+    let mut acc = PrimSw { x: 0u256, y: 1u256, z: 0u256 };
+    for i in 0..256u64 {
+        acc = pc_sw_dbl(f, c, acc);
+        acc = pc_sw_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_sw_sum(f, c, acc, p), acc);
+    }
+    let unit = pc_unit(f, acc.z) | pf_eq(acc.z, 0u256);
+    let ok = pc_sw_ok(c, p) & pc_sw_valid(f, c) & pc_sw_on(f, c, p) & unit;
+    return pc_sw_res(ok, pc_sw_norm(f, acc));
+}
+
+// EC_SMUL_VT, Weierstrass: the same result; only the precompile's running time differs.
+fn prim_sw_smul_vt(c: PrimCurve, k: u256, p: PrimSw) -> PrimSwRes {
+    return prim_sw_smul(c, k, p);
 }
 
 // EC_ADD, Edwards: add-2008-hwcd, any `a`.
-fn prim_te_add(c: PrimCurve, p: PrimTe, q: PrimTe) -> PrimTeRes {
-    if !pf_valid(c.p) {
-        return pc_te_bad();
-    }
-    let f = pc_field(c.p);
+fn pc_te_add(f: PcField, c: PrimCurve, p: PrimTe, q: PrimTe) -> PrimTe {
     let m = c.p;
     let aa = pc_mul(f, p.x, q.x);
     let bb = pc_mul(f, p.y, q.y);
@@ -520,15 +589,20 @@ fn prim_te_add(c: PrimCurve, p: PrimTe, q: PrimTe) -> PrimTeRes {
     let g = pf_add(dd, cc, m);
     let h = pf_sub(bb, pc_mul(f, c.a, aa), m);
     let r = PrimTe { x: pc_mul(f, e, ff), y: pc_mul(f, g, h), z: pc_mul(f, ff, g), t: pc_mul(f, e, h) };
-    return pc_te_res(pc_te_ok(c, p) & pc_te_ok(c, q), r);
+    return r;
 }
 
-// EC_DBL, Edwards: dbl-2008-hwcd, any `a`.
-fn prim_te_dbl(c: PrimCurve, p: PrimTe) -> PrimTeRes {
+// EC_ADD, Edwards.
+fn prim_te_add(c: PrimCurve, p: PrimTe, q: PrimTe) -> PrimTeRes {
     if !pf_valid(c.p) {
         return pc_te_bad();
     }
     let f = pc_field(c.p);
+    return pc_te_res(pc_te_ok(c, p) & pc_te_ok(c, q), pc_te_add(f, c, p, q));
+}
+
+// EC_DBL, Edwards: dbl-2008-hwcd, any `a`.
+fn pc_te_dbl(f: PcField, c: PrimCurve, p: PrimTe) -> PrimTe {
     let m = c.p;
     let aa = pc_mul(f, p.x, p.x);
     let bb = pc_mul(f, p.y, p.y);
@@ -541,7 +615,16 @@ fn prim_te_dbl(c: PrimCurve, p: PrimTe) -> PrimTeRes {
     let ff = pf_sub(g, cc, m);
     let h = pf_sub(dd, bb, m);
     let r = PrimTe { x: pc_mul(f, e, ff), y: pc_mul(f, g, h), z: pc_mul(f, ff, g), t: pc_mul(f, e, h) };
-    return pc_te_res(pc_te_ok(c, p), r);
+    return r;
+}
+
+// EC_DBL, Edwards.
+fn prim_te_dbl(c: PrimCurve, p: PrimTe) -> PrimTeRes {
+    if !pf_valid(c.p) {
+        return pc_te_bad();
+    }
+    let f = pc_field(c.p);
+    return pc_te_res(pc_te_ok(c, p), pc_te_dbl(f, c, p));
 }
 
 // EC_NEG, Edwards: `(-X : Y : Z : -T)`.
@@ -572,17 +655,42 @@ fn prim_te_on_curve(c: PrimCurve, p: PrimTe) -> bool {
     return (pc_te_ok(c, p) & pc_te_valid(c) & pc_te_on(f, c, p)) != 0u256;
 }
 
-// EC_TO_AFFINE, Edwards: `Z = 1` and `T = XY`.
+// `Z = 1` and `T = XY`.
+fn pc_te_norm(f: PcField, p: PrimTe) -> PrimTe {
+    let zi = prim_finv(f.m, p.z).v;
+    let x = pc_mul(f, p.x, zi);
+    let y = pc_mul(f, p.y, zi);
+    return PrimTe { x: x, y: y, z: 1u256, t: pc_mul(f, x, y) };
+}
+
+// EC_TO_AFFINE, Edwards.
 fn prim_te_to_affine(c: PrimCurve, p: PrimTe) -> PrimTeRes {
     if !pf_valid(c.p) {
         return pc_te_bad();
     }
     let f = pc_field(c.p);
-    let zi = prim_finv(c.p, p.z).v;
-    let x = pc_mul(f, p.x, zi);
-    let y = pc_mul(f, p.y, zi);
-    let ok = pc_te_ok(c, p) & pc_te_valid(c) & pc_te_on(f, c, p) & pf_eq(pc_mul(f, p.z, zi), 1u256);
-    return pc_te_res(ok, PrimTe { x: x, y: y, z: 1u256, t: pc_mul(f, x, y) });
+    let ok = pc_te_ok(c, p) & pc_te_valid(c) & pc_te_on(f, c, p) & pc_unit(f, p.z);
+    return pc_te_res(ok, pc_te_norm(f, p));
+}
+
+// EC_SMUL, Edwards: as for Weierstrass, with the complete add-2008-hwcd.
+fn prim_te_smul(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
+    if !pf_valid(c.p) {
+        return pc_te_bad();
+    }
+    let f = pc_field(c.p);
+    let mut acc = PrimTe { x: 0u256, y: 1u256, z: 1u256, t: 0u256 };
+    for i in 0..256u64 {
+        acc = pc_te_dbl(f, c, acc);
+        acc = pc_te_pick(0u256 - ((k >> (255u64 - i)) & 1u256), pc_te_add(f, c, acc, p), acc);
+    }
+    let ok = pc_te_ok(c, p) & pc_te_valid(c) & pc_te_on(f, c, p) & pc_unit(f, acc.z);
+    return pc_te_res(ok, pc_te_norm(f, acc));
+}
+
+// EC_SMUL_VT, Edwards.
+fn prim_te_smul_vt(c: PrimCurve, k: u256, p: PrimTe) -> PrimTeRes {
+    return prim_te_smul(c, k, p);
 }
 
 // ---- self-tests --------------------------------------------------------------------
@@ -754,4 +862,26 @@ test "curve descriptors and coordinates" {
     assert(!prim_sw_add(big_b, PF_SECP_G, PF_SECP_G).ok);
     let big_t = prim_te_neg(PF_ED, PrimTe { x: 0u256, y: 1u256, z: 1u256, t: P25519 });
     assert(!big_t.ok && big_t.p.y == 0u256);
+}
+
+// The EC_SMUL references take 256 steps whatever the scalar: these two tests need raised
+// --fuel (about 70M and 32M).
+test "secp256k1: 3G, n G and an off-curve point by EC_SMUL" {
+    let c = PF_SECP;
+    let n = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
+    let g3 = prim_sw_smul(c, 3u256, PF_SECP_G);
+    assert(pc_sw_is(g3, 0xF9308A019258C31049344F85F89D5229B531C845836F99B08601F113BCE036F9u256, 0x388F7B0F632DE8140FE337E62A37F3566500A99934C2231B6CB9FD7584B8E672u256, 1u256));
+    assert(pc_sw_is(prim_sw_smul_vt(c, n, PF_SECP_G), 0u256, 1u256, 0u256));
+    let off = prim_sw_smul(c, 3u256, PrimSw { x: 1u256, y: 1u256, z: 1u256 });
+    assert(!off.ok && off.p.x == 0u256 && off.p.y == 0u256 && off.p.z == 0u256);
+}
+
+test "edwards25519: 3B and the order-2 point by EC_SMUL" {
+    let c = PF_ED;
+    let b3 = prim_te_smul(c, 3u256, PF_ED_B);
+    assert(pc_te_is(b3, 0x67AE9C4A22928F491FF4AE743EDAC83A6343981981624886AC62485FD3F8E25Cu256, 0x1267B1D177EE69ABA126A18E60269EF79F16EC176724030402C3684878F5B4D4u256));
+    // (0, -1) has order 2: an odd multiple is itself, an even one the identity.
+    let t = PrimTe { x: 0u256, y: P25519 - 1u256, z: 1u256, t: 0u256 };
+    assert(pc_te_is(prim_te_smul_vt(c, 5u256, t), 0u256, P25519 - 1u256));
+    assert(pc_te_is(prim_te_smul(c, ~0u256 - 1u256, t), 0u256, 1u256));
 }

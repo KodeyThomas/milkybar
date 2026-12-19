@@ -595,8 +595,13 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
 // run of about 256 doublings, with a in width-8 NAF over the odd multiples of G in `SECP_ODD_G`
 // (about 28 mixed additions) and b in width-5 NAF over q, 3q, ..., 15q (about 43), and one
 // inversion at the end. Branches on a and b, so only for public scalars (verification). Same
-// point as `padd(pmul(a, G), pmul(b, q))`.
+// point as `padd(pmul(a, G), pmul(b, q))`. On `vm-isa-2`, two `EC_SMUL_VT` and an `EC_ADD`.
 fn pmul_double_vartime(a: u256, b: u256, q: Point) -> Point {
+    if target_isa() == 2u16 {
+        let ra = prim_sw_smul_vt(SECP_DESC, a, PrimSw { x: GX, y: GY, z: 1u256 }).p;
+        let rb = prim_sw_smul_vt(SECP_DESC, b, pto_prim(q)).p;
+        return pto_affine(ppadd(PPoint { x: ra.x, y: ra.y, z: ra.z }, PPoint { x: rb.x, y: rb.y, z: rb.z }));
+    }
     if q.inf {
         return pmul_base(a);
     }
@@ -642,8 +647,12 @@ fn pmul_double_vartime(a: u256, b: u256, q: Point) -> Point {
 
 // k * p by width-5 wNAF (`pmul_double_vartime` with a = 0): about 256 doublings and 43
 // additions. Branches on k, so only for public scalars (verification). Same point as `pmul`.
+// `EC_SMUL_VT` on `vm-isa-2`.
 // The generator takes the cheaper `pmul_base`.
 fn pmul_vartime(k: u256, p: Point) -> Point {
+    if target_isa() == 2u16 {
+        return pfrom_prim(prim_sw_smul_vt(SECP_DESC, k, pto_prim(p)).p);
+    }
     if p.inf {
         return INF;
     }
@@ -653,17 +662,34 @@ fn pmul_vartime(k: u256, p: Point) -> Point {
     return pmul_double_vartime(0u256, k, p);
 }
 
+// A point in the precompiles' form, infinity as (0 : 1 : 0); and back from their normalised
+// output, where Z is 1 or (for infinity) 0.
+fn pto_prim(p: Point) -> PrimSw {
+    if p.inf {
+        return PrimSw { x: 0u256, y: 1u256, z: 0u256 };
+    }
+    return PrimSw { x: p.x, y: p.y, z: 1u256 };
+}
+
+fn pfrom_prim(r: PrimSw) -> Point {
+    return Point { x: r.x, y: r.y & (0u256 - r.z), inf: r.z == 0u256 };
+}
+
 // Affine form; infinity has Z = 0, whose "inverse" `fe_inv` returns as 0: x = y = 0, as in INF.
 fn pto_affine(r: PPoint) -> Point {
     let zi = fe_inv(r.z);
     return Point { x: fe_mul(r.x, zi), y: fe_mul(r.y, zi), inf: r.z == 0u256 };
 }
 
-// k * G for any 256-bit k in constant time: one mixed addition per nibble of k from
+// k * G for any 256-bit k in constant time: `EC_SMUL` on `vm-isa-2`; otherwise one mixed
+// addition per nibble of k from
 // `SECP_BASE`, no doublings. Row i is scanned in full under masks; a zero nibble adds a
 // placeholder whose sum is then discarded by a select, so no branch or memory address
 // depends on k.
 fn pmul_base(k: u256) -> Point {
+    if target_isa() == 2u16 {
+        return pfrom_prim(prim_sw_smul(SECP_DESC, k, PrimSw { x: GX, y: GY, z: 1u256 }).p);
+    }
     let tab = SECP_BASE;
     let mut r = pinf();
     for i in 0..64u64 {
@@ -683,11 +709,15 @@ fn pmul_base(k: u256) -> Point {
     return pto_affine(r);
 }
 
-// k * p for any 256-bit k in constant time: a fixed 4-bit window over all 64
-// nibbles of k (4 doublings and one addition each), with the multiple chosen
-// by a full masked scan, so no branch or memory address depends on k.
-// k = 0 (mod N) gives infinity. The generator `G` itself takes `pmul_base`.
+// k * p for any 256-bit k in constant time. On `vm-isa-2` it is `EC_SMUL`, for a point on the
+// curve (any other gives (0, 0), not infinity). Otherwise a fixed 4-bit window over all 64
+// nibbles of k (4 doublings and one addition each), with the multiple chosen by a full masked
+// scan, so no branch or memory address depends on k. k = 0 (mod N) gives infinity. The
+// generator `G` itself takes `pmul_base`.
 fn pmul(k: u256, p: Point) -> Point {
+    if target_isa() == 2u16 {
+        return pfrom_prim(prim_sw_smul(SECP_DESC, k, pto_prim(p)).p);
+    }
     if p.inf {
         return INF;
     }
