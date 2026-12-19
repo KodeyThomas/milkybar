@@ -296,6 +296,7 @@ struct Cx<'a> {
     stmt: Pos,
     reports: Vec<Report>,
     warnings: Vec<Diagnostic>,
+    declassified: Vec<Declassified>,
 }
 
 impl Cx<'_> {
@@ -453,7 +454,15 @@ impl Cx<'_> {
                 }
                 Tree::Leaf(t)
             }
-            Expr::Declassify { value, span, .. } => {
+            Expr::Declassify {
+                value,
+                reason,
+                span,
+            } => {
+                self.declassified.push(Declassified {
+                    span: *span,
+                    reason: reason.clone(),
+                });
                 let t = self.expr(value);
                 if t.flat() == 0 {
                     self.warnings.push(
@@ -662,6 +671,7 @@ impl<'a> Analysis<'a> {
                 stmt: pos(span),
                 reports: Vec::new(),
                 warnings: Vec::new(),
+                declassified: Vec::new(),
             };
             for &b in &public {
                 cx.sink(1 << b, Kind::Public, span);
@@ -675,8 +685,28 @@ impl<'a> Analysis<'a> {
     }
 }
 
+/// A `declassify(value, "reason")` site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declassified {
+    pub span: Span,
+    pub reason: String,
+}
+
+/// What `milkybar lang audit` lists: every secrecy warning and every `declassify`, each in
+/// source order.
+#[derive(Clone, Debug)]
+pub struct Audit {
+    pub warnings: Vec<Diagnostic>,
+    pub declassified: Vec<Declassified>,
+}
+
 /// Report every sink a secret reaches, as warnings (M2 is report-only), in source order.
 pub fn check(prog: &Program) -> Vec<Diagnostic> {
+    audit(prog).warnings
+}
+
+/// The secrecy warnings of [`check`], plus every `declassify` in the program.
+pub fn audit(prog: &Program) -> Audit {
     let index: HashMap<&str, usize> = prog
         .funcs
         .iter()
@@ -704,6 +734,7 @@ pub fn check(prog: &Program) -> Vec<Diagnostic> {
     }
     let mut reports: BTreeMap<Pos, Report> = BTreeMap::new();
     let mut warnings = Vec::new();
+    let mut declassified = Vec::new();
     for func in 0..prog.funcs.len() + prog.tests.len() {
         let cx = a.run(func);
         let mut found = cx.reports;
@@ -737,6 +768,7 @@ pub fn check(prog: &Program) -> Vec<Diagnostic> {
             }
         }
         warnings.extend(cx.warnings);
+        declassified.extend(cx.declassified);
     }
     let fn_name = |f: usize| match prog.funcs.get(f) {
         Some(f) => format!("`{}`", f.name),
@@ -767,5 +799,9 @@ pub fn check(prog: &Program) -> Vec<Diagnostic> {
         .collect();
     out.extend(warnings);
     out.sort_by_key(|d| (d.span.start, d.span.end));
-    out
+    declassified.sort_by_key(|d| (d.span.start, d.span.end));
+    Audit {
+        warnings: out,
+        declassified,
+    }
 }

@@ -1,0 +1,2 @@
+audit: keccak.mb
+0 declassification(s), 0 secrecy warning(s)

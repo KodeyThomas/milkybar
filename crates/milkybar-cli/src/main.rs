@@ -14,6 +14,7 @@ mod exec;
 mod fuzz;
 mod isa;
 mod json;
+mod lang_audit;
 mod lower;
 mod vm_run;
 
@@ -59,9 +60,12 @@ const HELP: &[(&str, &str)] = &[
     (
         "lang",
         "milkybar lang <check|run|ir> <file.mb> [--secrecy] [--fuel N] [--mem N] [--depth N]
+       milkybar lang audit <file.mb>... [--secret FN.PARAM]...
   Type-check an implementation-language file, run its `test` blocks or print its IR.
   --secrecy (check only) reports every sink a secret reaches, as warnings.
-  The limits apply to `run`.",
+  The limits apply to `run`.
+  `audit` compiles the files as one program and lists every `declassify` and every sink a
+  secret reaches, one per line; --secret marks a parameter `secret`. Exits 1 on an error.",
     ),
     (
         "compile",
@@ -91,7 +95,8 @@ fn help(cmd: &str) -> Option<String> {
 fn usage() -> String {
     let lines: Vec<&str> = HELP
         .iter()
-        .filter_map(|(_, text)| text.lines().next())
+        .flat_map(|(_, text)| text.lines().map(str::trim_start))
+        .filter(|line| line.starts_with("milkybar "))
         .collect();
     format!(
         "Usage: {}\n{}\nRun `milkybar <command> --help` for details.",
@@ -136,6 +141,9 @@ fn main() {
         return;
     }
 
+    if cmd == "lang" && args[2] == "audit" {
+        return lang_audit::audit_main(&args[3..]);
+    }
     if cmd == "lang" {
         lang_main(&args);
         return;
