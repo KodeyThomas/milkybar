@@ -10,7 +10,8 @@ mod field;
 
 use crate::gas::{
     G_EC_ADD_SW, G_EC_ADD_TE, G_EC_DBL_SW, G_EC_DBL_TE, G_EC_EQ, G_EC_NEG, G_EC_ON_CURVE,
-    G_EC_TO_AFFINE, G_EC_V_SW, G_EC_V_TE, G_F_ADD, G_F_EXP, G_F_MUL, G_F_SQRT, G_F_SQRT_STEP,
+    G_EC_SMUL_SW, G_EC_SMUL_TE, G_EC_SMUL_VT_SW, G_EC_SMUL_VT_TE, G_EC_TO_AFFINE, G_EC_V_SW,
+    G_EC_V_TE, G_F_ADD, G_F_EXP, G_F_MUL, G_F_SQRT, G_F_SQRT_STEP,
 };
 use crate::opcode::Info;
 use crate::u256::U256;
@@ -31,6 +32,8 @@ pub const EC_NEG: u8 = 0x12;
 pub const EC_EQ: u8 = 0x13;
 pub const EC_ON_CURVE: u8 = 0x14;
 pub const EC_TO_AFFINE: u8 = 0x15;
+pub const EC_SMUL: u8 = 0x20;
+pub const EC_SMUL_VT: u8 = 0x21;
 
 /// `mode` for a field op at 256 bits: width 0, shape 0.
 pub const FIELD_256: u8 = 0;
@@ -107,6 +110,14 @@ fn spec(op: u8, mode: u8) -> Option<(Layout, u64)> {
             (SW1, G_EC_TO_AFFINE + G_EC_V_SW),
             (TE1, G_EC_TO_AFFINE + G_EC_V_TE),
         ),
+        (EC_SMUL, _) => curve(
+            (layout(3, &[1, 3, 3]), G_EC_SMUL_SW + G_EC_V_SW),
+            (layout(4, &[1, 4, 3]), G_EC_SMUL_TE + G_EC_V_TE),
+        ),
+        (EC_SMUL_VT, _) => curve(
+            (layout(3, &[1, 3, 3]), G_EC_SMUL_VT_SW + G_EC_V_SW),
+            (layout(4, &[1, 4, 3]), G_EC_SMUL_VT_TE + G_EC_V_TE),
+        ),
         _ => None,
     }
 }
@@ -129,6 +140,19 @@ pub fn operands(op: u8, mode: u8) -> Option<Layout> {
 /// Input operands of an assigned pair.
 pub fn inputs(op: u8, mode: u8) -> Option<usize> {
     operands(op, mode).map(|layout| layout.inputs.len())
+}
+
+/// The `digest` of an op's `Event::Precompile`: 0 for a constant-time op;
+/// for `EC_SMUL_VT` the first 8 bytes of SHA-256 over the scalar (the first
+/// input slot), so a trace differs whenever a variable-time op's scalar does.
+pub fn digest(op: u8, words: &[U256]) -> u64 {
+    match (op, words.first()) {
+        (EC_SMUL_VT, Some(k)) => {
+            let h = crate::sha256::digest(&k.to_be_bytes());
+            u64::from_be_bytes(h[..8].try_into().expect("8 bytes"))
+        }
+        _ => 0,
+    }
 }
 
 /// Gas beyond the static price, a function of the public descriptor only:

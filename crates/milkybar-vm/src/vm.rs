@@ -748,22 +748,24 @@ impl<O: Observer> Machine<'_, O> {
         let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
         self.charge_dynamic(pc, mem_gas)?;
         self.commit_mem(fi, new_size);
+        let mut inputs = [U256::ZERO; precompile::MAX_INPUT_SLOTS];
+        let mut k = 0;
+        for (&offset, &slots) in offsets.iter().zip(layout.inputs) {
+            let off = offset.as_u64().unwrap() as usize;
+            for i in 0..slots {
+                inputs[k] = self.read_word(off + 32 * i);
+                k += 1;
+            }
+        }
         self.obs.event(Event::Precompile {
             pc,
             op,
             mode,
             gas,
-            digest: 0,
+            digest: precompile::digest(op, &inputs[..k]),
         });
-        let mut inputs = [U256::ZERO; precompile::MAX_INPUT_SLOTS];
-        let mut k = 0;
         for (&offset, &slots) in offsets.iter().zip(layout.inputs) {
-            let off = offset.as_u64().unwrap() as usize;
-            self.mem_read(off, 32 * slots as u64);
-            for i in 0..slots {
-                inputs[k] = self.read_word(off + 32 * i);
-                k += 1;
-            }
+            self.mem_read(offset.as_u64().unwrap() as usize, 32 * slots as u64);
         }
         self.charge_dynamic(pc, precompile::dynamic_gas(op, &inputs[..k]))?;
         let (result, ok) = precompile::run_op(op, mode, &inputs[..k]);

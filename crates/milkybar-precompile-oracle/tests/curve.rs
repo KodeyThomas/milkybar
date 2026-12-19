@@ -323,3 +323,103 @@ fn edge_cases_agree_at_random_projective_scales() {
         assert!(run_sw(EC_ON_CURVE, &[&pc]).1);
     }
 }
+
+// ---- scalar multiplication -------------------------------------------------------
+
+/// Scalars for both curves: small ones, cofactor multiples, `n - 1`, `n`,
+/// `n + 1` and `8 n` for the curve's prime order `n`, all ones and random
+/// 256-bit values, mostly not reduced.
+fn smul_scalars(n: U256, rng: &mut Rng) -> Vec<U256> {
+    let one = U256::ONE;
+    let mut ks: Vec<U256> = [0, 1, 2, 3, 4, 8, 16, 24, 255].map(U256::from_u64).to_vec();
+    let eight_n = (0..3).fold(n, |a, _| a.wrapping_add(a));
+    ks.extend([
+        n.wrapping_sub(one),
+        n,
+        n.wrapping_add(one),
+        eight_n,
+        eight_n.wrapping_add(one),
+    ]);
+    ks.push(U256([u64::MAX; 4]));
+    ks.extend((0..6).map(|_| U256::from_be_slice(&rng.bytes())));
+    ks
+}
+
+/// `k P` by double-and-add over all 256 bits, in the oracle's own arithmetic.
+fn double_and_add<P: Copy + std::ops::Add<Output = P>>(k: U256, p: P, zero: P) -> P {
+    (0..256).rev().fold(zero, |acc, i| {
+        let acc = acc + acc;
+        if (k.0[i / 64] >> (i % 64)) & 1 == 1 {
+            acc + p
+        } else {
+            acc
+        }
+    })
+}
+
+#[test]
+fn scalar_multiplication_agrees_with_dalek_and_k256() {
+    use milkybar_vm::precompile::{EC_SMUL, EC_SMUL_VT};
+    let mut rng = Rng(14);
+    let smul = |mode, o, k: U256, pc: &[U256], desc: [U256; 3]| {
+        let words: Vec<U256> = [k]
+            .into_iter()
+            .chain(pc.iter().copied())
+            .chain(desc)
+            .collect();
+        let (out, ok) = run_op(o, mode, &words);
+        assert!(ok, "status");
+        out[..pc.len()].to_vec()
+    };
+    let desc = ed_desc();
+    let l = hex("1000000000000000000000000000000014def9dea2f79cd65812631a5cf5d3ed");
+    let b = ED25519_BASEPOINT_POINT * ed_scalar(&mut rng);
+    let ed_points = [
+        EdwardsPoint::default(),
+        ED25519_BASEPOINT_POINT,
+        b,
+        -b,
+        EIGHT_TORSION[4],
+        EIGHT_TORSION[2],
+        EIGHT_TORSION[1],
+        b + EIGHT_TORSION[3],
+    ];
+    let ks = smul_scalars(l, &mut rng);
+    for (i, p) in ed_points.iter().enumerate() {
+        for &k in &ks {
+            let want = double_and_add(k, *p, EdwardsPoint::default())
+                .compress()
+                .to_bytes();
+            let pc = scaled(&ed_coords(p), desc[0], &mut rng);
+            for o in [EC_SMUL, EC_SMUL_VT] {
+                assert_eq!(
+                    ed_encode(&smul(TE_256, o, k, &pc, desc)),
+                    want,
+                    "Ed25519 point {i}, k = {k:?}"
+                );
+            }
+        }
+    }
+    let desc = secp_desc();
+    let n = hex("fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141");
+    let g = ProjectivePoint::GENERATOR;
+    let s = g * secp_scalar(&mut rng);
+    let ks = smul_scalars(n, &mut rng);
+    for (i, p) in [ProjectivePoint::IDENTITY, g, s, -s].iter().enumerate() {
+        for &k in &ks {
+            let want = double_and_add(k, *p, ProjectivePoint::IDENTITY);
+            if k < n {
+                let ks = KScalar::from_repr(k.to_be_bytes().into()).unwrap();
+                assert_eq!(*p * ks, want);
+            }
+            let pc = scaled(&secp_coords(p), desc[0], &mut rng);
+            for o in [EC_SMUL, EC_SMUL_VT] {
+                assert_eq!(
+                    smul(SW_256, o, k, &pc, desc),
+                    secp_coords(&want),
+                    "secp256k1 point {i}, k = {k:?}"
+                );
+            }
+        }
+    }
+}
