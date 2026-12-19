@@ -227,7 +227,7 @@ pub(super) fn special_soundness<F: Field>(
     let clean = proto
         .threat
         .as_ref()
-        .is_none_or(|t| t.corrupt.is_empty() && t.leaks.is_empty());
+        .is_none_or(|t| !t.corrupts() && t.leaks.is_empty());
     if verifier == owner
         || !clean
         || shadowed_generator_binding(proto).is_some()
