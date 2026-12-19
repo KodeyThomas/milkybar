@@ -9,11 +9,11 @@ schedule, the network and the randomness; each role entry is a pure
 let g = milkybar_proto::generate(&proto)?;
 let artifacts = milkybar_proto::artifact::lower(&g, &profile)?;
 let mut host = Host::new(&g, &artifacts, profile);
-host.sessions = threat_sessions(&proto);
+host.sessions = g.sessions();
 let run = host.run(&mut RngDraws(&mut rng), &mut HonestNetwork)?;
 ```
 
-`Generated` is the in-memory protocol manifest (`milkybar-proto-manifest-2`
+`Generated` is the in-memory protocol manifest (`milkybar-proto-manifest-5`
 is its serialisation); `Artifacts` holds the lowered roles.
 
 ## Sessions
@@ -21,9 +21,9 @@ is its serialisation); `Artifacts` holds the lowered roles.
 The role-level setup entries run once. Each of `Host::sessions` sessions then
 runs every step and `verify` entry in `Generated::schedule` order from the
 post-setup states, and the global `verify` block over the roles' final states,
-as `runtime::replay` and the attack engine do. `threat_sessions` is the
-largest per-role count of the `threat` block (1 without one): the engine runs
-every role in every session.
+as `runtime::replay` and the attack engine do. `Generated::sessions` is the
+largest per-role count of the manifest's `threat` (1 without one): the engine
+runs every role in every session.
 
 A `REVERT` ends that role for the rest of the session (`Abort::Rejected` with
 the protocol span); a role whose entry needs an undelivered message stops
