@@ -360,7 +360,7 @@ nightly and on demand (`gh workflow run tier-h.yml`), not on PRs, and each repor
 random-versus-random null case per op as its own false-positive baseline.
 
 The gating evidence for `ADDMOD`/`MULMOD` is `scripts/check-ct-asm.sh` (CI job
-`ct-asm`, blocking). It disassembles `U256::addmod`, `U256::mulmod` and the
+`ct-asm`, not a required check). It disassembles `U256::addmod`, `U256::mulmod` and the
 `u256` functions they call out of line in the x86-64 release binary, confirms
 the interpreter calls those copies, and fails on any conditional jump other
 than the `n == 0` test and loop-counter branches, on any `div`/`idiv` or
@@ -374,6 +374,12 @@ after the fix, three Tier H runs at 10^6 samples (2026-12-19) still flag
 5.9 (10.0 before), with nulls at most 2.3 and the `*`, `^` controls clean in two
 of the three. The remaining difference (about 0.3 ns of 380 ns, the fixed class
 faster) is not a branch the check can see, and its source is open.
+
+**Scope (owner, 2026-12-19).** The VM is for analysis only for now: it runs
+test secrets, not live keys. The host claim is therefore limited to no
+secret-dependent branch in `ADDMOD`/`MULMOD` on x86-64, as `ct-asm` checks; host
+timing is not claimed. Constant time stays the aim: the open timing work
+resumes after the close-out workstreams, and before the VM holds live keys.
 
 | Run | Load | `<` | `>>` | `*`, `^` (controls) | `ADDMOD` | `MULMOD` | `/`, `%` (must leak) |
 |---|---|---|---|---|---|---|---|
