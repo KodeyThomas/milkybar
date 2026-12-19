@@ -274,7 +274,11 @@ Notes on the semantics:
   its own tests check that each modulus is prime (M3 for fields, M4 for
   curves).
 - `EC_MSM` reads `n` scalars and `n` points from two arrays; `n` is a stack
-  operand between 1 and 256 and the gas grows with it.
+  operand (a value, popped after the arrays' offsets and before the
+  descriptor's) between 1 and 256 and the gas grows with it. Any other `n`
+  gives status 0 and a zero result, reads neither array and costs one
+  term's price, like any other invalid operand; one invalid point among the
+  terms does the same.
 
 Deliberately left out:
 
@@ -310,9 +314,9 @@ There are two levels.
    `MemWrite` events for its operand ranges (offsets are public by
    construction). The event has a new tag, so `vm-isa-1` trace digests do
    not change. For constant-time ops `digest` is 0. For `EC_SMUL_VT` and
-   `EC_MSM_VT` it is a 64-bit hash of the scalars (for `EC_SMUL_VT`, the
-   first 8 bytes of SHA-256 over the 32-byte big-endian scalar, read before
-   the event is emitted); `milkybar lower ct` adds
+   `EC_MSM_VT` it is a 64-bit hash of the scalars (the first 8 bytes of
+   SHA-256 over the `n` 32-byte big-endian scalars, read before the event is
+   emitted); `milkybar lower ct` adds
    the event to its control-flow channel and so reports a leak exactly when a
    secret reaches a variable-time op, which keeps WS3's checker sound
    without seeing inside the op.
@@ -335,6 +339,12 @@ fail at |t| > 4.5) runs on demand and in a non-gating CI job, since timing on
 shared runners is noisy; (d) review: precompile code uses mask-based
 selection only, and the PR template asks for it.
 
+No dudect harness (c) exists yet. The constant-time evidence today is (a), a
+gas and event property test for every op, `EC_SMUL` and `EC_MSM` included,
+over edge and random secrets, and (b), `lower ct` on the library callers.
+Neither measures host time, so the host level rests on (d) until the
+harness lands.
+
 ### 6. Gas model
 
 Gas is static per `(op, mode)` except for `EC_MSM*` (linear in `n`) and
@@ -353,10 +363,10 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | `EC_EQ` / `EC_ON_CURVE` (Edwards) | 5,778 / 5,778 | `c^3` |
 | `EC_EQ` / `EC_ON_CURVE` (Weierstrass) | 228 / 228 | `c^2` |
 | `EC_TO_AFFINE` (Edwards / Weierstrass) | 8,550 / 3,000 | `c^3` |
-| `EC_SMUL` (Edwards / Weierstrass) | 25,650 / 45,300 | `c^3` |
-| `EC_SMUL_VT` (Edwards / Weierstrass) | 23,850 / 40,900 | `c^3` |
-| `EC_MSM` | `EC_SMUL + 12,000 (n - 1)` (Edwards), `+ 15,500 (n - 1)` (Weierstrass) | `c^3` |
-| `EC_MSM_VT` | `EC_SMUL_VT + 6,000 (n - 1)` / `+ 7,800 (n - 1)` | `c^3` |
+| `EC_SMUL` (Edwards / Weierstrass) | 25,750 / 45,300 | `c^3` |
+| `EC_SMUL_VT` (Edwards / Weierstrass) | 24,050 / 40,900 | `c^3` |
+| `EC_MSM` | `EC_SMUL + 5,600 (n - 1)` (Edwards), `+ 16,600 (n - 1)` (Weierstrass) | `c^3` |
+| `EC_MSM_VT` | `EC_SMUL_VT + 4,200 (n - 1)` / `+ 12,200 (n - 1)` | `c^3` |
 | `SHA256_BLOCK` / `SHA512_BLOCK` / `KECCAK_F1600` | 120 / 150 / 150 | none |
 
 Multiplication is quadratic in limbs; anything that walks all `w` bits of an
@@ -397,8 +407,34 @@ products, not 12: algorithm 1 is complete only on curves of odd order. When
 computes the chord sum (`add-1998-cmo-2`) and selects it by mask. An
 exhaustive check over every non-singular curve with `p <= 29` confirmed that
 these are the only failures and that the fallback is right in every one.
-MSM
-pricing is linear, which overcharges Pippenger at large `n` and is safe.
+
+M6 gave both ops `n` terms (`EC_MSM`, `EC_MSM_VT`), with `EC_SMUL` as the
+one-term case of the same code. `EC_MSM` is Straus: one 16-entry table per
+term, the 256 doublings shared, and each window adds every term's masked
+choice. `EC_MSM_VT` is Straus over width-5 NAFs; Pippenger, which the plan
+(section 8) named for it, would beat it only above about 30 terms, which no
+`lib/lang` workload has. Measured at M6 (validation included, worst of three
+runs on an idle machine; `EC_MSM_VT` with a non-zero NAF digit every 5 bits):
+
+| terms | `EC_MSM` Edwards | Weierstrass | `EC_MSM_VT` Edwards | Weierstrass |
+|---:|---:|---:|---:|---:|
+| 1 | 53.5 µs | 93.9 µs | 49.9 µs | 84.9 µs |
+| 2 | 64.6 | 127.5 | 58.4 | 110.0 |
+| 16 | 224.2 | 596.7 | 176.7 | 462.5 |
+| 64 | 776.3 | 2,251.2 | 582.9 | 1,666.2 |
+| 256 | 2,963.1 | 8,913.0 | 2,232.5 | 6,521.9 |
+
+The time is linear in `n`, so the price is the one-term price plus a
+per-term price, the largest `(ceil(1.5 k t(n)) - base) / (n - 1)` over the
+measured `n`, rounded up to 100: 5,600 and 16,600 for `EC_MSM`, 4,200 and
+12,200 for `EC_MSM_VT`. Each term is validated (its point on the curve) and
+then costs its table and 64 or about 43 additions, not doublings, so an
+Edwards term costs about a fifth of a whole `EC_SMUL`. Because the
+one-term price now prices the shared code, the Edwards `EC_SMUL` and
+`EC_SMUL_VT` measured 53.5 and 49.9 µs and went up to 25,750 and 24,050; no
+price went down. The static price is the one-term price, and the VM charges
+`(n - 1)` per-term prices as `DynamicGas` once `n` is known, before running
+the op.
 
 Descriptor validation is metered per call, never amortised. Each group op's
 price is its own work plus the worst-case validation cost `V` for its shape:
@@ -420,7 +456,7 @@ check before every group op. Per-call validation keeps every op a pure
 function of its operands, and the verifier stays a per-instruction table
 lookup. It costs little: the ops that validate run a few times per role, the
 hot ops (`EC_ADD`, `EC_DBL`, the field ops) do not validate, and validation
-is 22% of an Edwards `EC_SMUL` (5,650 of 25,650). The projections in section 9 replace
+is 22% of an Edwards `EC_SMUL` (5,650 of 25,750). The projections in section 9 replace
 none of `EC_EQ`, `EC_ON_CURVE` or `EC_TO_AFFINE`, so they do not change.
 
 Calibration: `gas = ceil(1.5 * k * t)`, where `k` is the `vm-isa-1` bytecode
@@ -621,8 +657,10 @@ Each is one small PR from `main`.
    599,907); the ECDH suite 5.0x less, the Ed25519 signature suite 2.3x, a
    Schnorr session 1.7x to 1.8x. `lower ct` shows no leak on Ed25519, ECDSA
    and BIP-340 signing, ECDH, `emul` and `pmul`. No dudect harness exists
-   yet.
-7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT`; verification paths use them.
+   yet (section 5).
+7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT` for both shapes, 1 to 256 terms, with
+   the oracle cross-check against dalek's and k256's multi-scalar arithmetic
+   and the gas and event property test for `EC_MSM`.
 8. **M7, hash ops:** the three compression ops and the `lib/lang` switch.
 9. **M8, calibration:** final gas values from an idle reference machine,
    schedule frozen, then the owner decides when `--isa 2` becomes the default.

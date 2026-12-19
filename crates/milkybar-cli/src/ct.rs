@@ -465,7 +465,7 @@ mod tests {
                 op,
                 mode: SW_256,
                 gas: 45_300,
-                digest: digest(op, &words),
+                digest: digest(op, 1, &words),
             });
             probe
         };

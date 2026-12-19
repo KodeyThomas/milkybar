@@ -61,14 +61,23 @@ pub const G_EC_EQ: u64 = 128;
 pub const G_EC_ON_CURVE: u64 = 128;
 pub const G_EC_TO_AFFINE: u64 = 2_900;
 /// `EC_SMUL` and `EC_SMUL_VT` at 256 bits, before the validation `V` their
-/// price adds (`README.md`, section 6). Measured at M5 with `V` included:
-/// `EC_SMUL` 53.4 µs (Edwards) and 94.4 µs (Weierstrass), `EC_SMUL_VT` on its
-/// worst-case scalar 49.6 and 85.1 µs; each price is the rest of
-/// `ceil(1.5 * 0.32 gas/ns * t)` rounded up to a multiple of 100.
+/// price adds (`README.md`, section 6), and the first term of `EC_MSM` and
+/// `EC_MSM_VT`, which share their code. Measured at M6 with `V` included:
+/// `EC_SMUL` 53.5 µs (Edwards) and 93.9 µs (Weierstrass), `EC_SMUL_VT` on its
+/// worst-case scalar 49.9 and 84.9 µs; each price is the rest of
+/// `ceil(1.5 * 0.32 gas/ns * t)` rounded up to a multiple of 100, and never
+/// lower than M5's.
 pub const G_EC_SMUL_SW: u64 = 45_200;
-pub const G_EC_SMUL_TE: u64 = 20_000;
+pub const G_EC_SMUL_TE: u64 = 20_100;
 pub const G_EC_SMUL_VT_SW: u64 = 40_800;
-pub const G_EC_SMUL_VT_TE: u64 = 18_200;
+pub const G_EC_SMUL_VT_TE: u64 = 18_400;
+/// Each `EC_MSM` / `EC_MSM_VT` term after the first: the largest
+/// `(ceil(1.5 * 0.32 gas/ns * t(n)) - base) / (n - 1)` over n = 2 to 256 at M6,
+/// rounded up to a multiple of 100 (`README.md`, section 6).
+pub const G_EC_MSM_SW: u64 = 16_600;
+pub const G_EC_MSM_TE: u64 = 5_600;
+pub const G_EC_MSM_VT_SW: u64 = 12_200;
+pub const G_EC_MSM_VT_TE: u64 = 4_200;
 /// `V`, the worst-case descriptor validation every group op pays on every
 /// call: the Weierstrass discriminant, or the Edwards checks with two
 /// Euler-criterion exponentiations (`README.md`, section 6).

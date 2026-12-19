@@ -735,26 +735,43 @@ impl<O: Observer> Machine<'_, O> {
         let layout = precompile::operands(op, mode).expect("verified precompile");
         let dst = (layout.output > 0).then(|| self.pop());
         let mut offsets = [U256::ZERO; precompile::MAX_OPERANDS];
-        let n = layout.inputs.len();
-        offsets[..n].iter_mut().for_each(|o| *o = self.pop());
+        let k = layout.inputs.len();
+        let mut n = 1;
+        for (i, o) in offsets[..k].iter_mut().enumerate() {
+            if layout.terms && i == k - 1 {
+                n = precompile::terms(self.pop());
+            }
+            *o = self.pop();
+        }
+        // An out-of-range term count reads no scalars or points: status 0.
+        let slots = layout.slots(n);
+        let operands = || offsets.iter().zip(slots).take(k).filter(|(_, s)| *s > 0);
         let mut end = 0;
         if let Some(dst) = dst {
             end = self.end_offset(dst, 32 * layout.output as u64, pc)?;
         }
-        for (&offset, &slots) in offsets.iter().zip(layout.inputs) {
+        for (&offset, slots) in operands() {
             end = end.max(self.end_offset(offset, 32 * slots as u64, pc)?);
         }
         let fi = self.top();
         let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
         self.charge_dynamic(pc, mem_gas)?;
         self.commit_mem(fi, new_size);
-        let mut inputs = [U256::ZERO; precompile::MAX_INPUT_SLOTS];
-        let mut k = 0;
-        for (&offset, &slots) in offsets.iter().zip(layout.inputs) {
+        let total = slots.iter().sum();
+        let mut fixed = [U256::ZERO; precompile::MAX_INPUT_SLOTS];
+        let mut large = Vec::new();
+        let inputs = if total <= fixed.len() {
+            &mut fixed[..total]
+        } else {
+            large.resize(total, U256::ZERO);
+            &mut large[..]
+        };
+        let mut w = 0;
+        for (&offset, slots) in operands() {
             let off = offset.as_u64().unwrap() as usize;
             for i in 0..slots {
-                inputs[k] = self.read_word(off + 32 * i);
-                k += 1;
+                inputs[w] = self.read_word(off + 32 * i);
+                w += 1;
             }
         }
         self.obs.event(Event::Precompile {
@@ -762,13 +779,13 @@ impl<O: Observer> Machine<'_, O> {
             op,
             mode,
             gas,
-            digest: precompile::digest(op, &inputs[..k]),
+            digest: precompile::digest(op, n, inputs),
         });
-        for (&offset, &slots) in offsets.iter().zip(layout.inputs) {
+        for (&offset, slots) in operands() {
             self.mem_read(offset.as_u64().unwrap() as usize, 32 * slots as u64);
         }
-        self.charge_dynamic(pc, precompile::dynamic_gas(op, &inputs[..k]))?;
-        let (result, ok) = precompile::run_op(op, mode, &inputs[..k]);
+        self.charge_dynamic(pc, precompile::dynamic_gas(op, mode, n, inputs))?;
+        let (result, ok) = precompile::run_op(op, mode, inputs);
         if let Some(dst) = dst {
             let d = dst.as_u64().unwrap() as usize;
             self.mem_write(d, 32 * layout.output as u64);

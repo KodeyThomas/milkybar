@@ -2,16 +2,19 @@
 //! pops `dst` (unless it has no output) then its input offsets (the descriptor
 //! last), reads every input before writing its result at `dst`, and pushes a
 //! status word. An operand is a run of 32-byte slots: one per field element,
-//! one per coordinate of a point, three for a curve descriptor. Invalid
-//! operands give status 0 and a zero result, never a trap.
+//! one per coordinate of a point, three for a curve descriptor. `EC_MSM*` also
+//! pops a term count `n` (a value) before the descriptor, and its scalars and
+//! points are runs of `n` such operands. Invalid operands give status 0 and a
+//! zero result, never a trap.
 
 mod curve;
 mod field;
 
 use crate::gas::{
-    G_EC_ADD_SW, G_EC_ADD_TE, G_EC_DBL_SW, G_EC_DBL_TE, G_EC_EQ, G_EC_NEG, G_EC_ON_CURVE,
-    G_EC_SMUL_SW, G_EC_SMUL_TE, G_EC_SMUL_VT_SW, G_EC_SMUL_VT_TE, G_EC_TO_AFFINE, G_EC_V_SW,
-    G_EC_V_TE, G_F_ADD, G_F_EXP, G_F_MUL, G_F_SQRT, G_F_SQRT_STEP,
+    G_EC_ADD_SW, G_EC_ADD_TE, G_EC_DBL_SW, G_EC_DBL_TE, G_EC_EQ, G_EC_MSM_SW, G_EC_MSM_TE,
+    G_EC_MSM_VT_SW, G_EC_MSM_VT_TE, G_EC_NEG, G_EC_ON_CURVE, G_EC_SMUL_SW, G_EC_SMUL_TE,
+    G_EC_SMUL_VT_SW, G_EC_SMUL_VT_TE, G_EC_TO_AFFINE, G_EC_V_SW, G_EC_V_TE, G_F_ADD, G_F_EXP,
+    G_F_MUL, G_F_SQRT, G_F_SQRT_STEP,
 };
 use crate::opcode::Info;
 use crate::u256::U256;
@@ -34,6 +37,8 @@ pub const EC_ON_CURVE: u8 = 0x14;
 pub const EC_TO_AFFINE: u8 = 0x15;
 pub const EC_SMUL: u8 = 0x20;
 pub const EC_SMUL_VT: u8 = 0x21;
+pub const EC_MSM: u8 = 0x22;
+pub const EC_MSM_VT: u8 = 0x23;
 
 /// `mode` for a field op at 256 bits: width 0, shape 0.
 pub const FIELD_256: u8 = 0;
@@ -44,32 +49,60 @@ pub const TE_256: u8 = 2 << 2;
 
 /// The most operands (descriptor included) any op reads.
 pub const MAX_OPERANDS: usize = 3;
-/// The most input slots any op reads: two Edwards points and a descriptor.
+/// The most input slots a fixed-size op reads: two Edwards points and a
+/// descriptor. `EC_MSM*` reads up to `5 * MAX_TERMS + 3`.
 pub const MAX_INPUT_SLOTS: usize = 11;
+/// The most terms an `EC_MSM*` takes; `n` outside `1..=MAX_TERMS` gives status 0.
+pub const MAX_TERMS: u64 = 256;
 /// The most output slots any op writes: an Edwards point.
 pub const MAX_OUTPUT_SLOTS: usize = 4;
 
 /// Where an op's operands live: the slots of its output at `dst` (0 when it
-/// has none and pops no `dst`) and of each input, in pop order.
+/// has none and pops no `dst`) and of each input, in pop order. With `terms`
+/// (`EC_MSM*`) the first two inputs hold that many slots per term, and the
+/// term count `n` is popped after them, before the descriptor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub output: usize,
     pub inputs: &'static [usize],
+    pub terms: bool,
 }
 
 impl Layout {
-    /// Stack words the op pops: `dst` if it has an output, then one offset per input.
+    /// Stack words the op pops: `dst` if it has an output, one offset per
+    /// input, and `n` for a multi-term op.
     pub fn pops(&self) -> usize {
-        usize::from(self.output > 0) + self.inputs.len()
+        usize::from(self.output > 0) + self.inputs.len() + usize::from(self.terms)
     }
 
-    pub fn input_slots(&self) -> usize {
-        self.inputs.iter().sum()
+    /// Input slots for `n` terms (ignored by a fixed-size op).
+    pub fn input_slots(&self, n: usize) -> usize {
+        self.slots(n).iter().sum()
+    }
+
+    /// Each input's slots for `n` terms.
+    pub fn slots(&self, n: usize) -> [usize; MAX_OPERANDS] {
+        let mut out = [0; MAX_OPERANDS];
+        for (i, (o, &s)) in out.iter_mut().zip(self.inputs).enumerate() {
+            *o = if self.terms && i < 2 { s * n } else { s };
+        }
+        out
     }
 }
 
 const fn layout(output: usize, inputs: &'static [usize]) -> Layout {
-    Layout { output, inputs }
+    Layout {
+        output,
+        inputs,
+        terms: false,
+    }
+}
+
+/// The term count of a multi-term op's popped `n`: 0 when out of range.
+pub fn terms(n: U256) -> usize {
+    n.as_u64()
+        .filter(|n| (1..=MAX_TERMS).contains(n))
+        .map_or(0, |n| n as usize)
 }
 
 /// Layout and static gas of an assigned pair. A group op's price includes the
@@ -84,6 +117,14 @@ fn spec(op: u8, mode: u8) -> Option<(Layout, u64)> {
     };
     const SW1: Layout = layout(3, &[3, 3]);
     const TE1: Layout = layout(4, &[4, 3]);
+    const MSM_SW: Layout = Layout {
+        terms: true,
+        ..layout(3, &[1, 3, 3])
+    };
+    const MSM_TE: Layout = Layout {
+        terms: true,
+        ..layout(4, &[1, 4, 3])
+    };
     match (op, mode) {
         (F_ADD | F_SUB, FIELD_256) => Some((F2, G_F_ADD)),
         (F_NEG, FIELD_256) => Some((F1, G_F_ADD)),
@@ -118,6 +159,15 @@ fn spec(op: u8, mode: u8) -> Option<(Layout, u64)> {
             (layout(3, &[1, 3, 3]), G_EC_SMUL_VT_SW + G_EC_V_SW),
             (layout(4, &[1, 4, 3]), G_EC_SMUL_VT_TE + G_EC_V_TE),
         ),
+        // The static price covers one term; `dynamic_gas` charges the rest.
+        (EC_MSM, _) => curve(
+            (MSM_SW, G_EC_SMUL_SW + G_EC_V_SW),
+            (MSM_TE, G_EC_SMUL_TE + G_EC_V_TE),
+        ),
+        (EC_MSM_VT, _) => curve(
+            (MSM_SW, G_EC_SMUL_VT_SW + G_EC_V_SW),
+            (MSM_TE, G_EC_SMUL_VT_TE + G_EC_V_TE),
+        ),
         _ => None,
     }
 }
@@ -143,23 +193,35 @@ pub fn inputs(op: u8, mode: u8) -> Option<usize> {
 }
 
 /// The `digest` of an op's `Event::Precompile`: 0 for a constant-time op;
-/// for `EC_SMUL_VT` the first 8 bytes of SHA-256 over the scalar (the first
-/// input slot), so a trace differs whenever a variable-time op's scalar does.
-pub fn digest(op: u8, words: &[U256]) -> u64 {
-    match (op, words.first()) {
-        (EC_SMUL_VT, Some(k)) => {
-            let h = crate::sha256::digest(&k.to_be_bytes());
-            u64::from_be_bytes(h[..8].try_into().expect("8 bytes"))
-        }
-        _ => 0,
-    }
+/// for `EC_SMUL_VT` and `EC_MSM_VT` the first 8 bytes of SHA-256 over the
+/// `n` scalars (the first `n` input slots), so a trace differs whenever a
+/// variable-time op's scalars do.
+pub fn digest(op: u8, n: usize, words: &[U256]) -> u64 {
+    let scalars = match op {
+        EC_SMUL_VT => &words[..1],
+        EC_MSM_VT => &words[..n],
+        _ => return 0,
+    };
+    let bytes: Vec<u8> = scalars.iter().flat_map(|k| k.to_be_bytes()).collect();
+    let h = crate::sha256::digest(&bytes);
+    u64::from_be_bytes(h[..8].try_into().expect("8 bytes"))
 }
 
-/// Gas beyond the static price, a function of the public descriptor only:
-/// `16 s^2` for `F_SQRT`, where `2^s` is the largest power dividing `m - 1`.
-pub fn dynamic_gas(op: u8, words: &[U256]) -> u64 {
-    match words.last().copied().and_then(Field::new) {
-        Some(f) if op == F_SQRT => G_F_SQRT_STEP * u64::from(f.two_adicity()).pow(2),
+/// Gas beyond the static price, a function of public operands only: `16 s^2`
+/// for `F_SQRT`, where `2^s` is the largest power dividing `m - 1`, and the
+/// per-term price for each `EC_MSM*` term after the first.
+pub fn dynamic_gas(op: u8, mode: u8, n: usize, words: &[U256]) -> u64 {
+    let extra = n.saturating_sub(1) as u64;
+    match (op, mode) {
+        (EC_MSM, SW_256) => extra * G_EC_MSM_SW,
+        (EC_MSM, _) => extra * G_EC_MSM_TE,
+        (EC_MSM_VT, SW_256) => extra * G_EC_MSM_VT_SW,
+        (EC_MSM_VT, _) => extra * G_EC_MSM_VT_TE,
+        (F_SQRT, _) => words
+            .last()
+            .copied()
+            .and_then(Field::new)
+            .map_or(0, |f| G_F_SQRT_STEP * u64::from(f.two_adicity()).pow(2)),
         _ => 0,
     }
 }

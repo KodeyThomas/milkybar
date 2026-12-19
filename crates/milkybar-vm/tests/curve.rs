@@ -515,8 +515,19 @@ fn invalid_moduli_and_non_canonical_constants_give_status_zero() {
 /// pop order), runs `XOP op mode` with `dst` after them, and returns the
 /// output slots then the status.
 fn program(op: u8, mode: u8, alias: bool) -> milkybar_vm::VerifiedArtifact {
+    msm_program(op, mode, alias, 1, 1)
+}
+
+/// `program` for `stored` terms of an `EC_MSM*`, pushing `count` as its `n`.
+fn msm_program(
+    op: u8,
+    mode: u8,
+    alias: bool,
+    stored: usize,
+    count: u64,
+) -> milkybar_vm::VerifiedArtifact {
     let layout = operands(op, mode).unwrap();
-    let total = layout.input_slots() as u64;
+    let total = layout.input_slots(stored) as u64;
     let mut p = Program::with_isa(Isa::V2);
     let f = p.func(total as u16, 0);
     for i in (0..total).rev() {
@@ -525,12 +536,15 @@ fn program(op: u8, mode: u8, alias: bool) -> milkybar_vm::VerifiedArtifact {
     let dst = if alias { 0 } else { 32 * total };
     let mut offsets = Vec::new();
     let mut at = 0;
-    for &slots in layout.inputs {
+    for slots in &layout.slots(stored)[..layout.inputs.len()] {
         offsets.push(at);
-        at += 32 * slots as u64;
+        at += 32 * *slots as u64;
     }
-    for &o in offsets.iter().rev() {
+    for (i, &o) in offsets.iter().enumerate().rev() {
         f.push_u64(o);
+        if layout.terms && i == offsets.len() - 1 {
+            f.push_u64(count);
+        }
     }
     if layout.output > 0 {
         f.push_u64(dst);
@@ -651,10 +665,21 @@ fn prices_include_the_shape_validation() {
     assert_eq!(price(EC_ON_CURVE, SW_256), 228);
     assert_eq!(price(EC_TO_AFFINE, TE_256), 8_550);
     assert_eq!(price(EC_TO_AFFINE, SW_256), 3_000);
-    assert_eq!(price(EC_SMUL, TE_256), 25_650);
+    assert_eq!(price(EC_SMUL, TE_256), 25_750);
     assert_eq!(price(EC_SMUL, SW_256), 45_300);
-    assert_eq!(price(EC_SMUL_VT, TE_256), 23_850);
+    assert_eq!(price(EC_SMUL_VT, TE_256), 24_050);
     assert_eq!(price(EC_SMUL_VT, SW_256), 40_900);
+    // An MSM's static price is one term's; each further term is dynamic.
+    assert_eq!(price(EC_MSM, TE_256), price(EC_SMUL, TE_256));
+    assert_eq!(price(EC_MSM, SW_256), price(EC_SMUL, SW_256));
+    assert_eq!(price(EC_MSM_VT, TE_256), price(EC_SMUL_VT, TE_256));
+    assert_eq!(price(EC_MSM_VT, SW_256), price(EC_SMUL_VT, SW_256));
+    let term = |op, mode| precompile::dynamic_gas(op, mode, 2, &[]);
+    assert_eq!(term(EC_MSM, TE_256), G_EC_MSM_TE);
+    assert_eq!(term(EC_MSM, SW_256), G_EC_MSM_SW);
+    assert_eq!(term(EC_MSM_VT, TE_256), G_EC_MSM_VT_TE);
+    assert_eq!(term(EC_MSM_VT, SW_256), G_EC_MSM_VT_SW);
+    assert_eq!(precompile::dynamic_gas(EC_MSM, TE_256, 1, &[]), 0);
     assert_eq!(G_EC_EQ + G_EC_V_TE, 5_778);
 }
 
@@ -669,6 +694,8 @@ fn the_verifier_knows_each_curve_op_and_mode() {
         EC_TO_AFFINE,
         EC_SMUL,
         EC_SMUL_VT,
+        EC_MSM,
+        EC_MSM_VT,
     ];
     for op in ops {
         for mode in [SW_256, TE_256] {
@@ -1079,7 +1106,7 @@ fn scalar_multiplication_through_the_vm_and_its_digest() {
                         _ => None,
                     })
                     .unwrap();
-                assert_eq!(digest, precompile::digest(op, &args), "{name}");
+                assert_eq!(digest, precompile::digest(op, 1, &args), "{name}");
                 digests.push((op, digest));
             }
         }
@@ -1121,6 +1148,281 @@ fn secret_scalars_and_points_do_not_change_ec_smul_gas_or_events() {
                     "{name}: scalar {i}, point {j}"
                 );
             }
+        }
+    }
+}
+
+/// `EC_MSM` and `EC_MSM_VT` of `terms` (scalar, coordinates), checked to agree.
+fn msm(c: &Curve, terms: &[(U256, Vec<U256>)]) -> (Vec<U256>, bool) {
+    let ks: Vec<U256> = terms.iter().map(|t| t.0).collect();
+    let ps: Vec<U256> = terms.iter().flat_map(|t| t.1.iter().copied()).collect();
+    let ct = c.run(EC_MSM, &[&ks, &ps]);
+    assert_eq!(
+        c.run(EC_MSM_VT, &[&ks, &ps]),
+        ct,
+        "EC_MSM_VT against EC_MSM"
+    );
+    ct
+}
+
+/// `sum k_i P_i` on the affine law.
+fn msm_ref(c: &Curve, terms: &[(U256, Aff)]) -> Aff {
+    terms
+        .iter()
+        .fold(c.identity(), |acc, &(k, p)| c.add(acc, mul_ref(c, k, p)))
+}
+
+#[test]
+fn multi_scalar_multiplication_follows_the_group_law() {
+    let mut rng = Rng(12);
+    for (name, c) in curves(&mut rng) {
+        let ks = scalars(name, &mut rng);
+        let (p, q) = (c.point(&mut rng), c.point(&mut rng));
+        let k = rng.word();
+        let mut cases: Vec<Vec<(U256, Aff)>> = vec![
+            vec![(k, p)],
+            vec![(k, p), (rng.word(), q)],
+            // Duplicate points, the identity, zero scalars, cancelling terms.
+            vec![(k, p), (rng.word(), p), (k, p)],
+            vec![(k, c.identity()), (U256::ZERO, q), (rng.word(), p)],
+            vec![(U256::ZERO, p), (U256::ZERO, q)],
+            vec![(k, p), (k, c.neg(p))],
+            vec![(k, p), (n(1), q), (k, c.neg(p)), (n(1), c.neg(q))],
+        ];
+        cases.push(
+            (0..9)
+                .map(|i| (ks[i % ks.len()], c.point(&mut rng)))
+                .collect(),
+        );
+        cases.push(
+            ks.iter()
+                .map(|&k| (k, if k.0[0] & 1 == 1 { p } else { q }))
+                .collect(),
+        );
+        for terms in cases {
+            let coords: Vec<(U256, Vec<U256>)> = terms
+                .iter()
+                .map(|&(k, p)| (k, c.proj(p, &mut rng)))
+                .collect();
+            let want = c.normal(msm_ref(&c, &terms));
+            assert_eq!(
+                msm(&c, &coords),
+                (want, true),
+                "{name}: {} terms",
+                terms.len()
+            );
+        }
+    }
+}
+
+/// Every pair of points on small curves with a point of order 2, so that sums
+/// inside the MSM hit the Weierstrass fallback.
+#[test]
+fn multi_scalar_multiplication_on_small_curves_with_two_torsion() {
+    let mut rng = Rng(13);
+    let mut checked = 0;
+    for (p, a, b) in [(13u64, 2u64, 3u64), (19, 2, 3), (17, 1, 0)] {
+        let c = Curve {
+            shape: Shape::Weierstrass,
+            f: Fp {
+                p: n(p),
+                z: U256::ZERO,
+            },
+            a: n(a),
+            b: n(b),
+        };
+        assert!((0..p).any(|x| (x * x * x + a * x + b) % p == 0));
+        let mut points: Vec<Aff> = (0..p)
+            .flat_map(|x| (0..p).map(move |y| (x, y)))
+            .filter(|&(x, y)| (y * y) % p == (x * x * x + a * x + b) % p)
+            .map(|(x, y)| Some((n(x), n(y))))
+            .collect();
+        points.push(None);
+        for &p1 in &points {
+            for &p2 in &points {
+                let terms = [(n(rng.word().0[0] % 8), p1), (rng.word(), p2)];
+                let coords: Vec<_> = terms
+                    .iter()
+                    .map(|&(k, p)| (k, c.proj(p, &mut rng)))
+                    .collect();
+                assert_eq!(
+                    msm(&c, &coords),
+                    (c.normal(msm_ref(&c, &terms)), true),
+                    "p = {p}, a = {a}, b = {b}, {terms:?}"
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 800, "{checked}");
+}
+
+#[test]
+fn multi_scalar_multiplication_validates_every_term() {
+    let mut rng = Rng(14);
+    for (name, c) in curves(&mut rng) {
+        let good: Vec<(U256, Vec<U256>)> = (0..3)
+            .map(|_| (rng.word(), c.proj(c.point(&mut rng), &mut rng)))
+            .collect();
+        let zeros = vec![U256::ZERO; c.shape.coords()];
+        assert!(msm(&c, &good).1, "{name}");
+        for i in 0..3 {
+            let mut bad = good.clone();
+            bad[i].1 = off_curve(&c, &bad[i].1);
+            assert_eq!(msm(&c, &bad), (zeros.clone(), false), "{name}: term {i}");
+            let mut big = good.clone();
+            big[i].1[0] = big[i].1[0].wrapping_add(c.f.p);
+            assert_eq!(msm(&c, &big), (zeros.clone(), false), "{name}: term {i}");
+        }
+        let invalid = match c.shape {
+            Shape::Weierstrass => Curve {
+                a: U256::ZERO,
+                b: U256::ZERO,
+                ..c
+            },
+            Shape::Edwards => Curve { b: c.a, ..c },
+        };
+        assert_eq!(msm(&invalid, &good), (zeros.clone(), false), "{name}");
+        // No terms at all (`run_op` sees only the descriptor).
+        assert_eq!(msm(&c, &[]), (zeros, false), "{name}");
+    }
+}
+
+/// Runs `art` on `args`, returning the output words, the status word, the
+/// recorded events and the gas used.
+fn execute(art: &milkybar_vm::VerifiedArtifact, args: &[U256]) -> (Vec<U256>, Vec<Event>, u64) {
+    let mut rec = TraceRecorder::new(usize::MAX);
+    let out = art.execute_observed(0, args, &profile(), &mut rec).unwrap();
+    let Outcome::Success {
+        output, gas_used, ..
+    } = out
+    else {
+        panic!("{out}")
+    };
+    let words = output.chunks(32).map(U256::from_be_slice).collect();
+    (words, rec.events, gas_used)
+}
+
+#[test]
+fn multi_scalar_multiplication_through_the_vm() {
+    let mut rng = Rng(15);
+    for (name, c) in curves(&mut rng) {
+        let pts = c.shape.coords();
+        for op in [EC_MSM, EC_MSM_VT] {
+            let layout = operands(op, c.mode()).unwrap();
+            assert_eq!(
+                (layout.inputs, layout.terms, layout.pops()),
+                (&[1, pts, 3][..], true, 5)
+            );
+            let per_term = precompile::dynamic_gas(op, c.mode(), 2, &[]);
+            for count in [1usize, 2, 5] {
+                let terms: Vec<(U256, Vec<U256>)> = (0..count)
+                    .map(|_| (rng.word(), c.proj(c.point(&mut rng), &mut rng)))
+                    .collect();
+                let ks: Vec<U256> = terms.iter().map(|t| t.0).collect();
+                let ps: Vec<U256> = terms.iter().flat_map(|t| t.1.clone()).collect();
+                let args: Vec<U256> = ks.iter().chain(&ps).copied().chain(c.desc()).collect();
+                let (want, ok) = c.run(op, &[&ks, &ps]);
+                let art = msm_program(op, c.mode(), false, count, count as u64);
+                let (words, events, _) = execute(&art, &args);
+                assert_eq!((words[..pts].to_vec(), words[pts]), (want, n(ok.into())));
+                let at = events
+                    .iter()
+                    .position(|e| matches!(e, Event::Precompile { .. }))
+                    .unwrap();
+                let digest = precompile::digest(op, count, &args);
+                if op == EC_MSM_VT {
+                    // Over every scalar: changing the last one changes it.
+                    let mut other = args.clone();
+                    other[count - 1] = other[count - 1].wrapping_add(U256::ONE);
+                    assert_ne!(digest, precompile::digest(op, count, &other));
+                    assert_eq!(
+                        count == 1,
+                        digest == precompile::digest(EC_SMUL_VT, 1, &args)
+                    );
+                } else {
+                    assert_eq!(digest, 0);
+                }
+                assert!(
+                    matches!(events[at], Event::Precompile { digest: d, .. } if d == digest),
+                    "{name}: {:?}",
+                    events[at]
+                );
+                let reads = [32 * count, 32 * pts * count, 96].map(|l| l as u64);
+                for (i, len) in reads.into_iter().enumerate() {
+                    assert!(
+                        matches!(events[at + 1 + i], Event::MemRead { len: l, .. } if l == len)
+                    );
+                }
+                let extra = (count as u64 - 1) * per_term;
+                let charged = match events[at + 4] {
+                    Event::DynamicGas { amount, .. } => amount,
+                    _ => 0,
+                };
+                assert_eq!(charged, extra, "{name}: {count} terms");
+            }
+            // A term count of 0 or above 256 reads neither array: status 0,
+            // one term's price, no scalar or point reads.
+            for count in [0, 257, u64::MAX] {
+                let (ks, ps) = (vec![rng.word()], c.proj(c.point(&mut rng), &mut rng));
+                let args: Vec<U256> = ks.iter().chain(&ps).copied().chain(c.desc()).collect();
+                let art = msm_program(op, c.mode(), false, 1, count);
+                let (words, events, _) = execute(&art, &args);
+                assert!(words.iter().all(U256::is_zero), "{name}: n = {count}");
+                let at = events
+                    .iter()
+                    .position(|e| matches!(e, Event::Precompile { .. }))
+                    .unwrap();
+                assert!(matches!(events[at + 1], Event::MemRead { len: 96, .. }));
+                assert!(matches!(events[at + 2], Event::MemWrite { .. }));
+            }
+        }
+    }
+}
+
+#[test]
+fn secret_scalars_and_points_do_not_change_ec_msm_gas_or_events() {
+    let mut rng = Rng(16);
+    for (name, c) in curves(&mut rng) {
+        let art = msm_program(EC_MSM, c.mode(), false, 3, 3);
+        let small = vec![U256::ZERO, c.f.neg(U256::ONE), U256::ONE, U256::ZERO];
+        let ks = scalars(name, &mut rng);
+        let mut first = None;
+        for i in 0..ks.len() {
+            let pt = |j: usize, rng: &mut Rng| match j % 5 {
+                0 => c.proj(c.point(rng), rng),
+                1 => c.proj(c.identity(), rng),
+                2 if c.shape == Shape::Edwards => small.clone(),
+                3 => (0..c.shape.coords()).map(|_| c.f.rand(rng)).collect(),
+                _ => (0..c.shape.coords())
+                    .map(|_| rng.word())
+                    .collect::<Vec<_>>(),
+            };
+            let p = c.point(&mut rng);
+            // Three terms: edge scalars, duplicates, cancelling pairs, invalid points.
+            let terms = [
+                (ks[i], pt(i, &mut rng)),
+                (ks[(i + 1) % ks.len()], c.proj(p, &mut rng)),
+                (
+                    ks[(i + 1) % ks.len()],
+                    c.proj(if i % 2 == 0 { c.neg(p) } else { p }, &mut rng),
+                ),
+            ];
+            let args: Vec<U256> = terms
+                .iter()
+                .map(|t| t.0)
+                .chain(terms.iter().flat_map(|t| t.1.clone()))
+                .chain(c.desc())
+                .collect();
+            let mut digest = TraceDigest::new();
+            let out = art
+                .execute_observed(0, &args, &profile(), &mut digest)
+                .unwrap();
+            let Outcome::Success { gas_used, .. } = out else {
+                panic!("{out}")
+            };
+            let seen = (gas_used, digest.finish());
+            assert_eq!(*first.get_or_insert(seen), seen, "{name}: sample {i}");
         }
     }
 }
