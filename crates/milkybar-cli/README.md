@@ -73,5 +73,7 @@ It then prints each declared generator to stdout, with its point and how the
 point is derived. The first `group` line is the group's standard generator.
 Each later one hashes its line's index, under `milkybar/generator/v1` for the
 legacy profile (frozen) and `milkybar/generator/v2` for the others, so moving a
-`group` line changes the points; the analyzer warns about this on every derived
-generator.
+`group` line changes the points, and these lines make such a change visible.
+No diagnostic flags it, so `run`, `attack`, `compile` and `record` are
+unaffected. Future work: a `milkybar/generator/v3` domain could derive each
+point from an explicit label instead of the index, leaving v1 and v2 frozen.
