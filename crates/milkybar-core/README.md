@@ -4,6 +4,8 @@ The protocol language: lexer, parser, static analyzer (`milkybar check`),
 concrete runtime (`milkybar run`) and the bounded attack engine
 (`milkybar attack`). The root README introduces the syntax. This file covers
 details the syntax leaves implicit.
+`src/attack/README.md` holds the WS15 design for a general equational engine,
+interleaved sessions and time-based corruption.
 
 ## `Bytes` is a 32-byte digest or draw
 
