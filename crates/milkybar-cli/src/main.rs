@@ -43,15 +43,18 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "attack",
-        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N] [--isa 1|2]]
+        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N] [--isa 1|2]]
   Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an
   error, 2 on any ATTACK, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), and 4 when
-  --confirm-vm cannot reproduce an attack on the VM.
+  the VM cannot reproduce an attack. Each ATTACK is replayed on the lowered roles; a protocol
+  that does not compile keeps its verdict, marked unconfirmed.
   --budget N     attacker configurations to search (default 20000)
   --seed HEX     0x plus 64 hex digits; the seed used is printed to stderr
   --json         one JSON object per goal (see crates/milkybar-cli/README.md)
-  --confirm-vm   replay each attack on the lowered roles (--profile, --gas as for vm-run)
-  --isa 1|2      with --confirm-vm: lower for vm-isa-N on gas schedule N (default 2)",
+  --no-confirm-vm
+                 skip the VM replay (--confirm-vm, the default, is a no-op)
+  --profile P    the replay's VM profile, with --gas N as for vm-run
+  --isa 1|2      the replay lowers for vm-isa-N on gas schedule N (default 2)",
     ),
     (
         "lang",
@@ -347,7 +350,7 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
 
     let usage = || -> ! {
         eprintln!(
-            "error: usage: milkybar attack <file.mb> [--budget N] [--seed HEX] [--json | --confirm-vm [--profile P] [--gas N]]"
+            "error: usage: milkybar attack <file.mb> [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N] [--isa 1|2]]"
         );
         process::exit(1);
     };
@@ -370,11 +373,6 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
             _ => usage(),
         }
     }
-    // JSON mode does not replay attacks, so it must not silently drop `--confirm-vm`.
-    if json && vm.is_some() {
-        usage();
-    }
-
     let ast = parse_or_exit(path, source);
 
     let static_errors = milkybar_core::analyzer::analyze(&ast)
@@ -402,7 +400,17 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
             eprintln!("note: {n}");
         }
         for r in &report.results {
-            println!("{}", attack_json::goal(r.span.line_col(source).0, r));
+            let replay = match (&r.verdict, vm.as_mut()) {
+                (Verdict::Attack { attack_trace, .. }, Some(vm)) => {
+                    Some((vm.confirm(&ast, source, attack_trace), vm.isa()))
+                }
+                _ => None,
+            };
+            let line = r.span.line_col(source).0;
+            println!("{}", attack_json::goal(line, r, replay.as_ref()));
+        }
+        if let Some(vm) = &vm {
+            vm.exit_if_not_reproduced();
         }
         attack_exit(&report);
     }
@@ -428,11 +436,11 @@ fn attack_cmd(path: &str, source: &str, flags: &[String]) {
                 derivation,
                 attack_trace,
             } => {
-                let replay = vm.as_mut().map_or(String::new(), |vm| {
-                    let r = vm.confirm(&ast, source, attack_trace);
-                    format!("  {}", r.line(vm.isa()))
-                });
-                println!("  line {line}: {}  ATTACK{replay}\n      {summary}", r.goal);
+                println!("  line {line}: {}  ATTACK\n      {summary}", r.goal);
+                if let Some(vm) = vm.as_mut() {
+                    let replay = vm.confirm(&ast, source, attack_trace);
+                    println!("      vm: {}", replay.line(vm.isa()));
+                }
                 for d in derivation {
                     println!("        attacker derivation: {d}");
                 }

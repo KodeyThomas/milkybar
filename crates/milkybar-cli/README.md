@@ -49,7 +49,12 @@ for a dropped message) and `claim`. `action` and `claim` carry a `kind`
 (`honest`, `replay`, `chosen`, `offset`, `identity`, `derived`;
 `secrecy_derived`, `agreement_violated`, `soundness_forged`, `no_extractor`)
 and that variant's fields. Values are strings in the text report's form, such
-as `Scalar(<hex>)`. Exit codes are the same as without `--json`.
+as `Scalar(<hex>)`. An `ATTACK` also has `vm_replay`, its replay on the VM
+(see `crates/milkybar-host/README.md`): `status` is `confirmed` (with
+`artifact_sha256` and `gas`), `not_reproduced`, `unknown`, `skipped` (the
+protocol does not compile; each of these three with a `reason`) or `disabled`
+(`--no-confirm-vm`); all but `disabled` name the `isa` (`vm-isa-N`). Exit codes
+are the same as without `--json`.
 
 ## `milkybar attack` exit codes
 
@@ -59,7 +64,12 @@ as `Scalar(<hex>)`. Exit codes are the same as without `--json`.
 | 1 | Usage, read, parse or model error; no verdicts were reached. |
 | 2 | At least one goal is `ATTACK`. |
 | 3 | No goal is `ATTACK`, but at least one is `UNKNOWN` or `UNSUPPORTED`, or the protocol has no goals. |
-| 4 | `--confirm-vm` could not reproduce a reported attack on the lowered VM roles. |
+| 4 | The VM replay could not reproduce a reported attack on the lowered roles (not with `--no-confirm-vm`). |
+
+Test-only hook: with the environment variable `MILKYBAR_TEST_FORCE_VM_MISMATCH`
+set, every VM replay reports "NOT reproduced", so tests can check that a
+disagreement is never silent (exit 4, an error on stderr, the `ATTACK` kept). It
+can only force a failure, never a confirmation; do not set it outside tests.
 
 `ATTACK` takes precedence over `UNKNOWN`, so a CI gate can treat 2 as "broken"
 and 3 as "not decided". `VACUOUS` exits 0: the protocol's own threat model

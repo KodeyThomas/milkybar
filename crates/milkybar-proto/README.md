@@ -29,7 +29,7 @@ group (see `lib/lang/README.md`):
 `tests/differential.rs` runs both: the legacy examples, and the secp256k1
 twin of each (`group::twin` names the secp256k1 profile in every Ristretto255 declaration) together
 with `examples/groups/`. `milkybar-host` (`milkybar vm-run`, `milkybar fuzz`,
-`milkybar attack --confirm-vm`) runs both profiles. `milkybar compile` refuses a protocol with static errors
+`milkybar attack`'s VM replay) runs both profiles. `milkybar compile` refuses a protocol with static errors
 (it runs the analyzer and prints its diagnostics, as `milkybar run` does, but
 has no `--unchecked`), refuses to write a program that does not type-check,
 then lowers every role (see "Artifacts and manifest").

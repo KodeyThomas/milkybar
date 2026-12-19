@@ -4,6 +4,7 @@
 use milkybar_core::attack::{AttackClaim, AttackTrace, GoalResult, Verdict, WireAction};
 use milkybar_core::runtime::Value;
 
+use crate::confirm_vm::Replay;
 use crate::json::Json;
 
 fn num(n: usize) -> Json {
@@ -21,7 +22,8 @@ fn named(values: &[(String, Value)]) -> Json {
         .collect()
 }
 
-pub(crate) fn goal(line: usize, r: &GoalResult) -> Json {
+/// One goal; an `ATTACK` carries `vm_replay`, its VM replay or `disabled` without one.
+pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) -> Json {
     let (verdict, reason) = match &r.verdict {
         Verdict::Holds(m) => ("HOLDS", m),
         Verdict::Attack { summary, .. } => ("ATTACK", summary),
@@ -49,8 +51,31 @@ pub(crate) fn goal(line: usize, r: &GoalResult) -> Json {
             derivation.iter().map(String::as_str).collect(),
         );
         map.insert("attack_trace".into(), trace(attack_trace));
+        map.insert("vm_replay".into(), vm_replay(replay));
     }
     out
+}
+
+/// `{"status": "confirmed" | "not_reproduced" | "unknown" | "skipped" | "disabled", ..}`, with the
+/// `isa` the replay lowered for.
+fn vm_replay(replay: Option<&(Replay, u16)>) -> Json {
+    let Some((replay, isa)) = replay else {
+        return Json::obj([("status", "disabled".into())]);
+    };
+    let (status, isa) = (replay.status().into(), format!("vm-isa-{isa}").into());
+    match replay {
+        Replay::Confirmed { sha256, gas } => Json::obj([
+            ("status", status),
+            ("isa", isa),
+            ("artifact_sha256", sha256.as_str().into()),
+            ("gas", Json::Num(*gas)),
+        ]),
+        Replay::NotReproduced(why) | Replay::Unknown(why) | Replay::Skipped(why) => Json::obj([
+            ("status", status),
+            ("isa", isa),
+            ("reason", why.as_str().into()),
+        ]),
+    }
 }
 
 fn trace(t: &AttackTrace) -> Json {
@@ -151,7 +176,7 @@ mod tests {
         let mut rng = Sha256CtrDrbg::new([7; 32]);
         let report = attack(&ast, &AttackOptions::default(), &mut rng).unwrap();
         let r = &report.results[0];
-        let json = Json::parse(&super::goal(40, r).to_string()).unwrap();
+        let json = Json::parse(&super::goal(40, r, None).to_string()).unwrap();
         assert_eq!(json.get("verdict").unwrap().str(), Ok("ATTACK"));
         assert_eq!(json.get("goal").unwrap().str(), Ok("secrecy Prover.x"));
         assert_eq!(json.get("line").unwrap().num(), Ok(40));
@@ -160,5 +185,7 @@ mod tests {
         assert_eq!(claim.get("kind").unwrap().str(), Ok("secrecy_derived"));
         assert_eq!(claim.get("session").unwrap(), &Json::Null);
         assert_eq!(trace.get("wires").unwrap().arr().unwrap().len(), 5);
+        let vm = json.get("vm_replay").unwrap();
+        assert_eq!(vm.get("status").unwrap().str(), Ok("disabled"));
     }
 }
