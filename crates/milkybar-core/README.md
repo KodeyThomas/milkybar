@@ -430,3 +430,287 @@ Each decision has a recommendation.
 13. **Where this lives.** Recommended: this section of the crate README,
     next to the `Bytes` note, since it is mostly language surface; the
     theory changes go into `src/attack/README.md` with M15.9.
+
+## Byte strings and state (WS20 design, part b)
+
+Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. Nothing below is implemented yet. It covers `Bytes<N>` and
+WS20 20.f (counters, sequence numbers, timestamps and persistent per-role
+state, with a `state` qualifier). Hash-based signatures (part c) need both.
+It builds on part a's declarations (#212) and on WS15's timed corruption and
+interleaving (`src/attack/README.md` §4–5). §9 lists the decisions for the
+owner.
+
+Every reference below is `origin/main` at `9c9434f1`.
+
+### 1. Today, measured
+
+- **`Bytes` is 32 bytes** (see "`Bytes` is a 32-byte digest or draw"
+  above): a SHA-256 output or a `random(Bytes)` draw. There are no byte
+  literals, no concatenation, no slicing and no length. 44 `hash(`/
+  `random(Bytes)` uses in `examples/corpus` all fit that.
+- **Every binding is immutable.** A variable keeps one value and one type
+  for the run (`crates/milkybar-proto/README.md`, "Entries").
+- **Nothing crosses sessions except long-term keys.** Role-level bindings
+  are evaluated once and shared by every session; each session starts from
+  a copy of them (`runtime.rs::replay`: `rt.envs = longterm.clone()` per
+  session; the engine's `sim.rs`, WS15 §1.3). A counter, a ratchet or a
+  one-time key index cannot be written.
+- **The protocol language has no ordering.** `BinaryOp` is `+ - * == !=`, so
+  a replay window (`seq > last`) cannot be written either.
+- **The implementation tier already has** `[u8; N]`, variable-length
+  `bytes` with public lengths, `u64` and loops, so the generated code needs
+  no new language feature.
+
+### 2. `Bytes<N>`
+
+#### 2.1 Syntax and semantics
+
+```text
+let tag: Bytes<16> = random(Bytes<16>);
+let both = a ++ b;              // Bytes<N> ++ Bytes<M> : Bytes<N + M>
+let k1 = okm[0..32];            // constant bounds only : Bytes<32>
+let ctx = b"milkybar/ctx";      // byte literal : Bytes<12>
+let id = 0x0102ff;              // hex literal : Bytes<3>
+```
+
+- `Bytes<N>` for `1 <= N <= 65536` (decision 1). `Bytes` is a permanent
+  alias of `Bytes<32>`, so every existing protocol means what it meant.
+- Types of different widths are distinct; there is no implicit padding or
+  truncation.
+- `++` concatenates; `b[i..j]` slices with **constant** bounds, `0 <= i < j
+  <= N`; literals are public constants. `==` and `!=` compare equal widths.
+- `hash` keeps returning the hash's output width: `Bytes<32>` for the
+  part-a hashes, `Bytes<64>` once `sha512` is a declarable hash, and
+  `H.hash<N>(..)` for an extendable-output hash (`shake256`).
+- `K.expand(prk, info)` may be bound to a `Bytes<N>` (HKDF's `L = N`).
+- A `Bytes<N>` item in a `hash` is framed with its length, so `a ++ b` and
+  the two items `a, b` hash differently.
+- **Variable-length strings are not in this part** (decision 2). Protocol
+  messages are typed values; a signature or MAC over several values takes
+  them as items, and nothing in the WS20 list needs a length known only at
+  run time.
+
+#### 2.2 Wire, state and generated code
+
+`Bytes<N>` is `[u8; N]` in the generated code and `N` raw bytes on the wire,
+so the manifest's lengths stay per slot. `++` and constant slices lower to
+copies. A secret `Bytes<N>` is `secret [u8; N]` under WS14; constant slice
+bounds keep L0403 (secret index) out of it.
+
+#### 2.3 Attacker theory: byte ranges
+
+A new theory `bytes/1`, with constructors `concat` and `slice(i, j)` and
+the equations `slice(concat(a, b), 0, |a|) = a`, `slice(concat(a, b), |a|,
+|a| + |b|) = b`, `slice(slice(x, i, j), k, l) = slice(x, i + k, i + l)` and
+`concat(slice(x, i, j), slice(x, j, k)) = slice(x, i, k)`.
+
+Normal form: every `Bytes<N>` node is a sequence of maximal parts `(atom,
+range)` and constants; WS18 symvm already tags byte parts this way (§4.2
+there). Deduction is per atom: the attacker knows `slice(x, i, j)` when it
+knows a set of parts of `x` whose ranges cover `[i, j)`, or knows `x`
+itself. It can build any `concat` of known values and any slice of a known
+value.
+
+Completeness: `Complete { byte-ranges }`, provided every atom is opaque
+(a draw, a free-hash output, a theory constructor), which is the
+random-oracle assumption WS15 already states. Partial knowledge of an atom
+then reveals nothing about its other bytes. An atom with internal structure
+the engine does not model (an XOR, 20.b) is outside the fragment.
+
+### 3. State (20.f)
+
+#### 3.1 Syntax
+
+```text
+role Client { state public seq: Counter = 0; }
+role Server {
+    secret sk = random(S.Sk);
+    state public last: Counter = 0;          // persists across sessions
+    state secret ck: Bytes<32> = hash("ck", sk);
+}
+step data {
+    Client { set seq = seq + 1; let c = E.enc(k, 0x00000000 ++ be_bytes(seq), "", m); }
+    Client -> Server: seq; Client -> Server: c;
+    Server { assert seq > last; set last = seq; set ck = hash("ratchet", ck); }
+}
+```
+
+- `state` is a modifier on a **role-level** binding, combined with a label
+  (`state secret`, `state public`). It is the only mutable kind.
+- `set NAME = EXPR;` assigns a state binding of the same role inside a role
+  block. A role block (one generated entry) may `set` a binding at most
+  once; reads before the `set` see the old value, reads after it the new one.
+- **`Counter`** is a type of non-negative integers below 2^64 with `+ 1`,
+  `==`, `!=`, `<`, `<=`, `>`, `>=`, and nothing else. The four orderings are
+  new operators, defined on `Counter` only. Overflow aborts the role (the
+  WS16 checked-arithmetic trap).
+- **Encodings.** A `Counter` is 8 bytes big-endian on the wire and as a
+  `hash` item; `be_bytes(c)` gives the `Bytes<8>`, so a nonce can be built
+  as `0x00000000 ++ be_bytes(seq)` (`Bytes<12>`).
+- **Time.** `now()` returns a `Counter` chosen by the attacker, under one
+  rule: per role, successive `now()` values never decrease (decision 6).
+  There is no real time.
+- **Stateful signing** (part c): a `sig` scheme marked stateful (XMSS) signs
+  as `S.sign(sk, i, items..)`, where `i` must be a `state Counter` of the
+  signing role that the same block increments after the call. Anything else
+  is an error. This makes index reuse impossible in honest code, so what is
+  left to find is reuse caused by the environment (§3.3).
+
+#### 3.2 Semantics
+
+- **One state per role.** A role is one long-term identity with `sessions
+  R = n` sessions, as today; its `state` bindings belong to that identity
+  and are shared by all its sessions.
+- **Atomic per entry.** A generated entry loads the role's persistent
+  fields at its start and stores them at its end. With sequential sessions
+  (today) session `s` sees the state left by session `s - 1`. With
+  `interleave` (WS15 M15.5) two sessions can both load before either
+  stores, which is exactly the lost-update bug real implementations have;
+  the scheduler explores it.
+- **Corruption** reveals the role's state at the corruption event (WS15
+  timed corruption, M15.7); an untimed `corrupt` reveals the initial state,
+  as today.
+
+#### 3.3 Threats and goals
+
+```text
+threat { sessions A = 3, B = 3; network active; rollback A; }
+goal once A.i;
+```
+
+- `rollback R` lets the attacker restore any earlier persistent state of
+  `R` before any entry (a VM snapshot, a backup restored). It is an event in
+  the WS15 schedule, so it composes with interleaving and timed corruption.
+- `goal once R.i` holds when no two stateful-sign calls of `R` in one run
+  use the same value of `i`. It is decided by the schedule search alone: a
+  violation is two concrete calls with equal `i`, which replays exactly, so
+  ATTACK needs no forgery. Without `rollback` and with the static rule of
+  §3.1, `once` holds by construction, and the engine reports HOLDS citing the
+  rule (no session bound, like special soundness).
+- `goal secrecy R.ck forward after step s` and `healing after step s` (WS15
+  §5.2) apply unchanged to state bindings: a ratchet's forward secrecy is
+  secrecy of the pre-`s` value against corruption after `s`.
+
+#### 3.4 Generated code and host
+
+- The role's state struct gains the persistent fields, and the manifest
+  marks them `persistent` (`roles[].state[].persistent`).
+- The host keeps one persistent blob per role and copies it into the state
+  input of each entry and back out of its result. Today the host already
+  threads the state through a session's entries; the change is that the
+  persistent fields come from, and go back to, the role's store rather than
+  the session's.
+- `rollback` in `vm-run` and the replay restores a recorded blob. Nothing
+  changes in the VM, the entry ABI or the gas schedule.
+- Order operators lower to `LT`/`GT` on `u64`; `+ 1` to checked `+`.
+
+### 4. Attack engine
+
+- **State terms.** A state binding is a sequence of nodes, one per `set`,
+  indexed by schedule position. Sessions are bounded (`MAX_SESSIONS` = 8), so
+  a ratchet of depth 8 is eight nested hash nodes, well inside
+  `MAX_THEORY_NODES`.
+- **Counters: interval abstraction.** In a bounded run every honest counter
+  value is a known constant (the number of increments). Attacker-chosen
+  counters (from a wire or `now()`) are unknowns. Every acceptance condition
+  on counters is an order or equality comparison against those constants, so
+  its truth depends only on which interval between consecutive constants
+  the unknown lies in. The solver splits each unknown into those finitely
+  many intervals (each constant is a point interval) and picks one
+  representative per interval. This is complete for counters that reach
+  other primitives only through equality-preserving positions (`hash` and
+  `enc` items, nonces), since two representatives of one open interval are
+  indistinguishable there except through a hash, and two different values
+  hash to unrelated atoms anyway. It declares `Complete { counter-intervals
+  }`; arithmetic on counters other than `+ 1` is not in the language.
+- **`once`** is a property of the schedule (§3.3).
+- **WS18 symvm.** Persistent fields are memory the lifter already tags;
+  rollback and the load/store are host actions in `simulate_vm`, not in
+  summaries, consistent with WS15's rule that schedules change and summaries
+  do not.
+
+### 5. Soundness
+
+| # | Risk | What closes it |
+|---|---|---|
+| 1 | A slice of an atom is treated as revealing the whole atom, or the reverse | per-range deduction (§2.3); unit tests for partial cover, full cover and nested slices |
+| 2 | A structured atom (XOR, a group element's encoding) is sliced as if opaque | the fragment requires opaque atoms; slicing a `Point`'s encoding or an XOR node is `BestEffort` |
+| 3 | The interval abstraction misses a counter value that matters | representatives cover every interval between the run's constants, including below the least and above the greatest; property test against brute force on runs with values below 16 |
+| 4 | State updates assumed atomic where the host is not | the host implements exactly the per-entry load/store the engine assumes; a differential test runs the same schedule in the AST runtime and on the VM and compares persistent blobs |
+| 5 | A HOLDS for `once` without rollback is read as security against rollback | the bounds line prints whether `rollback` was in the threat; HOLDS by the static rule says so |
+| 6 | Timestamps assumed honest | `now()` is attacker-chosen; only monotonicity is assumed, and it is printed |
+| 7 | Overflow wraps and a counter repeats | `Counter` overflow aborts (checked), in both runtimes |
+
+### 6. Milestones
+
+- **M0** (this PR): the design.
+- **M1, `Bytes<N>` surface:** type, literals, `++`, slices, framing,
+  generator. Acceptance: all 146 example files unchanged in check, run,
+  attack and artifacts; a byte-level example (a 16-byte nonce, a split HKDF
+  output) runs on the VM equal to the runtime.
+- **M2, `bytes/1` theory** on the WS15 trait; unit tests per equation and
+  for partial knowledge.
+- **M3, `state`, `set`, `Counter`, order operators:** checker, runtime,
+  generator, host persistence and the manifest flag. Acceptance: a
+  sequence-number example decided both ways (with and without the replay
+  check), sequential sessions only.
+- **M4, engine:** state terms, the interval abstraction, `now()`.
+- **M5, `rollback` and `once`**, with an XMSS-shaped example whose rollback
+  ATTACK replays on the VM (needs part c's library, or a stand-in one-time
+  scheme).
+- **M6, with WS15 M15.5 and M15.7:** interleaved lost updates and ratchet
+  forward secrecy; examples under `examples/primitives/`.
+
+### 7. Effects on other workstreams
+
+- **WS14.** `state secret` fields are secret in the generated state struct.
+  The order comparisons on public counters are public branches.
+- **WS15.** Adds `bytes/1` and the counter abstraction as theories; uses
+  `rollback` and persistent state as schedule events (M15.4).
+- **WS16.** `Counter` lowers to checked `u64`.
+- **WS18.** Manifest flag `persistent`; host load/store; symvm unchanged.
+- **WS19.** Codes M0220–M0239.
+
+### 8. Interactions with part a
+
+With this part, `E.Nonce` becomes `Bytes<12>` (a nonce is public, and the
+distinct-type rule of part a matters for keys, not nonces), so a nonce can
+be built from a counter as in §3.1. AEAD nonce uniqueness (part a §3.3
+item 2) accepts a `state Counter`
+incremented by the same block as a unique nonce source. A `psk` may be a
+`state` binding (a resumption secret that ratchets).
+
+### 9. Decisions for the owner
+
+Each decision has a recommendation.
+
+1. **Width bound.** Recommended: `1 <= N <= 65536`. It covers every WS20
+   value (SLH-DSA-256f signatures are 49,856 bytes) and keeps a state struct
+   within the default profile's memory. Alternative: 4096, which keeps
+   SLH-DSA out of the protocol tier.
+2. **Variable-length strings.** Recommended: not now. Every WS20 item has a
+   fixed size per wire slot, and variable lengths would need a length theory
+   and length-dependent wire framing. Revisit if a target protocol needs one.
+3. **Byte operations.** Recommended: `++`, constant-bound slices, byte and
+   hex literals, `be_bytes` on counters; no runtime indices, no XOR (20.b).
+4. **`state` form.** Recommended: a modifier on role-level bindings plus
+   `set`, at most one `set` per binding per role block, one state per role.
+   Alternative: per-session state with explicit hand-off, which cannot
+   express a long-term counter.
+5. **`Counter` and the order operators.** Recommended: a dedicated `Counter`
+   type below 2^64, `+ 1` and the four orderings only, checked overflow.
+   Alternative: orderings on `Scalar`, which has no order mod `q`.
+6. **Time.** Recommended: `now()` attacker-chosen and monotone per role.
+   Alternative: a global clock the engine schedules, which is more faithful
+   for expiry protocols but adds a clock to every schedule.
+7. **Persistence semantics.** Recommended: per-entry load/store, host-
+   managed, no VM change.
+8. **Stateful signatures.** Recommended: explicit index, the static
+   increment rule, the `rollback` threat and the `once` goal, with `once`
+   HOLDS by rule when there is no rollback. Alternative: an implicit index
+   hidden in `S.sign`, which reads better and hides the state the attack is
+   about.
+9. **Counter abstraction.** Recommended: the interval split of §4, declared
+   `Complete { counter-intervals }`.
+10. **Diagnostic codes.** Recommended: `M0220–M0239`, inside part a's WS20
+    block.
