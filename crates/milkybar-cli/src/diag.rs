@@ -5,7 +5,6 @@
 //! a test) it is the plain text of [`Diagnostic::render`], byte for byte, so
 //! scripts that read stderr see no change.
 
-use std::io::IsTerminal;
 use std::process;
 use std::sync::OnceLock;
 
@@ -52,7 +51,7 @@ pub fn take_color_flag(args: &mut Vec<String>) {
 
 /// Whether to color terminal output: `--color always|never`, else unless
 /// `NO_COLOR` is set and non-empty.
-fn use_color() -> bool {
+pub fn use_color() -> bool {
     match COLOR.get().copied().unwrap_or(Color::Auto) {
         Color::Always => true,
         Color::Never => false,
@@ -62,7 +61,7 @@ fn use_color() -> bool {
 
 /// `d` as text for stderr: a snippet on a terminal, else the plain rendering.
 pub fn render(d: &Diagnostic, path: &str, source: &str) -> String {
-    if std::io::stderr().is_terminal() {
+    if crate::tty::stderr_is_tty() {
         snippet(d, path, source, use_color())
     } else {
         d.render(path, source)

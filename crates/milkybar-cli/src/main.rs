@@ -18,6 +18,7 @@ mod isa;
 mod json;
 mod lang_audit;
 mod lower;
+mod tty;
 mod vm_run;
 
 /// Help for each subcommand: its usage line, then what it does. `lower` has its own.
@@ -405,7 +406,16 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         vm.ill_formed(&ill_formed);
     }
 
-    let report = match milkybar_core::attack::attack(&ast, &options, &mut seeded_rng(seed)) {
+    let mut rng = seeded_rng(seed);
+    let searched = {
+        let goals = ast.goals.len();
+        let _progress = tty::Progress::start(format!(
+            "searching {goals} goal(s), budget {}",
+            options.budget
+        ));
+        milkybar_core::attack::attack(&ast, &options, &mut rng)
+    };
+    let report = match searched {
         Ok(r) => r,
         // The analyzer names the root cause of a protocol the engine cannot run.
         Err(_) if static_errors > 0 => exit_with(&errors, path, source),
@@ -455,15 +465,16 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     }
     for r in &report.results {
         let (line, _) = r.span.line_col(source);
+        let verdict = |label| tty::verdict_line(line, &r.goal, label);
         match &r.verdict {
-            Verdict::Holds(m) => println!("  line {line}: {}  HOLDS\n      {m}", r.goal),
+            Verdict::Holds(m) => println!("{}\n      {m}", verdict("HOLDS")),
             Verdict::Attack {
                 summary,
                 trace,
                 derivation,
                 attack_trace,
             } => {
-                println!("  line {line}: {}  ATTACK\n      {summary}", r.goal);
+                println!("{}\n      {summary}", verdict("ATTACK"));
                 if let Some(vm) = vm.as_mut() {
                     let replay = vm.confirm(&ast, source, attack_trace);
                     println!("      vm: {}", replay.line(vm.isa()));
@@ -475,11 +486,9 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                     println!("        {t}");
                 }
             }
-            Verdict::Unknown(m) => println!("  line {line}: {}  UNKNOWN\n      {m}", r.goal),
-            Verdict::Unsupported(m) => {
-                println!("  line {line}: {}  UNSUPPORTED\n      {m}", r.goal)
-            }
-            Verdict::Vacuous(m) => println!("  line {line}: {}  VACUOUS\n      {m}", r.goal),
+            Verdict::Unknown(m) => println!("{}\n      {m}", verdict("UNKNOWN")),
+            Verdict::Unsupported(m) => println!("{}\n      {m}", verdict("UNSUPPORTED")),
+            Verdict::Vacuous(m) => println!("{}\n      {m}", verdict("VACUOUS")),
         }
     }
     if let Some(vm) = &vm {
