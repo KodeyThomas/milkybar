@@ -27,7 +27,8 @@ protocol Schnorr
 
 The `model` line lists assumptions no `threat` setting changes yet. The
 `threat` line gives the settings in effect and marks each one the protocol did
-not declare `(default)`. Per-role session counts collapse to the largest one,
+not declare `(default)`. Without a `threat` block the search runs one session,
+and the line says that a `HOLDS` from the search covers only that session. Per-role session counts collapse to the largest one,
 which every role then runs; when the declared counts differ, the line says so,
 and `check` warns. The verdicts are then settled against the declared counts:
 an ATTACK that needs a role session beyond its count, or a value derived from
