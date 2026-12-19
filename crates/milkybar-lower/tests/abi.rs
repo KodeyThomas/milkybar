@@ -365,6 +365,84 @@ fn empty_result(a: [u8; 0]) -> [u8; 0] {
 }
 
 #[test]
+fn struct_of_byte_arrays_result_is_flattened_differential() {
+    let source = r#"
+struct RoleOut {
+    state: secret [u8; 40],
+    outbox: [u8; 3],
+}
+struct Mixed { ok: bool, b: [u8; 2] }
+fn step(state: secret [u8; 40], x: u8) -> RoleOut {
+    let mut out = RoleOut { state: state, outbox: [0u8; 3] };
+    out.state[0] = state[39];
+    out.outbox[2] = x;
+    return out;
+}
+fn flat(state: [u8; 40], x: u8) -> [u8; 43] {
+    let mut out = [0u8; 43];
+    for i in 0u64..40u64 {
+        out[i] = state[i];
+    }
+    out[0] = state[39];
+    out[42] = x;
+    return out;
+}
+fn mixed() -> Mixed {
+    return Mixed { ok: true, b: [1u8, 2u8] };
+}
+"#;
+    let program = compile_ok(source);
+    let step = lower_ok(&program, "step", &EntryShape::new());
+    let flat = lower_ok(&program, "flat", &EntryShape::new());
+    let result = &step.manifest.result;
+    assert_eq!(
+        result.layout,
+        ResultLayout::ByteStruct {
+            name: "RoleOut".to_string(),
+            fields: vec![("state".to_string(), 40), ("outbox".to_string(), 3)],
+            len: 43,
+            packed_words: 2,
+        }
+    );
+    assert_eq!(result.stack_words, 2);
+    assert_eq!(result.wire_type(), flat.manifest.result.ty);
+    assert_eq!(step.manifest.args, flat.manifest.args);
+
+    for seed in [0u8, 1, 0x80, 0xff] {
+        let state: Vec<u8> = (0..40usize)
+            .map(|i| seed.wrapping_add((i * 7) as u8))
+            .collect();
+        let args = [byte_array(&state), Value::Int(LangU256::from_u64(9))];
+        check(&step, &program, "step", &args);
+        // The struct crosses the ABI as the bytes of the equivalent `[u8; 43]`.
+        let words = step.manifest.encode_args(&args).expect("encode");
+        let output =
+            |lowered: &Lowered| match lowered.artifact.execute(lowered.entry, &words, &profile()) {
+                Ok(VmOutcome::Success { output, .. }) => output,
+                other => panic!("expected success, got {other:?}"),
+            };
+        assert_eq!(output(&step), output(&flat));
+    }
+    assert_eq!(
+        step.manifest.decode_result(&[0; 42]),
+        Err(DecodeError::OutputLength {
+            expected: 43,
+            found: 42
+        })
+    );
+
+    // A struct with any field other than a fixed byte array stays unsupported.
+    let errors = lower_program(&program, "mixed", &profile()).expect_err("mixed result");
+    assert!(errors.iter().any(|error| matches!(
+        &error.kind,
+        LowerErrorKind::UnsupportedType {
+            what: "return type",
+            ty: Type::Struct(_)
+        }
+    )));
+}
+
+#[test]
 fn bytes_results_and_literals_differential() {
     let source = r#"
 fn echo(a: bytes) -> bytes { return a; }

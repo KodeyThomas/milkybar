@@ -9,12 +9,16 @@
 //! is static, so lowering is specialized to the message-word count declared
 //! in [`EntryShape`]; [`Manifest::encode_args`] rejects an input whose word
 //! count does not match that declaration.
+//!
+//! A result may also be a struct whose fields are all fixed byte arrays (WS14
+//! M7). It is flattened in field order, so its bytes, words and gas are those of
+//! a `[u8; N]` result of the summed length, and only the decoded value differs.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
 use milkybar_lang::ir;
-use milkybar_lang::types::Type;
+use milkybar_lang::types::{StructDef, Type};
 use milkybar_lang::u256::U256 as LangU256;
 use milkybar_lang::value::Value;
 use milkybar_vm::u256::U256 as VmU256;
@@ -94,9 +98,24 @@ pub enum ArgLayout {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ResultLayout {
     Unit,
-    Scalar { ty: Type },
-    FixedBytes { len: u64, packed_words: u64 },
-    Bytes { capacity_words: u64 },
+    Scalar {
+        ty: Type,
+    },
+    FixedBytes {
+        len: u64,
+        packed_words: u64,
+    },
+    /// A struct of fixed byte arrays, returned as the `len` bytes of its fields
+    /// in order, exactly as a `[u8; len]` result.
+    ByteStruct {
+        name: String,
+        fields: Vec<(String, u64)>,
+        len: u64,
+        packed_words: u64,
+    },
+    Bytes {
+        capacity_words: u64,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -117,6 +136,19 @@ pub struct ResultSpec {
     /// Words the source entry returns to the wrapper over `RET` (the wrapper
     /// itself declares `nrets == 0` and returns output bytes via `RETURN`).
     pub stack_words: u16,
+}
+
+impl ResultSpec {
+    /// The result type as it crosses the ABI: `[u8; len]` for a struct of byte
+    /// arrays, whose struct id means nothing outside its program; `ty` otherwise.
+    pub fn wire_type(&self) -> Type {
+        match self.layout {
+            ResultLayout::ByteStruct { len, .. } => {
+                Type::Array(Box::new(Type::U(milkybar_lang::Bits::B8)), len)
+            }
+            _ => self.ty.clone(),
+        }
+    }
 }
 
 /// Entry selection, argument/result layout and rejection-tag reporting for
@@ -234,12 +266,22 @@ impl Manifest {
                         found: output.len(),
                     });
                 }
-                Ok(Value::Array(
-                    output
-                        .iter()
-                        .map(|byte| Value::Int(LangU256::from_u64(u64::from(*byte))))
-                        .collect(),
-                ))
+                Ok(byte_array(output))
+            }
+            ResultLayout::ByteStruct { fields, len, .. } => {
+                if output.len() as u64 != *len {
+                    return Err(DecodeError::OutputLength {
+                        expected: *len,
+                        found: output.len(),
+                    });
+                }
+                let mut rest = output;
+                let fields = fields.iter().map(|(_, n)| {
+                    let (head, tail) = rest.split_at(*n as usize);
+                    rest = tail;
+                    byte_array(head)
+                });
+                Ok(Value::Struct(fields.collect()))
             }
             ResultLayout::Bytes { capacity_words } => {
                 let max_bytes = capacity_words.saturating_mul(32);
@@ -253,6 +295,15 @@ impl Manifest {
             }
         }
     }
+}
+
+fn byte_array(bytes: &[u8]) -> Value {
+    Value::Array(
+        bytes
+            .iter()
+            .map(|byte| Value::Int(LangU256::from_u64(u64::from(*byte))))
+            .collect(),
+    )
 }
 
 fn pack_bytes(bytes: &[u8]) -> Vec<VmU256> {
@@ -505,6 +556,13 @@ pub(crate) enum EntryResultPlan {
         len: u64,
         packed_words: u64,
     },
+    ByteStruct {
+        ty: Type,
+        name: String,
+        fields: Vec<(String, u64)>,
+        len: u64,
+        packed_words: u64,
+    },
     Bytes {
         ty: Type,
         capacity_words: u64,
@@ -516,7 +574,8 @@ impl EntryResultPlan {
         match self {
             EntryResultPlan::Unit => 0,
             EntryResultPlan::Scalar { .. } => 1,
-            EntryResultPlan::FixedBytes { packed_words, .. } => *packed_words,
+            EntryResultPlan::FixedBytes { packed_words, .. }
+            | EntryResultPlan::ByteStruct { packed_words, .. } => *packed_words,
             EntryResultPlan::Bytes { capacity_words, .. } => capacity_words.saturating_add(1),
         }
     }
@@ -526,6 +585,7 @@ impl EntryResultPlan {
             EntryResultPlan::Unit => Type::Unit,
             EntryResultPlan::Scalar { ty }
             | EntryResultPlan::FixedBytes { ty, .. }
+            | EntryResultPlan::ByteStruct { ty, .. }
             | EntryResultPlan::Bytes { ty, .. } => ty.clone(),
         }
     }
@@ -537,6 +597,18 @@ impl EntryResultPlan {
             EntryResultPlan::FixedBytes {
                 len, packed_words, ..
             } => ResultLayout::FixedBytes {
+                len: *len,
+                packed_words: *packed_words,
+            },
+            EntryResultPlan::ByteStruct {
+                name,
+                fields,
+                len,
+                packed_words,
+                ..
+            } => ResultLayout::ByteStruct {
+                name: name.clone(),
+                fields: fields.clone(),
                 len: *len,
                 packed_words: *packed_words,
             },
@@ -585,11 +657,27 @@ impl EntryPlan {
     }
 }
 
+/// The name and `(field, length)` list of a struct whose every field is a
+/// fixed byte array, the one struct an entry may return.
+fn byte_struct(ty: &Type, structs: &[StructDef]) -> Option<(String, Vec<(String, u64)>)> {
+    let Type::Struct(id) = ty else {
+        return None;
+    };
+    let def = structs.get(*id)?;
+    let fields = def
+        .fields
+        .iter()
+        .map(|(name, ty)| Some((name.clone(), fixed_byte_array_len(ty)?)))
+        .collect::<Option<_>>()?;
+    Some((def.name.clone(), fields))
+}
+
 /// Check the selected entry's signature and shape, returning its lowering
 /// plan. Signature errors are reported at the function span because the IR
 /// does not keep per-parameter spans.
 pub(crate) fn entry_plan(
     func: &ir::FuncDef,
+    structs: &[StructDef],
     shape: &EntryShape,
 ) -> Result<EntryPlan, Vec<LowerError>> {
     let mut errors = Vec::new();
@@ -716,14 +804,20 @@ pub(crate) fn entry_plan(
         next_word = first_word;
     }
 
+    let byte_struct = byte_struct(&func.ret, structs);
     let result = match &func.ret {
         Type::Unit => Some(EntryResultPlan::Unit),
         _ if is_scalar(&func.ret) => Some(EntryResultPlan::Scalar {
             ty: func.ret.clone(),
         }),
-        _ if fixed_byte_array_len(&func.ret).is_some() => {
-            let len = fixed_byte_array_len(&func.ret).expect("checked above");
-            let packed_words = ceil_words(len);
+        _ if fixed_byte_array_len(&func.ret).is_some() || byte_struct.is_some() => {
+            let len = match &byte_struct {
+                Some((_, fields)) => fields
+                    .iter()
+                    .try_fold(0u64, |sum, (_, len)| sum.checked_add(*len)),
+                None => fixed_byte_array_len(&func.ret),
+            };
+            let packed_words = len.map_or(u64::MAX, ceil_words);
             if packed_words > u64::from(u16::MAX) {
                 errors.push(LowerError {
                     span: func.span,
@@ -734,10 +828,21 @@ pub(crate) fn entry_plan(
                 });
                 None
             } else {
-                Some(EntryResultPlan::FixedBytes {
-                    ty: func.ret.clone(),
-                    len,
-                    packed_words,
+                let ty = func.ret.clone();
+                let len = len.expect("a summed length fits its packed words");
+                Some(match byte_struct {
+                    Some((name, fields)) => EntryResultPlan::ByteStruct {
+                        ty,
+                        name,
+                        fields,
+                        len,
+                        packed_words,
+                    },
+                    None => EntryResultPlan::FixedBytes {
+                        ty,
+                        len,
+                        packed_words,
+                    },
                 })
             }
         }
@@ -809,7 +914,7 @@ mod tests {
             .iter()
             .find(|func| func.name == "f")
             .expect("entry function");
-        let plan = entry_plan(at_func, &EntryShape::new())
+        let plan = entry_plan(at_func, &at_program.structs, &EntryShape::new())
             .expect("u16::MAX packed entry words are within the limit");
         assert_eq!(plan.nargs, u16::MAX);
         assert!(matches!(
@@ -825,7 +930,7 @@ mod tests {
             .iter()
             .find(|func| func.name == "f")
             .expect("entry function");
-        let errors = entry_plan(over_func, &EntryShape::new())
+        let errors = entry_plan(over_func, &over_program.structs, &EntryShape::new())
             .expect_err("u16::MAX + 1 packed entry words must be rejected");
         assert!(errors.iter().any(|error| matches!(
             error.kind,

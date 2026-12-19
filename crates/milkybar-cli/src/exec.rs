@@ -92,7 +92,7 @@ pub(crate) fn sidecar_json(
         ("entry", (m.function_index as u64).into()),
         ("source_function", (m.source_function as u64).into()),
         ("params", params.collect()),
-        ("ret", m.result.ty.to_string().into()),
+        ("ret", m.result.wire_type().to_string().into()),
         ("result_words", result_words.into()),
         ("rejection_tags", tags.collect()),
         ("functions", functions.collect()),
