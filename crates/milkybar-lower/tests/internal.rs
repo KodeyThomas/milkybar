@@ -71,7 +71,7 @@ fn internal_array_arguments_and_returns_differential() {
 fn inc_all(a: [u64; 4]) -> [u64; 4] {
     let mut out: [u64; 4] = [0u64; 4];
     for i in 0u64..4u64 {
-        out[i] = a[i] + 1u64;
+        out[i] = a[i] +% 1u64;
     }
     return out;
 }
@@ -83,11 +83,11 @@ fn chain(a: [u64; 4]) -> [u64; 4] {
 fn entry(x: u64) -> u64 {
     let mut a: [u64; 4] = [0u64; 4];
     a[0] = x;
-    a[1] = x * 2u64;
+    a[1] = x *% 2u64;
     a[2] = x ^ 0xABCDu64;
-    a[3] = x + 100u64;
+    a[3] = x +% 100u64;
     let b = chain(a);
-    return b[0] + b[1] * 3u64 + b[2] * 5u64 + b[3] * 7u64;
+    return b[0] +% b[1] *% 3u64 +% b[2] *% 5u64 +% b[3] *% 7u64;
 }
 "#;
     let program = compile_ok(source);

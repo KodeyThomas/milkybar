@@ -1,7 +1,8 @@
 //! Diagnostic codes. They live here until WS19's error-code registry in
 //! `milkybar-core` takes them over. `L0400`–`L0419` is the secrecy block of the
-//! WS14 design (README, "Secrets (WS14 design)", §7); `L0440`–`L0459` is the modules block of the
-//! WS17 design ("Modules (WS17 design)", §8).
+//! WS14 design (README, "Secrets (WS14 design)", §7), `L0420`–`L0439` the arithmetic block of the
+//! WS16 design (§7 there), and `L0440`–`L0459` the modules block of the WS17 design ("Modules
+//! (WS17 design)", §8).
 
 /// A secret `if` condition, loop bound or left operand of `&&`/`||`.
 pub const SECRET_BRANCH: &str = "L0401";
@@ -48,3 +49,10 @@ pub const PUB_MISPLACED: &str = "L0447";
 pub const IMPORTED_ENTRY: &str = "L0449";
 /// (warning) The same file text loaded as two modules through different paths.
 pub const DUPLICATE_MODULE: &str = "L0452";
+
+/// A checked `+ - *` that overflows in a constant expression.
+pub const CONST_OVERFLOW: &str = "L0420";
+/// A narrowing `as` of a constant that does not fit.
+pub const CONST_CAST_OVERFLOW: &str = "L0421";
+/// (warning) A wrapping operator that the bounds prove can never wrap.
+pub const NEEDLESS_WRAP: &str = "L0428";

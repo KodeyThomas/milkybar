@@ -588,6 +588,9 @@ fn lang_cmd(
 
     match action {
         "check" => {
+            for w in &program.warnings {
+                eprintln!("{}", w.render(path, source));
+            }
             if secrecy {
                 let warnings = milkybar_lang::secrecy::check(&program);
                 for w in &warnings {
