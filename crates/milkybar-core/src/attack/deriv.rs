@@ -8,7 +8,7 @@ use super::sim::Wire;
 use super::syntax::protocol_literals;
 use crate::ast::Protocol;
 use crate::group::{Field, Fq};
-use crate::runtime::{Value, hash};
+use crate::term::{Value, hash};
 
 /// Where a term of a derivation comes from: a value that exists in any run of
 /// the same protocol at the same point.

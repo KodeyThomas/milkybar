@@ -8,8 +8,9 @@ use std::path::{Path, PathBuf};
 
 use milkybar_core::ast::Protocol;
 use milkybar_core::group::{Profile, twin};
-use milkybar_core::runtime::{OsRng, RunOptions};
+use milkybar_core::runtime::OsRng;
 use milkybar_core::span::Severity;
+use milkybar_oracle::RunOptions;
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -47,7 +48,7 @@ fn runs(source: &str, profile: Profile) -> Option<Protocol> {
     {
         return None;
     }
-    match milkybar_core::runtime::run(&proto, &RunOptions::default(), &mut OsRng) {
+    match milkybar_oracle::run(&proto, &RunOptions::default(), &mut OsRng) {
         Ok(r) if r.all_passed() => Some(proto),
         _ => None,
     }

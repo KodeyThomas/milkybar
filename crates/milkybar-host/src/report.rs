@@ -1,11 +1,10 @@
-//! The text of `milkybar run`, for the runtime's report and for a host run, so the two can be
-//! diffed: the wire values, optionally every role's final values, and one PASS/FAIL line per
-//! check.
+//! The text of `milkybar run` for a host run: the wire values, optionally every role's final
+//! values, and one PASS/FAIL line per check. `milkybar-oracle` prints the AST runtime's report
+//! with the same line formats, so the two can be diffed.
 
 use std::fmt::Write;
 
 use milkybar_core::ast::{LocalStmt, Protocol, StepItem};
-use milkybar_core::runtime::{RunReport, Value};
 use milkybar_core::span::Span;
 use milkybar_lang::InterpOptions;
 use milkybar_proto::drive::{Abort, Executor, Interp};
@@ -73,7 +72,8 @@ fn display(ty: Ty, b: &[u8]) -> String {
     }
 }
 
-fn wire_line(out: &mut String, head: &str, delivered: Option<&str>, sent: &str) {
+/// One wire message: `DROPPED`, `TAMPERED` or its delivered value.
+pub fn wire_line(out: &mut String, head: &str, delivered: Option<&str>, sent: &str) {
     let _ = match delivered {
         None => writeln!(out, "{head}: DROPPED"),
         Some(d) if d != sent => writeln!(out, "{head}: {d}  (TAMPERED, sent {sent})"),
@@ -81,53 +81,13 @@ fn wire_line(out: &mut String, head: &str, delivered: Option<&str>, sent: &str) 
     };
 }
 
-fn check_line(out: &mut String, source: &str, c: &Check, status: &str) {
-    let _ = writeln!(
-        out,
-        "  {} line {}: {status}",
-        c.scope,
-        c.span.line_col(source).0
-    );
+/// One check's status, under its scope and source line.
+pub fn check_line(out: &mut String, source: &str, scope: &str, span: Span, status: &str) {
+    let line = span.line_col(source).0;
+    let _ = writeln!(out, "  {scope} line {line}: {status}");
 }
 
-/// `milkybar run`'s output for a runtime report.
-pub fn runtime_output(proto: &Protocol, source: &str, r: &RunReport, trace: bool) -> Output {
-    let mut out = format!("protocol {}\n", proto.name.name);
-    for m in &r.wire {
-        let kind = if m.revealed { "reveal" } else { "send" };
-        let head = format!("  [{}] {} -> {} {kind} {}", m.step, m.from, m.to, m.var);
-        let delivered = m.delivered.as_ref().map(Value::display);
-        wire_line(&mut out, &head, delivered.as_deref(), &m.sent.display());
-    }
-    if trace {
-        for (role, vars) in &r.roles {
-            let _ = writeln!(out, "  role {role}:");
-            for (k, v) in vars {
-                let _ = writeln!(out, "    {k} = {}", v.display());
-            }
-        }
-    }
-    for c in &r.checks {
-        let check = Check {
-            scope: c.scope.clone(),
-            span: c.span,
-        };
-        check_line(
-            &mut out,
-            source,
-            &check,
-            if c.passed { "PASS" } else { "FAIL" },
-        );
-    }
-    let failed = r.checks.iter().filter(|c| !c.passed).count();
-    Output {
-        stdout: out,
-        failed,
-        ok: failed == 0,
-    }
-}
-
-/// The same output for the first session of a host run. A role that stopped before a check
+/// `milkybar run`'s output for the first session of a host run. A role that stopped before a check
 /// leaves it `NOT RUN`, and its unsent messages `NOT SENT`: a `REVERT` ends the role, where the
 /// runtime evaluates every check. A role blocked on a dropped message is an error, as in the
 /// runtime when the receiver reads a dropped value.
@@ -226,7 +186,7 @@ pub fn host_output(
             Some(Some(_)) => "NOT RUN",
         };
         failed += (status == "FAIL") as usize;
-        check_line(&mut out, source, &c, status);
+        check_line(&mut out, source, &c.scope, c.span, status);
     }
     Ok(Output {
         stdout: out,

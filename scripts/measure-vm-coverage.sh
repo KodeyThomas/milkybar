@@ -26,6 +26,7 @@ publish = false
 milkybar-core = { path = "$root/crates/milkybar-core" }
 milkybar-host = { path = "$root/crates/milkybar-host" }
 milkybar-lang = { path = "$root/crates/milkybar-lang" }
+milkybar-oracle = { path = "$root/crates/milkybar-oracle" }
 milkybar-proto = { path = "$root/crates/milkybar-proto" }
 milkybar-vm = { path = "$root/crates/milkybar-vm" }
 EOF
@@ -36,7 +37,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use milkybar_core::attack::{AttackClaim, AttackOptions, Verdict, attack};
-use milkybar_core::runtime::{self, RunOptions};
+use milkybar_oracle::RunOptions;
 use milkybar_core::span::Severity;
 use milkybar_host::{HonestNetwork, Host, RngDraws, ScriptedNetwork, SplitMix64, TraceDraws};
 use milkybar_vm::Profile;
@@ -114,7 +115,7 @@ fn measure(root: &Path, path: &Path, isa: u32) -> String {
         Err(u) => (0, format!("UNKNOWN {}", u.reason)),
     };
     let t = Instant::now();
-    let rt = runtime::run(&proto, &RunOptions::default(), &mut SplitMix64(1));
+    let rt = milkybar_oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1));
     let rt_ms = ms(t);
     let rt_result = match rt {
         Ok(r) if r.all_passed() => "pass".to_string(),

@@ -2,7 +2,7 @@
 //! of `Value::display`, as in the human-readable report.
 
 use milkybar_core::attack::{AttackClaim, AttackTrace, GoalResult, Verdict, WireAction};
-use milkybar_core::runtime::Value;
+use milkybar_core::term::Value;
 
 use crate::confirm_vm::Replay;
 use crate::json::Json;

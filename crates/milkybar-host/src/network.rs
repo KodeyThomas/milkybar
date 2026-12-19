@@ -5,7 +5,8 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use milkybar_core::attack::AttackTrace;
 use milkybar_core::group::{Elem, Fq, GroupId};
-use milkybar_core::runtime::{Fault, Value};
+use milkybar_core::runtime::Fault;
+use milkybar_core::term::Value;
 use milkybar_proto::{Channel, Draw, Generated, Message, Ty};
 use rand_core::{CryptoRng, RngCore};
 

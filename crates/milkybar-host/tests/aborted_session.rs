@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use milkybar_core::attack::{AttackClaim, AttackTrace};
 use milkybar_core::group::{Fq, GroupId};
-use milkybar_core::runtime::{Replay, Value, replay};
+use milkybar_core::runtime::{Replay, replay};
+use milkybar_core::term::Value;
 use milkybar_host::{Delivery, Host, Network, SplitMix64, TraceDraws};
 use milkybar_proto::drive::Abort;
 use milkybar_proto::{Channel, Generated, artifact};

@@ -13,7 +13,8 @@ use milkybar_core::attack::{
 };
 use milkybar_core::group::{Fq, Profile, twin};
 use milkybar_core::parser::parse_str;
-use milkybar_core::runtime::{OsRng, Replay, ReplayReport, Value, replay};
+use milkybar_core::runtime::{OsRng, Replay, ReplayReport, replay};
+use milkybar_core::term::Value;
 
 /// `(protocol, goal, why)`: the goals whose secp256k1 twin gets `UNKNOWN`
 /// where Ristretto255 gets `ATTACK`, because the attack needs the identity

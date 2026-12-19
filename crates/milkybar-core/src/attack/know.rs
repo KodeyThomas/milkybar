@@ -11,7 +11,7 @@ use super::linalg::Space;
 use super::sim::RunData;
 use super::timed::Grant;
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 /// A named row of the attacker's knowledge: its polynomial and concrete value.
 type Row<F, V> = (String, Poly<F>, V);

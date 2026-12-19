@@ -169,7 +169,7 @@ generated entries on the interpreter:
   and bytes; every role's final state equals the runtime's environment (points
   through `mbp_point_wire`); every check passes on both sides;
 - `--tamper VAR` for every sent variable: the runtime's corruption applied to
-  the wire bytes gives the same overall accept/reject as `runtime::run` with
+  the wire bytes gives the same overall accept/reject as `milkybar_oracle::run` with
   `Fault::Tamper`, and every generated rejection is a check the runtime failed;
 - a flipped low bit of each wire message's first byte: an invalid encoding is
   rejected by the receiver's decode check; a valid one gives the same set of

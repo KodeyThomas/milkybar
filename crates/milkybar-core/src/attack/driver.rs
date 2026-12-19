@@ -28,8 +28,8 @@ use super::timed::{self, Grant};
 use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::{GoalKind, Ident, Protocol, RoleItem, StepItem};
 use crate::group::{Field, GroupId};
-use crate::runtime::Value;
 use crate::span::Diagnostic;
+use crate::term::Value;
 
 struct Settings {
     sessions: usize,

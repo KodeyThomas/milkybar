@@ -43,7 +43,7 @@ use crate::ast::{
     BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem, UnaryOp,
 };
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 /// One signed term `factor * point` (or a bare `point`) of a point equation.
 struct Term<'e> {

@@ -8,8 +8,9 @@ use super::eval::Ctx;
 use super::schedule::{self, Event};
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 use crate::group::{Field, GroupId};
-use crate::runtime::{Setup, Value, generator};
+use crate::runtime::Setup;
 use crate::span::{Diagnostic, Span};
+use crate::term::{Value, generator};
 
 #[derive(Clone, Debug)]
 pub(super) enum Opt<F: Field> {
