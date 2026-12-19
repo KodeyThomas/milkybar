@@ -21,3 +21,396 @@ as `Bytes`, such a value silently becomes 32 bytes, which can change what the
 attacker learns from it or how it collides. `check` does not warn about this,
 because nothing in the source says another width was meant. A declared width
 (`Bytes<N>`) is not implemented.
+
+## Primitives (WS20 design, part a)
+
+Status: design signed off by the owner on 2026-12-19, all 13 decisions as recommended; decision 4 includes adding `group G = Ristretto255;` to the 3 corpus files that rely on the default. Nothing below is implemented yet. It covers WS20 20.a
+(symmetric primitives and pre-shared keys), the hash, KEM and signature
+declarations, and `group` made optional. The equational theories it relies on
+are WS15's (`src/attack/README.md` §2.2, milestones M15.8 and M15.9, already
+approved); this design is the language surface, the implementations and the
+rules that connect them. §10 lists the decisions for the owner.
+
+Every reference below is `origin/main` at `9c9434f1`.
+
+### 1. Today, measured
+
+- **One declaration.** The only primitive a protocol can name is its group
+  profile, `group G = <curve> encoding <id> hash <id>;`
+  (`group/profile.rs`). The hash behind `hash` and `hash_scalar` is chosen
+  through that line, so every protocol carries a group.
+- **A missing `group` is silent.** `Protocol::group_profile` ends in
+  `first.unwrap_or(Profile::LEGACY)`: no line means Ristretto255 + SHA-256,
+  with no diagnostic. 4 of the 146 protocol files under `examples/` have no
+  `group` line (`corpus/trap_salted_commit.mb`, `corpus/blind_otp_secure.mb`,
+  `corpus/commit_reveal.mb`, `corpus/vacuous_empty_verify.mb`); all four use
+  `Scalar`, so all four depend on the default.
+- **Five value types.** `Scalar`, `Point`, `Bytes` (32 bytes, see above),
+  `Bool` and string tags; four built-ins (`random`, `hash`, `hash_scalar`,
+  `inv`). A MAC is written `hash("mac", k, m)` and compared with `==`
+  (`examples/corpus/dh_mac_hash.mb`, `examples/heldout/r08_dh_mac_bound_tag.mb`);
+  there is no encryption, no signature other than one spelled out in group
+  algebra, and no KEM.
+- **No shared secrets.** `knows Owner.var` accepts only a `public` binding
+  (`analyzer.rs::check_knows`), so a pre-shared key cannot be written.
+- **The concrete semantics live in two places.** `milkybar-core`'s runtime
+  computes with `curve25519-dalek`, `k256` and `sha2`; the generated code
+  computes with `lib/lang` on the VM. Since #207, `milkybar run` runs on the
+  VM, and the AST runtime is on its way to `milkybar-oracle` (closeout §1).
+- **`lib/lang` already has** SHA-256 (with HMAC helpers for 32-byte inputs),
+  SHA-512, Keccak-256, SHA3-256 and SHAKE256 (`keccak.mb`, up to 512 output
+  bytes), Ed25519, ECDSA over secp256k1 and BIP-340, each checked against
+  pinned vectors. `ed25519_verify` rejects a non-canonical `s`
+  (`ed25519_sig.mb:165`); `ecdsa_verify` accepts both `s` and `n - s`.
+
+### 2. Syntax
+
+```text
+protocol Psk {
+    hash H = sha256;
+    mac  M = hmac_sha256;
+    kdf  K = hkdf_sha256;
+    aead E = chacha20_poly1305;
+    sig  S = ed25519;
+    kem  Q = dhkem_x25519_hkdf_sha256;
+
+    psk k: E.Key shared Client, Server;
+
+    role Client { secret sk = random(S.Sk); public vk = S.pk(sk); }
+    role Server { knows Client.vk; }
+
+    step hello {
+        Client {
+            nonce n = random(E.Nonce);
+            let c = E.enc(k, n, "hello", vk);
+            let t = S.sign(sk, c);
+        }
+        Client -> Server: n; Client -> Server: c; Client -> Server: t;
+    }
+    step open { Server { let v: S.Pk = E.dec(k, n, "hello", c); } }
+
+    verify Server { assert S.verify(vk, c, t); assert v == vk; }
+    threat { sessions Client = 2, Server = 2; network active; }
+    goal secrecy Client.sk;
+    goal agreement Server accepts with Client on { c };
+}
+```
+
+- **Declarations.** `KIND NAME = SCHEME;` at protocol level, before the
+  roles, for `KIND` in `hash`, `mac`, `kdf`, `aead`, `sig`, `kem`. `group`
+  keeps its form. Declaration names share one namespace with roles and
+  `fn` helpers, so `S.pk` is never ambiguous with `Role.var`.
+- **Operations** are qualified calls, `NAME.op(args)`:
+
+  | Kind | Operations | Types |
+  |---|---|---|
+  | `hash` | `H.hash(tag, items..)` | output `Bytes` |
+  | `mac` | `M.mac(k, items..)` | `M.Key`, output `M.Tag` |
+  | `kdf` | `K.extract(salt, items..)`, `K.expand(prk, info)` | `K.Prk`; `expand`'s output type comes from its binding's annotation |
+  | `aead` | `E.enc(k, n, ad, m)`, `E.dec(k, n, ad, c)` | `E.Key`, `E.Nonce`, `E.Ct` |
+  | `sig` | `S.pk(sk)`, `S.sign(sk, items..)`, `S.verify(vk, items.., t)` | `S.Sk`, `S.Pk`, `S.Sig` |
+  | `kem` | `Q.pk(sk)`, `Q.encaps(pk, r)`, `Q.key(pk, r)`, `Q.decaps(sk, c)` | `Q.Sk`, `Q.Pk`, `Q.Coins`, `Q.Ct`, `Q.Key` |
+
+  `items..` are framed as `hash`'s are today (one typed item per argument).
+  The bare built-ins `hash` and `hash_scalar` keep working and mean the
+  protocol's hash (§3.1).
+- **Types** are qualified the same way (`random(E.Key)`, `let v: S.Pk = ..`).
+  Each declaration's types are distinct from every other type, including
+  another declaration of the same scheme: an `E.Key` is not an `M.Key` and is
+  not `Bytes`. There are no conversions between them; a protocol that needs
+  two keys from one secret derives them with `K.expand`.
+- **Randomness is explicit for KEMs** (`Q.encaps(pk, r)` with `r` drawn as
+  `random(Q.Coins)`), so the attacker model can name it. Signing takes no
+  coins: every scheme above signs deterministically, or hedges with coins the
+  library draws (part c's SLH-DSA), which the theory does not see.
+- **`dec` and `decaps`** may fail. A failing `E.dec` aborts the role, exactly
+  as an undecodable point does today. `Q.decaps` never fails for schemes with
+  implicit rejection; it returns the rejection key.
+- **`psk NAME: TYPE shared R1, R2..;`** declares a long-term secret drawn once
+  by the host and held by the named roles. It is `secret` in each of them, it
+  is never on a wire, and `corrupt R1` reveals it. `goal secrecy R1.NAME`
+  names it as any secret.
+
+### 3. Semantics
+
+#### 3.1 Hash and group
+
+- A protocol has **one hash function** in this design. It is the `hash`
+  declaration's scheme, or the group's `hash` clause; if both exist they must
+  name the same function (error otherwise). `hash(..)`, `hash_scalar(..)`
+  and `H.hash(..)` all use it. Only 32-byte hashes are accepted until part b
+  (`Bytes<N>`) lands: `sha256`, `sha3_256`, `keccak_256`.
+- **No group, two phases** (decision 4):
+  - *Phase W (warn).* A protocol with **any** WS20 declaration and no `group`
+    line has no group: `Scalar`, `Point`, `*` on points, `inv` and
+    `hash_scalar` are errors with a help line naming `group G = ..;`. A
+    protocol with no WS20 declaration and no `group` line keeps today's
+    meaning (`Profile::LEGACY`) and gets warning M0200, "no `group` line:
+    this protocol uses Ristretto255 + SHA-256 by default". New code never
+    depends on the default, and no existing verdict changes.
+  - *Phase N (no group).* One release later, the default goes: no `group`
+    line means no group for every protocol. The four files of §1 get the
+    one-line `group G = Ristretto255;` (an exact alias of today's default).
+- **Domain.** A protocol with no group hashes under a new domain that binds
+  the hash id and the group id `none`, built as `milkybar-v2` binds its ids
+  today (decision D7 of WS9). The legacy and secp256k1 domains are untouched.
+
+#### 3.2 Values and wire
+
+| Type | Wire | Notes |
+|---|---|---|
+| `M.Tag` | scheme output (32 bytes for `hmac_sha256`) | equality is `==`; the generated code compares in constant time (WS14 L0406) |
+| `K.Prk` | 32 bytes | never on a wire unless the protocol sends it |
+| `E.Key`, `E.Nonce` | 32, 12 bytes | |
+| `E.Ct` | `len(framed m) + 16` | the plaintext's framing (below) fixes the length per wire slot |
+| `S.Sk`, `S.Pk`, `S.Sig` | scheme sizes (Ed25519: 32, 32, 64) | each its own fixed-width type, so none of them waits for `Bytes<N>` |
+| `Q.Pk`, `Q.Ct`, `Q.Key` | scheme sizes (X25519 DHKEM: 32, 32, 32; ML-KEM-768: 1184, 1088, 32) | |
+
+**Plaintext framing.** `E.enc(k, n, ad, m)` encrypts **one** typed value,
+framed as a `hash` item is: a one-byte sort tag, then the value's wire bytes.
+`E.dec` must be bound with a type annotation, and the framing's tag must
+match it, or decryption counts as failed. The tag is what makes the
+theory's "`adec` of the wrong sort has no rewrite" true of the bytes: without
+it, a 32-byte `Bytes` plaintext could decode as a canonical `Scalar` in the
+VM while the engine believes the receiver aborted.
+
+#### 3.3 Attacker theories
+
+The theories are WS15 §2.2's, with three refinements this design fixes:
+
+1. **KEM keys bind the public key:** `decaps(sk, encaps(pk(sk), r)) =
+   key(pk(sk), r)`, and the language's `Q.key(pk, r)` is that `key`. WS15's
+   table writes `key(r)`; that would equate the keys of one `r` under two
+   public keys, an equality real ML-KEM and DHKEM do not have, and an
+   equality the theory adds is attacker power that does not exist (a false
+   ATTACK risk).
+2. **AEAD completeness needs unique nonces.** `aead/1` declares `Complete`
+   only when every `E.enc` under one key takes its nonce from a fresh honest
+   draw in the encrypting instance, or (part b) from a `state` counter the
+   same block increments. A nonce read from a wire, or reused, makes the
+   theory `BestEffort` for every goal whose terms include that key: the
+   symbolic theory knows nothing of keystream reuse, so a `No` there would be
+   a false HOLDS.
+3. **MACs are keyed free functions.** `mac(k, items..)` is a constructor with
+   no destructor; a check is `t == M.mac(k, ..)`, decided by WS15 M15.3b's
+   free-hash deduction. There is no `mac_ok` symbol.
+
+Signature strength follows WS15 decision 6: `ed25519` (canonical-`s`
+verify) and `bip340` are strongly unforgeable and may declare `Complete`
+once M15.9 records the review; `ecdsa_secp256k1` is `BestEffort` because its
+verify accepts `(r, n - s)`. `ml_kem_*` decapsulation is marked
+`probabilistic` (WS15 §6).
+
+#### 3.4 Implementations
+
+| Scheme | `lib/lang` module | VM ops used | Status |
+|---|---|---|---|
+| `sha256`, `sha3_256`, `keccak_256` | existing | `SHA256_BLOCK`, `KECCAK_F1600` | exists |
+| `hmac_sha256`, `hkdf_sha256` | `std/hmac.mb`, `std/hkdf.mb` (general key and message lengths; today's helpers take 32-byte inputs) | `SHA256_BLOCK` | new |
+| `chacha20_poly1305` (RFC 8439) | `std/chacha20.mb`, `std/poly1305.mb` | none: ChaCha20 is ARX on `u32`; Poly1305 is a field mod 2^130 - 5, which WS16's `field` declaration accepts, so at isa 2 it is `F_MUL` | new |
+| `ed25519`, `bip340`, `ecdsa_secp256k1` | existing signature libraries | curve and hash ops | exists; adapter only |
+| `dhkem_x25519_hkdf_sha256` (RFC 9180) | `std/x25519.mb` (RFC 7748 ladder on `ed25519.mb`'s field), `std/dhkem.mb` | field ops | new |
+| `ml_kem_512/768/1024` | none | none | **symbolic only** (decision 11) |
+| `aes_256_gcm` | none | — | deferred (decision 10) |
+
+Under WS17 each scheme is one `std/` module, and the generator imports it
+under the declaration's name: `aead E = chacha20_poly1305;` becomes
+`import "std/aead/chacha20_poly1305.mb" as E;`, so `E.enc` in the protocol
+and `E::enc` in the generated code are the same function.
+
+**Concrete semantics come from `lib/lang` only** (decision 5). The AST
+runtime gains no crypto dependency. It evaluates the new primitives with
+*ideal stand-ins*, pure Rust over the existing `sha2`: `mac`, `kdf` and
+`enc` as keyed random-oracle constructions, and `sig`/`kem` by a table the
+runtime keeps of every `pk`, `sign` and `encaps` it has computed, so that
+`decaps` of a recorded ciphertext returns its key and anything else returns
+`H("kem-rej", sk, c)`. The stand-ins satisfy exactly the theory's equations
+and nothing else, which is what the engine's concrete confirmation needs;
+they are never used for `compile`, and their wire bytes are not the
+scheme's.
+
+### 4. Checker
+
+- Declarations: unknown scheme, duplicate name, a name clashing with a role
+  or `fn`, a kind/scheme mismatch (`aead E = sha256;`), two hashes that
+  disagree. Each is an error.
+- Types: each operation's arguments are checked against the table of §2;
+  `E.dec` and `K.expand` require an annotated binding; `random` accepts the
+  declared `Sk`, `Key`, `Nonce`, `Coins` types.
+- Labels: a `psk` is `secret` in every sharing role. Sending a `Sk`, `Prk`
+  or `psk` raw is the existing "secret sent" error. Reusing an `E.Nonce`
+  binding in two `E.enc` calls in one block is warning M0207 (and, by
+  §3.3 item 2, makes the AEAD theory `BestEffort` for that key).
+- `psk`: each named role exists, at least two are named, and the type is a
+  declared key type.
+
+### 5. Generated code, host and manifest
+
+- `milkybar-proto` emits one `import` per declaration (§3.4) and calls the
+  module's fixed names, the way it calls the group adapter's `mbg_*` today.
+- A failed `E.dec` is a generated `assert` with kind `decrypt` (a new
+  `AssertKind`), so a `REVERT` maps back to the protocol line as `decode`
+  does. An `S.verify` in a `verify` block is an `assert` of kind `assert`.
+- **PSKs.** The host draws each `psk` once per run and writes it into every
+  sharing role's initial state at the offset the manifest gives. The
+  manifest gains `psks` (`name`, `type`, `len`, and per role `offset`) and
+  `primitives` (`name`, `kind`, `scheme`, module path and code hash). No
+  entry signature changes and no VM change.
+- No group: the bundle is `mb_wire.mb` (WS17 decision 13), the hash module
+  and the declared modules; there is no adapter.
+
+### 6. Attack engine
+
+- **Terms.** Each operation is a `Sym::App` of its declaration's theory
+  (WS18 M9). Theory instances are per declaration: two `aead` declarations
+  are two instances with disjoint signatures, which is the purification of
+  WS15 §2.3 with no new rule.
+- **No group.** The engine is monomorphised per group. A protocol with no
+  group runs on the Ristretto255 instance with no `Scalar`/`Point` nodes, and
+  the driver asserts that none appear, so the group theory takes part in no
+  goal and contributes no completeness claim.
+- **PSKs** are role-level secret atoms shared by their roles, never in the
+  attacker's knowledge unless a sharing role is corrupt or the PSK is leaked.
+  The bounds line states the assumption that a `psk` is uniformly random
+  (low-entropy secrets are 20.d's).
+- **Confirmation.** An ATTACK is confirmed against the AST runtime's ideal
+  stand-ins and must **also replay on the VM** (`--confirm-vm`), whatever the
+  flag says, when its trace uses a WS20 primitive: only the VM runs the real
+  scheme. A trace through a symbolic-only primitive cannot replay and ends
+  `UNKNOWN` with the note "attack found in the ideal model of `ml_kem_768`;
+  not executable until decision D5" (decision 6).
+- **symvm (WS18).** Each scheme operation is an intrinsic row, a constructor
+  (`enc`, `mac`, `sign`, `encaps`, `pk`) or a destructor (`dec`, `verify`,
+  `decaps`), with the pinned code hash and the per-call dynamic check of WS18
+  §4.4; a destructor's dynamic check compares the body's bytes with the
+  concrete value of the theory's normal form, which catches an implementation
+  that breaks a declared equation.
+
+### 7. Soundness
+
+| # | Risk | What closes it |
+|---|---|---|
+| 1 | A library breaks a declared equation, so the theory's `No` is wrong | RFC/FIPS vectors in `conformance/`; the symvm dynamic check on every lifted call; ATTACK needs a VM replay |
+| 2 | Nonce reuse under one AEAD key (keystream and Poly1305-key reuse are outside the theory) | §3.3 item 2: `Complete` only for statically unique nonces, `BestEffort` otherwise |
+| 3 | One key used by two primitives (MAC and AEAD) | not expressible: each declaration's types are distinct and have no conversions |
+| 4 | Signature malleability | `ecdsa_secp256k1` is `BestEffort`; strength per scheme, WS15 decision 6 |
+| 5 | A KEM without implicit rejection, or ML-KEM decryption failure | no rejection rule means `BestEffort`; probabilistic equations give `UNKNOWN` (WS15 §6) |
+| 6 | Plaintext decoded at another type succeeds in the VM but fails in the theory | the sort tag in the plaintext framing (§3.2) |
+| 7 | An equation the theory has and the scheme lacks (`key(r)` without `pk`) | §3.3 item 1; equations are reviewed per scheme, and an unreviewed scheme is `BestEffort` |
+| 8 | The ideal stand-in confirms an attack the real scheme does not have | VM replay is mandatory for WS20 primitives; no replay, no ATTACK |
+| 9 | The default group changes meaning silently | warning M0200 in phase W; new declarations never get the default |
+| 10 | A weak PSK | stated in the bounds line; weak secrets are 20.d, which marks such goals `BestEffort` |
+
+A primitive scheme the engine has no theory for is a `check` error, never a
+free symbol; a theory with no reviewed fragment can only find attacks.
+
+### 8. Milestones
+
+Each is one small PR with tests.
+
+- **M0** (this PR): the design.
+- **M1, syntax and checker:** declarations, qualified calls and types,
+  `psk`, the §4 rules, M0200 (phase W), codes. Protocols that use a new
+  primitive get `UNKNOWN` ("primitive `E` is not modelled yet") from
+  `attack` and are refused by `compile`. Acceptance: all 146 example files
+  check, run and attack exactly as before, except M0200 on the four files of
+  §1; a fixture per diagnostic.
+- **M2, `hash` declarations and no group:** `hash H`, the no-group domain,
+  `mb_wire.mb` bundles, the engine's no-group instance. Acceptance: a
+  no-group hash commitment example compiles, runs on the VM and attacks with
+  the same verdicts as its `group` twin.
+- **M3, `lib/lang` symmetric modules:** `hmac`, `hkdf`, `chacha20`,
+  `poly1305`, `chacha20_poly1305`, against RFC 4231, RFC 5869 and RFC 8439
+  vectors in `conformance/`; constant-time traces in the key
+  (`milkybar lower ct`). Needs WS16 field types for Poly1305, or a hand-
+  written field first.
+- **M4, symmetric surface end to end:** ideal stand-ins, generator,
+  `decrypt` asserts, PSK provisioning and the manifest fields; WS15 M15.8's
+  theories wired to it; the nonce rule; ProVerif rows. New examples under
+  `examples/primitives/` with hand-derived ground truth (a PSK handshake, a
+  nonce-reuse trap, a key-confusion trap). Acceptance: their verdicts, 0
+  false HOLDS and 0 false ATTACK on heldout and corpus.
+- **M5, signatures and KEMs:** `sig` over the existing libraries,
+  `std/x25519.mb` and `std/dhkem.mb` (RFC 7748, RFC 9180 vectors), ML-KEM
+  as symbolic only; WS15 M15.9; the VM-replay rule.
+- **M6, symvm rows** for every scheme, with WS18 M9 or later.
+- **M7, phase N:** no `group` means no group; the four files get their
+  `group` line (owner approval, decision 4).
+
+### 9. Effects on other workstreams
+
+- **WS14.** Keys, `Sk`, `Prk` and `psk` are `secret` in the generated
+  code; tag comparison is the `bytes ==` sink, which lowers to `ct_eq`; the
+  failure bit of `dec` and `verify` is declassified with the reason
+  "the receiver's abort is observable".
+- **WS15.** Consumes M15.8 and M15.9 with the three refinements of §3.3,
+  which need recording in WS15 §2.2's table when M15.9 lands.
+- **WS16.** Poly1305 is a `field` mod 2^130 - 5; X25519 reuses the Ed25519
+  field type.
+- **WS17.** One `std/` module per scheme, imported under the declaration's
+  name.
+- **WS18.** Intrinsic rows; manifest fields `psks` and `primitives`.
+- **WS19.** Codes M0200–M0219 (decision 12).
+
+### 10. Decisions for the owner
+
+Each decision has a recommendation.
+
+1. **Declaration form.** Recommended: `KIND NAME = SCHEME;`, operations as
+   `NAME.op(..)` and types as `NAME.Type`, one theory instance per
+   declaration. Alternative: global built-ins (`aenc`, `sign`) with the
+   scheme as an argument, which is shorter but lets one key flow into two
+   schemes.
+2. **One hash per protocol, 32-byte outputs only, until part b.**
+   Recommended. Several hashes (`H1.hash`, `H2.hash`) are easy to add later;
+   SHA-512 and SHAKE need `Bytes<N>`.
+3. **PSK syntax.** Recommended: a top-level `psk k: T shared A, B;`, drawn by
+   the host. Alternative: let `knows` import a `secret`, which blurs the
+   rule that `knows` is a public import.
+4. **Optional group.** Recommended: any WS20 declaration means no implicit
+   group at once; legacy files with no `group` line warn (M0200) for one
+   release, then the default goes. The four files of §1 (three are corpus
+   files) then get `group G = Ristretto255;`, an exact alias, with no ground
+   truth touched; owner approval is needed because they sit in
+   `examples/corpus`. Alternative: keep the default forever for files with
+   no WS20 declaration, which keeps the silent default the plan wanted gone.
+5. **Where concrete semantics live.** Recommended: in `lib/lang` only, run
+   on the VM; `milkybar-core` gains no crypto dependency, and its runtime
+   uses ideal stand-ins. Alternative: Rust implementations in core (about
+   five new crates), which doubles the code to keep in step and runs against
+   the "everything through the VM" goal.
+6. **ATTACK needs a VM replay for WS20 primitives.** Recommended: yes; a
+   trace through a symbolic-only primitive is `UNKNOWN` with a note.
+   Alternative: report it as ATTACK labelled "ideal model", which is
+   probably right (the trace uses only the scheme's equations) but is not
+   demonstrated on the real scheme.
+7. **KEM key binds the public key** (§3.3 item 1). Recommended: amend WS15's
+   `kem` row to `key(pk, r)`.
+8. **AEAD nonce rule** (§3.3 item 2). Recommended as stated. Alternative:
+   refuse a non-unique nonce as a `check` error, which is simpler but rejects
+   the nonce-reuse traps the corpus will want.
+9. **Plaintexts.** Recommended: one typed value per `E.enc`, framed with a
+   sort tag, and an annotated `E.dec`. Tuples can come later.
+10. **Scheme set.** Recommended for this workstream: `sha256`, `sha3_256`,
+    `keccak_256`; `hmac_sha256`; `hkdf_sha256`; `chacha20_poly1305`;
+    `ed25519`, `bip340`, `ecdsa_secp256k1` (`BestEffort`);
+    `dhkem_x25519_hkdf_sha256`; `ml_kem_512/768/1024` symbolic only.
+    AES-GCM deferred: constant-time AES in bytecode is bitsliced and costly,
+    and an AES precompile is a VM and ISA change, which this design does not
+    propose.
+11. **D5, lattice KEMs.** What D5 would add: an NTT precompile in a new
+    `vm-isa-3` with its own gas schedule, which makes ML-KEM (and ML-DSA)
+    executable at a practical gas cost, lets their attacks replay on the VM
+    (decision 6) and lets symvm pin their code. It would not change the KEM
+    theory, the probabilistic rule or the language surface above.
+    There is a middle option needing no VM change: ML-KEM in pure bytecode
+    at isa 2 with WS16's `field Zq = 3329;` and library NTT code, which WS16
+    §6 says fits but is costly (`F_MUL` priced for 256-bit operands).
+    Recommended: keep lattice KEMs symbolic now; after WS16 M9, measure
+    ML-KEM-768 in bytecode at isa 2; bring D5 back only if that measurement
+    is impractical.
+12. **Diagnostic codes.** Recommended: reserve `M0200–M0299` for WS20, with
+    `M0200–M0219` for this part; WS19's registry assigns the final numbers.
+13. **Where this lives.** Recommended: this section of the crate README,
+    next to the `Bytes` note, since it is mostly language surface; the
+    theory changes go into `src/attack/README.md` with M15.9.
