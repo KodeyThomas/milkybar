@@ -24,27 +24,60 @@ use crate::u256::U256;
 pub use curve::Shape;
 use field::Field;
 
-pub const F_ADD: u8 = 0x01;
-pub const F_SUB: u8 = 0x02;
-pub const F_NEG: u8 = 0x03;
-pub const F_MUL: u8 = 0x04;
-pub const F_SQR: u8 = 0x05;
-pub const F_INV: u8 = 0x06;
-pub const F_POW: u8 = 0x07;
-pub const F_SQRT: u8 = 0x08;
-pub const EC_ADD: u8 = 0x10;
-pub const EC_DBL: u8 = 0x11;
-pub const EC_NEG: u8 = 0x12;
-pub const EC_EQ: u8 = 0x13;
-pub const EC_ON_CURVE: u8 = 0x14;
-pub const EC_TO_AFFINE: u8 = 0x15;
-pub const EC_SMUL: u8 = 0x20;
-pub const EC_SMUL_VT: u8 = 0x21;
-pub const EC_MSM: u8 = 0x22;
-pub const EC_MSM_VT: u8 = 0x23;
-pub const SHA256_BLOCK: u8 = 0x30;
-pub const SHA512_BLOCK: u8 = 0x31;
-pub const KECCAK_F1600: u8 = 0x32;
+macro_rules! xops {
+    ($($variant:ident: $name:ident = $byte:literal;)*) => {
+        $(pub const $name: u8 = $byte;)*
+
+        /// Every precompile `op` byte, from the same table as the constants, so a `match` on it
+        /// needs no wildcard arm (`crates/milkybar-symvm`, section 4.9). Whether a `mode` pairs
+        /// with it is [`info`]. API only: the interpreter still dispatches on the byte.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum XopOp {
+            $($variant,)*
+        }
+
+        impl XopOp {
+            /// The precompile an `op` byte names, under any `mode`.
+            pub fn decode(op: u8) -> Option<XopOp> {
+                match op {
+                    $($byte => Some(XopOp::$variant),)*
+                    _ => None,
+                }
+            }
+
+            /// The `op` byte: `XopOp::decode(op.byte()) == Some(op)`.
+            pub fn byte(self) -> u8 {
+                match self {
+                    $(XopOp::$variant => $byte,)*
+                }
+            }
+        }
+    };
+}
+
+xops! {
+    FAdd:        F_ADD        = 0x01;
+    FSub:        F_SUB        = 0x02;
+    FNeg:        F_NEG        = 0x03;
+    FMul:        F_MUL        = 0x04;
+    FSqr:        F_SQR        = 0x05;
+    FInv:        F_INV        = 0x06;
+    FPow:        F_POW        = 0x07;
+    FSqrt:       F_SQRT       = 0x08;
+    EcAdd:       EC_ADD       = 0x10;
+    EcDbl:       EC_DBL       = 0x11;
+    EcNeg:       EC_NEG       = 0x12;
+    EcEq:        EC_EQ        = 0x13;
+    EcOnCurve:   EC_ON_CURVE  = 0x14;
+    EcToAffine:  EC_TO_AFFINE = 0x15;
+    EcSmul:      EC_SMUL      = 0x20;
+    EcSmulVt:    EC_SMUL_VT   = 0x21;
+    EcMsm:       EC_MSM       = 0x22;
+    EcMsmVt:     EC_MSM_VT    = 0x23;
+    Sha256Block: SHA256_BLOCK = 0x30;
+    Sha512Block: SHA512_BLOCK = 0x31;
+    KeccakF1600: KECCAK_F1600 = 0x32;
+}
 
 /// `mode` for a field op at 256 bits: width 0, shape 0.
 pub const FIELD_256: u8 = 0;

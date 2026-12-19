@@ -1,18 +1,9 @@
 audit: prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb --secret ecdsa_sign.sk --secret ecdsa_public_key.sk
-warning[L0401] ecdsa_secp256k1.mb:54:8 in `ecdsa_public_key`: the `if` condition depends on a secret
-warning[L0402] ecdsa_secp256k1.mb:57:13 in `ecdsa_public_key`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
-  flow: pmul(k) -> pmul_base(k) -> pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:259:21)
-warning[L0402] ecdsa_secp256k1.mb:58:39 in `ecdsa_public_key`: a secret argument reaches the `if` condition in `encode`
-  flow: encode(p.inf) -> the `if` condition in `encode` (secp256k1.mb:817:8)
-warning[L0401] ecdsa_secp256k1.mb:122:8 in `ecdsa_sign`: the `if` condition depends on a secret
-warning[L0401] ecdsa_secp256k1.mb:146:16 in `ecdsa_sign`: the `if` condition depends on a secret
-warning[L0401] ecdsa_secp256k1.mb:149:20 in `ecdsa_sign`: the `if` condition depends on a secret
-warning[L0401] ecdsa_secp256k1.mb:152:20 in `ecdsa_sign`: the `if` condition depends on a secret
-warning[L0402] ecdsa_secp256k1.mb:153:32 in `ecdsa_sign`: a secret argument reaches the dividend of `/` or `%` in `mont_pow`
-  flow: sinv(a) -> mont_pow(a) -> the dividend of `/` or `%` in `mont_pow` (secp256k1.mb:201:26)
-warning[L0401] ecdsa_secp256k1.mb:157:24 in `ecdsa_sign`: the `if` condition depends on a secret
-warning[L0402] ecdsa_secp256k1.mb:160:31 in `ecdsa_sign`: a secret argument reaches the shift amount in `ecdsa_put_int`
-  flow: ecdsa_der_of(r) -> ecdsa_put_int(v) -> the shift amount in `ecdsa_put_int` (ecdsa_secp256k1.mb:73:22)
-warning[L0402] ecdsa_secp256k1.mb:160:31 in `ecdsa_sign`: a secret argument reaches the shift amount in `ecdsa_put_int`
-  flow: ecdsa_der_of(r) -> ecdsa_put_int(buf.len) -> the shift amount in `ecdsa_put_int` (ecdsa_secp256k1.mb:82:27)
-0 declassification(s), 11 secrecy warning(s)
+declassify secp256k1.mb:830:8 in `encode`: "the identity is k = 0 mod N, which every protocol rejects"
+declassify ecdsa_secp256k1.mb:54:8 in `ecdsa_public_key`: "an invalid key is rejected once, after a branch-free check"
+declassify ecdsa_secp256k1.mb:122:8 in `ecdsa_sign`: "an invalid key is rejected once, after a branch-free check"
+declassify ecdsa_secp256k1.mb:147:16 in `ecdsa_sign`: "an out-of-range RFC 6979 candidate has probability < 2^-128"
+declassify ecdsa_secp256k1.mb:149:29 in `ecdsa_sign`: "r is published in the signature"
+declassify ecdsa_secp256k1.mb:158:24 in `ecdsa_sign`: "s = 0 has probability < 2^-128"
+declassify ecdsa_secp256k1.mb:161:33 in `ecdsa_sign`: "s is published in the signature"
+7 declassification(s), 0 secrecy warning(s)

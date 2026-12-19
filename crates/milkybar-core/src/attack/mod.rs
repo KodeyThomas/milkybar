@@ -11,11 +11,13 @@ mod deriv;
 mod driver;
 mod eval;
 mod fragment;
+mod freehash;
 mod goals;
 mod know;
 mod linalg;
 mod oracle;
 mod report;
+mod schedule;
 mod search;
 mod shield;
 mod sim;
@@ -32,6 +34,8 @@ mod concurrency_tests;
 mod delivery_tests;
 #[cfg(test)]
 mod deriv_tests;
+#[cfg(test)]
+mod interleave_tests;
 #[cfg(test)]
 mod linalg_tests;
 #[cfg(test)]

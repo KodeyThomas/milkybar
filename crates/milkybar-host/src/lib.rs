@@ -7,7 +7,6 @@ pub mod report;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use milkybar_core::ast::Protocol;
 use milkybar_lang::U256;
 use milkybar_lang::value::Value;
 use milkybar_lower::{LoweredSet, Manifest};
@@ -88,18 +87,6 @@ impl std::fmt::Display for Unknown {
     }
 }
 
-/// The session count of a protocol's `threat` block: the largest per-role count, 1 without one.
-/// The attack engine runs every role in every session the same way.
-pub fn threat_sessions(proto: &Protocol) -> usize {
-    proto.threat.as_ref().map_or(1, |t| {
-        t.sessions
-            .iter()
-            .map(|(_, n)| *n as usize)
-            .max()
-            .unwrap_or(1)
-    })
-}
-
 /// Entry outcomes by symbol and arguments.
 type Memo = Mutex<HashMap<(String, Vec<u8>), Outcome>>;
 
@@ -110,7 +97,7 @@ pub struct Host<'a> {
     pub g: &'a Generated,
     pub artifacts: &'a Artifacts,
     pub profile: Profile,
-    /// Sessions per run; [`threat_sessions`] gives the protocol's own.
+    /// Sessions per run; [`Generated::sessions`] gives the protocol's own.
     pub sessions: usize,
     entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
     /// The entry holding each generated `assert`, by [`AssertSite::line`].

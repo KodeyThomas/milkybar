@@ -89,6 +89,12 @@ pub(crate) fn reachable_functions(
     shape: &EntryShape,
     prims: Precompiles,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
+    if milkybar_lang::module::check_entry(entry).is_err() {
+        return Err(vec![LowerError {
+            span: Span::new(0, 0),
+            kind: LowerErrorKind::ImportedEntry(entry.to_string()),
+        }]);
+    }
     let mut by_name: HashMap<&str, usize> = HashMap::with_capacity(program.funcs.len());
     for (index, func) in program.funcs.iter().enumerate() {
         by_name.insert(func.name.as_str(), index);
@@ -388,6 +394,11 @@ fn check_expr(
 ) {
     match expr {
         Expr::Declassify { value, .. } => check_expr(program, value, mode, position, calls, errors),
+        // Field types and their built-ins lower from WS16 M7.
+        Expr::Builtin { span, .. } => errors.push(LowerError {
+            span: *span,
+            kind: LowerErrorKind::UnsupportedExpression("field built-in or `select` (WS16 M7)"),
+        }),
         Expr::Int { ty, span, .. } => {
             if !matches!(ty, Type::U(_)) {
                 errors.push(LowerError {
@@ -468,6 +479,7 @@ fn check_expr(
             rhs,
             ty,
             span,
+            ..
         } => {
             // `==`/`!=` also compare aggregates and `bytes`, and `+` concatenates
             // `bytes`; every other operator takes scalars.

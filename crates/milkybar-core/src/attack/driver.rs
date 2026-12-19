@@ -4,7 +4,8 @@ use rand_core::{CryptoRng, RngCore};
 
 use super::bind::{TagBinding, tag_binding};
 use super::budget::{
-    MAX_ATTACK_WORK, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget, product_bounds,
+    MAX_ATTACK_WORK, MAX_INTERLEAVED_SESSIONS, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget,
+    product_bounds,
 };
 use super::coverage::agreement_coverage_gap;
 use super::declared::Declared;
@@ -15,8 +16,11 @@ use super::goals::{Agreement, agreement_violated_target, check_agreement, check_
 use super::know::{KnowledgeSpec, build_knowledge_with_budget};
 use super::oracle::Oracle;
 use super::report::{attack_trace, describe, trace_of};
+use super::schedule;
 use super::search::{DerivOutcome, DerivState, derive_for_session};
-use super::sim::{Opt, derived_terms_allowed, options_for, send_slots, simulate};
+use super::sim::{
+    Opt, derived_terms_allowed, interleaved_options, options_for, send_slots, simulate, simulate_on,
+};
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
 use super::special::special_soundness;
 use super::syntax::{role_exists, shadowed_generator_binding};
@@ -31,6 +35,8 @@ struct Settings {
     passive: bool,
     corrupt: BTreeSet<String>,
     leaks: Vec<(String, String)>,
+    /// `interleave` with more than one session on an active network.
+    interleave: bool,
 }
 
 /// Run the bounded attacker search, monomorphised over the protocol's group.
@@ -55,6 +61,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         passive: false,
         corrupt: BTreeSet::new(),
         leaks: Vec::new(),
+        interleave: false,
     };
     if let Some(t) = &proto.threat {
         for (r, n) in &t.sessions {
@@ -72,6 +79,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 .leaks
                 .push((l.owner.name.clone(), l.var.name.clone()));
         }
+        settings.interleave = t.interleave && settings.sessions > 1 && !t.passive;
     }
     for g in &proto.goals {
         match &g.kind {
@@ -148,9 +156,15 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         .unwrap_or_else(|| "G".into());
     let nslots = slots.len();
     let total_slots = nslots * settings.sessions;
-    let radices: Vec<usize> = (0..total_slots)
-        .map(|k| options_for::<F>(k / nslots.max(1), settings.passive).len())
-        .collect();
+    let menu = |k: usize| -> Vec<Opt<F>> {
+        let session = k / nslots.max(1);
+        if settings.interleave {
+            interleaved_options(session, settings.sessions)
+        } else {
+            options_for(session, settings.passive)
+        }
+    };
+    let radices: Vec<usize> = (0..total_slots).map(|k| menu(k).len()).collect();
     let mut total: u128 = 1;
     for r in &radices {
         total = total.saturating_mul(*r as u128);
@@ -164,6 +178,14 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
     } else {
         options.budget
     };
+    // A sampled interleaved menu first walks every relay-only configuration
+    // (each delivery honest or a copy of another session), the cross-session
+    // shapes interleaving adds, while they fit in half the budget.
+    let relay = (settings.interleave && !exhaustive)
+        .then(|| (settings.sessions as u128).checked_pow(total_slots as u32))
+        .flatten()
+        .filter(|n| *n <= options.budget as u128 / 2)
+        .map_or(0, |n| n as usize);
 
     let mut results: Vec<Option<Verdict>> = vec![None; proto.goals.len()];
     let mut notes: Vec<String> = Vec::new();
@@ -307,6 +329,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             _ => None,
         })
         .collect();
+    // A menu attack that holds only beyond the declared counts would settle
+    // UNKNOWN; under `interleave` the walk keeps looking for one that holds
+    // under them, and falls back to the first rejected one.
+    let declared = Declared::of(proto).filter(|_| settings.interleave);
+    let mut rejected: Vec<Option<Verdict>> = vec![None; proto.goals.len()];
     for idx in 0..configs {
         if results
             .iter()
@@ -324,22 +351,41 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         }
         let mut config = vec![Opt::<F>::Honest; total_slots];
         if idx > 0 {
-            if exhaustive {
+            if exhaustive || idx < relay {
                 let mut n = idx;
                 for (k, slot) in config.iter_mut().enumerate() {
-                    let opts = options_for(k / nslots.max(1), settings.passive);
-                    *slot = opts[n % opts.len()].clone();
-                    n /= opts.len();
+                    let opts = menu(k);
+                    let radix = if idx < relay {
+                        settings.sessions
+                    } else {
+                        opts.len()
+                    };
+                    *slot = opts[n % radix].clone();
+                    n /= radix;
                 }
             } else {
                 for (k, slot) in config.iter_mut().enumerate() {
-                    let opts = options_for(k / nslots.max(1), settings.passive);
+                    let opts = menu(k);
                     *slot = opts[(rng.next_u64() as usize) % opts.len()].clone();
                 }
             }
         }
-        let run = simulate(proto, rng, settings.sessions, &config, None, None)
-            .map_err(|err| err.diagnostic(proto.span))?;
+        let run = if settings.interleave {
+            let source = |k: usize| match config[k] {
+                Opt::Replay(j) => Some(j * nslots + k % nslots),
+                _ => None,
+            };
+            // Every same-position copy has a schedule (README §4.2), so a
+            // miss is an engine defect, never a configuration to skip.
+            let events =
+                schedule::interleaved(proto, settings.sessions, source).ok_or_else(|| {
+                    Diagnostic::error("an interleaved configuration has no schedule", proto.span)
+                })?;
+            simulate_on(proto, rng, settings.sessions, &config, None, None, &events)
+        } else {
+            simulate(proto, rng, settings.sessions, &config, None, None)
+        }
+        .map_err(|err| err.diagnostic(proto.span))?;
         menu_explored += 1;
         for (i, g) in proto.goals.iter().enumerate() {
             if results[i].is_some() {
@@ -393,6 +439,12 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 }
                 _ => None,
             };
+            if let (Some(d), Some(Verdict::Attack { attack_trace, .. })) = (&declared, &found)
+                && d.check(proto, &g.kind, attack_trace).is_err()
+            {
+                rejected[i] = rejected[i].take().or(found);
+                continue;
+            }
             if found.is_some() {
                 results[i] = found;
             }
@@ -539,7 +591,8 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         let budgets: Vec<WorkBudget> = pending.iter().map(|p| goal_work[p.0].clone()).collect();
         let facts = delivery_facts(proto, rng, settings.sessions, &goals, &budgets);
         for (&(i, owner, var, forward), f) in pending.iter().zip(facts) {
-            masked[i] = f.masked;
+            // Masking is shown over sequential runs only.
+            masked[i] = f.masked && !settings.interleave;
             for c in f.candidates {
                 if results[i].is_some() {
                     break;
@@ -618,7 +671,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             leaks: &settings.leaks,
             forward: false,
         };
-        let mut state = DerivState::Tried;
+        let mut state = DerivState::Tried { free_hashes: 0 };
         for target in 0..settings.sessions {
             match derive_for_session(
                 proto,
@@ -641,7 +694,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     }
                     let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
                     else {
-                        if matches!(state, DerivState::Tried) {
+                        if matches!(state, DerivState::Tried { .. }) {
                             state = DerivState::Stopped(
                                 "a derived delivery could not be replayed on the final run".into(),
                             );
@@ -658,7 +711,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                         *injective,
                         target,
                     ) {
-                        if matches!(state, DerivState::Tried) {
+                        if matches!(state, DerivState::Tried { .. }) {
                             state = DerivState::Stopped(
                                 "a derived delivery accepted but no longer violated agreement on the target session".into(),
                             );
@@ -737,14 +790,18 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     state = DerivState::Found;
                     break;
                 }
-                DerivOutcome::NoAttack => {}
+                DerivOutcome::NoAttack { free_hashes } => {
+                    if let DerivState::Tried { free_hashes: n } = &mut state {
+                        *n = (*n).max(free_hashes);
+                    }
+                }
                 DerivOutcome::BudgetCut(why) => {
                     if !matches!(state, DerivState::Found | DerivState::BudgetCut(_)) {
                         state = DerivState::BudgetCut(why);
                     }
                 }
                 DerivOutcome::Stopped(why) => {
-                    if matches!(state, DerivState::Tried) {
+                    if matches!(state, DerivState::Tried { .. }) {
                         state = DerivState::Stopped(why);
                     }
                 }
@@ -923,6 +980,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         });
     }
 
+    for (r, x) in results.iter_mut().zip(rejected) {
+        if r.is_none() {
+            *r = x;
+        }
+    }
     for (i, cut) in product_cut.iter().enumerate() {
         if *cut {
             notes.push(format!(
@@ -940,26 +1002,42 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
     let work = format!(
         "{per_goal_work} work units ({MAX_ATTACK_WORK} split across {active_goal_count} active goal(s))"
     );
-    let menu_bounds = format!(
-        "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}, {work}",
-        settings.sessions,
-        if settings.passive {
-            "passive"
-        } else {
-            "active"
-        },
-        if settings.passive {
-            1
-        } else {
-            4 + settings.sessions.saturating_sub(1)
-        },
-        menu_explored,
-        if exhaustive {
-            "(exhaustive)"
-        } else {
-            "(random sample)"
-        }
-    );
+    let menu_bounds = if settings.interleave {
+        format!(
+            "{} interleaved session(s), active network, {} input strategies/slot, {} configuration(s) {}, one schedule each, {work}",
+            settings.sessions,
+            3 + settings.sessions,
+            menu_explored,
+            if exhaustive {
+                "(exhaustive)"
+            } else if relay > 0 {
+                "(every relay-only configuration, then a random sample)"
+            } else {
+                "(random sample)"
+            }
+        )
+    } else {
+        format!(
+            "{} session(s), {} network, {} input strategies/slot, {} configuration(s) {}, {work}",
+            settings.sessions,
+            if settings.passive {
+                "passive"
+            } else {
+                "active"
+            },
+            if settings.passive {
+                1
+            } else {
+                4 + settings.sessions.saturating_sub(1)
+            },
+            menu_explored,
+            if exhaustive {
+                "(exhaustive)"
+            } else {
+                "(random sample)"
+            }
+        )
+    };
     for (g, st) in proto.goals.iter().zip(&deriv_state) {
         match st {
             DerivState::BudgetCut(why) => notes.push(format!(
@@ -972,6 +1050,10 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             )),
             DerivState::NotApplicable(why) => notes.push(format!(
                 "derivation search not applied for `{}`: {why}",
+                describe(g)
+            )),
+            DerivState::Tried { free_hashes } if *free_hashes > 0 => notes.push(format!(
+                "the derivation search for `{}` treated {free_hashes} hash(es) of a delivered value as free (hash.free/1): each equals a hash of the run with equal arguments or is a fresh oracle answer, and it solved every case",
                 describe(g)
             )),
             _ => {}
@@ -1090,7 +1172,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 }
                 if matches!(
                     st,
-                    DerivState::Tried
+                    DerivState::Tried { .. }
                         | DerivState::Stopped(_)
                         | DerivState::BudgetCut(_)
                         | DerivState::Found
@@ -1104,18 +1186,50 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         }
         })
         .collect();
+    if settings.interleave {
+        for (r, g) in results.iter_mut().zip(&proto.goals) {
+            let Verdict::Holds(m) = &r.verdict else {
+                continue;
+            };
+            let why = match &g.kind {
+                GoalKind::Agreement { .. } => "the derivation search and the oracle run on the sequential schedule only, so their miss is no evidence once sessions interleave".to_string(),
+                GoalKind::Secrecy { .. } if settings.sessions > MAX_INTERLEAVED_SESSIONS => {
+                    format!("interleaving is decided for at most {MAX_INTERLEAVED_SESSIONS} sessions")
+                }
+                _ => continue,
+            };
+            r.verdict = Verdict::Unknown(format!("{m}; but {why}"));
+        }
+    }
     if let Some(d) = Declared::of(proto) {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
             d.settle(proto, &g.kind, r, &sessions_work);
         }
     }
+    let rom = proto.threat.as_ref().is_some_and(|t| t.rom_programmable);
     if let Some(shape) = super::concurrency::shape(proto) {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
-            if let (GoalKind::Agreement { .. } | GoalKind::Soundness { .. }, Verdict::Holds(m)) =
-                (&g.kind, &r.verdict)
-            {
+            if !matches!(
+                g.kind,
+                GoalKind::Agreement { .. } | GoalKind::Soundness { .. }
+            ) {
+                continue;
+            }
+            if let Verdict::Holds(m) = &r.verdict {
                 r.verdict =
                     Verdict::Unknown(format!("{m}; but {} ({shape})", super::concurrency::REASON));
+            }
+            if rom && matches!(r.verdict, Verdict::Unknown(_)) {
+                notes.push(super::concurrency::ros_note(&r.goal, &shape));
+            }
+        }
+    }
+    if rom {
+        for r in &mut results {
+            if let Verdict::Holds(m) = &r.verdict {
+                r.verdict = Verdict::Unknown(format!(
+                    "{m}; but `rom programmable` is an analysis abstraction that never gives HOLDS (attack README §4.6)"
+                ));
             }
         }
     }

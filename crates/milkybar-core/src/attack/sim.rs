@@ -5,6 +5,7 @@ use rand_core::{CryptoRng, RngCore};
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym};
 use super::deriv::{Deriv, resolve_deriv};
 use super::eval::Ctx;
+use super::schedule::{self, Event};
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 use crate::group::{Field, GroupId};
 use crate::runtime::{Setup, Value, generator};
@@ -91,6 +92,15 @@ pub(super) fn options_for<F: Field>(session: usize, passive: bool) -> Vec<Opt<F>
     for j in 0..session {
         o.push(Opt::Replay(j));
     }
+    o.extend([Opt::Chosen, Opt::Offset, Opt::Identity]);
+    o
+}
+
+/// The menu when sessions interleave: a replay may copy any other session,
+/// later ones included.
+pub(super) fn interleaved_options<F: Field>(session: usize, sessions: usize) -> Vec<Opt<F>> {
+    let mut o = vec![Opt::Honest];
+    o.extend((0..sessions).filter(|&j| j != session).map(Opt::Replay));
     o.extend([Opt::Chosen, Opt::Offset, Opt::Identity]);
     o
 }
@@ -365,6 +375,20 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
 ) -> Result<RunData<'a, R, F>, SimError> {
+    let events = schedule::sequential(proto, sessions);
+    simulate_on(proto, rng, sessions, config, rewind, markers, &events)
+}
+
+/// [`simulate`] over an explicit schedule of `sessions` sessions' events.
+pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
+    proto: &Protocol,
+    rng: &'a mut R,
+    sessions: usize,
+    config: &[Opt<F>],
+    rewind: Option<&str>,
+    markers: Option<&MarkerPlan>,
+    events: &[Event],
+) -> Result<RunData<'a, R, F>, SimError> {
     let profile = proto.group_profile().map_err(|d| SimError {
         message: d.message,
         span: Some(d.span),
@@ -484,278 +508,375 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     // A `knows` import the encoding cannot carry aborts its owner, as in a replay.
     let longterm_aborted = setup.aborted(|owner, var| encodable::<F>(&longterm[owner][var].val));
 
-    let nslots = send_slots(proto).len();
-    let mut envs: Vec<BTreeMap<String, Env<F>>> = Vec::new();
-    let mut session_publics: Vec<BTreeMap<String, BTreeSet<String>>> = Vec::new();
-    let mut wires: Vec<Wire<F>> = Vec::new();
-    let mut accepted: Vec<BTreeSet<String>> = Vec::new();
-    let mut aborted_roles: Vec<BTreeSet<String>> = Vec::new();
-    let mut random_cache: HashMap<(String, String), Dual<F>> = HashMap::new();
-    let mut marked_slots: Vec<MarkedSlot<F>> = Vec::new();
-    let mut bytes_atoms: Vec<usize> = Vec::new();
-    let mut step_asserts = false;
-    let mut solve: Option<SolveTrace<F>> = None;
+    let mut run = Run {
+        proto,
+        config,
+        rewind,
+        markers,
+        ctx,
+        sessions: (0..sessions)
+            .map(|_| Session {
+                env: longterm.clone(),
+                publics: role_publics.clone(),
+                aborted: longterm_aborted.clone(),
+                accepted: BTreeSet::new(),
+            })
+            .collect(),
+        longterm,
+        in_flight: BTreeMap::new(),
+        sent: BTreeMap::new(),
+        wires: Vec::new(),
+        random_cache: HashMap::new(),
+        marked_slots: Vec::new(),
+        bytes_atoms: Vec::new(),
+        step_asserts: false,
+        solve: None,
+    };
+    for st in &proto.steps {
+        for it in &st.items {
+            let (a, b) = match it {
+                StepItem::RoleBlock(rb) => (&rb.role.name, &rb.role.name),
+                StepItem::Send(sd) => (&sd.from.name, &sd.to.name),
+            };
+            if let Some(role) = [a, b].into_iter().find(|r| !run.longterm.contains_key(*r)) {
+                return Err(format!("unknown role `{role}` in step `{}`", st.name.name).into());
+            }
+        }
+    }
+    for &event in events {
+        match event {
+            Event::Step {
+                session,
+                step,
+                item,
+            } => run.step(session, step, item)?,
+            Event::Send {
+                session,
+                step,
+                item,
+                var,
+                slot,
+            } => run.send(session, step, item, var, slot)?,
+            Event::Deliver { slot } => run.deliver(slot)?,
+            Event::Verify { session } => run.verify(session)?,
+        }
+    }
+    Ok(run.finish(role_publics))
+}
 
-    for s in 0..sessions {
-        let mut senv = longterm.clone();
-        let mut spub = role_publics.clone();
-        let mut aborted = longterm_aborted.clone();
-        let mut slot = 0usize;
-        for step in &proto.steps {
-            for item in &step.items {
-                match item {
-                    StepItem::RoleBlock(rb) => {
-                        let role = rb.role.name.clone();
-                        if !senv.contains_key(&role) {
-                            return Err(format!(
-                                "unknown role `{role}` in step `{}`",
-                                step.name.name
-                            )
-                            .into());
-                        }
-                        if aborted.contains(&role) {
-                            continue;
-                        }
-                        for stmt in &rb.stmts {
-                            match stmt {
-                                LocalStmt::Binding(b) => {
-                                    let cache_key = (role.clone(), b.name.name.clone());
-                                    let rewinding = rewind == Some(role.as_str());
-                                    if rewinding
-                                        && s > 0
-                                        && is_random_call(&b.value)
-                                        && let Some(d) = random_cache.get(&cache_key)
-                                    {
-                                        senv.get_mut(&role)
-                                            .unwrap()
-                                            .insert(b.name.name.clone(), d.clone());
-                                        if let Some(set) = spub.get_mut(&role) {
-                                            if b.kind == BindingKind::Public {
-                                                set.insert(b.name.name.clone());
-                                            } else {
-                                                set.remove(&b.name.name);
-                                            }
-                                        }
-                                        continue;
-                                    }
-                                    ctx.label = format!("{role}.{}#{s}", b.name.name);
-                                    ctx.program_oracle = rewinding && s > 0;
-                                    let r = ctx.eval(&senv[&role], &b.value);
-                                    ctx.program_oracle = false;
-                                    match r {
-                                        Ok(d) => {
-                                            if rewinding && s == 0 && is_random_call(&b.value) {
-                                                random_cache.insert(cache_key, d.clone());
-                                            }
-                                            senv.get_mut(&role)
-                                                .unwrap()
-                                                .insert(b.name.name.clone(), d);
-                                            if let Some(set) = spub.get_mut(&role) {
-                                                if b.kind == BindingKind::Public {
-                                                    set.insert(b.name.name.clone());
-                                                } else {
-                                                    set.remove(&b.name.name);
-                                                }
-                                            }
-                                        }
-                                        Err(Ev::Unbound) => {
-                                            aborted.insert(role.clone());
-                                            break;
-                                        }
-                                        Err(Ev::Fatal(message, span)) => {
-                                            return Err(SimError { message, span });
-                                        }
-                                    }
-                                }
-                                LocalStmt::Assert(a) => {
-                                    if markers.is_some_and(|m| m.session == s) {
-                                        step_asserts = true;
-                                    }
-                                    ctx.program_oracle = false;
-                                    match ctx.eval(&senv[&role], &a.expr) {
-                                        Ok(Dual {
-                                            val: Value::Bool(true),
-                                            ..
-                                        }) => {}
-                                        Ok(_) | Err(Ev::Unbound) => {
-                                            aborted.insert(role.clone());
-                                            break;
-                                        }
-                                        Err(Ev::Fatal(message, span)) => {
-                                            return Err(SimError { message, span });
-                                        }
-                                    }
-                                }
-                            }
-                        }
+/// One session's state: each role's environment and visible public names, the
+/// roles that aborted, and the roles whose `verify` accepted.
+struct Session<F: Field> {
+    env: BTreeMap<String, Env<F>>,
+    publics: BTreeMap<String, BTreeSet<String>>,
+    aborted: BTreeSet<String>,
+    accepted: BTreeSet<String>,
+}
+
+impl<F: Field> Session<F> {
+    fn bind(&mut self, role: &str, name: &str, d: Dual<F>, public: bool) {
+        self.env.get_mut(role).unwrap().insert(name.to_string(), d);
+        if let Some(set) = self.publics.get_mut(role) {
+            if public {
+                set.insert(name.to_string());
+            } else {
+                set.remove(name);
+            }
+        }
+    }
+}
+
+/// A sent value awaiting delivery: `vars[var]` of the send at
+/// `proto.steps[step].items[item]`, `None` when its sender aborted or never
+/// bound it.
+struct InFlight<F: Field> {
+    session: usize,
+    step: usize,
+    item: usize,
+    var: usize,
+    sent: Option<Dual<F>>,
+}
+
+/// The state `simulate` threads through the schedule's events.
+struct Run<'a, 'p, R: RngCore + CryptoRng, F: Field> {
+    proto: &'p Protocol,
+    config: &'p [Opt<F>],
+    rewind: Option<&'p str>,
+    markers: Option<&'p MarkerPlan>,
+    ctx: Ctx<'a, R, F>,
+    longterm: BTreeMap<String, Env<F>>,
+    sessions: Vec<Session<F>>,
+    in_flight: BTreeMap<usize, InFlight<F>>,
+    /// Every value put on the wire, by session and position in the protocol.
+    sent: BTreeMap<(usize, usize, usize, usize), Dual<F>>,
+    wires: Vec<Wire<F>>,
+    random_cache: HashMap<(String, String), Dual<F>>,
+    marked_slots: Vec<MarkedSlot<F>>,
+    bytes_atoms: Vec<usize>,
+    step_asserts: bool,
+    solve: Option<SolveTrace<F>>,
+}
+
+impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
+    fn step(&mut self, s: usize, step: usize, item: usize) -> Result<(), SimError> {
+        let st = &self.proto.steps[step];
+        let StepItem::RoleBlock(rb) = &st.items[item] else {
+            unreachable!("a step event names a role block")
+        };
+        let role = rb.role.name.as_str();
+        let sess = &mut self.sessions[s];
+        if sess.aborted.contains(role) {
+            return Ok(());
+        }
+        let rewinding = self.rewind == Some(role);
+        for stmt in &rb.stmts {
+            match stmt {
+                LocalStmt::Binding(b) => {
+                    let name = b.name.name.as_str();
+                    let public = b.kind == BindingKind::Public;
+                    let random = is_random_call(&b.value);
+                    let cache_key = (role.to_string(), name.to_string());
+                    if rewinding
+                        && s > 0
+                        && random
+                        && let Some(d) = self.random_cache.get(&cache_key)
+                    {
+                        sess.bind(role, name, d.clone(), public);
+                        continue;
                     }
-                    StepItem::Send(sd) => {
-                        if !senv.contains_key(&sd.from.name) {
-                            return Err(format!(
-                                "unknown role `{}` in step `{}`",
-                                sd.from.name, step.name.name
-                            )
-                            .into());
+                    self.ctx.label = format!("{role}.{name}#{s}");
+                    self.ctx.program_oracle = rewinding && s > 0;
+                    let r = self.ctx.eval(&sess.env[role], &b.value);
+                    self.ctx.program_oracle = false;
+                    match r {
+                        Ok(d) => {
+                            if rewinding && s == 0 && random {
+                                self.random_cache.insert(cache_key, d.clone());
+                            }
+                            sess.bind(role, name, d, public);
                         }
-                        if !senv.contains_key(&sd.to.name) {
-                            return Err(format!(
-                                "unknown role `{}` in step `{}`",
-                                sd.to.name, step.name.name
-                            )
-                            .into());
+                        Err(Ev::Unbound) => {
+                            sess.aborted.insert(role.to_string());
+                            break;
                         }
-                        for var in &sd.vars {
-                            let k = s * nslots + slot;
-                            slot += 1;
-                            let opt = config.get(k).cloned().unwrap_or(Opt::Honest);
-                            if let Opt::Derived(d) = &opt
-                                && !d.is_constant()
-                                && !derived_terms_allowed(proto)
-                            {
-                                return Err(
-                                    "derived attacker terms are disabled for protocols with multiple generators".into(),
-                                );
-                            }
-                            let bound_sent = senv
-                                .get(&sd.from.name)
-                                .and_then(|e| e.get(&var.name))
-                                .cloned();
-                            // A value the encoding cannot represent never reaches
-                            // the wire: its sender aborts, as in a replay.
-                            if bound_sent.as_ref().is_some_and(|d| !encodable::<F>(&d.val)) {
-                                aborted.insert(sd.from.name.clone());
-                            }
-                            let sender_aborted = aborted.contains(&sd.from.name);
-                            let sender_missing = sender_aborted || bound_sent.is_none();
-                            if sender_missing && matches!(opt, Opt::Honest) {
-                                continue;
-                            }
-                            let (sent, aborted_delivery) = if sender_missing {
-                                if let Opt::Replay(j) = &opt {
-                                    let replayed = wires.iter().any(|w| {
-                                        w.session == *j
-                                            && w.step == step.name.name
-                                            && w.from == sd.from.name
-                                            && w.to == sd.to.name
-                                            && w.var == var.name
-                                    });
-                                    if !replayed {
-                                        continue;
-                                    }
-                                }
-                                let Some(template) = aborted_sender_template(
-                                    &mut ctx,
-                                    proto,
-                                    &step.name.name,
-                                    &sd.from.name,
-                                    &sd.to.name,
-                                    &var.name,
-                                    &senv[&sd.from.name],
-                                    &wires,
-                                ) else {
-                                    continue;
-                                };
-                                (template, true)
-                            } else {
-                                (bound_sent.expect("bound sender value"), false)
-                            };
-                            let generic = markers.is_some_and(|m| m.generic);
-                            let marked = markers.is_some_and(|m| generic || m.session == s)
-                                && !aborted_delivery;
-                            let algebraic = matches!(sent.sym, Sym::Scalar(_) | Sym::Point(_));
-                            let delivered = if marked && algebraic {
-                                let point = matches!(sent.val, Value::Point(_));
-                                let (d, atom) = if generic {
-                                    ctx.generic_marker(&sent, k)
-                                } else {
-                                    ctx.marker(point, k)
-                                };
-                                let (Sym::Scalar(p) | Sym::Point(p)) = &sent.sym else {
-                                    unreachable!()
-                                };
-                                marked_slots.push(MarkedSlot {
-                                    slot: k,
-                                    is_point: point,
-                                    var: var.name.clone(),
-                                    marker: atom,
-                                    sent: p.clone(),
-                                });
-                                d
-                            } else if generic && marked && matches!(sent.sym, Sym::Bytes(_)) {
-                                ctx.generic_marker(&sent, k).0
-                            } else {
-                                if marked && let Sym::Bytes(id) = &sent.sym {
-                                    bytes_atoms.push(*id);
-                                }
-                                match &opt {
-                                    // A derived delivery that cannot be rebuilt is a
-                                    // defect, never a quiet fall back to honest.
-                                    Opt::Derived(d) => {
-                                        resolve_deriv(d, &sent, k, &wires, &longterm, &mut ctx)
-                                            .ok_or("a derived delivery could not be replayed")?
-                                    }
-                                    other => apply_opt(
-                                        &mut ctx,
-                                        other,
-                                        &sent,
-                                        &wires,
-                                        s,
-                                        &step.name.name,
-                                        &sd.from.name,
-                                        &sd.to.name,
-                                        &var.name,
-                                    ),
-                                }
-                            };
-                            // Bytes that do not decode abort the receiver.
-                            if !encodable::<F>(&delivered.val) {
-                                aborted.insert(sd.to.name.clone());
-                            } else if !aborted.contains(&sd.to.name) {
-                                senv.get_mut(&sd.to.name)
-                                    .unwrap()
-                                    .insert(var.name.clone(), delivered.clone());
-                                if let Some(set) = spub.get_mut(&sd.to.name) {
-                                    set.remove(&var.name);
-                                }
-                            }
-                            wires.push(Wire {
-                                session: s,
-                                slot_index: k,
-                                step: step.name.name.clone(),
-                                from: sd.from.name.clone(),
-                                to: sd.to.name.clone(),
-                                var: var.name.clone(),
-                                reveal: sd.is_reveal,
-                                sent: if aborted_delivery {
-                                    delivered.clone()
-                                } else {
-                                    sent
-                                },
-                                delivered,
-                                opt,
-                                aborted_delivery,
-                            });
+                        Err(Ev::Fatal(message, span)) => return Err(SimError { message, span }),
+                    }
+                }
+                LocalStmt::Assert(a) => {
+                    if self.markers.is_some_and(|m| m.session == s) {
+                        self.step_asserts = true;
+                    }
+                    self.ctx.program_oracle = false;
+                    match self.ctx.eval(&sess.env[role], &a.expr) {
+                        Ok(Dual {
+                            val: Value::Bool(true),
+                            ..
+                        }) => {}
+                        Ok(_) | Err(Ev::Unbound) => {
+                            sess.aborted.insert(role.to_string());
+                            break;
                         }
+                        Err(Ev::Fatal(message, span)) => return Err(SimError { message, span }),
                     }
                 }
             }
         }
+        Ok(())
+    }
 
-        let mut acc: BTreeSet<String> = BTreeSet::new();
+    fn send(
+        &mut self,
+        s: usize,
+        step: usize,
+        item: usize,
+        var: usize,
+        slot: usize,
+    ) -> Result<(), SimError> {
+        let st = &self.proto.steps[step];
+        let StepItem::Send(sd) = &st.items[item] else {
+            unreachable!("a send event names a send")
+        };
+        let sess = &mut self.sessions[s];
+        let bound = sess
+            .env
+            .get(&sd.from.name)
+            .and_then(|e| e.get(&sd.vars[var].name))
+            .cloned();
+        // A value the encoding cannot represent never reaches the wire: its
+        // sender aborts, as in a replay.
+        if bound.as_ref().is_some_and(|d| !encodable::<F>(&d.val)) {
+            sess.aborted.insert(sd.from.name.clone());
+        }
+        let sent = bound.filter(|_| !sess.aborted.contains(&sd.from.name));
+        if let Some(d) = &sent {
+            self.sent.insert((s, step, item, var), d.clone());
+        }
+        self.in_flight.insert(
+            slot,
+            InFlight {
+                session: s,
+                step,
+                item,
+                var,
+                sent,
+            },
+        );
+        Ok(())
+    }
+
+    fn deliver(&mut self, k: usize) -> Result<(), SimError> {
+        let InFlight {
+            session: s,
+            step: step_index,
+            item,
+            var: var_index,
+            sent: bound,
+        } = self
+            .in_flight
+            .remove(&k)
+            .ok_or_else(|| format!("slot {k} is delivered with nothing in flight"))?;
+        let proto = self.proto;
+        let st = &proto.steps[step_index];
+        let StepItem::Send(sd) = &st.items[item] else {
+            unreachable!("a send event names a send")
+        };
+        let (step, from, to, var) = (
+            st.name.name.as_str(),
+            sd.from.name.as_str(),
+            sd.to.name.as_str(),
+            sd.vars[var_index].name.as_str(),
+        );
+        let opt = self.config.get(k).cloned().unwrap_or(Opt::Honest);
+        // A replay copies session `j`'s wire at this position: as delivered
+        // when it already was, else as sent, which an interleaved schedule can
+        // reach before session `j`'s own delivery.
+        let replayed = match &opt {
+            Opt::Replay(j) => self
+                .wires
+                .iter()
+                .find(|w| {
+                    w.session == *j
+                        && w.step == step
+                        && w.from == from
+                        && w.to == to
+                        && w.var == var
+                })
+                .map(|w| w.sent.clone())
+                .or_else(|| self.sent.get(&(*j, step_index, item, var_index)).cloned()),
+            _ => None,
+        };
+        if let Opt::Derived(d) = &opt
+            && !d.is_constant()
+            && !derived_terms_allowed(proto)
+        {
+            return Err(
+                "derived attacker terms are disabled for protocols with multiple generators".into(),
+            );
+        }
+        let (sent, aborted_delivery) = match bound {
+            Some(d) => (d, false),
+            None if matches!(opt, Opt::Honest) => return Ok(()),
+            None => {
+                if matches!(opt, Opt::Replay(_)) && replayed.is_none() {
+                    return Ok(());
+                }
+                let Some(template) = aborted_sender_template(
+                    &mut self.ctx,
+                    proto,
+                    step,
+                    from,
+                    to,
+                    var,
+                    &self.sessions[s].env[from],
+                    &self.wires,
+                ) else {
+                    return Ok(());
+                };
+                (template, true)
+            }
+        };
+        let generic = self.markers.is_some_and(|m| m.generic);
+        let marked = self.markers.is_some_and(|m| generic || m.session == s) && !aborted_delivery;
+        let algebraic = matches!(sent.sym, Sym::Scalar(_) | Sym::Point(_));
+        let delivered = if marked && algebraic {
+            let point = matches!(sent.val, Value::Point(_));
+            let (d, atom) = if generic {
+                self.ctx.generic_marker(&sent, k)
+            } else {
+                self.ctx.marker(point, k)
+            };
+            let (Sym::Scalar(p) | Sym::Point(p)) = &sent.sym else {
+                unreachable!()
+            };
+            self.marked_slots.push(MarkedSlot {
+                slot: k,
+                is_point: point,
+                var: var.to_string(),
+                marker: atom,
+                sent: p.clone(),
+            });
+            d
+        } else if generic && marked && matches!(sent.sym, Sym::Bytes(_)) {
+            self.ctx.generic_marker(&sent, k).0
+        } else {
+            if marked && let Sym::Bytes(id) = &sent.sym {
+                self.bytes_atoms.push(*id);
+            }
+            match &opt {
+                // A derived delivery that cannot be rebuilt is a defect, never
+                // a quiet fall back to honest.
+                Opt::Derived(d) => {
+                    resolve_deriv(d, &sent, k, &self.wires, &self.longterm, &mut self.ctx)
+                        .ok_or("a derived delivery could not be replayed")?
+                }
+                Opt::Replay(_) => replayed.unwrap_or_else(|| sent.clone()),
+                other => apply_opt(&mut self.ctx, other, &sent, s, step, var),
+            }
+        };
+        // Bytes that do not decode abort the receiver.
+        let sess = &mut self.sessions[s];
+        if !encodable::<F>(&delivered.val) {
+            sess.aborted.insert(to.to_string());
+        } else if !sess.aborted.contains(to) {
+            sess.bind(to, var, delivered.clone(), false);
+        }
+        self.wires.push(Wire {
+            session: s,
+            slot_index: k,
+            step: step.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+            var: var.to_string(),
+            reveal: sd.is_reveal,
+            sent: if aborted_delivery {
+                delivered.clone()
+            } else {
+                sent
+            },
+            delivered,
+            opt,
+            aborted_delivery,
+        });
+        Ok(())
+    }
+
+    fn verify(&mut self, s: usize) -> Result<(), SimError> {
+        let proto = self.proto;
+        let sess = &mut self.sessions[s];
         let mut roles_with_verify: BTreeSet<&str> = BTreeSet::new();
         let mut failed: BTreeSet<&str> = BTreeSet::new();
         for v in &proto.verifies {
             let Some(role) = &v.role else { continue };
-            if !senv.contains_key(&role.name) {
+            if !sess.env.contains_key(&role.name) {
                 return Err(format!("unknown role `{}` in `verify` block", role.name).into());
             }
             roles_with_verify.insert(role.name.as_str());
-            if aborted.contains(&role.name) {
+            if sess.aborted.contains(&role.name) {
                 failed.insert(role.name.as_str());
                 continue;
             }
             for a in &v.asserts {
-                match ctx.eval(&senv[&role.name], &a.expr) {
+                match self.ctx.eval(&sess.env[&role.name], &a.expr) {
                     Ok(Dual {
                         val: Value::Bool(true),
                         ..
@@ -767,16 +888,15 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
                 }
             }
         }
-        for r in roles_with_verify {
-            if !failed.contains(r) {
-                acc.insert(r.to_string());
-            }
-        }
+        sess.accepted = roles_with_verify
+            .difference(&failed)
+            .map(|r| r.to_string())
+            .collect();
 
-        if let Some(plan) = markers.filter(|p| p.session == s) {
-            if !senv.contains_key(&plan.role) {
+        if let Some(plan) = self.markers.filter(|p| p.session == s) {
+            let Some(env) = sess.env.get(&plan.role) else {
                 return Err(format!("unknown role `{}` in marker plan", plan.role).into());
-            }
+            };
             let mut asserts = Vec::new();
             let mut algebraic = true;
             for v in &proto.verifies {
@@ -793,66 +913,63 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
                         algebraic = false;
                         continue;
                     };
-                    match (
-                        ctx.eval_sym(&senv[&plan.role], left),
-                        ctx.eval_sym(&senv[&plan.role], right),
-                    ) {
+                    match (self.ctx.eval_sym(env, left), self.ctx.eval_sym(env, right)) {
                         (Ok(Sym::Scalar(l)), Ok(Sym::Scalar(r))) => asserts.push(l.sub(&r)),
                         (Ok(Sym::Point(l)), Ok(Sym::Point(r))) => asserts.push(l.sub(&r)),
                         _ => algebraic = false,
                     }
                 }
             }
-            solve = Some(SolveTrace {
+            self.solve = Some(SolveTrace {
                 asserts,
                 algebraic,
-                slots: marked_slots.clone(),
-                step_asserts,
-                bytes_atoms: bytes_atoms.clone(),
+                slots: self.marked_slots.clone(),
+                step_asserts: self.step_asserts,
+                bytes_atoms: self.bytes_atoms.clone(),
             });
         }
-
-        accepted.push(acc);
-        aborted_roles.push(aborted);
-        envs.push(senv);
-        session_publics.push(spub);
+        Ok(())
     }
 
-    Ok(RunData {
-        ctx,
-        longterm,
-        envs,
-        role_publics,
-        session_publics,
-        wires,
-        accepted,
-        aborted: aborted_roles,
-        solve,
-    })
+    fn finish(self, role_publics: BTreeMap<String, BTreeSet<String>>) -> RunData<'a, R, F> {
+        let n = self.sessions.len();
+        let (mut envs, mut session_publics, mut accepted, mut aborted) = (
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+            Vec::with_capacity(n),
+        );
+        for sess in self.sessions {
+            envs.push(sess.env);
+            session_publics.push(sess.publics);
+            accepted.push(sess.accepted);
+            aborted.push(sess.aborted);
+        }
+        RunData {
+            ctx: self.ctx,
+            longterm: self.longterm,
+            envs,
+            role_publics,
+            session_publics,
+            wires: self.wires,
+            accepted,
+            aborted,
+            solve: self.solve,
+        }
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_opt<R: RngCore + CryptoRng, F: Field>(
     ctx: &mut Ctx<'_, R, F>,
     opt: &Opt<F>,
     honest: &Dual<F>,
-    wires: &[Wire<F>],
     session: usize,
     step: &str,
-    from: &str,
-    to: &str,
     var: &str,
 ) -> Dual<F> {
     let label = format!("attacker@{step}.{var}#{session}");
     match opt {
         Opt::Honest => honest.clone(),
-        Opt::Replay(j) => wires
-            .iter()
-            .find(|w| {
-                w.session == *j && w.step == step && w.from == from && w.to == to && w.var == var
-            })
-            .map(|w| w.sent.clone())
-            .unwrap_or_else(|| honest.clone()),
         Opt::Chosen => match &honest.val {
             Value::Scalar(_) => ctx.fresh_scalar(label, true),
             Value::Point(_) => {
@@ -910,8 +1027,8 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
             Value::Bytes(_) => ctx.fresh_bytes(label, true, Vec::new()),
             _ => honest.clone(),
         },
-        // Derivations are rebuilt by `resolve_deriv` in `simulate`; reaching
-        // here would mean a silent fallback to the honest value.
-        Opt::Derived(_) => unreachable!("derived deliveries are resolved in simulate"),
+        // Replays and derivations are resolved in `deliver`; reaching here
+        // would mean a silent fallback to the honest value.
+        Opt::Replay(_) | Opt::Derived(_) => unreachable!("resolved in deliver"),
     }
 }

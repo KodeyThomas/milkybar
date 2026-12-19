@@ -44,7 +44,8 @@ fn sources() -> Vec<(String, String)> {
 }
 
 fn qualify(label: Label, ty: &mut Type) {
-    if *ty != Type::Unit {
+    // Entry parameters already carry `secret` (WS14 M4); qualifying twice is L0411.
+    if *ty != Type::Unit && !matches!(ty, Type::Qualified(..)) {
         *ty = Type::Qualified(label, Box::new(mem::replace(ty, Type::Unit)));
     }
 }

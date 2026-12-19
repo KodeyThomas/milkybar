@@ -360,7 +360,7 @@ nightly and on demand (`gh workflow run tier-h.yml`), not on PRs, and each repor
 random-versus-random null case per op as its own false-positive baseline.
 
 The gating evidence for `ADDMOD`/`MULMOD` is `scripts/check-ct-asm.sh` (CI job
-`ct-asm`, blocking). It disassembles `U256::addmod`, `U256::mulmod` and the
+`ct-asm`, not a required check). It disassembles `U256::addmod`, `U256::mulmod` and the
 `u256` functions they call out of line in the x86-64 release binary, confirms
 the interpreter calls those copies, and fails on any conditional jump other
 than the `n == 0` test and loop-counter branches, on any `div`/`idiv` or
@@ -374,6 +374,12 @@ after the fix, three Tier H runs at 10^6 samples (2026-12-19) still flag
 5.9 (10.0 before), with nulls at most 2.3 and the `*`, `^` controls clean in two
 of the three. The remaining difference (about 0.3 ns of 380 ns, the fixed class
 faster) is not a branch the check can see, and its source is open.
+
+**Scope (owner, 2026-12-19).** The VM is for analysis only for now: it runs
+test secrets, not live keys. The host claim is therefore limited to no
+secret-dependent branch in `ADDMOD`/`MULMOD` on x86-64, as `ct-asm` checks; host
+timing is not claimed. Constant time stays the aim: the open timing work
+resumes after the close-out workstreams, and before the VM holds live keys.
 
 | Run | Load | `<` | `>>` | `*`, `^` (controls) | `ADDMOD` | `MULMOD` | `/`, `%` (must leak) |
 |---|---|---|---|---|---|---|---|
@@ -944,3 +950,656 @@ Later decisions, during M2:
 11. **Pricing floor:** no op ships priced below `ceil(1.5 k t)` for its own
     measured time, even before calibration; `F_MUL` and `F_SQR` are 39
     (section 6).
+
+## vm-isa-2 rework and isa-1 removal (design)
+
+Status: design only, for owner review. Owner decision of 2026-12-19: nobody
+uses the VM yet, so (1) `vm-isa-1` and `mb-vm-gas-v1` are removed
+everywhere, and (2) `vm-isa-2` changes in place so that a `lib/lang`
+function compiles to the same bytes in every artifact. `milkybar-symvm` can
+then pin one SHA-256 per function body, as its §4.4 binding check intends.
+The owner wants as much as possible enforced by the VM rather than by the
+lowering. Where this section conflicts with the "frozen" statements of
+sections 2, 6 and 12 above, or with `milkybar-symvm` §4.9 rule 4, this
+section wins. Once the rework lands, `vm-isa-2` and `mb-vm-gas-v2` are frozen
+again, and those sections are rewritten in the milestone that changes them.
+
+Amended 2026-12-19: the owner adopted the research report "Milkybar VM
+instruction set design" (`reports/`). The amendments are:
+
+- the VM allows self-recursion, bounded by the existing `CallDepth` trap
+  (R4);
+- the hash reserves tags for recursion and an empty field for secrecy labels
+  (R7);
+- byte 15 of each function-table entry stays reserved (R2);
+- `CSELECT` is added (R6a);
+- operands that reach gas or addresses must be public (R6b);
+- every instruction keeps an exact stack height (R8).
+
+The language keeps forbidding recursion for now.
+
+### R1. Why a library function's bytes differ today
+
+A probe lowered every protocol under `examples/` at isa 2 and compared the
+code region of 27 library functions (`mb_le`, `to_le32`, `mbg_encode`,
+`mb_hash_bytes`, ...) across artifacts. With absolute jump targets made
+function-relative and `CALL` immediates replaced by the callee's name, the
+functions still had several variants. These are the sources:
+
+| | Source | Where | Fixed by |
+|---|---|---|---|
+| a | `JUMP`/`JUMPI` immediates are absolute pcs | `verifier.rs`, `asm.rs` | R3: entry-relative offsets |
+| b | `CALL` immediates are global function indices, which depend on the artifact's call graph | `emit.rs` `lower_call` | R4: per-function import tables |
+| c | A `bytes` value travels as `K + 1` stack words, and every `bytes` slot reserves `1 + K` words, where `K` is the artifact-wide capacity: 1 to 13 across the examples. `nargs`, `nrets`, `declared_max_stack`, slot offsets and the `32 * K` overflow constants all move with it | `emit.rs` `internal_bytes_capacity`, `push_bytes_arg_words` | R5: `bytes` passed through memory buffers |
+| d | Memory offsets pushed as constants | `emit.rs` `alloc_words` | nothing extra, see below |
+| e | Rejection tags come from one artifact-wide counter (`EmitState::next_tag`), so a function's `PUSH` tag constants depend on how many asserts were emitted before it | `emit.rs` `Stmt::Assert` | R6: rejections end the execution and carry their origin |
+
+**Memory offsets (d) are already function-relative.** Each `CALL` creates a
+frame with its own empty memory (`vm.rs`, `Frame { mem: Vec::new(), .. }`),
+and the lowering starts every function's slot allocator at 0
+(`FuncEmitter::new_without_program`, `next_slot: 0`). An offset therefore
+depends only on the slots the same function allocated before it. It varies
+between artifacts only because some of those earlier slots are `bytes` slots
+of `1 + K` words. Once R5 removes `K`, (d) disappears with it, and the
+lowering needs no layout change.
+
+Source (e) was not in the brief; it was found while reading the lowering for
+this design. Labels (`.L{func}_ret`) and the precompile operand stores are
+function-local and need nothing.
+
+### R2. Container format
+
+The header and function table keep their sizes; reserved bytes become
+fields, and an import section is added between the table and the code.
+
+```text
+header (24 bytes)
+  0..4    "MBVM"
+  4..6    isa_version      = 2 (the only value)
+  6..8    flags            = 0x0001 (bit 0: position-independent format; every other bit zero)
+  8..12   gas_schedule_id  = 2 (the only value)
+  12..16  code_len
+  16..20  func_count
+  20..24  import_count     total import entries (was reserved, zero)
+function table entry (16 bytes)
+  0..4    entry_pc         (absolute; container layout only, never hashed)
+  4..6    nargs
+  6..8    nrets
+  8..12   declared_max_stack
+  12..14  imports          entries in this function's import list (was reserved)
+  14      fflags           bit 0 MARGS (takes an argument buffer), bit 1 MRETS (returns a result buffer)
+  15      reserved, zero (kept for a later "has secrecy labels" bit)
+import section (4 * import_count bytes)
+  per function in table order, `imports` big-endian u32 global function indices
+code (code_len bytes)
+```
+
+The required `flags` bit makes the verifier reject every artifact written
+before the rework with `BadFlags(0)`, so an old isa 2 file on disk can never
+be read under the new meaning (decision 2). `length = 24 + 16 * func_count +
+4 * import_count + code_len`, as today plus the import section. The
+verifier keeps rejecting a non-zero byte 15 (`NonZeroReservedEntry`). A later
+revision can then define a labels bit there without changing any existing
+artifact.
+
+### R3. Relative jumps
+
+- **Encoding:** unchanged. `JUMP`/`JUMPI` keep a 4-byte big-endian
+  immediate, now an offset from the current function's `entry_pc`. The target
+  is `entry_pc + rel`.
+- **Gas:** unchanged (`JUMP` 8, `JUMPI` 10, `JUMPDEST` 1).
+- **Verifier:** `rel < region_end - entry_pc`, else `JumpOutOfFunction`;
+  the target is an instruction boundary (`BadJumpTarget`) and a `JUMPDEST`
+  (`JumpTargetNotJumpdest`). A jump can no longer even name another function,
+  so `JumpCrossesFunction` goes. The stack-height dataflow follows the
+  resolved targets as today.
+- **Execution:** `jump_valid` adds `entry_pc` and keeps its run-time checks as
+  a defensive layer.
+- **Observer:** `Event::Branch { pc }` keeps the absolute pc. Events, the
+  source map and `TraceDigest` describe one artifact and may stay absolute.
+
+### R4. Calls through import tables
+
+- **Encoding:** `CALL k`, still 5 bytes. `k` (u32) indexes the calling
+  function's import list. The verifier resolves `imports[f][k]` once and
+  stores the resolved global index, so execution pays no extra indirection.
+- **Gas:** `CALL` stays 40, plus the buffer copy of R5 for a MARGS callee.
+- **Verifier:**
+  - `k < imports(f)` (`CallIndexOutOfRange`); every import entry is below
+    `func_count` (`ImportOutOfRange`).
+  - **Canonical lists:** no duplicate entries, every entry is called at least
+    once, and first uses in code order appear in increasing `k`
+    (`ImportNotCanonical`). For a given body there is exactly one import list
+    and one encoding, so the VM, not the lowering, guarantees the property the
+    hash relies on (decision 4).
+  - **Self-recursion only:** a function may import itself (a self-import),
+    so the VM accepts direct recursion. A cycle through two or more functions
+    is rejected (`CallCycle`), and mutual recursion is reserved for a later
+    revision (decision 3).
+    - Recursion is bounded by checks the VM already makes: the profile's call
+      depth (`TrapKind::CallDepth`; 256 frames by default, 2,048 in the
+      researcher profile), 40 gas per `CALL`, and each frame's memory counting
+      toward the live-memory limit.
+    - Self-edges are ignored when the call graph is ordered, so the
+      topological order of R7 still exists.
+    - The language keeps rejecting recursion for now. The VM's permission
+      stays unused until the language allows it, and the ISA will not need a
+      second in-place revision to add it.
+  - The stack effect is the callee's: needs `nargs + 2 * MARGS`, pushes
+    `nrets` (no success word, R6).
+- **Assembler:** `FuncAsm::call(global)` keeps its signature. `Program`
+  builds each import list in first-use order and writes the local index, so
+  the lowering changes nothing for R3 and R4.
+- **Observer:** `Event::Call { target }` keeps the resolved global index.
+
+### R5. `bytes` through memory buffers
+
+A `bytes` argument or result moves as a byte range copied by the VM between
+frames, with its exact length. Neither `nargs`, `nrets` nor any body constant
+depends on `K` any more.
+
+**VM.**
+
+- `fflags` bit 0 (MARGS): `CALL` pops `len` (top), then `offset`, then the
+  callee's `nargs` words. It copies the caller's `mem[offset, offset + len)`
+  into the new frame's **argument buffer**. A read past the caller's memory
+  expands it, as `RETURN` does.
+- **Public operands:** `len`, `offset` and every memory address must be
+  public values (R6b).
+- `fflags` bit 1 (MRETS): `RET` requires height `nrets + 2`. It pops `len` and
+  `offset`, copies the callee's `mem[offset, offset + len)` into the caller's
+  return-data buffer, and pushes the `nrets` words.
+- Two new opcodes, at the EVM's `CALLDATA*` bytes, with the semantics of
+  `RETURNDATASIZE`/`RETURNDATACOPY` on the argument buffer:
+
+  ```text
+  ARGDATASIZE  0x36  len 1  (0, 1)  gas 2
+  ARGDATACOPY  0x37  len 1  (3, 0)  gas 3 + 3 * words(len) + memory expansion
+  ```
+
+  A read past the buffer is the trap `ArgdataOutOfBounds`, like
+  `ReturndataOutOfBounds`.
+- The argument buffer counts toward live memory as `returndata` does
+  (`frame_total`). Every limit check comes before any dynamic gas, as today.
+- **Gas:** a MARGS `CALL` adds `3 * words(len)` plus the caller's memory
+  expansion; an MRETS `RET` adds the same on the callee's side. Every other
+  price is unchanged.
+- **Verifier:** `fflags` bits 2..7 are zero (`BadFunctionFlags`);
+  `ARGDATA*` appear only in a MARGS function (`ArgdataWithoutBuffer`); the
+  top-level entry has neither flag (`TopLevelEntryUsesBuffer`) and still
+  `nrets == 0`.
+
+**Lowering.**
+
+- A `bytes` value is a 3-word descriptor slot `(ptr, len, cap)` in the
+  static layout, plus data in a per-frame **heap** that starts at the end of
+  the function's static layout `S`. `S` is a function constant with no `K` in
+  it. The heap pointer lives in static slot 0, and the prologue sets it to
+  `32 * S`.
+- Allocation bumps the pointer. An assignment or concatenation reuses the
+  destination's buffer when `cap` suffices. Otherwise it reallocates at the
+  heap top with doubled capacity, so `m = m + b"a"` in a loop uses linear
+  memory. Copies stay copies, so value semantics are unchanged. The frame's
+  memory is freed when the function returns.
+- An internal `bytes` parameter becomes MARGS: the caller pushes `(ptr, len)`.
+  With several `bytes` parameters, the caller packs them into one temporary
+  buffer of `(len_i, data_i)` records and passes that. The callee's prologue
+  copies the buffer into its heap with one `ARGDATACOPY`.
+- A `bytes` result becomes MRETS. The caller copies it with
+  `RETURNDATACOPY` into its heap.
+- Scalars and flat aggregates stay on the stack, as today (decision 8).
+- The concatenation `TRAP_ENTRY_BYTES_OVERFLOW` (reason 3) goes. A value
+  grows until the profile's memory limit (`MemoryLimit`, like the
+  interpreter's memory bound). Reason 3 stays only for an entry `bytes`
+  result longer than its declared shape.
+- `internal_bytes_capacity` and `EntryShape::with_bytes_capacity` go. Entry
+  shapes keep their per-word-count stack ABI (decision 9), because the entry
+  wrapper is per-artifact and never hashed.
+
+### R6. Rejections end the execution
+
+Today a callee's `REVERT` returns to its caller with a success word of 0,
+and every call site re-raises it (`JUMPI` past `RETURNDATASIZE`,
+`RETURNDATACOPY` and `REVERT`). No language construct catches a rejection,
+so this is always a re-raise. The change:
+
+- A `REVERT` in any frame ends the execution with
+  `Outcome::Revert { output, gas_used, origin }`, where
+  `origin = RevertOrigin { function: u32, offset: u32 }` gives the function
+  index and the entry-relative pc. The VM records where the rejection
+  happened; no code has to carry it.
+- `CALL` no longer pushes a success word, and `RET` pushes exactly `nrets`.
+  The lowering drops the re-raise after every call: 11 gas and 13 bytes per
+  call site.
+- **Tags:** an `assert` pushes its function-local ordinal (1, 2, ...) as the
+  `REVERT` word. `(origin.function, ordinal)`, or `(origin.function,
+  origin.offset)` through the source map, names the assert. A function's
+  tags no longer depend on the rest of the artifact (source e).
+  `Manifest::rejection_tag` takes the origin. Decision 6 gives the
+  alternative.
+- Gas: `REVERT` keeps its price. The nested-revert memory checks in `vm.rs`
+  go.
+
+### R6a. `CSELECT`
+
+A constant-time select, added in this revision because adding it after the
+re-freeze would need another revision. CT-Wasm and FaCT turn a branch on a
+secret into a select of this kind, with both arms always evaluated.
+
+```text
+CSELECT  0x0C  len 1  (3, 1)  gas 3 (G_VERYLOW)
+```
+
+- **Semantics:** pops `c` (top), then `a`, then `b`. Pushes `a` if `c != 0`,
+  else `b`. `c` may be any word; there is no `bool` check.
+- **Host handler:** `U256::cselect(c, a, b)` is computed with masks only:
+  1. `nz` = the OR of `c`'s four limbs;
+  2. `bit = (nz | nz.wrapping_neg()) >> 63`;
+  3. `m = 0u64.wrapping_sub(bit)`, passed through `black_box`, as the existing
+     masks in `u256.rs` are;
+  4. each limb is `b ^ (m & (a ^ b))`.
+
+  There is no Rust `if`, `match` or `bool` select, and no CMOV. Intel
+  guarantees data-independent timing only for listed instructions under DOIT,
+  so the masked form is the one to rely on.
+- **Execution:** the handler has a single path. Gas, `Event`s and the trace do
+  not depend on `c`, `a` or `b`.
+- **Verifier and symvm:** the stack effect comes from the table. symvm gets
+  one `Op::CSelect` arm, an ite term when `c` is a Bool node.
+- **Lowering:** none in this rework. The `lib/lang` masked selects
+  (`a ^ (m & (a ^ b))` written out in bytecode) can move to `CSELECT` in a
+  later PR, measured.
+- **Tests (M4a):**
+  - `tests/opcodes.rs`: `CSELECT` on `c` = 0, 1, `2^255`, `2^256 - 1` and
+    seeded random words, against a plain reference;
+  - `tests/u256_ct.rs`: `cselect` equals the branching oracle bit for bit;
+  - `tests/observer.rs`: gas and the event trace are identical for `c = 0`
+    and `c != 0`;
+  - `scripts/check-ct-asm.sh` adds `U256::cselect` to the functions it
+    disassembles, and fails on any conditional jump or `cmov` in it.
+
+### R6b. Public operands and gas
+
+This rule is part of the ISA text, not only the lowering's convention:
+
+- Every operand that decides gas, a memory address or a control transfer must
+  be a public value. That covers:
+  - `JUMPI` conditions;
+  - every memory offset and length (`MLOAD`, `MSTORE*`, `MCOPY`, `RETURN`,
+    `REVERT`, `RETURNDATACOPY`, `ARGDATACOPY`);
+  - the `CALL` buffer `(offset, len)`;
+  - the `EXP` exponent;
+  - every precompile input that the gas tables of section 6 read (the `F_SQRT`
+    2-adicity, the `EC_MSM*` term count) and every `*_VT` operand.
+- The only operation on secrets that takes a decision is `CSELECT`, and the
+  precompiles marked constant-time in section 5.
+- Gas depends only on public sizes, never on values. Every future price must
+  keep this rule, as EIP-2537 prices MSM by point count and EIP-6690 by limb
+  count.
+- Gas stays per instruction as programs see it. Out of gas happens at the
+  exact instruction that cannot be paid for. A later interpreter may charge a
+  whole basic block on entry and step one instruction at a time only when the
+  remaining gas cannot cover the block. That sits behind the ISA and changes
+  no outcome, gas figure or hash.
+- Today `lower ct` checks the rule dynamically. A later revision can check it
+  statically, using the reserved byte 15 and the labels field of R7.
+
+### R7. Function hash
+
+The VM computes the hash during `verify`, with its in-crate SHA-256. It
+works through the functions in reverse topological order of the import
+graph, with self-edges ignored (R4). It exposes the result as
+`VerifiedArtifact::function_hash(i) -> [u8; 32]`:
+
+```text
+H(f) = SHA-256(
+    "milkybar.vm.fn/1\0"
+    || be16(isa_version = 2) || be32(gas_schedule_id = 2)
+    || be16(nargs) || be16(nrets) || u8(fflags) || be32(declared_max_stack)
+    || be16(labels_len = 0) || labels                  (reserved: secrecy labels, empty)
+    || be32(n) || code[entry_pc .. region_end]         (n bytes)
+    || be16(imports)
+    || for each import slot k, in slot order:
+         0x00                  the function itself (SELF)
+       | 0x01 || H(callee)     an ordinary callee
+       | 0x02 ...              reserved: member of a recursive group
+)
+```
+
+- A self-import is encoded as the `SELF` tag, never as a hash, so the
+  definition stays well founded.
+- `0x02` is rejected until a revision defines recursive groups, which Unison
+  hashes as one cycle with members in a canonical order.
+- `labels_len` is 0 in this revision, and the verifier writes it
+  unconditionally. If recursion groups or labels arrive later, every function
+  that uses neither keeps its hash.
+- `gas_schedule_id` is bound on purpose. Gas decides where a run stops, so a
+  repricing is a change in behaviour, and a new schedule re-pins every
+  function. The owner confirmed this trade-off on 2026-12-19.
+
+- `entry_pc`, the global indices in the import section, the function's own
+  index, names and everything outside its region are excluded. Callees are
+  bound by their hashes, recursively, so a changed helper changes every caller's hash.
+  A changed library therefore never inherits an old meaning (`milkybar-symvm`
+  §4.4).
+- The ISA and schedule are hashed, so a future ISA cannot match a pin made
+  for this one.
+- Names are not in the container. The lowering writes
+  `functions[i].body_sha256 = function_hash(i)` into the manifest next to
+  each function's name.
+- symvm's binding check compares three values: the VM's `function_hash` of
+  the manifest-named index, the manifest value, and the pin for
+  `(meaning, version)`. Nothing outside `milkybar-vm` recomputes the hash.
+- **Cost:** one SHA-256 pass over the code plus 32 bytes per import. That is
+  linear in the artifact size and well below the stack dataflow the verifier
+  already runs.
+
+### R8. Verifier rules after the rework
+
+Every current rule holds, except where these items replace it:
+
+1. Header `isa_version == 2`, `gas_schedule_id == 2` and `flags == 0x0001`,
+   else `BadIsaVersion`, `UnknownGasSchedule` or `BadFlags`.
+2. The length includes the import section. A function table entry's byte 15
+   is zero (`NonZeroReservedEntry`), and its `fflags` uses bits 0 and 1 only.
+3. Import entries are in range and canonical (R4). They are acyclic except
+   for self-imports.
+4. `JUMP`/`JUMPI` offsets stay inside the function and land on a `JUMPDEST`
+   (R3).
+5. Stack effects: `CALL` needs the callee's `nargs + 2 * MARGS` and pushes
+   its `nrets`. `RET` needs exactly `nrets + 2 * MRETS`. `ARGDATASIZE`,
+   `ARGDATACOPY` and `CSELECT` come from the table.
+   - Every instruction keeps one exact stack height, as today:
+     `HeightJoinMismatch` at every join, with no ranges at forward joins
+     (EIP-5450 allows them; this verifier does not), plus
+     `UnreachableInstruction` and `StackUnderflow`.
+   - A later register-style translation relies on this rule.
+6. `ARGDATA*` appear only in MARGS functions. The top-level entry has no
+   buffer flag and no results.
+7. The function hashes are computed last, from verified code only.
+
+`InvalidOpcode` keeps covering every unassigned byte. Each new reason gets a
+rejection test in `tests/verifier.rs`, and `tests/pic.rs` (new) checks
+position independence directly. It assembles the same functions in shuffled
+global orders, with unrelated padding functions between them, and requires
+equal `function_hash` values, equal outcomes, outputs and gas, and equal
+event traces once each pc is mapped to `(function hash, offset)`. The set
+includes a self-recursive function, run to a few depths, and run past the
+profile's call depth to a `CallDepth` trap at the same place in every layout.
+
+### R9. Gas
+
+**Schedule 2 changes in place.** It gains `ARGDATASIZE`/`ARGDATACOPY`,
+`CSELECT` (3) and the buffer copy charges, and `MULMOD` at 52 becomes the only `MULMOD` price.
+No existing price moves, and every precompile price is untouched
+(decision 1).
+
+**Estimated impact, per event:**
+
+| Event | Today (gas) | After (gas) |
+|---|---:|---:|
+| Internal call, success check | `JUMPI` 10 + `JUMPDEST` 1 | 0 |
+| `bytes` argument (caller capacity check, `MCOPY` to a temporary, `K` loads; callee `K + 1` stores) | about 70 + 15K | about 60 + 9w (`w` = the value's actual words) |
+| `bytes` result | about 20 + 12K | about 45 + 9w |
+| Assert | `PUSH` 3 | `PUSH` 3 (the ordinal) |
+| A `bytes` local or temporary | expansion of `1 + K` words | expansion of the actual size (up to 2x with doubling) |
+
+At `K = 1` a short `bytes` argument costs about the same as today. At
+`K >= 3` it is cheaper, at `K = 13` about 4x. Glue dominates a protocol
+role once the precompiles land, and it is mostly byte codecs called with
+`bytes`. So the expected change is a 1% to 5% decrease for roles at
+`K >= 4`, under 1% for the rest, and about 0.5% less for the `lib/lang`
+suites, from the call check alone. No case is expected to rise by more than
+about 1%.
+
+**How M1 measures it.** `scripts/measure-isa2-pic.sh` (M1) records on
+`main`, at isa 2:
+
+- the gas of every `lib/lang` test block (`check-lower-libs.sh
+  --gas-report`) and of an honest session of every role under `examples/`;
+- per artifact, `K`, the dynamic count of internal calls (`Event::Call`) and
+  the dynamic count of calls with `bytes` parameters and results (from the
+  manifest's function list);
+- the per-function body-variant census of R1, with jumps and calls
+  normalised.
+
+From these it prints a projected delta per row, using the table above. Every
+later milestone re-runs the script and reports measured against projected in
+its PR. A row that rises by more than 2% blocks the milestone until it is
+explained.
+
+### R10. Effect on each crate
+
+- **`milkybar-vm`:** R2 to R8. `Isa` keeps one variant, `V2`, so a future
+  isa 3 is an added arm; symvm's exhaustive matches stay. `opcode::Op` gains
+  `ArgDataSize`, `ArgDataCopy` and `CSelect`. `TrapKind` gains `ArgdataOutOfBounds`.
+  `Outcome::Revert` gains `origin`. `asm.rs` writes import tables and
+  relative offsets. The crate stays dependency-free.
+- **`milkybar-lower`:** R5 and R6 as above. It drops `Isa::V1`, the re-raise,
+  the program-wide tag counter and `K`. It writes `body_sha256` per function.
+  Its source-map mirroring of item lengths is unchanged, because no
+  instruction changes length. `tests/prims.rs` drops its isa 1 arm, which
+  leaves three ways: interpreter, isa 2 and `precompile::run`.
+  `tests/constant_time.rs` runs at isa 2 only.
+- **`milkybar-proto`:** the manifest records per-function `body_sha256` and
+  the format flag. `isa_stability.rs` is replaced (R11). The artifact sizes
+  and costs table of its README is re-measured at isa 2.
+- **`milkybar-host`:** `vm-run --isa` goes. Rejection decoding uses
+  `Outcome::Revert.origin`, and the confirm and replay output names the
+  assert from it.
+- **`milkybar-fuzz`:** `--isa` goes. Finding files record the origin with the
+  tag, and replay compares both.
+- **`milkybar-symvm`:** `step.rs` follows R3 to R6: relative jumps, import
+  resolution, `ARGDATA*`, MRETS `RET`, terminal `REVERT` and `CSELECT`. That
+  is about 50 lines; the lockstep test catches any miss.
+  - The lifter treats a self-call as a back-edge of the call graph and bounds
+    it as it bounds loops. Past the bound the result is `UNKNOWN`.
+  - No lifter work is needed while the language forbids recursion. A fixture
+    with a hand-assembled self-recursive function checks the `UNKNOWN` path. Lockstep drops its isa 1 arm. The
+  §4.4 binding check uses `function_hash` (R7), and §5's `intrinsics[]
+  .body_sha256` is that value. §4.9 rule 4 gains: "isa 2 was revised once, by
+  owner decision on 2026-12-19, before it had users".
+- **Conformance:** `check-conformance.sh`, `check-lang-libs.sh` and
+  `check-lang-signatures.py` lose `--isa` and run at isa 2. The vectors are
+  unchanged.
+- **`milkybar-precompile-oracle`:** the op checks are unchanged. The
+  calibration harness's `k` (bytecode gas per ns) is measured on isa 2
+  bytecode workloads: `lib/lang` bodies lowered as ordinary functions, for
+  example the `prims.mb` bodies under other names, so that no `XOP` is
+  involved. The calibration is advisory, and schedule 2's frozen prices are
+  not re-derived.
+- **`milkybar-keccak-acceptance`:** moves to a schedule 2 profile. Its entry
+  `nargs` contract is unchanged (decision 9).
+- **`milkybar-cli`:** `src/isa.rs` and the `--isa` flag of `lower`,
+  `compile`, `vm-run`, `fuzz` and `attack` go. `Profile` keeps its
+  `gas_schedule_id` field, validated as 2, so the profile record format
+  (`profile_version=1`) is unchanged apart from the value (decision 13).
+
+### R11. What replaces `isa_stability`
+
+`crates/milkybar-proto/tests/isa_stability.rs` compared isa 1 with isa 2. It
+goes, and three checks replace it:
+
+1. **Body stability** (`crates/milkybar-proto/tests/body_hash.rs`, in CI): it
+   lowers every `lib/lang` test driver, every signature bundle, every
+   `examples/lang` program and every protocol under `examples/` (corpus and
+   heldout included) that compiles. For each `lib/lang` function name it
+   requires a single `function_hash` across all artifacts that contain it. A
+   failure names the function and two artifacts that disagree. This is the
+   probe of R1, kept as a test.
+2. **Position independence** in `milkybar-vm` (`tests/pic.rs`, R8).
+3. **Pins** in `milkybar-symvm`: one test pins the hash of every intrinsic
+   row. After a deliberate library change, a regenerate command prints the
+   new values, and the reviewer sees the pin diff.
+
+The semantic oracle stays the interpreter differential: `run-tests`,
+`check-lower-libs.sh`, `proto/tests/differential.rs` and the lowering fuzz.
+That differential never depended on isa 1.
+
+### R12. Removing isa 1
+
+The removal comes after the in-flight PR queue drains. Until then, R3 to R6
+apply to isa 2 artifacts only, and isa 1 stays as a differential arm for the
+rework. `isa_stability` relaxes to outcomes and outputs, because isa 2 gas
+and traces change. Inventory on `origin/main` at `fb4ed595`
+(`git grep -n "isa 1\|Isa::V1\|isa1\|--isa"`, widened to `vm-isa-1`,
+`mb-vm-gas-v1`, `GAS_SCHEDULE_ID`, `ISA_VERSION`, `gas_schedule_id: 1` and
+`isa_stability`):
+
+| Area | Files (matching lines) | Change | Rough lines |
+|---|---|---|---:|
+| VM core | `opcode.rs` (6), `gas.rs` (7), `verifier.rs` (2), `asm.rs` (2), `profile.rs` (2), `vm.rs` (1), `lib.rs`, `u256.rs`, `Cargo.toml` | `Isa::V1`, schedule 1 and `G_MULMOD_V2` folded; defaults become 2 | −60 / +20 |
+| VM tests | `isa.rs` (4), `verifier.rs`, `profiles.rs` and every test assembling with `Program::new()` (5,956 lines in all, mostly unaffected) | retarget to isa 2; `MULMOD` gas expectations 8 → 52; the version 1 vs 2 cases go | ±200 |
+| Lowering | `lib.rs` (9), `error.rs` (3), `emit.rs`, `driver.rs`, `abi.rs`, `fold.rs`, `validate.rs`, `tests/prims.rs` (7), `tests/constant_time.rs` (2) | `target_isa()` folding and the isa 1 arm go | −250 |
+| CLI | `main.rs` (9), `isa.rs` (55 lines), `lower.rs` (6), `compile.rs` (4), `vm_run.rs` (3), `fuzz.rs` (3), `confirm_vm.rs` (5) and its tests, `tests/isa_flag_cli.rs` (80 lines), `compile_cli.rs` (8), `lower_cli.rs` (2) | `--isa` goes | −250 |
+| Proto | `tests/isa_stability.rs` (275 lines) | replaced by R11 | −275 / +120 |
+| Interpreter | `milkybar-lang` `interpret.rs`, `lib.rs` (`InterpOptions::isa`, `target_isa`) | the builtin goes (decision 11) | −40 |
+| Library | `ed25519.mb` (19 guards), `secp256k1.mb` (20), `prims.mb` (3), `sha256.mb`, `sha512.mb`, `keccak.mb` (2 each) | guards and isa 1-only fallbacks go, with the fixed-base tables if nothing else reaches them (decision 11) | −1,000 to −2,000, counted in the PR |
+| Scripts | `check-lower-libs.sh` (4), `check-lang-signatures.py` (4), `measure-checked-arith.sh` (4), `profile-crypto-gas.sh` (2), `calibrate-precompiles.sh` (1) | `--isa` goes | −30 |
+| CI | `.github/workflows/ci.yml` (2) | the `--isa 2` step becomes the default step; the `isa_stability` job becomes `body_hash` | ±5 |
+| Oracle | `precompile-oracle/tests/calibration.rs` (3) | `k` on isa 2 bytecode | ±30 |
+| Docs | READMEs: `milkybar-vm` (33), `milkybar-lang` (21), `milkybar-lower` (11), `milkybar-symvm` (8), `milkybar-host` (4), `lib/lang` (3), `milkybar-proto` (2), `milkybar-fuzz` (2), root (1); `examples/lang/keccak_flat.mb` (1) | rewritten to describe isa 2 only; the measured history keeps its numbers, labelled as isa 1 | ±300 |
+
+Acceptance for the removal: the widened grep finds nothing outside the
+labelled history, and an isa 1 container is rejected with `BadIsaVersion(1)`.
+
+### R13. Milestones
+
+Each item is one small PR from `main`, with its own acceptance. All of them
+are gated on CI plus `check-heldout.sh` and `check-corpus.sh
+--soundness-only`.
+
+1. **M0, this design.**
+2. **M1, measurement:** `scripts/measure-isa2-pic.sh` (R9). No behaviour
+   change. Acceptance: it reproduces the probe's variant counts and the `K`
+   histogram on `main`, and the baseline TSVs go in the PR body.
+3. **M2a, format and relative jumps:** R2 and R3 for isa 2, the assembler and
+   the matching symvm `step.rs` change (#241 lands first). Acceptance:
+   rejection tests, `tests/pic.rs` for jumps, symvm lockstep with 0 drift,
+   unchanged gas, and census source (a) gone.
+4. **M2b, import tables and function hashes:** R4 and R7, plus
+   `body_sha256` in the manifest. This milestone carries the self-import rule
+   and the hash's `SELF` and reserved tags and its empty labels field.
+   Acceptance:
+   - canonical-form and cycle rejection tests: a two-function cycle is
+     rejected, and a self-import is accepted;
+   - a reserved `0x02` tag cannot be produced;
+   - the full `tests/pic.rs`, with its self-recursive function;
+   - unchanged gas, and source (b) gone.
+5. **M3, rejections end the execution:** R6 in the VM, the lowering, host,
+   fuzz and symvm. Acceptance: verdicts unchanged, measured gas against
+   projected, and source (e) gone.
+6. **M4a, VM buffers and `CSELECT`:** MARGS/MRETS, `ARGDATA*`, `CSELECT`
+   (R6a, with its masked handler, its tests and the `check-ct-asm.sh`
+   extension), the gas rows and VM tests only. The lowering does not use any
+   of them yet.
+7. **M4b, lowering `bytes` through buffers:** R5. This lands after the WS16
+   and WS17 lowering PRs in flight (#237, #242, #233, #244). Acceptance: the
+   census shows one variant for every library function, `keccak_256` matches
+   the interpreter at lengths 0 to 272, the lowering fuzz passes, and gas is
+   reported against M1.
+8. **M5, body stability:** R11 checks 1 and 3, plus the symvm pin API.
+   Acceptance: `body_hash.rs` passes in CI.
+9. **M6, isa 1 removal (after the queue drains):** M6a covers the VM,
+   assembler, profile defaults and VM tests. M6b covers the lowering, CLI,
+   scripts, CI, proto, host, fuzz and oracle. M6c covers the `lib/lang`
+   guards and fallbacks, the interpreter's `target_isa` and the docs.
+   Acceptance: R12.
+
+### R14. Risks
+
+- **Rebase load.** M4b touches the same `emit.rs` paths as WS16 M4/M6 and
+  WS17 M3/M4. It waits for them, and so does M6.
+- **Verdict drift.** Concatenation overflow becomes `MemoryLimit` instead of
+  `TRAP 3`, and the heap can raise peak memory up to 2x for growing values.
+  A small-memory profile could move from success to `MemoryLimit`. M1
+  records peak memory, and the heldout and corpus gates run at every step.
+- **Lost differential.** Removing isa 1 loses the isa 1 against isa 2
+  comparison. The interpreter differential remains the oracle, and it is
+  kept until M6 so that M2 to M5 still run against isa 1.
+- **Interpreter cost.** Without `target_isa()`, the interpreter runs the
+  `prims.mb` reference bodies instead of the specialised isa 1 code.
+  `check-lang-libs.sh` and the signature checks may slow down (decision 11
+  sets a gate).
+- **Constant time.** Heap addresses depend on `bytes` lengths. Lengths are
+  public throughout `lib/lang`, and `lower ct` compares memory-access
+  sequences, so a secret-dependent length shows up as a leak rather than
+  passing silently.
+- **Pin churn.** Recursive hashes mean any helper edit re-pins its callers.
+  That is intended (§4.4); the regenerate command keeps it cheap.
+- **Stale artifacts.** Any artifact or sidecar from before the rework is
+  rejected (decision 2); none are pinned under `examples/`.
+- **Self-recursion.**
+  - **symvm bound:** a self-call gives symvm a new back-edge to bound, and
+    its results are sound only up to that bound, as with loops.
+  - **Profile-dependent depth:** a recursive function can succeed under the
+    researcher profile (2,048 frames) and trap under the default (256). Depth
+    is a profile limit, not part of the hash, as memory limits already are.
+  - **Unused until the language allows it:** nothing emits recursion yet.
+- **Compiler-introduced branches in `CSELECT`.** LLVM may turn the mask back
+  into a branch or a `cmov`. `black_box` and the `check-ct-asm.sh` gate
+  catch that on x86-64. AArch64 has no such gate yet.
+
+### R15. Owner decisions, each with a recommendation
+
+1. **Revise isa 2 and schedule 2 in place (no isa 3).** Schedule 2 gains rows
+   and no existing price moves. Recommended: yes, as directed; both are
+   frozen again after M5.
+2. **Fail closed on old containers** with the required `flags` bit 0.
+   Recommended: yes. The alternative, reusing the old header, lets a
+   single-function old artifact verify under the new meaning.
+3. **Recursion: option B, self-recursion only.** The verifier accepts
+   self-imports and rejects cycles of two or more functions. Recursion is
+   bounded by `CallDepth`, gas and memory, and the language keeps forbidding
+   it for now. **Decided by the owner, 2026-12-19.**
+4. **The verifier enforces a canonical import order** (first use, no
+   duplicates, no unused entries). Recommended: yes. This makes "same body,
+   same bytes" a VM guarantee.
+5. **A `REVERT` ends the execution, and `CALL` drops its success word.**
+   Recommended: yes. Nothing catches rejections, it saves 11 gas per call,
+   and it lets the VM report the origin.
+6. **Rejection tags:** a function-local ordinal plus the VM-reported origin,
+   or a lowering-only tag `SHA-256(qualified name || ordinal)`. Recommended:
+   the origin. It is VM-enforced and does not depend on module paths. The
+   cost is an `Outcome::Revert` field that every consumer updates.
+7. **`bytes` channel:** an argument buffer read with `ARGDATACOPY`, or
+   `CALL` copying straight into the callee's memory at a declared base.
+   Recommended: the buffer. It mirrors the existing return-data path and adds
+   no layout field to signatures, at 3 gas per word of extra copy.
+8. **Aggregates stay on the stack.** Moving them to buffers is a later,
+   lowering-only PR if M1 shows a gain (a `[u64; 25]` state would move with
+   one copy instead of 50 stack operations). Recommended: later.
+9. **The entry ABI keeps per-shape stack words**, and argument buffers for
+   top-level entries are deferred, so the Keccak acceptance contract stays
+   unchanged. Recommended: defer.
+10. **Hash definition as in R7,** computed only by the VM, with the ISA,
+    schedule and callee hashes bound. Recommended: yes.
+11. **Delete `target_isa()` and the isa 1 fallbacks in `lib/lang`.** The
+    gate: `check-lang-libs.sh` plus the signature checks may take at most 2x
+    their M1 time under the interpreter. Recommended: yes with that gate. If
+    the gate fails, the owner chooses between the slowdown and keeping the
+    specialised code as ordinary library functions.
+12. **Retire D6's "code under test runs as pure bytecode at isa 1"** for
+    WS3 and WS7. Bytecode constant time is checked at isa 2 by `lower ct`,
+    and the precompiles by their own constant-time tests. Recommended:
+    retire.
+13. **`Profile` keeps `gas_schedule_id`,** validated as 2, so the profile
+    record format is unchanged. Recommended: keep.
+14. **Ordering:** rework M1 to M5 first, gated on isa 2, with the isa 1
+    removal (M6) last, after the queue drains. Recommended: yes. Isa 1 stays
+    a comparison arm during the rework.
+15. **The `CALL` immediate stays 4 bytes,** although 2 would do.
+    Recommended: keep. No instruction changes length, so the source map,
+    symvm's decoder and the fuzzers are untouched.
+
+Decided by the owner on 2026-12-19, with the research report:
+
+16. **Hash format:** the `SELF` tag, the reserved recursive-group tag and the
+    empty labels field (R7). `gas_schedule_id` stays bound, so a repricing
+    re-pins every function.
+17. **Function-table byte 15** stays reserved, and the verifier rejects any
+    non-zero value.
+18. **`CSELECT`** joins this revision (R6a), in M4a.
+19. **Public operands** (R6b) are part of the ISA. Gas stays per instruction
+    as programs see it; block-level charging comes later, behind the ISA.
+20. **Exact stack heights** at every instruction stay a verifier rule.

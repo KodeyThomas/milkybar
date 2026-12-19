@@ -148,13 +148,16 @@ fn analyzer_rejects_what_the_generator_cannot_encode() {
         r#"role A { let s = "x"; }"#,
         r#"role A { } role B { } step a { A { let s = "x"; } A -> B: s; }"#,
         r#"role A { secret x = random(Scalar); } verify A { assert "x" == "x"; }"#,
+        "role A { } step s { A { assert G == G; } }",
+        "role A { secret a = random(Scalar); } role A_step_x { secret b = random(Scalar); } \
+         step y { A_step_x { let c = b + b; } } step x_step_y { A { let d = a + a; } }",
     ] {
         let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
         let proto = milkybar_core::parser::parse_str(&src).expect("parses");
         let rejected = milkybar_proto::generate(&proto).expect_err(body).span;
         let errors = milkybar_core::analyzer::analyze(&proto)
             .into_iter()
-            .filter(|d| d.severity == milkybar_core::span::Severity::Error);
+            .filter(|d| d.is_ill_formed());
         assert!(
             errors
                 .map(|d| d.span)
@@ -189,4 +192,34 @@ fn secp256k1_profile_uses_its_backend() {
     assert_eq!(g.roles[0].state_len, 32 + 65);
     assert_eq!(g.roles[0].entries[0].outbox_len, 33);
     assert!(g.program().contains("mbg_encodable(st.v_X)"));
+}
+
+/// No library name has the shape of a role's state or entry name, so only two roles' names can
+/// collide, which the analyzer checks.
+#[test]
+fn library_names_never_look_generated() {
+    for b in [&milkybar_proto::RISTRETTO255, &milkybar_proto::SECP256K1] {
+        for line in b.prelude().lines() {
+            let Some(rest) = ["fn ", "struct ", "const "]
+                .iter()
+                .find_map(|k| line.strip_prefix(k))
+            else {
+                continue;
+            };
+            let name: String = rest
+                .chars()
+                .take_while(|c| c.is_alphanumeric() || *c == '_')
+                .collect();
+            let numbered = |tag: &str| {
+                name.rsplit_once('_')
+                    .is_some_and(|(head, n)| n.parse::<u32>().is_ok() && head.contains(tag))
+            };
+            let generated = ["_State", "_setup", "_verify"]
+                .iter()
+                .any(|s| name.ends_with(s))
+                || numbered("_setup")
+                || numbered("_step_");
+            assert!(!generated, "library name `{name}` looks generated");
+        }
+    }
 }

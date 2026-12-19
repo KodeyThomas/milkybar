@@ -6,15 +6,18 @@ pub mod artifact;
 pub mod drive;
 mod emit;
 mod generate;
+mod labels;
 pub mod manifest;
 
 use std::sync::OnceLock;
 
 use milkybar_core::group::{Domain, Profile};
 use milkybar_core::span::Span;
+use milkybar_lang::U256;
 use milkybar_lang::stdlib;
 
 pub use generate::generate;
+pub use labels::{Label, Origin};
 
 /// Bytes of `rand` each `random(...)` takes: a slot of 64, of which `random(Scalar)` reduces the
 /// group's wide length (64 bytes for Ristretto255, the first 48 for secp256k1) and
@@ -45,6 +48,11 @@ pub struct Backend {
     point_encoding: &'static str,
     /// How a draw becomes a `Scalar`.
     pub scalar_draw: &'static str,
+    /// The curve's shape, and code for `[order, p, a, b|d]` (the precompile descriptor).
+    shape: &'static str,
+    curve: &'static str,
+    /// Code for the affine `[x, y]` of point `p`.
+    affine: &'static str,
 }
 
 pub static RISTRETTO255: Backend = Backend {
@@ -61,6 +69,9 @@ pub static RISTRETTO255: Backend = Backend {
     scalar_encoding: "scalar-le32",
     point_encoding: "point-ristretto255",
     scalar_draw: "wide-reduce-le64",
+    shape: "twisted-edwards",
+    curve: "[L, ED_DESC.p, ED_DESC.a, ED_DESC.b]",
+    affine: "[fe_mul(p.x, fe_inv(p.z)), fe_mul(p.y, fe_inv(p.z))]",
 };
 
 pub static SECP256K1: Backend = Backend {
@@ -77,6 +88,9 @@ pub static SECP256K1: Backend = Backend {
     scalar_encoding: "scalar-be32",
     point_encoding: "point-sec1-compressed",
     scalar_draw: "wide-reduce-be48",
+    shape: "short-weierstrass",
+    curve: "[N, SECP_DESC.p, SECP_DESC.a, SECP_DESC.b]",
+    affine: "[p.x, p.y]",
 };
 
 impl Backend {
@@ -171,6 +185,16 @@ pub enum Ty {
 }
 
 impl Ty {
+    /// The bundle function that decodes a received value, if it has one (`Bytes` are taken
+    /// raw and a `Bool` is checked inline).
+    pub fn decode(self) -> Option<&'static str> {
+        match self {
+            Ty::Scalar => Some("mb_scalar_decode"),
+            Ty::Point => Some("mbg_decode"),
+            Ty::Bytes | Ty::Bool => None,
+        }
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Ty::Scalar => "Scalar",
@@ -229,6 +253,8 @@ pub struct Role {
     pub name: String,
     pub state: Vec<Var>,
     pub state_len: usize,
+    /// The label of each [`Role::state`] variable.
+    pub labels: Vec<Label>,
     pub entries: Vec<Entry>,
 }
 
@@ -293,6 +319,8 @@ pub struct AssertSite {
     pub line: usize,
     pub span: Span,
     pub kind: AssertKind,
+    /// A protocol `assert` that reads a secret of its role (see [`Label::secret`]).
+    pub secret: bool,
 }
 
 /// Lines `first..=last` (1-based) of [`Generated::source`] implement the protocol code at `span`:
@@ -301,6 +329,55 @@ pub struct AssertSite {
 pub struct SourceRange {
     pub first: usize,
     pub last: usize,
+    pub span: Span,
+}
+
+/// A declared generator: its `group` line's position, affine coordinates and wire encoding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Generator {
+    pub name: String,
+    pub index: usize,
+    pub affine: [U256; 2],
+    pub encoding: Vec<u8>,
+}
+
+/// The group as the artifact computes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Curve {
+    pub order: U256,
+    /// `twisted-edwards` (`ax^2 + y^2 = 1 + dx^2y^2`) or `short-weierstrass` (`y^2 = x^3 + ax + b`).
+    pub shape: &'static str,
+    /// `[p, a, b|d]`.
+    pub descriptor: [U256; 3],
+    pub generators: Vec<Generator>,
+}
+
+/// A `threat` block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Threat {
+    pub sessions: Vec<(String, u32)>,
+    pub network: Option<String>,
+    pub passive: bool,
+    pub corrupt: Vec<String>,
+    pub leaks: Vec<Leak>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Leak {
+    pub owner: String,
+    pub var: String,
+    pub after_step: Option<String>,
+}
+
+/// A security goal: its kind (`secrecy`, `agreement`, `soundness`, `zero_knowledge`, `never`),
+/// the roles and variables it names, in declaration order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Goal {
+    pub kind: &'static str,
+    pub roles: Vec<String>,
+    pub vars: Vec<String>,
+    pub injective: bool,
+    pub forward: bool,
     pub span: Span,
 }
 
@@ -329,9 +406,20 @@ pub struct Generated {
     /// builds by concatenating computed values (see the `milkybar-lower` README).
     pub bytes_capacity: u64,
     pub backend: &'static Backend,
+    pub curve: Curve,
+    pub threat: Option<Threat>,
+    pub goals: Vec<Goal>,
 }
 
 impl Generated {
+    /// Sessions per run: the largest per-role count of the `threat` block, 1 without one.
+    pub fn sessions(&self) -> usize {
+        self.threat
+            .as_ref()
+            .and_then(|t| t.sessions.iter().map(|(_, n)| *n as usize).max())
+            .unwrap_or(1)
+    }
+
     /// The complete, self-contained implementation-language program.
     pub fn program(&self) -> String {
         format!("{}{}", self.backend.prelude(), self.source)

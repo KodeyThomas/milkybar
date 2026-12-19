@@ -44,6 +44,10 @@ pub struct Diagnostic {
     pub help: Option<String>,
     /// Its code in [`crate::codes::REGISTRY`], if it has one yet.
     pub code: Option<&'static str>,
+    /// A discipline error: the protocol is well formed, but the analyzer refuses an unsafe flow
+    /// (labels, nonce use). `compile` and `run` refuse it like any error; `attack` still compiles
+    /// it for analysis. Any other error makes the protocol ill-formed, and nothing compiles.
+    pub discipline: bool,
 }
 
 impl Diagnostic {
@@ -54,6 +58,7 @@ impl Diagnostic {
             span,
             help: None,
             code: None,
+            discipline: false,
         }
     }
 
@@ -64,6 +69,7 @@ impl Diagnostic {
             span,
             help: None,
             code: None,
+            discipline: false,
         }
     }
 
@@ -75,6 +81,11 @@ impl Diagnostic {
     pub fn with_code(mut self, code: &'static str) -> Self {
         self.code = Some(code);
         self
+    }
+
+    /// An error that makes the protocol ill-formed: not a warning, not a discipline error.
+    pub fn is_ill_formed(&self) -> bool {
+        self.severity == Severity::Error && !self.discipline
     }
 
     /// Render a clean single-line source snippet with carets pointing at `self.span`.

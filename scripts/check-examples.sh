@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# check/run every example protocol (including the examples/groups twins) and diff attack verdicts against examples/goals/expected.txt.
+# check/run every example protocol (including the examples/groups twins) and diff attack verdicts against
+# examples/goals/expected.txt and examples/concurrent/expected.txt (the latter also records RosLinear notes).
 # Every ATTACK must be confirmed by its VM replay.
 # Record intended verdict changes with UPDATE_GOLDEN=1.
 set -euo pipefail
@@ -9,7 +10,6 @@ export LC_ALL=C
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
 bin=${MILKYBAR_BIN:-target/release/milkybar}
-golden=examples/goals/expected.txt
 failures=0
 
 if [ ! -x "$bin" ]; then
@@ -24,7 +24,7 @@ is_bad() {
     esac
 }
 
-for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb; do
+for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/concurrent/*.mb; do
     if is_bad "$file"; then
         if "$bin" check "$file" >/dev/null 2>&1; then
             echo "FAIL check accepted $file; a bad_* protocol must be rejected"
@@ -45,41 +45,49 @@ done
 verdicts=$(mktemp)
 trap 'rm -f "$verdicts"' EXIT
 
-for file in examples/goals/*.mb; do
-    set +e
-    report=$("$bin" attack "$file" 2>&1)
-    code=$?
-    set -e
-    if [ "$code" -eq 1 ] || [ "$code" -gt 3 ]; then
-        echo "FAIL attack exited $code on $file"
+for dir in examples/goals examples/concurrent; do
+    golden=$dir/expected.txt
+    : >"$verdicts"
+    for file in "$dir"/*.mb; do
+        set +e
+        report=$("$bin" attack "$file" 2>&1)
+        code=$?
+        set -e
+        if [ "$code" -eq 1 ] || [ "$code" -gt 3 ]; then
+            echo "FAIL attack exited $code on $file"
+            failures=$((failures + 1))
+        fi
+        rows=$(printf '%s\n' "$report" | grep -E '^ +line [0-9]+: |^  note: RosLinear: ' | sed -E 's/^ +line [0-9]+: +//; s/^ +//')
+        # A concurrent shape is never HOLDS (attack README §4.5-4.7).
+        if [ "$dir" = examples/concurrent ] && printf '%s\n' "$rows" | grep -q '  HOLDS$'; then
+            echo "FAIL $file: a concurrent example reported HOLDS"
+            failures=$((failures + 1))
+        fi
+        attacks=$(printf '%s\n' "$report" | grep -cE '^ +line [0-9]+: .*  ATTACK$' || true)
+        confirmed=$(printf '%s\n' "$report" | grep -c '^      vm: confirmed on ' || true)
+        if [ "$attacks" -ne "$confirmed" ]; then
+            echo "FAIL $file: $confirmed of $attacks ATTACK(s) confirmed on the VM"
+            failures=$((failures + 1))
+        fi
+        if [ -z "$rows" ]; then
+            echo "FAIL attack reported no goals for $file"
+            failures=$((failures + 1))
+            continue
+        fi
+        {
+            printf '%s\n' "$file"
+            printf '%s\n' "$rows"
+        } >>"$verdicts"
+    done
+    if [ "${UPDATE_GOLDEN:-0}" = 1 ]; then
+        cp "$verdicts" "$golden"
+        echo "recorded attack verdicts in $golden"
+    elif ! diff -u "$golden" "$verdicts"; then
+        echo "FAIL attack verdicts changed (see the diff above)"
+        echo "     if the new verdicts are intended: UPDATE_GOLDEN=1 scripts/check-examples.sh"
         failures=$((failures + 1))
     fi
-    rows=$(printf '%s\n' "$report" | grep -E '^ +line [0-9]+: ' | sed -E 's/^ +line [0-9]+: +//')
-    attacks=$(printf '%s\n' "$report" | grep -cE '^ +line [0-9]+: .*  ATTACK$' || true)
-    confirmed=$(printf '%s\n' "$report" | grep -c '^      vm: confirmed on ' || true)
-    if [ "$attacks" -ne "$confirmed" ]; then
-        echo "FAIL $file: $confirmed of $attacks ATTACK(s) confirmed on the VM"
-        failures=$((failures + 1))
-    fi
-    if [ -z "$rows" ]; then
-        echo "FAIL attack reported no goals for $file"
-        failures=$((failures + 1))
-        continue
-    fi
-    {
-        printf '%s\n' "$file"
-        printf '%s\n' "$rows"
-    } >>"$verdicts"
 done
-
-if [ "${UPDATE_GOLDEN:-0}" = 1 ]; then
-    cp "$verdicts" "$golden"
-    echo "recorded attack verdicts in $golden"
-elif ! diff -u "$golden" "$verdicts"; then
-    echo "FAIL attack verdicts changed (see the diff above)"
-    echo "     if the new verdicts are intended: UPDATE_GOLDEN=1 scripts/check-examples.sh"
-    failures=$((failures + 1))
-fi
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures example check(s) failed"

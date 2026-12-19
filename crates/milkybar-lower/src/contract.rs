@@ -5,9 +5,12 @@
 //! up to spans, struct numbering and secrecy qualifiers. Anything else, such as a user's own
 //! `prim_fadd`, is an ordinary function whose body runs.
 //!
-//! The program is one source string, so where an item came from is not
-//! recorded. Matching what it is instead is sound: the precompile replaces
-//! exactly the body it was checked against (`tests/prims.rs`, both ISAs).
+//! Where an item came from is not checked: a `prim_*` is matched by its item
+//! name, the last segment of its IR name, so an imported `std/prims.mb::prim_fadd`
+//! is `prim_fadd`, and module prefixes are dropped from the renderings. Matching
+//! what an item is is sound: the precompile replaces exactly the body it was
+//! checked against (`tests/prims.rs`, both ISAs). If several modules define a
+//! prim, every one must match.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
@@ -43,7 +46,16 @@ impl Precompiles {
             .iter()
             .zip(canonical())
             .enumerate()
-            .filter(|(_, ((name, ..), canon))| canon.is_some() && items.closure(name) == **canon)
+            .filter(|(_, ((name, ..), canon))| {
+                let mut defs = program
+                    .funcs
+                    .iter()
+                    .filter(|f| item_name(&f.name) == *name)
+                    .peekable();
+                canon.is_some()
+                    && defs.peek().is_some()
+                    && defs.all(|f| items.closure(&f.name) == **canon)
+            })
             .fold(0, |bits, (i, _)| bits | 1 << i);
         Self(bits)
     }
@@ -53,9 +65,14 @@ impl Precompiles {
         PRIMS
             .iter()
             .enumerate()
-            .find(|(i, (prim, ..))| *prim == name && self.0 >> i & 1 == 1)
+            .find(|(i, (prim, ..))| *prim == item_name(name) && self.0 >> i & 1 == 1)
             .map(|(_, &(_, op, mode))| (op, mode))
     }
+}
+
+/// The item name of an IR name: its last `::` segment.
+fn item_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
 }
 
 /// Per entry of [`PRIMS`], the closure of its contract definition.
@@ -134,7 +151,7 @@ impl<'a> Items<'a> {
                     .structs
                     .iter()
                     .find(|s| s.name == *name)
-                    .map(|s| format!("{:?}", (&s.name, &s.fields))),
+                    .map(|s| format!("{:?}", (item_name(&s.name), &s.fields))),
             };
             text.map_or_else(
                 || (format!("{item:?}"), Vec::new()),
@@ -144,8 +161,8 @@ impl<'a> Items<'a> {
     }
 }
 
-/// `f` without its secrecy qualifiers and `declassify` wrappers: lowering
-/// ignores both, so they do not change what `f` computes.
+/// `f` without its secrecy qualifiers, `declassify` wrappers and bit-length
+/// bounds: lowering ignores the first two, and the bounds derive from the rest.
 fn erase(f: &ir::FuncDef) -> ir::FuncDef {
     let mut f = f.clone();
     f.labels = ir::Labels::default();
@@ -215,19 +232,35 @@ fn erase_expr(e: &mut ir::Expr) {
         | Expr::Local { .. }
         | Expr::Const { .. }
         | Expr::Declassify { .. } => {}
+        Expr::Cast {
+            value: a, bound, ..
+        } => {
+            *bound = ir::Bound::UNKNOWN;
+            erase_expr(a);
+        }
         Expr::Unary { operand: a, .. }
         | Expr::Field { base: a, .. }
         | Expr::Len { target: a, .. }
-        | Expr::Cast { value: a, .. }
         | Expr::ArrayRepeat { element: a, .. } => erase_expr(a),
-        Expr::Binary { lhs: a, rhs: b, .. }
-        | Expr::Index {
+        Expr::Binary {
+            lhs: a,
+            rhs: b,
+            bound,
+            ..
+        } => {
+            *bound = ir::Bound::UNKNOWN;
+            erase_expr(a);
+            erase_expr(b);
+        }
+        Expr::Index {
             base: a, index: b, ..
         } => {
             erase_expr(a);
             erase_expr(b);
         }
-        Expr::Call { args, .. } | Expr::ArrayLit { elements: args, .. } => {
+        Expr::Call { args, .. }
+        | Expr::Builtin { args, .. }
+        | Expr::ArrayLit { elements: args, .. } => {
             args.iter_mut().for_each(erase_expr);
         }
         Expr::StructLit { fields, .. } => fields.iter_mut().for_each(|(.., e)| erase_expr(e)),
@@ -257,7 +290,7 @@ fn normalise(program: &ir::Program, text: &str) -> (String, Vec<Item>) {
         });
         if let Some((prefix, name, tail)) = id {
             out.push_str(prefix);
-            out.push_str(name);
+            out.push_str(item_name(name));
             refs.push(Item::Struct(name.clone()));
             rest = tail;
             continue;
@@ -269,6 +302,16 @@ fn normalise(program: &ir::Program, text: &str) -> (String, Vec<Item>) {
             if let Some((name, _)) = rest.strip_prefix(prefix).and_then(|t| t.split_once('"')) {
                 refs.push(item(name.to_owned()));
             }
+        }
+        if let Some((name, tail)) = rest
+            .strip_prefix("name: \"")
+            .and_then(|t| t.split_once('"'))
+        {
+            out.push_str("name: \"");
+            out.push_str(item_name(name));
+            out.push('"');
+            rest = tail;
+            continue;
         }
         out.push(c);
         rest = &rest[c.len_utf8()..];

@@ -35,6 +35,32 @@ fn runnable_examples_generate_checked_source() {
     assert_eq!(rejected, expected);
 }
 
+/// Every example without an ill-formed error generates source that type-checks, under its own
+/// group profile: a discipline error (labels, nonce use) still compiles for `attack` (symvm
+/// README §3, C3).
+#[test]
+fn every_checked_example_generates() {
+    let examples = common::checked();
+    let disciplined = examples
+        .iter()
+        .filter(|(_, _, p)| {
+            let diags = milkybar_core::analyzer::analyze(p);
+            diags.iter().any(|d| d.discipline)
+        })
+        .count();
+    assert!(
+        examples.len() >= 130 && disciplined >= 35,
+        "{} checked examples, {disciplined} with discipline errors",
+        examples.len()
+    );
+    for (name, _, proto) in &examples {
+        let g = milkybar_proto::generate(proto).unwrap_or_else(|d| panic!("{name}: {}", d.message));
+        if let Err(d) = milkybar_lang::compile(&g.program()) {
+            panic!("{name}: generated source does not type-check: {:?}", d[0]);
+        }
+    }
+}
+
 /// The source map is ordered without overlaps and covers every `assert` with its own span.
 #[test]
 fn source_map_covers_every_assert() {

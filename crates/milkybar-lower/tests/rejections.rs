@@ -1,25 +1,14 @@
 //! Explicit rejection tests for constructs outside the scalar slice.
 
-use milkybar_lang::ir::Program;
-use milkybar_lang::{Type, compile};
+mod common;
+
+use common::compile_ok;
+use milkybar_lang::Type;
 use milkybar_lower::{LowerError, LowerErrorKind, lower_program};
 use milkybar_vm::Profile;
 
 fn profile() -> Profile {
     Profile::researcher(1_000_000)
-}
-
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("test source did not compile:\n{}", rendered.join("\n"));
-        }
-    }
 }
 
 fn reject(source: &str, entry: &str) -> Vec<LowerError> {
@@ -216,4 +205,45 @@ fn a_profile_below_the_generated_stack_fails_verification() {
             .iter()
             .any(|error| { matches!(error.kind, LowerErrorKind::Verification(_)) })
     );
+}
+
+/// Field types lower from WS16 M7; until then every use fails closed.
+#[test]
+fn field_types_are_rejected() {
+    let fields = "field Zq = 3329;\n";
+    for (source, entry) in [
+        (
+            "fn f(a: u256) -> u256 { return to_u256(Zq::reduce(a)); }",
+            "f",
+        ),
+        (
+            "fn f(a: u256) -> bool { let x: Zq = 3; return x == x; }",
+            "f",
+        ),
+        (
+            "fn f(c: bool, a: u256) -> u256 { return select(c, a, 1u256); }",
+            "f",
+        ),
+        (
+            "fn g(x: Zq) -> Zq { return -x; } fn f() -> u8 { let y = g(1); return 1u8; }",
+            "f",
+        ),
+    ] {
+        let errors = reject(&format!("{fields}{source}"), entry);
+        assert!(!errors.is_empty(), "{source}");
+        assert!(
+            errors
+                .iter()
+                .all(|e| !matches!(e.kind, LowerErrorKind::Internal(_))),
+            "{source}: {errors:?}"
+        );
+    }
+    let errors = reject(
+        &format!("{fields}fn f(a: u256) -> u256 {{ return to_u256(Zq::reduce(a)); }}"),
+        "f",
+    );
+    assert!(has_expression(
+        &errors,
+        "field built-in or `select` (WS16 M7)"
+    ));
 }

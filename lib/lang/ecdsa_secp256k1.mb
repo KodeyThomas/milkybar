@@ -46,12 +46,12 @@ fn ecdsa_bad_key_mask(d: u256) -> u256 {
     return ct_eq_mask(d, 0u256) | ~borrow_mask(d, N);
 }
 
-fn ecdsa_public_key(sk: bytes) -> EcdsaKeyRes {
+fn ecdsa_public_key(sk: secret bytes) -> EcdsaKeyRes {
     if len(sk) != 32u64 {
         return ecdsa_key_bad();
     }
     let d = be_at(sk, 0u64);
-    if ecdsa_bad_key_mask(d) != 0u256 {
+    if declassify(ecdsa_bad_key_mask(d) != 0u256, "an invalid key is rejected once, after a branch-free check") {
         return ecdsa_key_bad();
     }
     let p = pmul(d, G);
@@ -74,11 +74,11 @@ fn ecdsa_put_int(buf: EcdsaDerBuf, v: u256) -> EcdsaDerBuf {
     let n = sig + (top >> 7u64);
     let pos = b.len as u256;
     for i in 0..72u64 {
-        let rel = (i as u256) - pos;
+        let rel = (i as u256) -% pos;
         let content = ~borrow_mask(rel, 2u256) & borrow_mask(rel, n + 2u256);
         // Byte q of the n-byte big-endian encoding: v >> 8 * (n - 1 - q), in two shifts so
         // neither reaches 256 (the pad byte is v >> 8 * sig = 0).
-        let half = 4u64 * (((n + 1u256 - rel) & content) as u64);
+        let half = 4u64 * (((n + 1u256 -% rel) & content) as u64);
         let byte = ((v >> half) >> half) & 0xFFu256 & content;
         let tag = 0x02u256 & ct_eq_mask(rel, 0u256);
         let length = n & ct_eq_mask(rel, 1u256);
@@ -114,12 +114,12 @@ fn ecdsa_der_eq(sig: EcdsaSig, want: bytes) -> bool {
     return ok;
 }
 
-fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
+fn ecdsa_sign(sk: secret bytes, msg: bytes) -> EcdsaSig {
     if len(sk) != 32u64 {
         return ecdsa_sig_bad();
     }
     let d = be_at(sk, 0u64);
-    if ecdsa_bad_key_mask(d) != 0u256 {
+    if declassify(ecdsa_bad_key_mask(d) != 0u256, "an invalid key is rejected once, after a branch-free check") {
         return ecdsa_sig_bad();
     }
     let z = from_be32(sha256_msg(msg));
@@ -143,9 +143,10 @@ fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
             // RFC 6979 step h: T = HMAC_K(V), qlen = 256 so one block.
             v_arr = sha256_hmac32_1(k_arr, v_arr);
             let kk = from_be32(v_arr);
-            if kk >= 1u256 && kk < N {
+            let kk_ok = ecdsa_bad_key_mask(kk) == 0u256;
+            if declassify(kk_ok, "an out-of-range RFC 6979 candidate has probability < 2^-128") {
                 let pt = pmul(kk, G);
-                let mut r = pt.x;
+                let mut r = declassify(pt.x, "r is published in the signature");
                 if r >= N {
                     r = r - N;
                 }
@@ -154,9 +155,10 @@ fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
                     let rd = smul(r, d);
                     let sum = sadd(z_mod, rd.v);
                     let s0 = smul(kinv.v, sum.v);
-                    if s0.v != 0u256 {
+                    if declassify(s0.v != 0u256, "s = 0 has probability < 2^-128") {
                         // Low S, selected without branching on s.
-                        let s = ct_select(borrow_mask(N / 2u256, s0.v), N - s0.v, s0.v);
+                        let low = ct_select(borrow_mask(N / 2u256, s0.v), N - s0.v, s0.v);
+                        let s = declassify(low, "s is published in the signature");
                         out = ecdsa_der_of(r, s);
                         found = true;
                     }

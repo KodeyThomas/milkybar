@@ -205,18 +205,23 @@ hold no `.`, so the paths never collide), one `milkybar lower exec` sidecar
 per entry, `<artifact>.<entry>.manifest.json` (so each entry also runs on its
 own: `milkybar lower exec DIR/Prover.mbvm --entry Prover_setup ...`), and the
 protocol manifest `DIR/<Protocol>.manifest.json`
-(`milkybar-proto-manifest-4`):
+(`milkybar-proto-manifest-5`):
 
 - `source_sha256` of the protocol text; `isa` and `gas_schedule`, named from
   the profile's gas schedule (`vm-isa-2` and `mb-vm-gas-v2` by default); the full `profile`
   (`name`, `gas_limit`, `stack_words_per_frame`, `call_depth`,
-  `memory_bytes`), so `--gas N` is reproducible; `group` (`group`,
-  `encoding`, `hash` ids of the profile); `bytes_capacity_words`;
+  `memory_bytes`), so `--gas N` is reproducible; `group`: the `group`,
+  `encoding` and `hash` ids of the profile, the group `order`, the precompile
+  `descriptor` (`shape` `twisted-edwards` or `short-weierstrass`, `params`
+  `[p, a, b|d]`) and `generators` (`name`, `index`, `affine` `[x, y]` and wire
+  `encoding`), all evaluated from the artifact's own `lib/lang` bundle;
+  `bytes_capacity_words`;
 - `randomness`: `draw_len` (64) and how a draw becomes a value, `Scalar`
   `wide-reduce-le64` (the 64 bytes little-endian mod l) or `wide-reduce-be48`
   (the first 48 bytes big-endian mod n), and `Bytes` `first-32`; an entry's `rand` is its `draws` slots in order (see
   Randomness);
-- `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`),
+- `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`,
+  `label` and `secret`; see Labels),
   `artifact`, `artifact_sha256` (absent for a role without entries) and
   `entries`: `symbol`, `kind` (`setup`, `step`, `verify`), `step`, `index`,
   `takes_state`, `inbox`/`outbox` with their lengths (`message`, `var`,
@@ -224,19 +229,41 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `rand_len`, `draws`, the VM `function_index`, `nargs`, `args` (`name`,
   `type`, `first_word`, `words`), `result` (its type), and `rejections`, the
   `assert`s of that entry (`tag`, `kind` `assert`, `decode` or `encode`, protocol
-  `line`, `message`); tags are unique within the artifact;
+  `line`, `message`, and `secret` for an `assert` that reads a secret of its
+  role); tags are unique within the artifact;
 - `messages` (`from`, `to`, `var`, `type`, `encoding`, `len`, `channel`
-  `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order),
+  `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order,
+  `authenticated` (true for `knows`), `decode`, the bundle function that
+  decodes it, or `null` for raw `Bytes` and inline-checked `Bool`),
   `draws`
   (`role`, `var`, `step`, `type`), `schedule` (entry symbols) and
   `global_verify` (`symbol`, `roles`, its artifact and entry fields);
+- `goals` (`kind` `secrecy`, `agreement`, `soundness`, `zero_knowledge` or
+  `never`, the `roles` and `vars` it names, `injective`, `forward`, protocol
+  `line`) and `threat` (`null` without a block; `sessions` per `role`,
+  `network`, `passive`, `corrupt`, `leaks` with `owner`, `var`,
+  `after_step`);
+- `files`: each source file's `path` (its file name), its range `start`..`end`
+  in WS17's global offset space and its `sha256`; today only the root file,
+  at 0;
 - `source_map`: `Generated::source_map` as lines `first`..=`last` of
   `<Protocol>.mb` and the protocol span (`start`, `end` byte offsets, and
-  `line`). Ranges are in line order and never overlap. WS18 M2 added this key
-  to version 4 as an extension readers may ignore; WS18 M4 bumps the id to
-  `-5` with the rest of the design's §5. The offsets are those of WS17's
-  global offset space, whose root file starts at 0; M4 adds the `files`
-  table for imported modules.
+  `line`). Ranges are in line order and never overlap; the
+  offsets index `files`.
+
+Not yet in version 5: the design's per-artifact `intrinsics` (their meaning ids
+come with the symbolic VM's lifting, WS18 M8) and `primitives` (WS20).
+
+**Labels** (`labels.rs`, the one labelling function). A state variable's
+`label` is where its value comes from: `secret`, `nonce`, `public`, `let`,
+`received` or `knows`; a temporary the generator introduced is `public`, which
+over-approximates the attacker. `secret` marks the role's own secrets: a
+`secret` or `nonce` binding, or a `let` computed from one, that the role never
+sends on the wire (every send declassifies; a `knows` export does not). The
+fuzzer's timing oracle reads the `secret` flag of `assert`s, and WS14 M8's
+generated qualifiers will read the same function. `tests/labels.rs` checks the
+labels against the analyzer (a `secret` it lets a role send is revealed) and
+the manifest group against `milkybar-core`'s reference group and generators.
 
 A message is one value with no length or type tag; its `encoding` fixes the
 bytes: `scalar-le32` (canonical, 32 bytes little-endian), `scalar-be32` (the

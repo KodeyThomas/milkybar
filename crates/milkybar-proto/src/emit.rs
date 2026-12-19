@@ -50,6 +50,7 @@ impl Out {
             line: self.lines,
             span,
             kind,
+            secret: false,
         });
     }
 
@@ -155,6 +156,7 @@ impl Gen<'_> {
         self,
         consts: String,
         global: Option<Vec<(String, Span, AssertKind)>>,
+        curve: Curve,
     ) -> Result<Generated, Diagnostic> {
         let mut out = Out::default();
         for l in [
@@ -191,6 +193,7 @@ impl Gen<'_> {
                 name: r.name.clone(),
                 state,
                 state_len: offset,
+                labels: Vec::new(),
                 entries: r.entries.iter().map(|b| b.entry.clone()).collect(),
             });
         }
@@ -244,6 +247,9 @@ impl Gen<'_> {
             source_map: out.source_map,
             bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
             backend: self.backend,
+            curve,
+            threat: crate::generate::threat(self.proto),
+            goals: crate::generate::goals(self.proto),
         })
     }
 
@@ -408,11 +414,12 @@ impl Gen<'_> {
         let raw = out.get("msgs", off, self.backend.wire_len(msg.ty));
         match msg.ty {
             Ty::Scalar | Ty::Point => {
-                let (decode, part) = match msg.ty {
-                    Ty::Scalar => ("mb_scalar_decode(mb_bytes32", "v"),
-                    _ => ("mbg_decode(mbg_wire_bytes", "p"),
+                let (bytes, part) = match msg.ty {
+                    Ty::Scalar => ("mb_bytes32", "v"),
+                    _ => ("mbg_wire_bytes", "p"),
                 };
-                out.line(format!("    let {d} = {decode}({raw}));"));
+                let decode = msg.ty.decode().expect("scalars and points decode");
+                out.line(format!("    let {d} = {decode}({bytes}({raw}));"));
                 out.assert(&format!("{d}.ok"), span, kind);
                 out.line(format!("    {dst} = {d}.{part};"));
             }

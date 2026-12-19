@@ -72,15 +72,16 @@ fn bip340_prepare(sk: bytes) -> Bip340Prep {
     }
     // The range check and the even-y negation are masks over the secret d; reject once.
     let d = be_at(sk, 0u64);
-    if (ct_eq_mask(d, 0u256) | ~borrow_mask(d, N)) != 0u256 {
+    if declassify((ct_eq_mask(d, 0u256) | ~borrow_mask(d, N)) != 0u256, "an invalid key is rejected once, after a branch-free check") {
         return bad;
     }
     let p = pmul(d, G);
-    let dp = ct_select(0u256 - (p.y & 1u256), N - d, d);
-    return Bip340Prep { ok: true, d: dp, pk: to_be32(p.x) };
+    let dp = ct_select(0u256 -% (p.y & 1u256), N - d, d);
+    let pk = to_be32(declassify(p.x, "the x-only public key is published"));
+    return Bip340Prep { ok: true, d: dp, pk: pk };
 }
 
-fn bip340_key(sk: bytes) -> Bip340Key {
+fn bip340_key(sk: secret bytes) -> Bip340Key {
     let p = bip340_prepare(sk);
     if p.ok == false {
         return bip340_key_bad();
@@ -115,7 +116,7 @@ fn bip340_challenge(r_arr: [u8; 32], pk_arr: [u8; 32], msg: bytes) -> u256 {
     return e;
 }
 
-fn bip340_sign(sk: bytes, msg: bytes, aux: bytes) -> Bip340Sig {
+fn bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> Bip340Sig {
     let p = bip340_prepare(sk);
     if p.ok == false || len(aux) != 32u64 {
         return bip340_sig_bad();
@@ -134,12 +135,12 @@ fn bip340_sign(sk: bytes, msg: bytes, aux: bytes) -> Bip340Sig {
     // The nonce is secret: reduce and negate under masks (k' = 0 has negligible probability).
     let raw = from_be32(rand);
     let kp = raw - (N & ~borrow_mask(raw, N));
-    if kp == 0u256 {
+    if declassify(kp == 0u256, "k' = 0 has probability < 2^-128") {
         return bip340_sig_bad();
     }
     let rp = pmul(kp, G);
-    let k = ct_select(0u256 - (rp.y & 1u256), N - kp, kp);
-    let r_arr = to_be32(rp.x);
+    let k = ct_select(0u256 -% (rp.y & 1u256), N - kp, kp);
+    let r_arr = to_be32(declassify(rp.x, "R.x is published in the signature"));
     let e = bip340_challenge(r_arr, p.pk, msg);
     let ed = smul(e, p.d);
     let sv = sadd(k, ed.v);

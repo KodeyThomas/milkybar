@@ -14,12 +14,16 @@ milkybar lang ir FILE.mb          # print the typed IR
 milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and secret flow
 ```
 
+`check`, `run`, `ir` and the `milkybar lower` commands take a root file and
+load its imports (see "Modules (WS17 design)").
+
 ## Secrets (WS14 design)
 
 Status: M1 (syntax), M2 (the report-only checker, `milkybar lang check
 --secrecy`, in `secrecy.rs`) and M3 (`milkybar lang audit`, in `audit.rs`)
-are implemented; M4 onwards are design. The owner approved all 13 numbered
-decisions in §9 on 2026-12-19.
+are implemented, and M4 (the `lib/lang` cleanup) is done: no secret reaches
+a sink in any bundle (`lib/lang/README.md`, "Secrets"). M5 onwards are
+design. The owner approved all 13 numbered decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
 `lib/lang` bundle is. Each `--secret FN.PARAM` marks a parameter `secret`, as
@@ -575,9 +579,30 @@ test.
 ## Arithmetic (WS16 design)
 
 Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
-`+ - *` and the same bytecode) is implemented; M2 onwards are design. The
+`+ - *` and the same bytecode), M2 (§2.3's bounds, `src/bounds.rs`, as an
+`ir::Bound` on every `Binary` and `Cast`) and M3 (the `lib/lang` migration,
+§5.1) are implemented; the others are design. The
 owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
+
+M6 (field types in the front end, §4) is implemented: `field` declarations,
+the type rules, the operators, the built-ins and conversions, `Checked<T>`,
+the interpreter's native arithmetic (`src/field.rs`), L0423–L0426 in the
+checker and L0427 in the secrecy checker. The lowering rejects every field
+type and built-in, and `select`, until M7. A certificate is written after the
+modulus, one `q^e: a` per prime factor of `F` (`^e` defaults to 1); a factor
+above 2^64 that is not on the built-in list carries its own `by { .. }`:
+
+```text
+field R = 0x73eda753299d7d483339d80809a1d80553bda402fffe5bfeffffffff00000001u256 by {
+    2^32: 5, 3: 2, 11: 2, 19: 2, 10177: 2, 125527: 2, 859267: 2, 906349^2: 2,
+};
+```
+
+The built-in list (`field::STANDARD_PRIMES`) holds the field primes and group
+orders of Curve25519, secp256k1 and P-256, which SafeCurves proves prime. BN254
+is not on it, for want of a published proof to cite. Its two primes are
+declared with certificates instead, as `tests/fields.rs` shows.
 
 This section fits three other designs:
 
@@ -967,7 +992,16 @@ secret input is the ordinary `if` sink.
   `ecdsa_put_int` uses `-%`.
 
 Counting each copy in the two curve libraries and `prims.mb`, that is about
-110 operator edits, with no change in gas. Wrapping operators
+110 operator edits, with no change in gas.
+
+As landed, M3 is 113 operator edits in `lib/lang` and 5 in
+`examples/lang/modmul256_ct.mb`. Every test block's lowered artifact is byte
+for byte the same at both ISAs, and `lib/lang/test-gas-isa1.txt` and
+`-isa2.txt` pin each test's gas (`check-lower-libs.sh`; `MILKYBAR_BLESS=1`
+rewrites them). Two items wait for later milestones: the six narrowing casts
+of `pf_mont` and `pf_n0` stay `as`, because `(a & MASK64) as u128` lowers to
+fewer instructions (M4 rewrites them with checked `as`), and `wnaf` uses
+`+%` with its `s < d` carry test until `checked_add` lands (M5). Wrapping operators
 lower to today's bytecode, and the narrowing casts cost the same `AND`. The M4
 PR then changes only the compiler, and every test block passes with the gas
 of the "elided" column in §1.
@@ -1227,9 +1261,37 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest) is implemented; nothing else below is. The owner
-approved all 16 decisions in §10 on 2026-12-19, with decision 14 changed: the
-restriction of precompile recognition to `std/` lands now, before M3.
+Status: M1 (the manifest), M2 (syntax), M3 (the loader) and M4 (the CLI) are
+implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+with decision 14 changed: the restriction of precompile recognition to `std/`
+lands now, before M3.
+
+**As implemented (M3).** `milkybar_lang::compile_root(root, resolve)` (module
+`module`) loads the root and its imports, resolves names and paths, and checks
+the flattened program; it returns the program, the `SourceMap` and the
+warnings. `compile(source)` is `compile_root` with only `std/` resolving. Only
+the root's `test` blocks are kept; an imported module's tests are neither
+checked nor run. A loader error (L0440–L0443, or a parse error in any module)
+stops before resolution, and a resolution error (L0444–L0446) before the
+checker. L0452 compares file text: two paths whose files have identical text
+warn. `module::check_entry` gives L0449, and `milkybar-lower` rejects an
+imported entry with it. Precompile recognition matches a `prim_*` by the last
+segment of its IR name and drops module prefixes from the contract renderings;
+if several modules define a prim, every one must match. The split test
+(`milkybar-lower/tests/modules.rs`) keeps the protocol adapters and
+`mb_protocol.mb` in one module, because of the cycle §1 describes.
+
+**As implemented (M4).** `milkybar lang check/run/ir` and `milkybar lower
+compile/run/run-tests/ct` compile their file as a root: `std/` resolves to the
+embedded `lib/lang`, any other import to a file on disk relative to its
+importer. A root path under a local `std/` directory is read from disk. Loader
+warnings (L0452) go to stderr. Diagnostics render against the module file
+their span falls in, and every reported source line outside the root reads
+`line N in PATH`; the root's lines print as before, so a single-file
+program's output is byte-identical. The `lower compile` sidecar names one
+file, the root, so a pc or `assert` tag in an imported module gets line 0
+(unknown) until WS18 M2 adds a `files` table. `lang audit` still takes a list
+of files.
 
 ### 1. Today, measured
 

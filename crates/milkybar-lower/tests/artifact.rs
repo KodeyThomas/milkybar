@@ -1,7 +1,9 @@
 //! Artifact shape, determinism and source-map checks.
 
+mod common;
+
+use common::compile_ok;
 use milkybar_lang::Span;
-use milkybar_lang::compile;
 use milkybar_lang::ir::Program;
 use milkybar_lower::{Lowered, lower_program};
 use milkybar_vm::Outcome as VmOutcome;
@@ -10,19 +12,6 @@ use milkybar_vm::u256::U256 as VmU256;
 
 fn profile() -> Profile {
     Profile::researcher(1_000_000)
-}
-
-fn compile_ok(source: &str) -> Program {
-    match compile(source) {
-        Ok(program) => program,
-        Err(diagnostics) => {
-            let rendered: Vec<String> = diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.render("<test>", source))
-                .collect();
-            panic!("compile failed:\n{}", rendered.join("\n"));
-        }
-    }
 }
 
 fn lower_ok(program: &Program, entry: &str) -> Lowered {
