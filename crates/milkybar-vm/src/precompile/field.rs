@@ -4,14 +4,14 @@
 
 use crate::u256::U256;
 
-type Limbs = [u64; 4];
+pub(super) type Limbs = [u64; 4];
 
 /// All ones when `bit` is 1, zero when it is 0.
-fn mask(bit: u64) -> u64 {
+pub(super) fn mask(bit: u64) -> u64 {
     bit.wrapping_neg()
 }
 
-fn select(mask: u64, a: Limbs, b: Limbs) -> Limbs {
+pub(super) fn select(mask: u64, a: Limbs, b: Limbs) -> Limbs {
     std::array::from_fn(|i| (a[i] & mask) | (b[i] & !mask))
 }
 
@@ -44,7 +44,7 @@ fn half(a: Limbs, top: u64) -> Limbs {
 }
 
 /// All ones when `a == b`.
-fn eq(a: Limbs, b: Limbs) -> u64 {
+pub(super) fn eq(a: Limbs, b: Limbs) -> u64 {
     let x = a.iter().zip(&b).fold(0, |x, (a, b)| x | (a ^ b));
     mask(((x | x.wrapping_neg()) >> 63) ^ 1)
 }
@@ -57,6 +57,10 @@ pub struct Field {
 impl Field {
     pub fn new(m: U256) -> Option<Field> {
         (m.0[0] & 1 == 1 && m > U256::from_u64(1)).then_some(Field { m: m.0 })
+    }
+
+    pub(super) fn modulus(&self) -> Limbs {
+        self.m
     }
 
     /// All ones when `a < m`.
@@ -162,14 +166,14 @@ impl Field {
 }
 
 /// Montgomery constants of a field, `R = 2^256`.
-struct Mont<'a> {
+pub(super) struct Mont<'a> {
     f: &'a Field,
     inv: u64,
     r2: Limbs,
 }
 
 impl<'a> Mont<'a> {
-    fn new(f: &'a Field) -> Mont<'a> {
+    pub(super) fn new(f: &'a Field) -> Mont<'a> {
         // Newton's iteration doubles the correct low bits of `m^-1`; an odd
         // `m` is its own inverse modulo 8.
         let m0 = f.m[0];
@@ -184,19 +188,34 @@ impl<'a> Mont<'a> {
         }
     }
 
+    /// `R^2 mod m`.
+    pub(super) fn r2(&self) -> Limbs {
+        self.r2
+    }
+
+    pub(super) fn field(&self) -> &Field {
+        self.f
+    }
+
+    /// `x^-1` in Montgomery form, `to(inv(from(x)))`, and an all-ones mask when it exists.
+    pub(super) fn inv(&self, x: Limbs) -> (Limbs, u64) {
+        let (r, unit) = self.f.inv(self.from(x));
+        (self.to(r), unit)
+    }
+
     /// `x R mod m`, the Montgomery form of `x < m`.
-    fn to(&self, x: Limbs) -> Limbs {
+    pub(super) fn to(&self, x: Limbs) -> Limbs {
         self.mul(x, self.r2)
     }
 
     /// `x R^-1 mod m`, out of Montgomery form.
-    fn from(&self, x: Limbs) -> Limbs {
+    pub(super) fn from(&self, x: Limbs) -> Limbs {
         self.mul(x, [1, 0, 0, 0])
     }
 
     /// `x^e` in Montgomery form: a 4-bit fixed window over all 256 bits of
     /// `e`, each table entry chosen by a masked scan of all 16.
-    fn pow(&self, x: Limbs, e: Limbs) -> Limbs {
+    pub(super) fn pow(&self, x: Limbs, e: Limbs) -> Limbs {
         let one = self.to([1, 0, 0, 0]);
         let mut table = [one; 16];
         table[1] = x;
@@ -223,7 +242,7 @@ impl<'a> Mont<'a> {
     }
 
     /// CIOS Montgomery product `a b R^-1 mod m` for `a, b < m`.
-    fn mul(&self, a: Limbs, b: Limbs) -> Limbs {
+    pub(super) fn mul(&self, a: Limbs, b: Limbs) -> Limbs {
         let m = self.f.m;
         let mut t = [0u64; 6];
         for &bi in &b {

@@ -725,19 +725,24 @@ impl<O: Observer> Machine<'_, O> {
         Ok(())
     }
 
-    /// `XOP op mode`: pops `dst` and the input offsets, expands memory over
-    /// every operand as `MCOPY` does, then reads the inputs and writes the
-    /// result and status. The op's static `gas` is already charged; any
-    /// dynamic part, from the public descriptor, follows the reads.
+    /// `XOP op mode`: pops `dst` (if the op has an output) and the input
+    /// offsets, expands memory over every operand's slots as `MCOPY` does,
+    /// then reads the inputs and writes the result and status. The op's
+    /// static `gas` is already charged; any dynamic part, from the public
+    /// descriptor, follows the reads.
     fn precompile(&mut self, pc: u32, gas: u64) -> Result<(), Outcome> {
         let (op, mode) = (self.code[pc as usize + 1], self.code[pc as usize + 2]);
-        let n = precompile::inputs(op, mode).expect("verified precompile");
-        let dst = self.pop();
-        let mut offsets = [U256::ZERO; precompile::MAX_INPUTS];
+        let layout = precompile::operands(op, mode).expect("verified precompile");
+        let dst = (layout.output > 0).then(|| self.pop());
+        let mut offsets = [U256::ZERO; precompile::MAX_OPERANDS];
+        let n = layout.inputs.len();
         offsets[..n].iter_mut().for_each(|o| *o = self.pop());
-        let mut end = self.end_offset(dst, 32, pc)?;
-        for &offset in &offsets[..n] {
-            end = end.max(self.end_offset(offset, 32, pc)?);
+        let mut end = 0;
+        if let Some(dst) = dst {
+            end = self.end_offset(dst, 32 * layout.output as u64, pc)?;
+        }
+        for (&offset, &slots) in offsets.iter().zip(layout.inputs) {
+            end = end.max(self.end_offset(offset, 32 * slots as u64, pc)?);
         }
         let fi = self.top();
         let (new_size, mem_gas) = self.plan_mem(fi, end, pc)?;
@@ -750,17 +755,25 @@ impl<O: Observer> Machine<'_, O> {
             gas,
             digest: 0,
         });
-        let words = offsets.map(|o| o.as_u64().unwrap() as usize);
-        let mut inputs = [U256::ZERO; precompile::MAX_INPUTS];
-        for (word, &off) in inputs.iter_mut().zip(&words).take(n) {
-            self.mem_read(off, 32);
-            *word = self.read_word(off);
+        let mut inputs = [U256::ZERO; precompile::MAX_INPUT_SLOTS];
+        let mut k = 0;
+        for (&offset, &slots) in offsets.iter().zip(layout.inputs) {
+            let off = offset.as_u64().unwrap() as usize;
+            self.mem_read(off, 32 * slots as u64);
+            for i in 0..slots {
+                inputs[k] = self.read_word(off + 32 * i);
+                k += 1;
+            }
         }
-        self.charge_dynamic(pc, precompile::dynamic_gas(op, &inputs[..n]))?;
-        let (result, ok) = precompile::run(op, &inputs[..n]);
-        let d = dst.as_u64().unwrap() as usize;
-        self.mem_write(d, 32);
-        self.write_word(d, result);
+        self.charge_dynamic(pc, precompile::dynamic_gas(op, &inputs[..k]))?;
+        let (result, ok) = precompile::run_op(op, mode, &inputs[..k]);
+        if let Some(dst) = dst {
+            let d = dst.as_u64().unwrap() as usize;
+            self.mem_write(d, 32 * layout.output as u64);
+            for (i, &word) in result.iter().take(layout.output).enumerate() {
+                self.write_word(d + 32 * i, word);
+            }
+        }
         self.push(U256::from_u64(ok.into()));
         self.set_pc(pc + 3);
         Ok(())

@@ -153,7 +153,11 @@ identical outcomes, outputs and `TraceDigest`, and gas that differs only by the
 Operands live in frame memory; the stack carries byte offsets. Every op pops
 its offsets, reads all inputs before writing (so outputs may alias inputs),
 writes its result at `dst` and pushes one status word: 1 for success or
-true, 0 for failure or false. Hash ops have no failure and push nothing.
+true, 0 for failure or false. `EC_EQ` and `EC_ON_CURVE` have no output and
+pop no `dst`: the status is the answer, 0 also for an invalid operand. A
+point operand is the offset of its 3 or 4 consecutive coordinate slots, a
+curve descriptor the offset of its 3 slots, and an output point is written
+the same way at `dst`. Hash ops have no failure and push nothing.
 Memory is expanded and charged as for `MCOPY`.
 
 - **Element slot:** `32 * ceil(w / 256)` bytes, big-endian, so a 256-bit
@@ -341,11 +345,11 @@ with a `DynamicGas` event. With `l = w / 64` limbs (4, 6, 8) and `c = l / 4`:
 | `F_MUL`, `F_SQR` | 39 | `l^2` |
 | `F_POW`, `F_INV` | 2,900 | `2,900 c^3` |
 | `F_SQRT` | 6,000 + 16 s^2 | `6,000 c^3 + l^2 s^2` |
-| `EC_ADD` / `EC_DBL` (Edwards) | 96 / 80 | `c^2` |
-| `EC_ADD` / `EC_DBL` (Weierstrass) | 128 / 104 | `c^2` |
+| `EC_ADD` / `EC_DBL` (Edwards) | 144 / 136 | `c^2` |
+| `EC_ADD` / `EC_DBL` (Weierstrass) | 200 / 200 | `c^2` |
 | `EC_NEG` | 16 | `c^2` |
-| `EC_EQ` / `EC_ON_CURVE` (Edwards) | 5,714 / 5,778 | `c^3` |
-| `EC_EQ` / `EC_ON_CURVE` (Weierstrass) | 164 / 228 | `c^2` |
+| `EC_EQ` / `EC_ON_CURVE` (Edwards) | 5,778 / 5,778 | `c^3` |
+| `EC_EQ` / `EC_ON_CURVE` (Weierstrass) | 228 / 228 | `c^2` |
 | `EC_TO_AFFINE` (Edwards / Weierstrass) | 8,550 / 3,000 | `c^3` |
 | `EC_SMUL` (Edwards / Weierstrass) | 36,000 / 40,000 | `c^3` |
 | `EC_SMUL_VT` | 27,000 / 30,000 | `c^3` |
@@ -360,14 +364,27 @@ estimated, because each call works for an arbitrary modulus and so computes
 4 ns for `F_ADD`. `F_POW` measured 5.9 µs, so the exponentiations cost
 2,900 rather than 2,800. `F_SQRT` pays two exponentiations (Euler's
 criterion on `z` and the Tonelli-Shanks start) and its loop: 12 µs for
-`2^255 - 19`. MSM pricing is linear, which overcharges
-Pippenger at large `n` and is safe.
+`2^255 - 19`. The curve formulas measured at M4 cost more than first
+estimated, for the same reason: each call computes `R^2 mod m` for its
+descriptor, then runs about 12 (Edwards) or 17 (Weierstrass) Montgomery
+products at 13 ns: `EC_ADD` 293 and 410 ns, `EC_DBL` 270 and 400 ns, so
+144/136 and 200/200 instead of 96/80 and 128/104. Weierstrass `EC_EQ`
+(458 ns, both points checked on the curve) takes `128 + V`; `EC_NEG` (10 ns),
+`EC_ON_CURVE` and `EC_TO_AFFINE` are within their first estimates. These
+times already include one saving: only the descriptor's constants enter
+Montgomery form. A raw coordinate `x` is the Montgomery form of `x R^-1`, the
+pinned formulas are homogeneous of degree 4 in the coordinates, so their raw
+outputs are `R^-3` times the true ones and one product by `R^4` per output
+restores them; the curve equation and `EC_EQ` compare homogeneous sides and
+need no conversion, and `EC_NEG` none at all. Converting every coordinate in
+and out cost about 60 ns more per `EC_ADD`. MSM
+pricing is linear, which overcharges Pippenger at large `n` and is safe.
 
 Descriptor validation is metered per call, never amortised. Each group op's
 price is its own work plus the worst-case validation cost `V` for its shape:
 `V = 5,650` for Edwards (two Euler-criterion exponentiations, for `a` square
 and `d` non-square, plus the comparisons) and `V = 100` for Weierstrass (the
-discriminant, about five multiplications). So `EC_EQ` is `64 + V`,
+discriminant, about five multiplications). So `EC_EQ` is `128 + V`,
 `EC_ON_CURVE` `128 + V`, `EC_TO_AFFINE` `2,900 + V`, and `V` is part of the
 `EC_SMUL*` and `EC_MSM*` base prices. `EC_ADD`, `EC_DBL` and `EC_NEG` have
 formula semantics and check only canonical inputs and an odd modulus, which
