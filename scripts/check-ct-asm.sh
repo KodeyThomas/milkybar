@@ -23,8 +23,8 @@ bin=${1:-target/release/milkybar}
 # Entry addresses of addmod and mulmod, and the GOT slots (R_X86_64_RELATIVE) that hold them.
 entries=$(nm -C "$bin" | awk '$3 ~ /^<milkybar_vm::u256::U256>::(addmod|mulmod)$/ { sub(/^0+/, "", $1); print $1 "=" $3 }' | tr '\n' ' ')
 slots=$({ objdump -R "$bin" 2>/dev/null || true; } | awk -v e="$entries" '
-BEGIN { n = split(e, x, " "); for (i = 1; i <= n; i++) { split(x[i], p, "="); a["*ABS*+0x" p[1]] = p[2] } }
-$2 == "R_X86_64_RELATIVE" && ($3 in a) { r = $1; sub(/^0+/, "", r); print r "=" a[$3] }' | tr '\n' ' ')
+BEGIN { n = split(e, x, " "); for (i = 1; i <= n; i++) { split(x[i], p, "="); a[p[1]] = p[2] } }
+$2 == "R_X86_64_RELATIVE" { v = $3; sub(/^\*ABS\*\+0x0*/, "", v); if (v in a) { r = $1; sub(/^0+/, "", r); print r "=" a[v] } }' | tr '\n' ' ')
 objdump -d --no-show-raw-insn -C "$bin" | awk -v sites="$entries $slots" '
 BEGIN { k = split(sites, xs, " "); for (i = 1; i <= k; i++) if (split(xs[i], p, "=") == 2) site[p[1]] = p[2] }
 function base(m) { sub(/[bwlq]$/, "", m); return m }
