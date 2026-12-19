@@ -96,6 +96,15 @@ pub(super) fn options_for<F: Field>(session: usize, passive: bool) -> Vec<Opt<F>
     o
 }
 
+/// The menu when sessions interleave: a replay may copy any other session,
+/// later ones included.
+pub(super) fn interleaved_options<F: Field>(session: usize, sessions: usize) -> Vec<Opt<F>> {
+    let mut o = vec![Opt::Honest];
+    o.extend((0..sessions).filter(|&j| j != session).map(Opt::Replay));
+    o.extend([Opt::Chosen, Opt::Offset, Opt::Identity]);
+    o
+}
+
 /// Requests that every delivery in one session be replaced by an unknown, so the
 /// verifier's acceptance condition can be solved for the delivered values.
 pub(super) struct MarkerPlan {
@@ -366,6 +375,20 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
 ) -> Result<RunData<'a, R, F>, SimError> {
+    let events = schedule::sequential(proto, sessions);
+    simulate_on(proto, rng, sessions, config, rewind, markers, &events)
+}
+
+/// [`simulate`] over an explicit schedule of `sessions` sessions' events.
+pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
+    proto: &Protocol,
+    rng: &'a mut R,
+    sessions: usize,
+    config: &[Opt<F>],
+    rewind: Option<&str>,
+    markers: Option<&MarkerPlan>,
+    events: &[Event],
+) -> Result<RunData<'a, R, F>, SimError> {
     let profile = proto.group_profile().map_err(|d| SimError {
         message: d.message,
         span: Some(d.span),
@@ -501,6 +524,7 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
             .collect(),
         longterm,
         in_flight: BTreeMap::new(),
+        sent: BTreeMap::new(),
         wires: Vec::new(),
         random_cache: HashMap::new(),
         marked_slots: Vec::new(),
@@ -508,7 +532,18 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
         step_asserts: false,
         solve: None,
     };
-    for event in schedule::sequential(proto, sessions) {
+    for st in &proto.steps {
+        for it in &st.items {
+            let (a, b) = match it {
+                StepItem::RoleBlock(rb) => (&rb.role.name, &rb.role.name),
+                StepItem::Send(sd) => (&sd.from.name, &sd.to.name),
+            };
+            if let Some(role) = [a, b].into_iter().find(|r| !run.longterm.contains_key(*r)) {
+                return Err(format!("unknown role `{role}` in step `{}`", st.name.name).into());
+            }
+        }
+    }
+    for &event in events {
         match event {
             Event::Step {
                 session,
@@ -572,6 +607,8 @@ struct Run<'a, 'p, R: RngCore + CryptoRng, F: Field> {
     longterm: BTreeMap<String, Env<F>>,
     sessions: Vec<Session<F>>,
     in_flight: BTreeMap<usize, InFlight<F>>,
+    /// Every value put on the wire, by session and position in the protocol.
+    sent: BTreeMap<(usize, usize, usize, usize), Dual<F>>,
     wires: Vec<Wire<F>>,
     random_cache: HashMap<(String, String), Dual<F>>,
     marked_slots: Vec<MarkedSlot<F>>,
@@ -588,9 +625,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
         };
         let role = rb.role.name.as_str();
         let sess = &mut self.sessions[s];
-        if !sess.env.contains_key(role) {
-            return Err(format!("unknown role `{role}` in step `{}`", st.name.name).into());
-        }
         if sess.aborted.contains(role) {
             return Ok(());
         }
@@ -663,11 +697,6 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             unreachable!("a send event names a send")
         };
         let sess = &mut self.sessions[s];
-        for role in [&sd.from.name, &sd.to.name] {
-            if !sess.env.contains_key(role) {
-                return Err(format!("unknown role `{role}` in step `{}`", st.name.name).into());
-            }
-        }
         let bound = sess
             .env
             .get(&sd.from.name)
@@ -679,6 +708,9 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             sess.aborted.insert(sd.from.name.clone());
         }
         let sent = bound.filter(|_| !sess.aborted.contains(&sd.from.name));
+        if let Some(d) = &sent {
+            self.sent.insert((s, step, item, var), d.clone());
+        }
         self.in_flight.insert(
             slot,
             InFlight {
@@ -695,16 +727,16 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
     fn deliver(&mut self, k: usize) -> Result<(), SimError> {
         let InFlight {
             session: s,
-            step,
+            step: step_index,
             item,
-            var,
+            var: var_index,
             sent: bound,
         } = self
             .in_flight
             .remove(&k)
-            .expect("a delivery follows its send");
+            .ok_or_else(|| format!("slot {k} is delivered with nothing in flight"))?;
         let proto = self.proto;
-        let st = &proto.steps[step];
+        let st = &proto.steps[step_index];
         let StepItem::Send(sd) = &st.items[item] else {
             unreachable!("a send event names a send")
         };
@@ -712,9 +744,27 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             st.name.name.as_str(),
             sd.from.name.as_str(),
             sd.to.name.as_str(),
-            sd.vars[var].name.as_str(),
+            sd.vars[var_index].name.as_str(),
         );
         let opt = self.config.get(k).cloned().unwrap_or(Opt::Honest);
+        // A replay copies session `j`'s wire at this position: as delivered
+        // when it already was, else as sent, which an interleaved schedule can
+        // reach before session `j`'s own delivery.
+        let replayed = match &opt {
+            Opt::Replay(j) => self
+                .wires
+                .iter()
+                .find(|w| {
+                    w.session == *j
+                        && w.step == step
+                        && w.from == from
+                        && w.to == to
+                        && w.var == var
+                })
+                .map(|w| w.sent.clone())
+                .or_else(|| self.sent.get(&(*j, step_index, item, var_index)).cloned()),
+            _ => None,
+        };
         if let Opt::Derived(d) = &opt
             && !d.is_constant()
             && !derived_terms_allowed(proto)
@@ -727,17 +777,8 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             Some(d) => (d, false),
             None if matches!(opt, Opt::Honest) => return Ok(()),
             None => {
-                if let Opt::Replay(j) = &opt {
-                    let replayed = self.wires.iter().any(|w| {
-                        w.session == *j
-                            && w.step == step
-                            && w.from == from
-                            && w.to == to
-                            && w.var == var
-                    });
-                    if !replayed {
-                        return Ok(());
-                    }
+                if matches!(opt, Opt::Replay(_)) && replayed.is_none() {
+                    return Ok(());
                 }
                 let Some(template) = aborted_sender_template(
                     &mut self.ctx,
@@ -788,17 +829,8 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                     resolve_deriv(d, &sent, k, &self.wires, &self.longterm, &mut self.ctx)
                         .ok_or("a derived delivery could not be replayed")?
                 }
-                other => apply_opt(
-                    &mut self.ctx,
-                    other,
-                    &sent,
-                    &self.wires,
-                    s,
-                    step,
-                    from,
-                    to,
-                    var,
-                ),
+                Opt::Replay(_) => replayed.unwrap_or_else(|| sent.clone()),
+                other => apply_opt(&mut self.ctx, other, &sent, s, step, var),
             }
         };
         // Bytes that do not decode abort the receiver.
@@ -927,28 +959,17 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn apply_opt<R: RngCore + CryptoRng, F: Field>(
     ctx: &mut Ctx<'_, R, F>,
     opt: &Opt<F>,
     honest: &Dual<F>,
-    wires: &[Wire<F>],
     session: usize,
     step: &str,
-    from: &str,
-    to: &str,
     var: &str,
 ) -> Dual<F> {
     let label = format!("attacker@{step}.{var}#{session}");
     match opt {
         Opt::Honest => honest.clone(),
-        Opt::Replay(j) => wires
-            .iter()
-            .find(|w| {
-                w.session == *j && w.step == step && w.from == from && w.to == to && w.var == var
-            })
-            .map(|w| w.sent.clone())
-            .unwrap_or_else(|| honest.clone()),
         Opt::Chosen => match &honest.val {
             Value::Scalar(_) => ctx.fresh_scalar(label, true),
             Value::Point(_) => {
@@ -1006,8 +1027,8 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
             Value::Bytes(_) => ctx.fresh_bytes(label, true, Vec::new()),
             _ => honest.clone(),
         },
-        // Derivations are rebuilt by `resolve_deriv` in `simulate`; reaching
-        // here would mean a silent fallback to the honest value.
-        Opt::Derived(_) => unreachable!("derived deliveries are resolved in simulate"),
+        // Replays and derivations are resolved in `deliver`; reaching here
+        // would mean a silent fallback to the honest value.
+        Opt::Replay(_) | Opt::Derived(_) => unreachable!("resolved in deliver"),
     }
 }
