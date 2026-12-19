@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Lower every standalone lib/lang library, every examples/lang program and every signature bundle
-# listed in lib/lang/README.md, and run its `test` blocks on the interpreter and on the VM
+# listed in lib/lang/bundles.txt, and run its `test` blocks on the interpreter and on the VM
 # (`milkybar lower run-tests`). Exit 1 on any disagreement, lowering error or failing test.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
 # --isa 2 lowers for vm-isa-2, where lib/lang/prims.mb calls become precompiles.
@@ -55,8 +55,8 @@ check() {
     fi
 }
 
-# Bundles: `NAME:  first.mb  ...  last.mb` lines in the README's text block; the last file keeps its tests.
-bundles=$(awk '/^```text/ { on = 1; next } /^```/ { on = 0 } on && /\.mb/' lib/lang/README.md)
+# Bundles: `NAME: first.mb ... last.mb` lines of the manifest; the last file keeps its tests.
+bundles=$(awk '!/^#/ && NF' lib/lang/bundles.txt)
 tails=$(awk '{ print $NF }' <<<"$bundles")
 for lib in lib/lang/*.mb; do
     if ! grep -qx "$(basename "$lib")" <<<"$tails"; then

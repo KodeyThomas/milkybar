@@ -1,21 +1,9 @@
 audit: prims.mb secp256k1.mb sha256.mb bip340.mb --secret bip340_sign.sk --secret bip340_sign.aux --secret bip340_key.sk
-warning[L0402] prims.mb:565:13 in `pc_sw_mul`: a secret argument reaches the `if` condition in `pc_sw_mul`
-  flow: prim_sw_smul(k), which the precompile contract lets be secret, -> pc_sw_mul(k) -> the `if` condition in `pc_sw_mul` (prims.mb:565:13)
-warning[L0402] prims.mb:711:13 in `pc_te_mul`: a secret argument reaches the `if` condition in `pc_te_mul`
-  flow: prim_te_smul(k), which the precompile contract lets be secret, -> pc_te_mul(k) -> the `if` condition in `pc_te_mul` (prims.mb:711:13)
 warning[L0402] bip340.mb:84:13 in `bip340_key`: a secret argument reaches the `if` condition in `bip340_prepare`
   flow: bip340_prepare(sk) -> the `if` condition in `bip340_prepare` (bip340.mb:75:9)
 warning[L0401] bip340.mb:137:8 in `bip340_sign`: the `if` condition depends on a secret
-warning[L0402] bip340.mb:140:14 in `bip340_sign`: a secret argument reaches the dividend of `/` or `%` in `mulmod_ref`
-  flow: pmul(k) -> pmul_base(k) -> ppmadd(a.x) -> fe_mul(a) -> mulmod(a) -> mulmod_ref(a) -> the dividend of `/` or `%` in `mulmod_ref` (secp256k1.mb:102:17)
-warning[L0402] bip340.mb:140:14 in `bip340_sign`: a secret argument reaches the `if` condition in `mulmod_ref`
-  flow: pmul(k) -> pmul_base(k) -> ppmadd(a.x) -> fe_mul(b) -> mulmod(b) -> mulmod_ref(b) -> the `if` condition in `mulmod_ref` (secp256k1.mb:104:14)
 warning[L0402] bip340.mb:140:14 in `bip340_sign`: a secret argument reaches the dividend of `/` or `%` in `fm_in`
   flow: pmul(k) -> pmul_base(k) -> pto_affine(r.z) -> fe_inv(a) -> fm_in(a) -> the dividend of `/` or `%` in `fm_in` (secp256k1.mb:259:21)
 warning[L0402] bip340.mb:143:13 in `bip340_sign`: a secret argument reaches the `if` condition in `bip340_challenge`
   flow: bip340_challenge(r_arr) -> the `if` condition in `bip340_challenge` (bip340.mb:112:8)
-warning[L0402] bip340.mb:144:14 in `bip340_sign`: a secret argument reaches the `if` condition in `smul_mont`
-  flow: smul(a) -> smul_mont(a) -> the `if` condition in `smul_mont` (secp256k1.mb:407:8)
-warning[L0402] bip340.mb:145:14 in `bip340_sign`: a secret argument reaches the `if` condition in `sadd`
-  flow: sadd(a) -> the `if` condition in `sadd` (secp256k1.mb:384:8)
-0 declassification(s), 10 secrecy warning(s)
+0 declassification(s), 4 secrecy warning(s)

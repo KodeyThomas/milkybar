@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 
 use milkybar_core::group::{Domain, Profile};
 use milkybar_core::span::Span;
+use milkybar_lang::stdlib;
 
 pub use generate::generate;
 
@@ -20,20 +21,14 @@ pub use generate::generate;
 /// `random(Bytes)` takes the first 32.
 pub const DRAW_LEN: usize = 64;
 
-macro_rules! libs {
-    ($($name:literal),*) => {
-        &[$(($name, include_str!(concat!("../../../lib/lang/", $name)))),*]
-    };
-}
-
 /// What the generated code needs from a group profile: its `lib/lang` bundle, whose adapter
 /// (`mb_ristretto255.mb` or `mb_secp256k1.mb`) defines the `mbg_*` names the code calls, and the
 /// point type's code and encodings.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Backend {
     pub profile: Profile,
-    /// The bundle the generated code is appended to, in include order.
-    pub libraries: &'static [(&'static str, &'static str)],
+    /// The `lib/lang/bundles.txt` bundle the generated code is appended to.
+    pub bundle: &'static str,
     /// The adapter's point type, its standard generator and its identity, as code.
     point: &'static str,
     base: &'static str,
@@ -54,15 +49,7 @@ pub struct Backend {
 
 pub static RISTRETTO255: Backend = Backend {
     profile: Profile::LEGACY,
-    libraries: libs!(
-        "prims.mb",
-        "ed25519.mb",
-        "sha256.mb",
-        "sha512.mb",
-        "ristretto255.mb",
-        "mb_ristretto255.mb",
-        "mb_protocol.mb"
-    ),
+    bundle: "Protocol",
     point: "EPoint",
     base: "B",
     identity: "identity()",
@@ -78,13 +65,7 @@ pub static RISTRETTO255: Backend = Backend {
 
 pub static SECP256K1: Backend = Backend {
     profile: Profile::SECP256K1,
-    libraries: libs!(
-        "prims.mb",
-        "secp256k1.mb",
-        "sha256.mb",
-        "mb_secp256k1.mb",
-        "mb_protocol.mb"
-    ),
+    bundle: "Protocol-secp256k1-runtime",
     point: "Point",
     base: "G",
     identity: "INF",
@@ -106,24 +87,18 @@ impl Backend {
             .find(|b| b.profile == profile)
     }
 
-    /// The library bundle with its `test` blocks removed (they open with `test "` and close with
-    /// `}` in column 0, as `scripts/check-lower-libs.sh` assumes).
+    /// The library bundle with its `test` blocks removed ([`stdlib::strip_tests`]).
     pub fn prelude(&'static self) -> &'static str {
         static PRELUDES: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
         let slot = usize::from(!std::ptr::eq(self, &RISTRETTO255));
         PRELUDES[slot].get_or_init(|| {
+            let files =
+                stdlib::bundle(self.bundle).expect("backend bundle in lib/lang/bundles.txt");
             let mut out = String::new();
-            for (name, text) in self.libraries {
+            for name in files {
+                let text = stdlib::file(name).expect("bundle file in lib/lang");
                 out.push_str(&format!("// ---- lib/lang/{name} ----\n"));
-                let mut skip = false;
-                for line in text.lines() {
-                    skip |= line.starts_with("test \"");
-                    if !skip {
-                        out.push_str(line);
-                        out.push('\n');
-                    }
-                    skip &= line != "}";
-                }
+                out.push_str(&stdlib::strip_tests(text));
             }
             out
         })
