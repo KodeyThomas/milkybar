@@ -498,6 +498,31 @@ pub(crate) fn compile_source(path: &str, source: &str) -> milkybar_lang::ir::Pro
     }
 }
 
+/// Print the secrecy diagnostics of `program` (WS14 M5) and exit 1 on an error, or on any
+/// diagnostic when `deny_warnings`.
+pub(crate) fn enforce_secrecy(
+    path: &str,
+    source: &str,
+    program: &milkybar_lang::ir::Program,
+    deny_warnings: bool,
+) {
+    let diags = milkybar_lang::secrecy::check(program);
+    let errors = diags
+        .iter()
+        .filter(|d| d.severity == milkybar_lang::Severity::Error)
+        .count();
+    for d in &diags {
+        eprint!("{}", d.render(path, source));
+    }
+    if errors > 0 || deny_warnings && !diags.is_empty() {
+        eprintln!(
+            "\nsecrecy: {errors} error(s), {} warning(s)",
+            diags.len() - errors
+        );
+        process::exit(1);
+    }
+}
+
 pub fn lower_main(args: &[String]) {
     let parsed = parse_args(args);
     validate_action(&parsed);
@@ -509,6 +534,7 @@ pub fn lower_main(args: &[String]) {
 
     let source = crate::read_source(&parsed.path);
     let program = compile_source(&parsed.path, &source);
+    enforce_secrecy(&parsed.path, &source, &program, false);
 
     match parsed.action.as_str() {
         "compile" => lower_compile(&parsed, &source, &program, &profile),

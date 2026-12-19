@@ -68,8 +68,8 @@ const HELP: &[(&str, &str)] = &[
         "milkybar lang <check|run|ir> <file.mb> [--secrecy] [--fuel N] [--mem N] [--depth N]
        milkybar lang audit <file.mb>... [--secret FN.PARAM]...
   Type-check an implementation-language file, run its `test` blocks or print its IR.
-  --secrecy (check only) reports every sink a secret reaches, as warnings.
-  The limits apply to `run`.
+  `check` fails on a secret reaching a sink; --secrecy also fails on a secrecy warning and
+  prints the counts. The limits apply to `run`.
   `audit` compiles the files as one program and lists every `declassify` and every sink a
   secret reaches, one per line; --secret marks a parameter `secret`. Exits 1 on an error.",
     ),
@@ -575,12 +575,9 @@ fn lang_cmd(
 
     match action {
         "check" => {
+            lower::enforce_secrecy(path, source, &program, secrecy);
             if secrecy {
-                let warnings = milkybar_lang::secrecy::check(&program);
-                for w in &warnings {
-                    eprintln!("{}", w.render(path, source));
-                }
-                eprintln!("secrecy: {} warning(s) (report-only)", warnings.len());
+                eprintln!("secrecy: 0 error(s), 0 warning(s)");
             }
             println!(
                 "ok: typed IR built ({} function(s), {} test(s))",

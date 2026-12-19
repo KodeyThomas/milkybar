@@ -1,11 +1,12 @@
-//! Secrecy checking over the typed IR (WS14 M2, report-only; README, "Secrets (WS14 design)").
+//! Secrecy checking over the typed IR (WS14 M2, enforced since M5; README, "Secrets (WS14 design)").
 //!
 //! Each function gets a secrecy-polymorphic summary: for every parameter leaf, the sinks (§3) it
 //! reaches, directly or through callees, and the result leaves it flows into. Values carry one
 //! bit per parameter leaf plus a `SECRET` bit for a definite secret: a `secret` annotation, a
 //! `secret` field or a callee result that is secret on its own. A sink reached by `SECRET` is
-//! reported once per statement, at the sink or, when the sink is in a callee, at the call
-//! (L0402). Struct fields are tracked separately; an array has one label for all elements.
+//! reported once per statement, as an error, at the sink or, when the sink is in a callee, at the
+//! call (L0402). A `declassify` of a public value is only a warning (L0412). Struct fields are
+//! tracked separately; an array has one label for all elements.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -692,20 +693,21 @@ pub struct Declassified {
     pub reason: String,
 }
 
-/// What `milkybar lang audit` lists: every secrecy warning and every `declassify`, each in
+/// What `milkybar lang audit` lists: every secrecy diagnostic and every `declassify`, each in
 /// source order.
 #[derive(Clone, Debug)]
 pub struct Audit {
-    pub warnings: Vec<Diagnostic>,
+    pub diagnostics: Vec<Diagnostic>,
     pub declassified: Vec<Declassified>,
 }
 
-/// Report every sink a secret reaches, as warnings (M2 is report-only), in source order.
+/// Report every sink a secret reaches as an error, and every `declassify` of a public value as a
+/// warning, in source order.
 pub fn check(prog: &Program) -> Vec<Diagnostic> {
-    audit(prog).warnings
+    audit(prog).diagnostics
 }
 
-/// The secrecy warnings of [`check`], plus every `declassify` in the program.
+/// The secrecy diagnostics of [`check`], plus every `declassify` in the program.
 pub fn audit(prog: &Program) -> Audit {
     let index: HashMap<&str, usize> = prog
         .funcs
@@ -780,11 +782,11 @@ pub fn audit(prog: &Program) -> Audit {
             let kind = r.site.kind;
             let sink = Span::new(r.site.at.0, r.site.at.1);
             let d = if r.path.is_empty() {
-                Diagnostic::warning(format!("the {} depends on a secret", kind.noun()), sink)
+                Diagnostic::error(format!("the {} depends on a secret", kind.noun()), sink)
                     .with_code(kind.code())
             } else {
                 let func = fn_name(r.site.func);
-                Diagnostic::warning(
+                Diagnostic::error(
                     format!("a secret argument reaches the {} in {func}", kind.noun()),
                     r.display,
                 )
@@ -801,7 +803,7 @@ pub fn audit(prog: &Program) -> Audit {
     out.sort_by_key(|d| (d.span.start, d.span.end));
     declassified.sort_by_key(|d| (d.span.start, d.span.end));
     Audit {
-        warnings: out,
+        diagnostics: out,
         declassified,
     }
 }

@@ -7,8 +7,8 @@ written in the language are in `lib/lang/` (see its README). The crate has no
 dependencies.
 
 ```sh
-milkybar lang check FILE.mb       # lex, parse, type-check
-milkybar lang check FILE.mb --secrecy  # also report every sink a secret reaches (warnings)
+milkybar lang check FILE.mb       # lex, parse, type-check, check secrecy
+milkybar lang check FILE.mb --secrecy  # also fail on a secrecy warning, and print the counts
 milkybar lang run FILE.mb         # run the `test` blocks in the interpreter
 milkybar lang ir FILE.mb          # print the typed IR
 milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and secret flow
@@ -16,11 +16,18 @@ milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and sec
 
 ## Secrets (WS14 design)
 
-Status: M1 (syntax), M2 (the report-only checker, `milkybar lang check
---secrecy`, in `secrecy.rs`) and M3 (`milkybar lang audit`, in `audit.rs`)
-are implemented, and M4 (the `lib/lang` cleanup) is done: no secret reaches
-a sink in any bundle (`lib/lang/README.md`, "Secrets"). M5 onwards are
-design. The owner approved all 13 numbered decisions in §9 on 2026-12-19.
+Status: M1 (syntax), M2 (the checker, in `secrecy.rs`) and M3 (`milkybar
+lang audit`, in `audit.rs`) are implemented, and M4 (the `lib/lang` cleanup)
+is done: no secret reaches a sink in any bundle (`lib/lang/README.md`,
+"Secrets"). Since M5 a secret reaching a sink is an error: `milkybar lang
+check`, every `milkybar lower` action that reads source and `milkybar
+compile` fail on it, while L0412 stays a warning that only `lang check
+--secrecy` turns into a failure. `scripts/check-lang-libs.sh` runs `lang check
+--secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
+analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
+(decision 10); until the generator emits qualifiers (M8), a generated program
+has no secret beyond the library entry annotations, which are clean. M6 onwards are design. The owner approved all 13 numbered
+decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
 `lib/lang` bundle is. Each `--secret FN.PARAM` marks a parameter `secret`, as
@@ -28,9 +35,10 @@ an annotation would. The output has no colour or timing, so it is byte-stable
 when piped. The first line repeats the files and flags, and then come:
 
 - one `declassify FILE:LINE:COL in FUNCTION: "reason"` line per `declassify`;
-- one `warning[CODE] FILE:LINE:COL in FUNCTION: message` line per secrecy
-  warning, as `lang check --secrecy` reports it, followed by a `flow:` line
-  giving the call path when the sink is in a callee;
+- one `error[CODE] FILE:LINE:COL in FUNCTION: message` line per sink a
+  secret reaches (or `warning[L0412]` for a `declassify` of a public value),
+  as `lang check` reports it, followed by a `flow:` line giving the call path
+  when the sink is in a callee;
 - a count of each.
 
 Both lists are in source order. The golden lists in `tests/audit/` hold this
@@ -495,7 +503,7 @@ is independent of the language track.
   (the dispatch and range checks), B (`ct_reduce`), D+E+F+G (the
   `declassify` sites with reasons), and the entry annotations together with
   a `lib/lang/README.md` note. Conformance unchanged.
-- **M5, enforce:** secrecy errors become hard errors in `lang check`,
+- **M5, enforce (done):** secrecy errors become hard errors in `lang check`,
   `lower` and `compile`; `scripts/check-lang-libs.sh` runs `--secrecy`.
 - **M6, cross-check:** `lower ct` takes its secret arguments from the
   qualifiers when `--secret-arg` is absent. `scripts/check-lower-libs.sh` runs

@@ -4,4 +4,4 @@ declassify bip340.mb:75:8 in `bip340_prepare`: "an invalid key is rejected once,
 declassify bip340.mb:80:22 in `bip340_prepare`: "the x-only public key is published"
 declassify bip340.mb:138:8 in `bip340_sign`: "k' = 0 has probability < 2^-128"
 declassify bip340.mb:143:25 in `bip340_sign`: "R.x is published in the signature"
-5 declassification(s), 0 secrecy warning(s)
+5 declassification(s), 0 secrecy error(s), 0 warning(s)
