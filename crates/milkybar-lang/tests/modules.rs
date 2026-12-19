@@ -235,12 +235,12 @@ fn l0440_import_not_found() {
     );
     // `compile` resolves `std/` only.
     let err = compile("import \"a.mb\" as a;\nfn f() -> u8 { return 1; }").unwrap_err();
-    assert_eq!(err[0].code, Some("L0440"));
+    assert_eq!(err[0].code, "L0440");
     let err = compile("import \"std/nope.mb\" as a;").unwrap_err();
-    assert_eq!(err[0].code, Some("L0440"));
+    assert_eq!(err[0].code, "L0440");
     // A `std/` file loads; its items are private until they are marked `pub` (M7).
     let err = compile("import \"std/prims.mb\" as p;\nfn f() -> u256 { return p::PK256; }");
-    assert_eq!(err.unwrap_err()[0].code, Some("L0445"));
+    assert_eq!(err.unwrap_err()[0].code, "L0445");
 }
 
 #[test]
@@ -358,10 +358,7 @@ fn l0447_pub_on_a_test_local_or_import() {
         "fn f() -> u8 { pub let x = 1u8; return x; }",
     ] {
         let err = compile(src).unwrap_err();
-        assert!(
-            err.iter().any(|d| d.code == Some("L0447")),
-            "{src}: {err:?}"
-        );
+        assert!(err.iter().any(|d| d.code == "L0447"), "{src}: {err:?}");
     }
 }
 
@@ -369,7 +366,7 @@ fn l0447_pub_on_a_test_local_or_import() {
 fn l0449_imported_entry() {
     assert!(check_entry("f").is_ok());
     let err = check_entry("std/ed25519.mb::fe_mul").unwrap_err();
-    assert_eq!(err.code, Some("L0449"));
+    assert_eq!(err.code, "L0449");
 }
 
 #[test]
@@ -423,7 +420,7 @@ fn warnings(files: &[(&str, &str)]) -> Vec<String> {
     loaded
         .warnings
         .iter()
-        .map(|w| format!("{}: {}", w.code.unwrap(), w.message))
+        .map(|w| format!("{}: {}", w.code, w.message))
         .collect()
 }
 
@@ -574,7 +571,7 @@ fn a_modulus_sees_imported_constants_in_module_order() {
     passes(&[("main.mb", main), ("m.mb", &m), c]);
     // A single file keeps source order: a modulus sees only earlier constants.
     let err = compile("field F = Q;\nconst Q: u256 = 13u256;").unwrap_err();
-    assert_eq!(err[0].code, Some("L0426"), "{err:?}");
+    assert_eq!(err[0].code, "L0426", "{err:?}");
     assert!(compile("const Q: u256 = 13u256;\nfield F = Q;\nconst X: F = 9;").is_ok());
 }
 

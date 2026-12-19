@@ -31,7 +31,7 @@ fn passes(src: &str) {
 }
 
 /// `(code, message)` of every error for `FIELDS + src`.
-fn errors(src: &str) -> Vec<(Option<&'static str>, String)> {
+fn errors(src: &str) -> Vec<(&'static str, String)> {
     let src = format!("{FIELDS}{src}");
     compile(&src)
         .expect_err("rejected")
@@ -43,7 +43,7 @@ fn errors(src: &str) -> Vec<(Option<&'static str>, String)> {
 fn one_error(code: &str, src: &str) -> String {
     let e = errors(src);
     assert_eq!(e.len(), 1, "{src}: {e:?}");
-    assert_eq!(e[0].0, Some(code), "{src}: {e:?}");
+    assert_eq!(e[0].0, code, "{src}: {e:?}");
     e[0].1.clone()
 }
 
@@ -286,7 +286,7 @@ fn l0426_invalid_declarations() {
     for (src, want) in cases {
         let e = compile(src).expect_err(src);
         assert_eq!(e.len(), 1, "{src}: {e:?}");
-        assert_eq!(e[0].code, Some("L0426"), "{src}");
+        assert_eq!(e[0].code, "L0426", "{src}");
         assert!(e[0].message.contains(want), "{src}: {}", e[0].message);
     }
     let notes = |src: &str| -> String {
@@ -310,10 +310,7 @@ fn l0427_secret_zero_tests() {
     let warnings = |body: &str| -> Vec<&'static str> {
         let src = format!("{FIELDS}fn f(k: secret Fe, p: Fe) -> secret Fe {{ {body} }}");
         let program = compile(&src).unwrap();
-        secrecy::check(&program)
-            .iter()
-            .filter_map(|d| d.code)
-            .collect()
+        secrecy::check(&program).iter().map(|d| d.code).collect()
     };
     assert_eq!(warnings("return p / k;"), ["L0427"]);
     assert_eq!(warnings("return inv(k);"), ["L0427"]);

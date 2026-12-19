@@ -41,3 +41,28 @@ fn an_earlier_error_is_not_repeated() {
         ["function `g` must return a value of type `u8` on all paths"]
     );
 }
+
+#[test]
+fn an_unknown_name_is_one_error() {
+    assert_eq!(
+        errors("fn f(a: u64) -> u64 { let b = nope + a; let c = nope * b; return nope + c; }"),
+        ["unknown variable or constant `nope`"]
+    );
+}
+
+#[test]
+fn a_failed_let_does_not_cascade() {
+    assert_eq!(
+        errors("struct P { x: u64 } fn f(p: P) -> u64 { let q: Nope = p; let r = q.x; return r; }"),
+        ["unknown type `Nope`"]
+    );
+}
+
+#[test]
+fn every_diagnostic_has_a_code() {
+    for src in ["fn f() -> u64 { return nope; }", "fn f() { @ }", "fn f( {"] {
+        for d in milkybar_lang::compile(src).expect_err("rejected") {
+            assert!(milkybar_lang::codes::ALL.contains(&d.code), "{d:?}");
+        }
+    }
+}

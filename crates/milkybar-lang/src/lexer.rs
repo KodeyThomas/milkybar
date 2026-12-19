@@ -1,5 +1,6 @@
 //! Tokenizer for the implementation-tier language.
 
+use crate::codes;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
 use crate::types::Bits;
@@ -87,6 +88,7 @@ impl<'src> Lexer<'src> {
                 }
                 if !closed {
                     self.errors.push(Diagnostic::error(
+                        codes::UNTERMINATED,
                         "unterminated block comment",
                         Span::new(start, self.pos),
                     ));
@@ -149,6 +151,7 @@ impl<'src> Lexer<'src> {
                 self.pos += len;
                 let ch = self.source[start..self.pos].chars().next().unwrap_or('?');
                 self.errors.push(Diagnostic::error(
+                    codes::UNEXPECTED_CHAR,
                     format!("unexpected character `{ch}`"),
                     Span::new(start, self.pos),
                 ));
@@ -231,6 +234,7 @@ impl<'src> Lexer<'src> {
             Some(v) => v,
             None => {
                 self.errors.push(Diagnostic::error(
+                    codes::BAD_INT_LITERAL,
                     "integer literal overflows u256",
                     Span::new(start, self.pos),
                 ));
@@ -255,6 +259,7 @@ impl<'src> Lexer<'src> {
                 Some(s) => suffix = Some(s),
                 None => {
                     self.errors.push(Diagnostic::error(
+                        codes::BAD_INT_LITERAL,
                         format!("invalid integer suffix `{text}`"),
                         Span::new(s_start, self.pos),
                     ));
@@ -293,6 +298,7 @@ impl<'src> Lexer<'src> {
                 }
                 b'\n' => {
                     self.errors.push(Diagnostic::error(
+                        codes::UNTERMINATED,
                         "unterminated string literal",
                         Span::new(start, self.pos),
                     ));
@@ -322,6 +328,7 @@ impl<'src> Lexer<'src> {
                                 }
                                 _ => {
                                     self.errors.push(Diagnostic::error(
+                                        codes::BAD_ESCAPE,
                                         "invalid \\x escape (expected two hex digits)",
                                         Span::new(esc_start, self.pos),
                                     ));
@@ -331,6 +338,7 @@ impl<'src> Lexer<'src> {
                         }
                         other => {
                             self.errors.push(Diagnostic::error(
+                                codes::BAD_ESCAPE,
                                 format!("invalid escape `\\{}`", other as char),
                                 Span::new(esc_start, self.pos),
                             ));
@@ -353,6 +361,7 @@ impl<'src> Lexer<'src> {
                         .map(|c| c.len_utf8())
                         .unwrap_or(1);
                     self.errors.push(Diagnostic::error(
+                        codes::BAD_ESCAPE,
                         "non-ASCII character in string literal (use \\xNN escapes)",
                         Span::new(self.pos, self.pos + len),
                     ));
@@ -362,6 +371,7 @@ impl<'src> Lexer<'src> {
         }
         if !closed {
             self.errors.push(Diagnostic::error(
+                codes::UNTERMINATED,
                 "unterminated string literal",
                 Span::new(open, self.pos),
             ));

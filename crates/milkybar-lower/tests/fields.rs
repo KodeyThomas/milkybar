@@ -351,7 +351,7 @@ fn secret_ops(k: secret u256) -> secret u256 {
     };
     let codes =
         |program: &Program| -> Vec<_> { secrecy::check(program).iter().map(|d| d.code).collect() };
-    assert_eq!(codes(&compile_ok(&leak("secret "))), [Some("L0427")]);
+    assert_eq!(codes(&compile_ok(&leak("secret "))), ["L0427"]);
     let program = compile_ok(&leak(""));
     let lowered = lower_program(&program, "f", &profile).expect("entry lowers");
     for k in [0, 1] {

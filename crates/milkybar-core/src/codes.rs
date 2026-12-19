@@ -30,6 +30,25 @@ pub const RESERVED: &[(&str, &str, &str)] = &[
     ("L0400", "L0459", "WS14, WS16 and WS17"),
 ];
 
+pub const LANG_UNTERMINATED: &str = "L0001";
+pub const LANG_UNEXPECTED_CHAR: &str = "L0002";
+pub const LANG_BAD_INT_LITERAL: &str = "L0003";
+pub const LANG_BAD_ESCAPE: &str = "L0004";
+pub const LANG_SYNTAX: &str = "L0101";
+pub const LANG_TOO_DEEP: &str = "L0102";
+pub const LANG_DUPLICATE: &str = "L0201";
+pub const LANG_BUILTIN_REDEFINED: &str = "L0202";
+pub const LANG_UNKNOWN_NAME: &str = "L0203";
+pub const LANG_TYPE_MISMATCH: &str = "L0204";
+pub const LANG_OUT_OF_RANGE: &str = "L0205";
+pub const LANG_NOT_CONSTANT: &str = "L0206";
+pub const LANG_ARITY: &str = "L0207";
+pub const LANG_MISSING_FIELDS: &str = "L0208";
+pub const LANG_MISSING_RETURN: &str = "L0209";
+pub const LANG_RECURSION: &str = "L0210";
+pub const LANG_IMMUTABLE: &str = "L0211";
+pub const LANG_NO_EFFECT: &str = "L0212";
+pub const LANG_CANNOT_INFER: &str = "L0213";
 pub const SECRET_BRANCH: &str = "L0401";
 pub const SECRET_IN_CALLEE: &str = "L0402";
 pub const SECRET_INDEX: &str = "L0403";
@@ -118,6 +137,101 @@ pub const WIDE_DRAW: &str = "M0224";
 
 /// Every registered code, sorted.
 pub const REGISTRY: &[Code] = &[
+    Code {
+        code: LANG_UNTERMINATED,
+        title: "unterminated string or comment",
+        explanation: "A string literal has no closing `\"`, or a `/*` comment has no closing `*/`. Close it.",
+    },
+    Code {
+        code: LANG_UNEXPECTED_CHAR,
+        title: "unexpected character",
+        explanation: "The lexer met a character that starts no token of the implementation language. Remove it.",
+    },
+    Code {
+        code: LANG_BAD_INT_LITERAL,
+        title: "bad integer literal",
+        explanation: "An integer literal overflows `u256`, or its suffix names no integer type. Use a smaller literal or a valid suffix such as `u64`.",
+    },
+    Code {
+        code: LANG_BAD_ESCAPE,
+        title: "bad escape in a string",
+        explanation: "A string literal has an unknown escape, a `\\x` escape without two hex digits, or a non-ASCII character. Write other bytes as `\\xNN`.",
+    },
+    Code {
+        code: LANG_SYNTAX,
+        title: "syntax error",
+        explanation: "The parser expected one token and found another; the message says what it expected. The parser resumes at the next item, so later errors are reported too.",
+    },
+    Code {
+        code: LANG_TOO_DEEP,
+        title: "nesting too deep",
+        explanation: "An expression or block nests deeper than the parser allows. Split the code into smaller functions or `let` bindings.",
+    },
+    Code {
+        code: LANG_DUPLICATE,
+        title: "duplicate name",
+        explanation: "A name is defined twice in one scope, struct, parameter list or struct literal. Rename or remove one.",
+    },
+    Code {
+        code: LANG_BUILTIN_REDEFINED,
+        title: "built-in redefined",
+        explanation: "A definition takes the name of a built-in function or type. Pick another name.",
+    },
+    Code {
+        code: LANG_UNKNOWN_NAME,
+        title: "unknown name",
+        explanation: "A variable, constant, function, type, struct or field is not defined where it is used. Define it or fix the spelling.",
+    },
+    Code {
+        code: LANG_TYPE_MISMATCH,
+        title: "type mismatch",
+        explanation: "A value has the wrong type for its operator, call, index, cast, loop bound or context. The message gives the expected and found types.",
+    },
+    Code {
+        code: LANG_OUT_OF_RANGE,
+        title: "value out of range",
+        explanation: "A literal or constant does not fit its type, or a constant index or shift amount is out of range.",
+    },
+    Code {
+        code: LANG_NOT_CONSTANT,
+        title: "not a constant expression",
+        explanation: "A `const` or `table` initialiser uses something that cannot be folded at compile time (a call, a field access, `declassify`, a later constant), or folds to a value past the compile-time budget.",
+    },
+    Code {
+        code: LANG_ARITY,
+        title: "wrong number of arguments",
+        explanation: "A function is called with the wrong number of arguments.",
+    },
+    Code {
+        code: LANG_MISSING_FIELDS,
+        title: "struct literal missing fields",
+        explanation: "A struct literal must give every field of the struct. The message lists the missing ones.",
+    },
+    Code {
+        code: LANG_MISSING_RETURN,
+        title: "missing return value",
+        explanation: "A function with a result type does not return a value on every path, or uses a bare `return;`.",
+    },
+    Code {
+        code: LANG_RECURSION,
+        title: "recursion",
+        explanation: "A function is part of a recursive call cycle, or a struct contains itself by value. Neither is supported; use a loop, or restructure the type.",
+    },
+    Code {
+        code: LANG_IMMUTABLE,
+        title: "assignment to an immutable variable",
+        explanation: "Only variables declared `let mut` can be assigned. Declare it `let mut`.",
+    },
+    Code {
+        code: LANG_NO_EFFECT,
+        title: "statement has no effect",
+        explanation: "An expression statement that is not a call computes a value and throws it away. Bind it with `let`, or drop it.",
+    },
+    Code {
+        code: LANG_CANNOT_INFER,
+        title: "cannot infer the element type",
+        explanation: "An empty array literal gives no element type. Add a type annotation.",
+    },
     Code {
         code: SECRET_BRANCH,
         title: "branch on a secret",

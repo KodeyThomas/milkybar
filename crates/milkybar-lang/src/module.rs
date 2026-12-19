@@ -100,10 +100,10 @@ pub fn check_entry(entry: &str) -> Result<(), Diagnostic> {
     match entry.rsplit_once("::") {
         None => Ok(()),
         Some((module, name)) => Err(Diagnostic::error(
+            codes::IMPORTED_ENTRY,
             format!("entry `{entry}` is a function of the imported module `{module}`"),
             Span::new(0, 0),
         )
-        .with_code(codes::IMPORTED_ENTRY)
         .with_help(format!(
             "wrap it in a function of the root module that calls `{name}`"
         ))),
@@ -200,8 +200,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         if let Some(k) = self.stack.iter().position(|p| *p == path) {
             let chain: Vec<&str> = self.stack[k..].iter().map(String::as_str).collect();
             self.errors.push(
-                Diagnostic::error("import cycle", at)
-                    .with_code(codes::IMPORT_CYCLE)
+                Diagnostic::error(codes::IMPORT_CYCLE, "import cycle", at)
                     .with_note(format!("{} -> {path}", chain.join(" -> ")), None)
                     .with_help("move the shared items into a module that both import"),
             );
@@ -217,21 +216,24 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
     fn fetch(&mut self, path: &str, at: Span) -> Option<String> {
         let Some(text) = (self.resolve)(path) else {
             self.errors.push(
-                Diagnostic::error(format!("import not found: \"{path}\""), at)
-                    .with_code(codes::IMPORT_NOT_FOUND)
-                    .with_help(
-                        "`std/` names lib/lang; any other path is relative to the importing file",
-                    ),
+                Diagnostic::error(
+                    codes::IMPORT_NOT_FOUND,
+                    format!("import not found: \"{path}\""),
+                    at,
+                )
+                .with_help(
+                    "`std/` names lib/lang; any other path is relative to the importing file",
+                ),
             );
             return None;
         };
         if let Some(first) = self.texts.get(&text) {
             self.warnings.push(
                 Diagnostic::warning(
+                    codes::DUPLICATE_MODULE,
                     format!("`{path}` has the same text as `{first}`, loaded as another module"),
                     at,
                 )
-                .with_code(codes::DUPLICATE_MODULE)
                 .with_help("their items are distinct; import the file through one path"),
             );
         } else {
@@ -277,16 +279,16 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
         for imp in &ast.imports {
             if imp.span.start > first_item {
                 self.errors.push(
-                    Diagnostic::error("`import` after an item", imp.span)
-                        .with_code(codes::IMPORT_ALIAS)
+                    Diagnostic::error(codes::IMPORT_ALIAS, "`import` after an item", imp.span)
                         .with_help("move every import before the first item"),
                 );
             }
             if items.contains_key(&imp.alias) || aliases.contains_key(&imp.alias) {
-                self.errors.push(
-                    Diagnostic::error(format!("`{}` is already defined", imp.alias), imp.span)
-                        .with_code(codes::IMPORT_ALIAS),
-                );
+                self.errors.push(Diagnostic::error(
+                    codes::IMPORT_ALIAS,
+                    format!("`{}` is already defined", imp.alias),
+                    imp.span,
+                ));
             }
             match canonical(&path, &imp.path) {
                 Ok(target) => {
@@ -295,9 +297,12 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
                     }
                 }
                 Err(why) => self.errors.push(
-                    Diagnostic::error(format!("invalid import path \"{}\"", imp.path), imp.span)
-                        .with_code(codes::IMPORT_PATH)
-                        .with_note(why, None),
+                    Diagnostic::error(
+                        codes::IMPORT_PATH,
+                        format!("invalid import path \"{}\"", imp.path),
+                        imp.span,
+                    )
+                    .with_note(why, None),
                 ),
             }
         }
@@ -476,9 +481,12 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>),
                 .iter()
                 .filter(|i| !r.aliases.contains(&i.alias))
                 .map(|i| {
-                    Diagnostic::warning(format!("unused import `{}`", i.alias), i.span)
-                        .with_code(codes::UNUSED_IMPORT)
-                        .with_help("remove the import")
+                    Diagnostic::warning(
+                        codes::UNUSED_IMPORT,
+                        format!("unused import `{}`", i.alias),
+                        i.span,
+                    )
+                    .with_help("remove the import")
                 }),
         );
         errors.append(&mut r.errors);
@@ -539,12 +547,15 @@ fn unused_items(
             .collect();
         dead.sort_by_key(|(span, ..)| span.start);
         out.extend(dead.into_iter().map(|(span, kind, name)| {
-            Diagnostic::warning(format!("{kind} `{name}` is never used"), span)
-                .with_code(codes::UNUSED_ITEM)
-                .with_help(format!(
-                    "mark it `pub`, use it, or remove it from `{}`",
-                    module.path
-                ))
+            Diagnostic::warning(
+                codes::UNUSED_ITEM,
+                format!("{kind} `{name}` is never used"),
+                span,
+            )
+            .with_help(format!(
+                "mark it `pub`, use it, or remove it from `{}`",
+                module.path
+            ))
         }));
     }
     out
@@ -588,7 +599,7 @@ impl Resolver<'_> {
         if let Some((Kind::Field, _)) = module.items.get(alias) {
             return format!("{}::{item}", self.ir_name(self.m, alias));
         }
-        let error = |msg: String| Diagnostic::error(msg, span).with_code(codes::UNRESOLVED_PATH);
+        let error = |msg: String| Diagnostic::error(codes::UNRESOLVED_PATH, msg, span);
         let Some(&t) = module.aliases.get(alias) else {
             self.errors.push(error(format!(
                 "`{alias}` is not an import alias of `{}`",
@@ -619,8 +630,7 @@ impl Resolver<'_> {
                 self.errors.push(d);
             }
             Some((_, false)) => self.errors.push(
-                Diagnostic::error(format!("`{item}` is private"), span)
-                    .with_code(codes::PRIVATE_ITEM)
+                Diagnostic::error(codes::PRIVATE_ITEM, format!("`{item}` is private"), span)
                     .with_note(format!("private in `{}`", target.path), None)
                     .with_help(format!("mark `{item}` `pub` in {}", target.path)),
             ),
@@ -655,11 +665,14 @@ impl Resolver<'_> {
             (Some(a), Some(b)) => {
                 let (a, b) = (&self.modules[a].path, &self.modules[b].path);
                 self.errors.push(
-                    Diagnostic::error(format!("`{name}` is defined in `{a}` and in `{b}`"), span)
-                        .with_code(codes::LEGACY_AMBIGUOUS)
-                        .with_help(format!(
-                            "rename one, or import the module you mean and write `ALIAS::{name}`"
-                        )),
+                    Diagnostic::error(
+                        codes::LEGACY_AMBIGUOUS,
+                        format!("`{name}` is defined in `{a}` and in `{b}`"),
+                        span,
+                    )
+                    .with_help(format!(
+                        "rename one, or import the module you mean and write `ALIAS::{name}`"
+                    )),
                 );
                 name.to_string()
             }
@@ -696,9 +709,12 @@ impl Resolver<'_> {
                 )
             }) {
                 self.errors.push(
-                    Diagnostic::error(format!("private type `{name}` in a `pub` signature"), span)
-                        .with_code(codes::PRIVATE_IN_PUBLIC)
-                        .with_help(format!("mark `{name}` `pub`")),
+                    Diagnostic::error(
+                        codes::PRIVATE_IN_PUBLIC,
+                        format!("private type `{name}` in a `pub` signature"),
+                        span,
+                    )
+                    .with_help(format!("mark `{name}` `pub`")),
                 );
             }
         }
