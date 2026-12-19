@@ -1,5 +1,4 @@
 audit: prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb --secret mbg_mul.k --secret mbg_encode.p --secret mb_hash_scalar.payload --secret mbg_scalar_encode.k --secret mb_item_scalar.k
-warning[L0408] mb_secp256k1.mb:43:12 in `mbg_encode`: the `assert` condition depends on a secret
-warning[L0402] mb_secp256k1.mb:44:13 in `mbg_encode`: a secret argument reaches the `if` condition in `encode`
-  flow: encode(p.inf) -> the `if` condition in `encode` (secp256k1.mb:830:8)
-0 declassification(s), 2 secrecy warning(s)
+declassify secp256k1.mb:830:8 in `encode`: "the identity is k = 0 mod N, which every protocol rejects"
+declassify mb_secp256k1.mb:43:13 in `mbg_encode`: "the identity is k = 0 mod N, which every protocol rejects"
+2 declassification(s), 0 secrecy warning(s)

@@ -51,7 +51,7 @@ fn ecdsa_public_key(sk: bytes) -> EcdsaKeyRes {
         return ecdsa_key_bad();
     }
     let d = be_at(sk, 0u64);
-    if ecdsa_bad_key_mask(d) != 0u256 {
+    if declassify(ecdsa_bad_key_mask(d) != 0u256, "an invalid key is rejected once, after a branch-free check") {
         return ecdsa_key_bad();
     }
     let p = pmul(d, G);
@@ -119,7 +119,7 @@ fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
         return ecdsa_sig_bad();
     }
     let d = be_at(sk, 0u64);
-    if ecdsa_bad_key_mask(d) != 0u256 {
+    if declassify(ecdsa_bad_key_mask(d) != 0u256, "an invalid key is rejected once, after a branch-free check") {
         return ecdsa_sig_bad();
     }
     let z = from_be32(sha256_msg(msg));
@@ -143,9 +143,10 @@ fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
             // RFC 6979 step h: T = HMAC_K(V), qlen = 256 so one block.
             v_arr = sha256_hmac32_1(k_arr, v_arr);
             let kk = from_be32(v_arr);
-            if kk >= 1u256 && kk < N {
+            let kk_ok = ecdsa_bad_key_mask(kk) == 0u256;
+            if declassify(kk_ok, "an out-of-range RFC 6979 candidate has probability < 2^-128") {
                 let pt = pmul(kk, G);
-                let mut r = pt.x;
+                let mut r = declassify(pt.x, "r is published in the signature");
                 if r >= N {
                     r = r - N;
                 }
@@ -154,9 +155,10 @@ fn ecdsa_sign(sk: bytes, msg: bytes) -> EcdsaSig {
                     let rd = smul(r, d);
                     let sum = sadd(z_mod, rd.v);
                     let s0 = smul(kinv.v, sum.v);
-                    if s0.v != 0u256 {
+                    if declassify(s0.v != 0u256, "s = 0 has probability < 2^-128") {
                         // Low S, selected without branching on s.
-                        let s = ct_select(borrow_mask(N / 2u256, s0.v), N - s0.v, s0.v);
+                        let low = ct_select(borrow_mask(N / 2u256, s0.v), N - s0.v, s0.v);
+                        let s = declassify(low, "s is published in the signature");
                         out = ecdsa_der_of(r, s);
                         found = true;
                     }
