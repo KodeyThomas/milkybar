@@ -2,25 +2,37 @@
 //! generic window), Ristretto255 encoding and ECDH run in constant time on the VM: for scalars
 //! such as 1, order - 1 and a random one, the whole observed trace (every executed pc and
 //! opcode with its gas, every branch direction and memory access) digests to the same value,
-//! so gas is equal too.
+//! so gas is equal too, on `vm-isa-1` and on `vm-isa-2`, where the field arithmetic is the
+//! precompiles.
 
 use milkybar_lang::u256::U256;
 use milkybar_lang::value::Value;
 use milkybar_lower::lower_program;
 use milkybar_vm::{Outcome, Profile, TraceDigest};
 
-/// Lowers the `lib/lang` files `libs` plus `entry_src`, whose `secret_mul(k: u256)`
-/// multiplies a fixed point by `k`, and asserts identical traces for every scalar.
+/// Lowers `prims.mb`, the `lib/lang` files `libs` and `entry_src`, whose `secret_mul(k: u256)`
+/// multiplies a fixed point by `k`, and asserts identical traces for every scalar, on
+/// `vm-isa-1` (bytecode field arithmetic) and `vm-isa-2` (the field precompiles).
 fn assert_constant_time(libs: &[&str], entry_src: &str, scalars: &[&str]) {
-    let lib = libs.join(" + ");
-    let source: String = libs
+    for isa in [1, 2] {
+        assert_constant_time_on(isa, libs, entry_src, scalars);
+    }
+}
+
+fn assert_constant_time_on(isa: u32, libs: &[&str], entry_src: &str, scalars: &[&str]) {
+    let lib = format!("isa {isa}: {}", libs.join(" + "));
+    let source: String = ["prims.mb"]
         .iter()
+        .chain(libs)
         .map(|lib| format!("{}/../../lib/lang/{lib}", env!("CARGO_MANIFEST_DIR")))
         .map(|path| std::fs::read_to_string(path).expect("library readable"))
         .chain([entry_src.to_owned()])
         .collect();
     let program = milkybar_lang::compile(&source).expect("library compiles");
-    let profile = Profile::researcher(1_000_000_000);
+    let profile = Profile {
+        gas_schedule_id: isa,
+        ..Profile::researcher(1_000_000_000)
+    };
     let lowered = lower_program(&program, "secret_mul", &profile).expect("entry lowers");
     let runs: Vec<_> = scalars
         .iter()

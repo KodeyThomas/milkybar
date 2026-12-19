@@ -78,7 +78,7 @@ while read -r name files; do
 done <<<"$bundles"
 
 if [ "$gas_report" = 1 ]; then
-    { strip_tests lib/lang/ed25519.mb; echo 'fn emul_x(k: u256) -> u256 { return emul(k, B).x; }'; } >"$work/emul.mb"
+    { strip_tests lib/lang/prims.mb; strip_tests lib/lang/ed25519.mb; echo 'fn emul_x(k: u256) -> u256 { return emul(k, B).x; }'; } >"$work/emul.mb"
     { strip_tests lib/lang/sha256.mb; echo 'fn digest(m: bytes) -> [u8; 32] { return sha256_final(sha256_update_bytes(sha256_init(), m)); }'; } >"$work/sha.mb"
     scalar=0x$(printf 'f%.0s' {1..63})
     message=0x$(printf '61%.0s' {1..64})

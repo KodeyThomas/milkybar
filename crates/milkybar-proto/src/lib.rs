@@ -55,6 +55,7 @@ pub struct Backend {
 pub static RISTRETTO255: Backend = Backend {
     profile: Profile::LEGACY,
     libraries: libs!(
+        "prims.mb",
         "ed25519.mb",
         "sha256.mb",
         "sha512.mb",
@@ -78,6 +79,7 @@ pub static RISTRETTO255: Backend = Backend {
 pub static SECP256K1: Backend = Backend {
     profile: Profile::SECP256K1,
     libraries: libs!(
+        "prims.mb",
         "secp256k1.mb",
         "sha256.mb",
         "mb_secp256k1.mb",

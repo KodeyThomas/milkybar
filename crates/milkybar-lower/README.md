@@ -285,11 +285,16 @@ sites is future work.
 The profile picks the ISA: gas schedule 1 lowers for `vm-isa-1`, schedule 2
 for `vm-isa-2` (the only pairs the verifier accepts). The CLI's `--isa 1|2`
 (default 1) sets it in `milkybar lower` and `milkybar compile`; the protocol
-manifest records `isa` and `gas_schedule`. Two things depend on it:
+manifest records `isa` and `gas_schedule`. Three things depend on it:
 
 - The built-in `target_isa()` lowers to the constant 1 or 2.
   `run_tests_differential` gives the interpreter the same value
   (`InterpOptions::isa`).
+- Before validation and emission, `if target_isa() == K` (or `!=`, either
+  side, under `!`) is resolved: the taken branch replaces the `if`, and when
+  it always returns, the statements after it go too. The other branch's
+  calls never reach the artifact, so the `vm-isa-2` guards in `ed25519.mb`
+  and `secp256k1.mb` leave their `--isa 1` bytecode exactly as it was.
 - On `vm-isa-2` a call to one of the `PRIMS` (`lib/lang/prims.mb`,
   `prim_fadd` to `prim_fsqrt`) stores each operand to its own slot in source
   order, runs `XOP op 0` on the slots, and builds the `{ ok, v }` result from
@@ -301,6 +306,7 @@ manifest records `isa` and `gas_schedule`. Two things depend on it:
 `scripts/check-lower-libs.sh --isa 2` runs the library check on `vm-isa-2`,
 in CI too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`,
 `vm-isa-2`, `precompile::run`) on prime, composite and invalid moduli.
+`tests/constant_time.rs` checks the scalar multiplications on both ISAs.
 
 ## Costs
 

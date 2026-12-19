@@ -1,6 +1,7 @@
 // Ed25519 field, scalar and extended-coordinate group arithmetic with RFC 8032 encode/decode.
 // Fallible ops return `FRes`; `ok == false` means non-canonical input or undefined op, never a wrap.
 // `eadd` is complete; `emul` accepts any point and 256-bit scalar in constant time.
+// Include `prims.mb` first: on `vm-isa-2` the field and scalar ops are its precompiles.
 
 struct FRes {
     ok: bool,
@@ -150,6 +151,9 @@ fn mulmod(a: u256, b: u256, m: u256) -> u256 {
 // a^e mod m, square-and-multiply from the low bit. For m = P or L it stays in the
 // Montgomery domain: one Montgomery multiplication per step, converting only at the ends.
 fn powmod(a: u256, e: u256, m: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_fpow(m, a % m, e).v;
+    }
     if m == P {
         return mont_pow(a, e, P, P_N0, P_R2);
     }
@@ -182,18 +186,30 @@ fn mont_pow(a: u256, e: u256, m: u256, n0: u64, r2: u256) -> u256 {
 // ---- field F_p: unchecked helpers on reduced operands ------------------------
 
 fn fe_add(a: u256, b: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_fadd(P, a, b).v;
+    }
     return addmod(a, b, P);
 }
 
 fn fe_sub(a: u256, b: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_fsub(P, a, b).v;
+    }
     return submod(a, b, P);
 }
 
 fn fe_mul(a: u256, b: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_fmul(P, a, b).v;
+    }
     return mulmod(a, b, P);
 }
 
 fn fe_inv(a: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_finv(P, a).v;
+    }
     let z = fm_in(a);
     let c = fm_pow250(z);
     return fm_out(fm_mul(fm_sqr_n(c.t, 5u64), c.z11));
@@ -201,6 +217,9 @@ fn fe_inv(a: u256) -> u256 {
 
 // a^((p - 5) / 8) = a^(2^252 - 3), for square roots.
 fn fe_pow_p58(a: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return prim_fpow(P, a % P, (P - 5u256) / 8u256).v;
+    }
     let z = fm_in(a);
     return fm_out(fm_mul(fm_sqr_n(fm_pow250(z).t, 2u64), z));
 }
@@ -255,6 +274,11 @@ fn fres_bad() -> FRes {
     return FRes { ok: false, v: 0u256 };
 }
 
+// A `prims.mb` result as an `FRes`.
+fn fres_of(r: PrimRes) -> FRes {
+    return FRes { ok: r.ok, v: r.v };
+}
+
 fn fadd(a: u256, b: u256) -> FRes {
     if a >= P || b >= P {
         return fres_bad();
@@ -288,6 +312,9 @@ fn fmul_mont(a: u256, b: u256) -> FRes {
 // The multiplication the rest of the library uses: Montgomery. The vectors
 // exercise this path; `fmul_ref` is checked against it in the self-tests.
 fn fmul(a: u256, b: u256) -> FRes {
+    if target_isa() == 2u16 {
+        return fres_of(prim_fmul(P, a, b));
+    }
     return fmul_mont(a, b);
 }
 
@@ -312,6 +339,9 @@ fn finv(a: u256) -> FRes {
 // Square root (p = 5 mod 8) with low bit 0; a non-residue or a >= p gives `ok = false`
 // (and `v = 0`). Branch-free: a reduced square never equals an unreduced `a`.
 fn fsqrt(a: u256) -> FRes {
+    if target_isa() == 2u16 {
+        return fres_of(prim_fsqrt(P, a, P_Z));
+    }
     let r0 = fe_mul(fe_pow_p58(a), a % P);
     let r = ct_select(ct_eq_mask(fe_mul(r0, r0), a), r0, fe_mul(r0, SQRTM1));
     let ok = ct_eq_mask(fe_mul(r, r), a);
@@ -353,6 +383,9 @@ fn smul_mont(a: u256, b: u256) -> FRes {
 // The multiplication the rest of the library uses: Montgomery. The vectors
 // exercise this path; `smul_ref` is checked against it in the self-tests.
 fn smul(a: u256, b: u256) -> FRes {
+    if target_isa() == 2u16 {
+        return fres_of(prim_fmul(L, a, b));
+    }
     return smul_mont(a, b);
 }
 

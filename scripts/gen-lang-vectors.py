@@ -22,6 +22,8 @@ LIB_DIR = os.path.join(ROOT, "lib", "lang")
 
 # SUITE name -> (vector file under generated/, library file(s), pinned data-line count, curve tag)
 RISTRETTO_LIBS = ("ed25519.mb", "ristretto255.mb")
+# The curve libraries call the field precompiles of prims.mb, included before them, tests stripped.
+CURVE_LIBS = ("secp256k1.mb", "ed25519.mb")
 SUITES = {
     "keccak_f": ("keccak_f.vec", "keccak.mb", 64, "keccak"),
     "hashes": ("hashes.vec", "keccak.mb", 208, "keccak"),
@@ -979,6 +981,23 @@ TIER_A_SUITES = {
 }
 
 
+def read_library(lib_file):
+    """A lib/lang file, after prims.mb without its tests for a curve library."""
+    with open(os.path.join(LIB_DIR, lib_file), "r", encoding="utf-8") as fh:
+        src = fh.read()
+    if lib_file not in CURVE_LIBS:
+        return src
+    with open(os.path.join(LIB_DIR, "prims.mb"), "r", encoding="utf-8") as fh:
+        prims, skip = [], False
+        for line in fh:
+            skip = skip or line.startswith('test "')
+            if not skip:
+                prims.append(line)
+            elif line.rstrip("\n") == "}":
+                skip = False
+    return "".join(prims) + "\n" + src
+
+
 def build_tier_a_suite(name, tamper_index):
     lib_file, expected_count, policy, gen = TIER_A_SUITES[name]
     if tamper_index is not None and not (0 <= tamper_index < expected_count):
@@ -987,8 +1006,7 @@ def build_tier_a_suite(name, tamper_index):
     lib_path = os.path.join(LIB_DIR, lib_file)
     if not os.path.isfile(lib_path):
         raise GenError("missing library %s" % lib_path)
-    with open(lib_path, "r", encoding="utf-8") as fh:
-        lib_src = fh.read()
+    lib_src = read_library(lib_file)
     tests = gen(tamper_index)
     if len(tests) != expected_count:
         raise GenError("%s: built %d tests, expected %d" % (name, len(tests), expected_count))
@@ -1292,8 +1310,7 @@ def build_suite(name, tamper_index):
         raise GenError("%s: expected %d data lines, found %d" % (vec_file, expected_count, len(lines)))
     lib_src = ""
     for path in lib_paths:
-        with open(path, "r", encoding="utf-8") as fh:
-            lib_src += fh.read().rstrip("\n") + "\n\n"
+        lib_src += read_library(os.path.basename(path)).rstrip("\n") + "\n\n"
     if tamper_index is not None and not (0 <= tamper_index < len(lines)):
         raise GenError("--tamper index %d out of range for %s" % (tamper_index, name))
 

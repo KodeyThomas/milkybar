@@ -5,7 +5,7 @@ The default run is bounded (self-tests, RFC 8032, BIP-340, Wycheproof and genera
 --tier-b runs the full public signature suites and --negative a tamper control.
 
 Usage:
-    scripts/check-lang-signatures.py [--bin PATH] [--suite NAME ...] [--tier-b] [--negative]
+    scripts/check-lang-signatures.py [--bin PATH] [--suite NAME ...] [--tier-b] [--negative] [--isa 1|2]
 """
 
 import argparse
@@ -102,6 +102,7 @@ TIER_B_META = {
 }
 
 LIBRARY_HASH_FILES = [
+    "prims.mb",
     "sha256.mb",
     "sha512.mb",
     "secp256k1.mb",
@@ -122,8 +123,15 @@ def read_text(path):
         return fh.read()
 
 
+# The curve libraries call the field precompiles of prims.mb, included before them.
+CURVE_LIBRARIES = ("secp256k1.mb", "ed25519.mb")
+
+
 def library(name):
-    return read_text(os.path.join(LIB, name))
+    text = read_text(os.path.join(LIB, name))
+    if name in CURVE_LIBRARIES:
+        return strip_tests(read_text(os.path.join(LIB, "prims.mb"))) + "\n" + text
+    return text
 
 
 def strip_tests(source):
@@ -654,11 +662,20 @@ def suite_generated(pins):
     ]
 
 
+# With --isa N every program is lowered for vm-isa-N and run on the VM against the interpreter
+# (`milkybar lower run-tests`); without it, the interpreter alone runs it (`milkybar lang run`).
+ISA = None
+
+
 def execute_program(binary, path, fuel, mem):
-    proc = subprocess.run(
-        [binary, "lang", "run", path, "--fuel", str(fuel), "--mem", str(mem)],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    lines = proc.stdout.splitlines()
+    if ISA is None:
+        command = [binary, "lang", "run", path, "--fuel", str(fuel), "--mem", str(mem)]
+    else:
+        command = [binary, "lower", "run-tests", path, "--profile", "researcher",
+                   "--gas", "1000000000000", "--isa", str(ISA), "--fuel", str(fuel), "--interp-mem", str(mem)]
+    proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    lines = [l for l in proc.stdout.splitlines()
+             if ISA is None or not l.startswith(("profile: ", "interpreter profile: ", "differential: "))]
     ok_lines = [l for l in lines if l.startswith("ok: ")]
     fail_lines = [l for l in lines if l.startswith("FAIL ")]
     mismatch_lines = [l for l in fail_lines if "assert failed" in l]
@@ -782,7 +799,10 @@ def main():
     parser.add_argument("--suite", action="append", default=None, help="run only named suite (repeatable)")
     parser.add_argument("--tier-b", action="store_true", help="run the full pinned public tier B signature suites")
     parser.add_argument("--negative", action="store_true", help="run the negative control (tampered rfc8032_2 must fail an assertion)")
+    parser.add_argument("--isa", type=int, choices=(1, 2), help="lower for vm-isa-N and run on the VM against the interpreter")
     args = parser.parse_args()
+    global ISA
+    ISA = args.isa
     binary = args.bin
     if not os.path.exists(binary):
         raise SystemExit("error: milkybar binary not found at %s (build with cargo build --release -p milkybar-cli)" % binary)
