@@ -1200,3 +1200,440 @@ Each decision has a recommendation.
 14. **Small moduli (WS20).** Recommended: allowed by the same declaration.
     The single-word lowering waits for a WS20 benchmark. Polynomial rings,
     noise and an NTT precompile stay in WS20, with vm-isa-3.
+
+## Modules (WS17 design)
+
+Status: design only. Nothing below is implemented. The owner approved all 16
+decisions in §10 on 2026-12-19, with decision 14 changed: the restriction of
+precompile recognition to `std/` lands now, before M3.
+
+### 1. Today, measured
+
+Everything below was measured at `a189ae9b`.
+
+**One namespace, by concatenation.** A program is one source string. The
+checker has one top-level namespace for structs, consts, tables and
+functions. Libraries are combined by pasting files together, so the two curve
+libraries cannot be in one program: `ed25519.mb` and `secp256k1.mb` define 49
+of the same names. Of the 13 generic helpers among them, 11 have
+byte-identical bodies (`borrow_mask`, `ct_select`, `ct_eq_mask`, `addmod`,
+`submod`, `mont_mul`, `mont_pow`, `mulmod_mont`, `mulmod_ref`,
+`is_probable_prime`, `wnaf`). The bundle lists
+exist in several places, each with its own copy of the concatenation logic:
+
+| Consumer | How it builds a program |
+|---|---|
+| `milkybar-proto` `RISTRETTO255`, `SECP256K1` | `libs!(...)` lists of `include_str!`; `Backend::prelude` strips `test` blocks by column-0 text matching |
+| `milkybar-proto` `unique_names`, `milkybar-fuzz` `program_line` | count prelude lines and scan its text for `fn`/`struct`/`const` |
+| `scripts/check-lower-libs.sh` | parses the text block of `lib/lang/README.md`; `strip_tests` in awk; the last file keeps its tests |
+| `crates/milkybar-proto/tests/isa_stability.rs` | parses the same README block |
+| `scripts/check-lang-libs.sh`, `gen-lang-vectors.py`, `check-lang-signatures.py` | each hard-codes "a curve library goes after `prims.mb` without its tests" |
+| `crates/milkybar-lower/tests/constant_time.rs`, `prims.rs` | their own file lists |
+| `scripts/measure-secret-taint.sh` | its own bundle table |
+
+**Lowering already drops dead functions.** `validate::reachable_functions`
+walks the call graph from the entries, and `emit::lower` emits only that set,
+ordered by IR index. Constants are materialised at each use site, so an
+unused `const` or `table` costs nothing. A SHA-256 entry lowered from
+`sha256.mb` alone (267 lines), and with `prims.mb`, `ed25519.mb` and
+`sha512.mb` pasted in front (3,432 lines), gives the same 12,322-byte
+artifact, byte for byte. What does change an artifact is the **order** of the
+reachable functions, because a `CALL` immediate is a function-table index.
+`CALL`, `JUMP` and `JUMPI` all have fixed-width immediates, so a reordering
+changes bytes but never the size or the gas.
+
+**The protocol bundle has a cycle.** `mb_protocol.mb` calls the adapter's
+`mbg_*` and `MBG_*` names. The adapters, `mb_ristretto255.mb` and
+`mb_secp256k1.mb`, call `mb_protocol.mb`'s framing helpers (`mb_item`,
+`mb_bytes32`, `mb_le`, `mb_id`). As separate modules they would import each
+other.
+
+**Churn if every cross-file reference is qualified.** Outside `test` blocks
+there are about 490 references from one library file to another's names (126
+of them in `ristretto255.mb`, which uses the Ed25519 field throughout). A
+script can make that rewrite.
+
+### 2. Syntax
+
+```text
+import "std/ed25519.mb" as ed;        // the standard library (lib/lang)
+import "util/encode.mb" as enc;       // relative to this file
+
+pub struct Key { d: u256, pk: ed::EPoint }
+pub const ORDER: u256 = ed::L;
+pub fn public_key(d: u256) -> ed::EPoint { return ed::emul_base(d); }
+fn helper(b: bytes) -> bytes { return enc::pad(b); }   // private
+```
+
+- `import "PATH" as NAME;` is a top-level item, and every import comes before
+  the first other item. The alias is mandatory.
+- `pub` may come before `fn`, `struct`, `const`, `table` and, once WS16 lands,
+  `field`. There is no `pub import` (no re-exports), no `use`, no glob import,
+  no named import list and no method syntax.
+- A path is `NAME (:: NAME)+`. It appears wherever a name does: calls,
+  constants, struct literals (`ed::EPoint { .. }`, under today's rule that
+  bars struct literals in `if` and `for` heads) and types (`p: ed::EPoint`,
+  `Checked<ed::Fe>`). `::` is one new token, the same one WS16 adds for
+  `Fe::from_le_bytes`; whichever lands first adds it.
+- `import` and `pub` are **contextual**: they are keywords only at the start
+  of a top-level item. `ecdh_secp256k1.mb` names a local `pub` six times, and
+  generated protocol code may use any identifier, so neither becomes reserved.
+
+### 3. Resolution
+
+**Module identity.** A module is identified by its canonical path. A path
+that starts with `std/` names a file of the embedded standard library, which
+is `lib/lang` (decision 3). Any other path is relative to the importing file's
+directory. `..` is allowed. Absolute paths are rejected, because a program
+must build the same way on every machine. The path must end in `.mb`. Inside
+the standard library, a relative import stays inside it: `std/ristretto255.mb`
+importing `"ed25519.mb"` gets `std/ed25519.mb`. A local directory named `std`
+is still reachable as `"./std/x.mb"`. The files of `lib/lang` import each other by
+relative path, so a library run as a root from disk loads its neighbours from
+disk too.
+
+**Diamonds.** Each canonical path is loaded and checked once. Two importers of
+`std/ed25519.mb` share one instance, so `ed::EPoint` is one type however many
+paths lead to it. A type's identity is (module, name). `std/ed25519.mb` and
+`std/secp256k1.mb` can therefore both define `Fe` (WS16), `FRes` or `decode`
+in one program. The same file reached through two canonical paths (`std/` and
+a relative path into `lib/lang`) is two modules with distinct types. That is
+the price of keeping identity by path, and the loader warns about it (L0452).
+
+**Cycles** are rejected (L0441, with the chain). The checker folds constants
+in order and computes WS14's summaries bottom-up; recursion is already
+rejected. A module DAG keeps both of these simple (decision 4).
+
+**Names in a module.** Items and import aliases share one namespace per
+module, and a duplicate is an error, as today. An unqualified name resolves to
+a local, then a top-level item of the current module, then a built-in (`len`,
+`target_isa`, `declassify`, `Checked`). Imported items are never reachable
+unqualified. A path's first segment is an alias or, for WS16, a type of the
+current module. Each later segment resolves inside the module or type before
+it: `ed::fe_mul` is a function, and `ed::Fe::from_le_bytes` is a WS16
+associated built-in of `ed::Fe`. Locals never take part in a path, so a local
+named like an alias is harmless.
+
+**Visibility.** Items are private by default.
+
+- `x::f` must be `pub` in `x` (L0445).
+- A `pub struct` exposes all its fields, for reading and for literals. Field
+  visibility adds nothing here: the canonical-form invariants WS16 needs live
+  in field types, not in struct fields.
+- A `pub` item's signature may not mention a private type (L0446): a public
+  function returning a private struct cannot be called usefully.
+- `test` blocks are private to their module and may call its private items.
+- `pub` changes nothing in a module that nothing imports. A single-file
+  program means exactly what it means today.
+
+**Entries.** `--entry NAME` (and the protocol generator's entries) name a
+function of the **root** module, `pub` or not, exactly as today. An imported
+function cannot be an entry (L0449). To use one, write a one-line wrapper in
+the root. That keeps manifest entry names bare, and keeps WS14's rule that an
+unannotated entry parameter is `public` tied to one module (decision 6).
+
+**Tests.** `milkybar lang run ROOT` and `milkybar lower run-tests ROOT` run
+the root's `test` blocks only. A library's self-tests run when that file is
+the root. This replaces every `strip_tests` in §1.
+
+### 4. Compilation model
+
+- **Loader.** `milkybar-lang` gets `compile_root(path, resolve)`, where
+  `resolve` maps a canonical path to its source text. The CLI resolves `std/`
+  from the embedded copy and other paths from disk. `milkybar-proto` resolves
+  `std/` only. The crate keeps no dependencies, and `compile(source)` stays
+  as it is: a single file, whose `std/` imports resolve and whose relative
+  imports are L0440.
+- **One IR program.** The checker resolves every path and produces one
+  `ir::Program`, as today. Root items keep their names. An imported item's IR
+  name is `<canonical path>::<item>`, for example `std/ed25519.mb::fe_mul`.
+  An identifier cannot contain `::`, so these names never clash with root
+  names. The interpreter, `fold`, `validate` and `emit` look functions up by
+  IR name and need no change.
+- **Order.** Modules are flattened in depth-first post-order over the import
+  statements, in source order. Each module's items stay in source order, and
+  the root comes last. If a library imports its dependencies in its old
+  bundle order, its functions get the IR order they have today, so the lowered
+  bytes are identical (decision 9). Constants of an imported module are folded
+  before the importer's, so `pub const ORDER: u256 = ed::L - 1u256` works.
+- **Spans.** Every loaded file is given its own range of a global byte-offset
+  space, as rustc's `SourceMap` does. `Span` keeps its two fields, and a
+  `SourceMap` maps an offset to (file, line, column). The root file starts at
+  offset 0, so every span of a single-file program is unchanged. Diagnostics
+  print the file path of the module, and `milkybar-fuzz`'s `program_line`
+  offset becomes a source-map lookup.
+- **Precompiles.** `PRIMS` keeps matching on the item name, here the last
+  segment of the IR name. That is today's behaviour, and a user-defined
+  `prim_fadd` is lowered to `XOP` at isa 2 just as it is now. Restricting the
+  match to `std/` modules is a separate fail-closed hardening (decision 14).
+
+### 5. Dead functions
+
+Lowering already emits only the transitive call graph of the entries (§1). So
+"dead-function elimination" comes down to three guarantees, not to a new pass:
+
+1. **No artifact cost for an import.** A test lowers every entry of
+   `examples/lang` and the `lib/lang` bundles twice: once as today, and once
+   with extra unrelated `std/` imports in the root. The two artifacts must be
+   byte-identical, with the same gas.
+2. **Order stability**, as in §4: an entry's bytes depend only on the IR order
+   of its reachable functions.
+3. **Source-level dead code is reported.** L0451 is a warning for a private
+   item that no `pub` item, `test` block or root function reaches. Root
+   modules never warn, since any root function can be an entry. L0450 warns
+   about an unused import.
+
+Artifacts do not get smaller than today, because they already contain only
+reachable code. What modules remove is the checking and interpreting of
+unrelated library text. Checking the 3,432-line program above takes under 10 ms,
+so that is a convenience, not a goal.
+
+### 6. Bundle manifest and migration
+
+**The manifest.** `lib/lang/bundles.txt` replaces the README text block and
+both `libs!` lists. It keeps the README's line format, so the shell scripts'
+`awk` barely changes:
+
+```text
+# NAME: FILE...   Until a library imports its dependencies, a bundle lists them in order;
+#                 the last file is the root and keeps its tests.
+curve25519: prims.mb ed25519.mb
+protocol-ristretto255: prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb
+...
+```
+
+`milkybar_lang::stdlib` embeds every `lib/lang/*.mb` and `bundles.txt` with
+`include_str!`. A test checks that the table lists exactly the directory's
+files (decision 11). `Backend` names a bundle (`bundle: "protocol-ristretto255"`)
+instead of holding `libs!`. Every consumer in §1 reads the manifest.
+
+**Transitional bundles.** Libraries cannot all move to imports in one PR, and
+a concatenated program cannot hold a file that imports. So, during the
+migration, the loader runs a manifest line as modules. Each file is its own
+module, in line order. A file that has no `import` (a *legacy* file) sees
+every item of the files before it in its line, unqualified, as it does today.
+A file that does import sees only what it imports. Both kinds share one
+instance per canonical path, so a migrated `ed25519.mb` and a legacy
+`ristretto255.mb` after it agree on `EPoint`. Libraries then migrate one at a
+time, bottom-up, and each PR edits its file and the manifest lines it
+appears in. The legacy rule, and every multi-file line, are deleted when the
+last library has migrated. By then a bundle is just a root module, and the
+manifest is deleted with them (decision 12).
+
+**The protocol adapters.** The cycle in §1 is broken without any new language
+feature (decision 13):
+
+- `mb_wire.mb` takes `mb_protocol.mb`'s group-independent framing: `mb_le`,
+  `mb_bytes32`, `mb_item`, `mb_id` and `mb_item_bytes`;
+- the six group-dependent functions (`mb_item_scalar`, `mb_digest`,
+  `mb_hash_bytes`, `mb_hash_scalar`, `mb_scalar_from_wide`, `mb_scalar_decode`,
+  about 35 lines) move into each adapter, which imports `mb_wire.mb`, its
+  curve library and the hashes;
+- `mb_protocol.mb` is removed, and its two tests move into the adapters;
+- the generator emits `import "std/mb_ristretto255.mb" as g;` and an import of
+  the curve library, and writes `g::mbg_mul(..)`. `Backend`'s `point`,
+  `base`, `identity` and `word` strings become paths, and `unique_names`
+  checks the generated names only. A role can then reuse a library name.
+
+That PR moves functions between files, so protocol artifacts change bytes
+once. Gas and size stay the same (§1), and the PR reports the old and new
+artifact hashes. The conformance vectors (`mb_protocol`,
+`mb_protocol_secp256k1`) and every wire byte stay the same.
+
+**Scripts.**
+
+- `check-lower-libs.sh` runs every `lib/lang/*.mb` and `examples/lang/*.mb` as
+  a root, and, until the manifest is gone, every multi-file manifest line
+  through the loader. `strip_tests` and the "bundle tail" logic go. The
+  `--gas-report` programs become three-line roots: `import "std/ed25519.mb" as
+  ed;` plus the wrapper. Their gas is unchanged, by §4's order rule.
+- `check-lang-libs.sh` drops its self-test concatenation. `gen-lang-vectors.py`
+  and `check-lang-signatures.py` emit a root that imports the library under
+  test and calls `c::decode(..)`, in place of `read_library`/`library`. The
+  suite counts, the assert counts and the `vectors: SUITE` marker stay the
+  same.
+- `isa_stability.rs`, `constant_time.rs` and `prims.rs` read the manifest
+  first, then use roots.
+
+### 7. Effects on other workstreams
+
+- **WS14.** The summaries are computed bottom-up over the flattened call
+  graph. That graph crosses modules, so inference works across them with no
+  new rule, and an unannotated `pub fn` stays secrecy-polymorphic. Requiring
+  annotations on `pub` items would bring back the 180 `secret` parameters and
+  21 duplicated functions of the WS14 design's §4. The entry default (unannotated means
+  `public`) applies to root functions only. L0402's call chain prints
+  IR names (`std/ed25519.mb::mulmod ->
+  std/ed25519.mb::mulmod_ref at std/ed25519.mb:84`). `milkybar lang audit` lists
+  `declassify` per module file. Its golden lists are per library file, as
+  they are now.
+- **WS16.** `pub field Fe = P;` is an item. `ed::Fe` and `k1::Fe` are
+  distinct nominal types (§3). Associated built-ins are written
+  `ed::Fe::from_le_bytes(b)`, with the same `::` as WS16's decision 11.
+  `Checked<T>` stays the only generic. No other generics and no method syntax
+  come with WS17.
+- **WS18.** The manifest-5 `source_map` (WS18 M2) records a file for each
+  span. This uses §4's `SourceMap`, and the manifest gains a `files` table.
+  Coordinate with WS18 M2 and M4. Labels and entries are unchanged, since
+  entries live in the root.
+- **WS19.** The renderer takes a `SourceMap` instead of one source string,
+  and its snippets print the module's path. This design reserves the block
+  **`L0440–L0459`**. WS14 holds `L0400–L0419` and WS16 holds `L0420–L0439`.
+  WS19's registry assigns the final numbers.
+- **WS20.** New primitives (`Bytes<N>`, KEM and signature libraries, the
+  hash-based signatures) are written as `std/` modules from the start. A new
+  group backend is one adapter module.
+
+### 8. Diagnostics
+
+```text
+error[L0445]: function `mulmod_ref` is private
+   --> examples/lang/user.mb:6:16
+    |
+  6 |     return ed::mulmod_ref(a, b, ed::P);
+    |                ^^^^^^^^^^ private in `std/ed25519.mb`
+    |
+    = help: call `ed::mulmod_mont(..)`, or mark `mulmod_ref` `pub` in std/ed25519.mb
+
+error[L0441]: import cycle
+   --> a.mb:1:1
+    |
+  1 | import "b.mb" as b;
+    | ^^^^^^^^^^^^^^^^^^^
+    |
+    = note: a.mb -> b.mb -> c.mb -> a.mb
+    = help: move the shared items into a module that both import
+```
+
+| Code | Error |
+|---|---|
+| L0440 | import not found: no such file, an unknown `std/` file, or a relative import where only `std/` resolves (`compile(source)`) |
+| L0441 | import cycle (the note gives the chain) |
+| L0442 | invalid import path: absolute, not ending in `.mb`, or empty |
+| L0443 | an alias clashes with another alias or an item; or an `import` after another item |
+| L0444 | unresolved path: no item `f` in `x`, or `x` is not an alias or type (help: nearest name) |
+| L0445 | private item used from another module |
+| L0446 | a private type in a `pub` signature |
+| L0447 | `pub` on a `test` block, a local or an `import` |
+| L0448 | a legacy file in a transitional bundle (§6) sees the same name from two earlier files |
+| L0449 | `--entry` or a generated entry names an imported function |
+| L0450 | (warning) unused import |
+| L0451 | (warning) private item never used (§5) |
+| L0452 | (warning) one file loaded as two modules through different paths |
+
+### 9. Milestones
+
+Each milestone is one small PR with its own tests. M1 needs nothing else and
+can land first.
+
+- **M0** (this PR): the design.
+- **M1, manifest:** `lib/lang/bundles.txt` and `milkybar_lang::stdlib`, with
+  the completeness test. `Backend.bundle` replaces `libs!`. Every consumer in
+  §1 reads the manifest, and the README block becomes a pointer to it.
+  Acceptance: every `examples/` protocol compiles to byte-identical artifacts
+  and manifests, and every script's output is unchanged.
+- **M2, syntax:** the `::` token, contextual `import` and `pub`, the AST, the
+  pretty-printer. `pub` is accepted and does nothing. `import` is L0440 until
+  M3. Acceptance: every file in `lib/lang`, `examples/lang` and the generated
+  protocol programs parses to the same AST as before; parser tests cover each
+  new form and the contextual `pub` local.
+- **M3, loader and resolution:** `compile_root`, canonical paths, `std/`,
+  cycles, diamonds, `SourceMap`, path resolution, visibility,
+  private-in-public, IR naming and order. L0440–L0447, L0449 and L0452. Acceptance:
+  one fixture per code; a diamond test (one type through two paths); and a
+  split test: each `lib/lang` bundle, rewritten into modules by a script in
+  the test, lowers to the same bytes and gas as its concatenation, at both
+  ISAs.
+- **M4, CLI:** `lang check/run/ir` and the `lower` commands take a root path
+  and resolve imports. Only the root's tests run, and diagnostics print module
+  paths. Acceptance: CLI tests; the output for every existing example is
+  byte-identical.
+- **M5, transitional bundles:** the loader runs manifest lines as modules
+  (§6), and L0448. `milkybar-proto`, `milkybar-fuzz` and the scripts stop
+  concatenating text. Acceptance: artifacts, gas, conformance and test counts
+  identical.
+- **M6, dead-code guarantees:** the import-invariance test of §5, plus L0450
+  and L0451.
+- **M7, `lib/lang` migration**, one PR each, every reference rewrite done by a
+  throwaway script recorded in the PR so that a rebase only re-runs it:
+  (a) `pub` on every item used across files; (b) the Curve25519 family
+  (`ed25519`, `ristretto255`, `ed25519_sig`); (c) the secp256k1 family
+  (`secp256k1`, `ecdsa_secp256k1`, `bip340`, `ecdh_secp256k1`); (d) the
+  protocol adapters and the generator (§6). The hashes and `prims.mb` have no
+  imports and need only (a). Acceptance for (a)–(c): every bundle artifact
+  and every test's gas byte-identical at both ISAs, and conformance
+  unchanged. For (d): gas and sizes identical, the artifact hash change
+  reported, wire bytes and ATTACK replays unchanged.
+- **M8, cleanup:** delete the legacy rule, the multi-file manifest lines and
+  then the manifest. `lib/lang/README.md` shows imports instead of bundles.
+  The vector generators emit imports. Acceptance: `rg 'strip_tests|libs!|prelude\('`
+  finds nothing outside history; all gates pass.
+
+### 10. Owner decisions
+
+Each decision has a recommendation.
+
+1. **Import form.** Recommended: `import "PATH" as NAME;` only, with a
+   mandatory alias and qualified use (`ed::fe_mul`). A reader always sees where
+   a name comes from, and the resolver has one rule. The alternative adds
+   named imports, `import "ed25519.mb" { fe_mul, EPoint };`. That would avoid
+   most of the ~490 qualified references of §1, at the cost of a second
+   lookup rule. It can be added later without breaking anything.
+2. **Paths and namespaces.** Recommended: `::` shared with WS16; one
+   namespace per module for items and aliases; imported names are reachable
+   only through their alias; no re-exports, no `use`, no globs, no method
+   syntax.
+3. **Path strings and the standard library.** Recommended: `std/` names
+   `lib/lang`, embedded in the binary; other paths are relative to the
+   importing file; absolute paths are rejected. The alternative, a search
+   path (`--lib-dir`, an environment variable), lets the same source mean
+   different programs on different machines.
+4. **Cycles.** Recommended: reject. Allowing them would need cross-module
+   constant ordering and a fixed point for WS14's summaries, and the only
+   cycle in the repository (§1) is better split anyway.
+5. **Visibility.** Recommended: private by default; `pub` on items; struct
+   fields public with their struct; L0446 for private types in `pub`
+   signatures; contextual keywords.
+6. **Entries.** Recommended: root-module functions only, `pub` or not, as
+   today. An imported function is wrapped in the root.
+7. **Tests.** Recommended: the root's `test` blocks only. A flag to run every
+   module's tests can come later if it is needed.
+8. **Bytes during migration.** Recommended: keep `emit`'s order (IR order) and
+   define the IR order as the import post-order of §4. Single-file programs
+   and the migrated bundles (a)–(c) stay byte-identical, and the protocol
+   artifacts change once, in M7(d). The alternative orders functions by
+   discovery from the entries. Bytes would then never depend on file layout
+   again, but every artifact with more than one function changes once, in one
+   PR. In both cases gas and sizes stay the same.
+9. **Dead functions.** Recommended: no new pass. Lowering already emits only
+   reachable code (§1). WS17 pins that with the import-invariance test and
+   adds the L0450 and L0451 warnings.
+10. **Spans.** Recommended: a global offset space with a `SourceMap`, so that
+    `Span` and every single-file span are unchanged. The alternative, a file
+    id in `Span`, touches every constructor in four crates.
+11. **Stdlib embedding.** Recommended: a hand-written `include_str!` table in
+    `milkybar_lang::stdlib`, with a test that it lists exactly `lib/lang/*.mb`.
+    A `build.rs` glob would avoid the list, but it adds a build script to a
+    crate that has none.
+12. **The manifest's lifetime.** Recommended: `lib/lang/bundles.txt` drives
+    the migration and is deleted in M8, once every bundle is one root, so
+    that no second list can drift from the imports. The alternative keeps it
+    as a list of named roots for scripts and backends.
+13. **Protocol adapters.** Recommended: split out `mb_wire.mb` and fold
+    `mb_protocol.mb`'s six group-dependent functions (about 35 lines) into
+    each adapter. The alternative is bundle-bound import slots
+    (`import "@group" as g;`, filled by the manifest). That is a parameterised
+    module, and it would leave `mb_protocol.mb` impossible to check on its
+    own. Revisit it if WS20 adds more adapters.
+14. **Precompile recognition.** **Approved with a change:** WS17 itself still
+    matches the item name, so it changes no lowering, but the fail-closed
+    restriction lands first, as its own PR before M3: only `lib/lang` (later
+    `std/` modules) may define a `prim_*` that lowers to a precompile. A
+    user's own `prim_fadd` is an ordinary function whose body runs. Today
+    such a function is silently replaced by the precompile at isa 2.
+15. **Diagnostic codes.** Recommended: the block `L0440–L0459`, after
+    WS14's `L0400–L0419` and WS16's `L0420–L0439`.
+16. **Scheduling against WS14 and WS16.** Recommended: M1–M6 now; M7 after
+    WS14 M4 (the `lib/lang` secrecy cleanup) and before WS16 M9, so that the
+    field types are declared once per module as `pub field`. M7's rewrites
+    are scripted, so any rebase only re-runs the script.
