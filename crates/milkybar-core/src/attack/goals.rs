@@ -16,7 +16,7 @@ pub(super) struct Agreement<'a> {
     pub(super) injective: bool,
 }
 
-fn max_matching(adj: &[Vec<usize>], sess: usize) -> usize {
+pub(super) fn max_matching(adj: &[Vec<usize>], sess: usize) -> usize {
     fn aug(
         a: usize,
         adj: &[Vec<usize>],

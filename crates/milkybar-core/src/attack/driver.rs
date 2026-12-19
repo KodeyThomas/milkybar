@@ -7,6 +7,7 @@ use super::budget::{
     MAX_ATTACK_WORK, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget, product_bounds,
 };
 use super::coverage::agreement_coverage_gap;
+use super::declared::Declared;
 use super::delivery::delivery_facts;
 use super::deriv::{constant_deriv, secrecy_constants};
 use super::fragment::in_fragment;
@@ -972,7 +973,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
     }
     // Verdicts decided before the menu verdicts below state their bounds here.
     let sessions_work = format!("{} session(s), {work}", settings.sessions);
-    let results = results
+    let mut results: Vec<GoalResult> = results
         .into_iter()
         .zip(&proto.goals)
         .map(|(r, g)| {
@@ -1091,6 +1092,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         }
         })
         .collect();
+    if let Some(d) = Declared::of(proto) {
+        for (r, g) in results.iter_mut().zip(&proto.goals) {
+            d.settle(proto, &g.kind, r, &sessions_work);
+        }
+    }
     if proto.goals.is_empty() {
         notes.push("no goals declared; add `goal ...;` lines to check something".into());
     }

@@ -4,6 +4,7 @@ mod algebra;
 mod bind;
 mod budget;
 mod coverage;
+mod declared;
 mod delivery;
 mod deriv;
 mod driver;

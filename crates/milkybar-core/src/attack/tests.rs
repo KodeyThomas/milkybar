@@ -657,3 +657,49 @@ fn knows_of_the_identity_aborts_owner_and_importer_in_the_simulation() {
     assert_eq!(run.aborted, [&both, &both].map(Clone::clone));
     assert!(run.accepted.iter().all(|a| *a == ["C".to_string()].into()));
 }
+
+/// `sessions A = 1, B = 2` with a value A sends every session unchanged: under
+/// the declared counts B's second acceptance has no distinct A session, but the
+/// collapsed run gives A a second, matching session, so it must not be HOLDS.
+#[test]
+fn a_peer_running_fewer_sessions_never_holds_agreement() {
+    for network in ["active", "passive"] {
+        let r = run_src(&format!(
+            "protocol Det {{ group G = Ristretto255; role A {{ secret k = random(Scalar); public K = k * G; }} role B {{ knows A.K; }}
+              step s1 {{ A {{ let m = K; }} A -> B: m; }} verify B {{ assert m == K; }}
+              threat {{ sessions A = 1, B = 2; network {network}; }} goal agreement B accepts with A on {{ m }}; }}"
+        ));
+        assert!(
+            !is_holds(verdict(&r, "agreement")),
+            "{network}: {:?}",
+            r.results
+        );
+    }
+}
+
+/// The replay attack reuses only A's session-0 messages, so it holds with one A session.
+#[test]
+fn an_attack_within_the_declared_counts_stands() {
+    let r = run_file("heldout/q11_no_nonce_auth");
+    assert!(is_attack(verdict(&r, "agreement")), "{:?}", r.results);
+}
+
+/// With a role-level nonce, two A sessions reveal `x`; one cannot. The
+/// collapsed run finds the two-session attack, which the declared counts rule out.
+#[test]
+fn an_attack_needing_an_out_of_count_session_is_unknown() {
+    let src = "protocol Reuse { group G = Ristretto255;
+      role A { secret x = random(Scalar); public X = x * G; nonce k = random(Scalar); } role B { knows A.X; }
+      step s1 { A { let c = random(Scalar); let s = k + c * x; } A -> B: c; A -> B: s; }
+      verify B { assert s == s; }
+      threat { sessions A = 1, B = 2; network active; } goal secrecy A.x; }";
+    let r = run_src(src);
+    let Verdict::Unknown(why) = verdict(&r, "secrecy") else {
+        panic!("{:?}", r.results)
+    };
+    assert!(why.contains("beyond a declared count"), "{why}");
+    assert!(is_attack(verdict(
+        &run_src(&src.replace("A = 1", "A = 2")),
+        "secrecy"
+    )));
+}
