@@ -356,7 +356,7 @@ versus random secret, |t| > 4.5 fails; `ADDMOD`/`MULMOD` as `key op key mod
 m` with a public `m`): **2 of 4 runs clean on a heavily loaded machine; the
 failures are attributed to noise but not proven.** Timing stays advisory: the
 Tier H job (`.github/workflows/tier-h.yml`, WS14 T2) reruns it on CI runners,
-nightly and on PRs touching `src/u256.rs`, and each report carries a
+nightly and on demand (`gh workflow run tier-h.yml`), not on PRs, and each report carries a
 random-versus-random null case per op as its own false-positive baseline.
 
 The gating evidence for `ADDMOD`/`MULMOD` is `scripts/check-ct-asm.sh` (CI job

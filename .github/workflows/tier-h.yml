@@ -4,14 +4,10 @@ name: Tier H timing probe (advisory)
 # GitHub runner. Not a required status check: timing on shared runners is noisy, so a red run is
 # a prompt to look, not a merge block. It fails when `<`, a shift, ADDMOD, MULMOD or a control
 # shows max |t| > 4.5 or a gas difference between classes, or when `key / m` (variable-time by
-# design) does not leak, which would mean the harness is broken.
+# design) does not leak, which would mean the harness is broken. Like every advisory job it runs
+# nightly and on demand only, never on PRs.
 
 on:
-  pull_request:
-    paths:
-      - 'crates/milkybar-vm/src/u256.rs'
-      - 'scripts/measure-secret-taint.sh'
-      - '.github/workflows/tier-h.yml'
   schedule:
     - cron: '41 2 * * *'
   workflow_dispatch:
@@ -25,7 +21,7 @@ permissions:
 
 concurrency:
   group: tier-h-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
