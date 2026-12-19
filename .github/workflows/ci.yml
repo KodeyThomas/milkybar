@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The merge queue tests each PR on top of the ones ahead of it before it reaches main.
+  merge_group:
   workflow_dispatch:
 
 permissions:
@@ -100,6 +102,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       - run: cargo nextest run --workspace --release --locked --no-fail-fast -E "${{ matrix.shard == 'A' && env.SWEEPS_A || env.SWEEPS_B }}"
+      # Ignored by default because it takes ~2 minutes; it is one of the merge gates.
+      - if: matrix.shard == 'B'
+        run: cargo nextest run --release --locked -p milkybar-proto --test isa_stability --run-ignored ignored-only
 
   lang-libs:
     name: language libraries against generated and public hash vectors
