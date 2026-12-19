@@ -6,8 +6,9 @@
 #   - a `div`/`idiv` instruction or a call to __udivti3, __umodti3, __divti3 or __modti3
 #     (hardware and libgcc division take time that depends on the operands);
 #   - any other call except memcpy, memset and memmove;
-#   - `addmod` or `mulmod` missing, or with no call or tail jump to it: then the interpreter runs
-#     an inlined copy this check does not see.
+#   - `addmod` or `mulmod` missing, or with no call or tail jump to it (direct, or through the GOT
+#     slot holding its address, as Rust calls into another crate): then the interpreter runs an
+#     inlined copy this check does not see.
 # Allow-list, the only public branches these functions have: (1) the `n == 0` test, the first
 # conditional jump of `addmod`/`mulmod`, a je/jne on flags set by `or` of n's limbs; and
 # (2) loop-counter branches, a conditional jump on flags set by `cmp $imm, %reg` where `%reg` is
@@ -19,7 +20,13 @@ set -euo pipefail
 
 bin=${1:-target/release/milkybar}
 [[ -x "$bin" ]] || { echo "check-ct-asm: no binary at $bin (cargo build --release -p milkybar-cli)" >&2; exit 2; }
-objdump -d --no-show-raw-insn -C "$bin" | awk '
+# Entry addresses of addmod and mulmod, and the GOT slots (R_X86_64_RELATIVE) that hold them.
+entries=$(nm -C "$bin" | awk '$3 ~ /^<milkybar_vm::u256::U256>::(addmod|mulmod)$/ { sub(/^0+/, "", $1); print $1 "=" $3 }' | tr '\n' ' ')
+slots=$({ objdump -R "$bin" 2>/dev/null || true; } | awk -v e="$entries" '
+BEGIN { n = split(e, x, " "); for (i = 1; i <= n; i++) { split(x[i], p, "="); a["*ABS*+0x" p[1]] = p[2] } }
+$2 == "R_X86_64_RELATIVE" && ($3 in a) { r = $1; sub(/^0+/, "", r); print r "=" a[$3] }' | tr '\n' ' ')
+objdump -d --no-show-raw-insn -C "$bin" | awk -v sites="$entries $slots" '
+BEGIN { k = split(sites, x, " "); for (i = 1; i <= k; i++) if (split(x[i], p, "=") == 2) site[p[1]] = p[2] }
 function base(m) { sub(/[bwlq]$/, "", m); return m }
 function target(ops) {
     sub(/^[^<]*</, "", ops); sub(/>$/, "", ops); sub(/\+0x[0-9a-f]+$/, "", ops); sub(/@plt$/, "", ops)
@@ -37,10 +44,12 @@ function target(ops) {
     while (ins ~ /^(addr32|data16|notrack|bnd|rex\.[A-Z]*|cs|ds) /) sub(/^[^ ]+ +/, "", ins)
     m = ins; sub(/ .*$/, "", m)
     ops = ins; sub(/^[^ ]+ */, "", ops); gsub(/ /, "", ops)
-    # A call or tail jump to the function entry itself (no +offset) from another function.
-    if (m ~ /^(call|jmp)q?$/ && ops ~ /<<milkybar_vm::u256::U256>::(addmod|mulmod)>$/ && fn != target(ops))
-        called[target(ops)]++
-    if ($0 ~ /addmod|mulmod/ && fn !~ /::(addmod|mulmod)$/ && nref++ < 12) print "reference  " fn ": " $0
+    # A call or tail jump from another function to an entry, direct or through its GOT slot.
+    if (m ~ /^(call|jmp)q?$/) {
+        x = ops; sub(/^0x/, "", x); sub(/<.*$/, "", x)
+        if (ops ~ /^\*/) { x = $0; sub(/^.*# (0x)?/, "", x); sub(/[^0-9a-f].*$/, "", x) }
+        if ((x in site) && fn != site[x]) called[site[x]]++
+    }
     if (!keep) next
     n[fn]++; A[fn, n[fn]] = addr; M[fn, n[fn]] = m; O[fn, n[fn]] = ops
     if ((m ~ /^(inc|dec)[bwlq]?$/ && ops ~ /^%[a-z0-9]+$/) || \
@@ -53,6 +62,7 @@ END {
         root = t ? "<milkybar_vm::u256::U256>::mulmod" : "<milkybar_vm::u256::U256>::addmod"
         if (!(root in n)) { print "FAIL " root " not found in the binary"; bad = 1; continue }
         if (!called[root]) { print "FAIL " root " has no call site: callers run an inlined copy this check does not see"; bad = 1 }
+        else print root ": " called[root] " call site(s)"
         todo[++q] = root; seen[root] = 1
     }
     for (h = 1; h <= q; h++) {
