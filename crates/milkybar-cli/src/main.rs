@@ -263,31 +263,28 @@ fn seeded_rng(seed: Option<[u8; 32]>) -> Sha256CtrDrbg {
 }
 
 fn run_cmd(path: &str, source: &str, flags: &[String]) {
-    use milkybar_core::runtime::{Fault, RunOptions};
+    use milkybar_core::runtime::Fault;
 
-    let mut options = RunOptions::default();
+    let mut faults = Vec::new();
     let mut unchecked = false;
     let mut trace = false;
     let mut seed = None;
-    let mut runtime = false;
     let mut it = flags.iter();
     while let Some(flag) = it.next() {
         match flag.as_str() {
-            // Hidden: the AST runtime, the oracle the VM run is checked against (WS18 M2).
-            "--engine" => match it.next().map(String::as_str) {
-                Some("vm") => runtime = false,
-                Some("runtime") => runtime = true,
-                _ => {
-                    eprintln!("error: --engine needs `vm` or `runtime`");
+            // Hidden: the AST runtime is a test oracle only (`milkybar-oracle`, WS18 M5).
+            "--engine" => {
+                if it.next().map(String::as_str) != Some("vm") {
+                    eprintln!("error: --engine needs `vm`");
                     process::exit(2);
                 }
-            },
+            }
             "--tamper" | "--drop" => {
                 let Some(var) = it.next() else {
                     eprintln!("error: {flag} needs a variable name");
                     process::exit(2);
                 };
-                options.faults.push(if flag == "--tamper" {
+                faults.push(if flag == "--tamper" {
                     Fault::Tamper(var.clone())
                 } else {
                     Fault::Drop(var.clone())
@@ -326,73 +323,10 @@ fn run_cmd(path: &str, source: &str, flags: &[String]) {
         }
     }
 
-    if !runtime {
-        let profile = isa::apply(milkybar_vm::Profile::default_profile(), isa::DEFAULT);
-        let mut rng = seeded_rng(seed);
-        let faults = options.faults;
-        if let Err(u) = vm_run::session(path, source, &ast, profile, faults, &mut rng, trace) {
-            process::exit(if u.exhausted { 3 } else { 1 });
-        }
-        return;
-    }
-    let report = match milkybar_core::runtime::run(&ast, &options, &mut seeded_rng(seed)) {
-        Ok(r) => r,
-        Err(d) => {
-            eprint!("{}", diag::render(&d, path, source));
-            process::exit(1);
-        }
-    };
-
-    println!("protocol {}", ast.name.name);
-    for m in &report.wire {
-        let kind = if m.revealed { "reveal" } else { "send" };
-        match &m.delivered {
-            None => println!(
-                "  [{}] {} -> {} {kind} {}: DROPPED",
-                m.step, m.from, m.to, m.var
-            ),
-            Some(d) if *d != m.sent => println!(
-                "  [{}] {} -> {} {kind} {}: {}  (TAMPERED, sent {})",
-                m.step,
-                m.from,
-                m.to,
-                m.var,
-                d.display(),
-                m.sent.display()
-            ),
-            Some(d) => println!(
-                "  [{}] {} -> {} {kind} {}: {}",
-                m.step,
-                m.from,
-                m.to,
-                m.var,
-                d.display()
-            ),
-        }
-    }
-    if trace {
-        for (role, vars) in &report.roles {
-            println!("  role {role}:");
-            for (k, v) in vars {
-                println!("    {k} = {}", v.display());
-            }
-        }
-    }
-    let mut failed = 0;
-    for c in &report.checks {
-        let (line, _) = c.span.line_col(source);
-        println!(
-            "  {} line {line}: {}",
-            c.scope,
-            if c.passed { "PASS" } else { "FAIL" }
-        );
-        if !c.passed {
-            failed += 1;
-        }
-    }
-    if failed > 0 {
-        eprintln!("{failed} assertion(s) failed");
-        process::exit(1);
+    let profile = isa::apply(milkybar_vm::Profile::default_profile(), isa::DEFAULT);
+    let mut rng = seeded_rng(seed);
+    if let Err(u) = vm_run::session(path, source, &ast, profile, faults, &mut rng, trace) {
+        process::exit(if u.exhausted { 3 } else { 1 });
     }
 }
 

@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::budget::{MAX_POLY_PAIRS, MAX_SUBST_TERMS};
 use crate::group::{Coeff, Field};
-use crate::runtime::Value;
 use crate::span::Span;
+use crate::term::Value;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug, Hash)]
 pub(super) struct Mono(pub(super) Vec<(usize, u32)>);

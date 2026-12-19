@@ -4,7 +4,7 @@ use super::algebra::{Atom, Dual, Poly, Sym};
 use super::know::Know;
 use super::theory::{Answer, GroupTheory, Recipe, Theory};
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 /// One attacker-unknown scalar atom, plus the generator atom the point rows
 /// need, as `simulate` lays them out.

@@ -30,7 +30,7 @@ use super::linalg::Space;
 use super::sim::{MarkerPlan, Opt, RunData, send_slots, simulate};
 use crate::ast::Protocol;
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 /// Deliveries to try for one goal, as `(global slot, delivery)` lists.
 pub(super) type Candidate<F> = Vec<(usize, Deriv<F>)>;

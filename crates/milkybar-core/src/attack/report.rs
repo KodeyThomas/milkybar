@@ -4,7 +4,7 @@ use super::sim::{Opt, RunData};
 use super::{AttackClaim, AttackTrace, Verdict, WireAction, WireEvent};
 use crate::ast::{GoalDecl, GoalKind};
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 impl Verdict {
     /// Appends the bounds a HOLDS or UNKNOWN was reached under, so a verdict
