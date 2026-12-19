@@ -9,14 +9,6 @@ use std::{fs, process};
 
 use milkybar_lang::{SourceMap, Span, ir, module, stdlib};
 
-/// The `--bundle` flag's value; exits 2 without one.
-pub(crate) fn bundle_flag(value: Option<&String>) -> String {
-    value.cloned().unwrap_or_else(|| {
-        eprintln!("error: --bundle needs a lib/lang/bundles.txt bundle name");
-        process::exit(2);
-    })
-}
-
 /// The root's program and the files it was loaded from. With `bundle`, the root comes after
 /// that bundle's files, from the embedded `lib/lang`, except its last when the root has that
 /// file name: `lib/lang/ed25519_sig.mb --bundle Ed25519` runs the bundle as written.

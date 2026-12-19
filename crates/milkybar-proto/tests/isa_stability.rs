@@ -1,6 +1,6 @@
 //! `vm-isa-2` leaves version 1 behaviour alone: every `lib/lang` and `examples/lang` test block
 //! and every entry of an honest session of each runnable example, run as lowered (`vm-isa-1`,
-//! schedule 1) and re-declared as `vm-isa-2` (schedule 2), gives the same outcome, output and
+//! schedule 1) and re-declared as `vm-isa-2` (schedule 2, jumps made entry-relative), gives the same outcome, output and
 //! `TraceDigest`, and gas that differs only by the `MULMOD` repricing. The default test runs
 //! `SAMPLE` (hashing, field arithmetic, a Ristretto scalar multiplication); the whole set takes
 //! about two minutes in release, so it runs with `cargo test --release -- --ignored`.
@@ -16,9 +16,9 @@ use milkybar_lang::value::Value;
 use milkybar_lower::{LoweredSet, Manifest};
 use milkybar_proto::drive::{self, Executor, Stop};
 use milkybar_vm::gas::{G_MID, G_MULMOD_V2};
-use milkybar_vm::opcode::MULMOD;
+use milkybar_vm::opcode::{JUMP, JUMPI, MULMOD};
 use milkybar_vm::{
-    Event, Observer, Outcome, Profile, TraceDigest, U256 as Word, VerifiedArtifact, verify,
+    Event, Isa, Observer, Outcome, Profile, TraceDigest, U256 as Word, VerifiedArtifact, verify,
 };
 
 /// The programs and examples the default test runs.
@@ -80,12 +80,30 @@ fn run(
     (outcome, trace)
 }
 
+/// Version 1 `bytes` re-declared as `vm-isa-2`: version, flags and schedule, with every
+/// jump immediate made relative to its function's `entry_pc`.
+fn as_v2(bytes: &[u8], v1: &VerifiedArtifact) -> Vec<u8> {
+    let mut v2 = bytes.to_vec();
+    v2[4..12].copy_from_slice(&[0, 2, 0, 1, 0, 0, 0, 2]);
+    let code_start = bytes.len() - v1.code().len();
+    for (i, f) in v1.funcs().iter().enumerate() {
+        let mut pc = f.entry_pc;
+        while pc < v1.region_end(i) {
+            let op = v1.code()[pc as usize];
+            if op == JUMP || op == JUMPI {
+                let at = code_start + pc as usize + 1;
+                let target = u32::from_be_bytes(v2[at..at + 4].try_into().unwrap());
+                v2[at..at + 4].copy_from_slice(&(target - f.entry_pc).to_be_bytes());
+            }
+            pc += Isa::V1.info(op).unwrap().len as u32;
+        }
+    }
+    v2
+}
+
 /// Runs `entry` under both ISAs, asserts they agree, and returns the version 1 outcome.
 fn both(label: &str, bytes: &[u8], v1: &VerifiedArtifact, entry: usize, args: &[Word]) -> Outcome {
-    let mut v2 = bytes.to_vec();
-    v2[4..6].copy_from_slice(&2u16.to_be_bytes());
-    v2[8..12].copy_from_slice(&2u32.to_be_bytes());
-    let v2 = verify(&v2, &profile(2), None).expect("verifies as vm-isa-2");
+    let v2 = verify(&as_v2(bytes, v1), &profile(2), None).expect("verifies as vm-isa-2");
     let (a, ta) = run(v1, 1, entry, args);
     let (b, tb) = run(&v2, 2, entry, args);
     let output = |o: &Outcome| match o {

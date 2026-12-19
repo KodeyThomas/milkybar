@@ -37,8 +37,8 @@ fn bad_arguments_fail() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("no function `nope`"));
     assert_eq!(
         audit(&["prims.mb", "--secret", "nodot"]).status.code(),
-        Some(2)
+        Some(1)
     );
-    assert_eq!(audit(&["--bogus"]).status.code(), Some(2));
-    assert_eq!(audit(&[]).status.code(), Some(2));
+    assert_eq!(audit(&["--bogus"]).status.code(), Some(1));
+    assert_eq!(audit(&[]).status.code(), Some(1));
 }

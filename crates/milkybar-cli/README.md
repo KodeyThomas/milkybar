@@ -2,6 +2,13 @@
 
 The `milkybar` binary. `milkybar --help` prints the usage of every subcommand and
 `milkybar <command> --help` (or `-h`, or `milkybar help <command>`) explains one.
+`milkybar --version` prints the version.
+
+Every command parses its arguments with one parser (`src/flags.rs`), before it
+reads any file. Flags and operands may come in any order, and a flag's value
+is always the next argument. An unknown command or flag, a flag without its
+value, a missing or extra operand, and every other usage error print
+`error: ...` and the command's usage lines to stderr, and exit 1.
 
 ## Diagnostics
 
@@ -45,8 +52,8 @@ plus 64 lowercase hex digits, the same format as `milkybar-record --seed`)
 fixes it, so two runs with one seed print the same output. Without `--seed`
 the seed comes from the OS. Either way it is printed to stderr as
 `seed: 0x...`, so any run can be repeated. `vm-run --seed` takes the same hex
-seed and draws the same values as `run`, so their outputs diff cleanly. It
-also still takes a decimal seed for its older `SplitMix64` stream.
+seed and draws the same values as `run`, so their outputs diff cleanly; it
+takes no other form of seed.
 
 ## `milkybar run`
 

@@ -176,6 +176,24 @@ impl Isa {
         self.version().into()
     }
 
+    /// The header `flags` an artifact must carry: `vm-isa-2` requires bit 0,
+    /// the position-independent format, so a container from before it fails.
+    pub fn header_flags(self) -> u16 {
+        match self {
+            Isa::V1 => 0,
+            Isa::V2 => 1,
+        }
+    }
+
+    /// The pc a `JUMP`/`JUMPI` immediate counts from: absolute in `vm-isa-1`,
+    /// the current function's `entry_pc` in `vm-isa-2`.
+    pub fn jump_base(self, entry_pc: u32) -> u32 {
+        match self {
+            Isa::V1 => 0,
+            Isa::V2 => entry_pc,
+        }
+    }
+
     /// [`info`] under this ISA and its schedule; `None` for an unassigned byte.
     pub fn info(self, op: u8) -> Option<Info> {
         match (self, op) {
