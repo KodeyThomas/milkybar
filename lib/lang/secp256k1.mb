@@ -827,7 +827,7 @@ fn enc_put32(e: Enc, off: u64, v: u256) -> Enc {
 fn encode(p: Point, compressed: bool) -> Enc {
     let mut e = Enc { len: 1u64, b: [0u8; 65] };
     // Branches on a secret point only when it is infinity, which every protocol rejects.
-    if p.inf {
+    if declassify(p.inf, "the identity is k = 0 mod N, which every protocol rejects") {
         return e;
     }
     if compressed {

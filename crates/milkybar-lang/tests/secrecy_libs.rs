@@ -1,7 +1,7 @@
 //! The secrecy checker over `lib/lang` (WS14 M2). The secret parameters of each bundle's
 //! entry points are annotated `secret`, as in the design's §4. Every sink they reach is then
-//! listed and compared with the golden list: what is left of the prototype's 30 lines and the
-//! two precompile references as the M4 cleanup fixes or declassifies them.
+//! listed. The M4 cleanup fixed or declassified all of the prototype's 30 lines and the two
+//! precompile references, so the list must stay empty; `tests/audit/` pins the declassifications.
 
 use std::collections::BTreeSet;
 
@@ -12,27 +12,8 @@ mod libs;
 
 use libs::{BUNDLES, ROOT};
 
-/// The sinks a secret still reaches. M4 A+C removed the dead generic `mulmod` arm under
-/// `fe_mul` and `sinv`, the scalar range checks and the two `prim_*_smul` references; M4 B the
-/// secret dividends of `%`.
-const GOLDEN: &[&str] = &[
-    "bip340.mb:112",
-    "bip340.mb:137",
-    "bip340.mb:75",
-    "ecdsa_secp256k1.mb:122",
-    "ecdsa_secp256k1.mb:146",
-    "ecdsa_secp256k1.mb:149",
-    "ecdsa_secp256k1.mb:152",
-    "ecdsa_secp256k1.mb:157",
-    "ecdsa_secp256k1.mb:54",
-    "ecdsa_secp256k1.mb:73",
-    "ecdsa_secp256k1.mb:82",
-    "mb_secp256k1.mb:43",
-    "secp256k1.mb:830",
-];
-
 #[test]
-fn lib_sinks_match_the_golden_list() {
+fn no_secret_reaches_a_lib_sink() {
     let mut sites = BTreeSet::new();
     for (files, seeds) in BUNDLES {
         let mut parts = Vec::new();
@@ -68,8 +49,5 @@ fn lib_sinks_match_the_golden_list() {
             sites.insert(at(sink));
         }
     }
-    assert_eq!(
-        sites.iter().map(String::as_str).collect::<BTreeSet<_>>(),
-        GOLDEN.iter().copied().collect()
-    );
+    assert!(sites.is_empty(), "secret flows reach sinks: {sites:?}");
 }
