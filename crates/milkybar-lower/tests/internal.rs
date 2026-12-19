@@ -233,7 +233,9 @@ fn keccak_library_keccak_256_lowers_and_matches_interpreter() {
             assert_eq!(lowered.manifest.nargs as usize, len.div_ceil(32) + 1);
             let absorb = lowered.function("absorb").expect("absorb lowered");
             assert_eq!((absorb.nargs, absorb.nrets), (10, 25));
-            let keccak_f = lowered.function("keccak_f").expect("keccak_f lowered");
+            let keccak_f = lowered
+                .function("prim_keccak_f1600")
+                .expect("keccak_f lowered");
             assert_eq!((keccak_f.nargs, keccak_f.nrets), (25, 25));
             let squeeze = lowered.function("squeeze32").expect("squeeze32 lowered");
             assert_eq!((squeeze.nargs, squeeze.nrets), (25, 32));

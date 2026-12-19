@@ -38,7 +38,9 @@ fn sha256_rotr(x: u32, n: u64) -> u32 {
     return (x >> n) | (x << (32u64 - n));
 }
 
-fn sha256_compress_words(h: [u32; 8], w: [u32; 16]) -> [u32; 8] {
+// The FIPS 180-4 compression of the block `w` into `h`. A prim: `--isa 2` lowers each call to
+// one `XOP SHA256_BLOCK` (crates/milkybar-vm/README.md, section 3), `--isa 1` runs this body.
+fn prim_sha256_block(h: [u32; 8], w: [u32; 16]) -> [u32; 8] {
     let mut ww: [u32; 64] = [0u32; 64];
     for i in 0..16u64 {
         ww[i] = w[i];
@@ -94,7 +96,7 @@ fn sha256_feed_block(s: Sha256State) -> Sha256State {
             | ((st.buf[o + 2u64] as u32) << 8u64)
             | (st.buf[o + 3u64] as u32);
     }
-    st.h = sha256_compress_words(st.h, w);
+    st.h = prim_sha256_block(st.h, w);
     st.n = 0u64;
     return st;
 }
@@ -177,9 +179,9 @@ fn sha256_final(s: Sha256State) -> [u8; 32] {
     for i in 0..8u64 {
         tail[base + i] = ((bitlen >> (8u64 * (7u64 - i))) & 0xFFu64) as u8;
     }
-    let mut h = sha256_compress_words(s.h, sha256_load_tail(tail, 0u64));
+    let mut h = prim_sha256_block(s.h, sha256_load_tail(tail, 0u64));
     if two {
-        h = sha256_compress_words(h, sha256_load_tail(tail, 64u64));
+        h = prim_sha256_block(h, sha256_load_tail(tail, 64u64));
     }
     return sha256_out(h);
 }
@@ -206,7 +208,7 @@ fn sha256_hmac_start(key: [u8; 32], pad: u8) -> Sha256State {
     for j in 8..16u64 {
         w[j] = pw;
     }
-    let h = sha256_compress_words(SHA256_IV, w);
+    let h = prim_sha256_block(SHA256_IV, w);
     return Sha256State { h: h, buf: [0u8; 64], n: 0u64, total: 64u64 };
 }
 

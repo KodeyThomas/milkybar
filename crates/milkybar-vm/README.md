@@ -688,8 +688,15 @@ Each is one small PR from `main`.
    answers (hashed through the ops), every message length to 300 bytes and
    longer ones against the `sha2` and `sha3` crates, and random states and
    blocks against their raw compressions; a property test shows gas and
-   events are the same for every input. M7b switches the `lib/lang`
-   compressions.
+   events are the same for every input. M7b names the `lib/lang`
+   compressions as prims (`prim_sha256_block`, `prim_sha512_block`,
+   `prim_keccak_f1600`), so each is one `XOP` at isa 2 and unchanged at
+   isa 1. Measured at isa 2 against M6b: the SHA-256, SHA-512 and Keccak
+   suites 6.50M, 6.34M and 7.16M to 1.32M, 1.78M and 0.65M; ECDSA 14.86M to
+   4.28M, BIP-340 6.98M to 2.01M, the Ed25519 signature suite 3.97M to
+   2.26M, and each Diffie-Hellman role 2.02M to 1.59M (its key derivation
+   hashes with SHA-256). The Schnorr roles hash nothing and are unchanged.
+   Wire bytes are identical on both ISAs, so the v1 protocol hash holds.
 9. **M8, calibration:** final gas values from an idle reference machine,
    schedule frozen, then the owner decides when `--isa 2` becomes the default.
 10. **Later, by decision:** 384 and 512 bits, fast paths.

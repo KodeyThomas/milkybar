@@ -42,7 +42,9 @@ fn sha512_rotr(x: u64, n: u64) -> u64 {
     return (x >> n) | (x << (64u64 - n));
 }
 
-fn sha512_compress_words(h: [u64; 8], w: [u64; 16]) -> [u64; 8] {
+// The FIPS 180-4 compression of the block `w` into `h`. A prim: `--isa 2` lowers each call to
+// one `XOP SHA512_BLOCK` (crates/milkybar-vm/README.md, section 3), `--isa 1` runs this body.
+fn prim_sha512_block(h: [u64; 8], w: [u64; 16]) -> [u64; 8] {
     let mut ww: [u64; 80] = [0u64; 80];
     for i in 0..16u64 {
         ww[i] = w[i];
@@ -102,7 +104,7 @@ fn sha512_feed_block(s: Sha512State) -> Sha512State {
             | ((st.buf[o + 6u64] as u64) << 8u64)
             | (st.buf[o + 7u64] as u64);
     }
-    st.h = sha512_compress_words(st.h, w);
+    st.h = prim_sha512_block(st.h, w);
     st.n = 0u64;
     return st;
 }
@@ -158,7 +160,7 @@ fn sha512_compress_tail(h: [u64; 8], tail: [u8; 256], off: u64) -> [u64; 8] {
             | ((tail[o + 6u64] as u64) << 8u64)
             | (tail[o + 7u64] as u64);
     }
-    return sha512_compress_words(h, w);
+    return prim_sha512_block(h, w);
 }
 
 fn sha512_out(h: [u64; 8]) -> [u8; 64] {

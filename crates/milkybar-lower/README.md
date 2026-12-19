@@ -304,14 +304,18 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   `XOP op mode` on their addresses, and writes the output just
   after the result struct's `ok` word, which takes the status; `EC_EQ` and
   `EC_ON_CURVE` have no output and return the status as their `bool`. The
-  body is not emitted. A function of that name whose operand slots or result
+  hash prims (`prim_sha256_block` in `sha256.mb`, `prim_sha512_block` in
+  `sha512.mb`, `prim_keccak_f1600` in `keccak.mb`) take the state and the
+  block as `[u32; N]` (SHA-256) or `[u64; N]` arrays, one word per slot; the
+  call copies them likewise, runs `XOP` with no status, and its result is the
+  state's copy, which the op overwrote. The body is not emitted. A function of that name whose operand slots or result
   do not match the precompile's layout is a lowering error on `vm-isa-2`. On
   `vm-isa-1` the call lowers like any other, so `--isa 1` output is the same
   as before these existed.
 
 `scripts/check-lower-libs.sh --isa 2` runs the library check on `vm-isa-2`,
 in CI too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`,
-`vm-isa-2`, `precompile::run`): the field ops on prime, composite and invalid
+`vm-isa-2`, `precompile::run` or `run_hash`): the field ops on prime, composite and invalid
 moduli, the curve ops on secp256k1, edwards25519 and small curves (singular,
 composite, a square `d`) with points at random projective scales, the
 identity, off-curve and non-canonical points. The scalar multiplications take
@@ -319,7 +323,8 @@ a test of their own, on threads, because each reference call is 256 masked
 steps: edge scalars (0, the group order, all ones) on both curves and every
 point of order 2 on small even-order and composite curves, where the
 Weierstrass fallback matters. The two-term `EC_MSM*` prims run the same
-cases, each paired with the next point and scalar.
+cases, each paired with the next point and scalar. The hash prims run on
+zero, all-ones and random states and blocks.
 `tests/constant_time.rs` checks the scalar multiplications on both ISAs.
 
 ## Costs

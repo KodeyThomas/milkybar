@@ -54,7 +54,7 @@ const OTHER: usize = 7;
 
 /// The class of a lib/lang function; unlisted functions are "everything else".
 fn class(name: &str) -> usize {
-    let hash = ["sha256_", "sha512_", "keccak", "sha3_", "shake"];
+    let hash = ["sha256_", "sha512_", "keccak", "sha3_", "shake", "prim_sha", "prim_keccak"];
     if hash.iter().any(|p| name.starts_with(p))
         || ["rot", "absorb", "squeeze32", "load_state", "store_state"].contains(&name)
     {
@@ -113,8 +113,8 @@ fn replacement(name: &str) -> [Option<u64>; 4] {
         "emul" => from(s2, 36_050),
         "pmul" => from(s2, 40_050),
         "emul_vartime" => from(s2, 27_050),
-        "sha256_compress_words" => from(s3, 144),
-        "sha512_compress_words" | "keccak_f" => from(s3, 174),
+        "prim_sha256_block" => from(s3, 144),
+        "prim_sha512_block" | "prim_keccak_f1600" => from(s3, 174),
         _ => [None; 4],
     }
 }
