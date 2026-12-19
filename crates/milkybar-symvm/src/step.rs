@@ -13,11 +13,12 @@ use milkybar_vm::profile::FRAME_OVERHEAD_BYTES;
 use milkybar_vm::{Event, FuncMeta, Observer, Outcome, Profile, TrapKind, U256};
 
 pub(crate) struct Frame {
-    func: usize,
-    pc: u32,
-    stack: Vec<U256>,
-    mem: Vec<u8>,
-    returndata: Vec<u8>,
+    pub(crate) func: usize,
+    /// The next instruction: in a caller frame, the return address.
+    pub(crate) pc: u32,
+    pub(crate) stack: Vec<U256>,
+    pub(crate) mem: Vec<u8>,
+    pub(crate) returndata: Vec<u8>,
 }
 
 impl Frame {
@@ -43,7 +44,20 @@ impl Frame {
 /// Why the loop stopped: a final outcome. Every rule returns `Err(outcome)` to stop.
 type Step = Result<(), Outcome>;
 
-pub(crate) struct Machine<'a, O> {
+/// Sees every instruction around its rule: `before` once its gas is charged and `pc` has moved
+/// past it, `after` unless it stopped the run. The tags of M8 (`lift.rs`) are one; `()` is the
+/// concrete loop, monomorphised away.
+pub(crate) trait Hook {
+    fn before(&mut self, op: Op, pc: u32, frames: &[Frame]);
+    fn after(&mut self, op: Op, pc: u32, frames: &[Frame]);
+}
+
+impl Hook for () {
+    fn before(&mut self, _: Op, _: u32, _: &[Frame]) {}
+    fn after(&mut self, _: Op, _: u32, _: &[Frame]) {}
+}
+
+pub(crate) struct Machine<'a, O, H = ()> {
     pub(crate) code: &'a [u8],
     pub(crate) funcs: &'a [FuncMeta],
     /// Exclusive end of each function's region.
@@ -53,9 +67,10 @@ pub(crate) struct Machine<'a, O> {
     pub(crate) frames: Vec<Frame>,
     pub(crate) remaining: u64,
     pub(crate) obs: O,
+    pub(crate) hook: H,
 }
 
-impl<O: Observer> Machine<'_, O> {
+impl<O: Observer, H: Hook> Machine<'_, O, H> {
     pub(crate) fn live_mem(&self) -> u64 {
         self.frames.iter().map(Frame::bytes).sum()
     }
@@ -334,7 +349,10 @@ impl<O: Observer> Machine<'_, O> {
         self.charge(info.gas)?;
         // Fall through by default; jumps and frame changes overwrite it.
         self.frame().pc = pc + info.len as u32;
-        self.apply(op, pc)
+        self.hook.before(op, pc, &self.frames);
+        self.apply(op, pc)?;
+        self.hook.after(op, pc, &self.frames);
+        Ok(())
     }
 
     fn apply(&mut self, op: Op, pc: u32) -> Step {
