@@ -58,8 +58,12 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@nextest
       - run: cargo build --workspace --all-targets --release --locked
-      - run: cargo test --workspace --release --locked
+      # nextest runs tests from every binary in parallel; `cargo test` ran the binaries one at a
+      # time, and a handful of minute-long sweeps in separate binaries added up to ~20 minutes.
+      - run: cargo nextest run --workspace --release --locked --no-fail-fast
+      - run: cargo test --workspace --release --locked --doc
       - name: Checker dependency guard
         run: |
           if cargo tree -p milkybar-cert --locked | grep -E 'milkybar-(core|lang|vm|lower|record)'; then
