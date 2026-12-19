@@ -292,9 +292,10 @@ menu to carry a value observed on one wire onto another, which is WS8 priority
 1. They are tracked there, not here.
 
 **The case for this section does not rest on that count.** Across `examples/`,
-12 goals lose the derivation search entirely because one `hash` or `hash_scalar`
-in a verify block takes the *whole protocol* out of fragment (6 for `hash`, 6
-for `hash_scalar`, plus 2 more for `inv`). Most of them are decided by other
+14 goals lose the derivation search entirely, because one unsupported call
+anywhere in the protocol takes the *whole protocol* out of fragment: 12 for a
+hash in a verify block (6 `hash`, 6 `hash_scalar`), 1 for an `inv` in a verify
+block, and 1 for an `inv` in a step. Most of them are decided by other
 means today — `bind.rs`'s tag rule, or an attack the menu finds — so the lost
 search shows up as missing attack-finding power rather than as UNKNOWN. Since
 hashing in a check is what most real protocols do, and since WS20's primitives
