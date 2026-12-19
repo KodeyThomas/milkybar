@@ -315,6 +315,7 @@ pub fn alias_notes(proto: &Protocol) -> Vec<Diagnostic> {
 pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     let mut ctx = Ctx::new(proto);
     ctx.validate_global();
+    ctx.check_role_entries();
     ctx.process_roles_and_steps();
     ctx.process_verifies();
     ctx.process_goals();
@@ -345,6 +346,13 @@ impl<'a> Ctx<'a> {
 
     fn error(&mut self, message: impl Into<String>, span: crate::span::Span) {
         self.diags.push(Diagnostic::error(message, span));
+    }
+
+    /// An error in a well-formed protocol: see [`Diagnostic::discipline`].
+    fn discipline(&mut self, message: impl Into<String>, span: crate::span::Span) {
+        let mut d = Diagnostic::error(message, span);
+        d.discipline = true;
+        self.diags.push(d);
     }
 
     fn warning(&mut self, message: impl Into<String>, span: crate::span::Span) {
@@ -536,6 +544,69 @@ impl<'a> Ctx<'a> {
                     step.name.span,
                 );
                 continue;
+            }
+        }
+    }
+
+    /// What the generator needs of each role's entry functions, checked here so that every
+    /// protocol without an ill-formed error compiles: an acting role holds state, and no two
+    /// roles generate the same name (`A_step_x` in step `y` and `A` in step `x_step_y` both make
+    /// `A_step_x_step_y_0`). The names are a superset of the generator's: each role-level item
+    /// may open a setup entry, and each step item one entry per role.
+    fn check_role_entries(&mut self) {
+        use ast::{LocalStmt, StepItem};
+        let p = self.proto;
+        let mut owner: HashMap<String, usize> = HashMap::new();
+        for (r, role) in p.roles.iter().enumerate() {
+            let n = &role.name.name;
+            let in_step = |s: &ast::StepDecl| {
+                s.items.iter().any(|i| match i {
+                    StepItem::RoleBlock(b) => b.role.name == *n,
+                    StepItem::Send(s) => s.from.name == *n || s.to.name == *n,
+                })
+            };
+            let items = || p.steps.iter().flat_map(|s| &s.items);
+            let binds = items().any(|i| match i {
+                StepItem::RoleBlock(b) => {
+                    b.role.name == *n && b.stmts.iter().any(|s| matches!(s, LocalStmt::Binding(_)))
+                }
+                StepItem::Send(s) => s.to.name == *n,
+            });
+            let verifies = p
+                .verifies
+                .iter()
+                .any(|v| v.role.as_ref().is_some_and(|v| v.name == *n));
+            if role.items.is_empty() && !binds && (verifies || p.steps.iter().any(in_step)) {
+                self.error(
+                    format!("role `{n}` acts but holds no state"),
+                    role.name.span,
+                );
+            }
+            let mut names = vec![
+                format!("{n}_State"),
+                format!("{n}_setup"),
+                format!("{n}_verify"),
+            ];
+            names.extend((1..role.items.len()).map(|i| format!("{n}_setup_{i}")));
+            for s in p.steps.iter().filter(|s| in_step(s)) {
+                names.extend((0..s.items.len()).map(|i| format!("{n}_step_{}_{i}", s.name.name)));
+            }
+            let clash = names.into_iter().find_map(|name| match owner.get(&name) {
+                Some(&o) if p.roles[o].name.name != *n => Some((name, o)),
+                Some(_) => None,
+                None => {
+                    owner.insert(name, r);
+                    None
+                }
+            });
+            if let Some((name, o)) = clash {
+                self.error(
+                    format!(
+                        "role `{n}` may generate the name `{name}`, as role `{}` does; rename the role or the step",
+                        p.roles[o].name.name
+                    ),
+                    role.name.span,
+                );
             }
         }
     }
@@ -1060,7 +1131,7 @@ impl<'a> Ctx<'a> {
 
         // ---- reject any other random(...) occurrence in the RHS ----
         if self.contains_random(&stmt.value) {
-            self.error(
+            self.discipline(
                 "bare `random(...)` is only allowed as the direct RHS of a binding",
                 stmt.value.span,
             );
@@ -1090,7 +1161,7 @@ impl<'a> Ctx<'a> {
             BindingKind::Public => {
                 // strict public check (Pass 3 — errors must not modify the stored flow)
                 if !flow.is_public() {
-                    self.error(
+                    self.discipline(
                         "`public` RHS must be strictly public (literals, `x * G`, hashes of public data); nonce/secret-containing values require `let` + a send-site check, or `reveal`",
                         stmt.value.span,
                     );
@@ -1118,7 +1189,7 @@ impl<'a> Ctx<'a> {
         let ty = match self.validate_direct_random(&stmt.value) {
             Some(t) => t,
             None => {
-                self.error(
+                self.discipline(
                     "nonce must be initialized directly from `random(Scalar)` or `random(Bytes)`",
                     stmt.span,
                 );
@@ -1761,7 +1832,7 @@ impl<'a> Ctx<'a> {
             "inv" => self.flow_inv(args, expr, role_idx),
             "hash" | "hash_scalar" => self.flow_hash(callee, args, expr, role_idx),
             "random" => {
-                self.error(
+                self.discipline(
                     "bare `random(...)` is only allowed as the direct RHS of a binding",
                     expr.span,
                 );
@@ -1790,7 +1861,7 @@ impl<'a> Ctx<'a> {
         // static inv(0) check — unroll arbitrary unary Neg layers (and look through
         // expansion bindings so `my_inv(0)` matches hand-expanded `inv(0)`)
         if self.is_zero_literal_through_expansion(&args[0], role_idx) {
-            self.error(
+            self.discipline(
                 "inv(0) is not allowed (division by zero in the group)",
                 args[0].span,
             );
@@ -2125,7 +2196,7 @@ impl<'a> Ctx<'a> {
                 })
                 .unwrap_or(false);
             if requires_reveal && prior_reveal.is_some() && prior_reveal != Some(is_reveal) {
-                self.error(
+                self.discipline(
                     format!(
                         "re-send of `{name}` to `{}` must use the same reveal mode (previously {})",
                         self.roles[receiver_idx].name,
@@ -2195,7 +2266,7 @@ impl<'a> Ctx<'a> {
                 NonceState::Unused => {
                     if let Some((role, sessions)) = self.nonce_shared_by_sessions(nonce_id) {
                         let nonce_name = self.nonce_binding_name(nonce_id);
-                        self.error(
+                        self.discipline(
                             format!(
                                 "nonce `{nonce_name}` is declared at role level, so all {sessions} sessions of `{role}` reuse it to mask `{name}` (key-recovery risk); declare it inside the step that uses it"
                             ),
@@ -2208,7 +2279,7 @@ impl<'a> Ctx<'a> {
                 NonceState::LinearlyConsumed { binding_id: prev } => {
                     if prev != binding_id {
                         let nonce_name = self.nonce_binding_name(nonce_id);
-                        self.error(
+                        self.discipline(
                             format!(
                                 "nonce `{nonce_name}` is already linearly consumed by a different binding (key-recovery risk)"
                             ),
@@ -2219,7 +2290,7 @@ impl<'a> Ctx<'a> {
                 }
                 NonceState::HashBlinded { .. } => {
                     let nonce_name = self.nonce_binding_name(nonce_id);
-                    self.error(
+                    self.discipline(
                         format!(
                             "nonce `{nonce_name}` is already hash-blinded — can't also linearly consume it (key-recovery risk)"
                         ),
@@ -2229,7 +2300,7 @@ impl<'a> Ctx<'a> {
                 }
                 NonceState::Revealed => {
                     let nonce_name = self.nonce_binding_name(nonce_id);
-                    self.error(
+                    self.discipline(
                         format!("nonce `{nonce_name}` has already been revealed — can't linearly consume it"),
                         v.span,
                     );
@@ -2254,7 +2325,7 @@ impl<'a> Ctx<'a> {
                         if prev_binding != binding_id {
                             let nonce_name = self.nonce_binding_name(*nonce_id);
                             let prev_name = self.bindings[prev_binding].name.clone();
-                            self.error(
+                            self.discipline(
                                 format!(
                                     "nonce `{nonce_name}` is already hash-blinded in a different commitment (`{prev_name}`)"
                                 ),
@@ -2266,7 +2337,7 @@ impl<'a> Ctx<'a> {
                     }
                     NonceState::LinearlyConsumed { .. } => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.discipline(
                             format!(
                                 "nonce `{nonce_name}` is already linearly consumed — can't also hash-blind it (key-recovery risk)"
                             ),
@@ -2277,7 +2348,7 @@ impl<'a> Ctx<'a> {
                     }
                     NonceState::Revealed => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.discipline(
                             format!("nonce `{nonce_name}` has already been revealed — can't hash-blind it"),
                             v.span,
                         );
@@ -2300,7 +2371,7 @@ impl<'a> Ctx<'a> {
         // Branch 4: Nonce
         else if flow.base == BaseLabel::Nonce {
             if !is_reveal {
-                self.error(
+                self.discipline(
                     format!("nonce `{name}` can never be sent without `reveal`"),
                     v.span,
                 );
@@ -2333,7 +2404,7 @@ impl<'a> Ctx<'a> {
                         match self.nonces[other_id] {
                             NonceState::Unused => {
                                 let other_name = self.nonce_binding_name(other_id);
-                                self.error(
+                                self.discipline(
                                     format!(
                                         "nonce `{name}` is blinded alongside unused nonce `{other_name}` — revealing it would de-blind a commitment containing unrevealed nonce material"
                                     ),
@@ -2343,7 +2414,7 @@ impl<'a> Ctx<'a> {
                             }
                             NonceState::LinearlyConsumed { .. } => {
                                 let other_name = self.nonce_binding_name(other_id);
-                                self.error(
+                                self.discipline(
                                     format!(
                                         "nonce `{name}` is blinded alongside linearly consumed nonce `{other_name}` — revealing it would de-blind a commitment containing linearly consumed nonce material"
                                     ),
@@ -2366,7 +2437,7 @@ impl<'a> Ctx<'a> {
                     self.mark_revealed(binding_id);
                 }
                 NonceState::LinearlyConsumed { .. } => {
-                    self.error(
+                    self.discipline(
                         format!(
                             "nonce `{name}` is already linearly consumed and can never be revealed (key-recovery!)"
                         ),
@@ -2389,7 +2460,7 @@ impl<'a> Ctx<'a> {
                 );
             }
             if !is_reveal {
-                self.error(
+                self.discipline(
                     format!("secret `{name}` cannot be sent without `reveal`"),
                     v.span,
                 );
@@ -2405,7 +2476,7 @@ impl<'a> Ctx<'a> {
                 match self.nonces[*nonce_id].clone() {
                     NonceState::Unused => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.discipline(
                             format!(
                                 "secret `{name}` contains nonce `{nonce_name}` which has not been used — revealing it is unsafe"
                             ),
@@ -2415,7 +2486,7 @@ impl<'a> Ctx<'a> {
                     }
                     NonceState::LinearlyConsumed { .. } => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.discipline(
                             format!(
                                 "secret `{name}` contains nonce `{nonce_name}` (LinearlyConsumed) — revealing it compounds key-recovery"
                             ),
@@ -2440,7 +2511,7 @@ impl<'a> Ctx<'a> {
                             match self.nonces[other_id] {
                                 NonceState::Unused => {
                                     let other_name = self.nonce_binding_name(other_id);
-                                    self.error(
+                                    self.discipline(
                                         format!(
                                             "secret `{name}` reveals nonce `{nonce_name}` whose commitment contains unused nonce `{other_name}` — revealing it would de-blind the commitment"
                                         ),
@@ -2450,7 +2521,7 @@ impl<'a> Ctx<'a> {
                                 }
                                 NonceState::LinearlyConsumed { .. } => {
                                     let other_name = self.nonce_binding_name(other_id);
-                                    self.error(
+                                    self.discipline(
                                         format!(
                                             "secret `{name}` reveals nonce `{nonce_name}` whose commitment contains linearly consumed nonce `{other_name}` — revealing it would de-blind the commitment"
                                         ),
@@ -2484,7 +2555,7 @@ impl<'a> Ctx<'a> {
         } else {
             // Unclassified — enforce the same nonce-dep check as Branch 5 before revealing
             if !is_reveal {
-                self.error(format!("cannot send `{name}` without `reveal`"), v.span);
+                self.discipline(format!("cannot send `{name}` without `reveal`"), v.span);
                 return;
             }
             let all = flow.all_nonce_deps();
@@ -2492,7 +2563,7 @@ impl<'a> Ctx<'a> {
                 match self.nonces[*nonce_id] {
                     NonceState::Unused | NonceState::LinearlyConsumed { .. } => {
                         let nonce_name = self.nonce_binding_name(*nonce_id);
-                        self.error(
+                        self.discipline(
                             format!(
                                 "secret `{name}` contains nonce `{nonce_name}` — revealing it is unsafe"
                             ),
@@ -2753,7 +2824,7 @@ impl<'a> Ctx<'a> {
         }
         let is_zero_literal = matches!(rest, ExprKind::Int(0));
         if is_zero_literal {
-            self.error(
+            self.discipline(
                 "inv(0) is not allowed (division by zero in the group)",
                 args[0].span,
             );
@@ -3152,6 +3223,76 @@ mod tests {
             "expected an error containing `{needle}` in {file}, got: {:?}",
             errors.iter().map(|d| &d.message).collect::<Vec<_>>()
         );
+    }
+
+    /// Label and nonce errors are discipline errors; scoping and type errors are ill-formed.
+    #[test]
+    fn errors_split_into_ill_formed_and_discipline() {
+        let split = |file| {
+            let errors = diags_for(file)
+                .into_iter()
+                .filter(|d| d.severity == Severity::Error);
+            errors.map(|d| d.discipline).collect::<Vec<_>>()
+        };
+        for file in [
+            "bad_secret_leak.mb",
+            "bad_nonce_reuse.mb",
+            "bad_fn_nonce_reuse.mb",
+        ] {
+            let s = split(file);
+            assert!(!s.is_empty() && s.iter().all(|&d| d), "{file}: {s:?}");
+        }
+        for file in ["bad_unknown_var.mb", "bad_fn_type_mismatch.mb"] {
+            let s = split(file);
+            assert!(!s.is_empty() && s.iter().all(|&d| !d), "{file}: {s:?}");
+        }
+    }
+
+    fn ill_formed(body: &str) -> Vec<String> {
+        let src = format!("protocol T {{ group G = Ristretto255; {body} }}");
+        let diags = analyze(&parse_str(&src).unwrap());
+        diags
+            .into_iter()
+            .filter(|d| d.is_ill_formed())
+            .map(|d| d.message)
+            .collect()
+    }
+
+    #[test]
+    fn an_acting_role_holds_state() {
+        let stateless = [
+            "role A { } step s { A { assert G == G; } }",
+            "role A { } verify A { assert G == G; }",
+        ];
+        for body in stateless {
+            assert_eq!(
+                ill_formed(body),
+                ["role `A` acts but holds no state"],
+                "{body}"
+            );
+        }
+        for body in [
+            "role A { } step s { A { let x = 1; assert x == x; } }",
+            "role A { secret x = random(Scalar); } role B { } step s { A -> B: x; B { assert x == x; } }",
+            "role A { }",
+        ] {
+            assert_eq!(ill_formed(body), Vec::<String>::new(), "{body}");
+        }
+    }
+
+    #[test]
+    fn generated_names_are_unique() {
+        let body = "role A { secret a = random(Scalar); } role A_step_x { secret b = random(Scalar); } \
+                    step y { A_step_x { let c = b + b; } } step x_step_y { A { let d = a + a; } }";
+        assert_eq!(
+            ill_formed(body),
+            [
+                "role `A_step_x` may generate the name `A_step_x_step_y_0`, as role `A` does; rename the role or the step"
+            ]
+        );
+        let apart = "role A { secret a = random(Scalar); } role A_step_x { secret b = random(Scalar); } \
+                     step y { A_step_x { let c = b + b; } } step z { A { let d = a + a; } }";
+        assert_eq!(ill_formed(apart), Vec::<String>::new());
     }
 
     #[test]

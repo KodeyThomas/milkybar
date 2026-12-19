@@ -172,8 +172,9 @@ fn json_reports_the_replay() {
     assert_eq!(status(&["--no-confirm-vm"]), "disabled");
 }
 
-/// A protocol the generator rejects (a role that acts but holds no state) keeps its `ATTACK`,
-/// with a note that the replay was skipped and why; the exit code is unchanged.
+/// An ill-formed protocol (a role that acts but holds no state) is never compiled, though its
+/// discipline error (nonce reuse) alone would be: it keeps its `ATTACK`, with a note that the
+/// replay was skipped and why; the exit code is unchanged.
 #[test]
 fn an_uncompilable_protocol_keeps_its_verdict_unconfirmed() {
     let source = std::fs::read_to_string(example("goals/bad_nonce_reuse.mb"))
@@ -199,11 +200,11 @@ fn an_uncompilable_protocol_keeps_its_verdict_unconfirmed() {
     );
     assert!(
         out.contains(
-            "\n      vm: replay skipped, the protocol does not compile (generation: role `Idle` acts but holds no state); the AST verdict stands unconfirmed\n"
+            "\n      vm: replay skipped, the protocol does not compile (1 ill-formed error(s), first: role `Idle` acts but holds no state); the AST verdict stands unconfirmed\n"
         ),
         "{out}"
     );
-    assert!(json.contains("\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"generation: role `Idle` acts but holds no state\",\"status\":\"skipped\"}"), "{json}");
+    assert!(json.contains("\"vm_replay\":{\"isa\":\"vm-isa-2\",\"reason\":\"1 ill-formed error(s), first: role `Idle` acts but holds no state\",\"status\":\"skipped\"}"), "{json}");
 }
 
 /// A replay that disagrees (forced by the test hook) keeps the `ATTACK`, says so on its line and
