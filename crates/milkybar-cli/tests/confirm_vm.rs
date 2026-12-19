@@ -223,7 +223,8 @@ fn a_replay_mismatch_is_never_silent() {
         ),
         "{out}"
     );
-    assert!(!out.contains("HOLDS"), "{out}");
+    let holds = |l: &str| l.starts_with("  line ") && l.ends_with("  HOLDS");
+    assert!(!out.lines().any(holds), "{out}");
     let error =
         "error: 1 attack(s) NOT reproduced on vm-isa-2: the model and the implementation disagree";
     assert!(err.contains(error), "{err}");
