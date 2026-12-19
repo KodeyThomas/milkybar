@@ -49,13 +49,13 @@ const L_Z: u256 = 2u256;
 
 // All-ones if `a - b` borrows (a < b), else zero (Hacker's Delight 2-13).
 fn borrow_mask(a: u256, b: u256) -> u256 {
-    return 0u256 - (((~a & b) | (~(a ^ b) & (a - b))) >> 255u64);
+    return 0u256 -% (((~a & b) | (~(a ^ b) & (a -% b))) >> 255u64);
 }
 
 // All-ones if a == b, else zero: a ^ b has its top bit or its negation's set unless zero.
 fn ct_eq_mask(a: u256, b: u256) -> u256 {
     let x = a ^ b;
-    return ((x | (0u256 - x)) >> 255u64) - 1u256;
+    return ((x | (0u256 -% x)) >> 255u64) -% 1u256;
 }
 
 // `a` where `mask` is all-ones, `b` where it is zero.
@@ -83,8 +83,8 @@ fn addmod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
         return prim_fadd(m, a, b).v;
     }
-    let gap = m - b;
-    return a - gap + (m & borrow_mask(a, gap));
+    let gap = m -% b;
+    return a -% gap +% (m & borrow_mask(a, gap));
 }
 
 // (a - b) mod m. If a < b the u256 subtraction wraps to 2^256 + a - b, and
@@ -93,7 +93,7 @@ fn submod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
         return prim_fsub(m, a, b).v;
     }
-    return a - b + (m & borrow_mask(a, b));
+    return a -% b +% (m & borrow_mask(a, b));
 }
 
 // (a * b) mod m by 256-step double-and-add over the bits of `b`. This is the
@@ -151,7 +151,7 @@ fn mont_mul(a: u256, b: u256, m: u256, n0: u64) -> u256 {
     }
     // t4:r < 2m; subtract m unless t4 == 0 and r < m.
     let r = t0 | (t1 << 64u64) | (t2 << 128u64) | (t3 << 192u64);
-    return r - (m & ~(borrow_mask(r, m) & (t4 - 1u256)));
+    return r -% (m & ~(borrow_mask(r, m) & (t4 -% 1u256)));
 }
 
 // (a * b) mod m through two Montgomery multiplications: mont(mont(a, b), R^2)
@@ -378,7 +378,7 @@ fn fsqrt(a: u256) -> FRes {
     let r0 = fe_mul(fe_pow_p58(a), a % P);
     let r = ct_select(ct_eq_mask(fe_mul(r0, r0), a), r0, fe_mul(r0, SQRTM1));
     let ok = ct_eq_mask(fe_mul(r, r), a);
-    return FRes { ok: ok != 0u256, v: ct_select(0u256 - (r & 1u256), P - r, r) & ok };
+    return FRes { ok: ok != 0u256, v: ct_select(0u256 -% (r & 1u256), P - r, r) & ok };
 }
 
 // ---- scalar field F_L -------------------------------------------------------------
@@ -520,7 +520,7 @@ fn emul_base(k: secret u256) -> EPoint {
         let mut xy2d: u256 = 0u256;
         let row = tab[i];
         for j in 0..16u64 {
-            let hit = 0u256 - (((w ^ (j as u256)) - 1u256) >> 255u64);
+            let hit = 0u256 -% (((w ^ (j as u256)) -% 1u256) >> 255u64);
             ypx = ypx | (row[3u64 * j] & hit);
             ymx = ymx | (row[3u64 * j + 1u64] & hit);
             xy2d = xy2d | (row[3u64 * j + 2u64] & hit);
@@ -554,7 +554,7 @@ fn emul(k: secret u256, p: EPoint) -> EPoint {
         let mut s = EPoint { x: 0u256, y: 0u256, z: 0u256, t: 0u256 };
         for j in 0..16u64 {
             // All-ones iff w == j: w ^ j is below 16, so `- 1` borrows only at zero.
-            let hit = 0u256 - (((w ^ (j as u256)) - 1u256) >> 255u64);
+            let hit = 0u256 -% (((w ^ (j as u256)) -% 1u256) >> 255u64);
             let e = multiples[j];
             s = EPoint { x: s.x | (e.x & hit), y: s.y | (e.y & hit), z: s.z | (e.z & hit), t: s.t | (e.t & hit) };
         }
@@ -576,7 +576,7 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
             let z = d & (full - 1u256);
             if z >= (full >> 1u64) {
                 // Digit z - 2^w: add 2^w - z, which may carry into bit 256.
-                let s = d + (full - z);
+                let s = d +% (full - z);
                 if s < d {
                     carry = 1u256;
                 }
@@ -2104,14 +2104,14 @@ test "moduli: P is prime" {
 // `ct_reduce` and `fm_in` take any u256 (WS14 M4 B): compare with `%` at the edges.
 test "reduction: ct_reduce and fm_in agree with % on unreduced operands" {
     for i in 0..6u64 {
-        let a = [0u256, P - 1u256, P, P + 1u256, 0u256 - 1u256, 0u256 - P][i];
+        let a = [0u256, P - 1u256, P, P + 1u256, 0u256 -% 1u256, 0u256 -% P][i];
         assert(ct_reduce(a, P, 1u64) == a % P);
     }
     for i in 0..6u64 {
-        let a = [0u256, L - 1u256, L, 15u256 * L, 0u256 - 1u256, 0u256 - L][i];
+        let a = [0u256, L - 1u256, L, 15u256 * L, 0u256 -% 1u256, 0u256 -% L][i];
         assert(ct_reduce(a, L, 3u64) == a % L);
     }
-    let top = 0u256 - 1u256;
+    let top = 0u256 -% 1u256;
     assert(fm_out(fm_in(top)) == top % P);
     assert(fm_out(fm_in(P + 5u256)) == 5u256);
 }

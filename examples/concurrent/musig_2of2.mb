@@ -1,0 +1,69 @@
+// Concurrent twin of examples/goals/musig_2of2.mb: B runs two interleaved sessions
+// under the programmable-oracle abstraction (attack README §4.5–4.6). The ROS-style
+// concurrent forgery is out of the symbolic model, so its goals must never be HOLDS.
+// A MuSig-like 2-of-2 under the aggregate key X = XA + XB, which A publishes:
+// the nonces aggregate into R and the partial responses into s.
+protocol MuSig2of2 {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    threat { sessions B = 2; interleave; rom programmable; }
+
+    role B {
+        secret xb = random(Scalar);
+        public XB = xb * G;
+    }
+
+    role A {
+        secret xa = random(Scalar);
+        knows B.XB;
+        public X = xa * G + XB;
+    }
+
+    role Verifier {
+        knows A.X;
+    }
+
+    step commit {
+        B {
+            nonce kb = random(Scalar);
+            let RB = kb * G;
+        }
+        B -> A: RB;
+    }
+
+    step challenge {
+        A {
+            nonce ka = random(Scalar);
+            let R = ka * G + RB;
+            let c = hash_scalar("musig", X, R);
+        }
+        A -> B: c;
+    }
+
+    step cosign {
+        B {
+            let sb = kb + c * xb;
+        }
+        B -> A: sb;
+    }
+
+    step sign {
+        A {
+            let s = ka + c * xa + sb;
+        }
+        A -> Verifier: R, s;
+    }
+
+    verify A {
+        assert sb * G == RB + c * XB;
+    }
+
+    verify Verifier {
+        assert s * G == R + hash_scalar("musig", X, R) * X;
+    }
+
+    goal secrecy A.xa;
+    goal soundness Verifier accepts => knows A.xa;
+    goal soundness A accepts => knows B.xb;
+    goal agreement Verifier accepts with A on { R, s };
+}

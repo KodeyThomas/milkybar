@@ -213,6 +213,9 @@ pub struct ThreatDecl {
     pub leaks: Vec<LeakDecl>,
     /// `interleave;`: sessions may run concurrently (attack README §4).
     pub interleave: bool,
+    /// `rom programmable;`: the programmable-oracle analysis abstraction
+    /// (attack README §4.6); it never gives HOLDS.
+    pub rom_programmable: bool,
     pub span: Span,
 }
 

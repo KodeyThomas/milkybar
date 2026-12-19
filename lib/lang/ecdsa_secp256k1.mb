@@ -74,11 +74,11 @@ fn ecdsa_put_int(buf: EcdsaDerBuf, v: u256) -> EcdsaDerBuf {
     let n = sig + (top >> 7u64);
     let pos = b.len as u256;
     for i in 0..72u64 {
-        let rel = (i as u256) - pos;
+        let rel = (i as u256) -% pos;
         let content = ~borrow_mask(rel, 2u256) & borrow_mask(rel, n + 2u256);
         // Byte q of the n-byte big-endian encoding: v >> 8 * (n - 1 - q), in two shifts so
         // neither reaches 256 (the pad byte is v >> 8 * sig = 0).
-        let half = 4u64 * (((n + 1u256 - rel) & content) as u64);
+        let half = 4u64 * (((n + 1u256 -% rel) & content) as u64);
         let byte = ((v >> half) >> half) & 0xFFu256 & content;
         let tag = 0x02u256 & ct_eq_mask(rel, 0u256);
         let length = n & ct_eq_mask(rel, 1u256);

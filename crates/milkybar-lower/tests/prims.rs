@@ -361,7 +361,7 @@ fn only_the_contract_definition_is_a_precompile() {
     ))
     .expect("prims.mb readable");
     let helper =
-        "fn pf_sub(a: u256, b: u256, m: u256) -> u256 {\n    return a - b + (m & pf_lt(a, b));";
+        "fn pf_sub(a: u256, b: u256, m: u256) -> u256 {\n    return a -% b +% (m & pf_lt(a, b));";
     assert!(lib.contains(helper));
     let changed = lib.replace(helper, &format!("{helper}\n    return 1u256;"));
     let entry = "fn entry(a: u256) -> u256 {

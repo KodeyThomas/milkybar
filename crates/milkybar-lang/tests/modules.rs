@@ -285,3 +285,29 @@ fn l0452_one_file_through_two_paths() {
     assert!(w.starts_with("warning[L0452]"), "{w}");
     assert!(w.contains("`copy/a.mb` has the same text as `a.mb`"), "{w}");
 }
+
+#[test]
+fn field_types_are_per_module() {
+    // Both modules declare `F`; each `F::from_u256` names its own module's field.
+    let loaded = load(&[
+        (
+            "main.mb",
+            "import \"m.mb\" as m;\nfield F = 7;\n\
+             fn main() -> u64 { let b: F = F::from_u256(3).v * F::from_u256(3).v; \
+             assert(b == F::from_u256(2).v); return m::three(); }",
+        ),
+        (
+            "m.mb",
+            "field F = 13;\npub fn three() -> u64 { let y: F = F::from_u256(5).v * F::from_u256(5).v; \
+             assert(y == F::from_u256(12).v); return 3; }",
+        ),
+    ]);
+    if let Err(ds) = &loaded.program {
+        panic!(
+            "{}",
+            ds.iter()
+                .map(|d| loaded.sources.render(d))
+                .collect::<String>()
+        );
+    }
+}
