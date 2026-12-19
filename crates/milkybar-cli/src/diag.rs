@@ -108,11 +108,7 @@ fn floor_char_boundary(s: &str, i: usize) -> usize {
 }
 
 /// `milkybar explain CODE`: print the registry entry, exit 1 if there is none.
-pub fn explain_main(args: &[String]) {
-    let [_, _, code] = args else {
-        eprintln!("error: usage: milkybar explain <CODE>");
-        process::exit(1);
-    };
+pub fn explain_main(code: &str) {
     if let Some(c) = codes::lookup(code) {
         println!("{}: {}\n\n{}", c.code, c.title, c.explanation);
     } else if let Some((first, last, owner)) = codes::reservation(code) {

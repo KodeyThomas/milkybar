@@ -118,7 +118,7 @@ fn a_trapping_sample_is_unknown_not_clean() {
 }
 
 #[test]
-fn usage_errors_exit_2() {
+fn usage_errors_exit_1() {
     let cases: [&[&str]; 4] = [
         &[
             "examples/lang/modmul256.mb",
@@ -161,7 +161,12 @@ fn usage_errors_exit_2() {
     ];
     for args in cases {
         let (code, out) = ct(args);
-        assert_eq!(code, 2, "{args:?}: {out}");
+        // A leak also exits 1; a usage error says `error:` and prints no verdict.
+        assert_eq!(code, 1, "{args:?}: {out}");
+        assert!(
+            out.contains("error: ") && !out.contains("LEAK"),
+            "{args:?}: {out}"
+        );
     }
     let (code, out) = Command::new(env!("CARGO_BIN_EXE_milkybar"))
         .args([
@@ -183,6 +188,6 @@ fn usage_errors_exit_2() {
             )
         })
         .expect("run milkybar");
-    assert_eq!(code, Some(2), "{out}");
+    assert_eq!(code, Some(1), "{out}");
     assert!(out.contains("only apply to `lower ct`"), "{out}");
 }

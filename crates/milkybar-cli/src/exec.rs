@@ -92,7 +92,7 @@ pub(crate) fn sidecar_json(
         ("entry", (m.function_index as u64).into()),
         ("source_function", (m.source_function as u64).into()),
         ("params", params.collect()),
-        ("ret", m.result.ty.to_string().into()),
+        ("ret", m.result.wire_type().to_string().into()),
         ("result_words", result_words.into()),
         ("rejection_tags", tags.collect()),
         ("functions", functions.collect()),
@@ -273,7 +273,7 @@ pub(crate) fn lower_exec(parsed: &Parsed, profile: &Profile) {
     let entry = manifest.function_index;
     let artifact = milkybar_vm::verify(&bytes, profile, Some(entry)).unwrap_or_else(|reason| {
         eprintln!("error: the declared profile cannot verify the artifact: {reason}");
-        process::exit(2);
+        process::exit(1);
     });
     if artifact.artifact_hash() != manifest.artifact_hash {
         fail(format!(

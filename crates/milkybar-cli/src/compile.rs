@@ -22,6 +22,10 @@ fn fail(message: &str, code: i32) -> ! {
     process::exit(code);
 }
 
+fn usage(message: &str) -> ! {
+    crate::flags::usage("compile", message)
+}
+
 fn write(path: &Path, bytes: impl AsRef<[u8]>) {
     let dir = path.parent().expect("output paths have a directory");
     if let Err(e) = fs::create_dir_all(dir).and_then(|()| fs::write(path, bytes)) {
@@ -33,55 +37,34 @@ fn profile(name: Option<&str>, gas: Option<u64>, isa: Option<u16>) -> Profile {
     let profile = match (name, gas) {
         (Some("default"), None) => Profile::default_profile(),
         (Some("researcher"), Some(gas)) => Profile::researcher(gas),
-        (Some("researcher"), None) => fail("`--profile researcher` needs --gas N", 2),
-        (Some("default"), Some(_)) => fail("`--profile default` takes no --gas", 2),
-        (Some(other), _) => fail(&format!("unknown profile '{other}'"), 2),
-        (None, _) => fail("--profile is required unless --emit-source-only", 2),
+        (Some("researcher"), None) => usage("`--profile researcher` needs --gas N"),
+        (Some("default"), Some(_)) => usage("`--profile default` takes no --gas"),
+        (Some(other), _) => usage(&format!("unknown profile '{other}'")),
+        (None, _) => usage("--profile is required unless --emit-source-only"),
     };
     let profile = crate::isa::apply(profile, isa.unwrap_or(crate::isa::DEFAULT));
     profile
         .validate()
-        .unwrap_or_else(|e| fail(&format!("invalid profile: {e}"), 2));
+        .unwrap_or_else(|e| usage(&format!("invalid profile: {e}")));
     profile
 }
 
-pub fn compile_main(args: &[String]) {
-    let Some(path) = args.get(2) else {
-        fail("missing protocol file", 2)
-    };
-    let (mut source_only, mut out, mut name, mut gas, mut isa) = (false, None, None, None, None);
-    let mut it = args[3..].iter();
-    while let Some(flag) = it.next() {
-        let mut value = || {
-            it.next()
-                .unwrap_or_else(|| fail(&format!("{flag} needs a value"), 2))
-        };
-        match flag.as_str() {
-            "--emit-source-only" => source_only = true,
-            "--out" => out = Some(value()),
-            "--profile" => name = Some(value().as_str()),
-            "--gas" => {
-                let raw = value();
-                gas = Some(raw.parse::<u64>().unwrap_or_else(|_| {
-                    fail(
-                        &format!("--gas needs a non-negative integer, got `{raw}`"),
-                        2,
-                    )
-                }));
-            }
-            "--isa" => {
-                isa =
-                    Some(crate::isa::parse(Some(value().as_str())).unwrap_or_else(|e| fail(e, 2)));
-            }
-            other => fail(&format!("unknown flag '{other}'"), 2),
-        }
-    }
-    let Some(out) = out.map(Path::new) else {
-        fail("missing --out DIR", 2)
+pub fn compile_main(args: &crate::flags::Args) {
+    let path = &args.operands[0];
+    let (source_only, name) = (args.has("--emit-source-only"), args.value("--profile"));
+    let gas = args.value("--gas").map(|raw| {
+        raw.parse::<u64>()
+            .unwrap_or_else(|_| usage(&format!("--gas needs a non-negative integer, got `{raw}`")))
+    });
+    let isa = args
+        .value("--isa")
+        .map(|v| crate::isa::parse(Some(v)).unwrap_or_else(|e| usage(e)));
+    let Some(out) = args.value("--out").map(Path::new) else {
+        usage("missing --out DIR")
     };
     let profile = match (source_only, name) {
         (true, None) if gas.is_none() && isa.is_none() => None,
-        (true, _) => fail("--emit-source-only takes no --profile, --gas or --isa", 2),
+        (true, _) => usage("--emit-source-only takes no --profile, --gas or --isa"),
         (false, name) => Some(profile(name, gas, isa)),
     };
     let source = fs::read_to_string(path)

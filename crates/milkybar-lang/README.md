@@ -512,8 +512,13 @@ is independent of the language track.
   qualifiers when `--secret-arg` is absent. `scripts/check-lower-libs.sh` runs
   it on every annotated entry at both ISAs, and a leak in a well-typed entry
   fails the script.
-- **M7, entry ABI:** a struct-of-byte-arrays result in `milkybar-lower`,
-  flattened, with identical bytes and gas.
+- **M7, entry ABI (done):** a struct-of-byte-arrays result in
+  `milkybar-lower`, flattened, with identical bytes and gas (`milkybar-lower`
+  README, "Entry ABI and manifest"). Every existing entry lowers to the same
+  artifact and sidecar at isa 1 and 2. The entry default of §2 (an
+  unannotated result leaf must be public) is not yet applied to entries, so
+  until the generator emits qualifiers (M8) a role struct marks its outbox
+  `outbox: public [u8; O]` to make a secret send an L0409.
 - **M8, the generator emits qualifiers** from the shared labelling function
   (built in WS18 M4), with the qualifier-equals-manifest test, the combined
   `verify` declassification, and `milkybar-fuzz`'s `secret_lines` replaced.
