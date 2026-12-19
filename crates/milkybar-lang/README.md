@@ -14,6 +14,9 @@ milkybar lang ir FILE.mb          # print the typed IR
 milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and secret flow
 ```
 
+`check`, `run`, `ir` and the `milkybar lower` commands take a root file and
+load its imports (see "Modules (WS17 design)").
+
 ## Secrets (WS14 design)
 
 Status: M1 (syntax), M2 (the report-only checker, `milkybar lang check
@@ -1239,8 +1242,8 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest), M2 (syntax) and M3 (the loader) are implemented;
-the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+Status: M1 (the manifest), M2 (syntax), M3 (the loader) and M4 (the CLI) are
+implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1258,6 +1261,18 @@ segment of its IR name and drops module prefixes from the contract renderings;
 if several modules define a prim, every one must match. The split test
 (`milkybar-lower/tests/modules.rs`) keeps the protocol adapters and
 `mb_protocol.mb` in one module, because of the cycle §1 describes.
+
+**As implemented (M4).** `milkybar lang check/run/ir` and `milkybar lower
+compile/run/run-tests/ct` compile their file as a root: `std/` resolves to the
+embedded `lib/lang`, any other import to a file on disk relative to its
+importer. A root path under a local `std/` directory is read from disk. Loader
+warnings (L0452) go to stderr. Diagnostics render against the module file
+their span falls in, and every reported source line outside the root reads
+`line N in PATH`; the root's lines print as before, so a single-file
+program's output is byte-identical. The `lower compile` sidecar names one
+file, the root, so a pc or `assert` tag in an imported module gets line 0
+(unknown) until WS18 M2 adds a `files` table. `lang audit` still takes a list
+of files.
 
 ### 1. Today, measured
 
