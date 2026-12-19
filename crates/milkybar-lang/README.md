@@ -1664,7 +1664,7 @@ Each decision has a recommendation.
 
 ## Hash-based signatures (WS20 design, part c)
 
-Status: design only. Nothing below is implemented. It covers WOTS+, XMSS and
+Status: design signed off by the owner on 2026-12-19, all 9 decisions as recommended. Nothing below is implemented yet. It covers WOTS+, XMSS and
 SLH-DSA written in `lib/lang` on the existing hash precompiles
 (`SHA256_BLOCK`, `SHA512_BLOCK`, `KECCAK_F1600`), and how the protocol tier
 uses them through part a's `sig` declarations (#212) and part b's
