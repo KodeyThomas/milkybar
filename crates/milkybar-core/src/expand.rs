@@ -8,7 +8,8 @@ use std::collections::{HashMap, HashSet};
 
 use crate::analyzer::RESERVED_NAMES;
 use crate::ast::*;
-use crate::span::{Diagnostic, Span};
+use crate::codes;
+use crate::span::{Diagnostic, Span, drop_repeated_unknown_names};
 
 /// Maximum call nesting depth during expansion.
 pub const MAX_EXPAND_DEPTH: usize = 32;
@@ -78,30 +79,35 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
 
         if RESERVED_NAMES.contains(&name) {
             diags.push(Diagnostic::error(
+                codes::RESERVED_NAME,
                 format!("`fn` name `{name}` is reserved"),
                 f.name.span,
             ));
             header_ok = false;
         } else if fn_map.contains_key(name) {
             diags.push(Diagnostic::error(
+                codes::DUPLICATE_NAME,
                 format!("duplicate `fn` declaration `{name}`"),
                 f.name.span,
             ));
             header_ok = false;
         } else if generators.contains(name) {
             diags.push(Diagnostic::error(
+                codes::NAME_CLASH,
                 format!("`fn` name `{name}` collides with a group generator"),
                 f.name.span,
             ));
             header_ok = false;
         } else if role_names.contains(name) {
             diags.push(Diagnostic::error(
+                codes::NAME_CLASH,
                 format!("`fn` name `{name}` collides with a role name"),
                 f.name.span,
             ));
             header_ok = false;
         } else if step_names.contains(name) {
             diags.push(Diagnostic::error(
+                codes::NAME_CLASH,
                 format!("`fn` name `{name}` collides with a step name"),
                 f.name.span,
             ));
@@ -113,7 +119,7 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
         let ret_ty = match FnTy::from_name(&f.ret_ty.name) {
             Some(t) => Some(t),
             None => {
-                diags.push(Diagnostic::error(
+                diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
                     format!(
                         "invalid `fn` return type `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
                         f.ret_ty.name
@@ -131,18 +137,21 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
             let pname = p.name.name.as_str();
             if RESERVED_NAMES.contains(&pname) {
                 diags.push(Diagnostic::error(
+                    codes::RESERVED_NAME,
                     format!("`fn` parameter name `{pname}` is reserved"),
                     p.name.span,
                 ));
                 header_ok = false;
             } else if generators.contains(pname) {
                 diags.push(Diagnostic::error(
+                    codes::NAME_CLASH,
                     format!("`fn` parameter `{pname}` shadows a group generator"),
                     p.name.span,
                 ));
                 header_ok = false;
             } else if !seen_params.insert(pname.to_string()) {
                 diags.push(Diagnostic::error(
+                    codes::DUPLICATE_NAME,
                     format!("duplicate parameter `{pname}` in `fn {}`", f.name.name),
                     p.name.span,
                 ));
@@ -152,7 +161,7 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
             match FnTy::from_name(&p.ty.name) {
                 Some(t) => param_tys.push(t),
                 None => {
-                    diags.push(Diagnostic::error(
+                    diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
                         format!(
                             "invalid parameter type `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
                             p.ty.name
@@ -180,6 +189,7 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
         for p in &f.params {
             if fn_map.contains_key(&p.name.name) {
                 diags.push(Diagnostic::error(
+                    codes::NAME_CLASH,
                     format!(
                         "`fn` parameter `{}` shadows `fn {}`",
                         p.name.name, p.name.name
@@ -193,21 +203,25 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
             let lname = l.name.name.as_str();
             if RESERVED_NAMES.contains(&lname) {
                 diags.push(Diagnostic::error(
+                    codes::RESERVED_NAME,
                     format!("local binding name `{lname}` is reserved"),
                     l.name.span,
                 ));
             } else if generators.contains(lname) {
                 diags.push(Diagnostic::error(
+                    codes::NAME_CLASH,
                     format!("local binding `{lname}` shadows a group generator"),
                     l.name.span,
                 ));
             } else if fn_map.contains_key(lname) {
                 diags.push(Diagnostic::error(
+                    codes::NAME_CLASH,
                     format!("local binding `{lname}` shadows `fn {lname}`"),
                     l.name.span,
                 ));
             } else if !local_names.insert(lname.to_string()) {
                 diags.push(Diagnostic::error(
+                    codes::NAME_CLASH,
                     format!(
                         "local binding `{lname}` shadows an earlier parameter or local in `fn {}`",
                         f.name.name
@@ -235,6 +249,7 @@ pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
     for (idx, f) in proto.fns.iter().enumerate() {
         check_fn_body(f, &sigs[idx], &generators, &fn_map, &sigs, &mut diags);
     }
+    drop_repeated_unknown_names(&mut diags);
     if !diags.is_empty() {
         return Err(diags);
     }
@@ -269,6 +284,7 @@ fn check_no_fn_shadowing_in_protocol(
                 RoleItem::Binding(b) => {
                     if fn_map.contains_key(&b.name.name) {
                         diags.push(Diagnostic::error(
+                            codes::NAME_CLASH,
                             format!("binding `{}` shadows `fn {}`", b.name.name, b.name.name),
                             b.name.span,
                         ));
@@ -277,6 +293,7 @@ fn check_no_fn_shadowing_in_protocol(
                 RoleItem::Knows(k) => {
                     if fn_map.contains_key(&k.var.name) {
                         diags.push(Diagnostic::error(
+                            codes::NAME_CLASH,
                             format!(
                                 "`knows` target `{}` shadows `fn {}`",
                                 k.var.name, k.var.name
@@ -296,6 +313,7 @@ fn check_no_fn_shadowing_in_protocol(
                         && fn_map.contains_key(&b.name.name)
                     {
                         diags.push(Diagnostic::error(
+                            codes::NAME_CLASH,
                             format!("binding `{}` shadows `fn {}`", b.name.name, b.name.name),
                             b.name.span,
                         ));
@@ -365,6 +383,7 @@ fn check_acyclic(fns: &[FnDecl], fn_map: &HashMap<String, usize>, diags: &mut Ve
                         .collect();
                     names.push(fns[v].name.name.as_str());
                     diags.push(Diagnostic::error(
+                        codes::CYCLE,
                         format!("recursive `fn` call cycle: `{}`", names.join(" -> ")),
                         fns[v].span,
                     ));
@@ -406,6 +425,7 @@ fn check_fn_body(
                         && inf != ann_ty
                     {
                         diags.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!(
                                 "type annotation `{}` conflicts with inferred type `{}`",
                                 ann_ty.as_str(),
@@ -417,7 +437,7 @@ fn check_fn_body(
                     Some(ann_ty)
                 }
                 None => {
-                    diags.push(Diagnostic::error(
+                    diags.push(Diagnostic::error(codes::UNKNOWN_TYPE,
                         format!(
                             "unknown type annotation `{}` (expected `Scalar`, `Point`, `Bytes`, or `Bool`)",
                             ann.name
@@ -438,6 +458,7 @@ fn check_fn_body(
         && body_ty != sig.ret
     {
         diags.push(Diagnostic::error(
+            codes::TYPE_MISMATCH,
             format!(
                 "`fn {}` declared return type `{}` but body has type `{}`",
                 f.name.name,
@@ -461,7 +482,7 @@ fn check_fn_expr(
         ExprKind::Int(_) => Some(FnTy::Scalar),
         ExprKind::Bool(_) => Some(FnTy::Bool),
         ExprKind::String(_) => {
-            diags.push(Diagnostic::error(
+            diags.push(Diagnostic::error(codes::NOT_ALLOWED_HERE,
                 "string literals in `fn` bodies are only allowed as the first tag argument to `hash`",
                 expr.span,
             ));
@@ -473,7 +494,7 @@ fn check_fn_expr(
             } else if generators.contains(name) {
                 Some(FnTy::Point)
             } else {
-                diags.push(Diagnostic::error(
+                diags.push(Diagnostic::error(codes::UNKNOWN_NAME,
                     format!(
                         "free identifier `{name}` in `fn` body; only parameters, local `let`s, and group generators are in scope"
                     ),
@@ -484,6 +505,7 @@ fn check_fn_expr(
         }
         ExprKind::Qualified { .. } => {
             diags.push(Diagnostic::error(
+                codes::NOT_ALLOWED_HERE,
                 "qualified `Role.var` references are not allowed inside a `fn` body",
                 expr.span,
             ));
@@ -498,6 +520,7 @@ fn check_fn_expr(
                 Some(ty)
             } else {
                 diags.push(Diagnostic::error(
+                    codes::TYPE_MISMATCH,
                     format!(
                         "unary `-` requires a `Scalar` or `Point` operand, found `{}`",
                         ty.as_str()
@@ -518,7 +541,7 @@ fn check_fn_expr(
                     } else if lt == FnTy::Point && rt == FnTy::Point {
                         Some(FnTy::Point)
                     } else {
-                        diags.push(Diagnostic::error(
+                        diags.push(Diagnostic::error(codes::TYPE_MISMATCH,
                             format!(
                                 "type mismatch: `{}` requires both sides to be `Scalar` or both `Point`, found `{}` and `{}`",
                                 op_sym(*op),
@@ -538,7 +561,7 @@ fn check_fn_expr(
                     {
                         Some(FnTy::Point)
                     } else {
-                        diags.push(Diagnostic::error(
+                        diags.push(Diagnostic::error(codes::TYPE_MISMATCH,
                             format!(
                                 "type mismatch: `*` is valid for `Scalar * Scalar` or `Scalar * Point`, found `{} * {}`",
                                 lt.as_str(),
@@ -554,6 +577,7 @@ fn check_fn_expr(
                         Some(FnTy::Bool)
                     } else {
                         diags.push(Diagnostic::error(
+                            codes::TYPE_MISMATCH,
                             format!(
                                 "type mismatch: `{}` requires matching types, found `{}` and `{}`",
                                 op_sym(*op),
@@ -570,6 +594,7 @@ fn check_fn_expr(
         ExprKind::Call { callee, args } => match callee.name.as_str() {
             "random" => {
                 diags.push(Diagnostic::error(
+                    codes::NOT_ALLOWED_HERE,
                     "`random` is not allowed inside a `fn` body in S1",
                     expr.span,
                 ));
@@ -577,6 +602,7 @@ fn check_fn_expr(
             }
             "hash_scalar" => {
                 diags.push(Diagnostic::error(
+                    codes::NOT_ALLOWED_HERE,
                     "`hash_scalar` is not allowed inside a `fn` body in S1",
                     expr.span,
                 ));
@@ -585,6 +611,7 @@ fn check_fn_expr(
             "inv" => {
                 if args.len() != 1 {
                     diags.push(Diagnostic::error(
+                        codes::ARITY,
                         format!("`inv` expects exactly 1 argument, got {}", args.len()),
                         expr.span,
                     ));
@@ -592,6 +619,7 @@ fn check_fn_expr(
                 }
                 if is_zero_literal(&args[0]) {
                     diags.push(Diagnostic::error(
+                        codes::INV_ZERO,
                         "inv(0) is not allowed (division by zero in the group)",
                         args[0].span,
                     ));
@@ -600,6 +628,7 @@ fn check_fn_expr(
                 let t = check_fn_expr(&args[0], local_tys, generators, fn_map, sigs, diags)?;
                 if t != FnTy::Scalar {
                     diags.push(Diagnostic::error(
+                        codes::TYPE_MISMATCH,
                         format!("`inv` expects a `Scalar` argument, found `{}`", t.as_str()),
                         args[0].span,
                     ));
@@ -610,6 +639,7 @@ fn check_fn_expr(
             "hash" => {
                 if args.len() < 2 {
                     diags.push(Diagnostic::error(
+                        codes::HASH_ARGS,
                         "`hash` expects a tag and at least one payload argument",
                         expr.span,
                     ));
@@ -619,6 +649,7 @@ fn check_fn_expr(
                     ExprKind::String(s) if !s.is_empty() => {}
                     ExprKind::String(_) => {
                         diags.push(Diagnostic::error(
+                            codes::HASH_ARGS,
                             "`hash` tag must be non-empty",
                             args[0].span,
                         ));
@@ -626,6 +657,7 @@ fn check_fn_expr(
                     }
                     _ => {
                         diags.push(Diagnostic::error(
+                            codes::HASH_ARGS,
                             "`hash` tag must be a string literal (non-empty)",
                             args[0].span,
                         ));
@@ -637,7 +669,7 @@ fn check_fn_expr(
                     match check_fn_expr(arg, local_tys, generators, fn_map, sigs, diags) {
                         Some(FnTy::Scalar | FnTy::Point | FnTy::Bytes) => {}
                         Some(other) => {
-                            diags.push(Diagnostic::error(
+                            diags.push(Diagnostic::error(codes::HASH_ARGS,
                                 format!(
                                     "`hash` payload arguments must be `Scalar`, `Point`, or `Bytes`, found `{}`",
                                     other.as_str()
@@ -653,7 +685,7 @@ fn check_fn_expr(
             }
             other => {
                 let Some(&target_idx) = fn_map.get(other) else {
-                    diags.push(Diagnostic::error(
+                    diags.push(Diagnostic::error(codes::UNKNOWN_NAME,
                         format!(
                             "unknown callee `{other}` in `fn` body (expected a declared `fn`, `hash`, or `inv`)"
                         ),
@@ -664,6 +696,7 @@ fn check_fn_expr(
                 let target_sig = &sigs[target_idx];
                 if args.len() != target_sig.params.len() {
                     diags.push(Diagnostic::error(
+                        codes::ARITY,
                         format!(
                             "`{other}` expects {} argument(s), got {}",
                             target_sig.params.len(),
@@ -679,6 +712,7 @@ fn check_fn_expr(
                         Some(got) if got == expected => {}
                         Some(got) => {
                             diags.push(Diagnostic::error(
+                                codes::TYPE_MISMATCH,
                                 format!(
                                     "type mismatch in call to `{other}`: expected `{}`, found `{}`",
                                     expected.as_str(),
@@ -742,7 +776,7 @@ impl Expander {
         }
         self.nodes_emitted += count;
         if self.nodes_emitted > MAX_EXPAND_NODES {
-            self.diags.push(Diagnostic::error(
+            self.diags.push(Diagnostic::error(codes::EXPANSION_TOO_LARGE,
                 format!(
                     "macro expansion exceeded limit of {MAX_EXPAND_NODES} AST nodes; factor or simplify `fn` calls"
                 ),
@@ -837,6 +871,7 @@ impl Expander {
             ExprKind::Call { callee, args } => {
                 if self.fn_map.contains_key(&callee.name) {
                     let mut diag = Diagnostic::error(
+                        codes::NOT_ALLOWED_HERE,
                         format!("`fn` calls are not supported inside `{site}` in S1"),
                         expr.span,
                     );
@@ -873,13 +908,13 @@ impl Expander {
             ExprKind::Call { callee, args } => {
                 let mut bad = false;
                 if callee.name == "random" {
-                    self.diags.push(Diagnostic::error(
+                    self.diags.push(Diagnostic::error(codes::RANDOM_PLACEMENT,
                         "bare `random(...)` is only allowed as the direct RHS of a binding, not as an argument to `fn`",
                         expr.span,
                     ));
                     bad = true;
                 } else if in_assert && callee.name == "hash_scalar" {
-                    self.diags.push(Diagnostic::error(
+                    self.diags.push(Diagnostic::error(codes::NOT_ALLOWED_HERE,
                         "`hash_scalar(...)` is not allowed inside a `fn` argument within an `assert` in S1",
                         expr.span,
                     ));
@@ -988,6 +1023,7 @@ impl Expander {
                 let call_span = expr.span;
                 if depth >= MAX_EXPAND_DEPTH {
                     self.diags.push(Diagnostic::error(
+                        codes::TOO_DEEP,
                         format!("`fn` call nesting depth exceeded {MAX_EXPAND_DEPTH}"),
                         call_span,
                     ));
@@ -997,6 +1033,7 @@ impl Expander {
                 let expected_arity = self.fns[fn_idx].params.len();
                 if args.len() != expected_arity {
                     self.diags.push(Diagnostic::error(
+                        codes::ARITY,
                         format!(
                             "`{}` expects {} argument(s), got {}",
                             callee.name,
@@ -1308,6 +1345,18 @@ mod tests {
                 .any(|d| d.message.contains("free identifier `x`")),
             "expected free identifier error, got {errs:?}"
         );
+    }
+
+    #[test]
+    fn a_free_identifier_is_reported_once() {
+        let src = "protocol P {
+            fn f(y: Scalar) -> Scalar { x + y * x }
+            fn g(y: Scalar) -> Scalar { y - x }
+            role A { let r = f(1); }
+        }";
+        let errs = parse_str(src).unwrap_err();
+        assert_eq!(errs.len(), 1, "{errs:?}");
+        assert_eq!(errs[0].code, crate::codes::UNKNOWN_NAME);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::codes;
 use crate::lexer::lex;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
@@ -51,6 +52,7 @@ impl<'tok> Parser<'tok> {
 
     fn depth_error(span: Span) -> Diagnostic {
         Diagnostic::error(
+            codes::TOO_DEEP,
             format!("nesting exceeds the limit of {MAX_DEPTH} levels"),
             span,
         )
@@ -119,6 +121,7 @@ impl<'tok> Parser<'tok> {
         } else {
             let found = self.peek();
             Err(Diagnostic::error(
+                codes::SYNTAX,
                 format!("expected {expected}, found {}", found.kind),
                 found.span,
             ))
@@ -136,6 +139,7 @@ impl<'tok> Parser<'tok> {
                 })
             }
             other => Err(Diagnostic::error(
+                codes::SYNTAX,
                 format!("expected identifier, found {other}"),
                 tok.span,
             )),
@@ -171,6 +175,7 @@ impl<'tok> Parser<'tok> {
                     let spec = self.parse_group_spec_decl()?;
                     if group_spec.is_some() {
                         return Err(Diagnostic::error(
+                            codes::DUPLICATE_BLOCK,
                             "duplicate `group` declaration without a generator name",
                             spec.span,
                         ));
@@ -191,13 +196,18 @@ impl<'tok> Parser<'tok> {
                 TokenKind::Ident(w) if w == "threat" => {
                     let t = self.parse_threat_decl()?;
                     if threat.is_some() {
-                        return Err(Diagnostic::error("duplicate `threat` block", t.span));
+                        return Err(Diagnostic::error(
+                            codes::DUPLICATE_BLOCK,
+                            "duplicate `threat` block",
+                            t.span,
+                        ));
                     }
                     threat = Some(t);
                 }
                 TokenKind::Ident(w) if w == "goal" => goals.push(self.parse_goal_decl()?),
                 other => {
                     return Err(Diagnostic::error(
+                        codes::SYNTAX,
                         format!("unexpected token {other} inside protocol `{}`", name.name),
                         self.peek().span,
                     )
@@ -229,6 +239,7 @@ impl<'tok> Parser<'tok> {
         match self.peek_kind() {
             TokenKind::Ident(w) if w == word => Ok(self.advance().span),
             _ => Err(Diagnostic::error(
+                codes::SYNTAX,
                 format!("expected `{word}`"),
                 self.peek().span,
             )),
@@ -280,6 +291,7 @@ impl<'tok> Parser<'tok> {
                         }
                         _ => {
                             return Err(Diagnostic::error(
+                                codes::BAD_THREAT,
                                 format!(
                                     "session count must be an integer between 1 and {MAX_SESSIONS}"
                                 ),
@@ -299,6 +311,7 @@ impl<'tok> Parser<'tok> {
                         "passive" => passive = true,
                         _ => {
                             return Err(Diagnostic::error(
+                                codes::BAD_THREAT,
                                 "network mode must be `active` or `passive`",
                                 mode.span,
                             ));
@@ -338,6 +351,7 @@ impl<'tok> Parser<'tok> {
                     let mode = self.expect_ident()?;
                     if mode.name != "programmable" {
                         return Err(Diagnostic::error(
+                            codes::BAD_THREAT,
                             "the only `rom` setting is `programmable`",
                             mode.span,
                         ));
@@ -346,6 +360,7 @@ impl<'tok> Parser<'tok> {
                 }
                 other => {
                     return Err(Diagnostic::error(
+                        codes::BAD_THREAT,
                         format!("unknown threat setting `{other}`"),
                         kw.span,
                     )
@@ -387,6 +402,7 @@ impl<'tok> Parser<'tok> {
                     None if !healing => None,
                     _ => {
                         return Err(Diagnostic::error(
+                            codes::SYNTAX,
                             "a timed secrecy goal is `forward after step <name>` or `healing after step <name>`",
                             at,
                         ));
@@ -447,10 +463,14 @@ impl<'tok> Parser<'tok> {
                 GoalKind::Never { expr }
             }
             other => {
-                return Err(Diagnostic::error(format!("unknown goal `{other}`"), kind_tok.span)
-                    .with_help(
-                        "expected `secrecy`, `agreement`, `soundness`, `zero_knowledge`, or `never`",
-                    ));
+                return Err(Diagnostic::error(
+                    codes::UNKNOWN_GOAL,
+                    format!("unknown goal `{other}`"),
+                    kind_tok.span,
+                )
+                .with_help(
+                    "expected `secrecy`, `agreement`, `soundness`, `zero_knowledge`, or `never`",
+                ));
             }
         };
         let end = self.expect(&TokenKind::Semi)?;
@@ -484,6 +504,7 @@ impl<'tok> Parser<'tok> {
         let curve = self.expect_ident()?;
         if !self.check_word("encoding") {
             return Err(Diagnostic::error(
+                codes::SYNTAX,
                 format!("expected `=` or `encoding` after `group {}`", curve.name),
                 self.peek().span,
             )
@@ -620,24 +641,28 @@ impl<'tok> Parser<'tok> {
                 }
                 TokenKind::Secret | TokenKind::Public | TokenKind::Nonce => {
                     return Err(Diagnostic::error(
+                        codes::NOT_ALLOWED_HERE,
                         "`secret`, `public`, and `nonce` bindings are not allowed inside a `fn` body in S1; only `let` is allowed",
                         self.peek().span,
                     ));
                 }
                 TokenKind::Reveal => {
                     return Err(Diagnostic::error(
+                        codes::NOT_ALLOWED_HERE,
                         "`reveal` is not allowed inside a `fn` body in S1",
                         self.peek().span,
                     ));
                 }
                 TokenKind::Assert => {
                     return Err(Diagnostic::error(
+                        codes::NOT_ALLOWED_HERE,
                         "`assert` is not allowed inside a `fn` body in S1",
                         self.peek().span,
                     ));
                 }
                 TokenKind::RBrace => {
                     return Err(Diagnostic::error(
+                        codes::FN_RESULT,
                         "`fn` body must end with a result expression",
                         self.peek().span,
                     ));
@@ -649,6 +674,7 @@ impl<'tok> Parser<'tok> {
         let body = self.parse_expr()?;
         if self.check(&TokenKind::Semi) {
             return Err(Diagnostic::error(
+                codes::FN_RESULT,
                 "`fn` body must end with a result expression (omit trailing `;`)",
                 self.peek().span,
             ));
@@ -679,6 +705,7 @@ impl<'tok> Parser<'tok> {
                 }
                 other => {
                     return Err(Diagnostic::error(
+                        codes::SYNTAX,
                         format!("unexpected token {other} inside role `{}`", name.name),
                         self.peek().span,
                     )
@@ -717,6 +744,7 @@ impl<'tok> Parser<'tok> {
             TokenKind::Let => BindingKind::Let,
             other => {
                 return Err(Diagnostic::error(
+                    codes::SYNTAX,
                     format!("expected binding keyword, found {other}"),
                     tok.span,
                 ));
@@ -759,6 +787,7 @@ impl<'tok> Parser<'tok> {
                     _ => {
                         let next = self.peek_at(1);
                         return Err(Diagnostic::error(
+                            codes::SYNTAX,
                             format!(
                                 "expected `{{` for role block or `->` for message send, found {}",
                                 next.kind
@@ -769,6 +798,7 @@ impl<'tok> Parser<'tok> {
                 },
                 other => {
                     return Err(Diagnostic::error(
+                        codes::SYNTAX,
                         format!("unexpected token {other} inside step `{}`", name.name),
                         self.peek().span,
                     )
@@ -800,6 +830,7 @@ impl<'tok> Parser<'tok> {
                 }
                 other => {
                     return Err(Diagnostic::error(
+                        codes::SYNTAX,
                         format!("unexpected token {other} inside role block `{}`", role.name),
                         self.peek().span,
                     )
@@ -1070,6 +1101,7 @@ impl<'tok> Parser<'tok> {
                 Ok(inner)
             }
             other => Err(Diagnostic::error(
+                codes::SYNTAX,
                 format!("expected expression, found {other}"),
                 tok.span,
             )),

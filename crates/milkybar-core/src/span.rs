@@ -42,8 +42,8 @@ pub struct Diagnostic {
     pub message: String,
     pub span: Span,
     pub help: Option<String>,
-    /// Its code in [`crate::codes::REGISTRY`], if it has one yet.
-    pub code: Option<&'static str>,
+    /// Its code in [`crate::codes::REGISTRY`].
+    pub code: &'static str,
     /// A discipline error: the protocol is well formed, but the analyzer refuses an unsafe flow
     /// (labels, nonce use). `compile` and `run` refuse it like any error; `attack` still compiles
     /// it for analysis. Any other error makes the protocol ill-formed, and nothing compiles.
@@ -51,35 +51,30 @@ pub struct Diagnostic {
 }
 
 impl Diagnostic {
-    pub fn error(message: impl Into<String>, span: Span) -> Self {
+    pub fn error(code: &'static str, message: impl Into<String>, span: Span) -> Self {
         Self {
             severity: Severity::Error,
             message: message.into(),
             span,
             help: None,
-            code: None,
+            code,
             discipline: false,
         }
     }
 
-    pub fn warning(message: impl Into<String>, span: Span) -> Self {
+    pub fn warning(code: &'static str, message: impl Into<String>, span: Span) -> Self {
         Self {
             severity: Severity::Warning,
             message: message.into(),
             span,
             help: None,
-            code: None,
+            code,
             discipline: false,
         }
     }
 
     pub fn with_help(mut self, help: impl Into<String>) -> Self {
         self.help = Some(help.into());
-        self
-    }
-
-    pub fn with_code(mut self, code: &'static str) -> Self {
-        self.code = Some(code);
         self
     }
 
@@ -102,12 +97,19 @@ impl Diagnostic {
             "^".repeat(caret_len.min(line_text.len().saturating_sub(col.saturating_sub(1)).max(1)));
 
         let mut out = format!(
-            "{label}: {}\n  --> {filename}:{line}:{col}\n   |\n{line:>2} | {line_text}\n   | {padding}{carets}\n",
-            self.message
+            "{label}[{}]: {}\n  --> {filename}:{line}:{col}\n   |\n{line:>2} | {line_text}\n   | {padding}{carets}\n",
+            self.code, self.message
         );
         if let Some(help) = &self.help {
             out.push_str(&format!("   = help: {help}\n"));
         }
         out
     }
+}
+
+/// Keeps the first report of each unknown name: later uses of the name are
+/// the same mistake, not new ones.
+pub(crate) fn drop_repeated_unknown_names(diags: &mut Vec<Diagnostic>) {
+    let mut seen = std::collections::HashSet::new();
+    diags.retain(|d| d.code != crate::codes::UNKNOWN_NAME || seen.insert(d.message.clone()));
 }

@@ -28,6 +28,7 @@ use super::syntax::{role_exists, shadowed_generator_binding};
 use super::timed::{self, Grant};
 use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::{GoalKind, Ident, Protocol, RoleItem, StepItem};
+use crate::codes;
 use crate::group::{Field, GroupId};
 use crate::span::Diagnostic;
 use crate::term::Value;
@@ -71,8 +72,13 @@ impl GoalTiming {
 
 /// The index of the step an `after step` names.
 fn after_step(proto: &Protocol, step: &Ident) -> Result<usize, Diagnostic> {
-    timed::step_index(proto, &step.name)
-        .ok_or_else(|| Diagnostic::error(format!("unknown step `{}`", step.name), step.span))
+    timed::step_index(proto, &step.name).ok_or_else(|| {
+        Diagnostic::error(
+            codes::UNKNOWN_NAME,
+            format!("unknown step `{}`", step.name),
+            step.span,
+        )
+    })
 }
 
 /// Run the bounded attacker search, monomorphised over the protocol's group.
@@ -172,6 +178,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 .any(|d| d.role.as_ref().is_some_and(|r| r.name == v.name))
         {
             return Err(Diagnostic::error(
+                codes::GOAL_UNCHECKABLE,
                 format!(
                     "`{}` has no `verify {}` block, so it has no acceptance condition",
                     v.name, v.name
@@ -198,6 +205,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         timing.push(if t.healing {
             if timed::bound_by(proto, &owner.name, &var.name, step) {
                 return Err(Diagnostic::error(
+                    codes::GOAL_UNCHECKABLE,
                     format!(
                         "`{}.{}` is already held when step `{}` ends, so the corruption there reveals it",
                         owner.name, var.name, t.step.name
@@ -321,6 +329,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 GoalKind::Secrecy { owner, var, .. } | GoalKind::ZeroKnowledge { owner, var } => {
                     if targets(&base, &owner.name, &var.name).is_empty() {
                         return Err(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
                             format!(
                                 "role `{}` never holds a value named `{}`",
                                 owner.name, var.name
@@ -332,6 +341,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 GoalKind::Soundness { owner, var, .. } => {
                     if targets(&base, &owner.name, &var.name).is_empty() {
                         return Err(Diagnostic::error(
+                            codes::UNKNOWN_NAME,
                             format!(
                                 "role `{}` never holds a value named `{}`",
                                 owner.name, var.name
@@ -354,6 +364,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                                 .is_none()
                             {
                                 return Err(Diagnostic::error(
+                                    codes::UNKNOWN_NAME,
                                     format!(
                                         "role `{}` never holds a value named `{}`",
                                         r.name, v.name
@@ -525,7 +536,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             // miss is an engine defect, never a configuration to skip.
             let events =
                 schedule::interleaved(proto, settings.sessions, source).ok_or_else(|| {
-                    Diagnostic::error("an interleaved configuration has no schedule", proto.span)
+                    Diagnostic::error(
+                        codes::SIMULATION,
+                        "an interleaved configuration has no schedule",
+                        proto.span,
+                    )
                 })?;
             simulate_on(proto, rng, settings.sessions, &config, None, None, &events)
         } else {

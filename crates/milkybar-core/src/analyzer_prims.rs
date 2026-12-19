@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{BaseLabel, Binding, Ctx, Flow, RESERVED_NAMES, SyntheticTag, Ty};
 use crate::ast::{self, BindingKind, Expr, ExprKind, LocalStmt, PrimKind, RoleItem, StepItem};
+use crate::codes;
 use crate::span::Span;
 
 /// The types `random` draws: keys, nonces, PRKs, secret keys and KEM coins, never a
@@ -23,23 +24,28 @@ impl Ctx<'_> {
         for d in &proto.prims {
             let name = d.name.name.as_str();
             let clash = if RESERVED_NAMES.contains(&name) {
-                Some("is reserved")
+                Some((codes::RESERVED_NAME, "is reserved"))
             } else if !names.insert(name) {
-                Some("is declared twice")
+                Some((codes::DUPLICATE_NAME, "is declared twice"))
             } else if self.roles_by_name.contains_key(name) {
-                Some("collides with a role")
+                Some((codes::NAME_CLASH, "collides with a role"))
             } else if self.group_generator_by_name.contains_key(name) {
-                Some("collides with a group generator")
+                Some((codes::NAME_CLASH, "collides with a group generator"))
             } else if proto.fns.iter().any(|f| f.name.name == name) {
-                Some("collides with a `fn`")
+                Some((codes::NAME_CLASH, "collides with a `fn`"))
             } else {
                 None
             };
-            if let Some(why) = clash {
-                self.error(format!("declaration name `{name}` {why}"), d.name.span);
+            if let Some((code, why)) = clash {
+                self.error(
+                    code,
+                    format!("declaration name `{name}` {why}"),
+                    d.name.span,
+                );
             }
             if !d.kind.schemes().contains(&d.scheme.name.as_str()) {
                 self.error(
+                    codes::BAD_PRIM_DECL,
                     format!(
                         "`{}` is not a scheme for `{}` (expected `{}`)",
                         d.scheme.name,
@@ -53,10 +59,15 @@ impl Ctx<'_> {
         let mut psks = BTreeSet::new();
         for p in &proto.psks {
             if !psks.insert(p.name.name.as_str()) {
-                self.error(format!("duplicate psk `{}`", p.name.name), p.name.span);
+                self.error(
+                    codes::DUPLICATE_NAME,
+                    format!("duplicate psk `{}`", p.name.name),
+                    p.name.span,
+                );
             }
             if !matches!(self.ty_of_name(&p.ty.name), Ty::Prim(_, "Key")) {
                 self.error(
+                    codes::BAD_PRIM_DECL,
                     format!(
                         "a psk's type must be a declared key type, such as `E.Key`, not `{}`",
                         p.ty.name
@@ -67,13 +78,25 @@ impl Ctx<'_> {
             let mut roles = BTreeSet::new();
             for r in &p.roles {
                 if !self.roles_by_name.contains_key(&r.name) {
-                    self.error(format!("unknown role `{}` in psk", r.name), r.span);
+                    self.error(
+                        codes::UNKNOWN_NAME,
+                        format!("unknown role `{}` in psk", r.name),
+                        r.span,
+                    );
                 } else if !roles.insert(r.name.as_str()) {
-                    self.error(format!("role `{}` is named twice", r.name), r.span);
+                    self.error(
+                        codes::BAD_PRIM_DECL,
+                        format!("role `{}` is named twice", r.name),
+                        r.span,
+                    );
                 }
             }
             if p.roles.len() < 2 {
-                self.error("a psk is shared by at least two roles".to_string(), p.span);
+                self.error(
+                    codes::BAD_PRIM_DECL,
+                    "a psk is shared by at least two roles".to_string(),
+                    p.span,
+                );
             }
         }
         self.warn_nonce_reuse();
@@ -124,6 +147,7 @@ impl Ctx<'_> {
         }
         for (nonce, span) in warnings {
             self.warning(
+                codes::NONCE_REUSE,
                 format!("the nonce `{nonce}` encrypts twice in this block; an AEAD nonce must be unique per key"),
                 span,
             );
@@ -143,7 +167,11 @@ impl Ctx<'_> {
                     || self.group_generator_by_name.contains_key(name)
                     || self.roles[role].scope.contains_key(name)
                 {
-                    self.error(format!("psk name `{name}` is taken"), p.name.span);
+                    self.error(
+                        codes::NAME_CLASH,
+                        format!("psk name `{name}` is taken"),
+                        p.name.span,
+                    );
                     continue;
                 }
                 let id = self.bindings.len();
@@ -197,11 +225,15 @@ impl Ctx<'_> {
         match ty {
             Ty::Prim(_, t) if DRAWN.contains(&t) => ty,
             Ty::Prim(..) => {
-                self.error(format!("random() cannot draw a `{name}`"), span);
+                self.error(
+                    codes::TYPE_MISMATCH,
+                    format!("random() cannot draw a `{name}`"),
+                    span,
+                );
                 Ty::Error
             }
             _ => {
-                self.error(format!("unknown type `{name}`"), span);
+                self.error(codes::UNKNOWN_TYPE, format!("unknown type `{name}`"), span);
                 Ty::Error
             }
         }
@@ -220,7 +252,11 @@ impl Ctx<'_> {
             return Flow::poison();
         };
         let Some(index) = self.proto.prims.iter().position(|d| d.name.name == decl) else {
-            self.error(format!("unknown primitive `{decl}`"), callee.span);
+            self.error(
+                codes::UNKNOWN_NAME,
+                format!("unknown primitive `{decl}`"),
+                callee.span,
+            );
             return Flow::poison();
         };
         let kind = self.proto.prims[index].kind;
@@ -235,6 +271,7 @@ impl Ctx<'_> {
             (PrimKind::Kem, "encaps" | "key" | "decaps") => 2..=2,
             _ => {
                 self.error(
+                    codes::UNKNOWN_NAME,
                     format!(
                         "`{decl}` is a `{}` declaration, which has no operation `{op}`",
                         kind.keyword()
@@ -246,6 +283,7 @@ impl Ctx<'_> {
         };
         if !arity.contains(&args.len()) {
             self.error(
+                codes::ARITY,
                 format!(
                     "`{}` takes {} arguments, got {}",
                     callee.name,
@@ -261,6 +299,7 @@ impl Ctx<'_> {
             "dec" | "expand" => {
                 let Some(ann) = annotation else {
                     self.error(
+                        codes::NOT_ALLOWED_HERE,
                         format!("`{}` must be the whole right-hand side of a binding with a type annotation", callee.name),
                         expr.span,
                     );
@@ -276,6 +315,7 @@ impl Ctx<'_> {
                 };
                 if !allowed {
                     self.error(
+                        codes::TYPE_MISMATCH,
                         format!("`{}` cannot produce a `{}`", callee.name, ann.name),
                         ann.span,
                     );
@@ -336,6 +376,7 @@ impl Ctx<'_> {
                     None => "a `Scalar`, `Point`, `Bytes` or declared value".to_string(),
                 };
                 self.error(
+                    codes::TYPE_MISMATCH,
                     format!(
                         "argument {} of `{}` must be {want}, found `{}`",
                         i + 1,

@@ -1,8 +1,10 @@
-//! Diagnostic codes. They live here until WS19's error-code registry in
-//! `milkybar-core` takes them over. `L0400`–`L0419` is the secrecy block of the
-//! WS14 design (README, "Secrets (WS14 design)", §7), `L0420`–`L0439` the block of the WS16
-//! design (README, "Arithmetic (WS16 design)", §7), and `L0440`–`L0459` the modules block of the
-//! WS17 design ("Modules (WS17 design)", §8).
+//! Diagnostic codes. Each one's entry, read by `milkybar explain`, is in the
+//! registry in `milkybar-core` (`milkybar_core::codes`), which this crate does
+//! not depend on; a `milkybar-cli` test checks that every code in [`ALL`] has
+//! one. `L0400`–`L0419` is the secrecy block of the WS14 design (README,
+//! "Secrets (WS14 design)", §7), `L0420`–`L0439` the block of the WS16 design
+//! (README, "Arithmetic (WS16 design)", §7), and `L0440`–`L0459` the modules
+//! block of the WS17 design ("Modules (WS17 design)", §8).
 
 /// A secret `if` condition, loop bound or left operand of `&&`/`||`.
 pub const SECRET_BRANCH: &str = "L0401";
@@ -72,3 +74,39 @@ pub const CONST_CAST_OVERFLOW: &str = "L0421";
 pub const SECRET_CHECKED: &str = "L0422";
 /// (warning) A wrapping operator that the bounds prove can never wrap.
 pub const NEEDLESS_WRAP: &str = "L0428";
+
+/// Every code above.
+pub const ALL: &[&str] = &[
+    SECRET_BRANCH,
+    SECRET_IN_CALLEE,
+    SECRET_INDEX,
+    SECRET_DIVISION,
+    SECRET_SHIFT_OR_ORDER,
+    SECRET_BYTES_EQ,
+    SECRET_PRECOMPILE,
+    SECRET_ASSERT,
+    SECRET_TO_PUBLIC,
+    DECLASSIFY_REASON,
+    QUALIFIER,
+    DECLASSIFY_PUBLIC,
+    FIELD_MISMATCH,
+    FIELD_OPERATOR,
+    FIELD_LITERAL,
+    FIELD_DECL,
+    SECRET_FIELD_ZERO,
+    IMPORT_NOT_FOUND,
+    IMPORT_CYCLE,
+    IMPORT_PATH,
+    IMPORT_ALIAS,
+    UNRESOLVED_PATH,
+    PRIVATE_ITEM,
+    PRIVATE_IN_PUBLIC,
+    PUB_MISPLACED,
+    LEGACY_AMBIGUOUS,
+    IMPORTED_ENTRY,
+    DUPLICATE_MODULE,
+    CONST_OVERFLOW,
+    CONST_CAST_OVERFLOW,
+    SECRET_CHECKED,
+    NEEDLESS_WRAP,
+];

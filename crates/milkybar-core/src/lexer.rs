@@ -105,10 +105,10 @@ impl<'src> Lexer<'src> {
         match text.parse::<u64>() {
             Ok(val) => Ok(Token::new(TokenKind::Int(val), span)),
             Err(_) => Err(Diagnostic::error(
+                codes::INT_OVERFLOW,
                 format!("integer literal `{text}` overflows u64"),
                 span,
-            )
-            .with_code(codes::INT_OVERFLOW)),
+            )),
         }
     }
 
@@ -126,10 +126,10 @@ impl<'src> Lexer<'src> {
                 }
                 b'\n' => {
                     return Err(Diagnostic::error(
+                        codes::UNTERMINATED_STRING,
                         "unterminated string literal",
                         Span::new(start, self.pos),
-                    )
-                    .with_code(codes::UNTERMINATED_STRING));
+                    ));
                 }
                 b'\\' => {
                     self.pos += 1;
@@ -141,17 +141,17 @@ impl<'src> Lexer<'src> {
                         Some(other) => {
                             let esc_span = Span::new(self.pos - 2, self.pos);
                             return Err(Diagnostic::error(
+                                codes::UNKNOWN_ESCAPE,
                                 format!("unknown escape sequence `\\{}`", other as char),
                                 esc_span,
-                            )
-                            .with_code(codes::UNKNOWN_ESCAPE));
+                            ));
                         }
                         None => {
                             return Err(Diagnostic::error(
+                                codes::UNTERMINATED_STRING,
                                 "unterminated string literal",
                                 Span::new(start, self.pos),
-                            )
-                            .with_code(codes::UNTERMINATED_STRING));
+                            ));
                         }
                     }
                 }
@@ -163,10 +163,11 @@ impl<'src> Lexer<'src> {
             }
         }
 
-        Err(
-            Diagnostic::error("unterminated string literal", Span::new(start, self.pos))
-                .with_code(codes::UNTERMINATED_STRING),
-        )
+        Err(Diagnostic::error(
+            codes::UNTERMINATED_STRING,
+            "unterminated string literal",
+            Span::new(start, self.pos),
+        ))
     }
 
     fn tokenize(&mut self) -> Result<Vec<Token>, Vec<Diagnostic>> {
@@ -227,11 +228,11 @@ impl<'src> Lexer<'src> {
                     } else {
                         diagnostics.push(
                             Diagnostic::error(
+                                codes::UNEXPECTED_CHAR,
                                 "unexpected character `!`",
                                 Span::new(start, self.pos),
                             )
-                            .with_help("did you mean `!=`?")
-                            .with_code(codes::UNEXPECTED_CHAR),
+                            .with_help("did you mean `!=`?"),
                         );
                     }
                 }
@@ -251,13 +252,11 @@ impl<'src> Lexer<'src> {
                     self.pos = start;
                     let ch = self.source[start..].chars().next().unwrap();
                     self.pos += ch.len_utf8();
-                    diagnostics.push(
-                        Diagnostic::error(
-                            format!("unexpected character `{ch}`"),
-                            Span::new(start, self.pos),
-                        )
-                        .with_code(codes::UNEXPECTED_CHAR),
-                    );
+                    diagnostics.push(Diagnostic::error(
+                        codes::UNEXPECTED_CHAR,
+                        format!("unexpected character `{ch}`"),
+                        Span::new(start, self.pos),
+                    ));
                 }
             }
         }

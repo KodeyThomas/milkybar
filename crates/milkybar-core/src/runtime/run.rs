@@ -44,7 +44,7 @@ pub fn run<R: RngCore + CryptoRng>(
         .find(|(_, owner, var, ..)| !encodable_in(&rt.envs, owner, var));
     if let Some((_, _, var, _, span)) = unencodable_import {
         let msg = unencodable(rt.profile, &format!("the `knows` import `{var}`"));
-        return Err(Diagnostic::error(msg, *span));
+        return Err(Diagnostic::error(codes::UNENCODABLE, msg, *span));
     }
 
     for step in &proto.steps {
@@ -112,6 +112,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 .cloned()
                 .ok_or_else(|| {
                     Diagnostic::error(
+                        codes::UNAVAILABLE,
                         format!(
                             "`{}` is not available to `{}` at send time",
                             var.name, s.from.name
@@ -121,7 +122,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 })?;
             if sent.transmit().is_none() {
                 let msg = unencodable(self.profile, &format!("`{}`", var.name));
-                return Err(Diagnostic::error(msg, var.span));
+                return Err(Diagnostic::error(codes::UNENCODABLE, msg, var.span));
             }
             let dropped = options.faults.contains(&Fault::Drop(var.name.clone()));
             let tampered = options.faults.contains(&Fault::Tamper(var.name.clone()));

@@ -7,6 +7,7 @@ pub use rand_core::OsRng;
 use rand_core::{CryptoRng, RngCore};
 
 use crate::ast::*;
+use crate::codes;
 use crate::group::{Fq, Profile};
 use crate::span::{Diagnostic, Span};
 use crate::term::{Value, apply_binary, generator, hash};
@@ -47,7 +48,11 @@ enum EvalError {
 type EvalResult<T> = Result<T, EvalError>;
 
 fn fatal<T>(msg: impl Into<String>, span: Span) -> EvalResult<T> {
-    Err(EvalError::Fatal(Diagnostic::error(msg, span)))
+    Err(EvalError::Fatal(Diagnostic::error(
+        codes::RUNTIME,
+        msg,
+        span,
+    )))
 }
 
 type Env = HashMap<String, Value>;
@@ -69,6 +74,7 @@ fn unwrap_fatal(e: EvalError) -> Diagnostic {
     match e {
         EvalError::Fatal(d) | EvalError::Unencodable(d) => d,
         EvalError::Unbound(name, span) => Diagnostic::error(
+            codes::UNAVAILABLE,
             format!("`{name}` is not available at runtime (was a message dropped?)"),
             span,
         ),
@@ -464,7 +470,11 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                     Some(h) => Ok(h),
                     None => {
                         let msg = unencodable(self.profile, "a hash input");
-                        Err(EvalError::Unencodable(Diagnostic::error(msg, span)))
+                        Err(EvalError::Unencodable(Diagnostic::error(
+                            codes::UNENCODABLE,
+                            msg,
+                            span,
+                        )))
                     }
                 }
             }
