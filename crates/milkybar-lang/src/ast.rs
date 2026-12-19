@@ -22,7 +22,7 @@ pub enum Type {
 
 #[derive(Debug, Clone)]
 pub struct StructDef {
-    /// Marked `pub`. Visibility is checked from WS17 M3; until then it changes nothing.
+    /// Marked `pub`: usable from other modules (`module`).
     pub public: bool,
     pub name: String,
     pub fields: Vec<(String, Type, Span)>,
@@ -31,7 +31,7 @@ pub struct StructDef {
 
 #[derive(Debug, Clone)]
 pub struct ConstDef {
-    /// Marked `pub`. Visibility is checked from WS17 M3; until then it changes nothing.
+    /// Marked `pub`: usable from other modules (`module`).
     pub public: bool,
     pub name: String,
     pub ty: Type,
@@ -48,7 +48,7 @@ pub struct Param {
 
 #[derive(Debug, Clone)]
 pub struct FuncDef {
-    /// Marked `pub`. Visibility is checked from WS17 M3; until then it changes nothing.
+    /// Marked `pub`: usable from other modules (`module`).
     pub public: bool,
     pub name: String,
     pub params: Vec<Param>,

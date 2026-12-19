@@ -132,3 +132,62 @@ impl Diagnostic {
         out
     }
 }
+
+/// Loaded files in one global byte-offset space (WS17 decision 10). Each file starts one byte
+/// after the end of the one before, so the first starts at 0, a single file's spans are offsets
+/// into it, and files joined with a `\n` after each are laid out exactly as their concatenation.
+#[derive(Debug, Clone, Default)]
+pub struct SourceMap {
+    /// The start offset, path and text of each file, in offset order.
+    files: Vec<(usize, String, String)>,
+}
+
+impl SourceMap {
+    /// Add a file; returns its start offset.
+    pub fn add(&mut self, path: impl Into<String>, text: impl Into<String>) -> usize {
+        let start = self.files.last().map_or(0, |(s, _, t)| s + t.len() + 1);
+        self.files.push((start, path.into(), text.into()));
+        start
+    }
+
+    /// Each file's path, in offset order.
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.iter().map(|(_, p, _)| p.as_str())
+    }
+
+    /// The start offset, path and text of the file that holds `offset`.
+    pub fn file(&self, offset: usize) -> (usize, &str, &str) {
+        let i = self.files.partition_point(|(s, ..)| *s <= offset).max(1) - 1;
+        self.files
+            .get(i)
+            .map_or((0, "", ""), |(s, p, t)| (*s, p.as_str(), t.as_str()))
+    }
+
+    /// `path:line:col` of the start of `span`.
+    pub fn locate(&self, span: Span) -> String {
+        let (start, path, text) = self.file(span.start);
+        let (line, col) = Span::new(span.start - start, span.end - start).line_col(text);
+        format!("{path}:{line}:{col}")
+    }
+
+    /// Render `d` against the file its span falls in; a note in another file names its location.
+    pub fn render(&self, d: &Diagnostic) -> String {
+        let (start, path, text) = self.file(d.span.start);
+        let end = start + text.len();
+        let inside = |s: Span| (start..=end).contains(&s.start);
+        let shift = |s: Span| Span::new(s.start - start, s.end.min(end) - start);
+        let mut d = d.clone();
+        d.span = shift(d.span);
+        for (note, at) in &mut d.notes {
+            match *at {
+                Some(s) if inside(s) => *at = Some(shift(s)),
+                Some(s) => {
+                    *note = format!("{note} ({})", self.locate(s));
+                    *at = None;
+                }
+                None => {}
+            }
+        }
+        d.render(path, text)
+    }
+}
