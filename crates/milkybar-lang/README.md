@@ -1310,8 +1310,8 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest), M2 (syntax), M3 (the loader) and M4 (the CLI) are
-implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI) and M5
+(transitional bundles) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1341,6 +1341,40 @@ program's output is byte-identical. The `lower compile` sidecar names one
 file, the root, so a pc or `assert` tag in an imported module gets line 0
 (unknown) until WS18 M2 adds a `files` table. `lang audit` still takes a list
 of files.
+
+**As implemented (M5).** `compile_bundle(line, root, resolve)` loads `root`
+after the files of a manifest line, each its own module, flattened in line
+order with the root last; `compile_root` is `compile_bundle` with an empty
+line. The root keeps offset 0 and its tests. A legacy file (one with no
+`import`) sees every item of the line's **other** files, not only the earlier
+ones: the protocol lines need it, since `mb_ristretto255.mb` calls
+`mb_protocol.mb`'s framing helpers in the `Protocol` line (§1's cycle), and
+it makes a legacy line mean exactly its concatenation. Its own items come
+first; a name that two other files define is L0448 where it is used, so an
+unused clash is no error. `milkybar lang check/run/ir` and the `lower`
+commands take `--bundle NAME`: the file comes after that bundle's files from
+the embedded `lib/lang`, except the bundle's last file when the root has its
+file name, so `lower run-tests lib/lang/ed25519_sig.mb --bundle Ed25519` runs
+the line as written. Every bundle lowers through `compile_bundle` to the same
+test-driver bytes and gas as its concatenation at both ISAs
+(`milkybar-lower/tests/modules.rs`). `check-lower-libs.sh` (bundles and
+`--gas-report` roots), `check-lang-libs.sh`'s self-tests, `isa_stability.rs`
+and `constant_time.rs` load bundles this way. Diagnostics show names as the
+module they point into wrote them: an IR name `PATH::item` reads `item` for
+the module's own items (and a legacy file's line) and `alias::item` for an
+import's, so an undefined `y` in `lib/math.mb` reads ``unknown variable or
+constant `y` ``.
+
+Not moved in M5, each for a reason: `milkybar-proto` and `milkybar-fuzz` keep
+the prelude. `milkybar compile` writes the generated program as one
+self-checking `.mb` file, and the manifest's `source_map`, the sidecars and
+the host map pcs to lines of that file; a generated root that only compiles
+inside a bundle would break all three. They move in M7(d), when the
+generator emits imports. `gen-lang-vectors.py` and `check-lang-signatures.py`
+stay on concatenation until their roots can import `pub` items (M7(a), §6).
+The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
+analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
+concatenated AST, which is its subject.
 
 ### 1. Today, measured
 
@@ -1650,7 +1684,7 @@ error[L0441]: import cycle
 | L0445 | private item used from another module |
 | L0446 | a private type in a `pub` signature |
 | L0447 | `pub` on a `test` block, a local or an `import` |
-| L0448 | a legacy file in a transitional bundle (§6) sees the same name from two earlier files |
+| L0448 | a legacy file in a transitional bundle (§6) sees the same name from two other files of its line |
 | L0449 | `--entry` or a generated entry names an imported function |
 | L0450 | (warning) unused import |
 | L0451 | (warning) private item never used (§5) |

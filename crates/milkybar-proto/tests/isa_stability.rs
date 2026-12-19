@@ -126,21 +126,17 @@ fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
-/// Concatenated program files, all but the last without their `test` blocks.
-fn bundle(files: &[String]) -> String {
-    let last = files.len() - 1;
-    files
-        .iter()
-        .enumerate()
-        .map(|(i, file)| {
-            let text = std::fs::read_to_string(root().join(file)).unwrap();
-            if i < last {
-                milkybar_lang::stdlib::strip_tests(&text)
-            } else {
-                text.lines().map(|l| format!("{l}\n")).collect()
-            }
-        })
-        .collect()
+/// The program of `files`, the last the root after the rest as a transitional bundle (WS17 M5):
+/// only the root's `test` blocks are kept.
+fn bundle(files: &[String]) -> milkybar_lang::ir::Program {
+    let (last, line) = files.split_last().unwrap();
+    let line: Vec<&str> = line.iter().map(String::as_str).collect();
+    milkybar_lang::compile_bundle(&line, last, |p| match p.starts_with("std/") {
+        true => milkybar_lang::module::std_file(p),
+        false => std::fs::read_to_string(root().join(p)).ok(),
+    })
+    .program
+    .expect("compiles")
 }
 
 /// The programs `scripts/check-lower-libs.sh` runs: each library that is not the tail of a
@@ -181,7 +177,7 @@ fn programs() -> Vec<(String, Vec<String>)> {
 
 /// Runs every test block of a program; returns how many ran.
 fn test_blocks(label: &str, files: &[String]) -> usize {
-    let program = milkybar_lang::compile(&bundle(files)).expect("compiles");
+    let program = bundle(files);
     let drivers = milkybar_lower::lower_test_drivers(&program, &profile(1));
     for test in &drivers {
         let l = test.driver.as_ref().expect("lowers");
