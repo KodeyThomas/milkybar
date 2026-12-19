@@ -266,16 +266,19 @@ impl Neg for Elem {
     }
 }
 
-/// A catalog group's scalar field as its raw library type, for hot loops that
-/// are generic over the group and monomorphised once per group: `Fq` pays its
-/// dispatch on every operation (about +7% on mul and +22% on add, #119).
-/// [`Fq`] and [`Elem`] stay the boundary types; `from_fq`, `from_elem` and
-/// `Into` convert.
-pub trait Field:
+/// The field arithmetic Gaussian elimination and polynomial algebra need, with
+/// no group attached: every operation of a commutative field, and nothing that
+/// names a curve, a point or [`Fq`].
+///
+/// [`Field`] is the catalog case, one scalar field per group. Splitting the
+/// arithmetic out lets `attack::algebra` and `attack::linalg` be generic over
+/// the coefficients, so a theory whose coefficients are not a group's scalars —
+/// GF(2) for the XOR theory, for example — reuses the same echelon form
+/// (`crates/milkybar-core/src/attack/README.md`, WS15 §2.4).
+pub trait Coeff:
     Copy
     + Eq
     + Debug
-    + Into<Fq>
     + Add<Output = Self>
     + Sub<Output = Self>
     + Mul<Output = Self>
@@ -287,14 +290,23 @@ pub trait Field:
     + Sum
     + 'static
 {
-    type Point: Copy + Eq + Debug + Into<Elem> + AddAssign + Mul<Self, Output = Self::Point>;
-
-    const GROUP: GroupId;
     const ZERO: Self;
     const ONE: Self;
 
     /// The multiplicative inverse, with `invert(0) == 0` as [`Fq::invert`].
     fn invert(&self) -> Self;
+}
+
+/// A catalog group's scalar field as its raw library type, for hot loops that
+/// are generic over the group and monomorphised once per group: `Fq` pays its
+/// dispatch on every operation (about +7% on mul and +22% on add, #119).
+/// [`Fq`] and [`Elem`] stay the boundary types; `from_fq`, `from_elem` and
+/// `Into` convert.
+pub trait Field: Coeff + Into<Fq> {
+    type Point: Copy + Eq + Debug + Into<Elem> + AddAssign + Mul<Self, Output = Self::Point>;
+
+    const GROUP: GroupId;
+
     fn generator() -> Self::Point;
     fn identity() -> Self::Point;
     /// The raw scalar; panics on a scalar of another group.
@@ -334,10 +346,7 @@ macro_rules! field {
             }
         }
 
-        impl Field for $scalar {
-            type Point = $point;
-
-            const GROUP: GroupId = GroupId::$variant;
+        impl Coeff for $scalar {
             const ZERO: Self = <$scalar>::ZERO;
             const ONE: Self = <$scalar>::ONE;
 
@@ -345,6 +354,12 @@ macro_rules! field {
             fn invert(&self) -> Self {
                 $invert(self)
             }
+        }
+
+        impl Field for $scalar {
+            type Point = $point;
+
+            const GROUP: GroupId = GroupId::$variant;
 
             #[inline]
             fn generator() -> $point {

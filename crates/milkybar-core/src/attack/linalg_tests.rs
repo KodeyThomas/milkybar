@@ -12,8 +12,8 @@ use super::eval::Ctx;
 use super::know::Know;
 use super::linalg::{Echelon, Space};
 use crate::ast::{Expr, ExprKind, Ident};
-use crate::group::Field;
 use crate::group::Profile;
+use crate::group::{Coeff, Field};
 use crate::runtime::{Value, hash};
 use crate::span::Span;
 
@@ -1431,4 +1431,144 @@ fn the_core_runs_over_either_field() {
     }
     check::<Scalar>();
     check::<k256::Scalar>();
+}
+
+// ---------------------------------------------------------------------------
+// GF(2): the echelon form and the polynomial algebra over coefficients that are
+// not a group's scalar field. These tests are the regression gate for the
+// `Coeff`/`Field` split (WS15 M15.1): if `Poly`, `Echelon` or `Space` regrow a
+// dependency on a group — a generator, a point, a curve order — they stop
+// instantiating here and the crate fails to compile.
+// ---------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct F2(bool);
+
+// In GF(2) addition really is XOR and multiplication really is AND, which is
+// exactly the shape `suspicious_arithmetic_impl` flags in these bodies.
+
+#[allow(clippy::suspicious_arithmetic_impl)]
+impl std::ops::Add for F2 {
+    type Output = F2;
+
+    fn add(self, o: F2) -> F2 {
+        F2(self.0 ^ o.0)
+    }
+}
+
+#[allow(clippy::suspicious_arithmetic_impl)]
+impl std::ops::Sub for F2 {
+    type Output = F2;
+
+    fn sub(self, o: F2) -> F2 {
+        F2(self.0 ^ o.0)
+    }
+}
+
+#[allow(clippy::suspicious_arithmetic_impl)]
+impl std::ops::Mul for F2 {
+    type Output = F2;
+
+    fn mul(self, o: F2) -> F2 {
+        F2(self.0 & o.0)
+    }
+}
+
+impl std::ops::Neg for F2 {
+    type Output = F2;
+
+    fn neg(self) -> F2 {
+        self
+    }
+}
+
+impl std::ops::AddAssign for F2 {
+    fn add_assign(&mut self, o: F2) {
+        *self = *self + o;
+    }
+}
+
+impl std::ops::SubAssign for F2 {
+    fn sub_assign(&mut self, o: F2) {
+        *self = *self - o;
+    }
+}
+
+impl std::ops::MulAssign for F2 {
+    fn mul_assign(&mut self, o: F2) {
+        *self = *self * o;
+    }
+}
+
+impl From<u64> for F2 {
+    fn from(x: u64) -> F2 {
+        F2(x & 1 == 1)
+    }
+}
+
+impl std::iter::Sum for F2 {
+    fn sum<I: Iterator<Item = F2>>(it: I) -> F2 {
+        it.fold(F2::ZERO, |a, b| a + b)
+    }
+}
+
+impl Coeff for F2 {
+    const ZERO: F2 = F2(false);
+    const ONE: F2 = F2(true);
+
+    fn invert(&self) -> F2 {
+        *self
+    }
+}
+
+#[test]
+fn f2_echelon_solves_a_linear_system() {
+    let (o, z) = (F2::ONE, F2::ZERO);
+    let mut e: Echelon<F2> = Echelon::new(3, true);
+    // Rows over three atoms: a + b, b + c, a + c. The third is their sum, so
+    // the echelon reports it as dependent and returns the combination.
+    assert_eq!(e.insert(vec![o, o, z], 0), None);
+    assert_eq!(e.insert(vec![z, o, o], 1), None);
+    // The tracked vector is a null-space certificate over all three rows, and
+    // in characteristic two the new row's own coefficient has the same sign as
+    // the others: (a + b) + (b + c) + (a + c) = 0.
+    let combo = e
+        .insert(vec![o, z, o], 2)
+        .expect("a + c = (a + b) + (b + c)");
+    assert_eq!(combo, vec![o, o, o]);
+    // `a` alone is not in the span: every row has even weight.
+    assert_eq!(e.solve(vec![o, z, z]), None);
+    assert_eq!(e.solve(vec![o, z, o]), Some(vec![o, o, z]));
+}
+
+#[test]
+fn f2_poly_is_a_ring_with_no_group_attached() {
+    let one: Poly<F2> = Poly::constant(F2::ONE);
+    let (x, y) = (Poly::<F2>::atom(0), Poly::<F2>::atom(1));
+    // Characteristic two: x + x = 0, so negation is the identity.
+    assert_eq!(x.add(&x), Poly::default());
+    assert_eq!(x.neg(), x);
+    assert_eq!(x.sub(&y), x.add(&y));
+    // (x + 1)(y + 1) = xy + x + y + 1, and dividing it back is exact.
+    let product = x.add(&one).mul(&y.add(&one));
+    assert_eq!(product.degree(), 2);
+    assert_eq!(
+        product.exact_div(&x.add(&one), 16),
+        Ok(Some(y.add(&one))),
+        "exact division needs only the coefficient field"
+    );
+    assert_eq!(product.exact_div(&x.add(&y), 16), Ok(None));
+}
+
+#[test]
+fn f2_space_queries_the_span_of_polynomials() {
+    let (x, y) = (Poly::<F2>::atom(0), Poly::<F2>::atom(1));
+    let rows = [x.clone(), y.clone(), x.mul(&y)];
+    let space: Space<F2> = Space::build(&rows, true);
+    assert!(space.query(&x.add(&y)).is_some(), "x + y spans");
+    assert!(space.query(&x.mul(&y)).is_some(), "xy is a row");
+    assert!(
+        space.query(&x.add(&Poly::constant(F2::ONE))).is_none(),
+        "the constant 1 is outside the span"
+    );
 }
