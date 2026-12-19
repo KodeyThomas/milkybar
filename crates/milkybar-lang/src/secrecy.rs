@@ -7,7 +7,7 @@
 //! reported once per statement, at the sink or, when the sink is in a callee, at the call
 //! (L0402). Struct fields are tracked separately; an array has one label for all elements.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::codes;
 use crate::ir::{BinOp, Block, Expr, Label, Labels, Place, Program, Stmt, Type, expr_type};
@@ -290,6 +290,8 @@ struct Cx<'a> {
     hot: Mask,
     env: HashMap<String, Tree>,
     types: HashMap<String, Type>,
+    /// Locals declared `public`: every write to them is a sink.
+    public: HashSet<String>,
     sum: Summary,
     stmt: Pos,
     reports: Vec<Report>,
@@ -468,12 +470,12 @@ impl Cx<'_> {
     }
 
     /// The local a place writes, the field path within it, and whether the path crosses a
-    /// `public` field.
+    /// `public` local or field.
     fn place(&mut self, p: &Place) -> (String, Vec<usize>, Type, bool) {
         match p {
             Place::Local { name } => {
                 let ty = self.types.get(name).cloned().unwrap_or(Type::Unit);
-                (name.clone(), Vec::new(), ty, false)
+                (name.clone(), Vec::new(), ty, self.public.contains(name))
             }
             Place::Index { base, index } => {
                 let (name, path, ty, public) = self.place(base);
@@ -528,6 +530,11 @@ impl Cx<'_> {
                     Some(Label::Secret) => v = v.map(&|m| m | SECRET),
                     Some(Label::Public) => self.sink(v.flat(), Kind::Public, value.span()),
                     None => {}
+                }
+                if *label == Some(Label::Public) {
+                    self.public.insert(name.clone());
+                } else {
+                    self.public.remove(name);
                 }
                 self.bind(name, ty, v);
             }
@@ -650,6 +657,7 @@ impl<'a> Analysis<'a> {
                 hot,
                 env: env.clone(),
                 types: types.clone(),
+                public: HashSet::new(),
                 sum: blank.clone(),
                 stmt: pos(span),
                 reports: Vec::new(),

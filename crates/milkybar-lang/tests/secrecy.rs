@@ -185,6 +185,11 @@ fn qualified_results_fields_and_parameters() {
             "fn f(k: secret u256, o: Out) -> Out { let mut p = o; p.state = k; return p; }",
             None,
         ),
+        // Assigning a secret to a `public` local, even one never read again.
+        (
+            "fn f(k: secret u256) -> u256 { let mut x: public u256 = 0u256; x = k; return 0u256; }",
+            Some("L0409"),
+        ),
         // A `public` parameter is a sink for its callers.
         (
             "fn g(x: public u256) -> u256 { return x; } fn f(k: secret u256) -> u256 { return g(k); }",
