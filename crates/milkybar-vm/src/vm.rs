@@ -70,6 +70,8 @@ struct Machine<'a, O: Observer> {
     code: &'a [u8],
     funcs: &'a [FuncMeta],
     region_end: &'a [u32],
+    /// Each function's import list (empty in `vm-isa-1`).
+    imports: &'a [Vec<u32>],
     isa: Isa,
     profile: &'a Profile,
     frames: Vec<Frame>,
@@ -376,10 +378,12 @@ impl<O: Observer> Machine<'_, O> {
                 }
             }
             opcode::CALL => {
-                let index = self.imm_u32(pc) as usize;
-                if index >= self.funcs.len() {
-                    trap_at!(self, TrapKind::InvalidCallTarget, pc);
-                }
+                let caller = self.frames[self.top()].func;
+                let imports = self.imports.get(caller).map_or(&[][..], Vec::as_slice);
+                let index = match self.isa.call_target(imports, self.imm_u32(pc)) {
+                    Some(index) if (index as usize) < self.funcs.len() => index as usize,
+                    _ => trap_at!(self, TrapKind::InvalidCallTarget, pc),
+                };
                 let callee = &self.funcs[index];
                 let nargs = callee.nargs as u64;
                 let nrets = callee.nrets as u64;
@@ -887,6 +891,7 @@ impl VerifiedArtifact {
             code: self.code(),
             funcs: self.funcs(),
             region_end: self.region_ends(),
+            imports: self.import_lists(),
             isa: self.isa(),
             profile,
             frames: vec![Frame {
@@ -941,6 +946,7 @@ mod tests {
             code,
             funcs,
             region_end,
+            imports: &[],
             isa: Isa::V1,
             profile,
             frames: vec![Frame {

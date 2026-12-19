@@ -194,6 +194,16 @@ impl Isa {
         }
     }
 
+    /// The global function a `CALL` immediate names, given the calling
+    /// function's import list: the immediate itself in `vm-isa-1`, entry
+    /// `imm` of the list in `vm-isa-2` (`None` past its end).
+    pub fn call_target(self, imports: &[u32], imm: u32) -> Option<u32> {
+        match self {
+            Isa::V1 => Some(imm),
+            Isa::V2 => imports.get(imm as usize).copied(),
+        }
+    }
+
     /// [`info`] under this ISA and its schedule; `None` for an unassigned byte.
     pub fn info(self, op: u8) -> Option<Info> {
         match (self, op) {
