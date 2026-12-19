@@ -108,37 +108,32 @@ fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
-/// Concatenated library files, all but the last without their `test` blocks.
+/// Concatenated program files, all but the last without their `test` blocks.
 fn bundle(files: &[String]) -> String {
-    let mut source = String::new();
-    for (i, file) in files.iter().enumerate() {
-        let text = std::fs::read_to_string(root().join(file)).unwrap();
-        let mut skip = false;
-        for line in text.lines() {
-            skip |= i + 1 < files.len() && line.starts_with("test \"");
-            if !skip {
-                source.push_str(line);
-                source.push('\n');
+    let last = files.len() - 1;
+    files
+        .iter()
+        .enumerate()
+        .map(|(i, file)| {
+            let text = std::fs::read_to_string(root().join(file)).unwrap();
+            if i < last {
+                milkybar_lang::stdlib::strip_tests(&text)
+            } else {
+                text.lines().map(|l| format!("{l}\n")).collect()
             }
-            skip &= line != "}";
-        }
-    }
-    source
+        })
+        .collect()
 }
 
 /// The programs `scripts/check-lower-libs.sh` runs: each library that is not the tail of a
-/// bundle, each `examples/lang` program, and each bundle in `lib/lang/README.md`.
+/// bundle, each `examples/lang` program, and each bundle in `lib/lang/bundles.txt`.
 fn programs() -> Vec<(String, Vec<String>)> {
-    let readme = std::fs::read_to_string(root().join("lib/lang/README.md")).unwrap();
-    let block = readme.split("```text").nth(1).unwrap().split("```").next();
-    let bundles: Vec<(String, Vec<String>)> = block
-        .unwrap()
-        .lines()
-        .filter(|l| l.contains(".mb"))
-        .map(|l| {
-            let mut words = l.split_whitespace();
-            let name = words.next().unwrap().trim_end_matches(':').to_string();
-            (name, words.map(|f| format!("lib/lang/{f}")).collect())
+    let bundles: Vec<(&str, Vec<String>)> = milkybar_lang::stdlib::bundles()
+        .map(|(name, files)| {
+            (
+                name,
+                files.iter().map(|f| format!("lib/lang/{f}")).collect(),
+            )
         })
         .collect();
     let mut out = Vec::new();

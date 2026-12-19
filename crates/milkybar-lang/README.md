@@ -215,9 +215,9 @@ the contract, not the body: every operand flows to the result; for the field
 and curve prims the first operand (modulus or descriptor) is public; `_vt`
 scalars are public; the hash compressions have no public operand. Their
 bodies are still checked as ordinary functions, since they run at isa 1 and
-in the interpreter. Only two sites fail: `pc_sw_mul` (`prims.mb:565`) and
-`pc_te_mul` (`prims.mb:711`), the references that skip leading zero bits, as
-`lib/lang/README.md` already notes (decision 7).
+in the interpreter. Only two sites failed: `pc_sw_mul` (`prims.mb:565`) and
+`pc_te_mul` (`prims.mb:711`), the references that skipped leading zero bits.
+M4 made both scan all 256 bits (decision 7).
 
 **What a well-typed entry guarantees.** Take two runs whose public inputs and
 declassified values are equal. They have the same control flow, the same
@@ -473,7 +473,7 @@ statement are secret, the report names the one in that statement before one
 in a callee, and a branch before an operand. A `secret` parameter is reported
 at the library line; its callers see it as an ordinary polymorphic
 parameter. The `prim_*` reference bodies are checked against their contract,
-which reports `pc_sw_mul` and `pc_te_mul` (decision 7).
+which reported `pc_sw_mul` and `pc_te_mul` until M4 (decision 7).
 
 ### 8. Milestones
 
@@ -1229,9 +1229,9 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: design only. Nothing below is implemented. The owner approved all 16
-decisions in §10 on 2026-12-19, with decision 14 changed: the restriction of
-precompile recognition to `std/` lands now, before M3.
+Status: M1 (the manifest) is implemented; nothing else below is. The owner
+approved all 16 decisions in §10 on 2026-12-19, with decision 14 changed: the
+restriction of precompile recognition to `std/` lands now, before M3.
 
 ### 1. Today, measured
 
@@ -1663,3 +1663,218 @@ Each decision has a recommendation.
     WS14 M4 (the `lib/lang` secrecy cleanup) and before WS16 M9, so that the
     field types are declared once per module as `pub field`. M7's rewrites
     are scripted, so any rebase only re-runs the script.
+
+## Hash-based signatures (WS20 design, part c)
+
+Status: design signed off by the owner on 2026-12-19, all 9 decisions as recommended. Nothing below is implemented yet. It covers WOTS+, XMSS and
+SLH-DSA written in `lib/lang` on the existing hash precompiles
+(`SHA256_BLOCK`, `SHA512_BLOCK`, `KECCAK_F1600`), and how the protocol tier
+uses them through part a's `sig` declarations (#212) and part b's
+`Bytes<N>` and `state` (#213). It proposes no VM, ISA or gas change. §9
+lists the decisions for the owner.
+
+Every reference below is `origin/main` at `9c9434f1`.
+
+### 1. Today, measured
+
+- **The hashes exist, with their compressions as precompiles.**
+  `sha256.mb` exposes an incremental `Sha256State { h, buf, n, total }`
+  (`sha256_init`, `sha256_update_bytes`, `sha256_final`), so a midstate is a
+  struct copy. `sha512.mb` has the same shape. `keccak.mb` has `sha3_256`,
+  `keccak_256` and `shake256(msg, out_len)` with `out_len <= 512`. At isa 2
+  each compression or permutation is one `XOP` (96, 216 and 112 gas); the
+  padding and byte packing around it stay bytecode.
+- **What a block costs.** At isa 1 one SHA-256 block is 215,712 gas
+  (`crates/milkybar-vm/README.md`, section 1). At isa 2 the compression is
+  96 gas, so the cost of a short hash call is the bytecode that packs bytes
+  into words and back; M1 measures it. Every estimate below is in hash
+  calls, which M1 turns into gas.
+- **The language has what the schemes need:** `[u8; N]`, `bytes` with
+  public lengths, `u32`/`u64` with shifts, loops, structs, `secret` (WS14),
+  modules (WS17). It has no generics and no function values, so a choice of
+  hash family is a branch on a public constant, as the curve libraries
+  branch on `target_isa()`.
+
+### 2. Scope
+
+| Scheme | Standard | Kind | Sizes (pk / sig) | Hashes |
+|---|---|---|---|---|
+| WOTS+ | FIPS 205 §5 (SLH-DSA's variant) | internal component only | — | as its parent |
+| SLH-DSA-SHA2-128s / 128f | FIPS 205 | stateless | 32 / 7,856 and 17,088 | SHA-256 |
+| SLH-DSA-SHAKE-128s / 128f | FIPS 205 | stateless | 32 / 7,856 and 17,088 | SHAKE256 |
+| XMSS-SHA2_10_256 | RFC 8391 | stateful, 2^10 signatures | 68 (with the OID) / 2,500 | SHA-256 |
+
+The 192 and 256 sets (SHA-512 for `H`, `T` and `H_msg` at those levels) use
+the same code with other parameters; they follow once the 128 sets pass
+(decision 1).
+
+### 3. Cost in hash calls
+
+Counted from the FIPS 205 and RFC 8391 algorithms (`F`, `H`, `T`, `PRF`
+calls; an SLH-DSA-SHA2 `F` at `n = 16` is one compression after a cached
+`PK.seed` midstate):
+
+| Operation | SLH-DSA-128s | SLH-DSA-128f | XMSS-SHA2_10_256 |
+|---|---:|---:|---:|
+| verify | about 2,100 (at most 3,950) | about 6,100 (at most 11,900) | about 1,800 (at most 3,400), 2 blocks each |
+| sign | about 2.2 million | about 105,000 | about 1,600 with the tree cached in state (§5a) |
+| keygen | about 290,000 (the top XMSS tree) | about 4,500 | about 3.4 million |
+
+Verification is practical on the VM at every set. Signing at 128s is about
+20 times the hash work of 128f, and with the per-call bytecode overhead it
+may not fit the default profile's gas limit; decision 3 covers it.
+
+### 4. Library structure
+
+```text
+std/hbs/adrs.mb        the 32-byte ADRS (and the 22-byte compressed form for SHA2)
+std/hbs/thash.mb       F, H, T_l, PRF, PRF_msg, H_msg for the SHA2 and SHAKE families
+std/hbs/wots.mb        chain, pk_gen, sign, pk_from_sig
+std/hbs/merkle.mb      tree hash and root from an authentication path
+std/hbs/fors.mb        FORS sign and pk_from_sig
+std/hbs/slh_dsa.mb     keygen, sign, verify over a public SlhParams
+std/slh_dsa_sha2_128s.mb, _128f.mb, std/slh_dsa_shake_128s.mb, _128f.mb
+                       thin wrappers with fixed-size arrays
+std/hbs/xmss.mb        RFC 8391 XMSS: keygen, sign(sk, idx, msg), verify
+```
+
+- **One generic body, thin wrappers** (decision 2). The language has no
+  const generics, so the shared code works on `bytes` with public lengths
+  and a `SlhParams { n, h, d, hp, a, k, lg_w, m, family }` value; each
+  wrapper fixes the parameters and converts to `[u8; N]` at the boundary, the
+  types the protocol tier and the entry ABI need.
+- **Midstates.** `thash.mb` computes `sha256(PK.seed || 0^(64-n))` once per
+  key and copies the state for each call, as FIPS 205 §11.2 intends. That
+  uses `sha256.mb`'s existing struct; under WS17 it needs those names to be
+  `pub`, which is WS17 M7(a)'s job, not a new API.
+- **Signing randomness.** SLH-DSA signs hedged: `opt_rand` is an argument the
+  caller draws (the protocol tier passes a `rand` slot), and the deterministic
+  variant (`opt_rand = PK.seed`) is the same function with that argument, used
+  by the known-answer tests (decision 4). Pure SLH-DSA with an empty context
+  string; no HashSLH-DSA (decision 5).
+- **XMSS is pure, with an explicit index.** `xmss_sign(sk, idx, msg)` takes
+  the leaf index as an argument and returns the signature; the library keeps
+  no state. The index lives in the protocol tier as a `state Counter`, where
+  part b's static rule, `rollback` threat and `once` goal apply (decision 7).
+
+### 5. Constant time (WS14)
+
+Secret inputs are `SK.seed`, `SK.prf` and, for XMSS, the WOTS seeds.
+Everything that decides control flow or an address is public:
+
+- **Chain lengths** are the base-`w` digits of the message digest and its
+  checksum, which a verifier recomputes: public.
+- **FORS and hypertree indices** come from `H_msg(R, PK.seed, PK.root, M)`.
+  `R = PRF_msg(SK.prf, opt_rand, M)` is secret until it is written into the
+  signature, so it is `declassify`d there, with the reason "`R` is the first
+  field of the signature".
+- **Revealed secrets.** FORS signatures contain secret leaves, and WOTS
+  signatures contain intermediate chain values. Each is declassified where it
+  is copied into the signature, with the reason "published in the signature
+  by design". Nothing else derived from a secret seed leaves.
+- **Tree hashing** runs over all leaves in a fixed order; the
+  authentication path is selected by a public index.
+
+So a signer has three or four `declassify` sites, each listed by `milkybar
+lang audit`, and `milkybar lower ct` with `--secret-arg` on the seeds must
+show traces independent of them (M2's acceptance).
+
+### 5a. XMSS state size
+
+RFC 8391 signing needs the authentication path of leaf `idx`. Recomputing
+the tree per signature costs keygen's 3.4 million calls each time. Caching
+every node of the height-10 tree is 2,047 x 32 = 65,504 bytes, which fits
+part b's `Bytes<65536>` bound; signing then costs one WOTS signature.
+BDS traversal needs a few kilobytes but much more code (decision 6).
+
+### 6. Protocol tier
+
+```text
+sig S = slh_dsa_sha2_128f;                       // stateless
+sig X = xmss_sha2_10_256;                        // stateful
+role A { secret sk = random(X.Sk); public vk = X.pk(sk); state public i: Counter = 0; }
+step s { A { let t = X.sign(sk, i, m); set i = i + 1; } A -> B: t; }
+goal once A.i;
+```
+
+- **Theory.** `verify(pk(sk), m, sign(sk, m)) = true` for SLH-DSA (hedging
+  coins invisible), and `verify(pk(sk), m, sign(sk, i, m)) = true` for XMSS.
+  Completeness is claimed only after the M15.9 review records a strong-
+  unforgeability reference for the scheme; until then it is `BestEffort`
+  (WS15 decision 6).
+- **Index reuse.** XMSS's theory is `Complete` only on runs in which no index
+  repeats. A run with a repeated index (possible only through `rollback` or a
+  lost update under `interleave`) is an ATTACK on `goal once`, replayed on
+  the VM, and makes every other goal that depends on that key `UNKNOWN`, not
+  HOLDS: after reuse, forgeries are possible for some messages and the theory
+  does not say which, so neither a HOLDS nor a forgery ATTACK can be claimed.
+- **symvm (WS18).** `sig.slh-dsa-sha2-128f.verify/1` and `.sign/1`, and the
+  XMSS rows, are intrinsics with pinned code hashes. Their bodies run
+  concretely (thousands of hash calls each), and the dynamic check compares
+  `verify`'s Bool with the normal form.
+
+### 7. Milestones
+
+Each is one small PR with tests, all on `vm-isa-1` and `vm-isa-2`.
+
+- **M0** (this PR): the design.
+- **M1, `adrs`, `thash`, `wots`:** SHA2 and SHAKE families at `n = 16`.
+  Acceptance: WOTS+ chains and public keys equal those of the FIPS 205
+  reference on pinned vectors; the gas of `F` measured at isa 2 and the §3
+  table restated in gas.
+- **M2, `merkle`, `fors`, `slh_dsa` verify, then sign, at 128f:** ACVP
+  known-answer vectors for keygen, sign (deterministic) and verify, plus
+  invalid signatures; constant-time traces in the seeds; the `declassify`
+  sites in the audit golden list.
+- **M3, 128s:** verify on ACVP vectors in CI; sign per decision 3.
+- **M4, SHAKE variants** on `keccak.mb`.
+- **M5, XMSS-SHA2_10_256** with the cached tree, against vectors from the
+  RFC 8391 reference implementation.
+- **M6, protocol tier:** the `sig` schemes in part a's adapter, the XMSS
+  `once` example with a `rollback` ATTACK (part b M5), an SLH-DSA-signed
+  key exchange example, symvm rows.
+
+### 8. Soundness
+
+| # | Risk | What closes it |
+|---|---|---|
+| 1 | The library computes a different function from the standard | ACVP and reference vectors, valid and invalid, in `conformance/`; differential runs at both ISAs |
+| 2 | The library verifies a signature the standard rejects, making the theory's `No` wrong | invalid-signature vectors (flipped bits in each field, wrong lengths); symvm's dynamic check on each lifted `verify` |
+| 3 | Index reuse hidden from the engine | the static rule of part b, `once`, and `UNKNOWN` for dependent goals after reuse (§6) |
+| 4 | A secret leaks through timing | §5: `lower ct` traces, `audit` lists the declassify sites |
+| 5 | Strong unforgeability assumed without a reference | `BestEffort` until M15.9's review (§6) |
+
+### 9. Decisions for the owner
+
+Each decision has a recommendation.
+
+1. **Parameter sets.** Recommended: SLH-DSA-SHA2-128s/128f,
+   SLH-DSA-SHAKE-128s/128f and XMSS-SHA2_10_256 first; 192 and 256 sets
+   after, with no new code. WOTS+ is not exposed as a protocol `sig` (a
+   one-time scheme with `once` would be a teaching example, not a target).
+2. **Code shape.** Recommended: one generic body over `bytes` with public
+   parameters, plus fixed-array wrappers per set. Alternative: one module per
+   set generated from a template by a script, which is faster per call but
+   multiplies the code to review.
+3. **Signing at 128s on the VM.** About 2.2 million hash calls per
+   signature. Recommended: CI verifies 128s on ACVP vectors and signs at 128f
+   only; 128s signing runs nightly, under the researcher profile's gas
+   limit. Alternative: require 128s signing in every CI run, which may need a
+   higher default gas limit (an owner call on profiles, not a VM change).
+4. **Hedged signing.** Recommended: `opt_rand` drawn by the caller, with the
+   deterministic form used only by known-answer tests.
+5. **Pure SLH-DSA, empty context.** Recommended. HashSLH-DSA and context
+   strings can come later as arguments.
+6. **XMSS state.** Recommended: cache the whole height-10 tree (65,504 bytes
+   of state). Alternative: BDS traversal, about 4 KB of state and much more
+   code.
+7. **XMSS index in the protocol tier.** Recommended: the library takes an
+   explicit index; the protocol keeps it as a `state Counter` (part b).
+8. **No VM change.** Recommended: none. A hash-chain or `thash` precompile
+   would cut the byte-packing overhead, but it is a VM, ISA and gas change;
+   bring it only if M1's measurement makes 128f signing impractical.
+9. **Reference implementations for conformance.** Recommended: pin NIST ACVP
+   vectors as data in `conformance/vectors/`, and generate XMSS vectors with
+   the RFC 8391 reference code once, by a recorded script. No dependency is
+   added to `milkybar-lang` or `milkybar-vm`; if a Rust reference crate is
+   wanted in `conformance/`, that is a separate owner call.
