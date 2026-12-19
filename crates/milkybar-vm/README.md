@@ -354,8 +354,21 @@ reaching them, and `lower ct` (VM traces) does not see host time.
 Tier H (`crates/milkybar-lang/README.md` §6; 10^5 samples per class, fixed
 versus random secret, |t| > 4.5 fails; `ADDMOD`/`MULMOD` as `key op key mod
 m` with a public `m`): **2 of 4 runs clean on a heavily loaded machine; the
-failures are attributed to noise but not proven.** The settling run is the
-nightly Tier H job (WS14 T2) on CI runners.
+failures are attributed to noise but not proven.** Timing stays advisory: the
+Tier H job (`.github/workflows/tier-h.yml`, WS14 T2) reruns it on CI runners,
+nightly and on PRs touching `src/u256.rs`, and each report carries a
+random-versus-random null case per op as its own false-positive baseline.
+
+The gating evidence for `ADDMOD`/`MULMOD` is `scripts/check-ct-asm.sh` (CI job
+`ct-asm`, blocking). It disassembles `U256::addmod`, `U256::mulmod` and the
+`u256` functions they call out of line in the x86-64 release binary, confirms
+the interpreter calls those copies, and fails on any conditional jump other
+than the `n == 0` test and loop-counter branches, on any `div`/`idiv` or
+`__udivti3`/`__umodti3` call, and on any other call. **It fails today:** LLVM
+lowers the `r + (d & lt_mask(q0, r))` correction in `div_2by1`, inlined into
+both functions, to `cmp; jb`, a branch on values derived from the secret
+dividend. So on x86-64 the host-level claim for `ADDMOD`/`MULMOD` does not yet
+hold; removing the branch is a VM change awaiting an owner decision.
 
 | Run | Load | `<` | `>>` | `*`, `^` (controls) | `ADDMOD` | `MULMOD` | `/`, `%` (must leak) |
 |---|---|---|---|---|---|---|---|
