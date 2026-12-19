@@ -335,8 +335,20 @@ There are two levels.
    iteration counts (all `w` bits of a scalar or exponent), constant-time
    inversion and square root. This matters because the WS6b session host runs
    roles with real secrets. Both levels hold for composite moduli too: the
-   code path never depends on whether `m` is prime. `MULMOD` already fails it, which is one reason not
-   to stop at scenario S0.
+   code path never depends on whether `m` is prime.
+
+The `vm-isa-1` word ops follow the host level too, with one stated exception
+(WS14 decision 13, `src/u256.rs`). `ADDMOD`, `MULMOD`, `LT`, `GT`, `SLT`,
+`SGT`, `SHL`, `SHR`, `SAR`, `ROL` and `ROR` run in time independent of their
+operand values (bar a shift amount of 256 or more): comparisons by borrow,
+shifts by masked limb selection,
+and `ADDMOD`/`MULMOD` by a fixed-shape Knuth division with masked corrections.
+`DIV`, `SDIV`, `MOD` and `SMOD` are **variable-time on the host and for public
+operands only**: they keep the early-exit Knuth division, whose time depends on
+the operand lengths. milkybar-lang makes both operands of `/` and `%` secret
+sinks (WS14 decision 3), so well-typed code never sends a secret there;
+hand-written bytecode that divides a secret leaks its length through host time.
+`EXP` is variable-time in the exponent, whose byte length gas already prices.
 
 Tests: (a) a property test per op runs random secret operands under a fixed
 public descriptor and requires identical gas and event streams; (b)
