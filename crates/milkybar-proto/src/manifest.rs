@@ -179,7 +179,7 @@ pub fn to_json(
             ("function_index", m.function_index.into()),
             ("nargs", usize::from(m.nargs).into()),
             ("args", J::Arr(args.collect())),
-            ("result", J::Str(m.result.ty.to_string())),
+            ("result", J::Str(m.result.wire_type().to_string())),
             ("rejections", J::Arr(rejections.collect())),
         ]
     };

@@ -174,8 +174,9 @@ impl Program {
 
         let mut code = Vec::with_capacity(code_len as usize);
         for (fi, f) in self.funcs.iter().enumerate() {
+            // Labels hold the value a jump immediate encodes.
             let mut labels: HashMap<&str, u32> = HashMap::new();
-            let mut off = bases[fi];
+            let mut off = bases[fi] - self.isa.jump_base(bases[fi]);
             for item in &f.items {
                 if let Item::Label(name) = item {
                     labels.insert(name.as_str(), off);
@@ -214,7 +215,7 @@ impl Program {
         let mut out = Vec::with_capacity(24 + 16 * self.funcs.len() + code.len());
         out.extend_from_slice(&crate::verifier::MAGIC);
         out.extend_from_slice(&self.isa.version().to_be_bytes());
-        out.extend_from_slice(&0u16.to_be_bytes());
+        out.extend_from_slice(&self.isa.header_flags().to_be_bytes());
         out.extend_from_slice(&self.isa.gas_schedule_id().to_be_bytes());
         out.extend_from_slice(&code_len.to_be_bytes());
         out.extend_from_slice(&(self.funcs.len() as u32).to_be_bytes());

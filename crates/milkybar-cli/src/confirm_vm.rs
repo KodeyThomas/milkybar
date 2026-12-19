@@ -68,47 +68,25 @@ pub struct ConfirmVm {
 }
 
 impl ConfirmVm {
-    /// Takes `--no-confirm-vm`, `--confirm-vm` (the default, kept as a no-op), `--profile P`,
-    /// `--gas N` and `--isa 1|2` out of the `attack` flags; `None` with `--no-confirm-vm`. Exits 1
+    /// Reads `--no-confirm-vm`, `--confirm-vm` (the default, kept as a no-op), `--profile P`,
+    /// `--gas N` and `--isa 1|2` from the `attack` flags; `None` with `--no-confirm-vm`. Exits 1
     /// on a usage error, as `milkybar attack` does.
-    pub fn from_flags(flags: &[String]) -> (Option<ConfirmVm>, Vec<String>) {
-        let usage = |m: &str| -> ! {
-            eprintln!(
-                "error: {m}\nusage: milkybar attack <file.mb> [--budget N] [--no-confirm-vm | [--profile <default|researcher>] [--gas N] [--isa 1|2]]"
-            );
-            process::exit(1);
-        };
-        let (mut on, mut off, mut name, mut gas, mut rest) = (false, false, None, None, Vec::new());
-        let mut isa = None;
-        let mut it = flags.iter();
-        while let Some(flag) = it.next() {
-            let mut value = || {
-                it.next()
-                    .unwrap_or_else(|| usage(&format!("{flag} needs a value")))
-            };
-            match flag.as_str() {
-                "--confirm-vm" => on = true,
-                "--no-confirm-vm" => off = true,
-                "--profile" => name = Some(value().clone()),
-                "--gas" => {
-                    let raw = value();
-                    gas = Some(raw.parse::<u64>().unwrap_or_else(|_| {
-                        usage(&format!("--gas needs a non-negative integer, got `{raw}`"))
-                    }));
-                }
-                "--isa" => {
-                    isa = Some(crate::isa::parse(Some(value())).unwrap_or_else(|e| usage(e)))
-                }
-                _ => rest.push(flag.clone()),
-            }
-        }
-        if off {
-            if on || name.is_some() || gas.is_some() || isa.is_some() {
+    pub fn from_flags(args: &crate::flags::Args) -> Option<ConfirmVm> {
+        let usage = |m: &str| -> ! { crate::flags::usage("attack", m) };
+        let (name, isa) = (args.value("--profile"), args.value("--isa"));
+        let gas = args.value("--gas").map(|raw| {
+            raw.parse::<u64>().unwrap_or_else(|_| {
+                usage(&format!("--gas needs a non-negative integer, got `{raw}`"))
+            })
+        });
+        let isa = isa.map(|v| crate::isa::parse(Some(v)).unwrap_or_else(|e| usage(e)));
+        if args.has("--no-confirm-vm") {
+            if args.has("--confirm-vm") || name.is_some() || gas.is_some() || isa.is_some() {
                 usage("--no-confirm-vm takes no --confirm-vm, --profile, --gas or --isa");
             }
-            return (None, rest);
+            return None;
         }
-        let profile = match (name.as_deref().unwrap_or("default"), gas) {
+        let profile = match (name.unwrap_or("default"), gas) {
             ("default", None) => Profile::default_profile(),
             ("researcher", Some(gas)) => Profile::researcher(gas),
             ("researcher", None) => usage("`--profile researcher` needs --gas N"),
@@ -119,12 +97,11 @@ impl ConfirmVm {
         if let Err(e) = profile.validate() {
             usage(&format!("invalid profile: {e}"));
         }
-        let vm = ConfirmVm {
+        Some(ConfirmVm {
             profile,
             lowered: None,
             not_reproduced: 0,
-        };
-        (Some(vm), rest)
+        })
     }
 
     /// The ISA version the profile lowers for.
