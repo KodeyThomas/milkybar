@@ -32,6 +32,8 @@ use crate::{
 };
 use crate::{aggregate_words, field_layout, is_scalar};
 
+mod field;
+
 /// The opcode module names only the endpoints of the `DUP` and `SWAP` ranges.
 const DUP2: u8 = opcode::DUP1 + 1;
 const DUP3: u8 = opcode::DUP1 + 2;
@@ -1291,11 +1293,21 @@ impl<'a> FuncEmitter<'a> {
         match expr {
             // The identity: no bytecode, so annotated and unannotated programs lower alike.
             Expr::Declassify { value, .. } => self.eval_expr(value),
-            // Field types lower from WS16 M7; validation rejects them first.
-            Expr::Builtin { span, .. } => Err(LowerError {
-                span: *span,
-                kind: LowerErrorKind::Internal("field built-in in the IR"),
-            }),
+            Expr::Builtin {
+                builtin,
+                args,
+                span,
+                ..
+            } => self.lower_builtin(*builtin, args, *span),
+            // A field literal is canonical (L0425).
+            Expr::Int {
+                value,
+                ty: Type::Field(_),
+                ..
+            } => {
+                self.push_u256(VmU256(value.limbs));
+                Ok(())
+            }
             Expr::Int { value, ty, span } => {
                 let Type::U(bits) = ty else {
                     return Err(LowerError {
@@ -1352,6 +1364,12 @@ impl<'a> FuncEmitter<'a> {
                 }
             }
             Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ty: Type::Field(id),
+                span,
+            } => self.field_neg(*id, operand, *span),
+            Expr::Unary {
                 op, operand, ty, ..
             } => {
                 self.eval_expr(operand)?;
@@ -1377,7 +1395,10 @@ impl<'a> FuncEmitter<'a> {
                 ty,
                 span,
                 ..
-            } => self.eval_binary(*op, lhs, rhs, ty, *span),
+            } => match ty {
+                Type::Field(id) => self.field_binary(*id, *op, lhs, rhs, *span),
+                _ => self.eval_binary(*op, lhs, rhs, ty, *span),
+            },
             Expr::Call {
                 name, args, span, ..
             } => self.lower_call(name, args, *span),
@@ -2114,6 +2135,10 @@ impl<'a> FuncEmitter<'a> {
             }
             (ir::ConstValue::Bool(value), Type::Bool) => {
                 self.push_u64(u64::from(*value));
+                Ok(())
+            }
+            (ir::ConstValue::Field(value, a), Type::Field(b)) if a == b => {
+                self.push_u256(VmU256(value.limbs));
                 Ok(())
             }
             _ => Err(LowerError {
