@@ -60,6 +60,11 @@ pub(super) enum Use<F: Field> {
     DecKey(Sym<F>),
     /// The key of an `M.mac`.
     MacKey(Sym<F>),
+    /// The public key of an `S.verify` outside a `verify` block, with its
+    /// declaration (`asym.rs`).
+    Verify(String, Sym<F>),
+    /// A step the theories do not decide, with the reason.
+    Unmodelled(&'static str),
 }
 
 /// The symmetric part of an evaluation context.
@@ -73,6 +78,15 @@ pub(super) struct State<F: Field> {
     pub(super) uses: Vec<Use<F>>,
     /// A role asserted inside a step in this run.
     pub(super) step_checks: bool,
+    /// A `verify` block is being evaluated.
+    pub(super) in_verify: bool,
+    /// The ideal signature and KEM stand-ins' tables (`asym.rs`): every key
+    /// pair `(decl, pk, sk)` and encapsulation `(decl, c, pk, r)` computed.
+    pub(super) keys: Vec<(String, Value, Value)>,
+    pub(super) encaps: Vec<(String, Value, Value, Value)>,
+    /// Attacker ciphertexts, each an encapsulation under the attacker's coins
+    /// to whichever key decapsulates it.
+    pub(super) wild: BTreeSet<usize>,
 }
 
 impl<F: Field> Default for State<F> {
@@ -82,6 +96,10 @@ impl<F: Field> Default for State<F> {
             expect: None,
             uses: Vec::new(),
             step_checks: false,
+            in_verify: false,
+            keys: Vec::new(),
+            encaps: Vec::new(),
+            wild: BTreeSet::new(),
         }
     }
 }
@@ -166,7 +184,7 @@ fn sort_of_annotation(ty: &str) -> u8 {
     }
 }
 
-fn prf(profile: Profile, tag: &str, vals: &[Value]) -> Option<Vec<u8>> {
+pub(super) fn prf(profile: Profile, tag: &str, vals: &[Value]) -> Option<Vec<u8>> {
     match hash(profile, false, tag, vals)? {
         Value::Bytes(b) => Some(b),
         _ => None,
@@ -272,7 +290,9 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         match (self.sym.prims.get(decl), op) {
             (Some(PrimKind::Mac), "mac")
             | (Some(PrimKind::Kdf), "extract" | "expand")
-            | (Some(PrimKind::Aead), "enc" | "dec") => Ok((decl, op)),
+            | (Some(PrimKind::Aead), "enc" | "dec")
+            | (Some(PrimKind::Sig), "pk" | "sign" | "verify")
+            | (Some(PrimKind::Kem), "pk" | "encaps" | "key" | "decaps") => Ok((decl, op)),
             (Some(_), _) => Err(Ev::fatal(format!("`{decl}` has no operation `{op}`"))),
             (None, _) => Err(Ev::fatal(format!("unknown primitive `{decl}`"))),
         }
@@ -287,6 +307,12 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
     ) -> Result<Dual<F>, Ev> {
         let (decl, op) = self.prim_op(callee)?;
         let (decl, op) = (decl.to_string(), op.to_string());
+        if matches!(
+            self.sym.prims.get(&decl),
+            Some(PrimKind::Sig | PrimKind::Kem)
+        ) {
+            return self.call_asym(env, &decl, &op, args);
+        }
         let arity_ok = match op.as_str() {
             "mac" | "extract" => args.len() >= 2,
             "expand" => args.len() == 2,
@@ -331,7 +357,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     .ok_or(Ev::Unbound)?;
                 let id = self.intern(false, &atom_tag(&decl, "enc", 0), syms, val.clone());
                 self.atoms[id].label = format!("{}(..)", callee.name);
-                self.atoms[id].plain = Some(vals[3].clone());
+                self.atoms[id].plain = vec![vals[3].clone()];
                 Ok(Dual {
                     sym: Sym::Bytes(id),
                     val,
@@ -389,6 +415,12 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
     ) -> Result<Sym<F>, Ev> {
         let (decl, op) = self.prim_op(callee)?;
         let (decl, op) = (decl.to_string(), op.to_string());
+        if matches!(
+            self.sym.prims.get(&decl),
+            Some(PrimKind::Sig | PrimKind::Kem)
+        ) {
+            return self.call_asym_sym(env, &decl, &op, args);
+        }
         let expect = self.sym.expect.take();
         let mut syms = Vec::new();
         for a in args {
@@ -406,7 +438,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
 }
 
 /// Every expression of the protocol with the role that evaluates it.
-fn owned_exprs(proto: &Protocol) -> Vec<(&str, &Expr, Option<&Ident>)> {
+pub(super) fn owned_exprs(proto: &Protocol) -> Vec<(&str, &Expr, Option<&Ident>)> {
     let mut out: Vec<(&str, &Expr, Option<&Ident>)> = bindings_with_owner(proto)
         .into_iter()
         .map(|(o, b)| (o, &b.value, b.ty.as_ref()))
@@ -431,7 +463,7 @@ fn owned_exprs(proto: &Protocol) -> Vec<(&str, &Expr, Option<&Ident>)> {
 }
 
 /// Every call in `e`, nested ones included.
-fn calls(e: &Expr) -> Vec<(&Ident, &[Expr])> {
+pub(super) fn calls(e: &Expr) -> Vec<(&Ident, &[Expr])> {
     let mut out = Vec::new();
     let mut stack = vec![e];
     while let Some(e) = stack.pop() {
@@ -450,7 +482,7 @@ fn calls(e: &Expr) -> Vec<(&Ident, &[Expr])> {
 
 /// Whether `e`, evaluated by `role`, may depend on a value delivered to it:
 /// any name it reaches through `role`'s bindings arrives on a wire.
-fn delivered(proto: &Protocol, role: &str, e: &Expr) -> bool {
+pub(super) fn delivered(proto: &Protocol, role: &str, e: &Expr) -> bool {
     let bindings = bindings_with_owner(proto);
     let mut names = BTreeSet::new();
     expr_refs(e, &mut names);
@@ -513,21 +545,36 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
         }
     }
     for block in &blocks {
-        let mut drawn: BTreeMap<&str, (&str, bool)> = BTreeMap::new();
+        let mut drawn: BTreeMap<&str, (&str, &str, bool)> = BTreeMap::new();
         for (name, e) in block {
             for (callee, args) in calls(e) {
-                let Some((PrimKind::Aead, d, "enc")) = kind(proto, callee) else {
-                    continue;
+                // The AEAD nonce rule, and its KEM twin: coins drawn for one
+                // encapsulation (the theory knows nothing of coin reuse, which
+                // gives ML-KEM's coins away to a key the attacker holds).
+                let ty = match kind(proto, callee) {
+                    Some((PrimKind::Aead, d, "enc")) => ("Nonce", d),
+                    Some((PrimKind::Kem, d, "encaps")) => ("Coins", d),
+                    _ => continue,
                 };
                 let nonce = match args.get(1).map(|a| &a.kind) {
                     Some(ExprKind::Ident(n)) => drawn.get_mut(n.as_str()),
                     _ => None,
                 };
-                match nonce {
-                    Some((decl, used)) if *decl == d.name.name && !*used => *used = true,
-                    _ => {
+                match (nonce, ty) {
+                    (Some((decl, t, used)), (want, d))
+                        if *decl == d.name.name && *t == want && !*used =>
+                    {
+                        *used = true
+                    }
+                    (_, ("Nonce", d)) => {
                         return Some(format!(
                             "`{}` encrypts under a nonce that is not a fresh `random({}.Nonce)` of its own block used once, and the AEAD theory knows nothing of nonce reuse (WS20 part a §3.3)",
+                            callee.name, d.name.name
+                        ));
+                    }
+                    (_, (_, d)) => {
+                        return Some(format!(
+                            "`{}` encapsulates with coins that are not a fresh `random({}.Coins)` of its own block used once, and the KEM theory knows nothing of coin reuse",
                             callee.name, d.name.name
                         ));
                     }
@@ -541,9 +588,9 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
                         ..
                     },
                 ] = args.as_slice()
-                && let Some((decl, "Nonce")) = t.split_once('.')
+                && let Some((decl, ty @ ("Nonce" | "Coins"))) = t.split_once('.')
             {
-                drawn.insert(name, (decl, false));
+                drawn.insert(name, (decl, ty, false));
             } else {
                 drawn.remove(name);
             }
@@ -581,7 +628,7 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
             }
         }
     }
-    None
+    super::asym::static_gap(proto)
 }
 
 /// The completeness conditions of one run: the attacker forges no ciphertext
@@ -594,17 +641,34 @@ pub(super) fn run_gap<R: RngCore + CryptoRng, F: Field>(
     spec: &KnowledgeSpec<'_>,
     budget: WorkBudget,
 ) -> Option<String> {
-    let keys: Vec<(&Sym<F>, &str)> = run
-        .ctx
-        .sym
-        .uses
-        .iter()
-        .filter_map(|u| match u {
-            Use::DecKey(k) => Some((k, "decrypts with")),
-            Use::MacKey(k) if run.ctx.sym.step_checks => Some((k, "checks a MAC with")),
-            Use::MacKey(_) => None,
-        })
-        .collect();
+    let atoms = &run.ctx.atoms;
+    let forged = |how: &str| {
+        format!(
+            "the attacker derives a key an honest role {how}, and the search delivers no forged ciphertext or tag"
+        )
+    };
+    let mut keys: Vec<(&Sym<F>, String)> = Vec::new();
+    for u in &run.ctx.sym.uses {
+        match u {
+            Use::DecKey(k) => keys.push((k, forged("decrypts with"))),
+            Use::MacKey(k) if run.ctx.sym.step_checks => keys.push((k, forged("checks a MAC with"))),
+            Use::MacKey(_) => {}
+            Use::Verify(d, vk) => match super::asym::secret_of(atoms, d, vk) {
+                Some(sk) => keys.push((
+                    sk,
+                    format!(
+                        "the attacker derives the secret key of a `{d}` public key an honest role verifies with, and the search delivers no forged signature"
+                    ),
+                )),
+                None => {
+                    return Some(format!(
+                        "an honest role verifies `{d}` signatures under a key that is not an honest `{d}.pk(..)`, whose secret the attacker may hold, and the search delivers no forged signature"
+                    ));
+                }
+            },
+            Use::Unmodelled(why) => return Some((*why).into()),
+        }
+    }
     if keys.is_empty() {
         return None;
     }
@@ -630,19 +694,19 @@ pub(super) fn run_gap<R: RngCore + CryptoRng, F: Field>(
     if know.is_truncated() {
         return Some("the knowledge closure that checks forgeable keys hit its budget".into());
     }
-    keys.iter().find(|(k, _)| know.derivable(k)).map(|(_, how)| {
-        format!(
-            "the attacker derives a key an honest role {how}, and the search delivers no forged ciphertext or tag"
-        )
-    })
+    keys.into_iter()
+        .find(|(k, _)| know.derivable(k))
+        .map(|(_, why)| why)
 }
 
-/// The verdicts this milestone stands behind for a protocol with symmetric
-/// primitives. An ATTACK is UNKNOWN: it holds in the ideal model, and the VM,
-/// the only place the real schemes run, has no implementation of them yet
-/// (WS20 M3/M4), so it cannot replay. A HOLDS stands for secrecy only: the
+/// The verdicts M15.8 and M15.9 stand behind for a protocol with primitive
+/// declarations. An ATTACK is UNKNOWN: it holds in the ideal model, and the
+/// VM, the only place the real schemes run, has no implementation of them yet
+/// (WS20 M3–M5), so it cannot replay. A HOLDS stands for secrecy only: the
 /// derivation search and the soundness rules do not model these theories, so
-/// agreement and soundness never reach HOLDS here.
+/// agreement and soundness never reach HOLDS here. A best-effort signature
+/// scheme or a probabilistic decapsulation turns a HOLDS into UNKNOWN too
+/// (`asym.rs`).
 pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict) {
     let schemes: Vec<String> = proto
         .prims
@@ -653,18 +717,54 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict) {
         true => "its `psk`".to_string(),
         false => schemes.join(", "),
     };
+    let asym = super::asym::declared(proto);
+    let symmetric = !proto.psks.is_empty()
+        || proto
+            .prims
+            .iter()
+            .any(|d| matches!(d.kind, PrimKind::Mac | PrimKind::Kdf | PrimKind::Aead));
+    let (model, theories, ws) = match asym {
+        true => (
+            "the declared primitives",
+            "the primitives' theories",
+            "M3–M5",
+        ),
+        false => (
+            "the symmetric primitives",
+            "the symmetric theories",
+            "M3/M4",
+        ),
+    };
+    let probabilistic = super::asym::probabilistic(proto, kind);
     *v = match (&*v, kind) {
-        (Verdict::Attack { summary, .. }, _) => Verdict::Unknown(format!(
-            "an attack holds in the ideal model of the symmetric primitives, but it cannot replay on the VM, which has no implementation of {schemes} yet (WS20 M3/M4): {summary}"
-        )),
+        (Verdict::Attack { summary, .. }, _) => {
+            let replay = format!(
+                "an attack holds in the ideal model of {model}, but it cannot replay on the VM, which has no implementation of {schemes} yet (WS20 {ws}): {summary}"
+            );
+            Verdict::Unknown(match probabilistic {
+                Some(why) => format!("{why}; {replay}"),
+                None => replay,
+            })
+        }
         (Verdict::Holds(m), GoalKind::Agreement { .. } | GoalKind::Soundness { .. }) => {
             Verdict::Unknown(format!(
-                "{m}; but the derivation search does not model the symmetric theories, so only secrecy is decided for a protocol with {schemes}"
+                "{m}; but the derivation search does not model {theories}, so only secrecy is decided for a protocol with {schemes}"
             ))
         }
-        (Verdict::Holds(m), _) => Verdict::Holds(format!(
-            "{m}; symmetric theories (attack README, M15.8): `mac` and `kdf` are free functions (HMAC under one key, HKDF length-indexed), `aead` has dec(k, n, ad, enc(k, n, ad, m)) = m with unique nonces, and a `psk` is uniformly random"
-        )),
+        (Verdict::Holds(m), _) => {
+            if let Some(why) = probabilistic.or_else(|| super::asym::best_effort(proto)) {
+                Verdict::Unknown(format!("{m}; but {why}"))
+            } else {
+                let mut parts = Vec::new();
+                if symmetric {
+                    parts.push("symmetric theories (attack README, M15.8): `mac` and `kdf` are free functions (HMAC under one key, HKDF length-indexed), `aead` has dec(k, n, ad, enc(k, n, ad, m)) = m with unique nonces, and a `psk` is uniformly random".to_string());
+                }
+                if asym {
+                    parts.push(super::asym::holds_note(proto));
+                }
+                Verdict::Holds(format!("{m}; {}", parts.join("; ")))
+            }
+        }
         _ => return,
     };
 }

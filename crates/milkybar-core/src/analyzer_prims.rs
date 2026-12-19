@@ -1,7 +1,7 @@
-//! The symmetric primitive declarations of WS20 part a (`crates/milkybar-core/README.md`,
-//! "Primitives"): `mac`, `kdf` and `aead` declarations, their qualified operations and types,
-//! and `psk`. Only what the attack engine's symmetric theories (WS15 M15.8) need is here; the
-//! other kinds (`hash`, `sig`, `kem`), the optional group and the diagnostic codes are WS20 M1's.
+//! The primitive declarations of WS20 part a (`crates/milkybar-core/README.md`, "Primitives"):
+//! `mac`, `kdf`, `aead`, `sig` and `kem` declarations, their qualified operations and types, and
+//! `psk`. Only what the attack engine's theories (WS15 M15.8 and M15.9) need is here; `hash`
+//! declarations, the optional group and the diagnostic codes are WS20 M1's.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -9,8 +9,9 @@ use super::{BaseLabel, Binding, Ctx, Flow, RESERVED_NAMES, SyntheticTag, Ty};
 use crate::ast::{self, BindingKind, Expr, ExprKind, LocalStmt, PrimKind, RoleItem, StepItem};
 use crate::span::Span;
 
-/// The types `random` draws: keys, nonces and PRKs, never a ciphertext or a tag.
-const DRAWN: [&str; 3] = ["Key", "Nonce", "Prk"];
+/// The types `random` draws: keys, nonces, PRKs, secret keys and KEM coins, never a
+/// ciphertext, a tag, a public key or a signature.
+const DRAWN: [&str; 5] = ["Key", "Nonce", "Prk", "Sk", "Coins"];
 
 impl Ctx<'_> {
     /// Declarations: a known scheme of the right kind, a name no role, generator, `fn` or other
@@ -37,13 +38,13 @@ impl Ctx<'_> {
             if let Some(why) = clash {
                 self.error(format!("declaration name `{name}` {why}"), d.name.span);
             }
-            if d.scheme.name != d.kind.scheme() {
+            if !d.kind.schemes().contains(&d.scheme.name.as_str()) {
                 self.error(
                     format!(
                         "`{}` is not a scheme for `{}` (expected `{}`)",
                         d.scheme.name,
                         d.kind.keyword(),
-                        d.kind.scheme()
+                        d.kind.schemes().join("`, `")
                     ),
                     d.scheme.span,
                 );
@@ -228,6 +229,10 @@ impl Ctx<'_> {
             (PrimKind::Mac, "mac") | (PrimKind::Kdf, "extract") => 2..=usize::MAX,
             (PrimKind::Kdf, "expand") => 2..=2,
             (PrimKind::Aead, "enc" | "dec") => 4..=4,
+            (PrimKind::Sig | PrimKind::Kem, "pk") => 1..=1,
+            (PrimKind::Sig, "sign") => 2..=usize::MAX,
+            (PrimKind::Sig, "verify") => 3..=usize::MAX,
+            (PrimKind::Kem, "encaps" | "key" | "decaps") => 2..=2,
             _ => {
                 self.error(
                     format!(
@@ -280,21 +285,36 @@ impl Ctx<'_> {
             }
             "mac" => own("Tag"),
             "extract" => own("Prk"),
+            "pk" => own("Pk"),
+            "sign" => own("Sig"),
+            "verify" => Ty::Bool,
+            "key" | "decaps" => own("Key"),
             _ => own("Ct"),
         };
         // Each argument: a value of the expected type, a payload item, or (for the AEAD's
         // associated data, the KDF's salt and info) a string literal.
-        let expected: Vec<Option<Ty>> = match op {
+        let mut expected: Vec<Option<Ty>> = match op {
             "mac" => vec![Some(own("Key"))],
             "extract" => vec![None],
             "expand" => vec![Some(own("Prk")), None],
             "enc" => vec![Some(own("Key")), Some(own("Nonce")), None, None],
-            _ => vec![Some(own("Key")), Some(own("Nonce")), None, Some(own("Ct"))],
+            "dec" => vec![Some(own("Key")), Some(own("Nonce")), None, Some(own("Ct"))],
+            "pk" | "sign" => vec![Some(own("Sk"))],
+            "verify" => vec![Some(own("Pk"))],
+            "encaps" | "key" => vec![Some(own("Pk")), Some(own("Coins"))],
+            _ => vec![Some(own("Sk")), Some(own("Ct"))],
         };
+        // `S.verify(vk, items.., t)`: the signature comes last.
+        if op == "verify" {
+            expected.resize(args.len() - 1, None);
+            expected.push(Some(own("Sig")));
+        }
         let string_ok = |i: usize| match op {
             "extract" => i == 0,
             "expand" => i == 1,
             "enc" | "dec" => i == 2,
+            "sign" => i > 0,
+            "verify" => i > 0 && i + 1 < args.len(),
             _ => false,
         };
         let mut flows = Vec::new();
@@ -336,9 +356,20 @@ impl Ctx<'_> {
         let any_secret = flows.iter().any(|(_, f)| {
             f.base != BaseLabel::Public || f.has_secret_term || !f.all_nonce_deps().is_empty()
         });
+        let items_secret = flows.iter().any(|(i, f)| {
+            *i > 0
+                && (f.base != BaseLabel::Public
+                    || f.has_secret_term
+                    || !f.all_nonce_deps().is_empty())
+        });
         match op {
-            // A tag or a ciphertext under a secret key reveals nothing of its inputs.
+            // A tag or a ciphertext under a secret key reveals nothing of its inputs; nor does
+            // a public key, a KEM ciphertext or a signature's verdict.
             "mac" | "enc" if key_secret => Flow::public(result),
+            "pk" | "encaps" | "verify" => Flow::public(result),
+            // A signature reveals its message (the theory's `msg` rule), never its key.
+            "sign" if items_secret => secret_flow(result, deps),
+            "sign" => Flow::public(result),
             _ if any_secret => secret_flow(result, deps),
             _ => Flow::public(result),
         }

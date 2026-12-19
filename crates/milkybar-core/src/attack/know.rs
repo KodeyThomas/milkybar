@@ -3,13 +3,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Atom, Dual, Mono, Poly, Sym};
+use super::asym::opening;
 use super::budget::{
     MAX_KNOW_CELLS, MAX_PRODUCT_SINGLES, MAX_PRODUCT_TERMS, MAX_QUOTIENT_ROWS, MAX_QUOTIENT_STEPS,
     WorkBudget,
 };
 use super::linalg::Space;
 use super::sim::RunData;
-use super::symmetric::enc_args;
 use super::timed::Grant;
 use crate::group::Field;
 use crate::term::Value;
@@ -53,10 +53,12 @@ pub(super) struct Know<'a, F: Field> {
     inverted: BTreeSet<usize>,
     /// Quotient rows added by `divide_rows`.
     quotients: usize,
-    /// `E.enc` atoms whose plaintext the decryption rule has added.
+    /// Constructor atoms (`E.enc`, `S.sign`, `Q.encaps`) a destructor rule
+    /// has opened.
     opened: BTreeSet<usize>,
-    /// Byte atoms learnt by decryption, with the ciphertext each came from.
-    decrypted: BTreeMap<usize, usize>,
+    /// Byte atoms learnt by a destructor rule, with the atom each came from
+    /// and the rule's explanation.
+    decrypted: BTreeMap<usize, (usize, (&'static str, &'static str))>,
 }
 
 /// Name prefix of a scalar row recovered by inverting a derivable `inv` value,
@@ -411,9 +413,7 @@ impl<'a, F: Field> Know<'a, F> {
                     changed = true;
                 }
             }
-            if self.decrypt_known_ciphertexts()
-                || self.invert_known_inv_atoms()
-                || self.divide_rows()
+            if self.open_known_constructors() || self.invert_known_inv_atoms() || self.divide_rows()
             {
                 changed = true;
             }
@@ -423,43 +423,47 @@ impl<'a, F: Field> Know<'a, F> {
         }
     }
 
-    /// The decryption deduction of `aead/1` (`symmetric.rs`): from a known
-    /// `E.enc(k, n, ad, m)` whose key, nonce and associated data are derivable,
-    /// the attacker learns `m`. Returns true when the plaintext was added.
-    fn decrypt_known_ciphertexts(&mut self) -> bool {
+    /// The destructor rules (`asym::opening`): from a known `E.enc(k, n, ad,
+    /// m)` whose key, nonce and associated data are derivable, the attacker
+    /// learns `m`; from a known `S.sign(sk, items..)`, the items; from a known
+    /// `Q.encaps(pk(sk), r)` whose `sk` is derivable, the key. Returns true
+    /// when something was added.
+    fn open_known_constructors(&mut self) -> bool {
         let mut added = false;
         for (i, atom) in self.atoms.iter().enumerate() {
             if !self.known.contains(&i) || self.opened.contains(&i) {
                 continue;
             }
-            let Some([k, n, ad, m]) = enc_args(&atom.key) else {
+            let Some(o) = opening(self.atoms, atom) else {
                 continue;
             };
-            if ![k, n, ad].iter().all(|d| self.derivable(d)) {
+            if !o.needs.iter().all(|d| self.derivable(d)) {
                 continue;
             }
             self.opened.insert(i);
             added = true;
-            let name = format!("dec({})", atom.label);
-            match (m, &atom.plain) {
-                (Sym::Bytes(id), _) => {
-                    self.decrypted.entry(*id).or_insert(i);
-                    self.known.insert(*id);
+            let name = format!("{}({})", o.row, atom.label);
+            for (m, plain) in o.yields {
+                match (&m, plain) {
+                    (Sym::Bytes(id), _) => {
+                        self.decrypted.entry(*id).or_insert((i, o.how));
+                        self.known.insert(*id);
+                    }
+                    (Sym::Scalar(p), Some(Value::Scalar(s)))
+                        if !self.scalars.iter().any(|x| &x.1 == p) =>
+                    {
+                        self.scalars.push((name.clone(), p.clone(), F::from_fq(s)))
+                    }
+                    (Sym::Point(p), Some(Value::Point(q)))
+                        if !self.points.iter().any(|x| &x.1 == p) =>
+                    {
+                        self.points.push((name.clone(), p.clone(), F::from_elem(q)))
+                    }
+                    // A value with no concrete value (a symbolic-only run)
+                    // cannot become a row: the closure is incomplete.
+                    (Sym::Scalar(_) | Sym::Point(_), None) => self.truncated = true,
+                    _ => {}
                 }
-                (Sym::Scalar(p), Some(Value::Scalar(s)))
-                    if !self.scalars.iter().any(|x| &x.1 == p) =>
-                {
-                    self.scalars.push((name, p.clone(), F::from_fq(*s)))
-                }
-                (Sym::Point(p), Some(Value::Point(q)))
-                    if !self.points.iter().any(|x| &x.1 == p) =>
-                {
-                    self.points.push((name, p.clone(), F::from_elem(*q)))
-                }
-                // A plaintext with no concrete value (a symbolic-only run)
-                // cannot become a row: the closure is incomplete.
-                (Sym::Scalar(_) | Sym::Point(_), None) => self.truncated = true,
-                _ => {}
             }
         }
         added
@@ -636,14 +640,8 @@ impl<'a, F: Field> Know<'a, F> {
                 let a = &self.atoms[*id];
                 if self.bytes.contains(id) {
                     Some(("observed on the wire".into(), true))
-                } else if let Some(c) = self.decrypted.get(id) {
-                    Some((
-                        format!(
-                            "decrypted from {}, whose key, nonce and associated data are derivable",
-                            self.atoms[*c].label
-                        ),
-                        true,
-                    ))
+                } else if let Some((c, (pre, post))) = self.decrypted.get(id) {
+                    Some((format!("{pre} {}{post}", self.atoms[*c].label), true))
                 } else {
                     Some((
                         format!("recomputable: every input of {} is derivable", a.label),
