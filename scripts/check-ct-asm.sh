@@ -33,12 +33,14 @@ function target(ops) {
 /^ +[0-9a-f]+:[ \t]/ {
     addr = $0; sub(/^ +/, "", addr); sub(/:.*$/, "", addr)
     ins = $0; sub(/^[^\t]*\t/, "", ins); gsub(/\t/, " ", ins); sub(/^ +/, "", ins); sub(/ +#.*$/, "", ins)
+    # Drop prefixes: the linker relaxes a GOT call to `addr32 call`.
+    while (ins ~ /^(addr32|data16|notrack|bnd|rex\.[A-Z]*|cs|ds) /) sub(/^[^ ]+ +/, "", ins)
     m = ins; sub(/ .*$/, "", m)
     ops = ins; sub(/^[^ ]+ */, "", ops); gsub(/ /, "", ops)
     # A call or tail jump to the function entry itself (no +offset) from another function.
     if (m ~ /^(call|jmp)q?$/ && ops ~ /<<milkybar_vm::u256::U256>::(addmod|mulmod)>$/ && fn != target(ops))
         called[target(ops)]++
-    if (ops ~ /u256::(U256>::addmod|U256>::mulmod|reciprocal)>$/ && fn != target(ops) && nref++ < 12) print "reference  " fn ": " ins
+    if ($0 ~ /addmod|mulmod/ && fn !~ /::(addmod|mulmod)$/ && nref++ < 12) print "reference  " fn ": " $0
     if (!keep) next
     n[fn]++; A[fn, n[fn]] = addr; M[fn, n[fn]] = m; O[fn, n[fn]] = ops
     if ((m ~ /^(inc|dec)[bwlq]?$/ && ops ~ /^%[a-z0-9]+$/) || \
