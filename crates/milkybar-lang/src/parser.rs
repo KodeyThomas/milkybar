@@ -87,6 +87,7 @@ impl<'t> Parser<'t> {
     }
 
     fn parse_program(mut self) -> Result<Program, Vec<Diagnostic>> {
+        let mut fields = Vec::new();
         let mut imports = Vec::new();
         let mut structs = Vec::new();
         let mut consts = Vec::new();
@@ -94,6 +95,13 @@ impl<'t> Parser<'t> {
         let mut tests = Vec::new();
 
         while !self.at(&TokenKind::Eof) {
+            // `field` is a keyword only here, at the start of an item.
+            if self.at_ident("field") {
+                if let Some(f) = self.parse_field() {
+                    fields.push(f);
+                }
+                continue;
+            }
             // `import` and `pub` are keywords only here, at the start of an item.
             if self.at_ident("import") {
                 if let Some(i) = self.parse_import() {
@@ -152,6 +160,7 @@ impl<'t> Parser<'t> {
 
         if self.errors.is_empty() {
             Ok(Program {
+                fields,
                 imports,
                 structs,
                 consts,
@@ -161,6 +170,26 @@ impl<'t> Parser<'t> {
         } else {
             Err(self.errors)
         }
+    }
+
+    /// `field NAME = MODULUS;` or `field NAME = MODULUS by { CERT };`.
+    fn parse_field(&mut self) -> Option<FieldDecl> {
+        let start = self.peek_span();
+        self.pos += 1;
+        let Some(name) = self.expect_ident("expected a field type name after `field`") else {
+            self.recover_item();
+            return None;
+        };
+        self.expect(&TokenKind::Assign)?;
+        let modulus = self.parse_expr_no_struct()?;
+        let cert = self.parse_certificate()?;
+        self.expect(&TokenKind::Semicolon)?;
+        Some(FieldDecl {
+            name,
+            modulus,
+            cert,
+            span: self.span_from(start),
+        })
     }
 
     /// `import "PATH" as ALIAS;`
@@ -180,6 +209,53 @@ impl<'t> Parser<'t> {
             alias,
             span: self.span_from(start),
         })
+    }
+
+    /// An optional `by { q^e: a, ... }`, each factor optionally with its own `by { ... }`.
+    fn parse_certificate(&mut self) -> Option<Option<Vec<CertFactor>>> {
+        if !self.at_ident("by") {
+            return Some(None);
+        }
+        self.pos += 1;
+        self.expect(&TokenKind::LBrace)?;
+        let mut factors = Vec::new();
+        while !self.at(&TokenKind::RBrace) {
+            let start = self.peek_span();
+            let prime = self.parse_postfix()?;
+            let exp = if self.eat(&TokenKind::Xor) {
+                match self.peek() {
+                    TokenKind::Int {
+                        value,
+                        suffix: None,
+                    } if value.as_u64() > 0 && value.bit_len() <= 32 => {
+                        let e = value.as_u64() as u32;
+                        self.pos += 1;
+                        e
+                    }
+                    _ => {
+                        self.error_here("expected a positive exponent after `^`");
+                        return None;
+                    }
+                }
+            } else {
+                1
+            };
+            self.expect(&TokenKind::Colon)?;
+            let witness = self.parse_postfix()?;
+            let cert = self.nested(Self::parse_certificate)?;
+            factors.push(CertFactor {
+                prime,
+                exp,
+                witness,
+                cert,
+                span: self.span_from(start),
+            });
+            if !self.eat(&TokenKind::Comma) {
+                break;
+            }
+        }
+        self.expect(&TokenKind::RBrace)?;
+        Some(Some(factors))
     }
 
     fn parse_struct(&mut self, public: bool) -> Option<StructDef> {
@@ -303,6 +379,12 @@ impl<'t> Parser<'t> {
                 self.pos += 1;
                 let label = Label::from_name(&s)?;
                 Some(Type::Qualified(label, Box::new(self.parse_type()?)))
+            }
+            TokenKind::Ident(s) if s == "Checked" && self.peek_nth(1) == &TokenKind::Lt => {
+                self.pos += 2;
+                let inner = self.parse_type()?;
+                self.expect(&TokenKind::Gt)?;
+                Some(Type::Checked(Box::new(inner)))
             }
             TokenKind::Ident(s) if self.peek_nth(1) == &TokenKind::ColonColon => {
                 self.pos += 1;
@@ -596,6 +678,17 @@ impl<'t> Parser<'t> {
                 let span = Span::new(op_span.start, operand.span().end);
                 Some(Expr::Unary {
                     op: UnOp::BitNot,
+                    operand: Box::new(operand),
+                    span,
+                })
+            }
+            TokenKind::Minus => {
+                self.pos += 1;
+                let op_span = self.prev_span();
+                let operand = self.parse_unary()?;
+                let span = Span::new(op_span.start, operand.span().end);
+                Some(Expr::Unary {
+                    op: UnOp::Neg,
                     operand: Box::new(operand),
                     span,
                 })
