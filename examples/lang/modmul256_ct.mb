@@ -10,10 +10,10 @@ const P: u256 = 0xFFFFFFFF00000001000000000000000000000000FFFFFFFFFFFFFFFFFFFFFF
 // The borrow bit of `x - gap` is the top bit of
 // `(~x & gap) | (~(x ^ gap) & (x - gap))` (Hacker's Delight 2-13).
 fn addmod(x: u256, y: u256, m: u256) -> u256 {
-    let gap = m - y;
-    let d = x - gap;
+    let gap = m -% y;
+    let d = x -% gap;
     let borrow = ((~x & gap) | (~(x ^ gap) & d)) >> 255u64;
-    return d + (m & (0u256 - borrow));
+    return d +% (m & (0u256 -% borrow));
 }
 
 // (a * b) mod m by 256-step double-and-add over every bit of `b`.
@@ -21,7 +21,7 @@ fn mulmod(a: u256, b: u256, m: u256) -> u256 {
     let mut r: u256 = 0u256;
     let mut x = a % m;
     for i in 0..256u64 {
-        let mask = 0u256 - ((b >> i) & 1u256);
+        let mask = 0u256 -% ((b >> i) & 1u256);
         let sum = addmod(r, x, m);
         r = (sum & mask) | (r & ~mask);
         x = addmod(x, x, m);

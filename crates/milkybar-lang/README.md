@@ -576,9 +576,9 @@ test.
 ## Arithmetic (WS16 design)
 
 Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
-`+ - *` and the same bytecode) and M2 (§2.3's bounds, `src/bounds.rs`, as an
-`ir::Bound` on every `Binary` and `Cast`; nothing consumes it yet) are
-implemented; M3 onwards are design. The
+`+ - *` and the same bytecode), M2 (§2.3's bounds, `src/bounds.rs`, as an
+`ir::Bound` on every `Binary` and `Cast`) and M3 (the `lib/lang` migration,
+§5.1) are implemented; the others are design. The
 owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
 
@@ -970,7 +970,16 @@ secret input is the ordinary `if` sink.
   `ecdsa_put_int` uses `-%`.
 
 Counting each copy in the two curve libraries and `prims.mb`, that is about
-110 operator edits, with no change in gas. Wrapping operators
+110 operator edits, with no change in gas.
+
+As landed, M3 is 113 operator edits in `lib/lang` and 5 in
+`examples/lang/modmul256_ct.mb`. Every test block's lowered artifact is byte
+for byte the same at both ISAs, and `lib/lang/test-gas-isa1.txt` and
+`-isa2.txt` pin each test's gas (`check-lower-libs.sh`; `MILKYBAR_BLESS=1`
+rewrites them). Two items wait for later milestones: the six narrowing casts
+of `pf_mont` and `pf_n0` stay `as`, because `(a & MASK64) as u128` lowers to
+fewer instructions (M4 rewrites them with checked `as`), and `wnaf` uses
+`+%` with its `s < d` carry test until `checked_add` lands (M5). Wrapping operators
 lower to today's bytecode, and the narrowing casts cost the same `AND`. The M4
 PR then changes only the compiler, and every test block passes with the gas
 of the "elided" column in §1.
