@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # check/run every example protocol (including the examples/groups twins) and diff attack verdicts against
 # examples/goals/expected.txt, examples/concurrent/expected.txt (which also records RosLinear notes) and
-# examples/timed/expected.txt (timed corruption, attack README §5).
+# examples/timed/expected.txt (timed corruption, attack README §5) and examples/primitives/expected.txt
+# (symmetric theories, attack README M15.8). A primitives example checks, and `run` refuses it until
+# the VM implements its schemes (WS20 M3/M4).
 # Every ATTACK must be confirmed by its VM replay.
 # Record intended verdict changes with UPDATE_GOLDEN=1.
 set -euo pipefail
@@ -43,10 +45,21 @@ for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/conc
     fi
 done
 
+for file in examples/primitives/*.mb; do
+    if ! "$bin" check "$file" >/dev/null 2>&1; then
+        echo "FAIL check rejected $file"
+        failures=$((failures + 1))
+    fi
+    if "$bin" run "$file" >/dev/null 2>&1; then
+        echo "FAIL run accepted $file, whose primitives have no VM implementation yet"
+        failures=$((failures + 1))
+    fi
+done
+
 verdicts=$(mktemp)
 trap 'rm -f "$verdicts"' EXIT
 
-for dir in examples/goals examples/concurrent examples/timed; do
+for dir in examples/goals examples/concurrent examples/timed examples/primitives; do
     golden=$dir/expected.txt
     : >"$verdicts"
     for file in "$dir"/*.mb; do

@@ -221,6 +221,7 @@ fn scalar_atom(atoms: &mut Vec<Atom<Scalar>>, label: &str, v: Scalar, attacker: 
         deps: None,
         attacker,
         key: None,
+        plain: None,
     });
     atoms.len() - 1
 }
@@ -239,6 +240,7 @@ fn hash_scalar_atom(
         deps: Some(deps.clone()),
         attacker: false,
         key: Some((true, tag.to_string(), deps)),
+        plain: None,
     });
     atoms.len() - 1
 }
@@ -256,6 +258,7 @@ fn hash_bytes_atom(
         deps: Some(deps.clone()),
         attacker: false,
         key: Some((false, tag.to_string(), deps)),
+        plain: None,
     });
     atoms.len() - 1
 }
@@ -1014,6 +1017,7 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
         markers: BTreeSet::new(),
         marker_deps: BTreeSet::new(),
         draws: Vec::new(),
+        sym: Default::default(),
     };
     let xval = Scalar::from(9u64);
     let x = scalar_atom(&mut ctx.atoms, "x", xval, false);
@@ -1404,6 +1408,7 @@ fn the_core_runs_over_either_field() {
             deps: None,
             attacker: false,
             key: None,
+            plain: None,
         }];
         let mut know = Know::new(&atoms);
         know.add(

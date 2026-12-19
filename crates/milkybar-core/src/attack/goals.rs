@@ -342,7 +342,7 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
     if budget.exhausted() {
         return (None, true, None);
     }
-    let mut know = build_knowledge_with_budget(run, spec, budget);
+    let mut know = build_knowledge_with_budget(run, spec, budget.clone());
     let theory = GroupTheory;
     let gap = targets(run, owner, var)
         .iter()
@@ -383,6 +383,7 @@ pub(super) fn check_secrecy<R: RngCore + CryptoRng, F: Field>(
         };
         return (Some(verdict), know.is_truncated(), gap.clone());
     }
+    let gap = gap.or_else(|| super::symmetric::run_gap(run, spec, budget));
     (None, know.is_truncated(), gap)
 }
 
