@@ -10,7 +10,8 @@
 #           and MULMOD on a secret, plus controls, a fixed against a random secret class, Welch's
 #           t-test over several percentile crops, and the gas of each class. Exits 1 when an op
 #           expected constant-time shows max |t| > 4.5 or a gas difference, or when the `key / m`
-#           harness check does not leak; `%` and `==` are reported only.
+#           harness check does not leak; `%` and `==` are reported only. Each op also runs a
+#           random-vs-random null case, reported only, as the run's own false-positive baseline.
 # Usage: scripts/measure-secret-taint.sh [taint | timing [samples-per-class]]
 set -euo pipefail
 
@@ -955,14 +956,15 @@ fn main() {
         ("key * m (control)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return key * m; }"), one),
         ("key ^ m (control)", Pass, lang("fn f(key: u256, m: u256) -> u256 { return key ^ m; }"), one),
     ];
-    let mut failed = vec![];
-    for (name, expect, (artifact, entry), fixed) in cases {
+    // One run of the probe: class 0 is the fixed input, or with `fixed` None a second random
+    // class, the null case whose |t| is this report's own false-positive baseline.
+    let probe = |artifact: &VerifiedArtifact, entry: usize, fixed: Option<U256>| {
         let mut rng = Rng(7);
         let (mut t0, mut t1, mut gas) = (vec![], vec![], [0u64; 2]);
         let inputs: Vec<(usize, U256)> = (0..2 * n)
             .map(|_| {
                 let class = (rng.next() & 1) as usize;
-                (class, if class == 0 { fixed } else { rng.word() })
+                (class, fixed.filter(|_| class == 0).unwrap_or_else(|| rng.word()))
             })
             .collect();
         for &(class, key) in &inputs {
@@ -990,6 +992,12 @@ fn main() {
             .collect();
         let t = ts.iter().copied().fold(0.0, |a: f64, b| if b.abs() > a.abs() { b } else { a });
         let mean = |x: &[f64]| x.iter().sum::<f64>() / x.len() as f64;
+        (t, ts, gas, mean(&t0), mean(&t1))
+    };
+    let mut failed = vec![];
+    for (name, expect, (artifact, entry), fixed) in cases {
+        let (t, ts, gas, mean0, mean1) = probe(&artifact, entry, Some(fixed));
+        let (null, ..) = probe(&artifact, entry, None);
         let leaks = t.abs() > 4.5 || gas[0] != gas[1];
         let verdict = match (expect, leaks) {
             (Pass, false) | (Leak, true) => "ok",
@@ -1000,11 +1008,9 @@ fn main() {
             }
         };
         println!(
-            "{verdict:4} {name:18} gas {}/{}  mean ns fixed {:.1} random {:.1}  max |t| {t:.1} over crops {:?}",
+            "{verdict:4} {name:18} gas {}/{}  mean ns fixed {mean0:.1} random {mean1:.1}  max |t| {t:.1} over crops {:?}  null (random vs random, reported only) max |t| {null:.1}",
             gas[0],
             gas[1],
-            mean(&t0),
-            mean(&t1),
             ts.iter().map(|t| (t * 10.0).round() / 10.0).collect::<Vec<_>>()
         );
     }
