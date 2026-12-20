@@ -1,6 +1,5 @@
 //! CLI checks for roots that import modules (WS17 M4): `lang` and `lower` load the imports from
 //! disk and `std/`, run only the root's tests, and name the module file in what they report.
-//! Also `--bundle` (M5), which loads a root after a `lib/lang/bundles.txt` line.
 
 use std::fs;
 use std::path::PathBuf;
@@ -189,25 +188,4 @@ fn an_imported_modules_unknown_name_reads_as_written() {
     assert!(out.contains("unknown variable or constant `y`"), "{out}");
     assert!(out.contains("--> lib/math.mb:1:"), "{out}");
     assert!(!out.contains("lib/math.mb::y"), "{out}");
-}
-
-#[test]
-fn bundle_loads_a_root_after_a_manifest_line() {
-    let root = "fn h() -> u256 { return emul(1u256, B).x; }\n";
-    let dir = tree(&[("root.mb", root), ("ed25519.mb", root)]);
-    let (code, out) = run(&dir, &["lang", "check", "root.mb"]);
-    assert_eq!(code, 1, "without the bundle `emul` is unknown: {out}");
-    let (code, out) = run(&dir, &["lang", "ir", "root.mb", "--bundle", "Curve25519"]);
-    assert_eq!(code, 0, "{out}");
-    assert!(out.contains("std/ed25519.mb::emul"), "{out}");
-    // A root named as the bundle's last file takes that file's place.
-    let (code, out) = run(
-        &dir,
-        &["lang", "ir", "ed25519.mb", "--bundle", "Curve25519"],
-    );
-    assert_eq!(code, 1, "{out}");
-    assert!(out.contains("unknown function `emul`"), "{out}");
-    let (code, out) = run(&dir, &["lang", "check", "root.mb", "--bundle", "Nope"]);
-    assert_eq!(code, 2, "{out}");
-    assert!(out.contains("no bundle `Nope`"), "{out}");
 }

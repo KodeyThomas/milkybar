@@ -64,12 +64,17 @@ fn rewrite_hash_calls(proto: &mut Protocol) {
                 }
                 args.iter_mut().for_each(|a| walk(a, names));
             }
-            ExprKind::Unary { expr, .. } => walk(expr, names),
+            ExprKind::Slice { expr, .. } | ExprKind::Unary { expr, .. } => walk(expr, names),
             ExprKind::Binary { left, right, .. } => {
                 walk(left, names);
                 walk(right, names);
             }
-            _ => {}
+            ExprKind::Ident(_)
+            | ExprKind::Qualified { .. }
+            | ExprKind::Int(_)
+            | ExprKind::String(_)
+            | ExprKind::Bytes(_)
+            | ExprKind::Bool(_) => {}
         }
     }
     let names: Vec<String> = proto.hashes.iter().map(|h| h.name.name.clone()).collect();
@@ -2711,5 +2716,36 @@ mod tests {
                 "{name} should be rejected by analyzer, got {diags:?}"
             );
         }
+    }
+
+    #[test]
+    fn rewrite_hash_calls_recurses_into_slice() {
+        let src = r#"
+protocol P {
+    hash H = sha256;
+    role A { secret m = random(Bytes); }
+    step s { A { let k: Bytes<16> = H.hash("t", m)[0..16]; } }
+    goal secrecy A.m;
+}
+"#;
+        let proto = parse_str(src).expect("should parse and expand");
+        let StepItem::RoleBlock(rb) = &proto.steps[0].items[0] else {
+            panic!("expected role block");
+        };
+        let LocalStmt::Binding(b) = &rb.stmts[0] else {
+            panic!("expected binding");
+        };
+        let ExprKind::Slice {
+            expr,
+            start: 0,
+            end: 16,
+        } = &b.value.kind
+        else {
+            panic!("expected slice, got {:?}", b.value.kind);
+        };
+        let ExprKind::Call { callee, .. } = &expr.kind else {
+            panic!("expected call inside slice, got {:?}", expr.kind);
+        };
+        assert_eq!(callee.name, "hash");
     }
 }

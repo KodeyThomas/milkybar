@@ -63,6 +63,8 @@ impl Ctx<'_> {
                 Some("is declared twice")
             } else if self.roles_by_name.contains_key(name) {
                 Some("collides with a role")
+            } else if self.group_generator_by_name.contains_key(name) {
+                Some("collides with a group generator")
             } else if proto.fns.iter().any(|f| f.name.name == name) {
                 Some("collides with a `fn`")
             } else {
@@ -720,5 +722,16 @@ mod tests {
                 codes(&src)
             );
         }
+    }
+
+    #[test]
+    fn hash_named_after_generator_is_rejected() {
+        let src = "protocol P { group G = Ristretto255; hash G = sha256; role A { secret x = random(Scalar); } goal secrecy A.x; }";
+        let diags = codes(src);
+        assert!(
+            diags.contains(&crate::codes::DECL_NAME),
+            "expected {}, got {diags:?}",
+            crate::codes::DECL_NAME
+        );
     }
 }

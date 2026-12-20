@@ -1044,6 +1044,7 @@ impl<'t> Parser<'t> {
                     | TokenKind::Test
             ) || self.at_ident("import")
                 || self.at_ident("pub")
+                || self.at_ident("field")
             {
                 break;
             }
@@ -1396,5 +1397,21 @@ mod tests {
     fn parse_error_reported() {
         let tokens = lex("fn f( -> u8 {}").unwrap();
         assert!(parse(&tokens).is_err());
+    }
+
+    #[test]
+    fn recover_item_stops_at_private_field() {
+        let src = "oops field = 7; fn g() -> u8 { return 1; }";
+        let errs = parse(&lex(src).unwrap()).unwrap_err();
+        assert_eq!(
+            errs.len(),
+            2,
+            "expected recovery to stop at `field`: {errs:?}"
+        );
+        assert!(errs[0].message.contains("oops"), "{errs:?}");
+        assert!(
+            errs[1].message.contains("field type name after `field`"),
+            "{errs:?}"
+        );
     }
 }

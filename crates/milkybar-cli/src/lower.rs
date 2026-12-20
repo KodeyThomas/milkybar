@@ -34,7 +34,6 @@ pub(crate) struct Parsed {
     pub(crate) secret_args: Vec<String>,
     pub(crate) samples: Option<usize>,
     pub(crate) seed: Option<u64>,
-    bundle: Option<String>,
 }
 
 fn fail_usage(action: &str, message: &str) -> ! {
@@ -83,7 +82,6 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
         secret_args: Vec::new(),
         samples: None,
         seed: None,
-        bundle: None,
     };
     for (flag, value) in args.flags() {
         let value = value.unwrap_or_default();
@@ -129,7 +127,6 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
             "--secret-arg" => parsed.secret_args.push(value.to_string()),
             "--samples" => parsed.samples = Some(parse_positive_u64(action, flag, value) as usize),
             "--seed" => parsed.seed = Some(parse_u64(action, flag, value)),
-            "--bundle" => parsed.bundle = Some(value.to_string()),
             _ => unreachable!("`flags` enforces per-action `lower` flags"),
         }
     }
@@ -410,7 +407,7 @@ pub fn lower_main(args: &crate::flags::Args) {
         return;
     }
 
-    let (program, sources) = crate::root::compile(&parsed.path, parsed.bundle.as_deref());
+    let (program, sources) = crate::root::compile(&parsed.path);
     enforce_secrecy(&sources, &program, false);
 
     match parsed.action.as_str() {

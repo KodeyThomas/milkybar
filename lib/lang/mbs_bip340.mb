@@ -1,8 +1,10 @@
-// BIP-340 for WS20 part a's `sig S = bip340;` (include secp256k1.mb, sha256.mb, bip340.mb first):
-// the fixed-size API generated code and the attack engine call. The secret key is 32 bytes, the
-// x-only public key 32 and a signature 64. Signing uses the all-zero aux, so it is
-// deterministic, as the signature theory assumes (WS20 part a, §2). A secret key of 0 or at
-// least n has no public key: the result is all zero and nothing verifies under it.
+// BIP-340 for WS20 part a's `sig S = bip340;`: the fixed-size API generated code and the attack
+// engine call. The secret key is 32 bytes, the x-only public key 32 and a signature 64. Signing
+// uses the all-zero aux, so it is deterministic, as the signature theory assumes (WS20 part a,
+// §2). A secret key of 0 or at least n has no public key: the result is all zero and nothing
+// verifies under it.
+
+import "bip340.mb" as sig;
 
 fn mbs_bip340_bytes32(a: [u8; 32]) -> bytes {
     let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
@@ -22,17 +24,17 @@ fn mbs_bip340_bytes64(a: [u8; 64]) -> bytes {
 
 // `S.pk(sk)`.
 pub fn mbs_bip340_pk(sk: secret [u8; 32]) -> [u8; 32] {
-    return bip340_key(mbs_bip340_bytes32(sk)).b;
+    return sig::bip340_key(mbs_bip340_bytes32(sk)).b;
 }
 
 // `S.sign(sk, items..)` over the framed items.
 pub fn mbs_bip340_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {
-    return bip340_sign(mbs_bip340_bytes32(sk), msg, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00").b;
+    return sig::bip340_sign(mbs_bip340_bytes32(sk), msg, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00").b;
 }
 
 // `S.verify(pk, items.., sig)` over the framed items.
 pub fn mbs_bip340_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {
-    return bip340_verify(mbs_bip340_bytes32(pk), msg, mbs_bip340_bytes64(sig));
+    return sig::bip340_verify(mbs_bip340_bytes32(pk), msg, mbs_bip340_bytes64(sig));
 }
 
 fn mbs_bip340_arr32(b: bytes) -> [u8; 32] {

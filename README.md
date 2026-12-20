@@ -55,7 +55,7 @@ target/release/milkybar lang run examples/lang/modmul256.mb
 | Fuzz a lowered protocol role | `milkybar fuzz <file.mb> --role R [--profile <default\|researcher>] [--iterations N] [--seed HEX]` |
 | Explain a diagnostic code | `milkybar explain <CODE>` |
 | Check, run, or inspect implementation code | `milkybar lang <check\|run\|ir> <file.mb> [--bundle NAME] [--secrecy]` (`check` accepts `-`, `--stdin-filename PATH`, `--json`) |
-| Test one or more implementation roots | `milkybar lang test <file.mb>... [--bundle NAME] [--fuel N] [--mem N] [--depth N]` |
+| Test one or more implementation roots on the VM | `milkybar lang test <file.mb>... [--profile P [--gas N]] [--interpreter]` |
 | Audit secret flow and `declassify` sites | `milkybar lang audit <file.mb>... [--secret FN.PARAM]...` |
 | Compile, run, or time-check lowered functions | `milkybar lower <compile\|run\|exec\|ct\|run-tests> ...` |
 

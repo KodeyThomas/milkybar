@@ -254,10 +254,10 @@ point from an explicit label instead of the index, leaving v1 and v2 frozen.
 
 ## `milkybar lang test`
 
-`milkybar lang test <file.mb>... [--bundle NAME] [--fuel N] [--mem N] [--depth N]`
+`milkybar lang test <file.mb>... [--profile P [--gas N]] [--interpreter [--fuel N] [--mem N] [--depth N]]`
 compiles each explicit root once in argument order, prints warnings, applies the
-default secrecy check of `lang check`, and runs only that root's `test` blocks.
+default secrecy check of `lang check`, and runs only that root's `test` blocks
+on `vm-isa-2` (or on the reference interpreter with `--interpreter`).
 It continues across independent roots after a failure, prints per-file results
 and an aggregate summary, and exits `1` if any root fails to load/check, has no
-tests, or fails a test (`2` on an unknown `--bundle`). `lang run` remains
-permissive on empty files.
+tests, or fails a test. `lang run` remains permissive on empty files.

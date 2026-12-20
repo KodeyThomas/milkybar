@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use milkybar_core::attack::Schemes;
 use milkybar_lang::value::Value;
-use milkybar_lang::{U256, ir, stdlib};
+use milkybar_lang::{U256, ir};
 use milkybar_lower::{EntryShape, LoweredSet};
 use milkybar_vm::{Outcome, Profile};
 
@@ -135,8 +135,7 @@ impl LangSchemes {
     }
 }
 
-/// A signature scheme's adapter (`lib/lang/mbs_<scheme>.mb` on its `Sig-<scheme>` bundle line,
-/// tests stripped: the files generated code carries) on `vm-isa-2`. The engine's signatures
+/// A signature scheme's adapter (`std/mbs_<scheme>.mb`) on `vm-isa-2`. The engine's signatures
 /// come from the VM: the interpreter takes about a second for each, and the replay runs the
 /// same bytecode. An entry's `bytes` argument has a fixed word count, so the entries are lowered
 /// once for each message length in words, as the engine first needs it.
@@ -157,14 +156,12 @@ impl SigVm {
             _ => return None,
         };
         slot.get_or_init(|| {
-            // A library that imports (WS17 M7) pastes in after its imports, with them blanked.
-            let files = stdlib::import_closure(&stdlib::bundle(&format!("Sig-{scheme}"))?);
-            let src: String = (files.iter())
-                .filter_map(|f| {
-                    stdlib::file(f).map(|t| stdlib::unimported(&stdlib::strip_tests(t)))
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let src = format!(
+                "import \"std/mbs_{scheme}.mb\" as s;\n\
+                 fn mbs_{scheme}_pk(sk: secret [u8; 32]) -> [u8; 32] {{ return s::mbs_{scheme}_pk(sk); }}\n\
+                 fn mbs_{scheme}_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {{ return s::mbs_{scheme}_sign(sk, msg); }}\n\
+                 fn mbs_{scheme}_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {{ return s::mbs_{scheme}_verify(pk, msg, sig); }}\n"
+            );
             Some(SigVm {
                 scheme,
                 program: milkybar_lang::compile(&src).ok()?,

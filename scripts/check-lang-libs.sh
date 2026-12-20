@@ -168,13 +168,11 @@ selftest_note() {
     fi
 }
 
-# Self-tests use the interpreter's default budget: the libraries must run standalone, a curve
-# library with the prims.mb it imports (WS17 M7), whose field precompiles it calls; a library
-# that still sits on a bundle (a signature adapter) runs as the last file of its bundle line.
+# Self-tests use the interpreter's default budget: every library imports what it uses (WS17 M7)
+# and runs standalone.
 libs=(keccak secp256k1 ed25519 chacha20_poly1305 hmac_sha256 hkdf_sha256 mbs_ed25519 mbs_bip340 x25519 dhkem_x25519_hkdf_sha256)
 pids=()
 for lib in "${libs[@]}"; do
-    bundle=$(awk -v l="$lib.mb" '!/^#/ && $NF == l { sub(/:$/, "", $1); print $1 }' lib/lang/bundles.txt)
     # A signature adapter's vector signs and verifies on the interpreter (about 3 * 10^7 fuel), and
     # an X25519 ladder runs the isa-1 limb code there (about 1.3 * 10^8 bytes allocated each).
     budget=()
@@ -182,7 +180,7 @@ for lib in "${libs[@]}"; do
         mbs_*) budget=(--fuel 2000000000 --mem 268435456) ;;
         x25519 | dhkem_*) budget=(--fuel 2000000000 --mem 2147483648) ;;
     esac
-    run_lang "selftest-$lib" "lib/lang/$lib.mb" ${bundle:+--bundle "$bundle"} ${budget[@]+"${budget[@]}"} &
+    run_lang "selftest-$lib" "lib/lang/$lib.mb" ${budget[@]+"${budget[@]}"} &
     pids+=($!)
 done
 
@@ -396,22 +394,20 @@ if [ "$negative" -eq 1 ]; then
     fi
 fi
 
-# WS14 M5: every bundle must pass `lang check --secrecy`, which fails on any secrecy diagnostic.
-secrecy_bundles=0
+# WS14 M5: every library must pass `lang check --secrecy`, which fails on any secrecy diagnostic.
+secrecy_libs=0
 secrecy_failed=0
-while read -r name files; do
-    name=${name%:}
-    read -ra parts <<<"$files"
-    # The bundle's last file, its others as modules (`--bundle`, WS17 M5), as check-lower-libs runs it.
-    secrecy_bundles=$((secrecy_bundles + 1))
-    if ! "$bin" lang check "lib/lang/${parts[${#parts[@]} - 1]}" --bundle "$name" --secrecy >"$out/secrecy-$name.out" 2>&1; then
+for lib in lib/lang/*.mb; do
+    name=$(basename "$lib" .mb)
+    secrecy_libs=$((secrecy_libs + 1))
+    if ! "$bin" lang check "$lib" --secrecy >"$out/secrecy-$name.out" 2>&1; then
         secrecy_failed=$((secrecy_failed + 1))
         echo "lang-libs: secrecy $name failed:"
         sed 's/^/    /' "$out/secrecy-$name.out" | head -20
     fi
-done < <(grep -v '^#' lib/lang/bundles.txt)
+done
 tool_failures=$((tool_failures + secrecy_failed))
-echo "lang-libs: secrecy bundles=$secrecy_bundles failed=$secrecy_failed"
+echo "lang-libs: secrecy libs=$secrecy_libs failed=$secrecy_failed"
 
 t1=$(now)
 wall=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')

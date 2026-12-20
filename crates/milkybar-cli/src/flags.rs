@@ -130,12 +130,6 @@ const fn hidden_opt(name: &'static str, value: &'static str, desc: &'static str)
     }
 }
 
-const BUNDLE_FLAG: Flag = opt(
-    "--bundle",
-    "NAME",
-    "compile after the files of that lib/lang/bundles.txt bundle",
-);
-
 const JSON_FLAG: Flag = switch("--json", "emit structured JSON Lines diagnostics on stdout");
 
 const STDIN_FILENAME_FLAG: Flag = opt(
@@ -334,7 +328,6 @@ const COMMANDS: &[Command] = &[
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
-            BUNDLE_FLAG,
             switch("--secrecy", "fail on secrecy warnings and print counts"),
             JSON_FLAG,
             STDIN_FILENAME_FLAG,
@@ -349,7 +342,6 @@ const COMMANDS: &[Command] = &[
         operands_syntax: "<file.mb>",
         operands: (1, 1),
         flags: &[
-            BUNDLE_FLAG,
             opt("--fuel", "N", "interpreter fuel limit"),
             opt("--mem", "N", "interpreter memory limit (bytes)"),
             opt("--depth", "N", "interpreter call-depth limit"),
@@ -360,17 +352,38 @@ const COMMANDS: &[Command] = &[
     Command {
         group: Group::Implementations,
         path: &["lang", "test"],
-        summary: "Compile, check secrecy, and run `test` blocks",
+        summary: "Compile, check secrecy, and run `test` blocks on the VM",
         operands_syntax: "<file.mb>...",
         operands: (1, usize::MAX),
         flags: &[
-            BUNDLE_FLAG,
-            opt("--fuel", "N", "interpreter fuel limit"),
-            opt("--mem", "N", "interpreter memory limit (bytes)"),
-            opt("--depth", "N", "interpreter call-depth limit"),
+            opt("--profile", "P", "VM profile: default or researcher"),
+            opt(
+                "--gas",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+            switch(
+                "--interpreter",
+                "run tests on the reference interpreter instead of the VM",
+            ),
+            opt(
+                "--fuel",
+                "N",
+                "interpreter fuel limit (requires --interpreter)",
+            ),
+            opt(
+                "--mem",
+                "N",
+                "interpreter memory limit in bytes (requires --interpreter)",
+            ),
+            opt(
+                "--depth",
+                "N",
+                "interpreter call-depth limit (requires --interpreter)",
+            ),
         ],
         shared: &[],
-        notes: "Compile each root file once, check secrecy, and run its root `test` blocks in source\norder. Continues across files; exits 1 if any root fails to compile, fails secrecy,\nhas no `test` blocks, or has a failing test.",
+        notes: "Compile each root file once, check secrecy, and run its root `test` blocks on vm-isa-2\nin source order (or on the reference interpreter with --interpreter). Continues across\nfiles; exits 1 if any root fails to compile, fails secrecy, has no `test` blocks, or has\na failing test.",
     },
     Command {
         group: Group::Implementations,
@@ -378,7 +391,7 @@ const COMMANDS: &[Command] = &[
         summary: "Print typed IR",
         operands_syntax: "<file.mb>",
         operands: (1, 1),
-        flags: &[BUNDLE_FLAG],
+        flags: &[],
         shared: &[],
         notes: "",
     },
@@ -408,7 +421,6 @@ const COMMANDS: &[Command] = &[
                 "bytes parameter width in 32-byte words",
             ),
             opt("--bytes-result", "K", "bytes result width in 32-byte words"),
-            BUNDLE_FLAG,
         ],
         shared: LOWER_PROFILE_FLAGS,
         notes: "Lower an entry to a verified vm-isa-2 artifact and sidecar manifest.",
@@ -428,7 +440,6 @@ const COMMANDS: &[Command] = &[
                 "bytes parameter width in 32-byte words",
             ),
             opt("--bytes-result", "K", "bytes result width in 32-byte words"),
-            BUNDLE_FLAG,
         ],
         shared: LOWER_PROFILE_FLAGS,
         notes: "Lower and execute an entry on the reference VM.",
@@ -472,7 +483,6 @@ const COMMANDS: &[Command] = &[
                 "bytes parameter width in 32-byte words",
             ),
             opt("--bytes-result", "K", "bytes result width in 32-byte words"),
-            BUNDLE_FLAG,
         ],
         shared: LOWER_PROFILE_FLAGS,
         notes: "Check an entry for secret-dependent branches and memory addresses across samples.\nExits 0 if no leak observed, 1 on an error, 2 on a leak, 3 if a sample traps or exhausts gas.",
@@ -487,7 +497,6 @@ const COMMANDS: &[Command] = &[
             opt("--fuel", "N", "interpreter fuel limit"),
             opt("--interp-mem", "N", "interpreter memory limit (bytes)"),
             opt("--interp-depth", "N", "interpreter call-depth limit"),
-            BUNDLE_FLAG,
         ],
         shared: LOWER_PROFILE_FLAGS,
         notes: "Run `test` blocks differentially between the interpreter and the VM.",

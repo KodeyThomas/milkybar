@@ -259,26 +259,18 @@ fn missing_file_reports_failure_and_continues() {
 }
 
 #[test]
-fn unknown_bundle_exits_2_before_reading_files() {
-    let out = milkybar(&["lang", "test", "--bundle", "no-such-bundle", "missing.mb"]);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(
-        stderr.contains("error: no bundle `no-such-bundle` in lib/lang/bundles.txt"),
-        "{stderr}"
-    );
-    assert!(!stderr.contains("failed to read"), "{stderr}");
-    assert!(
-        out.stdout.is_empty(),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
-}
-
-#[test]
 fn invalid_runtime_flags_exit_1_before_reading_files() {
     for (flag, bad) in [("--fuel", "0"), ("--mem", "abc"), ("--depth", "0")] {
-        let out = milkybar(&["lang", "test", flag, bad, "missing.mb"]);
+        let no_interp = milkybar(&["lang", "test", flag, bad, "missing.mb"]);
+        let stderr = String::from_utf8_lossy(&no_interp.stderr);
+        assert_eq!(no_interp.status.code(), Some(1), "{flag} {bad}: {stderr}");
+        assert!(
+            stderr.contains(&format!("error: `{flag}` requires --interpreter")),
+            "{flag} {bad}: {stderr}"
+        );
+        assert!(!stderr.contains("failed to read"), "{flag} {bad}: {stderr}");
+
+        let out = milkybar(&["lang", "test", "--interpreter", flag, bad, "missing.mb"]);
         let stderr = String::from_utf8_lossy(&out.stderr);
         assert_eq!(out.status.code(), Some(1), "{flag} {bad}: {stderr}");
         assert!(
@@ -287,6 +279,53 @@ fn invalid_runtime_flags_exit_1_before_reading_files() {
         );
         assert!(!stderr.contains("failed to read"), "{flag} {bad}: {stderr}");
     }
+
+    let bad_profile = milkybar(&[
+        "lang",
+        "test",
+        "--profile",
+        "researcher",
+        "--gas",
+        "0",
+        "missing.mb",
+    ]);
+    let stderr = String::from_utf8_lossy(&bad_profile.stderr);
+    assert_eq!(bad_profile.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("invalid profile"), "{stderr}");
+    assert!(!stderr.contains("failed to read"), "{stderr}");
+
+    let conflict = milkybar(&[
+        "lang",
+        "test",
+        "--interpreter",
+        "--profile",
+        "default",
+        "missing.mb",
+    ]);
+    let stderr = String::from_utf8_lossy(&conflict.stderr);
+    assert_eq!(conflict.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("cannot be used with --interpreter"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("failed to read"), "{stderr}");
+}
+
+#[test]
+fn lang_test_supports_interpreter_mode() {
+    let out = common::run_at_repo_root(&[
+        "lang",
+        "test",
+        "--interpreter",
+        "examples/lang/modmul256.mb",
+    ]);
+    let combined = text(&out);
+    assert_eq!(out.status.code(), Some(0), "{combined}");
+    assert!(combined.contains("(fuel "), "{combined}");
+    assert!(
+        combined.contains("summary: 1/1 file(s) passed, 5 test(s) passed, 0 failed"),
+        "{combined}"
+    );
 }
 
 #[test]
