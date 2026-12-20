@@ -1,7 +1,9 @@
-// ECDH over secp256k1 (include secp256k1.mb first): strict DER SPKI (id-ecPublicKey +
+// ECDH over secp256k1 on secp256k1.mb: strict DER SPKI (id-ecPublicKey +
 // secp256k1), canonical non-identity SEC1 point, scalar in [1, N-1]; returns x of [d]P.
 // Constant-time in the scalar and the shared point; only the public key and the scalar's length
 // (both public) shape control flow.
+
+import "secp256k1.mb" as secp;
 
 pub struct EcdhRes {
     ok: bool,
@@ -86,51 +88,51 @@ fn ecdh_tlv(data: bytes, pos: u64, want: u8) -> EcdhTlv {
 }
 
 // Strict secp256k1 SPKI to point; the identity is rejected here although `decode` accepts `00`.
-fn ecdh_spki_point(der: bytes) -> PRes {
+fn ecdh_spki_point(der: bytes) -> secp::PRes {
     let outer = ecdh_tlv(der, 0u64, 0x30u8);
     if outer.ok == false || outer.next != len(der) {
-        return pres_bad();
+        return secp::pres_bad();
     }
     let outer_end = outer.start + outer.len;
     let alg = ecdh_tlv(der, outer.start, 0x30u8);
     if alg.ok == false || alg.next > outer_end {
-        return pres_bad();
+        return secp::pres_bad();
     }
     let alg_end = alg.start + alg.len;
     let oid1 = ecdh_tlv(der, alg.start, 0x06u8);
     if oid1.ok == false || oid1.next > alg_end {
-        return pres_bad();
+        return secp::pres_bad();
     }
     if oid1.len != 7u64 {
-        return pres_bad();
+        return secp::pres_bad();
     }
     if ecdh_slice_eq(der, oid1.start, b"\x2a\x86\x48\xce\x3d\x02\x01") == false {
-        return pres_bad();
+        return secp::pres_bad();
     }
     let oid2 = ecdh_tlv(der, oid1.next, 0x06u8);
     if oid2.ok == false || oid2.next != alg_end {
-        return pres_bad();
+        return secp::pres_bad();
     }
     if oid2.len != 5u64 {
-        return pres_bad();
+        return secp::pres_bad();
     }
     if ecdh_slice_eq(der, oid2.start, b"\x2b\x81\x04\x00\x0a") == false {
-        return pres_bad();
+        return secp::pres_bad();
     }
     let bs = ecdh_tlv(der, alg.next, 0x03u8);
     if bs.ok == false || bs.next != outer_end {
-        return pres_bad();
+        return secp::pres_bad();
     }
     if bs.len < 2u64 {
-        return pres_bad();
+        return secp::pres_bad();
     }
     if der[bs.start] != 0u8 {
-        return pres_bad();
+        return secp::pres_bad();
     }
     let point_bytes = der[(bs.start + 1u64)..(bs.start + bs.len)];
-    let pt = decode(point_bytes);
+    let pt = secp::decode(point_bytes);
     if pt.ok == false || pt.p.inf {
-        return pres_bad();
+        return secp::pres_bad();
     }
     return pt;
 }
@@ -146,10 +148,10 @@ pub fn ecdh_shared(public_der: bytes, scalar: secret bytes) -> EcdhRes {
     }
     // Branch-free from here: an out-of-range d is multiplied anyway and masked out. [d]P is
     // infinity (x = y = 0) iff d = 0 mod N; a finite point has y != 0 (no 2-torsion).
-    let d = be_at(scalar, 0u64);
-    let prod = pmul(d, key.p);
-    let ok = ~(ct_eq_mask(d, 0u256) | ~borrow_mask(d, N) | ct_eq_mask(prod.y, 0u256));
-    return EcdhRes { ok: ok != 0u256, b: to_be32(prod.x & ok) };
+    let d = secp::be_at(scalar, 0u64);
+    let prod = secp::pmul(d, key.p);
+    let ok = ~(secp::ct_eq_mask(d, 0u256) | ~secp::borrow_mask(d, secp::N) | secp::ct_eq_mask(prod.y, 0u256));
+    return EcdhRes { ok: ok != 0u256, b: secp::to_be32(prod.x & ok) };
 }
 
 pub fn ecdh_eq(r: EcdhRes, want: bytes) -> bool {

@@ -169,8 +169,8 @@ selftest_note() {
 }
 
 # Self-tests use the interpreter's default budget: the libraries must run standalone, a curve
-# library as the last file of the lib/lang/bundles.txt bundle it ends (`--bundle`: after
-# prims.mb, whose field precompiles it calls, unless it imports prims.mb itself).
+# library with the prims.mb it imports (WS17 M7), whose field precompiles it calls; a library
+# that still sits on a bundle (a signature adapter) runs as the last file of its bundle line.
 libs=(keccak secp256k1 ed25519 chacha20_poly1305 hmac_sha256 hkdf_sha256 mbs_ed25519 mbs_bip340 x25519 dhkem_x25519_hkdf_sha256)
 pids=()
 for lib in "${libs[@]}"; do

@@ -252,6 +252,24 @@ mod tests {
             import_closure(&["ristretto255.mb", "sha512.mb", "prims.mb"]),
             ["prims.mb", "ed25519.mb", "ristretto255.mb", "sha512.mb"]
         );
+        // The secp256k1 family's closures are its old bundles (WS17 M7(c)).
+        assert_eq!(
+            import_closure(&["ecdsa_secp256k1.mb"]),
+            [
+                "prims.mb",
+                "secp256k1.mb",
+                "sha256.mb",
+                "ecdsa_secp256k1.mb"
+            ]
+        );
+        assert_eq!(
+            import_closure(&["bip340.mb"]),
+            ["prims.mb", "secp256k1.mb", "sha256.mb", "bip340.mb"]
+        );
+        assert_eq!(
+            import_closure(&["ecdh_secp256k1.mb"]),
+            ["prims.mb", "secp256k1.mb", "ecdh_secp256k1.mb"]
+        );
         assert_eq!(
             unimported(text),
             text.replace("import \"a.mb\" as a;", &" ".repeat(19))

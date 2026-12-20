@@ -4,6 +4,8 @@
 // `pmul` runs in constant time in its scalar.
 // Include `prims.mb` first: on `vm-isa-2` the field and scalar ops are its precompiles.
 
+import "prims.mb" as prims;
+
 pub struct FRes {
     ok: bool,
     v: u256,
@@ -42,7 +44,7 @@ const GY: u256 = 0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D
 pub const G: Point = Point { x: GX, y: GY, inf: false };
 pub const INF: Point = Point { x: 0u256, y: 0u256, inf: true };
 // The curve as a precompile descriptor `[p, a, b]`.
-pub const SECP_DESC: PrimCurve = PrimCurve { p: P, a: 0u256, b: 7u256 };
+pub const SECP_DESC: prims::PrimCurve = prims::PrimCurve { p: P, a: 0u256, b: 7u256 };
 // Montgomery constants: n0 = -m^-1 mod 2^64, r2 = 2^512 mod m.
 const P_N0: u64 = 0xD838091DD2253531u64;
 const P_R2: u256 = 0x000000000000000000000000000000000000000000000001000007A2000E90A1u256;
@@ -97,7 +99,7 @@ pub fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
 // (a + b) mod m with no 257-bit intermediate: `a - (m - b)`, plus m if it borrows.
 pub fn addmod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fadd(m, a, b).v;
+        return prims::prim_fadd(m, a, b).v;
     }
     let gap = m -% b;
     return a -% gap +% (m & borrow_mask(a, gap));
@@ -107,7 +109,7 @@ pub fn addmod(a: u256, b: u256, m: u256) -> u256 {
 // adding m wraps back to the true value a - b + m < m.
 pub fn submod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fsub(m, a, b).v;
+        return prims::prim_fsub(m, a, b).v;
     }
     return a -% b +% (m & borrow_mask(a, b));
 }
@@ -179,7 +181,7 @@ fn mulmod_mont(a: u256, b: u256, m: u256, n0: u64, r2: u256) -> u256 {
 // (a * b) mod m by Montgomery for m = P or N; any other modulus uses the reference path.
 pub fn mulmod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fmul(m, a, b).v;
+        return prims::prim_fmul(m, a, b).v;
     }
     if m == P {
         return mulmod_mont(a, b, P, P_N0, P_R2);
@@ -194,7 +196,7 @@ pub fn mulmod(a: u256, b: u256, m: u256) -> u256 {
 // Montgomery domain: one Montgomery multiplication per step, converting only at the ends.
 pub fn powmod(a: u256, e: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fpow(m, a % m, e).v;
+        return prims::prim_fpow(m, a % m, e).v;
     }
     if m == P {
         return mont_pow(a, e, P, P_N0, P_R2);
@@ -229,28 +231,28 @@ fn mont_pow(a: u256, e: u256, m: u256, n0: u64, r2: u256) -> u256 {
 
 fn fe_add(a: u256, b: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fadd(P, a, b).v;
+        return prims::prim_fadd(P, a, b).v;
     }
     return addmod(a, b, P);
 }
 
 fn fe_sub(a: u256, b: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fsub(P, a, b).v;
+        return prims::prim_fsub(P, a, b).v;
     }
     return submod(a, b, P);
 }
 
 fn fe_mul(a: u256, b: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fmul(P, a, b).v;
+        return prims::prim_fmul(P, a, b).v;
     }
     return mulmod_mont(a, b, P, P_N0, P_R2);
 }
 
 fn fe_inv(a: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_finv(P, a).v;
+        return prims::prim_finv(P, a).v;
     }
     let z = fm_in(a);
     let c = fm_pow223(z);
@@ -263,7 +265,7 @@ fn fe_inv(a: u256) -> u256 {
 // a^((p + 1) / 4), a square root of a when one exists.
 fn fe_pow_sqrt(a: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fpow(P, a % P, (P + 1u256) / 4u256).v;
+        return prims::prim_fpow(P, a % P, (P + 1u256) / 4u256).v;
     }
     let c = fm_pow223(fm_in(a));
     let t = fm_mul(fm_sqr_n(c.x223, 23u64), c.x22);
@@ -329,7 +331,7 @@ fn fres_mask(mask: u256, v: u256) -> FRes {
 }
 
 // A `prims.mb` result as an `FRes`.
-fn fres_of(r: PrimRes) -> FRes {
+fn fres_of(r: prims::PrimRes) -> FRes {
     return FRes { ok: r.ok, v: r.v };
 }
 
@@ -367,7 +369,7 @@ fn fmul_mont(a: u256, b: u256) -> FRes {
 // exercise this path; `fmul_ref` is checked against it in the self-tests.
 pub fn fmul(a: u256, b: u256) -> FRes {
     if target_isa() == 2u16 {
-        return fres_of(prim_fmul(P, a, b));
+        return fres_of(prims::prim_fmul(P, a, b));
     }
     return fmul_mont(a, b);
 }
@@ -438,7 +440,7 @@ fn smul_mont(a: u256, b: u256) -> FRes {
 // exercise this path; `smul_ref` is checked against it in the self-tests.
 pub fn smul(a: u256, b: u256) -> FRes {
     if target_isa() == 2u16 {
-        return fres_of(prim_fmul(N, a, b));
+        return fres_of(prims::prim_fmul(N, a, b));
     }
     return smul_mont(a, b);
 }
@@ -522,8 +524,8 @@ fn pdbl(a: Point) -> Point {
 // when either is the identity, each chosen by a mask.
 pub fn padd(a: Point, b: Point) -> Point {
     if target_isa() == 2u16 {
-        let s = prim_sw_add(SECP_DESC, pto_prim(a), pto_prim(b)).p;
-        return pfrom_prim(prim_sw_to_affine(SECP_DESC, s).p);
+        let s = prims::prim_sw_add(SECP_DESC, pto_prim(a), pto_prim(b)).p;
+        return pfrom_prim(prims::prim_sw_to_affine(SECP_DESC, s).p);
     }
     let ex = ct_eq_mask(a.x, b.x);
     let dbl = ex & ct_eq_mask(a.y, b.y);
@@ -554,8 +556,8 @@ fn pinf() -> PPoint {
 // Algorithm 7.
 fn ppadd(a: PPoint, b: PPoint) -> PPoint {
     if target_isa() == 2u16 {
-        let pa = PrimSw { x: a.x, y: a.y, z: a.z };
-        let r = prim_sw_add(SECP_DESC, pa, PrimSw { x: b.x, y: b.y, z: b.z }).p;
+        let pa = prims::PrimSw { x: a.x, y: a.y, z: a.z };
+        let r = prims::prim_sw_add(SECP_DESC, pa, prims::PrimSw { x: b.x, y: b.y, z: b.z }).p;
         return PPoint { x: r.x, y: r.y, z: r.z };
     }
     let t0 = fe_mul(a.x, b.x);
@@ -579,8 +581,8 @@ fn ppadd(a: PPoint, b: PPoint) -> PPoint {
 // Algorithm 8: a + (x2, y2) for an affine, finite (x2, y2).
 fn ppmadd(a: PPoint, x2: u256, y2: u256) -> PPoint {
     if target_isa() == 2u16 {
-        let pa = PrimSw { x: a.x, y: a.y, z: a.z };
-        let r = prim_sw_add(SECP_DESC, pa, PrimSw { x: x2, y: y2, z: 1u256 }).p;
+        let pa = prims::PrimSw { x: a.x, y: a.y, z: a.z };
+        let r = prims::prim_sw_add(SECP_DESC, pa, prims::PrimSw { x: x2, y: y2, z: 1u256 }).p;
         return PPoint { x: r.x, y: r.y, z: r.z };
     }
     let t0 = fe_mul(a.x, x2);
@@ -603,7 +605,7 @@ fn ppmadd(a: PPoint, x2: u256, y2: u256) -> PPoint {
 // Algorithm 9.
 fn ppdbl(a: PPoint) -> PPoint {
     if target_isa() == 2u16 {
-        let r = prim_sw_dbl(SECP_DESC, PrimSw { x: a.x, y: a.y, z: a.z }).p;
+        let r = prims::prim_sw_dbl(SECP_DESC, prims::PrimSw { x: a.x, y: a.y, z: a.z }).p;
         return PPoint { x: r.x, y: r.y, z: r.z };
     }
     let t0 = fe_mul(a.y, a.y);
@@ -657,8 +659,8 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
 // point as `padd(pmul(a, G), pmul(b, q))`. On `vm-isa-2`, one two-term `EC_MSM_VT`.
 pub fn pmul_double_vartime(a: u256, b: u256, q: Point) -> Point {
     if target_isa() == 2u16 {
-        let pg = PrimSw { x: GX, y: GY, z: 1u256 };
-        return pfrom_prim(prim_sw_msm_vt2(SECP_DESC, [a, b], [pg, pto_prim(q)]).p);
+        let pg = prims::PrimSw { x: GX, y: GY, z: 1u256 };
+        return pfrom_prim(prims::prim_sw_msm_vt2(SECP_DESC, [a, b], [pg, pto_prim(q)]).p);
     }
     if q.inf {
         return pmul_base(a);
@@ -709,7 +711,7 @@ pub fn pmul_double_vartime(a: u256, b: u256, q: Point) -> Point {
 // The generator takes the cheaper `pmul_base`.
 fn pmul_vartime(k: u256, p: Point) -> Point {
     if target_isa() == 2u16 {
-        return pfrom_prim(prim_sw_smul_vt(SECP_DESC, k, pto_prim(p)).p);
+        return pfrom_prim(prims::prim_sw_smul_vt(SECP_DESC, k, pto_prim(p)).p);
     }
     if p.inf {
         return INF;
@@ -722,12 +724,12 @@ fn pmul_vartime(k: u256, p: Point) -> Point {
 
 // A point in the precompiles' form, infinity as (0 : 1 : 0); and back from their normalised
 // output, where Z is 1 or (for infinity) 0.
-fn pto_prim(p: Point) -> PrimSw {
+fn pto_prim(p: Point) -> prims::PrimSw {
     let inf = inf_mask(p);
-    return PrimSw { x: p.x, y: p.y | (inf & 1u256), z: ~inf & 1u256 };
+    return prims::PrimSw { x: p.x, y: p.y | (inf & 1u256), z: ~inf & 1u256 };
 }
 
-fn pfrom_prim(r: PrimSw) -> Point {
+fn pfrom_prim(r: prims::PrimSw) -> Point {
     return Point { x: r.x, y: r.y & (0u256 -% r.z), inf: r.z == 0u256 };
 }
 
@@ -744,7 +746,7 @@ fn pto_affine(r: PPoint) -> Point {
 // depends on k.
 fn pmul_base(k: secret u256) -> Point {
     if target_isa() == 2u16 {
-        return pfrom_prim(prim_sw_smul(SECP_DESC, k, PrimSw { x: GX, y: GY, z: 1u256 }).p);
+        return pfrom_prim(prims::prim_sw_smul(SECP_DESC, k, prims::PrimSw { x: GX, y: GY, z: 1u256 }).p);
     }
     let tab = SECP_BASE;
     let mut r = pinf();
@@ -772,7 +774,7 @@ fn pmul_base(k: secret u256) -> Point {
 // generator `G` itself takes `pmul_base`.
 pub fn pmul(k: secret u256, p: Point) -> Point {
     if target_isa() == 2u16 {
-        return pfrom_prim(prim_sw_smul(SECP_DESC, k, pto_prim(p)).p);
+        return pfrom_prim(prims::prim_sw_smul(SECP_DESC, k, pto_prim(p)).p);
     }
     if p.inf {
         return INF;
@@ -2258,8 +2260,8 @@ test "moduli: P_Z and N_Z are non-residues; controls fail" {
 // The descriptor's modulus is prime, the curve is non-singular and G is on it.
 test "descriptor: SECP_DESC is a valid curve through G" {
     assert(is_probable_prime(SECP_DESC.p));
-    assert(prim_sw_on_curve(SECP_DESC, PrimSw { x: GX, y: GY, z: 1u256 }));
-    assert(!prim_sw_on_curve(PrimCurve { p: P, a: 0u256, b: 0u256 }, PrimSw { x: 1u256, y: 1u256, z: 1u256 }));
+    assert(prims::prim_sw_on_curve(SECP_DESC, prims::PrimSw { x: GX, y: GY, z: 1u256 }));
+    assert(!prims::prim_sw_on_curve(prims::PrimCurve { p: P, a: 0u256, b: 0u256 }, prims::PrimSw { x: 1u256, y: 1u256, z: 1u256 }));
 }
 
 test "constants: P, N and G are consistent" {

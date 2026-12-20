@@ -1409,7 +1409,7 @@ Each decision has a recommendation.
 ## Modules (WS17 design)
 
 Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
-(transitional bundles), M6 (dead-code guarantees), M7(a) (`pub` in `lib/lang`) and M7(b) (the Curve25519 family imports) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+(transitional bundles), M6 (dead-code guarantees), M7(a) (`pub` in `lib/lang`), M7(b) (the Curve25519 family imports) and M7(c) (the secp256k1 family imports) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1551,6 +1551,28 @@ looks up each library's `pub` items. `check-lang-signatures.py` imports
 `ed25519_sig.mb` itself. Suite, vector and assert counts are unchanged; the
 library self-tests no longer run inside those suite files, since only a
 root's tests run. The `--gas-report` Ed25519 root imports `std/ed25519.mb`.
+
+**As implemented (M7(c)).** `secp256k1.mb` imports `prims.mb` as `prims`,
+`ecdsa_secp256k1.mb` and `bip340.mb` import `secp256k1.mb` as `secp` and
+`sha256.mb` as `sha256`, and `ecdh_secp256k1.mb` imports `secp256k1.mb` as
+`secp`; 166 references are qualified, by M7(b)'s script with M7(c)'s file
+list, recorded in the PR. The import closure of each file is its old bundle,
+in order, so IR order and every artifact and test gas are unchanged at both
+ISAs. Its four bundles become one-file lines (`secp256k1`, `ECDSA`, `ECDH`,
+`BIP-340`), and every `lib/lang` bundle that is not a protocol line now runs
+as one root. `secp256k1.mb` keeps its header comment, so `legacy_text` gives
+the Protocol-secp256k1 preludes back byte for byte and every generated `.mb`,
+artifact and manifest is unchanged; the three signature files reword theirs.
+`lang audit` positions in the four files move by the import lines (the golden
+lists of `milkybar-lang/tests/audit` follow), with the same declassifications.
+`gen-lang-vectors.py` writes the `secp256k1_arith` and tier A secp256k1
+suites as roots that import `std/secp256k1.mb` as `secp`;
+`check-lang-signatures.py` imports `std/ecdsa_secp256k1.mb` as `ecdsa`,
+`std/ecdh_secp256k1.mb` as `ecdh` and `std/bip340.mb` as `bip340` (and
+`std/secp256k1.mb` as `secp` for `enc_eq` in the generated subset), and runs
+each signature library's self-tests with the library as the root. Suite,
+vector and assert counts are unchanged. The `--gas-report` SHA-256 root
+imports `std/sha256.mb` instead of following the `ECDSA` bundle.
 
 ### 1. Today, measured
 
