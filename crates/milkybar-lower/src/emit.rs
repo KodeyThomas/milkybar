@@ -1660,8 +1660,10 @@ impl<'a> FuncEmitter<'a> {
                     });
                 };
                 let from = ir::expr_type(value).int_bits().unwrap_or(256);
-                // A narrowing cast traps unless the bounds prove the value fits; then it is free.
-                if from <= to.width() {
+                // A `bool` is already the word 0 or 1, which every width holds. A narrowing cast
+                // traps unless the bounds prove the value fits; then it is free.
+                if ir::expr_type(value) == Type::Bool {
+                } else if from <= to.width() {
                     self.mask(ty);
                 } else if !bound.fits {
                     self.trap_if_high(to.width(), *span);

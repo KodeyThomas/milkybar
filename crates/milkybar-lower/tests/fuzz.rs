@@ -88,10 +88,11 @@ impl Gen {
     }
 
     fn u8(&mut self) -> String {
-        match self.rng.below(4) {
+        match self.rng.below(5) {
             0 => format!("{}u8", self.rng.below(256)),
             1 => format!("w.g[{}][{}]", self.index(3), self.index(2)),
             2 => format!("b[{}]", self.byte_index()),
+            3 => format!("(({}) as u8)", self.cond()),
             _ => format!("({} as u8)", self.u64(1)),
         }
     }
