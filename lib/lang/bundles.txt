@@ -11,5 +11,5 @@ Ed25519: ed25519_sig.mb
 Ristretto255: ristretto255.mb
 Protocol-ristretto255: mb_ristretto255.mb
 Protocol-secp256k1: mb_secp256k1.mb
-Sig-ed25519: prims.mb ed25519.mb sha512.mb ed25519_sig.mb mbs_ed25519.mb
-Sig-bip340: prims.mb secp256k1.mb sha256.mb bip340.mb mbs_bip340.mb
+Sig-ed25519: mbs_ed25519.mb
+Sig-bip340: mbs_bip340.mb

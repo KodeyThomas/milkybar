@@ -139,16 +139,17 @@ fn a_groupless_hash_uses_the_no_group_domain() {
     assert_ne!(digest(Profile::NONE), digest(Profile::SECP256K1));
 }
 
-/// A `sig` runs its `lib/lang` adapter, carried after the prelude until WS17 M7(b)/(c) make the
-/// curve libraries importable: Server's signature verifies at Client, and it is the scheme's
-/// signature over the framed items, as the engine computes it (WS20 part a, M5a).
+/// A `sig` imports its `std/mbs_<scheme>.mb` adapter: Server's signature verifies at Client, and
+/// it is the scheme's signature over the framed items, as the engine computes it (WS20 part a,
+/// M5a).
 #[test]
 fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
     let g = generate("signed_dh.mb");
-    assert!(!g.imports.contains("std/mbs_"));
-    assert!(g.libraries.contains("// ---- lib/lang/mbs_ed25519.mb ----"));
-    // The group's curve library is a module, so the pasted adapter brings its own copy.
-    assert!(g.libraries.contains("// ---- lib/lang/ed25519.mb ----"));
+    assert!(
+        g.imports
+            .contains("import \"std/mbs_ed25519.mb\" as sig_S;")
+    );
+    assert!(g.libraries.is_empty());
     assert_eq!(
         g.messages.iter().find(|m| m.var == "t").unwrap().ty,
         Ty::Bytes(64)
@@ -174,8 +175,9 @@ fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
     );
 }
 
-/// The generator refuses an ECDSA signature, and a signature library whose curve meets the
-/// group's: both stay UNKNOWN in the engine.
+/// The generator refuses an ECDSA signature (DER signatures have no fixed length). Mixed-curve
+/// `sig` + `group` combinations now compile cleanly because `mbs_ed25519.mb` and `mbs_bip340.mb`
+/// are modules with scoped `field Scalar` definitions.
 #[test]
 fn signatures_the_vm_cannot_run_are_refused() {
     let refuse = |src: &str, why: &str| {
@@ -197,11 +199,55 @@ fn signatures_the_vm_cannot_run_are_refused() {
         "DER signatures have no fixed length",
     );
     let secp = "Secp256k1 encoding sec1_compressed hash sha256";
-    refuse(&body(secp, "ed25519"), "defines field `Scalar` again");
-    refuse(
-        &body("Ristretto255", "bip340"),
-        "defines field `Scalar` again",
+    for (group, scheme) in [(secp, "ed25519"), ("Ristretto255", "bip340")] {
+        let proto = milkybar_core::parser::parse_str(&body(group, scheme)).unwrap();
+        let g = milkybar_proto::generate(&proto)
+            .unwrap_or_else(|e| panic!("{group} + {scheme}: {}", e.message));
+        assert!(
+            g.imports
+                .contains(&format!("import \"std/mbs_{scheme}.mb\" as sig_S;"))
+        );
+        assert!(g.libraries.is_empty());
+        let profile = milkybar_vm::Profile {
+            gas_schedule_id: 2,
+            ..milkybar_vm::Profile::default_profile()
+        };
+        milkybar_proto::artifact::lower(&g, &profile)
+            .unwrap_or_else(|e| panic!("{group} + {scheme} lower: {e}"));
+    }
+    let two_sigs = "protocol P {
+        group G = Ristretto255;
+        sig S1 = ed25519;
+        sig S2 = bip340;
+        role A {
+            secret sk1 = random(S1.Sk); public vk1 = S1.pk(sk1);
+            secret sk2 = random(S2.Sk); public vk2 = S2.pk(sk2);
+        }
+        role B { knows A.vk1; knows A.vk2; }
+        step s {
+            A { let t1 = S1.sign(sk1, \"m\"); let t2 = S2.sign(sk2, \"m\"); }
+            A -> B: t1; A -> B: t2;
+            B { assert S1.verify(vk1, \"m\", t1); assert S2.verify(vk2, \"m\", t2); }
+        }
+        goal secrecy A.sk1;
+    }";
+    let proto = milkybar_core::parser::parse_str(two_sigs).unwrap();
+    let g = milkybar_proto::generate(&proto).unwrap_or_else(|e| panic!("{}", e.message));
+    assert!(
+        g.imports
+            .contains("import \"std/mbs_ed25519.mb\" as sig_S1;")
     );
+    assert!(
+        g.imports
+            .contains("import \"std/mbs_bip340.mb\" as sig_S2;")
+    );
+    assert!(g.libraries.is_empty());
+    let profile = milkybar_vm::Profile {
+        gas_schedule_id: 2,
+        ..milkybar_vm::Profile::default_profile()
+    };
+    milkybar_proto::artifact::lower(&g, &profile)
+        .unwrap_or_else(|e| panic!("ed25519 + bip340 lower: {e}"));
 }
 
 /// DHKEM imports `std/dhkem_x25519_hkdf_sha256.mb`: both sides of an honest session hold the

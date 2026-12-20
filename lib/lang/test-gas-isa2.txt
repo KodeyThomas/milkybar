@@ -164,5 +164,5 @@ bundle Protocol-secp256k1 (mb_secp256k1.mb): secp256k1 wide reduction: 28749
 bundle Protocol-secp256k1 (mb_secp256k1.mb): secp256k1 encodings: 139608
 bundle Protocol-secp256k1 (mb_secp256k1.mb): item layout: 38518
 bundle Protocol-secp256k1 (mb_secp256k1.mb): scalar decode is canonical: 80109
-bundle Sig-ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb mbs_ed25519.mb): mbs_ed25519: RFC 8032 section 7.1 TEST 1: 1621405
-bundle Sig-bip340 (prims.mb secp256k1.mb sha256.mb bip340.mb mbs_bip340.mb): mbs_bip340: official vector 0: 1731214
+bundle Sig-ed25519 (mbs_ed25519.mb): mbs_ed25519: RFC 8032 section 7.1 TEST 1: 1621405
+bundle Sig-bip340 (mbs_bip340.mb): mbs_bip340: official vector 0: 1731214

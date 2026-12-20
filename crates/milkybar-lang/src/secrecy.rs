@@ -116,8 +116,12 @@ impl Kind {
                 "use `try_inv`, and `declassify` its `ok` flag if zero has negligible probability"
             }
             Kind::Shift => "shift by a public amount",
-            Kind::Order => "compare with `borrow_mask`",
-            Kind::BytesEq => "compare with `ct_eq`",
+            Kind::Order => {
+                "compute a branch-free borrow mask in your code or curve library, and choose with `select(...)` or a bitmask"
+            }
+            Kind::BytesEq => {
+                "XOR-accumulate each byte pair in a loop and compare the accumulated byte with zero"
+            }
             Kind::PrimOperand => "pass a public modulus or descriptor",
             Kind::PrimVt => "use the constant-time precompile",
             Kind::Checked => {

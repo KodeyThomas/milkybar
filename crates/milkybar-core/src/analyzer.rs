@@ -23,17 +23,20 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod prims;
 
 /// Identifiers that may NOT be bound, declared, or shadowed by user code.
-pub const RESERVED_NAMES: [&str; 10] = [
+pub const RESERVED_NAMES: [&str; 13] = [
     "Scalar",
     "Point",
     "Bytes",
     "Bool",
     "String",
+    "Counter",
     "random",
     "hash",
     "hash_scalar",
     "inv",
+    "be_bytes",
     "Ristretto255",
+    "Secp256k1",
 ];
 
 pub type NonceId = usize;

@@ -1,6 +1,8 @@
-// Ed25519 for WS20 part a's `sig S = ed25519;` (include ed25519.mb, sha512.mb, ed25519_sig.mb
-// first): the fixed-size API generated code and the attack engine call. The secret key is the
-// 32-byte RFC 8032 seed, the public key 32 bytes and a signature 64. Signing is deterministic.
+// Ed25519 for WS20 part a's `sig S = ed25519;`: the fixed-size API generated code and the attack
+// engine call. The secret key is the 32-byte RFC 8032 seed, the public key 32 bytes and a signature
+// 64. Signing is deterministic.
+
+import "ed25519_sig.mb" as sig;
 
 fn mbs_ed25519_bytes32(a: [u8; 32]) -> bytes {
     let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
@@ -20,17 +22,17 @@ fn mbs_ed25519_bytes64(a: [u8; 64]) -> bytes {
 
 // `S.pk(sk)`.
 pub fn mbs_ed25519_pk(sk: secret [u8; 32]) -> [u8; 32] {
-    return ed25519_public_key(mbs_ed25519_bytes32(sk)).b;
+    return sig::ed25519_public_key(mbs_ed25519_bytes32(sk)).b;
 }
 
 // `S.sign(sk, items..)` over the framed items.
 pub fn mbs_ed25519_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {
-    return ed25519_sign(mbs_ed25519_bytes32(sk), msg).b;
+    return sig::ed25519_sign(mbs_ed25519_bytes32(sk), msg).b;
 }
 
 // `S.verify(pk, items.., sig)` over the framed items.
 pub fn mbs_ed25519_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {
-    return ed25519_verify(mbs_ed25519_bytes32(pk), msg, mbs_ed25519_bytes64(sig));
+    return sig::ed25519_verify(mbs_ed25519_bytes32(pk), msg, mbs_ed25519_bytes64(sig));
 }
 
 fn mbs_ed25519_arr32(b: bytes) -> [u8; 32] {
