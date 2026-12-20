@@ -808,14 +808,38 @@ HOLDS.
 - Two-round MuSig and blind Schnorr fail condition 3 (the signer's challenge
   `c` arrives after its nonce), as designed, and keep their UNKNOWN.
 - Three-round MuSig with nonce commitments passes condition 3 (a unit test),
-  but stays guarded: its final `s = ka + c*xa + sb` also matches the
-  unblinding shape, which has not lifted, and its six wire slots per session
-  give a sampled menu under the default budget, so condition 1 fails too.
+  but stays guarded: its six wire slots per session give a sampled menu under
+  the default budget, so condition 1 fails.
 - `goals/half_aggregate.mb` passes condition 3 but is sequential, so it stays
   guarded.
-- The summed-responses and unblinding shapes are later PRs. No verdict on
-  `examples/heldout` or `examples/corpus` moves: the guard fires on none of
-  their goals.
+- No verdict on `examples/heldout` or `examples/corpus` moves: the guard
+  fires on none of their goals.
+
+**As landed (M15.12, remaining shapes: summed responses and unblinding).** The
+same conditions now lift the guard for every shape `concurrency::shapes`
+finds, so the per-kind filter is gone. Nothing new was needed for condition 3:
+`ros_risk` already checks each signer's response, whatever role later sums or
+offsets it, and the role that does so holds no secret in that value, so it is
+not a signer. The acceptance cases:
+
+- `examples/concurrent/response_sum.mb`: S answers two challenges, each over
+  its key and its own nonce point, and V sums the responses. V's
+  special-soundness HOLDS on S's key survives two interleaved sessions.
+- `examples/concurrent/unblind_offset.mb`: U sends S a point of its draw
+  `alpha`, S signs with a challenge it picks itself, and U offsets the
+  response by `alpha`. U's HOLDS survives the same.
+- Blind Schnorr still fails condition 3 and keeps its UNKNOWN, as do both
+  examples with three sessions (sampled menu) or without `interleave`.
+- Condition 1 is the binding limit. Five menu options per slot at two
+  sessions make the menu exhaustive only up to three wire slots per session
+  under the default budget, so most realistic protocols with these shapes
+  (three-round MuSig, batch verification with both signatures checked) stay
+  guarded. Lifting that limit for proof-rule HOLDS, whose argument does not
+  rest on the menu, is an open owner question (#282).
+- The unblinding example's challenge leaves out `A`. With `A` hashed in, the
+  special-soundness rule declines before the guard applies (the rewound
+  session is not accepted), so that goal is UNKNOWN for a reason unrelated to
+  concurrency.
 
 ---
 
@@ -1218,7 +1242,7 @@ AST engine and the VM engine stay in step.
 | M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. Landed (§2.7): both KEM families with implicit rejection; `ecdsa_secp256k1` best-effort; ML-KEM decapsulation probabilistic; files without the new declarations report byte-identically. |
 | M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. Half landed: the Tamarin job is in (§7.3 *As landed*), the XOR theory is **blocked**. WS20 20.b has no design and no owner sign-off — part b (#213) excludes XOR in as many words — so the protocol language has no way to write an XOR, and a theory nothing can reach would be untestable. The GF(2) plumbing stays with it: `Coeff` (M15.1) already admits a GF(2) coefficient, proved by the `F2` of `linalg_tests.rs`, and promoting that type plus the per-`(TheoryId, Sort)` space of §2.4 belongs in the PR that gives XOR a surface. No verdict moves. |
 | M15.11 | **Differential and gate** (§7.2): `scripts/check-engines.sh` rows for theories and schedules; `--time` mode; the gate run. | **M11–M12** | Shares WS18's harness; one gate, not two. Half landed (§7.2 *As landed*): the harness, its rows, `--time` and a CI job, with the schedule flip as the only candidate engine; the AST-against-VM column waits for the VM engine (WS18 M8–M11), and an XOR row for 20.b. No verdict moves. |
-| M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. First shape landed (§4.7 *As landed*): aggregated nonces with no ROS precondition, under an exhaustive interleaved menu; summed responses and unblinding still guarded. No heldout or corpus verdict moves. |
+| M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. All three shapes landed (§4.7 *As landed*): aggregated nonces, summed responses and unblinding, each with no ROS precondition and under an exhaustive interleaved menu. No heldout or corpus verdict moves. |
 | later | Pairings (20.c), weak secrets (20.d), hash-to-curve (20.e), persistent state (20.f), n-party loops (20.g). | after M12 | Each is its own design; 20.c also waits on W1. |
 
 Nothing before M15.11 changes a default, so the AST engine remains the reference
