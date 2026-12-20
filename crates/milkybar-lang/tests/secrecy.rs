@@ -109,7 +109,7 @@ fn a_bool_cast_keeps_the_label() {
         let m = 0u256 -% ((k == p) as u256);
         return (k & m) | (p & ~m);
     }";
-    assert_eq!(warnings(select), []);
+    assert_eq!(diagnostics(select), []);
     let leak = "fn f(k: secret u256) -> public u8 { return (k == 0u256) as u8; }";
     assert_eq!(one(leak).0, "L0409");
     let branch = "fn f(k: secret u256) -> u256 { if (k == 0u256) as u8 == 1u8 { return 1u256; } return 0u256; }";
