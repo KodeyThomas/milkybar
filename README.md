@@ -1,50 +1,97 @@
-# Milkybar
+<div align="center">
+
+# 🍫 Milkybar
+
+**Write a cryptographic protocol. Find out how it breaks.**
+
+A protocol checker, attack finder, and 256-bit implementation language<br>
+that compile to one deterministic, gas-metered stack VM.
 
 [![CI](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml/badge.svg)](https://github.com/KodeyThomas/milkybar/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Rust 1.88+](https://img.shields.io/badge/rust-1.88%2B-orange.svg)](rust-toolchain.toml)
+[![unsafe: forbidden](https://img.shields.io/badge/unsafe-forbidden-success.svg)](Cargo.toml)
 
-Milkybar checks, runs, and attacks cryptographic protocols, and compiles a 256-bit implementation language to the `vm-isa-2` stack VM.
+[Quickstart](#quickstart) · [Example](#example) · [Commands](#commands) · [Model and limits](#model-and-limits) · [Docs](#documentation)
 
-## File kinds
+</div>
 
-Milkybar handles two kinds of `.mb` files:
+---
 
-- **Protocol files** declare participants, messages, and security goals (`check`, `run`, `attack`, `compile`). They have no loops, conditionals, or imports, and one protocol per file.
-- **Implementation files** define functions, `import` modules, and root-only `test` blocks (`lang check`, `lang run`, `lang test`, `lang audit`, `lower`). Only `test` blocks in the root file run.
+<p align="center"><img src="docs/attack.png" alt="milkybar attack finding and replaying a forgery against a Schnorr proof of knowledge" width="900"></p>
+
+<p align="center"><sub>Real output of <code>milkybar attack examples/goals/schnorr.mb</code>: two goals hold, one is broken, and the forgery is replayed on the VM.</sub></p>
+
+## Why Milkybar
+
+- **Attacks you can replay.** Every `ATTACK` comes with concrete values and is re-executed on the VM before it is reported.
+- **Honest verdicts.** `HOLDS` always prints the bounds or proof rule behind it. Anything else is `UNKNOWN`, never a silent pass.
+- **One language, two layers.** Protocol files state roles, messages, and goals. Implementation files write the crypto itself in a 256-bit language with secret-flow auditing.
+- **A real standard library.** SHA-256, SHA-512, Keccak, HKDF, HMAC, X25519, Ed25519, secp256k1 ECDSA and ECDH, BIP-340, ChaCha20-Poly1305, all written in Milkybar and checked against NIST, Wycheproof, and XKCP vectors.
+- **Deterministic by construction.** Seeded runs, gas metering, constant-time `ADDMOD`/`MULMOD`, and `unsafe` forbidden across the workspace.
+- **Cross-checked.** Verdicts are compared against ProVerif and Tamarin.
 
 ## Quickstart
 
-Build the CLI (Rust 1.88+):
-
 ```sh
+git clone https://github.com/KodeyThomas/milkybar && cd milkybar
 cargo build --release --locked -p milkybar-cli
-target/release/milkybar check examples/goals/schnorr.mb
-target/release/milkybar run examples/goals/schnorr.mb
-target/release/milkybar attack examples/goals/schnorr.mb
+
+target/release/milkybar check  examples/goals/schnorr.mb   # static checks
+target/release/milkybar run    examples/goals/schnorr.mb   # one honest session on the VM
+target/release/milkybar attack examples/goals/schnorr.mb   # exit 2: one goal is attacked
 ```
 
-`check` and `run` exit `0`. `attack` reports two `HOLDS` and one `ATTACK` on `examples/goals/schnorr.mb`, so **expect exit `2`**.
+Run implementation code and its tests:
 
-Read every verdict together with its printed model, bounds, and reason:
+```sh
+target/release/milkybar lang run  examples/lang/modmul256.mb
+target/release/milkybar lang test lib/lang/sha256.mb
+```
+
+## Example
+
+```
+protocol Schnorr {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+
+    role Prover   { secret x = random(Scalar); public X = x * G; }
+    role Verifier { knows Prover.X; }
+
+    step commit    { Prover { nonce k = random(Scalar); let R = k * G; } Prover -> Verifier: R; }
+    step challenge { Verifier { let c = random(Scalar); }               Verifier -> Prover: c; }
+    step respond   { Prover { let s = k + c * x; }                      Prover -> Verifier: s; }
+
+    verify Verifier { assert s * G == R + c * X; }
+
+    threat { sessions Prover = 2, Verifier = 2; network active; }
+
+    goal secrecy Prover.x;
+    goal soundness Verifier accepts => knows Prover.x;
+    goal agreement Verifier accepts with Prover on { X, R, c, s };
+}
+```
+
+`.mb` files come in two kinds:
+
+| Kind | Contains | Commands |
+|---|---|---|
+| **Protocol** | Participants, messages, security goals. One protocol per file; no loops, conditionals, or imports. | `check` `run` `attack` `compile` `fuzz` |
+| **Implementation** | Functions, `import "path" as alias;`, and `test` blocks (only those in the root file run). | `lang` `lower` |
+
+## Verdicts
+
+Read every verdict together with its printed model, bounds, and reason.
 
 | Verdict | Meaning |
 |---|---|
 | `ATTACK` | A breaking run was found and confirmed on concrete values (replayed on the VM by default). |
-| `HOLDS` | No attack was found within the printed bounds, or a proof rule (such as special soundness) applied. Not a general proof. |
-| `UNKNOWN` | Search stopped early or does not cover the goal. Gives no assurance. |
-| `VACUOUS` | The threat model corrupts a role the goal depends on. Gives no assurance. |
+| `HOLDS` | No attack within the printed bounds, or a proof rule such as special soundness applied. Not a general proof. |
+| `UNKNOWN` | Search stopped early or does not cover the goal. No assurance. |
+| `VACUOUS` | The threat model corrupts a role the goal depends on. No assurance. |
 | `UNSUPPORTED` | Parsed but not checked (`zero_knowledge`, `never`). |
 
-See [crates/milkybar-cli/README.md](crates/milkybar-cli/README.md) for exit codes and `--json` output.
-
-Run an implementation-language file and its root-file tests:
-
-```sh
-target/release/milkybar lang run examples/lang/modmul256.mb
-```
-
-`import "path" as alias;` is supported in implementation files; only `test` blocks declared in the root file run. Standard crypto libraries live in [`lib/lang/`](lib/lang/README.md).
-
-## Command reference
+## Commands
 
 | Task | Command |
 |---|---|
@@ -54,41 +101,69 @@ target/release/milkybar lang run examples/lang/modmul256.mb
 | Lower protocol roles to VM artifacts | `milkybar compile <file.mb> (--profile <default\|researcher> [--gas N] \| --emit-source-only) --out DIR` |
 | Fuzz a lowered protocol role | `milkybar fuzz <file.mb> --role R [--profile <default\|researcher>] [--iterations N] [--seed HEX]` |
 | Explain a diagnostic code | `milkybar explain <CODE>` |
-| Check, run, or inspect implementation code | `milkybar lang <check\|run\|ir> <file.mb> [--bundle NAME] [--secrecy]` (`check` accepts `-`, `--stdin-filename PATH`, `--json`) |
-| Test one or more implementation roots on the VM | `milkybar lang test <file.mb>... [--profile P [--gas N]] [--interpreter]` |
+| Check, run, or inspect implementation code | `milkybar lang <check\|run\|ir> <file.mb> [--bundle NAME] [--secrecy]` |
+| Test implementation roots on the VM | `milkybar lang test <file.mb>... [--profile P [--gas N]] [--interpreter]` |
 | Audit secret flow and `declassify` sites | `milkybar lang audit <file.mb>... [--secret FN.PARAM]...` |
 | Compile, run, or time-check lowered functions | `milkybar lower <compile\|run\|exec\|ct\|run-tests> ...` |
 
-Run `milkybar --help` or `milkybar <command> --help` for full flags.
+`milkybar <command> --help` lists every flag. Exit codes and the `--json` schema are in the [CLI reference](crates/milkybar-cli/README.md).
+
+## Architecture
+
+```
+ protocol .mb ──► core ──► attack search ──┐
+                   │                       ├──► verdicts
+                   └──► proto ──┐          │
+                                ├──► lower ──► vm-isa-2 ──► host / fuzz / symvm
+ implementation .mb ──► lang ───┘
+```
+
+| Crate | Role |
+|---|---|
+| [`milkybar-core`](crates/milkybar-core/README.md) | Protocol language, analyzer, runtime, attack engine |
+| [`milkybar-lang`](crates/milkybar-lang/README.md) | Implementation language, interpreter, secrecy analysis |
+| [`milkybar-lower`](crates/milkybar-lower/README.md) | Lowering to `vm-isa-2` |
+| [`milkybar-vm`](crates/milkybar-vm/README.md) | Deterministic, gas-metered 256-bit stack VM |
+| [`milkybar-proto`](crates/milkybar-proto/README.md) | Protocol-to-implementation code generation |
+| [`milkybar-symvm`](crates/milkybar-symvm/README.md) | Symbolic VM for attacks on lowered artifacts |
+| [`milkybar-host`](crates/milkybar-host/README.md), [`milkybar-fuzz`](crates/milkybar-fuzz/README.md) | Host runner and fuzzer |
+| [`milkybar-cli`](crates/milkybar-cli/README.md) | The `milkybar` binary |
 
 ## Model and limits
 
-- **Bounded search, not a proof.** Without a `threat` block, `attack` searches one session. Declare `threat { sessions A = N, B = N; }` to search more.
-- **Sessions.** By default sessions run sequentially. Add `interleave;` inside `threat { ... }` to allow deliveries to copy values from another session (earlier or later); arbitrary concurrent schedules are not searched. Where sequential execution could hide ROS-style attacks, agreement/soundness `HOLDS` falls back to `UNKNOWN` unless the concurrency guard lifts.
-- **Cryptography and codecs.** One group per protocol (`Ristretto255` or `Secp256k1 encoding sec1_compressed hash sha256`) and a random-oracle hash; `hash` and `inv` are opaque atoms. Every delivery uses the group wire codec (on secp256k1 the identity point has no encoding and aborts).
-- **Algebra and derivations.** Scalar knowledge covers linear spans, one round of pairwise products, inverses of derivable `inv(..)` values, and up to 16 exact quotients. Non-rational steps (such as square roots), unmodelled products of deliveries, and most hashed targets report `UNKNOWN`.
-- **Soundness.** `HOLDS` is granted only by special soundness (fresh post-commitment challenge or prover-independent `hash_scalar` in the random-oracle model); multiple generators assume no known discrete-log relation.
+Milkybar is a bounded search tool, not a prover.
 
-Full model, theory, interleaving, and soundness details live in [crates/milkybar-core/src/attack/README.md](crates/milkybar-core/src/attack/README.md).
+- **Bounds.** Without a `threat` block, `attack` searches one session. Declare `threat { sessions A = N, B = N; }` for more.
+- **Sessions.** Sequential by default. `interleave;` lets deliveries copy values across sessions; arbitrary concurrent schedules are not searched. Where sequential execution could hide ROS-style attacks, agreement and soundness `HOLDS` fall back to `UNKNOWN` unless the concurrency guard lifts.
+- **Cryptography.** One group per protocol (`Ristretto255` or `Secp256k1 encoding sec1_compressed hash sha256`) and a random-oracle hash; `hash` and `inv` are opaque atoms. Every delivery uses the group wire codec.
+- **Algebra.** Scalar knowledge covers linear spans, one round of pairwise products, inverses of derivable `inv(..)` values, and up to 16 exact quotients. Non-rational steps, unmodelled products of deliveries, and most hashed targets report `UNKNOWN`.
+- **Soundness.** `HOLDS` is granted only by special soundness; multiple generators assume no known discrete-log relation.
+
+The full model is in the [attack engine reference](crates/milkybar-core/src/attack/README.md).
 
 ## Documentation
 
 | Area | Reference |
 |---|---|
-| CLI, diagnostics, JSON schema, exit codes | [crates/milkybar-cli/README.md](crates/milkybar-cli/README.md) |
-| Protocol language, semantics, attack engine | [crates/milkybar-core/README.md](crates/milkybar-core/README.md), [crates/milkybar-core/src/attack/README.md](crates/milkybar-core/src/attack/README.md) |
-| Implementation language (secrets, arithmetic, modules) | [crates/milkybar-lang/README.md](crates/milkybar-lang/README.md), [lib/lang/README.md](lib/lang/README.md) |
-| Lowering, `vm-isa-2` VM, host runner, fuzzer | [crates/milkybar-lower/README.md](crates/milkybar-lower/README.md), [crates/milkybar-vm/README.md](crates/milkybar-vm/README.md), [crates/milkybar-host/README.md](crates/milkybar-host/README.md), [crates/milkybar-fuzz/README.md](crates/milkybar-fuzz/README.md) |
-| Protocol code generation & symbolic VM | [crates/milkybar-proto/README.md](crates/milkybar-proto/README.md), [crates/milkybar-symvm/README.md](crates/milkybar-symvm/README.md) |
+| CLI, diagnostics, JSON schema, exit codes | [milkybar-cli](crates/milkybar-cli/README.md) |
+| Protocol language and semantics | [milkybar-core](crates/milkybar-core/README.md) |
+| Attack engine and threat model | [attack](crates/milkybar-core/src/attack/README.md) |
+| Implementation language | [milkybar-lang](crates/milkybar-lang/README.md) |
+| Standard crypto libraries | [lib/lang](lib/lang/README.md) |
+| Lowering and the VM | [milkybar-lower](crates/milkybar-lower/README.md), [milkybar-vm](crates/milkybar-vm/README.md) |
 
-## Tests
+## Development
 
 ```sh
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --release --locked
 scripts/check-examples.sh && scripts/check-heldout.sh && scripts/check-corpus.sh --soundness-only
-target/release/milkybar lang test examples/lang/*.mb && scripts/check-lang-libs.sh && scripts/check-conformance.sh
+scripts/check-lang-libs.sh && scripts/check-conformance.sh
 ```
 
-`scripts/crosscheck.sh` compares verdicts against ProVerif 2.05 and `examples/crosscheck/results.md`.
+`scripts/crosscheck.sh` compares verdicts against ProVerif 2.05. Contributor conventions are in [AGENTS.md](AGENTS.md).
 
-MIT licensed.
+## License
+
+[MIT](LICENSE)
