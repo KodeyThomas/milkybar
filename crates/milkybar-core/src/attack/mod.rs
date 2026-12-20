@@ -23,6 +23,7 @@ mod search;
 mod shield;
 mod sim;
 mod soundness;
+mod source;
 mod special;
 mod symmetric;
 mod syntax;
@@ -49,6 +50,8 @@ mod oracle_tests;
 mod quotient_tests;
 #[cfg(test)]
 mod shield_tests;
+#[cfg(test)]
+mod source_tests;
 #[cfg(test)]
 mod special_tests;
 #[cfg(test)]

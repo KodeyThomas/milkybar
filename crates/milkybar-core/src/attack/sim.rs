@@ -5,7 +5,7 @@ use rand_core::{CryptoRng, RngCore};
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym};
 use super::deriv::{Deriv, resolve_deriv};
 use super::eval::Ctx;
-use super::schedule::{self, Event};
+use super::schedule::Event;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 use crate::group::{Field, GroupId};
 use crate::runtime::Setup;
@@ -368,6 +368,9 @@ impl std::fmt::Display for SimError {
     }
 }
 
+/// The AST engine's sequential run, which the tests call directly; the engine goes through
+/// [`RunSource`](super::source::RunSource).
+#[cfg(test)]
 pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     proto: &Protocol,
     rng: &'a mut R,
@@ -376,8 +379,8 @@ pub(super) fn simulate<'a, R: RngCore + CryptoRng, F: Field>(
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
 ) -> Result<RunData<'a, R, F>, SimError> {
-    let events = schedule::sequential(proto, sessions);
-    simulate_on(proto, rng, sessions, config, rewind, markers, &events)
+    use super::source::{Ast, RunSource};
+    Ast(proto).run(rng, sessions, config, rewind, markers)
 }
 
 /// [`simulate`] over an explicit schedule of `sessions` sessions' events.

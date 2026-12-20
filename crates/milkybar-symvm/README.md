@@ -1,12 +1,13 @@
 # milkybar-symvm
 
-Status: **M8a, tags and lifting without the intrinsic binding** (plan workstream
-WS18). The owner signed off this design on 2026-12-19. The crate holds its own
+Status: **M9a, the attack engine's `RunSource` seam, on M8a's tags and lifting
+without the intrinsic binding** (plan workstream WS18). The owner signed off this design on 2026-12-19. The crate holds its own
 step loop (`src/step.rs`) whose outcome and event trace equal
 `VerifiedArtifact::execute`'s, `lockstep` (the cross-check of §4.9 rule 3), and
 `lift`: one tagged run of an entry with the rules of §4.2, §4.3 and §4.5
 (`src/lift.rs`, `src/cfg.rs`, `src/term.rs`, `src/group.rs`). The intrinsic
-binding of §4.4 (M8b), summaries and the search (M9 onwards) are still design.
+binding of §4.4 (M8b), summaries and `simulate_vm` (M9b) are still design; the
+engine's side of the seam (M9a) is in `milkybar-core::attack::source`.
 §4.9 rule 5's line trigger fired at M8a; see there.
 
 Owner direction (2026-12-19): "I'd like the VM to do attacks as well. It should
@@ -569,6 +570,8 @@ Each milestone is a small PR or PR series with its own tests. The concrete paths
   - **M8a on the corpus** (`tests/lift_corpus.rs`): every entry call of an honest session of the 139 protocols that generate at isa 2 (845 calls), all arguments as byte inputs. 22 lift whole; 540 stop at an `Opaque` call argument and 283 at a branch on an unmodelled value, all inside codec bodies (`from_le32`, `mbg_decode`, ...) that do byte arithmetic on input bytes, which M8b replaces with declared meanings. None mismatches, loses its shadow or drifts. Cost, one thread, Apple M5 Pro under load from other jobs, two runs: lift 2.4–3.1 s (the tagged run plus its lockstep `execute`) against 0.74–0.93 s of plain runs; the tagged run alone is about 1.7–2.2 s, 3.5–4.5% of M2b's 49.0 s AST engine (M2b: 1.74 s, 3.5%), 5–6% with the lockstep run. This is a lower bound for a full lift: most lifts stop tagging at their first unmodelled sink and run the rest concretely. M8b measures again once the codecs lift.
   - **M8b, after the vm-isa-2 library redesign (#246):** the §4.4 binding of library bodies to declared meanings, then summaries over the corpus and the 16-input validation.
 - **M9, `simulate_vm`:** the `RunSource` seam and the `RunData` isomorphism test against the AST engine.
+  - **M9a, this PR: the seam.** `milkybar-core::attack::source` holds `RunSource` (`run_on` over an explicit schedule, `run` over the sequential one, and `gap`) and `Ast`, the AST engine's implementation over `sim.rs`. `driver.rs` is generic over it (`attack_in<R, F, S>`), and every run the engine builds (the menu, the derivation probes and replays, the delivery and secrecy-extra runs, the agreement oracle, the forger, the extractor's rewinding, and `shield::certify`) goes through it; `simulate` is test-only, so no engine path can bypass the seam. No verdict changes. **Fail closed:** the engine skips a configuration whose run fails, which is sound for the AST engine (an evaluation error is the protocol's) but not for a source that cannot tell, such as a lift that is `UNKNOWN`. Such a source reports it through `gap`, and the driver then turns every `HOLDS` and `VACUOUS` into `UNKNOWN` and the report is not exhaustive; `ATTACK`s stay, each confirmed by the VM replay of M1. `attack/source_tests.rs` checks that every run goes through the source with the AST engine's verdicts, and that a gap leaves no `HOLDS`. The seam is crate-private: `RunData` holds the evaluator's `Dual`s, so its public form comes with the summaries.
+  - **M9b, after M8b:** `simulate_vm` in this crate and the `RunData` isomorphism test. It needs entry summaries, which need the §4.4 binding: at M8a, 22 of 845 corpus calls lift whole (the rest stop in codec bodies), and the term domain has no hash, encode or decode nodes yet, so `simulate_vm` could build almost no protocol's run and the isomorphism test would have almost nothing to compare. M9b also decides the public form of the seam (the summary IR core evaluates with `Dual`, or a public `RunData` builder), and maps a lift's `UNKNOWN` to `gap`.
 - **M10, rebase the syntactic rules (§2):** one PR per module (`bind`, `special`, `soundness`, `fragment`/`coverage`, `oracle`, `declared`), each with the engines' differential.
 - **M11, `--engine both`:** the harness script and the CI job.
 - **M12, gate and default flip:** then the AST engine moves into `milkybar-oracle` after one release.

@@ -4,7 +4,8 @@ use rand_core::{CryptoRng, RngCore};
 
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath, scalar_small_int};
 use super::report::{attack_trace, trace_of};
-use super::sim::{Opt, RunData, derived_terms_allowed, identity_encodable, send_slots, simulate};
+use super::sim::{Opt, RunData, derived_terms_allowed, identity_encodable, send_slots};
+use super::source::RunSource;
 use super::syntax::{
     expr_references, expr_refs, find_binding_value, ident_name, same_expr, verifier_trusts,
 };
@@ -801,8 +802,9 @@ pub(super) fn two_session_facts<F: Field>(
 /// Construct and concretely confirm a transcript the verifier accepts without
 /// the witness, for a weak soundness shape. Returns the confirmed `ATTACK`, or
 /// `None` when no forger could be built (the caller then degrades to `UNKNOWN`).
-pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field>(
+pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
+    src: &S,
     rng: &mut R,
     verifier: &str,
     owner: &str,
@@ -914,7 +916,7 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field>(
         | SoundnessGate::CommitmentUnknown
         | SoundnessGate::ChallengeUnreadable => return None,
     }
-    let run = simulate(proto, rng, 1, &config, None, None).ok()?;
+    let run = src.run(rng, 1, &config, None, None).ok()?;
     if !run.accepted[0].contains(verifier) {
         return None;
     }
