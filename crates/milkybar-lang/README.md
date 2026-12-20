@@ -516,12 +516,24 @@ is independent of the language track.
   `milkybar-lower`, flattened, with identical bytes and gas (`milkybar-lower`
   README, "Entry ABI and manifest"). Every existing entry lowers to the same
   artifact and sidecar at isa 1 and 2. The entry default of §2 (an
-  unannotated result leaf must be public) is not yet applied to entries, so
-  until the generator emits qualifiers (M8) a role struct marks its outbox
-  `outbox: public [u8; O]` to make a secret send an L0409.
-- **M8, the generator emits qualifiers** from the shared labelling function
-  (built in WS18 M4), with the qualifier-equals-manifest test, the combined
-  `verify` declassification, and `milkybar-fuzz`'s `secret_lines` replaced.
+  unannotated result leaf must be public) is not applied to entries; the
+  generator writes `outbox: public [u8; O]` instead (M8).
+- **M8, the generator emits qualifiers (done, but for the combined `verify`
+  declassification)** from the shared labelling function (built in WS18 M4),
+  with the qualifier-equals-manifest test (`milkybar-proto` README, "Entries").
+  The outbox is qualified `public` explicitly rather than by the entry default
+  of §2: the checker has no notion of an entry, the default would need one
+  threaded through `lang check`, `lower` and the generator, and an explicit
+  qualifier is what the default would mean, so the two agree if the default
+  lands later. Each protocol check that reads a secret is declassified on its
+  own (reason "the outcome of a protocol check is public"); combining a
+  `verify` block's checks into one changes which `assert` rejects, which the
+  host's `vm-run` report and the replay's draw rule rely on, so it is its own
+  PR. The fuzzer's timing oracle already reads `AssertSite::secret` from the
+  same labelling function (WS18 M4), so `secret_lines` needs no change. The
+  generated programs still reach library functions that are not
+  constant-time (`mulmod`'s reference arm for `MBG_Q`, secp256k1's point
+  arithmetic); `milkybar-proto`'s `tests/secrecy.rs` pins that list.
 - **T1, Tier V:** `milkybar lower timing --tier v`, in its own CLI file, with
   fixed and random classes from the qualifiers; gating in
   `check-lower-libs.sh`.
