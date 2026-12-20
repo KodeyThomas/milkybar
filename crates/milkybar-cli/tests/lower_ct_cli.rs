@@ -152,7 +152,7 @@ fn secret_arguments_come_from_the_qualifiers() {
         "fn f(s: u64) -> u64 {\n    return s;\n}\n",
         &[],
     );
-    assert_eq!(code, 2, "{out}");
+    assert_eq!(code, 1, "{out}");
     assert!(out.contains("`f` has no `secret` parameter"), "{out}");
 }
 

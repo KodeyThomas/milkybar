@@ -61,13 +61,6 @@ check() {
 
 # Bundles: `NAME: first.mb ... last.mb` lines of the manifest; the last file keeps its tests.
 bundles=$(awk '!/^#/ && NF' lib/lang/bundles.txt)
-# The files of bundle $1, every test stripped.
-bundle_source() {
-    local part
-    for part in $(awk -v name="$1:" '$1 == name { $1 = ""; print }' <<<"$bundles"); do
-        strip_tests "lib/lang/$part"
-    done
-}
 tails=$(awk '{ print $NF }' <<<"$bundles")
 for lib in lib/lang/*.mb; do
     if ! grep -qx "$(basename "$lib")" <<<"$tails"; then
@@ -108,9 +101,10 @@ while IFS=: read -r file _ signature; do
 done < <(grep -nE '^fn [a-z_0-9]+\(.*: secret ' lib/lang/*.mb)
 while IFS='|' read -r bundle flags wrapper; do
     entry=$(sed -E 's/^fn ([a-z_0-9]+).*/\1/' <<<"$wrapper")
-    { bundle_source "$bundle"; printf '%s\n' "$wrapper"; } >"$work/$entry.mb"
+    # A one-line root after the bundle's files (`--bundle`, WS17 M5).
+    printf '%s\n' "$wrapper" >"$work/$entry.mb"
     read -ra extra <<<"$flags"
-    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" "${budget[@]:0:6}" ${extra[@]+"${extra[@]}"} 2>&1); then
+    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" --bundle "$bundle" "${budget[@]:0:6}" ${extra[@]+"${extra[@]}"} 2>&1); then
         classes=$(sed -nE 's/^declassified branches split the samples into ([0-9]+) classes.*/; \1 declassification classes/p' <<<"$out")
         echo "ok ct ${entry#ct_}: $(tail -n 1 <<<"$out")$classes"
     else
