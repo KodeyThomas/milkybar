@@ -460,6 +460,30 @@ pub(crate) fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
     })
 }
 
+/// Print the secrecy diagnostics of `program` (WS14 M5) and exit 1 on an error, or on any
+/// diagnostic when `deny_warnings`.
+pub(crate) fn enforce_secrecy(
+    sources: &milkybar_lang::SourceMap,
+    program: &milkybar_lang::ir::Program,
+    deny_warnings: bool,
+) {
+    let diags = milkybar_lang::secrecy::check(program);
+    let errors = diags
+        .iter()
+        .filter(|d| d.severity == milkybar_lang::Severity::Error)
+        .count();
+    for d in &diags {
+        eprint!("{}", sources.render(d));
+    }
+    if errors > 0 || deny_warnings && !diags.is_empty() {
+        eprintln!(
+            "\nsecrecy: {errors} error(s), {} warning(s)",
+            diags.len() - errors
+        );
+        process::exit(1);
+    }
+}
+
 pub fn lower_main(args: &crate::flags::Args) {
     let parsed = parse_args(args);
     validate_action(&parsed);
@@ -470,6 +494,7 @@ pub fn lower_main(args: &crate::flags::Args) {
     }
 
     let (program, sources) = crate::root::compile(&parsed.path, parsed.bundle.as_deref());
+    enforce_secrecy(&sources, &program, false);
 
     match parsed.action.as_str() {
         "compile" => lower_compile(&parsed, &sources, &program, &profile),
@@ -671,11 +696,11 @@ pub(crate) fn report_outcome(
                 }
             }
         }
-        VmOutcome::Revert { output, .. } => {
+        VmOutcome::Revert { output, origin, .. } => {
             exit_code = 1;
             println!("outcome: REVERT");
             println!("class: REJECTION");
-            match manifest.rejection_tag_from_output(&output) {
+            match manifest.rejection_tag_from_output(origin, &output) {
                 Some(tag) => {
                     let line = sites.reject_line(tag);
                     println!(
@@ -708,6 +733,10 @@ pub(crate) fn report_outcome(
     }
     println!("gas_used: {gas_used}");
     println!("gas_limit: {}", profile.gas_limit);
+    if crate::tty::stdout_is_tty() {
+        let bar = crate::tty::gas_bars(&[("gas", gas_used)], Some(profile.gas_limit));
+        println!("{}", bar[0]);
+    }
     exit_code
 }
 
@@ -832,6 +861,18 @@ fn lower_run_tests(
         report.agree_count(),
         report.disagree_count()
     );
+    let gas: Vec<_> = report
+        .tests
+        .iter()
+        .filter(|run| !matches!(run.compiled, CompiledTestOutcome::LowerRejected { .. }))
+        .map(|run| (run.name.as_str(), run.gas_used))
+        .collect();
+    if crate::tty::stdout_is_tty() && !gas.is_empty() {
+        println!("compiled gas:");
+        for bar in crate::tty::gas_bars(&gas, None) {
+            println!("  {bar}");
+        }
+    }
     if passed != total || report.disagree_count() != 0 {
         eprintln!("{} test(s) did not pass or did not agree", total - passed);
         process::exit(1);

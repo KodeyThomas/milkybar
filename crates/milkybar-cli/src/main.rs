@@ -7,6 +7,7 @@ use rand_core::RngCore;
 
 mod attack_header;
 mod attack_json;
+mod chart;
 mod compile;
 mod confirm_vm;
 mod ct;
@@ -73,8 +74,8 @@ const HELP: &[(&str, &str)] = &[
        milkybar lang audit <file.mb>... [--secret FN.PARAM]...
   Type-check an implementation-language file, run its `test` blocks or print its IR.
   --bundle NAME compiles the file after the files of that lib/lang/bundles.txt bundle.
-  --secrecy (check only) reports every sink a secret reaches, as warnings.
-  The limits apply to `run`.
+  `check` fails on a secret reaching a sink; --secrecy also fails on a secrecy warning and
+  prints the counts. The limits apply to `run`.
   `audit` compiles the files as one program and lists every `declassify` and every sink a
   secret reaches, one per line; --secret marks a parameter `secret`. Exits 1 on an error.",
     ),
@@ -410,14 +411,23 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                 attack_trace,
             } => {
                 println!("{}\n      {summary}", verdict("ATTACK"));
+                let tty = tty::stdout_is_tty();
                 if let Some(vm) = vm.as_mut() {
                     let replay = vm.confirm(&ast, source, attack_trace);
                     println!("      vm: {}", replay.line(vm.isa()));
+                    if let (true, confirm_vm::Replay::Confirmed { steps, .. }) = (tty, &replay) {
+                        let steps: Vec<_> = steps.iter().map(|(s, g)| (s.as_str(), *g)).collect();
+                        for bar in tty::gas_bars(&steps, None) {
+                            println!("        {bar}");
+                        }
+                    }
                 }
                 for d in derivation {
                     println!("        attacker derivation: {d}");
                 }
-                for t in trace {
+                let chart = || chart::draw(attack_trace, tty::unicode(), diag::use_color());
+                let lines = if tty { chart() } else { trace.clone() };
+                for t in lines {
                     println!("        {t}");
                 }
             }
@@ -499,12 +509,9 @@ fn lang_cmd(
             for w in &program.warnings {
                 eprintln!("{}", sources.render(w));
             }
+            lower::enforce_secrecy(&sources, &program, secrecy);
             if secrecy {
-                let warnings = milkybar_lang::secrecy::check(&program);
-                for w in &warnings {
-                    eprintln!("{}", sources.render(w));
-                }
-                eprintln!("secrecy: {} warning(s) (report-only)", warnings.len());
+                eprintln!("secrecy: 0 error(s), 0 warning(s)");
             }
             println!(
                 "ok: typed IR built ({} function(s), {} test(s))",

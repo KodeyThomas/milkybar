@@ -1,2 +1,2 @@
 audit: sha256.mb
-0 declassification(s), 0 secrecy warning(s)
+0 declassification(s), 0 secrecy error(s), 0 warning(s)

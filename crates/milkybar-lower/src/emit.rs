@@ -32,6 +32,8 @@ use crate::{
 };
 use crate::{aggregate_words, field_layout, is_scalar};
 
+mod field;
+
 /// The opcode module names only the endpoints of the `DUP` and `SWAP` ranges.
 const DUP2: u8 = opcode::DUP1 + 1;
 const DUP3: u8 = opcode::DUP1 + 2;
@@ -695,12 +697,9 @@ fn lower_wrapper(
         span: entry.span,
         kind: LowerErrorKind::Internal("function table index exceeds u32"),
     })?;
+    emitter.isa = ctx.isa;
     emitter.record(entry.span);
-    emitter.call(call_index);
-    let ok = emitter.fresh();
-    emitter.jumpi(&ok);
-    emitter.revert_with_returndata();
-    emitter.label(&ok);
+    emitter.call_reraising(call_index);
     match result {
         EntryResultPlan::Unit => emitter.op(opcode::STOP),
         EntryResultPlan::Scalar { .. } => {
@@ -836,6 +835,8 @@ struct FuncEmitter<'a> {
     next_slot: u64,
     epilogue: String,
     returns: u32,
+    /// `assert`s lowered so far: the last `vm-isa-2` rejection tag.
+    asserts: u64,
     ret: RetConv,
     isa: Isa,
     prims: Precompiles,
@@ -889,6 +890,7 @@ impl<'a> FuncEmitter<'a> {
             next_slot: 0,
             epilogue: format!(".L{func_index}_ret"),
             returns: 0,
+            asserts: 0,
             ret: RetConv::Unit,
             isa: Isa::V1,
             prims: Precompiles::default(),
@@ -1210,14 +1212,27 @@ impl<'a> FuncEmitter<'a> {
                 self.eval_expr(cond)?;
                 let after = self.fresh();
                 self.jumpi(&after);
-                // The only normal-rejection path: REVERT with a unique tag,
-                // never TRAP. The tag is written to memory offset 0; REVERT
-                // terminates the frame before anything reads it.
-                let tag = self.state.next_tag;
-                self.state.next_tag += 1;
+                // The only normal-rejection path: REVERT with a tag, never
+                // TRAP. In `vm-isa-1` the tag is unique in the artifact; in
+                // `vm-isa-2` it is the assert's ordinal in this function, and
+                // the VM reports the function as the revert's origin. The tag
+                // is written to memory offset 0; REVERT terminates the frame
+                // before anything reads it.
+                let (tag, scope) = match self.isa {
+                    Isa::V1 => {
+                        let tag = self.state.next_tag;
+                        self.state.next_tag += 1;
+                        (tag, None)
+                    }
+                    Isa::V2 => {
+                        self.asserts += 1;
+                        (self.asserts, Some(self.func_index))
+                    }
+                };
                 self.state.tags.push(RejectTag {
                     tag,
                     function: self.func_name.clone(),
+                    scope,
                     span: *span,
                 });
                 self.push_u256(VmU256::from_u64(tag));
@@ -1318,11 +1333,21 @@ impl<'a> FuncEmitter<'a> {
                 }
                 self.int_builtin(*f, ty, *span)
             }
-            // Field types lower from WS16 M7; validation rejects them first.
-            Expr::Builtin { span, .. } => Err(LowerError {
-                span: *span,
-                kind: LowerErrorKind::Internal("field built-in in the IR"),
-            }),
+            Expr::Builtin {
+                builtin,
+                args,
+                span,
+                ..
+            } => self.lower_builtin(*builtin, args, *span),
+            // A field literal is canonical (L0425).
+            Expr::Int {
+                value,
+                ty: Type::Field(_),
+                ..
+            } => {
+                self.push_u256(VmU256(value.limbs));
+                Ok(())
+            }
             Expr::Int { value, ty, span } => {
                 let Type::U(bits) = ty else {
                     return Err(LowerError {
@@ -1379,6 +1404,12 @@ impl<'a> FuncEmitter<'a> {
                 }
             }
             Expr::Unary {
+                op: UnOp::Neg,
+                operand,
+                ty: Type::Field(id),
+                span,
+            } => self.field_neg(*id, operand, *span),
+            Expr::Unary {
                 op, operand, ty, ..
             } => {
                 self.eval_expr(operand)?;
@@ -1404,7 +1435,11 @@ impl<'a> FuncEmitter<'a> {
                 ty,
                 bound,
                 span,
-            } => self.eval_binary(*op, lhs, rhs, ty, *bound, *span),
+                ..
+            } => match ty {
+                Type::Field(id) => self.field_binary(*id, *op, lhs, rhs, *span),
+                _ => self.eval_binary(*op, lhs, rhs, ty, *bound, *span),
+            },
             Expr::Call {
                 name, args, span, ..
             } => self.lower_call(name, args, *span),
@@ -1785,11 +1820,7 @@ impl<'a> FuncEmitter<'a> {
             kind: LowerErrorKind::Internal("function table index exceeds u32"),
         })?;
         self.record(span);
-        self.call(index);
-        let ok = self.fresh();
-        self.jumpi(&ok);
-        self.revert_with_returndata();
-        self.label(&ok);
+        self.call_reraising(index);
         match &sig.ret {
             RetConv::Unit | RetConv::Scalar => Ok(()),
             RetConv::Flat { words } => {
@@ -2054,6 +2085,19 @@ impl<'a> FuncEmitter<'a> {
         Ok(())
     }
 
+    /// `CALL index`. In `vm-isa-1` a callee's `REVERT` returns status 0, so
+    /// the caller re-raises its rejection bytes unchanged; in `vm-isa-2` the
+    /// `REVERT` already ended the execution and there is no status word.
+    fn call_reraising(&mut self, index: u32) {
+        self.call(index);
+        if self.isa == Isa::V1 {
+            let ok = self.fresh();
+            self.jumpi(&ok);
+            self.revert_with_returndata();
+            self.label(&ok);
+        }
+    }
+
     fn revert_with_returndata(&mut self) {
         // Re-raise the callee's rejection bytes unchanged; a sticky trap never
         // reaches this path.
@@ -2157,6 +2201,10 @@ impl<'a> FuncEmitter<'a> {
             }
             (ir::ConstValue::Bool(value), Type::Bool) => {
                 self.push_u64(u64::from(*value));
+                Ok(())
+            }
+            (ir::ConstValue::Field(value, a), Type::Field(b)) if a == b => {
+                self.push_u256(VmU256(value.limbs));
                 Ok(())
             }
             _ => Err(LowerError {

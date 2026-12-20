@@ -346,25 +346,52 @@ fn lang_run_interpreter_path_is_unchanged() {
 }
 
 #[test]
-fn lang_check_secrecy_reports_warnings_and_succeeds() {
+fn secrecy_errors_fail_check_and_lower() {
     let path = temp_path("secrecy.mb");
     let source = "fn f(k: secret u256) -> u256 {\n    if k == 0u256 {\n        return 1u256;\n    }\n    return k;\n}\n";
     std::fs::write(&path, source).expect("write source");
     let file = path.to_str().expect("utf8 path");
-    let output = run(&["lang", "check", file, "--secrecy"]);
-    let out = text(&output);
-    assert!(output.status.success(), "{out}");
-    assert!(
-        out.contains("warning[L0401]: the `if` condition depends on a secret"),
-        "{out}"
-    );
-    assert!(out.contains("secrecy: 1 warning(s) (report-only)"), "{out}");
+    for cmd in [
+        "lang check FILE",
+        "lang check FILE --secrecy",
+        "lower run FILE --entry f --profile default --arg 1",
+    ] {
+        let args: Vec<&str> = cmd
+            .split(' ')
+            .map(|a| if a == "FILE" { file } else { a })
+            .collect();
+        let output = run(&args);
+        let out = text(&output);
+        assert_eq!(output.status.code(), Some(1), "{args:?}: {out}");
+        assert!(
+            out.contains("error[L0401]: the `if` condition depends on a secret"),
+            "{out}"
+        );
+        assert!(out.contains("secrecy: 1 error(s), 0 warning(s)"), "{out}");
+    }
     let prims = run(&["lang", "check", "lib/lang/prims.mb", "--secrecy"]);
     let out = text(&prims);
     assert!(prims.status.success(), "{out}");
-    assert!(out.contains("secrecy: 0 warning(s) (report-only)"), "{out}");
+    assert!(out.contains("secrecy: 0 error(s), 0 warning(s)"), "{out}");
     let run_flag = run(&["lang", "run", file, "--secrecy"]);
     assert!(!run_flag.status.success());
+    let _ = std::fs::remove_file(path);
+}
+
+#[test]
+fn secrecy_warnings_fail_only_with_the_flag() {
+    let path = temp_path("declassify.mb");
+    let source = "fn f() -> u256 {\n    return declassify(7u256, \"a constant\");\n}\n";
+    std::fs::write(&path, source).expect("write source");
+    let file = path.to_str().expect("utf8 path");
+    let output = run(&["lang", "check", file]);
+    let out = text(&output);
+    assert!(output.status.success(), "{out}");
+    assert!(out.contains("warning[L0412]"), "{out}");
+    let output = run(&["lang", "check", file, "--secrecy"]);
+    let out = text(&output);
+    assert_eq!(output.status.code(), Some(1), "{out}");
+    assert!(out.contains("secrecy: 0 error(s), 1 warning(s)"), "{out}");
     let _ = std::fs::remove_file(path);
 }
 #[test]

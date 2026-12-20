@@ -23,6 +23,7 @@ mod shield;
 mod sim;
 mod soundness;
 mod special;
+mod symmetric;
 mod syntax;
 mod theory;
 mod timed;
@@ -47,6 +48,8 @@ mod quotient_tests;
 mod shield_tests;
 #[cfg(test)]
 mod special_tests;
+#[cfg(test)]
+mod symmetric_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -1,0 +1,65 @@
+// Ground truth (derived by hand):
+//   Client and Server share the pre-shared key ikm. Each derives
+//     prk = extract("salt", ikm), ek = expand(prk, "enc") as an E.Key and
+//     mk = expand(prk, "mac") as an M.Key.
+//   Client sends n, c = enc(ek, n, "data", m) and t = mac(mk, n, c); Server
+//   decrypts c, and its verify block checks t. The threat leaks Server's mk.
+//   secrecy Client.m: HOLDS. The labels differ, so mk says nothing of ek,
+//     and c needs ek.
+//   secrecy Client.ek: HOLDS, for the same reason.
+//   secrecy Client.mk: ATTACK, Server's mk leaks and is the same key.
+//   agreement Server accepts with Client on {c}: HOLDS. With mk the
+//     attacker tags anything, but Server's `E.dec` accepts only a ciphertext
+//     under ek, which stays secret, so the c Server accepts is Client's.
+// The ATTACK holds in the ideal model only (the VM has no implementation of
+// these schemes yet, so it cannot replay), and agreement is not decided for
+// symmetric primitives in this milestone.
+// Expected milkybar: HOLDS, HOLDS, UNKNOWN, UNKNOWN.
+protocol KdfLabels {
+    group G = Ristretto255;
+    mac M = hmac_sha256;
+    kdf K = hkdf_sha256;
+    aead E = chacha20_poly1305;
+    psk ikm: E.Key shared Client, Server;
+
+    role Client {}
+    role Server {}
+
+    step derive {
+        Client {
+            let prk = K.extract("salt", ikm);
+            let ek: E.Key = K.expand(prk, "enc");
+            let mk: M.Key = K.expand(prk, "mac");
+        }
+        Server {
+            let prk = K.extract("salt", ikm);
+            let ek: E.Key = K.expand(prk, "enc");
+            let mk: M.Key = K.expand(prk, "mac");
+        }
+    }
+
+    step send {
+        Client {
+            secret m = random(Bytes);
+            nonce n = random(E.Nonce);
+            let c = E.enc(ek, n, "data", m);
+            let t = M.mac(mk, n, c);
+        }
+        Client -> Server: n;
+        Client -> Server: c;
+        Client -> Server: t;
+    }
+
+    step open {
+        Server { let p: Bytes = E.dec(ek, n, "data", c); }
+    }
+
+    verify Server { assert t == M.mac(mk, n, c); }
+
+    threat { sessions Client = 1, Server = 1; network active; leak Server.mk; }
+
+    goal secrecy Client.m;
+    goal secrecy Client.ek;
+    goal secrecy Client.mk;
+    goal agreement Server accepts with Client on { c };
+}

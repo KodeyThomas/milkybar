@@ -6,7 +6,7 @@ use std::fmt;
 use crate::gas::{self, memexp};
 use crate::observe::{Event, NoObserver, Observer};
 use crate::opcode::{self, Isa};
-use crate::outcome::{Outcome, TrapKind};
+use crate::outcome::{Outcome, RevertOrigin, TrapKind};
 use crate::precompile;
 use crate::profile::{AdmissionError, FRAME_OVERHEAD_BYTES, Profile, ProfileError};
 use crate::u256::U256;
@@ -394,7 +394,8 @@ impl<O: Observer> Machine<'_, O> {
                 if h < nargs {
                     trap_at!(self, TrapKind::StackUnderflow, pc);
                 }
-                let h_after = h - nargs + nrets + 1;
+                let status = self.isa.call_status_words();
+                let h_after = h - nargs + nrets + status;
                 if h_after > self.profile.stack_words_per_frame {
                     trap_at!(self, TrapKind::StackOverflow, pc);
                 }
@@ -442,11 +443,12 @@ impl<O: Observer> Machine<'_, O> {
                 let rets = self.frames[fi].stack.clone();
                 let callee_total = frame_total(&self.frames[fi]);
                 let caller = fi - 1;
-                let h_after = self.frames[caller].stack.len() as u64 + nrets + 1;
+                let status = self.isa.call_status_words();
+                let h_after = self.frames[caller].stack.len() as u64 + nrets + status;
                 if h_after > self.profile.stack_words_per_frame {
                     trap_at!(self, TrapKind::StackOverflow, pc);
                 }
-                let live_after = self.live_mem() - callee_total + 32 * (nrets + 1);
+                let live_after = self.live_mem() - callee_total + 32 * (nrets + status);
                 if live_after > self.profile.memory_bytes {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
@@ -455,7 +457,9 @@ impl<O: Observer> Machine<'_, O> {
                 for w in rets {
                     self.push(w);
                 }
-                self.push(U256::ONE);
+                if status == 1 {
+                    self.push(U256::ONE);
+                }
                 self.frames[caller].returndata.clear();
             }
             opcode::RETURN => {
@@ -490,7 +494,8 @@ impl<O: Observer> Machine<'_, O> {
                 let offset = self.pop();
                 let size = self.pop();
                 let fi = self.top();
-                let nested = fi > 0;
+                // Only `vm-isa-1` returns a callee's rejection to its caller.
+                let nested = fi > 0 && self.isa == Isa::V1;
                 let nrets = self.funcs[self.frames[fi].func].nrets as u64;
                 let caller = fi.saturating_sub(1);
                 // Every limit check precedes dynamic gas.
@@ -538,9 +543,14 @@ impl<O: Observer> Machine<'_, O> {
                     }
                 };
                 if !nested {
+                    let func = self.frames[fi].func;
                     return Err(Outcome::Revert {
                         output,
                         gas_used: self.gas_used(),
+                        origin: RevertOrigin {
+                            function: func as u32,
+                            offset: pc - self.funcs[func].entry_pc,
+                        },
                     });
                 }
                 self.frames.pop();

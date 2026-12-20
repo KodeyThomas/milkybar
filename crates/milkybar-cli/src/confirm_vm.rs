@@ -23,8 +23,13 @@ pub const NOT_REPRODUCED: i32 = 4;
 /// The VM replay of one `ATTACK`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Replay {
-    /// The claim holds on the VM: the claim role's artifact and the run's total gas.
-    Confirmed { sha256: String, gas: u64 },
+    /// The claim holds on the VM: the claim role's artifact, the run's total gas and each
+    /// VM call's symbol (with its session when there are several) and gas, in order.
+    Confirmed {
+        sha256: String,
+        gas: u64,
+        steps: Vec<(String, u64)>,
+    },
     /// The first point where the VM run departs from the trace or its claim.
     NotReproduced(String),
     /// A trap, exhaustion or a claim the VM cannot run: no evidence either way.
@@ -37,7 +42,7 @@ impl Replay {
     /// The replay's report, naming the ISA it ran on (`vm-isa-{isa}`).
     pub fn line(&self, isa: u16) -> String {
         match self {
-            Replay::Confirmed { sha256, gas } => {
+            Replay::Confirmed { sha256, gas, .. } => {
                 format!("confirmed on vm-isa-{isa} (artifact sha256={sha256}, gas={gas})")
             }
             Replay::NotReproduced(why) => format!("NOT reproduced on vm-isa-{isa}: {why}"),
@@ -222,6 +227,14 @@ impl Lowered {
             Ok(Replay::Confirmed {
                 sha256: hex(&set.artifact.artifact_hash()),
                 gas: run.gas(),
+                steps: run
+                    .steps
+                    .iter()
+                    .map(|s| match s.session.filter(|_| trace.sessions > 1) {
+                        Some(n) => (format!("{} (session {n})", s.symbol), s.gas()),
+                        None => (s.symbol.clone(), s.gas()),
+                    })
+                    .collect(),
             })
         };
         run().unwrap_or_else(|r| r)

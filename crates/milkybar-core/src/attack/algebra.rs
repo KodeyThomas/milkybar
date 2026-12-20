@@ -185,6 +185,8 @@ pub(super) struct Atom<F: Field> {
     pub(super) deps: Option<Vec<Sym<F>>>,
     pub(super) attacker: bool,
     pub(super) key: Option<(bool, String, Vec<Sym<F>>)>,
+    /// The plaintext of an `E.enc` ciphertext, which decryption yields.
+    pub(super) plain: Option<Value>,
 }
 
 pub(super) enum Ev {

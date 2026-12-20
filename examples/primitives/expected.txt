@@ -1,0 +1,20 @@
+examples/primitives/kdf_confusion.mb
+secrecy Client.m  UNKNOWN
+secrecy Client.ek  UNKNOWN
+secrecy Client.mk  UNKNOWN
+agreement Server accepts with Client on {c}  UNKNOWN
+examples/primitives/kdf_labels.mb
+secrecy Client.m  HOLDS
+secrecy Client.ek  HOLDS
+secrecy Client.mk  UNKNOWN
+agreement Server accepts with Client on {c}  UNKNOWN
+examples/primitives/nonce_reuse.mb
+secrecy Client.m2  UNKNOWN
+secrecy Client.k  UNKNOWN
+examples/primitives/psk_channel.mb
+secrecy Client.m  HOLDS
+secrecy Client.k  HOLDS
+secrecy Server.m  HOLDS
+examples/primitives/psk_corrupt.mb
+secrecy Client.m  UNKNOWN
+secrecy Client.k  UNKNOWN

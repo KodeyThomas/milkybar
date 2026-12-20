@@ -497,9 +497,9 @@ fn divrem<const LIMBS: usize>(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]
 /// Knuth's algorithm D with early exits, for public operands only: its time depends on the
 /// operands' lengths and on every quotient digit. `DIV`, `SDIV`, `MOD` and `SMOD` use it, and the
 /// README marks them variable-time on the host: WS14 decision 3 makes both operands of `/` and
-/// `%` secret sinks in milkybar-lang (enforced once secret qualifiers land, not yet).
-/// `pow2_512_mod` uses it because precompile moduli are public. Secret operands reach `ADDMOD` and `MULMOD`,
-/// which use the constant-time [`divrem`].
+/// `%` secret sinks in milkybar-lang (L0404, a hard error since WS14 M5). `pow2_512_mod` uses
+/// it because precompile moduli are public. Secret operands reach `ADDMOD` and `MULMOD`, which
+/// use the constant-time [`divrem`].
 ///
 /// Knuth algorithm D. `u` is up to 8 limbs, `v` is 1..=4 limbs with a
 /// non-zero top significant limb somewhere. Returns (quotient, remainder),

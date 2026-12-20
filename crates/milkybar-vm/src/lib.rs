@@ -17,7 +17,7 @@ pub mod vm;
 
 pub use observe::{Event, NoObserver, Observer, TraceDigest, TraceRecorder};
 pub use opcode::Isa;
-pub use outcome::{Outcome, OutcomeClass, TrapKind};
+pub use outcome::{Outcome, OutcomeClass, RevertOrigin, TrapKind};
 pub use profile::{
     AdmissionError, Cap, GAS_ABS_MAX, HARD_MAX_CALL_DEPTH, HARD_MAX_MEMORY_BYTES,
     HARD_MAX_STACK_WORDS_PER_FRAME, Profile, ProfileError, ProfileName,

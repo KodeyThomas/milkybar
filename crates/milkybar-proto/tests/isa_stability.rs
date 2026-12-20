@@ -1,26 +1,22 @@
-//! `vm-isa-2` leaves version 1 behaviour alone: every `lib/lang` and `examples/lang` test block
-//! and every entry of an honest session of each runnable example, run as lowered (`vm-isa-1`,
-//! schedule 1) and re-declared as `vm-isa-2` (schedule 2, jumps made entry-relative, calls through
-//! import tables), gives the same outcome, output and
-//! `TraceDigest`, and gas that differs only by the `MULMOD` repricing. The default test runs
-//! `SAMPLE` (hashing, field arithmetic, a Ristretto scalar multiplication); the whole set takes
-//! about two minutes in release, so it runs with `cargo test --release -- --ignored`.
+//! `vm-isa-2` keeps the meaning of every program, lowered from source for `vm-isa-1`
+//! (schedule 1) and for `vm-isa-2` (schedule 2): each `lib/lang` and `examples/lang` test block
+//! gives the same outcome class and output, and a rejection resolves to the same `assert`; an
+//! honest session of each runnable example sends the same messages and ends the same way. Gas
+//! and traces are not compared: at isa 2 the lowering calls the precompiles, a `REVERT` ends the
+//! execution without a re-raise (rework M3), and `assert` tags are per-function ordinals
+//! (`crates/milkybar-vm/README.md`, R12). The default test runs `SAMPLE` (hashing, field arithmetic, a Ristretto scalar
+//! multiplication); the whole set runs with `cargo test --release -- --ignored`.
 
 mod common;
 
-use std::collections::HashMap;
 use std::path::Path;
 use std::thread;
 
-use milkybar_lang::U256;
-use milkybar_lang::value::Value;
-use milkybar_lower::{LoweredSet, Manifest};
-use milkybar_proto::drive::{self, Executor, Stop};
-use milkybar_vm::gas::{G_MID, G_MULMOD_V2};
-use milkybar_vm::opcode::{CALL, JUMP, JUMPI, MULMOD};
-use milkybar_vm::{
-    Event, Isa, Observer, Outcome, Profile, TraceDigest, U256 as Word, VerifiedArtifact, verify,
-};
+use milkybar_lang::span::Span;
+use milkybar_lower::Lowered;
+use milkybar_proto::artifact::Vm;
+use milkybar_proto::drive;
+use milkybar_vm::{Outcome, Profile, TrapKind};
 
 /// The programs and examples the default test runs.
 const SAMPLE: &[&str] = &[
@@ -39,108 +35,35 @@ fn profile(gas_schedule_id: u32) -> Profile {
     }
 }
 
-/// The full trace, the trace with `Step` gas zeroed, and the `MULMOD` count.
-#[derive(Default)]
-struct Trace {
-    full: TraceDigest,
-    gasless: TraceDigest,
-    mulmods: u64,
+/// What both ISAs must agree on: a success's output, a rejection's `assert` (its raw output
+/// when no tag resolves at its origin), a trap's kind, or running out of gas.
+#[derive(Debug, PartialEq)]
+enum Seen {
+    Success(Vec<u8>),
+    Assert(Span),
+    Revert(Vec<u8>),
+    Trap(TrapKind),
+    OutOfGas,
 }
 
-impl Observer for Trace {
-    fn event(&mut self, event: Event) {
-        self.full.event(event);
-        let event = match event {
-            Event::Step {
-                func, pc, opcode, ..
-            } => {
-                self.mulmods += u64::from(opcode == MULMOD);
-                Event::Step {
-                    func,
-                    pc,
-                    opcode,
-                    gas_before: 0,
-                }
-            }
-            other => other,
-        };
-        self.gasless.event(event);
-    }
-}
-
-fn run(
-    artifact: &VerifiedArtifact,
-    schedule: u32,
-    entry: usize,
-    args: &[Word],
-) -> (Outcome, Trace) {
-    let mut trace = Trace::default();
-    let outcome = artifact
-        .execute_observed(entry, args, &profile(schedule), &mut trace)
+/// Runs a test driver lowered for `isa`.
+fn run(l: &Lowered, isa: u32) -> (Outcome, Seen) {
+    let outcome = l
+        .artifact
+        .execute(l.entry, &[], &profile(isa))
         .expect("the VM host refused the run");
-    (outcome, trace)
-}
-
-/// Version 1 `bytes` re-declared as `vm-isa-2`: version, flags and schedule, with every jump
-/// immediate made relative to its function's `entry_pc` and every `CALL` immediate made a slot of
-/// the caller's import list, which lists its callees in first-use order.
-fn as_v2(bytes: &[u8], v1: &VerifiedArtifact) -> Vec<u8> {
-    let mut code = v1.code().to_vec();
-    let mut imports: Vec<Vec<u32>> = Vec::new();
-    for (i, f) in v1.funcs().iter().enumerate() {
-        let mut list = Vec::new();
-        let mut pc = f.entry_pc as usize;
-        while pc < v1.region_end(i) as usize {
-            let op = code[pc];
-            let imm = u32::from_be_bytes(code[pc + 1..].first_chunk().copied().unwrap_or_default());
-            let new = match op {
-                JUMP | JUMPI => Some(imm - f.entry_pc),
-                CALL => Some(list.iter().position(|&g| g == imm).unwrap_or_else(|| {
-                    list.push(imm);
-                    list.len() - 1
-                }) as u32),
-                _ => None,
-            };
-            if let Some(new) = new {
-                code[pc + 1..pc + 5].copy_from_slice(&new.to_be_bytes());
+    let seen = match &outcome {
+        Outcome::Success { output, .. } => Seen::Success(output.clone()),
+        Outcome::Revert { output, origin, .. } => {
+            match l.manifest.rejection_tag_from_output(*origin, output) {
+                Some(tag) => Seen::Assert(tag.span),
+                None => Seen::Revert(output.clone()),
             }
-            pc += Isa::V1.info(op).unwrap().len;
         }
-        imports.push(list);
-    }
-    let table = bytes.len() - code.len();
-    let mut v2 = bytes[..table].to_vec();
-    v2[4..12].copy_from_slice(&[0, 2, 0, 1, 0, 0, 0, 2]);
-    let count = imports.iter().map(Vec::len).sum::<usize>() as u32;
-    v2[20..24].copy_from_slice(&count.to_be_bytes());
-    for (i, list) in imports.iter().enumerate() {
-        let at = 24 + 16 * i + 12;
-        v2[at..at + 2].copy_from_slice(&(list.len() as u16).to_be_bytes());
-    }
-    v2.extend(imports.iter().flatten().flat_map(|g| g.to_be_bytes()));
-    v2.extend(code);
-    v2
-}
-
-/// Runs `entry` under both ISAs, asserts they agree, and returns the version 1 outcome.
-fn both(label: &str, bytes: &[u8], v1: &VerifiedArtifact, entry: usize, args: &[Word]) -> Outcome {
-    let v2 = verify(&as_v2(bytes, v1), &profile(2), None).expect("verifies as vm-isa-2");
-    let (a, ta) = run(v1, 1, entry, args);
-    let (b, tb) = run(&v2, 2, entry, args);
-    let output = |o: &Outcome| match o {
-        Outcome::Success { output, .. } | Outcome::Revert { output, .. } => Some(output.clone()),
-        _ => None,
+        Outcome::Trap { kind, .. } => Seen::Trap(*kind),
+        Outcome::OutOfGas { .. } => Seen::OutOfGas,
     };
-    let class = |o: &Outcome| std::mem::discriminant(o);
-    assert_eq!(class(&a), class(&b), "{label}: outcome {a} vs {b}");
-    assert_eq!(output(&a), output(&b), "{label}: output");
-    let delta = ta.mulmods * (G_MULMOD_V2 - G_MID);
-    assert_eq!(a.gas_used() + delta, b.gas_used(), "{label}: gas");
-    assert_eq!(ta.gasless.finish(), tb.gasless.finish(), "{label}: trace");
-    if ta.mulmods == 0 {
-        assert_eq!(ta.full.finish(), tb.full.finish(), "{label}: trace digest");
-    }
-    a
+    (outcome, seen)
 }
 
 fn root() -> &'static Path {
@@ -199,62 +122,27 @@ fn programs() -> Vec<(String, Vec<String>)> {
 /// Runs every test block of a program; returns how many ran.
 fn test_blocks(label: &str, files: &[String]) -> usize {
     let program = bundle(files);
-    let drivers = milkybar_lower::lower_test_drivers(&program, &profile(1));
-    for test in &drivers {
-        let l = test.driver.as_ref().expect("lowers");
-        both(
-            &format!("{label} {:?}", test.name),
-            &l.bytes,
-            &l.artifact,
-            l.entry,
-            &[],
-        );
+    let v1 = milkybar_lower::lower_test_drivers(&program, &profile(1));
+    let v2 = milkybar_lower::lower_test_drivers(&program, &profile(2));
+    assert_eq!(v1.len(), v2.len(), "{label}: test blocks");
+    for (t1, t2) in v1.iter().zip(&v2) {
+        assert_eq!(t1.name, t2.name, "{label}");
+        let label = format!("{label} {:?}", t1.name);
+        let (l1, l2) = (t1.driver.as_ref(), t2.driver.as_ref());
+        let (l1, l2) = (l1.expect("lowers at isa 1"), l2.expect("lowers at isa 2"));
+        let ((a, seen1), (b, seen2)) = (run(l1, 1), run(l2, 2));
+        assert_eq!(seen1, seen2, "{label}: {a} vs {b}");
     }
-    drivers.len()
+    v1.len()
 }
 
-/// The VM as an executor, checking each entry it runs under both ISAs.
-struct Both<'a> {
-    entries: HashMap<&'a str, (&'a LoweredSet, &'a Manifest)>,
-    runs: usize,
-}
-
-impl Executor for Both<'_> {
-    fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
-        let (set, manifest) = self.entries[symbol];
-        let byte = |b: &u8| Value::Int(U256::from_u64(*b as u64));
-        let values: Vec<Value> = args
-            .iter()
-            .map(|a| Value::Array(a.iter().map(byte).collect()))
-            .collect();
-        let words = manifest.encode_args(&values).expect("entry arguments");
-        self.runs += 1;
-        match both(
-            symbol,
-            &set.bytes,
-            &set.artifact,
-            manifest.function_index,
-            &words,
-        ) {
-            Outcome::Success { output, .. } => Ok(output),
-            other => Err(Stop::Fault(other.to_string())),
-        }
-    }
-}
-
-/// Drives one honest session with fixed draws; returns how many entries ran.
+/// Drives one honest session with fixed draws under each ISA, and compares what the session
+/// shows: every message sent and delivered, each role's abort and acceptance, and the global
+/// `verify`. Role states are not compared: they hold internal representations (a point's
+/// projective coordinates, say) that the isa 2 precompile paths compute differently. Returns
+/// how many entries ran.
 fn session(name: &str, proto: &milkybar_core::ast::Protocol) -> usize {
     let g = milkybar_proto::generate(proto).expect("generates");
-    let artifacts = milkybar_proto::artifact::lower(&g, &profile(1)).expect("lowers");
-    let entries = artifacts
-        .all()
-        .flat_map(|set| {
-            set.entries
-                .iter()
-                .map(move |m| (m.symbol.as_str(), (set, m)))
-        })
-        .collect();
-    let mut exec = Both { entries, runs: 0 };
     let mut state = name.bytes().fold(7u64, |h, b| h.rotate_left(5) ^ b as u64);
     let draws: Vec<[u8; 64]> = g
         .draws
@@ -268,8 +156,18 @@ fn session(name: &str, proto: &milkybar_core::ast::Protocol) -> usize {
             })
         })
         .collect();
-    let _ = drive::run(&g, &mut exec, &draws, &mut |_, b| Some(b.to_vec()));
-    exec.runs
+    let [(a, runs), (b, _)] = [1, 2].map(|isa| {
+        let artifacts = milkybar_proto::artifact::lower(&g, &profile(isa)).expect("lowers");
+        let mut vm = Vm::new(&artifacts, profile(isa));
+        let session = drive::run(&g, &mut vm, &draws, &mut |_, b| Some(b.to_vec()));
+        // A fault names the entry first; the rest of its text carries isa-specific gas.
+        let seen = session
+            .map(|s| (s.sent, s.delivered, s.aborted, s.accepted, s.global))
+            .map_err(|e| e.split(':').next().map(String::from));
+        (seen, vm.gas.len())
+    });
+    assert_eq!(a, b, "{name}: session");
+    runs
 }
 
 /// Checks every program and example `keep` selects; returns how many it checked.

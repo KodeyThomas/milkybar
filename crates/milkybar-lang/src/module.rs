@@ -73,9 +73,9 @@ pub fn compile_bundle(
     }
     let program = if loader.errors.is_empty() {
         flatten(&loader.modules)
-            .and_then(|(ast, warnings)| {
+            .and_then(|(ast, slots, warnings)| {
                 loader.warnings.extend(warnings);
-                crate::check(&ast)
+                crate::check::check_ordered(&ast, &slots)
             })
             .map_err(|ds| loader.unmangle(ds))
     } else {
@@ -255,8 +255,7 @@ impl<R: FnMut(&str) -> Option<String>> Loader<R> {
             .structs
             .iter()
             .map(|s| (&s.name, Kind::Struct, s.public))
-            // Fields have no `pub` yet.
-            .chain(ast.fields.iter().map(|f| (&f.name, Kind::Field, false)))
+            .chain(ast.fields.iter().map(|f| (&f.name, Kind::Field, f.public)))
             .chain(ast.consts.iter().map(|c| (&c.name, Kind::Const, c.public)))
             .chain(ast.funcs.iter().map(|f| (&f.name, Kind::Fn, f.public)));
         for (name, kind, public) in defs {
@@ -386,8 +385,11 @@ fn parse(text: &str, base: usize) -> Result<Program, Vec<Diagnostic>> {
 type Item = (usize, String);
 
 /// One program from `modules`, in post-order, every name resolved to its IR name; only the
-/// root's tests are kept. With it, the dead-code warnings: L0450 and L0451.
-fn flatten(modules: &[Module]) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
+/// root's tests are kept. With it, for each field, the number of constants checked before it
+/// (its module's earlier constants, and those of every module before it), and the dead-code
+/// warnings: L0450 and L0451.
+#[allow(clippy::type_complexity)]
+fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut out = Program {
         fields: Vec::new(),
         imports: Vec::new(),
@@ -396,6 +398,7 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnos
         funcs: Vec::new(),
         tests: Vec::new(),
     };
+    let mut slots = Vec::new();
     let mut errors = Vec::new();
     let mut warnings = Vec::new();
     // What each item names, and the items every test block names.
@@ -417,6 +420,8 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnos
             r.private_in_public();
         }
         for f in &ast.fields {
+            let earlier = ast.consts.iter().filter(|c| c.span.start < f.span.start);
+            slots.push(out.consts.len() + earlier.count());
             let mut f = f.clone();
             f.name = r.ir_name(m, &f.name);
             r.expr(&mut f.modulus);
@@ -482,7 +487,7 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnos
         return Err(errors);
     }
     warnings.extend(unused_items(modules, uses, seeds));
-    Ok((out, warnings))
+    Ok((out, slots, warnings))
 }
 
 /// L0451 for each private item of an imported module that no `pub` item, `test` block or root
@@ -595,11 +600,19 @@ impl Resolver<'_> {
         };
         self.aliases.insert(alias.to_string());
         let target = &self.modules[t];
-        match target.items.get(item) {
-            _ if item.contains("::") => self.errors.push(
-                error(format!("unresolved path `{name}`"))
-                    .with_help("a path is `ALIAS::ITEM`".to_string()),
-            ),
+        // `alias::F::member` calls a built-in of the field type `F` of `alias`.
+        let (item, member) = match item.split_once("::") {
+            Some((item, member)) => (item, Some(member)),
+            None => (item, None),
+        };
+        let kind = target.items.get(item);
+        match kind {
+            Some((k, _)) if member.is_some_and(|m| *k != Kind::Field || m.contains("::")) => {
+                self.errors.push(
+                    error(format!("unresolved path `{name}`"))
+                        .with_help("a path is `ALIAS::ITEM` or `ALIAS::FIELD::MEMBER`".to_string()),
+                )
+            }
             None => {
                 let mut d = error(format!("no item `{item}` in `{}`", target.path));
                 if let Some(near) = nearest(item, target.items.keys()) {
@@ -615,7 +628,8 @@ impl Resolver<'_> {
             ),
             Some((_, true)) => {
                 self.uses.push((t, item.to_string()));
-                return self.ir_name(t, item);
+                let ir = self.ir_name(t, item);
+                return member.map_or(ir.clone(), |m| format!("{ir}::{m}"));
             }
         }
         name.to_string()
@@ -677,9 +691,12 @@ impl Resolver<'_> {
                     .chain([(&f.ret, f.span)])
             }));
         for (ty, span) in sigs {
-            if let Some(name) =
-                named(ty).filter(|n| module.items.get(*n) == Some(&(Kind::Struct, false)))
-            {
+            if let Some(name) = named(ty).filter(|n| {
+                matches!(
+                    module.items.get(*n),
+                    Some((Kind::Struct | Kind::Field, false))
+                )
+            }) {
                 self.errors.push(
                     Diagnostic::error(format!("private type `{name}` in a `pub` signature"), span)
                         .with_code(codes::PRIVATE_IN_PUBLIC)
@@ -808,9 +825,9 @@ impl Resolver<'_> {
     }
 }
 
-/// The unqualified struct name `ty` mentions, if any.
+/// The unqualified struct or field type name `ty` mentions, if any.
 fn named(mut ty: &Type) -> Option<&str> {
-    while let Type::Array(t, _) | Type::Qualified(_, t) = ty {
+    while let Type::Array(t, _) | Type::Checked(t) | Type::Qualified(_, t) = ty {
         ty = t;
     }
     match ty {

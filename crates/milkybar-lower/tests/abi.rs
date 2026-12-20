@@ -79,10 +79,10 @@ fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value]) {
         }
         (
             Err(CallFailure::Exit(LangOutcome::Reject { span, .. })),
-            VmOutcome::Revert { output, .. },
+            VmOutcome::Revert { output, origin, .. },
         ) => {
             let tag = manifest
-                .rejection_tag_from_output(&output)
+                .rejection_tag_from_output(origin, &output)
                 .unwrap_or_else(|| {
                     panic!("compiled rejection tag missing for {entry}: {output:?}")
                 });
@@ -687,9 +687,9 @@ fn check(msg: bytes, i: u64) -> u8 {
         .execute(lowered.entry, &words, &profile())
         .expect("host execute")
     {
-        VmOutcome::Revert { output, .. } => {
+        VmOutcome::Revert { output, origin, .. } => {
             let tag = manifest
-                .rejection_tag_from_output(&output)
+                .rejection_tag_from_output(origin, &output)
                 .expect("manifest resolves the rejection tag");
             let source_span = program
                 .function("check")

@@ -191,6 +191,18 @@ as `body_sha256`. Encodings, gas and `Event` pcs (still absolute; `Call`
 carries the resolved global index) are unchanged (`tests/pic.rs`). Version 1
 is unchanged and has no function hash.
 
+**Rejections end the execution (rework M3).** A `REVERT` in any frame ends
+the execution with `Outcome::Revert { output, gas_used, origin }`, where
+`origin` (`RevertOrigin { function, offset }`) is the reverting function's
+global index and the `REVERT`'s pc relative to its `entry_pc`. No frame
+returns, so no `Event::Ret` follows, and the version 1 nested-revert stack and
+memory checks do not apply; the top-level `REVERT`'s memory check does.
+`CALL` pushes no success word: its stack effect is `nargs` in, `nrets` out,
+and `RET` pushes exactly `nrets` (`Isa::call_status_words`, which the
+verifier, `vm.rs` and symvm's `step.rs` share). Prices are unchanged. In
+version 1 a callee's `REVERT` still returns zero results and status 0, and
+`origin` names the top-level `REVERT`.
+
 ### 3. Operand model
 
 Operands live in frame memory; the stack carries byte offsets. Every op pops
@@ -390,9 +402,11 @@ selection, and `ADDMOD`/`MULMOD` by a fixed-shape Knuth division with masked
 corrections. `DIV`, `SDIV`, `MOD` and `SMOD` are **variable-time on the host
 and for public operands only**: they keep the early-exit Knuth division, whose
 time depends on the operand lengths, and a secret operand leaks through host
-time. WS14 decision 3 makes both operands of `/` and `%` secret sinks once
-secret qualifiers land; until then milkybar-lang does not stop a secret
-reaching them, and `lower ct` (VM traces) does not see host time.
+time. WS14 decision 3 makes both operands of `/` and `%` secret sinks:
+since WS14 M5, `milkybar lang check`, `lower` and `compile` reject a `secret`
+value reaching them (L0404). That covers values the source marks `secret`
+(every `lib/lang` entry secret is); `lower ct` (VM traces) does not see host
+time.
 
 Tier H (`crates/milkybar-lang/README.md` §6; 10^5 samples per class, fixed
 versus random secret, |t| > 4.5 fails; `ADDMOD`/`MULMOD` as `key op key mod
@@ -772,6 +786,7 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
   (`JumpOutOfFunction`), so `JumpCrossesFunction` is version 1 only.
 - `CALL k` indexes the caller's canonical import list; self-imports are
   allowed and longer cycles rejected (M2b, section 2).
+- `CALL` pushes the callee's `nrets` and no success word (M3, section 2).
 - `XOP` has length 3; `(op, mode)` must be in the table and its reserved
   `mode` bits zero, else `InvalidPrecompile`.
 - The table's `(needs, pushes)` feed the existing stack-height analysis; an
