@@ -123,7 +123,7 @@ impl<'a> Host<'a> {
             .all()
             .flat_map(|set| &set.rejection_tags)
             .filter_map(|t| {
-                let site = g.assert_at(t.span.line_col(&artifacts.source).0)?;
+                let site = g.assert_at(milkybar_proto::program_line(&artifacts.source, t.span))?;
                 Some((site.line, t.function.as_str()))
             })
             .collect();
@@ -388,7 +388,10 @@ impl<'a> Host<'a> {
             Outcome::Revert { output, origin, .. } => {
                 let site = manifest
                     .rejection_tag_from_output(*origin, output)
-                    .and_then(|t| self.g.assert_at(t.span.line_col(source).0));
+                    .and_then(|t| {
+                        self.g
+                            .assert_at(milkybar_proto::program_line(source, t.span))
+                    });
                 step.rejected = Some(site.cloned().ok_or_else(|| {
                     self.unknown(&step, "REVERT without a protocol assert".into())
                 })?);
@@ -396,7 +399,9 @@ impl<'a> Host<'a> {
             }
             Outcome::Trap { pc, .. } => {
                 let mut unknown = self.unknown(&step, step.outcome.to_string());
-                unknown.line = span_at(set, *pc).map(|span| span.line_col(source).0);
+                unknown.line = span_at(set, *pc)
+                    .map(|span| milkybar_proto::program_line(source, span))
+                    .filter(|&line| line > 0);
                 unknown.exhausted = step.outcome.is_exhaustion();
                 Err(unknown)
             }

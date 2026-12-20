@@ -359,21 +359,22 @@ pub(crate) fn goals(proto: &Protocol) -> Vec<Goal> {
         .collect()
 }
 
-/// The bundle and the manifest's helpers, compiled once per backend for the reference
+/// The manifest's helpers over the backend's imports, compiled once per backend for the reference
 /// interpreter.
 fn reference(b: &'static Backend) -> Result<&'static milkybar_lang::ir::Program, String> {
     static PROGRAMS: [OnceLock<Result<milkybar_lang::ir::Program, String>>; 2] =
         [OnceLock::new(), OnceLock::new()];
-    // By bundle: `NOGROUP` shares the Ristretto255 bundle and its strings.
-    let slot = usize::from(b.bundle != RISTRETTO255.bundle);
+    // By adapter: `NOGROUP` shares the Ristretto255 adapter and its strings.
+    let slot = usize::from(b.adapter != RISTRETTO255.adapter);
     PROGRAMS[slot]
         .get_or_init(|| {
             let src = format!(
-                "{}fn mbp_base() -> {point} {{ return {}; }}\nfn mbp_curve() -> [u256; 4] {{ return {}; }}\nfn mbp_affine(p: {point}) -> [u256; 2] {{ return {}; }}\n",
-                b.prelude(),
+                "{}fn mbp_base() -> {point} {{ return {}; }}\nfn mbp_curve() -> [u256; 4] {{ return {}; }}\nfn mbp_affine(p: {point}) -> [u256; 2] {{ return {}; }}\nfn mbp_encode(p: {point}) -> [u8; {}] {{ return g::mbg_encode(p); }}\nfn mbp_generator(index: u64, curve: bytes, name: bytes) -> {point} {{ return g::mbg_generator(index, curve, name); }}\n",
+                b.imports(false),
                 b.base,
                 b.curve,
                 b.affine,
+                b.point_len,
                 point = b.point,
             );
             milkybar_lang::compile(&src).map_err(|d| d[0].message.clone())
@@ -428,7 +429,7 @@ fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value]) -> Res<Cur
                 )
             };
             let affine = words(call(b, "mbp_affine", vec![point.clone()])).ok_or_else(failed)?;
-            let encoding = match call(b, "mbg_encode", vec![point.clone()]) {
+            let encoding = match call(b, "mbp_encode", vec![point.clone()]) {
                 Some(Value::Array(bytes)) => bytes
                     .into_iter()
                     .map(|v| match v {
@@ -483,7 +484,7 @@ fn generator_points(
             0 => call(b, "mbp_base", vec![]),
             _ => call(
                 b,
-                "mbg_generator",
+                "mbp_generator",
                 vec![
                     Value::Int(U256::from_u64(i as u64)),
                     Value::Bytes(curve.as_bytes().to_vec()),
@@ -814,7 +815,7 @@ impl<'p> Gen<'p> {
     fn check_hashed(&mut self, r: usize, e: usize) {
         for (point, span, reads) in std::mem::take(&mut self.hashed) {
             let op = Op::Assert {
-                code: format!("mbg_encodable({point})"),
+                code: format!("g::mbg_encodable({point})"),
                 span,
                 kind: AssertKind::Encode(None),
                 reads,
@@ -968,7 +969,7 @@ impl<'p> Gen<'p> {
                     };
                     let asserts = global.get_or_insert_default();
                     for (point, span, reads) in std::mem::take(&mut self.hashed) {
-                        let check = format!("mbg_encodable({point})");
+                        let check = format!("g::mbg_encodable({point})");
                         asserts.push((check, span, AssertKind::Encode(None), reads));
                     }
                     asserts.push((code, a.span, AssertKind::Protocol, reads));
@@ -996,6 +997,7 @@ impl<'p> Gen<'p> {
     }
 
     fn expr(&mut self, scope: &Scope, e: &Expr) -> Res<(String, Ty)> {
+        let [addmod, submod, smul] = ["addmod", "submod", "smul"].map(|f| self.backend.lib(f));
         Ok(match &e.kind {
             ExprKind::Ident(n) => {
                 let local = match scope {
@@ -1051,8 +1053,8 @@ impl<'p> Gen<'p> {
                 );
             }
             ExprKind::Unary { expr, .. } => match self.expr(scope, expr)? {
-                (c, Ty::Scalar) => (format!("submod(0u256, {c}, MBG_Q)"), Ty::Scalar),
-                (c, Ty::Point) => (format!("mbg_neg({c})"), Ty::Point),
+                (c, Ty::Scalar) => (format!("{submod}(0u256, {c}, g::MBG_Q)"), Ty::Scalar),
+                (c, Ty::Point) => (format!("g::mbg_neg({c})"), Ty::Point),
                 (_, t) => return reject(format!("cannot negate {}", t.name()), e.span),
             },
             ExprKind::Binary { op, left, right } => {
@@ -1080,19 +1082,19 @@ impl<'p> Gen<'p> {
                     (Le, Counter, Counter) => (format!("({l} <= {r})"), Bool),
                     (Gt, Counter, Counter) => (format!("({l} > {r})"), Bool),
                     (Ge, Counter, Counter) => (format!("({l} >= {r})"), Bool),
-                    (Add, Scalar, Scalar) => (format!("addmod({l}, {r}, MBG_Q)"), Scalar),
-                    (Sub, Scalar, Scalar) => (format!("submod({l}, {r}, MBG_Q)"), Scalar),
-                    (Mul, Scalar, Scalar) => (format!("smul({l}, {r}).v"), Scalar),
-                    (Add, Point, Point) => (format!("mbg_add({l}, {r})"), Point),
-                    (Sub, Point, Point) => (format!("mbg_add({l}, mbg_neg({r}))"), Point),
-                    (Mul, Scalar, Point) => (format!("mbg_mul({l}, {r})"), Point),
-                    (Mul, Point, Scalar) => (format!("mbg_mul({r}, {l})"), Point),
+                    (Add, Scalar, Scalar) => (format!("{addmod}({l}, {r}, g::MBG_Q)"), Scalar),
+                    (Sub, Scalar, Scalar) => (format!("{submod}({l}, {r}, g::MBG_Q)"), Scalar),
+                    (Mul, Scalar, Scalar) => (format!("{smul}({l}, {r}).v"), Scalar),
+                    (Add, Point, Point) => (format!("g::mbg_add({l}, {r})"), Point),
+                    (Sub, Point, Point) => (format!("g::mbg_add({l}, g::mbg_neg({r}))"), Point),
+                    (Mul, Scalar, Point) => (format!("g::mbg_mul({l}, {r})"), Point),
+                    (Mul, Point, Scalar) => (format!("g::mbg_mul({r}, {l})"), Point),
                     (Concat, Bytes(a), Bytes(b)) => {
                         let h = self.helper(Helper::Cat(a, b));
                         (format!("{h}({l}, {r})"), Bytes(a + b))
                     }
-                    (Eq, Point, Point) => (format!("mbg_eq({l}, {r})"), Bool),
-                    (Neq, Point, Point) => (format!("!mbg_eq({l}, {r})"), Bool),
+                    (Eq, Point, Point) => (format!("g::mbg_eq({l}, {r})"), Bool),
+                    (Neq, Point, Point) => (format!("!g::mbg_eq({l}, {r})"), Bool),
                     (Eq, a, b) if a == b => (format!("({l} == {r})"), Bool),
                     (Neq, a, b) if a == b => (format!("({l} != {r})"), Bool),
                     _ => {
@@ -1180,20 +1182,23 @@ impl<'p> Gen<'p> {
                         self.hashed.push((c.clone(), a.span, reads(a)));
                     }
                     items.push(match (c, ty) {
-                        (c, Ty::Scalar) => format!("mb_item_scalar({c})"),
-                        (c, Ty::Point) => format!("mbg_item_point({c})"),
-                        (c, Ty::BYTES) => format!("mb_item_bytes(mb_bytes32({c}))"),
+                        (c, Ty::Scalar) => format!("g::mb_item_scalar({c})"),
+                        (c, Ty::Point) => format!("g::mbg_item_point({c})"),
+                        (c, Ty::BYTES) => format!("wire::mb_item_bytes(wire::mb_bytes32({c}))"),
                         (c, Ty::Bytes(n)) => {
-                            format!("mb_item_bytes({}({c}))", self.helper(Helper::Bytes(n)))
+                            format!(
+                                "wire::mb_item_bytes({}({c}))",
+                                self.helper(Helper::Bytes(n))
+                            )
                         }
                         (c, Ty::Counter) => {
                             let be = self.helper(Helper::Be64);
                             let b8 = self.helper(Helper::Bytes(8));
-                            format!("mb_item(6u8, {b8}({be}({c})))")
+                            format!("wire::mb_item(6u8, {b8}({be}({c})))")
                         }
                         (_, Ty::Bool) => {
                             return reject(
-                                "a Bool hash item (type tag 4) is not implemented in mb_protocol.mb",
+                                "a Bool hash item (type tag 4) is not implemented in mb_wire.mb",
                                 a.span,
                             );
                         }
@@ -1207,13 +1212,13 @@ impl<'p> Gen<'p> {
                 self.hash_input = self.hash_input.max(len);
                 let tag = bytes_literal(tag);
                 Ok(match (callee.name.as_str(), self.backend.domain) {
-                    ("hash", None) => (format!("mb_hash_bytes({tag}, {payload})"), Ty::BYTES),
-                    // `mb_hash_bytes` with the backend's own domain (counter 0).
+                    ("hash", None) => (format!("g::mb_hash_bytes({tag}, {payload})"), Ty::BYTES),
+                    // `g::mb_hash_bytes` with the backend's own domain (counter 0).
                     ("hash", Some(d)) => (
-                        format!("sha256_msg({d} + mb_item(0u8, {tag}) + {payload})"),
+                        format!("sha256::sha256_msg({d} + wire::mb_item(0u8, {tag}) + {payload})"),
                         Ty::BYTES,
                     ),
-                    (_, None) => (format!("mb_hash_scalar({tag}, {payload})"), Ty::Scalar),
+                    (_, None) => (format!("g::mb_hash_scalar({tag}, {payload})"), Ty::Scalar),
                     (_, Some(_)) => {
                         return reject("a protocol with no group has no `Scalar`", span);
                     }

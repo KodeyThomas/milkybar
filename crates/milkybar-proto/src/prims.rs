@@ -55,7 +55,8 @@ pub(crate) fn imports(g: &Gen) -> String {
 /// The files of each not-yet-importable scheme's bundle line that the backend's bundle lacks,
 /// once each, tests stripped (see [`crate::Generated::libraries`]).
 pub(crate) fn libraries(g: &Gen) -> String {
-    let have = stdlib::bundle(g.backend.bundle).unwrap_or_default();
+    // The backend's group code is in its own modules (WS17 M7(d)), so the root has none of it.
+    let have: Vec<&str> = Vec::new();
     let mut files: Vec<&str> = Vec::new();
     for d in &g.proto.prims {
         let Some(line) = legacy_bundle(d.kind, &d.scheme.name) else {
@@ -92,7 +93,14 @@ pub(crate) fn check_sig_libraries(g: &Gen) -> Res<()> {
             .map(str::to_string)
             .collect()
     };
-    let mut have = stdlib::bundle(g.backend.bundle).unwrap_or_default();
+    // The backend's group code is in modules now, but a field there still counts: lifting the
+    // refusal is its own change (WS17 M7(b)/(c)).
+    let adapter = g
+        .backend
+        .adapter
+        .strip_prefix("std/")
+        .unwrap_or(g.backend.adapter);
+    let mut have = stdlib::import_closure(&[adapter]);
     let mut defined: Vec<String> = have.iter().flat_map(|f| fields(f)).collect();
     for d in &g.proto.prims {
         let Some(line) = legacy_bundle(d.kind, &d.scheme.name) else {
@@ -198,7 +206,7 @@ impl Gen<'_> {
     /// A fixed-length byte string as `bytes`.
     fn as_bytes(&mut self, code: &str, ty: Ty) -> String {
         match ty {
-            Ty::BYTES => format!("mb_bytes32({code})"),
+            Ty::BYTES => format!("wire::mb_bytes32({code})"),
             Ty::Bytes(n) => format!("{}({code})", self.helper(Helper::Bytes(n))),
             _ => unreachable!("only byte strings are taken as bytes"),
         }
@@ -212,21 +220,24 @@ impl Gen<'_> {
     /// One framed item and its length: `tag || LE32(len) || bytes`.
     fn item(&mut self, scope: &Scope, a: &Expr) -> Res<(String, usize)> {
         if let ExprKind::String(s) = &a.kind {
-            return Ok((format!("mb_item(5u8, {})", bytes_literal(s)), 5 + s.len()));
+            return Ok((
+                format!("wire::mb_item(5u8, {})", bytes_literal(s)),
+                5 + s.len(),
+            ));
         }
         let (c, ty) = self.expr(scope, a)?;
         let len = 5 + self.backend.wire_len(ty);
         Ok(match ty {
-            Ty::Scalar => (format!("mb_item_scalar({c})"), len),
+            Ty::Scalar => (format!("g::mb_item_scalar({c})"), len),
             Ty::Point => {
                 if !self.backend.encodes_identity {
                     self.hashed.push((c.clone(), a.span, reads(a)));
                 }
-                (format!("mbg_item_point({c})"), len)
+                (format!("g::mbg_item_point({c})"), len)
             }
             Ty::Bytes(_) => {
                 let b = self.as_bytes(&c, ty);
-                (format!("mb_item(3u8, {b})"), len)
+                (format!("wire::mb_item(3u8, {b})"), len)
             }
             Ty::Bool => return reject("a Bool primitive input is not supported", a.span),
             Ty::Counter => {
@@ -277,12 +288,12 @@ impl Gen<'_> {
     fn plaintext(&mut self, scope: &Scope, a: &Expr) -> Res<(String, Ty)> {
         let (c, ty) = self.expr(scope, a)?;
         let wire = match ty {
-            Ty::Scalar => format!("mb_bytes32(mbg_scalar_encode({c}))"),
+            Ty::Scalar => format!("wire::mb_bytes32(g::mbg_scalar_encode({c}))"),
             Ty::Point => {
                 if !self.backend.encodes_identity {
                     self.hashed.push((c.clone(), a.span, reads(a)));
                 }
-                format!("mbg_point_bytes({c})")
+                format!("g::mbg_point_bytes({c})")
             }
             Ty::Bytes(_) => self.as_bytes(&c, ty),
             Ty::Bool => return reject("a Bool plaintext is not supported", a.span),
@@ -290,7 +301,7 @@ impl Gen<'_> {
                 return reject("a Counter plaintext is not supported; use be_bytes", a.span);
             }
         };
-        Ok((format!("mb_le({}u64, 1u64) + {wire}", sort(ty)), ty))
+        Ok((format!("wire::mb_le({}u64, 1u64) + {wire}", sort(ty)), ty))
     }
 
     /// A ciphertext's length for a plaintext of type `ty`: the sort tag, the wire bytes, the tag.
@@ -465,8 +476,8 @@ impl Gen<'_> {
         match ty {
             Ty::Scalar | Ty::Point => {
                 let (decode, part) = match ty {
-                    Ty::Scalar => ("mb_scalar_decode", "v"),
-                    _ => ("mbg_decode", "p"),
+                    Ty::Scalar => ("g::mb_scalar_decode", "v"),
+                    _ => ("g::mbg_decode", "p"),
                 };
                 let d = format!("{p}_d");
                 self.push(r, e, code(format!("let {d} = {decode}({body});")));
@@ -614,7 +625,7 @@ impl Gen<'_> {
             false => format!("rnd_{k}"),
         };
         match ty {
-            Ty::Scalar => format!("mb_scalar_from_wide({rnd})"),
+            Ty::Scalar => format!("g::mb_scalar_from_wide({rnd})"),
             Ty::BYTES => format!("mbp_first32({rnd})"),
             Ty::Bytes(n) => format!("{}({rnd})", self.helper(Helper::First(n))),
             _ => unreachable!("a draw is a scalar or bytes"),

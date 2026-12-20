@@ -1,2 +1,2 @@
-audit: prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb --secret mbg_mul.k --secret mbg_add.a --secret mbg_add.b --secret mbg_neg.a --secret mbg_eq.a --secret mbg_eq.b --secret smul.a --secret smul.b --secret mbg_encode.p --secret mb_hash_scalar.payload --secret mbg_scalar_encode.k --secret mb_item_scalar.k
+audit: prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_wire.mb mb_ristretto255.mb --secret mbg_mul.k --secret mbg_add.a --secret mbg_add.b --secret mbg_neg.a --secret mbg_eq.a --secret mbg_eq.b --secret smul.a --secret smul.b --secret mbg_encode.p --secret mb_hash_scalar.payload --secret mbg_scalar_encode.k --secret mb_item_scalar.k
 0 declassification(s), 0 secrecy error(s), 0 warning(s)

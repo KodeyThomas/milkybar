@@ -1,6 +1,11 @@
-// secp256k1 group adapter for mb_protocol.mb, the `milkybar-v2` profile
-// `Secp256k1 encoding sec1_compressed hash sha256`. Include after secp256k1.mb and sha256.mb.
-// Points are `Point`; decoding returns `PRes`.
+// The protocol runtime over secp256k1, the `milkybar-v2` profile `Secp256k1 encoding
+// sec1_compressed hash sha256` (crates/milkybar-core/src/runtime.rs), on secp256k1.mb and the
+// framing of mb_wire.mb. Points are `secp::Point`; decoding returns `secp::PRes`. Generated
+// protocol code imports it as `g` (crates/milkybar-proto).
+
+import "secp256k1.mb" as secp;
+import "sha256.mb" as sha256;
+import "mb_wire.mb" as wire;
 
 // The group order q.
 pub const MBG_Q: u256 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
@@ -13,16 +18,16 @@ const MBG_R256: u256 = 0x14551231950B75FC4402DA1732FC9BEBFu256;
 
 // "milkybar-v2" || id(group) || id(encoding) || id(hash).
 pub fn mbg_domain() -> bytes {
-    return b"milkybar-v2" + mb_id(b"Secp256k1") + mb_id(b"sec1_compressed") + mb_id(b"sha256");
+    return b"milkybar-v2" + wire::mb_id(b"Secp256k1") + wire::mb_id(b"sec1_compressed") + wire::mb_id(b"sha256");
 }
 
 // Scalars are 32 bytes big-endian.
 pub fn mbg_scalar_encode(k: u256) -> [u8; 32] {
-    return to_be32(k);
+    return secp::to_be32(k);
 }
 
 pub fn mbg_scalar_from32(b: [u8; 32]) -> u256 {
-    return from_be32(b);
+    return secp::from_be32(b);
 }
 
 // The first 48 bytes, big-endian, mod N: hi * 2^256 + lo with hi the first 16 bytes.
@@ -36,15 +41,15 @@ pub fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
         lo = (lo << 8u64) | (b[i] as u256);
     }
     if target_isa() == 2u16 {
-        return sreduce_wide(lo, hi);
+        return secp::sreduce_wide(lo, hi);
     }
-    return addmod(ct_reduce(lo, N, 0u64), smul(hi, MBG_R256).v, N);
+    return secp::addmod(secp::ct_reduce(lo, secp::N, 0u64), secp::smul(hi, MBG_R256).v, secp::N);
 }
 
 // `02|03 || x`; the identity has no encoding, so encoding it traps (a sender REVERT).
-pub fn mbg_encode(p: Point) -> [u8; 33] {
+pub fn mbg_encode(p: secp::Point) -> [u8; 33] {
     assert(!declassify(p.inf, "the identity is k = 0 mod N, which every protocol rejects"));
-    let e = encode(p, true);
+    let e = secp::encode(p, true);
     let mut out: [u8; 33] = [0u8; 33];
     for i in 0..33u64 {
         out[i] = e.b[i];
@@ -54,67 +59,115 @@ pub fn mbg_encode(p: Point) -> [u8; 33] {
 
 // Exactly 33 bytes `02|03 || x` with x < p on the curve; the identity and the uncompressed form
 // are rejected.
-pub fn mbg_decode(b: bytes) -> PRes {
+pub fn mbg_decode(b: bytes) -> secp::PRes {
     if len(b) != 33u64 {
-        return pres_bad();
+        return secp::pres_bad();
     }
-    return decode(b);
+    return secp::decode(b);
 }
 
 // The identity has no encoding.
-pub fn mbg_encodable(p: Point) -> bool {
+pub fn mbg_encodable(p: secp::Point) -> bool {
     return !p.inf;
 }
 
 // The bytes of a wire point, for `mbg_decode`.
 pub fn mbg_wire_bytes(b: [u8; 33]) -> bytes {
-    let mut out = mb_bytes32(to_be32(0u256)) + b"\x00";
+    let mut out = wire::mb_bytes32(secp::to_be32(0u256)) + b"\x00";
     for i in 0..33u64 {
         out[i] = b[i];
     }
     return out;
 }
 
-pub fn mbg_point_bytes(p: Point) -> bytes {
+pub fn mbg_point_bytes(p: secp::Point) -> bytes {
     return mbg_wire_bytes(mbg_encode(p));
 }
 
-pub fn mbg_item_point(p: Point) -> bytes {
-    return mb_item(2u8, mbg_point_bytes(p));
+pub fn mbg_item_point(p: secp::Point) -> bytes {
+    return wire::mb_item(2u8, mbg_point_bytes(p));
 }
 
-pub fn mbg_add(a: Point, b: Point) -> Point {
-    return padd(a, b);
+pub fn mbg_add(a: secp::Point, b: secp::Point) -> secp::Point {
+    return secp::padd(a, b);
 }
 
-pub fn mbg_neg(a: Point) -> Point {
-    return pneg(a);
+pub fn mbg_neg(a: secp::Point) -> secp::Point {
+    return secp::pneg(a);
 }
 
-pub fn mbg_mul(k: u256, p: Point) -> Point {
-    return pmul(k, p);
+pub fn mbg_mul(k: u256, p: secp::Point) -> secp::Point {
+    return secp::pmul(k, p);
 }
 
-pub fn mbg_eq(a: Point, b: Point) -> bool {
-    return point_eq(a, b);
+pub fn mbg_eq(a: secp::Point, b: secp::Point) -> bool {
+    return secp::point_eq(a, b);
 }
 
 // Generator `index` (declaration order) of `group <name> = Secp256k1 ...`: G first, then try and
 // increment, the first c for which 02 || SHA-256("milkybar/generator/v2" || id(curve) ||
 // index LE64 || id(name) || c LE32) decodes.
-pub fn mbg_generator(index: u64, curve: bytes, name: bytes) -> Point {
+pub fn mbg_generator(index: u64, curve: bytes, name: bytes) -> secp::Point {
     if index == 0u64 {
-        return G;
+        return secp::G;
     }
-    let prefix = b"milkybar/generator/v2" + mb_id(curve) + mb_le(index, 8u64) + mb_id(name);
+    let prefix = b"milkybar/generator/v2" + wire::mb_id(curve) + wire::mb_le(index, 8u64) + wire::mb_id(name);
     for c in 0..256u64 {
-        let d = decode(b"\x02" + mb_bytes32(sha256_msg(prefix + mb_le(c, 4u64))));
+        let d = secp::decode(b"\x02" + wire::mb_bytes32(sha256::sha256_msg(prefix + wire::mb_le(c, 4u64))));
         if d.ok {
             return d.p;
         }
     }
     assert(false);
-    return INF;
+    return secp::INF;
+}
+
+// ---- the runtime's scalar items, hashes and draws (crates/milkybar-core/src/runtime.rs) ----
+
+pub fn mb_item_scalar(k: u256) -> bytes {
+    return wire::mb_item(1u8, wire::mb_bytes32(mbg_scalar_encode(k)));
+}
+
+fn mb_digest(counter: u8, tag: bytes, payload: bytes) -> [u8; 32] {
+    return sha256::sha256_msg(mbg_domain() + wire::mb_item(counter, tag) + payload);
+}
+
+// `hash(tag, ...)`.
+pub fn mb_hash_bytes(tag: bytes, payload: bytes) -> [u8; 32] {
+    return mb_digest(0u8, tag, payload);
+}
+
+// `hash_scalar(tag, ...)`: the first `MBG_WIDE_LEN` bytes of digests 1 and 2, reduced mod q.
+pub fn mb_hash_scalar(tag: bytes, payload: bytes) -> u256 {
+    let d1 = mb_digest(1u8, tag, payload);
+    let d2 = mb_digest(2u8, tag, payload);
+    let mut w: [u8; 64] = [0u8; 64];
+    for i in 0..32u64 {
+        w[i] = d1[i];
+        w[32u64 + i] = d2[i];
+    }
+    return mbg_scalar_from_wide(w);
+}
+
+// `random(Scalar)`: the first `MBG_WIDE_LEN` of 64 RNG bytes, reduced mod q.
+pub fn mb_scalar_from_wide(b: [u8; 64]) -> u256 {
+    return mbg_scalar_from_wide(b);
+}
+
+// A canonical 32-byte scalar (< q) in the group's scalar byte order.
+pub fn mb_scalar_decode(b: bytes) -> secp::FRes {
+    if len(b) != 32u64 {
+        return secp::fres_bad();
+    }
+    let mut a: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        a[i] = b[i];
+    }
+    let v = mbg_scalar_from32(a);
+    if v >= MBG_Q {
+        return secp::fres_bad();
+    }
+    return secp::FRes { ok: true, v: v };
 }
 
 // ---- self-tests ----
@@ -132,13 +185,27 @@ test "secp256k1 wide reduction" {
 }
 
 test "secp256k1 encodings" {
-    assert(MBG_Q == N);
+    assert(MBG_Q == secp::N);
     assert(mb_item_scalar(1u256)[0u64..5u64] == b"\x01\x20\x00\x00\x00");
     assert(mb_item_scalar(1u256)[36u64] == 1u8);
-    let g = mbg_item_point(G);
+    let g = mbg_item_point(secp::G);
     assert(len(g) == 5u64 + MBG_POINT_LEN);
     assert(g[5u64] == 2u8);
     assert(!mbg_decode(b"\x00").ok);
-    assert(mbg_eq(mbg_decode(g[5u64..38u64]).p, G));
-    assert(mbg_eq(mbg_generator(0u64, b"Secp256k1", b"G"), G));
+    assert(mbg_eq(mbg_decode(g[5u64..38u64]).p, secp::G));
+    assert(mbg_eq(mbg_generator(0u64, b"Secp256k1", b"G"), secp::G));
+}
+
+test "item layout" {
+    let i = wire::mb_item_bytes(b"\xaa\xbb");
+    assert(i == b"\x03\x02\x00\x00\x00\xaa\xbb");
+    assert(len(mb_item_scalar(1u256)) == 37u64);
+    assert(wire::mb_id(b"ab") == b"\x02\x00\x00\x00ab");
+}
+
+test "scalar decode is canonical" {
+    assert(!mb_scalar_decode(b"").ok);
+    assert(!mb_scalar_decode(wire::mb_bytes32(mbg_scalar_encode(MBG_Q))).ok);
+    let m = mb_scalar_decode(wire::mb_bytes32(mbg_scalar_encode(MBG_Q - 1u256)));
+    assert(m.ok && m.v == MBG_Q - 1u256);
 }

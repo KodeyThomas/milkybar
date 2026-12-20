@@ -248,7 +248,9 @@ fn compile_lowers_for_vm_isa_2_and_records_it() {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
-    let row = format!("{{ \"name\": \"borrow_mask\", \"index\": 0, \"body_sha256\": \"{hash}\" }}");
+    let row = format!(
+        "{{ \"name\": \"std/ed25519.mb::borrow_mask\", \"index\": 0, \"body_sha256\": \"{hash}\" }}"
+    );
     assert_eq!(manifest.matches(&row).count(), 2, "{manifest}");
     let rand = format!("0x{}", "01".repeat(64));
     let exec = |extra: &[&str]| {

@@ -291,11 +291,10 @@ pub fn to_json(
             J::Obj(fields)
         });
     // Lines of the compiled program (`Generated::program`), as the lowered pc map records them.
-    let prelude = g.preamble_lines();
     let source_map = g.source_map.iter().map(|r| {
         J::Obj(vec![
-            ("first", (prelude + r.first).into()),
-            ("last", (prelude + r.last).into()),
+            ("first", g.program_line(r.first).into()),
+            ("last", g.program_line(r.last).into()),
             ("start", r.span.start.into()),
             ("end", r.span.end.into()),
             ("line", line(r.span).into()),

@@ -3,6 +3,8 @@
 
 mod common;
 
+use milkybar_lang::module;
+
 /// `(example, line, reason)`; empty while every runnable example is in the supported slice.
 const REJECTED: &[(&str, usize, &str)] = &[];
 
@@ -55,9 +57,16 @@ fn every_checked_example_generates() {
     );
     for (name, _, proto) in &examples {
         let g = milkybar_proto::generate(proto).unwrap_or_else(|d| panic!("{name}: {}", d.message));
-        if let Err(d) = milkybar_lang::compile(&g.program()) {
+        // A root that imports the `lib/lang` modules it uses, each of them used (no L0450).
+        let program = g.program();
+        let loaded = milkybar_lang::compile_root(module::SOURCE, |p| match p {
+            module::SOURCE => Some(program.clone()),
+            _ => module::std_file(p),
+        });
+        if let Err(d) = loaded.program {
             panic!("{name}: generated source does not type-check: {:?}", d[0]);
         }
+        assert!(loaded.warnings.is_empty(), "{name}: {:?}", loaded.warnings);
     }
 }
 
@@ -70,9 +79,10 @@ fn source_map_covers_every_assert() {
         for w in g.source_map.windows(2) {
             assert!(w[0].first <= w[0].last && w[0].last < w[1].first, "{name}");
         }
-        let prelude = g.program().lines().count() - g.source.lines().count();
+        let header = g.program().lines().count() - g.source.lines().count();
+        assert_eq!(header, g.imports.lines().count(), "{name}");
         for a in &g.asserts {
-            assert_eq!(g.span_at(prelude + a.line), Some(a.span), "{name}");
+            assert_eq!(g.span_at(g.program_line(a.line)), Some(a.span), "{name}");
         }
     }
 }

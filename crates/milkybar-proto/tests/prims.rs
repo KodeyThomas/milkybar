@@ -145,9 +145,10 @@ fn a_groupless_hash_uses_the_no_group_domain() {
 #[test]
 fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
     let g = generate("signed_dh.mb");
-    assert!(g.imports.is_empty());
+    assert!(!g.imports.contains("std/mbs_"));
     assert!(g.libraries.contains("// ---- lib/lang/mbs_ed25519.mb ----"));
-    assert!(!g.libraries.contains("// ---- lib/lang/ed25519.mb ----"));
+    // The group's curve library is a module, so the pasted adapter brings its own copy.
+    assert!(g.libraries.contains("// ---- lib/lang/ed25519.mb ----"));
     assert_eq!(
         g.messages.iter().find(|m| m.var == "t").unwrap().ty,
         Ty::Bytes(64)

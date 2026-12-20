@@ -2,7 +2,7 @@
 // Fallible ops return `FRes`; `ok == false` means non-canonical input or undefined op, never a wrap.
 // Points are affine; `padd`/`pneg`/`pmul` assume on-curve input (use `decode`).
 // `pmul` runs in constant time in its scalar.
-// Include `prims.mb` first: on `vm-isa-2` the field and scalar ops are its precompiles.
+// On `vm-isa-2` the field and scalar ops are the precompiles of `prims.mb`.
 
 import "prims.mb" as prims;
 

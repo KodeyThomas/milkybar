@@ -151,7 +151,7 @@ fn bundle(line: &[&str], root: &str, files: &[(&str, &str)]) -> Loaded {
 
 #[test]
 fn a_legacy_line_means_its_concatenation() {
-    // `b.mb` calls `c.mb`, after it in the line, as the protocol adapters call `mb_protocol.mb`.
+    // `b.mb` calls `c.mb`, after it in the line, as the protocol adapters called `mb_protocol.mb` until M7(d).
     let files = [
         (
             "root.mb",

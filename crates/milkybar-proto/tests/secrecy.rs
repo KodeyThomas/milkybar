@@ -122,7 +122,7 @@ fn a_new_secret_sink_is_not_a_known_gap() {
             SECRET_BRANCH,
         ),
         (
-            "    st.v_y = mulmod(st.v_x, st.v_x, MBG_Q);\n",
+            "    st.v_y = ed::mulmod(st.v_x, st.v_x, g::MBG_Q);\n",
             SECRET_IN_CALLEE,
         ),
     ] {

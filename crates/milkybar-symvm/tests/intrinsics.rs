@@ -57,7 +57,7 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
     PINS.iter()
         .filter(|p| p.group == group.pin_group())
         .filter_map(|p| {
-            let f = (set.functions.iter()).find(|f| !f.is_wrapper && f.name == p.function)?;
+            let f = (set.functions.iter()).find(|f| !f.is_wrapper && f.name == p.lowered_name())?;
             Some(Intrinsic {
                 function: f.vm_index,
                 meaning: p.meaning,

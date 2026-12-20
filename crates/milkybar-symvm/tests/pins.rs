@@ -6,7 +6,7 @@
 //! After a deliberate library change, `cargo test --release -p milkybar-symvm --test pins --
 //! --ignored --nocapture` prints the table with the new hashes.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -75,20 +75,10 @@ fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
     })
 }
 
-/// The index of `pin`'s function in `set`, if the artifact has it; checks that it is the
-/// library's function, not a generated one of the same name.
-fn find(set: &LoweredSet, source: &str, pin: &Pin, file_text: &str) -> Option<usize> {
-    let f = set
-        .functions
-        .iter()
-        .find(|f| !f.is_wrapper && f.name == pin.function)?;
-    let text = &source[f.span.start..f.span.end];
-    assert!(
-        file_text.contains(text),
-        "{} in an artifact is not the one {} defines",
-        pin.function,
-        pin.file
-    );
+/// The index of `pin`'s function in `set`, if the artifact has it. The lowered name carries the
+/// module's path, so a generated function of the same name never matches.
+fn find(set: &LoweredSet, pin: &Pin) -> Option<usize> {
+    let f = (set.functions.iter()).find(|f| !f.is_wrapper && f.name == pin.lowered_name())?;
     Some(f.vm_index)
 }
 
@@ -96,13 +86,6 @@ fn find(set: &LoweredSet, source: &str, pin: &Pin, file_text: &str) -> Option<us
 fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
     let protocols = protocols();
     assert!(protocols.len() >= 100, "only {} protocols", protocols.len());
-    let files: BTreeMap<&str, String> = PINS
-        .iter()
-        .map(|p| {
-            let text = std::fs::read_to_string(root().join("lib/lang").join(p.file)).unwrap();
-            (p.file, text)
-        })
-        .collect();
     let mut seen = vec![(BTreeSet::new(), None); PINS.len()];
     for (name, group, artifacts) in &protocols {
         for set in artifacts.all() {
@@ -110,7 +93,7 @@ fn observed() -> Vec<(BTreeSet<[u8; 32]>, Option<String>)> {
                 if pin.group != *group {
                     continue;
                 }
-                if let Some(i) = find(set, &artifacts.source, pin, &files[pin.file]) {
+                if let Some(i) = find(set, pin) {
                     let hash = set.artifact.function_hash(i);
                     hashes.insert(hash);
                     at.get_or_insert_with(|| name.clone());
@@ -198,15 +181,13 @@ fn rows_are_unique() {
 /// The first protocol artifact over `pin`'s group that has `pin`'s function,
 /// with that function's index.
 fn artifact_with(pin: &Pin) -> (LoweredSet, usize) {
-    let file = std::fs::read_to_string(root().join("lib/lang").join(pin.file)).unwrap();
     protocols()
         .into_iter()
         .filter(|(_, group, _)| *group == pin.group)
-        .find_map(|(_, _, mut a)| {
-            let source = std::mem::take(&mut a.source);
+        .find_map(|(_, _, a)| {
             let sets = a.roles.into_iter().flatten().chain(a.global_verify);
             sets.into_iter()
-                .find_map(|set| Some((find(&set, &source, pin, &file)?, set)))
+                .find_map(|set| Some((find(&set, pin)?, set)))
         })
         .map(|(i, set)| (set, i))
         .expect("some protocol calls the row's function")
@@ -236,7 +217,7 @@ fn bind_fails_closed() {
             group
         })
     );
-    // The secp256k1 row's body differs: mb_protocol.mb reads the group's constants.
+    // The secp256k1 row's body differs: its adapter reads the group's constants.
     assert_eq!(
         bind(a, i, hash, meaning, Group::Secp256k1),
         Err(BindError::PinMismatch {

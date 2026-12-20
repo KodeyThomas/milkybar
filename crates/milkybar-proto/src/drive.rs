@@ -56,7 +56,7 @@ impl Executor for Interp {
             // A `<symbol>_Out { state, outbox }` result is its fields' bytes in order (WS14 M7).
             Ok(v) => bytes(&v).ok_or_else(|| Stop::Fault(format!("unexpected result {v:?}"))),
             Err(CallFailure::Exit(Outcome::Reject { span, .. })) => {
-                Err(Stop::Reject(span.line_col(&self.source).0))
+                Err(Stop::Reject(crate::program_line(&self.source, span)))
             }
             Err(e) => Err(Stop::Fault(format!("{symbol}: {e:?}"))),
         }

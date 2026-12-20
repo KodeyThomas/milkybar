@@ -13,7 +13,7 @@ pub(crate) fn secret_lines(g: &Generated, host: &Host, verify: Option<&str>) -> 
     g.asserts
         .iter()
         .filter(|a| a.secret && verify.is_some() && host.entry_of(a) == verify)
-        .map(|a| crate::program_line(g, a.line))
+        .map(|a| g.program_line(a.line))
         .collect()
 }
 

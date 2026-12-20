@@ -194,36 +194,31 @@ fn secp256k1_profile_uses_its_backend() {
     // `X` reads the secret `x`, so the export declassifies it (WS14 M8).
     assert!(
         g.program()
-            .contains(r#"mbg_encodable(declassify(st.v_X, "knows export"))"#)
+            .contains(r#"g::mbg_encodable(declassify(st.v_X, "knows export"))"#)
     );
+    assert!(g.imports.contains("import \"std/secp256k1.mb\" as secp;"));
 }
 
-/// No library name has the shape of a role's state or entry name, so only two roles' names can
-/// collide, which the analyzer checks.
+/// The generated program is a root that imports the adapter as `g` and the curve library; it
+/// imports `mb_wire.mb` only where it frames bytes itself (a received scalar, a hashed `Bytes`).
 #[test]
-fn library_names_never_look_generated() {
-    for b in [&milkybar_proto::RISTRETTO255, &milkybar_proto::SECP256K1] {
-        for line in b.prelude().lines() {
-            let Some(rest) = ["fn ", "struct ", "const "]
-                .iter()
-                .find_map(|k| line.strip_prefix(k))
-            else {
-                continue;
-            };
-            let name: String = rest
-                .chars()
-                .take_while(|c| c.is_alphanumeric() || *c == '_')
-                .collect();
-            let numbered = |tag: &str| {
-                name.rsplit_once('_')
-                    .is_some_and(|(head, n)| n.parse::<u32>().is_ok() && head.contains(tag))
-            };
-            let generated = ["_State", "_setup", "_verify"]
-                .iter()
-                .any(|s| name.ends_with(s))
-                || numbered("_setup")
-                || numbered("_step_");
-            assert!(!generated, "library name `{name}` looks generated");
-        }
-    }
+fn generated_code_imports_the_adapter_and_its_curve() {
+    let generate = |src: &str| {
+        let proto = milkybar_core::parser::parse_str(src).expect("parses");
+        milkybar_proto::generate(&proto).expect("generates")
+    };
+    let g = generate(
+        "protocol T { group G = Ristretto255; role A { secret x = random(Scalar); let X = x * G; } role B { knows A.X; } }",
+    );
+    assert_eq!(
+        g.imports,
+        "import \"std/mb_ristretto255.mb\" as g;\nimport \"std/ed25519.mb\" as ed;\n\n"
+    );
+    assert!(g.program().contains("g::mbg_mul(st.v_x, ed::B)"));
+    let g = generate(include_str!("../../../examples/schnorr.mb"));
+    assert!(
+        g.imports
+            .ends_with("import \"std/mb_wire.mb\" as wire;\n\n")
+    );
+    assert!(g.source.contains("g::mb_scalar_decode(wire::mb_bytes32("));
 }
