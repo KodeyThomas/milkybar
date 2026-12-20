@@ -113,6 +113,37 @@ slice checks `lo <= hi <= len(b)` and otherwise executes
 lengths, then bytes one at a time; nothing reads past a value's length, so the
 bytes of a slot beyond it are never observable.
 
+### `bytes` at `vm-isa-2`: a heap, no `K`
+
+At `vm-isa-2` (`milkybar-vm` README, rework R5) no body depends on `K`, so a
+library function compiles to the same bytes in every artifact, and
+`Lowered::bytes_capacity` is 0. A `bytes` value is still a length word
+followed by its data, and an expression of type `bytes` still leaves that
+block's address, so `len`, indexing, slices and equality read it as above.
+The blocks live in a per-frame **heap**:
+
+- A function that uses `bytes` reserves static slot 0 for the heap top and
+  starts the heap at its static layout's end `32 * S`, a function constant.
+- A `bytes` local is a two-word descriptor `(ptr, cap)` in the static layout;
+  the length stays in the block's first word. A parameter whose block is the
+  first in the argument buffer and that is never reassigned has no descriptor:
+  its block sits at the heap base.
+- `let` and assignment copy the value into the local's block when it fits
+  (`len <= cap`), else into a new block of capacity `len + cap`, more than
+  double the old. `x = x + e` appends in place when it fits and `e` makes no
+  temporaries. A value grown in a loop therefore uses linear memory; a block
+  left behind is never reused.
+- A concatenation, a slice, a `bytes` call result and a packed argument
+  buffer are heap temporaries. The heap top is saved before a statement that
+  makes any and restored after it, so they never outlive the statement.
+- There is no capacity check: a value grows until the profile's
+  `MemoryLimit`. `TRAP_ENTRY_BYTES_OVERFLOW` (reason `3`) is left only for an
+  entry `bytes` result longer than its declared shape.
+
+Heap addresses depend only on lengths, which are public throughout
+`lib/lang`; `lower ct` compares memory-access sequences, so a length that
+depended on a secret would show up as a leak.
+
 ## Aggregates
 
 Arrays and structs built from scalars, arrays and structs have a flat layout:
@@ -150,7 +181,22 @@ boundary, so the copy rules give value semantics.
   packs the value into `K` words plus a length word; the caller copies that
   into its frame before using it.
 
-A program-wide `K` keeps one static signature for every internal function
+At `vm-isa-2` a `bytes` argument or result goes through the call buffers
+instead (`FuncMeta::MARGS`, `FuncMeta::MRETS`), and takes no stack words:
+
+- the caller passes one `bytes` argument as its block, `(ptr, 32 + len)` on
+  top of the other arguments' words; several are packed, in parameter order,
+  into one heap temporary of such blocks;
+- the callee's prologue copies the buffer to its heap base with one
+  `ARGDATACOPY` and points each parameter at its block;
+- a callee returns `bytes` as `(ptr, 32 + len)` under `RET`, and the caller
+  copies the return data to its heap top with `RETURNDATACOPY`.
+
+Entries keep the stack-word ABI below (decision 9 of the rework), because the
+VM refuses an entry with buffer flags; an entry's `bytes` parameter is a
+static block with a descriptor pointing at it.
+
+At `vm-isa-1`, a program-wide `K` keeps one static signature for every internal function
 regardless of which entry capacity is selected, at the cost of passing zero
 padding words for shorter values. A function signature that would exceed
 `u16::MAX` stack words is rejected with `FunctionWordsTooLarge`.

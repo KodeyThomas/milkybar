@@ -266,7 +266,8 @@ pub struct LoweredSet {
     /// wrapper's function index and carries the shared artifact hash.
     pub entries: Vec<Manifest>,
     /// The program-wide `bytes` capacity `K` in words (`emit.rs`,
-    /// `internal_bytes_capacity`), reported for measurement only.
+    /// `internal_bytes_capacity`), reported for measurement only; 0 at
+    /// `vm-isa-2`, which has no `K`.
     pub bytes_capacity: u64,
 }
 

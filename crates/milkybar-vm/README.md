@@ -227,9 +227,10 @@ copy costs `3 * words(len)` plus the copying frame's memory expansion, one
 `DynamicGas` charge at the `CALL` or `RET`, after every limit check and
 followed by a `MemRead` of the source range in the copying frame. `CSELECT`
 runs `U256::cselect`, a masked select with no branch on any operand
-(section 5), so its gas and events never depend on its operands. The
-lowering emits none of these yet (rework M4b); version 1 has none of them,
-and every other price is unchanged.
+(section 5), so its gas and events never depend on its operands. Since
+rework M4b the lowering passes every internal `bytes` argument and result
+through these buffers (`milkybar-lower` README); it emits no `CSELECT` yet.
+Version 1 has none of them, and every other price is unchanged.
 
 ### 3. Operand model
 
