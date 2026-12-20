@@ -14,6 +14,9 @@ use k256::{AffinePoint, EncodedPoint, ProjectivePoint};
 use milkybar_vm::U256;
 use milkybar_vm::precompile::{SW_256, TE_256};
 
+use crate::pin;
+use crate::term::Endian;
+
 fn hex(s: &str) -> U256 {
     let b: Vec<u8> = (0..64)
         .step_by(2)
@@ -237,6 +240,78 @@ impl Group {
 
     pub(crate) fn mul(&self, a: U256, b: U256) -> U256 {
         a.mulmod(b, self.order)
+    }
+
+    /// The pin table's name for this group.
+    pub fn pin_group(&self) -> pin::Group {
+        match self.curve {
+            Curve::Edwards25519 => pin::Group::Ristretto255,
+            Curve::Secp256k1 => pin::Group::Secp256k1,
+        }
+    }
+
+    /// The byte order of the scalar encoding.
+    pub(crate) fn endian(&self) -> Endian {
+        match self.curve {
+            Curve::Edwards25519 => Endian::Le,
+            Curve::Secp256k1 => Endian::Be,
+        }
+    }
+
+    /// The domain that prefixes every hash input (`mbg_domain`).
+    pub(crate) fn domain(&self) -> Vec<u8> {
+        match self.curve {
+            Curve::Edwards25519 => b"milkybar-v1".to_vec(),
+            Curve::Secp256k1 => {
+                let id = |s: &[u8]| [&(s.len() as u32).to_le_bytes()[..], s].concat();
+                [
+                    &b"milkybar-v2"[..],
+                    &id(b"Secp256k1"),
+                    &id(b"sec1_compressed"),
+                    &id(b"sha256"),
+                ]
+                .concat()
+            }
+        }
+    }
+
+    /// The wide reduction of 64 bytes to a scalar (`mbg_scalar_from_wide`): on Ristretto255
+    /// all 64 little-endian, on secp256k1 the first 48 big-endian.
+    pub(crate) fn wide(&self, b: &[u8; 64]) -> U256 {
+        let q = self.order;
+        let r256 = U256::MAX.div_rem(q).1.addmod(U256::ONE, q);
+        let (lo, hi) = match self.curve {
+            Curve::Edwards25519 => {
+                let le =
+                    |s: &[u8]| U256::from_be_slice(&s.iter().rev().copied().collect::<Vec<_>>());
+                (le(&b[..32]), le(&b[32..]))
+            }
+            Curve::Secp256k1 => (
+                U256::from_be_slice(&b[16..48]),
+                U256::from_be_slice(&b[..16]),
+            ),
+        };
+        lo.div_rem(q).1.addmod(hi.div_rem(q).1.mulmod(r256, q), q)
+    }
+
+    /// The wire encoding of a point, where this crate has a reference for it: Ristretto255's.
+    pub(crate) fn encode(&self, p: Point) -> Option<[u8; 32]> {
+        match p {
+            Point::Ed(p) => Some(crate::meaning::ristretto_encode(&p)),
+            Point::Secp(_) => None,
+        }
+    }
+
+    /// Whether `b` is a canonical wire encoding: on Ristretto255, `curve25519-dalek` decodes it.
+    pub(crate) fn decodes(&self, b: &[u8]) -> Option<bool> {
+        match self.curve {
+            Curve::Edwards25519 => Some(<[u8; 32]>::try_from(b).is_ok_and(|b| {
+                curve25519_dalek::ristretto::CompressedRistretto(b)
+                    .decompress()
+                    .is_some()
+            })),
+            Curve::Secp256k1 => None,
+        }
     }
 
     /// `a^e`; `a^(q-2)` is the inverse, and 0 for 0 as the precompile gives.

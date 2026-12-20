@@ -61,9 +61,9 @@ impl<'a> Cfg<'a> {
 
     /// The global function the `CALL` at `pc` of function `func` names, through its import
     /// list ([`Isa::call_target`]).
-    pub(crate) fn callee(&self, func: usize, pc: u32) -> Option<&'a FuncMeta> {
-        let g = self.isa.call_target(self.imports[func], self.imm(pc))?;
-        self.funcs.get(g as usize)
+    pub(crate) fn callee(&self, func: usize, pc: u32) -> Option<usize> {
+        let g = self.isa.call_target(self.imports[func], self.imm(pc))? as usize;
+        (g < self.funcs.len()).then_some(g)
     }
 
     fn within(&self, func: usize, pc: u32) -> bool {

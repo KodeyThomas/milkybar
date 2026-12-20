@@ -69,14 +69,16 @@ fn qualifiers_are_the_manifest_labels() {
 }
 
 /// Every runnable protocol's program checks clean but for the known gaps of
-/// [`milkybar_proto::gaps`]. In particular no secret reaches an outbox (L0409), a protocol check
-/// (L0408), a needless `declassify` (L0412) or a library sink (L0402).
+/// [`milkybar_proto::gaps`], of which there are none left. In particular no secret reaches an
+/// outbox (L0409), a protocol check (L0408), a needless `declassify` (L0412), a library sink
+/// (L0402) or a branch (L0401).
 #[test]
 fn generated_programs_check_up_to_library_gaps() {
-    let (mut clean, mut gaps) = (0, 0);
+    let (mut clean, mut gaps, mut bool_stores) = (0, 0, 0);
     for (name, _, proto) in common::runnable().into_iter().chain(common::secp256k1()) {
         let g = milkybar_proto::generate(&proto).unwrap();
         let source = g.program();
+        bool_stores += g.source.matches(" as u8;").count();
         let diags = milkybar_lang::secrecy::check(&compile(&name, &g));
         clean += usize::from(diags.is_empty());
         for d in &diags {
@@ -86,7 +88,10 @@ fn generated_programs_check_up_to_library_gaps() {
             gaps += 1;
         }
     }
-    assert!(clean >= 200 && gaps > 0, "{clean} clean, {gaps} gaps");
+    assert!(
+        clean >= 200 && gaps == 0 && bool_stores > 0,
+        "{clean} clean, {gaps} gaps, {bool_stores} Bool stores"
+    );
 }
 
 /// A secret sink the gap list does not name is not a known gap, so `milkybar compile` refuses

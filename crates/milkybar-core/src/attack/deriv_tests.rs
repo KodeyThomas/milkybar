@@ -580,6 +580,29 @@ fn a_step_level_assert_is_out_of_fragment() {
     assert_unknown_out_of_fragment(only(&r));
 }
 
+/// With no message there is no delivery to choose, so the menu's single
+/// configuration is the whole attacker, as on a passive network, whatever the
+/// fragment says (close-out §1.7, the `!=` assert). One message brings the
+/// out-of-fragment rule back.
+#[test]
+fn a_protocol_without_messages_needs_no_derivation_search() {
+    let src = include_str!("../../../../examples/corpus/multiple_generators_distinct.mb");
+    let r = attack_report(src);
+    assert!(
+        matches!(only(&r), Verdict::Holds(m) if m.contains("no step sends a message")),
+        "{:?}",
+        only(&r)
+    );
+    let sent = src.replace(
+        "Bob {\n            assert G != H;\n        }",
+        "Bob {\n            assert G != H;\n            let n = random(Scalar);\n        }\n        Bob -> Alice: n;",
+    );
+    assert_ne!(sent, src, "the step block was not rewritten");
+    let r = attack_report(&sent);
+    assert_out_of_fragment(&r, &["not an equality"]);
+    assert_unknown_out_of_fragment(only(&r));
+}
+
 /// B13: `inv()` with no argument must not panic.
 #[test]
 fn b13_inv_with_no_argument_does_not_panic() {
@@ -2260,10 +2283,12 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
 #[test]
 fn r5_b2_product_cut_is_tracked_per_goal() {
     let mut src = String::from(
-        "protocol TwoGoalsProductCutDowngradesAgreement { group G = Ristretto255; role Params {",
+        "protocol TwoGoalsProductCutDowngradesAgreement { group G = Ristretto255; role Params { nonce k = random(Scalar);",
     );
+    // One shared draw under every row, so the masking proof does not apply
+    // and the cut decides the secrecy goal.
     for i in 0..100 {
-        src.push_str(&format!(" public p{i} = random(Scalar);"));
+        src.push_str(&format!(" public p{i} = k + {};", i + 1));
     }
     src.push_str(
         " } role Prover { secret x = random(Scalar); public X = x * G; } \
@@ -2709,9 +2734,12 @@ fn r8_b1_active_disjoint_point_wires_are_bounded() {
     );
     let proto = crate::parser::parse_str(&src).expect("parse");
     let r = attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack");
+    // Every row carries draws of its own, so past the cut only the masking
+    // proof, which needs no closure, may settle the goal.
     assert!(
-        matches!(only(&r), Verdict::Unknown(_)),
-        "active disjoint point closure must degrade to UNKNOWN: {:?}",
+        matches!(only(&r), Verdict::Unknown(_))
+            || matches!(only(&r), Verdict::Holds(m) if m.contains("fresh draw of its own")),
+        "active disjoint point closure must degrade to UNKNOWN or the masking proof: {:?}",
         only(&r)
     );
     assert!(
@@ -3089,12 +3117,16 @@ fn kod36_distinct_generators_are_not_aliased() {
         "assert G != H must pass once generators are distinct: {:?}",
         run.checks
     );
-    // Both roles hold the same public `X`, so the goal really holds; with two
-    // generators the derivation search is declined and the goal is UNKNOWN, but
-    // an honest `G != H` must never turn it into an ATTACK.
+    // Both roles hold the same public `X`, so the goal really holds. With two
+    // generators the derivation search is declined, but no step sends a
+    // message, so the menu's one configuration settles it; an honest `G != H`
+    // must never turn it into an ATTACK.
     let r = attack_report(src);
-    assert!(!is_attack(only(&r)), "{:?}", only(&r));
-    assert_unknown_out_of_fragment(only(&r));
+    assert!(
+        matches!(only(&r), Verdict::Holds(m) if m.contains("no step sends a message")),
+        "{:?}",
+        only(&r)
+    );
 }
 
 /// A two-generator mask `x + Hscalar(x*(G-H))` keeps `x`: with `G == H` the mask
@@ -3242,6 +3274,7 @@ fn supported_agreement_holds_are_unchanged() {
         assert!(!agreements.is_empty());
         for x in &agreements {
             match &x.verdict {
+                Verdict::Holds(why) if why.contains("no step sends a message") => {}
                 Verdict::Holds(why) if !why.contains("hash that only") => {
                     assert_free_hash_holds(&r, x)
                 }

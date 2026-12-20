@@ -1,9 +1,11 @@
-//! WS18 M8a on the corpus: every entry call of an honest session of each protocol under
+//! WS18 M8 on the corpus: every entry call of an honest session of each protocol under
 //! `examples/` (outside `examples/lang`) that generates, at `vm-isa-2`, lifts with its state,
-//! message and draw arguments as byte inputs. No lift may mismatch its concrete check, lose its
-//! shadow state or drift from `VerifiedArtifact::execute`. Without the intrinsic binding (M8b)
-//! most entries stop at a codec body's byte arithmetic; the test prints the reasons and the
-//! lift's cost against plain runs (README, section 8, M8).
+//! message and draw arguments as byte inputs and the pinned rows of `PINS` as its intrinsics.
+//! No lift may mismatch its concrete check, lose its shadow state, drift from
+//! `VerifiedArtifact::execute` or meet a body that is not the pinned one (re-pin after a
+//! library change; `src/pin.rs`), and at least 85% lift whole. The test prints the `UNKNOWN`
+//! reasons, by the function they stop in, and the lift's cost against plain runs (README,
+//! section 8, M8).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,7 +15,8 @@ use std::time::{Duration, Instant};
 use milkybar_lang::value::Value;
 use milkybar_lower::{ArgLayout, LoweredSet, Manifest};
 use milkybar_proto::drive::{self, Executor, Stop};
-use milkybar_symvm::{Group, Input, Reason, lift};
+use milkybar_symvm::pin::PINS;
+use milkybar_symvm::{Group, Input, Intrinsic, Reason, lift};
 use milkybar_vm::{Outcome, Profile, U256};
 
 fn root() -> &'static Path {
@@ -85,7 +88,8 @@ impl Executor for Lifts<'_> {
         self.tally.calls += 1;
         if let Some(g) = &self.group {
             let start = Instant::now();
-            let lifted = lift(&set.artifact, entry, &inputs, g, &p).expect("runs");
+            let lifted =
+                lift(&set.artifact, entry, &inputs, g, &intrinsics(set, g), &p).expect("runs");
             let took = start.elapsed();
             self.tally.lift += took;
             match lifted {
@@ -97,13 +101,21 @@ impl Executor for Lifts<'_> {
                 }
                 Err(u) => {
                     assert!(
-                        !matches!(u.reason, Reason::Mismatch | Reason::Shadow | Reason::Drift),
+                        !matches!(
+                            u.reason,
+                            Reason::Mismatch | Reason::Shadow | Reason::Drift | Reason::Unbound
+                        ),
                         "{symbol}: {u:?}"
                     );
+                    let a = &set.artifact;
+                    let at = (0..a.funcs().len())
+                        .find(|&i| (a.funcs()[i].entry_pc..a.region_end(i)).contains(&u.pc))
+                        .and_then(|i| set.functions.iter().find(|f| f.vm_index == i))
+                        .map_or("?", |f| f.name.as_str());
                     *self
                         .tally
                         .reasons
-                        .entry(format!("{:?}", u.reason))
+                        .entry(format!("{:?} in {at}", u.reason))
                         .or_default() += 1;
                 }
             }
@@ -119,6 +131,24 @@ impl Executor for Lifts<'_> {
             other => Err(Stop::Fault(other.to_string())),
         }
     }
+}
+
+/// The manifest's intrinsics: each pinned row's function, by name, with its `body_sha256`.
+fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
+    PINS.iter()
+        .filter(|p| p.group == group.pin_group())
+        .filter_map(|p| {
+            let f = set
+                .functions
+                .iter()
+                .find(|f| !f.is_wrapper && f.name == p.function)?;
+            Some(Intrinsic {
+                function: f.vm_index,
+                meaning: p.meaning,
+                body_sha256: set.artifact.function_hash(f.vm_index),
+            })
+        })
+        .collect()
 }
 
 /// Lifts every call of an honest session of `name`; `None` when it does not generate.
@@ -199,4 +229,10 @@ fn corpus_entries_lift_or_fail_closed() {
         wall.elapsed().as_secs_f64(),
     );
     assert!(all.calls > 0);
+    assert!(
+        100 * all.lifted >= 85 * all.calls,
+        "only {} of {} entry calls lift whole",
+        all.lifted,
+        all.calls
+    );
 }
