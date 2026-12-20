@@ -1072,7 +1072,6 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         }
         let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
         let oracle = Oracle {
-            proto,
             src,
             sessions: settings.sessions,
             spec: &spec,

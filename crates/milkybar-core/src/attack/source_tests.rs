@@ -82,6 +82,10 @@ impl RunSource<Scalar> for Probe<'_> {
     fn secrecy_coverage_gap(&self) -> Option<String> {
         RunSource::<Scalar>::secrecy_coverage_gap(&self.ast)
     }
+
+    fn oracle_slots(&self, verifier: &str) -> Vec<crate::attack::oracle::Slot<'_>> {
+        RunSource::<Scalar>::oracle_slots(&self.ast, verifier)
+    }
 }
 
 fn schnorr() -> Protocol {
