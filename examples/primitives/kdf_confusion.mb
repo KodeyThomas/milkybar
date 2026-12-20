@@ -8,9 +8,10 @@
 //   secrecy Client.mk: ATTACK, Server's copy leaks.
 //   agreement Server accepts with Client on {c}: ATTACK. With ek and mk the
 //     attacker builds and tags its own ciphertext, which Server accepts.
-// Each ATTACK holds in the ideal model only: the VM has no implementation
-// of these schemes yet, so it cannot replay, and milkybar reports UNKNOWN.
-// Expected milkybar: UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN.
+// The secrecy attacks replay on the VM (lib/lang's HKDF and ChaCha20-
+// Poly1305). Agreement is not decided for symmetric primitives yet: the
+// per-slot menu never builds a ciphertext, so milkybar reports UNKNOWN.
+// Expected milkybar: ATTACK, ATTACK, ATTACK, UNKNOWN.
 protocol KdfConfusion {
     group G = Ristretto255;
     mac M = hmac_sha256;

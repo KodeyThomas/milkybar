@@ -1,12 +1,12 @@
 examples/primitives/kdf_confusion.mb
-secrecy Client.m  UNKNOWN
-secrecy Client.ek  UNKNOWN
-secrecy Client.mk  UNKNOWN
+secrecy Client.m  ATTACK
+secrecy Client.ek  ATTACK
+secrecy Client.mk  ATTACK
 agreement Server accepts with Client on {c}  UNKNOWN
 examples/primitives/kdf_labels.mb
 secrecy Client.m  HOLDS
 secrecy Client.ek  HOLDS
-secrecy Client.mk  UNKNOWN
+secrecy Client.mk  ATTACK
 agreement Server accepts with Client on {c}  UNKNOWN
 examples/primitives/kem_static.mb
 secrecy Client.k  HOLDS
@@ -27,8 +27,8 @@ secrecy Client.m  HOLDS
 secrecy Client.k  HOLDS
 secrecy Server.m  HOLDS
 examples/primitives/psk_corrupt.mb
-secrecy Client.m  UNKNOWN
-secrecy Client.k  UNKNOWN
+secrecy Client.m  ATTACK
+secrecy Client.k  ATTACK
 examples/primitives/signed_kem.mb
 secrecy Client.k  HOLDS
 secrecy Server.ssk  HOLDS

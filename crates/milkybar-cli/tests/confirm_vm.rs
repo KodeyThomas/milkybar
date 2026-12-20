@@ -236,3 +236,64 @@ fn a_replay_mismatch_is_never_silent() {
     // Off, nothing is replayed, so the hook has nothing to disagree with.
     assert_eq!(attack_env(&path, &["--no-confirm-vm"], true).2, Some(2));
 }
+
+/// An attack through a WS20 primitive stands only with a confirming replay (part a decision 6):
+/// confirmed it is ATTACK (exit 2); with the replay off it is UNKNOWN (exit 3); a replay that
+/// disagrees makes it UNKNOWN and exits 4. `psk_corrupt.mb` has two such attacks.
+#[test]
+fn a_primitive_attack_needs_its_vm_replay() {
+    let path = example("primitives/psk_corrupt.mb");
+    let verdicts = |out: &str| {
+        out.lines()
+            .filter(|l| l.trim_start().starts_with("line "))
+            .map(|l| l.rsplit("  ").next().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    for isa in ["1", "2"] {
+        let (out, code) = attack(&path, &["--isa", isa]);
+        assert_eq!(code, Some(2), "{out}");
+        assert_eq!(verdicts(&out), ["ATTACK", "ATTACK"], "{out}");
+        assert_eq!(out.matches("vm: confirmed on vm-isa-").count(), 2, "{out}");
+    }
+    let (out, code) = attack(&path, &["--no-confirm-vm"]);
+    assert_eq!(code, Some(3), "{out}");
+    assert_eq!(verdicts(&out), ["UNKNOWN", "UNKNOWN"], "{out}");
+    assert!(out.contains("the VM replay is off"), "{out}");
+    let (out, err, code) = attack_env(&path, &[], true);
+    assert_eq!(code, Some(4), "{out}{err}");
+    assert_eq!(verdicts(&out), ["UNKNOWN", "UNKNOWN"], "{out}");
+    assert!(out.contains("NOT reproduced"), "{out}");
+}
+
+/// Every attack of `examples/primitives` is confirmed on the VM, at both ISAs.
+#[test]
+fn every_primitive_example_attack_is_confirmed() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/primitives");
+    let files: Vec<PathBuf> = std::fs::read_dir(root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|e| e == "mb"))
+        .collect();
+    let confirmed: usize = std::thread::scope(|scope| {
+        let handles: Vec<_> = files
+            .iter()
+            .flat_map(|path| ["1", "2"].map(|isa| (path, isa)))
+            .map(|(path, isa)| {
+                scope.spawn(move || {
+                    let (out, _) = attack(path, &["--isa", isa]);
+                    let attacks = out
+                        .lines()
+                        .filter(|l| l.starts_with("  line ") && l.ends_with("  ATTACK"))
+                        .count();
+                    let ok = out
+                        .matches(&format!("vm: confirmed on vm-isa-{isa}"))
+                        .count();
+                    assert_eq!(attacks, ok, "{} --isa {isa}:\n{out}", path.display());
+                    ok
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).sum()
+    });
+    assert_eq!(confirmed, 2 * 6);
+}

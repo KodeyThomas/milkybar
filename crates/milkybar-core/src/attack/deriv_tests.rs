@@ -2476,7 +2476,15 @@ fn r7_b1_secrecy_extra_respects_budget() {
         "; } threat { sessions Alice = 8, Bob = 8; network active; } goal secrecy Alice.x; }",
     );
     let proto = crate::parser::parse_str(&src).expect("parse");
-    let r = attack(&proto, &AttackOptions { budget: 1 }, &mut OsRng).expect("attack");
+    let r = attack(
+        &proto,
+        &AttackOptions {
+            budget: 1,
+            ..AttackOptions::default()
+        },
+        &mut OsRng,
+    )
+    .expect("attack");
     assert!(
         matches!(only(&r), Verdict::Unknown(_)),
         "a capped secrecy constant-delivery search must be UNKNOWN, never HOLDS: {:?}",
@@ -2514,7 +2522,15 @@ fn r7_b1_secrecy_extra_stops_when_resolved() {
          threat { sessions Alice = 4, Bob = 4; network active; } goal secrecy Alice.key; }",
     );
     let proto = crate::parser::parse_str(&src).expect("parse");
-    let r = attack(&proto, &AttackOptions { budget: 5 }, &mut OsRng).expect("attack");
+    let r = attack(
+        &proto,
+        &AttackOptions {
+            budget: 5,
+            ..AttackOptions::default()
+        },
+        &mut OsRng,
+    )
+    .expect("attack");
     let Verdict::Attack { derivation, .. } = only(&r) else {
         panic!("expected c' = 2 to resolve secrecy: {:?}", only(&r));
     };

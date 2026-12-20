@@ -460,9 +460,11 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
         }
     }
 
-    // A `psk` is one long-term secret every sharing role holds.
+    // A `psk` is one long-term secret every sharing role holds, labelled as a role-level draw
+    // of its first role: the generated code draws it there (milkybar-proto, `prims.rs`).
     for p in &proto.psks {
-        ctx.label = format!("psk {}", p.name.name);
+        let holder = p.roles.first().map_or("", |r| r.name.as_str());
+        ctx.label = format!("{holder}.{}", p.name.name);
         let d = ctx.draw_declared(&p.ty.name);
         for r in &p.roles {
             if let Some(env) = longterm.get_mut(&r.name) {
