@@ -15,7 +15,7 @@ field ops `F_ADD` to `F_SQRT` (`src/precompile/`),
 and any other `(op, mode)` is `InvalidPrecompile`. `mb-vm-gas-v2` equals
 `mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8) and adds the precompile
 prices of section 6. `crates/milkybar-precompile-oracle` checks the ops
-against `crypto-bigint`. `lib/lang/prims.mb` and `milkybar lower --isa 2`
+against `crypto-bigint`. `lib/lang/prims.mb` and `milkybar lower`
 (`crates/milkybar-lower/README.md`, "Target ISA") make them callable from the
 language.
 `crates/milkybar-proto/tests/isa_stability.rs` runs every library test block
@@ -889,16 +889,15 @@ Language and lowering, which own the selection by target ISA:
   body is the pure-bytecode reference with exactly the precompile's
   semantics, including the status and normalisation rules. The interpreter
   runs the bodies, so it remains the semantic oracle.
-- `milkybar lower --isa 1|2` (default 2 since M8; `--isa 1` still selects
-  `vm-isa-1`, with the same bytes and gas). At
-  `--isa 2` a call to a `prim_*` function lowers to the operand stores plus
-  `XOP`; at `--isa 1` it lowers the body. A front-end constant
-  `target_isa()`, folded by the lowering and settable in the interpreter's
-  options, lets `ed25519.mb` and `secp256k1.mb` keep today's specialised
-  bytecode on `vm-isa-1` and call the primitives on `vm-isa-2`.
-  `milkybar compile` takes the same flag, and the manifest records the ISA.
-- WS3 and WS7 keep running code under test as pure bytecode by compiling at
-  `--isa 1`, as D6 requires; the observer events above cover `--isa 2` runs.
+- `milkybar lower` and `milkybar compile` lower for `vm-isa-2`, where a call
+  to a `prim_*` function lowers to the operand stores plus `XOP`; the
+  manifest records the ISA. (Until the vm-isa-2 rework's M6 an `--isa 1|2`
+  flag also selected `vm-isa-1`, which lowered the body; it is gone, so the
+  later milestones and decisions below that mention it are history.) A
+  front-end constant `target_isa()`, folded by the lowering and settable in
+  the interpreter's options, still guards the `vm-isa-1` fallbacks in
+  `ed25519.mb` and `secp256k1.mb`, pending owner decision M6c.
+- The observer events above cover `vm-isa-2` runs.
 
 ### 9. Expected gains
 
