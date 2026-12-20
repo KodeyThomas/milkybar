@@ -35,6 +35,12 @@ secrecy Server.m  HOLDS
 examples/primitives/psk_corrupt.mb
 secrecy Client.m  ATTACK
 secrecy Client.k  ATTACK
+examples/primitives/signed_dh.mb
+secrecy Client.k  UNKNOWN
+secrecy Server.ssk  UNKNOWN
+examples/primitives/signed_dh_bip340.mb
+secrecy Client.k  UNKNOWN
+secrecy Server.ssk  UNKNOWN
 examples/primitives/signed_kem.mb
 secrecy Client.k  HOLDS
 secrecy Server.ssk  HOLDS
@@ -43,3 +49,9 @@ examples/primitives/signed_kem_ecdsa.mb
 secrecy Client.k  UNKNOWN
 secrecy Server.ssk  UNKNOWN
 secrecy Server.k  UNKNOWN
+examples/primitives/unbound_dh.mb
+secrecy Client.k  ATTACK
+secrecy Server.ssk  UNKNOWN
+examples/primitives/unbound_dh_bip340.mb
+secrecy Client.k  ATTACK
+secrecy Server.ssk  UNKNOWN

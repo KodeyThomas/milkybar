@@ -110,6 +110,19 @@ list both; the manifest has them as `primitives` and `psks` only when there are 
 `schemes::LangSchemes` runs the same modules on the reference interpreter for the attack
 engine, so its concrete values are the bytes the VM computes (attack README §2.6).
 
+A `sig S = ed25519;` or `sig S = bip340;` (WS20 part a, M5a) calls the adapter
+`lib/lang/mbs_<scheme>.mb`: `S.pk(sk)` is a 32-byte key from a 32-byte `S.Sk` draw,
+`S.sign(sk, x..)` the 64-byte signature (`Bytes<64>`) over the framed items (BIP-340 with
+the all-zero aux, so deterministic), and `S.verify(pk, x.., t)` a `bool`. The signature and
+curve libraries are not importable modules yet (WS17 M7(b)/(c)), so the generator carries
+the files of the scheme's `Sig-<scheme>` bundle line that the backend's bundle lacks,
+tests stripped, after the prelude (`Generated::libraries`). Each brings its curve's
+`field Scalar`, so Ed25519 runs with Ristretto255 or no group and BIP-340 with
+Secp256k1; any other pairing, two `sig` schemes on different curves, and ECDSA (whose DER
+signature has no fixed length) are refused, and `kem` waits for M5b. `LangSchemes` computes
+signatures on the VM, from the same adapters lowered on `vm-isa-2`: the interpreter
+takes about a second for each.
+
 ## Entries
 
 Each role has a struct `<Role>_State` with one field per variable it ever
