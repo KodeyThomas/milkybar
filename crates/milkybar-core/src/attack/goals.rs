@@ -320,6 +320,7 @@ fn inputs<F: Field>(know: &Know<F>, target: &Sym<F>) -> Vec<Sym<F>> {
                     .collect()
             }
             Sym::Bytes(a) => vec![*a],
+            Sym::Cat(p) => super::bytes::atoms_of(p).collect(),
             Sym::Bool | Sym::Str(_) => Vec::new(),
         };
         for a in atoms {

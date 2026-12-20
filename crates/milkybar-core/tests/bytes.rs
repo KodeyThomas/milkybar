@@ -1,12 +1,13 @@
-//! `Bytes<N>` (WS20 part b, M1): literals, `++`, constant slices and widths in the lexer,
-//! parser, analyzer and runtime, and the attack engine's refusal (UNKNOWN) until `bytes/1`.
+//! `Bytes<N>` (WS20 part b, M1 and M2): literals, `++`, constant slices and widths in the
+//! lexer, parser, analyzer and runtime; slot widths on delivery; and the attack engine's
+//! `bytes/1` theory, with the cases it leaves UNKNOWN.
 
-use milkybar_core::analyzer::analyze;
+use milkybar_core::analyzer::{Ty, analyze, wire_types};
 use milkybar_core::ast::{BinaryOp, ExprKind, LocalStmt, StepItem};
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
 use milkybar_core::lexer::lex;
 use milkybar_core::parser::parse_str;
-use milkybar_core::runtime::{OsRng, RunOptions, run};
+use milkybar_core::runtime::{OsRng, Replay, RunOptions, replay, run};
 use milkybar_core::span::{Diagnostic, Severity};
 use milkybar_core::term::Value;
 use milkybar_core::token::TokenKind;
@@ -174,16 +175,97 @@ fn runtime_concatenates_and_slices() {
     assert_eq!(a["y"].ty(), "Bytes<7>");
 }
 
-#[test]
-fn attack_is_unknown_until_the_bytes_theory() {
-    let src = "protocol P { group G = Ristretto255; role A { secret s = random(Bytes<16>); } \
-               role B {} step go { A { let h = hash(\"h\", s); } A -> B: h; } goal secrecy A.s; }";
+fn verdicts(src: &str) -> Vec<Verdict> {
     let report = attack(
         &parse_str(src).unwrap(),
         &AttackOptions::default(),
         &mut OsRng,
     )
     .unwrap();
-    assert!(matches!(&report.results[0].verdict,
-        Verdict::Unknown(why) if why.contains("bytes/1")));
+    report.results.into_iter().map(|r| r.verdict).collect()
+}
+
+#[test]
+fn attack_decides_secrecy_over_byte_ranges() {
+    // Half of a 16-byte secret is revealed: the other half and the whole stay
+    // secret, the revealed half does not.
+    let src = "protocol P { role A { secret s = random(Bytes<16>); } role B {} \
+               step go { A { secret lo = s[0..8]; secret hi = s[8..16]; let h = hash(\"h\", s); } \
+               reveal A -> B: lo, h; } goal secrecy A.s; goal secrecy A.hi; goal secrecy A.lo; }";
+    let v = verdicts(src);
+    assert!(matches!(&v[0], Verdict::Holds(_)), "{:?}", v[0]);
+    assert!(matches!(&v[1], Verdict::Holds(_)), "{:?}", v[1]);
+    assert!(matches!(&v[2], Verdict::Attack { .. }), "{:?}", v[2]);
+}
+
+#[test]
+fn byte_strings_and_primitives_are_not_analysed_together() {
+    let src = "protocol P { mac M = hmac_sha256; role A { secret k = random(Bytes); } role B {} \
+               step go { A { let t = M.mac(k, b\"x\" ++ 0x01); } A -> B: t; } goal secrecy A.k; }";
+    assert!(matches!(&verdicts(src)[0],
+        Verdict::Unknown(why) if why.starts_with("not analysed") && why.contains("primitive")));
+}
+
+#[test]
+fn a_receiver_that_builds_byte_strings_keeps_secrecy_unknown() {
+    // B slices what it receives; a delivery built from known parts could
+    // line bytes up differently, and the menu does not build one.
+    let sliced = "protocol P { role A { secret s = random(Bytes); } role B {} \
+                  step go { A { let n = random(Bytes<16>); let m = n ++ n; } A -> B: m; \
+                  B { let k = hash(\"k\", m[0..16]); } } goal secrecy A.s; }";
+    // B reveals its secret on a literal command the honest A never sends:
+    // the menu never delivers the literal, so a miss is no evidence.
+    let literal = "protocol P { role A {} role B { secret s = random(Bytes); } \
+                   step go { A { let cmd = b\"keep\"; } A -> B: cmd; \
+                   B { assert cmd == b\"leak\"; } reveal B -> A: s; } goal secrecy B.s; }";
+    for src in [sliced, literal] {
+        assert!(
+            matches!(&verdicts(src)[0],
+            Verdict::Unknown(why) if why.contains("receives a byte string and builds")),
+            "{:?}",
+            verdicts(src)
+        );
+    }
+}
+
+#[test]
+fn wire_types_follow_the_send_order() {
+    let src = "protocol P { group G = Ristretto255; role A { secret a = random(Scalar); } role B {} \
+               step go { A { let n = random(Bytes<16>); let p = a * G; } A -> B: n, p; \
+               A { let t = b\"tag\"; } A -> B: t; } }";
+    let types = wire_types(&parse_str(src).unwrap());
+    assert_eq!(
+        types,
+        [Some(Ty::Bytes(16)), Some(Ty::Point), Some(Ty::Bytes(3))]
+    );
+}
+
+#[test]
+fn a_delivery_of_another_width_aborts_its_receiver() {
+    let src = "protocol P { role A {} role B {} step go { A { let n = random(Bytes<16>); } \
+               A -> B: n; B { let m = n ++ 0x00; } } }";
+    let p = parse_str(src).unwrap();
+    let plan = |v: Vec<u8>| Replay {
+        sessions: 1,
+        draws: vec![("A.n#0".into(), Value::Bytes(vec![7; 16]))],
+        deliveries: [(0, Some(Value::Bytes(v)))].into(),
+    };
+    let report = replay(&p, &plan(vec![1; 16])).unwrap();
+    assert_eq!(
+        report.sessions[0]["B"]["m"],
+        Value::Bytes([vec![1; 16], vec![0]].concat())
+    );
+    for n in [15, 32] {
+        let report = replay(&p, &plan(vec![1; n])).unwrap();
+        assert_eq!(
+            report.wire[0].delivered, None,
+            "{n} bytes on a 16-byte slot"
+        );
+        assert!(!report.sessions[0]["B"].contains_key("m"), "B stops");
+    }
+    assert_eq!(
+        Value::Bytes(vec![0; 3]).transmit(Some(3)),
+        Some(Value::Bytes(vec![0; 3]))
+    );
+    assert_eq!(Value::Bytes(vec![0; 3]).transmit(Some(4)), None);
 }

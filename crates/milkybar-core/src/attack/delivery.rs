@@ -105,7 +105,10 @@ pub(super) fn completed<R: RngCore + CryptoRng, F: Field>(
         && run.wires.len() == sessions * send_slots(proto).len()
         && run.wires.iter().all(|w| {
             !w.aborted_delivery
-                && matches!(w.sent.sym, Sym::Scalar(_) | Sym::Point(_) | Sym::Bytes(_))
+                && matches!(
+                    w.sent.sym,
+                    Sym::Scalar(_) | Sym::Point(_) | Sym::Bytes(_) | Sym::Cat(_)
+                )
         })
 }
 

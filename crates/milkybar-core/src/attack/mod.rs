@@ -36,6 +36,8 @@ mod asym_tests;
 #[cfg(test)]
 mod bind_tests;
 #[cfg(test)]
+mod bytes_tests;
+#[cfg(test)]
 mod concurrency_tests;
 #[cfg(test)]
 mod delivery_tests;

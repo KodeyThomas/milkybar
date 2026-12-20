@@ -65,13 +65,25 @@ impl Value {
 
     /// What a receiver decodes from the value's wire encoding,
     /// `decode(encode(v))`: the value itself, or `None` when the group's
-    /// encoding cannot represent it. The identity map for Ristretto255.
-    pub fn transmit(&self) -> Option<Value> {
+    /// encoding cannot represent it, or when it is a byte string of another
+    /// length than `width`, the width of the `Bytes<N>` slot it is delivered on
+    /// (`None` for a slot of another type, or for a check of a value at rest).
+    /// The identity map for Ristretto255 values of the slot's width.
+    pub fn transmit(&self, width: Option<usize>) -> Option<Value> {
         Some(match self {
             Value::Scalar(s) => Value::Scalar(Fq::from_canonical(s.group(), &s.to_bytes())?),
             Value::Point(p) => Value::Point(Elem::decode(p.group(), &p.encode()?)?),
+            Value::Bytes(b) if width.is_some_and(|n| n != b.len()) => return None,
             other => other.clone(),
         })
+    }
+
+    /// The length of a byte string, `None` for any other value.
+    pub fn width(&self) -> Option<usize> {
+        match self {
+            Value::Bytes(b) => Some(b.len()),
+            _ => None,
+        }
     }
 
     pub(crate) fn type_tag(&self) -> u8 {

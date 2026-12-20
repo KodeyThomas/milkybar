@@ -164,6 +164,7 @@ fn free_args<F: Field>(
             Sym::Scalar(p) if !poly_has(p, marker_deps) => out.push(p.clone()),
             Sym::Point(p) if !poly_has(p, marker_deps) => out.push(strip_gen0(p, gen0)?),
             Sym::Bytes(id) if !marker_deps.contains(id) => {}
+            Sym::Cat(p) if !super::bytes::atoms_of(p).any(|id| marker_deps.contains(&id)) => {}
             Sym::Str(_) => {}
             _ => return None,
         }
@@ -203,7 +204,10 @@ fn collision<F: Field>(
             (Sym::Str(s), Sym::Str(t)) if s == t => continue,
             (Sym::Str(_), Sym::Str(_)) => return Ok(None),
             (Sym::Bytes(i), Sym::Bytes(j)) if i == j => continue,
-            (Sym::Bytes(_), Sym::Bytes(_)) | (Sym::Bool, Sym::Bool) => return Err(undecided()),
+            (Sym::Cat(p), Sym::Cat(q)) if p == q => continue,
+            (Sym::Bytes(_) | Sym::Cat(_), Sym::Bytes(_) | Sym::Cat(_)) | (Sym::Bool, Sym::Bool) => {
+                return Err(undecided());
+            }
             _ => return Ok(None),
         };
         // Distinct values of the run are distinct polynomials; only a
