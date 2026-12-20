@@ -3,8 +3,10 @@
 //! one AST for the checker. Root items keep their names; an imported item is named
 //! `<canonical path>::<item>`. Modules are flattened in depth-first post-order over their imports,
 //! the root last, so a library that imports its dependencies in bundle order keeps its IR order.
+//! Flattening also reports dead code (§5): an unused import (L0450) and a private item that nothing
+//! reaches (L0451).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::ast::{Block, Expr, Place, Program, Stmt, Type};
 use crate::span::{Diagnostic, SourceMap, Span};
@@ -71,7 +73,10 @@ pub fn compile_bundle(
     }
     let program = if loader.errors.is_empty() {
         flatten(&loader.modules)
-            .and_then(|(ast, slots)| crate::check::check_ordered(&ast, &slots))
+            .and_then(|(ast, slots, warnings)| {
+                loader.warnings.extend(warnings);
+                crate::check::check_ordered(&ast, &slots)
+            })
             .map_err(|ds| loader.unmangle(ds))
     } else {
         Err(loader.errors)
@@ -376,10 +381,15 @@ fn parse(text: &str, base: usize) -> Result<Program, Vec<Diagnostic>> {
     parser::parse(&tokens)
 }
 
+/// An item: its module and name.
+type Item = (usize, String);
+
 /// One program from `modules`, in post-order, every name resolved to its IR name; only the
-/// root's tests are kept. With it, for each field, the number of constants checked before it:
-/// its module's earlier constants, and those of every module before it.
-fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>), Vec<Diagnostic>> {
+/// root's tests are kept. With it, for each field, the number of constants checked before it
+/// (its module's earlier constants, and those of every module before it), and the dead-code
+/// warnings: L0450 and L0451.
+#[allow(clippy::type_complexity)]
+fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut out = Program {
         fields: Vec::new(),
         imports: Vec::new(),
@@ -390,6 +400,10 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>), Vec<Diagnostic>>
     };
     let mut slots = Vec::new();
     let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    // What each item names, and the items every test block names.
+    let mut uses: HashMap<Item, Vec<Item>> = HashMap::new();
+    let mut seeds: Vec<Item> = Vec::new();
     let root = modules.len() - 1;
     for m in 0..modules.len() {
         let mut r = Resolver {
@@ -397,7 +411,9 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>), Vec<Diagnostic>>
             m,
             root,
             locals: Vec::new(),
-            errors: &mut errors,
+            errors: Vec::new(),
+            uses: Vec::new(),
+            aliases: HashSet::new(),
         };
         let ast = &modules[m].ast;
         if m != root {
@@ -413,21 +429,26 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>), Vec<Diagnostic>>
         }
         for s in &ast.structs {
             let mut s = s.clone();
+            let name = s.name.clone();
             s.name = r.ir_name(m, &s.name);
             for (_, ty, span) in &mut s.fields {
                 r.ty(ty, *span);
             }
             out.structs.push(s);
+            uses.insert((m, name), r.take_uses());
         }
         for c in &ast.consts {
             let mut c = c.clone();
+            let name = c.name.clone();
             c.name = r.ir_name(m, &c.name);
             r.ty(&mut c.ty, c.span);
             r.expr(&mut c.value);
             out.consts.push(c);
+            uses.insert((m, name), r.take_uses());
         }
         for f in &ast.funcs {
             let mut f = f.clone();
+            let name = f.name.clone();
             f.name = r.ir_name(m, &f.name);
             for p in &mut f.params {
                 r.ty(&mut p.ty, p.span);
@@ -436,20 +457,97 @@ fn flatten(modules: &[Module]) -> Result<(Program, Vec<usize>), Vec<Diagnostic>>
             r.locals = f.params.iter().map(|p| p.name.clone()).collect();
             r.block(&mut f.body);
             out.funcs.push(f);
+            uses.insert((m, name), r.take_uses());
         }
-        if m == root {
-            for t in &ast.tests {
-                let mut t = t.clone();
-                r.locals.clear();
-                r.block(&mut t.body);
-                out.tests.push(t);
+        for t in &ast.tests {
+            // An imported module's tests are not kept or checked, but what they use is used.
+            let mut t = t.clone();
+            let mark = r.errors.len();
+            r.locals.clear();
+            r.block(&mut t.body);
+            match m == root {
+                true => out.tests.push(t),
+                false => r.errors.truncate(mark),
             }
+            seeds.append(&mut r.uses);
+        }
+        warnings.extend(
+            ast.imports
+                .iter()
+                .filter(|i| !r.aliases.contains(&i.alias))
+                .map(|i| {
+                    Diagnostic::warning(format!("unused import `{}`", i.alias), i.span)
+                        .with_code(codes::UNUSED_IMPORT)
+                        .with_help("remove the import")
+                }),
+        );
+        errors.append(&mut r.errors);
+    }
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+    warnings.extend(unused_items(modules, uses, seeds));
+    Ok((out, slots, warnings))
+}
+
+/// L0451 for each private item of an imported module that no `pub` item, `test` block or root
+/// item reaches through `uses`. A file of a transitional bundle never warns: its private items
+/// are its line's, as in their concatenation (§6).
+fn unused_items(
+    modules: &[Module],
+    uses: HashMap<Item, Vec<Item>>,
+    mut todo: Vec<Item>,
+) -> Vec<Diagnostic> {
+    let root = modules.len() - 1;
+    let exempt = |m: usize| {
+        m == root || !modules[m].legacy.is_empty() || modules.iter().any(|x| x.legacy.contains(&m))
+    };
+    todo.extend(
+        uses.keys()
+            .filter(|(m, name)| {
+                let (_, public) = modules[*m].items[name];
+                public || *m == root || [TARGET_ISA, DECLASSIFY].contains(&name.as_str())
+            })
+            .cloned(),
+    );
+    let mut reached = HashSet::new();
+    while let Some(item) = todo.pop() {
+        if let Some(next) = uses.get(&item)
+            && reached.insert(item)
+        {
+            todo.extend(next.iter().cloned());
         }
     }
-    match errors.is_empty() {
-        true => Ok((out, slots)),
-        false => Err(errors),
+    let mut out = Vec::new();
+    for (m, module) in modules.iter().enumerate().filter(|(m, _)| !exempt(*m)) {
+        let ast = &module.ast;
+        let mut dead: Vec<(Span, &str, &str)> = ast
+            .structs
+            .iter()
+            .map(|s| (s.span, "struct", s.name.as_str()))
+            .chain(
+                ast.consts
+                    .iter()
+                    .map(|c| (c.span, "constant", c.name.as_str())),
+            )
+            .chain(
+                ast.funcs
+                    .iter()
+                    .map(|f| (f.span, "function", f.name.as_str())),
+            )
+            .filter(|(_, _, name)| !reached.contains(&(m, name.to_string())))
+            .collect();
+        dead.sort_by_key(|(span, ..)| span.start);
+        out.extend(dead.into_iter().map(|(span, kind, name)| {
+            Diagnostic::warning(format!("{kind} `{name}` is never used"), span)
+                .with_code(codes::UNUSED_ITEM)
+                .with_help(format!(
+                    "mark it `pub`, use it, or remove it from `{}`",
+                    module.path
+                ))
+        }));
     }
+    out
 }
 
 struct Resolver<'a> {
@@ -459,10 +557,18 @@ struct Resolver<'a> {
     root: usize,
     /// The locals in scope, innermost last.
     locals: Vec<String>,
-    errors: &'a mut Vec<Diagnostic>,
+    errors: Vec<Diagnostic>,
+    /// The items named since the last [`Resolver::take_uses`].
+    uses: Vec<Item>,
+    /// The import aliases of this module that a path names.
+    aliases: HashSet<String>,
 }
 
 impl Resolver<'_> {
+    fn take_uses(&mut self) -> Vec<Item> {
+        std::mem::take(&mut self.uses)
+    }
+
     /// The IR name of item `name` of module `m`.
     fn ir_name(&self, m: usize, name: &str) -> String {
         // Built-ins keep their name in every module: `check` resolves them before any item.
@@ -490,6 +596,7 @@ impl Resolver<'_> {
             )));
             return name.to_string();
         };
+        self.aliases.insert(alias.to_string());
         let target = &self.modules[t];
         // `alias::F::member` calls a built-in of the field type `F` of `alias`.
         let (item, member) = match item.split_once("::") {
@@ -518,6 +625,7 @@ impl Resolver<'_> {
                     .with_help(format!("mark `{item}` `pub` in {}", target.path)),
             ),
             Some((_, true)) => {
+                self.uses.push((t, item.to_string()));
                 let ir = self.ir_name(t, item);
                 return member.map_or(ir.clone(), |m| format!("{ir}::{m}"));
             }
@@ -531,6 +639,7 @@ impl Resolver<'_> {
     fn unqualified(&mut self, name: &str, span: Span) -> String {
         let module = &self.modules[self.m];
         if module.items.contains_key(name) {
+            self.uses.push((self.m, name.to_string()));
             return self.ir_name(self.m, name);
         }
         let mut from = module
@@ -539,7 +648,10 @@ impl Resolver<'_> {
             .copied()
             .filter(|&j| self.modules[j].items.contains_key(name));
         match (from.next(), from.next()) {
-            (Some(j), None) => self.ir_name(j, name),
+            (Some(j), None) => {
+                self.uses.push((j, name.to_string()));
+                self.ir_name(j, name)
+            }
             (Some(a), Some(b)) => {
                 let (a, b) = (&self.modules[a].path, &self.modules[b].path);
                 self.errors.push(
