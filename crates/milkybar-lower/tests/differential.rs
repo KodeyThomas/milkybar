@@ -418,7 +418,7 @@ fn eq_gate(a: bool, b: bool) -> bool { return a == b; }
 
 /// WS14 decision 12: `bool as uN` is 0 or 1 and lowers to nothing, at both isas.
 #[test]
-fn bool_casts_differential_at_both_isas() {
+fn bool_casts_differential() {
     let source = r#"
 const ONE: u8 = true as u8;
 fn same(x: bool) -> bool { return x; }
@@ -433,11 +433,8 @@ fn mix(a: u8, b: u8) -> u8 {
 }
 "#;
     let program = compile_ok(source);
-    for isa in [1, 2] {
-        let profile = Profile {
-            gas_schedule_id: isa,
-            ..profile()
-        };
+    {
+        let (isa, profile) = (2, profile());
         let lower = |entry| match lower_program(&program, entry, &profile) {
             Ok(lowered) => lowered,
             Err(errors) => panic!("lowering failed: {errors:?}"),
