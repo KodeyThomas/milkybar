@@ -288,10 +288,7 @@ impl<'a> Checker<'a> {
     }
 
     fn claim_top(&mut self, name: &str, span: Span) -> bool {
-        if [crate::TARGET_ISA, crate::DECLASSIFY, Builtin::Select.name()].contains(&name)
-            || FieldFn::FREE.iter().any(|f| f.name() == name)
-            || IntFn::ALL.iter().any(|f| f.name() == name)
-        {
+        if Builtin::reserved(name) {
             self.errors.push(Diagnostic::error(
                 format!("`{name}` is a built-in and cannot be redefined"),
                 span,

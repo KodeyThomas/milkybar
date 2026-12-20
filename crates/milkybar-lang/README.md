@@ -617,7 +617,28 @@ the interpreter's native arithmetic (`src/field.rs`), L0423–L0426 in the
 checker and L0427 in the secrecy checker. M7 (the `vm-isa-2` lowering onto
 the `F_*` precompiles, and `select` on both ISAs) is implemented too; see
 `crates/milkybar-lower/README.md`, "Field types (WS16 M7)". `vm-isa-1` rejects
-field types until M8. A certificate is written after the
+field types: M8 (the isa-1 prelude) was dropped, because isa 1 is being removed
+(`crates/milkybar-vm/README.md`, R12).
+
+M9 is adapted to that. Until isa 1 goes (vm-isa-2 rework M6c), `lib/lang` must
+still lower at isa 1, and the lowering validates only what an entry reaches after
+folding `if target_isa() == K`. So field types appear only in the isa-2 arms,
+behind the same `u256` signatures, and §5.2's table moves in two steps: the
+arms now, and the signatures, structs and deletions when the isa-1 arms are
+removed. Its first PR, for scalars, is implemented: each curve library declares
+`field Scalar`, `sadd` and `sinv` take their operands through `Scalar::from_u256`,
+and the wide reductions are `Scalar::reduce*` (`lib/lang/README.md`). Loading
+those files as modules (WS17) showed that an imported module qualified the free
+built-ins (`select`, `try_inv`, `to_u256`) as its own items; they now keep their
+names. Two module gaps remain, worked around in `lib/lang`: a path cannot name
+another module's field type (`alias::F::member`), and a field whose modulus
+names a constant can fail to check in a module that imports constants. That
+closes #201's edge case for scalars: no `lib/lang` scalar path passes an
+unreduced operand to `F_ADD`, `F_SUB` or `F_MUL` and relies on its 0 result, and
+generated protocol code passes reduced scalars by construction until M10. The
+other three PRs (the two base fields and Ristretto255) gain little as arms,
+because every isa-2 field operation there is already one `prim_*` call, and a
+`u256` boundary adds a canonical check per operand; they wait for M6c. A certificate is written after the
 modulus, one `q^e: a` per prime factor of `F` (`^e` defaults to 1); a factor
 above 2^64 that is not on the built-in list carries its own `by { .. }`:
 

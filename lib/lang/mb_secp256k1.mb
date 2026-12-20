@@ -35,6 +35,9 @@ fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
     for i in 16u64..48u64 {
         lo = (lo << 8u64) | (b[i] as u256);
     }
+    if target_isa() == 2u16 {
+        return sreduce_wide(lo, hi);
+    }
     return addmod(ct_reduce(lo, N, 0u64), smul(hi, MBG_R256).v, N);
 }
 

@@ -488,3 +488,33 @@ fn a_modulus_sees_imported_constants_in_module_order() {
     assert_eq!(err[0].code, Some("L0426"), "{err:?}");
     assert!(compile("const Q: u256 = 13u256;\nfield F = Q;\nconst X: F = 9;").is_ok());
 }
+
+#[test]
+fn builtins_keep_their_names_in_an_imported_module() {
+    // `select` and the free field built-ins are not items of the module that calls them.
+    let loaded = load(&[
+        (
+            "main.mb",
+            "import \"m.mb\" as m;\nfn main() -> u256 { return m::half(4); }",
+        ),
+        (
+            "m.mb",
+            "field F = 13;\npub fn half(a: u256) -> u256 { let x = F::from_u256(a); \
+             let r = try_inv(x.v + x.v); return select(r.ok, to_u256(r.v * x.v), 0u256); }",
+        ),
+    ]);
+    let program = loaded.program.unwrap_or_else(|ds| {
+        panic!(
+            "{}",
+            ds.iter()
+                .map(|d| loaded.sources.render(d))
+                .collect::<String>()
+        )
+    });
+    let printed = pretty_program(&program);
+    assert!(
+        printed.contains("select(") && printed.contains("try_inv("),
+        "{printed}"
+    );
+    assert!(!printed.contains("m.mb::select"), "{printed}");
+}
