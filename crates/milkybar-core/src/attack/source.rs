@@ -6,7 +6,8 @@
 //! [`Vm`] evaluates the entry summaries the symbolic VM lifts from the compiled artifact
 //! ([`Summary`], WS18 M9b). WS18 M10 rebases the syntactic HOLDS rules one module at a time:
 //! a source also answers the rules rebased so far ([`RunSource::tag_binding`],
-//! [`RunSource::special_soundness`], [`RunSource::analyze_soundness`]), and
+//! [`RunSource::special_soundness`], [`RunSource::analyze_soundness`], the fragment and
+//! coverage checks and the oracle's slots), and
 //! [`compare_rules`] sets both engines' answers side by side. Everything else the engine reads
 //! from the protocol stays on the AST until later M10 PRs. `attack` uses the AST engine;
 //! [`attack_with_summary`], [`compare`] and [`compare_rules`] are for the engines'
@@ -25,6 +26,7 @@ use super::coverage::{
 use super::driver::attack_in;
 use super::fragment::{in_fragment, summary_in_fragment};
 use super::goals;
+use super::oracle::{Slot, describe_slots, slots, summary_slots};
 use super::report::describe;
 use super::schedule::{self, Event};
 use super::sim::{
@@ -79,6 +81,10 @@ pub(super) trait RunSource<F: Field> {
 
     /// What the secrecy search misses, if anything (`coverage.rs`).
     fn secrecy_coverage_gap(&self) -> Option<String>;
+
+    /// The send slots of a session and what the verifier compares each delivered value
+    /// with, for the oracle search.
+    fn oracle_slots(&self, verifier: &str) -> Vec<Slot<'_>>;
 
     /// The proof structure of the soundness goal `verifier accepts => knows owner.witness`
     /// and its gate, read from this source's view of the protocol (`soundness.rs`).
@@ -158,6 +164,10 @@ impl<F: Field> RunSource<F> for Ast<'_> {
 
     fn secrecy_coverage_gap(&self) -> Option<String> {
         secrecy_coverage_gap(self.0)
+    }
+
+    fn oracle_slots(&self, verifier: &str) -> Vec<Slot<'_>> {
+        slots(self.0, verifier)
     }
 }
 
@@ -244,6 +254,10 @@ impl<F: Field> RunSource<F> for Vm<'_> {
 
     fn secrecy_coverage_gap(&self) -> Option<String> {
         summary_secrecy_coverage_gap(self.prepared.summary)
+    }
+
+    fn oracle_slots(&self, verifier: &str) -> Vec<Slot<'_>> {
+        summary_slots(self.proto, self.prepared.summary, verifier)
     }
 }
 
@@ -355,6 +369,13 @@ fn rules_in<F: Field>(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
                         g,
                         covered(agreement_coverage_gap(proto, &g.kind)),
                         covered(summary_agreement_coverage_gap(summary, &g.kind)),
+                    ),
+                    outcome(
+                        "oracle_slots",
+                        g,
+                        Some(describe_slots(&slots(proto, v))),
+                        (summary.gap.is_none())
+                            .then(|| describe_slots(&summary_slots(proto, summary, v))),
                     ),
                 ])
             }

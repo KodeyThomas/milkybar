@@ -290,6 +290,12 @@ fn rebased_rules_conclude_only_where_the_ast_does() {
             assert_eq!(gate(&r.ast), gate(&r.vm), "{name}: {}", r.goal);
         }
     }
+    // The oracle search reads the same expected value for the same wires.
+    for (name, _, rules) in results.iter().filter(|r| !r.1) {
+        for r in rules.iter().filter(|r| r.rule == "oracle_slots") {
+            assert_eq!(r.ast, r.vm, "{name}: {}", r.goal);
+        }
+    }
     for ((rule, outcome), n) in &counts {
         eprintln!("  {rule:12} {outcome:24} {n:4}");
     }
@@ -656,5 +662,29 @@ fn summary_fragment_and_coverage_gaps() {
         ),
     ] {
         assert_eq!(rule_on(&src, rule).is_some(), settles, "{rule}: {src}");
+    }
+}
+
+/// The oracle search on summaries: held-out r07 and r08 are forged by recomputing the tag the
+/// verifier's summary compares the wire with (`oracle_tests.rs`'s `recomputed_tags_forge_
+/// agreement`), and the two engines read the same expected wires.
+#[test]
+fn summary_oracle_forges_recomputed_tags() {
+    for path in ["r07_two_step_relay", "r08_dh_mac_bound_tag"] {
+        let path = root()
+            .join("examples/heldout")
+            .join(path)
+            .with_extension("mb");
+        let (_, proto, summary) = summarized(&path).unwrap();
+        assert!(summary.gap.is_none(), "{:?}", summary.gap);
+        let slots = (compare_rules(&proto, &summary).into_iter())
+            .find(|r| r.rule == "oracle_slots")
+            .unwrap();
+        assert!(slots.vm.as_ref().is_some_and(|s| !s.is_empty()) && slots.vm == slots.ast);
+        let Verdict::Attack { derivation, .. } = agreement(&proto, &summary) else {
+            panic!("{}: expected an attack", path.display());
+        };
+        let derived = |l: &String| l.contains("derives before that slot");
+        assert!(derivation.iter().any(derived), "{derivation:?}");
     }
 }

@@ -14,10 +14,13 @@ use super::budget::WorkBudget;
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath};
 use super::goals::{Agreement, check_agreement};
 use super::know::{KnowledgeSpec, build_knowledge_until};
+use super::sim::RunData;
 use super::sim::{Opt, options_for};
 use super::source::RunSource;
+use super::summary::{Check, Node, Part, Summary};
 use crate::ast::{BinaryOp, Expr, ExprKind, Protocol, StepItem};
 use crate::group::Field;
+use crate::span::Span;
 use crate::term::Value;
 
 /// A recording RNG: rewinding it replays the same draws, so a run can be
@@ -57,15 +60,72 @@ impl<R: RngCore> RngCore for Tape<'_, R> {
 impl<R: CryptoRng> CryptoRng for Tape<'_, R> {}
 
 /// One send slot of a session, seen from the verifier.
-struct Slot<'p> {
-    var: &'p str,
-    to_verifier: bool,
+pub(super) struct Slot<'p> {
+    pub(super) var: &'p str,
+    pub(super) to_verifier: bool,
     /// What the verifier compares the delivered value with, when one of its
     /// `verify` asserts is `var == E` or `E == var`.
-    expected: Option<&'p Expr>,
+    pub(super) expected: Option<Expected<'p>>,
 }
 
-fn slots<'p>(proto: &'p Protocol, verifier: &str) -> Vec<Slot<'p>> {
+/// The other side of the `verify` equality a delivered value is compared with.
+#[derive(Clone, Copy)]
+pub(super) enum Expected<'p> {
+    /// On the AST engine, the expression `E`.
+    Expr(&'p Expr),
+    /// On the VM source, the side (`true`: the right one) of the summary's equality for the
+    /// assertion at the span, whose value the run records.
+    Side(Span, bool),
+}
+
+impl Expected<'_> {
+    /// The value the verifier of `session` compares with in `run`.
+    fn value<R: RngCore + CryptoRng, F: Field>(
+        self,
+        run: &mut RunData<'_, R, F>,
+        session: usize,
+        verifier: &str,
+    ) -> Option<Dual<F>> {
+        match self {
+            Expected::Expr(e) => run.ctx.eval(run.envs[session].get(verifier)?, e).ok(),
+            Expected::Side(span, right) => {
+                let (a, b) = run.verify_sides[session].get(&span)?;
+                Some(if right { b } else { a }.clone())
+            }
+        }
+    }
+}
+
+/// The wires whose expected value the oracle knows, for the engines' differential.
+pub(super) fn describe_slots(slots: &[Slot<'_>]) -> String {
+    let named = slots.iter().filter(|s| s.expected.is_some()).map(|s| s.var);
+    named.collect::<Vec<_>>().join(", ")
+}
+
+/// The send slots of a session in protocol order, each to the verifier or not.
+fn send_slots<'p>(
+    proto: &'p Protocol,
+    verifier: &str,
+    compared: impl Fn(&str) -> Option<Expected<'p>>,
+) -> Vec<Slot<'p>> {
+    let sends = (proto.steps.iter().flat_map(|st| &st.items)).filter_map(|it| match it {
+        StepItem::Send(sd) => Some(sd),
+        _ => None,
+    });
+    sends
+        .flat_map(|sd| {
+            let to_verifier = sd.to.name == verifier && sd.from.name != verifier;
+            sd.vars.iter().map(move |v| (v, to_verifier))
+        })
+        .map(|(v, to_verifier)| Slot {
+            var: &v.name,
+            to_verifier,
+            expected: to_verifier.then(|| compared(&v.name)).flatten(),
+        })
+        .collect()
+}
+
+pub(super) fn slots<'p>(proto: &'p Protocol, verifier: &str) -> Vec<Slot<'p>> {
     let compared = |var: &str| {
         proto
             .verifies
@@ -78,35 +138,52 @@ fn slots<'p>(proto: &'p Protocol, verifier: &str) -> Vec<Slot<'p>> {
                     left,
                     right,
                 } => match (&left.kind, &right.kind) {
-                    (ExprKind::Ident(n), _) if n == var => Some(&**right),
-                    (_, ExprKind::Ident(n)) if n == var => Some(&**left),
+                    (ExprKind::Ident(n), _) if n == var => Some(Expected::Expr(right)),
+                    (_, ExprKind::Ident(n)) if n == var => Some(Expected::Expr(left)),
                     _ => None,
                 },
                 _ => None,
             })
     };
-    proto
-        .steps
-        .iter()
-        .flat_map(|st| &st.items)
-        .filter_map(|it| match it {
-            StepItem::Send(sd) => Some(sd),
-            _ => None,
+    send_slots(proto, verifier, compared)
+}
+
+/// [`slots`] from the summaries: a wire's expected value is the other side of the first
+/// protocol equality of the verifier's `verify` entry, in line order, that compares the
+/// delivered variable itself (its field or delivery) with something.
+pub(super) fn summary_slots<'p>(
+    proto: &'p Protocol,
+    summary: &Summary,
+    verifier: &str,
+) -> Vec<Slot<'p>> {
+    let entries = summary.entries.iter();
+    let verify = entries.filter(|e| e.role == verifier && e.part == Part::Verify);
+    let constraints: Vec<(Span, &Node, &Node)> = verify
+        .flat_map(|e| {
+            e.constraints
+                .iter()
+                .filter_map(move |&(n, want, ref check)| {
+                    let (Check::Protocol(span), Node::Eq(a, b), true) =
+                        (check, &e.nodes[n as usize], want)
+                    else {
+                        return None;
+                    };
+                    Some((*span, &e.nodes[*a as usize], &e.nodes[*b as usize]))
+                })
         })
-        .flat_map(|sd| {
-            let to_verifier = sd.to.name == verifier && sd.from.name != verifier;
-            sd.vars.iter().map(move |v| Slot {
-                var: &v.name,
-                to_verifier,
-                expected: to_verifier.then(|| compared(&v.name)).flatten(),
-            })
+        .collect();
+    let compared = |var: &str| {
+        let is = |n: &Node| matches!(n, Node::Field(v) | Node::Inbox(v) if v == var);
+        constraints.iter().find_map(|&(span, a, b)| {
+            (is(a).then_some(Expected::Side(span, true)))
+                .or_else(|| is(b).then_some(Expected::Side(span, false)))
         })
-        .collect()
+    };
+    send_slots(proto, verifier, compared)
 }
 
 /// The oracle search for one agreement goal.
 pub(super) struct Oracle<'a, S> {
-    pub(super) proto: &'a Protocol,
     pub(super) src: &'a S,
     pub(super) sessions: usize,
     pub(super) spec: &'a KnowledgeSpec<'a>,
@@ -127,7 +204,7 @@ impl<S> Oracle<'_, S> {
     where
         S: RunSource<F>,
     {
-        let slots = slots(self.proto, self.goal.verifier);
+        let slots = self.src.oracle_slots(self.goal.verifier);
         let nslots = slots.len();
         if !slots.iter().any(|s| s.to_verifier) {
             return None;
@@ -197,7 +274,7 @@ impl<S> Oracle<'_, S> {
                 continue;
             }
             tape.log.clear();
-            let oracle: Vec<(usize, &str, &Expr)> = (0..choice.len())
+            let oracle: Vec<(usize, &str, Expected)> = (0..choice.len())
                 .filter(|k| choice[*k].is_none())
                 .filter_map(|k| {
                     let slot = &slots[k % nslots];
@@ -215,7 +292,7 @@ impl<S> Oracle<'_, S> {
         &self,
         tape: &mut Tape<'_, R>,
         choice: &[Option<Opt<F>>],
-        oracle: &[(usize, &str, &Expr)],
+        oracle: &[(usize, &str, Expected)],
     ) -> Option<Verdict>
     where
         S: RunSource<F>,
@@ -242,7 +319,7 @@ impl<S> Oracle<'_, S> {
                 .ok()?;
             let expected: Vec<Dual<F>> = oracle
                 .iter()
-                .map(|(k, _, e)| run.ctx.eval(run.envs[k / nslots].get(verifier)?, e).ok())
+                .map(|&(k, _, e)| e.value(&mut run, k / nslots, verifier))
                 .collect::<Option<_>>()?;
             if expected
                 .iter()

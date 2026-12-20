@@ -522,6 +522,25 @@ impl<'p, F: Field> VmRun<'p, F> {
         sides
     }
 
+    /// The values both sides of the `verify` assertion at `span` already have, when it is an
+    /// equality the entry needs to hold: read back after the assertion is checked, so nothing
+    /// new is evaluated.
+    pub(super) fn side_values(
+        &self,
+        session: usize,
+        role: &str,
+        span: Span,
+    ) -> Option<(Dual<F>, Dual<F>)> {
+        let &(e, c) = self.prepared.asserts.get(&span)?;
+        let (n, want, _) = self.entry(e).constraints[c];
+        let Node::Eq(a, b) = self.entry(e).nodes[n as usize] else {
+            return None;
+        };
+        let open = self.open.get(&(Some(session), role.to_string()))?;
+        let side = |m: NodeId| open.memo.get(&m).cloned();
+        (open.entry == e && want).then(|| side(a).zip(side(b)))?
+    }
+
     fn node<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,

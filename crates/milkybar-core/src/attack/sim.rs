@@ -50,6 +50,9 @@ pub(super) struct Wire<F: Field> {
     pub(super) aborted_delivery: bool,
 }
 
+/// Both sides' values of `verify` equalities, by the assertion's span.
+pub(super) type Sides<F> = HashMap<Span, (Dual<F>, Dual<F>)>;
+
 pub(super) struct RunData<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) ctx: Ctx<'a, R, F>,
     pub(super) longterm: BTreeMap<String, Env<F>>,
@@ -66,6 +69,9 @@ pub(super) struct RunData<'a, R: RngCore + CryptoRng, F: Field> {
     /// Roles that aborted in each session.
     pub(super) aborted: Vec<BTreeSet<String>>,
     pub(super) solve: Option<SolveTrace<F>>,
+    /// Per session, both sides' values of each `verify` equality the VM source checked, by
+    /// the assertion's span (empty on the AST engine, which evaluates the expressions).
+    pub(super) verify_sides: Vec<Sides<F>>,
 }
 
 fn is_random_call(e: &Expr) -> bool {
@@ -566,6 +572,7 @@ pub(super) fn simulate_with<'a, R: RngCore + CryptoRng, F: Field>(
                 publics: role_publics.clone(),
                 aborted: longterm_aborted.clone(),
                 accepted: BTreeSet::new(),
+                verify_sides: HashMap::new(),
             })
             .collect(),
         longterm,
@@ -625,6 +632,7 @@ struct Session<F: Field> {
     publics: BTreeMap<String, BTreeSet<String>>,
     aborted: BTreeSet<String>,
     accepted: BTreeSet<String>,
+    verify_sides: Sides<F>,
 }
 
 impl<F: Field> Session<F> {
@@ -992,7 +1000,12 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
                 let env = &sess.env[&role.name];
                 let r = match self.vm.as_mut() {
                     None => self.ctx.eval(env, &a.expr),
-                    Some(vm) => vm.assertion(&mut self.ctx, s, &role.name, a.span, env),
+                    Some(vm) => {
+                        let r = vm.assertion(&mut self.ctx, s, &role.name, a.span, env);
+                        let sides = vm.side_values(s, &role.name, a.span);
+                        sess.verify_sides.extend(sides.map(|d| (a.span, d)));
+                        r
+                    }
                 };
                 match r {
                     Ok(Dual {
@@ -1065,7 +1078,9 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
             Vec::with_capacity(n),
             Vec::with_capacity(n),
         );
+        let mut verify_sides = Vec::with_capacity(n);
         for sess in self.sessions {
+            verify_sides.push(sess.verify_sides);
             envs.push(sess.env);
             session_publics.push(sess.publics);
             accepted.push(sess.accepted);
@@ -1081,6 +1096,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
             accepted,
             aborted,
             solve: self.solve,
+            verify_sides,
         }
     }
 }
