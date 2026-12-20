@@ -3,12 +3,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym, poly_mul_bounded};
+use super::bytes::{self, Part};
 use crate::ast::{BinaryOp, Expr, ExprKind, Ident};
 use crate::group::{Elem, Field, Fq, Profile};
 use crate::term::{Value, apply_binary, hash};
 
-/// Byte-string operations, which [`super::bytes::outside`] keeps from the engine.
-const BYTES: &str = "byte-string operations are outside the engine";
+/// Byte-string operations in a symbolic-only run, which needs atom widths it
+/// does not have; the marker run then treats the assert as not algebraic.
+const BYTES: &str = "byte-string operations are evaluated on concrete values only";
 
 pub(super) struct Ctx<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) rng: &'a mut R,
@@ -156,7 +158,43 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 sym: Sym::Bool,
                 val: Value::Bool(*b),
             }),
-            ExprKind::Bytes(_) | ExprKind::Slice { .. } => Err(Ev::fatal(BYTES)),
+            ExprKind::Bytes(b) => Ok(Dual {
+                sym: Sym::Cat(vec![Part::Lit(b.clone())]),
+                val: Value::Bytes(b.clone()),
+            }),
+            ExprKind::Slice { expr, start, end } => {
+                let d = self.eval(env, expr)?;
+                let (i, j) = (*start as usize, *end as usize);
+                let sliced = match &d.val {
+                    Value::Bytes(b) => bytes::parts(&d.sym, b.len())
+                        .and_then(|p| bytes::slice(&p, i, j))
+                        .zip(b.get(i..j)),
+                    _ => None,
+                };
+                let (p, b) = sliced.ok_or_else(|| Ev::fatal("a slice out of its byte string"))?;
+                Ok(Dual {
+                    val: Value::Bytes(b.to_vec()),
+                    sym: bytes::sym(&self.atoms, p),
+                })
+            }
+            ExprKind::Binary {
+                op: BinaryOp::Concat,
+                left,
+                right,
+            } => {
+                let (l, r) = (self.eval(env, left)?, self.eval(env, right)?);
+                let (Value::Bytes(a), Value::Bytes(b)) = (&l.val, &r.val) else {
+                    return Err(Ev::fatal("`++` of a value that is not a byte string"));
+                };
+                let p = bytes::parts(&l.sym, a.len())
+                    .zip(bytes::parts(&r.sym, b.len()))
+                    .map(|(x, y)| bytes::concat(x, y))
+                    .ok_or_else(|| Ev::fatal("`++` of a value that is not a byte string"))?;
+                Ok(Dual {
+                    val: Value::Bytes([&a[..], b].concat()),
+                    sym: bytes::sym(&self.atoms, p),
+                })
+            }
             ExprKind::Unary { expr, .. } => {
                 let d = self.eval(env, expr)?;
                 match (d.sym, d.val) {
@@ -252,8 +290,9 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                         kind: ExprKind::Ident(t),
                         ..
                     },
-                ] if t == "Bytes" => {
-                    let mut b = vec![0u8; 32];
+                ] if t.starts_with("Bytes") => {
+                    let n = crate::ast::bytes_width(t).unwrap_or(32) as usize;
+                    let mut b = vec![0u8; n];
                     self.rng.fill_bytes(&mut b);
                     let label = self.label.clone();
                     self.draws.push((label.clone(), Value::Bytes(b.clone())));
@@ -363,7 +402,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 }))
             }
             Sym::Point(_) => Sym::Point(Poly::atom(marker(self))),
-            Sym::Bytes(_) => Sym::Bytes(marker(self)),
+            Sym::Bytes(_) | Sym::Cat(_) => Sym::Bytes(marker(self)),
             Sym::Scalar(_) => Sym::Scalar(Poly::atom(marker(self))),
             other => other.clone(),
         };
@@ -378,6 +417,8 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     .any(|(a, _)| self.markers.contains(a) || self.marker_deps.contains(a))
             }),
             Sym::Bytes(id) => self.markers.contains(id) || self.marker_deps.contains(id),
+            Sym::Cat(p) => super::bytes::atoms_of(p)
+                .any(|id| self.markers.contains(&id) || self.marker_deps.contains(&id)),
             _ => false,
         }
     }
@@ -467,8 +508,9 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                         kind: ExprKind::Ident(t),
                         ..
                     },
-                ] if t == "Bytes" => {
-                    let mut b = vec![0u8; 32];
+                ] if t.starts_with("Bytes") => {
+                    let n = crate::ast::bytes_width(t).unwrap_or(32) as usize;
+                    let mut b = vec![0u8; n];
                     self.rng.fill_bytes(&mut b);
                     let label = self.label.clone();
                     Ok(self.fresh_bytes(label, false, b).sym)

@@ -1,0 +1,25 @@
+// A 16-byte nonce framed with a literal (WS20 part b, M2): nothing binds the
+// nonce Bob accepts to one Alice sent, so a chosen 16-byte value is accepted,
+// ATTACK; and the nonce is public, so the secrecy of Bob's frame fails, ATTACK.
+protocol ShortNonce {
+    role Alice {}
+
+    role Bob {}
+
+    step hello {
+        Alice {
+            let n: Bytes<16> = random(Bytes<16>);
+        }
+        Alice -> Bob: n;
+        Bob {
+            secret framed = b"nonce:" ++ n;
+        }
+    }
+
+    verify Bob {
+        assert framed[0..6] == b"nonce:";
+    }
+
+    goal agreement Bob accepts with Alice on { n };
+    goal secrecy Bob.framed;
+}

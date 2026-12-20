@@ -119,7 +119,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                         var.span,
                     )
                 })?;
-            if sent.transmit().is_none() {
+            if sent.transmit(None).is_none() {
                 let msg = unencodable(self.profile, &format!("`{}`", var.name));
                 return Err(Diagnostic::error(msg, var.span));
             }
@@ -129,9 +129,9 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             let delivered = if dropped {
                 None
             } else if tampered {
-                self.corrupt(&sent).transmit()
+                self.corrupt(&sent).transmit(sent.width())
             } else {
-                sent.transmit()
+                sent.transmit(sent.width())
             };
             if let Some(d) = &delivered
                 && let Some(env) = self.envs.get_mut(&s.to.name)

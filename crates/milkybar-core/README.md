@@ -48,9 +48,14 @@ let k = okm[0..32];                 // constant bounds, 0 <= i < j <= N
 - Not yet: byte strings in `fn` bodies (a `fn` takes only `Bytes`),
   `K.expand` into a width other than 32 (part a), `be_bytes` (with
   `Counter`, M3).
-- `attack` reports UNKNOWN for every goal of a protocol with a width other
-  than 32, a byte literal, `++` or a slice, until the `bytes/1` theory (M2):
-  it never decides one.
+- `attack` decides secrecy over the `bytes/1` theory (M2;
+  `src/attack/README.md` §2.8): the attacker knows the byte ranges of the
+  atoms it observes, and an atom all of whose bytes it holds. It is UNKNOWN
+  for every goal of a protocol that builds byte strings and declares a
+  primitive or a `psk`, for secrecy where a role that receives a byte
+  string also builds byte strings, and for agreement and soundness HOLDS where
+  byte strings are built. A delivered byte string of another width than its
+  slot's aborts the receiver (`Value::transmit`).
 
 ## Primitives (WS20 design, part a)
 
@@ -447,7 +452,7 @@ Each decision has a recommendation.
 
 ## Byte strings and state (WS20 design, part b)
 
-Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. M1 (the `Bytes<N>` surface) is implemented, with `attack` UNKNOWN on it until M2; see "Byte strings: `Bytes<N>`" above. It covers `Bytes<N>` and
+Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. M1 (the `Bytes<N>` surface) and M2 (the `bytes/1` theory) are implemented; see "Byte strings: `Bytes<N>`" above. It covers `Bytes<N>` and
 WS20 20.f (counters, sequence numbers, timestamps and persistent per-role
 state, with a `state` qualifier). Hash-based signatures (part c) need both.
 It builds on part a's declarations (#212) and on WS15's timed corruption and

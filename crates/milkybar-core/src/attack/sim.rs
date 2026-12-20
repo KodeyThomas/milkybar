@@ -158,7 +158,7 @@ fn dual_value_type<F: Field>(d: &Dual<F>) -> Option<ValueType> {
     match &d.sym {
         Sym::Scalar(_) => Some(ValueType::Scalar),
         Sym::Point(_) => Some(ValueType::Point),
-        Sym::Bytes(_) => Some(ValueType::Bytes),
+        Sym::Bytes(_) | Sym::Cat(_) => Some(ValueType::Bytes),
         Sym::Bool => Some(ValueType::Bool),
         Sym::Str(_) => Some(ValueType::Str),
     }
@@ -200,7 +200,7 @@ fn expr_value_type<F: Field>(
         ExprKind::Call { callee, args } => match callee.name.as_str() {
             "random" => match args.first().map(|a| &a.kind) {
                 Some(ExprKind::Ident(t)) if t == "Scalar" => Some(ValueType::Scalar),
-                Some(ExprKind::Ident(t)) if t == "Bytes" => Some(ValueType::Bytes),
+                Some(ExprKind::Ident(t)) if t.starts_with("Bytes") => Some(ValueType::Bytes),
                 _ => None,
             },
             "hash" => Some(ValueType::Bytes),
@@ -324,7 +324,7 @@ fn aborted_sender_template<R: RngCore + CryptoRng, F: Field>(
 /// Whether `v` survives the group's wire codec, `decode(encode(v))`: always for
 /// Ristretto255; every value but the identity for secp256k1.
 fn encodable<F: Field>(v: &Value) -> bool {
-    F::GROUP == GroupId::Ristretto255 || v.transmit().is_some()
+    F::GROUP == GroupId::Ristretto255 || v.transmit(None).is_some()
 }
 
 /// Whether the group's encoding represents the identity point.
@@ -551,6 +551,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
         bytes_atoms: Vec::new(),
         step_asserts: false,
         solve: None,
+        widths: std::cell::OnceCell::new(),
     };
     for st in &proto.steps {
         for it in &st.items {
@@ -635,6 +636,9 @@ struct Run<'a, 'p, R: RngCore + CryptoRng, F: Field> {
     bytes_atoms: Vec<usize>,
     step_asserts: bool,
     solve: Option<SolveTrace<F>>,
+    /// Each wire slot's `Bytes<N>` width (`analyzer::wire_types`), worked out
+    /// on first need: only a stopped sender's slot lacks a value to read it from.
+    widths: std::cell::OnceCell<Vec<Option<usize>>>,
 }
 
 impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
@@ -747,6 +751,20 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
         Ok(())
     }
 
+    /// The `Bytes<N>` width of run slot `k`, `None` for another type.
+    fn wire_width(&self, k: usize) -> Option<usize> {
+        let widths = self.widths.get_or_init(|| {
+            crate::analyzer::wire_types(self.proto)
+                .into_iter()
+                .map(|t| match t {
+                    Some(crate::analyzer::Ty::Bytes(n)) => Some(n as usize),
+                    _ => None,
+                })
+                .collect()
+        });
+        widths.get(k % widths.len().max(1)).copied().flatten()
+    }
+
     fn deliver(&mut self, k: usize) -> Result<(), SimError> {
         let InFlight {
             session: s,
@@ -818,6 +836,19 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                 (template, true)
             }
         };
+        // The slot's width; a stopped sender's template takes it from the
+        // protocol, so a chosen value has it too.
+        let width = match sent.val.width() {
+            Some(n) if !aborted_delivery => Some(n),
+            _ => self.wire_width(k),
+        };
+        let sent = match (width, &sent.val) {
+            (Some(n), Value::Bytes(b)) if aborted_delivery && b.len() != n => {
+                self.ctx
+                    .fresh_bytes(format!("attacker.aborted.{var}"), true, vec![0; n])
+            }
+            _ => sent,
+        };
         let generic = self.markers.is_some_and(|m| m.generic);
         let marked = self.markers.is_some_and(|m| generic || m.session == s) && !aborted_delivery;
         let algebraic = matches!(sent.sym, Sym::Scalar(_) | Sym::Point(_));
@@ -839,11 +870,13 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                 sent: p.clone(),
             });
             d
-        } else if generic && marked && matches!(sent.sym, Sym::Bytes(_)) {
+        } else if generic && marked && matches!(sent.sym, Sym::Bytes(_) | Sym::Cat(_)) {
             self.ctx.generic_marker(&sent, k).0
         } else {
-            if marked && let Sym::Bytes(id) = &sent.sym {
-                self.bytes_atoms.push(*id);
+            match &sent.sym {
+                Sym::Bytes(id) if marked => self.bytes_atoms.push(*id),
+                Sym::Cat(p) if marked => self.bytes_atoms.extend(super::bytes::atoms_of(p)),
+                _ => {}
             }
             match &opt {
                 // A derived delivery that cannot be rebuilt is a defect, never
@@ -856,9 +889,13 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                 other => apply_opt(&mut self.ctx, other, &sent, s, step, var),
             }
         };
-        // Bytes that do not decode abort the receiver.
+        // Bytes that do not decode abort the receiver, as does a byte string
+        // of another width than the slot's.
         let sess = &mut self.sessions[s];
-        if !encodable::<F>(&delivered.val) {
+        let wrong_width = width
+            .zip(delivered.val.width())
+            .is_some_and(|(n, m)| n != m);
+        if !encodable::<F>(&delivered.val) || wrong_width {
             sess.aborted.insert(to.to_string());
         } else if !sess.aborted.contains(to) {
             sess.bind(to, var, delivered.clone(), false);
@@ -1013,8 +1050,8 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
                     val: Value::Point(s * F::generator().into()),
                 }
             }
-            Value::Bytes(_) => {
-                let mut b = vec![0u8; 32];
+            Value::Bytes(h) => {
+                let mut b = vec![0u8; if h.is_empty() { 32 } else { h.len() }];
                 ctx.rng.fill_bytes(&mut b);
                 ctx.fresh_bytes(label, true, b)
             }

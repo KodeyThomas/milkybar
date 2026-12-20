@@ -20,7 +20,7 @@ designs share three contracts, and this document holds to all three:
 1. `RunData` stays the solver's input, so `know.rs`, `linalg.rs`, `goals.rs` and
    `budget.rs` are reused by both engines unchanged.
 2. Terms are nodes in one arena: `Sym::{Scalar(Poly), Point(Poly), Bytes(atom),
-   Bool, Str}` today, `Sym::App { theory, f, args }` from M9.
+   Cat(parts), Bool, Str}` today, `Sym::App { theory, f, args }` from M9.
 3. Interleaving and corruption change **the schedule** `simulate`/`simulate_vm`
    runs, never the summaries. Entries are pure, so any interleaving is another
    order of summary evaluations (WS18 §4.8).
@@ -196,6 +196,7 @@ produce attacks, never HOLDS. This is the generalisation of today's
 | `kdf/1` (HKDF) | Key, Bytes | `extract(salt, ikm)`, `expand(prk, info, n)` | free, length-indexed | `Complete { subterm }` |
 | `sig/<scheme>/1` | Sk, Pk, Msg, Sig | `pk(sk)`, `sign(sk, m, r)` | `verify(pk(sk), m, sign(sk, m, r)) = true`; optional `msg(sign(sk,m,r)) = m` | `Complete { subterm-convergent }` only with `strong = true` (§6.5) |
 | `kem/<scheme>/1` | Sk, Pk, Ct, Key | `pk(sk)`, `encaps(pk, r)` | `decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r)` (the key binds the public key, WS20 part a §3.3 item 1); implicit rejection `decaps(sk, c) = kdf_rej(sk, c)` | `Complete { subterm-convergent }` when the rejection rule is declared, else `BestEffort` |
+| `bytes/1` (WS20 part b) | Bytes(n) | `concat`, `slice(i, j)`, literals | the four slice/concat equations | `Complete { byte-ranges }` over opaque atoms, see §2.8 |
 | `xor/1` | Bytes(n) | `xor` (AC, unit `0`, `x ⊕ x = 0`) | linear over GF(2) | `Complete { linear-f2 }` alone; `BestEffort` combined with `group` (§2.4) |
 | `weak/1` (20.d) | Guess | low-entropy atoms | offline guessing: any weak secret appearing in a verifiable term is derivable | `Complete { guessable }` |
 | `pairing/1` (20.c) | G1, G2, Gt | `e(P, Q)` bilinear | bilinear polynomial algebra, degree ≤ 2 per side | **later**: `BestEffort` at first (§2.5) |
@@ -381,6 +382,48 @@ arguments, and the destructors are rules in `know.rs`.
 - **Not done here.** `hash` declarations, agreement with signatures (the
   derivation search does not model the theories yet), ProVerif rows, and VM
   replay.
+
+### 2.8 As landed (WS20 part b, M2): `bytes/1`
+
+The byte-range theory of `crates/milkybar-core/README.md`, "Byte strings and
+state", §2.3, in `bytes.rs`.
+
+- **Terms.** A whole byte atom stays `Sym::Bytes(atom)`; every other byte
+  string is `Sym::Cat(parts)`, its normal form: maximal parts, each bytes
+  `lo..hi` of one atom or public literal bytes, adjacent ranges of one atom
+  merged. `eval.rs` builds it from literals, `++` and slices on concrete
+  values; the symbolic-only marker run does not (it has no atom widths), so
+  an assert over byte strings is not algebraic there.
+- **Deduction.** `Know` holds, besides whole atoms, the byte ranges of atoms
+  the attacker observes (`Ranges`). A part is derivable when its atom is
+  known or a held range covers it; an atom every byte of which is held is
+  known whole, so a hash over it is recomputable. A derivation prints the
+  parts and is confirmed by rebuilding the bytes from the atoms' values.
+- **Completeness** holds when every byte atom is opaque, so partial
+  knowledge of an atom says nothing of its other bytes. Draws, hash outputs
+  and delivered values are. The AEAD, signature and KEM rules match whole
+  atoms, so a protocol that builds byte strings and declares a primitive or
+  a `psk` is not analysed: every goal is UNKNOWN.
+- **Widths on delivery.** A delivered byte string of another width than its
+  slot's aborts the receiver, in the engine, `runtime::replay`
+  (`Value::transmit`, with the slot types of `analyzer::wire_types`) and the
+  host (which drops the delivery). The menu's chosen value has the slot's
+  width; a stopped sender's slot takes it from the protocol.
+- **Verdicts.** Secrecy is decided. Its HOLDS is UNKNOWN when a role that
+  receives a byte string also builds byte strings (a literal, `++` or a
+  slice in its expressions, or a `knows` import from a role that does, or a
+  global `verify`): the menu delivers byte strings whole (honest, replayed,
+  fresh, flipped) and never delivers a literal or a value built from known
+  parts, which such a role could compare with a literal or take apart at
+  offsets where other values line up. Agreement and
+  soundness HOLDS become UNKNOWN in a protocol that builds byte strings (the
+  derivation search and the tag binding do not model them), except agreement
+  on a passive network. Every ATTACK replays on the VM.
+- **Tests.** `bytes_tests.rs` (one per equation; partial, full and nested
+  cover), `tests/bytes.rs`, and `examples/bytes/` (`halves` ATTACK by
+  assembly, `half_key` HOLDS under partial knowledge, `short_nonce` ATTACK
+  with a chosen 16-byte value, `split_key` UNKNOWN by the receive-and-build
+  rule).
 
 ## 3. Deduction and search with hashes in checks
 
