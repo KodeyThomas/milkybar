@@ -63,6 +63,8 @@ struct Runtime<'a, R: RngCore + CryptoRng> {
     session: Option<usize>,
     /// Label of the binding being evaluated: `Role.var`, or `Role.var#s`.
     label: String,
+    /// Each role's last `now()`: without a recorded value the clock ticks by one.
+    clock: HashMap<String, u64>,
 }
 
 fn unwrap_fatal(e: EvalError) -> Diagnostic {
@@ -285,6 +287,7 @@ impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
                 .map(|r| (r.name.name.clone(), Env::new()))
                 .collect(),
             forced: None,
+            clock: HashMap::new(),
             session: None,
             label: String::new(),
         })
@@ -523,6 +526,21 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 },
                 _ => fatal("inv expects one argument", span),
             },
+            // The attacker's choice in a replay; by default one past the role's last reading.
+            "now" => {
+                let last = role.and_then(|r| self.clock.get(r)).copied();
+                let t = match self.forced_draw("Counter", span) {
+                    Some(v) => match v? {
+                        Value::Counter(t) => t,
+                        _ => unreachable!("forced_draw checks the type"),
+                    },
+                    None => last.map_or(1, |t| t.saturating_add(1)),
+                };
+                if let Some(r) = role {
+                    self.clock.insert(r.to_string(), t);
+                }
+                Ok(Value::Counter(t))
+            }
             "be_bytes" => match args {
                 [a] => match self.eval(role, a)? {
                     Value::Counter(c) => Ok(Value::Bytes(c.to_be_bytes().to_vec())),

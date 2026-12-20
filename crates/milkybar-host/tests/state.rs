@@ -1,4 +1,4 @@
-//! Persistent state (WS20 part b, M3): a `state` binding outlives its session in the runtime and
+//! Persistent state (WS20 part b, M3 and M4): a `state` binding outlives its session in the runtime and
 //! on the VM alike. Replaying session 0's signed counter to the server's session 1 is rejected
 //! with the check `seq > last` and accepted without it, by both.
 
@@ -238,4 +238,55 @@ fn a_secret_ratchet_moves_on_the_vm_as_in_the_runtime() {
         ours[0] != ours[1] && ours[1] != ours[2],
         "each session uses the next key"
     );
+}
+
+/// `now()` (M4) is the first 8 bytes of a draw on the VM, and the recorded value in the
+/// runtime: a clock that does not move forward is refused by the protocol's own check, so
+/// Bob receives nothing and does not accept, by both.
+#[test]
+fn now_is_the_attackers_clock_on_both() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/state/stamp.mb");
+    let proto = milkybar_core::parser::parse_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let g = milkybar_proto::generate(&proto).unwrap();
+    let profile = Profile::default_profile();
+    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let bob = g.roles.iter().position(|r| r.name == "Bob").unwrap();
+    for (clock, ok) in [
+        ([5, 9], [true, true]),
+        ([5, 5], [true, false]),
+        ([9, 2], [true, false]),
+    ] {
+        let draws: Vec<(String, Value)> = (0..2)
+            .map(|s| (format!("Alice.t#{s}"), Value::Counter(clock[s])))
+            .collect();
+        let report = replay(
+            &proto,
+            &Replay {
+                sessions: 2,
+                draws: draws.clone(),
+                deliveries: BTreeMap::new(),
+            },
+        )
+        .unwrap();
+        let mut host = Host::new(&g, &artifacts, profile.clone());
+        host.sessions = 2;
+        let trace = AttackTrace {
+            sessions: 2,
+            draws,
+            wires: Vec::new(),
+            claim: AttackClaim::SoundnessForged {
+                verifier: "Bob".into(),
+                session: 0,
+            },
+        };
+        let run = host
+            .run(
+                &mut TraceDraws::new(&trace),
+                &mut milkybar_host::HonestNetwork,
+            )
+            .unwrap_or_else(|u| panic!("{u}"));
+        let ours = [0, 1].map(|s| report.accepted[s].contains("Bob"));
+        let vm = [0, 1].map(|s| run.sessions[s].accepted[bob]);
+        assert_eq!((ours, vm), (ok, ok), "clock {clock:?}");
+    }
 }

@@ -1,6 +1,10 @@
+examples/state/leaky_ratchet.mb
+secrecy Alice.mk  ATTACK
 examples/state/ratchet.mb
-secrecy Alice.ck  UNKNOWN
+secrecy Alice.ck  HOLDS
 examples/state/sequence.mb
 agreement Server accepts with Client on {seq}  UNKNOWN
 examples/state/sequence_unchecked.mb
-agreement Server accepts with Client on {seq}  UNKNOWN
+agreement Server accepts with Client on {seq}  ATTACK
+examples/state/stamp.mb
+agreement Bob accepts with Alice on {t}  ATTACK

@@ -1,0 +1,33 @@
+// A timestamp (WS20 part b, M4): `now()` is the attacker's clock, a public
+// `Counter`. Alice only stamps forward of her last stamp, which she keeps,
+// but nothing binds the stamp to her, so the attacker rewrites it on the
+// wire: ATTACK, confirmed on the VM.
+protocol Stamp {
+    group G = Ristretto255;
+
+    role Alice {
+        state public last: Counter = 0;
+    }
+
+    role Bob {}
+
+    step send {
+        Alice {
+            let t = now();
+            assert t > last;
+            set last = t;
+        }
+        Alice -> Bob: t;
+    }
+
+    step take {
+        Bob {
+            let u = t;
+        }
+    }
+
+    verify Bob { assert u >= 1; }
+
+    threat { sessions Alice = 2, Bob = 2; network active; }
+    goal agreement Bob accepts with Alice on {t};
+}

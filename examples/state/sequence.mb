@@ -2,8 +2,9 @@
 // message with its counter, and the server accepts a counter only above the
 // last one it accepted, which it keeps across sessions. Replaying session 0's
 // message to the server's second session is rejected; `sequence_unchecked.mb`
-// accepts it. The engine leaves both UNKNOWN until it analyses state (M4);
-// crates/milkybar-host/tests/state.rs decides them on the runtime and the VM.
+// accepts it, an ATTACK. Here the engine stays UNKNOWN: the server asserts
+// inside a step, which the derivation search does not cover (M4);
+// crates/milkybar-host/tests/state.rs decides it on the runtime and the VM.
 protocol Sequence {
     group G = Ristretto255;
 

@@ -1118,6 +1118,29 @@ impl<'p> Gen<'p> {
                     _ => unreachable!("a draw is a scalar or bytes"),
                 })
             }
+            // `now()`: the attacker's choice, the first 8 bytes of a draw, big-endian.
+            ("now", []) => {
+                let Scope::Role(r, Some(site)) = scope else {
+                    return reject("`now()` is only supported in a binding", span);
+                };
+                self.draws.push(Draw {
+                    role: self.roles[*r].name.clone(),
+                    var: site.var.to_string(),
+                    step: site.step.map(str::to_string),
+                    ty: Ty::Counter,
+                    len: 8,
+                });
+                let draws = &mut self.roles[*r].entries[site.entry].entry.draws;
+                draws.push(self.draws.len() - 1);
+                let k = draws.len() - 1;
+                let draw = match site.kind {
+                    BindingKind::Let => format!("declassify(rnd_{k}, \"label:let\")"),
+                    _ => format!("rnd_{k}"),
+                };
+                let first = self.helper(Helper::First(8));
+                self.helpers.extend([Helper::Be64, Helper::FromBe64]);
+                Ok((format!("mbp_from_be64({first}({draw}))"), Ty::Counter))
+            }
             ("be_bytes", [a]) => match self.expr(scope, a)? {
                 (c, Ty::Counter) => {
                     Ok((format!("{}({c})", self.helper(Helper::Be64)), Ty::Bytes(8)))

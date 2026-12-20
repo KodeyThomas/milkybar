@@ -1,8 +1,6 @@
 // `sequence.mb` without the server's `seq > last` check (WS20 part b, M3): the
 // server still keeps the last counter, but accepts session 0's message
-// replayed to its second session. The engine leaves both UNKNOWN until it
-// analyses state (M4); crates/milkybar-host/tests/state.rs decides them on the
-// runtime and the VM.
+// replayed to its second session: ATTACK, confirmed on the VM (M4).
 protocol SequenceUnchecked {
     group G = Ristretto255;
 

@@ -83,13 +83,23 @@ step send {
   start of a session. It stores the role's state where a generated entry
   ends: at the end of each step, and before the role receives again. An
   entry that aborts stores nothing.
+- `now()` (M4) is the attacker's clock: a `public` `Counter`, allowed only as
+  the whole right-hand side of a binding. The runtime takes it from the
+  replay's draws (label as for `random`) and otherwise reads one past the
+  role's last reading, starting at 1. Generated code takes it from a draw,
+  its first 8 bytes big-endian.
 - Codes: M0225 (`state` on anything but a role-level `secret` or `public`
   binding, or a `knows` import of one), M0226 (`set`), M0227 (`Counter`
-  operations and `be_bytes`).
-- `attack` reports UNKNOWN for every goal of a protocol that uses any of
-  these until the engine models state (M4). `examples/state/` holds a
-  hash ratchet over a `state secret` chain key and a sequence-number
-  protocol with and without the `seq > last` check;
+  operations, `be_bytes` and `now()`).
+- `attack` (M4) runs each session on the state the earlier ones stored, as
+  the runtime does, and gives each delivered `Counter` every value that
+  matters (attack README §2.9). It stays UNKNOWN when sessions interleave,
+  when a `set` keeps a value computed from a `nonce`, and, for a HOLDS, unless
+  the search was exhaustive and nothing outside the cover is used (`now()`,
+  `be_bytes` of a delivered counter, compromise). `examples/state/` holds a
+  hash ratchet over a `state secret` chain key (HOLDS) and one that reveals
+  its next key (ATTACK), a sequence-number protocol with the `seq > last`
+  check (UNKNOWN) and without it (ATTACK), and a `now()` stamp (ATTACK);
   `crates/milkybar-host/tests/state.rs` replays session 0's message to the
   server's session 1, which the runtime and the VM both reject with the check
   and both accept without it.
@@ -489,7 +499,7 @@ Each decision has a recommendation.
 
 ## Byte strings and state (WS20 design, part b)
 
-Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. M1 (the `Bytes<N>` surface), M2 (the `bytes/1` theory) and M3 (`state`, `set`, `Counter`, the orderings) are implemented; see "Byte strings: `Bytes<N>`" and "Persistent state" above. It covers `Bytes<N>` and
+Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. M1 (the `Bytes<N>` surface), M2 (the `bytes/1` theory), M3 (`state`, `set`, `Counter`, the orderings) and M4 (the engine's state runs, counter intervals and `now()`) are implemented; see "Byte strings: `Bytes<N>`" and "Persistent state" above. It covers `Bytes<N>` and
 WS20 20.f (counters, sequence numbers, timestamps and persistent per-role
 state, with a `state` qualifier). Hash-based signatures (part c) need both.
 It builds on part a's declarations (#212) and on WS15's timed corruption and

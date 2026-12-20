@@ -1,7 +1,7 @@
 // A hash ratchet (WS20 part b, M3): Alice's chain key is `state secret`, and
 // each session derives a message key from it and moves it forward, so session
-// s uses the s-th key of the chain. The engine leaves the goal UNKNOWN until it
-// analyses state (M4).
+// s uses the s-th key of the chain. HOLDS: the search runs every session on
+// the stored key, and the delivered `n` takes every value that matters (M4).
 protocol Ratchet {
     group G = Ristretto255;
 

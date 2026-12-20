@@ -114,7 +114,7 @@ pub(super) fn attack_trace<R: RngCore + CryptoRng, F: Field>(
             action: match &w.opt {
                 Opt::Honest => WireAction::Honest,
                 Opt::Replay(j) => WireAction::Replay { from_session: *j },
-                Opt::Chosen => WireAction::Chosen,
+                Opt::Chosen | Opt::Count(_) => WireAction::Chosen,
                 Opt::Offset => WireAction::Offset,
                 Opt::Identity => WireAction::Identity,
                 Opt::Derived(d) => WireAction::Derived {

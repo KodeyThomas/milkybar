@@ -1255,6 +1255,21 @@ impl<'a> Ctx<'a> {
             return;
         }
 
+        // ---- now(): an attacker-chosen public `Counter` (WS20 part b) ----
+        if let ExprKind::Call { callee, args } = &stmt.value.kind
+            && callee.name == "now"
+        {
+            let mut flow = Flow::public(Ty::Counter);
+            if !args.is_empty() || stmt.kind == BindingKind::Nonce {
+                let msg = "`now()` takes no argument and binds a `public`, `secret` or `let` value";
+                self.coded(codes::COUNTER_OP, msg, stmt.value.span);
+                flow = Flow::poison();
+            }
+            self.check_type_annotation(&mut flow, stmt);
+            self.bindings[binding_id].flow = Some(flow);
+            return;
+        }
+
         // ---- bare random(...) in RHS: special-cased per binding kind ----
         if self.is_bare_random_call(&stmt.value) {
             self.compute_random_binding_flow(binding_id, stmt);
@@ -2170,6 +2185,11 @@ impl<'a> Ctx<'a> {
             "be_bytes" => {
                 let arg = (args.len() == 1).then(|| self.expr_flow(&args[0], role_idx));
                 self.flow_be_bytes(arg, expr)
+            }
+            "now" => {
+                let msg = "`now()` is only allowed as the whole right-hand side of a binding";
+                self.coded(codes::COUNTER_OP, msg, expr.span);
+                Flow::poison()
             }
             name if name.contains('.') => self.flow_prim(callee, args, expr, role_idx),
             "random" => {

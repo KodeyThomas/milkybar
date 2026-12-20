@@ -321,7 +321,7 @@ fn inputs<F: Field>(know: &Know<F>, target: &Sym<F>) -> Vec<Sym<F>> {
             }
             Sym::Bytes(a) => vec![*a],
             Sym::Cat(p) => super::bytes::atoms_of(p).collect(),
-            Sym::Bool | Sym::Str(_) => Vec::new(),
+            Sym::Bool | Sym::Str(_) | Sym::Counter(_) => Vec::new(),
         };
         for a in atoms {
             if !know.known.contains(&a) && seen.insert(a) {

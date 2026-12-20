@@ -397,14 +397,18 @@ pub fn to_json(
             ]),
         ),
         ("bytes_capacity_words", g.bytes_capacity.into()),
-        (
-            "randomness",
-            J::Obj(vec![
+        ("randomness", {
+            let mut fields = vec![
                 ("draw_len", DRAW_LEN.into()),
                 ("Scalar", g.backend.scalar_draw.into()),
                 ("Bytes", "first-32".into()),
-            ]),
-        ),
+            ];
+            // `now()` (WS20 part b): only where it is drawn, so other manifests are unchanged.
+            if g.draws.iter().any(|d| d.ty == Ty::Counter) {
+                fields.push(("Counter", "first-8-be".into()));
+            }
+            J::Obj(fields)
+        }),
         ("roles", J::Arr(roles.collect())),
         ("messages", J::Arr(messages.collect())),
         ("draws", J::Arr(draws.collect())),

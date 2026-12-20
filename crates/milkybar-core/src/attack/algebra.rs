@@ -175,6 +175,8 @@ pub(super) enum Sym<F: Field> {
     Cat(Vec<Part>),
     Bool,
     Str(String),
+    /// A `Counter`: public, so the value itself (WS20 part b).
+    Counter(u64),
 }
 
 #[derive(Clone, Debug)]

@@ -262,7 +262,14 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             role_exists(proto, r)?;
         }
     }
-    if let Some(why) = super::state::outside(proto).or_else(|| super::bytes::outside(proto)) {
+    let stateful = super::state::uses(proto);
+    let interleaved_state = (stateful && settings.interleave).then_some(
+        "the protocol keeps persistent state and its sessions interleave, which the engine does not yet analyse (WS20 part b, M6)",
+    );
+    if let Some(why) = (super::state::outside(proto))
+        .or(interleaved_state)
+        .or_else(|| super::bytes::outside(proto))
+    {
         return Ok(AttackReport {
             results: proto
                 .goals
@@ -288,8 +295,15 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         .unwrap_or_else(|| "G".into());
     let nslots = slots.len();
     let total_slots = nslots * settings.sessions;
+    // A `Counter` slot's menu is the honest value, the replays and the
+    // interval candidates (`state::Picks`).
+    let picks = super::state::Picks::new(proto, settings.sessions);
     let menu = |k: usize| -> Vec<Opt<F>> {
         let session = k / nslots.max(1);
+        if picks.counter(k) && !settings.passive && !settings.interleave {
+            let relayed = std::iter::once(Opt::Honest).chain((0..session).map(Opt::Replay));
+            return relayed.chain((0..picks.radix(k)).map(Opt::Count)).collect();
+        }
         if settings.interleave {
             interleaved_options(session, settings.sessions)
         } else {
@@ -532,7 +546,14 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             } else {
                 for (k, slot) in config.iter_mut().enumerate() {
                     let opts = menu(k);
-                    *slot = opts[(rng.next_u64() as usize) % opts.len()].clone();
+                    // A sampled `Counter` slot is honest or a replay half the
+                    // time, so the long candidate list does not drown them.
+                    let r = rng.next_u64() as usize;
+                    *slot = match picks.counter(k) {
+                        true if r & 1 == 0 => opts[(r >> 1) % (1 + k / nslots.max(1))].clone(),
+                        true => opts[(r >> 1) % opts.len()].clone(),
+                        false => opts[r % opts.len()].clone(),
+                    };
                 }
             }
         }
@@ -1266,6 +1287,8 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     }
     // Verdicts decided before the menu verdicts below state their bounds here.
     let sessions_work = format!("{} session(s), {work}", settings.sessions);
+    // The goals another method decided before the menu's verdict.
+    let decided: Vec<bool> = results.iter().map(Option::is_some).collect();
     let mut results: Vec<GoalResult> = results
         .into_iter()
         .zip(&proto.goals)
@@ -1314,6 +1337,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 // settle the goal itself, not only where the whitelist refused
                 // the protocol outright.
                 if exhaustive
+                    && !stateful
                     && !st.covered()
                     && let Some(b) = tag_bindings[i].as_ref().filter(|b| b.holds())
                 {
@@ -1421,6 +1445,40 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                     "{m}; but the protocol builds byte strings, and only secrecy is decided over the `bytes/1` theory"
                 ));
             }
+        }
+    }
+    // Persistent state (WS20 part b): each explored run threads the state
+    // exactly and the menu covers every delivered `Counter` (`state::Picks`),
+    // so only the exhaustive menu's own verdict on secrecy or agreement
+    // stands; the other methods reason about one session at a time.
+    if stateful {
+        let gap = super::state::holds_gap(proto).or_else(|| {
+            (!settings.corrupt.is_empty()
+                || !settings.leaks.is_empty()
+                || !settings.grants.is_empty())
+            .then_some("a corruption or leak would reveal state the search does not place in time")
+        });
+        for (i, (r, g)) in results.iter_mut().zip(&proto.goals).enumerate() {
+            let Verdict::Holds(m) = &r.verdict else {
+                continue;
+            };
+            let why = if let Some(why) = gap {
+                why
+            } else if decided[i] {
+                "it rests on a method that does not follow state from session to session"
+            } else if !exhaustive {
+                "the search was sampled"
+            } else if !matches!(
+                g.kind,
+                GoalKind::Secrecy { .. } | GoalKind::Agreement { .. }
+            ) {
+                "only secrecy and agreement are decided with persistent state"
+            } else {
+                continue;
+            };
+            r.verdict = Verdict::Unknown(format!(
+                "{m}; but the protocol keeps persistent state, and {why}"
+            ));
         }
     }
     if settings.interleave {

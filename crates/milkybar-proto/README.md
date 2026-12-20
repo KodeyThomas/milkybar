@@ -57,7 +57,10 @@ A `Counter` (WS20 part b, M3) goes to and from its 8 big-endian bytes through
 the generated `mbp_be64` and `mbp_from_be64`, and is a hash item as
 `mb_item(6u8, ..)`. `c + 1` is preceded by `assert(c < 2^64 - 1)`, so an
 overflow is the role's `REVERT`, as the runtime aborts the role. The orderings
-are `u64` comparisons. `set x = e;` assigns the field `x`.
+are `u64` comparisons. `set x = e;` assigns the field `x`. `now()` (M4) is a
+draw like `random`, of type `Counter` and length 8, read as
+`mbp_from_be64(mbp_first8(rnd_k))`; a manifest that has one lists
+`"Counter": "first-8-be"` under `randomness` and the draw as type `Counter`.
 
 Byte strings other than 32 bytes (WS20 part b) go through generated helpers,
 one per shape: `mbp_cat_A_B` for `++`, `mbp_slice_N_I_J` for a constant

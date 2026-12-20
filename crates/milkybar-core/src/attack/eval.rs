@@ -4,7 +4,7 @@ use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym, poly_mul_bounded};
 use super::bytes::{self, Part};
-use crate::ast::{BinaryOp, Expr, ExprKind, Ident};
+use crate::ast::{BinaryOp, BindingStmt, Expr, ExprKind, Ident};
 use crate::group::{Elem, Field, Fq, Profile};
 use crate::term::{Value, apply_binary, hash};
 
@@ -37,6 +37,8 @@ pub(super) struct Ctx<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) draws: Vec<(String, Value)>,
     /// The symmetric primitives' declarations and what the run did with them.
     pub(super) sym: super::symmetric::State<F>,
+    /// Each role's last `now()` (WS20 part b).
+    pub(super) clock: BTreeMap<String, u64>,
 }
 
 impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
@@ -134,6 +136,14 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         self.eval_at(env, e).map_err(|err| err.at(e.span))
     }
 
+    /// A binding's value: an integer literal bound as `: Counter` is a `Counter`.
+    pub(super) fn eval_binding(&mut self, env: &Env<F>, b: &BindingStmt) -> Result<Dual<F>, Ev> {
+        match (&b.value.kind, &b.ty) {
+            (ExprKind::Int(n), Some(t)) if t.name == "Counter" => Ok(counter(*n)),
+            _ => self.eval(env, &b.value),
+        }
+    }
+
     fn eval_at(&mut self, env: &Env<F>, e: &Expr) -> Result<Dual<F>, Ev> {
         match &e.kind {
             ExprKind::Ident(n) => {
@@ -210,8 +220,27 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 }
             }
             ExprKind::Binary { op, left, right } => {
-                let l = self.eval(env, left)?;
-                let r = self.eval(env, right)?;
+                let (l, r) = (self.eval(env, left)?, self.eval(env, right)?);
+                // An integer literal next to a `Counter` is a `Counter`.
+                let (l, r) = match (&left.kind, &l.sym, &right.kind, &r.sym) {
+                    (_, Sym::Counter(_), ExprKind::Int(n), _) => (l, counter(*n)),
+                    (ExprKind::Int(n), _, _, Sym::Counter(_)) => (counter(*n), r),
+                    _ => (l, r),
+                };
+                if let (Sym::Counter(a), Sym::Counter(b)) = (&l.sym, &r.sym) {
+                    return match op {
+                        // Overflow aborts the role, as in a replay.
+                        BinaryOp::Add => a.checked_add(*b).map(counter).ok_or(Ev::Unbound),
+                        _ => {
+                            let val = apply_binary(*op, l.val.clone(), r.val.clone(), e.span)
+                                .map_err(|d| Ev::Fatal(d.message, Some(d.span)))?;
+                            Ok(Dual {
+                                sym: Sym::Bool,
+                                val,
+                            })
+                        }
+                    };
+                }
                 let val = apply_binary(*op, l.val.clone(), r.val.clone(), e.span)
                     .map_err(|d| Ev::Fatal(d.message, Some(d.span)))?;
                 let sym = match (op, &l.sym, &r.sym) {
@@ -273,6 +302,29 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
 
     fn call(&mut self, env: &Env<F>, callee: &Ident, args: &[Expr]) -> Result<Dual<F>, Ev> {
         match callee.name.as_str() {
+            // The attacker's clock: one tick past the role's last reading. A
+            // replay forces the same values.
+            "now" => {
+                let label = self.label.clone();
+                let role = label.split('.').next().unwrap_or_default().to_string();
+                let t = self.clock.get(&role).map_or(1, |t| t.saturating_add(1));
+                self.clock.insert(role, t);
+                self.draws.push((label, Value::Counter(t)));
+                Ok(counter(t))
+            }
+            "be_bytes" => match args {
+                [a] => match self.eval(env, a)?.sym {
+                    Sym::Counter(c) => {
+                        let b = c.to_be_bytes().to_vec();
+                        Ok(Dual {
+                            sym: Sym::Cat(vec![Part::Lit(b.clone())]),
+                            val: Value::Bytes(b),
+                        })
+                    }
+                    _ => Err(Ev::fatal("be_bytes of a value that is not a Counter")),
+                },
+                _ => Err(Ev::fatal("be_bytes expects one argument")),
+            },
             "random" => match args {
                 [
                     Expr {
@@ -467,6 +519,15 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
             ExprKind::Binary { op, left, right } => {
                 let l = self.eval_sym(env, left)?;
                 let r = self.eval_sym(env, right)?;
+                if matches!(l, Sym::Counter(_)) || matches!(r, Sym::Counter(_)) {
+                    return match (op, &l, &right.kind) {
+                        (BinaryOp::Add, Sym::Counter(c), ExprKind::Int(n)) => {
+                            c.checked_add(*n).map(Sym::Counter).ok_or(Ev::Unbound)
+                        }
+                        (BinaryOp::Add, ..) => Err(Ev::fatal("ill-typed expression")),
+                        _ => Ok(Sym::Bool),
+                    };
+                }
                 match (op, &l, &r) {
                     (BinaryOp::Add, Sym::Scalar(a), Sym::Scalar(b)) => Ok(Sym::Scalar(a.add(b))),
                     (BinaryOp::Add, Sym::Point(a), Sym::Point(b)) => Ok(Sym::Point(a.add(b))),
@@ -553,5 +614,13 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
             name if name.contains('.') => self.call_prim_sym(env, callee, args),
             other => Err(Ev::fatal(format!("unknown function `{other}`"))),
         }
+    }
+}
+
+/// The `Counter` `n`.
+pub(super) fn counter<F: Field>(n: u64) -> Dual<F> {
+    Dual {
+        sym: Sym::Counter(n),
+        val: Value::Counter(n),
     }
 }

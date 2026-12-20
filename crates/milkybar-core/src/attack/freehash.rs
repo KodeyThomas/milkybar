@@ -165,7 +165,7 @@ fn free_args<F: Field>(
             Sym::Point(p) if !poly_has(p, marker_deps) => out.push(strip_gen0(p, gen0)?),
             Sym::Bytes(id) if !marker_deps.contains(id) => {}
             Sym::Cat(p) if !super::bytes::atoms_of(p).any(|id| marker_deps.contains(&id)) => {}
-            Sym::Str(_) => {}
+            Sym::Str(_) | Sym::Counter(_) => {}
             _ => return None,
         }
     }
@@ -203,6 +203,7 @@ fn collision<F: Field>(
             }
             (Sym::Str(s), Sym::Str(t)) if s == t => continue,
             (Sym::Str(_), Sym::Str(_)) => return Ok(None),
+            (Sym::Counter(a), Sym::Counter(b)) if a == b => continue,
             (Sym::Bytes(i), Sym::Bytes(j)) if i == j => continue,
             (Sym::Cat(p), Sym::Cat(q)) if p == q => continue,
             (Sym::Bytes(_) | Sym::Cat(_), Sym::Bytes(_) | Sym::Cat(_)) | (Sym::Bool, Sym::Bool) => {

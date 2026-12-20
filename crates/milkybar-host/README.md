@@ -36,8 +36,9 @@ from the store in its state input, and an entry that completes writes them
 back from its result. One that reverts writes nothing, so session `s` sees
 the state left by the last completed entry of session `s - 1`, as in
 `runtime::replay`. `tests/state.rs` compares the two runtimes over persistence,
-a replayed counter, an aborted entry, a `Counter` overflow and a secret
-ratchet.
+a replayed counter, an aborted entry, a `Counter` overflow, a secret
+ratchet and `now()`. `TraceDraws` gives a `Counter` draw its 8 big-endian
+bytes.
 
 ## Results and UNKNOWN
 

@@ -1,5 +1,5 @@
 //! Persistent state (WS20 part b, M3): `state`, `set`, `Counter`, the orderings and `be_bytes`
-//! in the lexer, parser, analyzer and runtime; the engine leaves them UNKNOWN until M4.
+//! in the lexer, parser, analyzer and runtime, and the engine's runs over them (M4).
 
 use milkybar_core::analyzer::analyze;
 use milkybar_core::attack::{AttackOptions, Verdict, attack};
@@ -170,14 +170,82 @@ fn a_counter_overflow_aborts_the_role() {
     );
 }
 
-#[test]
-fn the_engine_leaves_state_unknown() {
+fn verdicts(src: &str) -> Vec<Verdict> {
     let report = attack(
-        &parse_str(SEQ).unwrap(),
+        &parse_str(src).unwrap(),
         &AttackOptions::default(),
         &mut OsRng,
     )
     .unwrap();
-    assert!(matches!(&report.results[0].verdict,
-        Verdict::Unknown(m) if m.contains("persistent state")));
+    report.results.into_iter().map(|r| r.verdict).collect()
+}
+
+fn example(name: &str) -> String {
+    let path = format!("{}/../../examples/state/{name}", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+#[test]
+fn the_engine_threads_state_through_its_sessions() {
+    let two = example("ratchet.mb").replace(
+        "goal secrecy",
+        "threat { sessions Alice = 2, Bob = 2; network active; } goal secrecy",
+    );
+    for src in [example("ratchet.mb"), two] {
+        assert!(matches!(&verdicts(&src)[0], Verdict::Holds(_)), "{src}");
+    }
+    // Session 1's key is derivable only from what session 0 stored.
+    assert!(matches!(
+        &verdicts(&example("leaky_ratchet.mb"))[0],
+        Verdict::Attack { .. }
+    ));
+    assert!(matches!(
+        &verdicts(&example("sequence_unchecked.mb"))[0],
+        Verdict::Attack { .. }
+    ));
+}
+
+#[test]
+fn a_counter_far_from_the_honest_one_is_found() {
+    let src = SEQ.replace("assert seq > last;", "assert seq > 999;");
+    assert!(matches!(&verdicts(&src)[0], Verdict::Attack { .. }));
+}
+
+#[test]
+fn the_engine_stays_unknown_outside_its_state_model() {
+    let unknown = |src: &str, why: &str| {
+        let v = verdicts(src);
+        assert!(
+            matches!(&v[0], Verdict::Unknown(m) if m.contains(why)),
+            "{why}: {v:?}"
+        );
+    };
+    // A nonce-derived value kept in state would be treated as fresh in later sessions.
+    let kept = example("ratchet.mb")
+        .replace(
+            "secret mk = hash(\"mk\", ck, n);",
+            "nonce r = random(Bytes); secret mk = hash(\"mk\", ck, n, r);",
+        )
+        .replace(
+            "set ck = hash(\"next\", ck);",
+            "set ck = hash(\"next\", mk);",
+        );
+    unknown(&kept, "`nonce`");
+    let interleaved = example("ratchet.mb").replace(
+        "goal secrecy",
+        "threat { sessions Alice = 2, Bob = 2; network active; interleave; } goal secrecy",
+    );
+    unknown(&interleaved, "interleave");
+    let clocked = example("ratchet.mb").replace("secret tag", "let t = now(); secret tag");
+    unknown(&clocked, "now()");
+    let kept = example("ratchet.mb")
+        .replace(
+            "role Bob {}",
+            "role Bob { state public seen = hash(\"seen\"); }",
+        )
+        .replace(
+            "goal secrecy",
+            "step keep { Bob { set seen = tag; } } goal secrecy",
+        );
+    unknown(&kept, "delivered value");
 }

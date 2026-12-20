@@ -20,6 +20,8 @@ pub(super) enum Opt<F: Field> {
     Offset,
     Identity,
     Derived(Deriv<F>),
+    /// The `i`th candidate of a `Counter` slot's interval menu (`state::picks`).
+    Count(usize),
 }
 
 impl<F: Field> Opt<F> {
@@ -31,6 +33,7 @@ impl<F: Field> Opt<F> {
             Opt::Offset => "TAMPERED (+1 / +G)".into(),
             Opt::Identity => "ATTACKER-CHOSEN zero/identity".into(),
             Opt::Derived(d) => format!("DERIVED {}", d.describe()),
+            Opt::Count(_) => "ATTACKER-CHOSEN counter".into(),
         }
     }
 }
@@ -152,6 +155,7 @@ enum ValueType {
     Bytes,
     Bool,
     Str,
+    Counter,
 }
 
 fn dual_value_type<F: Field>(d: &Dual<F>) -> Option<ValueType> {
@@ -161,6 +165,7 @@ fn dual_value_type<F: Field>(d: &Dual<F>) -> Option<ValueType> {
         Sym::Bytes(_) | Sym::Cat(_) => Some(ValueType::Bytes),
         Sym::Bool => Some(ValueType::Bool),
         Sym::Str(_) => Some(ValueType::Str),
+        Sym::Counter(_) => Some(ValueType::Counter),
     }
 }
 
@@ -210,6 +215,8 @@ fn expr_value_type<F: Field>(
             },
             "hash" => Some(ValueType::Bytes),
             "hash_scalar" | "inv" => Some(ValueType::Scalar),
+            "now" => Some(ValueType::Counter),
+            "be_bytes" => Some(ValueType::Bytes),
             _ => None,
         },
     }
@@ -237,6 +244,10 @@ fn placeholder_for_type<R: RngCore + CryptoRng, F: Field>(
         ValueType::Str => Dual {
             sym: Sym::Str(String::new()),
             val: Value::Str(String::new()),
+        },
+        ValueType::Counter => Dual {
+            sym: Sym::Counter(0),
+            val: Value::Counter(0),
         },
     }
 }
@@ -434,6 +445,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
         marker_deps: BTreeSet::new(),
         draws: Vec::new(),
         sym: super::symmetric::State::of(proto),
+        clock: BTreeMap::new(),
     };
     let mut longterm: BTreeMap<String, Env<F>> = proto
         .roles
@@ -507,7 +519,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
                     ctx.label = format!("{role}.{}", b.name.name);
                     ctx.sym.expect = super::symmetric::annotation(b);
                     let env = longterm.get(role).unwrap().clone();
-                    ctx.eval(&env, &b.value).map(|d| {
+                    ctx.eval_binding(&env, b).map(|d| {
                         longterm
                             .get_mut(role)
                             .unwrap()
@@ -533,6 +545,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
     // A `knows` import the encoding cannot carry aborts its owner, as in a replay.
     let longterm_aborted = setup.aborted(|owner, var| encodable::<F>(&longterm[owner][var].val));
 
+    let state = Store::new(proto, sessions, &longterm);
     let mut run = Run {
         proto,
         config,
@@ -557,6 +570,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
         step_asserts: false,
         solve: None,
         widths: std::cell::OnceCell::new(),
+        state,
     };
     for st in &proto.steps {
         for it in &st.items {
@@ -612,6 +626,91 @@ impl<F: Field> Session<F> {
     }
 }
 
+/// Persistent state (WS20 part b): a role's `state` bindings live in its store. An entry of
+/// the generated code loads them as it starts (a role block in a step it was not already in)
+/// and stores them when it ends (the role receives, or another entry of the role starts, or
+/// the session's `verify`), unless the role aborted.
+struct Store<F: Field> {
+    /// `(role, name)` of each `state` binding.
+    names: Vec<(String, String)>,
+    values: BTreeMap<String, Env<F>>,
+    /// The step of each open entry, by `(session, role)`.
+    open: BTreeMap<(usize, String), usize>,
+    /// The interval menu of `Counter` slots (`state::Picks`).
+    pub(super) picks: super::state::Picks,
+}
+
+impl<F: Field> Store<F> {
+    fn new(proto: &Protocol, sessions: usize, longterm: &BTreeMap<String, Env<F>>) -> Store<F> {
+        let names = super::state::names(proto);
+        let values = longterm
+            .iter()
+            .map(|(r, env)| {
+                let own = names.iter().filter(|(o, _)| o == r);
+                let kept = own.filter_map(|(_, n)| Some((n.clone(), env.get(n)?.clone())));
+                (r.clone(), kept.collect())
+            })
+            .collect();
+        Store {
+            names,
+            values,
+            open: BTreeMap::new(),
+            picks: super::state::Picks::new(proto, sessions),
+        }
+    }
+
+    fn store(&mut self, role: &str, sess: &Session<F>) {
+        if sess.aborted.contains(role) {
+            return;
+        }
+        for (_, n) in self.names.iter().filter(|(r, _)| r == role) {
+            if let Some(d) = sess.env.get(role).and_then(|e| e.get(n)) {
+                self.values
+                    .get_mut(role)
+                    .unwrap()
+                    .insert(n.clone(), d.clone());
+            }
+        }
+    }
+
+    /// `role` runs a block of `step` in session `s`.
+    fn enter(&mut self, s: usize, step: usize, role: &str, sessions: &mut [Session<F>]) {
+        if self.names.is_empty() || self.open.get(&(s, role.to_string())) == Some(&step) {
+            return;
+        }
+        let ended: Vec<usize> = (self.open.keys())
+            .filter(|(_, r)| r == role)
+            .map(|(t, _)| *t)
+            .collect();
+        for t in ended {
+            self.open.remove(&(t, role.to_string()));
+            self.store(role, &sessions[t]);
+        }
+        let env = sessions[s].env.get_mut(role).unwrap();
+        for (n, d) in &self.values[role] {
+            env.insert(n.clone(), d.clone());
+        }
+        self.open.insert((s, role.to_string()), step);
+    }
+
+    /// `role` receives in session `s`.
+    fn leave(&mut self, s: usize, role: &str, sess: &Session<F>) {
+        if self.open.remove(&(s, role.to_string())).is_some() {
+            self.store(role, sess);
+        }
+    }
+
+    fn leave_all(&mut self, s: usize, sess: &Session<F>) {
+        let roles: Vec<String> = (self.open.keys())
+            .filter(|(t, _)| *t == s)
+            .map(|(_, r)| r.clone())
+            .collect();
+        for r in roles {
+            self.leave(s, &r, sess);
+        }
+    }
+}
+
 /// A sent value awaiting delivery: `vars[var]` of the send at
 /// `proto.steps[step].items[item]`, `None` when its sender aborted or never
 /// bound it.
@@ -644,6 +743,9 @@ struct Run<'a, 'p, R: RngCore + CryptoRng, F: Field> {
     /// Each wire slot's `Bytes<N>` width (`analyzer::wire_types`), worked out
     /// on first need: only a stopped sender's slot lacks a value to read it from.
     widths: std::cell::OnceCell<Vec<Option<usize>>>,
+    /// Persistent state (WS20 part b): each role's `state` bindings, their stored
+    /// values, and the step of each role's open entry in each session.
+    state: Store<F>,
 }
 
 impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
@@ -659,6 +761,8 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
         }
         let rewinding = self.rewind == Some(role);
         self.ctx.sym.in_verify = false;
+        self.state.enter(s, step, role, &mut self.sessions);
+        let sess = &mut self.sessions[s];
         for stmt in &rb.stmts {
             match stmt {
                 LocalStmt::Binding(b) => {
@@ -677,7 +781,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                     self.ctx.label = format!("{role}.{name}#{s}");
                     self.ctx.program_oracle = rewinding && s > 0;
                     self.ctx.sym.expect = super::symmetric::annotation(b);
-                    let r = self.ctx.eval(&sess.env[role], &b.value);
+                    let r = self.ctx.eval_binding(&sess.env[role], b);
                     self.ctx.program_oracle = false;
                     match r {
                         Ok(d) => {
@@ -711,13 +815,24 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                         Err(Ev::Fatal(message, span)) => return Err(SimError { message, span }),
                     }
                 }
-                // `attack::state::outside` keeps persistent state from the
-                // engine until its theory lands (WS20 part b, M4).
                 LocalStmt::Set(st) => {
-                    return Err(SimError {
-                        message: "`set` is outside the engine".into(),
-                        span: Some(st.span),
-                    });
+                    let name = st.name.name.as_str();
+                    let env = &sess.env[role];
+                    let r = match (&st.value.kind, env.get(name).map(|d| &d.sym)) {
+                        (ExprKind::Int(n), Some(Sym::Counter(_))) => Ok(super::eval::counter(*n)),
+                        _ => self.ctx.eval(env, &st.value),
+                    };
+                    match r {
+                        Ok(d) => {
+                            let public = sess.publics.get(role).is_some_and(|p| p.contains(name));
+                            sess.bind(role, name, d, public);
+                        }
+                        Err(Ev::Unbound) => {
+                            sess.aborted.insert(role.to_string());
+                            break;
+                        }
+                        Err(Ev::Fatal(message, span)) => return Err(SimError { message, span }),
+                    }
                 }
             }
         }
@@ -830,6 +945,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
         let (sent, aborted_delivery) = match bound {
             Some(d) => (d, false),
             None if matches!(opt, Opt::Honest) => return Ok(()),
+            None if self.state.picks.counter(k) => (super::eval::counter(0), true),
             None => {
                 if matches!(opt, Opt::Replay(_)) && replayed.is_none() {
                     return Ok(());
@@ -899,11 +1015,24 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                         .ok_or("a derived delivery could not be replayed")?
                 }
                 Opt::Replay(_) => replayed.unwrap_or_else(|| sent.clone()),
+                Opt::Count(i) => {
+                    let earlier = (self.wires.iter())
+                        .filter(|w| self.state.picks.counter(w.slot_index))
+                        .filter_map(|w| match w.delivered.sym {
+                            Sym::Counter(c) => Some(c),
+                            _ => None,
+                        });
+                    let all = self.state.picks.candidates(earlier);
+                    let t = all.get(*i).or(all.last()).copied().unwrap_or(0);
+                    super::eval::counter(t)
+                }
                 other => apply_opt(&mut self.ctx, other, &sent, s, step, var),
             }
         };
         // Bytes that do not decode abort the receiver, as does a byte string
         // of another width than the slot's.
+        // A receive ends the receiver's open entry, which stores its state.
+        self.state.leave(s, to, &self.sessions[s]);
         let sess = &mut self.sessions[s];
         let wrong_width = width
             .zip(delivered.val.width())
@@ -935,6 +1064,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
 
     fn verify(&mut self, s: usize) -> Result<(), SimError> {
         let proto = self.proto;
+        self.state.leave_all(s, &self.sessions[s]);
         let sess = &mut self.sessions[s];
         let mut roles_with_verify: BTreeSet<&str> = BTreeSet::new();
         let mut failed: BTreeSet<&str> = BTreeSet::new();
@@ -1110,6 +1240,6 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
         },
         // Replays and derivations are resolved in `deliver`; reaching here
         // would mean a silent fallback to the honest value.
-        Opt::Replay(_) | Opt::Derived(_) => unreachable!("resolved in deliver"),
+        Opt::Replay(_) | Opt::Derived(_) | Opt::Count(_) => unreachable!("resolved in deliver"),
     }
 }

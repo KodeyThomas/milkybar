@@ -390,7 +390,7 @@ impl<'a, F: Field> Know<'a, F> {
             Sym::Point(p) => self.ensure_points().query(&self.reduce(p)).is_some(),
             Sym::Bytes(id) => self.known.contains(id),
             Sym::Cat(p) => self.holds(p),
-            Sym::Bool | Sym::Str(_) => true,
+            Sym::Bool | Sym::Str(_) | Sym::Counter(_) => true,
         }
     }
 

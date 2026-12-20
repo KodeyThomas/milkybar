@@ -1018,6 +1018,7 @@ fn hashing_same_inputs_interns_to_the_same_atom() {
         marker_deps: BTreeSet::new(),
         draws: Vec::new(),
         sym: Default::default(),
+        clock: BTreeMap::new(),
     };
     let xval = Scalar::from(9u64);
     let x = scalar_atom(&mut ctx.atoms, "x", xval, false);

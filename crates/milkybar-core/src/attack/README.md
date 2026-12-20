@@ -425,14 +425,41 @@ state", §2.3, in `bytes.rs`.
   with a chosen 16-byte value, `split_key` UNKNOWN by the receive-and-build
   rule).
 
-### 2.9 Persistent state (WS20 part b, M3): not analysed yet
+### 2.9 Persistent state (WS20 part b, M3 and M4)
 
-`state.rs` reports why a protocol is outside the engine when it has a
-`state` binding, a `set`, a `: Counter` binding, an ordering or `be_bytes`.
-`attack_in` then makes every goal UNKNOWN before any search, as for §2.8's
-primitives guard. The engine has no state terms, so it would replay each
-session from the initial state and miss what one session leaves for the next.
-M4 brings the state terms and the counter intervals.
+**Runs.** `sim.rs`'s `Store` keeps each role's `state` bindings across the
+sessions of a run, with the generated code's entry boundaries: a role block
+in a step the role was not already in loads them, and the entry stores them
+when the role next receives, when another of its entries starts, or at the
+session's `verify`, unless the role aborted. On the sequential schedule this
+is exactly `runtime::replay`, so state terms need no separate theory: a
+ratchet's key in session `s` is `s` nested hash atoms of the run. `set`
+evaluates and rebinds; `Counter` values are `Sym::Counter(n)`, public and
+concrete; `c + 1` past 2^64 - 1 aborts the role.
+
+**Counter intervals (decision 6).** A `Counter` wire slot's menu is the honest
+value, the replays, and `state::Picks`' candidates. Every counter of a run is
+a literal, a delivered value, or one of those plus at most `k` increments
+(`k` = the `+ n` sites times the sessions). Two choices of a delivered value
+that differ from every base (the literals, 0, 2^64 - 1 and the earlier
+deliveries) by the same amount where that is at most `k + 1` in size, and with
+the same sign elsewhere, are told apart by no comparison, equality, overflow
+check or hash of the run. The candidates are each base plus `-(k + 1)..=k + 1`
+and the midpoint of each wider gap, which meets every class
+(`state::tests::the_candidates_meet_every_class`). A sampled search draws a
+counter slot from the honest value and replays half the time.
+
+**Fail closed.** `state::outside` keeps every goal UNKNOWN when a `set`
+stores a value computed from a `nonce` (the engine would treat it as fresh in
+the next session), and the driver does when sessions interleave. A HOLDS of a
+stateful protocol stands only when the exhaustive menu decided it on secrecy
+or agreement, and no method that reasons about one session at a time
+(special soundness, the oracle, tag binding) did. It also needs
+`state::holds_gap` to be clear: `now()` (the engine only reads one past the
+last value, monotone as decision 6 assumes, and does not search it), the
+bytes of a delivered counter (`be_bytes` breaks the interval argument), and
+no corruption or leak. Every ATTACK replays through `runtime::replay` and
+the VM as any other.
 
 ## 3. Deduction and search with hashes in checks
 

@@ -1,0 +1,26 @@
+// A ratchet that reveals its next chain key (WS20 part b, M4): session 0
+// publishes k1 = hash("next", mk0), and session 1's message key is
+// hash("mk", k1), which the attacker computes. Only a run that keeps the chain
+// key from session to session sees it: ATTACK with 2 sessions.
+protocol LeakyRatchet {
+    group G = Ristretto255;
+
+    role Alice {
+        secret seed = random(Bytes);
+        state secret k = hash("k", seed);
+    }
+
+    role Bob {}
+
+    step send {
+        Alice {
+            secret mk = hash("mk", k);
+            set k = hash("next", mk);
+            secret next = k;
+        }
+        reveal Alice -> Bob: next;
+    }
+
+    threat { sessions Alice = 2, Bob = 2; network active; }
+    goal secrecy Alice.mk;
+}

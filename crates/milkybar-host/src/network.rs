@@ -346,6 +346,7 @@ impl Draws for TraceDraws {
         let value = self.0.get_mut(&label).and_then(VecDeque::pop_front);
         let len = match d.ty {
             Ty::Bytes(n) => n,
+            Ty::Counter => 8,
             _ => 32,
         };
         let bytes = value
