@@ -1,3 +1,21 @@
+lib/lang/chacha20_poly1305.mb: chacha20: block function (RFC 8439 2.3.2): 271964
+lib/lang/chacha20_poly1305.mb: poly1305: RFC 8439 2.5.2: 19738
+lib/lang/chacha20_poly1305.mb: chacha20_poly1305: RFC 8439 2.8.2: 3207244
+lib/lang/chacha20_poly1305.mb: chacha20_poly1305: lengths across block boundaries: 12118904
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #1: 758240
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #2: 1267478
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #3: 748736
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #4: 491558
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #5: 493998
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #6: 747638
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #1: 235457
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #2: 244877
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #3: 255296
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #4: 255296
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #5: 391170
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #6: 443945
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #7: 231671
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #8: 364691
 lib/lang/keccak.mb: sha3_256 empty (FIPS 202): 23175
 lib/lang/keccak.mb: sha3_256 abc (FIPS 202): 24202
 lib/lang/keccak.mb: keccak_256 empty: 23175
