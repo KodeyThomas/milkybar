@@ -1,10 +1,13 @@
 # milkybar-symvm
 
-Status: **M7, the concrete step loop** (plan workstream WS18). The owner signed
-off this design on 2026-12-19. The crate holds a concrete-only step loop
-(`src/step.rs`) whose outcome and event trace equal `VerifiedArtifact::execute`'s,
-and `lockstep`, the cross-check of §4.9 rule 3. Tags, lifting and the search
-(M8 onwards) are still design.
+Status: **M8a, tags and lifting without the intrinsic binding** (plan workstream
+WS18). The owner signed off this design on 2026-12-19. The crate holds its own
+step loop (`src/step.rs`) whose outcome and event trace equal
+`VerifiedArtifact::execute`'s, `lockstep` (the cross-check of §4.9 rule 3), and
+`lift`: one tagged run of an entry with the rules of §4.2, §4.3 and §4.5
+(`src/lift.rs`, `src/cfg.rs`, `src/term.rs`, `src/group.rs`). The intrinsic
+binding of §4.4 (M8b), summaries and the search (M9 onwards) are still design.
+§4.9 rule 5's line trigger fired at M8a; see there.
 
 Owner direction (2026-12-19): "I'd like the VM to do attacks as well. It should
 be a general purpose compiled language for security protocols. Everything
@@ -311,13 +314,25 @@ This is still "through the VM": the terms come from executing the bytecode, so a
   - `EC_ADD`, `EC_DBL` and `EC_NEG` with the group descriptor and point operands: point `Poly` add, `2·` and neg. Each operand must cover all slots of one node.
   - `EC_SMUL`, `EC_SMUL_VT`, `EC_MSM` and `EC_MSM_VT`: `Σ kᵢ·Pᵢ` via `poly_mul_bounded`. A `Clear` scalar becomes a coefficient. A `Clear` point is accepted only if its coordinates are the manifest coordinates of a declared generator; any other constant point gives `UNKNOWN`, because no discrete log is known for it.
   - `EC_EQ`: on Weierstrass (prime order), the Bool node `Eq(P, Q)`. On Edwards it gives `Opaque`, because Ristretto elements are cosets and two equal elements may have unequal representatives. Only the intrinsic `mbg_eq` decides equality there.
-  - `EC_ON_CURVE`: on a lifted point, a Bool node that is true. Attacker points enter only through `mbg_decode`.
-  - `EC_TO_AFFINE`: `Opaque`.
+  - `EC_ON_CURVE`: on a lifted point, a `Clear` status of 1 (a Bool node that is always true). Attacker points enter only through `mbg_decode`.
+  - `EC_TO_AFFINE`: on a lifted point, the identity on its term: the output slots are the same node's coordinates, and the concrete check compares the point they represent with the node's value. Since #201 secp256k1 `padd` reaches it on a lifted point.
+  - The status word of every modelled group or field op is `Clear` and must be 1 on the run, except `F_INV`'s (`NonZero(x)`) and Weierstrass `EC_EQ`'s (the `Eq` node).
+  - A `Clear` point operand is accepted as a declared generator or the identity (its discrete log is 0); any other gives `UNKNOWN`.
 - **Hash compressions.** `SHA256_BLOCK`, `SHA512_BLOCK` and `KECCAK_F1600`: `Opaque`. Hashes exist only as whole `mb_hash_*` intrinsics.
 - **Equality.** `EQ` of two `Whole` parts of the same type gives `Eq(a, b)`. `EQ` of `Byte(e, i)` parts of two nodes gives the i-th part of `Eq(a, b)`. An `AND` chain over all n parts gives `Eq(a, b)`, which is how `[u8; 32] ==` lowers. A partial chain gives `Opaque`.
+- **Bool plumbing.** `ISZERO` of a Bool node gives `Not`, and `AND` with a `Clear` 1 keeps a Bool node or a partial chain (the `acc = 1` that `[u8; N] ==` starts from).
 - **Everything else on a tagged word is `Opaque`.** That covers the other arithmetic, bit, shift, comparison and `EXP` opcodes.
 
 Each XOP is also checked concretely: the term's concrete value must equal the precompile's output, or the lift is `UNKNOWN`.
+
+**As built (M8a).** The concrete half of a node is computed independently of the precompiles: scalars mod `q` on `U256` arithmetic, Edwards points as `curve25519-dalek` `EdwardsPoint`s and secp256k1 points as `k256` `ProjectivePoint`s. Edwards points stay exact representatives, not Ristretto cosets, because the precompiles act on representatives; `EC_SMUL` multiplies by the integer word, so the reference does too (`k = qℓ + r`, which differs from `r·P` on a torsion part). A precompile's output point is mapped back through its affine coordinates (and, on Edwards, `T = XY/Z`) before the comparison. A tagged word's tags are:
+
+- `Clear`, `Opaque(pc)`;
+- `Whole(n)` for a scalar or Bool node, `Coord(n, k)`, and `Byte(n, i)` for byte `i` of a bytes node held as a word (one word per byte);
+- `Chain(c)`, a partial `EQ`/`AND` chain over the byte parts of two bytes nodes;
+- `Mixed(m)`, a word whose 32 bytes carry different tags, as `MLOAD` reads packed bytes; storing it writes those bytes' tags back.
+
+Shadow memory holds one `ByteTag` (a word's tag and the byte's index in it) per byte. A group whose order and descriptor are not Ristretto255's Edwards curve or secp256k1 has no reference meanings, and `Group::new` refuses it.
 
 ### 4.4 Intrinsics: declared meanings, checked against bytecode
 
@@ -354,6 +369,8 @@ These rules apply to `JUMPI`:
   - Evaluation that reaches an unlifted leaf lifts it on demand, concolically with that run's concrete inputs.
   - Each entry is capped at 16 leaves. Beyond that the result is `UNKNOWN`.
 - **`Opaque` condition, or a back-edge whose condition is not `Clear`:** `UNKNOWN`, with the reason "branch on unmodelled value" or "loop on symbolic data". Loops over symbolic data are therefore refused. The constant-bound copy loops of §1.4 stay `Clear` and cost only shadow bookkeeping.
+
+**As built (M8a).** A successor is reject-only when every path from it within its function reaches `REVERT` through no `CALL`, `RET`, `RETURN`, `STOP`, `TRAP` or backward jump, in at most 256 instructions, and, in a callee, when each caller's return address is the `JUMPI` on the call's status whose fall-through is reject-only too (the lowering's `CALL; JUMPI ok; revert_with_returndata`). Either side of the branch may be the reject-only one: a run that takes it rejects with its constraint false. A non-assert Bool condition on a cycle of its function's graph gives "loop on symbolic data"; any other is recorded as a guard with the direction taken. A lift is one path: the decision tree, lazy leaves and the 16-leaf cap come with summaries (M9). A callee's status word is `Clear`: on the path taken, any data it depends on is already a constraint or a guard.
 
 ### 4.6 Where the existing solver plugs in
 
@@ -435,6 +452,8 @@ the VM's semantics. The following rules keep the second one from drifting.
    **Why 1,200.** §4.3 needs about 20 rule families: data movement, `ADDMOD`/`MULMOD`, `EQ`/`AND`, frames and calls, the branch rules, and one family per XOP group. At about 30 lines each that is roughly 600 lines, and the trigger sits at twice that estimate. The throwaway observer of §1.4 tracked regions only, so it gives no line count; M7 records the real count.
 
    **At M7:** 750 lines, and no drift (M7 in §8).
+
+   **At M8a: the line trigger has fired.** `src/step.rs` is 768 lines (the M7 rules plus the hook), and the tag rules add about 690 lines in `src/lift.rs` (the per-opcode `match`, `EQ`/`AND`/`ADDMOD` rules, the `XOP` rules and checks, frames and memory movement; not counting tag storage, the node types or the reference group) and about 110 in `src/cfg.rs` (the branch rules): about 1,570 against 1,200. The §4.3 rules alone are close to the estimate above; the trigger was set against the rules plus `step.rs`. Lockstep still finds no drift. Whether to keep the separate crate or move to the generic-word interpreter is an owner decision before M8b builds on this.
 
    **The response.** Hitting either trigger reopens a different design: a generic-word interpreter inside `milkybar-vm`, with one dispatch loop over a `Word` trait that has a concrete and a symbolic instance.
    - **For:** one source of semantics, so drift is impossible by construction, and the lockstep checks and most of this section go away.
@@ -546,6 +565,9 @@ Each milestone is a small PR or PR series with its own tests. The concrete paths
   - The crate depends on `milkybar-vm` only; `lower`, `proto` and `core` arrive with M8 and M9.
   - `tests/lockstep.rs` compares the outcome (output, status, trap kind and pc, gas) and the full event trace of both loops at isa 1 and 2: every `test` block of the 19 programs `scripts/check-lower-libs.sh` runs, each also under an out-of-gas limit, a 4 KiB memory bound and a call depth of 2 (1,088 calls), and every entry of an honest and a bit-flipped session of every protocol under `examples/` that generates, plus the secp256k1 twins (5,842 calls over 275 protocols). No drift: 0 mismatches. It takes 25 s on ten cores (238 CPU-s) and runs in CI sweep shard A.
 - **M8, tags and lifting (§4.2–4.5):** intrinsics with dynamic checks, XOP terms, branch and loop rules. Tests: summaries reproduce the VM bytes on all corpus runs and on 16 random inputs per entry; a fixture for each `UNKNOWN` rule.
+  - **M8a, this PR:** `lift`, without the intrinsic binding: a `Hook` in the step loop (monomorphised to nothing for `execute`, so lockstep is unchanged at 0 mismatches), tags and shadow stack and memory, the §4.3 rules with a concrete check on every node they make, and the branch and loop rules of §4.5. Library calls are stepped through; no summary, no hash binding. Every lift also runs `VerifiedArtifact::execute` and compares (`Reason::Drift`). `tests/lift.rs` lifts each rule (scalar ops, `F_INV` with its `NonZero` constraint, `EC_ADD`/`DBL`/`NEG`/`SMUL`/`TO_AFFINE` on Edwards, `EC_SMUL`/`TO_AFFINE`/`EQ` on secp256k1, asserts, guards, the `[u8; N] ==` chain) and has a fixture for each `UNKNOWN` reason: loop on symbolic data, branch on an unmodelled value, symbolic address, `Opaque` call argument, `Opaque` `XOP` operand, split point, constant point, `Opaque` output, bad input, isa 1, and (a unit test) a concrete mismatch. `Shadow` and `Drift` guard internal invariants and have no fixture.
+  - **M8a on the corpus** (`tests/lift_corpus.rs`): every entry call of an honest session of the 139 protocols that generate at isa 2 (845 calls), all arguments as byte inputs. 22 lift whole; 540 stop at an `Opaque` call argument and 283 at a branch on an unmodelled value, all inside codec bodies (`from_le32`, `mbg_decode`, ...) that do byte arithmetic on input bytes, which M8b replaces with declared meanings. None mismatches, loses its shadow or drifts. Cost, one thread, Apple M5 Pro under load from other jobs, two runs: lift 2.4–3.1 s (the tagged run plus its lockstep `execute`) against 0.74–0.93 s of plain runs; the tagged run alone is about 1.7–2.2 s, 3.5–4.5% of M2b's 49.0 s AST engine (M2b: 1.74 s, 3.5%), 5–6% with the lockstep run. This is a lower bound for a full lift: most lifts stop tagging at their first unmodelled sink and run the rest concretely. M8b measures again once the codecs lift.
+  - **M8b, after the vm-isa-2 library redesign (#246):** the §4.4 binding of library bodies to declared meanings, then summaries over the corpus and the 16-input validation.
 - **M9, `simulate_vm`:** the `RunSource` seam and the `RunData` isomorphism test against the AST engine.
 - **M10, rebase the syntactic rules (§2):** one PR per module (`bind`, `special`, `soundness`, `fragment`/`coverage`, `oracle`, `declared`), each with the engines' differential.
 - **M11, `--engine both`:** the harness script and the CI job.
