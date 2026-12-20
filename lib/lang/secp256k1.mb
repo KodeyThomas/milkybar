@@ -502,7 +502,7 @@ fn on_curve(p: Point) -> bool {
 
 // -a: y = 0 (the identity) stays 0.
 fn pneg(a: Point) -> Point {
-    return Point { x: a.x, y: (P - a.y) & ~ct_eq_mask(a.y, 0u256), inf: a.inf };
+    return Point { x: a.x, y: (P -% a.y) & ~ct_eq_mask(a.y, 0u256), inf: a.inf };
 }
 
 // 2a for an affine point (one field inversion), the identity when y = 0.
