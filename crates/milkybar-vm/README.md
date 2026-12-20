@@ -191,6 +191,46 @@ as `body_sha256`. Encodings, gas and `Event` pcs (still absolute; `Call`
 carries the resolved global index) are unchanged (`tests/pic.rs`). Version 1
 is unchanged and has no function hash.
 
+**Rejections end the execution (rework M3).** A `REVERT` in any frame ends
+the execution with `Outcome::Revert { output, gas_used, origin }`, where
+`origin` (`RevertOrigin { function, offset }`) is the reverting function's
+global index and the `REVERT`'s pc relative to its `entry_pc`. No frame
+returns, so no `Event::Ret` follows, and the version 1 nested-revert stack and
+memory checks do not apply; the top-level `REVERT`'s memory check does.
+`CALL` pushes no success word: its stack effect is `nargs` in, `nrets` out,
+and `RET` pushes exactly `nrets` (`Isa::call_status_words`, which the
+verifier, `vm.rs` and symvm's `step.rs` share). Prices are unchanged. In
+version 1 a callee's `REVERT` still returns zero results and status 0, and
+`origin` names the top-level `REVERT`.
+
+**Buffers and `CSELECT` (rework M4a).** `fflags` defines bit 0, `MARGS`, and
+bit 1, `MRETS` (`FuncMeta::MARGS`, `FuncMeta::MRETS`); any other bit is
+`UnknownFuncFlags`, and `fflags` enters the function hash. A `CALL` of a
+`MARGS` function pops `len` (top), then `offset`, then the `nargs` words,
+and copies the caller's `mem[offset, offset + len)` into the new frame's
+argument buffer, expanding the caller's memory over a range past its end, as
+`RETURN` does. A `RET` of an `MRETS` function needs height `nrets + 2`, pops
+`len` and `offset`, copies the callee's `mem[offset, offset + len)` into the
+caller's return data and pushes the `nrets` words. An empty buffer reads no
+memory, so its offset is unused. Three opcodes join version 2 only:
+
+```text
+CSELECT      0x0C  len 1  (3, 1)  gas 3   c a b -> c != 0 ? a : b, c on top
+ARGDATASIZE  0x36  len 1  (0, 1)  gas 2   the argument buffer's length
+ARGDATACOPY  0x37  len 1  (3, 0)  gas 3 + 3 * words(len) + memory expansion
+```
+
+`ARGDATASIZE` and `ARGDATACOPY` are `RETURNDATASIZE` and `RETURNDATACOPY` on
+the argument buffer; a read past it is the trap `ArgdataOutOfBounds`. The
+argument buffer counts toward live memory as return data does. A buffer
+copy costs `3 * words(len)` plus the copying frame's memory expansion, one
+`DynamicGas` charge at the `CALL` or `RET`, after every limit check and
+followed by a `MemRead` of the source range in the copying frame. `CSELECT`
+runs `U256::cselect`, a masked select with no branch on any operand
+(section 5), so its gas and events never depend on its operands. The
+lowering emits none of these yet (rework M4b); version 1 has none of them,
+and every other price is unchanged.
+
 ### 3. Operand model
 
 Operands live in frame memory; the stack carries byte offsets. Every op pops
@@ -390,9 +430,11 @@ selection, and `ADDMOD`/`MULMOD` by a fixed-shape Knuth division with masked
 corrections. `DIV`, `SDIV`, `MOD` and `SMOD` are **variable-time on the host
 and for public operands only**: they keep the early-exit Knuth division, whose
 time depends on the operand lengths, and a secret operand leaks through host
-time. WS14 decision 3 makes both operands of `/` and `%` secret sinks once
-secret qualifiers land; until then milkybar-lang does not stop a secret
-reaching them, and `lower ct` (VM traces) does not see host time.
+time. WS14 decision 3 makes both operands of `/` and `%` secret sinks:
+since WS14 M5, `milkybar lang check`, `lower` and `compile` reject a `secret`
+value reaching them (L0404). That covers values the source marks `secret`
+(every `lib/lang` entry secret is); `lower ct` (VM traces) does not see host
+time.
 
 Tier H (`crates/milkybar-lang/README.md` §6; 10^5 samples per class, fixed
 versus random secret, |t| > 4.5 fails; `ADDMOD`/`MULMOD` as `key op key mod
@@ -417,6 +459,14 @@ after the fix, three Tier H runs at 10^6 samples (2026-12-19) still flag
 5.9 (10.0 before), with nulls at most 2.3 and the `*`, `^` controls clean in two
 of the three. The remaining difference (about 0.3 ns of 380 ns, the fixed class
 faster) is not a branch the check can see, and its source is open.
+
+`U256::cselect` (`CSELECT`, rework M4a) is checked by the same script, more
+strictly: it must be called out of line (it is `#[inline(never)]`), and it
+and anything it calls may contain no conditional jump and no `cmov` at all.
+Its mask passes through `black_box`. `tests/u256_ct.rs` checks it against a
+branching select, and `tests/observer.rs` that gas and the event trace do
+not depend on the condition. The x86-64 assembly at M4a is SSE2 masks
+(`pcmpeqd`, `movmskps`, `sbb`, `pand`/`pandn`/`por`) with no branch.
 
 **Scope (owner, 2026-12-19).** The VM is for analysis only for now: it runs
 test secrets, not live keys. The host claim is therefore limited to no
@@ -760,7 +810,10 @@ Apple M5 need. `SHA256_BLOCK` stays at 96, 10% above its worst need (87).
 
 `mb-vm-gas-v2` is frozen at these values; changing one needs schedule 3.
 `tests/isa.rs` pins every price. Schedule 2 also reprices `MULMOD` for
-version 2 artifacts (decision 6).
+version 2 artifacts (decision 6). Rework M4a adds, in place (R9), `CSELECT`
+(3), `ARGDATASIZE` (2), `ARGDATACOPY` (3 plus copy and expansion) and the
+`MARGS`/`MRETS` buffer copies (`3 * words(len)` plus expansion, section 2);
+no existing price moves.
 
 ### 7. Verifier rules
 
@@ -772,6 +825,13 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
   (`JumpOutOfFunction`), so `JumpCrossesFunction` is version 1 only.
 - `CALL k` indexes the caller's canonical import list; self-imports are
   allowed and longer cycles rejected (M2b, section 2).
+- `CALL` pushes the callee's `nrets` and no success word (M3, section 2).
+- `fflags` uses bits 0 (`MARGS`) and 1 (`MRETS`) only. A `CALL` of a
+  `MARGS` function needs `nargs + 2` words, and an `MRETS` function's `RET`
+  exactly `nrets + 2`. `ARGDATASIZE` and `ARGDATACOPY` appear only in a
+  `MARGS` function (`ArgdataWithoutBuffer`), and the top-level entry has no
+  buffer flag (`TopLevelEntryUsesBuffer`); `execute` refuses such an entry
+  too (`HostError::EntryUsesBuffer`) (M4a, section 2).
 - `XOP` has length 3; `(op, mode)` must be in the table and its reserved
   `mode` bits zero, else `InvalidPrecompile`.
 - The table's `(needs, pushes)` feed the existing stack-height analysis; an

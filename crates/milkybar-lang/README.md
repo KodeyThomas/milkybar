@@ -7,8 +7,8 @@ written in the language are in `lib/lang/` (see its README). The crate has no
 dependencies.
 
 ```sh
-milkybar lang check FILE.mb       # lex, parse, type-check
-milkybar lang check FILE.mb --secrecy  # also report every sink a secret reaches (warnings)
+milkybar lang check FILE.mb       # lex, parse, type-check, check secrecy
+milkybar lang check FILE.mb --secrecy  # also fail on a secrecy warning, and print the counts
 milkybar lang run FILE.mb         # run the `test` blocks in the interpreter
 milkybar lang ir FILE.mb          # print the typed IR
 milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and secret flow
@@ -19,11 +19,18 @@ load its imports (see "Modules (WS17 design)").
 
 ## Secrets (WS14 design)
 
-Status: M1 (syntax), M2 (the report-only checker, `milkybar lang check
---secrecy`, in `secrecy.rs`) and M3 (`milkybar lang audit`, in `audit.rs`)
-are implemented, and M4 (the `lib/lang` cleanup) is done: no secret reaches
-a sink in any bundle (`lib/lang/README.md`, "Secrets"). M5 onwards are
-design. The owner approved all 13 numbered decisions in §9 on 2026-12-19.
+Status: M1 (syntax), M2 (the checker, in `secrecy.rs`) and M3 (`milkybar
+lang audit`, in `audit.rs`) are implemented, and M4 (the `lib/lang` cleanup)
+is done: no secret reaches a sink in any bundle (`lib/lang/README.md`,
+"Secrets"). Since M5 a secret reaching a sink is an error: `milkybar lang
+check`, every `milkybar lower` action that reads source and `milkybar
+compile` fail on it, while L0412 stays a warning that only `lang check
+--secrecy` turns into a failure. `scripts/check-lang-libs.sh` runs `lang check
+--secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
+analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
+(decision 10); until the generator emits qualifiers (M8), a generated program
+has no secret beyond the library entry annotations, which are clean. M6 onwards are design. The owner approved all 13 numbered
+decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
 `lib/lang` bundle is. Each `--secret FN.PARAM` marks a parameter `secret`, as
@@ -31,9 +38,10 @@ an annotation would. The output has no colour or timing, so it is byte-stable
 when piped. The first line repeats the files and flags, and then come:
 
 - one `declassify FILE:LINE:COL in FUNCTION: "reason"` line per `declassify`;
-- one `warning[CODE] FILE:LINE:COL in FUNCTION: message` line per secrecy
-  warning, as `lang check --secrecy` reports it, followed by a `flow:` line
-  giving the call path when the sink is in a callee;
+- one `error[CODE] FILE:LINE:COL in FUNCTION: message` line per sink a
+  secret reaches (or `warning[L0412]` for a `declassify` of a public value),
+  as `lang check` reports it, followed by a `flow:` line giving the call path
+  when the sink is in a callee;
 - a count of each.
 
 Both lists are in source order. The golden lists in `tests/audit/` hold this
@@ -498,7 +506,7 @@ is independent of the language track.
   (the dispatch and range checks), B (`ct_reduce`), D+E+F+G (the
   `declassify` sites with reasons), and the entry annotations together with
   a `lib/lang/README.md` note. Conformance unchanged.
-- **M5, enforce:** secrecy errors become hard errors in `lang check`,
+- **M5, enforce (done):** secrecy errors become hard errors in `lang check`,
   `lower` and `compile`; `scripts/check-lang-libs.sh` runs `--secrecy`.
 - **M6, cross-check:** `lower ct` takes its secret arguments from the
   qualifiers when `--secret-arg` is absent. `scripts/check-lower-libs.sh` runs
@@ -594,8 +602,10 @@ every modulus (a built-in list of standard primes, or a certificate).
 M6 (field types in the front end, §4) is implemented: `field` declarations,
 the type rules, the operators, the built-ins and conversions, `Checked<T>`,
 the interpreter's native arithmetic (`src/field.rs`), L0423–L0426 in the
-checker and L0427 in the secrecy checker. The lowering rejects every field
-type and built-in, and `select`, until M7. A certificate is written after the
+checker and L0427 in the secrecy checker. M7 (the `vm-isa-2` lowering onto
+the `F_*` precompiles, and `select` on both ISAs) is implemented too; see
+`crates/milkybar-lower/README.md`, "Field types (WS16 M7)". `vm-isa-1` rejects
+field types until M8. A certificate is written after the
 modulus, one `q^e: a` per prime factor of `F` (`^e` defaults to 1); a factor
 above 2^64 that is not on the built-in list carries its own `by { .. }`:
 
@@ -1406,6 +1416,15 @@ The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
 analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
 concatenated AST, which is its subject.
 
+**Field types across modules (after WS16 M9).** `pub field F = M;` exports a
+field type: `alias::F` names it, and `alias::F::member(..)` calls its
+associated built-ins (L0445 if `F` is private, L0444 for a member of anything
+else). A `pub` signature that names a private field type, also inside
+`Checked<..>`, is L0446. A field's modulus is checked in its own module's
+order, after the constants of the modules flattened before it, not by global
+offset: an import is loaded at higher offsets than its importer but checked
+first. A single file keeps source order.
+
 ### 1. Today, measured
 
 Everything below was measured at `a189ae9b`.
@@ -1466,8 +1485,7 @@ fn helper(b: bytes) -> bytes { return enc::pad(b); }   // private
 
 - `import "PATH" as NAME;` is a top-level item, and every import comes before
   the first other item. The alias is mandatory.
-- `pub` may come before `fn`, `struct`, `const`, `table` and, once WS16 lands,
-  `field`. There is no `pub import` (no re-exports), no `use`, no glob import,
+- `pub` may come before `fn`, `struct`, `const`, `table` and `field`. There is no `pub import` (no re-exports), no `use`, no glob import,
   no named import list and no method syntax.
 - A path is `NAME (:: NAME)+`. It appears wherever a name does: calls,
   constants, struct literals (`ed::EPoint { .. }`, under today's rule that

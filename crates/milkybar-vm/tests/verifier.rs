@@ -316,8 +316,8 @@ fn isa2_rejections() {
             },
         ),
         (
-            with(ok.clone(), fflags, &[1]),
-            RejectReason::UnknownFuncFlags { func: 1, fflags: 1 },
+            with(ok.clone(), fflags, &[4]),
+            RejectReason::UnknownFuncFlags { func: 1, fflags: 4 },
         ),
         (
             with(ok.clone(), fflags, &[0x80]),
@@ -378,8 +378,7 @@ fn container_v2(funcs: &[(Vec<u8>, &[u32])]) -> Vec<u8> {
     v[20..24].copy_from_slice(&(count as u32).to_be_bytes());
     let mut entry_pc = 0;
     for (c, list) in funcs {
-        let max_stack = u32::from(c[0] == CALL);
-        let mut entry = func_entry((entry_pc, 0, 0, max_stack));
+        let mut entry = func_entry((entry_pc, 0, 0, 0));
         entry[12..14].copy_from_slice(&(list.len() as u16).to_be_bytes());
         v.extend(entry);
         entry_pc += c.len() as u32;
@@ -393,12 +392,10 @@ fn container_v2(funcs: &[(Vec<u8>, &[u32])]) -> Vec<u8> {
     v
 }
 
-/// `CALL k; POP` for each import slot `k` in turn, then `STOP`.
+/// `CALL k` for each import slot `k` in turn, then `STOP`. A `vm-isa-2`
+/// `CALL` of a function with no results pushes nothing.
 fn calls(slots: &[u32]) -> Vec<u8> {
-    let mut v: Vec<u8> = slots
-        .iter()
-        .flat_map(|&k| cat(&[&imm(CALL, k), &[POP]]))
-        .collect();
+    let mut v: Vec<u8> = slots.iter().flat_map(|&k| imm(CALL, k)).collect();
     v.push(STOP);
     v
 }
@@ -442,7 +439,7 @@ fn isa2_import_tables() {
         ),
         (
             container_v2(&[(calls(&[0, 1]), &[1]), leaf.clone()]),
-            RejectReason::CallIndexOutOfRange { pc: 6, index: 1 },
+            RejectReason::CallIndexOutOfRange { pc: 5, index: 1 },
         ),
         // 0 and 1 call each other.
         (
@@ -496,15 +493,110 @@ fn isa2_self_import_is_accepted() {
     // Function 1 imports itself; the call is never taken, so it verifies and runs.
     let skipped = cat(&[
         &[PUSH1, 1],
-        &imm(JUMPI, 13),
+        &imm(JUMPI, 12),
         &imm(CALL, 0),
-        &[POP, JUMPDEST, STOP],
+        &[JUMPDEST, STOP],
     ]);
     let mut bytes = container_v2(&[(calls(&[0]), &[1]), (skipped, &[1])]);
-    // Function 1's `declared_max_stack` is 1: the condition, then the call's status word.
+    // Function 1's `declared_max_stack` is 1: the condition.
     bytes[24 + 16 + 8..24 + 16 + 12].copy_from_slice(&1u32.to_be_bytes());
     let art = verify(&bytes, &profile_v2(), Some(0)).unwrap();
     assert_eq!(art.imports(1), &[1]);
     let out = art.execute(0, &[], &profile_v2()).unwrap();
     assert!(matches!(out, milkybar_vm::Outcome::Success { .. }), "{out}");
+}
+
+/// Rework M4a: `MARGS` and `MRETS` change the `CALL` and `RET` stack effects, `ARGDATA*` need an
+/// argument buffer, and the top-level entry takes none.
+#[test]
+fn isa2_buffer_flags() {
+    use milkybar_vm::FuncMeta;
+    use milkybar_vm::asm::Program;
+    let both = FuncMeta::MARGS | FuncMeta::MRETS;
+    // Function 0 takes one word and a buffer, and returns one word and a buffer.
+    let program = |caller_pushes: u64, ret_height: u64| {
+        let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+        let f = p.func(1, 1).flags(both);
+        for _ in 1..ret_height {
+            f.op(ARGDATASIZE);
+        }
+        f.op(RET);
+        let entry = p.func(0, 0);
+        for i in 0..caller_pushes {
+            entry.push_u64(i);
+        }
+        entry.call(0).op(POP).op(STOP);
+        p
+    };
+    // A call pops `nargs + 2` and pushes `nrets`; `RET` needs `nrets + 2`.
+    let art = program(3, 3).build(&profile_v2(), Some(1)).unwrap();
+    assert_eq!(art.funcs()[0].fflags, both);
+    assert_eq!(
+        (art.funcs()[0].call_pops(), art.funcs()[0].ret_height()),
+        (3, 3)
+    );
+    let cases = [
+        (
+            program(2, 3),
+            RejectReason::CallHeightUnderflow { func: 1, pc: 6 },
+        ),
+        (
+            program(3, 1),
+            RejectReason::ReturnHeightMismatch {
+                func: 0,
+                pc: 0,
+                height: 1,
+                expected: 3,
+            },
+        ),
+    ];
+    for (p, want) in cases {
+        assert_eq!(p.build(&profile_v2(), Some(1)).unwrap_err(), want);
+    }
+    // `ARGDATA*` without `MARGS`, also under `MRETS` alone.
+    for (op, flags) in [(ARGDATASIZE, 0), (ARGDATACOPY, FuncMeta::MRETS)] {
+        let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+        p.func(3, 0).flags(flags).op(op).op(STOP);
+        let got = p.build(&profile_v2(), None).unwrap_err();
+        assert_eq!(got, RejectReason::ArgdataWithoutBuffer { func: 0, pc: 0 });
+    }
+    // A buffer function verifies on its own but is no top-level entry.
+    for flags in [FuncMeta::MARGS, FuncMeta::MRETS] {
+        let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+        p.func(0, 0).flags(flags).op(STOP);
+        p.build(&profile_v2(), None).unwrap();
+        let got = p.build(&profile_v2(), Some(0)).unwrap_err();
+        assert_eq!(
+            got,
+            RejectReason::TopLevelEntryUsesBuffer {
+                func: 0,
+                fflags: flags
+            }
+        );
+    }
+    let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+    p.func(0, 0).flags(4).op(STOP);
+    let got = p.build(&profile_v2(), None).unwrap_err();
+    assert_eq!(got, RejectReason::UnknownFuncFlags { func: 0, fflags: 4 });
+    for (reason, text) in [
+        (
+            RejectReason::ArgdataWithoutBuffer { func: 2, pc: 9 },
+            "function 2, pc 9: reads an argument buffer it does not take",
+        ),
+        (
+            RejectReason::TopLevelEntryUsesBuffer { func: 0, fflags: 3 },
+            "top-level entry 0 has buffer flags 0x03; it must have none",
+        ),
+        (
+            RejectReason::ReturnHeightMismatch {
+                func: 0,
+                pc: 4,
+                height: 1,
+                expected: 3,
+            },
+            "function 0, pc 4: returns with stack height 1, not 3",
+        ),
+    ] {
+        assert_eq!(reason.to_string(), text);
+    }
 }

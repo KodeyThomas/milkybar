@@ -19,7 +19,9 @@ use milkybar_vm::{Profile, VerifiedArtifact};
 use crate::json::Json;
 use crate::lower::{Parsed, ReportSites, encode_cli_args, hex_of, report_outcome};
 
-const FORMAT: &str = "milkybar-lower-manifest-1";
+/// Version 2 adds each tag's scope (`vm-isa-2` tags are per-function ordinals), so a version 1
+/// sidecar, whose tags carry none, is refused.
+const FORMAT: &str = "milkybar-lower-manifest-2";
 
 /// The sidecar of `artifact`, or of its entry `entry` when it holds several.
 pub(crate) fn sidecar_path(artifact: &str, entry: Option<&str>) -> String {
@@ -64,6 +66,7 @@ pub(crate) fn sidecar_json(
             tag.tag.into(),
             tag.function.as_str().into(),
             line(tag.span).into(),
+            tag.scope.map(|f| f as u64).into(),
         ])
     });
     let functions = functions.iter().map(|f| {
@@ -112,7 +115,8 @@ pub(crate) struct Sidecar {
     manifest: Manifest,
     artifact_sha256: String,
     source_path: String,
-    tag_lines: Vec<(u64, usize)>,
+    /// Each tag's word and scope, and its line.
+    tag_lines: Vec<((u64, Option<usize>), usize)>,
     functions: Vec<(String, u64, u64)>,
     lines: Vec<(u64, usize)>,
 }
@@ -121,7 +125,7 @@ impl ReportSites for Sidecar {
     fn reject_line(&self, tag: &RejectTag) -> String {
         self.tag_lines
             .iter()
-            .find(|(t, _)| *t == tag.tag)
+            .find(|(t, _)| *t == (tag.tag, tag.scope))
             .map_or(0, |&(_, line)| line)
             .to_string()
     }
@@ -216,11 +220,16 @@ pub(crate) fn parse_sidecar(text: &str) -> Result<Sidecar, String> {
         .try_into()
         .map_err(|_| "`artifact_sha256` must be 32 bytes")?;
     let mut tag_lines = Vec::new();
-    for [tag, function, at] in tuples::<3>(&json, "rejection_tags")? {
-        tag_lines.push((tag.num()?, line(at)?));
+    for [tag, function, at, scope] in tuples::<4>(&json, "rejection_tags")? {
+        let scope = scope
+            .opt_num()?
+            .map(|f| usize::try_from(f).map_err(|_| "tag scope out of range"))
+            .transpose()?;
+        tag_lines.push(((tag.num()?, scope), line(at)?));
         manifest.rejection_tags.push(RejectTag {
             tag: tag.num()?,
             function: function.str()?.to_string(),
+            scope,
             span: Span::new(0, 0),
         });
     }

@@ -96,12 +96,6 @@ impl<'t> Parser<'t> {
 
         while !self.at(&TokenKind::Eof) {
             // `field` is a keyword only here, at the start of an item.
-            if self.at_ident("field") {
-                if let Some(f) = self.parse_field() {
-                    fields.push(f);
-                }
-                continue;
-            }
             // `import` and `pub` are keywords only here, at the start of an item.
             if self.at_ident("import") {
                 if let Some(i) = self.parse_import() {
@@ -112,21 +106,29 @@ impl<'t> Parser<'t> {
             let public = self.at_ident("pub");
             if public {
                 self.pos += 1;
-                if !matches!(
+            }
+            if self.at_ident("field") {
+                if let Some(f) = self.parse_field(public) {
+                    fields.push(f);
+                }
+                continue;
+            }
+            if public
+                && !matches!(
                     self.peek(),
                     TokenKind::Struct | TokenKind::Const | TokenKind::Table | TokenKind::Fn
-                ) {
-                    let mut d = Diagnostic::error(
-                        "expected `fn`, `struct`, `const` or `table` after `pub`",
-                        self.peek_span(),
-                    );
-                    if self.at(&TokenKind::Test) || self.at_ident("import") {
-                        d = d.with_code(codes::PUB_MISPLACED);
-                    }
-                    self.error(d);
-                    self.recover_item();
-                    continue;
+                )
+            {
+                let mut d = Diagnostic::error(
+                    "expected `fn`, `struct`, `const`, `table` or `field` after `pub`",
+                    self.peek_span(),
+                );
+                if self.at(&TokenKind::Test) || self.at_ident("import") {
+                    d = d.with_code(codes::PUB_MISPLACED);
                 }
+                self.error(d);
+                self.recover_item();
+                continue;
             }
             match self.peek() {
                 TokenKind::Struct => {
@@ -172,8 +174,8 @@ impl<'t> Parser<'t> {
         }
     }
 
-    /// `field NAME = MODULUS;` or `field NAME = MODULUS by { CERT };`.
-    fn parse_field(&mut self) -> Option<FieldDecl> {
+    /// `field NAME = MODULUS;` or `field NAME = MODULUS by { CERT };`, after any `pub`.
+    fn parse_field(&mut self, public: bool) -> Option<FieldDecl> {
         let start = self.peek_span();
         self.pos += 1;
         let Some(name) = self.expect_ident("expected a field type name after `field`") else {
@@ -186,6 +188,7 @@ impl<'t> Parser<'t> {
         self.expect(&TokenKind::Semicolon)?;
         Some(FieldDecl {
             name,
+            public,
             modulus,
             cert,
             span: self.span_from(start),

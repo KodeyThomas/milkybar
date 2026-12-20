@@ -302,8 +302,11 @@ fn run_driver(driver: &LoweredTestDriver, profile: &Profile) -> (CompiledTestOut
                         },
                     }
                 }
-                VmOutcome::Revert { output, .. } => CompiledTestOutcome::Reject {
-                    tag: lowered.manifest.rejection_tag_from_output(&output).cloned(),
+                VmOutcome::Revert { output, origin, .. } => CompiledTestOutcome::Reject {
+                    tag: lowered
+                        .manifest
+                        .rejection_tag_from_output(origin, &output)
+                        .cloned(),
                     output,
                 },
                 VmOutcome::Trap { kind, pc, .. } => CompiledTestOutcome::Trap {

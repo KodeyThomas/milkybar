@@ -119,10 +119,12 @@ impl Executor for Vm<'_> {
         self.gas.push((symbol.to_string(), outcome.gas_used()));
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
-            Outcome::Revert { output, .. } => match manifest.rejection_tag_from_output(&output) {
-                Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
-                None => Err(fault("REVERT without a rejection tag".into())),
-            },
+            Outcome::Revert { output, origin, .. } => {
+                match manifest.rejection_tag_from_output(origin, &output) {
+                    Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
+                    None => Err(fault("REVERT without a rejection tag".into())),
+                }
+            }
             other => Err(fault(format!("{other:?}"))),
         }
     }

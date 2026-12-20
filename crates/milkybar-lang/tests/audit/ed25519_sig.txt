@@ -1,2 +1,2 @@
 audit: prims.mb ed25519.mb sha512.mb ed25519_sig.mb --secret ed25519_sign.seed --secret ed25519_public_key.seed
-0 declassification(s), 0 secrecy warning(s)
+0 declassification(s), 0 secrecy error(s), 0 warning(s)

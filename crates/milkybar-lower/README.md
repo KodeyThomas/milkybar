@@ -172,7 +172,8 @@ initial stack carries only words. The compiler appends a wrapper function
 whose `nargs` equals the entry ABI's total word count and whose `nrets` is 0.
 The wrapper calls the source entry using its own initial stack words (the
 source entry consumes the same ABI words in its prologue), re-raises a
-`REVERT` unchanged, and encodes the result with `RETURN`. `Lowered::entry` is
+`REVERT` unchanged at `vm-isa-1` (at `vm-isa-2` the `REVERT` has already
+ended the execution), and encodes the result with `RETURN`. `Lowered::entry` is
 the wrapper index and `Lowered::source_entry` is the source function index.
 `Lowered::functions` lists every VM function in table order; the wrapper is
 the final entry with `is_wrapper = true`, so every `source_map` function index
@@ -191,7 +192,8 @@ tags:
   returns to the wrapper over `RET`; the wrapper still declares `nrets == 0`).
 - `rejection_tags`: the same `RejectTag` list as `Lowered::rejection_tags`.
   `Manifest::rejection_tag` resolves a 32-byte word and
-  `Manifest::rejection_tag_from_output` resolves `REVERT` output bytes.
+  `Manifest::rejection_tag_from_output` resolves `REVERT` output bytes, each
+  at the revert's `RevertOrigin`.
 
 Argument encoding in initial stack words, `arg_0` deepest, in parameter order:
 
@@ -286,12 +288,21 @@ produces the same bytes as before.
 
 ## Rejections and source map
 
-`assert` lowers to `REVERT` with a unique 32-byte tag, never `TRAP`. The tag
-counter starts at 1 in deterministic function and statement order;
-`Lowered::rejection_tags` maps it to the function name and source span, and
-`Lowered::rejection_tag` decodes a returned word. A `REVERT` from a callee is
-re-emitted by the caller from `RETURNDATA*` bytes, so tags survive any call
-depth. Sticky traps are never converted.
+`assert` lowers to `REVERT` with a 32-byte tag, never `TRAP`.
+`Lowered::rejection_tags` maps each tag to the function name and source span,
+and `Lowered::rejection_tag` decodes a returned word at the VM's
+`RevertOrigin`. Sticky traps are never converted.
+
+- `vm-isa-1`: one counter numbers the asserts from 1 in deterministic function
+  and statement order, so a tag is unique in the artifact (`RejectTag::scope`
+  is `None`). A `REVERT` from a callee returns status 0, and the caller
+  re-emits it from `RETURNDATA*` bytes, so tags survive any call depth.
+- `vm-isa-2`: a tag is the assert's ordinal in its function (1, 2, ...), so
+  a function's tags do not depend on the rest of the artifact, and `scope` is
+  the function's VM index. Any `REVERT` ends the execution, and the VM reports
+  the function and entry-relative pc as `Outcome::Revert`'s `origin`. A tag
+  resolves only at an origin in its scope. Call sites carry no re-raise: 11
+  gas less per call on the success path.
 
 `Lowered::source_map` records statement-granular bytecode `pc` values against
 source spans, plus the exact `TRAP` pc of every bounds check and the
@@ -359,6 +370,64 @@ Weierstrass fallback matters. The two-term `EC_MSM*` prims run the same
 cases, each paired with the next point and scalar. The hash prims run on
 zero, all-ones and random states and blocks.
 `tests/constant_time.rs` checks the scalar multiplications on both ISAs.
+
+### Field types (WS16 M7)
+
+The field types of `crates/milkybar-lang/README.md` §4 lower on `vm-isa-2`
+only (`src/emit/field.rs`); on `vm-isa-1` every field type, literal, constant
+and built-in is rejected until M8. A field value is one canonical word, a
+scalar for locals, internal parameters and results, struct fields (such as
+`Checked<F>`) and array elements. The entry ABI carries integers and `bool`
+only, so a field crosses it as `F::from_u256(x)` and `to_u256(v)`: a field
+parameter would need a canonical check at the boundary.
+
+- `+`, `-`, `*` (`F_SQR` when both operands are the same local), unary `-`
+  and `pow` are one inline `XOP` each, with the modulus written to a slot as
+  the descriptor and a local operand read in place. Their status is always 1
+  for canonical operands and a declared modulus, so it is dropped.
+- `inv(a)` and `a / b` run `F_INV` and trap `TRAP_DIVISION_BY_ZERO` (5) on its
+  status, at the expression's span, as the interpreter does; `/` then runs
+  `F_MUL`. This status test is the only branch any field operation emits, and
+  the reason L0427 flags a secret divisor.
+- `try_inv` and `sqrt` (with the declaration's non-residue `z`) store the
+  status as the `ok` of their `Checked` result, with no branch.
+- `F::from_u256`, `from_le_bytes` and `from_be_bytes` compute `ok = x < m` as
+  the borrow out of `x - m` (`borrow_mask`), and `v = x & -ok`.
+- `F::reduce`, `reduce_wide`, `reduce_le_bytes` and `reduce_be_bytes` use
+  Horner's rule over chunks of `w = bits(m) - 1` bits: each chunk is below
+  `2^w < m`, so `acc = acc * 2^w + chunk` is one `F_MUL` and one `F_ADD` on
+  canonical operands, with no precompile ever seeing a non-canonical one. The
+  chunk boundaries depend on `m` only: two chunks for a 253- to 256-bit
+  modulus and a 256-bit input, 24 for `q = 3329`.
+- `to_le_bytes` and `to_be_bytes` are shifts and masks; `select(c, a, b)` is
+  `b ^ (-c & (a ^ b))` on any one-word type, on both ISAs.
+
+`tests/fields.rs` runs every operator and built-in against the interpreter on
+nine fields (3, 7, 3329, 8380417, the Ed25519 and secp256k1 primes and group
+orders, and the BLS12-381 scalar order) with the edge values 0, 1, 2, `m - 1`,
+`m - 2`, `(m - 1) / 2`, `m`, `m + 1`, `2^255 - 1` and `2^256 - 1`, every
+pair of them for the binary forms, random words, and byte arrays of both
+encodings. A zero divisor must trap at the same span on both sides. The same
+file checks that the branch-free forms have one trace for any secret operand,
+0 included, and that each operation costs no more gas than the `prim_*` call
+or library routine it replaces (difference of two entries that differ only in
+the operation, Ed25519 field, `vm-isa-2`):
+
+| Operation | Field type | `prim_*` or library | Saved |
+|---|---:|---:|---:|
+| `a + b` (`prim_fadd(P, a, b).v`) | 40 | 80 | 40 |
+| `a - b` (`prim_fsub`) | 40 | 80 | 40 |
+| `a * b` (`prim_fmul`) | 88 | 128 | 40 |
+| `a * a` (`prim_fsqr`) | 85 | 110 | 25 |
+| `-a` (`prim_fneg`) | 37 | 62 | 25 |
+| `inv(a)` (`prim_finv`, no zero trap) | 3,338 | 3,354 | 16 |
+| `a / b` (`prim_fmul(P, a, prim_finv(P, b).v)`, no zero trap) | 3,426 | 3,482 | 56 |
+| `pow(a, e)` (`prim_fpow`) | 3,332 | 3,372 | 40 |
+| `sqrt(a).v` (`prim_fsqrt`) | 6,718 | 6,733 | 15 |
+| `Fe::reduce(a)` (`ct_reduce(a, P, 1)`) | 173 | 778 | 605 |
+| `Scalar::reduce(a)` (`ct_reduce(a, L, 3)`) | 173 | 1,368 | 1,195 |
+| `Scalar::reduce_wide(lo, hi)` (`mb_scalar_wide`'s formula) | 319 | 2,956 | 2,637 |
+| `Fe::from_u256(a).v` (`a & borrow_mask(a, P)`) | 107 | 164 | 57 |
 
 ## Costs
 
@@ -443,7 +512,7 @@ every precompile's operand digest (non-zero only for the `*_VT` ops, so a
 secret reaching `EC_SMUL_VT` is a control-flow leak at its call), the
 frame-memory access sequence,
 and total gas. The first divergence is reported with its source line and the
-secret values that caused it (`LEAK`, exit 1). Agreement over all samples is
+secret values that caused it (`LEAK`, exit 2). Agreement over all samples is
 `NO LEAK OBSERVED` (exit 0); that is evidence, not a proof. A sample that traps
 or runs out of gas makes the result `UNKNOWN` (exit 3). Channels are hashed in
 1024-event blocks, so a run keeps one word per block rather than its trace. A

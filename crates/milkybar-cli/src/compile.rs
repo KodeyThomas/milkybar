@@ -93,10 +93,20 @@ pub fn compile_main(args: &crate::flags::Args) {
         process::exit(1);
     });
     let program = g.program();
-    if let Err(diags) = milkybar_lang::compile(&program) {
+    let typed = milkybar_lang::compile(&program).unwrap_or_else(|diags| {
         // A generator bug, never a protocol property: refuse rather than write unchecked source.
         fail(
             &format!("generated source does not type-check: {}", diags[0].message),
+            1,
+        )
+    });
+    // WS14 M5: a secret reaching a sink in the generated program or its libraries is refused.
+    if let Some(d) = milkybar_lang::secrecy::check(&typed)
+        .iter()
+        .find(|d| d.severity == milkybar_lang::Severity::Error)
+    {
+        fail(
+            &format!("generated source fails the secrecy check: {}", d.message),
             1,
         );
     }

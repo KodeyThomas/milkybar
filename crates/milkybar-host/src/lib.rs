@@ -353,9 +353,9 @@ impl<'a> Host<'a> {
         let source = &self.artifacts.source;
         match &step.outcome {
             Outcome::Success { .. } => Ok(step),
-            Outcome::Revert { output, .. } => {
+            Outcome::Revert { output, origin, .. } => {
                 let site = manifest
-                    .rejection_tag_from_output(output)
+                    .rejection_tag_from_output(*origin, output)
                     .and_then(|t| self.g.assert_at(t.span.line_col(source).0));
                 step.rejected = Some(site.cloned().ok_or_else(|| {
                     self.unknown(&step, "REVERT without a protocol assert".into())

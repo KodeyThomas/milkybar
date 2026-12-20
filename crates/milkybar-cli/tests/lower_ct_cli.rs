@@ -58,7 +58,7 @@ fn branchy_mulmod_leaks_at_its_secret_branch() {
         "--arg",
         &format!("m={P256}"),
     ]);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 2, "{out}");
     assert!(out.contains("LEAK (control flow)"), "{out}");
     assert!(
         out.contains("in mulmod at line 32: if bit == 1u256 {"),
@@ -101,7 +101,7 @@ fn secret_array_index_leaks_through_memory_addresses() {
         "fn f(s: u64) -> u64 {\n    let t: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];\n    return t[s & 7u64];\n}\n",
     );
     let (code, out) = ct_source(&path, &[]);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 2, "{out}");
     assert!(out.contains("LEAK (memory address)"), "{out}");
     assert!(out.contains("in f at line 3: return t[s & 7u64];"), "{out}");
 }
@@ -115,6 +115,17 @@ fn a_trapping_sample_is_unknown_not_clean() {
     let (code, out) = ct_source(&path, &[]);
     assert_eq!(code, 3, "{out}");
     assert!(out.contains("UNKNOWN: sample 0 did not complete"), "{out}");
+}
+
+#[test]
+fn a_compile_error_exits_1_not_the_leak_code() {
+    let path = source(
+        "ill_typed",
+        "fn f(s: u64) -> u64 {\n    return s + true;\n}\n",
+    );
+    let (code, out) = ct_source(&path, &[]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("error") && !out.contains("LEAK"), "{out}");
 }
 
 #[test]
@@ -161,7 +172,7 @@ fn usage_errors_exit_1() {
     ];
     for args in cases {
         let (code, out) = ct(args);
-        // A leak also exits 1; a usage error says `error:` and prints no verdict.
+        // A usage error says `error:` and prints no verdict; a leak exits 2.
         assert_eq!(code, 1, "{args:?}: {out}");
         assert!(
             out.contains("error: ") && !out.contains("LEAK"),

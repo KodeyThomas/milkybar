@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run lib/lang self-tests and generated conformance vectors; --public adds the pinned hash suites,
-# --tier-a the law suites, --negative a tamper control. Exit 1 on any mismatch, abort or tool failure.
+# Run the secrecy check on every lib/lang bundle, the lib/lang self-tests and the generated
+# conformance vectors; --public adds the pinned hash suites, --tier-a the law suites, --negative a
+# tamper control. Exit 1 on any secrecy diagnostic, mismatch, abort or tool failure.
 # Usage: scripts/check-lang-libs.sh [--public] [--tier-a] [--negative] [milkybar-binary]
 set -euo pipefail
 
@@ -387,6 +388,23 @@ if [ "$negative" -eq 1 ]; then
         sed 's/^/    /' "$ndir/gen.log" | head -10
     fi
 fi
+
+# WS14 M5: every bundle must pass `lang check --secrecy`, which fails on any secrecy diagnostic.
+secrecy_bundles=0
+secrecy_failed=0
+while read -r name files; do
+    name=${name%:}
+    read -ra parts <<<"$files"
+    for part in "${parts[@]}"; do cat "lib/lang/$part"; echo; done >"$out/secrecy-$name.mb"
+    secrecy_bundles=$((secrecy_bundles + 1))
+    if ! "$bin" lang check "$out/secrecy-$name.mb" --secrecy >"$out/secrecy-$name.out" 2>&1; then
+        secrecy_failed=$((secrecy_failed + 1))
+        echo "lang-libs: secrecy $name failed:"
+        sed 's/^/    /' "$out/secrecy-$name.out" | head -20
+    fi
+done < <(grep -v '^#' lib/lang/bundles.txt)
+tool_failures=$((tool_failures + secrecy_failed))
+echo "lang-libs: secrecy bundles=$secrecy_bundles failed=$secrecy_failed"
 
 t1=$(now)
 wall=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", b - a }')

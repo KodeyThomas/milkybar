@@ -1,7 +1,7 @@
 //! 256-bit unsigned word with the exact arithmetic `vm-isa-1` needs.
 //! Limbs are little-endian `u64`s. No dependencies.
 //!
-//! `ADDMOD`, `MULMOD`, comparisons and shifts run in time independent of their operand values:
+//! `ADDMOD`, `MULMOD`, `CSELECT`, comparisons and shifts run in time independent of their operand values:
 //! no data-dependent branch, early exit or table index, only fixed loops and masks. Their
 //! division is Knuth's algorithm D in a fixed shape: the divisor is normalised by a branch-free
 //! count of leading zeros, every quotient digit is estimated by a reciprocal (Möller and
@@ -271,6 +271,17 @@ impl U256 {
         let (_, r) = a.div_rem(b);
         if na { r.wrapping_neg() } else { r }
     }
+
+    /// `CSELECT`: `a` if `c != 0`, else `b`, by masks only (`README.md`, R6a). The mask passes
+    /// through `black_box`, so LLVM cannot turn the select back into a branch or a `cmov`, and
+    /// the function stays out of line so `scripts/check-ct-asm.sh` sees the copy that runs.
+    #[inline(never)]
+    pub fn cselect(c: U256, a: U256, b: U256) -> U256 {
+        let nz = c.0[0] | c.0[1] | c.0[2] | c.0[3];
+        let bit = (nz | nz.wrapping_neg()) >> 63;
+        let m = black_box(0u64.wrapping_sub(bit));
+        U256(std::array::from_fn(|i| b.0[i] ^ (m & (a.0[i] ^ b.0[i]))))
+    }
 }
 
 /// All ones when `a == b`, without a branch.
@@ -497,9 +508,9 @@ fn divrem<const LIMBS: usize>(u: &[u64; 8], v: &[u64; 4]) -> ([u64; 8], [u64; 8]
 /// Knuth's algorithm D with early exits, for public operands only: its time depends on the
 /// operands' lengths and on every quotient digit. `DIV`, `SDIV`, `MOD` and `SMOD` use it, and the
 /// README marks them variable-time on the host: WS14 decision 3 makes both operands of `/` and
-/// `%` secret sinks in milkybar-lang (enforced once secret qualifiers land, not yet).
-/// `pow2_512_mod` uses it because precompile moduli are public. Secret operands reach `ADDMOD` and `MULMOD`,
-/// which use the constant-time [`divrem`].
+/// `%` secret sinks in milkybar-lang (L0404, a hard error since WS14 M5). `pow2_512_mod` uses
+/// it because precompile moduli are public. Secret operands reach `ADDMOD` and `MULMOD`, which
+/// use the constant-time [`divrem`].
 ///
 /// Knuth algorithm D. `u` is up to 8 limbs, `v` is 1..=4 limbs with a
 /// non-zero top significant limb somewhere. Returns (quotient, remainder),
