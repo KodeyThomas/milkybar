@@ -189,6 +189,8 @@ struct Proto {
     noise: usize,
     /// Declare a second generator `H` in the same group.
     second_gen: bool,
+    /// Primitive and `psk` declarations (WS20 part a).
+    decls: Vec<String>,
 }
 
 impl Proto {
@@ -254,6 +256,9 @@ impl Proto {
         let mut s = format!("protocol Gen {{\n  group G = {};\n", self.group);
         if self.second_gen {
             writeln!(s, "  group H = {};", self.group).unwrap();
+        }
+        for d in &self.decls {
+            writeln!(s, "  {d}").unwrap();
         }
         for (name, body) in &self.roles {
             let body: Vec<&str> = body.iter().filter(keep).map(|l| l.text.as_str()).collect();
@@ -824,6 +829,279 @@ fn leaked_key_mac(g: &mut Drbg) -> Case {
     }
 }
 
+/// Why: the AEAD key is the attacker's (sent in the clear, a `psk` of a
+/// corrupt or leaking role, or derived from public values), and the nonce,
+/// associated data and ciphertext are on the wire, so it decrypts `m`.
+fn aead_known_key(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("aead E = chacha20_poly1305;".into());
+    let how = match g.below(4) {
+        0 => {
+            p.step("step s0 { Alice { let k = random(E.Key); } Alice -> Bob: k; }");
+            "k is sent in the clear"
+        }
+        1 => {
+            p.decls.push("psk k: E.Key shared Alice, Bob;".into());
+            p.threat.push("corrupt Bob".into());
+            "k is a psk Bob holds, and Bob is corrupt"
+        }
+        2 => {
+            p.decls.push("psk k: E.Key shared Alice, Bob;".into());
+            p.threat.push("leak Alice.k".into());
+            "k is a psk, and Alice's copy leaks"
+        }
+        _ => {
+            p.decls.push("kdf K = hkdf_sha256;".into());
+            p.step("step s0 { Bob { let c = random(Bytes); } Bob -> Alice: c; }");
+            p.step(
+                "step s1 { Alice { let prk = K.extract(\"s\", c); let k: E.Key = K.expand(prk, \"x\"); } }",
+            );
+            "k = expand(extract(\"s\", c), \"x\") with c on the wire"
+        }
+    };
+    let plain = if g.chance(1, 2) { "Bytes" } else { "Scalar" };
+    p.step(format!(
+        "step s2 {{ Alice {{ secret m = random({plain}); nonce n = random(E.Nonce); let ct = E.enc(k, n, \"ad\", m); }} Alice -> Bob: n, ct; }}"
+    ));
+    network(g, &mut p);
+    p.goal = "secrecy Alice.m".into();
+    Case {
+        shape: "aead_known_key",
+        why: format!("{how}, and ct = enc(k, n, \"ad\", m) with n on the wire"),
+        proto: p,
+    }
+}
+
+/// Why: two encryptions under one key and one nonce share a keystream, and
+/// one plaintext is public, so `ct1 XOR ct2` gives the other.
+fn aead_nonce_reuse(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("aead E = chacha20_poly1305;".into());
+    p.decls.push("psk k: E.Key shared Alice, Bob;".into());
+    let why = if g.chance(1, 2) {
+        p.step(
+            "step s0 { Alice { let q = random(Bytes); secret m = random(Bytes); nonce n = random(E.Nonce); let c1 = E.enc(k, n, \"a\", q); let c2 = E.enc(k, n, \"a\", m); } Alice -> Bob: n, q, c1, c2; }",
+        );
+        "one block encrypts the public q and the secret m under one nonce"
+    } else {
+        p.role("Alice", "nonce n = random(E.Nonce);");
+        p.step(
+            "step s0 { Alice { let q = random(Bytes); let c1 = E.enc(k, n, \"a\", q); } Alice -> Bob: n, q, c1; }",
+        );
+        p.step(
+            "step s1 { Alice { secret m = random(Bytes); let c2 = E.enc(k, n, \"a\", m); } Alice -> Bob: c2; }",
+        );
+        "a role-level nonce encrypts the public q in one step and the secret m in another"
+    };
+    network(g, &mut p);
+    p.goal = "secrecy Alice.m".into();
+    Case {
+        shape: "aead_nonce_reuse",
+        why: format!("{why}: ct1 XOR ct2 = q XOR m on the bodies"),
+        proto: p,
+    }
+}
+
+/// Why: HKDF's 12-byte output is a prefix of its 32-byte output for the same
+/// PRK and info, and the 32-byte one leaks.
+fn kdf_prefix(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("aead E = chacha20_poly1305;".into());
+    p.decls.push("kdf K = hkdf_sha256;".into());
+    p.decls.push("psk ikm: E.Key shared Alice, Bob;".into());
+    p.step(
+        "step s0 { Alice { let prk = K.extract(\"s\", ikm); let a: E.Key = K.expand(prk, \"i\"); let b: E.Nonce = K.expand(prk, \"i\"); } }",
+    );
+    p.step("step s1 { Alice { nonce q = random(E.Nonce); } Alice -> Bob: q; }");
+    p.threat.push("leak Alice.a".into());
+    network(g, &mut p);
+    p.goal = "secrecy Alice.b".into();
+    Case {
+        shape: "kdf_prefix",
+        why: "b = expand(prk, \"i\") at 12 bytes is the first 12 bytes of the leaked a".into(),
+        proto: p,
+    }
+}
+
+/// Why: `mac` and `extract` are both HMAC; the attacker delivers the public
+/// salt as Alice's MAC key, so Alice's tag over `ikm` is the PRK.
+fn hmac_steer(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("mac M = hmac_sha256;".into());
+    p.decls.push("kdf K = hkdf_sha256;".into());
+    p.decls.push("psk ikm: M.Key shared Alice, Bob;".into());
+    p.step("step s0 { Alice { let salt = random(Bytes); } Alice -> Bob: salt; }");
+    p.step("step s1 { Bob { let kw = random(M.Key); } Bob -> Alice: kw; }");
+    p.step(
+        "step s2 { Alice { let prk = K.extract(salt, ikm); let t = M.mac(kw, ikm); } Alice -> Bob: t; }",
+    );
+    network(g, &mut p);
+    p.goal = "secrecy Alice.prk".into();
+    Case {
+        shape: "hmac_steer",
+        why: "with kw = salt, t = HMAC(salt, ikm) = extract(salt, ikm) = prk".into(),
+        proto: p,
+    }
+}
+
+/// Why: the MAC key is a `psk` whose copy leaks, so the attacker tags any `m`.
+fn mac_forge(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("mac M = hmac_sha256;".into());
+    p.decls.push("psk mk: M.Key shared Alice, Bob;".into());
+    p.step(
+        "step s0 { Alice { let m = random(Bytes); let t = M.mac(mk, m); } Alice -> Bob: m, t; }",
+    );
+    p.verify
+        .push("verify Bob { assert t == M.mac(mk, m); }".into());
+    let leaked = if g.chance(1, 2) { "Alice.mk" } else { "Bob.mk" };
+    p.threat.push(format!("leak {leaked}"));
+    p.goal = "agreement Bob accepts with Alice on { m }".into();
+    Case {
+        shape: "mac_forge",
+        why: format!("{leaked} leaks, so the attacker tags a fresh m"),
+        proto: p,
+    }
+}
+
+/// Bob's half of a signed KEM offer: he checks `t` on `epk` in the step and
+/// encapsulates to `epk`, so whoever signs for `vk` learns his key `k`.
+fn kem_answer(p: &mut Proto, signed: &str) {
+    p.step(format!(
+        "step s1 {{ Bob {{ assert S.verify(vk, {signed}, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); }} Bob -> Alice: c; }}"
+    ));
+    p.goal = "secrecy Bob.k".into();
+}
+
+/// Why: the attacker signs for `vk` (its key leaks or is sent, Alice is
+/// corrupt, or `vk` itself arrives on the wire and the attacker sends its
+/// own), so it offers its own KEM key and decapsulates Bob's ciphertext.
+fn sig_forge(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("sig S = ed25519;".into());
+    p.decls.push("kem Q = dhkem_x25519_hkdf_sha256;".into());
+    p.role("Alice", "secret ssk = random(S.Sk); public vk = S.pk(ssk);");
+    let how = match g.below(4) {
+        0 => {
+            p.role("Bob", "knows Alice.vk;");
+            p.threat.push("leak Alice.ssk".into());
+            "Alice's signing key leaks"
+        }
+        1 => {
+            p.role("Bob", "knows Alice.vk;");
+            p.threat.push("corrupt Alice".into());
+            "Alice is corrupt"
+        }
+        2 => {
+            p.role("Bob", "knows Alice.vk;");
+            p.step("step s9 { reveal Alice -> Bob: ssk; }");
+            "Alice sends her signing key in the clear"
+        }
+        _ => {
+            p.step("step s9 { Alice -> Bob: vk; }");
+            "vk arrives on the wire, so the attacker replaces it with its own"
+        }
+    };
+    p.step(
+        "step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }",
+    );
+    kem_answer(&mut p, "epk");
+    Case {
+        shape: "sig_forge",
+        why: format!("{how}: the attacker signs its own pk(esk') and decapsulates Bob's c"),
+        proto: p,
+    }
+}
+
+/// Why: the signature does not bind the key Bob encapsulates to (it covers a
+/// tag, or another value), so the attacker replaces `epk` with its own.
+fn sig_unbound(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("sig S = ed25519;".into());
+    p.decls.push("kem Q = dhkem_x25519_hkdf_sha256;".into());
+    p.role("Alice", "secret ssk = random(S.Sk); public vk = S.pk(ssk);");
+    p.role("Bob", "knows Alice.vk;");
+    let (signed, why) = if g.chance(1, 2) {
+        ("\"offer\"", "t signs only the tag \"offer\"")
+    } else {
+        ("n", "t signs a fresh n sent beside epk")
+    };
+    p.step(format!(
+        "step s0 {{ Alice {{ secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, {signed}); }} Alice -> Bob: epk, n, t; }}"
+    ));
+    kem_answer(&mut p, signed);
+    Case {
+        shape: "sig_unbound",
+        why: format!("{why}, not epk: the attacker swaps in its own pk(esk')"),
+        proto: p,
+    }
+}
+
+/// Why: Alice's KEM secret key is the attacker's (it leaks, Alice is corrupt,
+/// or it is sent in the clear), so it decapsulates Bob's ciphertext.
+fn kem_known_key(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    let scheme = if g.chance(1, 2) {
+        "dhkem_x25519_hkdf_sha256"
+    } else {
+        "ml_kem_768"
+    };
+    p.decls.push(format!("kem Q = {scheme};"));
+    p.role("Alice", "secret sk = random(Q.Sk); public pk = Q.pk(sk);");
+    p.role("Bob", "knows Alice.pk;");
+    let how = match g.below(3) {
+        0 => {
+            p.threat.push("leak Alice.sk".into());
+            "Alice's KEM key leaks"
+        }
+        1 => {
+            p.threat.push("corrupt Alice".into());
+            "Alice is corrupt"
+        }
+        _ => {
+            p.step("step s9 { reveal Alice -> Bob: sk; }");
+            "Alice sends her KEM key in the clear"
+        }
+    };
+    p.step(
+        "step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }",
+    );
+    network(g, &mut p);
+    p.goal = "secrecy Bob.k".into();
+    Case {
+        shape: "kem_known_key",
+        why: format!("{how}: decaps(sk, c) = k"),
+        proto: p,
+    }
+}
+
+/// Why: ML-KEM decapsulation recovers the coins, and Bob encapsulates with one
+/// `r` both to Alice's key and to a key from the wire, which the attacker
+/// replaces with its own: it learns `r` and computes key(pk, r).
+fn kem_coin_reuse(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("kem Q = ml_kem_768;".into());
+    p.role("Alice", "secret sk = random(Q.Sk); public pk = Q.pk(sk);");
+    p.role("Bob", "knows Alice.pk;");
+    p.step(
+        "step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }",
+    );
+    let order = if g.chance(1, 2) {
+        "let c = Q.encaps(pk, r); let d = Q.encaps(epk, r);"
+    } else {
+        "let d = Q.encaps(epk, r); let c = Q.encaps(pk, r);"
+    };
+    p.step(format!(
+        "step s1 {{ Bob {{ secret r = random(Q.Coins); {order} secret k = Q.key(pk, r); }} Bob -> Alice: c, d; }}"
+    ));
+    p.goal = "secrecy Bob.k".into();
+    Case {
+        shape: "kem_coin_reuse",
+        why: "one r encapsulates to Alice's pk and to the attacker's epk".into(),
+        proto: p,
+    }
+}
+
 const SHAPES: &[fn(&mut Drbg) -> Case] = &[
     soundness_forge,
     leaked_key_mac,
@@ -838,6 +1116,15 @@ const SHAPES: &[fn(&mut Drbg) -> Case] = &[
     agreement_forge,
     replay,
     multi_session_nonce,
+    aead_known_key,
+    aead_nonce_reuse,
+    kdf_prefix,
+    hmac_steer,
+    mac_forge,
+    sig_forge,
+    sig_unbound,
+    kem_known_key,
+    kem_coin_reuse,
 ];
 
 fn generate(seed: [u8; 32]) -> Case {

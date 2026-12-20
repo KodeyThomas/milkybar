@@ -60,6 +60,23 @@ and cyan for bar fill. Piped stdout and stderr keep the plain text, byte for byt
 `MILKYBAR_TEST_FORCE_TTY` makes both streams count as terminals; do not set it
 outside tests.
 
+### ASCII fallback
+
+On a terminal whose locale is not UTF-8, everything the CLI draws is ASCII:
+badges are ASCII words, the spinner is `|/-\`, and `annotate-snippets` draws
+with its ASCII decor. A diagnostic's message and help are folded to ASCII there
+(`—` becomes `--`, `≥` becomes `>=`, anything else `?`); the quoted source line
+is shown as written. Piped output is never folded, so it stays byte-stable.
+`tests/ascii_cli.rs` checks that `check`, `attack` and `explain` print only
+ASCII on such a terminal, colored or not.
+
+Audit (M6): outside tests, the only non-ASCII strings the CLI prints are the
+analyzer's messages in `milkybar-core` (em dashes), and they reach a terminal
+through the folded snippet renderer; `explain`'s reserved-range error now uses
+`-`. The badges, spinner and snippet decor were already ASCII. The M5 sequence
+chart and gas bars must follow the same rule, using `tty::unicode()` to choose
+their glyphs.
+
 ### Milestones (WS19)
 
 - **M1:** the code registry in `milkybar-core`, `milkybar explain`, and the
@@ -122,23 +139,62 @@ sessions only takes knowledge from the attacker.
 
 ## `milkybar attack --json`
 
-Prints one JSON object per goal and line, in goal order; the seed, the header's
-`model` and `threat` lines and the notes go to stderr, each note as
-`note: ...`. Every object has `goal`, `line`, `verdict` (`HOLDS`, `ATTACK`,
-`UNKNOWN`, `UNSUPPORTED` or `VACUOUS`) and `reason` (the text printed under the
-verdict). An `ATTACK` also has `derivation` (strings) and `attack_trace`:
-`sessions`, `draws` (`name`, `value`), `wires` (`session`, `slot`, `step`,
-`from`, `to`, `var`, `reveal`, `action`, `sent`, `delivered`, which is `null`
-for a dropped message) and `claim`. `action` and `claim` carry a `kind`
-(`honest`, `replay`, `chosen`, `offset`, `identity`, `derived`;
-`secrecy_derived`, `agreement_violated`, `soundness_forged`, `no_extractor`)
-and that variant's fields. Values are strings in the text report's form, such
-as `Scalar(<hex>)`. An `ATTACK` also has `vm_replay`, its replay on the VM
-(see `crates/milkybar-host/README.md`): `status` is `confirmed` (with
-`artifact_sha256` and `gas`), `not_reproduced`, `unknown`, `skipped` (the
-protocol does not compile; each of these three with a `reason`) or `disabled`
-(`--no-confirm-vm`); all but `disabled` name the `isa` (`vm-isa-N`). Exit codes
-are the same as without `--json`.
+Prints one JSON object per goal and line, in goal order, on stdout; the seed,
+the header's `model` and `threat` lines and the notes go to stderr, each note as
+`note: ...`. Exit codes are the same as without `--json`, and the output is the
+same on a terminal.
+
+### Schema
+
+Keys are printed in sorted order with no whitespace, so one seed gives the same
+bytes. Every value written `value` below is a string in the text report's
+form, such as `Scalar(<hex>)`. A goal object has:
+
+| Field | Type | |
+|---|---|---|
+| `goal` | string | the goal as written |
+| `line` | number | its line in the file |
+| `verdict` | string | `HOLDS`, `ATTACK`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` |
+| `reason` | string | the text printed under the verdict |
+| `derivation` | array of strings | `ATTACK` only: how the attacker derives the claim |
+| `attack_trace` | object | `ATTACK` only, below |
+| `vm_replay` | object | `ATTACK` only, below |
+
+`attack_trace` has `sessions` (number), `draws` (array of `{name, value}`),
+`wires` (array) and `claim`. A wire has `session` and `slot` (numbers), `step`,
+`from`, `to` and `var` (strings), `reveal` (boolean), `action`, `sent` (value)
+and `delivered` (value, or `null` for a dropped message).
+
+`action` and `claim` each have a `kind` that fixes their other fields:
+
+| Object | `kind` | Other fields |
+|---|---|---|
+| `action` | `honest`, `chosen`, `offset`, `identity` | none |
+| `action` | `replay` | `from_session` (number) |
+| `action` | `derived` | `description` (string) |
+| `claim` | `secrecy_derived` | `owner`, `var` (strings), `session` (number or `null`), `value` |
+| `claim` | `agreement_violated` | `verifier`, `peer` (strings), `session` (number), `injective` (boolean), `values` (array of `{name, value}`) |
+| `claim` | `soundness_forged` | `verifier` (string), `session` (number) |
+| `claim` | `no_extractor` | `verifier`, `owner`, `var` (strings) |
+
+`vm_replay` is the attack's replay on the VM (see
+`crates/milkybar-host/README.md`). Its `status` fixes its other fields:
+
+| `status` | Other fields |
+|---|---|
+| `confirmed` | `isa` (`vm-isa-N`), `artifact_sha256` (64 hex digits), `gas` (number) |
+| `not_reproduced`, `unknown` | `isa`, `reason` (string) |
+| `skipped` (the protocol does not compile) | `isa`, `reason` |
+| `disabled` (`--no-confirm-vm`) | none |
+
+An object has exactly the fields listed for it. A change to the schema is a
+change to this section: a new field or `kind` is added here first, and no field
+is renamed or removed. `tests/json_cli.rs` checks every line it prints against
+these tables, and compares the output for six examples, which cover every
+verdict and every `claim` kind but `no_extractor`, with the snapshots in
+`tests/snapshots/attack_json/`. A change to the attack search can change a
+snapshot's values (a `reason`'s bounds, a trace); rerun with `MILKYBAR_BLESS=1`
+to rewrite them, and check the diff.
 
 ## `milkybar attack` exit codes
 
@@ -160,6 +216,18 @@ and 3 as "not decided". `VACUOUS` exits 0: the protocol's own threat model
 corrupts a role the goal depends on, so the goal claims nothing and there is
 nothing left to decide; the verdict is still printed. A protocol with no goals
 exits 3, because nothing was verified.
+
+## `milkybar lower ct` exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | `NO LEAK OBSERVED`: every sample agrees (evidence, not a proof). |
+| 1 | Usage, read or compile error; nothing ran. |
+| 2 | `LEAK`: a sample's control flow, memory addresses or gas differ from the first. |
+| 3 | `UNKNOWN`: a sample trapped or ran out of gas. |
+
+A leak has its own code, as an `ATTACK` does, so a script can tell a leak from a
+file that does not compile.
 
 ## `milkybar check`
 

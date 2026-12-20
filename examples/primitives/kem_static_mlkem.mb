@@ -1,0 +1,39 @@
+// Ground truth (derived by hand): kem_static.mb with ML-KEM-768, whose
+// decapsulation fails with small probability (attack README §6).
+//   secrecy Client.k: HOLDS, key(pk, r) needs r or sk; no decapsulation is
+//     involved, so no failure event can matter.
+//   secrecy Server.sk: HOLDS in the symbolic model; decryption-failure attacks
+//     on sk are outside it.
+//   secrecy Server.k: ATTACK (in the ideal model), as in kem_static.mb; the
+//     value is a decapsulation, so the verdict would also depend on a failure
+//     event.
+// Expected milkybar: HOLDS, HOLDS, UNKNOWN (a probabilistic decapsulation).
+protocol KemStaticMlKem {
+    group G = Ristretto255;
+    kem Q = ml_kem_768;
+
+    role Server {
+        secret sk = random(Q.Sk);
+        public pk = Q.pk(sk);
+    }
+    role Client { knows Server.pk; }
+
+    step hello {
+        Client {
+            secret r = random(Q.Coins);
+            let c = Q.encaps(pk, r);
+            secret k = Q.key(pk, r);
+        }
+        Client -> Server: c;
+    }
+
+    step open {
+        Server { let k = Q.decaps(sk, c); }
+    }
+
+    threat { sessions Client = 2, Server = 2; network active; }
+
+    goal secrecy Client.k;
+    goal secrecy Server.sk;
+    goal secrecy Server.k;
+}

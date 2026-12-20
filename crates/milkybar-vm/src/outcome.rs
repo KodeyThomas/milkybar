@@ -14,6 +14,8 @@ pub enum TrapKind {
     InvalidCallTarget,
     InvalidReturn,
     ReturndataOutOfBounds,
+    /// `vm-isa-2`: an `ARGDATACOPY` past the end of the argument buffer.
+    ArgdataOutOfBounds,
     User(u8),
 }
 
@@ -37,6 +39,7 @@ impl TrapKind {
             TrapKind::InvalidCallTarget => "InvalidCallTarget",
             TrapKind::InvalidReturn => "InvalidReturn",
             TrapKind::ReturndataOutOfBounds => "ReturndataOutOfBounds",
+            TrapKind::ArgdataOutOfBounds => "ArgdataOutOfBounds",
             TrapKind::User(_) => "User",
         }
     }

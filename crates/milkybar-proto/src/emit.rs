@@ -2,12 +2,18 @@
 //! last. No internal call carries a whole state or message block: an internal signature costs one
 //! stack word per byte of a `[u8; N]`, so entries read and write those buffers inline.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
+use milkybar_core::ast::BindingKind;
 use milkybar_core::span::{Diagnostic, Span};
 
-use crate::generate::{Gen, Op, field};
+use crate::generate::{Gen, GlobalAssert, Op, field};
+use crate::labels::{Label, Labelling, Origin};
 use crate::*;
+
+/// The `declassify` reasons of the generated code (WS14 §5), as `milkybar lang audit` lists them.
+const CHECKED: &str = "the outcome of a protocol check is public";
+const IDENTITY: &str = "the identity is k = 0 mod N, which every protocol rejects";
 
 /// Source text with line tracking, so each `assert` and statement maps back to its protocol span.
 #[derive(Default)]
@@ -44,8 +50,18 @@ impl Out {
         self.span = outer;
     }
 
-    fn assert(&mut self, cond: &str, span: Span, kind: AssertKind) {
-        self.spanned(span, |out| out.line(format!("    assert({cond});")));
+    /// A generated `assert`; one that reads a secret declassifies its outcome (WS14 §5).
+    fn assert(&mut self, cond: &str, span: Span, kind: AssertKind, secret: bool) {
+        let line = match (kind, secret) {
+            (AssertKind::Protocol, true) => {
+                format!("    assert(declassify({cond}, \"{CHECKED}\"));")
+            }
+            (AssertKind::Encode(_), true) => {
+                format!("    assert(declassify({cond}, \"{IDENTITY}\"));")
+            }
+            _ => format!("    assert({cond});"),
+        };
+        self.spanned(span, |out| out.line(line));
         self.asserts.push(AssertSite {
             line: self.lines,
             span,
@@ -85,17 +101,34 @@ impl Out {
         ));
     }
 
-    /// Store `value` of type `ty` at `arr[off..]`, in its state (`state`) or wire encoding.
-    fn store(&mut self, b: &Backend, arr: &str, off: usize, value: &str, ty: Ty, state: bool) {
+    /// Store `value` of type `ty` at `arr[off..]`, in its wire encoding, or in its state encoding
+    /// when `state` is `Some(secret)`. In state a point's flag is stored by a branch, on its
+    /// declassified value if `secret`; so is a `Bool`, which stays a secret branch (L0401) until
+    /// a `bool` can become a byte without one.
+    fn store(
+        &mut self,
+        b: &Backend,
+        arr: &str,
+        off: usize,
+        value: &str,
+        ty: Ty,
+        state: Option<bool>,
+    ) {
         match ty {
             Ty::Scalar => self.put(arr, off, format!("mbg_scalar_encode({value})"), 32),
-            Ty::Point if state => {
+            // shortcut: an `if let` guard needs Rust 1.95; MSRV is 1.88.
+            Ty::Point if state.is_some() => {
+                let secret = state == Some(true);
                 for (i, c) in b.coords.iter().enumerate() {
                     self.put(arr, off + 32 * i, format!("{}({value}.{c})", b.word.0), 32);
                 }
                 if let Some(f) = b.flag {
                     let at = off + 32 * b.coords.len();
-                    self.line(format!("    if {value}.{f} {{ {arr}[{at}u64] = 1u8; }}"));
+                    let flag = match secret {
+                        true => format!("declassify({value}.{f}, \"{IDENTITY}\")"),
+                        false => format!("{value}.{f}"),
+                    };
+                    self.line(format!("    if {flag} {{ {arr}[{at}u64] = 1u8; }}"));
                 }
             }
             Ty::Point => self.put(arr, off, format!("mbg_encode({value})"), b.point_len),
@@ -105,8 +138,17 @@ impl Out {
     }
 
     /// `let mut {dst}` holding the role state serialised in `arr` (all zero when `arr` is
-    /// `None`). State is trusted, so nothing is checked.
-    fn load(&mut self, b: &Backend, dst: &str, role: &str, state: &[Var], arr: Option<&str>) {
+    /// `None`). State is trusted, so nothing is checked. The buffer is secret; a field with a
+    /// reason in `public` is declassified as it is read.
+    fn load(
+        &mut self,
+        b: &Backend,
+        dst: &str,
+        role: &str,
+        state: &[Var],
+        arr: Option<&str>,
+        public: &[Option<String>],
+    ) {
         let zero = |ty| match ty {
             Ty::Scalar => "0u256",
             Ty::Point => b.identity,
@@ -130,22 +172,30 @@ impl Out {
             ));
             out.line(format!("    {to};"));
         };
-        for v in state {
+        for (v, public) in state.iter().zip(public) {
             let f = format!("{dst}.{}", field(&v.name));
+            let set = |lhs: String, value: String| match public {
+                Some(reason) => format!("{lhs} = declassify({value}, \"{reason}\")"),
+                None => format!("{lhs} = {value}"),
+            };
             match v.ty {
                 Ty::Point => {
                     for (i, c) in b.coords.iter().enumerate() {
-                        let to = format!("{f}.{c} = {}({w})", b.word.1);
+                        let to = set(format!("{f}.{c}"), format!("{}({w})", b.word.1));
                         read(self, v.offset + 32 * i, to);
                     }
                     if let Some(flag) = b.flag {
                         let at = v.offset + 32 * b.coords.len();
-                        self.line(format!("    {f}.{flag} = {arr}[{at}u64] == 1u8;"));
+                        let to = set(format!("{f}.{flag}"), format!("{arr}[{at}u64] == 1u8"));
+                        self.line(format!("    {to};"));
                     }
                 }
-                Ty::Scalar => read(self, v.offset, format!("{f} = mbg_scalar_from32({w})")),
-                Ty::Bytes => read(self, v.offset, format!("{f} = {w}")),
-                Ty::Bool => self.line(format!("    {f} = {arr}[{}u64] == 1u8;", v.offset)),
+                Ty::Scalar => read(self, v.offset, set(f, format!("mbg_scalar_from32({w})"))),
+                Ty::Bytes => read(self, v.offset, set(f, w.clone())),
+                Ty::Bool => {
+                    let to = set(f, format!("{arr}[{}u64] == 1u8", v.offset));
+                    self.line(format!("    {to};"));
+                }
             }
         }
     }
@@ -155,8 +205,9 @@ impl Gen<'_> {
     pub(crate) fn emit(
         self,
         consts: String,
-        global: Option<Vec<(String, Span, AssertKind)>>,
+        global: Option<Vec<GlobalAssert>>,
         curve: Curve,
+        labels: &Labelling,
     ) -> Result<Generated, Diagnostic> {
         let mut out = Out::default();
         for l in [
@@ -187,13 +238,13 @@ impl Gen<'_> {
                 ));
             }
             if !r.entries.is_empty() {
-                self.emit_role(&mut out, ri, &state, offset);
+                self.emit_role(&mut out, ri, &state, offset, labels);
             }
             roles.push(Role {
                 name: r.name.clone(),
                 state,
                 state_len: offset,
-                labels: Vec::new(),
+                labels: labels.roles[ri].clone(),
                 entries: r.entries.iter().map(|b| b.entry.clone()).collect(),
             });
         }
@@ -202,17 +253,42 @@ impl Gen<'_> {
             let params: Vec<String> = self
                 .referenced
                 .iter()
-                .map(|&r| format!("state_{}: [u8; {}]", roles[r].name, roles[r].state_len))
+                .map(|&r| {
+                    let (n, len) = (&roles[r].name, roles[r].state_len);
+                    format!("state_{n}: secret [u8; {len}]")
+                })
                 .collect();
             out.line("");
             out.line(format!("fn {symbol}({}) -> () {{", params.join(", ")));
             for &r in &self.referenced {
                 let (n, state) = (&roles[r].name, &roles[r].state);
                 let arr = format!("state_{n}");
-                out.load(self.backend, &format!("st_{n}"), n, state, Some(&arr));
+                // Every send has happened, so only a secret label stays secret.
+                let public = self.public_at_load(r, labels, usize::MAX);
+                out.load(
+                    self.backend,
+                    &format!("st_{n}"),
+                    n,
+                    state,
+                    Some(&arr),
+                    &public,
+                );
             }
-            for (code, span, kind) in &asserts {
-                out.assert(code, *span, *kind);
+            let live: BTreeSet<String> = self
+                .referenced
+                .iter()
+                .flat_map(|&r| {
+                    let (role, labels) = (&roles[r], &labels.roles[r]);
+                    role.state
+                        .iter()
+                        .zip(labels)
+                        .filter(|(_, l)| l.secret)
+                        .map(|(v, _)| format!("{}.{}", role.name, v.name))
+                })
+                .collect();
+            for (code, span, kind, reads) in &asserts {
+                let secret = reads.iter().any(|v| live.contains(v));
+                out.assert(code, *span, *kind, secret);
             }
             out.line("}");
             GlobalVerify {
@@ -221,6 +297,9 @@ impl Gen<'_> {
             }
         });
         emit_helpers(&mut out, self.backend, &self.invs);
+        for a in &mut out.asserts {
+            a.secret = a.kind == AssertKind::Protocol && labels.secret_check(a.span);
+        }
         self.unique_names(&out.text)?;
 
         let mut schedule: Vec<(_, Call)> = self
@@ -273,6 +352,7 @@ impl Gen<'_> {
             r.entries
                 .iter()
                 .map(|b| b.entry.symbol.clone())
+                .chain(r.entries.iter().map(|b| format!("{}_Out", b.entry.symbol)))
                 .chain([format!("{}_State", r.name)])
                 .find(|name| count.get(name.as_str()) > Some(&1))
                 .map(|name| (ri, name))
@@ -289,112 +369,199 @@ impl Gen<'_> {
         }
     }
 
-    fn emit_role(&self, out: &mut Out, ri: usize, state: &[Var], len: usize) {
+    /// The `declassify` reason of each state field of role `ri` as its entry `entry` loads it, or
+    /// `None` for one that stays secret: a secret label, or a secret the role sends in `entry` or
+    /// later, which its send declassifies.
+    fn public_at_load(&self, ri: usize, labels: &Labelling, entry: usize) -> Vec<Option<String>> {
+        let r = &self.roles[ri];
+        let first_send = |var: &str| {
+            r.entries.iter().position(|b| {
+                b.ops.iter().any(|op| {
+                    matches!(op, Op::Send(m) if self.messages[*m].var == var
+                        && matches!(self.messages[*m].channel, Channel::Wire { .. }))
+                })
+            })
+        };
+        r.fields
+            .iter()
+            .zip(&labels.roles[ri])
+            .map(|((name, _), l)| {
+                let origin = l.origin.name();
+                match first_send(name) {
+                    _ if l.secret => None,
+                    _ if !labels.tainted[ri].contains(name) => Some(format!("label:{origin}")),
+                    Some(s) if s >= entry => None,
+                    Some(_) => Some(format!("label:{origin}, sent")),
+                    None => Some(format!("label:{origin}")),
+                }
+            })
+            .collect()
+    }
+
+    fn emit_role(&self, out: &mut Out, ri: usize, state: &[Var], len: usize, labels: &Labelling) {
         let r = &self.roles[ri];
         let n = &r.name;
         out.line("");
         out.line(format!("// ---- role {n}: {len}-byte state ----"));
         out.line(format!("struct {n}_State {{"));
-        for v in state {
-            out.line(format!(
-                "    {}: {},",
-                field(&v.name),
-                self.backend.lang(v.ty)
-            ));
+        for (v, l) in state.iter().zip(&labels.roles[ri]) {
+            let secret = if l.secret { "secret " } else { "" };
+            let (name, ty) = (field(&v.name), self.backend.lang(v.ty));
+            out.line(format!("    {name}: {secret}{ty},"));
         }
         out.line("}");
-        for b in &r.entries {
-            self.emit_entry(out, n, state, len, &b.entry, &b.ops);
+        for (ei, b) in r.entries.iter().enumerate() {
+            let public = self.public_at_load(ri, labels, ei);
+            let labels = &labels.roles[ri];
+            self.emit_entry(out, ri, state, len, &b.entry, &b.ops, &public, labels);
         }
     }
 
+    /// One entry. `state` and `rand` are secret and `msgs` public; the result is the secret
+    /// state followed by the public outbox, as `<symbol>_Out` when there is an outbox (WS14 M7).
+    #[allow(clippy::too_many_arguments)]
     fn emit_entry(
         &self,
         out: &mut Out,
-        role: &str,
+        ri: usize,
         state: &[Var],
         len: usize,
         e: &Entry,
         ops: &[Op],
+        public: &[Option<String>],
+        labels: &[Label],
     ) {
+        let role = &self.roles[ri].name;
         let verify = e.kind == EntryKind::Verify;
         let rand_len = DRAW_LEN * e.draws.len();
-        let total = len + e.outbox_len;
+        let (olen, sym) = (e.outbox_len, &e.symbol);
         let mut params = Vec::new();
         if e.takes_state {
-            params.push(format!("state: [u8; {len}]"));
+            params.push(format!("state: secret [u8; {len}]"));
         }
         if e.inbox_len > 0 {
             params.push(format!("msgs: [u8; {}]", e.inbox_len));
         }
         if rand_len > 0 {
-            params.push(format!("rand: [u8; {rand_len}]"));
+            params.push(format!("rand: secret [u8; {rand_len}]"));
         }
-        let ret = if verify {
-            "()".to_string()
-        } else {
-            format!("[u8; {total}]")
-        };
         out.line("");
-        out.line(format!(
-            "fn {}({}) -> {ret} {{",
-            e.symbol,
-            params.join(", ")
-        ));
+        let (ret, st_arr, out_arr) = match (verify, olen) {
+            (true, _) => ("()".to_string(), "", ""),
+            (false, 0) => (format!("secret [u8; {len}]"), "out", ""),
+            (false, _) => {
+                out.line(format!(
+                    "struct {sym}_Out {{ state: secret [u8; {len}], outbox: public [u8; {olen}] }}"
+                ));
+                (format!("{sym}_Out"), "out.state", "out.outbox")
+            }
+        };
+        out.line(format!("fn {sym}({}) -> {ret} {{", params.join(", ")));
         out.load(
             self.backend,
             "st",
             role,
             state,
             e.takes_state.then_some("state"),
+            public,
         );
-        if !verify {
-            out.line(format!("    let mut out: [u8; {total}] = [0u8; {total}];"));
+        match (verify, olen) {
+            (true, _) => {}
+            (false, 0) => out.line(format!("    let mut out: [u8; {len}] = [0u8; {len}];")),
+            (false, _) => out.line(format!(
+                "    let mut out: {sym}_Out = {sym}_Out {{ state: [0u8; {len}], outbox: [0u8; {olen}] }};"
+            )),
         }
         for k in 0..e.draws.len() {
             out.copy(&format!("rnd_{k}"), DRAW_LEN, "rand", DRAW_LEN * k);
         }
+        // The fields that hold a secret at this point of the entry, as the secrecy checker sees
+        // them: a field with a secret label, one loaded without a `declassify`, then each binding
+        // that reads one of them or is a `secret` or `nonce`.
+        let fields = &self.roles[ri].fields;
+        let mut live: BTreeSet<&str> = fields
+            .iter()
+            .zip(public.iter().zip(labels))
+            .filter(|(_, (p, l))| l.secret || e.takes_state && p.is_none())
+            .map(|((n, _), _)| n.as_str())
+            .collect();
+        let reads_live = |live: &BTreeSet<&str>, reads: &[String]| {
+            reads.iter().any(|v| live.contains(v.as_str()))
+        };
         let (mut inbox, mut outbox) = (e.inbox.iter(), e.outbox.iter());
         for op in ops {
             match op {
-                Op::Code(c, span) => out.spanned(*span, |out| out.line(format!("    {c}"))),
-                Op::Assert(c, span, kind) => out.assert(c, *span, *kind),
+                Op::Bind {
+                    var,
+                    code,
+                    span,
+                    kind,
+                    reads,
+                } => {
+                    let secret = match kind {
+                        BindingKind::Secret | BindingKind::Nonce => true,
+                        BindingKind::Let => reads_live(&live, reads),
+                        BindingKind::Public => false,
+                    };
+                    let labelled = fields
+                        .iter()
+                        .zip(labels)
+                        .any(|((n, _), l)| n == var && l.secret);
+                    if secret || labelled {
+                        live.insert(var);
+                    } else {
+                        live.remove(var.as_str());
+                    }
+                    out.spanned(*span, |out| out.line(format!("    {code}")));
+                }
+                Op::Assert {
+                    code,
+                    span,
+                    kind,
+                    reads,
+                } => out.assert(code, *span, *kind, reads_live(&live, reads)),
                 Op::Recv(m) => {
+                    live.remove(self.messages[*m].var.as_str());
                     let slot = inbox.next().expect("one slot per receive");
                     out.spanned(self.message_spans[*m], |out| self.emit_recv(out, slot));
                 }
                 Op::Send(m) => {
                     let slot = outbox.next().expect("one slot per send");
                     let msg = &self.messages[*m];
-                    let value = format!("st.{}", field(&msg.var));
+                    // A `secret` or `nonce` leaves only by `reveal`, so sending one otherwise stays
+                    // an error (L0409), as the analyzer's "secret sent without reveal" is.
+                    let origin = fields
+                        .iter()
+                        .zip(labels)
+                        .find(|((n, _), _)| *n == msg.var)
+                        .map(|(_, l)| l.origin);
+                    let keyed = matches!(origin, Some(Origin::Secret | Origin::Nonce));
+                    let reason = match msg.channel {
+                        Channel::Wire { reveal: true, .. } => Some("reveal"),
+                        _ if keyed => None,
+                        Channel::Wire { .. } => Some("protocol send"),
+                        Channel::Known => Some("knows export"),
+                    };
+                    let value = match reason.filter(|_| live.contains(msg.var.as_str())) {
+                        Some(r) => format!("declassify(st.{}, \"{r}\")", field(&msg.var)),
+                        None => format!("st.{}", field(&msg.var)),
+                    };
                     out.spanned(self.message_spans[*m], |out| {
                         if msg.ty == Ty::Point && !self.backend.encodes_identity {
                             let kind = AssertKind::Encode(Some(*m));
                             let check = format!("mbg_encodable({value})");
-                            out.assert(&check, self.message_spans[*m], kind);
+                            out.assert(&check, self.message_spans[*m], kind, false);
                         }
-                        out.store(
-                            self.backend,
-                            "out",
-                            len + slot.offset,
-                            &value,
-                            msg.ty,
-                            false,
-                        );
+                        out.store(self.backend, out_arr, slot.offset, &value, msg.ty, None);
                     });
                 }
             }
         }
         if !verify {
             for v in state {
-                out.store(
-                    self.backend,
-                    "out",
-                    v.offset,
-                    &format!("st.{}", field(&v.name)),
-                    v.ty,
-                    true,
-                );
+                let value = format!("st.{}", field(&v.name));
+                let secret = live.contains(v.name.as_str());
+                out.store(self.backend, st_arr, v.offset, &value, v.ty, Some(secret));
             }
             out.line("    return out;");
         }
@@ -420,12 +587,12 @@ impl Gen<'_> {
                 };
                 let decode = msg.ty.decode().expect("scalars and points decode");
                 out.line(format!("    let {d} = {decode}({bytes}({raw}));"));
-                out.assert(&format!("{d}.ok"), span, kind);
+                out.assert(&format!("{d}.ok"), span, kind, false);
                 out.line(format!("    {dst} = {d}.{part};"));
             }
             Ty::Bytes => out.line(format!("    {dst} = {raw};")),
             Ty::Bool => {
-                out.assert(&format!("msgs[{off}u64] <= 1u8"), span, kind);
+                out.assert(&format!("msgs[{off}u64] <= 1u8"), span, kind, false);
                 out.line(format!("    {dst} = msgs[{off}u64] == 1u8;"));
             }
         }

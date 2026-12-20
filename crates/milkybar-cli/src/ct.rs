@@ -15,8 +15,8 @@
 //! branch on `declassify(..)` or `!declassify(..)`, with no memory divergence before it, belongs
 //! to another class. Within a class, any divergence is a leak.
 //!
-//! Exit codes: 0 no leak observed (not a proof), 1 leak, 3 unknown (a run trapped or ran out of
-//! gas), 2 usage.
+//! Exit codes: 0 no leak observed (not a proof), 1 usage, read or compile error, 2 leak, 3
+//! unknown (a run trapped or ran out of gas).
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::process;
@@ -614,7 +614,7 @@ pub(crate) fn lower_ct(
                     show(b)
                 );
             }
-            process::exit(1);
+            process::exit(2);
         }
         Err((i, why)) => {
             println!("UNKNOWN: sample {i} did not complete: {why}");

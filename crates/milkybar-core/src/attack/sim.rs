@@ -407,6 +407,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
             deps: None,
             attacker: false,
             key: None,
+            plain: Vec::new(),
         });
         generator_atoms.insert(g.generator.name.clone(), id);
         gen0.get_or_insert(id);
@@ -422,6 +423,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
         markers: BTreeSet::new(),
         marker_deps: BTreeSet::new(),
         draws: Vec::new(),
+        sym: super::symmetric::State::of(proto),
     };
     let mut longterm: BTreeMap<String, Env<F>> = proto
         .roles
@@ -449,6 +451,17 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
                 RoleItem::Knows(k) => {
                     set.remove(&k.var.name);
                 }
+            }
+        }
+    }
+
+    // A `psk` is one long-term secret every sharing role holds.
+    for p in &proto.psks {
+        ctx.label = format!("psk {}", p.name.name);
+        let d = ctx.draw_declared(&p.ty.name);
+        for r in &p.roles {
+            if let Some(env) = longterm.get_mut(&r.name) {
+                env.insert(p.name.name.clone(), d.clone());
             }
         }
     }
@@ -482,6 +495,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
                     .ok_or(Ev::Unbound),
                 RoleItem::Binding(b) => {
                     ctx.label = format!("{role}.{}", b.name.name);
+                    ctx.sym.expect = super::symmetric::annotation(b);
                     let env = longterm.get(role).unwrap().clone();
                     ctx.eval(&env, &b.value).map(|d| {
                         longterm
@@ -630,6 +644,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             return Ok(());
         }
         let rewinding = self.rewind == Some(role);
+        self.ctx.sym.in_verify = false;
         for stmt in &rb.stmts {
             match stmt {
                 LocalStmt::Binding(b) => {
@@ -647,6 +662,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                     }
                     self.ctx.label = format!("{role}.{name}#{s}");
                     self.ctx.program_oracle = rewinding && s > 0;
+                    self.ctx.sym.expect = super::symmetric::annotation(b);
                     let r = self.ctx.eval(&sess.env[role], &b.value);
                     self.ctx.program_oracle = false;
                     match r {
@@ -667,6 +683,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                     if self.markers.is_some_and(|m| m.session == s) {
                         self.step_asserts = true;
                     }
+                    self.ctx.sym.step_checks = true;
                     self.ctx.program_oracle = false;
                     match self.ctx.eval(&sess.env[role], &a.expr) {
                         Ok(Dual {
@@ -866,6 +883,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
         let sess = &mut self.sessions[s];
         let mut roles_with_verify: BTreeSet<&str> = BTreeSet::new();
         let mut failed: BTreeSet<&str> = BTreeSet::new();
+        self.ctx.sym.in_verify = true;
         for v in &proto.verifies {
             let Some(role) = &v.role else { continue };
             if !sess.env.contains_key(&role.name) {
@@ -969,6 +987,13 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
     var: &str,
 ) -> Dual<F> {
     let label = format!("attacker@{step}.{var}#{session}");
+    // A public key or a KEM ciphertext the attacker chooses is its own
+    // (`asym.rs`).
+    if let Opt::Chosen = opt
+        && let Some(d) = super::asym::chosen(ctx, honest, &label)
+    {
+        return d;
+    }
     match opt {
         Opt::Honest => honest.clone(),
         Opt::Chosen => match &honest.val {

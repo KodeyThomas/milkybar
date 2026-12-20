@@ -1,0 +1,41 @@
+// Ground truth (derived by hand):
+//   Server holds a long-term KEM key pair (sk, pk = pk(sk)); Client knows pk.
+//   In each session Client draws fresh coins r, sends c = encaps(pk, r) and
+//   keeps k = key(pk, r); Server decapsulates c to its own k.
+//   The attacker controls delivery but holds neither sk nor any r.
+//   secrecy Client.k: HOLDS, key(pk, r) needs r or sk.
+//   secrecy Server.sk: HOLDS, sk is on no wire and in no corrupt role.
+//   secrecy Server.k: ATTACK (in the ideal model), the KEM is unauthenticated:
+//     the attacker delivers its own c' = encaps(pk, r') and knows
+//     key(pk, r'), which Server decapsulates to.
+// Expected milkybar: HOLDS, HOLDS, UNKNOWN (the attack cannot replay on the VM
+// until WS20 M5).
+protocol KemStatic {
+    group G = Ristretto255;
+    kem Q = dhkem_x25519_hkdf_sha256;
+
+    role Server {
+        secret sk = random(Q.Sk);
+        public pk = Q.pk(sk);
+    }
+    role Client { knows Server.pk; }
+
+    step hello {
+        Client {
+            secret r = random(Q.Coins);
+            let c = Q.encaps(pk, r);
+            secret k = Q.key(pk, r);
+        }
+        Client -> Server: c;
+    }
+
+    step open {
+        Server { let k = Q.decaps(sk, c); }
+    }
+
+    threat { sessions Client = 2, Server = 2; network active; }
+
+    goal secrecy Client.k;
+    goal secrecy Server.sk;
+    goal secrecy Server.k;
+}

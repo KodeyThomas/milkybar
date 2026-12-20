@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use crate::ast::{Block, Expr, Place, Program, Stmt, Type};
 use crate::span::{Diagnostic, SourceMap, Span};
-use crate::{DECLASSIFY, TARGET_ISA, codes, ir, lexer, parser, stdlib};
+use crate::{codes, ir, lexer, parser, stdlib};
 
 /// The root path [`crate::compile`] gives its source.
 pub const SOURCE: &str = "<source>";
@@ -466,9 +466,7 @@ impl Resolver<'_> {
     /// The IR name of item `name` of module `m`.
     fn ir_name(&self, m: usize, name: &str) -> String {
         // Built-ins keep their name in every module: `check` resolves them before any item.
-        let builtin = [TARGET_ISA, DECLASSIFY].contains(&name)
-            || crate::ir::IntFn::ALL.iter().any(|f| f.name() == name);
-        match m == self.root || builtin {
+        match m == self.root || ir::Builtin::reserved(name) {
             true => name.to_string(),
             false => format!("{}::{name}", self.modules[m].path),
         }

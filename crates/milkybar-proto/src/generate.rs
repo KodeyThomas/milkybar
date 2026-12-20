@@ -29,11 +29,50 @@ pub(crate) fn field(name: &str) -> String {
 }
 
 pub(crate) enum Op {
-    /// A statement and the protocol binding it implements.
-    Code(String, Span),
-    Assert(String, Span, AssertKind),
+    /// The statement binding `var`, the protocol binding it implements, and the variables its
+    /// value reads.
+    Bind {
+        var: String,
+        code: String,
+        span: Span,
+        kind: BindingKind,
+        reads: Vec<String>,
+    },
+    /// An `assert` and the variables its condition reads.
+    Assert {
+        code: String,
+        span: Span,
+        kind: AssertKind,
+        reads: Vec<String>,
+    },
     Recv(usize),
     Send(usize),
+}
+
+/// A global `verify` assert: code, span, kind and the `Role.var` names it reads.
+pub(crate) type GlobalAssert = (String, Span, AssertKind, Vec<String>);
+
+/// The variables `e` reads: `var`, or `Role.var` when qualified, each once, in order.
+pub(crate) fn reads(e: &Expr) -> Vec<String> {
+    fn walk(e: &Expr, out: &mut Vec<String>) {
+        let name = match &e.kind {
+            ExprKind::Ident(n) => n.clone(),
+            ExprKind::Qualified { role, var } => format!("{}.{}", role.name, var.name),
+            ExprKind::Unary { expr, .. } => return walk(expr, out),
+            ExprKind::Binary { left, right, .. } => {
+                walk(left, out);
+                return walk(right, out);
+            }
+            ExprKind::Call { args, .. } => return args.iter().for_each(|a| walk(a, out)),
+            ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => return,
+        };
+        if !out.contains(&name) {
+            out.push(name);
+        }
+    }
+    let mut out = Vec::new();
+    walk(e, &mut out);
+    out
 }
 
 pub(crate) struct Build {
@@ -64,6 +103,7 @@ struct Site<'a> {
     entry: usize,
     var: &'a str,
     step: Option<&'a str>,
+    kind: BindingKind,
 }
 
 enum Scope<'a> {
@@ -86,8 +126,8 @@ pub(crate) struct Gen<'p> {
     created: usize,
     pub(crate) backend: &'static Backend,
     /// Points the expression being generated hashes, which the statement checks are encodable
-    /// first when the group's encoding cannot carry every point.
-    hashed: Vec<(String, Span)>,
+    /// first when the group's encoding cannot carry every point, with the variables each reads.
+    hashed: Vec<(String, Span, Vec<String>)>,
     /// The span of each `inv` call site; call site `i` goes through its own `mbp_inv_{i}`, so a
     /// trap on a zero input names its protocol span.
     pub(crate) invs: Vec<Span>,
@@ -95,6 +135,24 @@ pub(crate) struct Gen<'p> {
 
 /// Generate the implementation-language source for every role of a macro-expanded protocol.
 pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
+    // WS20 part a's primitives have no VM implementation before WS20 M3/M4.
+    if let Some(d) = proto.prims.first() {
+        return reject(
+            format!(
+                "`{} {} = {};` has no VM implementation yet (WS20 M3/M4); `milkybar attack` analyses the protocol",
+                d.kind.keyword(),
+                d.name.name,
+                d.scheme.name
+            ),
+            d.span,
+        );
+    }
+    if let Some(p) = proto.psks.first() {
+        return reject(
+            "a `psk` has no VM provisioning yet (WS20 M4); `milkybar attack` analyses the protocol",
+            p.span,
+        );
+    }
     let profile = proto.group_profile()?;
     let Some(backend) = Backend::of(profile) else {
         let span = proto.group_span().unwrap_or(proto.name.span);
@@ -136,9 +194,8 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
         g.step(i, step)?;
     }
     let global = g.verify()?;
-    let mut out = g.emit(consts, global, curve)?;
-    crate::labels::label(proto, &mut out);
-    Ok(out)
+    let labels = crate::labels::label(proto, &g.roles, &g.messages);
+    g.emit(consts, global, curve, &labels)
 }
 
 pub(crate) fn threat(proto: &Protocol) -> Option<Threat> {
@@ -615,6 +672,7 @@ impl<'p> Gen<'p> {
             entry: e,
             var: &b.name.name,
             step,
+            kind: b.kind,
         };
         let (code, ty) = self.expr(&Scope::Role(r, Some(site)), &b.value)?;
         if let Some(t) = &b.ty
@@ -627,33 +685,50 @@ impl<'p> Gen<'p> {
         }
         self.bind_field(r, &b.name.name, ty, b.span)?;
         self.check_hashed(r, e);
-        self.push(
-            r,
-            e,
-            Op::Code(format!("st.{} = {code};", field(&b.name.name)), b.span),
-        );
+        // WS14 §5: the analyzer has checked that a `public` binding's value is strictly public.
+        let code = match b.kind {
+            BindingKind::Public => format!("declassify({code}, \"public binding\")"),
+            _ => code,
+        };
+        let var = b.name.name.clone();
+        let code = format!("st.{} = {code};", field(&var));
+        let (span, kind, reads) = (b.span, b.kind, reads(&b.value));
+        let op = Op::Bind {
+            var,
+            code,
+            span,
+            kind,
+            reads,
+        };
+        self.push(r, e, op);
         Ok(())
     }
 
     /// Before the statement that hashes them, each point the group cannot encode is the role's
     /// `REVERT`, as the runtime aborts the role (`EvalError::Unencodable`).
     fn check_hashed(&mut self, r: usize, e: usize) {
-        for (code, span) in std::mem::take(&mut self.hashed) {
-            let op = Op::Assert(
-                format!("mbg_encodable({code})"),
+        for (point, span, reads) in std::mem::take(&mut self.hashed) {
+            let op = Op::Assert {
+                code: format!("mbg_encodable({point})"),
                 span,
-                AssertKind::Encode(None),
-            );
+                kind: AssertKind::Encode(None),
+                reads,
+            };
             self.push(r, e, op);
         }
     }
 
-    fn assertion(&mut self, scope: &Scope, a: &AssertStmt) -> Res<String> {
+    fn assertion(&mut self, scope: &Scope, a: &AssertStmt) -> Res<Op> {
         let (code, ty) = self.expr(scope, &a.expr)?;
         if ty != Ty::Bool {
             return reject(format!("assert expects Bool, found {}", ty.name()), a.span);
         }
-        Ok(code)
+        Ok(Op::Assert {
+            code,
+            span: a.span,
+            kind: AssertKind::Protocol,
+            reads: reads(&a.expr),
+        })
     }
 
     /// A role's activity in one step, in item order, split so each entry receives before it
@@ -682,9 +757,9 @@ impl<'p> Gen<'p> {
                         match stmt {
                             LocalStmt::Binding(b) => self.bind(r, e, b, Some(name))?,
                             LocalStmt::Assert(a) => {
-                                let code = self.assertion(&Scope::Role(r, None), a)?;
+                                let op = self.assertion(&Scope::Role(r, None), a)?;
                                 self.check_hashed(r, e);
-                                self.push(r, e, Op::Assert(code, a.span, AssertKind::Protocol));
+                                self.push(r, e, op);
                             }
                         }
                     }
@@ -735,19 +810,21 @@ impl<'p> Gen<'p> {
 
     /// Role `verify` blocks become one entry per role; global blocks are returned as asserts
     /// over the roles they read (see `referenced`).
-    fn verify(&mut self) -> Res<Option<Vec<(String, Span, AssertKind)>>> {
-        let mut global: Option<Vec<(String, Span, AssertKind)>> = None;
+    fn verify(&mut self) -> Res<Option<Vec<GlobalAssert>>> {
+        let mut global: Option<Vec<GlobalAssert>> = None;
         let mut entries: Vec<Option<usize>> = vec![None; self.roles.len()];
         for v in &self.proto.verifies {
             let Some(role) = &v.role else {
                 for a in &v.asserts {
-                    let code = self.assertion(&Scope::Global, a)?;
+                    let Op::Assert { code, reads, .. } = self.assertion(&Scope::Global, a)? else {
+                        unreachable!("an assertion is an assert");
+                    };
                     let asserts = global.get_or_insert_default();
-                    for (point, span) in std::mem::take(&mut self.hashed) {
+                    for (point, span, reads) in std::mem::take(&mut self.hashed) {
                         let check = format!("mbg_encodable({point})");
-                        asserts.push((check, span, AssertKind::Encode(None)));
+                        asserts.push((check, span, AssertKind::Encode(None), reads));
                     }
-                    asserts.push((code, a.span, AssertKind::Protocol));
+                    asserts.push((code, a.span, AssertKind::Protocol, reads));
                 }
                 continue;
             };
@@ -757,9 +834,9 @@ impl<'p> Gen<'p> {
                 None => *entries[r].insert(self.open(r, EntryKind::Verify, (2, 0, 0, false))),
             };
             for a in &v.asserts {
-                let code = self.assertion(&Scope::Role(r, None), a)?;
+                let op = self.assertion(&Scope::Role(r, None), a)?;
                 self.check_hashed(r, e);
-                self.push(r, e, Op::Assert(code, a.span, AssertKind::Protocol));
+                self.push(r, e, op);
             }
         }
         Ok(global)
@@ -873,10 +950,15 @@ impl<'p> Gen<'p> {
                 });
                 let draws = &mut self.roles[*r].entries[site.entry].entry.draws;
                 draws.push(self.draws.len() - 1);
+                // `rand` is secret; a draw a `let` binds is public, as the labels say (WS14 §5).
                 let k = draws.len() - 1;
+                let draw = match site.kind {
+                    BindingKind::Let => format!("declassify(rnd_{k}, \"label:let\")"),
+                    _ => format!("rnd_{k}"),
+                };
                 Ok(match ty {
-                    Ty::Scalar => (format!("mb_scalar_from_wide(rnd_{k})"), ty),
-                    _ => (format!("mbp_first32(rnd_{k})"), ty),
+                    Ty::Scalar => (format!("mb_scalar_from_wide({draw})"), ty),
+                    _ => (format!("mbp_first32({draw})"), ty),
                 })
             }
             ("inv", [a]) => match self.expr(scope, a)? {
@@ -909,7 +991,7 @@ impl<'p> Gen<'p> {
                     let (c, ty) = self.expr(scope, a)?;
                     len += 5 + self.backend.wire_len(ty);
                     if ty == Ty::Point && !self.backend.encodes_identity {
-                        self.hashed.push((c.clone(), a.span));
+                        self.hashed.push((c.clone(), a.span, reads(a)));
                     }
                     items.push(match (c, ty) {
                         (c, Ty::Scalar) => format!("mb_item_scalar({c})"),

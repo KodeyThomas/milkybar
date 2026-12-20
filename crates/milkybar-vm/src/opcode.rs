@@ -14,10 +14,12 @@ pub struct Info {
 }
 
 macro_rules! isa {
-    ($($variant:ident: $name:ident = $byte:literal, $len:literal, $gas:ident, $stack:expr;)*) => {
+    ($($variant:ident: $name:ident = $byte:literal, $len:literal, $gas:ident, $stack:expr;)*
+     @isa2 $($variant2:ident: $name2:ident = $byte2:literal, $len2:literal, $gas2:ident, $stack2:expr;)*) => {
         $(pub const $name: u8 = $byte;)*
+        $(pub const $name2: u8 = $byte2;)*
 
-        /// `None` for an unassigned byte.
+        /// The `vm-isa-1` table; `None` for a byte it does not assign.
         pub fn info(op: u8) -> Option<Info> {
             let (len, gas, stack) = match op {
                 $($byte => ($len, $gas, $stack),)*
@@ -35,12 +37,22 @@ macro_rules! isa {
             Some(Info { len, gas, stack })
         }
 
+        /// The opcodes `vm-isa-2` adds besides `XOP`.
+        fn info_v2_only(op: u8) -> Option<Info> {
+            let (len, gas, stack) = match op {
+                $($byte2 => ($len2, $gas2, $stack2),)*
+                _ => return None,
+            };
+            Some(Info { len, gas, stack })
+        }
+
         /// Every assigned opcode byte of any ISA, from the same table as the constants and
         /// [`info`], so a `match` on it needs no wildcard arm (`crates/milkybar-symvm`,
         /// section 4.9). API only: the interpreter still dispatches on the byte.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
         pub enum Op {
             $($variant,)*
+            $($variant2,)*
             /// `PUSH1..=PUSH32`: the immediate's byte count, `1..=32`.
             Push(u8),
             /// `DUP1..=DUP16`: the depth copied, `1..=16`.
@@ -56,6 +68,7 @@ macro_rules! isa {
             pub fn decode(byte: u8) -> Option<Op> {
                 Some(match byte {
                     $($byte => Op::$variant,)*
+                    $($byte2 => Op::$variant2,)*
                     PUSH1..=PUSH32 => Op::Push(byte - PUSH1 + 1),
                     DUP1..=DUP16 => Op::Dup(byte - DUP1 + 1),
                     SWAP1..=SWAP16 => Op::Swap(byte - SWAP1 + 1),
@@ -68,6 +81,7 @@ macro_rules! isa {
             pub fn byte(self) -> u8 {
                 match self {
                     $(Op::$variant => $byte,)*
+                    $(Op::$variant2 => $byte2,)*
                     Op::Push(n) => PUSH1 + n - 1,
                     Op::Dup(n) => DUP1 + n - 1,
                     Op::Swap(n) => SWAP1 + n - 1,
@@ -129,6 +143,12 @@ isa! {
     Return:         RETURN         = 0xF3, 1, G_RETURN_BASE, s(2, 0);
     Revert:         REVERT         = 0xFD, 1, G_RETURN_BASE, s(2, 0);
     Trap:           TRAP           = 0xFE, 2, G_ZERO,        s(0, 0);
+@isa2
+    // `c a b -> c != 0 ? a : b` with `c` on top, in constant time (`U256::cselect`).
+    CSelect:        CSELECT        = 0x0C, 1, G_VERYLOW,     s(3, 1);
+    // `RETURNDATASIZE`/`RETURNDATACOPY` on the frame's argument buffer (`FuncMeta::MARGS`).
+    ArgDataSize:    ARGDATASIZE    = 0x36, 1, G_BASE,        s(0, 1);
+    ArgDataCopy:    ARGDATACOPY    = 0x37, 1, G_VERYLOW,     s(3, 0);
 }
 
 /// `vm-isa-2` precompile prefix `XOP op mode`; invalid in `vm-isa-1`. No
@@ -151,8 +171,8 @@ pub fn is_terminal(op: u8) -> bool {
 pub enum Isa {
     /// `vm-isa-1` under `mb-vm-gas-v1`.
     V1,
-    /// `vm-isa-2` under `mb-vm-gas-v2`: version 1 plus `XOP`, with `MULMOD`
-    /// repriced.
+    /// `vm-isa-2` under `mb-vm-gas-v2`: version 1 plus `XOP`, `CSELECT`,
+    /// `ARGDATASIZE` and `ARGDATACOPY`, with `MULMOD` repriced.
     V2,
 }
 
@@ -227,7 +247,8 @@ impl Isa {
                 gas: G_MULMOD_V2,
                 ..i
             }),
-            _ => info(op),
+            (Isa::V2, _) => info(op).or_else(|| info_v2_only(op)),
+            (Isa::V1, _) => info(op),
         }
     }
 }

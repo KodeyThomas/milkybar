@@ -75,6 +75,9 @@ fn ed25519_prefix32(h: [u8; 64]) -> [u8; 32] {
 // 64-byte little-endian integer mod L, MSB-first shift-and-subtract (remainder < 2^253).
 // The subtraction is masked, not branched: the input is a secret-derived hash.
 fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
+    if target_isa() == 2u16 {
+        return sreduce_le64(h);
+    }
     let mut rem: u256 = 0u256;
     for i in 0..64u64 {
         let byte = h[63u64 - i];
@@ -89,6 +92,9 @@ fn ed25519_mod_l_64(h: [u8; 64]) -> u256 {
 
 // Reduce a clamped scalar (< 2^255 < 8L) modulo L, by masked subtraction (the scalar is secret).
 fn ed25519_mod_l_u256(a: u256) -> u256 {
+    if target_isa() == 2u16 {
+        return sreduce(a);
+    }
     let mut r = a;
     for i in 0..8u64 {
         r = r -% (L & ~borrow_mask(r, L));

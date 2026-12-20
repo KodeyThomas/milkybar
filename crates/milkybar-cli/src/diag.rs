@@ -3,8 +3,10 @@
 //! On a terminal a diagnostic is drawn by `annotate-snippets`, with its code
 //! and, by `--color` and `NO_COLOR`, in color. Anywhere else (a pipe, a file,
 //! a test) it is the plain text of [`Diagnostic::render`], byte for byte, so
-//! scripts that read stderr see no change.
+//! scripts that read stderr see no change. Outside a UTF-8 locale the snippet's
+//! message and help are folded to ASCII ([`ascii`]); the source line is shown as is.
 
+use std::borrow::Cow;
 use std::process;
 use std::sync::OnceLock;
 
@@ -62,20 +64,28 @@ pub fn use_color() -> bool {
 /// `d` as text for stderr: a snippet on a terminal, else the plain rendering.
 pub fn render(d: &Diagnostic, path: &str, source: &str) -> String {
     if crate::tty::stderr_is_tty() {
-        snippet(d, path, source, use_color())
+        snippet(d, path, source, use_color(), crate::tty::unicode())
     } else {
         d.render(path, source)
     }
 }
 
-fn snippet(d: &Diagnostic, path: &str, source: &str, color: bool) -> String {
+fn snippet(d: &Diagnostic, path: &str, source: &str, color: bool, unicode: bool) -> String {
+    let text = |s: &'_ str| {
+        if unicode {
+            s.to_string()
+        } else {
+            ascii(s).into_owned()
+        }
+    };
+    let (message, help) = (text(&d.message), d.help.as_deref().map(text));
     let start = floor_char_boundary(source, d.span.start);
     let end = floor_char_boundary(source, d.span.end).max(start);
     let level = match d.severity {
         Severity::Error => Level::ERROR,
         Severity::Warning => Level::WARNING,
     };
-    let mut title = level.primary_title(d.message.as_str());
+    let mut title = level.primary_title(message.as_str());
     if let Some(code) = d.code {
         title = title.id(code);
     }
@@ -84,7 +94,7 @@ fn snippet(d: &Diagnostic, path: &str, source: &str, color: bool) -> String {
             .path(path)
             .annotation(AnnotationKind::Primary.span(start..end)),
     );
-    if let Some(help) = &d.help {
+    if let Some(help) = &help {
         group = group.element(Level::HELP.message(help.as_str()));
     }
     let explain = d.code.map(|c| format!("`milkybar explain {c}` says more"));
@@ -97,6 +107,34 @@ fn snippet(d: &Diagnostic, path: &str, source: &str, color: bool) -> String {
         Renderer::plain()
     };
     format!("{}\n", renderer.render(&[group]))
+}
+
+/// `s` in ASCII, for a terminal whose locale is not UTF-8: the punctuation the
+/// diagnostics use is spelled out (`—` as `--`, `≥` as `>=`), anything else is `?`.
+pub fn ascii(s: &str) -> Cow<'_, str> {
+    if s.is_ascii() {
+        return Cow::Borrowed(s);
+    }
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            c if c.is_ascii() => out.push(c),
+            '—' => out.push_str("--"),
+            '–' | '‐' | '−' => out.push('-'),
+            '‘' | '’' => out.push('\''),
+            '“' | '”' => out.push('"'),
+            '…' => out.push_str("..."),
+            '→' => out.push_str("->"),
+            '≥' => out.push_str(">="),
+            '≤' => out.push_str("<="),
+            '≠' => out.push_str("!="),
+            '×' | '·' => out.push('*'),
+            '²' => out.push_str("^2"),
+            '³' => out.push_str("^3"),
+            _ => out.push('?'),
+        }
+    }
+    Cow::Owned(out)
 }
 
 fn floor_char_boundary(s: &str, i: usize) -> usize {
@@ -112,7 +150,7 @@ pub fn explain_main(code: &str) {
         println!("{}: {}\n\n{}", c.code, c.title, c.explanation);
     } else if let Some((first, last, owner)) = codes::reservation(code) {
         eprintln!(
-            "error: {} is reserved for {owner} ({first}–{last}) and is not in the registry yet",
+            "error: {} is reserved for {owner} ({first}-{last}) and is not in the registry yet",
             code.to_ascii_uppercase()
         );
         process::exit(1);
@@ -147,7 +185,7 @@ mod tests {
         let d = Diagnostic::error("unexpected character `!`", Span::new(21, 22))
             .with_help("did you mean `!=`?")
             .with_code(codes::UNEXPECTED_CHAR);
-        let out = snippet(&d, "p.mb", src, false);
+        let out = snippet(&d, "p.mb", src, false, true);
         assert!(
             out.starts_with("error[M0004]: unexpected character `!`\n"),
             "{out}"
@@ -161,7 +199,21 @@ mod tests {
             assert!(out.contains(needle), "{needle} missing from\n{out}");
         }
         assert!(!out.contains('\x1b'));
-        assert!(snippet(&d, "p.mb", src, true).contains('\x1b'));
+        assert!(snippet(&d, "p.mb", src, true, true).contains('\x1b'));
+    }
+
+    #[test]
+    fn snippet_folds_its_text_to_ascii_outside_utf8() {
+        let src = "protocol P {}\n";
+        let d = Diagnostic::error("`x` is revealed — x³ ≥ p", Span::new(0, 8))
+            .with_help("use “blind” instead");
+        let out = snippet(&d, "p.mb", src, false, false);
+        assert!(out.is_ascii(), "{out}");
+        assert!(out.contains("`x` is revealed -- x^3 >= p"), "{out}");
+        assert!(out.contains("use \"blind\" instead"), "{out}");
+        assert!(snippet(&d, "p.mb", src, false, true).contains('—'));
+        assert_eq!(ascii("plain"), Cow::Borrowed("plain"));
+        assert_eq!(ascii("a ✓ b"), "a ? b");
     }
 
     #[test]
@@ -172,6 +224,7 @@ mod tests {
                 &Diagnostic::warning("w", Span::new(s, e)),
                 "p.mb",
                 src,
+                false,
                 false,
             );
         }

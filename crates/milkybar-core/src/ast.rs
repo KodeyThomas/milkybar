@@ -13,6 +13,10 @@ pub struct Protocol {
     pub groups: Vec<GroupDecl>,
     /// The declaration without a generator name, `group Ristretto255 encoding ... hash ...;`.
     pub group_spec: Option<GroupSpecDecl>,
+    /// Symmetric primitive declarations, `mac M = hmac_sha256;` (WS20 part a).
+    pub prims: Vec<PrimDecl>,
+    /// Pre-shared keys, `psk k: E.Key shared A, B;` (WS20 part a).
+    pub psks: Vec<PskDecl>,
     pub fns: Vec<FnDecl>,
     pub roles: Vec<RoleDecl>,
     pub steps: Vec<StepDecl>,
@@ -20,6 +24,90 @@ pub struct Protocol {
     pub threat: Option<ThreatDecl>,
     pub goals: Vec<GoalDecl>,
     pub span: Span,
+}
+
+/// The kind of a primitive declaration (WS20 part a, §2). Only the kinds the
+/// attack engine models are parsed so far: the symmetric ones (WS15 M15.8),
+/// signatures and KEMs (M15.9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PrimKind {
+    Mac,
+    Kdf,
+    Aead,
+    Sig,
+    Kem,
+}
+
+impl PrimKind {
+    pub fn keyword(self) -> &'static str {
+        match self {
+            PrimKind::Mac => "mac",
+            PrimKind::Kdf => "kdf",
+            PrimKind::Aead => "aead",
+            PrimKind::Sig => "sig",
+            PrimKind::Kem => "kem",
+        }
+    }
+
+    /// The schemes each kind accepts (WS20 part a, decision 10).
+    pub fn schemes(self) -> &'static [&'static str] {
+        match self {
+            PrimKind::Mac => &["hmac_sha256"],
+            PrimKind::Kdf => &["hkdf_sha256"],
+            PrimKind::Aead => &["chacha20_poly1305"],
+            PrimKind::Sig => &["ed25519", "bip340", "ecdsa_secp256k1"],
+            PrimKind::Kem => &[
+                "dhkem_x25519_hkdf_sha256",
+                "ml_kem_512",
+                "ml_kem_768",
+                "ml_kem_1024",
+            ],
+        }
+    }
+
+    /// The declaration's types, `NAME.Type`.
+    pub fn types(self) -> &'static [&'static str] {
+        match self {
+            PrimKind::Mac => &["Key", "Tag"],
+            PrimKind::Kdf => &["Prk"],
+            PrimKind::Aead => &["Key", "Nonce", "Ct"],
+            PrimKind::Sig => &["Sk", "Pk", "Sig"],
+            PrimKind::Kem => &["Sk", "Pk", "Coins", "Ct", "Key"],
+        }
+    }
+}
+
+/// `KIND NAME = SCHEME;`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrimDecl {
+    pub kind: PrimKind,
+    pub name: Ident,
+    pub scheme: Ident,
+    pub span: Span,
+}
+
+/// `psk NAME: TYPE shared R1, R2..;`: a long-term secret the host draws once
+/// and every named role holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PskDecl {
+    pub name: Ident,
+    pub ty: Ident,
+    pub roles: Vec<Ident>,
+    pub span: Span,
+}
+
+impl Protocol {
+    /// The primitive declaration called `name`.
+    pub fn prim(&self, name: &str) -> Option<&PrimDecl> {
+        self.prims.iter().find(|p| p.name.name == name)
+    }
+
+    /// Splits a qualified name `NAME.item` whose `NAME` is a primitive
+    /// declaration: `E.enc` or `E.Key`.
+    pub fn prim_item<'a>(&self, qualified: &'a str) -> Option<(&PrimDecl, &'a str)> {
+        let (name, item) = qualified.split_once('.')?;
+        Some((self.prim(name)?, item))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -17,6 +17,9 @@ use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, GoalKind, Ident, P
 use crate::span::{Diagnostic, Severity, Span};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
+#[path = "analyzer_prims.rs"]
+mod prims;
+
 /// Identifiers that may NOT be bound, declared, or shadowed by user code.
 pub const RESERVED_NAMES: [&str; 10] = [
     "Scalar",
@@ -48,6 +51,10 @@ pub enum Ty {
     Point,
     Bytes,
     Bool,
+    /// A type of a primitive declaration (`E.Key`): the declaration's index in
+    /// `Protocol::prims` and the type's name. Each is distinct from every other
+    /// type, another declaration's included (WS20 part a, §2).
+    Prim(usize, &'static str),
     Error,
 }
 
@@ -58,6 +65,7 @@ impl Ty {
             Ty::Point => "Point",
             Ty::Bytes => "Bytes",
             Ty::Bool => "Bool",
+            Ty::Prim(_, ty) => ty,
             Ty::Error => "Error",
         }
     }
@@ -286,6 +294,9 @@ struct Ctx<'a> {
     send_reveals: HashMap<(usize, usize), bool>, // (binding_id, receiver_role) -> reveal mode
     revealed_secrets: BTreeSet<usize>,
     pending_hash_blinded_warnings: Vec<(Span, String, Vec<usize>)>,
+    /// The annotation of the binding whose right-hand side is being analysed,
+    /// which `E.dec` and `K.expand` take their result type from.
+    annotation: Option<Ident>,
 }
 
 /// Informational notes for `check`: each legacy `group G = Ristretto255;` is an
@@ -339,6 +350,7 @@ impl<'a> Ctx<'a> {
             send_reveals: HashMap::new(),
             revealed_secrets: BTreeSet::new(),
             pending_hash_blinded_warnings: Vec::new(),
+            annotation: None,
         }
     }
 
@@ -533,6 +545,8 @@ impl<'a> Ctx<'a> {
                 scope: HashMap::new(),
             });
         }
+
+        self.validate_prims();
 
         // Steps: structural uniqueness only
         let mut step_names = HashMap::new();
@@ -797,6 +811,7 @@ impl<'a> Ctx<'a> {
         // Phase 1a: register role-level bindings (skeletons, lazy flows) — iterate
         // REGISTERED roles only (no duplicate/rejected role items leak into the first
         // role's scope)
+        self.register_psks();
         let registered: Vec<usize> = (0..self.roles.len()).collect();
         for role_idx in registered {
             let role_name = self.roles[role_idx].name.clone();
@@ -1155,7 +1170,13 @@ impl<'a> Ctx<'a> {
         }
 
         // ---- general case ----
+        // `E.dec` and `K.expand` take their type from the annotation of the binding they are
+        // the whole right-hand side of.
+        self.annotation = stmt.ty.clone().filter(|_| {
+            matches!(&stmt.value.kind, ExprKind::Call { callee, .. } if callee.name.contains('.'))
+        });
         let mut flow = self.expr_flow(&stmt.value, role_idx);
+        self.annotation = None;
         if self.is_poison(&flow) {
             self.bindings[binding_id].flow = Some(Flow::poison());
             return;
@@ -1213,6 +1234,17 @@ impl<'a> Ctx<'a> {
             }
         };
 
+        // An AEAD nonce is public: only its uniqueness matters (WS20 part a §3.3).
+        if let Ty::Prim(..) = ty {
+            let mut flow = Flow {
+                derived_from_random: true,
+                ..Flow::public(ty)
+            };
+            self.check_type_annotation(&mut flow, stmt);
+            self.bindings[binding_id].derived_from_random = true;
+            self.bindings[binding_id].flow = Some(flow);
+            return;
+        }
         let nonce_id = self.alloc_nonce();
         let mut flow = Flow {
             ty,
@@ -1277,6 +1309,10 @@ impl<'a> Ctx<'a> {
                 return None;
             }
             match &args[0].kind {
+                ExprKind::Ident(s) if s.contains('.') => {
+                    let ty = self.prim_random_ty(s, args[0].span);
+                    (ty != Ty::Error).then_some(ty)
+                }
                 ExprKind::Ident(s) => {
                     if s != "Scalar" && s != "Bytes" {
                         self.error(
@@ -1309,7 +1345,7 @@ impl<'a> Ctx<'a> {
 
     fn check_type_annotation(&mut self, flow: &mut Flow, stmt: &ast::BindingStmt) {
         if let Some(ann) = &stmt.ty {
-            let ann_ty = Ty::from_name(&ann.name).unwrap_or(Ty::Error);
+            let ann_ty = self.ty_of_name(&ann.name);
             if ann_ty == Ty::Error {
                 self.error(
                     format!(
@@ -1325,7 +1361,7 @@ impl<'a> Ctx<'a> {
                     format!(
                         "type annotation `{}` conflicts with the inferred type `{}`",
                         ann.name,
-                        flow.ty.name()
+                        self.ty_label(flow.ty)
                     ),
                     ann.span,
                 );
@@ -1846,6 +1882,7 @@ impl<'a> Ctx<'a> {
         match callee.name.as_str() {
             "inv" => self.flow_inv(args, expr, role_idx),
             "hash" | "hash_scalar" => self.flow_hash(callee, args, expr, role_idx),
+            name if name.contains('.') => self.flow_prim(callee, args, expr, role_idx),
             "random" => {
                 self.discipline(
                     "bare `random(...)` is only allowed as the direct RHS of a binding",
@@ -1971,7 +2008,7 @@ impl<'a> Ctx<'a> {
             if self.is_poison(&f) {
                 return Flow::poison();
             }
-            if f.ty != Ty::Scalar && f.ty != Ty::Point && f.ty != Ty::Bytes {
+            if !matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes | Ty::Prim(..)) {
                 self.error(
                     format!(
                         "`{}` payload arguments must be `Scalar`, `Point`, or `Bytes`, found `{}`",
@@ -2923,7 +2960,7 @@ impl<'a> Ctx<'a> {
             if self.is_poison(&f) {
                 return Flow::poison();
             }
-            if f.ty != Ty::Scalar && f.ty != Ty::Point && f.ty != Ty::Bytes {
+            if !matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes | Ty::Prim(..)) {
                 self.error(
                     format!(
                         "`{}` payload arguments must be `Scalar`, `Point`, or `Bytes`, found `{}`",

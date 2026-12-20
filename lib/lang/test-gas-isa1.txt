@@ -47,7 +47,7 @@ bundle Curve25519 (prims.mb ed25519.mb): descriptor: ED_DESC is a valid curve th
 bundle Curve25519 (prims.mb ed25519.mb): constants: d, 2d, sqrt(-1), base point: 201066
 bundle Curve25519 (prims.mb ed25519.mb): field: small identities and boundaries: 867178
 bundle Curve25519 (prims.mb ed25519.mb): field: square root: 4379685
-bundle Curve25519 (prims.mb ed25519.mb): scalar: boundaries: 1059331
+bundle Curve25519 (prims.mb ed25519.mb): scalar: boundaries: 1061815
 bundle Curve25519 (prims.mb ed25519.mb): le32 round trip: 14733
 bundle Curve25519 (prims.mb ed25519.mb): 2B by eadd, edbl and emul: 4876387
 bundle Curve25519 (prims.mb ed25519.mb): L*B = identity: 3633575
@@ -85,7 +85,7 @@ bundle secp256k1 (prims.mb secp256k1.mb): descriptor: SECP_DESC is a valid curve
 bundle secp256k1 (prims.mb secp256k1.mb): constants: P, N and G are consistent: 39707
 bundle secp256k1 (prims.mb secp256k1.mb): field: small identities and boundaries: 10821
 bundle secp256k1 (prims.mb secp256k1.mb): field: inverse and square root: 2621322
-bundle secp256k1 (prims.mb secp256k1.mb): scalar: boundaries: 2852867
+bundle secp256k1 (prims.mb secp256k1.mb): scalar: boundaries: 4273317
 bundle secp256k1 (prims.mb secp256k1.mb): be32 round trip: 15501
 bundle secp256k1 (prims.mb secp256k1.mb): 2G by padd and pmul: 8767198
 bundle secp256k1 (prims.mb secp256k1.mb): 3G: 6947046

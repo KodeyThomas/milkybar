@@ -40,6 +40,11 @@ const L_R2: u256 = 0x0399411B7C309A3DCEEC73D217F5BE65D00E1BA768859347A40611E3449
 // The least quadratic non-residues, the `z` operand of `F_SQRT` for each modulus.
 const P_Z: u256 = 2u256;
 const L_Z: u256 = 2u256;
+// The scalar field. On `vm-isa-2` the scalar paths run on it (WS16 M9): a `Scalar` is
+// canonical by type, so no precompile sees an unreduced operand. `vm-isa-1` keeps the u256 code.
+// The modulus is `L` written out: a constant modulus fails to resolve when the file is loaded as
+// a module that imports another (WS17), so a self-test ties the two.
+field Scalar = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256;
 
 
 // ---- modular arithmetic on reduced operands (a, b < m) -----------------------
@@ -384,6 +389,12 @@ fn fsqrt(a: u256) -> FRes {
 // ---- scalar field F_L -------------------------------------------------------------
 
 fn sadd(a: u256, b: u256) -> FRes {
+    if target_isa() == 2u16 {
+        let x = Scalar::from_u256(a);
+        let y = Scalar::from_u256(b);
+        let ok = select(x.ok, y.ok, false);
+        return FRes { ok: ok, v: select(ok, to_u256(x.v + y.v), 0u256) };
+    }
     return fres_mask(borrow_mask(a, L) & borrow_mask(b, L), addmod(a, b, L));
 }
 
@@ -427,10 +438,30 @@ fn sneg(a: u256) -> FRes {
 }
 
 fn sinv(a: u256) -> FRes {
+    if target_isa() == 2u16 {
+        let r = try_inv(Scalar::from_u256(a).v);
+        return FRes { ok: r.ok, v: to_u256(r.v) };
+    }
     if a >= L || a == 0u256 {
         return fres_bad();
     }
     return FRes { ok: true, v: powmod(a, L - 2u256, L) };
+}
+
+// The reductions to a scalar for the other files, on `vm-isa-2` only: a module path cannot name
+// another module's field type yet (`alias::Scalar::reduce`), so they call these.
+fn sreduce(a: u256) -> u256 {
+    return to_u256(Scalar::reduce(a));
+}
+
+// (hi * 2^256 + lo) mod L.
+fn sreduce_wide(lo: u256, hi: u256) -> u256 {
+    return to_u256(Scalar::reduce_wide(lo, hi));
+}
+
+// A 64-byte little-endian integer mod L.
+fn sreduce_le64(h: [u8; 64]) -> u256 {
+    return to_u256(Scalar::reduce_le_bytes(h));
 }
 
 fn scalar_canonical(k: u256) -> bool {
@@ -2185,6 +2216,15 @@ test "scalar: boundaries" {
     assert(smul(L - 1u256, L - 1u256).v == 1u256);
     assert(sinv(0u256).ok == false);
     assert(smul(L, 1u256).ok == false);
+    if target_isa() == 2u16 {
+        assert(to_u256(-Scalar::from_u256(1u256).v) == L - 1u256);
+    }
+    // Unreduced operands give ok = false and v = 0 at both ISAs.
+    let s = sadd(L, 0u256);
+    assert(s.ok == false && s.v == 0u256);
+    assert(sadd(0u256, 0u256 -% 1u256).v == 0u256);
+    let bad = sinv(L + 2u256);
+    assert(bad.ok == false && bad.v == 0u256);
     assert(sinv(2u256).v == (L + 1u256) / 2u256);
 }
 

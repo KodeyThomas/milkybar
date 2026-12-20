@@ -1,8 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Atom, Dual, Mono, Poly, Sym};
+use super::asym::opening;
 use super::budget::{
     MAX_KNOW_CELLS, MAX_PRODUCT_SINGLES, MAX_PRODUCT_TERMS, MAX_QUOTIENT_ROWS, MAX_QUOTIENT_STEPS,
     WorkBudget,
@@ -52,6 +53,12 @@ pub(super) struct Know<'a, F: Field> {
     inverted: BTreeSet<usize>,
     /// Quotient rows added by `divide_rows`.
     quotients: usize,
+    /// Constructor atoms (`E.enc`, `S.sign`, `Q.encaps`) a destructor rule
+    /// has opened.
+    opened: BTreeSet<usize>,
+    /// Byte atoms learnt by a destructor rule, with the atom each came from
+    /// and the rule's explanation.
+    decrypted: BTreeMap<usize, (usize, (&'static str, &'static str))>,
 }
 
 /// Name prefix of a scalar row recovered by inverting a derivable `inv` value,
@@ -142,6 +149,8 @@ impl<'a, F: Field> Know<'a, F> {
             budget,
             inverted: BTreeSet::new(),
             quotients: 0,
+            opened: BTreeSet::new(),
+            decrypted: BTreeMap::new(),
         }
     }
 
@@ -404,13 +413,60 @@ impl<'a, F: Field> Know<'a, F> {
                     changed = true;
                 }
             }
-            if self.invert_known_inv_atoms() || self.divide_rows() {
+            if self.open_known_constructors() || self.invert_known_inv_atoms() || self.divide_rows()
+            {
                 changed = true;
             }
             if !changed {
                 break;
             }
         }
+    }
+
+    /// The destructor rules (`asym::opening`): from a known `E.enc(k, n, ad,
+    /// m)` whose key, nonce and associated data are derivable, the attacker
+    /// learns `m`; from a known `S.sign(sk, items..)`, the items; from a known
+    /// `Q.encaps(pk(sk), r)` whose `sk` is derivable, the key. Returns true
+    /// when something was added.
+    fn open_known_constructors(&mut self) -> bool {
+        let mut added = false;
+        for (i, atom) in self.atoms.iter().enumerate() {
+            if !self.known.contains(&i) || self.opened.contains(&i) {
+                continue;
+            }
+            let Some(o) = opening(self.atoms, atom) else {
+                continue;
+            };
+            if !o.needs.iter().all(|d| self.derivable(d)) {
+                continue;
+            }
+            self.opened.insert(i);
+            added = true;
+            let name = format!("{}({})", o.row, atom.label);
+            for (m, plain) in o.yields {
+                match (&m, plain) {
+                    (Sym::Bytes(id), _) => {
+                        self.decrypted.entry(*id).or_insert((i, o.how));
+                        self.known.insert(*id);
+                    }
+                    (Sym::Scalar(p), Some(Value::Scalar(s)))
+                        if !self.scalars.iter().any(|x| &x.1 == p) =>
+                    {
+                        self.scalars.push((name.clone(), p.clone(), F::from_fq(s)))
+                    }
+                    (Sym::Point(p), Some(Value::Point(q)))
+                        if !self.points.iter().any(|x| &x.1 == p) =>
+                    {
+                        self.points.push((name.clone(), p.clone(), F::from_elem(q)))
+                    }
+                    // A value with no concrete value (a symbolic-only run)
+                    // cannot become a row: the closure is incomplete.
+                    (Sym::Scalar(_) | Sym::Point(_), None) => self.truncated = true,
+                    _ => {}
+                }
+            }
+        }
+        added
     }
 
     /// The inversion deduction: once the value of an `inv(p)` atom is derivable,
@@ -523,6 +579,7 @@ impl<'a, F: Field> Know<'a, F> {
 
     pub(super) fn explain(&mut self, target: &Dual<F>) -> Option<(String, bool)> {
         let saved = self.known.clone();
+        let opened = std::mem::take(&mut self.opened);
         self.known = self
             .atoms
             .iter()
@@ -534,6 +591,7 @@ impl<'a, F: Field> Know<'a, F> {
         self.rebuild(true);
         let r = self.explain_inner(target);
         self.known = saved;
+        self.opened = opened;
         r
     }
 
@@ -582,6 +640,8 @@ impl<'a, F: Field> Know<'a, F> {
                 let a = &self.atoms[*id];
                 if self.bytes.contains(id) {
                     Some(("observed on the wire".into(), true))
+                } else if let Some((c, (pre, post))) = self.decrypted.get(id) {
+                    Some((format!("{pre} {}{post}", self.atoms[*c].label), true))
                 } else {
                     Some((
                         format!("recomputable: every input of {} is derivable", a.label),

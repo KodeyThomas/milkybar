@@ -195,7 +195,7 @@ produce attacks, never HOLDS. This is the generalisation of today's
 | `mac/1` (HMAC, KMAC) | Key, Bytes | `mac(k, m)` | `mac_ok(k, m, mac(k, m)) = true` | same |
 | `kdf/1` (HKDF) | Key, Bytes | `extract(salt, ikm)`, `expand(prk, info, n)` | free, length-indexed | `Complete { subterm }` |
 | `sig/<scheme>/1` | Sk, Pk, Msg, Sig | `pk(sk)`, `sign(sk, m, r)` | `verify(pk(sk), m, sign(sk, m, r)) = true`; optional `msg(sign(sk,m,r)) = m` | `Complete { subterm-convergent }` only with `strong = true` (§6.5) |
-| `kem/<scheme>/1` | Sk, Pk, Ct, Key | `pk(sk)`, `encaps(pk, r)` | `decaps(sk, encaps(pk(sk), r)) = key(r)`; implicit rejection `decaps(sk, c) = kdf_rej(sk, c)` | `Complete { subterm-convergent }` when the rejection rule is declared, else `BestEffort` |
+| `kem/<scheme>/1` | Sk, Pk, Ct, Key | `pk(sk)`, `encaps(pk, r)` | `decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r)` (the key binds the public key, WS20 part a §3.3 item 1); implicit rejection `decaps(sk, c) = kdf_rej(sk, c)` | `Complete { subterm-convergent }` when the rejection rule is declared, else `BestEffort` |
 | `xor/1` | Bytes(n) | `xor` (AC, unit `0`, `x ⊕ x = 0`) | linear over GF(2) | `Complete { linear-f2 }` alone; `BestEffort` combined with `group` (§2.4) |
 | `weak/1` (20.d) | Guess | low-entropy atoms | offline guessing: any weak secret appearing in a verifiable term is derivable | `Complete { guessable }` |
 | `pairing/1` (20.c) | G1, G2, Gt | `e(P, Q)` bilinear | bilinear polynomial algebra, degree ≤ 2 per side | **later**: `BestEffort` at first (§2.5) |
@@ -271,6 +271,116 @@ whenever it is introduced, and a completeness fragment is a separate design.
 WS20 20.c also waits on VM-side decision W1 for BN254.
 
 ---
+
+### 2.6 As landed (M15.8): `mac`, `kdf`, `aead`, `psk`
+
+`symmetric.rs` adds the three theories over WS20 part a's declarations (crate
+README, *Primitives*). The engine keeps its shape: each operation is an atom
+interned by its arguments, as a hash is, so purification (§2.3) is the existing
+atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
+
+- **Terms.** `M.mac(k, items..)` and `K.extract(salt, items..)` are one free
+  function, HMAC-SHA-256 under the key: a `mac` and an `extract` with equal
+  arguments are equal. `K.expand(prk, info)` is free and indexed by its output
+  length (`E.Nonce` 12 bytes, every other type 32), named by the binding's
+  annotation. `E.enc(k, n, ad, m)` is a constructor whose atom keeps `m`'s
+  concrete value; `E.dec` evaluates through it (a ciphertext the run did not
+  build, or one of another key, nonce, ad or plaintext sort, fails the step).
+  A `psk` is drawn once per run and is long-term state of each role it names.
+- **Concrete values.** Until WS20 M3/M4 the runtime has no ChaCha20-Poly1305,
+  HMAC or HKDF, so `eval` computes ideal stand-ins over the protocol's hash
+  (a keystream and tag keyed by `(k, n)`, plaintext framed by its sort as part
+  a §3.2 says). They exist to give the closure concrete values to confirm.
+- **Deduction.** From a known `E.enc(k, n, ad, m)` whose `k`, `n` and `ad` are
+  derivable, the closure learns `m`: a byte string becomes known, a scalar or
+  point becomes a row of the linear span. `explain` says "decrypted from".
+- **Completeness, statically** (`static_gap`, every secrecy goal of the
+  protocol): the theory assumes what part a §3.3 says the analyzer enforces, and
+  answers UNKNOWN where the text does not show it. A nonce that is not a fresh
+  `random(E.Nonce)` of the block that encrypts with it once (nonce reuse is
+  keystream reuse, which the theory does not model); one `kdf` expanding to two
+  lengths (an HKDF output is a prefix of a longer one); an HMAC key that depends
+  on a delivered value when two HMAC uses exist (the attacker may steer it onto
+  another use's key).
+- **Completeness, per run** (`run_gap`): the per-slot menu never builds a
+  ciphertext or a tag, so a run where the attacker derives a key an honest role
+  decrypts with, or checks a MAC with inside a step, before the run ends, is
+  UNKNOWN. A tag checked only in a `verify` block cannot change a run.
+- **Verdicts.** Secrecy is decided: HOLDS within the bounds above, naming the
+  theories. Every ATTACK in a protocol with these declarations becomes UNKNOWN
+  naming the attack: it holds in the ideal model, but part a decision 6 requires
+  a VM replay, and the VM has no implementation of the schemes yet. Agreement
+  and soundness HOLDS become UNKNOWN: the derivation search does not model the
+  theories (it rejects the qualified calls, so it ends NotApplicable today).
+  `milkybar run` and `compile` refuse the declarations.
+- **Tests.** `symmetric_tests.rs`, the examples in `examples/primitives/`
+  (golden verdicts in `scripts/check-examples.sh`), and five false-HOLDS
+  generator shapes: a known AEAD key, nonce reuse, an HKDF prefix, a steered
+  HMAC key and a leaked MAC key.
+- **Not done here.** ProVerif cross-check rows (§9; ProVerif was not available
+  where this landed), `senc` (part a has no unauthenticated cipher), agreement
+  with MACs, the `hash`/`sig`/`kem` declarations (M15.9), and VM replay.
+
+### 2.7 As landed (M15.9): `sig`, `kem` and the probabilistic rule
+
+`asym.rs` adds the two theories over WS20 part a's `sig` and `kem`
+declarations, in the shape of §2.6: each operation is an atom interned by its
+arguments, and the destructors are rules in `know.rs`.
+
+- **Terms.** `S.pk(sk)` and `Q.pk(sk)` are one-way free functions.
+  `S.sign(sk, items..)` is a constructor, deterministic as every listed scheme
+  is; `S.verify(pk(sk), items.., sign(sk, items..)) = true` and nothing else
+  verifies. The optional `msg` rule is on: the attacker reads the items of a
+  signature it knows (the attacker-favourable choice). `Q.encaps(pk, r)` and
+  `Q.key(pk, r)` are free functions; `Q.decaps(sk, c)` rewrites by
+  `decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r)`, or by implicit rejection to
+  the free function `rej(sk, c)`. The attacker decapsulates a known
+  `encaps(pk(sk), r)` once it derives `sk`; `explain` says "decapsulated from".
+  Both KEM families have implicit rejection (DHKEM returns a key for every
+  ciphertext but the low-order points, where it aborts the receiver), so the
+  theory declares completeness for both.
+- **The attacker's own keys and ciphertexts.** The per-slot menu's chosen value
+  for a wire whose honest value is a public key is now `pk(sk')` for a fresh
+  `sk'` the attacker holds, and for a KEM ciphertext an encapsulation under the
+  attacker's coins to whichever key decapsulates it. Key substitution and
+  ciphertext substitution are therefore searched, not assumed away; nothing
+  changes for a protocol without these declarations.
+- **Concrete values** are ideal stand-ins (part a §3.4): keyed random oracles
+  over the protocol's hash, and tables of every key pair and encapsulation
+  the run computed, which `verify` and `decaps` consult.
+- **Completeness, statically.** Every `Q.encaps` takes coins drawn by
+  `random(Q.Coins)` in its own block and used by no other encapsulation
+  (ML-KEM's decapsulation recovers the coins, so reuse towards a key the
+  attacker holds gives them away). When a step, not a `verify` block, checks
+  `S.verify`, the declaration has one `S.sign` call site and signs no
+  delivered value: the menu replays a signature only with its own session's
+  items, so a second signing site or a signing oracle is UNKNOWN.
+- **Completeness, per run.** A step that verifies under a key that is not an
+  honest `S.pk(sk)`, or whose `sk` the attacker derives before the run ends, is
+  UNKNOWN: the menu builds no signature. So is a decapsulation of a value that
+  is neither a ciphertext of its declaration nor the attacker's.
+- **Strength** (decision 6). `ed25519` and `bip340` are strongly unforgeable.
+  `ecdsa_secp256k1` accepts `(r, n - s)`: its theory is best-effort and no
+  goal of a protocol that declares it reaches HOLDS.
+- **The probabilistic rule** (§6, decision 10). ML-KEM's decapsulation
+  equation is probabilistic. A secrecy goal whose value is computed from an
+  ML-KEM decapsulation, through its role's bindings and the wires feeding them,
+  is UNKNOWN with the reason "the verdict would depend on a decryption-failure
+  event"; any other goal is UNKNOWN when the protocol decapsulates with ML-KEM
+  at all. A goal that does not use the equation (the encapsulator's key, the
+  secret key itself) is decided; failure-boosting attacks on `sk` are outside
+  the symbolic model, and the HOLDS line does not claim them.
+- **Verdicts** as in §2.6: secrecy is decided; every ATTACK becomes UNKNOWN
+  naming the ideal-model attack (no VM implementation until WS20 M5), and
+  agreement and soundness HOLDS become UNKNOWN.
+- **Tests.** `asym_tests.rs`; five examples in `examples/primitives/`
+  (`kem_static`, its ML-KEM twin, `signed_kem`, its ECDSA twin, `kem_unsigned`);
+  four false-HOLDS shapes: a forgeable signature (known signing key or a
+  verification key from the wire), a signature that does not bind the key it
+  vouches for, a known KEM secret key, and ML-KEM coin reuse.
+- **Not done here.** `hash` declarations, agreement with signatures (the
+  derivation search does not model the theories yet), ProVerif rows, and VM
+  replay.
 
 ## 3. Deduction and search with hashes in checks
 
@@ -909,7 +1019,7 @@ AST engine and the VM engine stay in step.
 | M15.6 | **Programmable-oracle mode and the `RosLinear` note** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Acceptance: both examples report `UNKNOWN` with the `RosLinear` relation printed, and no ATTACK or HOLDS; the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |
 | M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. Landed (§5.4): `examples/timed/` decides forward secrecy both ways (`k_eph` HOLDS, `k_static` ATTACK), healing both ways, and a timed `corrupt`; files without the new syntax report byte-identically. |
 | M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |
-| M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. |
+| M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. Landed (§2.7): both KEM families with implicit rejection; `ecdsa_secp256k1` best-effort; ML-KEM decapsulation probabilistic; files without the new declarations report byte-identically. |
 | M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. |
 | M15.11 | **Differential and gate** (§7.2): `scripts/check-engines.sh` rows for theories and schedules; `--time` mode; the gate run. | **M11–M12** | Shares WS18's harness; one gate, not two. |
 | M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. |

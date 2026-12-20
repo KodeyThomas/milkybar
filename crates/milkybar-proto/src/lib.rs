@@ -5,6 +5,7 @@
 pub mod artifact;
 pub mod drive;
 mod emit;
+pub mod gaps;
 mod generate;
 mod labels;
 pub mod manifest;

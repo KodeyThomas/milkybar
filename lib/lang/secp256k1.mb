@@ -51,6 +51,11 @@ const N_R2: u256 = 0x9D671CD581C69BC5E697F5E45BCD07C6741496C20E7CF878896CF21467D
 // The least quadratic non-residues, the `z` operand of `F_SQRT` for each modulus.
 const P_Z: u256 = 3u256;
 const N_Z: u256 = 5u256;
+// The scalar field. On `vm-isa-2` the scalar paths run on it (WS16 M9): a `Scalar` is
+// canonical by type, so no precompile sees an unreduced operand. `vm-isa-1` keeps the u256 code.
+// The modulus is `N` written out: a constant modulus fails to resolve when the file is loaded as
+// a module that imports another (WS17), so a self-test ties the two.
+field Scalar = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141u256;
 
 
 // ---- modular arithmetic on reduced operands (a, b < m) -----------------------
@@ -400,6 +405,12 @@ fn fsqrt(a: u256) -> FRes {
 // ---- scalar field F_n -----------------------------------------------------------
 
 fn sadd(a: u256, b: u256) -> FRes {
+    if target_isa() == 2u16 {
+        let x = Scalar::from_u256(a);
+        let y = Scalar::from_u256(b);
+        let ok = select(x.ok, y.ok, false);
+        return FRes { ok: ok, v: select(ok, to_u256(x.v + y.v), 0u256) };
+    }
     return fres_mask(borrow_mask(a, N) & borrow_mask(b, N), addmod(a, b, N));
 }
 
@@ -445,11 +456,18 @@ fn sneg(a: u256) -> FRes {
 // a^(n-2), with the range check masked and the exponentiation called directly: through
 // `powmod`, the generic-modulus arm would put the secret `a` in a branch.
 fn sinv(a: u256) -> FRes {
-    let ok = borrow_mask(a, N) & ~ct_eq_mask(a, 0u256);
     if target_isa() == 2u16 {
-        return fres_mask(ok, prim_fpow(N, a, N - 2u256).v);
+        let r = try_inv(Scalar::from_u256(a).v);
+        return FRes { ok: r.ok, v: to_u256(r.v) };
     }
+    let ok = borrow_mask(a, N) & ~ct_eq_mask(a, 0u256);
     return fres_mask(ok, mont_pow(a, N - 2u256, N, N_N0, N_R2));
+}
+
+// (hi * 2^256 + lo) mod N, on `vm-isa-2` only, for the protocol adapter: a module path cannot
+// name another module's field type yet (`alias::Scalar::reduce_wide`).
+fn sreduce_wide(lo: u256, hi: u256) -> u256 {
+    return to_u256(Scalar::reduce_wide(lo, hi));
 }
 
 fn scalar_canonical(k: u256) -> bool {
@@ -2281,6 +2299,15 @@ test "scalar: boundaries" {
     assert(smul(N - 1u256, N - 1u256).v == 1u256);
     assert(sinv(0u256).ok == false);
     assert(smul(N, 1u256).ok == false);
+    if target_isa() == 2u16 {
+        assert(to_u256(-Scalar::from_u256(1u256).v) == N - 1u256);
+    }
+    // Unreduced operands give ok = false and v = 0 at both ISAs.
+    let s = sadd(N, 0u256);
+    assert(s.ok == false && s.v == 0u256);
+    assert(sadd(0u256, 0u256 -% 1u256).v == 0u256);
+    let bad = sinv(N + 2u256);
+    assert(bad.ok == false && bad.v == 0u256);
     let i = sinv(2u256);
     assert(i.ok);
     assert(i.v == (N + 1u256) / 2u256);

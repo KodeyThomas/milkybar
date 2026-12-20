@@ -23,6 +23,7 @@ use super::sim::{
 };
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
 use super::special::special_soundness;
+use super::symmetric;
 use super::syntax::{role_exists, shadowed_generator_binding};
 use super::timed::{self, Grant};
 use super::{AttackClaim, AttackOptions, AttackReport, GoalResult, Verdict};
@@ -258,6 +259,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             role_exists(proto, r)?;
         }
     }
+    let prims = symmetric::uses_primitives(proto);
     let slots = send_slots(proto);
     let gen_name = proto
         .groups
@@ -428,7 +430,17 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
 
     let mut menu_explored = 0usize;
     let mut product_cut = vec![false; proto.goals.len()];
-    let mut fragment_cut: Vec<Option<String>> = vec![None; proto.goals.len()];
+    // The symmetric theories' text-level completeness conditions hold for
+    // every run or for none (`symmetric.rs`).
+    let static_gap = symmetric::static_gap(proto);
+    let mut fragment_cut: Vec<Option<String>> = proto
+        .goals
+        .iter()
+        .map(|g| match g.kind {
+            GoalKind::Secrecy { .. } => static_gap.clone(),
+            _ => None,
+        })
+        .collect();
     let coverage_gap: Vec<Option<String>> = proto
         .goals
         .iter()
@@ -1252,8 +1264,12 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     ));
                 }
                 if let Some(why) = fragment {
+                    let closure = match prims {
+                        true => "the attacker's closure",
+                        false => "the affine closure",
+                    };
                     return Verdict::Unknown(format!(
-                        "no attack found, but the affine closure cannot be shown complete for this goal: {why}: {menu_bounds}"
+                        "no attack found, but {closure} cannot be shown complete for this goal: {why}: {menu_bounds}"
                     ));
                 }
                 if let Some(why) = &coverage {
@@ -1444,6 +1460,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     "{m}; but `rom programmable` is an analysis abstraction that never gives HOLDS (attack README §4.6)"
                 ));
             }
+        }
+    }
+    if prims {
+        for (r, g) in results.iter_mut().zip(&proto.goals) {
+            symmetric::settle(proto, &g.kind, &mut r.verdict);
         }
     }
     if proto.goals.is_empty() {

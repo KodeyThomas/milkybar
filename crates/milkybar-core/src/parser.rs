@@ -153,6 +153,8 @@ impl<'tok> Parser<'tok> {
 
         let mut groups = Vec::new();
         let mut group_spec = None;
+        let mut prims = Vec::new();
+        let mut psks = Vec::new();
         let mut fns = Vec::new();
         let mut roles = Vec::new();
         let mut steps = Vec::new();
@@ -175,6 +177,13 @@ impl<'tok> Parser<'tok> {
                     }
                     group_spec = Some(spec);
                 }
+                TokenKind::Ident(w)
+                    if matches!(w.as_str(), "mac" | "kdf" | "aead" | "sig" | "kem")
+                        && matches!(self.peek_at(2).kind, TokenKind::Eq) =>
+                {
+                    prims.push(self.parse_prim_decl()?)
+                }
+                TokenKind::Ident(w) if w == "psk" => psks.push(self.parse_psk_decl()?),
                 TokenKind::Fn => fns.push(self.parse_fn_decl()?),
                 TokenKind::Role => roles.push(self.parse_role_decl()?),
                 TokenKind::Step => steps.push(self.parse_step_decl()?),
@@ -193,7 +202,7 @@ impl<'tok> Parser<'tok> {
                         self.peek().span,
                     )
                     .with_help(
-                        "expected `group`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`",
+                        "expected `group`, `mac`, `kdf`, `aead`, `sig`, `kem`, `psk`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`",
                     ));
                 }
             }
@@ -204,6 +213,8 @@ impl<'tok> Parser<'tok> {
             name,
             groups,
             group_spec,
+            prims,
+            psks,
             fns,
             roles,
             steps,
@@ -499,6 +510,63 @@ impl<'tok> Parser<'tok> {
         Ok(GroupClauses { encoding, hash })
     }
 
+    /// `mac|kdf|aead|sig|kem NAME = SCHEME;` (WS20 part a, §2).
+    fn parse_prim_decl(&mut self) -> Result<PrimDecl, Diagnostic> {
+        let kw = self.expect_ident()?;
+        let kind = match kw.name.as_str() {
+            "mac" => PrimKind::Mac,
+            "kdf" => PrimKind::Kdf,
+            "sig" => PrimKind::Sig,
+            "kem" => PrimKind::Kem,
+            _ => PrimKind::Aead,
+        };
+        let name = self.expect_ident()?;
+        self.expect(&TokenKind::Eq)?;
+        let scheme = self.expect_ident()?;
+        let end = self.expect(&TokenKind::Semi)?;
+        Ok(PrimDecl {
+            kind,
+            name,
+            scheme,
+            span: kw.span.merge(end),
+        })
+    }
+
+    /// `psk NAME: TYPE shared R1, R2..;` (WS20 part a, §2).
+    fn parse_psk_decl(&mut self) -> Result<PskDecl, Diagnostic> {
+        let start = self.expect_word("psk")?;
+        let name = self.expect_ident()?;
+        self.expect(&TokenKind::Colon)?;
+        let ty = self.parse_type()?;
+        self.expect_word("shared")?;
+        let mut roles = vec![self.expect_ident()?];
+        while self.match_kind(&TokenKind::Comma).is_some() {
+            roles.push(self.expect_ident()?);
+        }
+        let end = self.expect(&TokenKind::Semi)?;
+        Ok(PskDecl {
+            name,
+            ty,
+            roles,
+            span: start.merge(end),
+        })
+    }
+
+    /// A type name, `Scalar` or a declaration's qualified `E.Key`, which is
+    /// kept as one identifier spelled with its dot.
+    fn parse_type(&mut self) -> Result<Ident, Diagnostic> {
+        let ty = self.expect_ident()?;
+        if !self.check(&TokenKind::Dot) {
+            return Ok(ty);
+        }
+        self.advance();
+        let item = self.expect_ident()?;
+        Ok(Ident {
+            name: format!("{}.{}", ty.name, item.name),
+            span: ty.span.merge(item.span),
+        })
+    }
+
     fn parse_fn_decl(&mut self) -> Result<FnDecl, Diagnostic> {
         let start = self.expect(&TokenKind::Fn)?;
         let name = self.expect_ident()?;
@@ -658,7 +726,7 @@ impl<'tok> Parser<'tok> {
         let name = self.expect_ident()?;
 
         let ty = if self.match_kind(&TokenKind::Colon).is_some() {
-            Some(self.expect_ident()?)
+            Some(self.parse_type()?)
         } else {
             None
         };
@@ -885,6 +953,54 @@ impl<'tok> Parser<'tok> {
                     span: tok.span,
                 };
 
+                // `random(E.Key)` names a declaration's type, kept as one
+                // identifier as `random(Scalar)` keeps its type.
+                if name == "random"
+                    && matches!(self.peek_kind(), TokenKind::LParen)
+                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && matches!(self.peek_at(2).kind, TokenKind::Dot)
+                    && matches!(self.peek_at(4).kind, TokenKind::RParen)
+                {
+                    self.advance();
+                    let ty = self.parse_type()?;
+                    let end = self.expect(&TokenKind::RParen)?;
+                    let arg = Expr {
+                        span: ty.span,
+                        kind: ExprKind::Ident(ty.name),
+                    };
+                    return Ok(Expr {
+                        kind: ExprKind::Call {
+                            callee: ident,
+                            args: vec![arg],
+                        },
+                        span: tok.span.merge(end),
+                    });
+                }
+                // `E.enc(..)`: an operation of a primitive declaration, whose
+                // callee is the qualified name.
+                // `S.verify(..)` spells its operation with the `verify` keyword.
+                let qualified_call = matches!(self.peek_kind(), TokenKind::Dot)
+                    && matches!(
+                        self.peek_at(1).kind,
+                        TokenKind::Ident(_) | TokenKind::Verify
+                    )
+                    && matches!(self.peek_at(2).kind, TokenKind::LParen);
+                let ident = if qualified_call {
+                    self.advance();
+                    let op = match self.peek_kind() {
+                        TokenKind::Verify => Ident {
+                            name: "verify".into(),
+                            span: self.advance().span,
+                        },
+                        _ => self.expect_ident()?,
+                    };
+                    Ident {
+                        name: format!("{name}.{}", op.name),
+                        span: ident.span.merge(op.span),
+                    }
+                } else {
+                    ident
+                };
                 if self.match_kind(&TokenKind::LParen).is_some() {
                     let mut args = Vec::new();
                     if !self.check(&TokenKind::RParen) {

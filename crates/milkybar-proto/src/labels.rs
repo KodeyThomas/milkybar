@@ -9,7 +9,8 @@ use milkybar_core::ast::{
 };
 use milkybar_core::span::Span;
 
-use crate::{AssertKind, Channel, Generated};
+use crate::generate::RoleGen;
+use crate::{Channel, Message};
 
 /// Where a state variable's value comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,60 +92,87 @@ fn reads(e: &Expr, role: Option<&str>, secret: &BTreeMap<String, BTreeSet<String
     }
 }
 
-/// Fills [`crate::Role::labels`] and [`crate::AssertSite::secret`] of `g`, generated from `proto`.
-pub(crate) fn label(proto: &Protocol, g: &mut Generated) {
+/// The labelling of a planned protocol, computed before emission so that the generated code
+/// carries it as qualifiers (WS14 M8) and [`crate::Role::labels`] repeats it.
+pub(crate) struct Labelling {
+    /// Per role, the label of each state field, in field order.
+    pub(crate) roles: Vec<Vec<Label>>,
+    /// Per role, the fields computed from a `secret` or `nonce` binding, sent or not. A sent one
+    /// stays secret in the generated code until the entry that sends it.
+    pub(crate) tainted: Vec<BTreeSet<String>>,
+    /// The protocol `assert`s (step and `verify`) that read a secret of their role.
+    pub(crate) checks: Vec<Span>,
+}
+
+impl Labelling {
+    /// Whether the protocol `assert` at `span` reads a secret.
+    pub(crate) fn secret_check(&self, span: Span) -> bool {
+        self.checks.contains(&span)
+    }
+}
+
+/// Label the state of every role of `roles` (name and fields), which exchange `messages`.
+pub(crate) fn label(proto: &Protocol, roles: &[RoleGen], messages: &[Message]) -> Labelling {
     let mut secret: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for r in &g.roles {
-        let sent: BTreeSet<&str> = g
-            .messages
+    let mut tainted = Vec::new();
+    for r in roles {
+        let sent: BTreeSet<&str> = messages
             .iter()
             .filter(|m| m.from == r.name && matches!(m.channel, Channel::Wire { .. }))
             .map(|m| m.var.as_str())
             .collect();
         let mut own = BTreeMap::from([(r.name.clone(), BTreeSet::new())]);
+        let mut all = BTreeMap::from([(r.name.clone(), BTreeSet::new())]);
         for b in bindings(proto, &r.name) {
-            let tainted = match b.kind {
+            let reads_in = |set: &BTreeMap<String, BTreeSet<String>>| match b.kind {
                 BindingKind::Secret | BindingKind::Nonce => true,
-                BindingKind::Let => reads(&b.value, Some(&r.name), &own),
+                BindingKind::Let => reads(&b.value, Some(&r.name), set),
                 BindingKind::Public => false,
             };
-            if tainted && !sent.contains(b.name.name.as_str()) {
-                own.get_mut(&r.name).unwrap().insert(b.name.name.clone());
+            let name = &b.name.name;
+            if reads_in(&own) && !sent.contains(name.as_str()) {
+                own.get_mut(&r.name).unwrap().insert(name.clone());
+            }
+            if reads_in(&all) {
+                all.get_mut(&r.name).unwrap().insert(name.clone());
             }
         }
         secret.extend(own);
+        tainted.extend(all.into_values());
     }
-    for r in &mut g.roles {
-        let declared: BTreeMap<&str, Origin> = bindings(proto, &r.name)
-            .map(|b| {
-                let origin = match b.kind {
-                    BindingKind::Secret => Origin::Secret,
-                    BindingKind::Nonce => Origin::Nonce,
-                    BindingKind::Public => Origin::Public,
-                    BindingKind::Let => Origin::Let,
-                };
-                (b.name.name.as_str(), origin)
-            })
-            .collect();
-        let origin = |var: &str| {
-            declared.get(var).copied().unwrap_or_else(|| {
-                let received = g.messages.iter().find(|m| m.to == r.name && m.var == var);
-                match received.map(|m| &m.channel) {
-                    Some(Channel::Known) => Origin::Knows,
-                    Some(Channel::Wire { .. }) => Origin::Received,
-                    None => Origin::Public,
-                }
-            })
-        };
-        r.labels = r
-            .state
-            .iter()
-            .map(|v| Label {
-                origin: origin(&v.name),
-                secret: secret[&r.name].contains(&v.name),
-            })
-            .collect();
-    }
+    let labels = roles
+        .iter()
+        .map(|r| {
+            let declared: BTreeMap<&str, Origin> = bindings(proto, &r.name)
+                .map(|b| {
+                    let origin = match b.kind {
+                        BindingKind::Secret => Origin::Secret,
+                        BindingKind::Nonce => Origin::Nonce,
+                        BindingKind::Public => Origin::Public,
+                        BindingKind::Let => Origin::Let,
+                    };
+                    (b.name.name.as_str(), origin)
+                })
+                .collect();
+            let origin = |var: &str| {
+                declared.get(var).copied().unwrap_or_else(|| {
+                    let received = messages.iter().find(|m| m.to == r.name && m.var == var);
+                    match received.map(|m| &m.channel) {
+                        Some(Channel::Known) => Origin::Knows,
+                        Some(Channel::Wire { .. }) => Origin::Received,
+                        None => Origin::Public,
+                    }
+                })
+            };
+            r.fields
+                .iter()
+                .map(|(v, _)| Label {
+                    origin: origin(v),
+                    secret: secret[&r.name].contains(v),
+                })
+                .collect()
+        })
+        .collect();
     let step_checks = proto
         .steps
         .iter()
@@ -163,12 +191,14 @@ pub(crate) fn label(proto: &Protocol, g: &mut Generated) {
         let role = v.role.as_ref().map(|r| r.name.as_str());
         v.asserts.iter().map(move |a| (role, a))
     });
-    let checks: Vec<Span> = step_checks
+    let checks = step_checks
         .chain(verify_checks)
         .filter(|(role, a)| reads(&a.expr, *role, &secret))
         .map(|(_, a)| a.span)
         .collect();
-    for a in &mut g.asserts {
-        a.secret = a.kind == AssertKind::Protocol && checks.contains(&a.span);
+    Labelling {
+        roles: labels,
+        tainted,
+        checks,
     }
 }

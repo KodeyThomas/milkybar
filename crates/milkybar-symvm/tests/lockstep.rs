@@ -7,7 +7,9 @@
 //!   2, so the exhaustion traps are compared too;
 //! - every entry of a session of each protocol under `examples/` (outside `examples/lang`) that
 //!   generates, and of the secp256k1 twin of each Ristretto255 one, delivered honestly and with
-//!   the first bit of every message flipped (the rejection paths).
+//!   the first bit of every message flipped (the rejection paths);
+//! - hand-assembled `vm-isa-2` programs using the rework M4a buffers and `CSELECT`, which the
+//!   lowering does not emit yet, under every gas limit and small memory bound.
 //!
 //! The trace is compared as an event count and a fold of every event's fields. About 25 s in
 //! release on ten cores; CI runs it in sweep shard A.
@@ -355,4 +357,109 @@ fn host_errors_match() {
         assert_eq!(vm, milkybar_symvm::execute(&l.artifact, *entry, args, p));
     }
     assert!(milkybar_symvm::lockstep(&l.artifact, l.entry, &args, &profile(1)).is_ok());
+}
+
+/// Rework M4a: `MARGS`/`MRETS` buffers, `ARGDATA*` and `CSELECT`, which no lowered artifact
+/// uses yet, on hand-assembled programs, under every gas limit up to the run's use (every
+/// out-of-gas point) and every memory bound up to 2 KiB (every `MemoryLimit` check).
+#[test]
+fn buffers_and_cselect_run_identically_on_both_loops() {
+    use milkybar_vm::asm::Program;
+    use milkybar_vm::opcode::*;
+    use milkybar_vm::{FuncMeta, Isa};
+    let both = FuncMeta::MARGS | FuncMeta::MRETS;
+    // 0: copies its buffer to memory at `ARGDATASIZE` bytes past 0, returns `x + 1` and
+    // `mem[0, 2 * size)`. 1: the entry, `(x, offset, len)`, stores two words, calls 0, copies
+    // the result to 64 and returns it. 2: reads its buffer from `src = 1`. 3: returns a result
+    // buffer of the length it is given. 4: `CSELECT` of its three arguments. 5: `n -> 3(n)`,
+    // then 2 with an `n`-byte buffer.
+    let mut p = Program::with_isa(Isa::V2);
+    p.func(1, 1)
+        .flags(both)
+        .op(ARGDATASIZE)
+        .op(PUSH0)
+        .op(ARGDATASIZE)
+        .op(ARGDATACOPY)
+        .push_u64(1)
+        .op(ADD)
+        .op(PUSH0)
+        .op(ARGDATASIZE)
+        .op(DUP1)
+        .op(ADD)
+        .op(RET);
+    let entry = p.func(3, 0);
+    entry.push_u64(0xAB).op(PUSH0).op(MSTORE);
+    entry.push_u64(0xCD).push_u64(32).op(MSTORE);
+    entry.call(0).op(POP);
+    entry
+        .op(RETURNDATASIZE)
+        .op(PUSH0)
+        .push_u64(64)
+        .op(RETURNDATACOPY);
+    entry.op(RETURNDATASIZE).push_u64(64).op(RETURN);
+    p.func(0, 0)
+        .flags(FuncMeta::MARGS)
+        .op(ARGDATASIZE)
+        .push_u64(1)
+        .op(PUSH0)
+        .op(ARGDATACOPY)
+        .op(RET);
+    p.func(1, 0)
+        .flags(FuncMeta::MRETS)
+        .op(PUSH0)
+        .op(SWAP1)
+        .op(RET);
+    return_top(p.func(3, 0).op(CSELECT));
+    let entries = p.func(1, 0);
+    entries.op(DUP1).call(3);
+    entries.push_u64(0).op(SWAP1).call(2).op(STOP);
+    let p2 = profile(2);
+    let art = p.build(&p2, None).expect("verifies");
+    let w = Word::from_u64;
+    let cases: Vec<(usize, Vec<Word>)> = vec![
+        (1, vec![w(41), w(3), w(37)]),
+        (1, vec![w(41), w(60), w(100)]),
+        (1, vec![w(41), Word::MAX, w(0)]),
+        (1, vec![w(41), w(0), w(p2.memory_bytes + 1)]),
+        (1, vec![w(41), Word::MAX, w(1)]),
+        (4, vec![w(7), w(9), w(0)]),
+        (4, vec![w(7), w(9), Word::MAX]),
+        (5, vec![w(0)]),
+        (5, vec![w(5)]),
+        (5, vec![w(40)]),
+    ];
+    for (entry, args) in &cases {
+        let label = format!("entry {entry} {args:?}");
+        let full = compare(&label, &art, *entry, args, &p2).expect("runs");
+        for gas_limit in 1..=full.gas_used() {
+            let p = Profile {
+                gas_limit,
+                ..p2.clone()
+            };
+            compare(&label, &art, *entry, args, &p).expect("runs");
+        }
+        for memory_bytes in 1..=2048 {
+            let p = Profile {
+                memory_bytes,
+                ..p2.clone()
+            };
+            compare(&label, &art, *entry, args, &p).expect("runs");
+        }
+    }
+    // A buffer function is refused as an entry by both.
+    for entry in [0, 2, 3] {
+        let args = vec![Word::ONE; art.funcs()[entry].nargs.into()];
+        let vm = art.execute(entry, &args, &p2);
+        assert!(
+            matches!(vm, Err(HostError::EntryUsesBuffer { .. })),
+            "{vm:?}"
+        );
+        assert_eq!(vm, milkybar_symvm::execute(&art, entry, &args, &p2));
+    }
+}
+
+/// Stores the top word at 0 and returns it.
+fn return_top(f: &mut milkybar_vm::asm::FuncAsm) {
+    use milkybar_vm::opcode::{MSTORE, PUSH0, RETURN};
+    f.op(PUSH0).op(MSTORE).push_u64(32).op(PUSH0).op(RETURN);
 }

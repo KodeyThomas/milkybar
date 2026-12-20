@@ -316,8 +316,8 @@ fn isa2_rejections() {
             },
         ),
         (
-            with(ok.clone(), fflags, &[1]),
-            RejectReason::UnknownFuncFlags { func: 1, fflags: 1 },
+            with(ok.clone(), fflags, &[4]),
+            RejectReason::UnknownFuncFlags { func: 1, fflags: 4 },
         ),
         (
             with(ok.clone(), fflags, &[0x80]),
@@ -504,4 +504,99 @@ fn isa2_self_import_is_accepted() {
     assert_eq!(art.imports(1), &[1]);
     let out = art.execute(0, &[], &profile_v2()).unwrap();
     assert!(matches!(out, milkybar_vm::Outcome::Success { .. }), "{out}");
+}
+
+/// Rework M4a: `MARGS` and `MRETS` change the `CALL` and `RET` stack effects, `ARGDATA*` need an
+/// argument buffer, and the top-level entry takes none.
+#[test]
+fn isa2_buffer_flags() {
+    use milkybar_vm::FuncMeta;
+    use milkybar_vm::asm::Program;
+    let both = FuncMeta::MARGS | FuncMeta::MRETS;
+    // Function 0 takes one word and a buffer, and returns one word and a buffer.
+    let program = |caller_pushes: u64, ret_height: u64| {
+        let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+        let f = p.func(1, 1).flags(both);
+        for _ in 1..ret_height {
+            f.op(ARGDATASIZE);
+        }
+        f.op(RET);
+        let entry = p.func(0, 0);
+        for i in 0..caller_pushes {
+            entry.push_u64(i);
+        }
+        entry.call(0).op(POP).op(STOP);
+        p
+    };
+    // A call pops `nargs + 2` and pushes `nrets`; `RET` needs `nrets + 2`.
+    let art = program(3, 3).build(&profile_v2(), Some(1)).unwrap();
+    assert_eq!(art.funcs()[0].fflags, both);
+    assert_eq!(
+        (art.funcs()[0].call_pops(), art.funcs()[0].ret_height()),
+        (3, 3)
+    );
+    let cases = [
+        (
+            program(2, 3),
+            RejectReason::CallHeightUnderflow { func: 1, pc: 6 },
+        ),
+        (
+            program(3, 1),
+            RejectReason::ReturnHeightMismatch {
+                func: 0,
+                pc: 0,
+                height: 1,
+                expected: 3,
+            },
+        ),
+    ];
+    for (p, want) in cases {
+        assert_eq!(p.build(&profile_v2(), Some(1)).unwrap_err(), want);
+    }
+    // `ARGDATA*` without `MARGS`, also under `MRETS` alone.
+    for (op, flags) in [(ARGDATASIZE, 0), (ARGDATACOPY, FuncMeta::MRETS)] {
+        let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+        p.func(3, 0).flags(flags).op(op).op(STOP);
+        let got = p.build(&profile_v2(), None).unwrap_err();
+        assert_eq!(got, RejectReason::ArgdataWithoutBuffer { func: 0, pc: 0 });
+    }
+    // A buffer function verifies on its own but is no top-level entry.
+    for flags in [FuncMeta::MARGS, FuncMeta::MRETS] {
+        let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+        p.func(0, 0).flags(flags).op(STOP);
+        p.build(&profile_v2(), None).unwrap();
+        let got = p.build(&profile_v2(), Some(0)).unwrap_err();
+        assert_eq!(
+            got,
+            RejectReason::TopLevelEntryUsesBuffer {
+                func: 0,
+                fflags: flags
+            }
+        );
+    }
+    let mut p = Program::with_isa(milkybar_vm::Isa::V2);
+    p.func(0, 0).flags(4).op(STOP);
+    let got = p.build(&profile_v2(), None).unwrap_err();
+    assert_eq!(got, RejectReason::UnknownFuncFlags { func: 0, fflags: 4 });
+    for (reason, text) in [
+        (
+            RejectReason::ArgdataWithoutBuffer { func: 2, pc: 9 },
+            "function 2, pc 9: reads an argument buffer it does not take",
+        ),
+        (
+            RejectReason::TopLevelEntryUsesBuffer { func: 0, fflags: 3 },
+            "top-level entry 0 has buffer flags 0x03; it must have none",
+        ),
+        (
+            RejectReason::ReturnHeightMismatch {
+                func: 0,
+                pc: 4,
+                height: 1,
+                expected: 3,
+            },
+            "function 0, pc 4: returns with stack height 1, not 3",
+        ),
+    ] {
+        assert_eq!(reason.to_string(), text);
+    }
 }
