@@ -574,7 +574,7 @@ pub(super) fn summary_special_soundness<F: Field>(
             let drawn = match facts.writers(owner, a)[..] {
                 [(e, n)] => {
                     e.part == Part::Setup
-                        && matches!(&e.nodes[n as usize], Node::Draw { var, bytes: false } if var == a)
+                        && matches!(&e.nodes[n as usize], Node::Draw { var, bytes: None } if var == a)
                 }
                 _ => false,
             };
@@ -612,7 +612,7 @@ pub(super) fn summary_special_soundness<F: Field>(
             let v = var_name(e, m)?;
             let fresh = facts.writers(verifier, v).iter().all(|(w, k)| {
                 w.part == Part::Setup
-                    || matches!(w.nodes[*k as usize], Node::Draw { bytes: false, .. })
+                    || matches!(w.nodes[*k as usize], Node::Draw { bytes: None, .. })
             });
             if !once(verifier, v) || !fresh {
                 return None;
@@ -633,7 +633,7 @@ pub(super) fn summary_special_soundness<F: Field>(
                 return None;
             }
             match &e.nodes[at as usize] {
-                Node::Draw { bytes: false, .. } => {
+                Node::Draw { bytes: None, .. } => {
                     "the verifier's fresh `random(Scalar)`, drawn after every commitment arrived (reset lemma)"
                 }
                 _ => hashed(e, at)?,

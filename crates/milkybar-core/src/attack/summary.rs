@@ -20,6 +20,7 @@ use std::collections::{BTreeMap, HashMap};
 use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Dual, Env, Ev, Poly, Sym, poly_mul_bounded};
+use super::bytes;
 use super::eval::Ctx;
 use crate::ast::{BinaryOp, LocalStmt, Protocol, RoleItem, StepItem};
 use crate::group::{Field, Fq, GroupId};
@@ -36,10 +37,11 @@ pub enum Node {
     Field(String),
     /// The value delivered for this variable: one of the entry's inbox slots.
     Inbox(String),
-    /// The `random(Scalar)` (or, with `bytes`, `random(Bytes)`) that the binding of `var` draws.
+    /// The `random(Scalar)` (or, with `bytes`, `random(Bytes<n>)` of `n` bytes) that the
+    /// binding of `var` draws.
     Draw {
         var: String,
-        bytes: bool,
+        bytes: Option<usize>,
     },
     Generator(String),
     Identity,
@@ -66,6 +68,12 @@ pub enum Node {
         tag: String,
         items: Vec<(u8, NodeId)>,
     },
+    /// A byte string constant (`b"..."`, or a hex literal).
+    Lit(Vec<u8>),
+    /// Bytes `i..j` of a byte string (`x[i..j]`).
+    Slice(NodeId, usize, usize),
+    /// Byte strings concatenated in order (`x ++ y`).
+    Cat(Vec<NodeId>),
     /// A check that holds by construction: a scalar read back from the role's state, or the
     /// decoding of a delivered value, which the delivery already decoded.
     True,
@@ -557,8 +565,8 @@ impl<'p, F: Field> VmRun<'p, F> {
                 Some(d) => d.clone(),
                 None if self.drawing.as_ref() == Some(var) => {
                     let label = ctx.label.clone();
-                    let d = if *bytes {
-                        let mut b = vec![0u8; 32];
+                    let d = if let Some(n) = *bytes {
+                        let mut b = vec![0u8; n];
                         ctx.rng.fill_bytes(&mut b);
                         ctx.fresh_bytes(label.clone(), false, b)
                     } else {
@@ -698,6 +706,50 @@ impl<'p, F: Field> VmRun<'p, F> {
                 ctx.hash(*scalar, tag, &payload)?
             }
             Node::True => bool_dual(true),
+            // Byte strings exactly as `eval.rs` evaluates literals, slices and `++`.
+            Node::Lit(b) => Dual {
+                sym: Sym::Cat(vec![bytes::Part::Lit(b.clone())]),
+                val: Value::Bytes(b.clone()),
+            },
+            &Node::Slice(m, i, j) => {
+                let d = self.node(ctx, open, m)?;
+                let sliced = match &d.val {
+                    Value::Bytes(b) => bytes::parts(&d.sym, b.len())
+                        .and_then(|p| bytes::slice(&p, i, j))
+                        .zip(b.get(i..j)),
+                    _ => None,
+                };
+                let Some((p, b)) = sliced else {
+                    return Err(self.fail("a slice out of its byte string"));
+                };
+                Dual {
+                    val: Value::Bytes(b.to_vec()),
+                    sym: bytes::sym(&ctx.atoms, p),
+                }
+            }
+            Node::Cat(xs) => {
+                let mut acc: Option<(Vec<bytes::Part>, Vec<u8>)> = None;
+                for &m in xs {
+                    let d = self.node(ctx, open, m)?;
+                    let Value::Bytes(b) = &d.val else {
+                        return Err(self.fail("`++` of a value that is not a byte string"));
+                    };
+                    let Some(p) = bytes::parts(&d.sym, b.len()) else {
+                        return Err(self.fail("`++` of a value that is not a byte string"));
+                    };
+                    acc = Some(match acc {
+                        None => (p, b.clone()),
+                        Some((q, a)) => (bytes::concat(q, p), [&a[..], b].concat()),
+                    });
+                }
+                let Some((p, b)) = acc else {
+                    return Err(self.fail("an empty concatenation"));
+                };
+                Dual {
+                    val: Value::Bytes(b),
+                    sym: bytes::sym(&ctx.atoms, p),
+                }
+            }
         };
         open.memo.insert(n, d.clone());
         Ok(d)
