@@ -425,6 +425,15 @@ state", §2.3, in `bytes.rs`.
   with a chosen 16-byte value, `split_key` UNKNOWN by the receive-and-build
   rule).
 
+### 2.9 Persistent state (WS20 part b, M3): not analysed yet
+
+`state.rs` reports why a protocol is outside the engine when it has a
+`state` binding, a `set`, a `: Counter` binding, an ordering or `be_bytes`.
+`attack_in` then makes every goal UNKNOWN before any search, as for §2.8's
+primitives guard. The engine has no state terms, so it would replay each
+session from the initial state and miss what one session leaves for the next.
+M4 brings the state terms and the counter intervals.
+
 ## 3. Deduction and search with hashes in checks
 
 The goal is narrow and testable: **a protocol whose verify block contains a hash

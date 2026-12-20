@@ -64,6 +64,8 @@ pub enum TokenKind {
     PlusPlus, // ++
     Lt,       // <
     Gt,       // >
+    Le,       // <=
+    Ge,       // >=
 
     Eof,
 }
@@ -113,6 +115,8 @@ impl fmt::Display for TokenKind {
             TokenKind::PlusPlus => "++",
             TokenKind::Lt => "<",
             TokenKind::Gt => ">",
+            TokenKind::Le => "<=",
+            TokenKind::Ge => ">=",
         };
         write!(f, "`{text}`")
     }

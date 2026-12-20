@@ -194,7 +194,12 @@ fn expr_value_type<F: Field>(
                     _ => None,
                 },
                 BinaryOp::Concat => Some(ValueType::Bytes),
-                BinaryOp::Eq | BinaryOp::Neq => Some(ValueType::Bool),
+                BinaryOp::Eq
+                | BinaryOp::Neq
+                | BinaryOp::Lt
+                | BinaryOp::Le
+                | BinaryOp::Gt
+                | BinaryOp::Ge => Some(ValueType::Bool),
             }
         }
         ExprKind::Call { callee, args } => match callee.name.as_str() {
@@ -705,6 +710,14 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                         }
                         Err(Ev::Fatal(message, span)) => return Err(SimError { message, span }),
                     }
+                }
+                // `attack::state::outside` keeps persistent state from the
+                // engine until its theory lands (WS20 part b, M4).
+                LocalStmt::Set(st) => {
+                    return Err(SimError {
+                        message: "`set` is outside the engine".into(),
+                        span: Some(st.span),
+                    });
                 }
             }
         }

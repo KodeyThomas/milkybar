@@ -73,6 +73,7 @@ fn binding_steps<'p>(proto: &'p Protocol, role: &'p str) -> impl Iterator<Item =
                     .iter()
                     .filter_map(|s| match s {
                         LocalStmt::Binding(b) => Some(b.name.name.as_str()),
+                        LocalStmt::Set(s) => Some(s.name.name.as_str()),
                         LocalStmt::Assert(_) => None,
                     })
                     .collect(),

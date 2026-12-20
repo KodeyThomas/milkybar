@@ -54,6 +54,8 @@ pub enum Ty {
     /// `Bytes<N>`; `Bytes` is `Bytes<32>` (WS20 part b).
     Bytes(u32),
     Bool,
+    /// An integer below 2^64 with `+ 1` and the orderings (WS20 part b, §3).
+    Counter,
     /// A type of a primitive declaration (`E.Key`): the declaration's index in
     /// `Protocol::prims` and the type's name. Each is distinct from every other
     /// type, another declaration's included (WS20 part a, §2).
@@ -71,6 +73,7 @@ impl Ty {
             Ty::Point => "Point".into(),
             Ty::Bytes(n) => ast::bytes_type(u64::from(*n)).into(),
             Ty::Bool => "Bool".into(),
+            Ty::Counter => "Counter".into(),
             Ty::Prim(_, ty) => (*ty).into(),
             Ty::Error => "Error".into(),
         }
@@ -82,6 +85,7 @@ impl Ty {
             "Scalar" => Some(Ty::Scalar),
             "Point" => Some(Ty::Point),
             "Bool" => Some(Ty::Bool),
+            "Counter" => Some(Ty::Counter),
             _ => ast::bytes_width(name)
                 .filter(|n| (1..=ast::MAX_BYTES).contains(n))
                 .map(|n| Ty::Bytes(n as u32)),
@@ -761,6 +765,16 @@ impl<'a> Ctx<'a> {
             );
             return;
         }
+        if src.source.as_ref().is_some_and(|b| b.state) {
+            self.coded(
+                codes::BAD_STATE,
+                format!(
+                    "`knows {owner_name}.{var_name}` — `{var_name}` is a `state` binding, which changes from session to session"
+                ),
+                knows.var.span,
+            );
+            return;
+        }
         if src.kind != BindingKind::Public {
             self.error(
                 format!(
@@ -855,6 +869,13 @@ impl<'a> Ctx<'a> {
                 .unwrap();
             for item in &role.items {
                 if let ast::RoleItem::Binding(b) = item {
+                    if b.state && !matches!(b.kind, BindingKind::Secret | BindingKind::Public) {
+                        self.coded(
+                            codes::BAD_STATE,
+                            "`state` takes a `secret` or `public` binding",
+                            b.span,
+                        );
+                    }
                     self.register_binding_skeleton(role_idx, b, "role-level");
                 }
             }
@@ -1014,6 +1035,7 @@ impl<'a> Ctx<'a> {
         };
         let stmts = &rb.stmts;
         let mut idx = 0;
+        let mut set = Vec::new();
         while idx < stmts.len() {
             match &stmts[idx] {
                 ast::LocalStmt::Binding(b) => {
@@ -1053,7 +1075,55 @@ impl<'a> Ctx<'a> {
                     self.check_local_assert(role_idx, a);
                     idx += 1;
                 }
+                ast::LocalStmt::Set(st) => {
+                    self.check_set(role_idx, st, &mut set);
+                    idx += 1;
+                }
             }
+        }
+    }
+
+    /// `set NAME = EXPR;` in a block of `role_idx`: a `state` binding of that role, set once
+    /// per block, with a value of its type and a label it allows.
+    fn check_set<'s>(&mut self, role_idx: usize, st: &'s ast::SetStmt, set: &mut Vec<&'s str>) {
+        let name = st.name.name.as_str();
+        let target = self.roles[role_idx].scope.get(name).copied().filter(|&id| {
+            let b = &self.bindings[id];
+            b.role == role_idx && b.source.as_ref().is_some_and(|s| s.state)
+        });
+        let Some(id) = target else {
+            let role = &self.roles[role_idx].name;
+            self.coded(
+                codes::BAD_SET,
+                format!("`set {name}` names no `state` binding of role `{role}`"),
+                st.name.span,
+            );
+            return;
+        };
+        if set.contains(&name) {
+            let msg = format!("`{name}` is set twice in one block");
+            self.coded(codes::BAD_SET, msg, st.span);
+            return;
+        }
+        set.push(name);
+        let want = self.ensure_flow(id);
+        let mut flow = self.expr_flow(&st.value, role_idx);
+        if self.is_poison(&want) || self.is_poison(&flow) {
+            return;
+        }
+        if want.ty == Ty::Counter && is_int(&st.value) {
+            flow.ty = Ty::Counter;
+        }
+        if flow.ty != want.ty {
+            let msg = format!(
+                "`set {name}` gives a `{}` to a `{}` binding",
+                self.ty_label(flow.ty),
+                self.ty_label(want.ty)
+            );
+            self.coded(codes::BAD_SET, msg, st.value.span);
+        } else if self.bindings[id].kind == BindingKind::Public && !flow.is_public() {
+            let msg = format!("`{name}` is `state public`, so `set` takes only a public value");
+            self.coded(codes::BAD_SET, msg, st.value.span);
         }
     }
 
@@ -1420,6 +1490,10 @@ impl<'a> Ctx<'a> {
                 );
                 return;
             }
+            if ann_ty == Ty::Counter && flow.ty == Ty::Scalar && is_int(&stmt.value) {
+                flow.ty = Ty::Counter;
+                return;
+            }
             if flow.ty != Ty::Error && ann_ty != flow.ty {
                 let message = format!(
                     "type annotation `{}` conflicts with the inferred type `{}`",
@@ -1667,9 +1741,43 @@ impl<'a> Ctx<'a> {
         if self.is_poison(lf) || self.is_poison(rf) {
             return Flow::poison();
         }
+        // An integer literal next to a `Counter` is a `Counter`.
+        let ExprKind::Binary { left, right, .. } = &expr.kind else {
+            unreachable!("flow_binary is called on a binary expression")
+        };
+        let (mut lf, mut rf) = (lf.clone(), rf.clone());
+        if lf.ty == Ty::Counter && rf.ty == Ty::Scalar && is_int(right) {
+            rf.ty = Ty::Counter;
+        }
+        if rf.ty == Ty::Counter && lf.ty == Ty::Scalar && is_int(left) {
+            lf.ty = Ty::Counter;
+        }
+        let (lf, rf) = (&lf, &rf);
+        let counter = lf.ty == Ty::Counter || rf.ty == Ty::Counter;
+        let increment =
+            op == BinaryOp::Add && lf.ty == Ty::Counter && matches!(right.kind, ExprKind::Int(1));
+        let ordered = lf.ty == Ty::Counter && rf.ty == Ty::Counter;
+        if (counter || op.is_order())
+            && !increment
+            && !(ordered && (op.is_order() || matches!(op, BinaryOp::Eq | BinaryOp::Neq)))
+        {
+            self.coded(
+                codes::COUNTER_OP,
+                format!(
+                    "`{}` on `{}` and `{}`: a `Counter` allows only `c + 1`, and `==`, `!=`, `<`, `<=`, `>`, `>=` between `Counter`s",
+                    op_symbol(op),
+                    self.ty_label(lf.ty),
+                    self.ty_label(rf.ty)
+                ),
+                expr.span,
+            );
+            return Flow::poison();
+        }
 
         // Type rules
         let ty = match op {
+            BinaryOp::Add if increment => Ty::Counter,
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => Ty::Bool,
             BinaryOp::Add | BinaryOp::Sub => {
                 if lf.ty == Ty::Scalar && rf.ty == Ty::Scalar {
                     Ty::Scalar
@@ -1872,7 +1980,12 @@ impl<'a> Ctx<'a> {
                 residue.extend(lf.hash_blinding.iter().copied());
                 residue.extend(rf.hash_blinding.iter().copied());
             }
-            BinaryOp::Eq | BinaryOp::Neq => {
+            BinaryOp::Eq
+            | BinaryOp::Neq
+            | BinaryOp::Lt
+            | BinaryOp::Le
+            | BinaryOp::Gt
+            | BinaryOp::Ge => {
                 affine = BTreeMap::new();
                 residue.extend(lf.affine.keys().copied());
                 residue.extend(rf.affine.keys().copied());
@@ -2054,6 +2167,10 @@ impl<'a> Ctx<'a> {
         match callee.name.as_str() {
             "inv" => self.flow_inv(args, expr, role_idx),
             "hash" | "hash_scalar" => self.flow_hash(callee, args, expr, role_idx),
+            "be_bytes" => {
+                let arg = (args.len() == 1).then(|| self.expr_flow(&args[0], role_idx));
+                self.flow_be_bytes(arg, expr)
+            }
             name if name.contains('.') => self.flow_prim(callee, args, expr, role_idx),
             "random" => {
                 self.discipline(
@@ -2069,6 +2186,23 @@ impl<'a> Ctx<'a> {
                     ),
                     callee.span,
                 );
+                Flow::poison()
+            }
+        }
+    }
+
+    /// `be_bytes(c)`: a `Counter`'s 8 big-endian bytes, with its label.
+    fn flow_be_bytes(&mut self, arg: Option<Flow>, expr: &Expr) -> Flow {
+        match arg {
+            Some(f) if self.is_poison(&f) => Flow::poison(),
+            Some(f) if f.ty == Ty::Counter => Flow {
+                ty: Ty::Bytes(8),
+                derived_from_random: false,
+                ..f
+            },
+            _ => {
+                let msg = "`be_bytes` takes one `Counter`";
+                self.coded(codes::COUNTER_OP, msg, expr.span);
                 Flow::poison()
             }
         }
@@ -2180,10 +2314,13 @@ impl<'a> Ctx<'a> {
             if self.is_poison(&f) {
                 return Flow::poison();
             }
-            if !matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes(_) | Ty::Prim(..)) {
+            if !matches!(
+                f.ty,
+                Ty::Scalar | Ty::Point | Ty::Bytes(_) | Ty::Counter | Ty::Prim(..)
+            ) {
                 self.error(
                     format!(
-                        "`{}` payload arguments must be `Scalar`, `Point`, or `Bytes`, found `{}`",
+                        "`{}` payload arguments must be `Scalar`, `Point`, `Bytes` or `Counter`, found `{}`",
                         callee.name,
                         f.ty.name()
                     ),
@@ -3018,6 +3155,10 @@ impl<'a> Ctx<'a> {
         match callee.name.as_str() {
             "inv" => self.flow_inv_global(args, expr),
             "hash" | "hash_scalar" => self.flow_hash_global(callee, args, expr),
+            "be_bytes" => {
+                let arg = (args.len() == 1).then(|| self.expr_flow_global(&args[0]));
+                self.flow_be_bytes(arg, expr)
+            }
             "random" => {
                 self.error(
                     "bare `random(...)` is not allowed in a verify block",
@@ -3143,10 +3284,13 @@ impl<'a> Ctx<'a> {
             if self.is_poison(&f) {
                 return Flow::poison();
             }
-            if !matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes(_) | Ty::Prim(..)) {
+            if !matches!(
+                f.ty,
+                Ty::Scalar | Ty::Point | Ty::Bytes(_) | Ty::Counter | Ty::Prim(..)
+            ) {
                 self.error(
                     format!(
-                        "`{}` payload arguments must be `Scalar`, `Point`, or `Bytes`, found `{}`",
+                        "`{}` payload arguments must be `Scalar`, `Point`, `Bytes` or `Counter`, found `{}`",
                         callee.name,
                         f.ty.name()
                     ),
@@ -3295,7 +3439,7 @@ impl<'a> Ctx<'a> {
             ExprKind::Call { callee, args } => {
                 if !matches!(
                     callee.name.as_str(),
-                    "random" | "hash" | "hash_scalar" | "inv"
+                    "random" | "hash" | "hash_scalar" | "inv" | "be_bytes"
                 ) {
                     self.error(
                         format!(
@@ -3382,7 +3526,16 @@ fn op_symbol(op: BinaryOp) -> &'static str {
         BinaryOp::Concat => "++",
         BinaryOp::Eq => "==",
         BinaryOp::Neq => "!=",
+        BinaryOp::Lt => "<",
+        BinaryOp::Le => "<=",
+        BinaryOp::Gt => ">",
+        BinaryOp::Ge => ">=",
     }
+}
+
+/// Whether `e` is an integer literal, which is a `Counter` where one is expected.
+fn is_int(e: &Expr) -> bool {
+    matches!(e.kind, ExprKind::Int(_))
 }
 
 fn collect_expr_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {

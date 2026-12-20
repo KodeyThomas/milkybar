@@ -37,6 +37,9 @@ pub const BYTES_WIDTH: &str = "M0221";
 pub const BYTES_MISMATCH: &str = "M0222";
 pub const BAD_SLICE: &str = "M0223";
 pub const WIDE_DRAW: &str = "M0224";
+pub const BAD_STATE: &str = "M0225";
+pub const BAD_SET: &str = "M0226";
+pub const COUNTER_OP: &str = "M0227";
 
 /// Every registered code, sorted.
 pub const REGISTRY: &[Code] = &[
@@ -100,6 +103,29 @@ Run-time indices are not part of the language.",
         title: "random draw wider than 64 bytes",
         explanation: "`random(Bytes<N>)` takes the first `N` bytes of one 64-byte random \
 draw, so `N` is at most 64. Draw several values and join them with `++` for a wider one.",
+    },
+    Code {
+        code: BAD_STATE,
+        title: "invalid state binding",
+        explanation: "`state` marks a role-level `secret` or `public` binding whose value \
+persists across the role's sessions and that `set` may assign. It is not allowed on a \
+`nonce` or `let`, in a step, or on a value another role imports with `knows`, and a step \
+binding may not reuse its name.",
+    },
+    Code {
+        code: BAD_SET,
+        title: "invalid set",
+        explanation: "`set NAME = EXPR;` assigns a `state` binding of the role whose block \
+it is in, with a value of the binding's type and a label it allows (a `state public` \
+binding takes only public values). A block sets a binding at most once.",
+    },
+    Code {
+        code: COUNTER_OP,
+        title: "invalid Counter operation",
+        explanation: "A `Counter` is an integer below 2^64. It allows `+ 1`, `==`, `!=`, \
+`<`, `<=`, `>`, `>=` and `be_bytes(c)` (its 8 big-endian bytes) and nothing else; the \
+orderings take only `Counter`s. An integer literal is a `Counter` where one is expected. \
+`+ 1` on 2^64 - 1 aborts the role.",
     },
 ];
 

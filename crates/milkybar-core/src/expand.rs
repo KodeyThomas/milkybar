@@ -529,6 +529,13 @@ fn check_fn_expr(
                     ));
                     None
                 }
+                BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge => {
+                    diags.push(Diagnostic::error(
+                        "`Counter` orderings are not supported in `fn` bodies",
+                        expr.span,
+                    ));
+                    None
+                }
                 BinaryOp::Add | BinaryOp::Sub => {
                     if lt == FnTy::Scalar && rt == FnTy::Scalar {
                         Some(FnTy::Scalar)
@@ -736,6 +743,10 @@ fn op_sym(op: BinaryOp) -> &'static str {
         BinaryOp::Concat => "++",
         BinaryOp::Eq => "==",
         BinaryOp::Neq => "!=",
+        BinaryOp::Lt => "<",
+        BinaryOp::Le => "<=",
+        BinaryOp::Gt => ">",
+        BinaryOp::Ge => ">=",
     }
 }
 
@@ -827,6 +838,18 @@ impl Expander {
                                     new_stmts.push(LocalStmt::Binding(h));
                                 }
                                 new_stmts.push(LocalStmt::Assert(a));
+                            }
+                            LocalStmt::Set(mut st) => {
+                                let mut hoisted = Vec::new();
+                                if let Ok(expanded) =
+                                    self.expand_expr(&st.value, None, &mut hoisted, 0, false)
+                                {
+                                    st.value = expanded;
+                                }
+                                for h in hoisted {
+                                    new_stmts.push(LocalStmt::Binding(h));
+                                }
+                                new_stmts.push(LocalStmt::Set(st));
                             }
                         }
                     }
@@ -1079,6 +1102,7 @@ impl Expander {
                     let fresh = self.fresh_name();
                     let arg_span = arg_expr.span;
                     hoisted.push(BindingStmt {
+                        state: false,
                         kind: BindingKind::Let,
                         name: Ident {
                             name: fresh.clone(),
@@ -1106,6 +1130,7 @@ impl Expander {
                     self.bump_nodes(1, call_span)?;
                     let fresh = self.fresh_name();
                     hoisted.push(BindingStmt {
+                        state: false,
                         kind: BindingKind::Let,
                         name: Ident {
                             name: fresh.clone(),
@@ -1124,6 +1149,7 @@ impl Expander {
                 self.bump_nodes(1, call_span)?;
                 let ret_fresh = self.fresh_name();
                 hoisted.push(BindingStmt {
+                    state: false,
                     kind: BindingKind::Let,
                     name: Ident {
                         name: ret_fresh.clone(),
@@ -1189,6 +1215,7 @@ mod tests {
                         match stmt {
                             LocalStmt::Binding(b) => n += count_callee_in_expr(&b.value, name),
                             LocalStmt::Assert(a) => n += count_callee_in_expr(&a.expr, name),
+                            LocalStmt::Set(s) => n += count_callee_in_expr(&s.value, name),
                         }
                     }
                 }

@@ -565,6 +565,7 @@ pub fn decode(group: GroupId, ty: Ty, b: &[u8]) -> Option<Value> {
             [1] => Some(Value::Bool(true)),
             _ => None,
         },
+        Ty::Counter => Some(Value::Counter(u64::from_be_bytes(b.try_into().ok()?))),
     }
 }
 

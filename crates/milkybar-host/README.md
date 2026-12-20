@@ -30,6 +30,15 @@ the protocol span); a role whose entry needs an undelivered message stops
 (`Abort::Blocked`). Each session's result is a `milkybar_proto::drive::Session`;
 `Run::setup` keeps the state after the role-level setup.
 
+The fields of a `state` binding (`Var::persistent`, WS20 part b) live in a
+store per role, which starts as the post-setup state. Each entry gets them
+from the store in its state input, and an entry that completes writes them
+back from its result. One that reverts writes nothing, so session `s` sees
+the state left by the last completed entry of session `s - 1`, as in
+`runtime::replay`. `tests/state.rs` compares the two runtimes over persistence,
+a replayed counter, an aborted entry, a `Counter` overflow and a secret
+ratchet.
+
 ## Results and UNKNOWN
 
 `Run::steps` keeps every VM call: session (`None` for setup), role, entry

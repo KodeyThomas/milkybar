@@ -262,7 +262,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             role_exists(proto, r)?;
         }
     }
-    if let Some(why) = super::bytes::outside(proto) {
+    if let Some(why) = super::state::outside(proto).or_else(|| super::bytes::outside(proto)) {
         return Ok(AttackReport {
             results: proto
                 .goals

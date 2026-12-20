@@ -56,6 +56,9 @@ pub fn run<R: RngCore + CryptoRng>(
                             LocalStmt::Binding(b) => {
                                 rt.bind(&rb.role.name, b).map_err(unwrap_fatal)?
                             }
+                            LocalStmt::Set(st) => {
+                                rt.set(&rb.role.name, st).map_err(unwrap_fatal)?
+                            }
                             LocalStmt::Assert(a) => {
                                 let passed = rt
                                     .eval_assert(Some(&rb.role.name), &a.expr)
@@ -165,6 +168,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 Value::Bytes(b)
             }
             Value::Bool(b) => Value::Bool(!b),
+            Value::Counter(c) => Value::Counter(c ^ 1),
             Value::Str(s) => Value::Str(format!("{s}!")),
         }
     }

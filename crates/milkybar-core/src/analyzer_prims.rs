@@ -103,6 +103,7 @@ impl Ctx<'_> {
                             .map(|s| match s {
                                 LocalStmt::Binding(b) => &b.value,
                                 LocalStmt::Assert(a) => &a.expr,
+                                LocalStmt::Set(s) => &s.value,
                             })
                             .collect(),
                     ),

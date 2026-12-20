@@ -45,6 +45,15 @@ pub(crate) enum Op {
         kind: AssertKind,
         reads: Vec<String>,
     },
+    /// `set var = value;` (WS20 part b) of a `state` binding of this kind, and the variables
+    /// the value reads.
+    Set {
+        var: String,
+        value: String,
+        span: Span,
+        kind: BindingKind,
+        reads: Vec<String>,
+    },
     Recv(usize),
     Send(usize),
 }
@@ -90,6 +99,8 @@ pub(crate) struct RoleGen {
     pub(crate) name: String,
     pub(crate) fields: Vec<(String, Ty)>,
     pub(crate) entries: Vec<Build>,
+    /// The role's `state` bindings (WS20 part b).
+    pub(crate) persistent: Vec<String>,
     /// Role-level variable -> the setup entry that bound or imported it.
     bound_in: HashMap<String, usize>,
 }
@@ -135,6 +146,9 @@ pub(crate) struct Gen<'p> {
     pub(crate) invs: Vec<Span>,
     /// The byte-string helpers the code calls (WS20 part b).
     pub(crate) helpers: BTreeSet<Helper>,
+    /// `Counter`s the expression being generated increments, which the statement checks are
+    /// below 2^64 - 1 first, with the variables each reads: overflow is the role's `REVERT`.
+    incremented: Vec<(String, Span, Vec<String>)>,
 }
 
 /// A generated helper on `[u8; N]` values, one per shape (WS20 part b).
@@ -148,6 +162,9 @@ pub(crate) enum Helper {
     Slice(usize, usize, usize),
     /// `[u8; n]` as `bytes`, for a hash item (`mb_bytes32` for 32).
     Bytes(usize),
+    /// A `Counter` (`u64`) as 8 big-endian bytes, and back.
+    Be64,
+    FromBe64,
 }
 
 impl Helper {
@@ -157,6 +174,8 @@ impl Helper {
             Helper::Cat(a, b) => format!("mbp_cat_{a}_{b}"),
             Helper::Slice(n, i, j) => format!("mbp_slice_{n}_{i}_{j}"),
             Helper::Bytes(n) => format!("mbp_bytes{n}"),
+            Helper::Be64 => "mbp_be64".into(),
+            Helper::FromBe64 => "mbp_from_be64".into(),
         }
     }
 }
@@ -206,6 +225,7 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
         hashed: Vec::new(),
         invs: Vec::new(),
         helpers: BTreeSet::new(),
+        incremented: Vec::new(),
     };
     for r in &proto.roles {
         if g.role_index(&r.name).is_ok() {
@@ -215,6 +235,12 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
             name: r.name.name.clone(),
             fields: Vec::new(),
             entries: Vec::new(),
+            persistent: (r.items.iter())
+                .filter_map(|i| match i {
+                    RoleItem::Binding(b) if b.state => Some(b.name.name.clone()),
+                    _ => None,
+                })
+                .collect(),
             bound_in: HashMap::new(),
         });
     }
@@ -562,6 +588,9 @@ impl<'p> Gen<'p> {
     }
 
     fn bind_field(&mut self, role: usize, name: &str, ty: Ty, span: Span) -> Res<()> {
+        if ty == Ty::Counter {
+            self.helpers.extend([Helper::Be64, Helper::FromBe64]);
+        }
         let r = &mut self.roles[role];
         match r.ty(name) {
             Some(t) if t != ty => reject(
@@ -703,7 +732,13 @@ impl<'p> Gen<'p> {
             step,
             kind: b.kind,
         };
-        let (code, ty) = self.expr(&Scope::Role(r, Some(site)), &b.value)?;
+        let counter = b.ty.as_ref().is_some_and(|t| t.name == "Counter");
+        // A `Counter` literal is already public.
+        let literal = counter && matches!(b.value.kind, ExprKind::Int(_));
+        let (code, ty) = match &b.value.kind {
+            ExprKind::Int(n) if literal => (format!("{n}u64"), Ty::Counter),
+            _ => self.expr(&Scope::Role(r, Some(site)), &b.value)?,
+        };
         if let Some(t) = &b.ty
             && t.name != ty.name()
         {
@@ -716,7 +751,7 @@ impl<'p> Gen<'p> {
         self.check_hashed(r, e);
         // WS14 §5: the analyzer has checked that a `public` binding's value is strictly public.
         let code = match b.kind {
-            BindingKind::Public => format!("declassify({code}, \"public binding\")"),
+            BindingKind::Public if !literal => format!("declassify({code}, \"public binding\")"),
             _ => code,
         };
         let var = b.name.name.clone();
@@ -735,6 +770,8 @@ impl<'p> Gen<'p> {
 
     /// Before the statement that hashes them, each point the group cannot encode is the role's
     /// `REVERT`, as the runtime aborts the role (`EvalError::Unencodable`).
+    /// So is each `Counter` the statement increments past 2^64 - 1, as the runtime aborts the
+    /// role on the overflow.
     fn check_hashed(&mut self, r: usize, e: usize) {
         for (point, span, reads) in std::mem::take(&mut self.hashed) {
             let op = Op::Assert {
@@ -745,6 +782,47 @@ impl<'p> Gen<'p> {
             };
             self.push(r, e, op);
         }
+        for (c, span, reads) in std::mem::take(&mut self.incremented) {
+            let op = Op::Assert {
+                code: format!("({c} < {}u64)", u64::MAX),
+                span,
+                kind: AssertKind::Protocol,
+                reads,
+            };
+            self.push(r, e, op);
+        }
+    }
+
+    /// `set NAME = EXPR;`: the checker has made `NAME` a `state` binding of role `r`.
+    fn set(&mut self, r: usize, e: usize, st: &SetStmt) -> Res<()> {
+        let name = &st.name.name;
+        let Some(want) = self.roles[r].ty(name) else {
+            return reject(format!("`set {name}` names no binding"), st.span);
+        };
+        let (code, ty) = match (&st.value.kind, want) {
+            (ExprKind::Int(n), Ty::Counter) => (format!("{n}u64"), Ty::Counter),
+            _ => self.expr(&Scope::Role(r, None), &st.value)?,
+        };
+        if ty != want {
+            let msg = format!("`set {name}` gives a {} to a {}", ty.name(), want.name());
+            return reject(msg, st.span);
+        }
+        self.check_hashed(r, e);
+        let kind = (self.proto.roles.iter().flat_map(|role| &role.items))
+            .find_map(|i| match i {
+                RoleItem::Binding(b) if b.state && b.name.name == *name => Some(b.kind),
+                _ => None,
+            })
+            .unwrap_or(BindingKind::Let);
+        let op = Op::Set {
+            var: name.clone(),
+            value: code,
+            span: st.span,
+            kind,
+            reads: reads(&st.value),
+        };
+        self.push(r, e, op);
+        Ok(())
     }
 
     fn assertion(&mut self, scope: &Scope, a: &AssertStmt) -> Res<Op> {
@@ -785,6 +863,7 @@ impl<'p> Gen<'p> {
                     for stmt in &rb.stmts {
                         match stmt {
                             LocalStmt::Binding(b) => self.bind(r, e, b, Some(name))?,
+                            LocalStmt::Set(st) => self.set(r, e, st)?,
                             LocalStmt::Assert(a) => {
                                 let op = self.assertion(&Scope::Role(r, None), a)?;
                                 self.check_hashed(r, e);
@@ -938,10 +1017,30 @@ impl<'p> Gen<'p> {
                 (_, t) => return reject(format!("cannot negate {}", t.name()), e.span),
             },
             ExprKind::Binary { op, left, right } => {
-                let (l, lt) = self.expr(scope, left)?;
-                let (r, rt) = self.expr(scope, right)?;
+                let (mut l, mut lt) = self.expr(scope, left)?;
+                let (mut r, mut rt) = self.expr(scope, right)?;
+                // An integer literal next to a `Counter` is a `Counter`.
+                match (&left.kind, lt, &right.kind, rt) {
+                    (_, Ty::Counter, ExprKind::Int(n), _) => (r, rt) = (format!("{n}u64"), lt),
+                    (ExprKind::Int(n), _, _, Ty::Counter) => (l, lt) = (format!("{n}u64"), rt),
+                    _ => {}
+                }
                 use {BinaryOp::*, Ty::*};
                 match (op, lt, rt) {
+                    (Add, Counter, Counter) if matches!(right.kind, ExprKind::Int(1)) => {
+                        if matches!(scope, Scope::Global) {
+                            return reject(
+                                "`+ 1` is not supported in a global `verify` block",
+                                e.span,
+                            );
+                        }
+                        self.incremented.push((l.clone(), e.span, reads(left)));
+                        (format!("({l} + 1u64)"), Counter)
+                    }
+                    (Lt, Counter, Counter) => (format!("({l} < {r})"), Bool),
+                    (Le, Counter, Counter) => (format!("({l} <= {r})"), Bool),
+                    (Gt, Counter, Counter) => (format!("({l} > {r})"), Bool),
+                    (Ge, Counter, Counter) => (format!("({l} >= {r})"), Bool),
                     (Add, Scalar, Scalar) => (format!("addmod({l}, {r}, MBG_Q)"), Scalar),
                     (Sub, Scalar, Scalar) => (format!("submod({l}, {r}, MBG_Q)"), Scalar),
                     (Mul, Scalar, Scalar) => (format!("smul({l}, {r}).v"), Scalar),
@@ -1019,6 +1118,15 @@ impl<'p> Gen<'p> {
                     _ => unreachable!("a draw is a scalar or bytes"),
                 })
             }
+            ("be_bytes", [a]) => match self.expr(scope, a)? {
+                (c, Ty::Counter) => {
+                    Ok((format!("{}({c})", self.helper(Helper::Be64)), Ty::Bytes(8)))
+                }
+                (_, t) => reject(
+                    format!("be_bytes expects Counter, found {}", t.name()),
+                    span,
+                ),
+            },
             ("inv", [a]) => match self.expr(scope, a)? {
                 (c, Ty::Scalar) => {
                     let i = self
@@ -1057,6 +1165,11 @@ impl<'p> Gen<'p> {
                         (c, Ty::BYTES) => format!("mb_item_bytes(mb_bytes32({c}))"),
                         (c, Ty::Bytes(n)) => {
                             format!("mb_item_bytes({}({c}))", self.helper(Helper::Bytes(n)))
+                        }
+                        (c, Ty::Counter) => {
+                            let be = self.helper(Helper::Be64);
+                            let b8 = self.helper(Helper::Bytes(8));
+                            format!("mb_item(6u8, {b8}({be}({c})))")
                         }
                         (_, Ty::Bool) => {
                             return reject(

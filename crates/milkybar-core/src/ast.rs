@@ -188,6 +188,9 @@ pub enum BindingKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BindingStmt {
     pub kind: BindingKind,
+    /// `state secret|public`: a role-level binding that persists across the
+    /// role's sessions and that `set` assigns (WS20 part b, §3).
+    pub state: bool,
     pub name: Ident,
     pub ty: Option<Ident>,
     pub value: Expr,
@@ -218,6 +221,15 @@ pub struct RoleBlock {
 pub enum LocalStmt {
     Binding(BindingStmt),
     Assert(AssertStmt),
+    Set(SetStmt),
+}
+
+/// `set NAME = EXPR;`: assigns a `state` binding of the block's role.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SetStmt {
+    pub name: Ident,
+    pub value: Expr,
+    pub span: Span,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -296,7 +308,25 @@ pub enum BinaryOp {
     Concat,
     Eq,
     Neq,
+    /// The orderings, on `Counter` only.
+    Lt,
+    Le,
+    Gt,
+    Ge,
 }
+
+impl BinaryOp {
+    /// Whether the operator is one of the four orderings.
+    pub fn is_order(self) -> bool {
+        matches!(
+            self,
+            BinaryOp::Lt | BinaryOp::Le | BinaryOp::Gt | BinaryOp::Ge
+        )
+    }
+}
+
+/// The largest `Counter`, `2^64 - 1`; `+ 1` on it aborts the role.
+pub const COUNTER_MAX: u64 = u64::MAX;
 
 /// The widest byte string, `Bytes<65536>` (WS20 part b, decision 1).
 pub const MAX_BYTES: u64 = 65536;

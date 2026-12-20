@@ -37,10 +37,10 @@ pub struct WireMessage {
 
 enum EvalError {
     Unbound(String, Span),
-    /// A value the group's encoding cannot represent was hashed: an error in
-    /// `run`, and an abort of the role in a replay, where the attacker may
-    /// have caused it.
-    Unencodable(Diagnostic),
+    /// A value the group's encoding cannot represent was hashed, or a `Counter`
+    /// overflowed: an error in `run`, and an abort of the role in a replay,
+    /// where the attacker may have caused it.
+    Abort(Diagnostic),
     Fatal(Diagnostic),
 }
 
@@ -67,7 +67,7 @@ struct Runtime<'a, R: RngCore + CryptoRng> {
 
 fn unwrap_fatal(e: EvalError) -> Diagnostic {
     match e {
-        EvalError::Fatal(d) | EvalError::Unencodable(d) => d,
+        EvalError::Fatal(d) | EvalError::Abort(d) => d,
         EvalError::Unbound(name, span) => Diagnostic::error(
             format!("`{name}` is not available at runtime (was a message dropped?)"),
             span,
@@ -121,6 +121,10 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             .collect()
     };
     let longterm = rt.envs.clone();
+    // Each role's `state` bindings: their values persist from session to
+    // session, stored at the end of each entry that completes (WS20 part b).
+    let persistent = state_names(proto);
+    let mut store = longterm.clone();
     let mut report = ReplayReport {
         longterm: state(&longterm),
         ..ReplayReport::default()
@@ -143,9 +147,26 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
         .collect();
     for s in 0..plan.sessions {
         rt.envs = longterm.clone();
+        for (role, name) in &persistent {
+            if let (Some(v), Some(env)) = (store[role].get(name), rt.envs.get_mut(role)) {
+                env.insert(name.clone(), v.clone());
+            }
+        }
         rt.session = Some(s);
         let mut aborted = longterm_aborted.clone();
         let mut slot = s * sends_per_session;
+        // An entry of the generated code ends at the end of its step, or where its
+        // role receives again; one that completed stores the role's state.
+        let mut commit = |rt: &Runtime<_>, aborted: &BTreeSet<String>, only: Option<&str>| {
+            for (role, name) in &persistent {
+                if !aborted.contains(role)
+                    && only.is_none_or(|r| r == role)
+                    && let Some(v) = rt.envs[role].get(name)
+                {
+                    store.get_mut(role).unwrap().insert(name.clone(), v.clone());
+                }
+            }
+        };
         for step in &proto.steps {
             for item in &step.items {
                 match item {
@@ -154,12 +175,12 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                         for stmt in &rb.stmts {
                             let held = match stmt {
                                 LocalStmt::Binding(b) => rt.bind(role, b).map(|()| true),
+                                LocalStmt::Set(st) => rt.set(role, st).map(|()| true),
                                 LocalStmt::Assert(a) => rt.eval_assert(Some(role), &a.expr),
                             };
                             match held {
                                 Ok(true) => {}
-                                Ok(false)
-                                | Err(EvalError::Unbound(..) | EvalError::Unencodable(_)) => {
+                                Ok(false) | Err(EvalError::Unbound(..) | EvalError::Abort(_)) => {
                                     aborted.insert(role.to_string());
                                     break;
                                 }
@@ -169,6 +190,7 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                     }
                     StepItem::RoleBlock(_) => {}
                     StepItem::Send(sd) => {
+                        commit(&rt, &aborted, Some(&sd.to.name));
                         for var in &sd.vars {
                             let k = slot;
                             slot += 1;
@@ -217,6 +239,7 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                     }
                 }
             }
+            commit(&rt, &aborted, None);
         }
         // A role accepts only if every assert of every one of its `verify` blocks holds.
         let mut verifying = BTreeSet::new();
@@ -230,7 +253,7 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             for a in &v.asserts {
                 match rt.eval_assert(Some(&role.name), &a.expr) {
                     Ok(true) => {}
-                    Ok(false) | Err(EvalError::Unbound(..) | EvalError::Unencodable(_)) => {
+                    Ok(false) | Err(EvalError::Unbound(..) | EvalError::Abort(_)) => {
                         failed.insert(role.name.clone());
                     }
                     Err(EvalError::Fatal(d)) => return Err(d),
@@ -353,7 +376,10 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             Some(s) => format!("{role}.{}#{s}", b.name.name),
             None => format!("{role}.{}", b.name.name),
         };
-        let v = self.eval(Some(role), &b.value)?;
+        let v = match (&b.value.kind, &b.ty) {
+            (ExprKind::Int(n), Some(ty)) if ty.name == "Counter" => Value::Counter(*n),
+            _ => self.eval(Some(role), &b.value)?,
+        };
         if let Some(ty) = &b.ty
             && ty.name != v.ty()
         {
@@ -371,6 +397,20 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             .get_mut(role)
             .unwrap()
             .insert(b.name.name.clone(), v);
+        Ok(())
+    }
+
+    /// `set NAME = EXPR;`: the checker has made `NAME` a `state` binding of `role`.
+    fn set(&mut self, role: &str, st: &SetStmt) -> EvalResult<()> {
+        let old = self.lookup(Some(role), &st.name.name);
+        let v = match (&st.value.kind, old) {
+            (ExprKind::Int(n), Some(Value::Counter(_))) => Value::Counter(*n),
+            _ => self.eval(Some(role), &st.value)?,
+        };
+        self.envs
+            .get_mut(role)
+            .unwrap()
+            .insert(st.name.name.clone(), v);
         Ok(())
     }
 
@@ -424,6 +464,18 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             ExprKind::Binary { op, left, right } => {
                 let l = self.eval(role, left)?;
                 let r = self.eval(role, right)?;
+                // An integer literal next to a `Counter` is a `Counter`.
+                let (l, r) = match (&left.kind, l, &right.kind, r) {
+                    (_, l @ Value::Counter(_), ExprKind::Int(n), _) => (l, Value::Counter(*n)),
+                    (ExprKind::Int(n), _, _, r @ Value::Counter(_)) => (Value::Counter(*n), r),
+                    (_, l, _, r) => (l, r),
+                };
+                if let (BinaryOp::Add, Value::Counter(a), Value::Counter(b)) = (op, &l, &r)
+                    && a.checked_add(*b).is_none()
+                {
+                    let msg = format!("`Counter` overflow: {a} + {b}");
+                    return Err(EvalError::Abort(Diagnostic::error(msg, e.span)));
+                }
                 apply_binary(*op, l, r, e.span).map_err(EvalError::Fatal)
             }
             ExprKind::Call { callee, args } => self.call(role, callee, args, e.span),
@@ -471,6 +523,16 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 },
                 _ => fatal("inv expects one argument", span),
             },
+            "be_bytes" => match args {
+                [a] => match self.eval(role, a)? {
+                    Value::Counter(c) => Ok(Value::Bytes(c.to_be_bytes().to_vec())),
+                    v => fatal(
+                        format!("be_bytes expects Counter, found {}", v.type_name()),
+                        span,
+                    ),
+                },
+                _ => fatal("be_bytes expects one argument", span),
+            },
             "hash" | "hash_scalar" => {
                 let vals = args
                     .iter()
@@ -483,7 +545,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                     Some(h) => Ok(h),
                     None => {
                         let msg = unencodable(self.profile, "a hash input");
-                        Err(EvalError::Unencodable(Diagnostic::error(msg, span)))
+                        Err(EvalError::Abort(Diagnostic::error(msg, span)))
                     }
                 }
             }
@@ -556,4 +618,15 @@ impl Setup {
 fn unencodable(profile: Profile, what: &str) -> String {
     let encoding = profile.encoding.spec().name;
     format!("{what} is the identity point, which `{encoding}` cannot encode")
+}
+
+/// Each role's `state` bindings, as `(role, name)`.
+fn state_names(proto: &Protocol) -> Vec<(String, String)> {
+    (proto.roles.iter())
+        .flat_map(|r| r.items.iter().map(move |i| (&r.name.name, i)))
+        .filter_map(|(role, item)| match item {
+            RoleItem::Binding(b) if b.state => Some((role.clone(), b.name.name.clone())),
+            _ => None,
+        })
+        .collect()
 }

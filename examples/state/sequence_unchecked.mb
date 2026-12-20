@@ -1,0 +1,38 @@
+// `sequence.mb` without the server's `seq > last` check (WS20 part b, M3): the
+// server still keeps the last counter, but accepts session 0's message
+// replayed to its second session. The engine leaves both UNKNOWN until it
+// analyses state (M4); crates/milkybar-host/tests/state.rs decides them on the
+// runtime and the VM.
+protocol SequenceUnchecked {
+    group G = Ristretto255;
+
+    role Client {
+        secret x = random(Scalar);
+        public X = x * G;
+        state public seq: Counter = 0;
+    }
+
+    role Server {
+        knows Client.X;
+        state public last: Counter = 0;
+    }
+
+    step send {
+        Client {
+            set seq = seq + 1;
+            nonce r = random(Scalar);
+            let R = r * G;
+            let s = r + hash_scalar("seq", X, R, seq) * x;
+        }
+        Client -> Server: seq, R, s;
+        Server {
+            assert s * G == R + hash_scalar("seq", X, R, seq) * X;
+            set last = seq;
+        }
+    }
+
+    verify Server { assert last == seq; }
+
+    threat { sessions Client = 1, Server = 2; network active; }
+    goal agreement Server accepts with Client on { seq };
+}

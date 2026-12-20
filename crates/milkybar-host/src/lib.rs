@@ -176,11 +176,35 @@ impl<'a> Host<'a> {
             self.call(None, call, &mut rand, &mut setup, net, &mut run)?;
         }
         run.setup = setup.clone();
+        // Each role's `state` fields persist from session to session: an entry loads them from
+        // the role's store and one that completes stores them back (WS20 part b).
+        let persistent: Vec<Vec<(usize, usize)>> = (g.roles.iter())
+            .map(|r| {
+                (r.state.iter().filter(|v| v.persistent))
+                    .map(|v| (v.offset, v.offset + g.backend.state_len(v.ty)))
+                    .collect()
+            })
+            .collect();
+        let mut store = setup.states.clone();
+        let copy = |from: &[u8], to: &mut [u8], ranges: &[(usize, usize)]| {
+            for &(i, j) in ranges {
+                to[i..j].copy_from_slice(&from[i..j]);
+            }
+        };
         for s in 0..self.sessions {
             rand.begin(Some(s))?;
             let mut session = setup.clone();
             for call in g.schedule.iter().filter(|c| !is_setup(c)) {
+                let r = call.role;
+                if let (Some(saved), Some(state)) = (&store[r], &mut session.states[r]) {
+                    copy(saved, state, &persistent[r]);
+                }
                 self.call(Some(s), call, &mut rand, &mut session, net, &mut run)?;
+                if session.aborted[r].is_none()
+                    && let (Some(state), Some(saved)) = (&session.states[r], &mut store[r])
+                {
+                    copy(state, saved, &persistent[r]);
+                }
             }
             self.global(s, &mut session, &mut run)?;
             run.sessions.push(session);
