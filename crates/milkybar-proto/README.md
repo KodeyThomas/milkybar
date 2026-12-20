@@ -198,8 +198,7 @@ checked to trap on both executors and to fail the runtime.
 ## Artifacts and manifest
 
 `artifact::lower(&Generated, &Profile)` lowers each role to one verified
-artifact for the profile's ISA (`milkybar compile` defaults to `vm-isa-2`;
-`--isa 1` gives `vm-isa-1`) holding all its entries (setup, step, verify) with
+`vm-isa-2` artifact holding all its entries (setup, step, verify) with
 `milkybar-lower`'s `lower_entries`, and `verify_global` to its own; the VM
 selects an entry by its wrapper's function index, so there is no dispatcher.
 The `bytes` capacity floor is `Generated::bytes_capacity`, the longest hash
@@ -233,8 +232,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
 - `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`,
   `label` and `secret`; see Labels),
   `artifact`, `artifact_sha256` and `functions`, each VM function's `name`,
-  `index` and `body_sha256`, its `vm-isa-2` function hash (`null` at
-  `vm-isa-1`) (all three absent for a role without entries), and
+  `index` and `body_sha256`, its `vm-isa-2` function hash (all three absent for a role without entries), and
   `entries`: `symbol`, `kind` (`setup`, `step`, `verify`), `step`, `index`,
   `takes_state`, `inbox`/`outbox` with their lengths (`message`, `var`,
   `type`, `offset`, `len`; the outbox follows the state in the result),
@@ -243,9 +241,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `type`, `first_word`, `words`), `result` (its type), and `rejections`, the
   `assert`s of that entry (`tag`, `kind` `assert`, `decode` or `encode`, protocol
   `line`, `message`, and `secret` for an `assert` that reads a secret of its
-  role). At `vm-isa-2` a tag is the `assert`'s ordinal in `source_function`,
-  and a `REVERT` names it only when the VM reports that function as its
-  origin; at `vm-isa-1` tags are unique within the artifact;
+  role). A tag is the `assert`'s ordinal in `source_function`, and a `REVERT`
+  names it only when the VM reports that function as its origin;
 - `messages` (`from`, `to`, `var`, `type`, `encoding`, `len`, `channel`
   `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order,
   `authenticated` (true for `knows`), `decode`, the bundle function that
@@ -297,7 +294,7 @@ of the honest sessions, at most +0.55% (`Alice_verify` of
 `examples/corpus/reflection_role_bound_fix_ok.mb`), +0.0016% in total. The
 other entries, Schnorr's among them, cost exactly as before.
 
-Sizes and cost over the 97 examples (vm-isa-1, mb-vm-gas-v1, no precompiles,
+Sizes and cost over the 97 examples (history: vm-isa-1, mb-vm-gas-v1, no precompiles,
 default profile): the largest state is 1,378 bytes (`examples/fn_macro.mb`,
 whose macro temporaries are state), the largest inbox or outbox 160 bytes, and
 the widest entry takes 46 argument words, against 1,024 stack words per frame

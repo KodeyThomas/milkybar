@@ -1,27 +1,28 @@
 # milkybar-vm
 
-The `vm-isa-1` reference VM: a deterministic, gas-metered 256-bit stack machine
-with no precompiles, under gas schedule `mb-vm-gas-v1`. Artifacts are decoded
-and statically checked by `verify`, the only way to obtain an executable
-`VerifiedArtifact`. Any trap or limit exhaustion is `UNKNOWN`; `REVERT` is the
-only normal rejection. An `Observer` sees every step, branch, memory access,
-call and dynamic gas charge without changing the outcome. The crate has no
-dependencies.
+The `vm-isa-2` reference VM: a deterministic, gas-metered 256-bit stack machine
+under gas schedule `mb-vm-gas-v2`. Artifacts are decoded and statically checked
+by `verify`, the only way to obtain an executable `VerifiedArtifact`. Any trap
+or limit exhaustion is `UNKNOWN`; `REVERT` is the only normal rejection and
+ends the execution with its origin. An `Observer` sees every step, branch,
+memory access, call and dynamic gas charge without changing the outcome. The
+crate has no dependencies.
 
-`vm-isa-2` is implemented through milestone M3b below: the verifier accepts
-`(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only; `XOP`
-(`0xC0`) stays `InvalidOpcode` in version 1; in version 2 it runs the 256-bit
-field ops `F_ADD` to `F_SQRT` (`src/precompile/`),
-and any other `(op, mode)` is `InvalidPrecompile`. `mb-vm-gas-v2` equals
-`mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8) and adds the precompile
-prices of section 6. `crates/milkybar-precompile-oracle` checks the ops
-against `crypto-bigint`. `lib/lang/prims.mb` and `milkybar lower --isa 2`
+The verifier accepts the `(isa_version, gas_schedule_id)` pair `(2, 2)` only;
+an isa 1 container is `BadIsaVersion(1)`. `XOP` (`0xC0`) runs the field, curve
+and hash precompiles (`src/precompile/`), and any other `(op, mode)` is
+`InvalidPrecompile`. Function bodies are position independent: relative jumps,
+calls through a per-function import table and `bytes` through call buffers, so
+a `lib/lang` function has one `function_hash` in every artifact (the rework
+below). `crates/milkybar-precompile-oracle` checks the ops against
+`crypto-bigint`. `lib/lang/prims.mb` and `milkybar lower`
 (`crates/milkybar-lower/README.md`, "Target ISA") make them callable from the
 language.
-`crates/milkybar-proto/tests/isa_stability.rs` runs every library test block
-and example session under both versions and requires identical outcomes,
-outputs and `TraceDigest`, and gas that differs only by the `MULMOD` repricing
-(a sample by default, everything with `--ignored`).
+
+`vm-isa-1` and `mb-vm-gas-v1` (no precompiles, `MULMOD` at 8 gas, a status
+word on every `CALL`) were removed by the rework's M6. The design sections
+below are history: they describe the two-ISA period, and their measurements
+are labelled with the ISA they were taken on.
 
 ## Design: general cryptographic precompiles (`vm-isa-2`)
 
@@ -1070,7 +1071,7 @@ Later decisions, during M2:
 
 ## vm-isa-2 rework and isa-1 removal (design)
 
-Status: design only, for owner review. Owner decision of 2026-12-19: nobody
+Status: approved and implemented (M0 to M6; M6 removed `vm-isa-1`). Owner decision of 2026-12-19: nobody
 uses the VM yet, so (1) `vm-isa-1` and `mb-vm-gas-v1` are removed
 everywhere, and (2) `vm-isa-2` changes in place so that a `lib/lang`
 function compiles to the same bytes in every artifact. `milkybar-symvm` can

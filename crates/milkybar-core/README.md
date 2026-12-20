@@ -788,7 +788,7 @@ output; if it occurs on secp256k1, sending it aborts as any identity does.
 **Runtime.** The AST runtime does not compute hash-to-curve bytes. Like every
 WS20 primitive (part a, decision 5), it uses an ideal stand-in: a fresh point
 per distinct input (decision 5). The concrete bytes come only from `lib/lang`
-on the VM, checked against the RFC vectors at both ISAs.
+on the VM, checked against the RFC vectors.
 
 **Generators are unchanged.** `mbg_generator` keeps deriving extra
 generators as today (`milkybar/generator/v1` and `v2`), so no artifact,
@@ -837,7 +837,7 @@ dynamic check runs the body and compares the point with the concrete map.
 |---|---|---|
 | 1 | The attacker cannot compute `H(x)` for an `x` it knows (false HOLDS) | the derivation rule above; a unit test per derivable argument shape |
 | 2 | The attacker gets `d` (wrong model; failed replays) | dlog-unknown atoms are excluded from scalar knowledge by kind; a unit test that no closure step produces one |
-| 3 | The implementation is not RFC 9380 | RFC 9380 appendix J and RFC 9496 vectors in `conformance/`, run on the VM at both ISAs |
+| 3 | The implementation is not RFC 9380 | RFC 9380 appendix J and RFC 9496 vectors in `conformance/`, run on the VM |
 | 4 | A non-uniform encoding treated as a random point | RO suites only (decision 2) |
 | 5 | A low-entropy input (a password) is treated as unguessable | until 20.d lands, a goal whose terms contain `hash_point` of a value the checker marks weak is `BestEffort` (part a §7 item 10); until then the bounds line states that inputs are assumed high-entropy |
 | 6 | A secret input leaks through timing | §3: straight-line SSWU, `lower ct` traces |
@@ -848,7 +848,7 @@ dynamic check runs the body and compares the point with the concrete map.
 - **M1, `expand_message_xmd`** over SHA-256 and SHA-512, against RFC 9380
   appendix K; **`hash_to_ristretto255`** against RFC 9496's vectors.
 - **M2, secp256k1 SSWU** with the 3-isogeny, against RFC 9380 appendix J.8.1,
-  on both ISAs; constant-time traces in the message.
+  on the VM; constant-time traces in the message.
 - **M3, protocol surface:** `hash_point`, `hash_point_raw` (after part b's
   M1), the analyzer, the runtime stand-in and the adapters. Acceptance: the VM
   matches the RFC vectors on both profiles; every existing artifact is

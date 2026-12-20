@@ -16,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use milkybar_lang::ir;
-use milkybar_vm::Isa;
 
 use crate::PRIMS;
 
@@ -79,7 +78,6 @@ fn canonical() -> &'static [Option<String>] {
         let programs: Vec<_> = SOURCES
             .iter()
             .filter_map(|source| milkybar_lang::compile(source).ok())
-            .map(|p| crate::fold::resolve(&p, Isa::V2).unwrap_or(p))
             .collect();
         let mut items: Vec<_> = programs.iter().map(Items::new).collect();
         PRIMS
@@ -132,8 +130,7 @@ impl<'a> Items<'a> {
 
     /// `item`'s derived `Debug`, the IR's complete structure, with its secrecy
     /// qualifiers erased, spans dropped and struct ids replaced by names. A
-    /// name the program does not define (a builtin such as `target_isa`)
-    /// renders as itself.
+    /// name the program does not define (a builtin) renders as itself.
     fn render(&mut self, item: Item) -> &(String, Vec<Item>) {
         let program = self.program;
         self.rendered.entry(item).or_insert_with_key(|item| {

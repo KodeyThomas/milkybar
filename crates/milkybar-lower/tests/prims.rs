@@ -370,72 +370,9 @@ fn only_the_contract_definition_is_a_precompile() {
 }
 
 #[test]
-fn target_isa_is_2_in_both_runs() {
-    let source = "fn entry() -> u16 { return target_isa(); }
-        test \"isa\" { assert(target_isa() == 1u16 || target_isa() == 2u16); }";
-    let program = milkybar_lang::compile(source).expect("compiles");
-    let set =
-        lower_entries(&program, &[("entry", Default::default())], &profile()).expect("lowers");
-    let outcome = set
-        .artifact
-        .execute(set.entries[0].function_index, &[], &profile())
-        .expect("runs");
-    let Outcome::Success { output, .. } = outcome else {
-        panic!("{outcome:?}");
-    };
-    assert_eq!(
-        Word::from_be_bytes(&output.try_into().unwrap()),
-        Word::from_u64(2)
-    );
-    let options = InterpOptions {
-        isa: 2,
-        ..InterpOptions::default()
-    };
-    let value = call_function(&program, "entry", Vec::new(), &options).expect("runs");
-    assert!(matches!(value, Value::Int(v) if v.limbs == [2, 0, 0, 0]));
-    assert!(milkybar_lang::compile("fn target_isa() -> u16 { return 3u16; }").is_err());
-}
-
-#[test]
-fn an_isa_test_is_resolved_before_lowering() {
-    // `slow` is reachable only below isa 2, `prim_fmul` only on isa 2.
-    let body = "fn slow(a: u256) -> u256 { return (a * a) % 7u256; }
-        fn entry(a: u256) -> u256 {
-            GUARD
-            let r = slow(a);
-            return r;
-        }";
-    let lib = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../lib/lang/prims.mb"
-    ))
-    .expect("prims.mb readable");
-    let guard = "if !(2u16 != target_isa()) { return prim_fmul(7u256, a, a).v; }";
-    let lower = |guard: &str| {
-        let program = milkybar_lang::compile(&format!("{lib}{}", body.replace("GUARD", guard)))
-            .expect("compiles");
-        lower_entries(&program, &[("entry", Default::default())], &profile()).expect("lowers")
-    };
-    let functions = |set: &LoweredSet| {
-        set.functions
-            .iter()
-            .map(|f| f.name.clone())
-            .collect::<Vec<_>>()
-    };
-    let isa2 = lower(guard);
-    assert!(
-        !functions(&isa2).contains(&"slow".to_owned()),
-        "{:?}",
-        functions(&isa2)
-    );
-    let outcome = isa2.artifact.execute(
-        isa2.entries[0].function_index,
-        &[Word::from_u64(5)],
-        &profile(),
-    );
-    assert!(
-        matches!(outcome, Ok(Outcome::Success { output, .. }) if output == Word::from_u64(4).to_be_bytes())
-    );
+fn target_isa_is_gone() {
+    // vm-isa-2 is the only ISA (rework M6): the builtin went with vm-isa-1.
+    assert!(milkybar_lang::compile("fn entry() -> u16 { return target_isa(); }").is_err());
 }
 
 /// Each curve prim behind `e_<name>(i, descriptor and coordinates...)`, which returns output

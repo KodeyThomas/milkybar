@@ -19,8 +19,6 @@ pub struct InterpOptions {
     pub mem_bytes: u64,
     /// Maximum call depth (top-level test is depth 1).
     pub call_depth: u32,
-    /// The value of `target_isa()`.
-    pub isa: u16,
 }
 
 impl Default for InterpOptions {
@@ -29,7 +27,6 @@ impl Default for InterpOptions {
             fuel: 10_000_000,
             mem_bytes: 64 * 1024 * 1024,
             call_depth: 256,
-            isa: 1,
         }
     }
 }
@@ -239,7 +236,6 @@ struct Machine<'p> {
     /// Current frame depth; the entry frame is depth 1.
     call_depth: u32,
     max_call_depth: u32,
-    isa: u16,
 }
 
 impl<'p> Machine<'p> {
@@ -264,7 +260,6 @@ impl<'p> Machine<'p> {
             used_mem: 0,
             call_depth: 1,
             max_call_depth: opts.call_depth,
-            isa: opts.isa,
         }
     }
 
@@ -916,9 +911,6 @@ impl<'p> Machine<'p> {
         span: Span,
     ) -> Result<Value, Control> {
         self.charge(FUEL_CALL)?;
-        if name == crate::TARGET_ISA {
-            return Ok(Value::Int(U256::from_u64(self.isa.into())));
-        }
         // Exceeding the depth limit is sticky and precedes the callee.
         if self.call_depth >= self.max_call_depth {
             return Err(Control::Trap(TrapKind::CallDepth, span));

@@ -331,9 +331,6 @@ impl Cx<'_> {
     fn call(&mut self, name: &str, args: &[Tree], span: Span) -> Tree {
         let sums = self.sums;
         let all = args.iter().fold(0, |a, t| a | t.flat());
-        if name == crate::TARGET_ISA {
-            return Tree::Leaf(0);
-        }
         if let Some(public) = prim_public(name) {
             for &i in public {
                 let kind = if i == 0 {

@@ -1,6 +1,6 @@
 # milkybar-host
 
-Runs a protocol's lowered roles (`milkybar-proto`: one verified `vm-isa-1`
+Runs a protocol's lowered roles (`milkybar-proto`: one verified `vm-isa-2`
 artifact per role) as concrete sessions on the reference VM. The host owns the
 schedule, the network and the randomness; each role entry is a pure
 `(state, inbox, rand) -> (state, outbox)` call.
@@ -95,14 +95,11 @@ source follows its own:
 
 ```sh
 milkybar vm-run examples/schnorr.mb --profile default --seed 5 --tamper s
-milkybar vm-run FILE --profile researcher --gas N [--isa 1|2] [--drop VAR]... [--trace] [--unchecked]
+milkybar vm-run FILE --profile researcher --gas N [--drop VAR]... [--trace] [--unchecked]
 ```
 
 `milkybar vm-run` runs one session through `FaultNetwork` and prints
 `host_output` on stdout; `--trace` also lists each entry's gas on stderr.
-`--isa 1|2` lowers for `vm-isa-N` on gas schedule N (default 2), as in
-`milkybar compile`, `lower`, `fuzz` and `attack` (its VM replay), which share
-the flag; both ISAs print the same lines.
 `--seed 0x<64 hex digits>` draws from the same DRBG as `milkybar run --seed`,
 so the two print byte-for-byte the same output for one seed. A decimal
 `--seed N` draws from `SplitMix64(N)`, as before. Without `--seed` it draws
@@ -136,10 +133,10 @@ out-of-gas.
 ## Confirming attacks on the VM
 
 ```sh
-milkybar attack FILE [--profile default | --profile researcher --gas N] [--isa 1|2]
+milkybar attack FILE [--profile default | --profile researcher --gas N]
 ```
 
-replays, by default at `vm-isa-2`, each `ATTACK`'s trace (its draws, deliveries and injections, with
+replays, on `vm-isa-2`, each `ATTACK`'s trace (its draws, deliveries and injections, with
 `Derived` deliveries taken as recorded, never re-derived) and then checks the
 claim on the VM run:
 
@@ -170,7 +167,7 @@ A `vm:` line under the verdict's summary says one of
 the old opt-in, is accepted as a no-op. `--json` reports the replay as
 `vm_replay` (`crates/milkybar-cli/README.md`). Every `ATTACK` in `examples/`
 is confirmed: `crates/milkybar-cli/tests/confirm_vm.rs` checks goals and
-heldout at both ISAs, and `scripts/check-examples.sh`, `check-heldout.sh` and
+heldout, and `scripts/check-examples.sh`, `check-heldout.sh` and
 `check-corpus.sh` fail otherwise. A role whose generated code skips the
 `assert` the trace relies on is not confirmed
 (`crates/milkybar-cli/src/confirm_vm_tests.rs`).

@@ -97,7 +97,6 @@ mod contract;
 mod driver;
 mod emit;
 mod error;
-mod fold;
 mod validate;
 
 use milkybar_lang::ir;
@@ -108,7 +107,7 @@ use milkybar_vm::precompile::{
     EC_TO_AFFINE, F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256, KECCAK_F1600,
     SHA256_BLOCK, SHA512_BLOCK, SW_256, TE_256,
 };
-use milkybar_vm::{Isa, Profile, RevertOrigin, U256, VerifiedArtifact};
+use milkybar_vm::{Profile, RevertOrigin, U256, VerifiedArtifact};
 
 pub use abi::{
     ArgLayout, ArgSpec, DecodeError, EncodeError, EntryShape, Manifest, ResultLayout, ResultSpec,
@@ -361,8 +360,6 @@ pub fn lower_entries(
     entries: &[(&str, EntryShape)],
     profile: &Profile,
 ) -> Result<LoweredSet, Vec<LowerError>> {
-    let folded = fold::resolve(program, Isa::V2);
-    let program = folded.as_ref().unwrap_or(program);
     let prims = contract::Precompiles::of(program);
     let at_start = |kind| LowerError {
         span: Span::new(0, 0),

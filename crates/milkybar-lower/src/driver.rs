@@ -452,17 +452,12 @@ fn judge(
 /// lowered VM driver under `profile` (for lowering and execution) and
 /// `interp_options` (for the interpreter), then compare outcome classes.
 ///
-/// Fuel and gas are reported in separate fields and are never compared. The
-/// interpreter's `target_isa()` is `vm-isa-2`, as in the lowering.
+/// Fuel and gas are reported in separate fields and are never compared.
 pub fn run_tests_differential(
     program: &ir::Program,
     profile: &Profile,
     interp_options: &InterpOptions,
 ) -> TestDifferentialReport {
-    let interp_options = &InterpOptions {
-        isa: milkybar_vm::Isa::V2.version(),
-        ..*interp_options
-    };
     let interpreted = run_tests(program, interp_options);
     let drivers = lower_test_drivers(program, profile);
     let tests = drivers

@@ -173,8 +173,9 @@ review as a diff. The protocol tier keeps its own word, `reveal`. The language
 uses `declassify` only, so that the two tiers do not share a keyword with
 different meanings.
 
-**Constants** (`const`, `table`), literals, `len(..)` and `target_isa()` are
-public.
+**Constants** (`const`, `table`), literals and `len(..)` are public. (The
+`target_isa()` builtin, also public, went with `vm-isa-1` in the vm-isa-2
+rework, M6.)
 
 ### 3. Taint rules
 
@@ -214,19 +215,18 @@ the lowering's own traps (bounds, slices, #174 division, the entry `bytes`
 overflow) are all guarded by a sink above. A user trap is an `assert`.
 
 **`_VT` precompiles.** The `prim_*` functions are the precompile contracts.
-At isa 2 their bodies are replaced by one `XOP`. Their summaries come from
+On the VM their bodies are replaced by one `XOP`. Their summaries come from
 the contract, not the body: every operand flows to the result; for the field
 and curve prims the first operand (modulus or descriptor) is public; `_vt`
 scalars are public; the hash compressions have no public operand. Their
-bodies are still checked as ordinary functions, since they run at isa 1 and
-in the interpreter. Only two sites failed: `pc_sw_mul` (`prims.mb:565`) and
+bodies are still checked as ordinary functions, since they run in the
+interpreter. Only two sites failed: `pc_sw_mul` (`prims.mb:565`) and
 `pc_te_mul` (`prims.mb:711`), the references that skipped leading zero bits.
 M4 made both scan all 256 bits (decision 7).
 
 **What a well-typed entry guarantees.** Take two runs whose public inputs and
 declassified values are equal. They have the same control flow, the same
-memory-address trace and the same gas, at both ISAs (both `target_isa()`
-arms are checked). This is the property `lower ct` samples, so it becomes a
+memory-address trace and the same gas. This is the property `lower ct` samples, so it becomes a
 cross-check (M6). The host-time guarantee adds one assumption about the
 opcodes that can still see a secret operand: `ADD`, `SUB`, `MUL`, `AND`, `OR`,
 `XOR`, `NOT`, `EQ`, `ISZERO`, the shifted value of `SHL`/`SHR`, stored values,

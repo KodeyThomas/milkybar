@@ -8,7 +8,7 @@ use std::collections::HashMap;
 
 use crate::ast::{Block, Expr, Place, Program, Stmt, Type};
 use crate::span::{Diagnostic, SourceMap, Span};
-use crate::{DECLASSIFY, TARGET_ISA, codes, ir, lexer, parser, stdlib};
+use crate::{DECLASSIFY, codes, ir, lexer, parser, stdlib};
 
 /// The root path [`crate::compile`] gives its source.
 pub const SOURCE: &str = "<source>";
@@ -360,7 +360,7 @@ struct Resolver<'a> {
 impl Resolver<'_> {
     /// The IR name of item `name` of module `m`.
     fn ir_name(&self, m: usize, name: &str) -> String {
-        match m == self.root || [TARGET_ISA, DECLASSIFY].contains(&name) {
+        match m == self.root || name == DECLASSIFY {
             true => name.to_string(),
             false => format!("{}::{name}", self.modules[m].path),
         }

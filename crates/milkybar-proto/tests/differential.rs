@@ -368,7 +368,6 @@ fn check(name: &str, proto: &Protocol, vm: Option<&Profile>, n: &mut Flips) -> R
         fuel: u64::MAX / 2,
         mem_bytes: 1 << 32,
         call_depth: 64,
-        ..InterpOptions::default()
     };
     let artifacts = vm.map(|p| artifact::lower(&g, p)).transpose()?;
     let exec: Box<dyn Executor> = match (&artifacts, vm) {

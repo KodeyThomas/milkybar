@@ -15,7 +15,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, Type};
@@ -142,8 +141,8 @@ pub(crate) fn reachable_functions(
             &mut calls,
             &mut errors,
         );
-        // `target_isa()` is a constant and a contract prim an `XOP`.
-        let inline = |name: &str| name == TARGET_ISA || prims.op(name).is_some();
+        // A contract prim is an `XOP`.
+        let inline = |name: &str| prims.op(name).is_some();
         for (name, span) in calls.into_iter().filter(|(name, _)| !inline(name)) {
             match by_name.get(name.as_str()) {
                 Some(&target) => queue.push(target),

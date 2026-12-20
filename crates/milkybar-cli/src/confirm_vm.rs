@@ -209,7 +209,6 @@ impl Lowered {
             fuel: u64::MAX / 2,
             mem_bytes: 1 << 32,
             call_depth: 64,
-            ..InterpOptions::default()
         };
         let interp = RefCell::new(Interp::new(&g, options)?);
         Ok(Lowered {

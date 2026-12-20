@@ -39,9 +39,9 @@ fn keccak_f(a: [u64; 25]) -> [u64; 25] {
     return prim_keccak_f1600(a);
 }
 
-// The permutation behind `keccak_f`, which the sponges here call directly. A prim: `--isa 2`
-// lowers each call to one `XOP KECCAK_F1600` (crates/milkybar-vm/README.md, section 3),
-// `--isa 1` runs this body.
+// The permutation behind `keccak_f`, which the sponges here call directly. A prim: the lowering
+// emits each call as one `XOP KECCAK_F1600` (crates/milkybar-vm/README.md, section 3); the
+// interpreter runs this body.
 fn prim_keccak_f1600(a: [u64; 25]) -> [u64; 25] {
     let mut s = a;
     let mut c: [u64; 5] = [0u64; 5];

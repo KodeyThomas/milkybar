@@ -6,14 +6,13 @@ It looks for inputs the compiled role mishandles, independently of the
 symbolic model.
 
 ```sh
-milkybar fuzz examples/schnorr.mb --role Verifier [--profile default] [--isa 1|2] [--iterations 500] [--seed 2a]
+milkybar fuzz examples/schnorr.mb --role Verifier [--profile default] [--iterations 500] [--seed 2a]
 milkybar fuzz examples/schnorr.mb --replay finding.txt
 ```
 
 As `milkybar vm-run`, it refuses a protocol with static errors unless
-`--unchecked`; `--profile researcher --gas N` sets the gas limit, and
-`--isa 1|2` the ISA (default 2). The seed is
-hex and defaults to 0.
+`--unchecked`; `--profile researcher --gas N` sets the gas limit. The seed is hex and
+defaults to 0.
 
 Exit codes follow the CLI's: 0 no finding, 1 a usage, parse or static error
 (or a malformed script), 2 findings (or a replayed case shows one), 3 the

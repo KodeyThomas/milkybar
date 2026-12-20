@@ -13,7 +13,6 @@
 
 use std::collections::HashMap;
 
-use milkybar_lang::TARGET_ISA;
 use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt, UnOp};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, StructDef, Type};
@@ -21,7 +20,7 @@ use milkybar_vm::opcode;
 use milkybar_vm::precompile;
 use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256 as VmU256;
-use milkybar_vm::{FuncMeta, Isa, asm};
+use milkybar_vm::{FuncMeta, asm};
 
 use crate::abi::{
     self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape, ceil_words,
@@ -1617,10 +1616,6 @@ impl<'a> FuncEmitter<'a> {
     }
 
     fn lower_call(&mut self, name: &str, args: &[Expr], span: Span) -> Result<(), LowerError> {
-        if name == TARGET_ISA {
-            self.push_u64(Isa::V2.version().into());
-            return Ok(());
-        }
         if let Some(prim) = self.prims.op(name) {
             return self.lower_prim(name, prim, args, span);
         }

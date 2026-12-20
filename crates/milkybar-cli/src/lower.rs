@@ -777,7 +777,6 @@ fn lower_run_tests(
         fuel: parsed.fuel.unwrap_or(defaults.fuel),
         mem_bytes: parsed.interp_mem.unwrap_or(defaults.mem_bytes),
         call_depth: parsed.interp_depth.unwrap_or(defaults.call_depth),
-        isa: milkybar_vm::verifier::ISA_VERSION,
     };
     println!("profile: {}", profile.record());
     println!(

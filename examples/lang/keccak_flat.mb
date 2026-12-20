@@ -5,7 +5,7 @@
 // constants, rho offsets and step order, indexed so a single scalar array
 // holds the state. That keeps the file inside the current `milkybar-lower`
 // slice (nested arrays are not lowered yet), so the example runs both through
-// the reference interpreter and as compiled `vm-isa-1` test drivers.
+// the reference interpreter and as compiled `vm-isa-2` test drivers.
 
 // Iota round constants (24 rounds).
 table RC: [u64; 24] = [

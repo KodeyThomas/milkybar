@@ -1,6 +1,6 @@
 // The `vm-isa-2` field precompiles as functions, `prim_*(m, operands...) -> PrimRes`. Each body is
-// the pure-bytecode reference: `milkybar lower --isa 1` (and the interpreter) runs it, and
-// `--isa 2` lowers each call to one `XOP op 0` instead (crates/milkybar-vm/README.md, section 4).
+// the reference the interpreter runs; `milkybar lower` emits each call as one `XOP op 0`
+// instead (crates/milkybar-vm/README.md, section 4).
 // A body computes exactly the precompile's result for every input: `ok == false` and `v == 0`
 // for an even modulus or one below 3, or a non-canonical element; `F_INV` succeeds iff
 // gcd(a, m) = 1; `F_POW` takes any exponent, with 0^0 = 1; `F_SQRT` runs the same constant-time
@@ -557,7 +557,7 @@ fn pc_te_pick(mask: u256, a: PrimTe, b: PrimTe) -> PrimTe {
 
 // `k p` (raw projective) by double-and-add over all 256 bits of `k`, keeping each sum by mask,
 // so the reference is constant-time in `k` as the precompile contract requires (doubling the
-// identity gives the identity). Only the interpreter and `vm-isa-1` run it.
+// identity gives the identity). Only the interpreter runs it.
 fn pc_sw_mul(f: PcField, c: PrimCurve, k: u256, p: PrimSw) -> PrimSw {
     let mut acc = PrimSw { x: 0u256, y: 1u256, z: 0u256 };
     for i in 0..256u64 {
