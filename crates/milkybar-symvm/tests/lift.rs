@@ -178,7 +178,7 @@ fn fixture(entry: &str, isa: u32) -> (VerifiedArtifact, usize) {
 
 fn run(entry: &str, group: &Group, inputs: &[Input]) -> Result<Lift, Unknown> {
     let (artifact, e) = fixture(entry, 2);
-    lift(&artifact, e, inputs, group, &profile()).expect("runs")
+    lift(&artifact, e, inputs, group, &[], &profile()).expect("runs")
 }
 
 fn reason(entry: &str, group: &Group, inputs: &[Input]) -> Reason {
@@ -330,7 +330,7 @@ fn every_unknown_rule_has_a_fixture() {
         gas_schedule_id: 1,
         ..profile()
     };
-    let r = lift(&artifact, e, &[s(1), s(1)], &g, &p).expect("runs");
+    let r = lift(&artifact, e, &[s(1), s(1)], &g, &[], &p).expect("runs");
     assert_eq!(r.unwrap_err().reason, Reason::Isa1);
     // A memory offset derived from an input: `MLOAD` at the argument.
     let mut prog = Program::with_isa(Isa::V2);
@@ -339,7 +339,7 @@ fn every_unknown_rule_has_a_fixture() {
         .op(opcode::POP)
         .op(opcode::STOP);
     let artifact = prog.build(&profile(), Some(0)).expect("verifies");
-    let r = lift(&artifact, 0, &[s(64)], &g, &profile()).expect("runs");
+    let r = lift(&artifact, 0, &[s(64)], &g, &[], &profile()).expect("runs");
     assert_eq!(r.unwrap_err().reason, Reason::SymbolicAddress);
 }
 

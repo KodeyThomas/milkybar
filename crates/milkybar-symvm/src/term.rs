@@ -30,10 +30,55 @@ pub enum Node {
     PointNeg(NodeId),
     /// `Σ kᵢ·Pᵢ` over (scalar, point) pairs.
     Msm(Vec<(NodeId, NodeId)>),
-    /// Bool nodes.
+    /// Bool nodes. `Eq` of two points is group equality: on Ristretto255, of the elements the
+    /// representatives stand for.
     Eq(NodeId, NodeId),
     Not(NodeId),
     NonZero(NodeId),
+    /// Intrinsic nodes (section 4.4). A bytes constant.
+    Bytes(Vec<u8>),
+    /// `len` bytes of a bytes node from `offset`.
+    Slice(NodeId, u32, u32),
+    /// Bytes: coordinate `k` of a point node, or (`k = 0`) a scalar or word node, in a codec.
+    Encode(Codec, NodeId, u8),
+    /// The value a bytes node holds in a codec: a word, a scalar (0 if not
+    /// [`Valid`](Node::Valid)) or a point.
+    Decode(Codec, NodeId),
+    /// Bool: the bytes node is a canonical encoding in the codec.
+    Valid(Codec, NodeId),
+    /// Bytes: one hash payload item, `kind || LE32(len) || v`, of a scalar (kind 1, in the
+    /// scalar codec), a point (2, in the wire codec) or a bytes node (3).
+    Item(u8, NodeId),
+    /// The 32-byte digest `hash(tag, payload)`: `SHA-256(domain || item(0, tag) || payload)`,
+    /// over a tag and the payload's parts in order.
+    Hash(NodeId, Vec<NodeId>),
+    /// `hash_scalar(tag, payload)`: digests 1 and 2 of the same framing, reduced as [`Wide`].
+    ///
+    /// [`Wide`]: Node::Wide
+    HashScalar(NodeId, Vec<NodeId>),
+    /// A scalar from 64 bytes, by the group's wide reduction (`random(Scalar)`).
+    Wide(NodeId),
+}
+
+/// Byte order of a word codec.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Endian {
+    Le,
+    Be,
+}
+
+/// How a value is held as bytes: the meanings of the codec intrinsics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Codec {
+    /// A word as 32 bytes (`to_le32`, `from_le32`, `to_be32`, `from_be32`).
+    Word(Endian),
+    /// A scalar in the group's encoding (`mbg_scalar_encode`, `mb_scalar_decode`).
+    Scalar,
+    /// A point in the group's wire encoding (`mbg_encode`, `mbg_decode`).
+    Point,
+    /// A point as its projective coordinates, each a [`Word`](Codec::Word), as a role's state
+    /// holds it.
+    Coords(Endian),
 }
 
 /// A node's concrete value.
@@ -43,13 +88,15 @@ pub enum Val {
     Point(Point),
     Bool(bool),
     Bytes(Vec<u8>),
+    /// A word that is neither a scalar nor a Bool, such as a decoded coordinate.
+    Word(U256),
 }
 
 impl Val {
     /// The word a node of one slot occupies.
     pub(crate) fn word(&self) -> Option<U256> {
         match self {
-            Val::Scalar(v) => Some(*v),
+            Val::Scalar(v) | Val::Word(v) => Some(*v),
             Val::Bool(b) => Some(U256::from_u64((*b).into())),
             Val::Point(_) | Val::Bytes(_) => None,
         }
