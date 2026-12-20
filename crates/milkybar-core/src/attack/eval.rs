@@ -7,6 +7,9 @@ use crate::ast::{BinaryOp, Expr, ExprKind, Ident};
 use crate::group::{Elem, Field, Fq, Profile};
 use crate::term::{Value, apply_binary, hash};
 
+/// Byte-string operations, which [`super::bytes::outside`] keeps from the engine.
+const BYTES: &str = "byte-string operations are outside the engine";
+
 pub(super) struct Ctx<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) rng: &'a mut R,
     /// The protocol's group profile: its hash domain and generators.
@@ -153,6 +156,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 sym: Sym::Bool,
                 val: Value::Bool(*b),
             }),
+            ExprKind::Bytes(_) | ExprKind::Slice { .. } => Err(Ev::fatal(BYTES)),
             ExprKind::Unary { expr, .. } => {
                 let d = self.eval(env, expr)?;
                 match (d.sym, d.val) {
@@ -413,6 +417,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
             ExprKind::Int(n) => Ok(Sym::Scalar(Poly::constant(F::from(*n)))),
             ExprKind::String(s) => Ok(Sym::Str(s.clone())),
             ExprKind::Bool(_) => Ok(Sym::Bool),
+            ExprKind::Bytes(_) | ExprKind::Slice { .. } => Err(Ev::fatal(BYTES)),
             ExprKind::Unary { expr, .. } => match self.eval_sym(env, expr)? {
                 Sym::Scalar(p) => Ok(Sym::Scalar(p.neg())),
                 Sym::Point(p) => Ok(Sym::Point(p.neg())),

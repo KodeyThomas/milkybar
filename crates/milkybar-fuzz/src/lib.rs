@@ -559,7 +559,7 @@ pub fn decode(group: GroupId, ty: Ty, b: &[u8]) -> Option<Value> {
     match ty {
         Ty::Scalar => Fq::from_canonical(group, b).map(Value::Scalar),
         Ty::Point => Elem::decode(group, b).map(Value::Point),
-        Ty::Bytes => Some(Value::Bytes(b.to_vec())),
+        Ty::Bytes(_) => Some(Value::Bytes(b.to_vec())),
         Ty::Bool => match b {
             [0] => Some(Value::Bool(false)),
             [1] => Some(Value::Bool(true)),
@@ -614,9 +614,9 @@ impl Draws for PoolDraws {
                 let s = Fq::from_wide(self.group, &slot[..d.len]);
                 (d.var.clone(), Value::Scalar(s))
             }
-            Ty::Bytes => {
-                rng.fill_bytes(&mut slot[..32]);
-                (d.var.clone(), Value::Bytes(slot[..32].to_vec()))
+            Ty::Bytes(n) => {
+                rng.fill_bytes(&mut slot[..n]);
+                (d.var.clone(), Value::Bytes(slot[..n].to_vec()))
             }
             ty => return Err(format!("cannot draw a {}", ty.name())),
         };

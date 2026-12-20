@@ -1,12 +1,19 @@
 //! `milkybar lower ct`: does a compiled function's execution depend on its secret arguments?
 //!
-//! Public arguments are fixed (from `--arg NAME=VALUE`, else sampled once); secret arguments
-//! take edge values first, then seeded random ones. Each run is reduced to three channels —
-//! the executed `(function, pc, opcode)` sequence plus every branch direction, the frame-memory
-//! access sequence, and total gas — and compared with the first run. Each channel is
+//! The secret arguments are the `--secret-arg` names or, when there are none, the entry's
+//! `secret` parameters (WS14 M6). Public arguments are fixed (from `--arg NAME=VALUE`, else
+//! sampled once); secret arguments take edge values first, then seeded random ones. Each run is
+//! reduced to three channels — the executed `(function, pc, opcode)` sequence plus every branch
+//! direction, the frame-memory access sequence, and total gas — and compared with the first run
+//! of its class (below). Each channel is
 //! fingerprinted with a rolling hash, checkpointed every [`BLOCK`] events, so a run keeps one
 //! word per block rather than its whole trace; a divergence is then located exactly by
 //! re-running both inputs and capturing only the first differing block.
+//!
+//! The secrecy guarantee covers runs that agree on their declassified values, so samples are
+//! sorted into classes: a sample whose control flow first parts from a class's first sample at a
+//! branch on `declassify(..)` or `!declassify(..)`, with no memory divergence before it, belongs
+//! to another class. Within a class, any divergence is a leak.
 //!
 //! Exit codes: 0 no leak observed (not a proof), 1 usage, read or compile error, 2 leak, 3
 //! unknown (a run trapped or ran out of gas).
@@ -14,6 +21,8 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::process;
 
+use milkybar_lang::ir::{Expr, Label, Program, Stmt, UnOp};
+use milkybar_lang::span::Span;
 use milkybar_lang::value::Value;
 use milkybar_lang::{SourceMap, Type, U256};
 use milkybar_lower::{ArgLayout, ArgSpec, Lowered};
@@ -70,8 +79,6 @@ enum Channel {
 }
 
 impl Channel {
-    const ALL: [Channel; 2] = [Channel::Control, Channel::Memory];
-
     fn label(self) -> &'static str {
         match self {
             Channel::Control => "control flow",
@@ -80,20 +87,21 @@ impl Channel {
     }
 }
 
-/// A rolling fingerprint of one channel, optionally capturing one block of it.
+/// A rolling fingerprint of one channel, optionally capturing one block of it. Each captured
+/// event keeps its clock: the number of control-flow events before it.
 #[derive(Default)]
 struct Stream {
     state: u64,
     count: u64,
     checkpoints: Vec<u64>,
     window: Option<u64>,
-    captured: Vec<Obs>,
+    captured: Vec<(u64, Obs)>,
 }
 
 impl Stream {
-    fn push(&mut self, obs: Obs) {
+    fn push(&mut self, obs: Obs, clock: u64) {
         if self.window == Some(self.count / BLOCK) {
-            self.captured.push(obs);
+            self.captured.push((clock, obs));
         }
         let mut h = DefaultHasher::new();
         (self.state, obs).hash(&mut h);
@@ -121,6 +129,13 @@ struct Probe {
     pc: u32,
 }
 
+impl Probe {
+    fn push(&mut self, channel: Channel, obs: Obs) {
+        let clock = self.streams[Channel::Control as usize].count;
+        self.streams[channel as usize].push(obs, clock);
+    }
+}
+
 impl Observer for Probe {
     fn event(&mut self, event: Event) {
         let (write, frame_depth, offset, len) = match event {
@@ -128,14 +143,13 @@ impl Observer for Probe {
                 func, pc, opcode, ..
             } => {
                 self.pc = pc;
-                return self.streams[Channel::Control as usize].push(Obs::Op { func, pc, opcode });
+                return self.push(Channel::Control, Obs::Op { func, pc, opcode });
             }
             Event::Branch { pc, taken } => {
-                return self.streams[Channel::Control as usize].push(Obs::Branch { pc, taken });
+                return self.push(Channel::Control, Obs::Branch { pc, taken });
             }
             Event::Precompile { pc, digest, .. } => {
-                let obs = Obs::Precompile { pc, digest };
-                return self.streams[Channel::Control as usize].push(obs);
+                return self.push(Channel::Control, Obs::Precompile { pc, digest });
             }
             Event::MemRead {
                 frame_depth,
@@ -150,13 +164,14 @@ impl Observer for Probe {
             _ => return,
         };
         let pc = self.pc;
-        self.streams[Channel::Memory as usize].push(Obs::Mem {
+        let obs = Obs::Mem {
             pc,
             write,
             frame_depth,
             offset,
             len,
-        });
+        };
+        self.push(Channel::Memory, obs);
     }
 }
 
@@ -243,10 +258,49 @@ fn fail_usage(message: &str) -> ! {
     process::exit(1);
 }
 
+/// The first differing event of one channel between two runs.
+struct Divergence {
+    channel: Channel,
+    event: u64,
+    a: Option<(u64, Obs)>,
+    b: Option<(u64, Obs)>,
+}
+
+impl Divergence {
+    /// The control-flow events both runs had executed when this one occurred.
+    fn clock(&self) -> u64 {
+        [self.a, self.b]
+            .into_iter()
+            .flatten()
+            .map(|(clock, _)| clock)
+            .min()
+            .unwrap_or(u64::MAX)
+    }
+}
+
+/// How a sample compares with the representative of a class.
+enum Verdict {
+    Same,
+    /// The runs first part at a `declassify`d branch: different classes, not a leak.
+    Declassified,
+    Leak,
+}
+
+/// The result of [`Checker::run`].
+enum Run {
+    /// Sample `.1` leaks against sample `.0`.
+    Leak(usize, usize),
+    /// No leak; the samples fell into this many declassification classes.
+    Clean(usize),
+}
+
 struct Checker<'a> {
     lowered: &'a Lowered,
     sources: &'a SourceMap,
     profile: &'a Profile,
+    /// `(statement, condition)` spans of every `if` or `assert` on `declassify(..)` or
+    /// `!declassify(..)`.
+    declassified: Vec<(Span, Span)>,
 }
 
 impl Checker<'_> {
@@ -287,53 +341,176 @@ impl Checker<'_> {
         )
     }
 
-    /// Compares every sample with sample 0 and reports the first leak. `Ok(Some(i))`: sample
-    /// `i` leaks; `Ok(None)`: all agree; `Err((i, why))`: sample `i` did not complete.
-    fn run(&self, inputs: &[Vec<Word>]) -> Result<Option<usize>, (usize, String)> {
+    /// Whether the `JUMPI` at `pc` branches on a `declassify`d condition.
+    fn declassified_branch(&self, pc: u32) -> bool {
+        let Some(at) = self.lowered.span_at(pc) else {
+            return false;
+        };
+        (self.declassified.iter())
+            .any(|&(stmt, cond)| at == stmt || cond.start <= at.start && at.end <= cond.end)
+    }
+
+    /// Compares sample `b` with sample `a`, printing the first divergence if it is a leak.
+    fn compare(
+        &self,
+        inputs: &[Vec<Word>],
+        (a, base, base_gas): (usize, &Probe, u64),
+        (b, run, gas): (usize, &Probe, u64),
+    ) -> Result<Verdict, (usize, String)> {
         let trace = |i: usize, window| self.observe(&inputs[i], window).map_err(|why| (i, why));
-        let (base, base_gas) = trace(0, None)?;
-        for i in 1..inputs.len() {
-            let (run, gas) = trace(i, None)?;
-            for channel in Channel::ALL {
-                let c = channel as usize;
-                let Some(block) = base.streams[c].first_difference(&run.streams[c]) else {
-                    continue;
-                };
-                let (a, b) = (
-                    trace(0, Some((channel, block)))?.0,
-                    trace(i, Some((channel, block)))?.0,
-                );
-                let (a, b) = (&a.streams[c].captured, &b.streams[c].captured);
-                let k = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-                let label = channel.label();
-                println!(
-                    "LEAK ({label}): sample {i} diverges from sample 0 at {label} event {}",
-                    block * BLOCK + k as u64
-                );
-                for (s, obs) in [(0, a.get(k)), (i, b.get(k))] {
-                    let obs = obs.map_or("<end of trace>".into(), |&o| self.describe(o));
-                    println!("  sample {s}: {obs}");
-                }
-                return Ok(Some(i));
+        let diverge = |channel: Channel| -> Result<Option<Divergence>, (usize, String)> {
+            let c = channel as usize;
+            let Some(block) = base.streams[c].first_difference(&run.streams[c]) else {
+                return Ok(None);
+            };
+            let (x, y) = (
+                trace(a, Some((channel, block)))?.0,
+                trace(b, Some((channel, block)))?.0,
+            );
+            let (x, y) = (&x.streams[c].captured, &y.streams[c].captured);
+            let k = x.iter().zip(y).take_while(|(p, q)| p.1 == q.1).count();
+            Ok(Some(Divergence {
+                channel,
+                event: block * BLOCK + k as u64,
+                a: x.get(k).copied(),
+                b: y.get(k).copied(),
+            }))
+        };
+        let (control, memory) = (diverge(Channel::Control)?, diverge(Channel::Memory)?);
+        // A declassified value may differ between samples, and the guarantee covers only runs
+        // that agree on it; but memory events before the branch are still shared history.
+        let leak = match (control, memory) {
+            (Some(c), m) if self.splits_at_declassified(&c) => match m {
+                Some(m) if m.clock() <= c.event => m,
+                _ => return Ok(Verdict::Declassified),
+            },
+            (Some(d), _) | (None, Some(d)) => d,
+            (None, None) if gas != base_gas => {
+                println!("LEAK (gas): sample {b} uses {gas} gas, sample {a} uses {base_gas}");
+                return Ok(Verdict::Leak);
             }
-            if gas != base_gas {
-                println!("LEAK (gas): sample {i} uses {gas} gas, sample 0 uses {base_gas}");
-                return Ok(Some(i));
+            (None, None) => return Ok(Verdict::Same),
+        };
+        let label = leak.channel.label();
+        println!(
+            "LEAK ({label}): sample {b} diverges from sample {a} at {label} event {}",
+            leak.event
+        );
+        for (s, obs) in [(a, leak.a), (b, leak.b)] {
+            let obs = obs.map_or("<end of trace>".into(), |(_, o)| self.describe(o));
+            println!("  sample {s}: {obs}");
+        }
+        Ok(Verdict::Leak)
+    }
+
+    /// Whether both runs reach the same `declassify`d branch and take different directions.
+    fn splits_at_declassified(&self, d: &Divergence) -> bool {
+        match (d.a, d.b) {
+            (Some((_, Obs::Branch { pc, .. })), Some((_, Obs::Branch { pc: other, .. }))) => {
+                pc == other && self.declassified_branch(pc)
+            }
+            _ => false,
+        }
+    }
+
+    /// Sorts the samples into classes by their `declassify`d branches and compares each with
+    /// its class's first sample. `Err((i, why))`: sample `i` did not complete.
+    fn run(&self, inputs: &[Vec<Word>]) -> Result<Run, (usize, String)> {
+        let mut classes: Vec<(usize, Probe, u64)> = Vec::new();
+        for i in 0..inputs.len() {
+            let (probe, gas) = self.observe(&inputs[i], None).map_err(|why| (i, why))?;
+            let mut joined = false;
+            for (r, base, base_gas) in &classes {
+                match self.compare(inputs, (*r, base, *base_gas), (i, &probe, gas))? {
+                    Verdict::Same => joined = true,
+                    Verdict::Declassified => continue,
+                    Verdict::Leak => return Ok(Run::Leak(*r, i)),
+                }
+                break;
+            }
+            if !joined {
+                classes.push((i, probe, gas));
             }
         }
-        Ok(None)
+        Ok(Run::Clean(classes.len()))
     }
 }
 
-/// Validates `--secret-arg` and `--arg NAME=VALUE` against the entry's parameters.
-fn public_args(parsed: &Parsed, args: &[ArgSpec], symbol: &str) -> Vec<(String, Value)> {
+/// The `declassify`d branch conditions of `program`, as [`Checker::declassified`] keeps them.
+fn declassified_branches(program: &Program) -> Vec<(Span, Span)> {
+    fn walk(stmts: &[Stmt], out: &mut Vec<(Span, Span)>) {
+        for stmt in stmts {
+            let cond = match stmt {
+                Stmt::If {
+                    cond, then, els, ..
+                } => {
+                    walk(&then.stmts, out);
+                    walk(els.as_deref().map(std::slice::from_ref).unwrap_or(&[]), out);
+                    cond
+                }
+                Stmt::Assert { cond, .. } => cond,
+                Stmt::For { body, .. } => {
+                    walk(&body.stmts, out);
+                    continue;
+                }
+                Stmt::Block(block) => {
+                    walk(&block.stmts, out);
+                    continue;
+                }
+                _ => continue,
+            };
+            let inner = match cond {
+                Expr::Unary {
+                    op: UnOp::Not,
+                    operand,
+                    ..
+                } => operand,
+                other => other,
+            };
+            if let Expr::Declassify { span, .. } = inner {
+                out.push((stmt.span(), *span));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for func in &program.funcs {
+        walk(&func.body.stmts, &mut out);
+    }
+    out
+}
+
+/// The secret parameters of `entry`: the `--secret-arg` names, else its `secret` qualifiers.
+fn secret_params(parsed: &Parsed, program: &Program, entry: &str) -> Vec<String> {
+    if !parsed.secret_args.is_empty() {
+        return parsed.secret_args.clone();
+    }
+    let func = program.function(entry).expect("lowered entry exists");
+    let secret: Vec<String> = (func.params.iter().zip(&func.labels.params))
+        .filter(|(_, label)| **label == Some(Label::Secret))
+        .map(|((name, _), _)| name.clone())
+        .collect();
+    if secret.is_empty() {
+        fail_usage(&format!(
+            "`{entry}` has no `secret` parameter; annotate one or pass --secret-arg NAME"
+        ));
+    }
+    secret
+}
+
+/// Validates the secret names and `--arg NAME=VALUE` against the entry's parameters.
+fn public_args(
+    parsed: &Parsed,
+    secret: &[String],
+    args: &[ArgSpec],
+    symbol: &str,
+) -> Vec<(String, Value)> {
     let param = |name: &str, flag: &str| {
         let spec = args.iter().find(|a| a.name == name);
         spec.unwrap_or_else(|| {
             fail_usage(&format!("`{flag} {name}` is not a parameter of `{symbol}`"))
         })
     };
-    for name in &parsed.secret_args {
+    for name in secret {
         param(name, "--secret-arg");
     }
     (parsed.values.iter())
@@ -341,7 +518,7 @@ fn public_args(parsed: &Parsed, args: &[ArgSpec], symbol: &str) -> Vec<(String, 
             let (name, value) = (raw.split_once('=')).unwrap_or_else(|| {
                 fail_usage("`lower ct` takes public arguments as `--arg NAME=VALUE`")
             });
-            if parsed.secret_args.iter().any(|s| s == name) {
+            if secret.iter().any(|s| s == name) {
                 fail_usage(&format!("`{name}` is both secret and public"));
             }
             let value = parse_arg(param(name, "--arg"), value).unwrap_or_else(|e| fail_usage(&e));
@@ -350,10 +527,18 @@ fn public_args(parsed: &Parsed, args: &[ArgSpec], symbol: &str) -> Vec<(String, 
         .collect()
 }
 
-pub(crate) fn lower_ct(parsed: &Parsed, sources: &SourceMap, lowered: &Lowered, profile: &Profile) {
+pub(crate) fn lower_ct(
+    parsed: &Parsed,
+    program: &Program,
+    sources: &SourceMap,
+    lowered: &Lowered,
+    profile: &Profile,
+) {
     let manifest = &lowered.manifest;
-    let public = public_args(parsed, &manifest.args, &manifest.symbol);
-    let secret = |spec: &ArgSpec| parsed.secret_args.contains(&spec.name);
+    let entry = parsed.entry.as_deref().expect("validated entry");
+    let secret_names = secret_params(parsed, program, entry);
+    let public = public_args(parsed, &secret_names, &manifest.args, &manifest.symbol);
+    let secret = |spec: &ArgSpec| secret_names.contains(&spec.name);
     let samples = parsed.samples.unwrap_or(DEFAULT_SAMPLES).max(2);
     let seed = parsed.seed.unwrap_or(0);
 
@@ -389,29 +574,41 @@ pub(crate) fn lower_ct(parsed: &Parsed, sources: &SourceMap, lowered: &Lowered, 
 
     println!("profile: {}", profile.record());
     println!(
-        "entry: {}; secret: {}; samples: {samples}; seed: {seed:#x}",
+        "entry: {}; secret: {}{}; samples: {samples}; seed: {seed:#x}",
         manifest.symbol,
-        parsed.secret_args.join(", ")
+        secret_names.join(", "),
+        if parsed.secret_args.is_empty() {
+            " (qualifiers)"
+        } else {
+            ""
+        }
     );
     let named = |i: usize| manifest.args.iter().zip(&inputs[i]);
     for (spec, value) in named(0).filter(|(spec, _)| !secret(spec)) {
         println!("public {} = {}", spec.name, show(value));
     }
-    match (Checker {
+    let checker = Checker {
         lowered,
         sources,
         profile,
-    })
-    .run(&words)
-    {
-        Ok(None) => println!(
-            "NO LEAK OBSERVED over {samples} samples (control flow, memory addresses and gas agree; not a proof)"
-        ),
-        Ok(Some(i)) => {
-            for ((spec, a), (_, b)) in named(0).zip(named(i)).filter(|((spec, _), _)| secret(spec))
+        declassified: declassified_branches(program),
+    };
+    match checker.run(&words) {
+        Ok(Run::Clean(classes)) => {
+            if classes > 1 {
+                println!(
+                    "declassified branches split the samples into {classes} classes; each sample was compared within its class"
+                );
+            }
+            println!(
+                "NO LEAK OBSERVED over {samples} samples (control flow, memory addresses and gas agree; not a proof)"
+            );
+        }
+        Ok(Run::Leak(r, i)) => {
+            for ((spec, a), (_, b)) in named(r).zip(named(i)).filter(|((spec, _), _)| secret(spec))
             {
                 println!(
-                    "  secret {} = {} (sample 0) vs {} (sample {i})",
+                    "  secret {} = {} (sample {r}) vs {} (sample {i})",
                     spec.name,
                     show(a),
                     show(b)

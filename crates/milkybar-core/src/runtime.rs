@@ -265,12 +265,9 @@ impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
             .get_mut(label)
             .and_then(VecDeque::pop_front);
         Some(match value {
-            Some(v) if v.type_name() == kind => Ok(v),
+            Some(v) if v.ty() == kind => Ok(v),
             Some(v) => fatal(
-                format!(
-                    "recorded draw for `{label}` is {}, not {kind}",
-                    v.type_name()
-                ),
+                format!("recorded draw for `{label}` is {}, not {kind}", v.ty()),
                 span,
             ),
             None => fatal(format!("no recorded draw for `{label}`"), span),
@@ -347,14 +344,14 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
         };
         let v = self.eval(Some(role), &b.value)?;
         if let Some(ty) = &b.ty
-            && ty.name != v.type_name()
+            && ty.name != v.ty()
         {
             return fatal(
                 format!(
                     "`{}` declared {} but evaluated to {}",
                     b.name.name,
                     ty.name,
-                    v.type_name()
+                    v.ty()
                 ),
                 b.span,
             );
@@ -397,6 +394,17 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             ExprKind::Int(n) => Ok(Value::Scalar(Fq::from_u64(self.profile.group, *n))),
             ExprKind::String(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
+            ExprKind::Bytes(b) => Ok(Value::Bytes(b.clone())),
+            ExprKind::Slice { expr, start, end } => match self.eval(role, expr)? {
+                Value::Bytes(b) => match b.get(*start as usize..*end as usize) {
+                    Some(part) if start < end => Ok(Value::Bytes(part.to_vec())),
+                    _ => fatal(
+                        format!("slice [{start}..{end}] of {} bytes", b.len()),
+                        e.span,
+                    ),
+                },
+                v => fatal(format!("cannot slice {}", v.type_name()), e.span),
+            },
             ExprKind::Unary { expr, .. } => match self.eval(role, expr)? {
                 Value::Scalar(s) => Ok(Value::Scalar(-s)),
                 Value::Point(p) => Ok(Value::Point(-p)),
@@ -432,14 +440,14 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 if let Some(draw) = self.forced_draw(t, span) {
                     return draw;
                 }
-                match t.as_str() {
-                    "Scalar" => Ok(Value::Scalar(Fq::random(self.profile.group, self.rng))),
-                    "Bytes" => {
-                        let mut b = vec![0u8; 32];
+                match (t.as_str(), bytes_width(t)) {
+                    ("Scalar", _) => Ok(Value::Scalar(Fq::random(self.profile.group, self.rng))),
+                    (_, Some(n @ 1..=64)) => {
+                        let mut b = vec![0u8; n as usize];
                         self.rng.fill_bytes(&mut b);
                         Ok(Value::Bytes(b))
                     }
-                    _ => fatal("random expects `Scalar` or `Bytes`", span),
+                    _ => fatal("random expects `Scalar` or `Bytes<N>`, N <= 64", span),
                 }
             }
             "inv" => match args {

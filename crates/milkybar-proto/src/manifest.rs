@@ -125,7 +125,7 @@ pub fn to_json(
 ) -> String {
     let line = |span: Span| span.line_col(source).0;
     let group = g.backend.profile;
-    let ty = |t: Ty| J::from(t.name());
+    let ty = |t: Ty| J::from(t.name().as_ref());
     let slot = |s: &crate::Slot| {
         let m = &g.messages[s.message];
         J::Obj(vec![
@@ -248,7 +248,7 @@ pub fn to_json(
             ("to", m.to.as_str().into()),
             ("var", m.var.as_str().into()),
             ("type", ty(m.ty)),
-            ("encoding", g.backend.encoding(m.ty).into()),
+            ("encoding", g.backend.encoding(m.ty).as_ref().into()),
             ("len", g.backend.wire_len(m.ty).into()),
             ("channel", channel.into()),
             ("step", step.into()),

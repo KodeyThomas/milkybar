@@ -10,10 +10,16 @@ fn check_construct(e: &Expr) -> Result<(), String> {
         ExprKind::Qualified { .. } => Err("a qualified reference appears".into()),
         ExprKind::String(_) => Err("a Str value appears".into()),
         ExprKind::Bool(_) => Err("a Bool value appears".into()),
+        ExprKind::Bytes(_) | ExprKind::Slice { .. } => {
+            Err("a byte-string operation appears".into())
+        }
         ExprKind::Unary { expr, .. } => check_construct(expr),
         ExprKind::Binary { op, left, right } => {
             if matches!(op, BinaryOp::Eq | BinaryOp::Neq) {
                 return Err("a comparison (Bool) appears".into());
+            }
+            if *op == BinaryOp::Concat {
+                return Err("a byte-string operation appears".into());
             }
             check_construct(left)?;
             check_construct(right)
@@ -63,7 +69,7 @@ fn expr_degree_raw(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u3
             match op {
                 BinaryOp::Add | BinaryOp::Sub => dl.max(dr),
                 BinaryOp::Mul => dl.saturating_add(dr).min(3),
-                BinaryOp::Eq | BinaryOp::Neq => 3,
+                BinaryOp::Concat | BinaryOp::Eq | BinaryOp::Neq => 3,
             }
         }
         ExprKind::Call { callee, args }
@@ -102,6 +108,9 @@ fn check_expr(
         ExprKind::Qualified { .. } => Err("a qualified reference appears".into()),
         ExprKind::String(_) => Err("a Str value appears".into()),
         ExprKind::Bool(_) => Err("a Bool value appears".into()),
+        ExprKind::Bytes(_) | ExprKind::Slice { .. } => {
+            Err("a byte-string operation appears".into())
+        }
         ExprKind::Unary { expr, .. } => check_expr(expr, gens, degs),
         ExprKind::Binary { op, left, right } => {
             let dl = check_expr(left, gens, degs)?;
@@ -124,6 +133,7 @@ fn check_expr(
                     }
                 }
                 BinaryOp::Eq | BinaryOp::Neq => Err("a comparison (Bool) appears".into()),
+                BinaryOp::Concat => Err("a byte-string operation appears".into()),
             }
         }
         ExprKind::Call { callee, args } => match callee.name.as_str() {

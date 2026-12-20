@@ -10,6 +10,7 @@ mod generate;
 mod labels;
 pub mod manifest;
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use milkybar_core::group::{Domain, Profile};
@@ -22,7 +23,7 @@ pub use labels::{Label, Origin};
 
 /// Bytes of `rand` each `random(...)` takes: a slot of 64, of which `random(Scalar)` reduces the
 /// group's wide length (64 bytes for Ristretto255, the first 48 for secp256k1) and
-/// `random(Bytes)` takes the first 32.
+/// `random(Bytes<n>)` takes the first `n`, at most 64.
 pub const DRAW_LEN: usize = 64;
 
 /// What the generated code needs from a group profile: its `lib/lang` bundle, whose adapter
@@ -120,12 +121,12 @@ impl Backend {
     }
 
     /// The manifest's name for [`Backend::wire_len`]'s encoding.
-    pub fn encoding(&self, ty: Ty) -> &'static str {
+    pub fn encoding(&self, ty: Ty) -> Cow<'static, str> {
         match ty {
-            Ty::Scalar => self.scalar_encoding,
-            Ty::Point => self.point_encoding,
-            Ty::Bytes => "bytes32",
-            Ty::Bool => "bool-u8",
+            Ty::Scalar => self.scalar_encoding.into(),
+            Ty::Point => self.point_encoding.into(),
+            Ty::Bytes(n) => format!("bytes{n}").into(),
+            Ty::Bool => "bool-u8".into(),
         }
     }
 
@@ -134,7 +135,8 @@ impl Backend {
         match ty {
             Ty::Point => self.point_len,
             Ty::Bool => 1,
-            _ => 32,
+            Ty::Bytes(n) => n,
+            Ty::Scalar => 32,
         }
     }
 
@@ -161,12 +163,12 @@ impl Backend {
         }
     }
 
-    fn lang(&self, ty: Ty) -> &'static str {
+    fn lang(&self, ty: Ty) -> Cow<'static, str> {
         match ty {
-            Ty::Scalar => "u256",
-            Ty::Point => self.point,
-            Ty::Bytes => "[u8; 32]",
-            Ty::Bool => "bool",
+            Ty::Scalar => "u256".into(),
+            Ty::Point => self.point.into(),
+            Ty::Bytes(n) => format!("[u8; {n}]").into(),
+            Ty::Bool => "bool".into(),
         }
     }
 }
@@ -176,12 +178,13 @@ pub fn prelude() -> &'static str {
     RISTRETTO255.prelude()
 }
 
-/// A protocol value type and its encodings. Every `Bytes` value is a 32-byte digest or draw.
+/// A protocol value type and its encodings. `Bytes(n)` is `Bytes<n>`, `[u8; n]` in the code and
+/// `n` raw bytes on the wire; `Bytes` is `Bytes(32)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ty {
     Scalar,
     Point,
-    Bytes,
+    Bytes(usize),
     Bool,
 }
 
@@ -192,16 +195,19 @@ impl Ty {
         match self {
             Ty::Scalar => Some("mb_scalar_decode"),
             Ty::Point => Some("mbg_decode"),
-            Ty::Bytes | Ty::Bool => None,
+            Ty::Bytes(_) | Ty::Bool => None,
         }
     }
 
-    pub fn name(self) -> &'static str {
+    /// `Bytes`, a 32-byte digest or draw.
+    pub const BYTES: Ty = Ty::Bytes(32);
+
+    pub fn name(self) -> Cow<'static, str> {
         match self {
-            Ty::Scalar => "Scalar",
-            Ty::Point => "Point",
-            Ty::Bytes => "Bytes",
-            Ty::Bool => "Bool",
+            Ty::Scalar => "Scalar".into(),
+            Ty::Point => "Point".into(),
+            Ty::Bytes(n) => milkybar_core::ast::bytes_type(n as u64).into(),
+            Ty::Bool => "Bool".into(),
         }
     }
 }
@@ -289,7 +295,7 @@ pub struct Draw {
     pub step: Option<String>,
     pub ty: Ty,
     /// Bytes the runtime draws, at the start of the 64-byte slot: the group's wide length for a
-    /// `Scalar` (64 for Ristretto255, 48 for secp256k1), 32 for `Bytes`.
+    /// `Scalar` (64 for Ristretto255, 48 for secp256k1), `n` for `Bytes<n>`.
     pub len: usize,
 }
 
