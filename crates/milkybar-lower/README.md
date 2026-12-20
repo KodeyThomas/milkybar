@@ -361,10 +361,8 @@ sites is future work.
 
 ## Target ISA
 
-The profile picks the ISA: gas schedule 1 lowers for `vm-isa-1`, schedule 2
-for `vm-isa-2` (the only pairs the verifier accepts). The CLI's `--isa 1|2`
-(default 2; `--isa 1` for `vm-isa-1`) sets it in `milkybar lower` and
-`milkybar compile`; the protocol
+Lowering targets `vm-isa-2` on gas schedule 2, the only pair the verifier
+accepts (`vm-isa-1` was removed in the vm-isa-2 rework, M6); the protocol
 manifest records `isa` and `gas_schedule`. Three things depend on it:
 
 - The built-in `target_isa()` lowers to the constant 1 or 2.
@@ -374,7 +372,7 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   side, under `!`) is resolved: the taken branch replaces the `if`, and when
   it always returns, the statements after it go too. The other branch's
   calls never reach the artifact, so the `vm-isa-2` guards in `ed25519.mb`
-  and `secp256k1.mb` leave their `--isa 1` bytecode exactly as it was.
+  and `secp256k1.mb` cost nothing on the branch not taken.
 - On `vm-isa-2` a call to one of the `PRIMS` (`lib/lang/prims.mb`: the
   field ops `prim_fadd` to `prim_fsqrt` and the curve ops `prim_sw_*` and
   `prim_te_*`) copies each operand to its own slots in source order (a
@@ -388,9 +386,8 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   `sha512.mb`, `prim_keccak_f1600` in `keccak.mb`) take the state and the
   block as `[u32; N]` (SHA-256) or `[u64; N]` arrays, one word per slot; the
   call copies them likewise, runs `XOP` with no status, and its result is the
-  state's copy, which the op overwrote. The body is not emitted. On
-  `vm-isa-1` the call lowers like any other, so `--isa 1` output is the same
-  as before these existed.
+  state's copy, which the op overwrote. The body is not emitted. (Before
+  M6, `vm-isa-1` lowered the call like any other.)
 - Only the `lib/lang` definition is a precompile (WS17 decision 14). The
   program is one source string, so where a function came from is not known;
   `src/contract.rs` checks what it is instead. A `prim_*` lowers to `XOP` only
@@ -403,8 +400,8 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   replaces the body it is checked against in `tests/prims.rs`. Every library
   bundle and protocol lowers to the same bytes as before.
 
-`scripts/check-lower-libs.sh --isa 2` runs the library check on `vm-isa-2`,
-in CI too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`,
+`scripts/check-lower-libs.sh` runs the library check on `vm-isa-2`, in CI
+too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`,
 `vm-isa-2`, `precompile::run` or `run_hash`): the field ops on prime, composite and invalid
 moduli, the curve ops on secp256k1, edwards25519 and small curves (singular,
 composite, a square `d`) with points at random projective scales, the
