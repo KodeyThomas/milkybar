@@ -2,6 +2,7 @@
 //! are invalid.
 
 use crate::gas::*;
+use std::sync::LazyLock;
 
 /// Static facts for one opcode. `stack` is `(needs, pushes)`: the minimum
 /// pre-pop height and the height afterwards is `h - needs + pushes`. It is
@@ -211,7 +212,16 @@ impl Isa {
     }
 
     /// [`info`] under this ISA and its schedule; `None` for an unassigned byte.
+    /// A table lookup: the interpreter asks once per step.
     pub fn info(self, op: u8) -> Option<Info> {
+        static V2: LazyLock<[Option<Info>; 256]> =
+            LazyLock::new(|| std::array::from_fn(|op| Isa::V2.compute_info(op as u8)));
+        match self {
+            Isa::V2 => V2[op as usize],
+        }
+    }
+
+    fn compute_info(self, op: u8) -> Option<Info> {
         match (self, op) {
             // Gas and stack effect depend on `(op, mode)`: `precompile::info`.
             (Isa::V2, XOP) => Some(Info {

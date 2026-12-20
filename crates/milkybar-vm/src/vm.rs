@@ -118,6 +118,9 @@ struct Machine<'a, O: Observer> {
     isa: Isa,
     profile: &'a Profile,
     frames: Vec<Frame>,
+    /// `frame_total` of every frame below the top one, kept at `CALL` and
+    /// `RET`: only the top frame changes in between.
+    below: u64,
     remaining: u64,
     obs: O,
 }
@@ -130,7 +133,9 @@ macro_rules! trap_at {
 
 impl<O: Observer> Machine<'_, O> {
     fn live_mem(&self) -> u64 {
-        self.frames.iter().map(frame_total).sum()
+        let live = self.below + frame_total(&self.frames[self.top()]);
+        debug_assert_eq!(live, self.frames.iter().map(frame_total).sum::<u64>());
+        live
     }
 
     fn gas_used(&self) -> u64 {
@@ -475,6 +480,7 @@ impl<O: Observer> Machine<'_, O> {
                 args.truncate(callee.nargs as usize);
                 self.frames[fi].returndata.clear();
                 self.frames[fi].pc = pc + 5;
+                self.below += frame_total(&self.frames[fi]);
                 self.frames
                     .push(Frame::new(index, callee.entry_pc, args, argdata));
                 self.obs.event(Event::Call { target: index });
@@ -519,6 +525,7 @@ impl<O: Observer> Machine<'_, O> {
                     None => Vec::new(),
                 };
                 let mut rets = self.frames.pop().expect("a callee frame").stack;
+                self.below -= frame_total(&self.frames[caller]);
                 rets.truncate(nrets as usize);
                 self.obs.event(Event::Ret);
                 for w in rets {
@@ -1003,6 +1010,7 @@ impl VerifiedArtifact {
             isa: self.isa(),
             profile,
             frames: vec![Frame::new(entry, f.entry_pc, args.to_vec(), Vec::new())],
+            below: 0,
             remaining: profile.gas_limit,
             obs: observer,
         };
@@ -1052,6 +1060,7 @@ mod tests {
             isa: Isa::V2,
             profile,
             frames: vec![Frame::new(0, pc, Vec::new(), Vec::new())],
+            below: 0,
             remaining: profile.gas_limit,
             obs: NoObserver,
         }
