@@ -20,7 +20,7 @@ use crate::cfg::Cfg;
 use crate::group::{Group, Point};
 use crate::pin::{self, Meaning};
 use crate::step::{Frame, Hook};
-use crate::term::{ByteTag, Chain, Codec, Node, NodeId, Tag, Val};
+use crate::term::{ByteTag, Chain, Codec, LitChain, Node, NodeId, Tag, Val};
 use intrinsic::{Call, Rule};
 
 /// The largest `F_POW` exponent lifted as a power.
@@ -145,6 +145,7 @@ pub(crate) struct Lifter<'a> {
     shadow: Vec<Shadow>,
     pub(crate) nodes: Vec<(Node, Val)>,
     chains: Vec<Chain>,
+    lits: Vec<LitChain>,
     mixed: Vec<[ByteTag; 32]>,
     pub(crate) constraints: Vec<(NodeId, bool)>,
     pub(crate) guards: Vec<(NodeId, bool)>,
@@ -176,6 +177,7 @@ impl<'a> Lifter<'a> {
             shadow: vec![Shadow::default()],
             nodes: Vec::new(),
             chains: Vec::new(),
+            lits: Vec::new(),
             mixed: Vec::new(),
             constraints: Vec::new(),
             guards: Vec::new(),
@@ -503,7 +505,10 @@ impl<'a> Lifter<'a> {
     }
 
     fn branch(&mut self, pc: u32, frames: &[Frame]) {
-        let cond = self.pop();
+        let cond = match self.pop() {
+            Tag::LitChain(x) => self.close(x).map_or(Tag::Opaque(pc), Tag::Whole),
+            t => t,
+        };
         let top = frames.last().expect("a live frame");
         let taken = !top.stack.last().is_some_and(U256::is_zero);
         let n = match cond {
@@ -567,6 +572,27 @@ impl<'a> Lifter<'a> {
         }
         let bytes = all[off as usize..(off + len) as usize].to_vec();
         self.node(Node::Slice(n, off, len), Val::Bytes(bytes))
+    }
+
+    /// The equality a constant chain stands for once something other than `AND` reads it:
+    /// the compared bytes of `a`, a contiguous window, against the constant bytes. An `AND` of
+    /// byte equalities is exactly that equality, however many bytes the source compared.
+    fn close(&mut self, x: u32) -> Option<NodeId> {
+        let c = self.lits[x as usize].clone();
+        let (&first, _) = c.bytes.first_key_value()?;
+        let len = c.bytes.len() as u32;
+        // A gap in the compared bytes is no window: left unmodelled.
+        c.bytes
+            .keys()
+            .zip(first..)
+            .all(|(&i, j)| i == j)
+            .then_some(())?;
+        let lit: Vec<u8> = c.bytes.values().copied().collect();
+        let window = self.window(c.a, first, len);
+        let k = self.node(Node::Bytes(lit.clone()), Val::Bytes(lit.clone()));
+        let eq = matches!(self.val(window), Val::Bytes(b) if *b == lit);
+        let (l, r) = if c.left { (k, window) } else { (window, k) };
+        Some(self.node(Node::Eq(l, r), Val::Bool(eq)))
     }
 
     fn alu(&mut self, op: Op, pc: u32, words: &[U256]) {
@@ -647,9 +673,43 @@ impl<'a> Lifter<'a> {
                     Tag::Chain(self.chains.len() as u32 - 1)
                 })
             }
+            // A byte of a bytes node against a constant byte (`x[0..3] == b"ack"`).
+            (Op::Eq, &[Tag::Byte(a, i), Tag::Clear] | &[Tag::Clear, Tag::Byte(a, i)]) => {
+                let left = tags[1] == Tag::Clear;
+                // `args[0]` is the top of the stack, `tags[0]`'s word.
+                let word = args[usize::from(left)];
+                (word < U256::from_u64(256) && i < self.bytes_len(a)).then(|| {
+                    let bytes = [(i, word.0[0] as u8)].into();
+                    self.lits.push(LitChain { a, bytes, left });
+                    Tag::LitChain(self.lits.len() as u32 - 1)
+                })
+            }
+            (Op::And, &[Tag::LitChain(x), Tag::LitChain(y)]) => {
+                let (cx, cy) = (&self.lits[x as usize], &self.lits[y as usize]);
+                if (cx.a, cx.left) != (cy.a, cy.left) {
+                    return Ok(None);
+                }
+                let mut bytes = cx.bytes.clone();
+                for (&i, &b) in &cy.bytes {
+                    if *bytes.entry(i).or_insert(b) != b {
+                        return Ok(None);
+                    }
+                }
+                let (a, left) = (cx.a, cx.left);
+                self.lits.push(LitChain { a, bytes, left });
+                Some(Tag::LitChain(self.lits.len() as u32 - 1))
+            }
+            (Op::IsZero, &[Tag::LitChain(x)]) => {
+                let Some(n) = self.close(x) else {
+                    return Ok(None);
+                };
+                let v = matches!(self.val(n), Val::Bool(false));
+                checked(self, Node::Not(n), Val::Bool(v))
+            }
             (Op::And, &[Tag::Clear, t] | &[t, Tag::Clear]) => {
                 let one = args[usize::from(tags[0] != Tag::Clear)] == U256::ONE;
-                (one && (bool_node(self, t) || matches!(t, Tag::Chain(_)))).then_some(t)
+                let chain = matches!(t, Tag::Chain(_) | Tag::LitChain(_));
+                (one && (bool_node(self, t) || chain)).then_some(t)
             }
             (Op::And, &[Tag::Chain(x), Tag::Chain(y)]) => {
                 let (cx, cy) = (&self.chains[x as usize], &self.chains[y as usize]);
@@ -929,18 +989,30 @@ impl<'a> Lifter<'a> {
         }
     }
 
+    /// A constant point as an `Msm` of declared generators with small coefficients.
+    fn combination(&mut self, p: Point) -> Option<NodeId> {
+        let terms: Vec<(NodeId, NodeId)> = (self.group.combination(p)?.into_iter())
+            .map(|(i, c)| {
+                let g = self.group.generators()[i as usize];
+                let k = self.node(Node::Const(c), Val::Scalar(c));
+                (k, self.node(Node::Generator(i), Val::Point(g)))
+            })
+            .collect();
+        Some(self.node(Node::Msm(terms), Val::Point(p)))
+    }
+
     /// A point operand: every slot a coordinate of one point node, or all `Clear` and a
-    /// declared generator or the identity.
+    /// declared generator, the identity or a small combination of the generators.
     fn point(&mut self, tags: &[Tag], words: &[U256]) -> Result<NodeId, Reason> {
         if tags.iter().all(|&t| t == Tag::Clear) {
             let p = self.group.point(words).ok_or(Reason::ConstantPoint)?;
             if p == self.group.identity() {
                 return Ok(self.node(Node::Identity, Val::Point(p)));
             }
-            let i = (self.group.generators().iter())
-                .position(|&g| g == p)
-                .ok_or(Reason::ConstantPoint)?;
-            return Ok(self.node(Node::Generator(i as u32), Val::Point(p)));
+            if let Some(i) = (self.group.generators().iter()).position(|&g| g == p) {
+                return Ok(self.node(Node::Generator(i as u32), Val::Point(p)));
+            }
+            return self.combination(p).ok_or(Reason::ConstantPoint);
         }
         match tags[0] {
             Tag::Coord(n, 0)
@@ -1081,7 +1153,8 @@ impl Hook for Lifter<'_> {
             Op::Return => {
                 let out = self.out(pc, words).unwrap_or_default();
                 // A partial chain has no node to name the byte by.
-                if (out.iter()).any(|b| matches!(b.word, Tag::Opaque(_) | Tag::Chain(_))) {
+                let partial = |t| matches!(t, Tag::Opaque(_) | Tag::Chain(_) | Tag::LitChain(_));
+                if (out.iter()).any(|b| partial(b.word)) {
                     self.fail(pc, Reason::OpaqueOutput);
                 }
                 self.output = out;

@@ -72,7 +72,10 @@ pub(super) fn reachable(e: &Entry, n: NodeId, out: &mut BTreeSet<NodeId>) {
         | Node::Generator(_)
         | Node::Identity
         | Node::Const(_)
+        | Node::Lit(_)
         | Node::True => {}
+        Node::Slice(a, ..) => go(a),
+        Node::Cat(xs) => xs.iter().for_each(go),
         Node::Add(a, b)
         | Node::Sub(a, b)
         | Node::Mul(a, b)

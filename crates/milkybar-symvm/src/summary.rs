@@ -44,13 +44,6 @@ fn summarize_entries(
     profile: &Profile,
     checks: usize,
 ) -> Result<Summary, String> {
-    // A `Bytes<N>` other than 32 bytes has slot widths the summary does not model.
-    let mut tys = (g.roles.iter().flat_map(|r| &r.state).map(|v| v.ty))
-        .chain(g.messages.iter().map(|m| m.ty))
-        .chain(g.draws.iter().map(|d| d.ty));
-    if let Some(ty) = tys.find(|t| matches!(t, Ty::Bytes(n) if *n != 32)) {
-        return Err(format!("a `{}` value", ty.name()));
-    }
     let c = &g.curve;
     let generators: Vec<[U256; 2]> = (c.generators.iter())
         .map(|g| g.affine.map(|x| U256(x.limbs)))
@@ -98,7 +91,7 @@ fn summarize_entries(
                     ));
                 }
             }
-            entries.push(Resolve::new(g, role, e, &honest).entry()?);
+            entries.push(Resolve::new(g, &group, role, e, &honest).entry()?);
         }
     }
     let messages = (g.messages.iter())
@@ -236,6 +229,7 @@ enum Arg {
 /// One entry's lift resolved against the manifest.
 struct Resolve<'a> {
     g: &'a Generated,
+    group: &'a Group,
     role: &'a Role,
     entry: &'a milkybar_proto::Entry,
     lift: &'a Lift,
@@ -248,6 +242,7 @@ struct Resolve<'a> {
 impl<'a> Resolve<'a> {
     fn new(
         g: &'a Generated,
+        group: &'a Group,
         role: &'a Role,
         entry: &'a milkybar_proto::Entry,
         lift: &'a Lift,
@@ -259,6 +254,7 @@ impl<'a> Resolve<'a> {
         ];
         Resolve {
             g,
+            group,
             role,
             entry,
             lift,
@@ -408,6 +404,103 @@ impl<'a> Resolve<'a> {
         &self.lift.nodes[n as usize].0
     }
 
+    /// Where `tags` start in the entry's output.
+    fn at(&self, tags: &[crate::ByteTag]) -> usize {
+        let at = tags.as_ptr() as usize - self.lift.output.as_ptr() as usize;
+        at / std::mem::size_of::<crate::ByteTag>()
+    }
+
+    /// A byte string from its tags, as runs joined by `++`: bytes of one node (an input, sliced
+    /// where it is part of one, or a node the summary evaluates) and constant runs as literals.
+    fn bytes_parts(&mut self, tags: &[crate::ByteTag]) -> Result<TermId, String> {
+        let (start, mut parts, mut i) = (self.at(tags), Vec::new(), 0);
+        while i < tags.len() {
+            let run = |f: &dyn Fn(usize, &crate::ByteTag) -> bool| {
+                (i..tags.len()).take_while(|&j| f(j - i, &tags[j])).count()
+            };
+            let (t, k) = match tags[i].word {
+                Tag::Clear => {
+                    let k = run(&|_, t| t.word == Tag::Clear);
+                    let b = self.bytes()[start + i..start + i + k].to_vec();
+                    (self.intern(Term::Lit(b)), k)
+                }
+                Tag::Byte(n, at) if tags[i].byte == 31 => {
+                    let k = run(&|d, t| t.word == Tag::Byte(n, at + d as u32) && t.byte == 31);
+                    (self.bytes_of_node(n, at as usize, k)?, k)
+                }
+                _ => return Err("a bytes field that is no bytes node".into()),
+            };
+            parts.push(t);
+            i += k;
+        }
+        Ok(match parts[..] {
+            [t] => t,
+            _ => self.intern(Term::Cat(parts)),
+        })
+    }
+
+    /// Bytes `at..at + len` of bytes node `n`.
+    fn bytes_of_node(&mut self, n: NodeId, at: usize, len: usize) -> Result<TermId, String> {
+        if let Some((arg, off, _)) = self.bytes_ref(n) {
+            return (self.input_part(arg, off + at, len))
+                .ok_or_else(|| "a bytes field of no input bytes".into());
+        }
+        let t = self.term(n)?;
+        let whole =
+            matches!(&self.lift.nodes[n as usize].1, crate::Val::Bytes(b) if b.len() == len);
+        Ok(match at == 0 && whole {
+            true => t,
+            false => self.intern(Term::Slice(t, at, at + len)),
+        })
+    }
+
+    /// The bytes-typed input (a field, slot or draw) holding input bytes `off..off + len` of
+    /// `arg`, sliced where they are part of it.
+    fn input_part(&mut self, arg: Arg, off: usize, len: usize) -> Option<TermId> {
+        let within = |at: usize, size: usize| at <= off && off + len <= at + size;
+        let (term, at, size) = match arg {
+            Arg::State => {
+                let v = (self.role.state.iter()).find(|v| {
+                    matches!(v.ty, Ty::Bytes(_)) && within(v.offset, self.g.backend.state_len(v.ty))
+                })?;
+                let size = self.g.backend.state_len(v.ty);
+                (Term::Field(v.name.clone()), v.offset, size)
+            }
+            Arg::Inbox => {
+                let s = (self.entry.inbox.iter()).find(|s| {
+                    let ty = self.g.messages[s.message].ty;
+                    matches!(ty, Ty::Bytes(_)) && within(s.offset, self.g.backend.wire_len(ty))
+                })?;
+                let m = &self.g.messages[s.message];
+                (
+                    Term::Inbox(m.var.clone()),
+                    s.offset,
+                    self.g.backend.wire_len(m.ty),
+                )
+            }
+            Arg::Rand => {
+                let d = &self.g.draws[*self.entry.draws.get(off / 64)?];
+                let Ty::Bytes(n) = d.ty else { return None };
+                let at = off - off % 64;
+                within(at, n).then_some(())?;
+                let var = d.var.clone();
+                (
+                    Term::Draw {
+                        var,
+                        bytes: Some(n),
+                    },
+                    at,
+                    n,
+                )
+            }
+        };
+        let t = self.intern(term);
+        Some(match off == at && len == size {
+            true => t,
+            false => self.intern(Term::Slice(t, off - at, off - at + len)),
+        })
+    }
+
     /// The value a state field of type `ty` at `offset` holds after the entry.
     fn stored(&mut self, ty: Ty, offset: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {
         match ty {
@@ -415,16 +508,7 @@ impl<'a> Resolve<'a> {
                 Some(&Node::Encode(Codec::Scalar, n, 0)) => self.term(n),
                 _ => Err("a scalar field that is no scalar encoding".into()),
             },
-            Ty::Bytes(_) => match self.bytes_of(tags) {
-                Some((b, 0)) if self.bytes_ref(b).is_none() => self.term(b),
-                // Bytes of an input, such as the field itself left unchanged.
-                Some((b, at)) => match self.bytes_ref(b) {
-                    Some((arg, off, _)) => self.input_at(arg, off + at as usize, 32, Ty::BYTES, 32),
-                    None => None,
-                }
-                .ok_or_else(|| "a bytes field of no input bytes".into()),
-                None => Err("a bytes field that is no bytes node".into()),
-            },
+            Ty::Bytes(_) => self.bytes_parts(tags),
             Ty::Point if tags.len() == 128 => {
                 let mut coords = Vec::new();
                 for k in 0..4 {
@@ -535,16 +619,42 @@ impl<'a> Resolve<'a> {
                 if bytes == self.default(ty) {
                     Term::Identity
                 } else {
-                    let g = (self.g.curve.generators.iter()).find(|g| {
+                    let found = (self.g.curve.generators.iter()).find(|g| {
                         let [x, y] = g.affine.map(|c| le(c.limbs));
                         word(0) == x && word(1) == y && word(2) == one
-                    })?;
-                    Term::Generator(g.name.clone())
+                    });
+                    match found {
+                        Some(g) => Term::Generator(g.name.clone()),
+                        None => return self.combination(bytes),
+                    }
                 }
             }
+            Ty::Bytes(_) => Term::Lit(bytes.to_vec()),
             _ => return None,
         };
         Some(self.intern(term))
+    }
+
+    /// A constant point field (four little-endian coordinate words) as an `Msm` of declared
+    /// generators with small coefficients, as `G - H` is.
+    fn combination(&mut self, bytes: &[u8]) -> Option<TermId> {
+        let words: Vec<U256> = (bytes.chunks(32))
+            .map(|w| {
+                let mut be: [u8; 32] = w.try_into().expect("32 bytes");
+                be.reverse();
+                U256::from_be_bytes(&be)
+            })
+            .collect();
+        let p = self.group.point(&words)?;
+        let mut terms = Vec::new();
+        for (i, c) in self.group.combination(p)? {
+            let mut le = c.to_be_bytes();
+            le.reverse();
+            let k = self.intern(Term::Const(le));
+            let name = self.g.curve.generators[i as usize].name.clone();
+            terms.push((k, self.intern(Term::Generator(name))));
+        }
+        Some(self.intern(Term::Msm(terms)))
     }
 
     /// Which input, and which bytes of it, a bytes node is.
@@ -603,7 +713,10 @@ impl<'a> Resolve<'a> {
             }
             Arg::Rand => {
                 let d = &self.g.draws[*self.entry.draws.get(off / 64)?];
-                let bytes = ty == Ty::BYTES;
+                let bytes = match ty {
+                    Ty::Bytes(n) => Some(n),
+                    _ => None,
+                };
                 (off.is_multiple_of(64) && len == draw_len && d.ty == ty).then(|| Term::Draw {
                     var: d.var.clone(),
                     bytes,
@@ -621,9 +734,13 @@ impl<'a> Resolve<'a> {
         let node = self.node(n);
         let none = |what: &str| format!("{what} ({node:?})");
         let t = match node {
-            Node::Input(_) | Node::Slice(..) => self
-                .input(n, Ty::BYTES, 32)
-                .ok_or_else(|| none("bytes that are no input value"))?,
+            Node::Input(_) => match self.bytes_ref(n) {
+                Some((arg, off, len)) => self.input_part(arg, off, len),
+                None => None,
+            }
+            .ok_or_else(|| none("bytes that are no input value"))?,
+            &Node::Slice(m, off, len) => self.bytes_of_node(m, off as usize, len as usize)?,
+            Node::Bytes(b) => self.intern(Term::Lit(b.clone())),
             &Node::Decode(Codec::Scalar, b) => self
                 .input(b, Ty::Scalar, 0)
                 .ok_or_else(|| none("a scalar decoded from no input"))?,

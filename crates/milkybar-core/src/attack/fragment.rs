@@ -481,7 +481,7 @@ fn node_construct(node: &Node) -> Result<(), String> {
     match node {
         Node::Field(_)
         | Node::Inbox(_)
-        | Node::Draw { bytes: false, .. }
+        | Node::Draw { bytes: None, .. }
         | Node::Generator(_)
         | Node::Const(_)
         | Node::Add(..)
@@ -492,7 +492,9 @@ fn node_construct(node: &Node) -> Result<(), String> {
         | Node::PointNeg(_)
         | Node::Msm(_)
         | Node::Hash { .. } => Ok(()),
-        Node::Draw { bytes: true, .. } => Err("a Bytes value appears".into()),
+        Node::Draw { bytes: Some(_), .. } | Node::Lit(_) | Node::Slice(..) | Node::Cat(_) => {
+            Err("a Bytes value appears".into())
+        }
         Node::Inv(_) => Err("inv appears in a protocol expression".into()),
         Node::Eq(..) | Node::Not(_) | Node::NonZero(_) | Node::True => {
             Err("a comparison (Bool) appears".into())

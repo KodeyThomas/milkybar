@@ -177,6 +177,36 @@ impl Group {
         self.curve == Curve::Secp256k1
     }
 
+    /// `p` as `Σ cᵢ·Gᵢ` over the declared generators with each `cᵢ` in `-2..=2`, as `G - H`
+    /// is: the nonzero `(i, cᵢ)` of the first combination equal to `p` as a group element.
+    pub(crate) fn combination(&self, p: Point) -> Option<Vec<(u32, U256)>> {
+        let gens = self.generators();
+        // shortcut: up to 4 generators (5^4 combinations); more stay unresolved.
+        if gens.len() > 4 {
+            return None;
+        }
+        let small = |c: i64| match c < 0 {
+            true => self.sub(U256::ZERO, U256::from_u64(c.unsigned_abs())),
+            false => U256::from_u64(c as u64),
+        };
+        // On Ristretto255, representatives of one element encode alike.
+        let same = |q: Point| q == p || self.encode(q).is_some_and(|e| Some(e) == self.encode(p));
+        (0..5u32.pow(gens.len() as u32)).find_map(|k| {
+            let cs: Vec<i64> = (0..gens.len() as u32)
+                .map(|i| (k / 5u32.pow(i) % 5) as i64 - 2)
+                .collect();
+            let sum =
+                (gens.iter().zip(&cs)).fold(self.identity(), |acc, (&g, &c)| acc + g * small(c));
+            (cs.iter().any(|&c| c != 0) && same(sum)).then(|| {
+                (0..)
+                    .zip(cs)
+                    .filter(|c| c.1 != 0)
+                    .map(|(i, c)| (i, small(c)))
+                    .collect()
+            })
+        })
+    }
+
     pub(crate) fn identity(&self) -> Point {
         match self.curve {
             Curve::Edwards25519 => Point::Ed(EdwardsPoint::default()),

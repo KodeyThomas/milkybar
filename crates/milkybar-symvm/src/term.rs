@@ -118,6 +118,8 @@ pub enum Tag {
     Byte(NodeId, u32),
     /// A partial `EQ`/`AND` chain over the byte parts of two bytes nodes.
     Chain(u32),
+    /// A partial `EQ`/`AND` chain of bytes of a bytes node against constant bytes.
+    LitChain(u32),
     /// A word of 32 differently tagged bytes, as memory held them.
     Mixed(u32),
 }
@@ -156,4 +158,13 @@ pub(crate) struct Chain {
     pub(crate) b: NodeId,
     pub(crate) off: u32,
     pub(crate) covered: Vec<bool>,
+}
+
+/// The `EQ`s so far of bytes of `a` with constant bytes: the constant each byte of `a` was
+/// compared with, by position, and whether the constant was the left operand.
+#[derive(Clone, Debug)]
+pub(crate) struct LitChain {
+    pub(crate) a: NodeId,
+    pub(crate) bytes: std::collections::BTreeMap<u32, u8>,
+    pub(crate) left: bool,
 }

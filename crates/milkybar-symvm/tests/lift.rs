@@ -45,8 +45,12 @@ fn base() -> Vec<U256> {
 
 /// `2B`, from the precompile itself: only an input here.
 fn two_base() -> Vec<U256> {
+    double(base())
+}
+
+fn double(point: Vec<U256>) -> Vec<U256> {
     let p = hex(ED_P);
-    let words: Vec<U256> = base()
+    let words: Vec<U256> = point
         .into_iter()
         .chain([p, p.wrapping_sub(U256::ONE), hex(ED_D)])
         .collect();
@@ -365,7 +369,11 @@ fn every_unknown_rule_has_a_fixture() {
     assert_eq!(reason("out_opaque", &g, &[s(3)]), Reason::OpaqueOutput);
     let split = [s(1), s(2), s(3), s(4)];
     assert_eq!(reason("split", &g, &split), Reason::SplitPoint);
+    // A constant point is a small combination of the generators (`2·G`), or `ConstantPoint`.
     let constant: Vec<Input> = [s(5)].into_iter().chain(clear(&two_base())).collect();
+    assert!(run("smul", &g, &constant).is_ok());
+    let eight = double(double(two_base()));
+    let constant: Vec<Input> = [s(5)].into_iter().chain(clear(&eight)).collect();
     assert_eq!(reason("smul", &g, &constant), Reason::ConstantPoint);
     assert_eq!(
         reason("eq_guard", &g, &[Input::Scalar(hex(ED_L)), s(1)]),

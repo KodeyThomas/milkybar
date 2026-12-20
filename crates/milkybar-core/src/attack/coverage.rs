@@ -470,7 +470,10 @@ fn children(node: &Node) -> Vec<NodeId> {
         | Node::Generator(_)
         | Node::Identity
         | Node::Const(_)
+        | Node::Lit(_)
         | Node::True => Vec::new(),
+        &Node::Slice(a, ..) => vec![a],
+        Node::Cat(xs) => xs.clone(),
         &Node::Add(a, b)
         | &Node::Sub(a, b)
         | &Node::Mul(a, b)
