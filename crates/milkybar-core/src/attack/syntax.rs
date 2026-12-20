@@ -42,6 +42,7 @@ pub(super) fn protocol_literals(proto: &Protocol) -> BTreeSet<u64> {
                         match s {
                             LocalStmt::Binding(b) => collect_literals(&b.value, &mut out),
                             LocalStmt::Assert(a) => collect_literals(&a.expr, &mut out),
+                            LocalStmt::Set(s) => collect_literals(&s.value, &mut out),
                         }
                     }
                 }

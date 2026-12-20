@@ -172,6 +172,7 @@ fn random_inputs(
                 }
                 Ty::Bytes(n) => inbox.extend(rng.bytes(n)),
                 Ty::Bool => inbox.push(rng.bytes(1)[0] & 1),
+                Ty::Counter => inbox.extend(rng.bytes(8)),
             }
         }
         out.push(Input::Bytes(inbox));

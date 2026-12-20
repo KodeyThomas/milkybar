@@ -42,6 +42,7 @@ then lowers every role (see "Artifacts and manifest").
 | `Point` | `EPoint` / `Point` | Ristretto255 encoding / 33-byte `02\|03 \|\| x` | `x, y, z, t`, each 32 bytes LE (128 bytes) / `x, y` 32 bytes BE each, then `inf` as a byte (65 bytes) |
 | `Bytes<N>` (`Bytes` is `Bytes<32>`) | `[u8; N]` | `N` raw bytes | as wire |
 | `Bool` | `bool` | 1 byte, `0` or `1` | as wire |
+| `Counter` | `u64` | 8 bytes, big-endian | as wire |
 
 Arithmetic is `addmod`/`submod` mod `MBG_Q` and `smul(..).v`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
 equality `mbg_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
@@ -51,6 +52,12 @@ generator computes once with the reference interpreter from `mbg_generator`, the
 construction. Points stay in coordinates in state so loading a state
 never re-decodes; `mbp_point_wire` turns a state point into its wire
 encoding (all zero for the secp256k1 identity, which has none).
+
+A `Counter` (WS20 part b, M3) goes to and from its 8 big-endian bytes through
+the generated `mbp_be64` and `mbp_from_be64`, and is a hash item as
+`mb_item(6u8, ..)`. `c + 1` is preceded by `assert(c < 2^64 - 1)`, so an
+overflow is the role's `REVERT`, as the runtime aborts the role. The orderings
+are `u64` comparisons. `set x = e;` assigns the field `x`.
 
 Byte strings other than 32 bytes (WS20 part b) go through generated helpers,
 one per shape: `mbp_cat_A_B` for `++`, `mbp_slice_N_I_J` for a constant
@@ -275,7 +282,9 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   (the first 48 bytes big-endian mod n), and `Bytes` `first-32` (a draw of type `Bytes<N>` is its first `N` bytes); an entry's `rand` is its `draws` slots in order (see
   Randomness);
 - `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`,
-  `label` and `secret`; see Labels),
+  `label` and `secret`; see Labels; and `"persistent": true` on the field of
+  a `state` binding, which the host keeps across sessions: present only
+  there, so a manifest without state is unchanged),
   `artifact`, `artifact_sha256` and `functions`, each VM function's `name`,
   `index` and `body_sha256`, its `vm-isa-2` function hash (`null` at
   `vm-isa-1`) (all three absent for a role without entries), and

@@ -133,6 +133,7 @@ impl Out {
             Ty::Point => self.put(arr, off, format!("mbg_encode({value})"), b.point_len),
             Ty::Bytes(n) => self.put(arr, off, value.to_string(), n),
             Ty::Bool => self.line(format!("    {arr}[{off}u64] = {value} as u8;")),
+            Ty::Counter => self.put(arr, off, format!("{}({value})", Helper::Be64.name()), 8),
         }
     }
 
@@ -153,6 +154,7 @@ impl Out {
             Ty::Point => b.identity.to_string(),
             Ty::Bytes(n) => format!("[0u8; {n}]"),
             Ty::Bool => "false".to_string(),
+            Ty::Counter => "0u64".to_string(),
         };
         let fields: Vec<String> = state
             .iter()
@@ -199,6 +201,11 @@ impl Out {
                     let to = set(f, format!("{arr}[{}u64] == 1u8", v.offset));
                     self.line(format!("    {to};"));
                 }
+                Ty::Counter => {
+                    let r = self.get(arr, v.offset, 8);
+                    let to = set(f, format!("{}({r})", Helper::FromBe64.name()));
+                    self.line(format!("    {to};"));
+                }
             }
         }
     }
@@ -231,6 +238,7 @@ impl Gen<'_> {
                     name: name.clone(),
                     ty: *ty,
                     offset,
+                    persistent: r.persistent.contains(name),
                 });
                 offset += self.backend.state_len(*ty);
             }
@@ -520,6 +528,34 @@ impl Gen<'_> {
                     }
                     out.spanned(*span, |out| out.line(format!("    {code}")));
                 }
+                // The checker has made a `state public` value public; it is declassified only
+                // where the secrecy checker would see a secret in it.
+                Op::Set {
+                    var,
+                    value,
+                    span,
+                    kind,
+                    reads,
+                } => {
+                    let read = reads_live(&live, reads);
+                    let value = match kind {
+                        BindingKind::Public if read => {
+                            format!("declassify({value}, \"public binding\")")
+                        }
+                        _ => value.clone(),
+                    };
+                    let labelled = fields
+                        .iter()
+                        .zip(labels)
+                        .any(|((n, _), l)| n == var && l.secret);
+                    if labelled || *kind == BindingKind::Secret {
+                        live.insert(var);
+                    } else {
+                        live.remove(var.as_str());
+                    }
+                    let line = format!("    st.{} = {value};", field(var));
+                    out.spanned(*span, |out| out.line(line));
+                }
                 Op::Assert {
                     code,
                     span,
@@ -601,6 +637,7 @@ impl Gen<'_> {
                 out.assert(&format!("msgs[{off}u64] <= 1u8"), span, kind, false);
                 out.line(format!("    {dst} = msgs[{off}u64] == 1u8;"));
             }
+            Ty::Counter => out.line(format!("    {dst} = {}({raw});", Helper::FromBe64.name())),
         }
     }
 }
@@ -719,6 +756,19 @@ fn emit_byte_helpers(out: &mut Out, helpers: &BTreeSet<Helper>) {
                 format!("    let mut w = z[0u64..{}u64];", n % 32),
                 format!("    for i in 0..{}u64 {{ w = w + z; }}", n / 32),
                 format!("    for i in 0..{n}u64 {{ w[i] = a[i]; }}"),
+            ],
+            Helper::Be64 => vec![
+                "// A `Counter`'s 8 bytes, big-endian.".into(),
+                format!("fn {name}(c: u64) -> [u8; 8] {{"),
+                "    let mut w: [u8; 8] = [0u8; 8];".into(),
+                "    for i in 0..8u64 { w[i] = ((c >> (8u64 * (7u64 - i))) & 0xFFu64) as u8; }"
+                    .into(),
+            ],
+            Helper::FromBe64 => vec![
+                "// The `Counter` of 8 big-endian bytes.".into(),
+                format!("fn {name}(a: [u8; 8]) -> u64 {{"),
+                "    let mut w = 0u64;".into(),
+                "    for i in 0..8u64 { w = (w << 8u64) | (a[i] as u64); }".into(),
             ],
         };
         for l in lines {

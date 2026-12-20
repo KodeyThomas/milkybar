@@ -80,6 +80,7 @@ fn corrupt(group: GroupId, ty: Ty, b: &[u8]) -> Option<Vec<u8>> {
         }
         Ty::Bytes(_) => out[0] ^= 1,
         Ty::Bool => out[0] = (b[0] == 0) as u8,
+        Ty::Counter => out[7] ^= 1,
     }
     Some(out)
 }
@@ -92,6 +93,7 @@ pub fn wire_bytes(v: &Value) -> Option<Vec<u8>> {
         Value::Point(p) => p.encode()?,
         Value::Bytes(b) => b.clone(),
         Value::Bool(b) => vec![*b as u8],
+        Value::Counter(c) => c.to_be_bytes().to_vec(),
         Value::Str(_) => return None,
     })
 }

@@ -202,13 +202,7 @@ pub(super) fn seal(
     m: &Value,
 ) -> Option<Value> {
     let mut body = vec![sort_of(m)];
-    body.extend(match m {
-        Value::Scalar(s) => s.to_bytes().to_vec(),
-        Value::Point(p) => p.encode()?,
-        Value::Bytes(b) => b.clone(),
-        Value::Bool(b) => vec![*b as u8],
-        Value::Str(s) => s.as_bytes().to_vec(),
-    });
+    body.extend(m.encode()?);
     xor_stream(profile, decl, k, n, &mut body)?;
     let tag = prf(
         profile,
@@ -537,6 +531,7 @@ pub(super) fn static_gap(proto: &Protocol) -> Option<String> {
                         .iter()
                         .map(|s| match s {
                             LocalStmt::Binding(b) => (b.name.name.as_str(), &b.value),
+                            LocalStmt::Set(s) => (s.name.name.as_str(), &s.value),
                             LocalStmt::Assert(a) => ("", &a.expr),
                         })
                         .collect(),

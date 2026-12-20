@@ -1,0 +1,241 @@
+//! Persistent state (WS20 part b, M3): a `state` binding outlives its session in the runtime and
+//! on the VM alike. Replaying session 0's signed counter to the server's session 1 is rejected
+//! with the check `seq > last` and accepted without it, by both.
+
+use std::collections::BTreeMap;
+
+use milkybar_core::attack::{AttackClaim, AttackTrace};
+use milkybar_core::group::{Fq, GroupId};
+use milkybar_core::runtime::{Replay, ReplayReport, replay};
+use milkybar_core::term::Value;
+use milkybar_host::{Delivery, Host, Network, Run, SplitMix64, TraceDraws};
+use milkybar_proto::{Generated, artifact};
+use milkybar_vm::Profile;
+use rand_core::RngCore;
+
+fn src(check: &str) -> String {
+    server(&format!("{check} set last = seq;"))
+}
+
+fn server(block: &str) -> String {
+    format!(
+        "protocol Seq {{
+    group G = Ristretto255;
+    role Client {{ secret x = random(Scalar); public X = x * G; state public seq: Counter = 0; }}
+    role Server {{ knows Client.X; state public last: Counter = 0; }}
+    step send {{
+        Client {{
+            set seq = seq + 1;
+            nonce r = random(Scalar);
+            let R = r * G;
+            let s = r + hash_scalar(\"seq\", X, R, seq) * x;
+        }}
+        Client -> Server: seq, R, s;
+        Server {{ assert s * G == R + hash_scalar(\"seq\", X, R, seq) * X; {block} }}
+    }}
+    verify Server {{ assert last == seq; }}
+}}"
+    )
+}
+
+/// Delivers in session 1 what session 0 sent, when `replaying`.
+struct Replayer<'a> {
+    g: &'a Generated,
+    replaying: bool,
+    first: BTreeMap<usize, Vec<u8>>,
+}
+
+impl Network for Replayer<'_> {
+    fn deliver(&mut self, session: usize, message: usize, sent: &[u8]) -> Delivery {
+        assert!(self.g.messages[message].from == "Client");
+        if session == 0 {
+            self.first.insert(message, sent.to_vec());
+        }
+        match (self.replaying && session == 1, self.first.get(&message)) {
+            (true, Some(old)) => Delivery::Deliver(old.clone()),
+            _ => Delivery::Deliver(sent.to_vec()),
+        }
+    }
+}
+
+/// The runtime's replay and the VM's run of `n` sessions of `src`, session 1 replayed or not.
+fn both(src: &str, n: usize, replaying: bool) -> (ReplayReport, Run, Generated) {
+    let proto = milkybar_core::parser::parse_str(src).unwrap();
+    let mut rng = SplitMix64(7);
+    let mut scalar = || {
+        let mut wide = [0u8; 64];
+        rng.fill_bytes(&mut wide);
+        Value::Scalar(Fq::from_wide(GroupId::Ristretto255, &wide))
+    };
+    let labels = ["Client.x".to_string()]
+        .into_iter()
+        .chain((0..n).map(|s| format!("Client.r#{s}")));
+    let draws: Vec<(String, Value)> = labels.map(|l| (l, scalar())).collect();
+    let plan = |deliveries| Replay {
+        sessions: n,
+        draws: draws.clone(),
+        deliveries,
+    };
+    let honest = replay(&proto, &plan(BTreeMap::new())).unwrap();
+    let report = match replaying {
+        true => {
+            let first = honest.wire[..3].iter().enumerate();
+            let forced = first.map(|(k, w)| (3 + k, Some(w.sent.clone()))).collect();
+            replay(&proto, &plan(forced)).unwrap()
+        }
+        false => honest,
+    };
+
+    let g = milkybar_proto::generate(&proto).unwrap();
+    let profile = Profile::default_profile();
+    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let mut host = Host::new(&g, &artifacts, profile);
+    host.sessions = n;
+    let trace = AttackTrace {
+        sessions: n,
+        draws,
+        wires: Vec::new(),
+        claim: AttackClaim::SoundnessForged {
+            verifier: "Server".into(),
+            session: 1,
+        },
+    };
+    let mut net = Replayer {
+        g: &g,
+        replaying,
+        first: BTreeMap::new(),
+    };
+    let run = host
+        .run(&mut TraceDraws::new(&trace), &mut net)
+        .unwrap_or_else(|u| panic!("{u}"));
+    (report, run, g)
+}
+
+/// Whether the server accepts in each session, by the runtime and by the VM, which agree.
+fn accepts(src: &str, replaying: bool) -> [bool; 2] {
+    let (report, run, g) = both(src, 2, replaying);
+    let server = g.roles.iter().position(|r| r.name == "Server").unwrap();
+    let ours = [0, 1].map(|s| report.accepted[s].contains("Server"));
+    let vm = [0, 1].map(|s| run.sessions[s].accepted[server]);
+    assert_eq!(ours, vm, "runtime and VM disagree");
+    ours
+}
+
+#[test]
+fn the_counter_persists_across_sessions() {
+    let (report, run, g) = both(&src("assert seq > last;"), 2, false);
+    for s in 0..2 {
+        let seq = Value::Counter(s as u64 + 1);
+        assert_eq!(report.sessions[s]["Client"]["seq"], seq);
+        assert_eq!(report.sessions[s]["Server"]["last"], seq);
+        let m = g.messages.iter().position(|m| m.var == "seq").unwrap();
+        let sent = run.sessions[s].sent[m].as_deref().unwrap();
+        assert_eq!(sent, (s as u64 + 1).to_be_bytes());
+    }
+}
+
+#[test]
+fn a_replayed_counter_is_rejected_with_the_check() {
+    assert_eq!(accepts(&src("assert seq > last;"), false), [true, true]);
+    assert_eq!(accepts(&src("assert seq > last;"), true), [true, false]);
+}
+
+#[test]
+fn a_replayed_counter_is_accepted_without_the_check() {
+    assert_eq!(accepts(&src(""), true), [true, true]);
+}
+
+#[test]
+fn an_aborted_entry_stores_nothing() {
+    // Session 1 sets `last` to 2 and then fails its assert, so session 2 still loads 1.
+    let src = server("let before = last; set last = seq; assert seq != 2;");
+    let (report, run, g) = both(&src, 3, false);
+    let server = g.roles.iter().position(|r| r.name == "Server").unwrap();
+    let field = |s: usize, var: &str| {
+        let v = g.roles[server]
+            .state
+            .iter()
+            .find(|v| v.name == var)
+            .unwrap();
+        let state = run.sessions[s].states[server].as_deref().unwrap();
+        u64::from_be_bytes(state[v.offset..v.offset + 8].try_into().unwrap())
+    };
+    let before: Vec<Value> = (0..3)
+        .map(|s| report.sessions[s]["Server"]["before"].clone())
+        .collect();
+    assert_eq!(before, [0, 1, 1].map(Value::Counter));
+    assert_eq!([0, 2].map(|s| field(s, "before")), [0, 1]);
+    assert_eq!(
+        [0, 2].map(|s| report.accepted[s].contains("Server")),
+        [true, true]
+    );
+    assert!(!report.accepted[1].contains("Server") && !run.sessions[1].accepted[server]);
+}
+
+#[test]
+fn a_counter_overflow_is_a_rejection_on_both() {
+    let src = src("assert seq > last;").replace(
+        "state public seq: Counter = 0;",
+        "state public seq: Counter = 18446744073709551614;",
+    );
+    let (report, run, g) = both(&src, 2, false);
+    let client = g.roles.iter().position(|r| r.name == "Client").unwrap();
+    assert!(report.accepted[0].contains("Server") && run.sessions[0].accepted[1 - client]);
+    assert!(report.accepted[1].is_empty() && !run.sessions[1].accepted[1 - client]);
+    assert!(matches!(
+        run.sessions[1].aborted[client],
+        Some(milkybar_proto::drive::Abort::Rejected(_))
+    ));
+}
+
+#[test]
+fn a_secret_ratchet_moves_on_the_vm_as_in_the_runtime() {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/state/ratchet.mb"
+    );
+    let proto = milkybar_core::parser::parse_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let draws = vec![("Alice.seed".to_string(), Value::Bytes(vec![7; 32]))];
+    let n = 3;
+    let report = replay(
+        &proto,
+        &Replay {
+            sessions: n,
+            draws: draws.clone(),
+            deliveries: BTreeMap::new(),
+        },
+    )
+    .unwrap();
+    let g = milkybar_proto::generate(&proto).unwrap();
+    let profile = Profile::default_profile();
+    let artifacts = artifact::lower(&g, &profile).unwrap();
+    let mut host = Host::new(&g, &artifacts, profile);
+    host.sessions = n;
+    let trace = AttackTrace {
+        sessions: n,
+        draws,
+        wires: Vec::new(),
+        claim: AttackClaim::SoundnessForged {
+            verifier: "Bob".into(),
+            session: 0,
+        },
+    };
+    let run = host
+        .run(
+            &mut TraceDraws::new(&trace),
+            &mut milkybar_host::HonestNetwork,
+        )
+        .unwrap_or_else(|u| panic!("{u}"));
+    let tag = g.messages.iter().position(|m| m.var == "tag").unwrap();
+    let ours: Vec<Value> = (report.wire.iter().filter(|w| w.var == "tag"))
+        .map(|w| w.sent.clone())
+        .collect();
+    let vm: Vec<Value> = (0..n)
+        .map(|s| Value::Bytes(run.sessions[s].sent[tag].clone().unwrap()))
+        .collect();
+    assert_eq!(ours, vm);
+    assert!(
+        ours[0] != ours[1] && ours[1] != ours[2],
+        "each session uses the next key"
+    );
+}

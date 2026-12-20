@@ -127,6 +127,7 @@ impl Backend {
             Ty::Point => self.point_encoding.into(),
             Ty::Bytes(n) => format!("bytes{n}").into(),
             Ty::Bool => "bool-u8".into(),
+            Ty::Counter => "u64-be".into(),
         }
     }
 
@@ -135,6 +136,7 @@ impl Backend {
         match ty {
             Ty::Point => self.point_len,
             Ty::Bool => 1,
+            Ty::Counter => 8,
             Ty::Bytes(n) => n,
             Ty::Scalar => 32,
         }
@@ -169,6 +171,7 @@ impl Backend {
             Ty::Point => self.point.into(),
             Ty::Bytes(n) => format!("[u8; {n}]").into(),
             Ty::Bool => "bool".into(),
+            Ty::Counter => "u64".into(),
         }
     }
 }
@@ -186,6 +189,8 @@ pub enum Ty {
     Point,
     Bytes(usize),
     Bool,
+    /// `Counter`: `u64` in the code, 8 bytes big-endian on the wire and in state.
+    Counter,
 }
 
 impl Ty {
@@ -195,7 +200,7 @@ impl Ty {
         match self {
             Ty::Scalar => Some("mb_scalar_decode"),
             Ty::Point => Some("mbg_decode"),
-            Ty::Bytes(_) | Ty::Bool => None,
+            Ty::Bytes(_) | Ty::Bool | Ty::Counter => None,
         }
     }
 
@@ -208,6 +213,7 @@ impl Ty {
             Ty::Point => "Point".into(),
             Ty::Bytes(n) => milkybar_core::ast::bytes_type(n as u64).into(),
             Ty::Bool => "Bool".into(),
+            Ty::Counter => "Counter".into(),
         }
     }
 }
@@ -218,6 +224,9 @@ pub struct Var {
     pub name: String,
     pub ty: Ty,
     pub offset: usize,
+    /// A `state` binding, kept from session to session (WS20 part b): the host loads it from
+    /// the role's store into each entry's state and stores it from each entry's result.
+    pub persistent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -218,14 +218,19 @@ pub fn to_json(
     };
     let roles = g.roles.iter().zip(&a.roles).map(|(r, set)| {
         let state = r.state.iter().zip(&r.labels).map(|(v, l)| {
-            J::Obj(vec![
+            let mut fields = vec![
                 ("var", v.name.as_str().into()),
                 ("type", ty(v.ty)),
                 ("offset", v.offset.into()),
                 ("len", g.backend.state_len(v.ty).into()),
                 ("label", l.origin.name().into()),
                 ("secret", J::Bool(l.secret)),
-            ])
+            ];
+            // Only a `state` binding carries the flag, so a stateless manifest is unchanged.
+            if v.persistent {
+                fields.push(("persistent", J::Bool(true)));
+            }
+            J::Obj(fields)
         });
         let mut fields = vec![
             ("name", r.name.as_str().into()),

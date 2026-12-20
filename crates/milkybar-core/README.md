@@ -46,8 +46,7 @@ let k = okm[0..32];                 // constant bounds, 0 <= i < j <= N
   overflow), M0223 (slice), M0224 (`random(Bytes<N>)` above 64 bytes: one
   draw slot is 64 bytes).
 - Not yet: byte strings in `fn` bodies (a `fn` takes only `Bytes`),
-  `K.expand` into a width other than 32 (part a), `be_bytes` (with
-  `Counter`, M3).
+  `K.expand` into a width other than 32 (part a).
 - `attack` decides secrecy over the `bytes/1` theory (M2;
   `src/attack/README.md` §2.8): the attacker knows the byte ranges of the
   atoms it observes, and an atom all of whose bytes it holds. It is UNKNOWN
@@ -56,6 +55,44 @@ let k = okm[0..32];                 // constant bounds, 0 <= i < j <= N
   string also builds byte strings, and for agreement and soundness HOLDS where
   byte strings are built. A delivered byte string of another width than its
   slot's aborts the receiver (`Value::transmit`).
+
+## Persistent state: `state`, `set`, `Counter`
+
+A role-level `secret` or `public` binding marked `state` keeps its value from
+one session of its role to the next (WS20 part b, M3; the design is below).
+
+```text
+role Server { state public last: Counter = 0; }
+step send {
+    Client -> Server: seq;
+    Server { assert seq > last; set last = seq; }
+}
+```
+
+- `set NAME = EXPR;` assigns a `state` binding of the block's role, at most
+  once per block. Reads before it see the old value and reads after it the
+  new one. A `state public` binding takes only public values. No role
+  imports a `state` binding with `knows`.
+- `Counter` is an integer below 2^64. It allows only `c + 1`, and `==`,
+  `!=`, `<`, `<=`, `>`, `>=` between `Counter`s. An integer literal is a
+  `Counter` next to one, in a `: Counter` binding and in a `set` of one.
+  Overflow aborts the role. A `Counter` is 8 bytes big-endian on the wire and
+  as a `hash` item (type tag 6); `be_bytes(c)` gives those bytes as a
+  `Bytes<8>`.
+- **Atomic per entry.** `runtime::replay` loads each role's state at the
+  start of a session. It stores the role's state where a generated entry
+  ends: at the end of each step, and before the role receives again. An
+  entry that aborts stores nothing.
+- Codes: M0225 (`state` on anything but a role-level `secret` or `public`
+  binding, or a `knows` import of one), M0226 (`set`), M0227 (`Counter`
+  operations and `be_bytes`).
+- `attack` reports UNKNOWN for every goal of a protocol that uses any of
+  these until the engine models state (M4). `examples/state/` holds a
+  hash ratchet over a `state secret` chain key and a sequence-number
+  protocol with and without the `seq > last` check;
+  `crates/milkybar-host/tests/state.rs` replays session 0's message to the
+  server's session 1, which the runtime and the VM both reject with the check
+  and both accept without it.
 
 ## Primitives (WS20 design, part a)
 
@@ -452,7 +489,7 @@ Each decision has a recommendation.
 
 ## Byte strings and state (WS20 design, part b)
 
-Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. M1 (the `Bytes<N>` surface) and M2 (the `bytes/1` theory) are implemented; see "Byte strings: `Bytes<N>`" above. It covers `Bytes<N>` and
+Status: design signed off by the owner on 2026-12-19, all 10 decisions as recommended. M1 (the `Bytes<N>` surface), M2 (the `bytes/1` theory) and M3 (`state`, `set`, `Counter`, the orderings) are implemented; see "Byte strings: `Bytes<N>`" and "Persistent state" above. It covers `Bytes<N>` and
 WS20 20.f (counters, sequence numbers, timestamps and persistent per-role
 state, with a `state` qualifier). Hash-based signatures (part c) need both.
 It builds on part a's declarations (#212) and on WS15's timed corruption and

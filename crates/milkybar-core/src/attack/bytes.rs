@@ -269,7 +269,7 @@ fn is_op(e: &Expr) -> bool {
 }
 
 /// Whether `f` holds at a node of `e`.
-fn any_node(e: &Expr, f: &mut impl FnMut(&Expr) -> bool) -> bool {
+pub(super) fn any_node(e: &Expr, f: &mut impl FnMut(&Expr) -> bool) -> bool {
     f(e) || match &e.kind {
         ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => any_node(expr, f),
         ExprKind::Binary { left, right, .. } => any_node(left, f) || any_node(right, f),
@@ -280,7 +280,7 @@ fn any_node(e: &Expr, f: &mut impl FnMut(&Expr) -> bool) -> bool {
 
 /// Every expression with the role that evaluates it (`""` for a global
 /// `verify` or a goal).
-fn exprs(proto: &Protocol) -> Vec<(&str, &Expr)> {
+pub(super) fn exprs(proto: &Protocol) -> Vec<(&str, &Expr)> {
     let mut out: Vec<(&str, &Expr)> = Vec::new();
     for r in &proto.roles {
         for i in &r.items {
@@ -297,6 +297,7 @@ fn exprs(proto: &Protocol) -> Vec<(&str, &Expr)> {
                     match st {
                         LocalStmt::Binding(b) => &b.value,
                         LocalStmt::Assert(a) => &a.expr,
+                        LocalStmt::Set(s) => &s.value,
                     },
                 ));
             }

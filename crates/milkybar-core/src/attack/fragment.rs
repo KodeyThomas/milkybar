@@ -68,7 +68,13 @@ fn expr_degree_raw(e: &Expr, gens: &BTreeSet<String>, degs: &BTreeMap<String, u3
             match op {
                 BinaryOp::Add | BinaryOp::Sub => dl.max(dr),
                 BinaryOp::Mul => dl.saturating_add(dr).min(3),
-                BinaryOp::Concat | BinaryOp::Eq | BinaryOp::Neq => 3,
+                BinaryOp::Concat
+                | BinaryOp::Eq
+                | BinaryOp::Neq
+                | BinaryOp::Lt
+                | BinaryOp::Le
+                | BinaryOp::Gt
+                | BinaryOp::Ge => 3,
             }
         }
         ExprKind::Call { callee, args }
@@ -131,7 +137,12 @@ fn check_expr(
                         Ok(d)
                     }
                 }
-                BinaryOp::Eq | BinaryOp::Neq => Err("a comparison (Bool) appears".into()),
+                BinaryOp::Eq
+                | BinaryOp::Neq
+                | BinaryOp::Lt
+                | BinaryOp::Le
+                | BinaryOp::Gt
+                | BinaryOp::Ge => Err("a comparison (Bool) appears".into()),
                 BinaryOp::Concat => Err("a byte-string operation appears".into()),
             }
         }

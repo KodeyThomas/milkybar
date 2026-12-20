@@ -38,7 +38,7 @@ fn checks(proto: &Protocol) -> Vec<Check> {
                         scope: format!("{}::{}", step.name.name, rb.role.name),
                         span: a.span,
                     }),
-                    LocalStmt::Binding(_) => None,
+                    LocalStmt::Binding(_) | LocalStmt::Set(_) => None,
                 })
                 .collect(),
             StepItem::Send(_) => Vec::new(),
@@ -69,6 +69,10 @@ fn display(ty: Ty, b: &[u8]) -> String {
         Ty::Bytes(_) => format!("Bytes({})", hex(b)),
         Ty::Bool if b[0] <= 1 => (b[0] == 1).to_string(),
         Ty::Bool => format!("Bool({})", hex(b)),
+        Ty::Counter => match <[u8; 8]>::try_from(b) {
+            Ok(c) => format!("Counter({})", u64::from_be_bytes(c)),
+            Err(_) => format!("Counter({})", hex(b)),
+        },
     }
 }
 
