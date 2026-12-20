@@ -7,10 +7,10 @@ use std::fs;
 use std::process;
 
 use milkybar_core::ast::Protocol;
+use milkybar_core::drbg::{Sha256CtrDrbg, parse_seed_arg};
 use milkybar_core::runtime::{Fault, OsRng};
 use milkybar_core::span::{Diagnostic, Severity};
 use milkybar_host::{FaultNetwork, Host, RngDraws, Unknown};
-use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
 use milkybar_vm::Profile;
 use rand_core::RngCore;
 

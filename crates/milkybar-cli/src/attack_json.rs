@@ -182,7 +182,7 @@ fn trace(t: &AttackTrace) -> Json {
 #[cfg(test)]
 mod tests {
     use milkybar_core::attack::{AttackOptions, attack};
-    use milkybar_record::Sha256CtrDrbg;
+    use milkybar_core::drbg::Sha256CtrDrbg;
 
     use crate::json::Json;
 

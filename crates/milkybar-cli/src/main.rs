@@ -2,7 +2,7 @@ use std::env;
 use std::fs;
 use std::process;
 
-use milkybar_record::{Sha256CtrDrbg, parse_seed_arg};
+use milkybar_core::drbg::{Sha256CtrDrbg, parse_seed_arg};
 use rand_core::RngCore;
 
 mod attack_header;
