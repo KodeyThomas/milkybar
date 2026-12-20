@@ -1,0 +1,72 @@
+/*
+  Advisory Tamarin model of examples/timed/corrupt_after.mb
+  (Milkybar attack README §5, §7.3; WS15 M15.10).
+
+  Modelling notes:
+    - `threat { network passive; corrupt Bob after step exchange; }`. The
+      exchange travels on the authentic channel facts `ChanAB`/`ChanBA`, with
+      `Out` publishing the same values to a read-only adversary.
+    - The corruption reveals Bob's state as it stands after step `exchange`:
+      the long-term `~sb` and the session value `~y` (X and Y are already
+      public). `~z`, drawn in step `later`, is not in that state and is never
+      revealed — that is the whole point of the timed corruption, and an
+      untimed `corrupt Bob` would instead reveal it.
+    - Alice is never corrupted, so no rule reveals `~sa`.
+    - The `agreement Alice accepts with Bob on {Y}` goal is VACUOUS in Milkybar
+      (Bob is corrupt before any verify block runs) and has no row here; see
+      results-tamarin.md.
+*/
+theory MilkybarCorruptAfter
+begin
+
+builtins: diffie-hellman, hashing
+
+restriction once:
+  "All #i #j. OnlyOnce() @ #i & OnlyOnce() @ #j ==> #i = #j"
+
+rule Setup:
+    [ Fr(~sa), Fr(~sb) ]
+  --[ OnlyOnce() ]->
+    [ !AliceLtk(~sa), !BobLtk(~sb) ]
+
+// step exchange
+rule Alice_exchange:
+    [ Fr(~x) ]
+  --[ AliceExchange() ]->
+    [ AliceWait(~x), ChanAB('g'^~x), Out('g'^~x) ]
+
+rule Bob_exchange:
+    [ Fr(~y), !BobLtk(~sb) ]
+  --[ BobExchange() ]->
+    [ BobWait(~y), !BobExchangeState(~sb, ~y), ChanBA('g'^~y), Out('g'^~y) ]
+
+// corrupt Bob after step exchange
+rule Corrupt_Bob_after_exchange:
+    [ !BobExchangeState(~sb, ~y) ]
+  --[ CorruptBob() ]->
+    [ Out(<~sb, ~y>) ]
+
+// step later
+rule Alice_later:
+    [ AliceWait(~x), ChanBA(Y), !AliceLtk(~sa) ]
+  --[ SecretK(h(<'k', Y^~x>)), SecretSa(~sa) ]->
+    [ ]
+
+rule Bob_later:
+    [ BobWait(~y), Fr(~z) ]
+  --[ SecretZ(~z) ]->
+    [ ]
+
+// goal secrecy Alice.k
+lemma secrecy_k:
+  "All k #i. SecretK(k) @ #i ==> not (Ex #j. K(k) @ #j)"
+
+// goal secrecy Alice.sa
+lemma secrecy_sa:
+  "All s #i. SecretSa(s) @ #i ==> not (Ex #j. K(s) @ #j)"
+
+// goal secrecy Bob.z
+lemma secrecy_z:
+  "All z #i. SecretZ(z) @ #i ==> not (Ex #j. K(z) @ #j)"
+
+end

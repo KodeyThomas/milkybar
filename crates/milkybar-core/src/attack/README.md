@@ -935,6 +935,43 @@ ProVerif-ATTACK contradiction. WS15 extends it rather than adding anything new:
 - **Contradiction policy.** Unchanged: a Milkybar HOLDS against an external
   ATTACK is a P0; the reverse is a gap note.
 
+#### As landed (M15.10): the Tamarin job
+
+`.github/workflows/crosscheck-tamarin.yml` runs `scripts/crosscheck-tamarin.sh`
+nightly and on demand, advisory and non-required, with Tamarin 1.12.0 pinned by
+release URL and sha256 (Maude from the runner's package index). Rows come from
+`examples/crosscheck/manifest-tamarin.tsv`; the record is
+`examples/crosscheck/results-tamarin.md`.
+
+- **Scope**, as decision 8 set it: the timed-corruption examples
+  (`examples/timed/forward_secrecy.mb`, `healing.mb`, `corrupt_after.mb`), the
+  `forward` goal of `examples/corpus/dh_static_key.mb`, and the cross-session
+  splice of `examples/corpus/interleaving_dual_confirmation.mb` — 13 goals over
+  5 models. Everything skipped is listed with its reason in the record, the ROS
+  examples among them (§4.5 is outside Tamarin's model too).
+- **How the threat model is encoded.** Role values are drawn once by a `Setup`
+  rule under a `once` restriction, matching "long-term values drawn once and
+  shared by every session"; `knows` is a persistent fact the adversary cannot
+  replace; `network passive` is an authentic channel fact whose value is also
+  published through `Out`; a timed corruption reveals exactly the state
+  Milkybar reveals at that step, and the `forward` lemmas carry the `#r < #i`
+  ordering rather than assuming the reveal away.
+- **A third model class.** Besides ProVerif's `faithful`/`proxy`/`gap`, a row
+  can be `superset`: Tamarin's adversary is strictly stronger than the declared
+  threat model (unbounded sessions against `sessions Alice = 2`, a compromise
+  available at any point after the step Milkybar fixes). A Milkybar HOLDS
+  against a Tamarin ATTACK is a P0 on a `faithful` row and a printed warning on
+  a `superset` one — the stronger model's trace has to be read first. The
+  false-HOLDS check against ground truth is unconditional.
+- **A model Tamarin cannot analyse fails the job** (exit 2), as does a missing
+  lemma or goal name; a timeout or an incomplete analysis is an UNKNOWN row.
+- **Not done here.** The models have not been run: the environment where
+  M15.10 landed had no Tamarin and no Maude, and installing them was refused by
+  a permission check. Every Tamarin verdict in the record is a hand-derived
+  expectation, the Milkybar column is live, and the drift gate stays off until
+  a real run's table is recorded. The first nightly run is the first evidence
+  and may be red on a model that does not parse.
+
 ---
 
 ## 8. Performance
@@ -1020,7 +1057,7 @@ AST engine and the VM engine stay in step.
 | M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. Landed (§5.4): `examples/timed/` decides forward secrecy both ways (`k_eph` HOLDS, `k_static` ATTACK), healing both ways, and a timed `corrupt`; files without the new syntax report byte-identically. |
 | M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |
 | M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. Landed (§2.7): both KEM families with implicit rejection; `ecdsa_secp256k1` best-effort; ML-KEM decapsulation probabilistic; files without the new declarations report byte-identically. |
-| M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. |
+| M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. Half landed: the Tamarin job is in (§7.3 *As landed*), the XOR theory is **blocked**. WS20 20.b has no design and no owner sign-off — part b (#213) excludes XOR in as many words — so the protocol language has no way to write an XOR, and a theory nothing can reach would be untestable. The GF(2) plumbing stays with it: `Coeff` (M15.1) already admits a GF(2) coefficient, proved by the `F2` of `linalg_tests.rs`, and promoting that type plus the per-`(TheoryId, Sort)` space of §2.4 belongs in the PR that gives XOR a surface. No verdict moves. |
 | M15.11 | **Differential and gate** (§7.2): `scripts/check-engines.sh` rows for theories and schedules; `--time` mode; the gate run. | **M11–M12** | Shares WS18's harness; one gate, not two. |
 | M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. |
 | later | Pairings (20.c), weak secrets (20.d), hash-to-curve (20.e), persistent state (20.f), n-party loops (20.g). | after M12 | Each is its own design; 20.c also waits on W1. |

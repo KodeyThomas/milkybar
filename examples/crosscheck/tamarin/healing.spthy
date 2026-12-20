@@ -1,0 +1,58 @@
+/*
+  Advisory Tamarin model of examples/timed/healing.mb
+  (Milkybar attack README §5, §7.3; WS15 M15.10).
+
+  Modelling notes:
+    - Bob's long-term key is drawn once (`Setup`, restriction `once`); Alice
+      holds no long-term secret, and `knows Bob.SB` is the persistent `!BobPk`
+      fact the adversary cannot replace.
+    - `healing after step old` compromises Alice's state as it stands after
+      step `old`: that state is `~x1` alone. `Compromise_after_old` reveals
+      exactly that, and nothing drawn later. The rule may fire at any time once
+      step `old` has run, which is a superset of Milkybar's single compromise
+      point, so a `verified` answer covers Milkybar's traces too.
+    - Alice sends and Bob never answers, so no honest value is ever read back
+      from the network: the active adversary of the default threat model has
+      nothing to inject here.
+*/
+theory MilkybarHealing
+begin
+
+builtins: diffie-hellman, hashing
+
+restriction once:
+  "All #i #j. OnlyOnce() @ #i & OnlyOnce() @ #j ==> #i = #j"
+
+rule Setup:
+    [ Fr(~sb) ]
+  --[ OnlyOnce() ]->
+    [ !BobLtk(~sb), !BobPk('g'^~sb), Out('g'^~sb) ]
+
+// step old
+rule Alice_old:
+    [ Fr(~x1) ]
+  --[ OldStep() ]->
+    [ AliceOld(~x1), !AliceOldState(~x1), Out('g'^~x1) ]
+
+// The compromise `healing after step old` models.
+rule Compromise_after_old:
+    [ !AliceOldState(~x1) ]
+  --[ Compromise() ]->
+    [ Out(~x1) ]
+
+// step rekey
+rule Alice_rekey:
+    [ AliceOld(~x1), Fr(~x2), !BobPk(pkB) ]
+  --[ SecretNew(h(<'new', pkB^~x2>))
+    , SecretStale(h(<'stale', pkB^~x1>)) ]->
+    [ Out('g'^~x2) ]
+
+// goal secrecy Alice.k_new healing after step old
+lemma pcs_k_new:
+  "All k #i. SecretNew(k) @ #i ==> not (Ex #j. K(k) @ #j)"
+
+// goal secrecy Alice.k_stale healing after step old
+lemma pcs_k_stale:
+  "All k #i. SecretStale(k) @ #i ==> not (Ex #j. K(k) @ #j)"
+
+end
