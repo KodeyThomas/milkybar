@@ -170,7 +170,7 @@ selftest_note() {
 
 # Self-tests use the interpreter's default budget: the libraries must run standalone, a curve
 # library as the last file of the lib/lang/bundles.txt bundle it ends (`--bundle`: after
-# prims.mb, whose field precompiles it calls).
+# prims.mb, whose field precompiles it calls, unless it imports prims.mb itself).
 libs=(keccak secp256k1 ed25519)
 pids=()
 for lib in "${libs[@]}"; do
@@ -395,9 +395,9 @@ secrecy_failed=0
 while read -r name files; do
     name=${name%:}
     read -ra parts <<<"$files"
-    for part in "${parts[@]}"; do cat "lib/lang/$part"; echo; done >"$out/secrecy-$name.mb"
+    # The bundle's last file, its others as modules (`--bundle`, WS17 M5), as check-lower-libs runs it.
     secrecy_bundles=$((secrecy_bundles + 1))
-    if ! "$bin" lang check "$out/secrecy-$name.mb" --secrecy >"$out/secrecy-$name.out" 2>&1; then
+    if ! "$bin" lang check "lib/lang/${parts[${#parts[@]} - 1]}" --bundle "$name" --secrecy >"$out/secrecy-$name.out" 2>&1; then
         secrecy_failed=$((secrecy_failed + 1))
         echo "lang-libs: secrecy $name failed:"
         sed 's/^/    /' "$out/secrecy-$name.out" | head -20

@@ -250,8 +250,7 @@ checked to trap on both executors and to fail the runtime.
 ## Artifacts and manifest
 
 `artifact::lower(&Generated, &Profile)` lowers each role to one verified
-artifact for the profile's ISA (`milkybar compile` defaults to `vm-isa-2`;
-`--isa 1` gives `vm-isa-1`) holding all its entries (setup, step, verify) with
+artifact for `vm-isa-2` holding all its entries (setup, step, verify) with
 `milkybar-lower`'s `lower_entries`, and `verify_global` to its own; the VM
 selects an entry by its wrapper's function index, so there is no dispatcher.
 The `bytes` capacity floor is `Generated::bytes_capacity`, the longest hash

@@ -39,44 +39,44 @@ examples/lang/modmul256_ct.mb: mulmod identity and small cases: 328075
 examples/lang/modmul256_ct.mb: mulmod mixed 128-bit halves: 163634
 examples/lang/modmul256_ct.mb: mulmod of 2^200 squares into the top of the field: 163621
 examples/lang/modmul256_ct.mb: mulmod is not constant: 327214
-bundle Curve25519 (prims.mb ed25519.mb): moduli: P is prime: 63173
-bundle Curve25519 (prims.mb ed25519.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 29315
-bundle Curve25519 (prims.mb ed25519.mb): moduli: L is prime: 63162
-bundle Curve25519 (prims.mb ed25519.mb): moduli: P_Z and L_Z are non-residues; controls fail: 46121
-bundle Curve25519 (prims.mb ed25519.mb): descriptor: ED_DESC is a valid curve through B: 76955
-bundle Curve25519 (prims.mb ed25519.mb): constants: d, 2d, sqrt(-1), base point: 9887
-bundle Curve25519 (prims.mb ed25519.mb): field: small identities and boundaries: 7266
-bundle Curve25519 (prims.mb ed25519.mb): field: square root: 36594
-bundle Curve25519 (prims.mb ed25519.mb): scalar: boundaries: 15101
-bundle Curve25519 (prims.mb ed25519.mb): le32 round trip: 14700
-bundle Curve25519 (prims.mb ed25519.mb): 2B by eadd, edbl and emul: 50927
-bundle Curve25519 (prims.mb ed25519.mb): L*B = identity: 35534
-bundle Curve25519 (prims.mb ed25519.mb): 0*B = identity: 35533
-bundle Curve25519 (prims.mb ed25519.mb): (L-1)*B = -B: 36017
-bundle Curve25519 (prims.mb ed25519.mb): 1*B = B: 35377
-bundle Curve25519 (prims.mb ed25519.mb): 3B agrees with an eadd/edbl chain: 37254
-bundle Curve25519 (prims.mb ed25519.mb): 5B agrees with an eadd/edbl chain: 38027
-bundle Curve25519 (prims.mb ed25519.mb): fixed-base table rows 0..8: 499690
-bundle Curve25519 (prims.mb ed25519.mb): fixed-base table rows 8..16: 526827
-bundle Curve25519 (prims.mb ed25519.mb): fixed-base table rows 16..24: 553963
-bundle Curve25519 (prims.mb ed25519.mb): fixed-base table rows 24..32: 581099
-bundle Curve25519 (prims.mb ed25519.mb): fixed-base table rows 32..40: 608235
-bundle Curve25519 (prims.mb ed25519.mb): fixed-base table rows 40..48: 635371
-bundle Curve25519 (prims.mb ed25519.mb): fixed-base table rows 48..56: 662507
-bundle Curve25519 (prims.mb ed25519.mb): fixed-base table rows 56..64: 689643
-bundle Curve25519 (prims.mb ed25519.mb): emul_base agrees with the generic window on B: 69881
-bundle Curve25519 (prims.mb ed25519.mb): emul_vartime: the wNAF carry past bit 255: 68603
-bundle Curve25519 (prims.mb ed25519.mb): emul_vartime: L * P = identity, (L - 1) * P = -P: 69209
-bundle Curve25519 (prims.mb ed25519.mb): odd-multiples table of B: 199049
-bundle Curve25519 (prims.mb ed25519.mb): emul_double_vartime: a * B + b * P, signs and carries: 73713
-bundle Curve25519 (prims.mb ed25519.mb): emul_vartime agrees with emul: 67781
-bundle Curve25519 (prims.mb ed25519.mb): encode/decode round trip of the base point: 130158
-bundle Curve25519 (prims.mb ed25519.mb): decode rejects non-canonical and malformed input: 181315
-bundle Curve25519 (prims.mb ed25519.mb): decode_strict accepts prime-order points and rejects the identity: 129610
-bundle Curve25519 (prims.mb ed25519.mb): decode_strict rejects an order-2 point: 95039
-bundle Curve25519 (prims.mb ed25519.mb): decode_strict rejects an order-4 point: 95283
-bundle Curve25519 (prims.mb ed25519.mb): fmul_mont agrees with fmul_ref on a spread of operands: 16041765
-bundle Curve25519 (prims.mb ed25519.mb): smul_mont agrees with smul_ref on a spread of operands: 6579540
+bundle Curve25519 (ed25519.mb): moduli: P is prime: 63173
+bundle Curve25519 (ed25519.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 29315
+bundle Curve25519 (ed25519.mb): moduli: L is prime: 63162
+bundle Curve25519 (ed25519.mb): moduli: P_Z and L_Z are non-residues; controls fail: 46121
+bundle Curve25519 (ed25519.mb): descriptor: ED_DESC is a valid curve through B: 76955
+bundle Curve25519 (ed25519.mb): constants: d, 2d, sqrt(-1), base point: 9887
+bundle Curve25519 (ed25519.mb): field: small identities and boundaries: 7266
+bundle Curve25519 (ed25519.mb): field: square root: 36594
+bundle Curve25519 (ed25519.mb): scalar: boundaries: 15101
+bundle Curve25519 (ed25519.mb): le32 round trip: 14700
+bundle Curve25519 (ed25519.mb): 2B by eadd, edbl and emul: 50927
+bundle Curve25519 (ed25519.mb): L*B = identity: 35534
+bundle Curve25519 (ed25519.mb): 0*B = identity: 35533
+bundle Curve25519 (ed25519.mb): (L-1)*B = -B: 36017
+bundle Curve25519 (ed25519.mb): 1*B = B: 35377
+bundle Curve25519 (ed25519.mb): 3B agrees with an eadd/edbl chain: 37254
+bundle Curve25519 (ed25519.mb): 5B agrees with an eadd/edbl chain: 38027
+bundle Curve25519 (ed25519.mb): fixed-base table rows 0..8: 499690
+bundle Curve25519 (ed25519.mb): fixed-base table rows 8..16: 526827
+bundle Curve25519 (ed25519.mb): fixed-base table rows 16..24: 553963
+bundle Curve25519 (ed25519.mb): fixed-base table rows 24..32: 581099
+bundle Curve25519 (ed25519.mb): fixed-base table rows 32..40: 608235
+bundle Curve25519 (ed25519.mb): fixed-base table rows 40..48: 635371
+bundle Curve25519 (ed25519.mb): fixed-base table rows 48..56: 662507
+bundle Curve25519 (ed25519.mb): fixed-base table rows 56..64: 689643
+bundle Curve25519 (ed25519.mb): emul_base agrees with the generic window on B: 69881
+bundle Curve25519 (ed25519.mb): emul_vartime: the wNAF carry past bit 255: 68603
+bundle Curve25519 (ed25519.mb): emul_vartime: L * P = identity, (L - 1) * P = -P: 69209
+bundle Curve25519 (ed25519.mb): odd-multiples table of B: 199049
+bundle Curve25519 (ed25519.mb): emul_double_vartime: a * B + b * P, signs and carries: 73713
+bundle Curve25519 (ed25519.mb): emul_vartime agrees with emul: 67781
+bundle Curve25519 (ed25519.mb): encode/decode round trip of the base point: 130158
+bundle Curve25519 (ed25519.mb): decode rejects non-canonical and malformed input: 181315
+bundle Curve25519 (ed25519.mb): decode_strict accepts prime-order points and rejects the identity: 129610
+bundle Curve25519 (ed25519.mb): decode_strict rejects an order-2 point: 95039
+bundle Curve25519 (ed25519.mb): decode_strict rejects an order-4 point: 95283
+bundle Curve25519 (ed25519.mb): fmul_mont agrees with fmul_ref on a spread of operands: 16041765
+bundle Curve25519 (ed25519.mb): smul_mont agrees with smul_ref on a spread of operands: 6579540
 bundle secp256k1 (prims.mb secp256k1.mb): moduli: P is prime: 60443
 bundle secp256k1 (prims.mb secp256k1.mb): reduction: ct_reduce and fm_in agree with % on unreduced operands: 21813
 bundle secp256k1 (prims.mb secp256k1.mb): moduli: N is prime: 74007
@@ -121,12 +121,12 @@ bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: compressed SPKI sha
 bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: strict SPKI and scalar rejections: 327559
 bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: official vector 0 key, sign and verify: 1318328
 bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: public key for sk=1 and rejects bad inputs: 832047
-bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 1550042
-bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 115796
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): ristretto constants: 1876
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): generator and identity encodings round trip: 128270
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): decode rejects bad lengths: 1755
+bundle Ed25519 (ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 1550042
+bundle Ed25519 (ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 115796
+bundle Ristretto255 (ristretto255.mb): ristretto constants: 1876
+bundle Ristretto255 (ristretto255.mb): generator and identity encodings round trip: 128270
+bundle Ristretto255 (ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
+bundle Ristretto255 (ristretto255.mb): decode rejects bad lengths: 1755
 bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): item layout: 37206
 bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): scalar decode is canonical: 78573
 bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): wide reduction: 2053

@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use crate::ast::{
     BindingKind, BindingStmt, Expr, ExprKind, Ident, LocalStmt, Protocol, RoleItem, StepItem,
 };
+use crate::codes;
 use crate::span::Diagnostic;
 
 fn collect_literals(e: &Expr, out: &mut BTreeSet<u64>) {
@@ -166,6 +167,7 @@ pub(super) fn role_exists(proto: &Protocol, id: &Ident) -> Result<(), Diagnostic
         Ok(())
     } else {
         Err(Diagnostic::error(
+            codes::UNKNOWN_NAME,
             format!("unknown role `{}`", id.name),
             id.span,
         ))

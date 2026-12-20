@@ -207,6 +207,7 @@ pub fn apply_binary(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Valu
             Some(c) => Counter(c),
             None => {
                 return Err(Diagnostic::error(
+                    crate::codes::COUNTER_OP,
                     format!("`Counter` overflow: {a} + {b}"),
                     span,
                 ));
@@ -220,6 +221,7 @@ pub fn apply_binary(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Valu
         (BinaryOp::Neq, a, b) if a.type_name() == b.type_name() => Bool(a != b),
         (op, a, b) => {
             return Err(Diagnostic::error(
+                crate::codes::RUNTIME,
                 format!(
                     "cannot apply {op:?} to {} and {}",
                     a.type_name(),

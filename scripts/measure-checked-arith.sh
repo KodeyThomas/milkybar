@@ -583,7 +583,8 @@ done
 strip_tests() { awk '/^test "/ { skip = 1 } !skip { print } skip && /^}$/ { skip = 0 }' "$1"; }
 {
     strip_tests "$tree/lib/lang/prims.mb"
-    strip_tests "$tree/lib/lang/ed25519.mb"
+    # ed25519.mb imports prims.mb (WS17 M7(b)): pasted after it, without the import or `prims::`.
+    strip_tests "$tree/lib/lang/ed25519.mb" | sed -E -e '/^import /d' -e 's/(^|[^A-Za-z0-9_])prims::/\1/g'
     cat <<'MB'
 fn nop(a: u256, b: u256) -> u256 { return a ^ b; }
 fn fe_add_(a: u256, b: u256) -> u256 { return fe_add(a, b); }

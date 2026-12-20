@@ -229,3 +229,56 @@ fn fiat_shamir_mutants_are_not_holds() {
     );
     assert!(rule(&own).is_some());
 }
+
+/// A response `s = a*k + c*x` with a nonzero literal `a`, checked as
+/// `s*G == a*R + c*X`: two transcripts with the same `R` still subtract to
+/// `(c - c')*X`, so the rule holds; with the literal on both scaled terms, or
+/// on none, the commitment is ambiguous and the rule declines.
+#[test]
+fn a_literal_nonce_coefficient_keeps_special_soundness() {
+    let scaled = mutate(
+        FIAT_SHAMIR,
+        &[
+            ("let s = k + c * x;", "let s = 3 * k + c * x;"),
+            ("s * G == R +", "s * G == R * 3 +"),
+        ],
+    );
+    let why = rule(&scaled).expect("rule");
+    assert!(why.contains("{s*G == 3*R + c*X}"), "{why}");
+    assert!(is_holds(verdict(&run_src(&scaled), "soundness")));
+    assert_not_holds(
+        &scaled,
+        &[
+            // The challenge a literal too: which term is the commitment?
+            &[
+                ("let s = 3 * k + c * x;", "let s = 3 * k + 2 * x;"),
+                ("hash_scalar(\"t\", X, R) * X", "2 * X"),
+            ],
+            // A scale the verifier reads from a variable, not a literal.
+            &[
+                ("let s = 3 * k + c * x;", "let s = k + c * x;"),
+                ("R * 3 +", "R * c +"),
+            ],
+            // A zero scale drops the commitment.
+            &[("R * 3 +", "R * 0 +")],
+        ],
+    );
+}
+
+/// The forger scales by the nonce coefficient: with the challenge fixed before
+/// the commitment, `R' = -(c/a)*X` and `s' = 0` are accepted.
+#[test]
+fn the_forger_divides_by_the_nonce_coefficient() {
+    let src = r#"protocol T { group G = Ristretto255;
+  role P { secret x = random(Scalar); public X = x * G; }
+  role V { knows P.X; }
+  step prove { P { nonce k = random(Scalar); let R = k * G; let s = 3 * k + 2 * x; } P -> V: R, s; }
+  verify V { assert s * G == 3 * R + 2 * X; }
+  goal soundness V accepts => knows P.x; }"#;
+    let r = run_src(src);
+    let v = verdict(&r, "soundness");
+    assert!(
+        matches!(v, super::Verdict::Attack { derivation, .. } if derivation.iter().any(|d| d == "R' = -2/3*X")),
+        "{v:?}"
+    );
+}

@@ -2,13 +2,13 @@
 # NAME: FILE...  Until a library imports its dependencies, a bundle lists them in order.
 # scripts/check-lower-libs.sh runs each line with only the last file's tests; milkybar-proto's
 # backends prepend Protocol and Protocol-secp256k1-runtime, all tests stripped, to generated code.
-Curve25519: prims.mb ed25519.mb
+Curve25519: ed25519.mb
 secp256k1: prims.mb secp256k1.mb
 ECDSA: prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb
 ECDH: prims.mb secp256k1.mb ecdh_secp256k1.mb
 BIP-340: prims.mb secp256k1.mb sha256.mb bip340.mb
-Ed25519: prims.mb ed25519.mb sha512.mb ed25519_sig.mb
-Ristretto255: prims.mb ed25519.mb ristretto255.mb
+Ed25519: ed25519_sig.mb
+Ristretto255: ristretto255.mb
 Protocol: prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb
 Protocol-ristretto255: prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb
 Protocol-secp256k1: prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb

@@ -666,10 +666,13 @@ fn main() {
             parts: vec![],
             source: String::new(),
         };
-        for n in milkybar_lang::stdlib::bundle(bundle).expect("bundle in lib/lang/bundles.txt") {
+        // A library that imports (WS17 M7) comes after its imports, with them blanked.
+        let bundle_files = milkybar_lang::stdlib::bundle(bundle).expect("bundle in lib/lang/bundles.txt");
+        for n in milkybar_lang::stdlib::import_closure(&bundle_files) {
             let path = format!("lib/lang/{n}");
             files.parts.push((files.source.len(), path.clone()));
-            files.source += &std::fs::read_to_string(format!("{root}/{path}")).unwrap();
+            let text = std::fs::read_to_string(format!("{root}/{path}")).unwrap();
+            files.source += &milkybar_lang::stdlib::unimported(&text);
             files.source.push('\n');
         }
         let prog =

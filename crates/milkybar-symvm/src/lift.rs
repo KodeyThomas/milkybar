@@ -549,6 +549,26 @@ impl<'a> Lifter<'a> {
         self.val(n).word().expect("a scalar")
     }
 
+    /// The length of a bytes node, `0` for any other.
+    fn bytes_len(&self, n: NodeId) -> u32 {
+        match self.val(n) {
+            Val::Bytes(v) => v.len() as u32,
+            _ => 0,
+        }
+    }
+
+    /// Bytes `off..off + len` of bytes node `n`: `n` itself if that is all of it.
+    fn window(&mut self, n: NodeId, off: u32, len: u32) -> NodeId {
+        let Val::Bytes(all) = self.val(n) else {
+            unreachable!("a chain compares bytes nodes")
+        };
+        if off == 0 && len as usize == all.len() {
+            return n;
+        }
+        let bytes = all[off as usize..(off + len) as usize].to_vec();
+        self.node(Node::Slice(n, off, len), Val::Bytes(bytes))
+    }
+
     fn alu(&mut self, op: Op, pc: u32, words: &[U256]) {
         let arity = match op {
             Op::IsZero | Op::Not => 1,
@@ -592,15 +612,17 @@ impl<'a> Lifter<'a> {
                 }
             }
             (Op::Eq, &[Tag::Byte(b, j), Tag::Byte(a, i)]) => {
-                let len = |n| match self.val(n) {
-                    Val::Bytes(v) => v.len(),
-                    _ => 0,
+                let (la, lb) = (self.bytes_len(a), self.bytes_len(b));
+                // The shorter operand's byte, and where it sits in the longer one.
+                let (short, long, (ls, ll)) = match la >= lb {
+                    true => (j, i, (lb, la)),
+                    false => (i, j, (la, lb)),
                 };
-                let (la, lb) = (len(a), len(b));
-                (i == j && la == lb).then(|| {
-                    let mut covered = vec![false; la];
-                    covered[i as usize] = true;
-                    self.chains.push(Chain { a, b, covered });
+                (short < ls && long >= short && long - short + ls <= ll).then(|| {
+                    let mut covered = vec![false; ls as usize];
+                    covered[short as usize] = true;
+                    let off = long - short;
+                    self.chains.push(Chain { a, b, off, covered });
                     Tag::Chain(self.chains.len() as u32 - 1)
                 })
             }
@@ -610,18 +632,24 @@ impl<'a> Lifter<'a> {
             }
             (Op::And, &[Tag::Chain(x), Tag::Chain(y)]) => {
                 let (cx, cy) = (&self.chains[x as usize], &self.chains[y as usize]);
-                if (cx.a, cx.b) != (cy.a, cy.b) {
+                if (cx.a, cx.b, cx.off) != (cy.a, cy.b, cy.off) {
                     return Ok(None);
                 }
                 let covered: Vec<bool> = (cx.covered.iter().zip(&cy.covered))
                     .map(|(p, q)| *p || *q)
                     .collect();
-                let (a, b) = (cx.a, cx.b);
+                let (a, b, off) = (cx.a, cx.b, cx.off);
                 if covered.iter().all(|&c| c) {
+                    // The bytes of the longer operand that the shorter one was compared with.
+                    let ls = covered.len() as u32;
+                    let (a, b) = match self.bytes_len(a) >= self.bytes_len(b) {
+                        true => (self.window(a, off, ls), b),
+                        false => (a, self.window(b, off, ls)),
+                    };
                     let eq = self.val(a) == self.val(b);
                     checked(self, Node::Eq(a, b), Val::Bool(eq))
                 } else {
-                    self.chains.push(Chain { a, b, covered });
+                    self.chains.push(Chain { a, b, off, covered });
                     Some(Tag::Chain(self.chains.len() as u32 - 1))
                 }
             }

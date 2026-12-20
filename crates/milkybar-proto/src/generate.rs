@@ -16,7 +16,11 @@ use crate::*;
 type Res<T> = Result<T, Diagnostic>;
 
 fn reject<T>(msg: impl Into<String>, span: Span) -> Res<T> {
-    Err(Diagnostic::error(msg, span))
+    Err(Diagnostic::error(
+        milkybar_core::codes::NOT_COMPILABLE,
+        msg,
+        span,
+    ))
 }
 
 /// The implementation-language name of a protocol variable; `$fn_N` macro temporaries get their
@@ -396,14 +400,25 @@ fn words<const N: usize>(v: Option<Value>) -> Option<[U256; N]> {
 /// coordinates, as the artifact computes them.
 fn curve(b: &'static Backend, groups: &[GroupDecl], points: &[Value]) -> Res<Curve> {
     let span = groups.first().map_or(Span::new(0, 0), |g| g.span);
-    let [order, p, a, d] = words(call(b, "mbp_curve", vec![]))
-        .ok_or_else(|| Diagnostic::error("could not evaluate the group's constants", span))?;
+    let [order, p, a, d] = words(call(b, "mbp_curve", vec![])).ok_or_else(|| {
+        Diagnostic::error(
+            milkybar_core::codes::NOT_COMPILABLE,
+            "could not evaluate the group's constants",
+            span,
+        )
+    })?;
     let generators = groups
         .iter()
         .zip(points)
         .enumerate()
         .map(|(index, (g, point))| {
-            let failed = || Diagnostic::error("could not evaluate this generator", g.span);
+            let failed = || {
+                Diagnostic::error(
+                    milkybar_core::codes::NOT_COMPILABLE,
+                    "could not evaluate this generator",
+                    g.span,
+                )
+            };
             let affine = words(call(b, "mbp_affine", vec![point.clone()])).ok_or_else(failed)?;
             let encoding = match call(b, "mbg_encode", vec![point.clone()]) {
                 Some(Value::Array(bytes)) => bytes

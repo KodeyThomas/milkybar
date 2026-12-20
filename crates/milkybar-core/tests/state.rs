@@ -23,9 +23,9 @@ fn codes(src: &str) -> Vec<&'static str> {
     match parse_str(src) {
         Ok(p) => (analyze(&p).into_iter())
             .filter(|d| d.severity == Severity::Error)
-            .map(|d| d.code.unwrap_or("-"))
+            .map(|d| d.code)
             .collect(),
-        Err(d) => d.iter().map(|d| d.code.unwrap_or("parse")).collect(),
+        Err(d) => d.iter().map(|d| d.code).collect(),
     }
 }
 

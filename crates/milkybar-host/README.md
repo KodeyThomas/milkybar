@@ -107,14 +107,13 @@ source follows its own:
 
 ```sh
 milkybar vm-run examples/schnorr.mb --profile default --seed 5 --tamper s
-milkybar vm-run FILE --profile researcher --gas N [--isa 1|2] [--drop VAR]... [--trace] [--unchecked]
+milkybar vm-run FILE --profile researcher --gas N [--drop VAR]... [--trace] [--unchecked]
 ```
 
 `milkybar vm-run` runs one session through `FaultNetwork` and prints
 `host_output` on stdout; `--trace` also lists each entry's gas on stderr.
-`--isa 1|2` lowers for `vm-isa-N` on gas schedule N (default 2), as in
-`milkybar compile`, `lower`, `fuzz` and `attack` (its VM replay), which share
-the flag; both ISAs print the same lines.
+Roles lower for `vm-isa-2` on gas schedule 2, as in `milkybar compile`,
+`lower`, `fuzz` and `attack` (its VM replay).
 `--seed 0x<64 hex digits>` draws from the same DRBG as `milkybar run --seed`,
 so the two print byte-for-byte the same output for one seed; it takes no
 other seed. Without `--seed` it draws from the OS RNG.
@@ -148,7 +147,7 @@ out-of-gas.
 ## Confirming attacks on the VM
 
 ```sh
-milkybar attack FILE [--profile default | --profile researcher --gas N] [--isa 1|2]
+milkybar attack FILE [--profile default | --profile researcher --gas N]
 ```
 
 replays, by default at `vm-isa-2`, each `ATTACK`'s trace (its draws, deliveries and injections, with

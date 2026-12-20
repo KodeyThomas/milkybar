@@ -23,15 +23,93 @@ pub const PREFIXES: &[(char, &str)] = &[
     ('V', "VM"),
 ];
 
-/// Ranges set aside for a workstream, inclusive, with their owner.
-/// `L0400`–`L0419` are WS14's secrecy codes, still defined in `milkybar-lang`'s
-/// `codes.rs` until they move here.
-pub const RESERVED: &[(&str, &str, &str)] = &[("L0400", "L0459", "WS14, WS16 and WS17")];
+/// Ranges set aside for a workstream, inclusive, with their owner. A code in
+/// a range may already be registered; `milkybar explain` looks it up first.
+pub const RESERVED: &[(&str, &str, &str)] = &[
+    ("M0200", "M0299", "WS20"),
+    ("L0400", "L0459", "WS14, WS16 and WS17"),
+];
 
+pub const SECRET_BRANCH: &str = "L0401";
+pub const SECRET_IN_CALLEE: &str = "L0402";
+pub const SECRET_INDEX: &str = "L0403";
+pub const SECRET_DIVISION: &str = "L0404";
+pub const SECRET_SHIFT_OR_ORDER: &str = "L0405";
+pub const SECRET_BYTES_EQ: &str = "L0406";
+pub const SECRET_PRECOMPILE: &str = "L0407";
+pub const SECRET_ASSERT: &str = "L0408";
+pub const SECRET_TO_PUBLIC: &str = "L0409";
+pub const DECLASSIFY_REASON: &str = "L0410";
+pub const QUALIFIER: &str = "L0411";
+pub const DECLASSIFY_PUBLIC: &str = "L0412";
+pub const CONST_OVERFLOW: &str = "L0420";
+pub const CONST_CAST_OVERFLOW: &str = "L0421";
+pub const SECRET_CHECKED: &str = "L0422";
+pub const FIELD_MISMATCH: &str = "L0423";
+pub const FIELD_OPERATOR: &str = "L0424";
+pub const FIELD_LITERAL: &str = "L0425";
+pub const FIELD_DECL: &str = "L0426";
+pub const SECRET_FIELD_ZERO: &str = "L0427";
+pub const NEEDLESS_WRAP: &str = "L0428";
+pub const IMPORT_NOT_FOUND: &str = "L0440";
+pub const IMPORT_CYCLE: &str = "L0441";
+pub const IMPORT_PATH: &str = "L0442";
+pub const IMPORT_ALIAS: &str = "L0443";
+pub const UNRESOLVED_PATH: &str = "L0444";
+pub const PRIVATE_ITEM: &str = "L0445";
+pub const PRIVATE_IN_PUBLIC: &str = "L0446";
+pub const PUB_MISPLACED: &str = "L0447";
+pub const LEGACY_AMBIGUOUS: &str = "L0448";
+pub const IMPORTED_ENTRY: &str = "L0449";
+pub const DUPLICATE_MODULE: &str = "L0452";
 pub const INT_OVERFLOW: &str = "M0001";
 pub const UNTERMINATED_STRING: &str = "M0002";
 pub const UNKNOWN_ESCAPE: &str = "M0003";
 pub const UNEXPECTED_CHAR: &str = "M0004";
+pub const SYNTAX: &str = "M0101";
+pub const TOO_DEEP: &str = "M0102";
+pub const EXPANSION_TOO_LARGE: &str = "M0103";
+pub const DUPLICATE_BLOCK: &str = "M0104";
+pub const BAD_THREAT: &str = "M0105";
+pub const UNKNOWN_GOAL: &str = "M0106";
+pub const NOT_ALLOWED_HERE: &str = "M0107";
+pub const FN_RESULT: &str = "M0108";
+pub const BAD_PRIM_DECL: &str = "M0109";
+pub const RESERVED_NAME: &str = "M0301";
+pub const DUPLICATE_NAME: &str = "M0302";
+pub const NAME_CLASH: &str = "M0303";
+pub const UNKNOWN_NAME: &str = "M0304";
+pub const CYCLE: &str = "M0305";
+pub const BAD_KNOWS: &str = "M0306";
+pub const TYPE_MISMATCH: &str = "M0401";
+pub const UNKNOWN_TYPE: &str = "M0402";
+pub const ARITY: &str = "M0403";
+pub const HASH_ARGS: &str = "M0404";
+pub const INV_ZERO: &str = "M0405";
+pub const SECRET_SENT: &str = "M0501";
+pub const NONCE_REUSE: &str = "M0502";
+pub const UNSAFE_REVEAL: &str = "M0503";
+pub const RANDOM_PLACEMENT: &str = "M0504";
+pub const UNCLASSIFIED_NONCE: &str = "M0505";
+pub const LOW_ENTROPY_DLOG: &str = "M0506";
+pub const UNBLINDED_HASH: &str = "M0507";
+pub const WEAK_COMMITMENT: &str = "M0508";
+pub const REDUNDANT_REVEAL: &str = "M0509";
+pub const BAD_SEND: &str = "M0601";
+pub const GROUP_ALIAS: &str = "M0701";
+pub const GROUP_CONFLICT: &str = "M0702";
+pub const GROUP_UNSUPPORTED: &str = "M0703";
+pub const GROUP_DECL: &str = "M0704";
+pub const SESSION_COUNTS: &str = "M0801";
+pub const GOAL_UNCHECKABLE: &str = "M0802";
+pub const SECRECY_OF_PUBLIC: &str = "M0803";
+pub const SIMULATION: &str = "M0804";
+pub const RUNTIME: &str = "M0901";
+pub const UNAVAILABLE: &str = "M0902";
+pub const UNENCODABLE: &str = "M0903";
+pub const NOT_COMPILABLE: &str = "M1001";
+pub const GENERATED_NAME_CLASH: &str = "M1002";
+pub const VM_STOPPED: &str = "V0001";
 pub const BAD_BYTE_LITERAL: &str = "M0220";
 pub const BYTES_WIDTH: &str = "M0221";
 pub const BYTES_MISMATCH: &str = "M0222";
@@ -43,6 +121,166 @@ pub const COUNTER_OP: &str = "M0227";
 
 /// Every registered code, sorted.
 pub const REGISTRY: &[Code] = &[
+    Code {
+        code: SECRET_BRANCH,
+        title: "branch on a secret",
+        explanation: "An `if` condition, loop bound or left operand of `&&`/`||` depends on a secret, so the running time leaks it. Compute both sides and select with a mask.",
+    },
+    Code {
+        code: SECRET_IN_CALLEE,
+        title: "secret reaches a sink in a callee",
+        explanation: "A secret argument flows into a sink inside the called function. The note gives the call chain to the sink.",
+    },
+    Code {
+        code: SECRET_INDEX,
+        title: "secret index",
+        explanation: "An array or `bytes` index, or a slice bound, depends on a secret, so the memory access pattern leaks it. Scan the whole array and select with a mask.",
+    },
+    Code {
+        code: SECRET_DIVISION,
+        title: "secret operand of `/` or `%`",
+        explanation: "Division time depends on its operands, so neither may be secret. The note says which side is secret.",
+    },
+    Code {
+        code: SECRET_SHIFT_OR_ORDER,
+        title: "secret shift or ordering",
+        explanation: "A shift amount, or an operand of `<`, `<=`, `>` or `>=`, depends on a secret. Use `borrow_mask` for comparisons.",
+    },
+    Code {
+        code: SECRET_BYTES_EQ,
+        title: "`==` on secret `bytes`",
+        explanation: "Comparing `bytes` stops at the first difference, which leaks where they differ. Use `ct_eq`.",
+    },
+    Code {
+        code: SECRET_PRECOMPILE,
+        title: "secret operand of a variable-time precompile",
+        explanation: "A `_VT` precompile's scalar, or a precompile's modulus or descriptor, is secret. Use the constant-time variant.",
+    },
+    Code {
+        code: SECRET_ASSERT,
+        title: "`assert` on a secret",
+        explanation: "Whether an `assert` traps reveals its condition, so the condition must be public.",
+    },
+    Code {
+        code: SECRET_TO_PUBLIC,
+        title: "secret flows to `public`",
+        explanation: "A secret is returned from a `public` result, or stored in a `public` field, binding or parameter. Keep it secret, or `declassify` it with a reason.",
+    },
+    Code {
+        code: DECLASSIFY_REASON,
+        title: "`declassify` without a reason",
+        explanation: "`declassify` takes a non-empty string-literal reason, which `lang audit` lists.",
+    },
+    Code {
+        code: QUALIFIER,
+        title: "misplaced qualifier",
+        explanation: "`secret` and `public` apply to `let`, parameter, result and field types, once each, and not to `()`.",
+    },
+    Code {
+        code: DECLASSIFY_PUBLIC,
+        title: "`declassify` of a public value",
+        explanation: "(warning) The value is already public, so `declassify` does nothing. Drop it.",
+    },
+    Code {
+        code: CONST_OVERFLOW,
+        title: "constant expression overflows",
+        explanation: "A checked `+`, `-` or `*` in a constant expression overflows its type. Widen the type, or use a wrapping operator if wrapping is meant.",
+    },
+    Code {
+        code: CONST_CAST_OVERFLOW,
+        title: "constant does not fit a narrowing `as`",
+        explanation: "A narrowing `as` of a constant whose value does not fit the target type. Use a wider type, or a smaller constant.",
+    },
+    Code {
+        code: SECRET_CHECKED,
+        title: "unproven overflow check on a secret",
+        explanation: "A checked operator on a secret operand, where the bounds do not prove that it cannot overflow: the overflow check is a branch on the secret. Narrow the operands' bounds, or use a wrapping or saturating form.",
+    },
+    Code {
+        code: FIELD_MISMATCH,
+        title: "field mixed with another type",
+        explanation: "A field element is combined with an integer or with an element of another field. Convert explicitly; the help names the conversion.",
+    },
+    Code {
+        code: FIELD_OPERATOR,
+        title: "operator fields do not have",
+        explanation: "Fields have no `<`, `%`, bit operators, shifts, wrapping operators, `~` or `as`. The help names the conversion to use instead.",
+    },
+    Code {
+        code: FIELD_LITERAL,
+        title: "field literal not below the modulus",
+        explanation: "A field literal or constant must be below the field's modulus. Reduce it.",
+    },
+    Code {
+        code: FIELD_DECL,
+        title: "invalid `field` declaration",
+        explanation: "A `field` declaration needs a constant odd prime modulus of at least 3, proven prime (by the built-in table or a certificate above 2^64), with a quadratic non-residue below 2^16. The note gives the failing check or the witness.",
+    },
+    Code {
+        code: SECRET_FIELD_ZERO,
+        title: "secret divisor of a field `/` or `inv`",
+        explanation: "Field division and `inv` test their divisor for zero, a branch on it, so the divisor must be public. Use `try_inv`.",
+    },
+    Code {
+        code: NEEDLESS_WRAP,
+        title: "wrapping operator that can never wrap",
+        explanation: "(warning) The bounds prove that this wrapping operator can never wrap. Use the checked form.",
+    },
+    Code {
+        code: IMPORT_NOT_FOUND,
+        title: "import not found",
+        explanation: "The imported file does not exist, the `std/` file is unknown, or the import is relative where only `std/` resolves. Fix the path.",
+    },
+    Code {
+        code: IMPORT_CYCLE,
+        title: "import cycle",
+        explanation: "Modules import each other in a cycle; the note gives the chain. Move the shared items into a module both import.",
+    },
+    Code {
+        code: IMPORT_PATH,
+        title: "invalid import path",
+        explanation: "An import path must be non-empty, relative, end in `.mb`, and stay inside `std/` when it starts there.",
+    },
+    Code {
+        code: IMPORT_ALIAS,
+        title: "import alias clash",
+        explanation: "An import alias clashes with another alias or an item, or an `import` follows another item. Rename the alias, or move the imports to the top.",
+    },
+    Code {
+        code: UNRESOLVED_PATH,
+        title: "unresolved path",
+        explanation: "A path names no item: the module has no such item, or the prefix is not an alias or type. The help gives the nearest name.",
+    },
+    Code {
+        code: PRIVATE_ITEM,
+        title: "private item used from another module",
+        explanation: "The item is private to its module. Mark it `pub`, or use a public item.",
+    },
+    Code {
+        code: PRIVATE_IN_PUBLIC,
+        title: "private type in a public signature",
+        explanation: "A `pub` item's signature names a private type, which other modules could not name. Make the type `pub`, or the item private.",
+    },
+    Code {
+        code: PUB_MISPLACED,
+        title: "misplaced `pub`",
+        explanation: "`pub` does not apply to a `test` block, a local or an `import`. Remove it.",
+    },
+    Code {
+        code: LEGACY_AMBIGUOUS,
+        title: "ambiguous name in a legacy bundle",
+        explanation: "A legacy file of a transitional bundle sees the same name from two other files of its line. Rename one, or move the file to modules.",
+    },
+    Code {
+        code: IMPORTED_ENTRY,
+        title: "entry names an imported function",
+        explanation: "An entry (`--entry` or a generated one) must be a function of the root module, not of an imported one.",
+    },
+    Code {
+        code: DUPLICATE_MODULE,
+        title: "one file loaded as two modules",
+        explanation: "(warning) The same file text is loaded as two modules through different paths, so its items are duplicated. Import it through one path.",
+    },
     Code {
         code: INT_OVERFLOW,
         title: "integer literal overflows u64",
@@ -68,6 +306,51 @@ literal backslash as `\\\\`.",
         title: "unexpected character",
         explanation: "The lexer met a character that starts no token of the protocol \
 language, such as `@`, `$` or a lone `!`. Remove it; a lone `!` is often a mistyped `!=`.",
+    },
+    Code {
+        code: SYNTAX,
+        title: "syntax error",
+        explanation: "The parser expected one token and found another. The message names what it expected and the token it found; fix the source at the caret. Only the first syntax error is reported, since everything after it would be guesswork.",
+    },
+    Code {
+        code: TOO_DEEP,
+        title: "nesting too deep",
+        explanation: "An expression, or a chain of `fn` calls, nests deeper than the fixed limit the later passes can handle. Split it into named bindings or smaller `fn`s.",
+    },
+    Code {
+        code: EXPANSION_TOO_LARGE,
+        title: "`fn` expansion too large",
+        explanation: "`fn` calls are expanded inline, and this protocol expands to more AST nodes than the limit. Call fewer `fn`s from inside other `fn`s, or bind shared results to names.",
+    },
+    Code {
+        code: DUPLICATE_BLOCK,
+        title: "duplicate declaration block",
+        explanation: "A block that a protocol may have only once, such as `threat` or an unnamed `group`, appears twice. Merge the two into one.",
+    },
+    Code {
+        code: BAD_THREAT,
+        title: "invalid `threat` setting",
+        explanation: "A `threat` block setting is unknown or has a bad value. Sessions take an integer in range and `network` takes `active` or `passive`; the message names the allowed values.",
+    },
+    Code {
+        code: UNKNOWN_GOAL,
+        title: "unknown goal",
+        explanation: "A `goal` names a kind the attack engine does not know. The message lists the kinds it does.",
+    },
+    Code {
+        code: NOT_ALLOWED_HERE,
+        title: "construct not allowed here",
+        explanation: "The construct is valid elsewhere but not in this position, for example `reveal`, `assert` or a `secret` binding inside a `fn` body, a qualified `Role.var` outside a global `verify`, or a string literal that is not a `hash` tag. Move it where the message says it is allowed.",
+    },
+    Code {
+        code: FN_RESULT,
+        title: "`fn` body has no result expression",
+        explanation: "A `fn` body is a list of `let`s followed by one result expression with no trailing `;`. Add the expression, or drop the `;` after it.",
+    },
+    Code {
+        code: BAD_PRIM_DECL,
+        title: "invalid primitive or `psk` declaration",
+        explanation: "A primitive declaration names a scheme of its own kind, and a `psk` names a declared key type, such as `E.Key`, and at least two distinct roles. The message says which part is wrong.",
     },
     Code {
         code: BAD_BYTE_LITERAL,
@@ -127,6 +410,181 @@ binding takes only public values). A block sets a binding at most once.",
 orderings take only `Counter`s. An integer literal is a `Counter` where one is expected. \
 `+ 1` on 2^64 - 1 aborts the role.",
     },
+    Code {
+        code: RESERVED_NAME,
+        title: "reserved name",
+        explanation: "The name is reserved, for a keyword, a builtin or a name the generated code uses. Pick another name.",
+    },
+    Code {
+        code: DUPLICATE_NAME,
+        title: "duplicate name",
+        explanation: "Two declarations of the same kind, such as two roles, two steps, two `fn`s, two parameters or two bindings in one role, share a name. Rename one of them.",
+    },
+    Code {
+        code: NAME_CLASH,
+        title: "name collides with another declaration",
+        explanation: "The name is already used by a declaration of another kind, such as a group generator, a role, a step or a `fn`, and would shadow it. Rename it.",
+    },
+    Code {
+        code: UNKNOWN_NAME,
+        title: "unknown name",
+        explanation: "The name is not declared where it is used: a variable, role, binding, builtin or `fn`. Declare it, import it with `knows`, or fix the spelling. Each unknown name is reported once, at its first use.",
+    },
+    Code {
+        code: CYCLE,
+        title: "cyclic or forward reference",
+        explanation: "A binding refers to itself, to a binding declared after it, or `fn`s call each other in a cycle. Bindings are evaluated in order, and `fn`s are expanded inline, so reorder or break the cycle.",
+    },
+    Code {
+        code: BAD_KNOWS,
+        title: "invalid `knows` import",
+        explanation: "`knows Role.var` imports a public binding of another role. A role cannot import from itself, import a binding that is itself imported, or import a binding that is not `public`.",
+    },
+    Code {
+        code: TYPE_MISMATCH,
+        title: "type mismatch",
+        explanation: "An operator, builtin, `fn` call, annotation or `assert` got a value of the wrong type. The message gives the types it allows and the ones it found.",
+    },
+    Code {
+        code: UNKNOWN_TYPE,
+        title: "unknown type",
+        explanation: "A type annotation, `fn` signature or `random(...)` argument names a type that does not exist here. The types are `Scalar`, `Point`, `Bytes` and `Bool`; `random` takes `Scalar` or `Bytes`.",
+    },
+    Code {
+        code: ARITY,
+        title: "wrong number of arguments",
+        explanation: "A builtin or `fn` was called with the wrong number of arguments. The message gives the number it takes.",
+    },
+    Code {
+        code: HASH_ARGS,
+        title: "bad `hash` arguments",
+        explanation: "`hash` and `hash_scalar` take a non-empty string-literal tag, then one or more `Scalar`, `Point` or `Bytes` payload arguments.",
+    },
+    Code {
+        code: INV_ZERO,
+        title: "`inv(0)`",
+        explanation: "The inverse of zero does not exist in the scalar field. Pass a value that cannot be zero.",
+    },
+    Code {
+        code: SECRET_SENT,
+        title: "secret sent in the clear",
+        explanation: "A secret or nonce, or a value built from one, would leave its role without `reveal`, or a `public` binding is computed from secret data. Send only public data, mask the secret, or mark a deliberate disclosure with `reveal`.",
+    },
+    Code {
+        code: NONCE_REUSE,
+        title: "nonce reused",
+        explanation: "A nonce is used to mask more than one value, or is masked and hash-blinded, or is used after it was revealed. Reusing a nonce lets an attacker solve for the secret, so draw a fresh nonce for each use, inside the step that uses it.",
+    },
+    Code {
+        code: UNSAFE_REVEAL,
+        title: "unsafe reveal",
+        explanation: "A `reveal` would expose nonce material that still protects something else: an unused or linearly consumed nonce, or a commitment that also blinds another nonce. Reveal only after every use the nonce protects is complete.",
+    },
+    Code {
+        code: RANDOM_PLACEMENT,
+        title: "misplaced `random`",
+        explanation: "`random(...)` must be the whole right-hand side of a binding, and a `nonce` must be initialised directly from `random(Scalar)` or `random(Bytes)`. It cannot appear inside an expression, an `assert` or a `verify` block.",
+    },
+    Code {
+        code: UNCLASSIFIED_NONCE,
+        title: "value the nonce analysis cannot classify",
+        explanation: "The analysis cannot tell whether this value carries nonce material, so it refuses rather than guess. Bind the nonce and the values built from it to separate names.",
+    },
+    Code {
+        code: LOW_ENTROPY_DLOG,
+        title: "public key of a non-random secret",
+        explanation: "(warning) A secret multiplied by a generator is published, but the secret did not come from `random(Scalar)`. Only a high-entropy secret is safe to expose this way.",
+    },
+    Code {
+        code: UNBLINDED_HASH,
+        title: "hash of a secret sent without a nonce",
+        explanation: "(warning) A deterministic hash of a secret is sent, so an attacker can test guesses of the secret offline. Include a fresh nonce in the hash.",
+    },
+    Code {
+        code: WEAK_COMMITMENT,
+        title: "reveal weakens a commitment",
+        explanation: "(warning) The revealed nonce blinds a commitment to secrets that are never revealed, so revealing it lets an attacker test guesses of those secrets.",
+    },
+    Code {
+        code: REDUNDANT_REVEAL,
+        title: "redundant `reveal`",
+        explanation: "(warning) The value is already public, or already masked, so `reveal` changes nothing. Drop it.",
+    },
+    Code {
+        code: BAD_SEND,
+        title: "invalid send",
+        explanation: "The send is not allowed: a role sending to itself, sending a group generator, re-sending a value with a different reveal mode, or overwriting a binding the receiver already has.",
+    },
+    Code {
+        code: GROUP_ALIAS,
+        title: "legacy `group` shorthand",
+        explanation: "(note) `group G = Ristretto255;` is shorthand for `group G = Ristretto255 encoding ristretto255 hash sha256;`. Write the long form to make the encoding and hash explicit.",
+    },
+    Code {
+        code: GROUP_CONFLICT,
+        title: "conflicting group profiles",
+        explanation: "The protocol's `group` declarations name different profiles. Every group in one protocol uses one profile.",
+    },
+    Code {
+        code: GROUP_UNSUPPORTED,
+        title: "group profile not supported here",
+        explanation: "The group profile is valid, but this layer (the runtime, the attack engine or the VM) does not support it yet. Use a supported profile for this command.",
+    },
+    Code {
+        code: GROUP_DECL,
+        title: "invalid `group` declaration",
+        explanation: "The `group` declaration names an unknown group, encoding or hash, an encoding of another group, or leaves out the encoding and hash a non-default group needs.",
+    },
+    Code {
+        code: SESSION_COUNTS,
+        title: "per-role session counts differ",
+        explanation: "(warning) The `threat` block gives roles different session counts. `attack` runs every role for the largest count, then settles verdicts against the declared counts.",
+    },
+    Code {
+        code: GOAL_UNCHECKABLE,
+        title: "goal cannot be checked",
+        explanation: "The goal refers to something the protocol lacks, such as a `verify` block for the role whose acceptance it is about. Add it, or change the goal.",
+    },
+    Code {
+        code: SECRECY_OF_PUBLIC,
+        title: "secrecy goal on a public value",
+        explanation: "(warning) A secrecy goal names a binding declared `public`, which the attacker sees by definition.",
+    },
+    Code {
+        code: SIMULATION,
+        title: "attack simulation failed",
+        explanation: "The attack engine could not run the protocol honestly, for example because a value is unavailable or a check fails with no attacker. Fix the protocol so `milkybar run` succeeds.",
+    },
+    Code {
+        code: RUNTIME,
+        title: "runtime error",
+        explanation: "Evaluating the protocol failed, for example a type error that `check` would report, a failed draw or the inverse of zero. Run `milkybar check` first.",
+    },
+    Code {
+        code: UNAVAILABLE,
+        title: "value unavailable at runtime",
+        explanation: "A role used a value it does not hold at that point, usually because the message carrying it was dropped or comes later.",
+    },
+    Code {
+        code: UNENCODABLE,
+        title: "value not encodable",
+        explanation: "The group profile's encoding cannot carry this value on the wire or into a hash, such as the identity point in an encoding that excludes it.",
+    },
+    Code {
+        code: NOT_COMPILABLE,
+        title: "protocol cannot be compiled for the VM",
+        explanation: "The protocol cannot be compiled to implementation-language code, such as a role that acts but holds no state, or a construct the code generator does not support. The message names the construct.",
+    },
+    Code {
+        code: GENERATED_NAME_CLASH,
+        title: "generated name collides",
+        explanation: "A role or step name produces a generated name that another role or a library also defines. Rename the role or the step.",
+    },
+    Code {
+        code: VM_STOPPED,
+        title: "session stopped on the VM",
+        explanation: "A role's program trapped or ran out of gas on the VM. The span is the protocol line the trap maps to through the manifest's `source_map`; the message says what happened.",
+    },
 ];
 
 /// The entry for `code`, matched without regard to case.
@@ -161,7 +619,6 @@ mod tests {
         assert!(REGISTRY.windows(2).all(|w| w[0].code < w[1].code));
         for c in REGISTRY {
             assert!(is_well_formed(c.code), "{}", c.code);
-            assert!(reservation(c.code).is_none(), "{} is reserved", c.code);
             assert!(!c.title.is_empty() && !c.explanation.is_empty());
         }
     }
@@ -170,7 +627,8 @@ mod tests {
     fn lookup_and_reservations() {
         assert_eq!(lookup("m0002").map(|c| c.code), Some(UNTERMINATED_STRING));
         assert!(lookup("M9999").is_none());
-        assert!(reservation("L0401").is_some());
+        assert!(reservation("L0401").is_some() && lookup("L0401").is_some());
+        assert!(reservation("M0250").is_some());
         assert!(reservation("l0459").is_some());
         assert!(reservation("L0460").is_none());
         assert!(!is_well_formed("X0001") && !is_well_formed("M001") && !is_well_formed("M00a1"));

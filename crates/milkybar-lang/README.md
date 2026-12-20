@@ -1409,7 +1409,7 @@ Each decision has a recommendation.
 ## Modules (WS17 design)
 
 Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
-(transitional bundles), M6 (dead-code guarantees) and M7(a) (`pub` in `lib/lang`) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+(transitional bundles), M6 (dead-code guarantees), M7(a) (`pub` in `lib/lang`) and M7(b) (the Curve25519 family imports) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1452,7 +1452,7 @@ first; a name that two other files define is L0448 where it is used, so an
 unused clash is no error. `milkybar lang check/run/ir` and the `lower`
 commands take `--bundle NAME`: the file comes after that bundle's files from
 the embedded `lib/lang`, except the bundle's last file when the root has its
-file name, so `lower run-tests lib/lang/ed25519_sig.mb --bundle Ed25519` runs
+file name, so `lower run-tests lib/lang/ecdsa_secp256k1.mb --bundle ECDSA` runs
 the line as written. Every bundle lowers through `compile_bundle` to the same
 test-driver bytes and gas as its concatenation at both ISAs
 (`milkybar-lower/tests/modules.rs`). `check-lower-libs.sh` (bundles and
@@ -1522,6 +1522,35 @@ every bundle's gas. Importing `std/sha256.mb`, `std/ed25519.mb` or
 files that do not import `prims.mb`, so a root can import a hash library but
 not yet a curve library. That is why the vector and signature scripts wait
 for M7(b) and M7(c).
+
+**As implemented (M7(b)).** `ed25519.mb` imports `prims.mb` as `prims`,
+`ristretto255.mb` imports `ed25519.mb` as `ed`, and `ed25519_sig.mb` imports
+`ed25519.mb` as `ed` and `sha512.mb` as `sha512`; every reference to another
+file's item is qualified (238 of them). Each import comes in the file's old
+bundle order, so the flattened IR order, and with it every artifact, is what
+the concatenation gave. A script made the rewrite, recorded in the PR; it
+puts the imports after the header comment, followed by a blank line. The
+three bundles become one-file lines (`Curve25519: ed25519.mb`, `Ed25519:
+ed25519_sig.mb`, `Ristretto255: ristretto255.mb`): each runs as its root and
+loads its imports. The Protocol lines keep every file, since their adapters
+are still legacy files; a migrated file in a line shares its instance with
+the line's copy of what it imports. Until M7(d) and M8, the code that still
+pastes files together uses three `stdlib` helpers: `legacy_text` drops
+the import lines, the blank line after them and each `ALIAS::`, so the
+protocol prelude is byte for byte what it was (generated `.mb` files differ
+only in the three header comments this PR rewords); `unimported` blanks the
+same text with spaces, so `lang audit`, the secrecy test and the measurement
+scripts paste a migrated file with every span where it is; `import_closure`
+expands a one-file line back to the files it imports for the tests that
+compare against the concatenation. `gen-lang-vectors.py` writes the
+`ed25519_arith`, `ristretto255`, `rfc9496` and tier A Ed25519 suites as roots
+that import `std/ed25519.mb` (and `std/ristretto255.mb`) and call
+`ed::decode(..)`: the generated test bodies are qualified by a helper that
+looks up each library's `pub` items. `check-lang-signatures.py` imports
+`std/ed25519_sig.mb` as `edsig`, and its Ed25519 self-test program is
+`ed25519_sig.mb` itself. Suite, vector and assert counts are unchanged; the
+library self-tests no longer run inside those suite files, since only a
+root's tests run. The `--gas-report` Ed25519 root imports `std/ed25519.mb`.
 
 ### 1. Today, measured
 
