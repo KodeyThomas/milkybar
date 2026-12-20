@@ -130,15 +130,28 @@ fn compare_limits(
     1 + tight.len()
 }
 
-/// Concatenated program files, all but the last without their `test` blocks.
+/// Concatenated program files, all but the last without their `test` blocks. A library that
+/// imports (WS17 M7) comes after its imports, with them and their aliases blanked.
 fn bundle(files: &[String]) -> String {
+    use milkybar_lang::stdlib;
+    let names: Vec<&str> = files
+        .iter()
+        .filter_map(|f| f.strip_prefix("lib/lang/"))
+        .collect();
+    let files: Vec<String> = match names.len() == files.len() {
+        true => stdlib::import_closure(&names)
+            .iter()
+            .map(|f| format!("lib/lang/{f}"))
+            .collect(),
+        false => files.to_vec(),
+    };
     let last = files.len() - 1;
-    let text = |f: &String| std::fs::read_to_string(root().join(f)).unwrap();
+    let text = |f: &String| stdlib::unimported(&std::fs::read_to_string(root().join(f)).unwrap());
     files
         .iter()
         .enumerate()
         .map(|(i, f)| match i < last {
-            true => milkybar_lang::stdlib::strip_tests(&text(f)),
+            true => stdlib::strip_tests(&text(f)),
             false => text(f).lines().map(|l| format!("{l}\n")).collect(),
         })
         .collect()

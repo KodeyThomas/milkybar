@@ -1,6 +1,10 @@
 //! The embedded standard library (WS17 M1; README, "Modules (WS17 design)"): every
 //! `lib/lang/*.mb` file and the bundle manifest `lib/lang/bundles.txt`.
 
+use std::ops::Range;
+
+use crate::token::TokenKind;
+
 /// Each `lib/lang` file, by name, in name order.
 pub const FILES: &[(&str, &str)] = &[
     ("bip340.mb", include_str!("../../../lib/lang/bip340.mb")),
@@ -70,6 +74,31 @@ pub fn bundle(name: &str) -> Option<Vec<&'static str>> {
     bundles().find(|(n, _)| *n == name).map(|(_, files)| files)
 }
 
+/// `files` with the `lib/lang` files each one imports before it, transitively and once each, in
+/// the order modules flatten (README, "Modules (WS17 design)", §4): the bundle a migrated
+/// library was before it imported.
+pub fn import_closure<'a>(files: &[&'a str]) -> Vec<&'a str> {
+    fn visit<'a>(f: &'a str, out: &mut Vec<&'a str>) {
+        if out.contains(&f) {
+            return;
+        }
+        for line in file(f).unwrap_or_default().lines() {
+            if let Some((path, _)) = line
+                .strip_prefix("import \"")
+                .and_then(|l| l.split_once('"'))
+            {
+                visit(path, out);
+            }
+        }
+        out.push(f);
+    }
+    let mut out = Vec::new();
+    for f in files {
+        visit(f, &mut out);
+    }
+    out
+}
+
 /// `text` without its top-level `test` blocks, which open with `test "` and close with `}` in
 /// column 0; every kept line ends in `\n`.
 pub fn strip_tests(text: &str) -> String {
@@ -84,6 +113,75 @@ pub fn strip_tests(text: &str) -> String {
         skip &= line != "}";
     }
     out
+}
+
+/// `text` as a legacy file, for the concatenations that run until WS17 M7(d) (the protocol
+/// prelude): [`strip_tests`], then without its `import` lines, the blank line after them and
+/// each `ALIAS::` of an import. A library that M7 migrated gives back its text from before.
+pub fn legacy_text(text: &str) -> String {
+    let text = strip_tests(text);
+    let mut out = String::new();
+    let mut at = 0;
+    for q in qualifiers(&text) {
+        out.push_str(&text[at..q.start]);
+        at = q.end;
+    }
+    out.push_str(&text[at..]);
+    let mut kept = String::new();
+    let mut imports = false;
+    for line in out.lines() {
+        let import = line.starts_with("import ");
+        if !import && !(imports && line.is_empty()) {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+        imports = import;
+    }
+    kept
+}
+
+/// `text` with its `import` lines and each `ALIAS::` of an import blanked out, byte for byte,
+/// so that it pastes into a concatenation (`milkybar lang audit`) with every span unmoved.
+pub fn unimported(text: &str) -> String {
+    let mut out = String::new();
+    for line in text.split_inclusive('\n') {
+        match line.starts_with("import ") {
+            true => {
+                let body = line.trim_end_matches('\n');
+                out.push_str(&" ".repeat(body.len()));
+                out.push_str(&line[body.len()..]);
+            }
+            false => out.push_str(line),
+        }
+    }
+    for q in qualifiers(text) {
+        out.replace_range(q.clone(), &" ".repeat(q.len()));
+    }
+    out
+}
+
+/// The byte range of each `ALIAS::` in `text` whose alias an `import` line names; none if
+/// `text` does not lex, which its compilation then reports.
+fn qualifiers(text: &str) -> Vec<Range<usize>> {
+    let aliases: Vec<&str> = text
+        .lines()
+        .filter_map(|l| l.strip_prefix("import ")?.rsplit_once(" as "))
+        .map(|(_, alias)| alias.trim_end_matches(';'))
+        .collect();
+    if aliases.is_empty() {
+        return Vec::new();
+    }
+    let Ok(tokens) = crate::lexer::lex(text) else {
+        return Vec::new();
+    };
+    tokens
+        .windows(2)
+        .filter(|pair| match (&pair[0].kind, &pair[1].kind) {
+            (TokenKind::Ident(a), TokenKind::ColonColon) => aliases.contains(&a.as_str()),
+            _ => false,
+        })
+        .map(|pair| pair[0].span.start..pair[1].span.end)
+        .collect()
 }
 
 #[cfg(test)]
@@ -114,5 +212,26 @@ mod tests {
                 assert!(file(f).is_some(), "bundle {name}: no lib/lang/{f}");
             }
         }
+    }
+
+    #[test]
+    fn legacy_text_and_unimported_drop_imports_and_their_aliases() {
+        let text = "// m\n\nimport \"a.mb\" as a;\nimport \"b.mb\" as b;\n\n\
+                    fn f() -> u8 { return a::g(b::h(c::k())); }\ntest \"t\" {\n}\n";
+        assert_eq!(
+            legacy_text(text),
+            "// m\n\nfn f() -> u8 { return g(h(c::k())); }\n"
+        );
+        assert_eq!(legacy_text("fn f() {}"), "fn f() {}\n");
+        assert_eq!(
+            import_closure(&["ristretto255.mb", "sha512.mb", "prims.mb"]),
+            ["prims.mb", "ed25519.mb", "ristretto255.mb", "sha512.mb"]
+        );
+        assert_eq!(
+            unimported(text),
+            text.replace("import \"a.mb\" as a;", &" ".repeat(19))
+                .replace("import \"b.mb\" as b;", &" ".repeat(19))
+                .replace("a::g(b::h", "   g(   h")
+        );
     }
 }

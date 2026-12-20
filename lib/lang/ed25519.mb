@@ -1,7 +1,9 @@
 // Ed25519 field, scalar and extended-coordinate group arithmetic with RFC 8032 encode/decode.
 // Fallible ops return `FRes`; `ok == false` means non-canonical input or undefined op, never a wrap.
 // `eadd` is complete; `emul` accepts any point and 256-bit scalar in constant time.
-// Include `prims.mb` first: on `vm-isa-2` the field and scalar ops are its precompiles.
+// On `vm-isa-2` the field and scalar ops are the precompiles of `prims.mb`.
+
+import "prims.mb" as prims;
 
 pub struct FRes {
     ok: bool,
@@ -31,7 +33,7 @@ const BY: u256 = 0x6666666666666666666666666666666666666666666666666666666666666
 const BT: u256 = 0x67875F0FD78B766566EA4E8E64ABE37D20F09F80775152F56DDE8AB3A5B7DDA3u256;
 pub const B: EPoint = EPoint { x: BX, y: BY, z: 1u256, t: BT };
 // The curve as a precompile descriptor `[p, a, d]` with a = -1.
-pub const ED_DESC: PrimCurve = PrimCurve { p: P, a: P - 1u256, b: D };
+pub const ED_DESC: prims::PrimCurve = prims::PrimCurve { p: P, a: P - 1u256, b: D };
 // Montgomery constants: n0 = -m^-1 mod 2^64, r2 = 2^512 mod m.
 const P_N0: u64 = 0x86BCA1AF286BCA1Bu64;
 const P_R2: u256 = 0x00000000000000000000000000000000000000000000000000000000000005A4u256;
@@ -86,7 +88,7 @@ pub fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
 // (a + b) mod m with no 257-bit intermediate: `a - (m - b)`, plus m if it borrows.
 pub fn addmod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fadd(m, a, b).v;
+        return prims::prim_fadd(m, a, b).v;
     }
     let gap = m -% b;
     return a -% gap +% (m & borrow_mask(a, gap));
@@ -96,7 +98,7 @@ pub fn addmod(a: u256, b: u256, m: u256) -> u256 {
 // adding m wraps back to the true value a - b + m < m.
 pub fn submod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fsub(m, a, b).v;
+        return prims::prim_fsub(m, a, b).v;
     }
     return a -% b +% (m & borrow_mask(a, b));
 }
@@ -168,7 +170,7 @@ fn mulmod_mont(a: u256, b: u256, m: u256, n0: u64, r2: u256) -> u256 {
 // (a * b) mod m by Montgomery for m = P or L; any other modulus uses the reference path.
 pub fn mulmod(a: u256, b: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fmul(m, a, b).v;
+        return prims::prim_fmul(m, a, b).v;
     }
     if m == P {
         return mulmod_mont(a, b, P, P_N0, P_R2);
@@ -183,7 +185,7 @@ pub fn mulmod(a: u256, b: u256, m: u256) -> u256 {
 // Montgomery domain: one Montgomery multiplication per step, converting only at the ends.
 pub fn powmod(a: u256, e: u256, m: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fpow(m, a % m, e).v;
+        return prims::prim_fpow(m, a % m, e).v;
     }
     if m == P {
         return mont_pow(a, e, P, P_N0, P_R2);
@@ -218,28 +220,28 @@ fn mont_pow(a: u256, e: u256, m: u256, n0: u64, r2: u256) -> u256 {
 
 pub fn fe_add(a: u256, b: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fadd(P, a, b).v;
+        return prims::prim_fadd(P, a, b).v;
     }
     return addmod(a, b, P);
 }
 
 pub fn fe_sub(a: u256, b: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fsub(P, a, b).v;
+        return prims::prim_fsub(P, a, b).v;
     }
     return submod(a, b, P);
 }
 
 pub fn fe_mul(a: u256, b: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fmul(P, a, b).v;
+        return prims::prim_fmul(P, a, b).v;
     }
     return mulmod_mont(a, b, P, P_N0, P_R2);
 }
 
 pub fn fe_inv(a: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_finv(P, a).v;
+        return prims::prim_finv(P, a).v;
     }
     let z = fm_in(a);
     let c = fm_pow250(z);
@@ -249,7 +251,7 @@ pub fn fe_inv(a: u256) -> u256 {
 // a^((p - 5) / 8) = a^(2^252 - 3), for square roots.
 pub fn fe_pow_p58(a: u256) -> u256 {
     if target_isa() == 2u16 {
-        return prim_fpow(P, ct_reduce(a, P, 1u64), (P - 5u256) / 8u256).v;
+        return prims::prim_fpow(P, ct_reduce(a, P, 1u64), (P - 5u256) / 8u256).v;
     }
     let z = fm_in(a);
     return fm_out(fm_mul(fm_sqr_n(fm_pow250(z).t, 2u64), z));
@@ -313,7 +315,7 @@ fn fres_mask(mask: u256, v: u256) -> FRes {
 }
 
 // A `prims.mb` result as an `FRes`.
-fn fres_of(r: PrimRes) -> FRes {
+fn fres_of(r: prims::PrimRes) -> FRes {
     return FRes { ok: r.ok, v: r.v };
 }
 
@@ -351,7 +353,7 @@ fn fmul_mont(a: u256, b: u256) -> FRes {
 // exercise this path; `fmul_ref` is checked against it in the self-tests.
 pub fn fmul(a: u256, b: u256) -> FRes {
     if target_isa() == 2u16 {
-        return fres_of(prim_fmul(P, a, b));
+        return fres_of(prims::prim_fmul(P, a, b));
     }
     return fmul_mont(a, b);
 }
@@ -378,7 +380,7 @@ pub fn finv(a: u256) -> FRes {
 // (and `v = 0`). Branch-free: a reduced square never equals an unreduced `a`.
 fn fsqrt(a: u256) -> FRes {
     if target_isa() == 2u16 {
-        return fres_of(prim_fsqrt(P, a, P_Z));
+        return fres_of(prims::prim_fsqrt(P, a, P_Z));
     }
     let r0 = fe_mul(fe_pow_p58(a), a % P);
     let r = ct_select(ct_eq_mask(fe_mul(r0, r0), a), r0, fe_mul(r0, SQRTM1));
@@ -422,7 +424,7 @@ fn smul_mont(a: u256, b: u256) -> FRes {
 // exercise this path; `smul_ref` is checked against it in the self-tests.
 pub fn smul(a: u256, b: u256) -> FRes {
     if target_isa() == 2u16 {
-        return fres_of(prim_fmul(L, a, b));
+        return fres_of(prims::prim_fmul(L, a, b));
     }
     return smul_mont(a, b);
 }
@@ -478,8 +480,8 @@ pub fn identity() -> EPoint {
 // is `EC_ADD` (add-2008-hwcd): the same point, in other projective coordinates.
 pub fn eadd(a: EPoint, b: EPoint) -> EPoint {
     if target_isa() == 2u16 {
-        let pa = PrimTe { x: a.x, y: a.y, z: a.z, t: a.t };
-        let r = prim_te_add(ED_DESC, pa, PrimTe { x: b.x, y: b.y, z: b.z, t: b.t }).p;
+        let pa = prims::PrimTe { x: a.x, y: a.y, z: a.z, t: a.t };
+        let r = prims::prim_te_add(ED_DESC, pa, prims::PrimTe { x: b.x, y: b.y, z: b.z, t: b.t }).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
     }
     let aa = fe_mul(fe_sub(a.y, a.x), fe_sub(b.y, b.x));
@@ -497,7 +499,7 @@ pub fn eadd(a: EPoint, b: EPoint) -> EPoint {
 // RFC 8032 section 5.1.4 doubling; `EC_DBL` on `vm-isa-2`.
 fn edbl(a: EPoint) -> EPoint {
     if target_isa() == 2u16 {
-        let r = prim_te_dbl(ED_DESC, PrimTe { x: a.x, y: a.y, z: a.z, t: a.t }).p;
+        let r = prims::prim_te_dbl(ED_DESC, prims::PrimTe { x: a.x, y: a.y, z: a.z, t: a.t }).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
     }
     let aa = fe_mul(a.x, a.x);
@@ -514,7 +516,7 @@ fn edbl(a: EPoint) -> EPoint {
 
 pub fn eneg(a: EPoint) -> EPoint {
     if target_isa() == 2u16 {
-        let r = prim_te_neg(ED_DESC, PrimTe { x: a.x, y: a.y, z: a.z, t: a.t }).p;
+        let r = prims::prim_te_neg(ED_DESC, prims::PrimTe { x: a.x, y: a.y, z: a.z, t: a.t }).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
     }
     return EPoint { x: fe_sub(0u256, a.x), y: a.y, z: a.z, t: fe_sub(0u256, a.t) };
@@ -539,7 +541,7 @@ fn eadd_niels(a: EPoint, ypx: u256, ymx: u256, xy2d: u256) -> EPoint {
 // depends on k.
 fn emul_base(k: secret u256) -> EPoint {
     if target_isa() == 2u16 {
-        let r = prim_te_smul(ED_DESC, k, PrimTe { x: BX, y: BY, z: 1u256, t: BT }).p;
+        let r = prims::prim_te_smul(ED_DESC, k, prims::PrimTe { x: BX, y: BY, z: 1u256, t: BT }).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
     }
     let tab = ED_BASE;
@@ -568,7 +570,7 @@ fn emul_base(k: secret u256) -> EPoint {
 // (recognised by its public coordinates) takes `emul_base`.
 pub fn emul(k: secret u256, p: EPoint) -> EPoint {
     if target_isa() == 2u16 {
-        let r = prim_te_smul(ED_DESC, k, PrimTe { x: p.x, y: p.y, z: p.z, t: p.t }).p;
+        let r = prims::prim_te_smul(ED_DESC, k, prims::PrimTe { x: p.x, y: p.y, z: p.z, t: p.t }).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
     }
     if p.x == BX && p.y == BY && p.z == 1u256 && p.t == BT {
@@ -631,9 +633,9 @@ fn wnaf(k: u256, w: u64) -> [u64; 257] {
 // two-term `EC_MSM_VT`.
 pub fn emul_double_vartime(a: u256, b: u256, q: EPoint) -> EPoint {
     if target_isa() == 2u16 {
-        let pb = PrimTe { x: BX, y: BY, z: 1u256, t: BT };
-        let pq = PrimTe { x: q.x, y: q.y, z: q.z, t: q.t };
-        let r = prim_te_msm_vt2(ED_DESC, [a, b], [pb, pq]).p;
+        let pb = prims::PrimTe { x: BX, y: BY, z: 1u256, t: BT };
+        let pq = prims::PrimTe { x: q.x, y: q.y, z: q.z, t: q.t };
+        let r = prims::prim_te_msm_vt2(ED_DESC, [a, b], [pb, pq]).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
     }
     let na = wnaf(a, 8u64);
@@ -681,7 +683,7 @@ pub fn emul_double_vartime(a: u256, b: u256, q: EPoint) -> EPoint {
 // `vm-isa-2`.
 pub fn emul_vartime(k: u256, p: EPoint) -> EPoint {
     if target_isa() == 2u16 {
-        let r = prim_te_smul_vt(ED_DESC, k, PrimTe { x: p.x, y: p.y, z: p.z, t: p.t }).p;
+        let r = prims::prim_te_smul_vt(ED_DESC, k, prims::PrimTe { x: p.x, y: p.y, z: p.z, t: p.t }).p;
         return EPoint { x: r.x, y: r.y, z: r.z, t: r.t };
     }
     if p.x == BX && p.y == BY && p.z == 1u256 && p.t == BT {
@@ -2163,9 +2165,9 @@ test "moduli: P_Z and L_Z are non-residues; controls fail" {
 // (a = -1 a square, d a non-square) and B is on the curve.
 test "descriptor: ED_DESC is a valid curve through B" {
     assert(is_probable_prime(ED_DESC.p));
-    let b = PrimTe { x: BX, y: BY, z: 1u256, t: BT };
-    assert(prim_te_on_curve(ED_DESC, b));
-    assert(!prim_te_on_curve(PrimCurve { p: P, a: P - 1u256, b: 4u256 }, b));
+    let b = prims::PrimTe { x: BX, y: BY, z: 1u256, t: BT };
+    assert(prims::prim_te_on_curve(ED_DESC, b));
+    assert(!prims::prim_te_on_curve(prims::PrimCurve { p: P, a: P - 1u256, b: 4u256 }, b));
 }
 
 test "constants: d, 2d, sqrt(-1), base point" {

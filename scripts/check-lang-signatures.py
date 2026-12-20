@@ -133,7 +133,8 @@ def manifest_bundle(name):
 
 
 # A curve library goes after the rest of its bundle: prims.mb, whose field precompiles it calls.
-CURVE_LIBRARIES = {b[-1]: b[:-1] for b in map(manifest_bundle, ("Curve25519", "secp256k1"))}
+# ed25519.mb imports prims.mb itself (WS17 M7(b)), and the Ed25519 suites import it.
+CURVE_LIBRARIES = {b[-1]: b[:-1] for b in map(manifest_bundle, ("secp256k1",))}
 
 
 def library(name):
@@ -228,13 +229,11 @@ def self_programs():
     ecdsa_text = strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + library("ecdsa_secp256k1.mb")
     ecdh_text = strip_tests(library("secp256k1.mb")) + "\n" + library("ecdh_secp256k1.mb")
     bip_text = strip_tests(library("secp256k1.mb")) + "\n" + strip_tests(library("sha256.mb")) + "\n" + library("bip340.mb")
-    ed_text = strip_tests(library("ed25519.mb")) + "\n" + strip_tests(library("sha512.mb")) + "\n" + library("ed25519_sig.mb")
     programs = [
         ("self_hashes", "self_hashes.mb", sha_both, None),
         ("self_ecdsa", "self_ecdsa.mb", ecdsa_text, None),
         ("self_bip340", "self_bip340.mb", bip_text, None),
         ("self_ecdh", "self_ecdh.mb", ecdh_text, None),
-        ("self_ed25519", "self_ed25519.mb", ed_text, None),
     ]
     out = []
     for name, filename, text, _ in programs:
@@ -243,11 +242,14 @@ def self_programs():
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(text.rstrip("\n") + "\n")
         out.append((name, path, None))
+    # ed25519_sig.mb imports what it uses (WS17 M7(b)): its self-tests run with it as the root.
+    out.append(("self_ed25519", os.path.join(LIB, "ed25519_sig.mb"), None))
     return out
 
 
 def ed25519_lib_text():
-    return strip_tests(library("ed25519.mb")) + "\n" + strip_tests(library("sha512.mb")) + "\n" + strip_tests(library("ed25519_sig.mb"))
+    """The Ed25519 suites' root imports ed25519_sig.mb, which imports what it uses (WS17 M7(b))."""
+    return 'import "std/ed25519_sig.mb" as edsig;\n'
 
 
 def ecdsa_lib_text():
@@ -277,16 +279,16 @@ def suite_ed25519_rfc8032(pins, tamper_index=None):
         pk = bytes.fromhex(vec["public_key"])
         msg = bytes.fromhex(vec["message"])
         sig = bytes.fromhex(vec["signature"])
-        verify_assert = "assert(ed25519_verify(pk, msg, sig));"
+        verify_assert = "assert(edsig::ed25519_verify(pk, msg, sig));"
         if tamper_index == idx:
-            verify_assert = "assert(ed25519_verify(pk, msg, sig) == false);"
+            verify_assert = "assert(edsig::ed25519_verify(pk, msg, sig) == false);"
         body = [
             "let seed = %s;" % bytes_lit(seed),
             "let pk = %s;" % bytes_lit(pk),
             "let msg = %s;" % bytes_lit(msg),
             "let sig = %s;" % bytes_lit(sig),
-            "assert(ed25519_key_eq(ed25519_public_key(seed), pk));",
-            "assert(ed25519_sig_eq(ed25519_sign(seed, msg), sig));",
+            "assert(edsig::ed25519_key_eq(edsig::ed25519_public_key(seed), pk));",
+            "assert(edsig::ed25519_sig_eq(edsig::ed25519_sign(seed, msg), sig));",
             verify_assert,
         ]
         blocks.append(make_block(name, body))
@@ -344,7 +346,7 @@ def suite_ed25519_wycheproof(pins, full=False):
             "let pk = %s;" % bytes_lit(row["pk"]),
             "let msg = %s;" % bytes_lit(row["msg"]),
             "let sig = %s;" % bytes_lit(row["sig"]),
-            "assert(ed25519_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
+            "assert(edsig::ed25519_verify(pk, msg, sig) == %s);" % ("true" if expected else "false"),
         ]
         blocks.append(make_block("wycheproof_ed25519_%d" % row["tcId"], body))
     if full and len(blocks) != ED_WYCHEPROOF_TOTAL:
@@ -643,14 +645,14 @@ def suite_generated(pins):
         seed = hex_bytes(cols[1])
         pk = hex_bytes(cols[2])
         ed_blocks.append(make_block("gen_ed25519_key_%d" % idx, [
-            "assert(ed25519_key_eq(ed25519_public_key(%s), %s));" % (bytes_lit(seed), bytes_lit(pk)),
+            "assert(edsig::ed25519_key_eq(edsig::ed25519_public_key(%s), %s));" % (bytes_lit(seed), bytes_lit(pk)),
         ]))
     for idx, cols in enumerate(pick(ed_lines, "ed25519_sign", 2)):
         seed = hex_bytes(cols[1])
         msg = hex_bytes(cols[2], allow_dash=True)
         sig = hex_bytes(cols[3])
         ed_blocks.append(make_block("gen_ed25519_sign_%d" % idx, [
-            "assert(ed25519_sig_eq(ed25519_sign(%s, %s), %s));" % (bytes_lit(seed), bytes_lit(msg), bytes_lit(sig)),
+            "assert(edsig::ed25519_sig_eq(edsig::ed25519_sign(%s, %s), %s));" % (bytes_lit(seed), bytes_lit(msg), bytes_lit(sig)),
         ]))
     everify_rows = pick_value(ed_lines, "ed25519_verify", 2, 1) + pick_value(ed_lines, "ed25519_verify", 1, 0)
     for idx, cols in enumerate(everify_rows):
@@ -659,7 +661,7 @@ def suite_generated(pins):
         sig = hex_bytes(cols[3])
         want = cols[4] == "1"
         ed_blocks.append(make_block("gen_ed25519_verify_%d" % idx, [
-            "assert(ed25519_verify(%s, %s, %s) == %s);" % (
+            "assert(edsig::ed25519_verify(%s, %s, %s) == %s);" % (
                 bytes_lit(pk), bytes_lit(msg), bytes_lit(sig), "true" if want else "false"),
         ]))
 

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Generate Milkybar-subset test suites from the committed conformance vectors.
 
-Writes one `.mb` per suite (library source plus one `test "<suite>#<i>"` block per vector).
+Writes one `.mb` per suite (library source, or imports of a migrated library, plus one
+`test "<suite>#<i>"` block per vector).
 --public adds the pinned public hash suites, --tier-a the law suites with expected values
 from the independent Python oracles below; --tamper SUITE#I flips one expected value.
 
@@ -14,6 +15,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -34,9 +36,13 @@ def manifest_bundle(name):
 
 # A curve library goes after the rest of its bundle (prims.mb, whose field precompiles it calls),
 # tests stripped; the suites below list bundles without that prefix, which read_library adds.
-CURVE_LIBS = {b[-1]: b[:-1] for b in map(manifest_bundle, ("Curve25519", "secp256k1"))}
+CURVE_LIBS = {"ed25519.mb": ("prims.mb",), "secp256k1.mb": manifest_bundle("secp256k1")[:-1]}
+# Libraries that import their dependencies (WS17 M7(b)), with their aliases. A suite of only
+# these is a root that imports them and calls `ALIAS::name` (`qualify`); pasted into a suite of
+# legacy files, one loses its imports and qualifiers (`read_library`).
+IMPORTED = {"ed25519.mb": "ed", "ristretto255.mb": "rist"}
 # SUITE name -> (vector file under generated/, library file(s), pinned data-line count, curve tag)
-RISTRETTO_LIBS = manifest_bundle("Ristretto255")[1:]
+RISTRETTO_LIBS = ("ed25519.mb", "ristretto255.mb")
 SUITES = {
     "keccak_f": ("keccak_f.vec", "keccak.mb", 64, "keccak"),
     "hashes": ("hashes.vec", "keccak.mb", 208, "keccak"),
@@ -996,9 +1002,14 @@ TIER_A_SUITES = {
 
 
 def read_library(lib_file):
-    """A lib/lang file, after the rest of its bundle without tests for a curve library."""
+    """A lib/lang file, after the rest of its bundle without tests for a curve library, and
+    without its imports and their qualifiers for an imported one."""
     with open(os.path.join(LIB_DIR, lib_file), "r", encoding="utf-8") as fh:
         src = fh.read()
+    aliases = re.findall(r'^import "[^"]*" as (\w+);\n', src, re.M)
+    if aliases:
+        src = re.sub(r'^(import [^\n]*\n)+\n', "", src, count=1, flags=re.M)
+        src = re.sub(r"\b(?:%s)::" % "|".join(aliases), "", src)
     if lib_file not in CURVE_LIBS:
         return src
     prefix, skip = [], False
@@ -1013,6 +1024,37 @@ def read_library(lib_file):
     return "".join(prefix) + "\n" + src
 
 
+def imports(lib_files):
+    """The root's imports of `lib_files`, or None unless every one is imported."""
+    if not all(f in IMPORTED for f in lib_files):
+        return None
+    return "".join('import "std/%s" as %s;\n' % (f, IMPORTED[f]) for f in lib_files)
+
+
+# A name that a test body uses, outside a string, not after `.`, `::` or inside a word.
+BODY_NAME = re.compile(r'b?"(?:\\.|[^"\\])*"|(?<![.\w:])([A-Za-z_]\w*)(?![\w:])')
+
+
+def qualify(body, lib_files):
+    """`body` with each `pub` item of the imported `lib_files` written `ALIAS::name`."""
+    owners = {}
+    for f in lib_files:
+        with open(os.path.join(LIB_DIR, f), "r", encoding="utf-8") as fh:
+            for n in re.findall(r"^pub (?:fn|struct|const|table) (\w+)", fh.read(), re.M):
+                owners.setdefault(n, []).append(IMPORTED[f])
+    local = {n for line in body for n in re.findall(r"\blet (?:mut )?(\w+)", line)}
+
+    def name(m):
+        n = m.group(1)
+        if n is None or n in local or n not in owners:
+            return m.group(0)
+        if len(owners[n]) > 1:
+            raise GenError("%s is in more than one of %s" % (n, ", ".join(lib_files)))
+        return "%s::%s" % (owners[n][0], n)
+
+    return [BODY_NAME.sub(name, line) for line in body]
+
+
 def build_tier_a_suite(name, tamper_index):
     lib_file, expected_count, policy, gen = TIER_A_SUITES[name]
     if tamper_index is not None and not (0 <= tamper_index < expected_count):
@@ -1021,10 +1063,12 @@ def build_tier_a_suite(name, tamper_index):
     lib_path = os.path.join(LIB_DIR, lib_file)
     if not os.path.isfile(lib_path):
         raise GenError("missing library %s" % lib_path)
-    lib_src = read_library(lib_file)
+    lib_src = imports([lib_file]) or read_library(lib_file)
     tests = gen(tamper_index)
     if len(tests) != expected_count:
         raise GenError("%s: built %d tests, expected %d" % (name, len(tests), expected_count))
+    if lib_file in IMPORTED:
+        tests = [(desc, qualify(body, [lib_file])) for desc, body in tests]
     out = [
         lib_src.rstrip("\n") + "\n",
         "// ===== tier-a law vectors: %s (independent Python oracle, seed %s) =====\n"
@@ -1323,9 +1367,9 @@ def build_suite(name, tamper_index):
     lines = rfc9496_lines(vec_path) if vec_file.endswith(".json") else data_lines(vec_path)
     if len(lines) != expected_count:
         raise GenError("%s: expected %d data lines, found %d" % (vec_file, expected_count, len(lines)))
-    lib_src = ""
-    for path in lib_paths:
-        lib_src += read_library(os.path.basename(path)).rstrip("\n") + "\n\n"
+    lib_files = [os.path.basename(path) for path in lib_paths]
+    imported = imports(lib_files)
+    lib_src = imported or "".join(read_library(f).rstrip("\n") + "\n\n" for f in lib_files)
     if tamper_index is not None and not (0 <= tamper_index < len(lines)):
         raise GenError("--tamper index %d out of range for %s" % (tamper_index, name))
 
@@ -1346,6 +1390,8 @@ def build_suite(name, tamper_index):
             body = gen_mb(cols, where, tamper, secp=tag == "mbsecp")
         else:
             body = gen_arith(curve, cols, where, tamper)
+        if imported:
+            body = qualify(body, lib_files)
         desc = " ".join(cols[:2]) if cols[0] in ("field", "scalar") else cols[0]
         out.append(block("%s#%d" % (name, index), "%s data line %d: %s" % (vec_file, index, desc), body))
     return "\n".join(out), len(lines)
