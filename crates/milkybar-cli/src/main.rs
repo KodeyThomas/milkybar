@@ -7,6 +7,7 @@ use rand_core::RngCore;
 
 mod attack_header;
 mod attack_json;
+mod attack_view;
 mod chart;
 mod compile;
 mod confirm_vm;
@@ -20,6 +21,7 @@ mod json;
 mod lang_audit;
 mod lower;
 mod root;
+mod style;
 mod tty;
 mod vm_run;
 
@@ -240,6 +242,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     use milkybar_core::attack::{AttackOptions, Verdict};
 
     let usage = |m: &str| -> ! { flags::usage("attack", m) };
+    let started = std::time::Instant::now();
     let mut options = AttackOptions::default();
     let mut vm = confirm_vm::ConfirmVm::from_flags(args);
     if let Some(v) = args.value("--budget") {
@@ -353,6 +356,29 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             let goal = attack_json::goal(line, r, replay.as_ref());
             println!("{}", attack_json::with_engine(goal, engine, d.as_ref()));
         }
+    } else if tty::stdout_is_tty() {
+        let mut fields = attack_header::fields(&ast, report.sessions);
+        if engine != engine::Engine::Ast {
+            fields.push(("engine", engine.name().to_string()));
+        }
+        let analyzer = (static_errors > 0).then(|| {
+            format!(
+                "the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
+            )
+        });
+        let rows: Vec<attack_view::Row<'_>> = (report.results.iter().zip(&replays))
+            .zip(&disagreements)
+            .map(|((r, replay), d)| (r, replay.as_ref(), d.as_ref()))
+            .collect();
+        attack_view::View {
+            name: &ast.name.name,
+            fields,
+            notes: analyzer.into_iter().chain(report.notes.clone()).collect(),
+            source,
+            full_values: args.has("--full-values"),
+            elapsed: started.elapsed(),
+        }
+        .print(&rows);
     } else {
         println!("protocol {}", ast.name.name);
         for h in &header {
@@ -371,7 +397,6 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         }
         for ((r, replay), d) in (report.results.iter().zip(&replays)).zip(&disagreements) {
             let (line, _) = r.span.line_col(source);
-            let verdict = |label| tty::verdict_line(line, &r.goal, label);
             let differ = d.as_ref().map(|d| {
                 let (a, v) = (engine::kind(&d.ast), engine::kind(&d.vm));
                 let what = if d.conflict { "CONFLICT" } else { "differ" };
@@ -382,40 +407,27 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                 )
             });
             let differ = differ.unwrap_or_default();
-            match &r.verdict {
-                Verdict::Holds(m) => println!("{}\n      {m}{differ}", verdict("HOLDS")),
-                Verdict::Attack {
-                    summary,
-                    trace,
-                    derivation,
-                    attack_trace,
-                } => {
-                    println!("{}\n      {summary}{differ}", verdict("ATTACK"));
-                    let tty = tty::stdout_is_tty();
-                    if let Some((replay, isa)) = replay {
-                        println!("      vm: {}", replay.line(*isa));
-                        if let (true, confirm_vm::Replay::Confirmed { steps, .. }) = (tty, replay) {
-                            let steps: Vec<_> =
-                                steps.iter().map(|(s, g)| (s.as_str(), *g)).collect();
-                            for bar in tty::gas_bars(&steps, None) {
-                                println!("        {bar}");
-                            }
-                        }
-                    }
-                    for d in derivation {
-                        println!("        attacker derivation: {d}");
-                    }
-                    let chart = || chart::draw(attack_trace, tty::unicode(), diag::use_color());
-                    let lines = if tty { chart() } else { trace.clone() };
-                    for t in lines {
-                        println!("        {t}");
-                    }
+            let (label, reason) = match &r.verdict {
+                Verdict::Holds(m) => ("HOLDS", m),
+                Verdict::Attack { summary, .. } => ("ATTACK", summary),
+                Verdict::Unknown(m) => ("UNKNOWN", m),
+                Verdict::Unsupported(m) => ("UNSUPPORTED", m),
+                Verdict::Vacuous(m) => ("VACUOUS", m),
+            };
+            println!("  line {line}: {}  {label}\n      {reason}{differ}", r.goal);
+            if let Verdict::Attack {
+                trace, derivation, ..
+            } = &r.verdict
+            {
+                if let Some((replay, isa)) = replay {
+                    println!("      vm: {}", replay.line(*isa));
                 }
-                Verdict::Unknown(m) => println!("{}\n      {m}{differ}", verdict("UNKNOWN")),
-                Verdict::Unsupported(m) => {
-                    println!("{}\n      {m}{differ}", verdict("UNSUPPORTED"));
+                for d in derivation {
+                    println!("        attacker derivation: {d}");
                 }
-                Verdict::Vacuous(m) => println!("{}\n      {m}{differ}", verdict("VACUOUS")),
+                for t in trace {
+                    println!("        {t}");
+                }
             }
         }
     }

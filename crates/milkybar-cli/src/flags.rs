@@ -211,6 +211,10 @@ const COMMANDS: &[Command] = &[
                 "--no-confirm-vm",
                 "skip the VM replay (--confirm-vm, the default, is a no-op)",
             ),
+            switch(
+                "--full-values",
+                "print points, scalars and digests in full on a terminal",
+            ),
             hidden_switch("--confirm-vm", "replay attacks on the VM (default, no-op)"),
             opt("--profile", "P", "replay VM profile: default or researcher"),
             opt(

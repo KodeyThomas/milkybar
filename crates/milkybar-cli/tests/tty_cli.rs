@@ -132,6 +132,7 @@ fn trace_lines(out: &Output) -> Vec<String> {
         .expect("a trace");
     lines[start..]
         .iter()
+        .take_while(|l| !l.is_empty())
         .map(std::string::ToString::to_string)
         .collect()
 }
@@ -332,4 +333,47 @@ fn terminal_vm_run_trace_gets_gas_bars() {
     assert!(line.contains(" ▕█") && line.contains("▏ "), "{line}");
     let total = |s: &str| s.lines().last().unwrap().to_string();
     assert_eq!(total(&tty), total(&piped));
+}
+
+#[test]
+fn terminal_attack_is_laid_out_in_blocks() {
+    let out = text(&attack(&[TTY, ("NO_COLOR", "1"), ("COLUMNS", "100")], &[]).stdout);
+    let lines: Vec<&str> = out.lines().collect();
+    assert_eq!(lines[0], "protocol BlindSchnorr");
+    for key in ["model", "sessions", "network", "corrupt", "leaks"] {
+        let row = format!("  {key:<10}");
+        assert!(lines.iter().any(|l| l.starts_with(&row)), "{key}: {out}");
+    }
+    assert!(
+        lines.iter().all(|l| l.chars().count() <= 100
+            || l.contains("  session ")
+            || l.contains(" accepts in ")),
+        "{out}"
+    );
+    assert!(
+        out.contains("      | no attack found within bounds\n      | - "),
+        "{out}"
+    );
+    assert!(!out.contains("  threat: "), "{out}");
+    let last = lines.last().unwrap();
+    assert!(
+        last.starts_with("  1 holds - 1 attack - 1 unknown  in "),
+        "{last}"
+    );
+    let color = text(&attack(&[TTY], &[]).stdout);
+    assert!(color.contains("\x1b[32m1 holds\x1b[0m"), "{color}");
+    assert!(color.contains("\x1b[31m1 attack\x1b[0m"), "{color}");
+}
+
+#[test]
+fn terminal_attack_shortens_values_unless_asked() {
+    let hex = |s: &str| {
+        s.split(|c: char| !c.is_ascii_hexdigit())
+            .any(|w| w.len() == 64)
+    };
+    let short = text(&attack(&[TTY, ("NO_COLOR", "1")], &[]).stdout);
+    let full = text(&attack(&[TTY, ("NO_COLOR", "1")], &["--full-values"]).stdout);
+    let piped = text(&attack(&[], &[]).stdout);
+    assert!(!hex(&short), "{short}");
+    assert!(hex(&full) && hex(&piped));
 }

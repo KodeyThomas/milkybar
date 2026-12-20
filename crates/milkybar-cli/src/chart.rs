@@ -1,5 +1,7 @@
 use milkybar_core::attack::{AttackClaim, AttackTrace, WireAction};
 
+use crate::style::{ALERT, BOLD, RED, RESET, Style};
+
 #[derive(Clone, Copy, PartialEq)]
 enum Ink {
     Plain,
@@ -11,8 +13,8 @@ impl Ink {
     fn sgr(self) -> &'static str {
         match self {
             Self::Plain => "",
-            Self::Attacker => "\x1b[31m",
-            Self::Claim => "\x1b[1;31m",
+            Self::Attacker => RED,
+            Self::Claim => ALERT,
         }
     }
 }
@@ -59,6 +61,13 @@ struct Chart {
 }
 
 impl Chart {
+    fn style(&self) -> Style {
+        Style {
+            color: self.color,
+            unicode: false,
+        }
+    }
+
     fn lane(&self, name: &str) -> usize {
         self.names.iter().position(|n| n == name).unwrap_or(0)
     }
@@ -80,20 +89,19 @@ impl Chart {
         let mut ink = Ink::Plain;
         for (c, i) in cells {
             if self.color && i != ink {
-                row += if ink == Ink::Plain { "" } else { "\x1b[0m" };
-                row += i.sgr();
+                row += if ink == Ink::Plain { "" } else { RESET };
+                if i != Ink::Plain {
+                    row += &Style::open(i.sgr());
+                }
                 ink = i;
             }
             row.push(c);
         }
         if self.color && ink != Ink::Plain {
-            row += "\x1b[0m";
+            row += RESET;
         }
         row += "  ";
-        match (self.color, label_ink) {
-            (true, Ink::Plain) | (false, _) => row += label,
-            (true, ink) => row += &format!("{}{label}\x1b[0m", ink.sgr()),
-        }
+        row += &self.style().paint(label_ink.sgr(), label);
         self.rows.push(row.trim_end().to_string());
     }
 
@@ -162,10 +170,7 @@ pub fn draw(trace: &AttackTrace, unicode: bool, color: bool) -> Vec<String> {
         header += &" ".repeat(start.saturating_sub(header.chars().count()));
         header += name;
     }
-    chart.rows.push(match color {
-        true => format!("\x1b[1m{header}\x1b[0m"),
-        false => header,
-    });
+    chart.rows.push(chart.style().paint(BOLD, &header));
 
     let mut at = None;
     for w in &trace.wires {

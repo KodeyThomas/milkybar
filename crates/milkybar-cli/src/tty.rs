@@ -3,6 +3,8 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::style::{CYAN, DIM, Style};
+
 const FORCE_TTY: &str = "MILKYBAR_TEST_FORCE_TTY";
 
 fn forced() -> bool {
@@ -25,28 +27,6 @@ pub fn unicode() -> bool {
             let v = v.to_ascii_lowercase();
             v.contains("utf-8") || v.contains("utf8")
         })
-}
-
-fn render_badge(label: &str, color: bool) -> String {
-    if !color {
-        return format!("{:<13}", format!("[{label}]"));
-    }
-    let bg = match label {
-        "HOLDS" => "42",
-        "ATTACK" => "41",
-        "UNKNOWN" => "43",
-        _ => "47",
-    };
-    format!("\x1b[1;30;{bg}m {label:<11} \x1b[0m")
-}
-
-pub fn verdict_line(line: usize, goal: &str, label: &str) -> String {
-    if stdout_is_tty() {
-        let badge = render_badge(label, crate::diag::use_color());
-        format!("  {badge} line {line}: {goal}")
-    } else {
-        format!("  line {line}: {goal}  {label}")
-    }
 }
 
 pub struct Progress(Option<(Sender<()>, JoinHandle<()>)>);
@@ -96,11 +76,12 @@ fn frame(tick: usize, elapsed: Duration, message: &str, unicode: bool, color: bo
         ASCII[tick % ASCII.len()]
     };
     let secs = elapsed.as_secs_f64();
-    if color {
-        format!("\x1b[36m{spin}\x1b[0m {message}  \x1b[2m{secs:.1}s\x1b[0m")
-    } else {
-        format!("{spin} {message}  {secs:.1}s")
-    }
+    let style = Style { color, unicode };
+    format!(
+        "{} {message}  {}",
+        style.paint(CYAN, &spin.to_string()),
+        style.paint(DIM, &format!("{secs:.1}s"))
+    )
 }
 
 pub fn gas_bars(rows: &[(&str, u64)], limit: Option<u64>) -> Vec<String> {
@@ -142,43 +123,13 @@ fn render_bar(gas: u64, scale: u64, unicode: bool, color: bool) -> String {
     let empty = WIDTH as usize - full as usize - usize::from(part > 0);
     let rest = (if unicode { " " } else { "." }).repeat(empty);
     let (open, close) = if unicode { ('▕', '▏') } else { ('[', ']') };
-    if color {
-        format!("{open}\x1b[36m{fill}\x1b[0m{rest}{close}")
-    } else {
-        format!("{open}{fill}{rest}{close}")
-    }
+    let fill = Style { color, unicode }.paint(CYAN, &fill);
+    format!("{open}{fill}{rest}{close}")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn badges_snapshot() {
-        let all = ["HOLDS", "ATTACK", "UNKNOWN", "UNSUPPORTED", "VACUOUS"];
-        let plain: Vec<String> = all.iter().map(|l| render_badge(l, false)).collect();
-        assert_eq!(
-            plain,
-            [
-                "[HOLDS]      ",
-                "[ATTACK]     ",
-                "[UNKNOWN]    ",
-                "[UNSUPPORTED]",
-                "[VACUOUS]    "
-            ]
-        );
-        let colored: Vec<String> = all.iter().map(|l| render_badge(l, true)).collect();
-        assert_eq!(
-            colored,
-            [
-                "\x1b[1;30;42m HOLDS       \x1b[0m",
-                "\x1b[1;30;41m ATTACK      \x1b[0m",
-                "\x1b[1;30;43m UNKNOWN     \x1b[0m",
-                "\x1b[1;30;47m UNSUPPORTED \x1b[0m",
-                "\x1b[1;30;47m VACUOUS     \x1b[0m"
-            ]
-        );
-    }
 
     #[test]
     fn bars_snapshot() {
