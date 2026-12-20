@@ -10,12 +10,12 @@ fn diagnostics(src: &str) -> Vec<(&'static str, String)> {
         .into_iter()
         .inspect(|d| {
             let severity = match d.code {
-                Some("L0412") => Severity::Warning,
+                "L0412" => Severity::Warning,
                 _ => Severity::Error,
             };
             assert_eq!(d.severity, severity, "{d:?}");
         })
-        .map(|d| (d.code.expect("code"), d.message))
+        .map(|d| (d.code, d.message))
         .collect()
 }
 
@@ -132,7 +132,7 @@ fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
     // One report for the one sink, although two calls reach it.
     assert_eq!(diags.len(), 1, "{diags:?}");
     let d = &diags[0];
-    assert_eq!(d.code, Some("L0402"));
+    assert_eq!(d.code, "L0402");
     assert!(
         d.message.contains("the `if` condition in `leaf`"),
         "{}",

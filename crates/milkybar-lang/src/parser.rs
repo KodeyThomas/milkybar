@@ -63,6 +63,7 @@ impl<'t> Parser<'t> {
     fn depth_error(&mut self, span: Span) {
         self.error(
             Diagnostic::error(
+                codes::TOO_DEEP,
                 format!("nesting exceeds the limit of {MAX_DEPTH} levels"),
                 span,
             )
@@ -119,14 +120,16 @@ impl<'t> Parser<'t> {
                     TokenKind::Struct | TokenKind::Const | TokenKind::Table | TokenKind::Fn
                 )
             {
-                let mut d = Diagnostic::error(
+                let code = if self.at(&TokenKind::Test) || self.at_ident("import") {
+                    codes::PUB_MISPLACED
+                } else {
+                    codes::SYNTAX
+                };
+                self.error(Diagnostic::error(
+                    code,
                     "expected `fn`, `struct`, `const`, `table` or `field` after `pub`",
                     self.peek_span(),
-                );
-                if self.at(&TokenKind::Test) || self.at_ident("import") {
-                    d = d.with_code(codes::PUB_MISPLACED);
-                }
-                self.error(d);
+                ));
                 self.recover_item();
                 continue;
             }
@@ -154,7 +157,7 @@ impl<'t> Parser<'t> {
                 tok => {
                     let span = self.peek_span();
                     let msg = format!("expected an item, found {}", display_kind(tok));
-                    self.error(Diagnostic::error(msg, span));
+                    self.error(Diagnostic::error(codes::SYNTAX, msg, span));
                     self.recover_item();
                 }
             }
@@ -410,7 +413,11 @@ impl<'t> Parser<'t> {
                 if self.eat(&TokenKind::RParen) {
                     return Some(Type::Unit);
                 }
-                self.error(Diagnostic::error("expected `)` in unit type `()`", span));
+                self.error(Diagnostic::error(
+                    codes::SYNTAX,
+                    "expected `)` in unit type `()`",
+                    span,
+                ));
                 None
             }
             TokenKind::LBracket => {
@@ -468,8 +475,8 @@ impl<'t> Parser<'t> {
             TokenKind::LBrace => self.nested(Self::parse_block).map(Stmt::Block),
             TokenKind::Let => self.parse_let(),
             TokenKind::Ident(s) if s == "pub" && self.peek_nth(1) == &TokenKind::Let => {
-                let d = Diagnostic::error("`pub` on a local", self.peek_span())
-                    .with_code(codes::PUB_MISPLACED);
+                let d =
+                    Diagnostic::error(codes::PUB_MISPLACED, "`pub` on a local", self.peek_span());
                 self.error(d);
                 self.pos += 1;
                 self.parse_let()
@@ -612,6 +619,7 @@ impl<'t> Parser<'t> {
             }
             other => {
                 self.error(Diagnostic::error(
+                    codes::SYNTAX,
                     "invalid assignment target (expected a variable, field, or index)",
                     other.span(),
                 ));
@@ -859,9 +867,12 @@ impl<'t> Parser<'t> {
             _ => {
                 let span = self.peek_span();
                 self.errors.push(
-                    Diagnostic::error("`declassify` needs a non-empty string-literal reason", span)
-                        .with_code(codes::DECLASSIFY_REASON)
-                        .with_help("write `declassify(value, \"why this may be public\")`"),
+                    Diagnostic::error(
+                        codes::DECLASSIFY_REASON,
+                        "`declassify` needs a non-empty string-literal reason",
+                        span,
+                    )
+                    .with_help("write `declassify(value, \"why this may be public\")`"),
                 );
                 String::new()
             }
@@ -1013,7 +1024,7 @@ impl<'t> Parser<'t> {
 
     fn error_here(&mut self, msg: &str) {
         let span = self.peek_span();
-        self.error(Diagnostic::error(msg, span));
+        self.error(Diagnostic::error(codes::SYNTAX, msg, span));
     }
 
     fn span_from(&self, start: Span) -> Span {

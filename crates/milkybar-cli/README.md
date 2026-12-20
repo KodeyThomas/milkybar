@@ -17,7 +17,8 @@ Every diagnostic carries a code, and every code lives in one registry,
 protocol language, `L` for the implementation language, `V` for the VM. The
 `M` blocks are `M00xx` lexer, `M01xx` syntax, `M03xx` names, `M04xx` types,
 `M05xx` secrets and nonces, `M06xx` sends, `M07xx` groups, `M08xx` threat
-models and goals, `M09xx` the runtime and `M10xx` compiling for the VM.
+models and goals, `M09xx` the runtime and `M10xx` compiling for the VM; the
+`L` blocks are `L00xx` lexer, `L01xx` syntax and `L02xx` the checker.
 `M0200`–`M0299` are reserved for WS20, and `L0400`–`L0459` for WS14, WS16 and
 WS17. Every `L04xx` code given out so far (WS14's secrecy codes, WS16's
 arithmetic and field codes, WS17's module codes) is registered, though
@@ -26,7 +27,9 @@ constants. `milkybar explain CODE` prints a code's entry, and exits 1 for a
 code with no entry.
 
 One mistake gives one diagnostic: an unknown name is reported at its first
-use only, and the parser stops at the first syntax error.
+use only, and the protocol parser stops at the first syntax error. In the
+implementation language a `let` that failed silences later uses of its name,
+and the parser resumes at the next item, so a later syntax error is a new one.
 
 When stderr is a terminal, diagnostics are drawn with `annotate-snippets`,
 with the code in the title (`error[M0004]: ...`) and a pointer to

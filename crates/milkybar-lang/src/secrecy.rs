@@ -518,13 +518,11 @@ impl Cx<'_> {
                 });
                 let t = self.expr(value);
                 if t.flat() == 0 {
-                    self.warnings.push(
-                        Diagnostic::warning(
-                            "`declassify` of a value that is already public",
-                            *span,
-                        )
-                        .with_code(codes::DECLASSIFY_PUBLIC),
-                    );
+                    self.warnings.push(Diagnostic::warning(
+                        codes::DECLASSIFY_PUBLIC,
+                        "`declassify` of a value that is already public",
+                        *span,
+                    ));
                 }
                 t.map(&|_| 0)
             }
@@ -834,15 +832,18 @@ pub fn audit(prog: &Program) -> Audit {
             let kind = r.site.kind;
             let sink = Span::new(r.site.at.0, r.site.at.1);
             let d = if r.path.is_empty() {
-                Diagnostic::error(format!("the {} depends on a secret", kind.noun()), sink)
-                    .with_code(kind.code())
+                Diagnostic::error(
+                    kind.code(),
+                    format!("the {} depends on a secret", kind.noun()),
+                    sink,
+                )
             } else {
                 let func = fn_name(r.site.func);
                 Diagnostic::error(
+                    codes::SECRET_IN_CALLEE,
                     format!("a secret argument reaches the {} in {func}", kind.noun()),
                     r.display,
                 )
-                .with_code(codes::SECRET_IN_CALLEE)
                 .with_note(
                     format!("{} -> the {} in {func}", r.path.join(" -> "), kind.noun()),
                     Some(sink),

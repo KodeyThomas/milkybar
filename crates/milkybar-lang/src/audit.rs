@@ -76,9 +76,9 @@ impl Bundle {
                 }
                 Severity::Warning => "warning",
             };
-            let code = d.code.map(|c| format!("[{c}]")).unwrap_or_default();
             out += &format!(
-                "{severity}{code} {} in {}: {}\n",
+                "{severity}[{}] {} in {}: {}\n",
+                d.code,
                 self.locate(d.span),
                 enclosing(prog, d.span),
                 d.message

@@ -155,7 +155,7 @@ fn every_bundle_lowers_as_its_concatenation() {
         });
         // `split` imports every earlier module, used or not; every item is `pub`.
         assert!(
-            loaded.warnings.iter().all(|w| w.code == Some("L0450")),
+            loaded.warnings.iter().all(|w| w.code == "L0450"),
             "{name}: {:?}",
             loaded.warnings
         );
@@ -271,7 +271,7 @@ fn an_unused_import_changes_no_byte() {
         let mut more = files.clone();
         more.insert(root.clone(), with_imports(&files[&root], &extra));
         let (imported, warnings) = load(&more);
-        let unused = warnings.iter().filter(|w| w.code == Some("L0450"));
+        let unused = warnings.iter().filter(|w| w.code == "L0450");
         assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
         assert!(imported.funcs.len() > program.funcs.len(), "{name}");
         let a = artifacts(&program, &fns);

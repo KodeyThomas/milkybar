@@ -130,7 +130,7 @@ fn a_new_secret_sink_is_not_a_known_gap() {
         g.source.insert_str(at, planted);
         let (_, refused) = gaps(&g);
         assert!(
-            refused.iter().any(|d| d.code == Some(code)),
+            refused.iter().any(|d| d.code == code),
             "{planted}: {refused:#?}"
         );
         g.source = g.source.replacen(planted, "", 1);
@@ -143,7 +143,7 @@ fn a_new_secret_sink_is_not_a_known_gap() {
     }";
     let g = milkybar_proto::generate(&milkybar_core::parser::parse_str(leak).unwrap()).unwrap();
     let (_, refused) = gaps(&g);
-    assert!(refused.iter().any(|d| d.code == Some(SECRET_TO_PUBLIC)));
+    assert!(refused.iter().any(|d| d.code == SECRET_TO_PUBLIC));
 }
 
 /// A secret sent without `reveal` reaches the public outbox: the analyzer's error is also the
@@ -160,7 +160,7 @@ fn a_secret_sent_without_reveal_is_l0409() {
     let g = milkybar_proto::generate(&proto).unwrap();
     let diags = milkybar_lang::secrecy::check(&compile("Leak", &g));
     assert!(
-        diags.iter().any(|d| d.code == Some(SECRET_TO_PUBLIC)),
+        diags.iter().any(|d| d.code == SECRET_TO_PUBLIC),
         "{diags:#?}"
     );
     let revealed = src.replace("A -> B: x;", "reveal A -> B: x;");
