@@ -30,6 +30,10 @@
 //! same way, by rewinding that prover, so the rule does not depend on the
 //! session count. Corrupt roles and leaks are outside it. Every condition is
 //! syntactic; nothing here depends on a search budget.
+//!
+//! [`special_soundness`] reads the conditions from the protocol's syntax (the AST engine);
+//! [`summary_special_soundness`] reads them from the entry summaries' dataflow and the
+//! manifest's messages (the symbolic VM, WS18 M10; its README, sections 2 and 6.10).
 
 use std::collections::BTreeSet;
 
@@ -37,7 +41,9 @@ use rand_core::{CryptoRng, RngCore};
 
 use super::bind::definitions;
 use super::coverage::hash_call_parts;
+use super::facts::{Facts, var_name};
 use super::sim::RunData;
+use super::summary::{Check, Entry, Node, NodeId, Part, Summary};
 use super::syntax::{same_expr, shadowed_generator_binding, verifier_trusts};
 use crate::ast::{
     BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem, UnaryOp,
@@ -358,6 +364,288 @@ pub(super) fn special_soundness<F: Field>(
             let sum: Vec<String> = s
                 .responses
                 .iter()
+                .map(|(r, b)| format!("{r}*{b}"))
+                .collect();
+            format!(
+                "{} == {} + c*{}",
+                sum.join(" + "),
+                s.commitment,
+                s.statement
+            )
+        })
+        .collect();
+    let generators = sigmas.iter().any(|s| s.responses.len() > 1);
+    Some(format!(
+        "special soundness: two accepting transcripts of {{{}}} with one commitment and distinct challenges determine {owner}.{witness}{}, and the challenge c is {how}",
+        statements.join(", "),
+        if generators {
+            " unless the prover knows a discrete-log relation between the generators"
+        } else {
+            ""
+        }
+    ))
+}
+
+/// A point of a summary's point equation: a declared generator or a role's point variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Pt<'e> {
+    Gen(&'e str),
+    Var(&'e str),
+}
+
+impl<'e> Pt<'e> {
+    fn name(self) -> &'e str {
+        match self {
+            Pt::Gen(n) | Pt::Var(n) => n,
+        }
+    }
+}
+
+/// One signed term `factor * point` (or a bare `point`) of a summary point equation.
+struct PointTerm<'e> {
+    neg: bool,
+    factor: Option<NodeId>,
+    point: Pt<'e>,
+}
+
+/// A bare point: a generator, or a field the entry does not rebind.
+fn pt(e: &Entry, n: NodeId) -> Option<Pt<'_>> {
+    match &e.nodes[n as usize] {
+        Node::Generator(g) => Some(Pt::Gen(g)),
+        Node::Field(v) if e.writes.iter().all(|w| w.0 != *v) => Some(Pt::Var(v)),
+        _ => None,
+    }
+}
+
+/// Flatten a sum of point terms of `e`; `None` outside that shape.
+fn point_terms<'e>(e: &'e Entry, n: NodeId, neg: bool, out: &mut Vec<PointTerm<'e>>) -> Option<()> {
+    match &e.nodes[n as usize] {
+        Node::PointAdd(a, b) => {
+            point_terms(e, *a, neg, out)?;
+            point_terms(e, *b, neg, out)?;
+        }
+        Node::PointNeg(a) => point_terms(e, *a, !neg, out)?,
+        Node::Msm(pairs) => {
+            for &(k, p) in pairs {
+                let point = pt(e, p)?;
+                out.push(PointTerm {
+                    neg,
+                    factor: Some(k),
+                    point,
+                });
+            }
+        }
+        _ => out.push(PointTerm {
+            neg,
+            factor: None,
+            point: pt(e, n)?,
+        }),
+    }
+    Some(())
+}
+
+/// `s1*B1 + .. + sn*Bn == R + c*Y`, read from one constraint of a `verify` entry.
+struct SummarySigma<'e> {
+    commitment: &'e str,
+    challenge: NodeId,
+    statement: &'e str,
+    /// (response, generator) pairs.
+    responses: Vec<(&'e str, &'e str)>,
+}
+
+fn summary_sigma(e: &Entry, n: NodeId) -> Option<SummarySigma<'_>> {
+    let Node::Eq(left, right) = e.nodes[n as usize] else {
+        return None;
+    };
+    let mut all = Vec::new();
+    point_terms(e, left, false, &mut all)?;
+    point_terms(e, right, true, &mut all)?;
+    let is_gen = |p: Pt| matches!(p, Pt::Gen(_));
+    let [r] = &all
+        .iter()
+        .filter(|t| t.factor.is_none())
+        .collect::<Vec<_>>()[..]
+    else {
+        return None;
+    };
+    let [y] = &(all.iter())
+        .filter(|t| t.factor.is_some() && !is_gen(t.point))
+        .collect::<Vec<_>>()[..]
+    else {
+        return None;
+    };
+    let mut responses = Vec::new();
+    for t in all.iter().filter(|t| t.factor.is_some() && is_gen(t.point)) {
+        let s = match &e.nodes[t.factor? as usize] {
+            Node::Field(s) => s.as_str(),
+            _ => return None,
+        };
+        if t.neg == r.neg {
+            return None;
+        }
+        responses.push((s, t.point.name()));
+    }
+    let distinct = distinct(responses.iter().map(|p| p.0)).is_some()
+        && distinct(responses.iter().map(|p| p.1)).is_some();
+    let (Pt::Var(commitment), Pt::Var(statement)) = (r.point, y.point) else {
+        return None;
+    };
+    (y.neg == r.neg && !responses.is_empty() && distinct).then(|| SummarySigma {
+        commitment,
+        challenge: y.factor.expect("filtered"),
+        statement,
+        responses,
+    })
+}
+
+/// [`special_soundness`] over the entry summaries: the verifier's `verify` constraints are
+/// the point equations, the owner's setup writes give the statement and its secrets, the
+/// messages give who delivers what, and the verifier's entry order gives when the challenge
+/// is fixed. The threat block is still read from `proto`.
+pub(super) fn summary_special_soundness<F: Field>(
+    proto: &Protocol,
+    summary: &Summary,
+    run: &RunData<'_, impl RngCore + CryptoRng, F>,
+    verifier: &str,
+    owner: &str,
+    witness: &str,
+) -> Option<String> {
+    let clean = proto
+        .threat
+        .as_ref()
+        .is_none_or(|t| t.corrupt.is_empty() && t.leaks.is_empty());
+    if verifier == owner
+        || !clean
+        || summary.gap.is_some()
+        || run.accepted.iter().any(|a| !a.contains(verifier))
+    {
+        return None;
+    }
+    let facts = Facts(summary);
+    let once = |role: &str, n: &str| facts.definitions(role, n) == 1;
+    // Delivered to the verifier exactly once, and only by the owner: the entry that receives it.
+    let from_owner = |n: &str| {
+        let into: Vec<_> = (summary.messages.iter())
+            .filter(|m| !m.known && m.to == verifier && m.var == n)
+            .collect();
+        let [m] = into[..] else { return None };
+        let receiver = (summary.entries.iter()).position(|e| {
+            e.role == verifier
+                && (e.writes.iter())
+                    .any(|(v, w)| v == n && e.nodes[*w as usize] == Node::Inbox(n.to_string()))
+        });
+        (m.from == owner && once(verifier, n)).then_some(receiver?)
+    };
+    let mut verifies =
+        (summary.entries.iter()).filter(|e| e.role == verifier && e.part == Part::Verify);
+    let (Some(block), None) = (verifies.next(), verifies.next()) else {
+        return None;
+    };
+    let sigmas = (block.constraints.iter())
+        .filter(|c| matches!(c.2, Check::Protocol(_)))
+        .map(|&(n, want, _)| want.then(|| summary_sigma(block, n)).flatten())
+        .collect::<Option<Vec<_>>>()?;
+    let challenge = sigmas.first()?.challenge;
+    let mut committed = 0;
+    let mut bound = false;
+    for s in &sigmas {
+        committed = committed.max(from_owner(s.commitment)?);
+        for (r, _) in &s.responses {
+            from_owner(r)?;
+        }
+        // `Y = a1*B1 + .. + an*Bn` over the owner's secrets, on the same generators.
+        let y = s.statement;
+        let imported = (summary.messages.iter())
+            .any(|m| m.known && m.from == owner && m.to == verifier && m.var == y);
+        if s.challenge != challenge || !imported || !once(verifier, y) || !once(owner, y) {
+            return None;
+        }
+        let [(setup, at)] = facts.writers(owner, y)[..] else {
+            return None;
+        };
+        if setup.part != Part::Setup {
+            return None;
+        }
+        let mut parts = Vec::new();
+        point_terms(setup, at, false, &mut parts)?;
+        let mut secrets = Vec::new();
+        for t in &parts {
+            let a = var_name(setup, t.factor?)?;
+            let drawn = match facts.writers(owner, a)[..] {
+                [(e, n)] => {
+                    e.part == Part::Setup
+                        && matches!(&e.nodes[n as usize], Node::Draw { var, bytes: false } if var == a)
+                }
+                _ => false,
+            };
+            if t.neg || !matches!(t.point, Pt::Gen(_)) || !once(owner, a) || !drawn {
+                return None;
+            }
+            secrets.push(a);
+        }
+        let points = distinct(parts.iter().map(|t| t.point.name()))?;
+        if points != distinct(s.responses.iter().map(|p| p.1))? {
+            return None;
+        }
+        bound |= secrets.contains(&witness);
+    }
+    if !bound {
+        return None;
+    }
+    // The challenge: the verifier's own, fixed only after every commitment.
+    let hashed = |e: &Entry, n: NodeId| {
+        let Node::Hash {
+            scalar: true,
+            items,
+            ..
+        } = &e.nodes[n as usize]
+        else {
+            return None;
+        };
+        let mut names = BTreeSet::new();
+        for &(_, m) in items {
+            if matches!(e.nodes[m as usize], Node::Const(_)) {
+                continue;
+            }
+            // Delivered, imported or freshly drawn by the verifier: any other verifier
+            // binding could alias a response.
+            let v = var_name(e, m)?;
+            let fresh = facts.writers(verifier, v).iter().all(|(w, k)| {
+                w.part == Part::Setup
+                    || matches!(w.nodes[*k as usize], Node::Draw { bytes: false, .. })
+            });
+            if !once(verifier, v) || !fresh {
+                return None;
+            }
+            names.insert(v);
+        }
+        let covers = sigmas.iter().all(|s| {
+            names.contains(s.commitment) && s.responses.iter().all(|(r, _)| !names.contains(r))
+        });
+        covers.then_some("a `hash_scalar` over every commitment, computed by the verifier (forking lemma, random-oracle model)")
+    };
+    let how = match &block.nodes[challenge as usize] {
+        Node::Field(c) if once(verifier, c) => {
+            let [(e, at)] = facts.writers(verifier, c)[..] else {
+                return None;
+            };
+            if !matches!(e.part, Part::Step(_)) || facts.index(e) < committed {
+                return None;
+            }
+            match &e.nodes[at as usize] {
+                Node::Draw { bytes: false, .. } => {
+                    "the verifier's fresh `random(Scalar)`, drawn after every commitment arrived (reset lemma)"
+                }
+                _ => hashed(e, at)?,
+            }
+        }
+        Node::Hash { .. } => hashed(block, challenge)?,
+        _ => return None,
+    };
+    let statements: Vec<String> = sigmas
+        .iter()
+        .map(|s| {
+            let sum: Vec<String> = (s.responses.iter())
                 .map(|(r, b)| format!("{r}*{b}"))
                 .collect();
             format!(

@@ -21,7 +21,6 @@ use super::search::{DerivOutcome, DerivState, derive_for_session};
 use super::sim::{Opt, derived_terms_allowed, interleaved_options, options_for, send_slots};
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
 use super::source::{Ast, RunSource};
-use super::special::special_soundness;
 use super::symmetric;
 use super::syntax::{role_exists, shadowed_generator_binding};
 use super::timed::{self, Grant};
@@ -1097,8 +1096,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         let honest = src
             .run(rng, settings.sessions, &[] as &[Opt<F>], None, None)
             .map_err(|err| err.diagnostic(proto.span))?;
-        if let Some(why) = special_soundness(proto, &honest, &verifier.name, &owner.name, &var.name)
-        {
+        if let Some(why) = src.special_soundness(&honest, &verifier.name, &owner.name, &var.name) {
             results[i] = Some(Verdict::Holds(why));
             continue;
         }

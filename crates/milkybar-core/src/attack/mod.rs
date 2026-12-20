@@ -12,6 +12,7 @@ mod delivery;
 mod deriv;
 mod driver;
 mod eval;
+mod facts;
 mod fragment;
 mod freehash;
 mod goals;
