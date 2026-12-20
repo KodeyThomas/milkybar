@@ -3,8 +3,9 @@
 //! A bound body then runs concretely, untagged, and its results are tagged with the meaning's
 //! node over the argument nodes, once that meaning, evaluated on the concrete arguments, equals
 //! what the body returned. Arguments that are not whole nodes of the declared kinds are
-//! `UNKNOWN`. Arguments that are all `Clear` give `Clear` results: the body is a pinned
-//! function of them alone. A pinned row this crate has no meaning for is stepped through.
+//! `UNKNOWN`, and so is a body that ends the execution (`RETURN`, `STOP`, `REVERT`, `TRAP`).
+//! Arguments that are all `Clear` give `Clear` results: the body is a pinned function of them
+//! alone. A pinned row this crate has no meaning for is stepped through.
 
 use milkybar_vm::U256;
 

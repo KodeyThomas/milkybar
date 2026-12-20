@@ -993,6 +993,10 @@ impl Hook for Lifter<'_> {
             return;
         }
         if let Some(call) = &self.inside {
+            // A body that ends the execution has no result for its meaning to describe.
+            if matches!(op, Op::Return | Op::Stop | Op::Revert | Op::Trap) {
+                return self.fail(call.pc, Reason::IntrinsicArgument);
+            }
             if op == Op::Ret && frames.len() == call.depth {
                 let call = self.inside.take().expect("a bound call");
                 let caller = self.top();
