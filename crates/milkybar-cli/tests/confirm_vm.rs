@@ -290,5 +290,5 @@ fn every_primitive_example_attack_is_confirmed() {
             .collect();
         handles.into_iter().map(|h| h.join().unwrap()).sum()
     });
-    assert_eq!(confirmed, 10);
+    assert_eq!(confirmed, 13);
 }

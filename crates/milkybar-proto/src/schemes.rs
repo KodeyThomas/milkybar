@@ -199,6 +199,86 @@ fn bytes(b: &[u8]) -> Value {
     Value::Bytes(b.to_vec())
 }
 
+impl LangSchemes {
+    /// DHKEM's `op` on the VM, through the cache: `key` and `decaps` answer empty when the
+    /// scheme refuses (an all-zero Diffie-Hellman output).
+    fn kem(&self, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
+        let name = match op {
+            "pk" => "k_pk",
+            "encaps" => "k_encaps",
+            "key" => "k_key",
+            "decaps" => "k_decaps",
+            _ => return None,
+        };
+        let key = (name, args.iter().map(|a| a.to_vec()).collect());
+        if let Some(hit) = self.cache.lock().ok()?.get(&key) {
+            return hit.clone();
+        }
+        let values = args
+            .iter()
+            .map(|a| array(a, 32))
+            .collect::<Option<Vec<_>>>()?;
+        let out = KemVm::get()?.call(name, values).map(|o| match op {
+            "key" | "decaps" if o.first() == Some(&1) => o[1..].to_vec(),
+            "key" | "decaps" => Vec::new(),
+            _ => o,
+        });
+        self.remember(key, out.clone());
+        out
+    }
+}
+
+/// `std/dhkem_x25519_hkdf_sha256.mb` behind entries of byte arrays, lowered once on `vm-isa-2`
+/// (an X25519 ladder is about 5 * 10^5 gas there, and 1.3 * 10^8 bytes of interpreter memory at
+/// isa 1). `key` and `decaps` put the module's `ok` in byte 0.
+struct KemVm {
+    set: LoweredSet,
+    profile: Profile,
+}
+
+const KEM_SOURCE: &str = r#"import "std/dhkem_x25519_hkdf_sha256.mb" as q;
+
+fn k_pk(sk: [u8; 32]) -> [u8; 32] { return q::pk(sk); }
+fn k_encaps(pk: [u8; 32], r: [u8; 32]) -> [u8; 32] { return q::encaps(pk, r); }
+fn k_out(s: q::Shared) -> [u8; 33] {
+    let mut o: [u8; 33] = [0u8; 33];
+    o[0] = select(s.ok, 1u8, 0u8);
+    for i in 0..32u64 { o[i + 1u64] = s.k[i]; }
+    return o;
+}
+fn k_key(pk: [u8; 32], r: [u8; 32]) -> [u8; 33] { return k_out(q::key(pk, r)); }
+fn k_decaps(sk: [u8; 32], c: [u8; 32]) -> [u8; 33] { return k_out(q::decaps(sk, c)); }
+"#;
+
+impl KemVm {
+    fn get() -> Option<&'static KemVm> {
+        static KEM: OnceLock<Option<KemVm>> = OnceLock::new();
+        KEM.get_or_init(|| {
+            let program = milkybar_lang::compile(KEM_SOURCE).ok()?;
+            let profile = Profile {
+                gas_schedule_id: 2,
+                ..Profile::researcher(1 << 32)
+            };
+            let entries = ["k_pk", "k_encaps", "k_key", "k_decaps"].map(|n| (n, EntryShape::new()));
+            let set = milkybar_lower::lower_entries(&program, &entries, &profile).ok()?;
+            Some(KemVm { set, profile })
+        })
+        .as_ref()
+    }
+
+    fn call(&self, name: &str, args: Vec<Value>) -> Option<Vec<u8>> {
+        let manifest = self.set.entries.iter().find(|m| m.symbol == name)?;
+        let words = manifest.encode_args(&args).ok()?;
+        let out = (self.set.artifact)
+            .execute(manifest.function_index, &words, &self.profile)
+            .ok()?;
+        let Outcome::Success { output, .. } = out else {
+            return None;
+        };
+        bytes_of(manifest.decode_result(&output).ok()?)
+    }
+}
+
 impl Schemes for LangSchemes {
     fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>> {
         self.cached("s_hmac", &[key, msg], || Some(vec![bytes(key), bytes(msg)]))
@@ -235,6 +315,9 @@ impl Schemes for LangSchemes {
     }
 
     fn asym(&self, scheme: &str, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
+        if scheme == "dhkem_x25519_hkdf_sha256" {
+            return self.kem(op, args);
+        }
         let vm = SigVm::of(scheme)?;
         let name = match (scheme, op) {
             ("ed25519", "pk") => "mbs_ed25519_pk",

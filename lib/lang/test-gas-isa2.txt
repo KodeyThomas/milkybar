@@ -2,6 +2,10 @@ lib/lang/chacha20_poly1305.mb: chacha20: block function (RFC 8439 2.3.2): 271964
 lib/lang/chacha20_poly1305.mb: poly1305: RFC 8439 2.5.2: 19738
 lib/lang/chacha20_poly1305.mb: chacha20_poly1305: RFC 8439 2.8.2: 3207244
 lib/lang/chacha20_poly1305.mb: chacha20_poly1305: lengths across block boundaries: 12118904
+lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 keys: 984563
+lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 encapsulation: 1542758
+lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 decapsulation: 1542758
+lib/lang/dhkem_x25519_hkdf_sha256.mb: dhkem_x25519_hkdf_sha256: a small-order ciphertext fails: 1526422
 lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #1: 758240
 lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #2: 1267478
 lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #3: 748736
@@ -43,6 +47,11 @@ lib/lang/sha256.mb: sha256: HMAC-SHA-256 32-byte key: 484123
 lib/lang/sha512.mb: sha512: FIPS 180-4 examples: 449146
 lib/lang/sha512.mb: sha512: padding boundaries: 376513
 lib/lang/sha512.mb: sha512: streaming pieces match one-shot: 1012178
+lib/lang/x25519.mb: x25519: RFC 7748 section 5.2: 490750
+lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Alice's public key: 486181
+lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Bob's public key: 486181
+lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Alice's shared secret: 490750
+lib/lang/x25519.mb: x25519: RFC 7748 section 6.1, Bob's shared secret: 490750
 examples/lang/keccak_f.mb: keccak-f[1600] zero state: 1208802
 examples/lang/keccak_f.mb: keccak-f[1600] pattern state: 1211017
 examples/lang/keccak_flat.mb: keccak-f[1600] zero state: 1120555

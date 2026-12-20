@@ -119,9 +119,15 @@ the files of the scheme's `Sig-<scheme>` bundle line that the backend's bundle l
 tests stripped, after the prelude (`Generated::libraries`). Each brings its curve's
 `field Scalar`, so Ed25519 runs with Ristretto255 or no group and BIP-340 with
 Secp256k1; any other pairing, two `sig` schemes on different curves, and ECDSA (whose DER
-signature has no fixed length) are refused, and `kem` waits for M5b. `LangSchemes` computes
-signatures on the VM, from the same adapters lowered on `vm-isa-2`: the interpreter
-takes about a second for each.
+signature has no fixed length) are refused.
+
+A `kem Q = dhkem_x25519_hkdf_sha256;` (M5b) imports `std/dhkem_x25519_hkdf_sha256.mb`:
+`Q.pk(sk)` and `Q.encaps(pk, r)` are 32 bytes (the coins `r` are the ephemeral secret key, so
+`encaps` is X25519(r, 9)); `let k = Q.key(pk, r);` and `Q.decaps(sk, c)` must be a whole
+binding, and an all-zero Diffie-Hellman output is the role's `AssertKind::Decrypt` `assert`, as
+RFC 9180 aborts. ML-KEM is refused: it stays symbolic (decision 5). `LangSchemes` computes
+signatures and DHKEM on the VM, from the same `lib/lang` code lowered on `vm-isa-2`: the
+interpreter takes about a second for a signature.
 
 ## Entries
 

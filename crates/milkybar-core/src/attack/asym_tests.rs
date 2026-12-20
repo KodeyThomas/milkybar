@@ -8,7 +8,9 @@ fn unknown(v: &Verdict, why: &str) -> bool {
     matches!(v, Verdict::Unknown(m) if m.contains(why))
 }
 
-const IDEAL: &str = "cannot replay on the VM";
+/// DHKEM runs on the VM (WS20 part a M5b), so its attack waits only for the schemes and the
+/// replay, which these runs, with no schemes, do not have.
+const NO_SCHEMES: &str = "this run had no implementation";
 const FAILURE: &str = "decryption-failure event";
 
 #[test]
@@ -16,7 +18,7 @@ fn the_examples_have_their_verdicts() {
     let r = run_file("primitives/kem_static");
     assert!(is_holds(verdict(&r, "secrecy Client.k")));
     assert!(is_holds(verdict(&r, "secrecy Server.sk")));
-    assert!(unknown(verdict(&r, "secrecy Server.k"), IDEAL));
+    assert!(unknown(verdict(&r, "secrecy Server.k"), NO_SCHEMES));
     let r = run_file("primitives/kem_static_mlkem");
     assert!(is_holds(verdict(&r, "secrecy Client.k")));
     assert!(is_holds(verdict(&r, "secrecy Server.sk")));
@@ -24,7 +26,7 @@ fn the_examples_have_their_verdicts() {
     let r = run_file("primitives/signed_kem");
     assert!(is_holds(verdict(&r, "secrecy Client.k")));
     assert!(is_holds(verdict(&r, "secrecy Server.ssk")));
-    assert!(unknown(verdict(&r, "secrecy Server.k"), IDEAL));
+    assert!(unknown(verdict(&r, "secrecy Server.k"), NO_SCHEMES));
     let r = run_file("primitives/signed_kem_ecdsa");
     for goal in ["secrecy Client.k", "secrecy Server.ssk"] {
         assert!(unknown(verdict(&r, goal), "best-effort"), "{goal}");

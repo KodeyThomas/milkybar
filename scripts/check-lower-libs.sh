@@ -75,7 +75,9 @@ done <<<"$bundles"
 
 # Constant-time cross-check (WS14 M6). Struct values do not cross the entry ABI (M7), so each
 # `secret`-annotated function runs through a wrapper with the same `secret` parameters; public
-# points and keys are fixed in the wrapper. Fields: bundle | `lower ct` flags | wrapper.
+# points and keys are fixed in the wrapper. Fields: bundle | `lower ct` flags | wrapper. A module
+# library (WS17 M7) has no bundle: its wrapper imports it, and a private function is reached
+# through the public one that calls it.
 ct_entries='Curve25519||fn ct_emul_base(k: secret u256) -> u256 { return emul_base(k).x; }
 Curve25519||fn ct_emul(k: secret u256) -> u256 { return emul(k, b_generic()).x; }
 secp256k1||fn ct_pmul_base(k: secret u256) -> u256 { return pmul_base(k).x; }
@@ -86,7 +88,8 @@ ECDH|--bytes-arg scalar=1|fn ct_ecdh_shared(scalar: secret bytes) -> [u8; 32] { 
 BIP-340|--bytes-arg sk=1|fn ct_bip340_key(sk: secret bytes) -> [u8; 32] { return bip340_key(sk).b; }
 BIP-340|--bytes-arg sk=1 --bytes-arg msg=1 --bytes-arg aux=1|fn ct_bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> [u8; 64] { return bip340_sign(sk, msg, aux).b; }
 Ed25519|--bytes-arg seed=1|fn ct_ed25519_public_key(seed: secret bytes) -> [u8; 32] { return ed25519_public_key(seed).b; }
-Ed25519|--bytes-arg seed=1 --bytes-arg msg=1|fn ct_ed25519_sign(seed: secret bytes, msg: bytes) -> [u8; 64] { return ed25519_sign(seed, msg).b; }'
+Ed25519|--bytes-arg seed=1 --bytes-arg msg=1|fn ct_ed25519_sign(seed: secret bytes, msg: bytes) -> [u8; 64] { return ed25519_sign(seed, msg).b; }
+|--samples 8|import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_shared(sk: secret [u8; 32]) -> [u8; 32] { return kem::decaps(sk, [9u8; 32]).k; }'
 secret_params() { grep -oE '[a-z_0-9]+: secret [a-z0-9]+' <<<"$1" | tr '\n' ' '; }
 # Every annotated function needs a wrapper with the same `secret` parameters.
 while IFS=: read -r file _ signature; do
@@ -98,11 +101,11 @@ while IFS=: read -r file _ signature; do
     fi
 done < <(grep -nE '^fn [a-z_0-9]+\(.*: secret ' lib/lang/*.mb)
 while IFS='|' read -r bundle flags wrapper; do
-    entry=$(sed -E 's/^fn ([a-z_0-9]+).*/\1/' <<<"$wrapper")
+    entry=$(sed -E 's/.*fn (ct_[a-z_0-9]+)\(.*/\1/' <<<"$wrapper")
     # A one-line root after the bundle's files (`--bundle`, WS17 M5).
     printf '%s\n' "$wrapper" >"$work/$entry.mb"
     read -ra extra <<<"$flags"
-    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" --bundle "$bundle" "${budget[@]:0:4}" ${extra[@]+"${extra[@]}"} 2>&1); then
+    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" ${bundle:+--bundle "$bundle"} "${budget[@]:0:4}" ${extra[@]+"${extra[@]}"} 2>&1); then
         classes=$(sed -nE 's/^declassified branches split the samples into ([0-9]+) classes.*/; \1 declassification classes/p' <<<"$out")
         echo "ok ct ${entry#ct_}: $(tail -n 1 <<<"$out")$classes"
     else

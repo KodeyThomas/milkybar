@@ -202,3 +202,68 @@ fn signatures_the_vm_cannot_run_are_refused() {
         "defines field `Scalar` again",
     );
 }
+
+/// DHKEM imports `std/dhkem_x25519_hkdf_sha256.mb`: both sides of an honest session hold the
+/// key the engine's scheme computes, and a small-order ciphertext is the receiver's `decrypt`
+/// rejection, as RFC 9180 aborts (WS20 part a, M5b).
+#[test]
+fn a_dhkem_session_agrees_with_the_engine_scheme() {
+    let g = generate("kem_static.mb");
+    assert!(
+        g.imports
+            .contains("import \"std/dhkem_x25519_hkdf_sha256.mb\" as kem_Q;")
+    );
+    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut |_, b| {
+        Some(b.to_vec())
+    })
+    .unwrap();
+    assert!(s.all_accepted(&g), "{:?}", s.aborted);
+    let k = var(&g, &s, "Client", "k");
+    assert_eq!(var(&g, &s, "Server", "k"), k);
+    let schemes = LangSchemes::new().unwrap();
+    let kem =
+        |op: &str, args: &[&[u8]]| schemes.asym("dhkem_x25519_hkdf_sha256", op, args).unwrap();
+    let (sk, c) = (var(&g, &s, "Server", "sk"), var(&g, &s, "Client", "c"));
+    assert_eq!(kem("decaps", &[sk, c]), k);
+    assert_eq!(
+        kem(
+            "key",
+            &[var(&g, &s, "Client", "pk"), var(&g, &s, "Client", "r")]
+        ),
+        k
+    );
+    assert!(kem("decaps", &[sk, &[0u8; 32]]).is_empty());
+
+    // The all-zero u, of small order, as `c`: Server's Diffie-Hellman output is zero.
+    let cm = g.messages.iter().position(|m| m.var == "c").unwrap();
+    let mut zero = |m: usize, b: &[u8]| {
+        Some(if m == cm {
+            vec![0u8; b.len()]
+        } else {
+            b.to_vec()
+        })
+    };
+    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut zero).unwrap();
+    let server = g.roles.iter().position(|r| r.name == "Server").unwrap();
+    let site = match &s.aborted[server] {
+        Some(Abort::Rejected(site)) => site,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(site.kind, AssertKind::Decrypt);
+}
+
+/// ML-KEM stays symbolic (decision 5): the generator refuses it.
+#[test]
+fn ml_kem_is_refused() {
+    let path = format!(
+        "{}/../../examples/primitives/kem_static_mlkem.mb",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let proto = milkybar_core::parser::parse_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let err = milkybar_proto::generate(&proto).unwrap_err();
+    assert!(
+        err.message.contains("ML-KEM stays symbolic"),
+        "{}",
+        err.message
+    );
+}

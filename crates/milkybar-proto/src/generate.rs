@@ -241,13 +241,14 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
             bound_in: HashMap::new(),
         });
     }
-    // WS20 part a M5b brings the KEM to the VM; until then the generator refuses.
-    if let Some(d) = (proto.prims.iter()).find(|d| d.kind == PrimKind::Kem) {
+    // ML-KEM stays symbolic (WS20 part a decision 5): only DHKEM runs on the VM.
+    if let Some(d) = (proto.prims.iter())
+        .find(|d| d.kind == PrimKind::Kem && d.scheme.name != "dhkem_x25519_hkdf_sha256")
+    {
         return reject(
             format!(
-                "`{} {}` has no VM implementation yet (WS20 part a M5)",
-                d.kind.keyword(),
-                d.name.name
+                "`kem {}` ({}) has no VM implementation: ML-KEM stays symbolic (WS20 part a decision 5)",
+                d.name.name, d.scheme.name
             ),
             d.span,
         );
@@ -760,6 +761,13 @@ impl<'p> Gen<'p> {
         {
             let (_, alias) = prims::import(d.kind, &d.name.name, &d.scheme.name);
             return self.bind_dec(r, e, b, &alias, args);
+        }
+        if let ExprKind::Call { callee, args } = &b.value.kind
+            && let Some((d, op @ ("key" | "decaps"))) = self.proto.prim_item(&callee.name)
+            && d.kind == PrimKind::Kem
+        {
+            let (_, alias) = prims::import(d.kind, &d.name.name, &d.scheme.name);
+            return self.bind_kem(r, e, b, (&alias, op), args);
         }
         let counter = b.ty.as_ref().is_some_and(|t| t.name == "Counter");
         // A `Counter` literal is already public.

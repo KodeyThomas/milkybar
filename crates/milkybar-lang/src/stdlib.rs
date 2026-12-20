@@ -13,6 +13,10 @@ pub const FILES: &[(&str, &str)] = &[
         include_str!("../../../lib/lang/chacha20_poly1305.mb"),
     ),
     (
+        "dhkem_x25519_hkdf_sha256.mb",
+        include_str!("../../../lib/lang/dhkem_x25519_hkdf_sha256.mb"),
+    ),
+    (
         "ecdh_secp256k1.mb",
         include_str!("../../../lib/lang/ecdh_secp256k1.mb"),
     ),
@@ -65,6 +69,7 @@ pub const FILES: &[(&str, &str)] = &[
     ),
     ("sha256.mb", include_str!("../../../lib/lang/sha256.mb")),
     ("sha512.mb", include_str!("../../../lib/lang/sha512.mb")),
+    ("x25519.mb", include_str!("../../../lib/lang/x25519.mb")),
 ];
 
 /// `lib/lang/bundles.txt`: `NAME: FILE...` lines, in order; `#` starts a comment line.
