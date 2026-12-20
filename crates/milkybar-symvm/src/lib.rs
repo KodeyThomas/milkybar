@@ -9,6 +9,7 @@ mod group;
 mod lift;
 mod meaning;
 pub mod pin;
+mod primitive;
 mod step;
 mod term;
 
@@ -21,7 +22,7 @@ use milkybar_vm::{
 
 pub use group::{Group, Point};
 pub use lift::{Intrinsic, Reason, Unknown};
-pub use term::{ByteTag, Codec, Endian, Node, NodeId, Tag, Val};
+pub use term::{ByteTag, Codec, Endian, Fun, Node, NodeId, Tag, Val};
 
 use lift::Lifter;
 use step::{Frame, Hook, Machine};

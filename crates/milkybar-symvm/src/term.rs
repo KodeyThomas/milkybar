@@ -58,6 +58,28 @@ pub enum Node {
     HashScalar(NodeId, Vec<NodeId>),
     /// A scalar from 64 bytes, by the group's wide reduction (`random(Scalar)`).
     Wide(NodeId),
+    /// A WS20 scheme applied to bytes nodes (section 4.8).
+    App(Fun, Vec<NodeId>),
+    /// Bytes: its parts, concatenated.
+    Cat(Vec<NodeId>),
+}
+
+/// The function of an [`App`](Node::App) node, over bytes arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Fun {
+    /// The 32-byte SHA-256 digest of one argument.
+    Sha256,
+    /// HMAC-SHA-256 `(key, msg)`, which is also HKDF-Extract `(salt, ikm)`.
+    Hmac,
+    /// HKDF-SHA-256-Expand `(prk, info)` to this many bytes.
+    Expand(u32),
+    /// ChaCha20-Poly1305 encryption `(key, nonce, ad, m)`: the ciphertext, then the tag.
+    Seal,
+    /// Bool: decryption `(key, nonce, ad, c)` verifies.
+    Opens,
+    /// Decryption's plaintext, where it verifies; `Seal`'s `m` when `c` is a `Seal` under the
+    /// same key, nonce and ad.
+    Open,
 }
 
 /// Byte order of a word codec.
@@ -148,10 +170,11 @@ impl ByteTag {
     };
 }
 
-/// An `EQ` of byte `i` of `a` and of `b` for each covered `i`, so far.
+/// An `EQ` of byte `i` of `a` and byte `i + delta` of `b` for each covered `i`, so far.
 #[derive(Clone, Debug)]
 pub(crate) struct Chain {
     pub(crate) a: NodeId,
     pub(crate) b: NodeId,
+    pub(crate) delta: i64,
     pub(crate) covered: Vec<bool>,
 }

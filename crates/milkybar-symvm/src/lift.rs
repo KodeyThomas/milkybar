@@ -504,6 +504,30 @@ impl<'a> Lifter<'a> {
         caller.returndata = returndata;
     }
 
+    /// A chain that covers one run of bytes, as the equality of the two slices it compared.
+    fn window(&mut self, c: u32) -> Option<NodeId> {
+        let ch = self.chains[c as usize].clone();
+        let start = ch.covered.iter().position(|&c| c)?;
+        let len = ch.covered[start..].iter().take_while(|&&c| c).count();
+        if ch.covered[start + len..].iter().any(|&c| c) {
+            return None;
+        }
+        let mut slice = |me: &mut Self, n: NodeId, at: usize| {
+            let Val::Bytes(v) = me.val(n) else {
+                return None;
+            };
+            let part = v.get(at..at + len)?.to_vec();
+            Some(match (at, part.len() == v.len()) {
+                (0, true) => n,
+                _ => me.node(Node::Slice(n, at as u32, len as u32), Val::Bytes(part)),
+            })
+        };
+        let x = slice(self, ch.a, start)?;
+        let y = slice(self, ch.b, usize::try_from(start as i64 + ch.delta).ok()?)?;
+        let eq = self.val(x) == self.val(y);
+        Some(self.node(Node::Eq(x, y), Val::Bool(eq)))
+    }
+
     fn branch(&mut self, pc: u32, frames: &[Frame]) {
         let cond = self.pop();
         let top = frames.last().expect("a live frame");
@@ -511,6 +535,10 @@ impl<'a> Lifter<'a> {
         let n = match cond {
             Tag::Clear => return,
             Tag::Whole(n) if matches!(self.val(n), Val::Bool(_)) => n,
+            Tag::Chain(c) => match self.window(c) {
+                Some(n) => n,
+                None => return self.fail(pc, Reason::BranchOnUnmodelled),
+            },
             _ => return self.fail(pc, Reason::BranchOnUnmodelled),
         };
         let target = self.cfg.target(top.func, pc);
@@ -597,12 +625,31 @@ impl<'a> Lifter<'a> {
                     _ => 0,
                 };
                 let (la, lb) = (len(a), len(b));
-                (i == j && la == lb).then(|| {
+                ((i as usize) < la && (j as usize) < lb).then(|| {
                     let mut covered = vec![false; la];
                     covered[i as usize] = true;
-                    self.chains.push(Chain { a, b, covered });
+                    let delta = i64::from(j) - i64::from(i);
+                    self.chains.push(Chain {
+                        a,
+                        b,
+                        delta,
+                        covered,
+                    });
                     Tag::Chain(self.chains.len() as u32 - 1)
                 })
+            }
+            // One byte of a bytes node against a constant byte (a decrypted plaintext's sort tag).
+            (Op::Eq, &[Tag::Byte(n, i), Tag::Clear] | &[Tag::Clear, Tag::Byte(n, i)]) => {
+                let c = args[usize::from(tags[0] != Tag::Clear)];
+                let (Some(c), Val::Bytes(v)) = (c.as_u64(), self.val(n)) else {
+                    return Ok(None);
+                };
+                let (Ok(c), Some(&b)) = (u8::try_from(c), v.get(i as usize)) else {
+                    return Ok(None);
+                };
+                let byte = self.node(Node::Slice(n, i, 1), Val::Bytes(vec![b]));
+                let k = self.node(Node::Bytes(vec![c]), Val::Bytes(vec![c]));
+                checked(self, Node::Eq(byte, k), Val::Bool(b == c))
             }
             (Op::And, &[Tag::Clear, t] | &[t, Tag::Clear]) => {
                 let one = args[usize::from(tags[0] != Tag::Clear)] == U256::ONE;
@@ -610,18 +657,25 @@ impl<'a> Lifter<'a> {
             }
             (Op::And, &[Tag::Chain(x), Tag::Chain(y)]) => {
                 let (cx, cy) = (&self.chains[x as usize], &self.chains[y as usize]);
-                if (cx.a, cx.b) != (cy.a, cy.b) {
+                if (cx.a, cx.b, cx.delta) != (cy.a, cy.b, cy.delta) {
                     return Ok(None);
                 }
                 let covered: Vec<bool> = (cx.covered.iter().zip(&cy.covered))
                     .map(|(p, q)| *p || *q)
                     .collect();
-                let (a, b) = (cx.a, cx.b);
-                if covered.iter().all(|&c| c) {
+                let (a, b, delta) = (cx.a, cx.b, cx.delta);
+                let same_len = matches!((self.val(a), self.val(b)),
+                    (Val::Bytes(x), Val::Bytes(y)) if x.len() == y.len());
+                if delta == 0 && same_len && covered.iter().all(|&c| c) {
                     let eq = self.val(a) == self.val(b);
                     checked(self, Node::Eq(a, b), Val::Bool(eq))
                 } else {
-                    self.chains.push(Chain { a, b, covered });
+                    self.chains.push(Chain {
+                        a,
+                        b,
+                        delta,
+                        covered,
+                    });
                     Some(Tag::Chain(self.chains.len() as u32 - 1))
                 }
             }

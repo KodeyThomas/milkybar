@@ -61,9 +61,9 @@ fn protocols(isa: u32) -> Vec<(String, Group, milkybar_proto::artifact::Artifact
                     let group = match g.backend.profile {
                         group::Profile::LEGACY => Group::Ristretto255,
                         group::Profile::SECP256K1 => Group::Secp256k1,
-                        // A protocol with no group (WS20 part a) has no pin group: symvm lifts
-                        // group protocols only (README, section 4.8).
-                        group::Profile::NONE => return None,
+                        // A protocol with no group (WS20 part a) runs on the Ristretto255
+                        // bundle, so its library bodies are that group's.
+                        group::Profile::NONE => Group::Ristretto255,
                         other => panic!("{name}: no pin group for {other}"),
                     };
                     let artifacts = milkybar_proto::artifact::lower(&g, &profile(isa))
@@ -86,6 +86,11 @@ fn find(set: &LoweredSet, source: &str, pin: &Pin, file_text: &str) -> Option<us
         .functions
         .iter()
         .find(|f| !f.is_wrapper && f.name == pin.function)?;
+    // An imported module's function is named by its canonical path, `std/<file>::<item>`.
+    if let Some((path, _)) = pin.function.split_once("::") {
+        assert_eq!(path, format!("std/{}", pin.file), "{}", pin.function);
+        return Some(f.vm_index);
+    }
     let text = &source[f.span.start..f.span.end];
     assert!(
         file_text.contains(text),

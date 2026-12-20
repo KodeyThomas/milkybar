@@ -11,7 +11,8 @@ use milkybar_vm::U256;
 
 use super::{Lifter, Reason};
 use crate::pin::{self, Meaning};
-use crate::term::{ByteTag, Codec, Endian, Node, NodeId, Tag, Val};
+use crate::primitive;
+use crate::term::{ByteTag, Codec, Endian, Fun, Node, NodeId, Tag, Val};
 
 /// A library function the manifest names as the body of a declared meaning.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +47,16 @@ pub(crate) enum Rule {
     Wide,
     /// Two points to their group equality.
     PointEq,
+    /// `bytes` to its SHA-256 digest, one word a byte.
+    Sha256,
+    /// `(key, msg)` `bytes` to the HMAC-SHA-256 tag, one word a byte.
+    Hmac,
+    /// `(prk, info)` `bytes` and a `Clear` length to HKDF-Expand's `bytes`.
+    Expand,
+    /// A `[u8; 32]` key, a `[u8; 12]` nonce, then `(ad, m)` `bytes`, to the AEAD ciphertext.
+    Seal,
+    /// The same arguments with `c` for `m`, to the plaintext or the empty string.
+    Open,
 }
 
 impl Rule {
@@ -73,6 +84,11 @@ impl Rule {
             ("hash.mb_hash_scalar", _) => Rule::Hash { scalar: true },
             ("draw.mb_scalar_from_wide", _) => Rule::Wide,
             ("group.mbg_eq", R) => Rule::PointEq,
+            ("hash.sha256_msg", R) => Rule::Sha256,
+            ("mac.hmac_sha256" | "kdf.hkdf_sha256_extract", R) => Rule::Hmac,
+            ("kdf.hkdf_sha256_expand", R) => Rule::Expand,
+            ("aead.chacha20_poly1305_enc", R) => Rule::Seal,
+            ("aead.chacha20_poly1305_dec", R) => Rule::Open,
             _ => return None,
         })
     }
@@ -196,6 +212,48 @@ impl Lifter<'_> {
             parts.push(part);
         }
         Ok(parts)
+    }
+
+    /// A byte string as one node: its only part, or the concatenation of its parts.
+    fn arg(&mut self, src: &[Source], data: &[u8]) -> Result<NodeId, Reason> {
+        let parts = self.parts(src, data)?;
+        Ok(match parts[..] {
+            [] => self.node(Node::Bytes(Vec::new()), Val::Bytes(Vec::new())),
+            [n] => n,
+            _ => self.node(Node::Cat(parts), Val::Bytes(data.to_vec())),
+        })
+    }
+
+    /// The fixed-length byte arrays held one byte a word at the front of a call's arguments,
+    /// with these lengths: each as one node, and its bytes.
+    fn arrays(&mut self, call: &Call, lens: &[usize]) -> Result<Vec<(NodeId, Vec<u8>)>, Reason> {
+        let mut at = 0;
+        let mut out = Vec::new();
+        for &n in lens {
+            let (tags, words) = (call.tags.get(at..at + n), call.words.get(at..at + n));
+            let (tags, words) = tags.zip(words).ok_or(Reason::IntrinsicArgument)?;
+            let data = Self::word_data(words)?;
+            out.push((self.arg(&Self::word_sources(tags)?, &data)?, data));
+            at += n;
+        }
+        Ok(out)
+    }
+
+    /// A returned `bytes` block made by a meaning, checked against what the body returned.
+    fn made_block(
+        &mut self,
+        node: Node,
+        bytes: Vec<u8>,
+        got: &[u8],
+    ) -> Result<Vec<ByteTag>, Reason> {
+        if got != [&len_word(bytes.len())[..], &bytes].concat() {
+            return Err(Reason::Mismatch);
+        }
+        let len = bytes.len();
+        Ok(match len {
+            0 => vec![ByteTag::CLEAR; 32],
+            _ => Self::block(self.node(node, Val::Bytes(bytes)), len),
+        })
     }
 
     /// A byte string that is one node (or one constant).
@@ -498,6 +556,79 @@ impl Lifter<'_> {
                     vec![Tag::Whole(self.node(Node::Eq(a, b), Val::Bool(eq)))],
                     Vec::new(),
                 )
+            }
+            Rule::Sha256 | Rule::Hmac => {
+                let blocks = Self::blocks(call, if rule == Rule::Hmac { 2 } else { 1 })?;
+                let mut args = Vec::new();
+                for (src, data) in &blocks {
+                    args.push(self.arg(src, data)?);
+                }
+                let (f, d) = match &blocks[..] {
+                    [(_, m)] => (Fun::Sha256, crate::meaning::sha256(m)),
+                    [(_, k), (_, m)] => (Fun::Hmac, primitive::hmac_sha256(k, m)),
+                    _ => unreachable!("one or two blocks"),
+                };
+                let n = self.made_bytes(Node::App(f, args), d.to_vec(), &as_bytes(rets)?)?;
+                (Self::byte_words(n, 32), Vec::new())
+            }
+            Rule::Expand => {
+                let blocks = Self::blocks(call, 2)?;
+                let [(psrc, prk), (isrc, info)] = &blocks[..] else {
+                    unreachable!("two blocks")
+                };
+                let l = match call.tags[..] {
+                    [Tag::Clear] => call.words[0].as_u64().ok_or(Reason::IntrinsicArgument)?,
+                    _ => return Err(Reason::IntrinsicArgument),
+                };
+                let okm = primitive::hkdf_expand(prk, info, l as usize).ok_or(Reason::Mismatch)?;
+                let args = vec![self.arg(psrc, prk)?, self.arg(isrc, info)?];
+                let node = Node::App(Fun::Expand(l as u32), args);
+                (Vec::new(), self.made_block(node, okm, returned)?)
+            }
+            Rule::Seal | Rule::Open => {
+                let arrays = self.arrays(call, &[32, 12])?;
+                let [(k, key), (n, nonce)] = &arrays[..] else {
+                    unreachable!("two arrays")
+                };
+                let blocks = Self::blocks(call, 2)?;
+                let [(asrc, ad), (msrc, m)] = &blocks[..] else {
+                    unreachable!("two blocks")
+                };
+                let key: &[u8; 32] = key[..].try_into().expect("32");
+                let nonce: &[u8; 12] = nonce[..].try_into().expect("12");
+                let args = vec![*k, *n, self.arg(asrc, ad)?, self.arg(msrc, m)?];
+                if rule == Rule::Seal {
+                    let c = primitive::aead_enc(key, nonce, ad, m);
+                    return Ok((
+                        Vec::new(),
+                        self.made_block(Node::App(Fun::Seal, args), c, returned)?,
+                    ));
+                }
+                let opened = primitive::aead_dec(key, nonce, ad, m);
+                // Whether `c` opens decides the path, so the lift holds only where it does.
+                let ok = self.node(
+                    Node::App(Fun::Opens, args.clone()),
+                    Val::Bool(opened.is_some()),
+                );
+                self.guards.push((ok, opened.is_some()));
+                let plain = opened.unwrap_or_default();
+                let sealed = match &self.nodes[args[3] as usize].0 {
+                    Node::App(Fun::Seal, a) if a[..3] == args[..3] => Some(a[3]),
+                    _ => None,
+                };
+                match sealed {
+                    // `dec(k, n, ad, enc(k, n, ad, m)) = m`.
+                    Some(m) if !plain.is_empty() => {
+                        if returned != [&len_word(plain.len())[..], &plain].concat() {
+                            return Err(Reason::Mismatch);
+                        }
+                        (Vec::new(), Self::block(m, plain.len()))
+                    }
+                    _ => (
+                        Vec::new(),
+                        self.made_block(Node::App(Fun::Open, args), plain, returned)?,
+                    ),
+                }
             }
         })
     }
