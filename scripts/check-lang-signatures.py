@@ -5,7 +5,7 @@ The default run is bounded (self-tests, RFC 8032, BIP-340, Wycheproof and genera
 --tier-b runs the full public signature suites and --negative a tamper control.
 
 Usage:
-    scripts/check-lang-signatures.py [--bin PATH] [--suite NAME ...] [--tier-b] [--negative] [--isa 1|2]
+    scripts/check-lang-signatures.py [--bin PATH] [--suite NAME ...] [--tier-b] [--negative] [--vm]
 """
 
 import argparse
@@ -672,20 +672,20 @@ def suite_generated(pins):
     ]
 
 
-# With --isa N every program is lowered for vm-isa-N and run on the VM against the interpreter
+# With --vm every program is lowered for vm-isa-2 and run on the VM against the interpreter
 # (`milkybar lower run-tests`); without it, the interpreter alone runs it (`milkybar lang run`).
-ISA = None
+VM = False
 
 
 def execute_program(binary, path, fuel, mem):
-    if ISA is None:
+    if not VM:
         command = [binary, "lang", "run", path, "--fuel", str(fuel), "--mem", str(mem)]
     else:
         command = [binary, "lower", "run-tests", path, "--profile", "researcher",
-                   "--gas", "1000000000000", "--isa", str(ISA), "--fuel", str(fuel), "--interp-mem", str(mem)]
+                   "--gas", "1000000000000", "--fuel", str(fuel), "--interp-mem", str(mem)]
     proc = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     lines = [l for l in proc.stdout.splitlines()
-             if ISA is None or not l.startswith(("profile: ", "interpreter profile: ", "differential: "))]
+             if not VM or not l.startswith(("profile: ", "interpreter profile: ", "differential: "))]
     ok_lines = [l for l in lines if l.startswith("ok: ")]
     fail_lines = [l for l in lines if l.startswith("FAIL ")]
     mismatch_lines = [l for l in fail_lines if "assert failed" in l]
@@ -809,10 +809,10 @@ def main():
     parser.add_argument("--suite", action="append", default=None, help="run only named suite (repeatable)")
     parser.add_argument("--tier-b", action="store_true", help="run the full pinned public tier B signature suites")
     parser.add_argument("--negative", action="store_true", help="run the negative control (tampered rfc8032_2 must fail an assertion)")
-    parser.add_argument("--isa", type=int, choices=(1, 2), help="lower for vm-isa-N and run on the VM against the interpreter")
+    parser.add_argument("--vm", action="store_true", help="lower for vm-isa-2 and run on the VM against the interpreter")
     args = parser.parse_args()
-    global ISA
-    ISA = args.isa
+    global VM
+    VM = args.vm
     binary = args.bin
     if not os.path.exists(binary):
         raise SystemExit("error: milkybar binary not found at %s (build with cargo build --release -p milkybar-cli)" % binary)

@@ -2,8 +2,7 @@
 //! small, well-typed programs run on the interpreter and as lowered drivers on
 //! the VM, and every test block's outcome class, rejection site and trap site
 //! must agree. Indices and slice bounds are sometimes out of range, so trap
-//! sites are compared too. `bytes` only grow by literals, which keeps them
-//! within the inferred capacity `K`.
+//! sites are compared too. `bytes` move through call buffers and a heap.
 
 use milkybar_lang::{InterpOptions, compile};
 use milkybar_lower::{CompiledTestOutcome as Out, run_tests_differential};
@@ -196,48 +195,38 @@ impl Gen {
     }
 }
 
-/// 256 seeded programs of four test blocks each, at `vm-isa-1` and at `vm-isa-2` (whose `bytes`
-/// move through call buffers and a heap); the seed and source are printed on any failure so it
-/// can be reproduced alone.
+/// 256 seeded programs of four test blocks each; the seed and source are printed on any failure
+/// so it can be reproduced alone.
 #[test]
 fn random_programs_agree_with_the_interpreter() {
-    for schedule in [1, 2] {
-        let profile = Profile {
-            gas_schedule_id: schedule,
-            ..Profile::default_profile()
-        };
-        let mut classes = [0usize; 3];
-        for seed in 0..256u64 {
-            let source = Gen {
-                rng: Rng(seed),
-                in_loop: false,
-            }
-            .program(4);
-            let program =
-                compile(&source).unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{source}"));
-            let report = run_tests_differential(&program, &profile, &InterpOptions::default());
-            for run in &report.tests {
-                assert!(
-                    run.agreed(),
-                    "schedule {schedule}, seed {seed}, {}: {:?}\n{source}",
-                    run.name,
-                    run.verdict
-                );
-                match run.compiled {
-                    Out::Return => classes[0] += 1,
-                    Out::Reject { .. } => classes[1] += 1,
-                    Out::Trap { .. } => classes[2] += 1,
-                    ref other => panic!(
-                        "schedule {schedule}, seed {seed}, {}: unexpected {other:?}\n{source}",
-                        run.name
-                    ),
-                }
+    let profile = Profile::default_profile();
+    let mut classes = [0usize; 3];
+    for seed in 0..256u64 {
+        let source = Gen {
+            rng: Rng(seed),
+            in_loop: false,
+        }
+        .program(4);
+        let program = compile(&source).unwrap_or_else(|d| panic!("seed {seed}: {d:?}\n{source}"));
+        let report = run_tests_differential(&program, &profile, &InterpOptions::default());
+        for run in &report.tests {
+            assert!(
+                run.agreed(),
+                "seed {seed}, {}: {:?}\n{source}",
+                run.name,
+                run.verdict
+            );
+            match run.compiled {
+                Out::Return => classes[0] += 1,
+                Out::Reject { .. } => classes[1] += 1,
+                Out::Trap { .. } => classes[2] += 1,
+                ref other => panic!("seed {seed}, {}: unexpected {other:?}\n{source}", run.name),
             }
         }
-        // Every class must be exercised, or the generator has lost its reach.
-        assert!(
-            classes.iter().all(|&c| c >= 8),
-            "schedule {schedule}: return/reject/trap counts {classes:?}"
-        );
     }
+    // Every class must be exercised, or the generator has lost its reach.
+    assert!(
+        classes.iter().all(|&c| c >= 8),
+        "return/reject/trap counts {classes:?}"
+    );
 }

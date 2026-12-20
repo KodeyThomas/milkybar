@@ -160,7 +160,7 @@ fn bytes_eq(a: [u8; 4], b: [u8; 4]) -> u256 {
 }
 "#;
 
-fn fixture(entry: &str, isa: u32) -> (VerifiedArtifact, usize) {
+fn fixture(entry: &str) -> (VerifiedArtifact, usize) {
     let prims = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../lib/lang/prims.mb"
@@ -168,16 +168,12 @@ fn fixture(entry: &str, isa: u32) -> (VerifiedArtifact, usize) {
     .unwrap();
     let source = milkybar_lang::stdlib::strip_tests(&prims) + FIXTURES;
     let program = milkybar_lang::compile(&source).expect("compiles");
-    let p = Profile {
-        gas_schedule_id: isa,
-        ..profile()
-    };
-    let l = milkybar_lower::lower_program(&program, entry, &p).expect("lowers");
+    let l = milkybar_lower::lower_program(&program, entry, &profile()).expect("lowers");
     (l.artifact, l.entry)
 }
 
 fn run(entry: &str, group: &Group, inputs: &[Input]) -> Result<Lift, Unknown> {
-    let (artifact, e) = fixture(entry, 2);
+    let (artifact, e) = fixture(entry);
     lift(&artifact, e, inputs, group, &[], &profile()).expect("runs")
 }
 
@@ -325,13 +321,6 @@ fn every_unknown_rule_has_a_fixture() {
     bad[3] = U256::ONE;
     let inputs: Vec<Input> = [s(5), Input::Point(bad)].into_iter().collect();
     assert_eq!(reason("smul", &g, &inputs), Reason::BadInput);
-    let (artifact, e) = fixture("eq_guard", 1);
-    let p = Profile {
-        gas_schedule_id: 1,
-        ..profile()
-    };
-    let r = lift(&artifact, e, &[s(1), s(1)], &g, &[], &p).expect("runs");
-    assert_eq!(r.unwrap_err().reason, Reason::Isa1);
     // A memory offset derived from an input: `MLOAD` at the argument.
     let mut prog = Program::with_isa(Isa::V2);
     prog.func(1, 0)

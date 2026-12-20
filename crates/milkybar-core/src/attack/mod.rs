@@ -27,6 +27,7 @@ mod soundness;
 mod source;
 mod special;
 mod state;
+pub mod summary;
 mod symmetric;
 mod syntax;
 mod theory;
@@ -72,6 +73,7 @@ use crate::term::Value;
 
 pub use budget::{MAX_ATTACK_WORK, MAX_SECRECY_EXTRA};
 pub use driver::attack;
+pub use source::{Agreement, attack_with_summary, compare};
 
 #[derive(Debug, Clone)]
 pub enum Verdict {

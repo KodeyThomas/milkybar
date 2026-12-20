@@ -132,9 +132,8 @@ fn observations<'r, R: RngCore + CryptoRng, F: Field>(
 }
 
 /// Whether S0–S4 hold for `owner.var`: `Ok` with the certificate's statement, or `Err` naming
-/// the first condition that fails. Nothing calls this outside tests yet (WS8 PR1 is
-/// verdict-neutral); PR2 consults it before `coverage::secrecy_coverage_gap`.
-#[cfg_attr(not(test), allow(dead_code))]
+/// the first condition that fails. The driver consults it before
+/// `coverage::secrecy_coverage_gap` (WS8 P1 PR2).
 pub(super) fn certify<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
     src: &S,

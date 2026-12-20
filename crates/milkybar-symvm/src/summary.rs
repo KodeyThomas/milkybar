@@ -1,0 +1,700 @@
+//! `simulate_vm`'s summaries (README, sections 4.1 and 4.6, M9b): every entry of a protocol's
+//! artifact lifted once on an honest session, validated on random inputs, and resolved
+//! against the manifest into the [`Summary`] the attack engine evaluates.
+//!
+//! An entry's inputs are bytes; the summary names what they hold. A state field is the role's
+//! variable as an earlier entry left it ([`Node::Field`]): this is how tags thread between
+//! entries, by the manifest's state layout rather than by carrying nodes across calls. An
+//! inbox slot is the delivered variable ([`Node::Inbox`]), and a draw is the `random(..)` of the
+//! binding that consumes it ([`Node::Draw`]). Anything else the engine cannot evaluate as the
+//! AST engine does, and any entry that does not lift whole or whose summary changes on a
+//! random input, leaves the summary with a gap, and the engine then builds no run.
+
+use std::collections::HashMap;
+
+use milkybar_core::attack::summary::{Check, Entry, Node as Term, NodeId as TermId, Part, Summary};
+use milkybar_core::group::{Elem, Fq};
+use milkybar_proto::artifact::{self, Artifacts};
+use milkybar_proto::drive::{self, Executor, Stop};
+use milkybar_proto::{AssertKind, EntryKind, Generated, Role, Ty};
+use milkybar_vm::{Outcome, Profile, U256};
+
+use crate::pin::PINS;
+use crate::{Codec, Group, Input, Intrinsic, Lift, Node, NodeId, Tag, lift};
+
+/// The summary of every entry of `g`, lifted from `artifacts` at `profile` and each checked on
+/// `checks` random inputs (README, section 4.1, asks for 16).
+pub fn summarize(
+    g: &Generated,
+    artifacts: &Artifacts,
+    profile: &Profile,
+    checks: usize,
+) -> Summary {
+    summarize_entries(g, artifacts, profile, checks).unwrap_or_else(|gap| Summary {
+        entries: Vec::new(),
+        gap: Some(gap),
+    })
+}
+
+fn summarize_entries(
+    g: &Generated,
+    artifacts: &Artifacts,
+    profile: &Profile,
+    checks: usize,
+) -> Result<Summary, String> {
+    // A `Bytes<N>` other than 32 bytes has slot widths the summary does not model.
+    let mut tys = (g.roles.iter().flat_map(|r| &r.state).map(|v| v.ty))
+        .chain(g.messages.iter().map(|m| m.ty))
+        .chain(g.draws.iter().map(|d| d.ty));
+    if let Some(ty) = tys.find(|t| matches!(t, Ty::Bytes(n) if *n != 32)) {
+        return Err(format!("a `{}` value", ty.name()));
+    }
+    let c = &g.curve;
+    let generators: Vec<[U256; 2]> = (c.generators.iter())
+        .map(|g| g.affine.map(|x| U256(x.limbs)))
+        .collect();
+    let descriptor = c.descriptor.map(|x| U256(x.limbs));
+    let group = Group::new(U256(c.order.limbs), descriptor, &generators)
+        .ok_or("the group has no reference meanings")?;
+    // The honest session's calls, with their byte arguments.
+    let mut rec = Record {
+        vm: artifact::Vm::new(artifacts, profile.clone()),
+        calls: Vec::new(),
+    };
+    let draws: Vec<[u8; 64]> = (0..g.draws.len())
+        .map(|i| std::array::from_fn(|j| (i * 64 + j) as u8 ^ 0x5a))
+        .collect();
+    let session = drive::run(g, &mut rec, &draws, &mut |_, b| Some(b.to_vec()))?;
+    if !session.all_accepted(g) {
+        return Err("the honest session does not accept".into());
+    }
+    let mut rng = SplitMix(0x6d39_6273_7966_6d76);
+    let mut entries = Vec::new();
+    for role in &g.roles {
+        for e in &role.entries {
+            let Some((_, args)) = rec.calls.iter().find(|(s, _)| *s == e.symbol) else {
+                return Err(format!("`{}` does not run in the honest session", e.symbol));
+            };
+            let (set, manifest) = artifacts
+                .get(&e.symbol)
+                .ok_or("an entry without artifact")?;
+            let bound = intrinsics(set, &group);
+            let run = |inputs: &[Input]| {
+                let (a, f) = (&set.artifact, manifest.function_index);
+                lift(a, f, inputs, &group, &bound, profile).map_err(|e| format!("{e:?}"))
+            };
+            let inputs: Vec<Input> = args.iter().cloned().map(Input::Bytes).collect();
+            let honest = run(&inputs)?
+                .map_err(|u| format!("`{}` is UNKNOWN: {:?} at pc {}", e.symbol, u.reason, u.pc))?;
+            for _ in 0..checks {
+                let random = random_inputs(g, e, args, &mut rng)?;
+                let other = run(&random)?;
+                if !other.is_ok_and(|o| same_path(&honest, &o)) {
+                    return Err(format!(
+                        "`{}` leaves its summary on a random input",
+                        e.symbol
+                    ));
+                }
+            }
+            entries.push(Resolve::new(g, role, e, &honest).entry()?);
+        }
+    }
+    Ok(Summary { entries, gap: None })
+}
+
+/// The pinned rows of `group`, as the manifest names them (`tests/lift_corpus.rs`).
+fn intrinsics(set: &milkybar_lower::LoweredSet, group: &Group) -> Vec<Intrinsic> {
+    PINS.iter()
+        .filter(|p| p.group == group.pin_group())
+        .filter_map(|p| {
+            let f = (set.functions.iter()).find(|f| !f.is_wrapper && f.name == p.function)?;
+            Some(Intrinsic {
+                function: f.vm_index,
+                meaning: p.meaning,
+                body_sha256: Some(set.artifact.function_hash(f.vm_index)),
+            })
+        })
+        .collect()
+}
+
+/// Runs entries on the VM, recording each call's arguments.
+struct Record<'a> {
+    vm: artifact::Vm<'a>,
+    calls: Vec<(String, Vec<Vec<u8>>)>,
+}
+
+impl Executor for Record<'_> {
+    fn call(&mut self, symbol: &str, args: &[&[u8]]) -> Result<Vec<u8>, Stop> {
+        let args_owned = args.iter().map(|a| a.to_vec()).collect();
+        self.calls.push((symbol.to_string(), args_owned));
+        self.vm.call(symbol, args)
+    }
+}
+
+/// The honest state, with fresh valid values in every inbox slot and fresh draws.
+fn random_inputs(
+    g: &Generated,
+    e: &milkybar_proto::Entry,
+    honest: &[Vec<u8>],
+    rng: &mut SplitMix,
+) -> Result<Vec<Input>, String> {
+    let group = g.backend.profile.group;
+    let mut out = Vec::new();
+    let mut args = honest.iter();
+    if e.takes_state {
+        out.push(Input::Bytes(
+            args.next().ok_or("no state argument")?.clone(),
+        ));
+    }
+    if e.inbox_len > 0 {
+        let mut inbox = Vec::with_capacity(e.inbox_len);
+        for slot in &e.inbox {
+            let x = Fq::from_wide(group, &rng.bytes(64)[..group.spec().wide_len]);
+            match g.messages[slot.message].ty {
+                Ty::Scalar => inbox.extend(x.to_bytes()),
+                Ty::Point => {
+                    let p = x * Elem::generator(group);
+                    inbox.extend(p.encode().ok_or("an unencodable random point")?);
+                }
+                Ty::Bytes(n) => inbox.extend(rng.bytes(n)),
+                Ty::Bool => inbox.push(rng.bytes(1)[0] & 1),
+                Ty::Counter => inbox.extend(rng.bytes(8)),
+            }
+        }
+        out.push(Input::Bytes(inbox));
+    }
+    if !e.draws.is_empty() {
+        out.push(Input::Bytes(rng.bytes(64 * e.draws.len())));
+    }
+    Ok(out)
+}
+
+/// Whether `other`, a lift of the same entry on other inputs, follows `honest`'s path: the same
+/// nodes, constraints, guards and output tags, or a prefix of them that ends in the rejection
+/// of one of `honest`'s constraints.
+fn same_path(honest: &Lift, other: &Lift) -> bool {
+    let nodes = |l: &Lift| l.nodes.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    let (a, b) = (nodes(honest), nodes(other));
+    match other.outcome {
+        Outcome::Success { .. } => {
+            a == b
+                && honest.constraints == other.constraints
+                && honest.guards == other.guards
+                && honest.output == other.output
+        }
+        Outcome::Revert { .. } => {
+            let Some((&(n, v), before)) = other.constraints.split_last() else {
+                return false;
+            };
+            let at = before.len();
+            a.starts_with(&b)
+                && honest.guards.starts_with(&other.guards)
+                && honest.constraints.starts_with(before)
+                && honest.constraints.get(at) == Some(&(n, !v))
+        }
+        _ => false,
+    }
+}
+
+/// What an entry input holds.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arg {
+    State,
+    Inbox,
+    Rand,
+}
+
+/// One entry's lift resolved against the manifest.
+struct Resolve<'a> {
+    g: &'a Generated,
+    role: &'a Role,
+    entry: &'a milkybar_proto::Entry,
+    lift: &'a Lift,
+    args: Vec<Arg>,
+    terms: Vec<Term>,
+    ids: HashMap<Term, TermId>,
+    memo: HashMap<NodeId, TermId>,
+}
+
+impl<'a> Resolve<'a> {
+    fn new(
+        g: &'a Generated,
+        role: &'a Role,
+        entry: &'a milkybar_proto::Entry,
+        lift: &'a Lift,
+    ) -> Resolve<'a> {
+        let args = [
+            (entry.takes_state, Arg::State),
+            (entry.inbox_len > 0, Arg::Inbox),
+            (!entry.draws.is_empty(), Arg::Rand),
+        ];
+        Resolve {
+            g,
+            role,
+            entry,
+            lift,
+            args: args.into_iter().filter(|a| a.0).map(|a| a.1).collect(),
+            terms: Vec::new(),
+            ids: HashMap::new(),
+            memo: HashMap::new(),
+        }
+    }
+
+    fn entry(mut self) -> Result<Entry, String> {
+        let e: &'a milkybar_proto::Entry = self.entry;
+        let symbol = &e.symbol;
+        let fail = |what: &str| format!("`{symbol}`: {what}");
+        // The state variables it changes; a `verify` entry returns nothing.
+        let mut writes = Vec::new();
+        let state = match e.kind {
+            EntryKind::Verify => &[][..],
+            _ if self.lift.output.len() == self.role.state_len + e.outbox_len => &self.role.state,
+            _ => return Err(fail("an output of another length")),
+        };
+        for v in state {
+            let len = self.g.backend.state_len(v.ty);
+            let tags = &self.lift.output[v.offset..v.offset + len];
+            let field = self.intern(Term::Field(v.name.clone()));
+            let t = if tags.iter().all(|t| t.word == Tag::Clear) {
+                // A constant, or the zero state's default before the first write.
+                let bytes = &self.bytes()[v.offset..v.offset + len];
+                if !e.takes_state && bytes == self.default(v.ty) {
+                    continue;
+                }
+                let constant = self.constant(v.ty, bytes);
+                constant.ok_or_else(|| fail(&format!("a constant `{}`", v.name)))?
+            } else {
+                self.stored(v.ty, v.offset, tags).map_err(|w| fail(&w))?
+            };
+            if t != field {
+                writes.push((v.name.clone(), t));
+            }
+        }
+        // What it sends is the encoding of the variable it names.
+        for slot in &self.entry.outbox {
+            let m = &self.g.messages[slot.message];
+            let at = self.role.state_len + slot.offset;
+            let tags = &self.lift.output[at..at + self.g.backend.wire_len(m.ty)];
+            let sent = self.sent(m.ty, tags).map_err(|w| fail(&w))?;
+            let var = (writes.iter()).find(|(v, _)| *v == m.var).map(|w| w.1);
+            if Some(sent) != var.or_else(|| self.ids.get(&Term::Field(m.var.clone())).copied()) {
+                return Err(fail(&format!("sends something other than `{}`", m.var)));
+            }
+        }
+        // Its constraints, one per generated `assert` of the entry, in order.
+        let sites = self.sites();
+        if sites.len() != self.lift.constraints.len() {
+            return Err(fail(&format!(
+                "{} constraints for {} asserts",
+                self.lift.constraints.len(),
+                sites.len()
+            )));
+        }
+        let mut constraints = Vec::new();
+        for (&(n, want), site) in self.lift.constraints.iter().zip(sites) {
+            let check = match site.kind {
+                AssertKind::Protocol => Check::Protocol(site.span),
+                AssertKind::Decode(_) => Check::Decode,
+                AssertKind::Encode(_) => Check::Encode,
+            };
+            constraints.push((self.term(n).map_err(|w| fail(&w))?, want, check));
+        }
+        let mut guards = Vec::new();
+        for &(n, dir) in &self.lift.guards {
+            guards.push((self.term(n).map_err(|w| fail(&w))?, dir));
+        }
+        let part = match &self.entry.kind {
+            EntryKind::Setup(_) => Part::Setup,
+            EntryKind::Step { step, .. } => Part::Step(step.clone()),
+            EntryKind::Verify => Part::Verify,
+        };
+        Ok(Entry {
+            symbol: symbol.clone(),
+            role: self.role.name.clone(),
+            part,
+            nodes: self.terms,
+            writes,
+            constraints,
+            guards,
+        })
+    }
+
+    /// The generated `assert`s inside this entry's function, in line order.
+    fn sites(&self) -> Vec<&'a milkybar_proto::AssertSite> {
+        let head = format!("fn {}(", self.entry.symbol);
+        let lines: Vec<&str> = self.g.source.lines().collect();
+        let Some(start) = lines.iter().position(|l| l.starts_with(&head)) else {
+            return Vec::new();
+        };
+        let end = (start + 1..lines.len())
+            .find(|&i| lines[i].starts_with("fn "))
+            .unwrap_or(lines.len());
+        let mut sites: Vec<_> = (self.g.asserts.iter())
+            .filter(|a| (start + 1..=end).contains(&a.line))
+            .collect();
+        sites.sort_by_key(|a| a.line);
+        sites
+    }
+
+    fn intern(&mut self, t: Term) -> TermId {
+        if let Some(&id) = self.ids.get(&t) {
+            return id;
+        }
+        let id = self.terms.len() as TermId;
+        self.terms.push(t.clone());
+        self.ids.insert(t, id);
+        id
+    }
+
+    /// The node whose consecutive bytes, from the one returned, a field's bytes are, as a word
+    /// holds one byte.
+    fn bytes_of(&self, tags: &[crate::ByteTag]) -> Option<(NodeId, u32)> {
+        let Tag::Byte(n, at) = tags.first()?.word else {
+            return None;
+        };
+        let whole = (at..)
+            .zip(tags)
+            .all(|(i, t)| t.word == Tag::Byte(n, i) && t.byte == 31);
+        whole.then_some((n, at))
+    }
+
+    /// The bytes node a field's bytes are, whole.
+    fn whole(&self, tags: &[crate::ByteTag]) -> Option<NodeId> {
+        self.bytes_of(tags).filter(|b| b.1 == 0).map(|b| b.0)
+    }
+
+    fn node(&self, n: NodeId) -> &'a Node {
+        &self.lift.nodes[n as usize].0
+    }
+
+    /// The value a state field of type `ty` at `offset` holds after the entry.
+    fn stored(&mut self, ty: Ty, offset: usize, tags: &[crate::ByteTag]) -> Result<TermId, String> {
+        match ty {
+            Ty::Scalar => match self.whole(tags).map(|e| self.node(e)) {
+                Some(&Node::Encode(Codec::Scalar, n, 0)) => self.term(n),
+                _ => Err("a scalar field that is no scalar encoding".into()),
+            },
+            Ty::Bytes(_) => match self.bytes_of(tags) {
+                Some((b, 0)) if self.bytes_ref(b).is_none() => self.term(b),
+                // Bytes of an input, such as the field itself left unchanged.
+                Some((b, at)) => match self.bytes_ref(b) {
+                    Some((arg, off, _)) => self.input_at(arg, off + at as usize, 32, Ty::BYTES, 32),
+                    None => None,
+                }
+                .ok_or_else(|| "a bytes field of no input bytes".into()),
+                None => Err("a bytes field that is no bytes node".into()),
+            },
+            Ty::Point if tags.len() == 128 => {
+                let mut coords = Vec::new();
+                for k in 0..4 {
+                    match self.whole(&tags[32 * k..32 * k + 32]).map(|e| self.node(e)) {
+                        Some(&Node::Encode(Codec::Word(_), m, c)) => coords.push((m, c)),
+                        _ => return Err("a point field that is no coordinate words".into()),
+                    }
+                }
+                let (p, _) = coords[0];
+                if (0..).zip(&coords).all(|(k, &(m, c))| m == p && c == k) {
+                    return self.term(p);
+                }
+                // Unchanged: each coordinate read back from the same field.
+                let read = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
+                    Node::Decode(Codec::Word(_), s) => {
+                        self.bytes_ref(*s) == Some((Arg::State, offset + 32 * k, 32))
+                    }
+                    _ => false,
+                };
+                if coords.iter().enumerate().all(read) {
+                    return Ok(self.field(offset, 128).expect("the field itself"));
+                }
+                // Copied: each coordinate read from the same other field.
+                let from = |(k, &(m, _)): (usize, &(NodeId, u8))| match self.node(m) {
+                    Node::Decode(Codec::Word(_), s) => match self.bytes_ref(*s) {
+                        Some((Arg::State, off, 32)) => off.checked_sub(32 * k),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                let offs: Vec<_> = coords.iter().enumerate().map(from).collect();
+                match offs[0] {
+                    Some(off) if offs.iter().all(|&o| o == Some(off)) => self
+                        .field(off, 128)
+                        .ok_or_else(|| "a point copied from no field".into()),
+                    _ => Err("a point field mixing coordinates".into()),
+                }
+            }
+            _ => Err(format!("a {} field this summary cannot hold", ty.name())),
+        }
+    }
+
+    /// The value an outbox slot of type `ty` carries.
+    fn sent(&mut self, ty: Ty, tags: &[crate::ByteTag]) -> Result<TermId, String> {
+        if matches!(ty, Ty::Bytes(_)) {
+            return self.stored(ty, usize::MAX, tags);
+        }
+        if tags.iter().all(|t| t.word == Tag::Clear) {
+            let at = tags.as_ptr() as usize - self.lift.output.as_ptr() as usize;
+            let at = at / std::mem::size_of::<crate::ByteTag>();
+            let bytes = &self.bytes()[at..at + tags.len()];
+            let group = self.g.backend.profile.group;
+            let constant = match ty {
+                Ty::Point if Elem::identity(group).encode().as_deref() == Some(bytes) => {
+                    Some(self.intern(Term::Identity))
+                }
+                Ty::Point => (self.g.curve.generators.iter())
+                    .find(|g| g.encoding == bytes)
+                    .map(|g| Term::Generator(g.name.clone()))
+                    .map(|t| self.intern(t)),
+                _ => None,
+            };
+            return constant.ok_or_else(|| "a constant outbox slot".into());
+        }
+        let e = self
+            .whole(tags)
+            .ok_or("an outbox slot that is no encoding")?;
+        match (ty, self.node(e)) {
+            (Ty::Scalar, &Node::Encode(Codec::Scalar, n, 0))
+            | (Ty::Point, &Node::Encode(Codec::Point, n, 0)) => self.term(n),
+            _ => Err(format!(
+                "a {} outbox slot this summary cannot read",
+                ty.name()
+            )),
+        }
+    }
+
+    /// The bytes the entry returned.
+    fn bytes(&self) -> &'a [u8] {
+        match &self.lift.outcome {
+            Outcome::Success { output, .. } => output,
+            _ => &[],
+        }
+    }
+
+    /// A field's bytes in the zero state the first entry starts from.
+    fn default(&self, ty: Ty) -> Vec<u8> {
+        let mut b = vec![0u8; self.g.backend.state_len(ty)];
+        match b.len() {
+            // Ristretto255's `identity()`: (0, 1, 1, 0).
+            128 if ty == Ty::Point => (b[32], b[64]) = (1, 1),
+            // secp256k1's `INF`: affine (0, 0) and the flag byte set.
+            n @ 65 if ty == Ty::Point => b[n - 1] = 1,
+            _ => {}
+        }
+        b
+    }
+
+    /// The constant a point field holding `bytes` stands for: the identity or a declared
+    /// generator. A constant scalar has no term: it may be a literal, or a hash or inverse of
+    /// constants, which the AST engine keeps as an atom.
+    fn constant(&mut self, ty: Ty, bytes: &[u8]) -> Option<TermId> {
+        let term = match ty {
+            Ty::Point if bytes.len() == 128 => {
+                let word = |k: usize| &bytes[32 * k..32 * k + 32];
+                let le = |x: [u64; 4]| x.iter().flat_map(|l| l.to_le_bytes()).collect::<Vec<_>>();
+                let one = le([1, 0, 0, 0]);
+                if bytes == self.default(ty) {
+                    Term::Identity
+                } else {
+                    let g = (self.g.curve.generators.iter()).find(|g| {
+                        let [x, y] = g.affine.map(|c| le(c.limbs));
+                        word(0) == x && word(1) == y && word(2) == one
+                    })?;
+                    Term::Generator(g.name.clone())
+                }
+            }
+            _ => return None,
+        };
+        Some(self.intern(term))
+    }
+
+    /// Which input, and which bytes of it, a bytes node is.
+    fn bytes_ref(&self, n: NodeId) -> Option<(Arg, usize, usize)> {
+        match *self.node(n) {
+            Node::Input(i) => {
+                let arg = *self.args.get(i as usize)?;
+                let len = match arg {
+                    Arg::State => self.role.state_len,
+                    Arg::Inbox => self.entry.inbox_len,
+                    Arg::Rand => 64 * self.entry.draws.len(),
+                };
+                Some((arg, 0, len))
+            }
+            Node::Slice(m, off, len) => {
+                let (arg, at, _) = self.bytes_ref(m)?;
+                Some((arg, at + off as usize, len as usize))
+            }
+            _ => None,
+        }
+    }
+
+    /// The state field at these bytes, if one is.
+    fn field(&mut self, offset: usize, len: usize) -> Option<TermId> {
+        let v = (self.role.state.iter())
+            .find(|v| v.offset == offset && self.g.backend.state_len(v.ty) == len)?;
+        Some(self.intern(Term::Field(v.name.clone())))
+    }
+
+    /// The input bytes `n` stands for, as a value of type `ty`: a state field, an inbox slot or
+    /// (for scalars and bytes) a draw.
+    fn input(&mut self, n: NodeId, ty: Ty, draw_len: usize) -> Option<TermId> {
+        let (arg, off, len) = self.bytes_ref(n)?;
+        self.input_at(arg, off, len, ty, draw_len)
+    }
+
+    fn input_at(
+        &mut self,
+        arg: Arg,
+        off: usize,
+        len: usize,
+        ty: Ty,
+        draw_len: usize,
+    ) -> Option<TermId> {
+        let term = match arg {
+            Arg::State => {
+                let v = (self.role.state.iter())
+                    .find(|v| v.offset == off && self.g.backend.state_len(v.ty) == len)?;
+                (v.ty == ty).then(|| Term::Field(v.name.clone()))?
+            }
+            Arg::Inbox => {
+                let s = (self.entry.inbox.iter()).find(|s| s.offset == off)?;
+                let m = &self.g.messages[s.message];
+                (m.ty == ty && self.g.backend.wire_len(ty) == len)
+                    .then(|| Term::Inbox(m.var.clone()))?
+            }
+            Arg::Rand => {
+                let d = &self.g.draws[*self.entry.draws.get(off / 64)?];
+                let bytes = ty == Ty::BYTES;
+                (off.is_multiple_of(64) && len == draw_len && d.ty == ty).then(|| Term::Draw {
+                    var: d.var.clone(),
+                    bytes,
+                })?
+            }
+        };
+        Some(self.intern(term))
+    }
+
+    /// The summary term of node `n`.
+    fn term(&mut self, n: NodeId) -> Result<TermId, String> {
+        if let Some(&t) = self.memo.get(&n) {
+            return Ok(t);
+        }
+        let node = self.node(n);
+        let none = |what: &str| format!("{what} ({node:?})");
+        let t = match node {
+            Node::Input(_) | Node::Slice(..) => self
+                .input(n, Ty::BYTES, 32)
+                .ok_or_else(|| none("bytes that are no input value"))?,
+            &Node::Decode(Codec::Scalar, b) => self
+                .input(b, Ty::Scalar, 0)
+                .ok_or_else(|| none("a scalar decoded from no input"))?,
+            &Node::Decode(Codec::Coords(_), b) => match self.bytes_ref(b) {
+                Some((Arg::State, off, 128)) => self.field(off, 128),
+                _ => None,
+            }
+            .ok_or_else(|| none("a point read from no state field"))?,
+            &Node::Decode(Codec::Point, b) => self
+                .input(b, Ty::Point, 0)
+                .ok_or_else(|| none("a point decoded from no inbox slot"))?,
+            &Node::Valid(c, b) => {
+                let ty = match c {
+                    Codec::Scalar => Ty::Scalar,
+                    Codec::Point => Ty::Point,
+                    _ => return Err(none("a validity check of a word")),
+                };
+                self.input(b, ty, 0)
+                    .ok_or_else(|| none("a validity check of no input"))?;
+                self.intern(Term::True)
+            }
+            &Node::Wide(b) => self
+                .input(b, Ty::Scalar, 64)
+                .ok_or_else(|| none("a wide reduction of no draw"))?,
+            &Node::Generator(i) => {
+                let name = &self
+                    .g
+                    .curve
+                    .generators
+                    .get(i as usize)
+                    .ok_or("a generator")?
+                    .name;
+                self.intern(Term::Generator(name.clone()))
+            }
+            Node::Identity => self.intern(Term::Identity),
+            Node::Const(c) => {
+                let le: Vec<u8> = c.0.iter().flat_map(|l| l.to_le_bytes()).collect();
+                self.intern(Term::Const(le.try_into().expect("32 bytes")))
+            }
+            &Node::Add(a, b) => self.pair(a, b, Term::Add)?,
+            &Node::Sub(a, b) => self.pair(a, b, Term::Sub)?,
+            &Node::Mul(a, b) => self.pair(a, b, Term::Mul)?,
+            &Node::PointAdd(a, b) => self.pair(a, b, Term::PointAdd)?,
+            &Node::Eq(a, b) => self.pair(a, b, Term::Eq)?,
+            &Node::Neg(a) => self.one(a, Term::Neg)?,
+            &Node::Inv(a) => self.one(a, Term::Inv)?,
+            &Node::PointDbl(a) => self.one(a, Term::PointDbl)?,
+            &Node::PointNeg(a) => self.one(a, Term::PointNeg)?,
+            &Node::Not(a) => self.one(a, Term::Not)?,
+            &Node::NonZero(a) => self.one(a, Term::NonZero)?,
+            &Node::Pow(a, k) => {
+                let a = self.term(a)?;
+                self.intern(Term::Pow(a, k))
+            }
+            Node::Msm(terms) => {
+                let mut pairs = Vec::with_capacity(terms.len());
+                for &(k, p) in terms {
+                    pairs.push((self.term(k)?, self.term(p)?));
+                }
+                self.intern(Term::Msm(pairs))
+            }
+            Node::Hash(tag, parts) | Node::HashScalar(tag, parts) => {
+                let scalar = matches!(node, Node::HashScalar(..));
+                let Node::Bytes(tag) = self.node(*tag) else {
+                    return Err(none("a hash whose tag is no constant"));
+                };
+                let tag = String::from_utf8(tag.clone()).map_err(|_| none("a tag"))?;
+                let mut items = Vec::with_capacity(parts.len());
+                for &p in parts {
+                    let &Node::Item(kind, x) = self.node(p) else {
+                        return Err(none("a hash part that is no item"));
+                    };
+                    items.push((kind, self.term(x)?));
+                }
+                self.intern(Term::Hash { scalar, tag, items })
+            }
+            _ => return Err(none("a node the engine does not evaluate")),
+        };
+        self.memo.insert(n, t);
+        Ok(t)
+    }
+
+    fn pair(
+        &mut self,
+        a: NodeId,
+        b: NodeId,
+        f: fn(TermId, TermId) -> Term,
+    ) -> Result<TermId, String> {
+        let (a, b) = (self.term(a)?, self.term(b)?);
+        Ok(self.intern(f(a, b)))
+    }
+
+    fn one(&mut self, a: NodeId, f: fn(TermId) -> Term) -> Result<TermId, String> {
+        let a = self.term(a)?;
+        Ok(self.intern(f(a)))
+    }
+}
+
+/// SplitMix64: the validation's inputs, the same on every run.
+struct SplitMix(u64);
+
+impl SplitMix {
+    fn bytes(&mut self, n: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(n + 8);
+        while out.len() < n {
+            self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            out.extend((z ^ (z >> 31)).to_le_bytes());
+        }
+        out.truncate(n);
+        out
+    }
+}

@@ -21,7 +21,7 @@ use super::search::solution_score;
 use super::sim::Opt;
 use super::sim::send_slots;
 use super::sim::simulate;
-use super::tests::is_secrecy_gap;
+use super::tests::{is_secrecy_gap, verdict};
 use super::{AttackOptions, AttackReport, GoalResult, Verdict};
 
 fn report(src: &str) -> AttackReport {
@@ -2187,11 +2187,23 @@ fn whitelist_accepts_the_plain_schnorr_shape() {
 // Round-5 review regressions (R5-B1 multi-generator, R5-B2 per-goal cut)
 // ---------------------------------------------------------------------------
 
-/// R5-B1: multiple declared groups cannot be modelled by one symbolic
-/// basepoint. The derivation search must decline them rather than alias G == H
-/// and fabricate a false ATTACK or a bogus derivation.
+/// R5-B1: several declared generators are distinct atoms, never aliased. The
+/// derivation search runs only on the scalar-delivery shape without hashes,
+/// splitting each point assert per generator; a delivered point or a hash stops
+/// it, so the goal falls back to the out-of-fragment UNKNOWN (or a menu attack).
 #[test]
-fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
+fn r5_b1_multi_generator_protocols_split_or_stop() {
+    let stopped = |r: &AttackReport, why: &str| {
+        assert!(
+            r.notes
+                .iter()
+                .any(|n| n.contains("stopped early") && n.contains(why)),
+            "{:?}",
+            r.notes
+        );
+    };
+    // Pedersen binding over independent generators: only the honest opening
+    // satisfies both coefficient equations, so the search settles HOLDS.
     let src = r#"protocol TwoGenFalseAttack {
         group G = Ristretto255;
         group H = Ristretto255;
@@ -2202,63 +2214,66 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
         goal agreement Verifier accepts with Prover on { C, x, r };
     }"#;
     let proto = crate::parser::parse_str(src).expect("parse");
-    let why = in_fragment(&proto, "Verifier").expect_err("multiple generators must be refused");
-    assert!(why.contains("multiple generators"), "{why}");
-    let r = attack_report(src);
-    assert_out_of_fragment(&r, &["multiple generators"]);
-    // Pedersen binding really holds: the goal must not become a false ATTACK,
-    // and without a derivation search it is UNKNOWN rather than HOLDS.
-    assert!(!is_attack(only(&r)), "{:?}", only(&r));
-    assert_unknown_out_of_fragment(only(&r));
-    assert_no_complete_claim(&r);
+    assert!(in_fragment(&proto, "Verifier").is_ok());
+    for src in [
+        src,
+        include_str!("../../../../examples/corpus/pedersen_opening.mb"),
+    ] {
+        let r = attack_report(src);
+        let v = verdict(&r, "agreement");
+        assert!(
+            matches!(v, Verdict::Holds(m) if m.contains("derivation search")),
+            "{v:?}"
+        );
+    }
 
-    let pedersen = include_str!("../../../../examples/corpus/pedersen_opening.mb");
-    let r = attack_report(pedersen);
-    let agreement = r
-        .results
-        .iter()
-        .find(|x| x.goal.starts_with("agreement"))
-        .expect("agreement goal");
-    assert!(
-        !is_attack(&agreement.verdict),
-        "pedersen_opening agreement must not become a false ATTACK: {:?}",
-        agreement.verdict
+    // The H terms cancel, so `r` is unconstrained: the split must not invent
+    // `r' == r`. The derivation search confirms the forgery.
+    let r = attack_report(
+        r#"protocol RFree { group G = Ristretto255; group H = Ristretto255;
+          role Alice { secret x = random(Scalar); nonce r = random(Scalar); public C = x * G; }
+          role Bob { knows Alice.C; }
+          step open { reveal Alice -> Bob: x, r; }
+          verify Bob { assert x * G + r * H == C + r * H; }
+          goal agreement Bob accepts with Alice on { x, r }; }"#,
     );
-    assert_unknown_out_of_fragment(&agreement.verdict);
-    assert!(
-        r.notes
-            .iter()
-            .any(|n| n.contains("derivation search not applied")
-                && n.contains("multiple generators")),
-        "{:?}",
-        r.notes
+    assert!(is_attack(only(&r)), "{:?}", only(&r));
+
+    // A delivered commitment is outside the shape (truth ATTACK: recompute C).
+    let r = attack_report(
+        r#"protocol CDelivered { group G = Ristretto255; group H = Ristretto255;
+          role Alice { secret x = random(Scalar); nonce r = random(Scalar); }
+          role Bob { }
+          step open { Alice { let C = x * G + r * H; } Alice -> Bob: C, x, r; }
+          verify Bob { assert C == x * G + r * H; }
+          goal agreement Bob accepts with Alice on { C, x, r }; }"#,
     );
+    assert!(!is_holds(only(&r)), "{:?}", only(&r));
+    stopped(&r, "a point is delivered");
+
+    // A hash anywhere stops it: the closure that places computable hashes
+    // multiplies scalars into the first generator only.
+    let r = attack_report(
+        r#"protocol Hashed { group G = Ristretto255; group H = Ristretto255;
+          role Alice { secret x = random(Scalar); nonce r = random(Scalar); public C = x * G + r * H; }
+          role Bob { knows Alice.C; }
+          step open { Alice { let h = hash_scalar("t", C); } reveal Alice -> Bob: x, r; }
+          verify Bob { assert C == x * G + r * H; }
+          goal agreement Bob accepts with Alice on { C, x, r }; }"#,
+    );
+    assert!(!is_holds(only(&r)), "{:?}", only(&r));
+    stopped(&r, "a hash or `inv` is computed");
 
     let chaum = include_str!("../../../../examples/corpus/chaum_pedersen.mb");
     let r = attack_report(chaum);
-    let agreement = r
-        .results
-        .iter()
-        .find(|x| x.goal.starts_with("agreement"))
-        .expect("agreement goal");
-    let Verdict::Attack { derivation, .. } = &agreement.verdict else {
-        panic!(
-            "chaum_pedersen menu attack should stand: {:?}",
-            agreement.verdict
-        );
+    let Verdict::Attack { derivation, .. } = verdict(&r, "agreement") else {
+        panic!("chaum_pedersen menu attack should stand: {:?}", r.results);
     };
     assert!(
         derivation.is_empty(),
-        "no multi-generator derivation may be attached: {derivation:?}"
+        "no multi-generator point derivation may be attached: {derivation:?}"
     );
-    assert!(
-        r.notes
-            .iter()
-            .any(|n| n.contains("derivation search not applied")
-                && n.contains("multiple generators")),
-        "{:?}",
-        r.notes
-    );
+    stopped(&r, "a point is delivered");
 
     let h_only = r#"protocol TwoGenWithHOnlyUsedInDerive {
         group G = Ristretto255;
@@ -2269,13 +2284,9 @@ fn r5_b1_multi_generator_protocols_are_out_of_fragment() {
         verify Verifier { assert R == X + H; }
         goal agreement Verifier accepts with Prover on { R };
     }"#;
-    let proto = crate::parser::parse_str(h_only).expect("parse");
-    assert!(
-        in_fragment(&proto, "Verifier").is_err(),
-        "H used only in verify still declares a second group"
-    );
     let r = attack_report(h_only);
-    assert_out_of_fragment(&r, &["multiple generators"]);
+    assert!(!is_holds(only(&r)), "{:?}", only(&r));
+    stopped(&r, "a point is delivered");
 }
 
 /// R5-B2: a secrecy goal hitting the scalar product closure budget must not
@@ -3275,6 +3286,11 @@ fn supported_agreement_holds_are_unchanged() {
         for x in &agreements {
             match &x.verdict {
                 Verdict::Holds(why) if why.contains("no step sends a message") => {}
+                // Two generators, scalar deliveries, no hash: the split
+                // derivation search settles it (`pedersen_opening`).
+                Verdict::Holds(why) if src.contains("group H") && !src.contains("hash") => {
+                    assert!(why.contains("plus a best-effort"), "{why}")
+                }
                 Verdict::Holds(why) if !why.contains("hash that only") => {
                     assert_free_hash_holds(&r, x)
                 }

@@ -136,14 +136,14 @@ pub fn to_json(
             ("len", g.backend.wire_len(m.ty).into()),
         ])
     };
-    // Each VM function's name and `function_hash` (`null` before `vm-isa-2`).
+    // Each VM function's name and `function_hash`.
     let artifact = |role: Option<&str>, set: &LoweredSet| {
         let functions = set.functions.iter().map(|f| {
             let hash = set.artifact.function_hash(f.vm_index);
             J::Obj(vec![
                 ("name", f.name.as_str().into()),
                 ("index", f.vm_index.into()),
-                ("body_sha256", hash.map(|h| J::Str(hex(&h))).into()),
+                ("body_sha256", J::Str(hex(&hash))),
             ])
         });
         vec![
@@ -354,10 +354,7 @@ pub fn to_json(
         ("source_sha256", J::Str(hex(&Sha256::digest(source)))),
         (
             "isa",
-            J::Str(format!(
-                "vm-isa-{}",
-                milkybar_lower::target_isa(profile).version()
-            )),
+            J::Str(format!("vm-isa-{}", milkybar_vm::verifier::ISA_VERSION)),
         ),
         (
             "gas_schedule",

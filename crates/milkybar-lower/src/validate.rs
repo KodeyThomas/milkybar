@@ -16,10 +16,9 @@
 use std::collections::{HashMap, HashSet};
 
 use milkybar_lang::TARGET_ISA;
-use milkybar_lang::ir::{self, BinOp, Builtin, Expr, Place, Stmt};
+use milkybar_lang::ir::{self, BinOp, Expr, Place, Stmt};
 use milkybar_lang::span::Span;
 use milkybar_lang::types::{Bits, Type};
-use milkybar_vm::Isa;
 
 use crate::abi::{EntryShape, entry_plan};
 use crate::contract::Precompiles;
@@ -45,37 +44,14 @@ enum ValueMode {
     Bytes,
 }
 
-/// The program being validated and the ISA it lowers for.
+/// The program being validated.
 struct Cx<'a> {
     program: &'a ir::Program,
-    isa: Isa,
-}
-
-impl Cx<'_> {
-    /// Field types lower on `vm-isa-2` only (WS16 M7); `vm-isa-1` waits for M8.
-    fn admits(&self, ty: &Type) -> bool {
-        self.isa == Isa::V2 || !has_field(self.program, ty)
-    }
-}
-
-/// Whether `ty` is or contains a field type.
-fn has_field(program: &ir::Program, ty: &Type) -> bool {
-    match ty {
-        Type::Field(_) => true,
-        Type::Array(elem, _) => has_field(program, elem),
-        Type::Struct(id) => program
-            .structs
-            .get(*id)
-            .is_some_and(|s| s.fields.iter().any(|(_, ty)| has_field(program, ty))),
-        _ => false,
-    }
 }
 
 /// The value mode of `ty`, or `None` for a type no position supports.
 fn mode_of(cx: &Cx, ty: &Type) -> Option<ValueMode> {
-    if !cx.admits(ty) {
-        None
-    } else if is_scalar(ty) {
+    if is_scalar(ty) {
         Some(ValueMode::Scalar)
     } else if *ty == Type::Bytes {
         Some(ValueMode::Bytes)
@@ -117,9 +93,8 @@ pub(crate) fn reachable_functions(
     entry: &str,
     shape: &EntryShape,
     prims: Precompiles,
-    isa: Isa,
 ) -> Result<Vec<usize>, Vec<LowerError>> {
-    let cx = &Cx { program, isa };
+    let cx = &Cx { program };
     if milkybar_lang::module::check_entry(entry).is_err() {
         return Err(vec![LowerError {
             span: Span::new(0, 0),
@@ -427,21 +402,7 @@ fn check_expr(
         Expr::Declassify { value, .. } => check_expr(cx, value, mode, position, calls, errors),
         // A built-in takes and returns scalars, except the byte arrays of the conversions and
         // the `Checked` structs.
-        Expr::Builtin {
-            builtin,
-            args,
-            ty,
-            span,
-        } => {
-            if matches!(builtin, Builtin::Field(..)) && cx.isa != Isa::V2 {
-                errors.push(LowerError {
-                    span: *span,
-                    kind: LowerErrorKind::UnsupportedExpression(
-                        "field built-in below vm-isa-2 (WS16 M8)",
-                    ),
-                });
-                return;
-            }
+        Expr::Builtin { args, ty, span, .. } => {
             if mode_of(cx, ty).filter(|m| *m != ValueMode::Bytes) != Some(mode) {
                 errors.push(LowerError {
                     span: *span,
@@ -457,7 +418,7 @@ fn check_expr(
             }
         }
         Expr::Int { ty, span, .. } => {
-            if !matches!(ty, Type::U(_)) && !(ty.is_field() && cx.admits(ty)) {
+            if !matches!(ty, Type::U(_)) && !ty.is_field() {
                 errors.push(LowerError {
                     span: *span,
                     kind: LowerErrorKind::UnsupportedType {
@@ -803,7 +764,7 @@ fn const_matches(cx: &Cx, value: &ir::ConstValue, ty: &Type) -> bool {
     use ir::ConstValue as C;
     match (value, ty) {
         (C::Int(..), Type::U(_)) | (C::Bool(_), Type::Bool) | (C::Bytes(_), Type::Bytes) => true,
-        (C::Field(_, a), Type::Field(b)) => a == b && cx.admits(ty),
+        (C::Field(_, a), Type::Field(b)) => a == b,
         (C::Array(items), Type::Array(elem, len)) => {
             items.len() as u64 == *len && items.iter().all(|item| const_matches(cx, item, elem))
         }

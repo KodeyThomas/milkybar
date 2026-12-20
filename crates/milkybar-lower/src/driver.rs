@@ -1,4 +1,4 @@
-//! Test-block lowering into zero-argument `vm-isa-1` drivers and the
+//! Test-block lowering into zero-argument `vm-isa-2` drivers and the
 //! differential against the reference interpreter.
 //!
 //! Each `test` block is lowered as its own zero-argument, unit-returning entry
@@ -454,14 +454,14 @@ fn judge(
 /// `interp_options` (for the interpreter), then compare outcome classes.
 ///
 /// Fuel and gas are reported in separate fields and are never compared. The
-/// interpreter's `target_isa()` is the profile's ISA, as in the lowering.
+/// interpreter's `target_isa()` is `vm-isa-2`, as in the lowering.
 pub fn run_tests_differential(
     program: &ir::Program,
     profile: &Profile,
     interp_options: &InterpOptions,
 ) -> TestDifferentialReport {
     let interp_options = &InterpOptions {
-        isa: crate::target_isa(profile).version(),
+        isa: milkybar_vm::Isa::V2.version(),
         ..*interp_options
     };
     let interpreted = run_tests(program, interp_options);
