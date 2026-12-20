@@ -10,3 +10,5 @@ secrecy A.xa  UNKNOWN
 soundness Verifier accepts => knows A.xa  UNKNOWN
 soundness A accepts => knows B.xb  UNKNOWN
 agreement Verifier accepts with A on {R, s}  ATTACK
+examples/concurrent/nonce_fold.mb
+soundness A accepts => knows B.xb  HOLDS
