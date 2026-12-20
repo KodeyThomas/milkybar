@@ -1,6 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::sim::derived_terms_allowed;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 
 /// Whitelist pass for expression constructs, independent of degree.
@@ -166,8 +165,9 @@ fn check_expr(
 ///
 /// The search is only allowed to run when the entire protocol lies in this
 /// fragment:
-///   * one declared group (multiple generators are refused: the symbolic model
-///     has a single basepoint and cannot distinguish them);
+///   * any number of declared generators, each its own symbolic atom; with
+///     more than one, the search itself accepts only scalar deliveries and no
+///     hash, and splits each point assert per generator (`search.rs`);
 ///   * a single verifier role, no global `verify`, every verify assert an
 ///     equality `l == r`;
 ///   * every expression in roles, steps and verify is built from `+ - *`,
@@ -263,13 +263,6 @@ pub(super) fn in_fragment(proto: &Protocol, verifier: &str) -> Result<(), String
             }
         }
     }
-    if !derived_terms_allowed(proto) {
-        return Err(format!(
-            "the protocol declares multiple generators ({}); they are not distinguished by the single-basepoint symbolic model",
-            proto.groups.len()
-        ));
-    }
-
     // Constructs first, so the reason names the offending construct rather
     // than a knock-on degree effect.
     for v in &proto.verifies {

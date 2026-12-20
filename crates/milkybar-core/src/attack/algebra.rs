@@ -217,6 +217,30 @@ impl Ev {
 
 pub(super) type Env<F> = HashMap<String, Dual<F>>;
 
+/// Split a point equation `p == 0` over several declared generators into one
+/// scalar equation per generator: the coefficient of each. Hashed-to-curve
+/// generators have no known discrete-log relation, so `p` vanishes exactly when
+/// every coefficient does. A polynomial without a generator is a scalar equation
+/// and comes back whole. `None` when a term holds two generators, a generator to
+/// a power, or mixes generator terms with generator-free ones.
+pub(super) fn split_generators<F: Coeff>(p: &Poly<F>, gens: &[usize]) -> Option<Vec<Poly<F>>> {
+    let mut parts: BTreeMap<Option<usize>, Poly<F>> = BTreeMap::new();
+    for (m, c) in &p.0 {
+        let mut on = m.0.iter().filter(|(a, _)| gens.contains(a));
+        let g = match (on.next(), on.next()) {
+            (None, _) => None,
+            (Some((g, 1)), None) => Some(*g),
+            _ => return None,
+        };
+        let rest = m.0.iter().filter(|(a, _)| Some(*a) != g).copied().collect();
+        parts.entry(g).or_default().add_term(Mono(rest), *c);
+    }
+    if parts.len() > 1 && parts.contains_key(&None) {
+        return None;
+    }
+    Some(parts.into_values().filter(|q| !q.0.is_empty()).collect())
+}
+
 /// Strip the anchor generator from a polynomial, turning a point into the scalar
 /// polynomial that names it relative to that generator. Returns `None` when the
 /// polynomial is not uniformly one generator deep (an identity point or a value
