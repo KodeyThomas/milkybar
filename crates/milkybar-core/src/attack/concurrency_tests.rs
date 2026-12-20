@@ -245,3 +245,13 @@ fn three_round_musig_keeps_the_unblinding_shape() {
         .collect();
     assert!(kinds.contains(&Kind::Aggregate) && kinds.contains(&Kind::Unblinding));
 }
+
+/// A `public` binding reveals a nonce as a send does: published before the
+/// other signer's commitment arrives, B's nonce leaves that commitment late.
+#[test]
+fn a_public_binding_reveals_the_nonce() {
+    let published = MUSIG_3ROUND.replace("let RB = kb * G;", "public RB = kb * G;");
+    assert_ne!(published, MUSIG_3ROUND);
+    let why = ros_risk(&parse(&published)).expect("published");
+    assert!(why.contains("`sb` of B depends on `RA`"), "{why}");
+}
