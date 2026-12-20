@@ -97,6 +97,8 @@ pub(super) struct State<F: Field> {
     /// Attacker ciphertexts, each an encapsulation under the attacker's coins
     /// to whichever key decapsulates it.
     pub(super) wild: BTreeSet<usize>,
+    /// With the concrete KEM, each attacker ciphertext and the coins it was made with.
+    pub(super) wild_coins: Vec<(Value, Value)>,
     /// The concrete schemes, or `None` for the ideal stand-ins.
     pub(super) schemes: Option<Arc<dyn Schemes>>,
 }
@@ -113,6 +115,7 @@ impl<F: Field> Default for State<F> {
             keys: Vec::new(),
             encaps: Vec::new(),
             wild: BTreeSet::new(),
+            wild_coins: Vec::new(),
             schemes: None,
         }
     }

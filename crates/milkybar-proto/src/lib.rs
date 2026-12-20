@@ -357,7 +357,8 @@ pub enum AssertKind {
     /// hashed argument).
     Encode(Option<usize>),
     /// A failed `E.dec`: a tag that does not verify, or a plaintext of another type than the
-    /// binding's annotation (the span is the binding).
+    /// binding's annotation; or a `Q.key` or `Q.decaps` whose Diffie-Hellman output is all zero
+    /// (the span is the binding).
     Decrypt,
 }
 

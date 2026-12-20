@@ -390,15 +390,20 @@ arguments, and the destructors are rules in `know.rs`.
   a M5a) Ed25519 and BIP-340 sign and verify the framed items with the VM's
   bytes, the ideal tables are bypassed, and an ATTACK stands pending its VM
   replay when every declared `sig` and `kem` is one the VM runs
-  (`ASYM_SCHEMES`). Any other ATTACK becomes UNKNOWN naming the ideal-model
-  attack and the declarations the VM does not run (ECDSA, the KEMs until
-  M5b), as does one whose derivation reads a signed message: the theory
-  allows it, but neither scheme reveals the message.
+  (`ASYM_SCHEMES`; M5b adds DHKEM, whose attacker ciphertext is the
+  encapsulation under the attacker's coins, which `key` maps back to, and
+  whose refused decapsulation stops the role). The concrete schemes run
+  only when every declared `sig` and `kem` is replayable. Any other ATTACK
+  becomes UNKNOWN naming the ideal-model attack and the declarations the VM
+  does not run (ECDSA, ML-KEM), as does one whose derivation reads a signed
+  message: the theory allows it, but neither scheme reveals the message.
 - **Examples (M5a).** `signed_dh` and its BIP-340 twin run their scheme on the
   VM (UNKNOWN, UNKNOWN: Client keys by multiplying a delivered point, which
   the search does not cover); `unbound_dh` and its BIP-340 twin, whose
   signature does not cover the share, have a secrecy ATTACK confirmed on the
-  VM.
+  VM. With M5b, `kem_static` (Server.k), `kem_unsigned` (Client.k) and
+  `signed_kem` (Server.k) move from UNKNOWN to their hand-derived ATTACK,
+  confirmed on the VM.
 - **Tests.** `asym_tests.rs`; five examples in `examples/primitives/`
   (`kem_static`, its ML-KEM twin, `signed_kem`, its ECDSA twin, `kem_unsigned`);
   four false-HOLDS shapes: a forgeable signature (known signing key or a

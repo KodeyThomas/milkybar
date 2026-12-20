@@ -9,8 +9,8 @@
 //   secrecy Server.ssk: HOLDS, ssk is on no wire.
 //   secrecy Server.k: ATTACK (in the ideal model): c is not authenticated, so
 //     the attacker delivers its own encaps(epk, r') and knows the key.
-// Expected milkybar: HOLDS, HOLDS, UNKNOWN (the attack cannot replay on the VM
-// until WS20 M5).
+// Expected milkybar: HOLDS, HOLDS, ATTACK (Ed25519 and DHKEM run on the VM since
+// WS20 part a M5, and the attack replays there).
 protocol SignedKem {
     group G = Ristretto255;
     sig S = ed25519;

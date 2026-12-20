@@ -4,8 +4,7 @@
 //   secrecy Client.k: ATTACK (in the ideal model): the attacker replaces epk
 //     with its own pk(esk'), decapsulates Client's c and learns k.
 //   secrecy Server.esk: HOLDS, esk is on no wire.
-// Expected milkybar: UNKNOWN (the attack cannot replay on the VM until WS20
-// M5), HOLDS.
+// Expected milkybar: ATTACK (replayed on the VM, WS20 part a M5b), HOLDS.
 protocol KemUnsigned {
     group G = Ristretto255;
     kem Q = dhkem_x25519_hkdf_sha256;

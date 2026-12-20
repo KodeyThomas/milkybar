@@ -226,6 +226,11 @@ impl super::Schemes for Toy {
             ("ed25519" | "bip340", "verify", [pk, msg, t]) => {
                 Some(vec![u8::from(sig(pk, msg) == *t)])
             }
+            // A toy DHKEM: enc = H(r), key = H(pk, enc), decaps = H(H(sk), c).
+            ("dhkem_x25519_hkdf_sha256", "pk", [sk]) => Some(Toy::h(&[sk])),
+            ("dhkem_x25519_hkdf_sha256", "encaps", [_, r]) => Some(Toy::h(&[r])),
+            ("dhkem_x25519_hkdf_sha256", "key", [pk, r]) => Some(Toy::h(&[pk, &Toy::h(&[r])])),
+            ("dhkem_x25519_hkdf_sha256", "decaps", [sk, c]) => Some(Toy::h(&[&Toy::h(&[sk]), c])),
             _ => None,
         }
     }
@@ -265,8 +270,8 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
     ));
     let r = run("psk_channel");
     assert!(is_holds(verdict(&r, "secrecy Client.m")));
-    // A signature the VM runs (M5a): the forwarded signature's attack stands pending its
-    // replay; beside a KEM, which the VM does not run yet, it cannot replay.
+    // Schemes the VM runs (M5): the forwarded signature's attack and the unauthenticated
+    // KEM's stand pending their replay; beside ECDSA, which the VM does not run, none can.
     for path in ["unbound_dh", "unbound_dh_bip340"] {
         let r = run(path);
         assert!(r.replay_required);
@@ -275,10 +280,20 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
             "{path}"
         );
     }
-    let r = run("signed_kem");
+    for (path, goal) in [
+        ("signed_kem", "secrecy Server.k"),
+        ("kem_unsigned", "secrecy Client.k"),
+    ] {
+        let r = run(path);
+        assert!(
+            matches!(verdict(&r, goal), Verdict::Attack { .. }),
+            "{path}"
+        );
+    }
+    let r = run("signed_kem_ecdsa");
     assert!(unknown(
         verdict(&r, "secrecy Server.k"),
-        "which has no implementation of `Q` (dhkem_x25519_hkdf_sha256) yet"
+        "which has no implementation of `S` (ecdsa_secp256k1) yet"
     ));
 }
 

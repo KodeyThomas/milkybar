@@ -169,7 +169,6 @@ impl Gen<'_> {
         match self.proto.prim_item(ty)? {
             (_, "Nonce") => Some(Ty::Bytes(12)),
             (_, "Sig") => Some(Ty::Bytes(64)),
-            (_, "Ct") => None,
             _ => Some(Ty::BYTES),
         }
     }
@@ -360,6 +359,22 @@ impl Gen<'_> {
                 let code = format!("mbs_{}_verify({pk}, {msg}, {t})", d.scheme.name);
                 Ok((code, Ty::Bool))
             }
+            (PrimKind::Kem, "pk", [sk]) => {
+                let sk = self.operand(scope, sk, Ty::BYTES, "a secret key")?;
+                Ok((format!("{alias}::pk({sk})"), Ty::BYTES))
+            }
+            (PrimKind::Kem, "encaps", [pk, r]) => {
+                let pk = self.operand(scope, pk, Ty::BYTES, "a public key")?;
+                let r = self.operand(scope, r, Ty::BYTES, "the coins")?;
+                Ok((format!("{alias}::encaps({pk}, {r})"), Ty::BYTES))
+            }
+            (PrimKind::Kem, "key" | "decaps", _) => reject(
+                format!(
+                    "`{}` must be the whole right-hand side of a binding",
+                    callee.name
+                ),
+                span,
+            ),
             (PrimKind::Aead, "dec", _) => reject(
                 "`E.dec` must be the whole right-hand side of an annotated binding",
                 span,
@@ -453,6 +468,49 @@ impl Gen<'_> {
             }
         }
         self.bind_field(r, &b.name.name, ty, b.span)
+    }
+
+    /// `let k = Q.key(pk, r);` or `Q.decaps(sk, c)`: the shared secret, and the role's `REVERT`
+    /// (kind `decrypt`) when the Diffie-Hellman output is all zero, as RFC 9180 aborts.
+    pub(super) fn bind_kem(
+        &mut self,
+        r: usize,
+        e: usize,
+        b: &BindingStmt,
+        (alias, op): (&str, &str),
+        args: &[Expr],
+    ) -> Res<()> {
+        let scope = Scope::Role(r, None);
+        let [a, c] = args else {
+            return reject(format!("`{op}` takes two arguments"), b.span);
+        };
+        let (what, other) = match op {
+            "key" => ("a public key", "the coins"),
+            _ => ("a secret key", "a ciphertext"),
+        };
+        let a = self.operand(&scope, a, Ty::BYTES, what)?;
+        let c = self.operand(&scope, c, Ty::BYTES, other)?;
+        self.check_hashed(r, e);
+        self.tmp += 1;
+        let t = format!("mbp_kem_{}", self.tmp);
+        let (var, kind, read) = (&b.name.name, b.kind, reads(&b.value));
+        let code = |s: String| Op::Bind {
+            var: var.clone(),
+            code: s,
+            span: b.span,
+            kind,
+            reads: read.clone(),
+        };
+        self.push(r, e, code(format!("let {t} = {alias}::{op}({a}, {c});")));
+        let check = Op::Assert {
+            code: format!("{t}.ok"),
+            span: b.span,
+            kind: AssertKind::Decrypt,
+            reads: read.clone(),
+        };
+        self.push(r, e, check);
+        self.push(r, e, code(format!("st.{} = {t}.k;", field(var))));
+        self.bind_field(r, var, Ty::BYTES, b.span)
     }
 
     /// Each `psk`: its first sharing role draws it in a setup entry of its own, and exports it to

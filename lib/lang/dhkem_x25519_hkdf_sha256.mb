@@ -1,0 +1,94 @@
+// DHKEM(X25519, HKDF-SHA256) (RFC 9180 section 4.1): the `dhkem_x25519_hkdf_sha256` scheme of
+// WS20 part a, imported by generated protocol code under the `kem` declaration's name. The coins
+// of `encaps` and `key` are the ephemeral secret key itself (as RFC 9180's test vectors give
+// skEm), so encapsulation is deterministic in them. An all-zero Diffie-Hellman output (a
+// small-order public key or ciphertext) fails, as RFC 9180 requires: `key` and `decaps` return
+// `ok: false`, which generated code turns into the role's abort.
+
+import "x25519.mb" as x;
+import "hkdf_sha256.mb" as hkdf;
+
+pub struct Shared {
+    ok: bool,
+    k: [u8; 32],
+}
+
+// "HPKE-v1" || suite_id, suite_id = "KEM" || I2OSP(0x0020, 2).
+const DHKEM_LABEL: bytes = b"HPKE-v1KEM\x00\x20";
+
+fn dhkem_bytes(a: [u8; 32]) -> bytes {
+    let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..32u64 {
+        b[i] = a[i];
+    }
+    return b;
+}
+
+// ExtractAndExpand(dh, kem_context), refused for an all-zero `dh`.
+fn dhkem_shared(dh: secret [u8; 32], context: bytes) -> Shared {
+    let mut acc = 0u8;
+    for i in 0..32u64 {
+        acc = acc | dh[i];
+    }
+    let ok = declassify(acc != 0u8, "a small-order key aborts the role, which is observable");
+    let prk = hkdf::extract(b"", DHKEM_LABEL + b"eae_prk" + dhkem_bytes(dh));
+    let info = b"\x00\x20" + DHKEM_LABEL + b"shared_secret" + context;
+    let out = hkdf::expand(dhkem_bytes(prk), info, 32u64);
+    let mut k: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        k[i] = out[i];
+    }
+    return Shared { ok: ok, k: k };
+}
+
+// `Q.pk(sk)`: X25519(sk, 9).
+pub fn pk(sk: secret [u8; 32]) -> [u8; 32] {
+    return x::base(sk);
+}
+
+// `Q.encaps(pk, r)`: the encapsulated key enc = X25519(r, 9).
+pub fn encaps(pk: [u8; 32], r: secret [u8; 32]) -> [u8; 32] {
+    return x::base(r);
+}
+
+// `Q.key(pk, r)`: the sender's shared secret.
+pub fn key(pk: [u8; 32], r: secret [u8; 32]) -> Shared {
+    return dhkem_shared(x::x25519(r, pk), dhkem_bytes(x::base(r)) + dhkem_bytes(pk));
+}
+
+// `Q.decaps(sk, c)`: the receiver's shared secret.
+pub fn decaps(sk: secret [u8; 32], c: [u8; 32]) -> Shared {
+    return dhkem_shared(x::x25519(sk, c), dhkem_bytes(c) + dhkem_bytes(x::base(sk)));
+}
+
+// ---- self-tests: RFC 9180 A.1.1 (DHKEM(X25519, HKDF-SHA256), base mode) ----
+
+fn dhkem_arr(b: bytes) -> [u8; 32] {
+    let mut a: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        a[i] = b[i];
+    }
+    return a;
+}
+
+test "dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 keys" {
+    assert(pk(dhkem_arr(b"\x46\x12\xc5\x50\x26\x3f\xc8\xad\x58\x37\x5d\xf3\xf5\x57\xaa\xc5\x31\xd2\x68\x50\x90\x3e\x55\xa9\xf2\x3f\x21\xd8\x53\x4e\x8a\xc8")) == dhkem_arr(b"\x39\x48\xcf\xe0\xad\x1d\xdb\x69\x5d\x78\x0e\x59\x07\x71\x95\xda\x6c\x56\x50\x6b\x02\x73\x29\x79\x4a\xb0\x2b\xca\x80\x81\x5c\x4d"));
+    assert(encaps(dhkem_arr(b"\x39\x48\xcf\xe0\xad\x1d\xdb\x69\x5d\x78\x0e\x59\x07\x71\x95\xda\x6c\x56\x50\x6b\x02\x73\x29\x79\x4a\xb0\x2b\xca\x80\x81\x5c\x4d"), dhkem_arr(b"\x52\xc4\xa7\x58\xa8\x02\xcd\x8b\x93\x6e\xce\xea\x31\x44\x32\x79\x8d\x5b\xaf\x2d\x7e\x92\x35\xdc\x08\x4a\xb1\xb9\xcf\xa2\xf7\x36")) == dhkem_arr(b"\x37\xfd\xa3\x56\x7b\xdb\xd6\x28\xe8\x86\x68\xc3\xc8\xd7\xe9\x7d\x1d\x12\x53\xb6\xd4\xea\x6d\x44\xc1\x50\xf7\x41\xf1\xbf\x44\x31"));
+}
+
+test "dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 encapsulation" {
+    let s = key(dhkem_arr(b"\x39\x48\xcf\xe0\xad\x1d\xdb\x69\x5d\x78\x0e\x59\x07\x71\x95\xda\x6c\x56\x50\x6b\x02\x73\x29\x79\x4a\xb0\x2b\xca\x80\x81\x5c\x4d"), dhkem_arr(b"\x52\xc4\xa7\x58\xa8\x02\xcd\x8b\x93\x6e\xce\xea\x31\x44\x32\x79\x8d\x5b\xaf\x2d\x7e\x92\x35\xdc\x08\x4a\xb1\xb9\xcf\xa2\xf7\x36"));
+    assert(s.ok);
+    assert(s.k == dhkem_arr(b"\xfe\x0e\x18\xc9\xf0\x24\xce\x43\x79\x9a\xe3\x93\xc7\xe8\xfe\x8f\xce\x9d\x21\x88\x75\xe8\x22\x7b\x01\x87\xc0\x4e\x7d\x2e\xa1\xfc"));
+}
+
+test "dhkem_x25519_hkdf_sha256: RFC 9180 A.1.1 decapsulation" {
+    let s = decaps(dhkem_arr(b"\x46\x12\xc5\x50\x26\x3f\xc8\xad\x58\x37\x5d\xf3\xf5\x57\xaa\xc5\x31\xd2\x68\x50\x90\x3e\x55\xa9\xf2\x3f\x21\xd8\x53\x4e\x8a\xc8"), dhkem_arr(b"\x37\xfd\xa3\x56\x7b\xdb\xd6\x28\xe8\x86\x68\xc3\xc8\xd7\xe9\x7d\x1d\x12\x53\xb6\xd4\xea\x6d\x44\xc1\x50\xf7\x41\xf1\xbf\x44\x31"));
+    assert(s.ok);
+    assert(s.k == dhkem_arr(b"\xfe\x0e\x18\xc9\xf0\x24\xce\x43\x79\x9a\xe3\x93\xc7\xe8\xfe\x8f\xce\x9d\x21\x88\x75\xe8\x22\x7b\x01\x87\xc0\x4e\x7d\x2e\xa1\xfc"));
+}
+
+test "dhkem_x25519_hkdf_sha256: a small-order ciphertext fails" {
+    let zero: [u8; 32] = [0u8; 32];
+    assert(decaps(dhkem_arr(b"\x46\x12\xc5\x50\x26\x3f\xc8\xad\x58\x37\x5d\xf3\xf5\x57\xaa\xc5\x31\xd2\x68\x50\x90\x3e\x55\xa9\xf2\x3f\x21\xd8\x53\x4e\x8a\xc8"), zero).ok == false);
+}
