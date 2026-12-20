@@ -4,7 +4,8 @@
 //! randomness, and compares them field by field: the honest run, one run per delivery option
 //! of each slot, a rewinding run per role and a marker run. A protocol whose summary has a gap,
 //! or whose VM runs stop at one, builds no run on the VM side and is counted as a gap; no run
-//! that both engines build may differ.
+//! that both engines build may differ. WS18 M10 adds the differential of the syntactic HOLDS
+//! rules rebased onto summaries (README, section 6.10).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,7 +13,9 @@ use std::thread;
 
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::summary::Summary;
-use milkybar_core::attack::{AttackOptions, AttackReport, Verdict, attack, attack_with_summary};
+use milkybar_core::attack::{
+    AttackOptions, AttackReport, Verdict, attack, attack_with_summary, compare_rules,
+};
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 use rand_core::OsRng;
@@ -238,4 +241,113 @@ fn a_summary_off_its_path_holds_nothing() {
             "{g:?}"
         );
     }
+}
+
+/// WS18 M10: the syntactic HOLDS rules rebased onto summaries conclude on the VM only where
+/// they conclude on the AST (README, section 6.10). The test prints, per rule, how many goals
+/// both views settle (and whether for the same reason), how many neither does, and how many
+/// only the AST settles.
+#[test]
+fn rebased_rules_conclude_only_where_the_ast_does() {
+    let results = corpus(|name, proto, summary| {
+        let gap = summary.gap.is_some();
+        (name, gap, compare_rules(&proto, &summary))
+    });
+    let mut counts = BTreeMap::<(&str, &str), usize>::new();
+    let mut looser = Vec::new();
+    for (name, gap, rules) in &results {
+        for r in rules {
+            let outcome = match (&r.ast, &r.vm) {
+                (Some(a), Some(v)) if a == v => "both",
+                (Some(_), Some(_)) => "both, for other reasons",
+                (None, None) => "neither",
+                (Some(_), None) if *gap => "AST only (summary gap)",
+                (Some(_), None) => "AST only",
+                (None, Some(_)) => {
+                    looser.push(format!("{name}: {}: {}: {:?}", r.rule, r.goal, r.vm));
+                    "VM only"
+                }
+            };
+            *counts.entry((r.rule, outcome)).or_default() += 1;
+            if outcome == "AST only" && std::env::var("RUNS_VERBOSE").is_ok() {
+                eprintln!("  {name}: {}: {}", r.rule, r.goal);
+            }
+        }
+    }
+    for ((rule, outcome), n) in &counts {
+        eprintln!("  {rule:12} {outcome:24} {n:4}");
+    }
+    assert!(looser.is_empty(), "{looser:#?}");
+    assert!(counts.contains_key(&("tag_binding", "both")));
+}
+
+/// A MAC tag that binds `m` and itself, keyed by a static DH value (`bind_tests.rs`'s `MAC`).
+const MAC: &str = r#"protocol T { group G = Ristretto255;
+  role A { secret a = random(Scalar); public PA = a * G; knows B.PB; }
+  role B { secret b = random(Scalar); public PB = b * G; knows A.PA; }
+  step key { A { let K = hash_scalar("k", a * PB); } B { let K = hash_scalar("k", b * PA); } }
+  step msg {
+    A { let m = random(Scalar); let n = random(Scalar); let t = hash("mac", m, K); }
+    A -> B: m; A -> B: n; reveal A -> B: t;
+  }
+  verify B { assert t == hash("mac", m, K); }
+  threat { sessions A = 1, B = 1; network active; }
+  goal agreement B accepts with A on { m, t }; }"#;
+
+fn summarized_src(src: &str) -> (Protocol, Summary) {
+    let proto = milkybar_core::parser::parse_str(src).expect("parses");
+    let g = milkybar_proto::generate(&proto).expect("generates");
+    let artifacts = milkybar_proto::artifact::lower(&g, &profile()).expect("lowers");
+    let summary = summarize(&g, &artifacts, &profile(), 16);
+    assert!(summary.gap.is_none(), "{:?}", summary.gap);
+    (proto, summary)
+}
+
+fn agreement(proto: &Protocol, summary: &Summary) -> Verdict {
+    let r = attack_with_summary(proto, summary, &AttackOptions::default(), &mut OsRng).unwrap();
+    (r.results.into_iter())
+        .find(|g| g.goal.starts_with("agreement"))
+        .expect("an agreement goal")
+        .verdict
+}
+
+/// Each premise of the tag rule on summaries: the MAC holds, and an agreed value the tag
+/// does not bind, several sessions, a key the attacker derives, or a key computed from a
+/// delivered value each leave it not `HOLDS`; the first and last already fail the rule.
+#[test]
+fn summary_tags_that_do_not_bind_are_not_holds() {
+    let (proto, summary) = summarized_src(MAC);
+    let rule = |p: &Protocol, s: &Summary| compare_rules(p, s).remove(0);
+    let r = rule(&proto, &summary);
+    assert!(r.vm.is_some() && r.vm == r.ast, "{r:?}");
+    assert!(matches!(agreement(&proto, &summary), Verdict::Holds(_)));
+    for (from, to, applies) in [
+        ("on { m, t }", "on { m, n, t }", false),
+        ("sessions A = 1, B = 1", "sessions A = 2, B = 2", true),
+        ("secret a =", "public a =", true),
+        ("knows A.PA; }", "} step pub { A -> B: PA; }", false),
+    ] {
+        let src = MAC.replace(from, to);
+        assert_ne!(src, MAC);
+        let (proto, summary) = summarized_src(&src);
+        let r = rule(&proto, &summary);
+        assert_eq!(r.vm.is_some(), applies, "{to}: {r:?}");
+        let v = agreement(&proto, &summary);
+        assert!(!matches!(v, Verdict::Holds(_)), "{to}: {v:?}");
+    }
+}
+
+/// A `knows` import that a wire to the verifier can overwrite is not pinned on summaries
+/// either.
+#[test]
+fn summary_overwritable_imports_are_not_pinned() {
+    let path = root().join("examples/corpus/commit_reveal_trusted_ok.mb");
+    let src = std::fs::read_to_string(path).unwrap();
+    let (proto, summary) = summarized_src(&src);
+    assert!(compare_rules(&proto, &summary)[0].vm.is_some());
+    let overwritten = src.replace("choice, blind;", "choice, blind, commitment;");
+    assert_ne!(overwritten, src);
+    let (proto, summary) = summarized_src(&overwritten);
+    let r = &compare_rules(&proto, &summary)[0];
+    assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
 }

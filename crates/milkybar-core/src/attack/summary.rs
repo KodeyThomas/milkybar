@@ -11,8 +11,8 @@
 //!
 //! The statement skeleton (which names a role block binds, in which order, and where it
 //! asserts) still comes from the AST, as does everything else the engine reads from the
-//! protocol until WS18 M10; every value bound and every assertion's outcome come from the
-//! summary. Anything the summary cannot answer faithfully is a gap, which ends the run and
+//! protocol that WS18 M10 has not yet rebased (the tag rule of `bind.rs` reads the summary and
+//! its [`Message`]s); every value bound and every assertion's outcome come from the summary. Anything the summary cannot answer faithfully is a gap, which ends the run and
 //! takes every `HOLDS` from the report ([`super::source::RunSource::gap`]).
 
 use std::collections::{BTreeMap, HashMap};
@@ -109,10 +109,22 @@ pub struct Entry {
     pub guards: Vec<(NodeId, bool)>,
 }
 
+/// A message of the protocol, from the manifest: a send, or a role-level `knows` import.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    pub from: String,
+    pub to: String,
+    pub var: String,
+    /// A `knows` import rather than a send on the network.
+    pub known: bool,
+}
+
 /// Every entry of a protocol's artifact, or why the protocol has no faithful summary.
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
     pub entries: Vec<Entry>,
+    /// Every message of the protocol, in the manifest's order.
+    pub messages: Vec<Message>,
     /// Set when some entry did not lift whole or failed validation: no run is built.
     pub gap: Option<String>,
 }
@@ -125,7 +137,7 @@ type Writer = Result<(usize, NodeId), String>;
 
 /// The engine's index of a [`Summary`] against the protocol's statements, built once.
 pub(super) struct Prepared<'s> {
-    summary: &'s Summary,
+    pub(super) summary: &'s Summary,
     writes: HashMap<Binding, Writer>,
     /// A protocol assertion's span: its entry and constraint.
     asserts: HashMap<Span, (usize, usize)>,
