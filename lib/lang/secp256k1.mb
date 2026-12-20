@@ -476,6 +476,19 @@ fn scalar_canonical(k: u256) -> bool {
 
 // ---- group: affine points --------------------------------------------------------
 
+// The identity is `INF`, (0, 0) with `inf` set, and (0, 0) is not on the curve, so a point these
+// functions take is the identity exactly when x | y == 0. `pneg`, `pdbl`, `padd`, `pto_prim`
+// and `point_eq` test that, not `inf`, and branch on neither: a mask is a word, and a `bool`
+// cannot become one without a branch until `bool as u256` (WS14 decision 12).
+fn inf_mask(p: Point) -> u256 {
+    return ct_eq_mask(p.x | p.y, 0u256);
+}
+
+// The affine point (x, y), the identity when x = y = 0.
+fn paffine(x: u256, y: u256) -> Point {
+    return Point { x: x, y: y, inf: (x | y) == 0u256 };
+}
+
 fn on_curve(p: Point) -> bool {
     if p.inf {
         return true;
@@ -487,49 +500,44 @@ fn on_curve(p: Point) -> bool {
     return fe_mul(p.y, p.y) == fe_add(x3, 7u256);
 }
 
+// -a: y = 0 (the identity) stays 0.
 fn pneg(a: Point) -> Point {
-    if a.inf || a.y == 0u256 {
-        return a;
-    }
-    return Point { x: a.x, y: P - a.y, inf: false };
+    return Point { x: a.x, y: (P - a.y) & ~ct_eq_mask(a.y, 0u256), inf: a.inf };
 }
 
-// 2a for an affine point (one field inversion).
+// 2a for an affine point (one field inversion), the identity when y = 0.
 fn pdbl(a: Point) -> Point {
-    if a.inf || a.y == 0u256 {
-        return INF;
-    }
+    let keep = ~ct_eq_mask(a.y, 0u256);
     let xx = fe_mul(a.x, a.x);
     let num = fe_add(fe_add(xx, xx), xx);
     let lam = fe_mul(num, fe_inv(fe_add(a.y, a.y)));
     let x3 = fe_sub(fe_mul(lam, lam), fe_add(a.x, a.x));
     let y3 = fe_sub(fe_mul(lam, fe_sub(a.x, x3)), a.y);
-    return Point { x: x3, y: y3, inf: false };
+    return paffine(x3 & keep, y3 & keep);
 }
 
 // a + b for affine points on the curve (one field inversion). On `vm-isa-2`, the complete
-// `EC_ADD` and then `EC_TO_AFFINE`, with no branch on the coordinates.
+// `EC_ADD` and then `EC_TO_AFFINE`. Otherwise the chord's slope, or the tangent's when a = b,
+// through one inversion; the identity when b = -a (or a = b with y = 0); and the other operand
+// when either is the identity, each chosen by a mask.
 fn padd(a: Point, b: Point) -> Point {
     if target_isa() == 2u16 {
         let s = prim_sw_add(SECP_DESC, pto_prim(a), pto_prim(b)).p;
         return pfrom_prim(prim_sw_to_affine(SECP_DESC, s).p);
     }
-    if a.inf {
-        return b;
-    }
-    if b.inf {
-        return a;
-    }
-    if a.x == b.x {
-        if a.y == b.y {
-            return pdbl(a);
-        }
-        return INF;
-    }
-    let lam = fe_mul(fe_sub(b.y, a.y), fe_inv(fe_sub(b.x, a.x)));
+    let ex = ct_eq_mask(a.x, b.x);
+    let dbl = ex & ct_eq_mask(a.y, b.y);
+    let xx = fe_mul(a.x, a.x);
+    let num = ct_select(dbl, fe_add(fe_add(xx, xx), xx), fe_sub(b.y, a.y));
+    let lam = fe_mul(num, fe_inv(ct_select(dbl, fe_add(a.y, a.y), fe_sub(b.x, a.x))));
     let x3 = fe_sub(fe_sub(fe_mul(lam, lam), a.x), b.x);
     let y3 = fe_sub(fe_mul(lam, fe_sub(a.x, x3)), a.y);
-    return Point { x: x3, y: y3, inf: false };
+    let keep = ~(ex & (~dbl | ct_eq_mask(a.y, 0u256)));
+    let ia = inf_mask(a);
+    let ib = inf_mask(b);
+    let x = ct_select(ia, b.x, ct_select(ib, a.x, x3 & keep));
+    let y = ct_select(ia, b.y, ct_select(ib, a.y, y3 & keep));
+    return paffine(x, y);
 }
 
 // ---- group: complete projective arithmetic used by pmul -------------------------
@@ -715,10 +723,8 @@ fn pmul_vartime(k: u256, p: Point) -> Point {
 // A point in the precompiles' form, infinity as (0 : 1 : 0); and back from their normalised
 // output, where Z is 1 or (for infinity) 0.
 fn pto_prim(p: Point) -> PrimSw {
-    if p.inf {
-        return PrimSw { x: 0u256, y: 1u256, z: 0u256 };
-    }
-    return PrimSw { x: p.x, y: p.y, z: 1u256 };
+    let inf = inf_mask(p);
+    return PrimSw { x: p.x, y: p.y | (inf & 1u256), z: ~inf & 1u256 };
 }
 
 fn pfrom_prim(r: PrimSw) -> Point {
@@ -924,11 +930,9 @@ fn enc_eq(e: Enc, want: bytes) -> bool {
     return ok;
 }
 
+// Branch-free: the identity is (0, 0) and no other point is.
 fn point_eq(a: Point, b: Point) -> bool {
-    if a.inf || b.inf {
-        return a.inf == b.inf;
-    }
-    return a.x == b.x && a.y == b.y;
+    return ((a.x ^ b.x) | (a.y ^ b.y)) == 0u256;
 }
 
 // ---- fixed-base table (scripts/gen-base-tables.py) ----------------------------------
