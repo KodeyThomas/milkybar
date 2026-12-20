@@ -1,0 +1,46 @@
+// Ground truth (derived by hand): signed_kem.mb with ECDSA over secp256k1.
+//   The verdicts are those of signed_kem.mb (malleating a signature on epk
+//   still names that epk), but ECDSA's verify accepts (r, n - s), so its
+//   theory is best-effort (WS15 decision 6) and supports no HOLDS.
+// Expected milkybar: UNKNOWN, UNKNOWN, UNKNOWN.
+protocol SignedKemEcdsa {
+    group G = Ristretto255;
+    sig S = ecdsa_secp256k1;
+    kem Q = dhkem_x25519_hkdf_sha256;
+
+    role Server {
+        secret ssk = random(S.Sk);
+        public vk = S.pk(ssk);
+    }
+    role Client { knows Server.vk; }
+
+    step offer {
+        Server {
+            secret esk = random(Q.Sk);
+            let epk = Q.pk(esk);
+            let t = S.sign(ssk, "offer", epk);
+        }
+        Server -> Client: epk;
+        Server -> Client: t;
+    }
+
+    step answer {
+        Client {
+            assert S.verify(vk, "offer", epk, t);
+            secret r = random(Q.Coins);
+            let c = Q.encaps(epk, r);
+            secret k = Q.key(epk, r);
+        }
+        Client -> Server: c;
+    }
+
+    step open {
+        Server { let k = Q.decaps(esk, c); }
+    }
+
+    threat { sessions Client = 2, Server = 2; network active; }
+
+    goal secrecy Client.k;
+    goal secrecy Server.ssk;
+    goal secrecy Server.k;
+}

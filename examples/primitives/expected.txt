@@ -8,6 +8,17 @@ secrecy Client.m  HOLDS
 secrecy Client.ek  HOLDS
 secrecy Client.mk  UNKNOWN
 agreement Server accepts with Client on {c}  UNKNOWN
+examples/primitives/kem_static.mb
+secrecy Client.k  HOLDS
+secrecy Server.sk  HOLDS
+secrecy Server.k  UNKNOWN
+examples/primitives/kem_static_mlkem.mb
+secrecy Client.k  HOLDS
+secrecy Server.sk  HOLDS
+secrecy Server.k  UNKNOWN
+examples/primitives/kem_unsigned.mb
+secrecy Client.k  UNKNOWN
+secrecy Server.esk  HOLDS
 examples/primitives/nonce_reuse.mb
 secrecy Client.m2  UNKNOWN
 secrecy Client.k  UNKNOWN
@@ -18,3 +29,11 @@ secrecy Server.m  HOLDS
 examples/primitives/psk_corrupt.mb
 secrecy Client.m  UNKNOWN
 secrecy Client.k  UNKNOWN
+examples/primitives/signed_kem.mb
+secrecy Client.k  HOLDS
+secrecy Server.ssk  HOLDS
+secrecy Server.k  UNKNOWN
+examples/primitives/signed_kem_ecdsa.mb
+secrecy Client.k  UNKNOWN
+secrecy Server.ssk  UNKNOWN
+secrecy Server.k  UNKNOWN

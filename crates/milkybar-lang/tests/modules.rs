@@ -1,5 +1,5 @@
-//! Modules (WS17 M2 syntax, M3 loader and resolution, M5 transitional bundles): one fixture per
-//! code, the diamond, IR names and order, spans in the global offset space, and names in
+//! Modules (WS17 M2 syntax, M3 loader and resolution, M5 transitional bundles, M6 dead-code
+//! warnings): one fixture per code, the diamond, IR names and order, spans in the global offset space, and names in
 //! diagnostics as the module wrote them.
 
 use milkybar_lang::module::{canonical, check_entry};
@@ -87,7 +87,8 @@ fn a_diamond_shares_one_module() {
             .all(|t| matches!(t.outcome, milkybar_lang::interpret::Outcome::Ok { .. })),
         "{run:?}"
     );
-    assert!(loaded.warnings.is_empty());
+    let warnings: Vec<_> = loaded.warnings.iter().map(|w| w.message.as_str()).collect();
+    assert_eq!(warnings, ["function `hidden` is never used"]);
     assert_eq!(
         loaded.sources.paths().collect::<Vec<_>>(),
         ["main.mb", "lib/b.mb", "lib/a.mb", "lib/c.mb"]
@@ -415,6 +416,94 @@ fn field_types_are_per_module() {
     }
 }
 
+/// The code and message of each warning of `files`, which must check.
+fn warnings(files: &[(&str, &str)]) -> Vec<String> {
+    let loaded = load(files);
+    assert!(loaded.program.is_ok(), "{:?}", loaded.program);
+    loaded
+        .warnings
+        .iter()
+        .map(|w| format!("{}: {}", w.code.unwrap(), w.message))
+        .collect()
+}
+
+#[test]
+fn l0450_unused_import() {
+    let files = [
+        (
+            "m.mb",
+            "import \"a.mb\" as a;\nimport \"b.mb\" as b;\nimport \"c.mb\" as c;\n\
+             import \"d.mb\" as d;\nfn f(p: c::P) -> u8 { return a::K + p.x; }\n\
+             test \"t\" { assert(d::g() == 1u8); }",
+        ),
+        ("a.mb", "pub const K: u8 = 1;"),
+        ("b.mb", "pub const K: u8 = 2;"),
+        ("c.mb", "pub struct P { x: u8 }"),
+        // An imported module's tests use its imports.
+        (
+            "d.mb",
+            "import \"a.mb\" as a;\npub fn g() -> u8 { return 1; }\n\
+             test \"t\" { assert(a::K == 1u8); }",
+        ),
+    ];
+    assert_eq!(warnings(&files), ["L0450: unused import `b`"]);
+    let loaded = load(&files);
+    let w = loaded.sources.render(&loaded.warnings[0]);
+    assert!(w.starts_with("warning[L0450]"), "{w}");
+    assert!(w.contains("import \"b.mb\" as b;"), "{w}");
+}
+
+#[test]
+fn l0451_private_item_never_used() {
+    let files = [
+        (
+            "m.mb",
+            "import \"a.mb\" as a;\nfn f() -> u8 { return a::g(); }\nfn dead() -> u8 { return 0; }",
+        ),
+        (
+            "a.mb",
+            "struct Unused { x: u8 }\nstruct Field { x: u8 }\nconst DEAD: u8 = 1;\n\
+             const K: u8 = 2;\nfn helper() -> u8 { let v = Field { x: K }; return v.x; }\n\
+             pub fn g() -> u8 { return helper(); }\nfn chain0() -> u8 { return chain1(); }\n\
+             fn chain1() -> u8 { return DEAD; }\nfn tested() -> u8 { return 3; }\n\
+             test \"t\" { assert(tested() == 3u8); }",
+        ),
+    ];
+    // Root items never warn; a private item that only dead code reaches does.
+    assert_eq!(
+        warnings(&files),
+        [
+            "L0451: struct `Unused` is never used",
+            "L0451: constant `DEAD` is never used",
+            "L0451: function `chain0` is never used",
+            "L0451: function `chain1` is never used",
+        ]
+    );
+    let loaded = load(&files);
+    let w = loaded.sources.render(&loaded.warnings[0]);
+    assert!(w.starts_with("warning[L0451]"), "{w}");
+    assert!(w.contains("--> a.mb:1:1"), "{w}");
+}
+
+#[test]
+fn l0451_not_in_a_transitional_bundle() {
+    let files = [
+        ("m.mb", "fn f() -> u8 { return g(); }"),
+        (
+            "a.mb",
+            "fn g() -> u8 { return 1; }\nfn unused() -> u8 { return 2; }",
+        ),
+    ];
+    let loaded = compile_bundle(&["a.mb"], "m.mb", |p| {
+        files
+            .iter()
+            .find(|(n, _)| *n == p)
+            .map(|(_, t)| t.to_string())
+    });
+    assert!(loaded.program.is_ok());
+    assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+}
+
 /// Load `files`, which must check, and run the root's tests, which must pass.
 fn passes(files: &[(&str, &str)]) {
     let loaded = load(files);
@@ -487,4 +576,34 @@ fn a_modulus_sees_imported_constants_in_module_order() {
     let err = compile("field F = Q;\nconst Q: u256 = 13u256;").unwrap_err();
     assert_eq!(err[0].code, Some("L0426"), "{err:?}");
     assert!(compile("const Q: u256 = 13u256;\nfield F = Q;\nconst X: F = 9;").is_ok());
+}
+
+#[test]
+fn builtins_keep_their_names_in_an_imported_module() {
+    // `select` and the free field built-ins are not items of the module that calls them.
+    let loaded = load(&[
+        (
+            "main.mb",
+            "import \"m.mb\" as m;\nfn main() -> u256 { return m::half(4); }",
+        ),
+        (
+            "m.mb",
+            "field F = 13;\npub fn half(a: u256) -> u256 { let x = F::from_u256(a); \
+             let r = try_inv(x.v + x.v); return select(r.ok, to_u256(r.v * x.v), 0u256); }",
+        ),
+    ]);
+    let program = loaded.program.unwrap_or_else(|ds| {
+        panic!(
+            "{}",
+            ds.iter()
+                .map(|d| loaded.sources.render(d))
+                .collect::<String>()
+        )
+    });
+    let printed = pretty_program(&program);
+    assert!(
+        printed.contains("select(") && printed.contains("try_inv("),
+        "{printed}"
+    );
+    assert!(!printed.contains("m.mb::select"), "{printed}");
 }

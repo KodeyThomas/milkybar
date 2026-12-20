@@ -100,15 +100,19 @@ pub fn compile_main(args: &crate::flags::Args) {
             1,
         )
     });
-    // WS14 M5: a secret reaching a sink in the generated program or its libraries is refused.
-    if let Some(d) = milkybar_lang::secrecy::check(&typed)
+    // WS14 M5: a secret reaching a sink in the generated program or its libraries is refused,
+    // except at a known library gap (WS14 M8, `milkybar_proto::gaps`), which is a warning.
+    for d in milkybar_lang::secrecy::check(&typed)
         .iter()
-        .find(|d| d.severity == milkybar_lang::Severity::Error)
+        .filter(|d| d.severity == milkybar_lang::Severity::Error)
     {
-        fail(
-            &format!("generated source fails the secrecy check: {}", d.message),
-            1,
-        );
+        if !milkybar_proto::gaps::known_gap(&g, d) {
+            fail(
+                &format!("generated source fails the secrecy check: {}", d.message),
+                1,
+            );
+        }
+        eprintln!("warning: known library secrecy gap: {}", d.message);
     }
     let program_path = out.join(format!("{}.mb", g.protocol));
     write(&program_path, &program);

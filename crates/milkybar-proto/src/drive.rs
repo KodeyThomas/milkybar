@@ -53,19 +53,34 @@ impl Executor for Interp {
             .collect();
         match milkybar_lang::call_function(&self.program, symbol, args, &self.options) {
             Ok(Value::Unit) => Ok(Vec::new()),
-            Ok(Value::Array(items)) => Ok(items
-                .iter()
-                .map(|v| match v {
-                    Value::Int(x) => x.as_u64() as u8,
-                    _ => 0,
-                })
-                .collect()),
-            Ok(other) => Err(Stop::Fault(format!("unexpected result {other:?}"))),
+            // A `<symbol>_Out { state, outbox }` result is its fields' bytes in order (WS14 M7).
+            Ok(v) => bytes(&v).ok_or_else(|| Stop::Fault(format!("unexpected result {v:?}"))),
             Err(CallFailure::Exit(Outcome::Reject { span, .. })) => {
                 Err(Stop::Reject(span.line_col(&self.source).0))
             }
             Err(e) => Err(Stop::Fault(format!("{symbol}: {e:?}"))),
         }
+    }
+}
+
+/// The bytes of a byte array, or of a struct of byte arrays, in order.
+fn bytes(v: &Value) -> Option<Vec<u8>> {
+    match v {
+        Value::Array(items) => items
+            .iter()
+            .map(|v| match v {
+                Value::Int(x) => Some(x.as_u64() as u8),
+                _ => None,
+            })
+            .collect(),
+        Value::Struct(fields) => Some(
+            fields
+                .iter()
+                .map(bytes)
+                .collect::<Option<Vec<_>>>()?
+                .concat(),
+        ),
+        _ => None,
     }
 }
 

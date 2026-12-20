@@ -191,7 +191,11 @@ fn secp256k1_profile_uses_its_backend() {
     assert!(std::ptr::eq(g.backend, &milkybar_proto::SECP256K1));
     assert_eq!(g.roles[0].state_len, 32 + 65);
     assert_eq!(g.roles[0].entries[0].outbox_len, 33);
-    assert!(g.program().contains("mbg_encodable(st.v_X)"));
+    // `X` reads the secret `x`, so the export declassifies it (WS14 M8).
+    assert!(
+        g.program()
+            .contains(r#"mbg_encodable(declassify(st.v_X, "knows export"))"#)
+    );
 }
 
 /// No library name has the shape of a role's state or entry name, so only two roles' names can

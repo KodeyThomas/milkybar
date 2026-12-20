@@ -412,6 +412,14 @@ impl FieldFn {
 }
 
 impl Builtin {
+    /// Whether `name` is a reserved built-in function: no program defines it, and a module
+    /// path never qualifies it.
+    pub fn reserved(name: &str) -> bool {
+        [crate::TARGET_ISA, crate::DECLASSIFY, Builtin::Select.name()].contains(&name)
+            || FieldFn::FREE.iter().any(|f| f.name() == name)
+            || IntFn::ALL.iter().any(|f| f.name() == name)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Builtin::Select => "select",

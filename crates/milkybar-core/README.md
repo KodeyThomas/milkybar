@@ -40,7 +40,7 @@ because nothing in the source says another width was meant. A declared width
 
 ## Primitives (WS20 design, part a)
 
-Status: design signed off by the owner on 2026-12-19, all 13 decisions as recommended; decision 4 includes adding `group G = Ristretto255;` to the 3 corpus files that rely on the default. Implemented so far: the parser and analyzer subset WS15 M15.8 needs (`mac`, `kdf`, `aead` and `psk` declarations, qualified types and operations, their flow labels and the per-block nonce warning; `src/analyzer_prims.rs`), analysed by `milkybar attack` only (`src/attack/README.md` §2.6); `proto` refuses these declarations until M3/M4. Not yet: `hash`, `sig` and `kem` declarations, phase W, the `M0200` codes. It covers WS20 20.a
+Status: design signed off by the owner on 2026-12-19, all 13 decisions as recommended; decision 4 includes adding `group G = Ristretto255;` to the 3 corpus files that rely on the default. Implemented so far: the parser and analyzer subset WS15 M15.8 needs (`mac`, `kdf`, `aead` and `psk` declarations, qualified types and operations, their flow labels and the per-block nonce warning; `src/analyzer_prims.rs`), analysed by `milkybar attack` only (`src/attack/README.md` §2.6); then `sig` and `kem` declarations with their qualified operations and types for WS15 M15.9 (§2.7; `S.verify` spells its operation with the `verify` keyword); `proto` refuses all of these declarations until M3–M5. Not yet: `hash` declarations, phase W, the `M0200` codes. It covers WS20 20.a
 (symmetric primitives and pre-shared keys), the hash, KEM and signature
 declarations, and `group` made optional. The equational theories it relies on
 are WS15's (`src/attack/README.md` §2.2, milestones M15.8 and M15.9, already

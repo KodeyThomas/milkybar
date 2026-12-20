@@ -2,7 +2,7 @@
 # check/run every example protocol (including the examples/groups twins) and diff attack verdicts against
 # examples/goals/expected.txt, examples/concurrent/expected.txt (which also records RosLinear notes) and
 # examples/timed/expected.txt (timed corruption, attack README §5) and examples/primitives/expected.txt
-# (symmetric theories, attack README M15.8). A primitives example checks, and `run` refuses it until
+# (symmetric theories, attack README M15.8; signatures and KEMs, M15.9). A primitives example checks, and `run` refuses it until
 # the VM implements its schemes (WS20 M3/M4).
 # Every ATTACK must be confirmed by its VM replay.
 # Record intended verdict changes with UPDATE_GOLDEN=1.

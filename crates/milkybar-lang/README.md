@@ -516,12 +516,24 @@ is independent of the language track.
   `milkybar-lower`, flattened, with identical bytes and gas (`milkybar-lower`
   README, "Entry ABI and manifest"). Every existing entry lowers to the same
   artifact and sidecar at isa 1 and 2. The entry default of §2 (an
-  unannotated result leaf must be public) is not yet applied to entries, so
-  until the generator emits qualifiers (M8) a role struct marks its outbox
-  `outbox: public [u8; O]` to make a secret send an L0409.
-- **M8, the generator emits qualifiers** from the shared labelling function
-  (built in WS18 M4), with the qualifier-equals-manifest test, the combined
-  `verify` declassification, and `milkybar-fuzz`'s `secret_lines` replaced.
+  unannotated result leaf must be public) is not applied to entries; the
+  generator writes `outbox: public [u8; O]` instead (M8).
+- **M8, the generator emits qualifiers (done, but for the combined `verify`
+  declassification)** from the shared labelling function (built in WS18 M4),
+  with the qualifier-equals-manifest test (`milkybar-proto` README, "Entries").
+  The outbox is qualified `public` explicitly rather than by the entry default
+  of §2: the checker has no notion of an entry, the default would need one
+  threaded through `lang check`, `lower` and the generator, and an explicit
+  qualifier is what the default would mean, so the two agree if the default
+  lands later. Each protocol check that reads a secret is declassified on its
+  own (reason "the outcome of a protocol check is public"); combining a
+  `verify` block's checks into one changes which `assert` rejects, which the
+  host's `vm-run` report and the replay's draw rule rely on, so it is its own
+  PR. The fuzzer's timing oracle already reads `AssertSite::secret` from the
+  same labelling function (WS18 M4), so `secret_lines` needs no change. The
+  generated programs still reach library functions that are not
+  constant-time (`mulmod`'s reference arm for `MBG_Q`, secp256k1's point
+  arithmetic); `milkybar-proto`'s `tests/secrecy.rs` pins that list.
 - **T1, Tier V:** `milkybar lower timing --tier v`, in its own CLI file, with
   fixed and random classes from the qualifiers; gating in
   `check-lower-libs.sh`.
@@ -605,7 +617,28 @@ the interpreter's native arithmetic (`src/field.rs`), L0423–L0426 in the
 checker and L0427 in the secrecy checker. M7 (the `vm-isa-2` lowering onto
 the `F_*` precompiles, and `select` on both ISAs) is implemented too; see
 `crates/milkybar-lower/README.md`, "Field types (WS16 M7)". `vm-isa-1` rejects
-field types until M8. A certificate is written after the
+field types: M8 (the isa-1 prelude) was dropped, because isa 1 is being removed
+(`crates/milkybar-vm/README.md`, R12).
+
+M9 is adapted to that. Until isa 1 goes (vm-isa-2 rework M6c), `lib/lang` must
+still lower at isa 1, and the lowering validates only what an entry reaches after
+folding `if target_isa() == K`. So field types appear only in the isa-2 arms,
+behind the same `u256` signatures, and §5.2's table moves in two steps: the
+arms now, and the signatures, structs and deletions when the isa-1 arms are
+removed. Its first PR, for scalars, is implemented: each curve library declares
+`field Scalar`, `sadd` and `sinv` take their operands through `Scalar::from_u256`,
+and the wide reductions are `Scalar::reduce*` (`lib/lang/README.md`). Loading
+those files as modules (WS17) showed that an imported module qualified the free
+built-ins (`select`, `try_inv`, `to_u256`) as its own items; they now keep their
+names. Two module gaps remain, worked around in `lib/lang`: a path cannot name
+another module's field type (`alias::F::member`), and a field whose modulus
+names a constant can fail to check in a module that imports constants. That
+closes #201's edge case for scalars: no `lib/lang` scalar path passes an
+unreduced operand to `F_ADD`, `F_SUB` or `F_MUL` and relies on its 0 result, and
+generated protocol code passes reduced scalars by construction until M10. The
+other three PRs (the two base fields and Ristretto255) gain little as arms,
+because every isa-2 field operation there is already one `prim_*` call, and a
+`u256` boundary adds a canonical check per operand; they wait for M6c. A certificate is written after the
 modulus, one `q^e: a` per prime factor of `F` (`^e` defaults to 1); a factor
 above 2^64 that is not on the built-in list carries its own `by { .. }`:
 
@@ -1350,8 +1383,8 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI) and M5
-(transitional bundles) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
+(transitional bundles) and M6 (dead-code guarantees) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1415,6 +1448,27 @@ stay on concatenation until their roots can import `pub` items (M7(a), §6).
 The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
 analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
 concatenated AST, which is its subject.
+
+**As implemented (M6).** No lowering change: `emit` already lowers only the
+entries' call graph (§5). Flattening records what each item, and each `test`
+block of every module, names. L0450 warns about an import whose alias no path
+of its module uses; an imported module's tests count, though they are neither
+kept nor checked. L0451 warns about a private struct, constant or function of
+an imported module that no `pub` item, `test` block or root item reaches,
+transitively, so a private item that only dead code uses warns too. Root
+modules and the files of a transitional bundle never warn: a bundle's private
+items are its line's, as in the concatenation. `target_isa` and `declassify`
+count as reached. Both warnings are computed only when resolution succeeds.
+Until M7(a) marks items `pub`, importing a `lib/lang` file directly warns for
+the helpers its own tests do not reach: two each in `sha256.mb`, `ed25519.mb`
+and `secp256k1.mb`. The import-invariance test
+(`milkybar-lower/tests/modules.rs`) lowers every root function of each
+`examples/lang` program and each bundle as modules, and every test driver,
+with and without an import of every standalone `lib/lang` file the case does
+not already load (`keccak.mb`, `prims.mb`, `sha256.mb`, `sha512.mb`), half
+before the root's own imports and half after: bytes and gas are identical at
+both ISAs. A failed entry is compared by its error count, since its spans and
+struct indices move.
 
 **Field types across modules (after WS16 M9).** `pub field F = M;` exports a
 field type: `alias::F` names it, and `alias::F::member(..)` calls its

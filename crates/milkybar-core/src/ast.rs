@@ -26,13 +26,16 @@ pub struct Protocol {
     pub span: Span,
 }
 
-/// The kind of a primitive declaration (WS20 part a, §2). Only the symmetric
-/// kinds the attack engine models are parsed so far.
+/// The kind of a primitive declaration (WS20 part a, §2). Only the kinds the
+/// attack engine models are parsed so far: the symmetric ones (WS15 M15.8),
+/// signatures and KEMs (M15.9).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PrimKind {
     Mac,
     Kdf,
     Aead,
+    Sig,
+    Kem,
 }
 
 impl PrimKind {
@@ -41,15 +44,24 @@ impl PrimKind {
             PrimKind::Mac => "mac",
             PrimKind::Kdf => "kdf",
             PrimKind::Aead => "aead",
+            PrimKind::Sig => "sig",
+            PrimKind::Kem => "kem",
         }
     }
 
-    /// The one scheme each kind accepts (WS20 part a, decision 10).
-    pub fn scheme(self) -> &'static str {
+    /// The schemes each kind accepts (WS20 part a, decision 10).
+    pub fn schemes(self) -> &'static [&'static str] {
         match self {
-            PrimKind::Mac => "hmac_sha256",
-            PrimKind::Kdf => "hkdf_sha256",
-            PrimKind::Aead => "chacha20_poly1305",
+            PrimKind::Mac => &["hmac_sha256"],
+            PrimKind::Kdf => &["hkdf_sha256"],
+            PrimKind::Aead => &["chacha20_poly1305"],
+            PrimKind::Sig => &["ed25519", "bip340", "ecdsa_secp256k1"],
+            PrimKind::Kem => &[
+                "dhkem_x25519_hkdf_sha256",
+                "ml_kem_512",
+                "ml_kem_768",
+                "ml_kem_1024",
+            ],
         }
     }
 
@@ -59,6 +71,8 @@ impl PrimKind {
             PrimKind::Mac => &["Key", "Tag"],
             PrimKind::Kdf => &["Prk"],
             PrimKind::Aead => &["Key", "Nonce", "Ct"],
+            PrimKind::Sig => &["Sk", "Pk", "Sig"],
+            PrimKind::Kem => &["Sk", "Pk", "Coins", "Ct", "Key"],
         }
     }
 }

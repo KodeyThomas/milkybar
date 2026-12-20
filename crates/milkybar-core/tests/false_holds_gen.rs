@@ -964,6 +964,144 @@ fn mac_forge(g: &mut Drbg) -> Case {
     }
 }
 
+/// Bob's half of a signed KEM offer: he checks `t` on `epk` in the step and
+/// encapsulates to `epk`, so whoever signs for `vk` learns his key `k`.
+fn kem_answer(p: &mut Proto, signed: &str) {
+    p.step(format!(
+        "step s1 {{ Bob {{ assert S.verify(vk, {signed}, t); secret r = random(Q.Coins); let c = Q.encaps(epk, r); secret k = Q.key(epk, r); }} Bob -> Alice: c; }}"
+    ));
+    p.goal = "secrecy Bob.k".into();
+}
+
+/// Why: the attacker signs for `vk` (its key leaks or is sent, Alice is
+/// corrupt, or `vk` itself arrives on the wire and the attacker sends its
+/// own), so it offers its own KEM key and decapsulates Bob's ciphertext.
+fn sig_forge(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("sig S = ed25519;".into());
+    p.decls.push("kem Q = dhkem_x25519_hkdf_sha256;".into());
+    p.role("Alice", "secret ssk = random(S.Sk); public vk = S.pk(ssk);");
+    let how = match g.below(4) {
+        0 => {
+            p.role("Bob", "knows Alice.vk;");
+            p.threat.push("leak Alice.ssk".into());
+            "Alice's signing key leaks"
+        }
+        1 => {
+            p.role("Bob", "knows Alice.vk;");
+            p.threat.push("corrupt Alice".into());
+            "Alice is corrupt"
+        }
+        2 => {
+            p.role("Bob", "knows Alice.vk;");
+            p.step("step s9 { reveal Alice -> Bob: ssk; }");
+            "Alice sends her signing key in the clear"
+        }
+        _ => {
+            p.step("step s9 { Alice -> Bob: vk; }");
+            "vk arrives on the wire, so the attacker replaces it with its own"
+        }
+    };
+    p.step(
+        "step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); let t = S.sign(ssk, epk); } Alice -> Bob: epk, t; }",
+    );
+    kem_answer(&mut p, "epk");
+    Case {
+        shape: "sig_forge",
+        why: format!("{how}: the attacker signs its own pk(esk') and decapsulates Bob's c"),
+        proto: p,
+    }
+}
+
+/// Why: the signature does not bind the key Bob encapsulates to (it covers a
+/// tag, or another value), so the attacker replaces `epk` with its own.
+fn sig_unbound(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("sig S = ed25519;".into());
+    p.decls.push("kem Q = dhkem_x25519_hkdf_sha256;".into());
+    p.role("Alice", "secret ssk = random(S.Sk); public vk = S.pk(ssk);");
+    p.role("Bob", "knows Alice.vk;");
+    let (signed, why) = if g.chance(1, 2) {
+        ("\"offer\"", "t signs only the tag \"offer\"")
+    } else {
+        ("n", "t signs a fresh n sent beside epk")
+    };
+    p.step(format!(
+        "step s0 {{ Alice {{ secret esk = random(Q.Sk); let epk = Q.pk(esk); let n = random(Bytes); let t = S.sign(ssk, {signed}); }} Alice -> Bob: epk, n, t; }}"
+    ));
+    kem_answer(&mut p, signed);
+    Case {
+        shape: "sig_unbound",
+        why: format!("{why}, not epk: the attacker swaps in its own pk(esk')"),
+        proto: p,
+    }
+}
+
+/// Why: Alice's KEM secret key is the attacker's (it leaks, Alice is corrupt,
+/// or it is sent in the clear), so it decapsulates Bob's ciphertext.
+fn kem_known_key(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    let scheme = if g.chance(1, 2) {
+        "dhkem_x25519_hkdf_sha256"
+    } else {
+        "ml_kem_768"
+    };
+    p.decls.push(format!("kem Q = {scheme};"));
+    p.role("Alice", "secret sk = random(Q.Sk); public pk = Q.pk(sk);");
+    p.role("Bob", "knows Alice.pk;");
+    let how = match g.below(3) {
+        0 => {
+            p.threat.push("leak Alice.sk".into());
+            "Alice's KEM key leaks"
+        }
+        1 => {
+            p.threat.push("corrupt Alice".into());
+            "Alice is corrupt"
+        }
+        _ => {
+            p.step("step s9 { reveal Alice -> Bob: sk; }");
+            "Alice sends her KEM key in the clear"
+        }
+    };
+    p.step(
+        "step s0 { Bob { secret r = random(Q.Coins); let c = Q.encaps(pk, r); secret k = Q.key(pk, r); } Bob -> Alice: c; }",
+    );
+    network(g, &mut p);
+    p.goal = "secrecy Bob.k".into();
+    Case {
+        shape: "kem_known_key",
+        why: format!("{how}: decaps(sk, c) = k"),
+        proto: p,
+    }
+}
+
+/// Why: ML-KEM decapsulation recovers the coins, and Bob encapsulates with one
+/// `r` both to Alice's key and to a key from the wire, which the attacker
+/// replaces with its own: it learns `r` and computes key(pk, r).
+fn kem_coin_reuse(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.decls.push("kem Q = ml_kem_768;".into());
+    p.role("Alice", "secret sk = random(Q.Sk); public pk = Q.pk(sk);");
+    p.role("Bob", "knows Alice.pk;");
+    p.step(
+        "step s0 { Alice { secret esk = random(Q.Sk); let epk = Q.pk(esk); } Alice -> Bob: epk; }",
+    );
+    let order = if g.chance(1, 2) {
+        "let c = Q.encaps(pk, r); let d = Q.encaps(epk, r);"
+    } else {
+        "let d = Q.encaps(epk, r); let c = Q.encaps(pk, r);"
+    };
+    p.step(format!(
+        "step s1 {{ Bob {{ secret r = random(Q.Coins); {order} secret k = Q.key(pk, r); }} Bob -> Alice: c, d; }}"
+    ));
+    p.goal = "secrecy Bob.k".into();
+    Case {
+        shape: "kem_coin_reuse",
+        why: "one r encapsulates to Alice's pk and to the attacker's epk".into(),
+        proto: p,
+    }
+}
+
 const SHAPES: &[fn(&mut Drbg) -> Case] = &[
     soundness_forge,
     leaked_key_mac,
@@ -983,6 +1121,10 @@ const SHAPES: &[fn(&mut Drbg) -> Case] = &[
     kdf_prefix,
     hmac_steer,
     mac_forge,
+    sig_forge,
+    sig_unbound,
+    kem_known_key,
+    kem_coin_reuse,
 ];
 
 fn generate(seed: [u8; 32]) -> Case {

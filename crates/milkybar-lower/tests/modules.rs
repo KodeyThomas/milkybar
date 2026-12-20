@@ -1,8 +1,8 @@
 //! Modules lower as their concatenation does (milkybar-lang README, "Modules (WS17 design)", §4
 //! and M3): each `lib/lang` bundle, rewritten into one module per file by [`split`], and each
 //! bundle line loaded as a transitional bundle (§6, M5), gives every test driver the same bytes
-//! and gas as the concatenated bundle, at both ISAs. Also: an imported function cannot be an
-//! entry (L0449).
+//! and gas as the concatenated bundle, at both ISAs. An unused import costs nothing (§5, M6).
+//! Also: an imported function cannot be an entry (L0449).
 
 use std::collections::HashMap;
 
@@ -121,8 +121,11 @@ fn split(files: &[&str]) -> (HashMap<String, String>, String) {
     (out, path)
 }
 
-/// Every test driver of `program` at `isa`: its name, bytes and gas.
-fn drivers(program: &milkybar_lang::ir::Program, isa: u32) -> Vec<(String, Vec<u8>, u64)> {
+/// A test driver: its name, bytes and gas.
+type Driver = (String, Vec<u8>, u64);
+
+/// Every test driver of `program` at `isa`.
+fn drivers(program: &milkybar_lang::ir::Program, isa: u32) -> Vec<Driver> {
     let profile = profile(isa);
     lower_test_drivers(program, &profile)
         .into_iter()
@@ -151,7 +154,12 @@ fn every_bundle_lowers_as_its_concatenation() {
             let ds: Vec<_> = ds.iter().map(|d| loaded.sources.render(d)).collect();
             panic!("bundle {name} as modules:\n{}", ds.concat())
         });
-        assert!(loaded.warnings.is_empty(), "{name}: {:?}", loaded.warnings);
+        // `split` imports every earlier module, used or not; every item is `pub`.
+        assert!(
+            loaded.warnings.iter().all(|w| w.code == Some("L0450")),
+            "{name}: {:?}",
+            loaded.warnings
+        );
         assert_eq!(split.funcs.len(), joined.funcs.len(), "{name}");
         let std: Vec<String> = files.iter().map(|f| format!("std/{f}")).collect();
         let (root, line) = std.split_last().unwrap();
@@ -174,6 +182,113 @@ fn every_bundle_lowers_as_its_concatenation() {
             );
         }
     }
+}
+
+/// The `lib/lang` files that check on their own: the ones that import or need no other file.
+fn standalone() -> Vec<&'static str> {
+    stdlib::FILES
+        .iter()
+        .map(|(f, _)| *f)
+        .filter(|f| {
+            compile_root(&format!("std/{f}"), module::std_file)
+                .program
+                .is_ok()
+        })
+        .collect()
+}
+
+/// `text` with an import of each of `extra` as `zz0`, `zz1`, ...: half before the file, half
+/// after its own imports.
+fn with_imports(text: &str, extra: &[&str]) -> String {
+    let imports = |ks: std::ops::Range<usize>| -> String {
+        ks.map(|k| format!("import \"std/{}\" as zz{k};\n", extra[k]))
+            .collect()
+    };
+    let half = extra.len() / 2;
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let at = lines
+        .iter()
+        .rposition(|l| l.starts_with("import "))
+        .map_or(0, |i| i + 1);
+    format!(
+        "{}{}{}{}",
+        imports(0..half),
+        lines[..at].concat(),
+        imports(half..extra.len()),
+        lines[at..].concat()
+    )
+}
+
+/// Every root function's artifact at `isa`, or its errors, and every test driver.
+fn artifacts(
+    program: &milkybar_lang::ir::Program,
+    root: &[String],
+    isa: u32,
+) -> (Vec<Result<Vec<u8>, usize>>, Vec<Driver>) {
+    let entries = root
+        .iter()
+        .map(|f| {
+            lower_program(program, f, &profile(isa))
+                .map(|l| l.bytes)
+                // Spans and struct indices move: compare how many errors, not their text.
+                .map_err(|e| e.len())
+        })
+        .collect();
+    (entries, drivers(program, isa))
+}
+
+/// Import invariance (§5): every `examples/lang` program and every bundle as modules lower to the
+/// same artifacts, test drivers and gas with unrelated `std/` imports added to the root.
+#[test]
+fn an_unused_import_changes_no_byte() {
+    let standalone = standalone();
+    assert!(standalone.len() >= 3, "{standalone:?}");
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/lang");
+    let mut cases: Vec<(String, HashMap<String, String>, String)> = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap().to_string();
+        let text = std::fs::read_to_string(&path).unwrap();
+        cases.push((name.clone(), HashMap::from([(name.clone(), text)]), name));
+    }
+    for (name, files) in stdlib::bundles() {
+        let (modules, root) = split(&files);
+        cases.push((name.to_string(), modules, root));
+    }
+    let mut entries = 0;
+    for (name, files, root) in cases {
+        let load = |files: &HashMap<String, String>| {
+            let loaded = compile_root(&root, |p| {
+                files.get(p).cloned().or_else(|| module::std_file(p))
+            });
+            let program = loaded.program.unwrap_or_else(|ds| panic!("{name}: {ds:?}"));
+            (program, loaded.warnings)
+        };
+        let (program, _) = load(&files);
+        let fns: Vec<String> = program
+            .funcs
+            .iter()
+            .map(|f| f.name.clone())
+            .filter(|f| !f.contains("::"))
+            .collect();
+        let extra: Vec<&str> = standalone
+            .iter()
+            .copied()
+            .filter(|f| !files.contains_key(*f))
+            .collect();
+        let mut more = files.clone();
+        more.insert(root.clone(), with_imports(&files[&root], &extra));
+        let (imported, warnings) = load(&more);
+        let unused = warnings.iter().filter(|w| w.code == Some("L0450"));
+        assert!(unused.count() >= extra.len(), "{name}: {warnings:?}");
+        assert!(imported.funcs.len() > program.funcs.len(), "{name}");
+        for isa in [1, 2] {
+            let a = artifacts(&program, &fns, isa);
+            entries += a.0.iter().filter(|e| e.is_ok()).count();
+            assert_eq!(a, artifacts(&imported, &fns, isa), "{name} at isa {isa}");
+        }
+    }
+    assert!(entries > 100, "{entries} entries lower");
 }
 
 #[test]
