@@ -5,6 +5,10 @@
 pub const FILES: &[(&str, &str)] = &[
     ("bip340.mb", include_str!("../../../lib/lang/bip340.mb")),
     (
+        "chacha20_poly1305.mb",
+        include_str!("../../../lib/lang/chacha20_poly1305.mb"),
+    ),
+    (
         "ecdh_secp256k1.mb",
         include_str!("../../../lib/lang/ecdh_secp256k1.mb"),
     ),
@@ -16,6 +20,14 @@ pub const FILES: &[(&str, &str)] = &[
     (
         "ed25519_sig.mb",
         include_str!("../../../lib/lang/ed25519_sig.mb"),
+    ),
+    (
+        "hkdf_sha256.mb",
+        include_str!("../../../lib/lang/hkdf_sha256.mb"),
+    ),
+    (
+        "hmac_sha256.mb",
+        include_str!("../../../lib/lang/hmac_sha256.mb"),
     ),
     ("keccak.mb", include_str!("../../../lib/lang/keccak.mb")),
     (

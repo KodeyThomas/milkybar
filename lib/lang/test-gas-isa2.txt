@@ -4,6 +4,30 @@ lib/lang/keccak.mb: keccak_256 empty: 23175
 lib/lang/keccak.mb: shake256 empty, 32 bytes (FIPS 202): 115776
 lib/lang/keccak.mb: sha3_256 448-bit message (FIPS 202): 41830
 lib/lang/keccak.mb: keccak_f zero state via load/store: 104088
+lib/lang/chacha20_poly1305.mb: chacha20: block function (RFC 8439 2.3.2): 271964
+lib/lang/chacha20_poly1305.mb: poly1305: RFC 8439 2.5.2: 19766
+lib/lang/chacha20_poly1305.mb: chacha20_poly1305: RFC 8439 2.8.2: 3242047
+lib/lang/chacha20_poly1305.mb: chacha20_poly1305: lengths across block boundaries: 12826654
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #1: 765420
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #2: 1286212
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #3: 755945
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #4: 496396
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #5: 498836
+lib/lang/hkdf_sha256.mb: hkdf_sha256: RFC 5869 #6: 754044
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #1: 235204
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #2: 244624
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #3: 255353
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #4: 255353
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #5: 392297
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #6: 445780
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #7: 231593
+lib/lang/hmac_sha256.mb: hmac_sha256: RFC 4231 #8: 365616
+lib/lang/keccak.mb: sha3_256 empty (FIPS 202): 23277
+lib/lang/keccak.mb: sha3_256 abc (FIPS 202): 24289
+lib/lang/keccak.mb: keccak_256 empty: 23277
+lib/lang/keccak.mb: shake256 empty, 32 bytes (FIPS 202): 115874
+lib/lang/keccak.mb: sha3_256 448-bit message (FIPS 202): 41905
+lib/lang/keccak.mb: keccak_f zero state via load/store: 104096
 lib/lang/keccak.mb: keccak_f is the permutation: 4083
 lib/lang/keccak.mb: load_state/store_state round trip: 200343
 lib/lang/keccak.mb: sha3_256 135-byte message (suffix and 0x80 share a byte): 98307

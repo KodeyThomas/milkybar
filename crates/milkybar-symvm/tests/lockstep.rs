@@ -135,9 +135,12 @@ fn compare_limits(
 }
 
 /// Concatenated program files, all but the last without their `test` blocks.
+fn text(f: &str) -> String {
+    std::fs::read_to_string(root().join(f)).unwrap()
+}
+
 fn bundle(files: &[String]) -> String {
     let last = files.len() - 1;
-    let text = |f: &String| std::fs::read_to_string(root().join(f)).unwrap();
     files
         .iter()
         .enumerate()
@@ -195,7 +198,18 @@ fn programs() -> Vec<(String, Vec<String>)> {
 
 /// Every test block of a program at `isa`; returns how many calls it compared.
 fn test_blocks(label: &str, files: &[String], isa: u32) -> usize {
-    let program = milkybar_lang::compile(&bundle(files)).expect("compiles");
+    let program = match files {
+        // A module root resolves its imports as `milkybar lower` does: `std/` names `lib/lang`,
+        // any other path is relative to the root's directory.
+        [f] if text(f).contains("import ") => {
+            let loaded = milkybar_lang::compile_root(f, |p| match p.strip_prefix("std/") {
+                Some(lib) => Some(text(&format!("lib/lang/{lib}"))),
+                None => std::fs::read_to_string(root().join(p)).ok(),
+            });
+            loaded.program.expect("compiles")
+        }
+        _ => milkybar_lang::compile(&bundle(files)).expect("compiles"),
+    };
     let drivers = milkybar_lower::lower_test_drivers(&program, &profile(isa));
     let calls = drivers.iter().map(|test| {
         let l = test.driver.as_ref().expect("lowers");

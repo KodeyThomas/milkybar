@@ -171,7 +171,7 @@ selftest_note() {
 # Self-tests use the interpreter's default budget: the libraries must run standalone, a curve
 # library as the last file of the lib/lang/bundles.txt bundle it ends (`--bundle`: after
 # prims.mb, whose field precompiles it calls).
-libs=(keccak secp256k1 ed25519)
+libs=(keccak secp256k1 ed25519 chacha20_poly1305 hmac_sha256 hkdf_sha256)
 pids=()
 for lib in "${libs[@]}"; do
     bundle=$(awk -v l="$lib.mb" '!/^#/ && $NF == l { sub(/:$/, "", $1); print $1 }' lib/lang/bundles.txt)

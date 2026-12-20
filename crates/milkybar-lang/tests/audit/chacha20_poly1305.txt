@@ -1,0 +1,3 @@
+audit: chacha20_poly1305.mb --secret enc.key --secret enc.m --secret dec.key
+declassify chacha20_poly1305.mb:175:8 in `dec`: "the receiver's abort is observable"
+1 declassification(s), 0 secrecy error(s), 0 warning(s)
