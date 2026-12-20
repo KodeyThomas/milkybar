@@ -218,8 +218,8 @@ Each entry gives the file and line, what it reads today, and what it reads under
 ## 3. Concrete paths first
 
 - **C1. Every ATTACK replayed on the VM by default.**
-  - `milkybar attack` compiles at isa 2 and runs the existing `--confirm-vm` replay for each ATTACK. `--no-confirm-vm` opts out.
-  - Cost across all files: about 4.8 s of compile plus 0.6 s of replay, against 46 s for the search. At isa 1 it would be 7.5 + 11.2 s, so C1 waits for isa 2 to become the default (#171) and for the `--isa` CLI follow-up.
+  - `milkybar attack` compiles at `vm-isa-2` and runs the replay for each
+    ATTACK. `--no-confirm-vm` opts out.
   - `NoExtractor` claims stay `vm replay UNKNOWN`, because they rely on a programmed oracle.
   - Heldout, corpus and goals expectations add "confirmed".
 - **C2. `run` on the VM.**
@@ -368,15 +368,15 @@ Decode-style intrinsics return the validity bit as a Bool node. The generated `a
 | `to_le32`, `to_be32`, `mbg_scalar_encode` | a scalar or word node, or a coordinate of a point node | `Encode(Word(e) \| Scalar, n, k)`, 32 bytes one a word |
 | `from_le32`, `from_be32`, `mbg_scalar_from32` | 32 bytes one a word | the encoded node itself when the bytes are an `Encode` in the same byte order (`from(to(x)) = x`); else `Decode(Scalar, b)` with the guard `Valid(Scalar, b)` when the value is below `q`, else `Decode(Word(e), b)` |
 | `mb_scalar_decode` | `bytes` | `{ Valid(Scalar, b), Decode(Scalar, b) }`, 0 when not valid |
-| `mbg_encode` (Ristretto255) | a point | `Encode(Point, P, 0)` |
-| `mbg_decode` (Ristretto255) | `bytes` | `{ Valid(Point, b), Decode(Point, b) }`; the coordinates are `Opaque` when not valid |
+| `mbg_encode` | a point | `Encode(Point, P, 0)` |
+| `mbg_decode` | `bytes` | `{ Valid(Point, b), Decode(Point, b) }`; the coordinates are `Opaque` when not valid |
 | `mb_bytes32`, `mbg_wire_bytes` | `[u8; N]` | no node: the bytes keep their tags |
-| `mb_item_scalar`, `mbg_item_point` (Ristretto255), `mb_item_bytes` | a scalar, a point, `bytes` | `Item(1 \| 2 \| 3, n)` |
+| `mb_item_scalar`, `mbg_item_point`, `mb_item_bytes` | a scalar, a point, `bytes` | `Item(1 \| 2 \| 3, n)` |
 | `mb_hash_bytes`, `mb_hash_scalar` | a constant tag, a payload | `Hash(tag, parts)`, `HashScalar(tag, parts)` |
 | `mb_scalar_from_wide` | 64 bytes | `Wide(b)` |
-| `mbg_eq` (Ristretto255) | two points | `Eq(P, Q)`, group equality |
+| `mbg_eq` | two points | `Eq(P, Q)`, group equality |
 
-A `bytes` argument is the `MARGS` buffer's block: its length word must be `Clear` and its data one node, or a slice of one (`Slice(n, off, len)`), or a constant (`Bytes`). A hash payload may be several such parts in order. A point argument is the coordinates of one point node, a declared generator or the identity, or a point read from the role's state: coordinates each `Decode(Word(e), ·)` of the next 32 bytes of one bytes node give `Decode(Coords(e), slice)` with the point they represent (`Lifter::stored`; the `XOP` operand rule uses it too). The reference meanings are in this crate (it depends on `milkybar-vm` only): the scalar and word codecs, the wide reductions and the hash framing with `mbg_domain`'s bytes per group in `src/group.rs`, and SHA-256 and the Ristretto255 encoding (checked against `curve25519-dalek`'s) in `src/meaning.rs`; validity of a Ristretto255 encoding is `curve25519-dalek`'s decoding. `codec.identity` has no arguments, so its results are `Clear`. The secp256k1 point rows (`mbg_encode`, `mbg_decode`, `mbg_encodable`, `mbg_item_point`, `mbg_eq`) have no rule yet and are stepped through: the library's secp256k1 `Point` is affine with an `inf` flag, not the precompile's coordinates, and `pto_prim` branches on it (the constant-time follow-up (b) of WS14 M8). `tests/intrinsics.rs` lifts every entry of an honest Schnorr Fiat-Shamir session whole and checks the nodes, and shows that a body that is not the pinned one, or a row named with another meaning, is `UNKNOWN`; `src/lift/intrinsic.rs` has unit tests for `Mismatch`, the round trip and `IntrinsicArgument`.
+A `bytes` argument is the `MARGS` buffer's block: its length word must be `Clear` and its data one node, or a slice of one (`Slice(n, off, len)`), or a constant (`Bytes`). A hash payload may be several such parts in order. A point argument is the coordinates of one point node, a declared generator or the identity, or a point read from the role's state: coordinates each `Decode(Word(e), ·)` of the next 32 bytes of one bytes node give `Decode(Coords(e), slice)` with the point they represent (`Lifter::stored`; the `XOP` operand rule uses it too). The reference meanings are in this crate (it depends on `milkybar-vm` only): the scalar and word codecs, the wide reductions and the hash framing with `mbg_domain`'s bytes per group in `src/group.rs`, and SHA-256 and the Ristretto255 encoding (checked against `curve25519-dalek`'s) in `src/meaning.rs`; validity of a Ristretto255 encoding is `curve25519-dalek`'s decoding. `codec.identity` has no arguments, so its results are `Clear`. The secp256k1 point rows (`mbg_encode`, `mbg_decode`, `mbg_item_point`, `mbg_eq`) validate library affine-with-`inf` `[x, y, inf]` coordinates via `Group::lib_point` and 33-byte compressed SEC1 encodings (`None` for identity); `mbg_encodable` has no rule yet and is stepped through. `tests/intrinsics.rs` lifts every entry of an honest Schnorr Fiat-Shamir session whole and checks the nodes, and shows that a body that is not the pinned one, or a row named with another meaning, is `UNKNOWN`; `src/lift/intrinsic.rs` has unit tests for `Mismatch`, the round trip and `IntrinsicArgument`.
 
 ### 4.5 Branches, paths and loops
 
@@ -479,7 +479,7 @@ the VM's semantics. The following rules keep the second one from drifting.
 
    symvm owns only the tag rules of §4.2–4.3.
 3. **Lockstep.** Every lifted call also runs `VerifiedArtifact::execute` on the same concrete arguments and compares output, status and gas, as §4.7 describes. A mismatch is `UNKNOWN` for the protocol. The summary validation of §4.1 compares again on random inputs. CI runs both across the corpus (M7 for the step loop, M8 for summaries).
-4. **Frozen ISAs.** `vm-isa-1` and `vm-isa-2` never change meaning. New semantics arrive only as a new ISA version, which symvm refuses (`UNKNOWN`) until its rules cover that version.
+4. **Frozen ISAs.** `vm-isa-2` does not change meaning silently. New semantics arrive only as a new ISA version, which symvm refuses (`UNKNOWN`) until its rules cover that version.
 5. **Checkpoint at M7.** Two triggers:
    - symvm's per-opcode rule code exceeds **1,200 lines**, counting the `match` arms and their helpers but not the solver, intrinsics or tag storage;
    - lockstep catches any real drift (a mismatch caused by symvm and not by a test fixture).
@@ -574,7 +574,7 @@ So the two views cannot drift, and a test asserts that they agree. For a hand-wr
 Each milestone is a small PR or PR series with its own tests. The concrete paths come first.
 
 - **M0, this PR:** the design and `scripts/measure-vm-coverage.sh`.
-- **M1, replay by default (C1):** confirm every ATTACK at isa 2; `--no-confirm-vm`; check scripts expect "confirmed". Needs #171 and the `--isa` CLI follow-up.
+- **M1, replay by default (C1):** confirm every ATTACK at `vm-isa-2`; `--no-confirm-vm`; check scripts expect "confirmed".
 - **M2, `run` on the VM (C2):** the manifest `source_map` and trap-to-span mapping; `run --engine runtime` hidden; a CLI test that the inv(0) trap names the protocol line. Landed: the source map also covers `inv`, which the generator now emits as one helper copy per call site, because a trap reports only its pc and a shared helper cannot name the call.
 - **M2b, lift-cost spike (throwaway, before M3):** a minimal tag-propagating step loop over the isa 2 corpus entries. It only propagates tags and does not search. It reports the lift time per role entry (median, p90, max) and the lift time of the whole corpus against the honest VM session. **Stop rule:** if a full-corpus lift exceeds 10% of the AST engine's time (about 5 s today), the design returns to the owner before M7.
 

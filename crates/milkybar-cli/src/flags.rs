@@ -1,104 +1,703 @@
-//! The flag parser every subcommand shares (WS19 M3). `main` parses the whole command line
-//! against the command's [`Spec`] before any file is read, so an unknown command or flag, a flag
-//! without its value and a missing or extra operand all exit 1 with the command's usage, as does
-//! every usage error a command finds later through [`usage`]. Flags and operands may come in any
-//! order; a flag's value is always the next argument, even when it starts with `-`.
+//! Single source of truth for CLI commands, flags, help text, and argument parsing.
+//!
+//! `main` calls [`parse_cli`] before any file is read. Global `--color` and `-h`/`--help` are
+//! recognized only at option boundaries, never when consumed as the value of a known option
+//! (for example `lower run f.mb --entry g --profile default --arg --help` or
+//! `run f.mb --tamper --color=never`).
 
+use std::fmt::Write as _;
 use std::process;
 
-/// The flags and operands of one command.
-struct Spec {
-    /// Flags that take no value.
-    switches: &'static [&'static str],
-    /// Flags that take the next argument as their value; any of them may repeat.
-    options: &'static [&'static str],
-    /// The fewest and the most operands (files, actions, codes).
-    operands: (usize, usize),
+use crate::diag::Color;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    Protocols,
+    Implementations,
+    VmTools,
+    Diagnostics,
 }
 
-const fn spec(
-    switches: &'static [&'static str],
-    options: &'static [&'static str],
-    operands: (usize, usize),
-) -> Spec {
-    Spec {
-        switches,
-        options,
-        operands,
+impl Group {
+    const ALL: [Group; 4] = [
+        Group::Protocols,
+        Group::Implementations,
+        Group::VmTools,
+        Group::Diagnostics,
+    ];
+
+    fn heading(self) -> &'static str {
+        match self {
+            Group::Protocols => "Protocols",
+            Group::Implementations => "Implementations",
+            Group::VmTools => "VM tools",
+            Group::Diagnostics => "Diagnostics",
+        }
     }
 }
 
-/// The spec of `cmd`; `lang audit` is its own command.
-fn spec_of(cmd: &str, args: &[String]) -> Option<Spec> {
-    let one = (1, 1);
-    Some(match cmd {
-        "lex" | "parse" | "check" | "explain" => spec(&[], &[], one),
-        "run" => spec(
-            &["--unchecked", "--trace"],
-            &["--tamper", "--drop", "--seed", "--engine"],
-            one,
-        ),
-        "vm-run" => spec(
-            &["--unchecked", "--trace"],
-            &["--profile", "--gas", "--tamper", "--drop", "--seed"],
-            one,
-        ),
-        "attack" => spec(
-            &["--json", "--confirm-vm", "--no-confirm-vm"],
-            &["--profile", "--gas", "--budget", "--seed", "--engine"],
-            one,
-        ),
-        "lang" if args.first().is_some_and(|a| a == "audit") => {
-            spec(&[], &["--secret"], (2, usize::MAX))
+pub struct Flag {
+    pub name: &'static str,
+    pub value: Option<&'static str>,
+    pub desc: &'static str,
+    pub hidden: bool,
+    pub repeatable: bool,
+}
+
+pub struct Command {
+    pub group: Group,
+    pub path: &'static [&'static str],
+    pub summary: &'static str,
+    pub operands_syntax: &'static str,
+    pub operands: (usize, usize),
+    pub flags: &'static [Flag],
+    pub shared: &'static [Flag],
+    pub notes: &'static str,
+}
+
+impl Command {
+    fn full_name(&self) -> String {
+        self.path.join(" ")
+    }
+
+    fn all_flags(&self) -> impl Iterator<Item = &'static Flag> {
+        self.flags.iter().chain(self.shared)
+    }
+
+    fn find_flag(&self, name: &str) -> Option<&'static Flag> {
+        self.all_flags().find(|f| f.name == name)
+    }
+
+    fn synopsis(&self) -> String {
+        let mut out = format!("Usage: milkybar {}", self.full_name());
+        if !self.operands_syntax.is_empty() {
+            let _ = write!(out, " {}", self.operands_syntax);
         }
-        "lang" => spec(
-            &["--secrecy"],
-            &["--fuel", "--mem", "--depth", "--bundle"],
-            (2, 2),
-        ),
-        "compile" => spec(
-            &["--emit-source-only"],
-            &["--profile", "--gas", "--out"],
-            one,
-        ),
-        "fuzz" => spec(
-            &["--unchecked"],
-            &[
-                "--profile",
+        if self.all_flags().any(|f| !f.hidden) {
+            out.push_str(" [options]");
+        }
+        out
+    }
+}
+
+const fn switch(name: &'static str, desc: &'static str) -> Flag {
+    Flag {
+        name,
+        value: None,
+        desc,
+        hidden: false,
+        repeatable: false,
+    }
+}
+
+const fn hidden_switch(name: &'static str, desc: &'static str) -> Flag {
+    Flag {
+        name,
+        value: None,
+        desc,
+        hidden: true,
+        repeatable: false,
+    }
+}
+
+const fn opt(name: &'static str, value: &'static str, desc: &'static str) -> Flag {
+    Flag {
+        name,
+        value: Some(value),
+        desc,
+        hidden: false,
+        repeatable: false,
+    }
+}
+
+const fn rep_opt(name: &'static str, value: &'static str, desc: &'static str) -> Flag {
+    Flag {
+        name,
+        value: Some(value),
+        desc,
+        hidden: false,
+        repeatable: true,
+    }
+}
+
+const fn hidden_opt(name: &'static str, value: &'static str, desc: &'static str) -> Flag {
+    Flag {
+        name,
+        value: Some(value),
+        desc,
+        hidden: true,
+        repeatable: false,
+    }
+}
+
+const JSON_FLAG: Flag = switch("--json", "emit structured JSON Lines diagnostics on stdout");
+
+const STDIN_FILENAME_FLAG: Flag = opt(
+    "--stdin-filename",
+    "PATH",
+    "logical file path when reading from `-` (stdin)",
+);
+
+const LOWER_PROFILE_FLAGS: &[Flag] = &[
+    opt("--profile", "P", "required: default, researcher, or custom"),
+    opt("--gas", "N", "gas limit (researcher, custom)"),
+    opt("--mem", "N", "memory limit in bytes (custom)"),
+    opt("--stack", "N", "stack limit (custom)"),
+    opt("--depth", "N", "call-depth limit (custom)"),
+    switch(
+        "--allow-over-hard-cap",
+        "allow limits above hard caps (custom)",
+    ),
+];
+
+const COMMANDS: &[Command] = &[
+    // Protocols
+    Command {
+        group: Group::Protocols,
+        path: &["check"],
+        summary: "Run the static analyzer",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[JSON_FLAG, STDIN_FILENAME_FLAG],
+        shared: &[],
+        notes: "Exits 1 on any error.",
+    },
+    Command {
+        group: Group::Protocols,
+        path: &["run"],
+        summary: "Run a protocol on the VM (one session)",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--profile", "P", "VM profile: default or researcher"),
+            opt(
                 "--gas",
-                "--role",
-                "--iterations",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+            rep_opt("--tamper", "VAR", "corrupt every message carrying VAR"),
+            rep_opt("--drop", "VAR", "drop every message carrying VAR"),
+            switch("--unchecked", "run despite static errors"),
+            switch("--trace", "print each role's bindings"),
+            opt(
                 "--seed",
-                "--replay",
-            ],
-            one,
-        ),
-        "lower" => spec(
-            &["--allow-over-hard-cap"],
-            &[
-                "--entry",
-                "--profile",
+                "HEX",
+                "0x plus 64 lowercase hex digits; printed to stderr",
+            ),
+            hidden_opt("--engine", "E", "execution engine (only `vm` is accepted)"),
+        ],
+        shared: &[],
+        notes: "Run the protocol's lowered roles on the VM, one session on concrete values, and check\nevery assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.",
+    },
+    Command {
+        group: Group::Protocols,
+        path: &["attack"],
+        summary: "Search for attacks on every goal",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt(
+                "--engine",
+                "E",
+                "ast (default), vm (symbolic VM at vm-isa-2), or both",
+            ),
+            opt(
+                "--budget",
+                "N",
+                "attacker configurations to search (default 20000)",
+            ),
+            opt(
+                "--seed",
+                "HEX",
+                "0x plus 64 lowercase hex digits; printed to stderr",
+            ),
+            switch(
+                "--json",
+                "one JSON object per goal (see crates/milkybar-cli/README.md)",
+            ),
+            switch(
+                "--no-confirm-vm",
+                "skip the VM replay (--confirm-vm, the default, is a no-op)",
+            ),
+            hidden_switch("--confirm-vm", "replay attacks on the VM (default, no-op)"),
+            opt("--profile", "P", "replay VM profile: default or researcher"),
+            opt(
                 "--gas",
-                "--mem",
-                "--stack",
-                "--depth",
-                "--bytes-arg",
-                "--bytes-result",
-                "--arg",
-                "--out",
+                "N",
+                "replay gas limit (required with --profile researcher)",
+            ),
+        ],
+        shared: &[],
+        notes: "Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an\nerror, 2 on any ATTACK, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), 4 when the VM\ncannot reproduce an attack, and 5 when --engine both finds conflicting verdicts.\nEach ATTACK is replayed on the lowered roles; a protocol that does not compile keeps its\nverdict, marked unconfirmed.",
+    },
+    Command {
+        group: Group::Protocols,
+        path: &["compile"],
+        summary: "Lower every role to verified VM artifacts",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--profile", "P", "VM profile: default or researcher"),
+            opt(
+                "--gas",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+            switch(
+                "--emit-source-only",
+                "stop after generating type-checked source",
+            ),
+            opt("--out", "DIR", "output directory"),
+        ],
+        shared: &[],
+        notes: "Generate the implementation of every role and lower each entry to a verified artifact.",
+    },
+    Command {
+        group: Group::Protocols,
+        path: &["fuzz"],
+        summary: "Fuzz one role's lowered implementation on the VM",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--role", "R", "role to fuzz"),
+            opt("--profile", "P", "VM profile: default or researcher"),
+            opt(
+                "--gas",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+            opt("--iterations", "N", "fuzzing iterations"),
+            opt("--seed", "HEX", "seed"),
+            opt("--replay", "SCRIPT", "replay a saved script"),
+            switch("--unchecked", "fuzz despite static errors"),
+        ],
+        shared: &[],
+        notes: "Fuzz one role's lowered implementation on the VM. Exits 1 on an error, 2 on a finding,\n3 when the protocol cannot be fuzzed.",
+    },
+    Command {
+        group: Group::Protocols,
+        path: &["vm-run"],
+        summary: "Run lowered roles on the VM with an explicit profile",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--profile", "P", "VM profile: default or researcher"),
+            opt(
+                "--gas",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+            rep_opt("--tamper", "VAR", "corrupt every message carrying VAR"),
+            rep_opt("--drop", "VAR", "drop every message carrying VAR"),
+            opt(
+                "--seed",
+                "HEX",
+                "0x plus 64 lowercase hex digits; printed to stderr",
+            ),
+            switch("--unchecked", "run despite static errors"),
+            switch("--trace", "print each role's bindings"),
+        ],
+        shared: &[],
+        notes: "`milkybar run` on the lowered roles, one session on the VM, printing the same lines.\nExits as `run` does.",
+    },
+    Command {
+        group: Group::Protocols,
+        path: &["lex"],
+        summary: "Print the tokens of a protocol",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[],
+        shared: &[],
+        notes: "",
+    },
+    Command {
+        group: Group::Protocols,
+        path: &["parse"],
+        summary: "Print the syntax tree of a protocol",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[],
+        shared: &[],
+        notes: "",
+    },
+    // Implementations
+    Command {
+        group: Group::Implementations,
+        path: &["lang", "check"],
+        summary: "Type-check an implementation-language file",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            switch("--secrecy", "fail on secrecy warnings and print counts"),
+            JSON_FLAG,
+            STDIN_FILENAME_FLAG,
+        ],
+        shared: &[],
+        notes: "Fails on a secret reaching a sink.",
+    },
+    Command {
+        group: Group::Implementations,
+        path: &["lang", "run"],
+        summary: "Run `test` blocks in the interpreter",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--fuel", "N", "interpreter fuel limit"),
+            opt("--mem", "N", "interpreter memory limit (bytes)"),
+            opt("--depth", "N", "interpreter call-depth limit"),
+        ],
+        shared: &[],
+        notes: "",
+    },
+    Command {
+        group: Group::Implementations,
+        path: &["lang", "test"],
+        summary: "Compile, check secrecy, and run `test` blocks on the VM",
+        operands_syntax: "<file.mb>...",
+        operands: (1, usize::MAX),
+        flags: &[
+            opt("--profile", "P", "VM profile: default or researcher"),
+            opt(
+                "--gas",
+                "N",
+                "gas limit (required with --profile researcher)",
+            ),
+            switch(
+                "--interpreter",
+                "run tests on the reference interpreter instead of the VM",
+            ),
+            opt(
                 "--fuel",
-                "--interp-mem",
-                "--interp-depth",
+                "N",
+                "interpreter fuel limit (requires --interpreter)",
+            ),
+            opt(
+                "--mem",
+                "N",
+                "interpreter memory limit in bytes (requires --interpreter)",
+            ),
+            opt(
+                "--depth",
+                "N",
+                "interpreter call-depth limit (requires --interpreter)",
+            ),
+        ],
+        shared: &[],
+        notes: "Compile each root file once, check secrecy, and run its root `test` blocks on vm-isa-2\nin source order (or on the reference interpreter with --interpreter). Continues across\nfiles; exits 1 if any root fails to compile, fails secrecy, has no `test` blocks, or has\na failing test.",
+    },
+    Command {
+        group: Group::Implementations,
+        path: &["lang", "ir"],
+        summary: "Print typed IR",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[],
+        shared: &[],
+        notes: "",
+    },
+    Command {
+        group: Group::Implementations,
+        path: &["lang", "audit"],
+        summary: "List `declassify` sites and secret sinks",
+        operands_syntax: "<file.mb>...",
+        operands: (1, usize::MAX),
+        flags: &[rep_opt("--secret", "FN.PARAM", "mark a parameter `secret`")],
+        shared: &[],
+        notes: "Compile the files as one program and list every `declassify` and every sink a secret\nreaches, one per line. Exits 1 on an error.",
+    },
+    // VM tools
+    Command {
+        group: Group::VmTools,
+        path: &["lower", "compile"],
+        summary: "Lower an entry to a verified artifact and manifest",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--entry", "NAME", "entry function name (required)"),
+            opt("--out", "ARTIFACT", "output artifact path (required)"),
+            rep_opt(
+                "--bytes-arg",
+                "NAME=K",
+                "bytes parameter width in 32-byte words",
+            ),
+            opt("--bytes-result", "K", "bytes result width in 32-byte words"),
+        ],
+        shared: LOWER_PROFILE_FLAGS,
+        notes: "Lower an entry to a verified vm-isa-2 artifact and sidecar manifest.",
+    },
+    Command {
+        group: Group::VmTools,
+        path: &["lower", "run"],
+        summary: "Lower and execute an entry on the VM",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--entry", "NAME", "entry function name (required)"),
+            rep_opt("--arg", "VALUE", "positional argument value"),
+            rep_opt(
+                "--bytes-arg",
+                "NAME=K",
+                "bytes parameter width in 32-byte words",
+            ),
+            opt("--bytes-result", "K", "bytes result width in 32-byte words"),
+        ],
+        shared: LOWER_PROFILE_FLAGS,
+        notes: "Lower and execute an entry on the reference VM.",
+    },
+    Command {
+        group: Group::VmTools,
+        path: &["lower", "exec"],
+        summary: "Execute a compiled artifact with its manifest",
+        operands_syntax: "<artifact.mbvm>",
+        operands: (1, 1),
+        flags: &[
+            opt(
+                "--entry",
+                "NAME",
+                "entry name (<artifact>.<NAME>.manifest.json)",
+            ),
+            rep_opt("--arg", "VALUE", "positional argument value"),
+        ],
+        shared: LOWER_PROFILE_FLAGS,
+        notes: "Execute a compiled artifact with its sidecar manifest.",
+    },
+    Command {
+        group: Group::VmTools,
+        path: &["lower", "ct"],
+        summary: "Check constant-time behavior across samples",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--entry", "NAME", "entry function name (required)"),
+            rep_opt(
                 "--secret-arg",
-                "--samples",
-                "--seed",
-                "--bundle",
-            ],
-            // `lower help` prints the usage; `parse_args` asks for the file.
-            (1, 2),
-        ),
-        _ => return None,
-    })
+                "NAME",
+                "mark a parameter secret (replaces qualifiers)",
+            ),
+            rep_opt("--arg", "NAME=VALUE", "pin a public parameter value"),
+            opt("--samples", "N", "number of samples"),
+            opt("--seed", "N", "PRNG seed"),
+            rep_opt(
+                "--bytes-arg",
+                "NAME=K",
+                "bytes parameter width in 32-byte words",
+            ),
+            opt("--bytes-result", "K", "bytes result width in 32-byte words"),
+        ],
+        shared: LOWER_PROFILE_FLAGS,
+        notes: "Check an entry for secret-dependent branches and memory addresses across samples.\nExits 0 if no leak observed, 1 on an error, 2 on a leak, 3 if a sample traps or exhausts gas.",
+    },
+    Command {
+        group: Group::VmTools,
+        path: &["lower", "run-tests"],
+        summary: "Run `test` blocks differentially (interpreter vs VM)",
+        operands_syntax: "<file.mb>",
+        operands: (1, 1),
+        flags: &[
+            opt("--fuel", "N", "interpreter fuel limit"),
+            opt("--interp-mem", "N", "interpreter memory limit (bytes)"),
+            opt("--interp-depth", "N", "interpreter call-depth limit"),
+        ],
+        shared: LOWER_PROFILE_FLAGS,
+        notes: "Run `test` blocks differentially between the interpreter and the VM.",
+    },
+    // Diagnostics
+    Command {
+        group: Group::Diagnostics,
+        path: &["explain"],
+        summary: "Explain a diagnostic code, such as M0004",
+        operands_syntax: "<CODE>",
+        operands: (1, 1),
+        flags: &[],
+        shared: &[],
+        notes: "",
+    },
+];
+
+/// Command prefixes that organize nested sub-actions.
+const GROUPS: &[&str] = &["lang", "lower"];
+
+fn find_command(path: &[&str]) -> Option<&'static Command> {
+    COMMANDS.iter().find(|c| c.path == path)
+}
+
+fn is_group(name: &str) -> bool {
+    GROUPS.contains(&name)
+}
+
+fn group_commands(group: &str) -> impl Iterator<Item = &'static Command> {
+    COMMANDS
+        .iter()
+        .filter(move |c| c.path.len() == 2 && c.path[0] == group)
+}
+
+fn group_summary(group: &str) -> &'static str {
+    match group {
+        "lang" => "Type-check, run, inspect, or audit implementation-language files",
+        "lower" => "Lower, execute, test, or constant-time-check VM artifacts",
+        _ => "",
+    }
+}
+
+/// Top-level grouped `--help` text rendered directly from [`COMMANDS`].
+pub fn root_help() -> String {
+    let mut out = String::from(
+        "Milkybar -- cryptographic protocol & implementation verifier\n\n\
+         Usage: milkybar [--color <auto|always|never>] <command> [args]\n",
+    );
+    let width = COMMANDS
+        .iter()
+        .map(|c| c.full_name().len() + 1 + c.operands_syntax.len())
+        .max()
+        .unwrap_or(0)
+        + 2;
+    for group in Group::ALL {
+        let _ = writeln!(out, "\n{}:", group.heading());
+        for cmd in COMMANDS.iter().filter(|c| c.group == group) {
+            let label = format!("{} {}", cmd.full_name(), cmd.operands_syntax);
+            let _ = writeln!(out, "  {label:<width$}{}", cmd.summary);
+        }
+    }
+    let _ = writeln!(
+        out,
+        "\nGlobal options:\n  {:<width$}Colorize terminal diagnostics (default: auto)\n  {:<width$}Print the version and exit\n  {:<width$}Show help\n\n\
+         Examples:\n  milkybar check examples/goals/schnorr.mb\n  milkybar lang check examples/lang/modmul256.mb\n\n\
+         Run `milkybar help <command>` or `milkybar <command> --help` for details.",
+        "--color <auto|always|never>", "--version", "-h, --help",
+    );
+    out.trim_end().to_string()
+}
+
+/// Concise help for a command group (`lang` or `lower`).
+pub fn group_help(group: &str) -> Option<String> {
+    if !is_group(group) {
+        return None;
+    }
+    let mut out = format!(
+        "Usage: milkybar {group} <action> [args]\n\n{}\n\nActions:\n",
+        group_summary(group)
+    );
+    let width = group_commands(group)
+        .map(|c| c.path[1].len() + 1 + c.operands_syntax.len())
+        .max()
+        .unwrap_or(0)
+        + 2;
+    for cmd in group_commands(group) {
+        let label = format!("{} {}", cmd.path[1], cmd.operands_syntax);
+        let _ = writeln!(out, "  {label:<width$}{}", cmd.summary);
+    }
+    let _ = write!(
+        out,
+        "\nRun `milkybar help {group} <action>` or `milkybar {group} <action> --help` for details."
+    );
+    Some(out)
+}
+
+/// Focused help for a single command or nested action.
+pub fn command_help(cmd: &Command) -> String {
+    let mut out = cmd.synopsis();
+    let _ = write!(out, "\n\n{}", cmd.summary);
+    if !cmd.notes.is_empty() {
+        let _ = write!(out, "\n\n{}", cmd.notes);
+    }
+    let visible: Vec<&Flag> = cmd.all_flags().filter(|f| !f.hidden).collect();
+    if !visible.is_empty() {
+        out.push_str("\n\nOptions:");
+        let label_of = |f: &Flag| match f.value {
+            Some(v) if f.repeatable => format!("{} {v}...", f.name),
+            Some(v) => format!("{} {v}", f.name),
+            None => f.name.to_string(),
+        };
+        let width = visible.iter().map(|f| label_of(f).len()).max().unwrap_or(0) + 2;
+        for f in visible {
+            let label = label_of(f);
+            let _ = write!(out, "\n  {label:<width$}{}", f.desc);
+        }
+    }
+    out
+}
+
+/// Render the synopsis line(s) for a command, nested action (`"lower exec"`), group (`"lower"`),
+/// or the top-level usage string.
+pub fn synopsis(topic: &str) -> String {
+    let parts: Vec<&str> = topic.split_whitespace().collect();
+    if let Some(cmd) = find_command(&parts) {
+        return cmd.synopsis();
+    }
+    if parts.len() == 1 && is_group(parts[0]) {
+        return format!("Usage: milkybar {} <action> [args]", parts[0]);
+    }
+    "Usage: milkybar [--color <auto|always|never>] <command> [args]".to_string()
+}
+
+/// Resolve help text for a topic path (e.g. `[]`, `["check"]`, `["lower"]`, `["lower", "exec"]`).
+fn help_for_topic(topic: &[&str]) -> Option<String> {
+    match topic {
+        [] => Some(root_help()),
+        [single] if is_group(single) => group_help(single),
+        _ => find_command(topic).map(command_help),
+    }
+}
+
+/// Wagner-Fischer edit distance between two ASCII/UTF-8 strings.
+fn edit_distance(a: &str, b: &str) -> usize {
+    let b_chars: Vec<char> = b.chars().collect();
+    let mut prev: Vec<usize> = (0..=b_chars.len()).collect();
+    let mut curr = vec![0usize; b_chars.len() + 1];
+    for (i, ac) in a.chars().enumerate() {
+        curr[0] = i + 1;
+        for (j, &bc) in b_chars.iter().enumerate() {
+            let cost = usize::from(ac != bc);
+            curr[j + 1] = (prev[j + 1] + 1).min(curr[j] + 1).min(prev[j] + cost);
+        }
+        std::mem::swap(&mut prev, &mut curr);
+    }
+    prev[b_chars.len()]
+}
+
+/// Return the unique nearest candidate within edit distance <= 2, or `None` if tied or too far.
+fn unique_suggestion<S: AsRef<str>>(
+    typed: &str,
+    candidates: impl Iterator<Item = S>,
+) -> Option<String> {
+    let mut best = 3usize;
+    let mut match_name: Option<String> = None;
+    let mut tied = false;
+    for cand in candidates {
+        let name = cand.as_ref();
+        let d = edit_distance(typed, name);
+        if d == 0 || d > 2 {
+            continue;
+        }
+        if d < best {
+            best = d;
+            match_name = Some(name.to_string());
+            tied = false;
+        } else if d == best {
+            tied = true;
+        }
+    }
+    if tied { None } else { match_name }
+}
+
+fn suggest_topic(typed: &str) -> Option<String> {
+    let all = COMMANDS
+        .iter()
+        .map(Command::full_name)
+        .chain(GROUPS.iter().map(|g| g.to_string()));
+    unique_suggestion(typed, all)
+}
+
+fn suggest_action(group: &str, typed: &str) -> Option<String> {
+    let actions = group_commands(group).map(|c| c.path[1]);
+    unique_suggestion(typed, actions).map(|a| format!("{group} {a}"))
+}
+
+fn with_suggestion(msg: String, suggestion: Option<String>) -> String {
+    match suggestion {
+        Some(s) => format!("{msg}\n\ndid you mean '{s}'?"),
+        None => msg,
+    }
 }
 
 /// A parsed command line: the operands, and the flags in the order given.
@@ -128,49 +727,301 @@ impl Args {
     }
 }
 
-/// Parse `args`, everything after the command name, against `cmd`'s spec.
-fn try_parse(cmd: &str, args: &[String]) -> Result<Args, String> {
-    let spec = spec_of(cmd, args).ok_or_else(|| format!("unknown command '{cmd}'"))?;
-    let (mut operands, mut flags) = (Vec::new(), Vec::new());
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        if !arg.starts_with('-') || arg == "-" {
-            operands.push(arg.clone());
-        } else if let Some(&flag) = spec.switches.iter().find(|&&f| f == arg) {
-            flags.push((flag, None));
-        } else if let Some(&flag) = spec.options.iter().find(|&&f| f == arg) {
-            let value = it.next().ok_or_else(|| format!("{flag} needs a value"))?;
-            flags.push((flag, Some(value.clone())));
-        } else {
-            return Err(format!("unknown flag '{arg}'"));
+/// Outcome of parsing the full CLI invocation (without side effects).
+#[derive(Debug, PartialEq, Eq)]
+enum Invocation {
+    Run {
+        cmd: &'static str,
+        args: Args,
+        color: Option<Color>,
+    },
+    Help {
+        text: String,
+        color: Option<Color>,
+    },
+    Version {
+        color: Option<Color>,
+    },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CliError {
+    message: String,
+    synopsis: Option<String>,
+}
+
+/// Parse a global `--color <when>` or `--color=<when>` at `args[*idx]` if present.
+/// Returns `Ok(None)` when the current token is not a `--color` flag.
+fn take_color_at(args: &[String], idx: &mut usize) -> Result<Option<Color>, String> {
+    let cur = &args[*idx];
+    let raw = if cur == "--color" {
+        *idx += 1;
+        args.get(*idx).map(|s| {
+            *idx += 1;
+            s.as_str()
+        })
+    } else if let Some(rest) = cur.strip_prefix("--color=") {
+        *idx += 1;
+        Some(rest)
+    } else {
+        return Ok(None);
+    };
+    match raw.and_then(Color::parse) {
+        Some(c) => Ok(Some(c)),
+        None => Err("--color needs auto, always or never".to_string()),
+    }
+}
+
+/// Skip any `--color` flags starting at `*idx`, returning the last color value seen.
+fn take_leading_color(args: &[String], idx: &mut usize) -> Result<Option<Color>, String> {
+    let mut color = None;
+    while *idx < args.len() {
+        match take_color_at(args, idx)? {
+            Some(c) => color = Some(c),
+            None => break,
         }
     }
-    let (min, max) = spec.operands;
-    if operands.len() < min {
-        return Err("missing operand".to_string());
-    }
-    if let Some(extra) = operands.get(max) {
-        return Err(format!("unexpected argument '{extra}'"));
-    }
-    Ok(Args { operands, flags })
+    Ok(color)
 }
 
-/// Parse `args`, everything after the command name, against `cmd`'s spec, or exit 1.
-pub fn parse(cmd: &str, args: &[String]) -> Args {
-    try_parse(cmd, args).unwrap_or_else(|e| usage(cmd, &e))
+fn unknown_flag_message(cmd: &Command, flag: &str) -> String {
+    if cmd.path.len() == 2 {
+        let owners: Vec<String> = group_commands(cmd.path[0])
+            .filter(|c| c.path != cmd.path && c.find_flag(flag).is_some())
+            .map(|c| format!("`{}`", c.full_name()))
+            .collect();
+        if !owners.is_empty() {
+            return format!("`{flag}` can only apply to {}", owners.join(", "));
+        }
+    }
+    format!("unknown flag '{flag}'")
 }
 
-/// A usage error: the message, then `cmd`'s usage lines (every command's for an unknown one),
-/// and exit 1.
-pub fn usage(cmd: &str, message: &str) -> ! {
-    // The usage lines end at the first line of the description, indented by two spaces.
-    let synopsis = crate::help(cmd).map_or_else(crate::usage, |help| {
-        help.lines()
-            .take_while(|l| !l.starts_with("  ") || l.starts_with("       "))
-            .collect::<Vec<_>>()
-            .join("\n")
-    });
-    eprintln!("error: {message}\n{synopsis}");
+/// Parse `tail` (arguments after the command path) against `cmd`, handling global `--color` and
+/// `-h`/`--help` strictly at option boundaries.
+fn parse_for_command(
+    cmd: &'static Command,
+    tail: &[String],
+    initial_color: Option<Color>,
+    prefix_action: Option<&str>,
+) -> Result<Invocation, CliError> {
+    let mut operands = Vec::new();
+    if let Some(action) = prefix_action {
+        operands.push(action.to_string());
+    }
+    let mut flags = Vec::new();
+    let mut color = initial_color;
+    let mut saw_help = false;
+    let mut first_error: Option<String> = None;
+    let mut idx = 0;
+
+    while idx < tail.len() {
+        if let Some(c) = take_color_at(tail, &mut idx).map_err(|message| CliError {
+            message,
+            synopsis: None,
+        })? {
+            color = Some(c);
+            continue;
+        }
+        let arg = &tail[idx];
+        idx += 1;
+        if matches!(arg.as_str(), "-h" | "--help") {
+            saw_help = true;
+            continue;
+        }
+        if !arg.starts_with('-') || arg == "-" {
+            operands.push(arg.clone());
+        } else if let Some(flag) = cmd.find_flag(arg) {
+            if flag.value.is_some() {
+                let value = tail.get(idx).ok_or_else(|| CliError {
+                    message: format!("{} needs a value", flag.name),
+                    synopsis: Some(cmd.synopsis()),
+                })?;
+                idx += 1;
+                flags.push((flag.name, Some(value.clone())));
+            } else {
+                flags.push((flag.name, None));
+            }
+        } else if first_error.is_none() {
+            first_error = Some(unknown_flag_message(cmd, arg));
+        }
+    }
+
+    if saw_help {
+        return Ok(Invocation::Help {
+            text: command_help(cmd),
+            color,
+        });
+    }
+    if let Some(message) = first_error {
+        return Err(CliError {
+            message,
+            synopsis: Some(cmd.synopsis()),
+        });
+    }
+    let user_operands = usize::from(prefix_action.is_some());
+    let count = operands.len() - user_operands;
+    let (min, max) = cmd.operands;
+    if count < min {
+        return Err(CliError {
+            message: "missing operand".to_string(),
+            synopsis: Some(cmd.synopsis()),
+        });
+    }
+    if count > max {
+        let extra = &operands[user_operands + max];
+        return Err(CliError {
+            message: format!("unexpected argument '{extra}'"),
+            synopsis: Some(cmd.synopsis()),
+        });
+    }
+    Ok(Invocation::Run {
+        cmd: cmd.path[0],
+        args: Args { operands, flags },
+        color,
+    })
+}
+
+fn parse_help_topic(tail: &[String], initial_color: Option<Color>) -> Result<Invocation, CliError> {
+    let mut color = initial_color;
+    let mut parts = Vec::new();
+    let mut idx = 0;
+    while idx < tail.len() {
+        if let Some(c) = take_color_at(tail, &mut idx).map_err(|message| CliError {
+            message,
+            synopsis: None,
+        })? {
+            color = Some(c);
+            continue;
+        }
+        let arg = &tail[idx];
+        idx += 1;
+        if matches!(arg.as_str(), "-h" | "--help") {
+            continue;
+        }
+        parts.push(arg.as_str());
+    }
+    if let Some(text) = help_for_topic(&parts) {
+        return Ok(Invocation::Help { text, color });
+    }
+    let joined = parts.join(" ");
+    Err(CliError {
+        message: with_suggestion(
+            format!("unknown help topic '{joined}'"),
+            suggest_topic(&joined),
+        ),
+        synopsis: None,
+    })
+}
+
+fn try_parse_invocation(argv: &[String]) -> Result<Invocation, CliError> {
+    let mut idx = 1;
+    let color = take_leading_color(argv, &mut idx).map_err(|message| CliError {
+        message,
+        synopsis: None,
+    })?;
+    let Some(cmd_name) = argv.get(idx).map(String::as_str) else {
+        return Err(CliError {
+            message: String::new(),
+            synopsis: Some(root_help()),
+        });
+    };
+    idx += 1;
+
+    match cmd_name {
+        "-h" | "--help" => {
+            return Ok(Invocation::Help {
+                text: root_help(),
+                color,
+            });
+        }
+        "--version" => return Ok(Invocation::Version { color }),
+        "help" => return parse_help_topic(&argv[idx..], color),
+        _ => {}
+    }
+
+    if is_group(cmd_name) {
+        let color = take_leading_color(argv, &mut idx)
+            .map_err(|message| CliError {
+                message,
+                synopsis: None,
+            })?
+            .or(color);
+        let Some(action) = argv.get(idx).map(String::as_str) else {
+            return Err(CliError {
+                message: format!("missing `{cmd_name}` action"),
+                synopsis: group_help(cmd_name),
+            });
+        };
+        idx += 1;
+        if matches!(action, "-h" | "--help") {
+            return Ok(Invocation::Help {
+                text: group_help(cmd_name).expect("known group"),
+                color,
+            });
+        }
+        if action == "help" {
+            let mut topic = vec![cmd_name.to_string()];
+            topic.extend(argv[idx..].iter().cloned());
+            return parse_help_topic(&topic, color);
+        }
+        let Some(cmd) = find_command(&[cmd_name, action]) else {
+            return Err(CliError {
+                message: with_suggestion(
+                    format!("unknown `{cmd_name}` action '{action}'"),
+                    suggest_action(cmd_name, action),
+                ),
+                synopsis: group_help(cmd_name),
+            });
+        };
+        return parse_for_command(cmd, &argv[idx..], color, Some(action));
+    }
+
+    let Some(cmd) = find_command(&[cmd_name]) else {
+        return Err(CliError {
+            message: with_suggestion(
+                format!("unknown command '{cmd_name}'"),
+                suggest_topic(cmd_name),
+            ),
+            synopsis: Some(synopsis("")),
+        });
+    };
+    parse_for_command(cmd, &argv[idx..], color, None)
+}
+
+/// Parse the full process argv, handling `--color`, `--version`, `help`, and `-h`/`--help`.
+/// Returns `(command_name, parsed_args)` when a command should execute, or exits directly.
+pub fn parse_cli(argv: &[String]) -> (&'static str, Args) {
+    match try_parse_invocation(argv) {
+        Ok(Invocation::Run { cmd, args, color }) => {
+            crate::diag::set_color(color.unwrap_or(Color::Auto));
+            (cmd, args)
+        }
+        Ok(Invocation::Help { text, color }) => {
+            crate::diag::set_color(color.unwrap_or(Color::Auto));
+            println!("{text}");
+            process::exit(0);
+        }
+        Ok(Invocation::Version { color }) => {
+            crate::diag::set_color(color.unwrap_or(Color::Auto));
+            println!("milkybar {}", env!("CARGO_PKG_VERSION"));
+            process::exit(0);
+        }
+        Err(err) => {
+            if !err.message.is_empty() {
+                eprintln!("error: {}", err.message);
+            }
+            if let Some(syn) = err.synopsis {
+                eprintln!("{syn}");
+            }
+            process::exit(1);
+        }
+    }
+}
+
+/// A usage error: print the message and the command's synopsis, then exit 1.
+pub fn usage(topic: &str, message: &str) -> ! {
+    eprintln!("error: {message}\n{}", synopsis(topic));
     process::exit(1);
 }
 
@@ -178,16 +1029,23 @@ pub fn usage(cmd: &str, message: &str) -> ! {
 mod tests {
     use super::*;
 
-    fn parse(cmd: &str, args: &[&str]) -> Result<Args, String> {
-        let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
-        try_parse(cmd, &args)
+    fn invoke(args: &[&str]) -> Result<Invocation, CliError> {
+        let mut argv = vec!["milkybar".to_string()];
+        argv.extend(args.iter().map(|s| s.to_string()));
+        try_parse_invocation(&argv)
     }
 
     #[test]
     fn flags_and_operands_in_any_order() {
-        let a = parse("run", &["--tamper", "x", "f.mb", "--trace", "--drop", "-y"]).unwrap();
-        assert_eq!(a.operands, ["f.mb"]);
-        let flags: Vec<_> = a.flags().collect();
+        let Invocation::Run { cmd, args, color } =
+            invoke(&["run", "--tamper", "x", "f.mb", "--trace", "--drop", "-y"]).unwrap()
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(cmd, "run");
+        assert_eq!(color, None);
+        assert_eq!(args.operands, ["f.mb"]);
+        let flags: Vec<_> = args.flags().collect();
         assert_eq!(
             flags,
             [
@@ -196,51 +1054,123 @@ mod tests {
                 ("--drop", Some("-y"))
             ]
         );
-        assert!(a.has("--trace") && !a.has("--unchecked"));
-        assert_eq!(a.value("--tamper"), Some("x"));
+        assert!(args.has("--trace") && !args.has("--unchecked"));
+        assert_eq!(args.value("--tamper"), Some("x"));
     }
 
     #[test]
     fn the_last_value_wins() {
-        let a = parse("vm-run", &["f.mb", "--gas", "1", "--gas", "2"]).unwrap();
-        assert_eq!(a.value("--gas"), Some("2"));
-        assert_eq!(a.value("--profile"), None);
+        let Invocation::Run { args, .. } =
+            invoke(&["vm-run", "f.mb", "--gas", "1", "--gas", "2"]).unwrap()
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(args.value("--gas"), Some("2"));
+        assert_eq!(args.value("--profile"), None);
+    }
+
+    #[test]
+    fn option_values_are_not_misread_as_global_flags() {
+        let Invocation::Run { args, color, .. } = invoke(&[
+            "lower",
+            "run",
+            "missing.mb",
+            "--entry",
+            "f",
+            "--profile",
+            "default",
+            "--arg",
+            "--help",
+        ])
+        .unwrap() else {
+            panic!("expected Run, not Help");
+        };
+        assert_eq!(args.value("--arg"), Some("--help"));
+        assert_eq!(color, None);
+
+        let Invocation::Run { args, color, .. } = invoke(&[
+            "run",
+            "missing.mb",
+            "--tamper",
+            "--color=never",
+            "--color",
+            "always",
+        ])
+        .unwrap() else {
+            panic!("expected Run");
+        };
+        assert_eq!(args.value("--tamper"), Some("--color=never"));
+        assert_eq!(color, Some(Color::Always));
+    }
+
+    #[test]
+    fn color_before_and_after_command_last_wins() {
+        let Invocation::Run { color, args, .. } =
+            invoke(&["--color", "never", "check", "--color=always", "f.mb"]).unwrap()
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(color, Some(Color::Always));
+        assert_eq!(args.operands, ["f.mb"]);
+
+        let err = invoke(&["check", "f.mb", "--color", "sometimes"]).unwrap_err();
+        assert_eq!(err.message, "--color needs auto, always or never");
     }
 
     #[test]
     fn usage_errors() {
-        for (cmd, args, err) in [
-            ("nope", &["f.mb"][..], "unknown command 'nope'"),
-            ("check", &["f.mb", "--trace"], "unknown flag '--trace'"),
-            ("run", &["f.mb", "--seed"], "--seed needs a value"),
-            ("check", &[], "missing operand"),
-            ("check", &["a.mb", "b.mb"], "unexpected argument 'b.mb'"),
-            ("lang", &["check"], "missing operand"),
-            ("lang", &["audit"], "missing operand"),
+        for (args, err) in [
+            (&["nope", "f.mb"][..], "unknown command 'nope'"),
+            (&["check", "f.mb", "--trace"], "unknown flag '--trace'"),
+            (&["run", "f.mb", "--seed"], "--seed needs a value"),
+            (&["check"], "missing operand"),
+            (&["check", "a.mb", "b.mb"], "unexpected argument 'b.mb'"),
+            (&["lang", "check"], "missing operand"),
+            (&["lang", "audit"], "missing operand"),
             (
-                "lang",
-                &["check", "f.mb", "--secret", "a.b"],
-                "unknown flag '--secret'",
+                &["lang", "check", "f.mb", "--secret", "a.b"],
+                "`--secret` can only apply to `lang audit`",
             ),
             (
-                "lower",
-                &["run", "f.mb", "--bogus"],
+                &["lower", "run", "f.mb", "--bogus"],
                 "unknown flag '--bogus'",
             ),
         ] {
-            assert_eq!(parse(cmd, args), Err(err.to_string()), "{cmd} {args:?}");
+            assert_eq!(invoke(args).unwrap_err().message, err, "{args:?}");
         }
     }
 
     #[test]
+    fn suggestions_are_unique_and_bounded() {
+        assert_eq!(suggest_topic("chek").as_deref(), Some("check"));
+        assert_eq!(suggest_topic("lower exc").as_deref(), Some("lower exec"));
+        assert_eq!(suggest_topic("frobnicate"), None);
+        assert_eq!(
+            suggest_action("lower", "exc").as_deref(),
+            Some("lower exec")
+        );
+        assert_eq!(
+            suggest_action("lang", "chck").as_deref(),
+            Some("lang check")
+        );
+    }
+
+    #[test]
     fn lang_audit_takes_many_files() {
-        let a = parse("lang", &["audit", "a.mb", "--secret", "f.k", "b.mb"]).unwrap();
-        assert_eq!(a.operands, ["audit", "a.mb", "b.mb"]);
-        assert_eq!(a.value("--secret"), Some("f.k"));
+        let Invocation::Run { args, .. } =
+            invoke(&["lang", "audit", "a.mb", "--secret", "f.k", "b.mb"]).unwrap()
+        else {
+            panic!("expected Run");
+        };
+        assert_eq!(args.operands, ["audit", "a.mb", "b.mb"]);
+        assert_eq!(args.value("--secret"), Some("f.k"));
     }
 
     #[test]
     fn a_lone_dash_is_an_operand() {
-        assert_eq!(parse("check", &["-"]).unwrap().operands, ["-"]);
+        let Invocation::Run { args, .. } = invoke(&["check", "-"]).unwrap() else {
+            panic!("expected Run");
+        };
+        assert_eq!(args.operands, ["-"]);
     }
 }

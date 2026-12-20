@@ -3,7 +3,7 @@
 //! and changes nothing.
 //!
 //! At isa 2 it lowers every `lib/lang` test block (standalone libraries, `examples/lang` and the
-//! bundles of `lib/lang/bundles.txt`, labelled as `scripts/check-lower-libs.sh` labels them) and
+//! The `lib/lang` and `examples/lang` programs of `scripts/check-lower-libs.sh` and
 //! every protocol under `examples/` that generates (one honest session; `examples/lang`
 //! excluded). It writes to `OUT`:
 //!
@@ -546,22 +546,9 @@ enum Job {
     Protocol(String, String),
 }
 
-/// The `lib/lang` programs of `check-lower-libs.sh`, with its labels.
+/// The `lib/lang` and `examples/lang` programs of `check-lower-libs.sh`.
 fn test_jobs(root: &Path) -> Vec<Job> {
     let read = |p: &Path| std::fs::read_to_string(p).unwrap();
-    let lib = root.join("lib/lang");
-    let bundles: Vec<(String, Vec<String>)> = read(&lib.join("bundles.txt"))
-        .lines()
-        .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
-        .filter_map(|l| {
-            let (name, files) = l.split_once(':')?;
-            Some((
-                name.to_string(),
-                files.split_whitespace().map(String::from).collect(),
-            ))
-        })
-        .collect();
-    let tails: Vec<&String> = bundles.iter().filter_map(|(_, f)| f.last()).collect();
     let mut jobs = Vec::new();
     for dir in ["lib/lang", "examples/lang"] {
         let mut files: Vec<PathBuf> = std::fs::read_dir(root.join(dir))
@@ -572,22 +559,8 @@ fn test_jobs(root: &Path) -> Vec<Job> {
         files.sort();
         for path in files {
             let base = path.file_name().unwrap().to_string_lossy().to_string();
-            if dir == "examples/lang" || !tails.contains(&&base) {
-                jobs.push(Job::Tests(format!("{dir}/{base}"), read(&path)));
-            }
+            jobs.push(Job::Tests(format!("{dir}/{base}"), read(&path)));
         }
-    }
-    for (name, files) in &bundles {
-        let (last, init) = files.split_last().unwrap();
-        let mut source: String = init
-            .iter()
-            .map(|f| strip_tests(&read(&lib.join(f))))
-            .collect();
-        source.push_str(&read(&lib.join(last)));
-        jobs.push(Job::Tests(
-            format!("bundle {name} ({})", files.join(" ")),
-            source,
-        ));
     }
     jobs
 }

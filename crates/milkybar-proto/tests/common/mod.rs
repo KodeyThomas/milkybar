@@ -10,7 +10,7 @@ use milkybar_core::ast::Protocol;
 use milkybar_core::group::{Profile, twin};
 use milkybar_core::runtime::OsRng;
 use milkybar_core::span::Severity;
-use milkybar_oracle::RunOptions;
+use milkybar_host::oracle::RunOptions;
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
     for entry in std::fs::read_dir(dir).unwrap() {
@@ -48,7 +48,7 @@ fn runs(source: &str, profile: Profile) -> Option<Protocol> {
     {
         return None;
     }
-    match milkybar_oracle::run(&proto, &RunOptions::default(), &mut OsRng) {
+    match milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut OsRng) {
         Ok(r) if r.all_passed() => Some(proto),
         _ => None,
     }
@@ -105,12 +105,11 @@ pub fn root() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
 }
 
-/// The program of `files`, the last the root after the rest as a transitional bundle (WS17 M5),
-/// and its sources joined as the source map lays them out, so spans index the text.
+/// The program of `files`, the last the root (with its imports loaded), and its sources joined
+/// as the source map lays them out, so spans index the text.
 pub fn bundle(files: &[String]) -> (milkybar_lang::ir::Program, String) {
-    let (last, line) = files.split_last().unwrap();
-    let line: Vec<&str> = line.iter().map(String::as_str).collect();
-    let loaded = milkybar_lang::compile_bundle(&line, last, |p| match p.starts_with("std/") {
+    let last = files.last().unwrap();
+    let loaded = milkybar_lang::compile_root(last, |p| match p.starts_with("std/") {
         true => milkybar_lang::module::std_file(p),
         false => std::fs::read_to_string(root().join(p)).ok(),
     });
@@ -123,17 +122,9 @@ pub fn bundle(files: &[String]) -> (milkybar_lang::ir::Program, String) {
     (loaded.program.expect("compiles"), text)
 }
 
-/// The programs `scripts/check-lower-libs.sh` runs: each library that is not the tail of a
-/// bundle, each `examples/lang` program, and each bundle in `lib/lang/bundles.txt`.
+/// The programs `scripts/check-lower-libs.sh` runs: every `lib/lang/*.mb` library and every
+/// `examples/lang/*.mb` program.
 pub fn programs() -> Vec<(String, Vec<String>)> {
-    let bundles: Vec<(&str, Vec<String>)> = milkybar_lang::stdlib::bundles()
-        .map(|(name, files)| {
-            (
-                name,
-                files.iter().map(|f| format!("lib/lang/{f}")).collect(),
-            )
-        })
-        .collect();
     let mut out = Vec::new();
     for dir in ["lib/lang", "examples/lang"] {
         let mut files: Vec<String> = std::fs::read_dir(root().join(dir))
@@ -143,18 +134,7 @@ pub fn programs() -> Vec<(String, Vec<String>)> {
             .map(|f| format!("{dir}/{f}"))
             .collect();
         files.sort();
-        let tail = |f: &String| bundles.iter().any(|(_, b)| b.last() == Some(f));
-        out.extend(
-            files
-                .into_iter()
-                .filter(|f| !tail(f))
-                .map(|f| (f.clone(), vec![f])),
-        );
+        out.extend(files.into_iter().map(|f| (f.clone(), vec![f])));
     }
-    out.extend(
-        bundles
-            .into_iter()
-            .map(|(n, files)| (format!("bundle {n}"), files)),
-    );
     out
 }

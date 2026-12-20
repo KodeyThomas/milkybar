@@ -1,9 +1,10 @@
 # milkybar-core
 
 The protocol language: lexer, parser, static analyzer (`milkybar check`),
-concrete runtime (`milkybar run`) and the bounded attack engine
-(`milkybar attack`). The root README introduces the syntax. This file covers
-details the syntax leaves implicit.
+the bounded attack engine (`milkybar attack`), and the AST runtime (a test
+oracle re-exported via `milkybar-oracle`; `milkybar run` executes lowered roles
+on the VM via `milkybar-host`). The root README introduces the syntax. This
+file covers details the syntax leaves implicit.
 `src/attack/README.md` holds the WS15 design for a general equational engine,
 interleaved sessions and time-based corruption.
 

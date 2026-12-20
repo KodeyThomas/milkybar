@@ -6,8 +6,7 @@ use std::fmt::Write;
 
 use milkybar_core::ast::{LocalStmt, Protocol, StepItem};
 use milkybar_core::span::Span;
-use milkybar_lang::InterpOptions;
-use milkybar_proto::drive::{Abort, Executor, Interp};
+use milkybar_proto::drive::Abort;
 use milkybar_proto::{AssertKind, Channel, Ty};
 
 use crate::{Host, Run};
@@ -137,13 +136,6 @@ pub fn host_output(
         wire_line(&mut out, &head, delivered.as_deref(), &display(m.ty, sent));
     }
     if trace {
-        let options = InterpOptions {
-            fuel: u64::MAX / 2,
-            mem_bytes: 1 << 32,
-            call_depth: 64,
-            ..InterpOptions::default()
-        };
-        let mut interp = Interp::new(g, options)?;
         let mut roles: Vec<_> = g.roles.iter().zip(&s.states).collect();
         roles.sort_by(|a, b| a.0.name.cmp(&b.0.name));
         for (role, state) in roles {
@@ -154,9 +146,10 @@ pub fn host_output(
             for v in vars {
                 let raw = &state[v.offset..v.offset + g.backend.state_len(v.ty)];
                 let wire = match v.ty {
-                    Ty::Point => interp
-                        .call("mbp_point_wire", &[raw])
-                        .map_err(|e| format!("{}.{}: {e:?}", role.name, v.name))?,
+                    Ty::Point => host
+                        .artifacts
+                        .point_wire(raw)
+                        .map_err(|e| format!("{}.{}: {e}", role.name, v.name))?,
                     _ => raw.to_vec(),
                 };
                 let _ = writeln!(out, "    {} = {}", v.name, display(v.ty, &wire));

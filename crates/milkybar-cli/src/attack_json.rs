@@ -25,18 +25,11 @@ fn named(values: &[(String, Value)]) -> Json {
 
 /// One goal; an `ATTACK` carries `vm_replay`, its VM replay or `disabled` without one.
 pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) -> Json {
-    let (verdict, reason) = match &r.verdict {
-        Verdict::Holds(m) => ("HOLDS", m),
-        Verdict::Attack { summary, .. } => ("ATTACK", summary),
-        Verdict::Unknown(m) => ("UNKNOWN", m),
-        Verdict::Unsupported(m) => ("UNSUPPORTED", m),
-        Verdict::Vacuous(m) => ("VACUOUS", m),
-    };
     let mut out = Json::obj([
         ("goal", r.goal.as_str().into()),
         ("line", num(line)),
-        ("verdict", verdict.into()),
-        ("reason", reason.as_str().into()),
+        ("verdict", engine::kind(&r.verdict).into()),
+        ("reason", engine::reason(&r.verdict).into()),
     ]);
     if let (
         Verdict::Attack {
@@ -189,7 +182,7 @@ fn trace(t: &AttackTrace) -> Json {
 #[cfg(test)]
 mod tests {
     use milkybar_core::attack::{AttackOptions, attack};
-    use milkybar_record::Sha256CtrDrbg;
+    use milkybar_core::drbg::Sha256CtrDrbg;
 
     use crate::json::Json;
 

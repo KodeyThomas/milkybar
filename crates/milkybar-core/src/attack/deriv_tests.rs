@@ -21,17 +21,8 @@ use super::search::solution_score;
 use super::sim::Opt;
 use super::sim::send_slots;
 use super::sim::simulate;
-use super::tests::{is_secrecy_gap, verdict};
+use super::tests::{is_secrecy_gap, run_src as attack_report, run_src as report, verdict};
 use super::{AttackOptions, AttackReport, GoalResult, Verdict};
-
-fn report(src: &str) -> AttackReport {
-    let proto = crate::parser::parse_str(src).expect("parse");
-    attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack")
-}
-
-fn attack_report(src: &str) -> AttackReport {
-    report(src)
-}
 
 fn only(r: &AttackReport) -> &Verdict {
     assert_eq!(r.results.len(), 1, "these protocols declare one goal");

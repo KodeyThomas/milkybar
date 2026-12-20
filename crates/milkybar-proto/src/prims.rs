@@ -14,7 +14,6 @@
 
 use milkybar_core::ast::{BindingKind, BindingStmt, Expr, ExprKind, Ident, PrimKind, PskDecl};
 use milkybar_core::span::Span;
-use milkybar_lang::stdlib;
 
 use super::{Gen, Helper, Op, Res, Scope, bytes_literal, field, reads, reject};
 use crate::{AssertKind, Channel, Draw, EntryKind, Message, Primitive, Psk, Ty};
@@ -22,16 +21,11 @@ use crate::{AssertKind, Channel, Draw, EntryKind, Message, Primitive, Psk, Ty};
 /// The `std/` module and import alias of a declaration. The alias carries the kind, so it never
 /// meets a name of the prelude, the adapter or the generated code.
 pub(crate) fn import(kind: PrimKind, name: &str, scheme: &str) -> (String, String) {
-    (
-        format!("std/{scheme}.mb"),
-        format!("{}_{name}", kind.keyword()),
-    )
-}
-
-/// The `lib/lang` bundle line of a scheme whose adapter is not yet importable: a `sig`'s, which
-/// sits on a curve library (WS17 M7(b)/(c)).
-fn legacy_bundle(kind: PrimKind, scheme: &str) -> Option<String> {
-    (kind == PrimKind::Sig).then(|| format!("Sig-{scheme}"))
+    let file = match kind {
+        PrimKind::Sig => format!("std/mbs_{scheme}.mb"),
+        _ => format!("std/{scheme}.mb"),
+    };
+    (file, format!("{}_{name}", kind.keyword()))
 }
 
 /// The `import` lines of a protocol's declarations, then a blank line; empty without any.
@@ -40,7 +34,6 @@ pub(crate) fn imports(g: &Gen) -> String {
         .proto
         .prims
         .iter()
-        .filter(|d| legacy_bundle(d.kind, &d.scheme.name).is_none())
         .map(|d| {
             let (path, alias) = import(d.kind, &d.name.name, &d.scheme.name);
             format!("import \"{path}\" as {alias};\n")
@@ -50,80 +43,6 @@ pub(crate) fn imports(g: &Gen) -> String {
         true => lines,
         false => lines + "\n",
     }
-}
-
-/// The files of each not-yet-importable scheme's bundle line that the backend's bundle lacks,
-/// once each, tests stripped (see [`crate::Generated::libraries`]).
-pub(crate) fn libraries(g: &Gen) -> String {
-    // The backend's group code is in its own modules (WS17 M7(d)), so the root has none of it.
-    let have: Vec<&str> = Vec::new();
-    let mut files: Vec<&str> = Vec::new();
-    for d in &g.proto.prims {
-        let Some(line) = legacy_bundle(d.kind, &d.scheme.name) else {
-            continue;
-        };
-        // A library that imports (WS17 M7) comes after its imports, with them blanked.
-        for f in stdlib::import_closure(&stdlib::bundle(&line).unwrap_or_default()) {
-            if !have.contains(&f) && !files.contains(&f) {
-                files.push(f);
-            }
-        }
-    }
-    files
-        .into_iter()
-        .filter_map(|f| {
-            let text = stdlib::file(f)?;
-            Some(format!(
-                "// ---- lib/lang/{f} ----\n{}",
-                stdlib::unimported(&stdlib::strip_tests(text))
-            ))
-        })
-        .collect()
-}
-
-/// Refuses a `sig` whose library cannot sit beside the backend's bundle or another `sig`'s:
-/// each signature library brings its curve's `field Scalar`, and two curves' collide until
-/// WS17 M7(b)/(c) make the curve libraries importable modules. Ed25519 runs with Ristretto255
-/// or no group, BIP-340 with Secp256k1.
-pub(crate) fn check_sig_libraries(g: &Gen) -> Res<()> {
-    let fields = |f: &str| -> Vec<String> {
-        let text = stdlib::file(f).unwrap_or_default();
-        (text.lines())
-            .filter_map(|l| l.strip_prefix("field ")?.split_whitespace().next())
-            .map(str::to_string)
-            .collect()
-    };
-    // The backend's group code is in modules now, but a field there still counts: lifting the
-    // refusal is its own change (WS17 M7(b)/(c)).
-    let adapter = g
-        .backend
-        .adapter
-        .strip_prefix("std/")
-        .unwrap_or(g.backend.adapter);
-    let mut have = stdlib::import_closure(&[adapter]);
-    let mut defined: Vec<String> = have.iter().flat_map(|f| fields(f)).collect();
-    for d in &g.proto.prims {
-        let Some(line) = legacy_bundle(d.kind, &d.scheme.name) else {
-            continue;
-        };
-        for f in stdlib::bundle(&line).unwrap_or_default() {
-            if have.contains(&f) {
-                continue;
-            }
-            if let Some(clash) = fields(f).into_iter().find(|n| defined.contains(n)) {
-                return reject(
-                    format!(
-                        "`sig {} = {}` cannot run on the VM beside this protocol's group or another `sig` yet: `lib/lang/{f}` defines field `{clash}` again (WS17 M7(b)/(c)); Ed25519 runs with Ristretto255 or no group, BIP-340 with Secp256k1",
-                        d.name.name, d.scheme.name
-                    ),
-                    d.span,
-                );
-            }
-            defined.extend(fields(f));
-            have.push(f);
-        }
-    }
-    Ok(())
 }
 
 /// The manifest's view of the declarations and `psk`s.
@@ -136,10 +55,7 @@ pub(crate) fn declarations(g: &Gen) -> (Vec<Primitive>, Vec<Psk>) {
             name: d.name.name.clone(),
             kind: d.kind.keyword(),
             scheme: d.scheme.name.clone(),
-            module: match legacy_bundle(d.kind, &d.scheme.name) {
-                Some(_) => format!("lib/lang/mbs_{}.mb", d.scheme.name),
-                None => import(d.kind, &d.name.name, &d.scheme.name).0,
-            },
+            module: import(d.kind, &d.name.name, &d.scheme.name).0,
         })
         .collect();
     let psks = g
@@ -364,13 +280,16 @@ impl Gen<'_> {
             }
             (PrimKind::Sig, "pk", [sk]) => {
                 let sk = self.operand(scope, sk, Ty::BYTES, "a secret key")?;
-                Ok((format!("mbs_{}_pk({sk})", d.scheme.name), Ty::BYTES))
+                Ok((
+                    format!("{alias}::mbs_{}_pk({sk})", d.scheme.name),
+                    Ty::BYTES,
+                ))
             }
             (PrimKind::Sig, "sign", [sk, rest @ ..]) if !rest.is_empty() => {
                 let sk = self.operand(scope, sk, Ty::BYTES, "a secret key")?;
                 let (msg, len) = self.items(scope, rest)?;
                 self.hash_input = self.hash_input.max(len + 192);
-                let code = format!("mbs_{}_sign({sk}, {msg})", d.scheme.name);
+                let code = format!("{alias}::mbs_{}_sign({sk}, {msg})", d.scheme.name);
                 Ok((code, Ty::Bytes(64)))
             }
             (PrimKind::Sig, "verify", [pk, rest @ .., t]) if !rest.is_empty() => {
@@ -378,7 +297,7 @@ impl Gen<'_> {
                 let (msg, len) = self.items(scope, rest)?;
                 let t = self.operand(scope, t, Ty::Bytes(64), "a signature")?;
                 self.hash_input = self.hash_input.max(len + 192);
-                let code = format!("mbs_{}_verify({pk}, {msg}, {t})", d.scheme.name);
+                let code = format!("{alias}::mbs_{}_verify({pk}, {msg}, {t})", d.scheme.name);
                 Ok((code, Ty::Bool))
             }
             (PrimKind::Kem, "pk", [sk]) => {

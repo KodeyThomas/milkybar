@@ -17,12 +17,12 @@ use milkybar_vm::precompile::{SW_256, TE_256};
 use crate::pin;
 use crate::term::Endian;
 
-fn hex(s: &str) -> U256 {
-    let b: Vec<u8> = (0..64)
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
-        .collect();
-    U256::from_be_slice(&b)
+pub(crate) fn hex(s: &str) -> U256 {
+    let mut b = [0u8; 32];
+    for (i, slot) in b.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).expect("hex");
+    }
+    U256::from_be_bytes(&b)
 }
 
 fn sub(a: U256, b: U256, m: U256) -> U256 {
@@ -260,6 +260,28 @@ impl Group {
         }
     }
 
+    /// The point the library's `Point` words represent: on Edwards25519 the same extended
+    /// `[X, Y, Z, T]` as [`Self::point`]; on secp256k1 affine `[x, y, inf]` with `INF` as
+    /// `(0, 0, 1)`.
+    pub(crate) fn lib_point(&self, c: &[U256]) -> Option<Point> {
+        match self.curve {
+            Curve::Edwards25519 => self.point(c),
+            Curve::Secp256k1 => {
+                if c.len() != 3 {
+                    return None;
+                }
+                if c[2] == U256::ONE {
+                    (c[0].is_zero() && c[1].is_zero())
+                        .then_some(Point::Secp(ProjectivePoint::IDENTITY))
+                } else if c[2].is_zero() {
+                    self.point(&[c[0], c[1], U256::ONE])
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
     pub(crate) fn add(&self, a: U256, b: U256) -> U256 {
         a.addmod(b, self.order)
     }
@@ -324,15 +346,18 @@ impl Group {
         lo.div_rem(q).1.addmod(hi.div_rem(q).1.mulmod(r256, q), q)
     }
 
-    /// The wire encoding of a point, where this crate has a reference for it: Ristretto255's.
-    pub(crate) fn encode(&self, p: Point) -> Option<[u8; 32]> {
+    /// The wire encoding of a point: 32-byte RFC 9496 on Ristretto255, 33-byte compressed SEC1
+    /// on secp256k1 (`None` for the identity, which has no encoding).
+    pub(crate) fn encode(&self, p: Point) -> Option<Vec<u8>> {
         match p {
-            Point::Ed(p) => Some(crate::meaning::ristretto_encode(&p)),
-            Point::Secp(_) => None,
+            Point::Ed(p) => Some(crate::meaning::ristretto_encode(&p).to_vec()),
+            Point::Secp(p) => (p != ProjectivePoint::IDENTITY)
+                .then(|| p.to_affine().to_encoded_point(true).as_bytes().to_vec()),
         }
     }
 
-    /// Whether `b` is a canonical wire encoding: on Ristretto255, `curve25519-dalek` decodes it.
+    /// Whether `b` is a canonical wire encoding: on Ristretto255, `curve25519-dalek` decodes it;
+    /// on secp256k1, strictly 33-byte compressed SEC1 `02|03 || x` with `x < p` on the curve.
     pub(crate) fn decodes(&self, b: &[u8]) -> Option<bool> {
         match self.curve {
             Curve::Edwards25519 => Some(<[u8; 32]>::try_from(b).is_ok_and(|b| {
@@ -340,7 +365,16 @@ impl Group {
                     .decompress()
                     .is_some()
             })),
-            Curve::Secp256k1 => None,
+            Curve::Secp256k1 => Some(
+                b.len() == 33
+                    && matches!(b[0], 2 | 3)
+                    && EncodedPoint::from_bytes(b)
+                        .ok()
+                        .and_then(|e| {
+                            Option::<AffinePoint>::from(AffinePoint::from_encoded_point(&e))
+                        })
+                        .is_some_and(|a| a.to_encoded_point(true).as_bytes() == b),
+            ),
         }
     }
 
@@ -359,6 +393,21 @@ pub(crate) fn ristretto() -> Group {
         hex("6666666666666666666666666666666666666666666666666666666666666658"),
     ];
     Group::new(hex(ED_L), [p, sub(p, U256::ONE, p), hex(ED_D)], &[base]).expect("ed25519")
+}
+
+/// Secp256k1 with its standard base point `G` as its generator.
+#[cfg(test)]
+pub(crate) fn secp() -> Group {
+    let base = [
+        hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"),
+        hex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8"),
+    ];
+    Group::new(
+        hex(SECP_N),
+        [hex(SECP_P), U256::ZERO, U256::from_u64(7)],
+        &[base],
+    )
+    .expect("secp256k1")
 }
 
 #[cfg(test)]
@@ -387,5 +436,48 @@ mod tests {
         let five = U256::from_u64(5);
         let inv = g.pow(five, sub(q, U256::from_u64(2), q));
         assert_eq!(g.mul(inv, five), U256::ONE);
+    }
+
+    #[test]
+    fn secp256k1_lib_point_and_sec1_codec() {
+        let g = secp();
+        let gx = hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
+        let gy = hex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
+        let g0 = g.generators()[0];
+        let id = g.identity();
+
+        assert_eq!(g.lib_point(&[gx, gy, U256::ZERO]), Some(g0));
+        assert_eq!(g.lib_point(&[U256::ZERO, U256::ZERO, U256::ONE]), Some(id));
+        // Precompile projective coords and malformed library coords are rejected.
+        assert_eq!(g.lib_point(&[gx, gy, U256::ONE]), None);
+        assert_eq!(g.lib_point(&[U256::ZERO, U256::ONE, U256::ZERO]), None);
+        assert_eq!(g.lib_point(&[U256::ZERO, U256::ZERO, U256::ZERO]), None);
+        assert_eq!(g.lib_point(&[gx, gy, U256::from_u64(2)]), None);
+        assert_eq!(g.lib_point(&[gx, gy]), None);
+
+        let enc = g.encode(g0).expect("compressed SEC1");
+        assert_eq!(enc.len(), 33);
+        assert_eq!(enc[0], 0x02);
+        assert_eq!(&enc[1..], &gx.to_be_bytes());
+        assert_eq!(g.encode(id), None);
+
+        assert_eq!(g.decodes(&enc), Some(true));
+        // Identity (0x00), empty, wrong prefix, uncompressed (65 bytes), x >= p, off-curve x.
+        assert_eq!(g.decodes(&[0x00]), Some(false));
+        assert_eq!(g.decodes(&[]), Some(false));
+        let mut bad_prefix = enc.clone();
+        bad_prefix[0] = 0x04;
+        assert_eq!(g.decodes(&bad_prefix), Some(false));
+        let mut uncomp = vec![0x04];
+        uncomp.extend_from_slice(&gx.to_be_bytes());
+        uncomp.extend_from_slice(&gy.to_be_bytes());
+        assert_eq!(g.decodes(&uncomp), Some(false));
+        let mut x_eq_p = vec![0x02];
+        x_eq_p.extend_from_slice(&hex(SECP_P).to_be_bytes());
+        assert_eq!(g.decodes(&x_eq_p), Some(false));
+        let mut off_curve = vec![0x02; 33];
+        off_curve[1..].fill(0);
+        off_curve[32] = 5; // 5^3 + 7 = 132, not a square mod SECP_P
+        assert_eq!(g.decodes(&off_curve), Some(false));
     }
 }

@@ -253,7 +253,6 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
             d.span,
         );
     }
-    prims::check_sig_libraries(&g)?;
     g.provision_psks()?;
     g.setup()?;
     for (i, step) in proto.steps.iter().enumerate() {

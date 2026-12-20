@@ -13,8 +13,8 @@ use milkybar_core::ast::Protocol;
 use milkybar_core::group::{Elem, Fq, GroupId};
 use milkybar_core::runtime::{self, Fault, Replay};
 use milkybar_core::term::Value;
+use milkybar_host::oracle::{RunOptions, RunReport};
 use milkybar_lang::InterpOptions;
-use milkybar_oracle::{RunOptions, RunReport};
 use milkybar_proto::artifact::{self, Vm};
 use milkybar_proto::drive::{self, Abort, Executor, Interp, Network, Session};
 use milkybar_proto::{AssertKind, Channel, Generated, Ty};
@@ -127,7 +127,7 @@ impl Case<'_> {
     /// The runtime under a recorded stream, and that stream as the generated draws.
     fn runtime(&self, faults: Vec<Fault>) -> Result<(RunReport, Vec<[u8; 64]>), String> {
         let mut rng = Recorder::new(self.seed);
-        let report = milkybar_oracle::run(self.proto, &RunOptions { faults }, &mut rng)
+        let report = milkybar_host::oracle::run(self.proto, &RunOptions { faults }, &mut rng)
             .map_err(|d| format!("runtime: {}", d.message))?;
         if rng.draws.len() != self.g.draws.len() {
             return Err(format!(
@@ -507,7 +507,9 @@ fn compiled_secp256k1_roles_match_the_runtime_on_vm_isa_2() {
 fn inverse_of_zero_traps() {
     let src = "protocol T { role A { secret x = random(Scalar); let y = inv(x - x); } }";
     let proto = milkybar_core::parser::parse_str(src).unwrap();
-    assert!(milkybar_oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1)).is_err());
+    assert!(
+        milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1)).is_err()
+    );
     let g = milkybar_proto::generate(&proto).unwrap();
     let honest = &mut |_: usize, b: &[u8]| Some(b.to_vec());
     let mut interp = Interp::new(&g, InterpOptions::default()).unwrap();
@@ -539,7 +541,8 @@ fn secp256k1_identity_is_the_senders_revert() {
         );
         let proto = milkybar_core::parser::parse_str(&src).unwrap();
         assert!(
-            milkybar_oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1)).is_err()
+            milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1))
+                .is_err()
         );
         let x = Value::Scalar(Fq::from_u64(GroupId::Secp256k1, 5));
         let plan = Replay {
@@ -587,8 +590,8 @@ fn secp256k1_knows_of_the_identity_aborts_the_owner() {
                step s { C { let d = c; } C -> B: d; } \
                verify B { assert true; } verify C { assert true; } }";
     let proto = milkybar_core::parser::parse_str(src).unwrap();
-    let err =
-        milkybar_oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1)).unwrap_err();
+    let err = milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut Recorder::new(1))
+        .unwrap_err();
     assert!(err.message.contains("cannot encode"), "{}", err.message);
     let scalar = |n| Value::Scalar(Fq::from_u64(GroupId::Secp256k1, n));
     let plan = Replay {

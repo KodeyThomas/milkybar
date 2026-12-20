@@ -638,10 +638,10 @@ M6 (field types in the front end, §4) is implemented: `field` declarations,
 the type rules, the operators, the built-ins and conversions, `Checked<T>`,
 the interpreter's native arithmetic (`src/field.rs`), L0423–L0426 in the
 checker and L0427 in the secrecy checker. M7 (the `vm-isa-2` lowering onto
-the `F_*` precompiles, and `select` on both ISAs) is implemented too; see
-`crates/milkybar-lower/README.md`, "Field types (WS16 M7)". `vm-isa-1` rejects
-field types: M8 (the isa-1 prelude) was dropped, because isa 1 is being removed
-(`crates/milkybar-vm/README.md`, R12).
+the `F_*` precompiles, and `select`) is implemented too; see
+`crates/milkybar-lower/README.md`, "Field types (WS16 M7)". `vm-isa-1` was
+removed (`crates/milkybar-vm/README.md`, R12), and `vm-isa-2` is the only VM
+target.
 
 M9 is adapted to that. Until isa 1 goes (vm-isa-2 rework M6c), `lib/lang` must
 still lower at isa 1, and the lowering validates only what an entry reaches after
@@ -2193,7 +2193,7 @@ goal once A.i;
 
 ### 7. Milestones
 
-Each is one small PR with tests, all on `vm-isa-1` and `vm-isa-2`.
+Each is one small PR with tests, on `vm-isa-2`.
 
 - **M0** (this PR): the design.
 - **M1, `adrs`, `thash`, `wots`:** SHA2 and SHAKE families at `n = 16`.

@@ -1,6 +1,6 @@
 # milkybar-host
 
-Runs a protocol's lowered roles (`milkybar-proto`: one verified `vm-isa-1`
+Runs a protocol's lowered roles (`milkybar-proto`: one verified `vm-isa-2`
 artifact per role) as concrete sessions on the reference VM. The host owns the
 schedule, the network and the randomness; each role entry is a pure
 `(state, inbox, rand) -> (state, outbox)` call.
@@ -181,7 +181,7 @@ A `vm:` line under the verdict's summary says one of
 the old opt-in, is accepted as a no-op. `--json` reports the replay as
 `vm_replay` (`crates/milkybar-cli/README.md`). Every `ATTACK` in `examples/`
 is confirmed: `crates/milkybar-cli/tests/confirm_vm.rs` checks goals and
-heldout at both ISAs, and `scripts/check-examples.sh`, `check-heldout.sh` and
+heldout at `vm-isa-2`, and `scripts/check-examples.sh`, `check-heldout.sh` and
 `check-corpus.sh` fail otherwise. A role whose generated code skips the
 `assert` the trace relies on is not confirmed
 (`crates/milkybar-cli/src/confirm_vm_tests.rs`).

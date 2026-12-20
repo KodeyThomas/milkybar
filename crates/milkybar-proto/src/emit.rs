@@ -313,7 +313,6 @@ impl Gen<'_> {
         for a in &mut out.asserts {
             a.secret = a.kind == AssertKind::Protocol && labels.secret_check(a.span);
         }
-        let libraries = crate::generate::prims::libraries(&self);
         let (primitives, psks) = crate::generate::prims::declarations(&self);
         self.unique_names(&out.text)?;
         // Generated names never hold `::`, so only a call into `mb_wire.mb` does (or a hash tag
@@ -352,7 +351,7 @@ impl Gen<'_> {
             global_verify,
             asserts: out.asserts,
             imports,
-            libraries,
+            libraries: String::new(),
             source: out.text,
             source_map: out.source_map,
             bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
@@ -370,8 +369,7 @@ impl Gen<'_> {
     /// helper's. A library's names live in its module, so a role may reuse one.
     fn unique_names(&self, source: &str) -> Result<(), Diagnostic> {
         let mut count = HashMap::new();
-        let libraries = crate::generate::prims::libraries(self);
-        for line in libraries.lines().chain(source.lines()) {
+        for line in source.lines() {
             if let Some(rest) = ["fn ", "struct ", "const "]
                 .iter()
                 .find_map(|k| line.strip_prefix(k))

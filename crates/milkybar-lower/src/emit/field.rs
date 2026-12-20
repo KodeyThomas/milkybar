@@ -10,11 +10,9 @@ use milkybar_vm::opcode;
 use milkybar_vm::precompile::{F_ADD, F_INV, F_MUL, F_NEG, F_POW, F_SQR, F_SQRT, F_SUB, FIELD_256};
 use milkybar_vm::u256::U256 as VmU256;
 
-use super::{DUP2, FuncEmitter, Item, SWAP2};
+use super::{FuncEmitter, Item, SWAP2};
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{TRAP_DIVISION_BY_ZERO, is_scalar};
-
-const DUP4: u8 = opcode::DUP1 + 3;
 
 impl FuncEmitter<'_> {
     /// The modulus of field `id` as a VM word.
@@ -164,23 +162,14 @@ impl FuncEmitter<'_> {
         Ok(())
     }
 
-    /// `select(c, a, b)` as `b ^ (-c & (a ^ b))`: one word, no branch.
+    /// `select(c, a, b)` via `CSELECT`: one word, no branch.
     fn lower_select(&mut self, args: &[Expr]) -> Result<(), LowerError> {
         for a in args {
             self.eval_expr(a)?;
         }
-        // [c, a, b] -> [c, a, b, a ^ b, -c] -> [c, a, r] -> [r]
-        self.op(DUP2);
-        self.op(DUP2);
-        self.op(opcode::XOR);
-        self.op(DUP4);
-        self.op(opcode::PUSH0);
-        self.op(opcode::SUB);
-        self.op(opcode::AND);
-        self.op(opcode::XOR);
+        // [c, a, b] -> [b, a, c] -> [r] (`CSELECT` pops c, a, b).
         self.op(SWAP2);
-        self.op(opcode::POP);
-        self.op(opcode::POP);
+        self.op(opcode::CSELECT);
         Ok(())
     }
 
@@ -206,6 +195,17 @@ impl FuncEmitter<'_> {
         Ok(self.byte_offset(slot))
     }
 
+    /// Byte address of the prologue-initialized slot holding field `id`'s modulus.
+    fn field_modulus_addr(&mut self, id: usize, span: Span) -> Result<u64, LowerError> {
+        if let Some(&slot) = self.field_moduli.get(&id) {
+            return Ok(self.byte_offset(slot));
+        }
+        let _ = self.modulus(id, span)?;
+        let slot = self.alloc_words(1, span)?;
+        self.field_moduli.insert(id, slot);
+        Ok(self.byte_offset(slot))
+    }
+
     /// `XOP op` in field `id` on the operands at byte addresses `inputs`, into a fresh
     /// `{ ok, v }` pair whose word index it returns; the status is left on the stack.
     fn field_xop(
@@ -215,9 +215,8 @@ impl FuncEmitter<'_> {
         inputs: &[u64],
         span: Span,
     ) -> Result<u64, LowerError> {
-        let m = self.modulus(id, span)?;
         let base = self.alloc_words(2, span)?;
-        let desc = self.const_operand(m, span)?;
+        let desc = self.field_modulus_addr(id, span)?;
         self.xop_at(op, self.byte_offset(base + 1), inputs, desc, span);
         Ok(base)
     }
@@ -352,7 +351,7 @@ impl FuncEmitter<'_> {
         let total = 256 * words.len() as u64;
         let chunks = total.div_ceil(w);
         let scale = self.const_operand(VmU256::ONE.shift_left(w as u32), span)?;
-        let desc = self.const_operand(m, span)?;
+        let desc = self.field_modulus_addr(id, span)?;
         let slots = self.alloc_words(2, span)?;
         let (acc, chunk) = (self.byte_offset(slots), self.byte_offset(slots + 1));
         for j in (0..chunks).rev() {

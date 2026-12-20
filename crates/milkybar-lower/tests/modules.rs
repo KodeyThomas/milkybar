@@ -8,9 +8,23 @@
 use std::collections::HashMap;
 
 use milkybar_lang::token::TokenKind;
-use milkybar_lang::{compile, compile_bundle, compile_root, lexer, module, parser, stdlib};
+use milkybar_lang::{compile, compile_root, lexer, module, parser, stdlib};
 use milkybar_lower::{LowerErrorKind, lower_program, lower_test_drivers};
 use milkybar_vm::Profile;
+
+const LIB_ROOTS: &[(&str, &str)] = &[
+    ("Curve25519", "ed25519.mb"),
+    ("secp256k1", "secp256k1.mb"),
+    ("ECDSA", "ecdsa_secp256k1.mb"),
+    ("ECDH", "ecdh_secp256k1.mb"),
+    ("BIP-340", "bip340.mb"),
+    ("Ed25519", "ed25519_sig.mb"),
+    ("Ristretto255", "ristretto255.mb"),
+    ("Protocol-ristretto255", "mb_ristretto255.mb"),
+    ("Protocol-secp256k1", "mb_secp256k1.mb"),
+    ("Sig-ed25519", "mbs_ed25519.mb"),
+    ("Sig-bip340", "mbs_bip340.mb"),
+];
 
 fn profile() -> Profile {
     Profile::researcher(1_000_000_000_000)
@@ -141,16 +155,16 @@ fn drivers(program: &milkybar_lang::ir::Program) -> Vec<Driver> {
 
 #[test]
 fn every_bundle_lowers_as_its_concatenation() {
-    for (name, files) in stdlib::bundles() {
-        let files = stdlib::import_closure(&files);
-        let joined = compile(&concatenate(&files)).expect("the bundle compiles");
+    for (name, root_file) in LIB_ROOTS {
+        let files = stdlib::import_closure(&[*root_file]);
+        let joined = compile(&concatenate(&files)).expect("the library compiles");
         let (modules, root) = split(&files);
         // No file references a later one (M7(d) broke the protocol adapters' cycle).
         assert_eq!(modules.len(), files.len(), "{name}");
         let loaded = compile_root(&root, |p| modules.get(p).cloned());
         let split = loaded.program.unwrap_or_else(|ds| {
             let ds: Vec<_> = ds.iter().map(|d| loaded.sources.render(d)).collect();
-            panic!("bundle {name} as modules:\n{}", ds.concat())
+            panic!("library {name} as modules:\n{}", ds.concat())
         });
         // `split` imports every earlier module, used or not; every item is `pub`.
         assert!(
@@ -159,20 +173,9 @@ fn every_bundle_lowers_as_its_concatenation() {
             loaded.warnings
         );
         assert_eq!(split.funcs.len(), joined.funcs.len(), "{name}");
-        let std: Vec<String> = files.iter().map(|f| format!("std/{f}")).collect();
-        let (root, line) = std.split_last().unwrap();
-        let line: Vec<&str> = line.iter().map(String::as_str).collect();
-        let loaded = compile_bundle(&line, root, module::std_file);
-        let transitional = loaded.program.unwrap_or_else(|ds| {
-            let ds: Vec<_> = ds.iter().map(|d| loaded.sources.render(d)).collect();
-            panic!("bundle {name} as a transitional bundle:\n{}", ds.concat())
-        });
-        assert!(loaded.warnings.is_empty(), "{name}: {:?}", loaded.warnings);
-        assert_eq!(transitional.funcs.len(), joined.funcs.len(), "{name}");
         let a = drivers(&joined);
         assert!(!a.is_empty(), "{name}: no tests");
-        assert_eq!(a, drivers(&split), "bundle {name}");
-        assert_eq!(a, drivers(&transitional), "{name} transitional");
+        assert_eq!(a, drivers(&split), "library {name}");
     }
 }
 
@@ -242,8 +245,8 @@ fn an_unused_import_changes_no_byte() {
         let text = std::fs::read_to_string(&path).unwrap();
         cases.push((name.clone(), HashMap::from([(name.clone(), text)]), name));
     }
-    for (name, files) in stdlib::bundles() {
-        let (modules, root) = split(&stdlib::import_closure(&files));
+    for (name, root_file) in LIB_ROOTS {
+        let (modules, root) = split(&stdlib::import_closure(&[*root_file]));
         cases.push((name.to_string(), modules, root));
     }
     let mut entries = 0;

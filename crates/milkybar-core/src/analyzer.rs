@@ -23,17 +23,20 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 mod prims;
 
 /// Identifiers that may NOT be bound, declared, or shadowed by user code.
-pub const RESERVED_NAMES: [&str; 10] = [
+pub const RESERVED_NAMES: [&str; 13] = [
     "Scalar",
     "Point",
     "Bytes",
     "Bool",
     "String",
+    "Counter",
     "random",
     "hash",
     "hash_scalar",
     "inv",
+    "be_bytes",
     "Ristretto255",
+    "Secp256k1",
 ];
 
 pub type NonceId = usize;
@@ -1859,7 +1862,7 @@ impl<'a> Ctx<'a> {
                 codes::COUNTER_OP,
                 format!(
                     "`{}` on `{}` and `{}`: a `Counter` allows only `c + 1`, and `==`, `!=`, `<`, `<=`, `>`, `>=` between `Counter`s",
-                    op_symbol(op),
+                    op.symbol(),
                     self.ty_label(lf.ty),
                     self.ty_label(rf.ty)
                 ),
@@ -1880,10 +1883,7 @@ impl<'a> Ctx<'a> {
                 } else if lf.ty.is_bytes() && rf.ty.is_bytes() {
                     self.error(
                         codes::TYPE_MISMATCH,
-                        format!(
-                            "type mismatch: `{}` is not defined for Bytes",
-                            op_symbol(op)
-                        ),
+                        format!("type mismatch: `{}` is not defined for Bytes", op.symbol()),
                         expr.span,
                     );
                     return Flow::poison();
@@ -1891,7 +1891,7 @@ impl<'a> Ctx<'a> {
                     self.error(codes::TYPE_MISMATCH,
                         format!(
                             "type mismatch: `{}` requires both sides to be `Scalar` or both `Point`, found `{}` and `{}`",
-                        op_symbol(op),
+                        op.symbol(),
                             lf.ty.name(),
                             rf.ty.name()
                         ),
@@ -1911,7 +1911,7 @@ impl<'a> Ctx<'a> {
                     self.error(codes::TYPE_MISMATCH,
                         format!(
                             "type mismatch: `{}` is valid for `Scalar * Scalar` or `Scalar * Point`, found `{} * {}`",
-                        op_symbol(op),
+                        op.symbol(),
                             lf.ty.name(),
                             rf.ty.name()
                         ),
@@ -1956,7 +1956,7 @@ impl<'a> Ctx<'a> {
                     codes::BYTES_MISMATCH,
                     format!(
                         "type mismatch: `{}` compares byte strings of one width, found `{}` and `{}`",
-                        op_symbol(op),
+                        op.symbol(),
                         lf.ty.name(),
                         rf.ty.name()
                     ),
@@ -1971,7 +1971,7 @@ impl<'a> Ctx<'a> {
                     self.error(codes::TYPE_MISMATCH,
                         format!(
                             "type mismatch: `{}` requires both sides to be the same comparable type (`Scalar`, `Point`, `Bytes`, or `Bool`), found `{}` and `{}`",
-                        op_symbol(op),
+                        op.symbol(),
                             lf.ty.name(),
                             rf.ty.name()
                         ),
@@ -3684,21 +3684,6 @@ impl<'a> Ctx<'a> {
         }
         drop_repeated_unknown_names(&mut deduped);
         deduped
-    }
-}
-
-fn op_symbol(op: BinaryOp) -> &'static str {
-    match op {
-        BinaryOp::Add => "+",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Concat => "++",
-        BinaryOp::Eq => "==",
-        BinaryOp::Neq => "!=",
-        BinaryOp::Lt => "<",
-        BinaryOp::Le => "<=",
-        BinaryOp::Gt => ">",
-        BinaryOp::Ge => ">=",
     }
 }
 

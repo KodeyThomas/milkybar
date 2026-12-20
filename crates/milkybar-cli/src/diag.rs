@@ -16,39 +16,28 @@ use milkybar_core::codes;
 use milkybar_core::span::{Diagnostic, Severity};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Color {
+pub enum Color {
     Auto,
     Always,
     Never,
 }
 
+impl Color {
+    /// Parses `--color`'s value: `auto`, `always`, or `never`.
+    pub fn parse(raw: &str) -> Option<Color> {
+        match raw {
+            "auto" => Some(Color::Auto),
+            "always" => Some(Color::Always),
+            "never" => Some(Color::Never),
+            _ => None,
+        }
+    }
+}
+
 static COLOR: OnceLock<Color> = OnceLock::new();
 
-/// Removes every `--color WHEN` and `--color=WHEN` from `args` and records the
-/// last one. Exits 1 on a bad value.
-pub fn take_color_flag(args: &mut Vec<String>) {
-    let mut color = Color::Auto;
-    let mut i = 1;
-    while i < args.len() {
-        let value = if args[i] == "--color" {
-            args.remove(i);
-            (i < args.len()).then(|| args.remove(i))
-        } else if args[i].starts_with("--color=") {
-            Some(args.remove(i).split_off(8))
-        } else {
-            i += 1;
-            continue;
-        };
-        color = match value.as_deref() {
-            Some("auto") => Color::Auto,
-            Some("always") => Color::Always,
-            Some("never") => Color::Never,
-            _ => {
-                eprintln!("error: --color needs auto, always or never");
-                process::exit(1);
-            }
-        };
-    }
+/// Records the `--color` setting parsed by `flags`.
+pub fn set_color(color: Color) {
     let _ = COLOR.set(color);
 }
 
@@ -140,6 +129,168 @@ fn floor_char_boundary(s: &str, i: usize) -> usize {
         .unwrap_or(0)
 }
 
+/// Strong-evidence check that a failed protocol parse is actually a Milkybar implementation file.
+pub fn looks_like_lang(source: &str) -> bool {
+    let Ok(tokens) = milkybar_lang::lexer::lex(source) else {
+        return false;
+    };
+    let Ok(prog) = milkybar_lang::parser::parse(&tokens) else {
+        return false;
+    };
+    !prog.fields.is_empty()
+        || !prog.imports.is_empty()
+        || !prog.structs.is_empty()
+        || !prog.consts.is_empty()
+        || !prog.funcs.is_empty()
+        || !prog.tests.is_empty()
+}
+
+/// True when `diags` contains a lex or parse error (`L00xx`/`L01xx`) in the root file (base 0).
+pub fn is_lang_root_parse_failure(
+    sources: &milkybar_lang::SourceMap,
+    diags: &[milkybar_lang::Diagnostic],
+) -> bool {
+    diags.iter().any(|d| {
+        sources.file(d.span.start).0 == 0
+            && (d.code.starts_with("L00") || d.code.starts_with("L01"))
+    })
+}
+
+/// Strong-evidence check that a failed implementation parse is actually a Milkybar protocol file.
+pub fn looks_like_protocol(source: &str) -> bool {
+    milkybar_core::parser::parse_str(source).is_ok()
+}
+
+/// Format the command target for a wrong-dialect recovery suggestion.
+pub fn suggested_target(path: &str, stdin_filename: Option<&str>) -> String {
+    if path == "-" {
+        match stdin_filename {
+            Some(name) => format!("- --stdin-filename {name}"),
+            None => "-".to_string(),
+        }
+    } else {
+        path.to_string()
+    }
+}
+
+/// Render the concise 2-line wrong-dialect message for TTY mode.
+pub fn wrong_dialect_tty(kind: &str, command: &str, target: &str) -> String {
+    format!("This file looks like a Milkybar {kind}.\nTry: milkybar {command} {target}")
+}
+
+/// Render the wrong-dialect hint message body (used in piped `hint:` and JSONL `note`).
+pub fn wrong_dialect_hint(kind: &str, command: &str, target: &str) -> String {
+    format!("this file looks like a Milkybar {kind}; try `milkybar {command} {target}`")
+}
+
+/// Structured fields for a schema-v1 JSONL `diagnostic` record.
+struct JsonDiag<'a> {
+    path: &'a str,
+    code: &'a str,
+    severity: &'static str,
+    start: usize,
+    end: usize,
+    line: usize,
+    column: usize,
+    message: &'a str,
+    help: Option<&'a str>,
+}
+
+fn json_diagnostic(d: &JsonDiag<'_>) -> String {
+    use crate::json::Json;
+
+    let mut map = std::collections::BTreeMap::new();
+    map.insert("v".into(), Json::Num(1));
+    map.insert("kind".into(), Json::Str("diagnostic".into()));
+    map.insert("path".into(), Json::Str(d.path.into()));
+    map.insert("code".into(), Json::Str(d.code.into()));
+    map.insert("severity".into(), Json::Str(d.severity.into()));
+    map.insert("start".into(), Json::Num(d.start as u64));
+    map.insert("end".into(), Json::Num(d.end as u64));
+    map.insert("line".into(), Json::Num(d.line as u64));
+    map.insert("column".into(), Json::Num(d.column as u64));
+    map.insert("message".into(), Json::Str(d.message.into()));
+    if let Some(help) = d.help {
+        map.insert("help".into(), Json::Str(help.into()));
+    }
+    Json::Obj(map).to_string()
+}
+
+/// Format a protocol-tier diagnostic as a schema-v1 JSONL `diagnostic` object.
+pub fn json_core_diagnostic(d: &Diagnostic, path: &str, source: &str) -> String {
+    let (line, column) = d.span.line_col(source);
+    let start = d.span.start.min(source.len());
+    let end = d.span.end.min(source.len()).max(start);
+    let severity = match d.severity {
+        Severity::Error => "error",
+        Severity::Warning => "warning",
+    };
+    json_diagnostic(&JsonDiag {
+        path,
+        code: d.code,
+        severity,
+        start,
+        end,
+        line,
+        column,
+        message: &d.message,
+        help: d.help.as_deref(),
+    })
+}
+
+/// Format an implementation-tier diagnostic as a schema-v1 JSONL `diagnostic` object,
+/// resolving the module file and file-relative offsets via `sources`.
+pub fn json_lang_diagnostic(
+    d: &milkybar_lang::Diagnostic,
+    sources: &milkybar_lang::SourceMap,
+) -> String {
+    let (base, path, text) = sources.file(d.span.start);
+    let start = d.span.start.saturating_sub(base).min(text.len());
+    let end = d.span.end.saturating_sub(base).min(text.len()).max(start);
+    let (line, column) = milkybar_lang::Span::new(start, end).line_col(text);
+    let severity = match d.severity {
+        milkybar_lang::Severity::Error => "error",
+        milkybar_lang::Severity::Warning => "warning",
+    };
+    json_diagnostic(&JsonDiag {
+        path,
+        code: d.code,
+        severity,
+        start,
+        end,
+        line,
+        column,
+        message: &d.message,
+        help: d.help.as_deref(),
+    })
+}
+
+/// Format an informational note as a schema-v1 JSONL `note` object.
+pub fn json_note(message: &str) -> String {
+    use crate::json::Json;
+
+    Json::obj([
+        ("v", Json::Num(1)),
+        ("kind", Json::Str("note".into())),
+        ("message", Json::Str(message.into())),
+    ])
+    .to_string()
+}
+
+/// Format the final summary as a schema-v1 JSONL `summary` object.
+pub fn json_summary(ok: bool, errors: usize, warnings: usize) -> String {
+    use crate::json::Json;
+
+    Json::obj([
+        ("v", Json::Num(1)),
+        ("kind", Json::Str("summary".into())),
+        ("ok", Json::Bool(ok)),
+        ("errors", Json::Num(errors as u64)),
+        ("warnings", Json::Num(warnings as u64)),
+    ])
+    .to_string()
+}
+
 /// `milkybar explain CODE`: print the registry entry, exit 1 if there is none.
 pub fn explain_main(code: &str) {
     if let Some(c) = codes::lookup(code) {
@@ -177,12 +328,11 @@ mod tests {
     }
 
     #[test]
-    fn color_flag_is_taken_out() {
-        let mut args: Vec<String> = ["mb", "--color", "never", "check", "--color=always", "f.mb"]
-            .map(String::from)
-            .to_vec();
-        take_color_flag(&mut args);
-        assert_eq!(args, ["mb", "check", "f.mb"]);
+    fn color_parses_known_values() {
+        assert_eq!(Color::parse("auto"), Some(Color::Auto));
+        assert_eq!(Color::parse("always"), Some(Color::Always));
+        assert_eq!(Color::parse("never"), Some(Color::Never));
+        assert_eq!(Color::parse("sometimes"), None);
     }
 
     #[test]

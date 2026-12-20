@@ -1,12 +1,12 @@
-//! The AST runtime as a test oracle (WS18 M5). Every product path runs on the VM; tests check it
-//! against `run` here. Only `dev-dependencies` may name this crate.
+//! The AST runtime as a test oracle (WS18 M5), behind `feature = "oracle"`. Every product path
+//! runs on the VM; tests check it against `run` here. Only `dev-dependencies` may enable `oracle`.
 
 use std::fmt::Write;
 
+use crate::report::{Output, check_line, wire_line};
 use milkybar_core::ast::Protocol;
 use milkybar_core::span::Diagnostic;
 use milkybar_core::term::{Value, generator};
-use milkybar_host::report::{Output, check_line, wire_line};
 
 pub use milkybar_core::runtime::{CheckResult, RunOptions, RunReport, run};
 

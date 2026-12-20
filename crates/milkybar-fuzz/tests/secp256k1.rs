@@ -9,7 +9,7 @@ use milkybar_core::group::{self, twin};
 use milkybar_core::span::Severity;
 use milkybar_fuzz::{Config, Fuzzer};
 use milkybar_host::SplitMix64;
-use milkybar_oracle::RunOptions;
+use milkybar_host::oracle::RunOptions;
 use milkybar_proto::{Channel, artifact};
 use milkybar_vm::Profile;
 
@@ -43,7 +43,8 @@ fn twins() -> Vec<(String, String)> {
                 return None;
             }
             let report =
-                milkybar_oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1)).ok()?;
+                milkybar_host::oracle::run(&proto, &RunOptions::default(), &mut SplitMix64(1))
+                    .ok()?;
             let name = path.strip_prefix(&root).unwrap().display().to_string();
             report.all_passed().then_some((name, source))
         })

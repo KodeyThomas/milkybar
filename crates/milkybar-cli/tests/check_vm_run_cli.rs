@@ -37,6 +37,113 @@ fn vm_run_with_a_hex_seed_matches_run() {
         let out = milkybar(&["vm-run", file, "--profile", "default", "--seed", bad]);
         assert_eq!(code(&out), 1, "--seed {bad}");
     }
+    // Seed stderr behavior: `run` prints `seed: 0x...`, `vm-run` does not.
+    let run_stderr = String::from_utf8(run.stderr).unwrap();
+    let vm_stderr = String::from_utf8(vm.stderr).unwrap();
+    assert!(
+        run_stderr.contains(&format!("seed: {seed}")),
+        "run stderr missing seed: {run_stderr}"
+    );
+    assert!(
+        !vm_stderr.contains("seed:"),
+        "vm-run stderr unexpectedly printed seed: {vm_stderr}"
+    );
+}
+
+#[test]
+fn vm_run_validates_profile_before_io() {
+    for (args, expected) in [
+        (
+            &["--profile", "researcher", "--gas", "0"][..],
+            "invalid profile",
+        ),
+        (
+            &["--profile", "researcher", "--gas", "9223372036854775808"][..],
+            "invalid profile",
+        ),
+        (
+            &["--profile", "default", "--gas", "1"][..],
+            "takes no --gas",
+        ),
+        (&["--profile", "researcher"][..], "needs --gas N"),
+        (&["--profile", "bogus"][..], "unknown profile 'bogus'"),
+        (&[][..], "--profile is required"),
+    ] {
+        let out = milkybar(&[&["vm-run", "does-not-exist.mb"][..], args].concat());
+        assert_eq!(code(&out), 1, "{args:?}");
+        let stderr = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            stderr.contains(expected),
+            "{args:?}: expected `{expected}` in {stderr}"
+        );
+        assert!(
+            !stderr.contains("failed to read"),
+            "{args:?}: read input before validating profile: {stderr}"
+        );
+    }
+}
+
+#[test]
+fn run_and_vm_run_match_on_trace_and_static_errors() {
+    let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    let file = "examples/schnorr.mb";
+    let run = milkybar(&["run", file, "--seed", seed, "--trace"]);
+    let vm = milkybar(&[
+        "vm-run",
+        file,
+        "--profile",
+        "default",
+        "--seed",
+        seed,
+        "--trace",
+    ]);
+    assert_eq!((code(&run), &run.stdout), (code(&vm), &vm.stdout));
+    let run_stderr = String::from_utf8(run.stderr).unwrap();
+    let vm_stderr = String::from_utf8(vm.stderr).unwrap();
+    let run_trace: Vec<&str> = run_stderr
+        .lines()
+        .filter(|l| !l.starts_with("seed: "))
+        .collect();
+    let vm_trace: Vec<&str> = vm_stderr.lines().collect();
+    assert!(
+        run_trace.iter().any(|l| l.contains("gas ")),
+        "expected trace lines: {run_stderr}"
+    );
+    assert_eq!(run_trace, vm_trace);
+
+    // Static error refusal matches between `run` and `vm-run`.
+    let bad = "examples/bad_fn_inv_zero_param.mb";
+    let run_err = milkybar(&["run", bad, "--seed", seed]);
+    let vm_err = milkybar(&["vm-run", bad, "--profile", "default", "--seed", seed]);
+    assert_eq!(code(&run_err), 1);
+    assert_eq!(code(&vm_err), 1);
+    assert_eq!(run_err.stderr, vm_err.stderr);
+    assert!(
+        String::from_utf8(vm_err.stderr)
+            .unwrap()
+            .contains("refusing to run:")
+    );
+}
+
+#[test]
+fn vm_run_exits_3_on_gas_exhaustion() {
+    let seed = "0x000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f";
+    let out = milkybar(&[
+        "vm-run",
+        "examples/schnorr.mb",
+        "--profile",
+        "researcher",
+        "--gas",
+        "1",
+        "--seed",
+        seed,
+    ]);
+    assert_eq!(
+        code(&out),
+        3,
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// A VM trap names the protocol code behind it, as the runtime's error does, and exits 1 from
@@ -79,4 +186,28 @@ fn check_prints_each_generator() {
     assert!(stdout.contains("generator H = Point(e2fc46446bbab3fe9179c23b935a395180e15894fae35fe13064eb53967c747e) (derived under `milkybar/generator/v1` from index 1"));
     let stderr = String::from_utf8(out.stderr).unwrap();
     assert!(!stderr.contains("warning"), "no new diagnostic: {stderr}");
+}
+
+#[test]
+fn run_supports_profile_and_validates_before_io() {
+    let invalid = milkybar(&["run", "missing.mb", "--profile", "researcher", "--gas", "0"]);
+    assert_eq!(code(&invalid), 1);
+    let err = String::from_utf8_lossy(&invalid.stderr);
+    assert!(err.contains("invalid profile"), "{err}");
+    assert!(!err.contains("failed to read"), "{err}");
+
+    let exhausted = milkybar(&[
+        "run",
+        "examples/schnorr.mb",
+        "--profile",
+        "researcher",
+        "--gas",
+        "1",
+    ]);
+    assert_eq!(
+        code(&exhausted),
+        3,
+        "stderr: {}",
+        String::from_utf8_lossy(&exhausted.stderr)
+    );
 }

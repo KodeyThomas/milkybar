@@ -238,9 +238,7 @@ dependencies = [
  "milkybar-host",
  "milkybar-lang",
  "milkybar-lower",
- "milkybar-oracle",
  "milkybar-proto",
- "milkybar-record",
  "milkybar-symvm",
  "milkybar-vm",
  "rand_core",
@@ -264,7 +262,6 @@ dependencies = [
  "curve25519-dalek",
  "milkybar-core",
  "milkybar-host",
- "milkybar-oracle",
  "milkybar-proto",
  "milkybar-vm",
  "rand_core",
@@ -274,23 +271,13 @@ dependencies = [
 name = "milkybar-host"
 version = "0.1.0"
 dependencies = [
- "curve25519-dalek",
  "milkybar-core",
+ "milkybar-host",
  "milkybar-lang",
  "milkybar-lower",
- "milkybar-oracle",
  "milkybar-proto",
  "milkybar-vm",
  "rand_core",
-]
-
-[[package]]
-name = "milkybar-keccak-acceptance"
-version = "0.1.0"
-dependencies = [
- "milkybar-lang",
- "milkybar-lower",
- "milkybar-vm",
 ]
 
 [[package]]
@@ -303,14 +290,6 @@ version = "0.1.0"
 dependencies = [
  "milkybar-lang",
  "milkybar-vm",
-]
-
-[[package]]
-name = "milkybar-oracle"
-version = "0.1.0"
-dependencies = [
- "milkybar-core",
- "milkybar-host",
 ]
 
 [[package]]
@@ -332,11 +311,10 @@ dependencies = [
 name = "milkybar-proto"
 version = "0.1.0"
 dependencies = [
- "curve25519-dalek",
  "milkybar-core",
+ "milkybar-host",
  "milkybar-lang",
  "milkybar-lower",
- "milkybar-oracle",
  "milkybar-vm",
  "rand_core",
  "sha2",

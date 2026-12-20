@@ -1,5 +1,5 @@
 //! The embedded standard library (WS17 M1; README, "Modules (WS17 design)"): every
-//! `lib/lang/*.mb` file and the bundle manifest `lib/lang/bundles.txt`.
+//! `lib/lang/*.mb` file.
 
 use std::ops::Range;
 
@@ -69,31 +69,12 @@ pub const FILES: &[(&str, &str)] = &[
     ("x25519.mb", include_str!("../../../lib/lang/x25519.mb")),
 ];
 
-/// `lib/lang/bundles.txt`: `NAME: FILE...` lines, in order; `#` starts a comment line.
-pub const MANIFEST: &str = include_str!("../../../lib/lang/bundles.txt");
-
 /// The text of the `lib/lang` file `name`.
 pub fn file(name: &str) -> Option<&'static str> {
     FILES
         .iter()
         .find(|(n, _)| *n == name)
         .map(|(_, text)| *text)
-}
-
-/// The manifest's bundles, in order: each name and its files, in include order.
-pub fn bundles() -> impl Iterator<Item = (&'static str, Vec<&'static str>)> {
-    MANIFEST
-        .lines()
-        .filter(|l| !l.is_empty() && !l.starts_with('#'))
-        .map(|l| {
-            let (name, files) = l.split_once(':').expect("manifest line is `NAME: FILE...`");
-            (name, files.split_whitespace().collect())
-        })
-}
-
-/// The files of the bundle `name`, in include order.
-pub fn bundle(name: &str) -> Option<Vec<&'static str>> {
-    bundles().find(|(n, _)| *n == name).map(|(_, files)| files)
 }
 
 /// `files` with the `lib/lang` files each one imports before it, transitively and once each, in
@@ -185,7 +166,7 @@ fn qualifiers(text: &str) -> Vec<Range<usize>> {
 mod tests {
     use super::*;
 
-    /// The table lists exactly `lib/lang/*.mb`, and every bundle names files it holds.
+    /// The table lists exactly `lib/lang/*.mb`.
     #[test]
     fn table_lists_every_library() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
@@ -197,18 +178,6 @@ mod tests {
         on_disk.sort();
         let listed: Vec<&str> = FILES.iter().map(|(n, _)| *n).collect();
         assert_eq!(on_disk, listed);
-        let names: Vec<&str> = bundles().map(|(n, _)| n).collect();
-        for (name, files) in bundles() {
-            assert_eq!(
-                names.iter().filter(|n| **n == name).count(),
-                1,
-                "bundle {name} twice"
-            );
-            assert!(!files.is_empty(), "bundle {name} is empty");
-            for f in files {
-                assert!(file(f).is_some(), "bundle {name}: no lib/lang/{f}");
-            }
-        }
     }
 
     #[test]

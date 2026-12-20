@@ -8,20 +8,10 @@ use std::fs;
 use std::path::Path;
 use std::process;
 
-use milkybar_core::span::Severity;
-use milkybar_lang::module;
 use milkybar_lower::LoweredSet;
-use milkybar_vm::Profile;
 
 use crate::exec::{sidecar_json, sidecar_path};
-
-const USAGE: &str = "usage: milkybar compile <file.mb> (--profile <default|researcher> [--gas N] | --emit-source-only) --out DIR";
-
-fn fail(message: &str, code: i32) -> ! {
-    eprintln!("error: {message}");
-    eprintln!("{USAGE}");
-    process::exit(code);
-}
+use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
 fn usage(message: &str) -> ! {
     crate::flags::usage("compile", message)
@@ -34,77 +24,37 @@ fn write(path: &Path, bytes: impl AsRef<[u8]>) {
     }
 }
 
-fn profile(name: Option<&str>, gas: Option<u64>) -> Profile {
-    let profile = match (name, gas) {
-        (Some("default"), None) => Profile::default_profile(),
-        (Some("researcher"), Some(gas)) => Profile::researcher(gas),
-        (Some("researcher"), None) => usage("`--profile researcher` needs --gas N"),
-        (Some("default"), Some(_)) => usage("`--profile default` takes no --gas"),
-        (Some(other), _) => usage(&format!("unknown profile '{other}'")),
-        (None, _) => usage("--profile is required unless --emit-source-only"),
-    };
-    profile
-        .validate()
-        .unwrap_or_else(|e| usage(&format!("invalid profile: {e}")));
-    profile
-}
-
 pub fn compile_main(args: &crate::flags::Args) {
     let path = &args.operands[0];
-    let (source_only, name) = (args.has("--emit-source-only"), args.value("--profile"));
-    let gas = args.value("--gas").map(|raw| {
-        raw.parse::<u64>()
-            .unwrap_or_else(|_| usage(&format!("--gas needs a non-negative integer, got `{raw}`")))
-    });
+    let (source_only, name, gas) = (
+        args.has("--emit-source-only"),
+        args.value("--profile"),
+        args.value("--gas"),
+    );
     let Some(out) = args.value("--out").map(Path::new) else {
         usage("missing --out DIR")
     };
-    let profile = match (source_only, name) {
-        (true, None) if gas.is_none() => None,
-        (true, _) => usage("--emit-source-only takes no --profile or --gas"),
-        (false, name) => Some(profile(name, gas)),
+    let profile = match (source_only, name, gas) {
+        (true, None, None) => None,
+        (true, _, _) => usage("--emit-source-only takes no --profile or --gas"),
+        (false, name, gas) => Some(named_profile(
+            "compile",
+            name,
+            gas,
+            Some("--profile is required unless --emit-source-only"),
+        )),
     };
-    let source = fs::read_to_string(path)
-        .unwrap_or_else(|e| fail(&format!("failed to read {path}: {e}"), 1));
-    let proto = milkybar_core::parser::parse_str(&source).unwrap_or_else(|diags| {
-        diags
-            .iter()
-            .for_each(|d| eprint!("{}", crate::diag::render(d, path, &source)));
-        process::exit(1);
-    });
     // As `milkybar run`: a protocol with static errors is never compiled.
-    let diags = milkybar_core::analyzer::analyze(&proto);
-    diags
-        .iter()
-        .for_each(|d| eprint!("{}", crate::diag::render(d, path, &source)));
-    let errors = diags
-        .iter()
-        .filter(|d| d.severity == Severity::Error)
-        .count();
-    if errors > 0 {
-        eprintln!("\nrefusing to compile: {errors} static error(s)");
-        process::exit(1);
-    }
+    let (source, proto) = load_protocol(path, CheckPolicy::Refuse("compile"));
     let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| {
         eprint!("{}", crate::diag::render(&d, path, &source));
         process::exit(1);
     });
-    let program = g.program();
-    // A root that imports `lib/lang` modules; their spans have line 0 in the sidecars.
-    let loaded = milkybar_lang::compile_root(module::SOURCE, |p| match p {
-        module::SOURCE => Some(program.clone()),
-        _ => module::std_file(p),
-    });
-    let typed = loaded.program.unwrap_or_else(|diags| {
-        // A generator bug, never a protocol property: refuse rather than write unchecked source.
-        fail(
-            &format!("generated source does not type-check: {}", diags[0].message),
-            1,
-        )
-    });
+    // A generator bug, never a protocol property: refuse rather than write unchecked source.
+    let prepared = milkybar_proto::artifact::prepare(&g).unwrap_or_else(|e| fail(&e, 1));
     // WS14 M5: a secret reaching a sink in the generated program or its libraries is refused,
     // except at a known library gap (WS14 M8, `milkybar_proto::gaps`), which is a warning.
-    for d in milkybar_lang::secrecy::check(&typed)
+    for d in milkybar_lang::secrecy::check(prepared.program())
         .iter()
         .filter(|d| d.severity == milkybar_lang::Severity::Error)
     {
@@ -117,7 +67,7 @@ pub fn compile_main(args: &crate::flags::Args) {
         eprintln!("warning: known library secrecy gap: {}", d.message);
     }
     let program_path = out.join(format!("{}.mb", g.protocol));
-    write(&program_path, &program);
+    write(&program_path, prepared.source());
     println!("protocol {}: wrote {}", g.protocol, program_path.display());
 
     let Some(profile) = profile else {
@@ -135,10 +85,12 @@ pub fn compile_main(args: &crate::flags::Args) {
         }
         return;
     };
-    let artifacts = milkybar_proto::artifact::lower(&g, &profile)
+    let artifacts = prepared
+        .lower(&profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), 1));
     let source_path = program_path.display().to_string();
-    let sources = loaded.sources;
+    // A root that imports `lib/lang` modules; their spans have line 0 in the sidecars.
+    let sources = &artifacts.sources;
     // The artifact, then one `lower exec` sidecar per entry, so each entry also runs on its own.
     let emit = |role: Option<&str>, set: &LoweredSet| {
         let file = out.join(milkybar_proto::manifest::artifact_path(&g, role));
@@ -151,7 +103,7 @@ pub fn compile_main(args: &crate::flags::Args) {
                 &set.functions,
                 &set.source_map,
                 m,
-                &sources,
+                sources,
                 &source_path,
             );
             write(Path::new(&sidecar), json);

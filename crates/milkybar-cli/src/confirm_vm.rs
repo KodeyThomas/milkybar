@@ -2,16 +2,14 @@
 //! on the protocol's lowered roles through `milkybar-host`, then checks its claim against the
 //! roles' serialised states on the VM. On by default; `--no-confirm-vm` turns it off.
 
-use std::cell::RefCell;
 use std::process;
 
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackClaim, AttackTrace, Verdict};
 use milkybar_core::term::Value;
 use milkybar_host::{Divergence, Host, Run, ScriptedNetwork, TraceDraws, wire_bytes};
-use milkybar_lang::InterpOptions;
 use milkybar_proto::artifact::Artifacts;
-use milkybar_proto::drive::{Abort, Executor, Interp, Session};
+use milkybar_proto::drive::{Abort, Session};
 use milkybar_proto::{Channel, EntryKind, Generated, Ty};
 use milkybar_vm::Profile;
 
@@ -96,29 +94,18 @@ impl ConfirmVm {
     /// and `--gas N` from the `attack` flags; `None` with `--no-confirm-vm`. Exits 1 on a usage
     /// error, as `milkybar attack` does.
     pub fn from_flags(args: &crate::flags::Args) -> Option<ConfirmVm> {
-        let usage = |m: &str| -> ! { crate::flags::usage("attack", m) };
         let name = args.value("--profile");
-        let gas = args.value("--gas").map(|raw| {
-            raw.parse::<u64>().unwrap_or_else(|_| {
-                usage(&format!("--gas needs a non-negative integer, got `{raw}`"))
-            })
-        });
+        let gas = args.value("--gas");
         if args.has("--no-confirm-vm") {
             if args.has("--confirm-vm") || name.is_some() || gas.is_some() {
-                usage("--no-confirm-vm takes no --confirm-vm, --profile or --gas");
+                crate::flags::usage(
+                    "attack",
+                    "--no-confirm-vm takes no --confirm-vm, --profile or --gas",
+                );
             }
             return None;
         }
-        let profile = match (name.unwrap_or("default"), gas) {
-            ("default", None) => Profile::default_profile(),
-            ("researcher", Some(gas)) => Profile::researcher(gas),
-            ("researcher", None) => usage("`--profile researcher` needs --gas N"),
-            ("default", Some(_)) => usage("`--profile default` takes no --gas"),
-            (other, _) => usage(&format!("unknown profile '{other}'")),
-        };
-        if let Err(e) = profile.validate() {
-            usage(&format!("invalid profile: {e}"));
-        }
+        let profile = crate::vm_run::named_profile("attack", name, gas, None);
         Some(ConfirmVm {
             profile,
             lowered: None,
@@ -181,13 +168,11 @@ impl ConfirmVm {
     }
 }
 
-/// A protocol's text, generated program and lowered roles, and an interpreter to decode state
-/// points.
+/// A protocol's text, generated program and lowered roles.
 pub struct Lowered {
     source: String,
     g: Generated,
     artifacts: Artifacts,
-    interp: RefCell<Interp>,
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -215,18 +200,10 @@ impl Lowered {
     ) -> Result<Lowered, String> {
         let artifacts = milkybar_proto::artifact::lower(&g, profile)
             .map_err(|e| format!("lowering failed: {e}"))?;
-        let options = InterpOptions {
-            fuel: u64::MAX / 2,
-            mem_bytes: 1 << 32,
-            call_depth: 64,
-            ..InterpOptions::default()
-        };
-        let interp = RefCell::new(Interp::new(&g, options)?);
         Ok(Lowered {
             source: source.to_string(),
             g,
             artifacts,
-            interp,
         })
     }
 
@@ -334,11 +311,10 @@ impl Lowered {
         let raw = &state[v.offset..v.offset + self.g.backend.state_len(v.ty)];
         match v.ty {
             Ty::Point => self
-                .interp
-                .borrow_mut()
-                .call("mbp_point_wire", &[raw])
+                .artifacts
+                .point_wire(raw)
                 .map(Some)
-                .map_err(|e| Replay::Unknown(format!("decoding {}.{var}: {e:?}", r.name))),
+                .map_err(|e| Replay::Unknown(format!("decoding {}.{var}: {e}", r.name))),
             _ => Ok(Some(raw.to_vec())),
         }
     }

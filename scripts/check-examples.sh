@@ -67,6 +67,11 @@ for dir in examples/goals examples/concurrent examples/timed examples/primitives
             echo "FAIL attack exited $code on $file"
             failures=$((failures + 1))
         fi
+        # README quickstart expects exit 2 for examples/goals/schnorr.mb.
+        if [ "$file" = examples/goals/schnorr.mb ] && [ "$code" -ne 2 ]; then
+            echo "FAIL attack exited $code on $file; README quickstart expects exit 2"
+            failures=$((failures + 1))
+        fi
         rows=$(printf '%s\n' "$report" | grep -E '^ +line [0-9]+: |^  note: RosLinear: ' | sed -E 's/^ +line [0-9]+: +//; s/^ +//')
         # A concurrent shape is HOLDS only where the guard lifts for it (attack README §4.5-4.7).
         holds=$(printf '%s\n' "$report" | grep -cE '^ +line [0-9]+: .*  HOLDS$' || true)

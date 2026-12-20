@@ -10,7 +10,7 @@ pub fn audit_main(args: &crate::flags::Args) {
         .flags()
         .map(|(_, v)| match v.and_then(|v| v.split_once('.')) {
             Some((func, param)) => (func.to_string(), param.to_string()),
-            None => crate::flags::usage("lang", "`--secret` needs a value FN.PARAM"),
+            None => crate::flags::usage("lang audit", "`--secret` needs a value FN.PARAM"),
         })
         .collect();
     let files: Vec<_> = args.operands[1..]

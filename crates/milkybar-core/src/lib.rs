@@ -2,6 +2,7 @@ pub mod analyzer;
 pub mod ast;
 pub mod attack;
 pub mod codes;
+pub mod drbg;
 pub mod expand;
 pub mod group;
 pub mod lexer;

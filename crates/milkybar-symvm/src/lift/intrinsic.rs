@@ -62,17 +62,17 @@ impl Rule {
             ("codec.from_be32", S) => Rule::FromBytes(Codec::Word(Endian::Be)),
             ("codec.mbg_scalar_encode", _) => Rule::ToBytes(Codec::Scalar),
             ("codec.mbg_scalar_from32", _) => Rule::FromBytes(Codec::Scalar),
-            ("codec.mbg_encode", R) => Rule::EncodePoint,
-            ("codec.mbg_decode", R) => Rule::DecodePoint,
+            ("codec.mbg_encode", _) => Rule::EncodePoint,
+            ("codec.mbg_decode", _) => Rule::DecodePoint,
             ("codec.mb_scalar_decode", _) => Rule::DecodeScalar,
             ("codec.mbg_wire_bytes" | "hash.mb_bytes32", _) => Rule::Copy,
             ("hash.mb_item_scalar", _) => Rule::Item(1),
-            ("hash.mbg_item_point", R) => Rule::Item(2),
+            ("hash.mbg_item_point", _) => Rule::Item(2),
             ("hash.mb_item_bytes", _) => Rule::Item(3),
             ("hash.mb_hash_bytes", _) => Rule::Hash { scalar: false },
             ("hash.mb_hash_scalar", _) => Rule::Hash { scalar: true },
             ("draw.mb_scalar_from_wide", _) => Rule::Wide,
-            ("group.mbg_eq", R) => Rule::PointEq,
+            ("group.mbg_eq", _) => Rule::PointEq,
             _ => return None,
         })
     }
@@ -265,6 +265,31 @@ impl Lifter<'_> {
         }
     }
 
+    /// A library point operand (`mbg_encode`, `mbg_item_point`, `mbg_eq`): on Ristretto255 the
+    /// same extended coordinates as [`Self::point`]; on secp256k1 affine `(x, y, inf)`.
+    fn lib_point(&mut self, tags: &[Tag], words: &[U256]) -> Result<NodeId, Reason> {
+        if tags.iter().all(|&t| t == Tag::Clear) {
+            let p = self.group.lib_point(words).ok_or(Reason::ConstantPoint)?;
+            if p == self.group.identity() {
+                return Ok(self.node(Node::Identity, Val::Point(p)));
+            }
+            let i = (self.group.generators().iter())
+                .position(|&g| g == p)
+                .ok_or(Reason::ConstantPoint)?;
+            return Ok(self.node(Node::Generator(i as u32), Val::Point(p)));
+        }
+        match tags[0] {
+            Tag::Coord(n, 0)
+                if (tags.iter().zip(0..)).all(|(&t, k)| t == Tag::Coord(n, k))
+                    && matches!(self.val(n), Val::Point(_))
+                    && self.group.lib_point(words) == Some(self.point_val(n)) =>
+            {
+                Ok(n)
+            }
+            _ => self.stored(tags, words).ok_or(Reason::SplitPoint),
+        }
+    }
+
     /// Tags of bytes returned one a word.
     fn byte_words(n: NodeId, len: usize) -> Vec<Tag> {
         (0..len as u32).map(|i| Tag::Byte(n, i)).collect()
@@ -343,13 +368,13 @@ impl Lifter<'_> {
                 (vec![tag], Vec::new())
             }
             Rule::EncodePoint => {
-                let p = self.point(&call.tags, &call.words)?;
+                let p = self.lib_point(&call.tags, &call.words)?;
                 let bytes = g
                     .encode(self.point_val(p))
                     .ok_or(Reason::IntrinsicArgument)?;
                 let e = self.made_bytes(
                     Node::Encode(Codec::Point, p, 0),
-                    bytes.to_vec(),
+                    bytes.clone(),
                     &as_bytes(rets)?,
                 )?;
                 (Self::byte_words(e, bytes.len()), Vec::new())
@@ -366,8 +391,8 @@ impl Lifter<'_> {
                 let ok = self.node(Node::Valid(Codec::Point, b), Val::Bool(valid));
                 let coords = match valid {
                     true => {
-                        let p = g.point(&rets[1..]).ok_or(Reason::Mismatch)?;
-                        if g.encode(p).as_ref().map(|e| &e[..]) != Some(&data[..]) {
+                        let p = g.lib_point(&rets[1..]).ok_or(Reason::Mismatch)?;
+                        if g.encode(p).as_deref() != Some(*data) {
                             return Err(Reason::Mismatch);
                         }
                         let n = self.node(Node::Decode(Codec::Point, b), Val::Point(p));
@@ -415,11 +440,11 @@ impl Lifter<'_> {
                         (k, word_bytes(g.endian(), call.words[0]).to_vec())
                     }
                     2 => {
-                        let p = self.point(&call.tags, &call.words)?;
+                        let p = self.lib_point(&call.tags, &call.words)?;
                         let e = g
                             .encode(self.point_val(p))
                             .ok_or(Reason::IntrinsicArgument)?;
-                        (p, e.to_vec())
+                        (p, e)
                     }
                     _ => {
                         let [(src, data)] = &Self::blocks(call, 1)?[..] else {
@@ -486,11 +511,16 @@ impl Lifter<'_> {
             }
             Rule::PointEq => {
                 let c = g.coords();
-                let a = self.point(&call.tags[..c], &call.words[..c])?;
-                let b = self.point(&call.tags[c..], &call.words[c..])?;
-                let enc = |me: &Self, n| g.encode(me.point_val(n));
-                let eq = enc(self, a).ok_or(Reason::IntrinsicArgument)?
-                    == enc(self, b).ok_or(Reason::IntrinsicArgument)?;
+                let a = self.lib_point(&call.tags[..c], &call.words[..c])?;
+                let b = self.lib_point(&call.tags[c..], &call.words[c..])?;
+                let eq = match g.prime_order() {
+                    true => self.point_val(a) == self.point_val(b),
+                    false => {
+                        let enc = |me: &Self, n| g.encode(me.point_val(n));
+                        enc(self, a).ok_or(Reason::IntrinsicArgument)?
+                            == enc(self, b).ok_or(Reason::IntrinsicArgument)?
+                    }
+                };
                 if rets != [U256::from_u64(eq.into())] {
                     return Err(Reason::Mismatch);
                 }
@@ -593,5 +623,151 @@ mod tests {
             l.intrinsic(&enc, &le(U256::ONE), &[]),
             Err(Reason::IntrinsicArgument)
         );
+    }
+
+    fn byte_block(data: &[u8], tag: NodeId) -> (Vec<u8>, Vec<ByteTag>) {
+        let mut bytes = len_word(data.len()).to_vec();
+        bytes.extend_from_slice(data);
+        let mut tags = vec![ByteTag::CLEAR; 32];
+        tags.extend((0..data.len() as u32).map(|i| ByteTag {
+            word: Tag::Byte(tag, i),
+            byte: 31,
+        }));
+        (bytes, tags)
+    }
+
+    #[test]
+    fn secp256k1_point_rules_match_lib_representation() {
+        let (a, g) = (artifact(), crate::group::secp());
+        for (id, rule) in [
+            ("codec.mbg_encode", Rule::EncodePoint),
+            ("codec.mbg_decode", Rule::DecodePoint),
+            ("hash.mbg_item_point", Rule::Item(2)),
+            ("group.mbg_eq", Rule::PointEq),
+        ] {
+            let m = Meaning { id, version: 1 };
+            assert_eq!(Rule::of(m, pin::Group::Secp256k1), Some(rule), "{id}");
+        }
+
+        let gx =
+            crate::group::hex("79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798");
+        let gy =
+            crate::group::hex("483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8");
+        let neg_gy =
+            crate::group::hex("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f")
+                .wrapping_sub(gy);
+        let g0 = g.generators()[0];
+        let id = g.identity();
+        let gen_sec1 = g.encode(g0).expect("33-byte SEC1");
+        assert_eq!(gen_sec1.len(), 33);
+        let gen_words = [gx, gy, U256::ZERO];
+        let id_words = [U256::ZERO, U256::ZERO, U256::ONE];
+
+        let mut l = Lifter::new(&a, &g, &[], 1 << 20);
+        let gn = l.node(Node::Input(0), Val::Point(g0));
+        let idn = l.node(Node::Input(1), Val::Point(id));
+        let neg_gn = l.node(Node::PointNeg(gn), Val::Point(-g0));
+        let g_tags = vec![Tag::Coord(gn, 0), Tag::Coord(gn, 1), Tag::Coord(gn, 2)];
+        let id_tags = vec![Tag::Coord(idn, 0), Tag::Coord(idn, 1), Tag::Coord(idn, 2)];
+        let neg_g_tags = vec![
+            Tag::Coord(neg_gn, 0),
+            Tag::Coord(neg_gn, 1),
+            Tag::Coord(neg_gn, 2),
+        ];
+
+        // mbg_encode: 33 bytes for G, mismatch for 32 bytes, IntrinsicArgument for INF,
+        // SplitPoint if projective coords `[gx, gy, 1]` are passed.
+        let enc_rets: Vec<U256> = gen_sec1.iter().map(|&b| U256::from_u64(b.into())).collect();
+        let enc = call(Rule::EncodePoint, g_tags.clone(), gen_words.to_vec());
+        let (tags, _) = l.intrinsic(&enc, &enc_rets, &[]).expect("mbg_encode G");
+        assert_eq!(tags.len(), 33);
+        assert_eq!(
+            l.intrinsic(&enc, &enc_rets[..32], &[]),
+            Err(Reason::Mismatch)
+        );
+        let enc_id = call(Rule::EncodePoint, id_tags.clone(), id_words.to_vec());
+        assert_eq!(
+            l.intrinsic(&enc_id, &[], &[]),
+            Err(Reason::IntrinsicArgument)
+        );
+        let enc_proj = call(Rule::EncodePoint, g_tags.clone(), vec![gx, gy, U256::ONE]);
+        assert_eq!(
+            l.intrinsic(&enc_proj, &enc_rets, &[]),
+            Err(Reason::SplitPoint)
+        );
+
+        // mbg_decode: valid 33-byte SEC1 yields `{ ok, x, y, 0 }`; identity `[0x00]` yields
+        // `{ false, Opaque, Opaque, Opaque }`.
+        let bin = l.node(Node::Input(2), Val::Bytes(gen_sec1.clone()));
+        let (data, data_tags) = byte_block(&gen_sec1, bin);
+        let mut dec = call(Rule::DecodePoint, Vec::new(), Vec::new());
+        dec.data = data;
+        dec.data_tags = data_tags;
+        let dec_rets = [U256::ONE, gx, gy, U256::ZERO];
+        let (dtags, _) = l.intrinsic(&dec, &dec_rets, &[]).expect("mbg_decode G");
+        assert_eq!(dtags.len(), 4);
+        assert!(matches!(dtags[0], Tag::Whole(_)));
+        assert!(matches!(
+            &dtags[1..],
+            &[Tag::Coord(n, 0), Tag::Coord(m, 1), Tag::Coord(k, 2)] if n == m && m == k
+        ));
+        assert_eq!(
+            l.intrinsic(&dec, &[U256::ONE, gx, gy, U256::ONE], &[]),
+            Err(Reason::Mismatch)
+        );
+        assert_eq!(
+            l.intrinsic(&dec, &[U256::ZERO, U256::ZERO, U256::ZERO, U256::ONE], &[]),
+            Err(Reason::Mismatch)
+        );
+
+        let bad_bytes = vec![0x00];
+        let bad_n = l.node(Node::Input(3), Val::Bytes(bad_bytes.clone()));
+        let (bad_data, bad_tags) = byte_block(&bad_bytes, bad_n);
+        let mut dec_bad = call(Rule::DecodePoint, Vec::new(), Vec::new());
+        dec_bad.data = bad_data;
+        dec_bad.data_tags = bad_tags;
+        let (btags, _) = l
+            .intrinsic(
+                &dec_bad,
+                &[U256::ZERO, U256::ZERO, U256::ZERO, U256::ONE],
+                &[],
+            )
+            .expect("mbg_decode rejects identity");
+        assert_eq!(btags.len(), 4);
+        assert!(matches!(btags[0], Tag::Whole(_)));
+        assert!(btags[1..].iter().all(|t| matches!(t, Tag::Opaque(_))));
+
+        // mbg_item_point: `[2] || u32_le(33) || sec1(G)` (38 bytes), IntrinsicArgument for INF.
+        let mut item = vec![2u8];
+        item.extend_from_slice(&33u32.to_le_bytes());
+        item.extend_from_slice(&gen_sec1);
+        let mut returned = len_word(item.len()).to_vec();
+        returned.extend_from_slice(&item);
+        let it = call(Rule::Item(2), g_tags.clone(), gen_words.to_vec());
+        let (itags, iret) = l.intrinsic(&it, &[], &returned).expect("mbg_item_point G");
+        assert!(itags.is_empty());
+        assert_eq!(iret.len(), 32 + 38);
+        let it_id = call(Rule::Item(2), id_tags.clone(), id_words.to_vec());
+        assert_eq!(
+            l.intrinsic(&it_id, &[], &returned),
+            Err(Reason::IntrinsicArgument)
+        );
+
+        // mbg_eq: G == G, G != -G, G != INF, INF == INF, and mismatch on wrong result bit.
+        let eq_call = |t1: &[Tag], w1: &[U256], t2: &[Tag], w2: &[U256]| {
+            call(Rule::PointEq, [t1, t2].concat(), [w1, w2].concat())
+        };
+        let eq_gg = eq_call(&g_tags, &gen_words, &g_tags, &gen_words);
+        assert!(l.intrinsic(&eq_gg, &[U256::ONE], &[]).is_ok());
+        assert_eq!(
+            l.intrinsic(&eq_gg, &[U256::ZERO], &[]),
+            Err(Reason::Mismatch)
+        );
+        let eq_gn = eq_call(&g_tags, &gen_words, &neg_g_tags, &[gx, neg_gy, U256::ZERO]);
+        assert!(l.intrinsic(&eq_gn, &[U256::ZERO], &[]).is_ok());
+        let eq_gi = eq_call(&g_tags, &gen_words, &id_tags, &id_words);
+        assert!(l.intrinsic(&eq_gi, &[U256::ZERO], &[]).is_ok());
+        let eq_ii = eq_call(&id_tags, &id_words, &id_tags, &id_words);
+        assert!(l.intrinsic(&eq_ii, &[U256::ONE], &[]).is_ok());
     }
 }

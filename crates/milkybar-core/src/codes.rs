@@ -80,6 +80,8 @@ pub const PRIVATE_IN_PUBLIC: &str = "L0446";
 pub const PUB_MISPLACED: &str = "L0447";
 pub const LEGACY_AMBIGUOUS: &str = "L0448";
 pub const IMPORTED_ENTRY: &str = "L0449";
+pub const UNUSED_IMPORT: &str = "L0450";
+pub const UNUSED_ITEM: &str = "L0451";
 pub const DUPLICATE_MODULE: &str = "L0452";
 pub const INT_OVERFLOW: &str = "M0001";
 pub const UNTERMINATED_STRING: &str = "M0002";
@@ -269,12 +271,12 @@ pub const REGISTRY: &[Code] = &[
     Code {
         code: SECRET_SHIFT_OR_ORDER,
         title: "secret shift or ordering",
-        explanation: "A shift amount, or an operand of `<`, `<=`, `>` or `>=`, depends on a secret. Use `borrow_mask` for comparisons.",
+        explanation: "A shift amount, or an operand of `<`, `<=`, `>` or `>=`, depends on a secret. For comparisons, compute a branch-free borrow mask in your code or curve library and choose with `select(...)` or a bitmask.",
     },
     Code {
         code: SECRET_BYTES_EQ,
         title: "`==` on secret `bytes`",
-        explanation: "Comparing `bytes` stops at the first difference, which leaks where they differ. Use `ct_eq`.",
+        explanation: "Comparing `bytes` stops at the first difference, which leaks where they differ. XOR-accumulate each byte pair in a loop and compare the accumulated byte with zero.",
     },
     Code {
         code: SECRET_PRECOMPILE,
@@ -400,6 +402,16 @@ pub const REGISTRY: &[Code] = &[
         code: IMPORTED_ENTRY,
         title: "entry names an imported function",
         explanation: "An entry (`--entry` or a generated one) must be a function of the root module, not of an imported one.",
+    },
+    Code {
+        code: UNUSED_IMPORT,
+        title: "unused import",
+        explanation: "(warning) No path in this module uses the imported alias. Remove the import, or reference an item through it.",
+    },
+    Code {
+        code: UNUSED_ITEM,
+        title: "unused private item",
+        explanation: "(warning) A private item of an imported module is not reachable from any `pub` item, `test` block or root item. Remove it, or mark it `pub` if callers need it.",
     },
     Code {
         code: DUPLICATE_MODULE,

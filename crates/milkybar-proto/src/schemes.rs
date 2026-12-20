@@ -1,14 +1,14 @@
 //! The concrete schemes for the attack engine ([`milkybar_core::attack::Schemes`]):
-//! the `lib/lang` modules generated code imports, run on the reference interpreter. WS20 part a
+//! the `lib/lang` modules generated code imports, executed on `vm-isa-2`. WS20 part a
 //! decision 5 keeps the schemes in `lib/lang` only, so the engine's concrete values and the VM's
-//! come from the same code; the VM replay of each attack checks the two agree.
+//! come from the same code and bytecode; the VM replay of each attack checks the two agree.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use milkybar_core::attack::Schemes;
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, U256, ir, stdlib};
+use milkybar_lang::{U256, ir};
 use milkybar_lower::{EntryShape, LoweredSet};
 use milkybar_vm::{Outcome, Profile};
 
@@ -22,17 +22,48 @@ fn s_seal(key: [u8; 32], nonce: [u8; 12], ad: bytes, m: bytes) -> bytes { return
 fn s_open(key: [u8; 32], nonce: [u8; 12], ad: bytes, c: bytes) -> bytes { return aead::dec(key, nonce, ad, c); }
 "#;
 
-/// Calls kept by [`LangSchemes`] before its cache starts over.
+/// Calls kept by [`LangSchemes`] before evicting the oldest entry (FIFO).
 const CACHE: usize = 1 << 14;
 
-/// Results by function and inputs.
-type Cache = HashMap<(&'static str, Vec<Vec<u8>>), Option<Vec<u8>>>;
+type CacheKey = (&'static str, Vec<Vec<u8>>);
+type ShapeKey = (&'static str, Vec<u64>);
 
-/// `hmac_sha256`, `hkdf_sha256` and `chacha20_poly1305` from `lib/lang`. The engine computes
-/// the same operation many times (both roles of a run, and the runs that probe it again), so
-/// results are cached by their inputs.
+/// Bounded FIFO cache of scheme call results by function and inputs.
+#[derive(Default)]
+struct Cache {
+    map: HashMap<CacheKey, Option<Vec<u8>>>,
+    order: VecDeque<CacheKey>,
+}
+
+impl Cache {
+    fn get(&self, key: &CacheKey) -> Option<&Option<Vec<u8>>> {
+        self.map.get(key)
+    }
+
+    fn insert(&mut self, key: CacheKey, value: Option<Vec<u8>>) {
+        if let Some(slot) = self.map.get_mut(&key) {
+            *slot = value;
+            return;
+        }
+        while self.map.len() >= CACHE {
+            if let Some(oldest) = self.order.pop_front() {
+                self.map.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        self.order.push_back(key.clone());
+        self.map.insert(key, value);
+    }
+}
+
+/// `hmac_sha256`, `hkdf_sha256` and `chacha20_poly1305` from `lib/lang`, lowered on demand onto
+/// `vm-isa-2` per `(entry, shape)`. The engine computes the same operation many times (both roles
+/// of a run, and the runs that probe it again), so both lowered sets and results are cached.
 pub struct LangSchemes {
     program: &'static ir::Program,
+    profile: Profile,
+    sets: Mutex<HashMap<ShapeKey, Arc<LoweredSet>>>,
     cache: Mutex<Cache>,
 }
 
@@ -52,38 +83,59 @@ impl LangSchemes {
             .map_err(Clone::clone)?;
         Ok(LangSchemes {
             program,
+            profile: Profile {
+                gas_schedule_id: 2,
+                ..Profile::researcher(1 << 32)
+            },
+            sets: Mutex::default(),
             cache: Mutex::default(),
         })
     }
 
-    /// `name` on `inputs`, through the cache; `args` are the same inputs as interpreter values.
+    /// Lowered artifact holding `name` with `shape`, cached per `(name, shape_key)`.
+    fn sym_set(
+        &self,
+        name: &'static str,
+        shape_key: Vec<u64>,
+        shape: EntryShape,
+    ) -> Option<Arc<LoweredSet>> {
+        let key = (name, shape_key);
+        if let Some(set) = self.sets.lock().ok()?.get(&key) {
+            return Some(set.clone());
+        }
+        let set = Arc::new(
+            milkybar_lower::lower_entries(self.program, &[(name, shape)], &self.profile).ok()?,
+        );
+        self.sets.lock().ok()?.insert(key, set.clone());
+        Some(set)
+    }
+
+    /// `name` on `inputs`, executed on `vm-isa-2` through the cache.
     fn cached(
         &self,
         name: &'static str,
         inputs: &[&[u8]],
-        args: impl FnOnce() -> Option<Vec<Value>>,
+        shape: impl FnOnce() -> Option<(Vec<u64>, EntryShape, Vec<Value>)>,
     ) -> Option<Vec<u8>> {
         let key = (name, inputs.iter().map(|i| i.to_vec()).collect());
         if let Some(hit) = self.cache.lock().ok()?.get(&key) {
             return hit.clone();
         }
-        let out = run(self.program, name, args()?);
+        let (shape_key, entry_shape, args) = shape()?;
+        let set = self.sym_set(name, shape_key, entry_shape)?;
+        let out = execute_bytes(&set, name, &args, &self.profile);
         self.remember(key, out.clone());
         out
     }
 
-    fn remember(&self, key: (&'static str, Vec<Vec<u8>>), out: Option<Vec<u8>>) {
+    fn remember(&self, key: CacheKey, out: Option<Vec<u8>>) {
         if let Ok(mut cache) = self.cache.lock() {
-            if cache.len() >= CACHE {
-                cache.clear();
-            }
             cache.insert(key, out);
         }
     }
 }
 
-/// A signature scheme's adapter (`lib/lang/mbs_<scheme>.mb` on its `Sig-<scheme>` bundle line,
-/// tests stripped: the files generated code carries) on `vm-isa-2`. The engine's signatures
+/// A signature scheme's adapter (`std/mbs_<scheme>.mb`) on `vm-isa-2`. The engine's signatures
 /// come from the VM: the interpreter takes about a second for each, and the replay runs the
 /// same bytecode. An entry's `bytes` argument has a fixed word count, so the entries are lowered
 /// once for each message length in words, as the engine first needs it.
@@ -104,14 +156,12 @@ impl SigVm {
             _ => return None,
         };
         slot.get_or_init(|| {
-            // A library that imports (WS17 M7) pastes in after its imports, with them blanked.
-            let files = stdlib::import_closure(&stdlib::bundle(&format!("Sig-{scheme}"))?);
-            let src: String = (files.iter())
-                .filter_map(|f| {
-                    stdlib::file(f).map(|t| stdlib::unimported(&stdlib::strip_tests(t)))
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
+            let src = format!(
+                "import \"std/mbs_{scheme}.mb\" as s;\n\
+                 fn mbs_{scheme}_pk(sk: secret [u8; 32]) -> [u8; 32] {{ return s::mbs_{scheme}_pk(sk); }}\n\
+                 fn mbs_{scheme}_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {{ return s::mbs_{scheme}_sign(sk, msg); }}\n\
+                 fn mbs_{scheme}_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {{ return s::mbs_{scheme}_verify(pk, msg, sig); }}\n"
+            );
             Some(SigVm {
                 scheme,
                 program: milkybar_lang::compile(&src).ok()?,
@@ -147,26 +197,27 @@ impl SigVm {
     /// `bool` as one byte.
     fn call(&self, name: &str, args: Vec<Value>, words: u64) -> Option<Vec<u8>> {
         let set = self.set(words)?;
-        let manifest = set.entries.iter().find(|m| m.symbol == name)?;
-        let words = manifest.encode_args(&args).ok()?;
-        let out = (set.artifact)
-            .execute(manifest.function_index, &words, &self.profile)
-            .ok()?;
-        let Outcome::Success { output, .. } = out else {
-            return None;
-        };
-        bytes_of(manifest.decode_result(&output).ok()?)
+        execute_bytes(&set, name, &args, &self.profile)
     }
 }
 
-/// `name(args)` on the reference interpreter: its byte string, byte array or `bool` (one byte).
-fn run(program: &ir::Program, name: &str, args: Vec<Value>) -> Option<Vec<u8>> {
-    let opts = InterpOptions {
-        fuel: u64::MAX / 2,
-        mem_bytes: 1 << 32,
-        ..InterpOptions::default()
+/// Execute entry `name` of `set` on `args` and return its byte string, byte array, or `bool`
+/// (as one byte).
+fn execute_bytes(
+    set: &LoweredSet,
+    name: &str,
+    args: &[Value],
+    profile: &Profile,
+) -> Option<Vec<u8>> {
+    let manifest = set.entries.iter().find(|m| m.symbol == name)?;
+    let words = manifest.encode_args(args).ok()?;
+    let out = (set.artifact)
+        .execute(manifest.function_index, &words, profile)
+        .ok()?;
+    let Outcome::Success { output, .. } = out else {
+        return None;
     };
-    bytes_of(milkybar_lang::call_function(program, name, args, &opts).ok()?)
+    bytes_of(manifest.decode_result(&output).ok()?)
 }
 
 /// A result's bytes: a byte string, a byte array, or a `bool` as one byte.
@@ -267,50 +318,65 @@ impl KemVm {
     }
 
     fn call(&self, name: &str, args: Vec<Value>) -> Option<Vec<u8>> {
-        let manifest = self.set.entries.iter().find(|m| m.symbol == name)?;
-        let words = manifest.encode_args(&args).ok()?;
-        let out = (self.set.artifact)
-            .execute(manifest.function_index, &words, &self.profile)
-            .ok()?;
-        let Outcome::Success { output, .. } = out else {
-            return None;
-        };
-        bytes_of(manifest.decode_result(&output).ok()?)
+        execute_bytes(&self.set, name, &args, &self.profile)
     }
 }
 
 impl Schemes for LangSchemes {
     fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>> {
-        self.cached("s_hmac", &[key, msg], || Some(vec![bytes(key), bytes(msg)]))
+        self.cached("s_hmac", &[key, msg], || {
+            let kw = key.len().div_ceil(32) as u64;
+            let mw = msg.len().div_ceil(32) as u64;
+            let shape = EntryShape::new()
+                .with_bytes_arg("key", kw)
+                .with_bytes_arg("msg", mw);
+            Some((vec![kw, mw], shape, vec![bytes(key), bytes(msg)]))
+        })
     }
 
     fn hkdf_expand(&self, prk: &[u8], info: &[u8], len: usize) -> Option<Vec<u8>> {
         let l = (len as u64).to_le_bytes();
         self.cached("s_expand", &[prk, info, &l], || {
+            if len > 8160 {
+                return None;
+            }
+            let pw = prk.len().div_ceil(32) as u64;
+            let iw = info.len().div_ceil(32) as u64;
+            let rw = len.div_ceil(32) as u64;
+            let shape = EntryShape::new()
+                .with_bytes_arg("prk", pw)
+                .with_bytes_arg("info", iw)
+                .with_bytes_result(rw);
             let l = Value::Int(U256::from_u64(len as u64));
-            Some(vec![bytes(prk), bytes(info), l])
+            Some((vec![pw, iw, rw], shape, vec![bytes(prk), bytes(info), l]))
         })
     }
 
     fn seal(&self, key: &[u8], nonce: &[u8], ad: &[u8], m: &[u8]) -> Option<Vec<u8>> {
         self.cached("s_seal", &[key, nonce, ad, m], || {
-            Some(vec![
-                array(key, 32)?,
-                array(nonce, 12)?,
-                bytes(ad),
-                bytes(m),
-            ])
+            let aw = ad.len().div_ceil(32) as u64;
+            let mw = m.len().div_ceil(32) as u64;
+            let rw = m.len().checked_add(16)?.div_ceil(32) as u64;
+            let shape = EntryShape::new()
+                .with_bytes_arg("ad", aw)
+                .with_bytes_arg("m", mw)
+                .with_bytes_result(rw);
+            let args = vec![array(key, 32)?, array(nonce, 12)?, bytes(ad), bytes(m)];
+            Some((vec![aw, mw, rw], shape, args))
         })
     }
 
     fn open(&self, key: &[u8], nonce: &[u8], ad: &[u8], c: &[u8]) -> Option<Vec<u8>> {
         self.cached("s_open", &[key, nonce, ad, c], || {
-            Some(vec![
-                array(key, 32)?,
-                array(nonce, 12)?,
-                bytes(ad),
-                bytes(c),
-            ])
+            let aw = ad.len().div_ceil(32) as u64;
+            let cw = c.len().div_ceil(32) as u64;
+            let rw = c.len().saturating_sub(16).div_ceil(32) as u64;
+            let shape = EntryShape::new()
+                .with_bytes_arg("ad", aw)
+                .with_bytes_arg("c", cw)
+                .with_bytes_result(rw);
+            let args = vec![array(key, 32)?, array(nonce, 12)?, bytes(ad), bytes(c)];
+            Some((vec![aw, cw, rw], shape, args))
         })
     }
 

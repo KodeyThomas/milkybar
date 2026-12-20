@@ -1,8 +1,8 @@
 # milkybar-lower
 
 The typed-IR-to-bytecode lowering slice: it connects the VM-independent front
-end (`milkybar-lang`) to the reference `vm-isa-1` VM (`milkybar-vm`), or to
-`vm-isa-2` when the profile is on gas schedule 2 (see "Target ISA"). The crate
+end (`milkybar-lang`) to the `vm-isa-2` VM (`milkybar-vm`, gas schedule 2;
+see "Target ISA"). The crate
 depends on both, validates the typed IR, emits bytecode through the VM's
 host-side assembler, and returns a verified artifact plus the metadata a
 harness needs.
@@ -201,11 +201,6 @@ Entries keep the stack-word ABI below (decision 9 of the rework), because the
 VM refuses an entry with buffer flags; an entry's `bytes` parameter is a
 static block with a descriptor pointing at it.
 
-At `vm-isa-1`, a program-wide `K` keeps one static signature for every internal function
-regardless of which entry capacity is selected, at the cost of passing zero
-padding words for shorter values. A function signature that would exceed
-`u16::MAX` stack words is rejected with `FunctionWordsTooLarge`.
-
 The static frame layout must fit in `MAX_LAYOUT_WORDS` (`u64::MAX / 32`)
 words so every byte offset fits in a `u64`. Any admissible profile caps memory
 far below that; a larger layout is a pre-emission `LayoutTooLarge` diagnostic,
@@ -213,13 +208,13 @@ not a panic.
 
 ## Entry convention
 
-`vm-isa-1` requires the top-level entry to declare `nrets == 0`, and the
+The top-level entry must declare `nrets == 0`, and the
 initial stack carries only words. The compiler appends a wrapper function
 whose `nargs` equals the entry ABI's total word count and whose `nrets` is 0.
 The wrapper calls the source entry using its own initial stack words (the
-source entry consumes the same ABI words in its prologue), re-raises a
-`REVERT` unchanged at `vm-isa-1` (at `vm-isa-2` the `REVERT` has already
-ended the execution), and encodes the result with `RETURN`. `Lowered::entry` is
+source entry consumes the same ABI words in its prologue), and encodes the
+result with `RETURN` (a `REVERT` in the callee ends execution directly on
+`vm-isa-2`). `Lowered::entry` is
 the wrapper index and `Lowered::source_entry` is the source function index.
 `Lowered::functions` lists every VM function in table order; the wrapper is
 the final entry with `is_wrapper = true`, so every `source_map` function index
@@ -289,7 +284,7 @@ returns a `Value`. Out-of-range words passed directly to
 The Keccak acceptance contract (`crates/milkybar-keccak-acceptance`) expects
 an entry with a `bytes` parameter to take `nargs = ceil(len / 32) + 1` words,
 which varies with the input length. A
-`vm-isa-1` function table entry has one static `nargs`, verified against the
+function table entry has one static `nargs`, verified against the
 entry stack height and checked by `execute` against `args.len()`. One artifact
 therefore cannot accept every message length without changing the VM/ISA.
 
@@ -339,16 +334,12 @@ produces the same bytes as before.
 and `Lowered::rejection_tag` decodes a returned word at the VM's
 `RevertOrigin`. Sticky traps are never converted.
 
-- `vm-isa-1`: one counter numbers the asserts from 1 in deterministic function
-  and statement order, so a tag is unique in the artifact (`RejectTag::scope`
-  is `None`). A `REVERT` from a callee returns status 0, and the caller
-  re-emits it from `RETURNDATA*` bytes, so tags survive any call depth.
-- `vm-isa-2`: a tag is the assert's ordinal in its function (1, 2, ...), so
-  a function's tags do not depend on the rest of the artifact, and `scope` is
-  the function's VM index. Any `REVERT` ends the execution, and the VM reports
-  the function and entry-relative pc as `Outcome::Revert`'s `origin`. A tag
-  resolves only at an origin in its scope. Call sites carry no re-raise: 11
-  gas less per call on the success path.
+On `vm-isa-2`, a tag is the assert's ordinal in its function (1, 2, ...), so
+a function's tags do not depend on the rest of the artifact, and `scope` is
+the function's VM index. Any `REVERT` ends the execution, and the VM reports
+the function and entry-relative pc as `Outcome::Revert`'s `origin`. A tag
+resolves only at an origin in its scope. Call sites carry no re-raise: 11
+gas less per call on the success path.
 
 `Lowered::source_map` records statement-granular bytecode `pc` values against
 source spans, plus the exact `TRAP` pc of every bounds check and the
@@ -362,10 +353,9 @@ sites is future work.
 ## Target ISA
 
 Lowering targets `vm-isa-2` on gas schedule 2, the only pair the verifier
-accepts (`vm-isa-1` was removed in the vm-isa-2 rework, M6); the protocol
-manifest records `isa` and `gas_schedule`. Three things depend on it:
+accepts; the protocol manifest records `isa` and `gas_schedule`. Three things depend on it:
 
-- The built-in `target_isa()` lowers to the constant 1 or 2.
+- The built-in `target_isa()` lowers to the constant `2`.
   `run_tests_differential` gives the interpreter the same value
   (`InterpOptions::isa`).
 - Before validation and emission, `if target_isa() == K` (or `!=`, either
@@ -386,8 +376,7 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   `sha512.mb`, `prim_keccak_f1600` in `keccak.mb`) take the state and the
   block as `[u32; N]` (SHA-256) or `[u64; N]` arrays, one word per slot; the
   call copies them likewise, runs `XOP` with no status, and its result is the
-  state's copy, which the op overwrote. The body is not emitted. (Before
-  M6, `vm-isa-1` lowered the call like any other.)
+  state's copy, which the op overwrote. The body is not emitted.
 - Only the `lib/lang` definition is a precompile (WS17 decision 14). The
   program is one source string, so where a function came from is not known;
   `src/contract.rs` checks what it is instead. A `prim_*` lowers to `XOP` only
@@ -401,7 +390,7 @@ manifest records `isa` and `gas_schedule`. Three things depend on it:
   bundle and protocol lowers to the same bytes as before.
 
 `scripts/check-lower-libs.sh` runs the library check on `vm-isa-2`, in CI
-too. `tests/prims.rs` checks every prim four ways (interpreter, `vm-isa-1`,
+too. `tests/prims.rs` checks every prim three ways (interpreter,
 `vm-isa-2`, `precompile::run` or `run_hash`): the field ops on prime, composite and invalid
 moduli, the curve ops on secp256k1, edwards25519 and small curves (singular,
 composite, a square `d`) with points at random projective scales, the
@@ -412,13 +401,12 @@ point of order 2 on small even-order and composite curves, where the
 Weierstrass fallback matters. The two-term `EC_MSM*` prims run the same
 cases, each paired with the next point and scalar. The hash prims run on
 zero, all-ones and random states and blocks.
-`tests/constant_time.rs` checks the scalar multiplications on both ISAs.
+`tests/constant_time.rs` checks the scalar multiplications on `vm-isa-2`.
 
 ### Field types (WS16 M7)
 
-The field types of `crates/milkybar-lang/README.md` §4 lower on `vm-isa-2`
-only (`src/emit/field.rs`); on `vm-isa-1` every field type, literal, constant
-and built-in is rejected until M8. A field value is one canonical word, a
+Field types (`crates/milkybar-lang/README.md` §4) lower on `vm-isa-2`
+(`src/emit/field.rs`). A field value is one canonical word, a
 scalar for locals, internal parameters and results, struct fields (such as
 `Checked<F>`) and array elements. The entry ABI carries integers and `bool`
 only, so a field crosses it as `F::from_u256(x)` and `to_u256(v)`: a field

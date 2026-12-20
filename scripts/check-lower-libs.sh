@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
-# Lower every standalone lib/lang library, every examples/lang program and every signature bundle
-# listed in lib/lang/bundles.txt, and run its `test` blocks on the interpreter and on the VM
-# (`milkybar lower run-tests`). Then run `milkybar lower ct` on every lib/lang function with a
-# `secret` parameter (WS14 M6), its secrets taken from the qualifiers. Exit 1 on any disagreement,
-# lowering error, failing test, or a leak or unknown result in a well-typed entry.
-# A bundle runs as its last file with `--bundle NAME`: the loader takes each file as a module
-# (WS17 M5), and only the last keeps its tests. A library that imports what it uses (M7) is a
-# one-file bundle, run as a root.
+# Lower every lib/lang library and every examples/lang program, and run its `test` blocks on the
+# interpreter and on the VM (`milkybar lower run-tests`). Then run `milkybar lower ct` on every
+# lib/lang function with a `secret` parameter (WS14 M6), its secrets taken from the qualifiers.
+# Exit 1 on any disagreement, lowering error, failing test, or a leak or unknown result in a
+# well-typed entry. Every library imports what it uses (WS17 M7) and runs as a root.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
 # Every test's compiled gas must match lib/lang/test-gas-isa2.txt; MILKYBAR_BLESS=1 rewrites it.
 # Usage: scripts/check-lower-libs.sh [--gas-report] [milkybar-binary]
@@ -57,59 +54,71 @@ check() {
     fi
 }
 
-# Bundles: `NAME: first.mb ... last.mb` lines of the manifest; the last file keeps its tests.
-bundles=$(awk '!/^#/ && NF' lib/lang/bundles.txt)
-tails=$(awk '{ print $NF }' <<<"$bundles")
+# These 11 roots keep their historical `bundle NAME (FILE)` labels and order so
+# `lib/lang/test-gas-isa2.txt` matches line for line.
+root_labels=(
+    "Curve25519:ed25519.mb"
+    "secp256k1:secp256k1.mb"
+    "ECDSA:ecdsa_secp256k1.mb"
+    "ECDH:ecdh_secp256k1.mb"
+    "BIP-340:bip340.mb"
+    "Ed25519:ed25519_sig.mb"
+    "Ristretto255:ristretto255.mb"
+    "Protocol-ristretto255:mb_ristretto255.mb"
+    "Protocol-secp256k1:mb_secp256k1.mb"
+    "Sig-ed25519:mbs_ed25519.mb"
+    "Sig-bip340:mbs_bip340.mb"
+)
+labelled_files=$(printf '%s\n' "${root_labels[@]}" | cut -d: -f2)
 for lib in lib/lang/*.mb; do
-    if ! grep -qx "$(basename "$lib")" <<<"$tails"; then
+    if ! grep -qx "$(basename "$lib")" <<<"$labelled_files"; then
         check "$lib" "$lib"
     fi
 done
 for example in examples/lang/*.mb; do
     check "$example" "$example"
 done
-while read -r name files; do
-    read -ra parts <<<"$files"
-    check "bundle ${name%:} (${parts[*]})" "lib/lang/${parts[${#parts[@]} - 1]}" --bundle "${name%:}"
-done <<<"$bundles"
+for entry in "${root_labels[@]}"; do
+    name=${entry%%:*}
+    file=${entry#*:}
+    check "bundle $name ($file)" "lib/lang/$file"
+done
 
 # Constant-time cross-check (WS14 M6). Struct values do not cross the entry ABI (M7), so each
 # `secret`-annotated function runs through a wrapper with the same `secret` parameters; public
-# points and keys are fixed in the wrapper. Fields: bundle | `lower ct` flags | wrapper. A module
-# library (WS17 M7) has no bundle: its wrapper imports it, and a private function is reached
-# through the public one that calls it.
-ct_entries='Curve25519||fn ct_emul_base(k: secret u256) -> u256 { return emul_base(k).x; }
-Curve25519||fn ct_emul(k: secret u256) -> u256 { return emul(k, b_generic()).x; }
-secp256k1||fn ct_pmul_base(k: secret u256) -> u256 { return pmul_base(k).x; }
-secp256k1||fn ct_pmul(k: secret u256) -> u256 { return pmul(k, pdbl(G)).x; }
-ECDSA|--bytes-arg sk=1|fn ct_ecdsa_public_key(sk: secret bytes) -> [u8; 65] { return ecdsa_public_key(sk).e.b; }
-ECDSA|--bytes-arg sk=1 --bytes-arg msg=1|fn ct_ecdsa_sign(sk: secret bytes, msg: bytes) -> [u8; 72] { return ecdsa_sign(sk, msg).b; }
-ECDH|--bytes-arg scalar=1|fn ct_ecdh_shared(scalar: secret bytes) -> [u8; 32] { return ecdh_shared(b"\x30\x36\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x22\x00\x02\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80" + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b", scalar).b; }
-BIP-340|--bytes-arg sk=1|fn ct_bip340_key(sk: secret bytes) -> [u8; 32] { return bip340_key(sk).b; }
-BIP-340|--bytes-arg sk=1 --bytes-arg msg=1 --bytes-arg aux=1|fn ct_bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> [u8; 64] { return bip340_sign(sk, msg, aux).b; }
-Ed25519|--bytes-arg seed=1|fn ct_ed25519_public_key(seed: secret bytes) -> [u8; 32] { return ed25519_public_key(seed).b; }
-Ed25519|--bytes-arg seed=1 --bytes-arg msg=1|fn ct_ed25519_sign(seed: secret bytes, msg: bytes) -> [u8; 64] { return ed25519_sign(seed, msg).b; }
-|--samples 8|import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_shared(sk: secret [u8; 32]) -> [u8; 32] { return kem::decaps(sk, [9u8; 32]).k; }'
+# points and keys are fixed in the wrapper. Each wrapper imports its library from `std/`.
+# Fields: `lower ct` flags | wrapper.
+ct_entries='|import "std/ed25519.mb" as ed; fn ct_emul_base(k: secret u256) -> u256 { return ed::emul(k, ed::B).x; }
+|import "std/ed25519.mb" as ed; fn ct_emul(k: secret u256) -> u256 { let p = ed::EPoint { x: ed::fe_add(ed::B.x, ed::B.x), y: ed::fe_add(ed::B.y, ed::B.y), z: 2u256, t: ed::fe_add(ed::B.t, ed::B.t) }; return ed::emul(k, p).x; }
+|import "std/secp256k1.mb" as secp; fn ct_pmul_base(k: secret u256) -> u256 { return secp::pmul(k, secp::G).x; }
+|import "std/secp256k1.mb" as secp; fn ct_pmul(k: secret u256) -> u256 { return secp::pmul(k, secp::pdbl(secp::G)).x; }
+--bytes-arg sk=1|import "std/ecdsa_secp256k1.mb" as ecdsa; fn ct_ecdsa_public_key(sk: secret bytes) -> [u8; 65] { return ecdsa::ecdsa_public_key(sk).e.b; }
+--bytes-arg sk=1 --bytes-arg msg=1|import "std/ecdsa_secp256k1.mb" as ecdsa; fn ct_ecdsa_sign(sk: secret bytes, msg: bytes) -> [u8; 72] { return ecdsa::ecdsa_sign(sk, msg).b; }
+--bytes-arg scalar=1|import "std/ecdh_secp256k1.mb" as ecdh; fn ct_ecdh_shared(scalar: secret bytes) -> [u8; 32] { return ecdh::ecdh_shared(b"\x30\x36\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x22\x00\x02\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80" + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b", scalar).b; }
+--bytes-arg sk=1|import "std/bip340.mb" as bip; fn ct_bip340_key(sk: secret bytes) -> [u8; 32] { return bip::bip340_key(sk).b; }
+--bytes-arg sk=1 --bytes-arg msg=1 --bytes-arg aux=1|import "std/bip340.mb" as bip; fn ct_bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> [u8; 64] { return bip::bip340_sign(sk, msg, aux).b; }
+--bytes-arg seed=1|import "std/ed25519_sig.mb" as edsig; fn ct_ed25519_public_key(seed: secret bytes) -> [u8; 32] { return edsig::ed25519_public_key(seed).b; }
+--bytes-arg seed=1 --bytes-arg msg=1|import "std/ed25519_sig.mb" as edsig; fn ct_ed25519_sign(seed: secret bytes, msg: bytes) -> [u8; 64] { return edsig::ed25519_sign(seed, msg).b; }
+--samples 8|import "std/dhkem_x25519_hkdf_sha256.mb" as kem; fn ct_dhkem_shared(sk: secret [u8; 32]) -> [u8; 32] { return kem::decaps(sk, [9u8; 32]).k; }'
 secret_params() { grep -oE '[a-z_0-9]+: secret [a-z0-9]+' <<<"$1" | tr '\n' ' '; }
 # Every annotated function needs a wrapper with the same `secret` parameters.
 while IFS=: read -r file _ signature; do
     name=$(sed -E 's/^fn ([a-z_0-9]+).*/\1/' <<<"$signature")
-    wrapper=$(grep -F "fn ct_$name(" <<<"$ct_entries" | cut -d"|" -f3 || true)
+    wrapper=$(grep -F "fn ct_$name(" <<<"$ct_entries" | cut -d"|" -f2 || true)
     if [ -z "$wrapper" ] || [ "$(secret_params "$wrapper")" != "$(secret_params "$signature")" ]; then
         echo "FAIL ct $name ($file): no wrapper with its \`secret\` parameters in check-lower-libs.sh"
         failures=$((failures + 1))
     fi
 done < <(grep -nE '^fn [a-z_0-9]+\(.*: secret ' lib/lang/*.mb)
-while IFS='|' read -r bundle flags wrapper; do
+while IFS='|' read -r flags wrapper; do
     entry=$(sed -E 's/.*fn (ct_[a-z_0-9]+)\(.*/\1/' <<<"$wrapper")
-    # A one-line root after the bundle's files (`--bundle`, WS17 M5).
     printf '%s\n' "$wrapper" >"$work/$entry.mb"
     read -ra extra <<<"$flags"
-    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" ${bundle:+--bundle "$bundle"} "${budget[@]:0:4}" ${extra[@]+"${extra[@]}"} 2>&1); then
+    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" "${budget[@]:0:4}" ${extra[@]+"${extra[@]}"} 2>&1); then
         classes=$(sed -nE 's/^declassified branches split the samples into ([0-9]+) classes.*/; \1 declassification classes/p' <<<"$out")
         echo "ok ct ${entry#ct_}: $(tail -n 1 <<<"$out")$classes"
     else
-        echo "FAIL ct ${entry#ct_} ($bundle)"
+        echo "FAIL ct ${entry#ct_}"
         grep -vE '^(profile|public) ' <<<"$out" || true
         failures=$((failures + 1))
     fi
