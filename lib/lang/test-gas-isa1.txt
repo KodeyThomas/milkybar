@@ -154,3 +154,5 @@ bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_sec
 bundle Protocol-secp256k1 (prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb): secp256k1 encodings: 1457943
 bundle Protocol-secp256k1-runtime (prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb): item layout: 38740
 bundle Protocol-secp256k1-runtime (prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb): scalar decode is canonical: 79312
+bundle Sig-ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb mbs_ed25519.mb): mbs_ed25519: RFC 8032 section 7.1 TEST 1: 119943355
+bundle Sig-bip340 (prims.mb secp256k1.mb sha256.mb bip340.mb mbs_bip340.mb): mbs_bip340: official vector 0: 76607141

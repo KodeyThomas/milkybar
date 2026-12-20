@@ -171,11 +171,14 @@ selftest_note() {
 # Self-tests use the interpreter's default budget: the libraries must run standalone, a curve
 # library as the last file of the lib/lang/bundles.txt bundle it ends (`--bundle`: after
 # prims.mb, whose field precompiles it calls, unless it imports prims.mb itself).
-libs=(keccak secp256k1 ed25519 chacha20_poly1305 hmac_sha256 hkdf_sha256)
+libs=(keccak secp256k1 ed25519 chacha20_poly1305 hmac_sha256 hkdf_sha256 mbs_ed25519 mbs_bip340)
 pids=()
 for lib in "${libs[@]}"; do
     bundle=$(awk -v l="$lib.mb" '!/^#/ && $NF == l { sub(/:$/, "", $1); print $1 }' lib/lang/bundles.txt)
-    run_lang "selftest-$lib" "lib/lang/$lib.mb" ${bundle:+--bundle "$bundle"} &
+    # A signature adapter's vector signs and verifies on the interpreter: about 3 * 10^7 fuel.
+    budget=()
+    case $lib in mbs_*) budget=(--fuel 2000000000 --mem 268435456) ;; esac
+    run_lang "selftest-$lib" "lib/lang/$lib.mb" ${bundle:+--bundle "$bundle"} ${budget[@]+"${budget[@]}"} &
     pids+=($!)
 done
 

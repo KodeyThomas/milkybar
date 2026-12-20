@@ -1,0 +1,63 @@
+// BIP-340 for WS20 part a's `sig S = bip340;` (include secp256k1.mb, sha256.mb, bip340.mb first):
+// the fixed-size API generated code and the attack engine call. The secret key is 32 bytes, the
+// x-only public key 32 and a signature 64. Signing uses the all-zero aux, so it is
+// deterministic, as the signature theory assumes (WS20 part a, §2). A secret key of 0 or at
+// least n has no public key: the result is all zero and nothing verifies under it.
+
+fn mbs_bip340_bytes32(a: [u8; 32]) -> bytes {
+    let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..32u64 {
+        b[i] = a[i];
+    }
+    return b;
+}
+
+fn mbs_bip340_bytes64(a: [u8; 64]) -> bytes {
+    let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..64u64 {
+        b[i] = a[i];
+    }
+    return b;
+}
+
+// `S.pk(sk)`.
+pub fn mbs_bip340_pk(sk: secret [u8; 32]) -> [u8; 32] {
+    return bip340_key(mbs_bip340_bytes32(sk)).b;
+}
+
+// `S.sign(sk, items..)` over the framed items.
+pub fn mbs_bip340_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {
+    return bip340_sign(mbs_bip340_bytes32(sk), msg, b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00").b;
+}
+
+// `S.verify(pk, items.., sig)` over the framed items.
+pub fn mbs_bip340_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {
+    return bip340_verify(mbs_bip340_bytes32(pk), msg, mbs_bip340_bytes64(sig));
+}
+
+fn mbs_bip340_arr32(b: bytes) -> [u8; 32] {
+    let mut a: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        a[i] = b[i];
+    }
+    return a;
+}
+
+fn mbs_bip340_arr64(b: bytes) -> [u8; 64] {
+    let mut a: [u8; 64] = [0u8; 64];
+    for i in 0..64u64 {
+        a[i] = b[i];
+    }
+    return a;
+}
+
+test "mbs_bip340: official vector 0" {
+    let sk = mbs_bip340_arr32(b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x03");
+    let msg = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    let pk = mbs_bip340_arr32(b"\xf9\x30\x8a\x01\x92\x58\xc3\x10\x49\x34\x4f\x85\xf8\x9d\x52\x29\xb5\x31\xc8\x45\x83\x6f\x99\xb0\x86\x01\xf1\x13\xbc\xe0\x36\xf9");
+    let sig = mbs_bip340_arr64(b"\xe9\x07\x83\x1f\x80\x84\x8d\x10\x69\xa5\x37\x1b\x40\x24\x10\x36\x4b\xdf\x1c\x5f\x83\x07\xb0\x08\x4c\x55\xf1\xce\x2d\xca\x82\x15\x25\xf6\x6a\x4a\x85\xea\x8b\x71\xe4\x82\xa7\x4f\x38\x2d\x2c\xe5\xeb\xee\xe8\xfd\xb2\x17\x2f\x47\x7d\xf4\x90\x0d\x31\x05\x36\xc0");
+    assert(mbs_bip340_pk(sk) == pk);
+    assert(mbs_bip340_sign(sk, msg) == sig);
+    assert(mbs_bip340_verify(pk, msg, sig));
+    assert(mbs_bip340_verify(pk, b"\x01", sig) == false);
+}

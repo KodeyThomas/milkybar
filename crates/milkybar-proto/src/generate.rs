@@ -241,9 +241,8 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
             bound_in: HashMap::new(),
         });
     }
-    // WS20 part a M5 brings the asymmetric schemes to the VM; until then the generator refuses.
-    if let Some(d) = (proto.prims.iter()).find(|d| matches!(d.kind, PrimKind::Sig | PrimKind::Kem))
-    {
+    // WS20 part a M5b brings the KEM to the VM; until then the generator refuses.
+    if let Some(d) = (proto.prims.iter()).find(|d| d.kind == PrimKind::Kem) {
         return reject(
             format!(
                 "`{} {}` has no VM implementation yet (WS20 part a M5)",
@@ -253,6 +252,7 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
             d.span,
         );
     }
+    prims::check_sig_libraries(&g)?;
     g.provision_psks()?;
     g.setup()?;
     for (i, step) in proto.steps.iter().enumerate() {

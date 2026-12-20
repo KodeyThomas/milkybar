@@ -138,3 +138,67 @@ fn a_groupless_hash_uses_the_no_group_domain() {
     assert_ne!(digest(Profile::NONE), digest(Profile::LEGACY));
     assert_ne!(digest(Profile::NONE), digest(Profile::SECP256K1));
 }
+
+/// A `sig` runs its `lib/lang` adapter, carried after the prelude until WS17 M7(b)/(c) make the
+/// curve libraries importable: Server's signature verifies at Client, and it is the scheme's
+/// signature over the framed items, as the engine computes it (WS20 part a, M5a).
+#[test]
+fn an_ed25519_signature_verifies_and_matches_the_engine_scheme() {
+    let g = generate("signed_dh.mb");
+    assert!(g.imports.is_empty());
+    assert!(g.libraries.contains("// ---- lib/lang/mbs_ed25519.mb ----"));
+    assert!(!g.libraries.contains("// ---- lib/lang/ed25519.mb ----"));
+    assert_eq!(
+        g.messages.iter().find(|m| m.var == "t").unwrap().ty,
+        Ty::Bytes(64)
+    );
+    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut |_, b| {
+        Some(b.to_vec())
+    })
+    .unwrap();
+    assert!(s.all_accepted(&g), "{:?}", s.aborted);
+    let schemes = LangSchemes::new().unwrap();
+    let ssk = var(&g, &s, "Server", "ssk");
+    let vk = var(&g, &s, "Server", "vk");
+    assert_eq!(schemes.asym("ed25519", "pk", &[ssk]).unwrap(), vk);
+    // `e` as sent: its 32-byte encoding (the state holds its coordinates).
+    let sent = g.messages.iter().position(|m| m.var == "e").unwrap();
+    let e = s.sent[sent].as_deref().unwrap();
+    let msg = [&[5u8, 2, 0, 0, 0][..], b"dh", &[2u8, 32, 0, 0, 0], e].concat();
+    let t = schemes.asym("ed25519", "sign", &[ssk, &msg]).unwrap();
+    assert_eq!(var(&g, &s, "Server", "t"), t.as_slice());
+    assert_eq!(
+        schemes.asym("ed25519", "verify", &[vk, &msg, &t]).unwrap(),
+        [1]
+    );
+}
+
+/// The generator refuses an ECDSA signature, and a signature library whose curve meets the
+/// group's: both stay UNKNOWN in the engine.
+#[test]
+fn signatures_the_vm_cannot_run_are_refused() {
+    let refuse = |src: &str, why: &str| {
+        let proto = milkybar_core::parser::parse_str(src).unwrap();
+        let err = milkybar_proto::generate(&proto).unwrap_err();
+        assert!(err.message.contains(why), "{}", err.message);
+    };
+    let body = |group: &str, scheme: &str| {
+        format!(
+            "protocol P {{ group G = {group}; sig S = {scheme};
+               role A {{ secret sk = random(S.Sk); public vk = S.pk(sk); }}
+               role B {{ knows A.vk; }}
+               step s {{ A {{ let t = S.sign(sk, \"m\"); }} A -> B: t; B {{ assert S.verify(vk, \"m\", t); }} }}
+               goal secrecy A.sk; }}"
+        )
+    };
+    refuse(
+        &body("Ristretto255", "ecdsa_secp256k1"),
+        "DER signatures have no fixed length",
+    );
+    let secp = "Secp256k1 encoding sec1_compressed hash sha256";
+    refuse(&body(secp, "ed25519"), "defines field `Scalar` again");
+    refuse(
+        &body("Ristretto255", "bip340"),
+        "defines field `Scalar` again",
+    );
+}
