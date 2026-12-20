@@ -138,6 +138,15 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             StepItem::RoleBlock(_) => 0,
         })
         .sum();
+    // Each slot's width: a delivered byte string of another length aborts
+    // its receiver, as the generated code's fixed-size inbox does.
+    let widths: Vec<Option<usize>> = crate::analyzer::wire_types(proto)
+        .into_iter()
+        .map(|t| match t {
+            Some(crate::analyzer::Ty::Bytes(n)) => Some(n as usize),
+            _ => None,
+        })
+        .collect();
     for s in 0..plan.sessions {
         rt.envs = longterm.clone();
         rt.session = Some(s);
@@ -175,7 +184,7 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                             // A value the codec cannot encode aborts its sender, and
                             // every delivery goes through the codec.
                             let sent = match sent {
-                                Some(v) if v.transmit().is_none() => {
+                                Some(v) if v.transmit(None).is_none() => {
                                     aborted.insert(sd.from.name.clone());
                                     None
                                 }
@@ -185,8 +194,10 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                                 Some(forced) => forced.clone(),
                                 None => sent.clone(),
                             };
-                            let delivered = attempted.as_ref().and_then(Value::transmit);
-                            // Bytes that do not decode abort the receiver.
+                            let width = widths.get(k % sends_per_session).copied().flatten();
+                            let delivered = attempted.as_ref().and_then(|v| v.transmit(width));
+                            // Bytes that do not decode abort the receiver, as
+                            // does a byte string of another width.
                             if attempted.is_some() && delivered.is_none() {
                                 aborted.insert(sd.to.name.clone());
                             }
@@ -271,12 +282,9 @@ impl<'a, R: RngCore + CryptoRng> Runtime<'a, R> {
             .get_mut(label)
             .and_then(VecDeque::pop_front);
         Some(match value {
-            Some(v) if v.type_name() == kind => Ok(v),
+            Some(v) if v.ty() == kind => Ok(v),
             Some(v) => fatal(
-                format!(
-                    "recorded draw for `{label}` is {}, not {kind}",
-                    v.type_name()
-                ),
+                format!("recorded draw for `{label}` is {}, not {kind}", v.ty()),
                 span,
             ),
             None => fatal(format!("no recorded draw for `{label}`"), span),
@@ -353,14 +361,14 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
         };
         let v = self.eval(Some(role), &b.value)?;
         if let Some(ty) = &b.ty
-            && ty.name != v.type_name()
+            && ty.name != v.ty()
         {
             return fatal(
                 format!(
                     "`{}` declared {} but evaluated to {}",
                     b.name.name,
                     ty.name,
-                    v.type_name()
+                    v.ty()
                 ),
                 b.span,
             );
@@ -403,6 +411,17 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
             ExprKind::Int(n) => Ok(Value::Scalar(Fq::from_u64(self.profile.group, *n))),
             ExprKind::String(s) => Ok(Value::Str(s.clone())),
             ExprKind::Bool(b) => Ok(Value::Bool(*b)),
+            ExprKind::Bytes(b) => Ok(Value::Bytes(b.clone())),
+            ExprKind::Slice { expr, start, end } => match self.eval(role, expr)? {
+                Value::Bytes(b) => match b.get(*start as usize..*end as usize) {
+                    Some(part) if start < end => Ok(Value::Bytes(part.to_vec())),
+                    _ => fatal(
+                        format!("slice [{start}..{end}] of {} bytes", b.len()),
+                        e.span,
+                    ),
+                },
+                v => fatal(format!("cannot slice {}", v.type_name()), e.span),
+            },
             ExprKind::Unary { expr, .. } => match self.eval(role, expr)? {
                 Value::Scalar(s) => Ok(Value::Scalar(-s)),
                 Value::Point(p) => Ok(Value::Point(-p)),
@@ -438,14 +457,14 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
                 if let Some(draw) = self.forced_draw(t, span) {
                     return draw;
                 }
-                match t.as_str() {
-                    "Scalar" => Ok(Value::Scalar(Fq::random(self.profile.group, self.rng))),
-                    "Bytes" => {
-                        let mut b = vec![0u8; 32];
+                match (t.as_str(), bytes_width(t)) {
+                    ("Scalar", _) => Ok(Value::Scalar(Fq::random(self.profile.group, self.rng))),
+                    (_, Some(n @ 1..=64)) => {
+                        let mut b = vec![0u8; n as usize];
                         self.rng.fill_bytes(&mut b);
                         Ok(Value::Bytes(b))
                     }
-                    _ => fatal("random expects `Scalar` or `Bytes`", span),
+                    _ => fatal("random expects `Scalar` or `Bytes<N>`, N <= 64", span),
                 }
             }
             "inv" => match args {
@@ -485,7 +504,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
 
 /// Whether `owner.var` (bound) survives the group's wire codec.
 fn encodable_in(envs: &BTreeMap<String, Env>, owner: &str, var: &str) -> bool {
-    envs[owner][var].transmit().is_some()
+    envs[owner][var].transmit(None).is_some()
 }
 
 /// Role-level resolution as generated code runs it (`milkybar-proto`): a role's items of one

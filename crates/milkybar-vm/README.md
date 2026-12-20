@@ -227,9 +227,20 @@ copy costs `3 * words(len)` plus the copying frame's memory expansion, one
 `DynamicGas` charge at the `CALL` or `RET`, after every limit check and
 followed by a `MemRead` of the source range in the copying frame. `CSELECT`
 runs `U256::cselect`, a masked select with no branch on any operand
-(section 5), so its gas and events never depend on its operands. The
-lowering emits none of these yet (rework M4b); version 1 has none of them,
-and every other price is unchanged.
+(section 5), so its gas and events never depend on its operands. Since
+rework M4b the lowering passes every internal `bytes` argument and result
+through these buffers (`milkybar-lower` README); it emits no `CSELECT` yet.
+Version 1 has none of them, and every other price is unchanged.
+
+**Body stability (rework M5).** Two tests hold R11 checks 1 and 3 on the
+rework's result. `milkybar-proto`'s `tests/body_hash.rs` lowers every
+`lib/lang` and `examples/lang` test block, every bundle and every protocol
+under `examples/` that generates (with its secp256k1 twin) at version 2, and
+requires one `function_hash` per library function, keyed by its defining
+file and name. Only `mb_protocol.mb`, which reads the group's constants, is
+keyed by the group module as well. `milkybar-symvm`'s `pin` module pins the
+hash of every intrinsic row, and `pin::bind` is the binding check of R7: the
+VM's hash, the manifest's `body_sha256` and the pin must agree.
 
 ### 3. Operand model
 

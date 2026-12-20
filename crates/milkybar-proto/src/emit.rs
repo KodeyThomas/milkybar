@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashMap};
 use milkybar_core::ast::BindingKind;
 use milkybar_core::span::{Diagnostic, Span};
 
-use crate::generate::{Gen, GlobalAssert, Op, field};
+use crate::generate::{Gen, GlobalAssert, Helper, Op, field};
 use crate::labels::{Label, Labelling, Origin};
 use crate::*;
 
@@ -103,8 +103,7 @@ impl Out {
 
     /// Store `value` of type `ty` at `arr[off..]`, in its wire encoding, or in its state encoding
     /// when `state` is `Some(secret)`. In state a point's flag is stored by a branch, on its
-    /// declassified value if `secret`; so is a `Bool`, which stays a secret branch (L0401) until
-    /// a `bool` can become a byte without one.
+    /// declassified value if `secret`. A `Bool` is the byte `value as u8`, with no branch.
     fn store(
         &mut self,
         b: &Backend,
@@ -132,8 +131,8 @@ impl Out {
                 }
             }
             Ty::Point => self.put(arr, off, format!("mbg_encode({value})"), b.point_len),
-            Ty::Bytes => self.put(arr, off, value.to_string(), 32),
-            Ty::Bool => self.line(format!("    if {value} {{ {arr}[{off}u64] = 1u8; }}")),
+            Ty::Bytes(n) => self.put(arr, off, value.to_string(), n),
+            Ty::Bool => self.line(format!("    {arr}[{off}u64] = {value} as u8;")),
         }
     }
 
@@ -150,10 +149,10 @@ impl Out {
         public: &[Option<String>],
     ) {
         let zero = |ty| match ty {
-            Ty::Scalar => "0u256",
-            Ty::Point => b.identity,
-            Ty::Bytes => "[0u8; 32]",
-            Ty::Bool => "false",
+            Ty::Scalar => "0u256".to_string(),
+            Ty::Point => b.identity.to_string(),
+            Ty::Bytes(n) => format!("[0u8; {n}]"),
+            Ty::Bool => "false".to_string(),
         };
         let fields: Vec<String> = state
             .iter()
@@ -191,7 +190,11 @@ impl Out {
                     }
                 }
                 Ty::Scalar => read(self, v.offset, set(f, format!("mbg_scalar_from32({w})"))),
-                Ty::Bytes => read(self, v.offset, set(f, w.clone())),
+                Ty::BYTES => read(self, v.offset, set(f, w.clone())),
+                Ty::Bytes(n) => {
+                    let r = self.get(arr, v.offset, n);
+                    self.line(format!("    {};", set(f, r)));
+                }
                 Ty::Bool => {
                     let to = set(f, format!("{arr}[{}u64] == 1u8", v.offset));
                     self.line(format!("    {to};"));
@@ -298,6 +301,7 @@ impl Gen<'_> {
             }
         });
         emit_helpers(&mut out, self.backend, &self.invs);
+        emit_byte_helpers(&mut out, &self.helpers);
         for a in &mut out.asserts {
             a.secret = a.kind == AssertKind::Protocol && labels.secret_check(a.span);
         }
@@ -592,7 +596,7 @@ impl Gen<'_> {
                 out.assert(&format!("{d}.ok"), span, kind, false);
                 out.line(format!("    {dst} = {d}.{part};"));
             }
-            Ty::Bytes => out.line(format!("    {dst} = {raw};")),
+            Ty::Bytes(_) => out.line(format!("    {dst} = {raw};")),
             Ty::Bool => {
                 out.assert(&format!("msgs[{off}u64] <= 1u8"), span, kind, false);
                 out.line(format!("    {dst} = msgs[{off}u64] == 1u8;"));
@@ -676,5 +680,51 @@ fn emit_helpers(out: &mut Out, b: &Backend, invs: &[Span]) {
         "}",
     ] {
         out.line(l);
+    }
+}
+
+/// The byte-string helpers the code calls (WS20 part b), each copying bytes in a loop with
+/// constant bounds.
+fn emit_byte_helpers(out: &mut Out, helpers: &BTreeSet<Helper>) {
+    for &h in helpers {
+        let name = h.name();
+        out.line("");
+        let lines = match h {
+            Helper::First(n) => vec![
+                format!("// `random(Bytes<{n}>)`: the first {n} bytes of a 64-byte draw."),
+                format!("fn {name}(r: [u8; 64]) -> [u8; {n}] {{"),
+                format!("    let mut w: [u8; {n}] = [0u8; {n}];"),
+                format!("    for i in 0..{n}u64 {{ w[i] = r[i]; }}"),
+            ],
+            Helper::Cat(a, b) => vec![
+                format!("// `Bytes<{a}> ++ Bytes<{b}>`."),
+                format!(
+                    "fn {name}(x: [u8; {a}], y: [u8; {b}]) -> [u8; {}] {{",
+                    a + b
+                ),
+                format!("    let mut w: [u8; {0}] = [0u8; {0}];", a + b),
+                format!("    for i in 0..{a}u64 {{ w[i] = x[i]; }}"),
+                format!("    for i in 0..{b}u64 {{ w[{a}u64 + i] = y[i]; }}"),
+            ],
+            Helper::Slice(n, i, j) => vec![
+                format!("// `Bytes<{n}>[{i}..{j}]`."),
+                format!("fn {name}(x: [u8; {n}]) -> [u8; {}] {{", j - i),
+                format!("    let mut w: [u8; {0}] = [0u8; {0}];", j - i),
+                format!("    for i in 0..{}u64 {{ w[i] = x[{i}u64 + i]; }}", j - i),
+            ],
+            Helper::Bytes(n) => vec![
+                format!("// A `Bytes<{n}>` hash item's bytes."),
+                format!("fn {name}(a: [u8; {n}]) -> bytes {{"),
+                "    let z = mb_bytes32([0u8; 32]);".into(),
+                format!("    let mut w = z[0u64..{}u64];", n % 32),
+                format!("    for i in 0..{}u64 {{ w = w + z; }}", n / 32),
+                format!("    for i in 0..{n}u64 {{ w[i] = a[i]; }}"),
+            ],
+        };
+        for l in lines {
+            out.line(l);
+        }
+        out.line("    return w;");
+        out.line("}");
     }
 }

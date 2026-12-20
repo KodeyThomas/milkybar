@@ -110,6 +110,11 @@ pub const UNENCODABLE: &str = "M0903";
 pub const NOT_COMPILABLE: &str = "M1001";
 pub const GENERATED_NAME_CLASH: &str = "M1002";
 pub const VM_STOPPED: &str = "V0001";
+pub const BAD_BYTE_LITERAL: &str = "M0220";
+pub const BYTES_WIDTH: &str = "M0221";
+pub const BYTES_MISMATCH: &str = "M0222";
+pub const BAD_SLICE: &str = "M0223";
+pub const WIDE_DRAW: &str = "M0224";
 
 /// Every registered code, sorted.
 pub const REGISTRY: &[Code] = &[
@@ -343,6 +348,41 @@ language, such as `@`, `$` or a lone `!`. Remove it; a lone `!` is often a misty
         code: BAD_PRIM_DECL,
         title: "invalid primitive or `psk` declaration",
         explanation: "A primitive declaration names a scheme of its own kind, and a `psk` names a declared key type, such as `E.Key`, and at least two distinct roles. The message says which part is wrong.",
+    },
+    Code {
+        code: BAD_BYTE_LITERAL,
+        title: "invalid byte literal",
+        explanation: "A byte literal is `b\"...\"` or `0x` followed by hex digits, and has \
+at least one byte. Inside `b\"...\"` write printable ASCII or the escapes `\\\\`, \
+`\\\"`, `\\n`, `\\t` and `\\xNN`. A hex literal has an even number of digits, two \
+per byte: write `0x0a`, not `0xa`.",
+    },
+    Code {
+        code: BYTES_WIDTH,
+        title: "byte-string width out of range",
+        explanation: "`Bytes<N>` takes a constant width `N` with `1 <= N <= 65536`. `Bytes` \
+alone is `Bytes<32>`.",
+    },
+    Code {
+        code: BYTES_MISMATCH,
+        title: "byte-string width or type mismatch",
+        explanation: "Byte strings of different widths are different types: there is no \
+implicit padding or truncation. `==` and `!=` compare equal widths, and `++` joins two \
+byte strings into one whose width is the sum (at most 65536). Slice or concatenate to \
+reach the width you need.",
+    },
+    Code {
+        code: BAD_SLICE,
+        title: "invalid slice",
+        explanation: "A slice `b[i..j]` takes a byte string and constant integer bounds \
+with `0 <= i < j <= N`, where `N` is the width of `b`. The result is `Bytes<j - i>`. \
+Run-time indices are not part of the language.",
+    },
+    Code {
+        code: WIDE_DRAW,
+        title: "random draw wider than 64 bytes",
+        explanation: "`random(Bytes<N>)` takes the first `N` bytes of one 64-byte random \
+draw, so `N` is at most 64. Draw several values and join them with `++` for a wider one.",
     },
     Code {
         code: RESERVED_NAME,

@@ -2,12 +2,12 @@
 // x-only even-y keys, 64-byte r || s, 32-byte aux on signing. Key derivation and signing are
 // constant-time in the key and the nonce; verification is variable-time.
 
-struct Bip340Key {
+pub struct Bip340Key {
     ok: bool,
     b: [u8; 32],
 }
 
-struct Bip340Sig {
+pub struct Bip340Sig {
     ok: bool,
     b: [u8; 64],
 }
@@ -38,7 +38,7 @@ fn bip340_arr32_from_bytes(b: bytes, off: u64) -> [u8; 32] {
     return out;
 }
 
-fn bip340_key_eq(k: Bip340Key, want: bytes) -> bool {
+pub fn bip340_key_eq(k: Bip340Key, want: bytes) -> bool {
     if k.ok == false || len(want) != 32u64 {
         return false;
     }
@@ -51,7 +51,7 @@ fn bip340_key_eq(k: Bip340Key, want: bytes) -> bool {
     return eq;
 }
 
-fn bip340_sig_eq(s: Bip340Sig, want: bytes) -> bool {
+pub fn bip340_sig_eq(s: Bip340Sig, want: bytes) -> bool {
     if s.ok == false || len(want) != 64u64 {
         return false;
     }
@@ -81,7 +81,7 @@ fn bip340_prepare(sk: bytes) -> Bip340Prep {
     return Bip340Prep { ok: true, d: dp, pk: pk };
 }
 
-fn bip340_key(sk: secret bytes) -> Bip340Key {
+pub fn bip340_key(sk: secret bytes) -> Bip340Key {
     let p = bip340_prepare(sk);
     if p.ok == false {
         return bip340_key_bad();
@@ -116,7 +116,7 @@ fn bip340_challenge(r_arr: [u8; 32], pk_arr: [u8; 32], msg: bytes) -> u256 {
     return e;
 }
 
-fn bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> Bip340Sig {
+pub fn bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> Bip340Sig {
     let p = bip340_prepare(sk);
     if p.ok == false || len(aux) != 32u64 {
         return bip340_sig_bad();
@@ -154,7 +154,7 @@ fn bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> Bip340Sig {
     return Bip340Sig { ok: true, b: out };
 }
 
-fn bip340_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
+pub fn bip340_verify(pk: bytes, msg: bytes, sig: bytes) -> bool {
     if len(pk) != 32u64 || len(sig) != 64u64 {
         return false;
     }

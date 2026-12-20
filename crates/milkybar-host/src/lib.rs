@@ -247,12 +247,16 @@ impl<'a> Host<'a> {
                 for slot in &e.outbox {
                     let m = &self.g.messages[slot.message];
                     let at = role.state_len + slot.offset;
-                    let bytes = &output[at..at + self.g.backend.wire_len(m.ty)];
+                    let len = self.g.backend.wire_len(m.ty);
+                    let bytes = &output[at..at + len];
                     s.sent[slot.message] = Some(bytes.to_vec());
                     s.delivered[slot.message] = match (&m.channel, session) {
+                        // A delivery of another length than the slot's is
+                        // dropped, so its receiver stops, as `Value::transmit`
+                        // has it.
                         (Channel::Wire { .. }, Some(session)) => {
                             match net.deliver(session, slot.message, bytes) {
-                                Delivery::Deliver(b) => Some(b),
+                                Delivery::Deliver(b) => Some(b).filter(|b| b.len() == len),
                                 Delivery::Drop => None,
                             }
                         }
@@ -272,8 +276,11 @@ impl<'a> Host<'a> {
     fn inject(&self, session: Option<usize>, call: &Call, s: &mut Session, net: &mut dyn Network) {
         let Some(session) = session else { return };
         for slot in &self.g.roles[call.role].entries[call.entry].outbox {
-            if let Channel::Wire { .. } = self.g.messages[slot.message].channel {
-                s.delivered[slot.message] = net.inject(session, slot.message);
+            let m = &self.g.messages[slot.message];
+            if let Channel::Wire { .. } = m.channel {
+                let len = self.g.backend.wire_len(m.ty);
+                s.delivered[slot.message] =
+                    net.inject(session, slot.message).filter(|b| b.len() == len);
             }
         }
     }

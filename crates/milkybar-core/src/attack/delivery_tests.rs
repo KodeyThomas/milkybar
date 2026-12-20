@@ -175,6 +175,73 @@ fn schnorr_secrecy_holds_over_every_delivery() {
     assert!(is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
 }
 
+/// Two Fiat-Shamir sessions overflow the product closure's row cap, but the
+/// masking proof covers every product the attacker can form, so it still
+/// settles secrecy (close-out §1.7, the product-closure budget).
+#[test]
+fn masking_settles_secrecy_past_the_product_closure_budget() {
+    let r = run_file("corpus/replay_fs_verifier_nonce_ok");
+    let v = verdict(&r, "secrecy Prover.x");
+    assert!(
+        matches!(v, Verdict::Holds(m) if m.contains("fresh draw of its own")),
+        "{v:?}"
+    );
+    assert!(
+        r.notes
+            .iter()
+            .any(|n| n.contains("hit its budget") && n.contains("masking argument")),
+        "the report must still name the cap: {:?}",
+        r.notes
+    );
+}
+
+/// A cut closure without the masked shape stays UNKNOWN: every observed row
+/// shares one nonce, so no row carries a draw of its own.
+#[test]
+fn a_cut_closure_without_masking_stays_unknown() {
+    let n = super::budget::MAX_PRODUCT_SINGLES + 1;
+    let lets: String = (0..n)
+        .map(|i| format!("let m{i} = k + {}; ", i + 1))
+        .collect();
+    let sent: Vec<String> = (0..n).map(|i| format!("m{i}")).collect();
+    let src = format!(
+        "protocol Wide {{ group G = Ristretto255;
+          role A {{ secret x = random(Scalar); nonce k = random(Scalar); }}
+          role B {{}}
+          step send {{ A {{ {lets} }} A -> B: {}; }}
+          threat {{ network active; }}
+          goal secrecy A.x; }}",
+        sent.join(", ")
+    );
+    let r = run_src(&src);
+    let v = verdict(&r, "secrecy");
+    assert!(
+        matches!(v, Verdict::Unknown(m) if m.contains("product closure hit its budget")),
+        "{v:?}"
+    );
+}
+
+/// The masking proof's field argument knows only group and hash terms, so with
+/// a primitive declared it does not stand in for a cut closure.
+#[test]
+fn masking_does_not_override_a_cut_closure_with_primitives() {
+    let path = format!(
+        "{}/../../examples/corpus/replay_fs_verifier_nonce_ok.mb",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let src = std::fs::read_to_string(path).unwrap().replacen(
+        "group G = Ristretto255;",
+        "group G = Ristretto255;\n    mac M = hmac_sha256;",
+        1,
+    );
+    let r = run_src(&src);
+    let v = verdict(&r, "secrecy Prover.x");
+    assert!(
+        matches!(v, Verdict::Unknown(m) if m.contains("product closure hit its budget")),
+        "{v:?}"
+    );
+}
+
 #[test]
 fn diffie_hellman_scalars_hold_over_every_delivery() {
     for file in [

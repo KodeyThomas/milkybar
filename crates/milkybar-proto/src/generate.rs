@@ -62,13 +62,15 @@ pub(crate) fn reads(e: &Expr) -> Vec<String> {
         let name = match &e.kind {
             ExprKind::Ident(n) => n.clone(),
             ExprKind::Qualified { role, var } => format!("{}.{}", role.name, var.name),
-            ExprKind::Unary { expr, .. } => return walk(expr, out),
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => return walk(expr, out),
             ExprKind::Binary { left, right, .. } => {
                 walk(left, out);
                 return walk(right, out);
             }
             ExprKind::Call { args, .. } => return args.iter().for_each(|a| walk(a, out)),
-            ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => return,
+            ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bytes(_) | ExprKind::Bool(_) => {
+                return;
+            }
         };
         if !out.contains(&name) {
             out.push(name);
@@ -135,6 +137,32 @@ pub(crate) struct Gen<'p> {
     /// The span of each `inv` call site; call site `i` goes through its own `mbp_inv_{i}`, so a
     /// trap on a zero input names its protocol span.
     pub(crate) invs: Vec<Span>,
+    /// The byte-string helpers the code calls (WS20 part b).
+    pub(crate) helpers: BTreeSet<Helper>,
+}
+
+/// A generated helper on `[u8; N]` values, one per shape (WS20 part b).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Helper {
+    /// `random(Bytes<n>)`, `n != 32`: the first `n` bytes of a 64-byte draw.
+    First(usize),
+    /// `[u8; a] ++ [u8; b]`.
+    Cat(usize, usize),
+    /// `[u8; n][i..j]`.
+    Slice(usize, usize, usize),
+    /// `[u8; n]` as `bytes`, for a hash item (`mb_bytes32` for 32).
+    Bytes(usize),
+}
+
+impl Helper {
+    pub(crate) fn name(self) -> String {
+        match self {
+            Helper::First(n) => format!("mbp_first{n}"),
+            Helper::Cat(a, b) => format!("mbp_cat_{a}_{b}"),
+            Helper::Slice(n, i, j) => format!("mbp_slice_{n}_{i}_{j}"),
+            Helper::Bytes(n) => format!("mbp_bytes{n}"),
+        }
+    }
 }
 
 /// Generate the implementation-language source for every role of a macro-expanded protocol.
@@ -181,6 +209,7 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
         backend,
         hashed: Vec::new(),
         invs: Vec::new(),
+        helpers: BTreeSet::new(),
     };
     for r in &proto.roles {
         if g.role_index(&r.name).is_ok() {
@@ -234,13 +263,13 @@ fn names(e: &Expr, roles: &mut Vec<String>, vars: &mut Vec<String>) {
             add(roles, &role.name);
             add(vars, &var.name);
         }
-        ExprKind::Unary { expr, .. } => names(expr, roles, vars),
+        ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => names(expr, roles, vars),
         ExprKind::Binary { left, right, .. } => {
             names(left, roles, vars);
             names(right, roles, vars);
         }
         ExprKind::Call { args, .. } => args.iter().for_each(|a| names(a, roles, vars)),
-        ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => {}
+        ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bytes(_) | ExprKind::Bool(_) => {}
     }
 }
 
@@ -650,7 +679,7 @@ impl<'p> Gen<'p> {
     fn bound(&self, r: usize, e: &Expr) -> bool {
         match &e.kind {
             ExprKind::Ident(n) => self.roles[r].ty(n).is_some() || self.generators.contains_key(n),
-            ExprKind::Unary { expr, .. } => self.bound(r, expr),
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => self.bound(r, expr),
             ExprKind::Binary { left, right, .. } => self.bound(r, left) && self.bound(r, right),
             ExprKind::Call { callee, args } => {
                 callee.name == "random" || args.iter().all(|a| self.bound(r, a))
@@ -857,6 +886,12 @@ impl<'p> Gen<'p> {
         Ok(global)
     }
 
+    /// The name of `h`, which the program then defines.
+    fn helper(&mut self, h: Helper) -> String {
+        self.helpers.insert(h);
+        h.name()
+    }
+
     fn expr(&mut self, scope: &Scope, e: &Expr) -> Res<(String, Ty)> {
         Ok(match &e.kind {
             ExprKind::Ident(n) => {
@@ -889,6 +924,23 @@ impl<'p> Gen<'p> {
             }
             ExprKind::Int(n) => (format!("{n}u256"), Ty::Scalar),
             ExprKind::Bool(b) => (b.to_string(), Ty::Bool),
+            ExprKind::Bytes(b) => {
+                let items: Vec<String> = b.iter().map(|x| format!("{x}u8")).collect();
+                (format!("[{}]", items.join(", ")), Ty::Bytes(b.len()))
+            }
+            ExprKind::Slice { expr, start, end } => match self.expr(scope, expr)? {
+                (c, Ty::Bytes(n)) if start < end && *end as usize <= n => {
+                    let (i, j) = (*start as usize, *end as usize);
+                    let h = self.helper(Helper::Slice(n, i, j));
+                    (format!("{h}({c})"), Ty::Bytes(j - i))
+                }
+                (_, t) => {
+                    return reject(
+                        format!("cannot slice {} as [{start}..{end}]", t.name()),
+                        e.span,
+                    );
+                }
+            },
             ExprKind::String(_) => {
                 return reject(
                     "a string is only supported as the tag of `hash`/`hash_scalar`",
@@ -907,11 +959,15 @@ impl<'p> Gen<'p> {
                 match (op, lt, rt) {
                     (Add, Scalar, Scalar) => (format!("addmod({l}, {r}, MBG_Q)"), Scalar),
                     (Sub, Scalar, Scalar) => (format!("submod({l}, {r}, MBG_Q)"), Scalar),
-                    (Mul, Scalar, Scalar) => (format!("mulmod({l}, {r}, MBG_Q)"), Scalar),
+                    (Mul, Scalar, Scalar) => (format!("smul({l}, {r}).v"), Scalar),
                     (Add, Point, Point) => (format!("mbg_add({l}, {r})"), Point),
                     (Sub, Point, Point) => (format!("mbg_add({l}, mbg_neg({r}))"), Point),
                     (Mul, Scalar, Point) => (format!("mbg_mul({l}, {r})"), Point),
                     (Mul, Point, Scalar) => (format!("mbg_mul({r}, {l})"), Point),
+                    (Concat, Bytes(a), Bytes(b)) => {
+                        let h = self.helper(Helper::Cat(a, b));
+                        (format!("{h}({l}, {r})"), Bytes(a + b))
+                    }
                     (Eq, Point, Point) => (format!("mbg_eq({l}, {r})"), Bool),
                     (Neq, Point, Point) => (format!("!mbg_eq({l}, {r})"), Bool),
                     (Eq, a, b) if a == b => (format!("({l} == {r})"), Bool),
@@ -945,10 +1001,10 @@ impl<'p> Gen<'p> {
                     },
                 ],
             ) => {
-                let ty = match t.as_str() {
-                    "Scalar" => Ty::Scalar,
-                    "Bytes" => Ty::Bytes,
-                    _ => return reject("random expects `Scalar` or `Bytes`", span),
+                let ty = match (t.as_str(), bytes_width(t)) {
+                    ("Scalar", _) => Ty::Scalar,
+                    (_, Some(n @ 1..=64)) => Ty::Bytes(n as usize),
+                    _ => return reject("random expects `Scalar` or `Bytes<N>`, N <= 64", span),
                 };
                 let Scope::Role(r, Some(site)) = scope else {
                     return reject("`random` is only supported in a binding", span);
@@ -959,8 +1015,8 @@ impl<'p> Gen<'p> {
                     step: site.step.map(str::to_string),
                     ty,
                     len: match ty {
-                        Ty::Scalar => self.backend.profile.group.spec().wide_len,
-                        _ => 32,
+                        Ty::Bytes(n) => n,
+                        _ => self.backend.profile.group.spec().wide_len,
                     },
                 });
                 let draws = &mut self.roles[*r].entries[site.entry].entry.draws;
@@ -973,7 +1029,9 @@ impl<'p> Gen<'p> {
                 };
                 Ok(match ty {
                     Ty::Scalar => (format!("mb_scalar_from_wide({draw})"), ty),
-                    _ => (format!("mbp_first32({draw})"), ty),
+                    Ty::BYTES => (format!("mbp_first32({draw})"), ty),
+                    Ty::Bytes(n) => (format!("{}({draw})", self.helper(Helper::First(n))), ty),
+                    _ => unreachable!("a draw is a scalar or bytes"),
                 })
             }
             ("inv", [a]) => match self.expr(scope, a)? {
@@ -1011,7 +1069,10 @@ impl<'p> Gen<'p> {
                     items.push(match (c, ty) {
                         (c, Ty::Scalar) => format!("mb_item_scalar({c})"),
                         (c, Ty::Point) => format!("mbg_item_point({c})"),
-                        (c, Ty::Bytes) => format!("mb_item_bytes(mb_bytes32({c}))"),
+                        (c, Ty::BYTES) => format!("mb_item_bytes(mb_bytes32({c}))"),
+                        (c, Ty::Bytes(n)) => {
+                            format!("mb_item_bytes({}({c}))", self.helper(Helper::Bytes(n)))
+                        }
                         (_, Ty::Bool) => {
                             return reject(
                                 "a Bool hash item (type tag 4) is not implemented in mb_protocol.mb",
@@ -1028,7 +1089,7 @@ impl<'p> Gen<'p> {
                 self.hash_input = self.hash_input.max(len);
                 let tag = bytes_literal(tag);
                 Ok(if callee.name == "hash" {
-                    (format!("mb_hash_bytes({tag}, {payload})"), Ty::Bytes)
+                    (format!("mb_hash_bytes({tag}, {payload})"), Ty::BYTES)
                 } else {
                     (format!("mb_hash_scalar({tag}, {payload})"), Ty::Scalar)
                 })

@@ -4,6 +4,7 @@ mod algebra;
 mod asym;
 mod bind;
 mod budget;
+mod bytes;
 mod concurrency;
 mod coverage;
 mod declared;
@@ -23,6 +24,7 @@ mod search;
 mod shield;
 mod sim;
 mod soundness;
+mod source;
 mod special;
 mod symmetric;
 mod syntax;
@@ -33,6 +35,8 @@ mod timed;
 mod asym_tests;
 #[cfg(test)]
 mod bind_tests;
+#[cfg(test)]
+mod bytes_tests;
 #[cfg(test)]
 mod concurrency_tests;
 #[cfg(test)]
@@ -49,6 +53,8 @@ mod oracle_tests;
 mod quotient_tests;
 #[cfg(test)]
 mod shield_tests;
+#[cfg(test)]
+mod source_tests;
 #[cfg(test)]
 mod special_tests;
 #[cfg(test)]

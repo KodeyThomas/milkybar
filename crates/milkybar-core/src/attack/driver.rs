@@ -18,10 +18,9 @@ use super::oracle::Oracle;
 use super::report::{attack_trace, describe, trace_of};
 use super::schedule;
 use super::search::{DerivOutcome, DerivState, derive_for_session};
-use super::sim::{
-    Opt, derived_terms_allowed, interleaved_options, options_for, send_slots, simulate, simulate_on,
-};
+use super::sim::{Opt, derived_terms_allowed, interleaved_options, options_for, send_slots};
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
+use super::source::{Ast, RunSource};
 use super::special::special_soundness;
 use super::symmetric;
 use super::syntax::{role_exists, shadowed_generator_binding};
@@ -88,13 +87,17 @@ pub fn attack<R: RngCore + CryptoRng>(
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
     match proto.group_profile()?.group {
-        GroupId::Ristretto255 => attack_in::<R, curve25519_dalek::Scalar>(proto, options, rng),
-        GroupId::Secp256k1 => attack_in::<R, k256::Scalar>(proto, options, rng),
+        GroupId::Ristretto255 => {
+            attack_in::<R, curve25519_dalek::Scalar, _>(proto, &Ast(proto), options, rng)
+        }
+        GroupId::Secp256k1 => attack_in::<R, k256::Scalar, _>(proto, &Ast(proto), options, rng),
     }
 }
 
-fn attack_in<R: RngCore + CryptoRng, F: Field>(
+/// The search over the runs `src` builds; everything else it reads from `proto`.
+pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
+    src: &S,
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
@@ -267,6 +270,23 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             role_exists(proto, r)?;
         }
     }
+    if let Some(why) = super::bytes::outside(proto) {
+        return Ok(AttackReport {
+            results: proto
+                .goals
+                .iter()
+                .map(|g| GoalResult {
+                    goal: describe(g),
+                    span: g.span,
+                    verdict: Verdict::Unknown(format!("not analysed: {why}")),
+                })
+                .collect(),
+            configs: 0,
+            exhaustive: false,
+            sessions: settings.sessions,
+            notes: Vec::new(),
+        });
+    }
     let prims = symmetric::uses_primitives(proto);
     let slots = send_slots(proto);
     let gen_name = proto
@@ -313,7 +333,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
 
     // validate goal variables against an honest baseline run
     {
-        let base = match simulate::<_, F>(proto, rng, settings.sessions, &[], None, None) {
+        let base = match src.run(rng, settings.sessions, &[] as &[Opt<F>], None, None) {
             Ok(run) => run,
             Err(mut err) => {
                 if let Some(b) = shadowed_generator_binding(proto) {
@@ -542,9 +562,9 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                         proto.span,
                     )
                 })?;
-            simulate_on(proto, rng, settings.sessions, &config, None, None, &events)
+            src.run_on(rng, settings.sessions, &config, None, None, &events)
         } else {
-            simulate(proto, rng, settings.sessions, &config, None, None)
+            src.run(rng, settings.sessions, &config, None, None)
         }
         .map_err(|err| err.diagnostic(proto.span))?;
         menu_explored += 1;
@@ -636,7 +656,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
     if !settings.passive && derived_terms_allowed(proto) && pending_secrecy(&results) {
         let constants = secrecy_constants(proto);
         let honest_config = vec![Opt::<F>::Honest; total_slots];
-        if let Ok(honest) = simulate(proto, rng, settings.sessions, &honest_config, None, None) {
+        if let Ok(honest) = src.run(rng, settings.sessions, &honest_config, None, None) {
             let slot_info: Vec<(usize, String, bool)> = honest
                 .wires
                 .iter()
@@ -666,8 +686,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     let d = constant_deriv(&var, is_point, *c, &gen_name);
                     let mut config = vec![Opt::<F>::Honest; total_slots];
                     config[k] = Opt::Derived(d.clone());
-                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
-                    else {
+                    let Ok(run) = src.run(rng, settings.sessions, &config, None, None) else {
                         continue;
                     };
                     secrecy_extra += 1;
@@ -768,7 +787,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             })
             .collect();
         let budgets: Vec<WorkBudget> = pending.iter().map(|p| goal_work[p.0].clone()).collect();
-        let facts = delivery_facts(proto, rng, settings.sessions, &goals, &budgets);
+        let facts = delivery_facts(proto, src, rng, settings.sessions, &goals, &budgets);
         for (&(i, owner, var, forward), f) in pending.iter().zip(facts) {
             // Masking is shown over sequential runs only.
             masked[i] = f.masked && !settings.interleave;
@@ -785,7 +804,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 if !timing[i].honest_after(&config) {
                     continue;
                 }
-                let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None) else {
+                let Ok(run) = src.run(rng, settings.sessions, &config, None, None) else {
                     continue;
                 };
                 let spec = KnowledgeSpec {
@@ -859,6 +878,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         for target in 0..settings.sessions {
             match derive_for_session(
                 proto,
+                src,
                 rng,
                 settings.sessions,
                 &spec,
@@ -876,8 +896,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                             config[k] = opt;
                         }
                     }
-                    let Ok(run) = simulate(proto, rng, settings.sessions, &config, None, None)
-                    else {
+                    let Ok(run) = src.run(rng, settings.sessions, &config, None, None) else {
                         if matches!(state, DerivState::Tried { .. }) {
                             state = DerivState::Stopped(
                                 "a derived delivery could not be replayed on the final run".into(),
@@ -1028,6 +1047,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
         let oracle = Oracle {
             proto,
+            src,
             sessions: settings.sessions,
             spec: &spec,
             goal: Agreement {
@@ -1068,7 +1088,15 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         // the extractor report HOLDS on a weak challenge.
         let shape = analyze_soundness::<F>(proto, &verifier.name, &owner.name, &var.name);
         if shape.gate != SoundnessGate::Pass {
-            match forge_soundness(proto, rng, &verifier.name, &owner.name, &var.name, &shape) {
+            match forge_soundness(
+                proto,
+                src,
+                rng,
+                &verifier.name,
+                &owner.name,
+                &var.name,
+                &shape,
+            ) {
                 Some(attack) => {
                     results[i] = Some(attack);
                 }
@@ -1081,7 +1109,8 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             }
             continue;
         }
-        let honest = simulate::<_, F>(proto, rng, settings.sessions, &[], None, None)
+        let honest = src
+            .run(rng, settings.sessions, &[] as &[Opt<F>], None, None)
             .map_err(|err| err.diagnostic(proto.span))?;
         if let Some(why) = special_soundness(proto, &honest, &verifier.name, &owner.name, &var.name)
         {
@@ -1097,7 +1126,8 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 }
             })
             .collect();
-        let run = simulate(proto, rng, 2, &config, Some(&owner.name), None)
+        let run = src
+            .run(rng, 2, &config, Some(&owner.name), None)
             .map_err(|err| err.diagnostic(proto.span))?;
         if !run.accepted[0].contains(&verifier.name) {
             results[i] = Some(Verdict::Unknown(format!(
@@ -1175,8 +1205,22 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             *r = x;
         }
     }
+    // Without a wire there is nothing to deliver, so, as on a passive network,
+    // the menu's one configuration is the whole attacker.
+    let attacker_delivers = !settings.passive && total_slots > 0;
+    // The masking proof (`delivery::masked`) covers every product and quotient
+    // the attacker can form, so a closure that is cut short or outside the
+    // affine fragment does not weaken it. Its field argument knows only group
+    // and hash terms, so it stands in for the closure only without primitives.
+    let mask_proof: Vec<bool> = masked.iter().map(|m| *m && !prims).collect();
     for (i, cut) in product_cut.iter().enumerate() {
-        if *cut {
+        if *cut && mask_proof[i] {
+            notes.push(format!(
+                "the attacker's scalar product closure hit its budget ({}); the masking argument, which does not rely on the closure, still applies to `{}`",
+                product_bounds(),
+                describe(&proto.goals[i])
+            ));
+        } else if *cut {
             notes.push(format!(
                 "the attacker's scalar product closure hit its budget ({}); `{}` is reported UNKNOWN rather than deciding the goal while its product closure is incomplete",
                 product_bounds(),
@@ -1272,13 +1316,13 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             span: g.span,
             verdict: r.unwrap_or_else(|| {
                 let methods_secrecy = matches!(g.kind, GoalKind::Secrecy { .. }) && secrecy_extra > 0;
-                if *cut {
+                if *cut && !mask_proof[i] {
                     return Verdict::Unknown(format!(
                         "no attack found, but the scalar product closure hit its budget ({}): {menu_bounds}",
                         product_bounds()
                     ));
                 }
-                if let Some(why) = fragment {
+                if let Some(why) = fragment.as_ref().filter(|_| !mask_proof[i]) {
                     let closure = match prims {
                         true => "the attacker's closure",
                         false => "the affine closure",
@@ -1315,9 +1359,10 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 // several generators, ...) nothing synthesises an attacker-computed
                 // delivery, so a menu miss is not evidence of agreement. A passive
                 // network is the exception: every delivery is honest, so the menu's
-                // single honest strategy per slot is the whole attacker.
+                // single honest strategy per slot is the whole attacker. So is a
+                // protocol that sends nothing: there is no delivery to choose.
                 if matches!(g.kind, GoalKind::Agreement { .. })
-                    && !settings.passive
+                    && attacker_delivers
                     && let DerivState::NotApplicable(why) = st
                 {
                     return Verdict::Unknown(format!(
@@ -1327,7 +1372,7 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 // A derivation search that stopped or hit a budget covered only
                 // part of the attacker's deliveries; the menu alone is no evidence.
                 if matches!(g.kind, GoalKind::Agreement { .. })
-                    && !settings.passive
+                    && attacker_delivers
                     && let DerivState::Stopped(why) | DerivState::BudgetCut(why) = st
                 {
                     return Verdict::Unknown(format!(
@@ -1338,6 +1383,14 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                     && !settings.passive
                     && !masked[i]
                     && let Some(why) = super::coverage::secrecy_coverage_gap(proto)
+                {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
+                    ));
+                }
+                if matches!(g.kind, GoalKind::Secrecy { .. })
+                    && !settings.passive
+                    && let Some(why) = super::bytes::structured_delivery(proto)
                 {
                     return Verdict::Unknown(format!(
                         "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
@@ -1357,6 +1410,11 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
                 if methods_secrecy {
                     bounds.push_str(
                         ", plus constant-delivery strategies for secrecy tried one slot at a time (constants from small integers, unit fractions and up to 16 protocol literals)",
+                    );
+                }
+                if !attacker_delivers && !settings.passive {
+                    bounds.push_str(
+                        ", and no step sends a message, so that configuration is every attacker strategy",
                     );
                 }
                 if masked[i] {
@@ -1380,6 +1438,26 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         }
         })
         .collect();
+    // The `bytes/1` theory is shown complete for the attacker's knowledge,
+    // which secrecy rests on; nothing else here models byte strings: the
+    // derivation search and the tag binding refuse or ignore them.
+    if super::bytes::builds(proto) {
+        for (r, g) in results.iter_mut().zip(&proto.goals) {
+            let Verdict::Holds(m) = &r.verdict else {
+                continue;
+            };
+            let decided = match g.kind {
+                GoalKind::Secrecy { .. } => true,
+                GoalKind::Agreement { .. } => settings.passive,
+                _ => false,
+            };
+            if !decided {
+                r.verdict = Verdict::Unknown(format!(
+                    "{m}; but the protocol builds byte strings, and only secrecy is decided over the `bytes/1` theory"
+                ));
+            }
+        }
+    }
     if settings.interleave {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
             let Verdict::Holds(m) = &r.verdict else {
@@ -1451,7 +1529,23 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
         }
     }
     let rom = proto.threat.as_ref().is_some_and(|t| t.rom_programmable);
-    if let Some(shape) = super::concurrency::shape(proto) {
+    let shapes = super::concurrency::shapes(proto);
+    if let Some((_, shape)) = shapes.first() {
+        // The guard lifts per shape (README §4.7), here for aggregated nonces
+        // only: the interleaved menu was exhaustive, the theories are the
+        // reviewed group and hash ones, nothing is compromised, and no
+        // signer's challenge can be steered after it reveals its nonce.
+        let lifted = settings.interleave
+            && exhaustive
+            && settings.sessions <= MAX_INTERLEAVED_SESSIONS
+            && !prims
+            && settings.corrupt.is_empty()
+            && settings.leaks.is_empty()
+            && settings.grants.is_empty()
+            && shapes
+                .iter()
+                .all(|(k, _)| *k == super::concurrency::Kind::Aggregate)
+            && super::concurrency::ros_risk(proto).is_none();
         for (r, g) in results.iter_mut().zip(&proto.goals) {
             if !matches!(
                 g.kind,
@@ -1459,12 +1553,16 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             ) {
                 continue;
             }
-            if let Verdict::Holds(m) = &r.verdict {
+            if let Verdict::Holds(m) = &mut r.verdict {
+                if lifted {
+                    m.push_str(&format!("; {} ({shape})", super::concurrency::LIFTED));
+                    continue;
+                }
                 r.verdict =
                     Verdict::Unknown(format!("{m}; but {} ({shape})", super::concurrency::REASON));
             }
-            if rom && matches!(r.verdict, Verdict::Unknown(_)) {
-                notes.push(super::concurrency::ros_note(&r.goal, &shape));
+            if rom && !lifted && matches!(r.verdict, Verdict::Unknown(_)) {
+                notes.push(super::concurrency::ros_note(&r.goal, shape));
             }
         }
     }
@@ -1482,13 +1580,22 @@ fn attack_in<R: RngCore + CryptoRng, F: Field>(
             symmetric::settle(proto, &g.kind, &mut r.verdict);
         }
     }
+    // A run the source could not build is no evidence: no goal holds on the rest.
+    let gap = src.gap();
+    if let Some(gap) = &gap {
+        for r in &mut results {
+            if let Verdict::Holds(m) | Verdict::Vacuous(m) = &r.verdict {
+                r.verdict = Verdict::Unknown(format!("{m}; but {gap}"));
+            }
+        }
+    }
     if proto.goals.is_empty() {
         notes.push("no goals declared; add `goal ...;` lines to check something".into());
     }
     Ok(AttackReport {
         results,
         configs: menu_explored,
-        exhaustive,
+        exhaustive: exhaustive && gap.is_none(),
         sessions: settings.sessions,
         notes,
     })

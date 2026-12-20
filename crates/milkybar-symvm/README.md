@@ -1,10 +1,15 @@
 # milkybar-symvm
 
-Status: **M7, the concrete step loop** (plan workstream WS18). The owner signed
-off this design on 2026-12-19. The crate holds a concrete-only step loop
-(`src/step.rs`) whose outcome and event trace equal `VerifiedArtifact::execute`'s,
-and `lockstep`, the cross-check of §4.9 rule 3. Tags, lifting and the search
-(M8 onwards) are still design.
+Status: **M9a, the attack engine's `RunSource` seam, and M8b, the intrinsic binding**
+(plan workstream WS18). The owner signed off this design on 2026-12-19. The crate
+holds its own step loop (`src/step.rs`) whose outcome and event trace equal
+`VerifiedArtifact::execute`'s, `lockstep` (the cross-check of §4.9 rule 3), and
+`lift`: one tagged run of an entry with the rules of §4.2, §4.3 and §4.5
+(`src/lift.rs`, `src/cfg.rs`, `src/term.rs`, `src/group.rs`), which lifts a call of
+a pinned library function to its declared meaning's node (§4.4,
+`src/lift/intrinsic.rs`, `src/pin.rs`, `src/meaning.rs`). Summaries and
+`simulate_vm` (M9b) are still design; the engine's side of the seam (M9a) is in
+`milkybar-core::attack::source`. §4.9 rule 5's line trigger fired at M8a; see there.
 
 Owner direction (2026-12-19): "I'd like the VM to do attacks as well. It should
 be a general purpose compiled language for security protocols. Everything
@@ -311,13 +316,25 @@ This is still "through the VM": the terms come from executing the bytecode, so a
   - `EC_ADD`, `EC_DBL` and `EC_NEG` with the group descriptor and point operands: point `Poly` add, `2·` and neg. Each operand must cover all slots of one node.
   - `EC_SMUL`, `EC_SMUL_VT`, `EC_MSM` and `EC_MSM_VT`: `Σ kᵢ·Pᵢ` via `poly_mul_bounded`. A `Clear` scalar becomes a coefficient. A `Clear` point is accepted only if its coordinates are the manifest coordinates of a declared generator; any other constant point gives `UNKNOWN`, because no discrete log is known for it.
   - `EC_EQ`: on Weierstrass (prime order), the Bool node `Eq(P, Q)`. On Edwards it gives `Opaque`, because Ristretto elements are cosets and two equal elements may have unequal representatives. Only the intrinsic `mbg_eq` decides equality there.
-  - `EC_ON_CURVE`: on a lifted point, a Bool node that is true. Attacker points enter only through `mbg_decode`.
-  - `EC_TO_AFFINE`: `Opaque`.
+  - `EC_ON_CURVE`: on a lifted point, a `Clear` status of 1 (a Bool node that is always true). Attacker points enter only through `mbg_decode`.
+  - `EC_TO_AFFINE`: on a lifted point, the identity on its term: the output slots are the same node's coordinates, and the concrete check compares the point they represent with the node's value. Since #201 secp256k1 `padd` reaches it on a lifted point.
+  - The status word of every modelled group or field op is `Clear` and must be 1 on the run, except `F_INV`'s (`NonZero(x)`) and Weierstrass `EC_EQ`'s (the `Eq` node).
+  - A `Clear` point operand is accepted as a declared generator or the identity (its discrete log is 0); any other gives `UNKNOWN`.
 - **Hash compressions.** `SHA256_BLOCK`, `SHA512_BLOCK` and `KECCAK_F1600`: `Opaque`. Hashes exist only as whole `mb_hash_*` intrinsics.
 - **Equality.** `EQ` of two `Whole` parts of the same type gives `Eq(a, b)`. `EQ` of `Byte(e, i)` parts of two nodes gives the i-th part of `Eq(a, b)`. An `AND` chain over all n parts gives `Eq(a, b)`, which is how `[u8; 32] ==` lowers. A partial chain gives `Opaque`.
+- **Bool plumbing.** `ISZERO` of a Bool node gives `Not`, and `AND` with a `Clear` 1 keeps a Bool node or a partial chain (the `acc = 1` that `[u8; N] ==` starts from).
 - **Everything else on a tagged word is `Opaque`.** That covers the other arithmetic, bit, shift, comparison and `EXP` opcodes.
 
 Each XOP is also checked concretely: the term's concrete value must equal the precompile's output, or the lift is `UNKNOWN`.
+
+**As built (M8a).** The concrete half of a node is computed independently of the precompiles: scalars mod `q` on `U256` arithmetic, Edwards points as `curve25519-dalek` `EdwardsPoint`s and secp256k1 points as `k256` `ProjectivePoint`s. Edwards points stay exact representatives, not Ristretto cosets, because the precompiles act on representatives; `EC_SMUL` multiplies by the integer word, so the reference does too (`k = qℓ + r`, which differs from `r·P` on a torsion part). A precompile's output point is mapped back through its affine coordinates (and, on Edwards, `T = XY/Z`) before the comparison. A tagged word's tags are:
+
+- `Clear`, `Opaque(pc)`;
+- `Whole(n)` for a scalar or Bool node, `Coord(n, k)`, and `Byte(n, i)` for byte `i` of a bytes node held as a word (one word per byte);
+- `Chain(c)`, a partial `EQ`/`AND` chain over the byte parts of two bytes nodes;
+- `Mixed(m)`, a word whose 32 bytes carry different tags, as `MLOAD` reads packed bytes; storing it writes those bytes' tags back.
+
+Shadow memory holds one `ByteTag` (a word's tag and the byte's index in it) per byte. A group whose order and descriptor are not Ristretto255's Edwards curve or secp256k1 has no reference meanings, and `Group::new` refuses it.
 
 ### 4.4 Intrinsics: declared meanings, checked against bytecode
 
@@ -337,7 +354,26 @@ When the lifter reaches a `CALL` to an intrinsic:
 4. **Dynamic check.** The meaning, evaluated on the concrete arguments, must equal the body's concrete result, or the lift is `UNKNOWN`. Every lifted call is checked this way.
 5. **Static check.** In CI, each meaning is tested differentially against its body on pinned vectors, random vectors and invalid inputs (non-canonical scalars, invalid encodings, the secp256k1 identity), at both ISAs.
 
+**Pins (vm-isa-2 rework M5).** Step 1 is `pin::bind`. It takes the artifact, the manifest-named function index, the manifest's `body_sha256` for it, the meaning `(id, version)` and the group. It returns the pin only when the VM's `function_hash` (`milkybar-vm` README, R7), the manifest value and the pinned hash are equal. Anything missing fails closed with a `BindError`: no pin, an index out of range, no function hash (isa 1) or no manifest hash. The `PINS` table has one row per (meaning, group). Each row names the `lib/lang` file and function that implement the meaning, and a meaning has one body per group, because `mb_protocol.mb` reads the group's constants. The rows are the library functions of §1.4 that the generated code calls, less the group operations, scalar arithmetic and the generated `mbp_*` helpers. An id is the row's family and function name, for example `hash.mb_hash_bytes/1`; M8b keeps them. `tests/pins.rs` checks every row against the bodies of every protocol artifact at isa 2. A row that no artifact contains, or that has two bodies, fails. After a deliberate library change, `cargo test --release -p milkybar-symvm --test pins -- --ignored --nocapture` prints the regenerated table.
+
 Decode-style intrinsics return the validity bit as a Bool node. The generated `assert(d.ok)` turns it into a constraint, exactly as the AST engine aborts a receiver that gets an undecodable delivery.
+
+**As built (M8b).** `lift` takes the manifest's intrinsics, `Intrinsic { function, meaning, body_sha256 }` (the manifest names each function and its `body_sha256`; the caller maps the `PINS` rows of the protocol's group to them by name). At a `CALL` of a named function the lifter runs `pin::bind` once per function; any `BindError` (no pin, a body or manifest hash that differs, no function hash at isa 1) is `UNKNOWN` (`Reason::Unbound`). The meaning ids stay the M5 ids (`family.function`). A bound body then runs concretely with the hook switched off, and at its `RET` the results are tagged by its rule, after the rule's reference meaning on the concrete arguments is compared with what the body returned (a difference is `Mismatch`). Arguments that are all `Clear` give `Clear` results, since the pinned body is a function of them alone. An argument that is not a whole node of the declared kind is `UNKNOWN` (`Reason::IntrinsicArgument`), and so is a bound body that ends the execution instead of returning. The rows and their nodes:
+
+| Rows | Arguments | Node of the result |
+|---|---|---|
+| `to_le32`, `to_be32`, `mbg_scalar_encode` | a scalar or word node, or a coordinate of a point node | `Encode(Word(e) \| Scalar, n, k)`, 32 bytes one a word |
+| `from_le32`, `from_be32`, `mbg_scalar_from32` | 32 bytes one a word | the encoded node itself when the bytes are an `Encode` in the same byte order (`from(to(x)) = x`); else `Decode(Scalar, b)` with the guard `Valid(Scalar, b)` when the value is below `q`, else `Decode(Word(e), b)` |
+| `mb_scalar_decode` | `bytes` | `{ Valid(Scalar, b), Decode(Scalar, b) }`, 0 when not valid |
+| `mbg_encode` (Ristretto255) | a point | `Encode(Point, P, 0)` |
+| `mbg_decode` (Ristretto255) | `bytes` | `{ Valid(Point, b), Decode(Point, b) }`; the coordinates are `Opaque` when not valid |
+| `mb_bytes32`, `mbg_wire_bytes` | `[u8; N]` | no node: the bytes keep their tags |
+| `mb_item_scalar`, `mbg_item_point` (Ristretto255), `mb_item_bytes` | a scalar, a point, `bytes` | `Item(1 \| 2 \| 3, n)` |
+| `mb_hash_bytes`, `mb_hash_scalar` | a constant tag, a payload | `Hash(tag, parts)`, `HashScalar(tag, parts)` |
+| `mb_scalar_from_wide` | 64 bytes | `Wide(b)` |
+| `mbg_eq` (Ristretto255) | two points | `Eq(P, Q)`, group equality |
+
+A `bytes` argument is the `MARGS` buffer's block: its length word must be `Clear` and its data one node, or a slice of one (`Slice(n, off, len)`), or a constant (`Bytes`). A hash payload may be several such parts in order. A point argument is the coordinates of one point node, a declared generator or the identity, or a point read from the role's state: coordinates each `Decode(Word(e), ·)` of the next 32 bytes of one bytes node give `Decode(Coords(e), slice)` with the point they represent (`Lifter::stored`; the `XOP` operand rule uses it too). The reference meanings are in this crate (it depends on `milkybar-vm` only): the scalar and word codecs, the wide reductions and the hash framing with `mbg_domain`'s bytes per group in `src/group.rs`, and SHA-256 and the Ristretto255 encoding (checked against `curve25519-dalek`'s) in `src/meaning.rs`; validity of a Ristretto255 encoding is `curve25519-dalek`'s decoding. `codec.identity` has no arguments, so its results are `Clear`. The secp256k1 point rows (`mbg_encode`, `mbg_decode`, `mbg_encodable`, `mbg_item_point`, `mbg_eq`) have no rule yet and are stepped through: the library's secp256k1 `Point` is affine with an `inf` flag, not the precompile's coordinates, and `pto_prim` branches on it (the constant-time follow-up (b) of WS14 M8). `tests/intrinsics.rs` lifts every entry of an honest Schnorr Fiat-Shamir session whole and checks the nodes, and shows that a body that is not the pinned one, or a row named with another meaning, is `UNKNOWN`; `src/lift/intrinsic.rs` has unit tests for `Mismatch`, the round trip and `IntrinsicArgument`.
 
 ### 4.5 Branches, paths and loops
 
@@ -354,6 +390,8 @@ These rules apply to `JUMPI`:
   - Evaluation that reaches an unlifted leaf lifts it on demand, concolically with that run's concrete inputs.
   - Each entry is capped at 16 leaves. Beyond that the result is `UNKNOWN`.
 - **`Opaque` condition, or a back-edge whose condition is not `Clear`:** `UNKNOWN`, with the reason "branch on unmodelled value" or "loop on symbolic data". Loops over symbolic data are therefore refused. The constant-bound copy loops of §1.4 stay `Clear` and cost only shadow bookkeeping.
+
+**As built (M8a).** A successor is reject-only when every path from it within its function reaches `REVERT` through no `CALL`, `RET`, `RETURN`, `STOP`, `TRAP` or backward jump, in at most 256 instructions, and, in a callee, when each caller's return address is the `JUMPI` on the call's status whose fall-through is reject-only too (the lowering's `CALL; JUMPI ok; revert_with_returndata`). Since vm-isa-2 rework M3 a `REVERT` ends the execution from any frame and a call has no status word, so M8b drops the caller condition. Either side of the branch may be the reject-only one: a run that takes it rejects with its constraint false. A non-assert Bool condition on a cycle of its function's graph gives "loop on symbolic data"; any other is recorded as a guard with the direction taken. A lift is one path: the decision tree, lazy leaves and the 16-leaf cap come with summaries (M9). A callee's status word is `Clear`: on the path taken, any data it depends on is already a constraint or a guard.
 
 ### 4.6 Where the existing solver plugs in
 
@@ -435,6 +473,8 @@ the VM's semantics. The following rules keep the second one from drifting.
    **Why 1,200.** §4.3 needs about 20 rule families: data movement, `ADDMOD`/`MULMOD`, `EQ`/`AND`, frames and calls, the branch rules, and one family per XOP group. At about 30 lines each that is roughly 600 lines, and the trigger sits at twice that estimate. The throwaway observer of §1.4 tracked regions only, so it gives no line count; M7 records the real count.
 
    **At M7:** 750 lines, and no drift (M7 in §8).
+
+   **At M8a: the line trigger has fired.** `src/step.rs` is 768 lines (the M7 rules plus the hook), and the tag rules add about 690 lines in `src/lift.rs` (the per-opcode `match`, `EQ`/`AND`/`ADDMOD` rules, the `XOP` rules and checks, frames and memory movement; not counting tag storage, the node types or the reference group) and about 110 in `src/cfg.rs` (the branch rules): about 1,570 against 1,200. The §4.3 rules alone are close to the estimate above; the trigger was set against the rules plus `step.rs`. Lockstep still finds no drift. Whether to keep the separate crate or move to the generic-word interpreter is an owner decision before M8b builds on this.
 
    **The response.** Hitting either trigger reopens a different design: a generic-word interpreter inside `milkybar-vm`, with one dispatch loop over a `Word` trait that has a concrete and a symbolic instance.
    - **For:** one source of semantics, so drift is impossible by construction, and the lockstep checks and most of this section go away.
@@ -546,7 +586,14 @@ Each milestone is a small PR or PR series with its own tests. The concrete paths
   - The crate depends on `milkybar-vm` only; `lower`, `proto` and `core` arrive with M8 and M9.
   - `tests/lockstep.rs` compares the outcome (output, status, trap kind and pc, gas) and the full event trace of both loops at isa 1 and 2: every `test` block of the 19 programs `scripts/check-lower-libs.sh` runs, each also under an out-of-gas limit, a 4 KiB memory bound and a call depth of 2 (1,088 calls), and every entry of an honest and a bit-flipped session of every protocol under `examples/` that generates, plus the secp256k1 twins (5,842 calls over 275 protocols). No drift: 0 mismatches. It takes 25 s on ten cores (238 CPU-s) and runs in CI sweep shard A.
 - **M8, tags and lifting (§4.2–4.5):** intrinsics with dynamic checks, XOP terms, branch and loop rules. Tests: summaries reproduce the VM bytes on all corpus runs and on 16 random inputs per entry; a fixture for each `UNKNOWN` rule.
+  - **M8a, this PR:** `lift`, without the intrinsic binding: a `Hook` in the step loop (monomorphised to nothing for `execute`, so lockstep is unchanged at 0 mismatches), tags and shadow stack and memory, the §4.3 rules with a concrete check on every node they make, and the branch and loop rules of §4.5. Library calls are stepped through; no summary, no hash binding. Every lift also runs `VerifiedArtifact::execute` and compares (`Reason::Drift`). `tests/lift.rs` lifts each rule (scalar ops, `F_INV` with its `NonZero` constraint, `EC_ADD`/`DBL`/`NEG`/`SMUL`/`TO_AFFINE` on Edwards, `EC_SMUL`/`TO_AFFINE`/`EQ` on secp256k1, asserts, guards, the `[u8; N] ==` chain) and has a fixture for each `UNKNOWN` reason: loop on symbolic data, branch on an unmodelled value, symbolic address, `Opaque` call argument, `Opaque` `XOP` operand, split point, constant point, `Opaque` output, bad input, isa 1, and (a unit test) a concrete mismatch. `Shadow` and `Drift` guard internal invariants and have no fixture.
+  - **M8a on the corpus** (`tests/lift_corpus.rs`): every entry call of an honest session of the 139 protocols that generate at isa 2 (845 calls), all arguments as byte inputs. 22 lift whole; 540 stop at an `Opaque` call argument and 283 at a branch on an unmodelled value, all inside codec bodies (`from_le32`, `mbg_decode`, ...) that do byte arithmetic on input bytes, which M8b replaces with declared meanings. None mismatches, loses its shadow or drifts. Cost, one thread, Apple M5 Pro under load from other jobs, two runs: lift 2.4–3.1 s (the tagged run plus its lockstep `execute`) against 0.74–0.93 s of plain runs; the tagged run alone is about 1.7–2.2 s, 3.5–4.5% of M2b's 49.0 s AST engine (M2b: 1.74 s, 3.5%), 5–6% with the lockstep run. This is a lower bound for a full lift: most lifts stop tagging at their first unmodelled sink and run the rest concretely. M8b measures again once the codecs lift.
+  - **M8b, this PR:** the §4.4 binding of library bodies to declared meanings (§4.4, "As built (M8b)"), on the vm-isa-2 rework through M5. The M8a lifter first follows the rework: `MARGS` and `MRETS` buffers (length on top of offset) carry their bytes' tags into and out of a call, `ARGDATASIZE` is `Clear` and `ARGDATACOPY` copies tags, `CSELECT` with a `Clear` condition keeps the chosen word's tag (else `Opaque`), a call pushes no status word, and a `REVERT` ends the execution from any frame, so a successor is reject-only by its own function's graph alone.
+  - **M8b on the corpus** (`tests/lift_corpus.rs`, 141 protocols, 870 entry calls): **805 lift whole**, against 22 before the binding on the same tree (9 branches on an unmodelled value, 553 `Opaque` call arguments and 286 symbolic addresses, all in codec bodies). The 65 left: 57 branches on an unmodelled value (in entries and `verify` bodies, in `mbp_inv_*`, and in secp256k1 `decode`, whose row has no rule), 7 `Opaque` call arguments and 1 constant point. None mismatches, loses its shadow, drifts or meets an unpinned body; the test now requires that, and at least 85% whole. Cost, summed over threads on a heavily loaded machine (load average 34–47), two runs: lift 8.3–8.7 s (the tagged run plus its lockstep `execute`) against 2.1–2.2 s of plain runs, about 4×; a single-thread measure belongs with the summaries.
+  - **Still to do for M8:** summaries over the corpus and the 16-input validation of §4.1 (with M9b).
 - **M9, `simulate_vm`:** the `RunSource` seam and the `RunData` isomorphism test against the AST engine.
+  - **M9a, this PR: the seam.** `milkybar-core::attack::source` holds `RunSource` (`run_on` over an explicit schedule, `run` over the sequential one, and `gap`) and `Ast`, the AST engine's implementation over `sim.rs`. `driver.rs` is generic over it (`attack_in<R, F, S>`), and every run the engine builds (the menu, the derivation probes and replays, the delivery and secrecy-extra runs, the agreement oracle, the forger, the extractor's rewinding, and `shield::certify`) goes through it; `simulate` is test-only, so no engine path can bypass the seam. No verdict changes. **Fail closed:** the engine skips a configuration whose run fails, which is sound for the AST engine (an evaluation error is the protocol's) but not for a source that cannot tell, such as a lift that is `UNKNOWN`. Such a source reports it through `gap`, and the driver then turns every `HOLDS` and `VACUOUS` into `UNKNOWN` and the report is not exhaustive; `ATTACK`s stay, each confirmed by the VM replay of M1. `attack/source_tests.rs` checks that every run goes through the source with the AST engine's verdicts, and that a gap leaves no `HOLDS`. The seam is crate-private: `RunData` holds the evaluator's `Dual`s, so its public form comes with the summaries.
+  - **M9b, after M8b:** `simulate_vm` in this crate and the `RunData` isomorphism test. It needs entry summaries, which need the §4.4 binding: at M8a, 22 of 845 corpus calls lift whole (the rest stop in codec bodies), and the term domain has no hash, encode or decode nodes yet, so `simulate_vm` could build almost no protocol's run and the isomorphism test would have almost nothing to compare. M9b also decides the public form of the seam (the summary IR core evaluates with `Dual`, or a public `RunData` builder), and maps a lift's `UNKNOWN` to `gap`.
 - **M10, rebase the syntactic rules (§2):** one PR per module (`bind`, `special`, `soundness`, `fragment`/`coverage`, `oracle`, `declared`), each with the engines' differential.
 - **M11, `--engine both`:** the harness script and the CI job.
 - **M12, gate and default flip:** then the AST engine moves into `milkybar-oracle` after one release.

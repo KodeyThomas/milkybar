@@ -61,7 +61,8 @@ use super::budget::WorkBudget;
 use super::delivery::completed;
 use super::goals::{affine_gap, targets};
 use super::know::{KnowledgeSpec, build_knowledge_with_budget};
-use super::sim::{MarkerPlan, Opt, RunData, send_slots, simulate};
+use super::sim::{MarkerPlan, Opt, RunData, send_slots};
+use super::source::RunSource;
 use crate::ast::Protocol;
 use crate::group::Field;
 
@@ -82,6 +83,7 @@ fn atoms_in<F: Field>(s: &Sym<F>) -> BTreeSet<usize> {
                 .collect()
         }
         Sym::Bytes(id) => BTreeSet::from([*id]),
+        Sym::Cat(p) => super::bytes::atoms_of(p).collect(),
         Sym::Bool | Sym::Str(_) => BTreeSet::new(),
     }
 }
@@ -133,8 +135,9 @@ fn observations<'r, R: RngCore + CryptoRng, F: Field>(
 /// the first condition that fails. Nothing calls this outside tests yet (WS8 PR1 is
 /// verdict-neutral); PR2 consults it before `coverage::secrecy_coverage_gap`.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn certify<R: RngCore + CryptoRng, F: Field>(
+pub(super) fn certify<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
+    src: &S,
     rng: &mut R,
     owner: &str,
     var: &str,
@@ -162,7 +165,8 @@ pub(super) fn certify<R: RngCore + CryptoRng, F: Field>(
         generic: true,
     };
     let config = vec![Opt::<F>::Honest; sessions * send_slots(proto).len()];
-    let run = simulate(proto, rng, sessions, &config, None, Some(&plan))
+    let run = src
+        .run(rng, sessions, &config, None, Some(&plan))
         .map_err(|e| format!("S0: the generic run failed: {}", e.message))?;
     if run.ctx.program_oracle || !completed(proto, &run, sessions) {
         return Err(

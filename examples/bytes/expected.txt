@@ -1,0 +1,10 @@
+examples/bytes/half_key.mb
+secrecy Alice.k  HOLDS
+secrecy Alice.okm  HOLDS
+examples/bytes/halves.mb
+secrecy Alice.s  ATTACK
+examples/bytes/short_nonce.mb
+agreement Bob accepts with Alice on {n}  ATTACK
+secrecy Bob.framed  ATTACK
+examples/bytes/split_key.mb
+secrecy Alice.k_enc  UNKNOWN

@@ -118,6 +118,24 @@ jobs:
       - if: matrix.shard == 'B'
         run: cargo nextest run --release --locked -p milkybar-proto --test isa_stability --run-ignored ignored-only
 
+  engines:
+    name: engine differential and wall clock
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p milkybar-cli
+      # Blocking on a schedule CONFLICT, a VM-engine CONFLICT (WS18 M11, once the binary has
+      # `attack --engine`), an unreproduced ATTACK or an engine error (attack README §7.2,
+      # M15.11); the per-file wall-clock tables go to the job summary (§8.2).
+      - run: |
+          set +e
+          scripts/check-engines.sh --soundness-only --time | tee "$RUNNER_TEMP/engines.txt"
+          rc=${PIPESTATUS[0]}
+          { echo '```'; cat "$RUNNER_TEMP/engines.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+
   lang-libs:
     name: language libraries against generated and public hash vectors
     runs-on: ubuntu-latest

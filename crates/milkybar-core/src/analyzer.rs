@@ -16,6 +16,7 @@
 use crate::ast::{self, BinaryOp, BindingKind, Expr, ExprKind, GoalKind, Ident, Protocol, UnaryOp};
 use crate::codes;
 use crate::span::{Diagnostic, Severity, Span, drop_repeated_unknown_names};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[path = "analyzer_prims.rs"]
@@ -50,7 +51,8 @@ const STRING_ONLY_AS_TAG: &str =
 pub enum Ty {
     Scalar,
     Point,
-    Bytes,
+    /// `Bytes<N>`; `Bytes` is `Bytes<32>` (WS20 part b).
+    Bytes(u32),
     Bool,
     /// A type of a primitive declaration (`E.Key`): the declaration's index in
     /// `Protocol::prims` and the type's name. Each is distinct from every other
@@ -60,25 +62,34 @@ pub enum Ty {
 }
 
 impl Ty {
-    pub fn name(&self) -> &'static str {
+    /// `Bytes`, the 32-byte digest and draw.
+    pub const BYTES: Ty = Ty::Bytes(32);
+
+    pub fn name(&self) -> Cow<'static, str> {
         match self {
-            Ty::Scalar => "Scalar",
-            Ty::Point => "Point",
-            Ty::Bytes => "Bytes",
-            Ty::Bool => "Bool",
-            Ty::Prim(_, ty) => ty,
-            Ty::Error => "Error",
+            Ty::Scalar => "Scalar".into(),
+            Ty::Point => "Point".into(),
+            Ty::Bytes(n) => ast::bytes_type(u64::from(*n)).into(),
+            Ty::Bool => "Bool".into(),
+            Ty::Prim(_, ty) => (*ty).into(),
+            Ty::Error => "Error".into(),
         }
     }
 
+    /// A built-in type; `Bytes<N>` only with `1 <= N <= 65536`.
     fn from_name(name: &str) -> Option<Ty> {
         match name {
             "Scalar" => Some(Ty::Scalar),
             "Point" => Some(Ty::Point),
-            "Bytes" => Some(Ty::Bytes),
             "Bool" => Some(Ty::Bool),
-            _ => None,
+            _ => ast::bytes_width(name)
+                .filter(|n| (1..=ast::MAX_BYTES).contains(n))
+                .map(|n| Ty::Bytes(n as u32)),
         }
+    }
+
+    pub fn is_bytes(&self) -> bool {
+        matches!(self, Ty::Bytes(_))
     }
 }
 
@@ -298,6 +309,8 @@ struct Ctx<'a> {
     /// The annotation of the binding whose right-hand side is being analysed,
     /// which `E.dec` and `K.expand` take their result type from.
     annotation: Option<Ident>,
+    /// The type of every wire slot of a session so far, in send order.
+    wire: Vec<Option<Ty>>,
 }
 
 /// Informational notes for `check`: each legacy `group G = Ristretto255;` is an
@@ -334,6 +347,18 @@ pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     ctx.finish()
 }
 
+/// The type of every wire slot of one session of a protocol the checker
+/// accepts, in send order (the run slot `session * len + i` is slot `i`): the
+/// sender's binding type. A delivery is decoded at this type, so a byte
+/// string of another width aborts its receiver (`Value::transmit`).
+pub fn wire_types(proto: &Protocol) -> Vec<Option<Ty>> {
+    let mut ctx = Ctx::new(proto);
+    ctx.validate_global();
+    ctx.check_role_entries();
+    ctx.process_roles_and_steps();
+    ctx.wire
+}
+
 impl<'a> Ctx<'a> {
     fn new(proto: &'a Protocol) -> Ctx<'a> {
         Ctx {
@@ -352,6 +377,7 @@ impl<'a> Ctx<'a> {
             revealed_secrets: BTreeSet::new(),
             pending_hash_blinded_warnings: Vec::new(),
             annotation: None,
+            wire: Vec::new(),
         }
     }
 
@@ -1361,16 +1387,27 @@ impl<'a> Ctx<'a> {
                     let ty = self.prim_random_ty(s, args[0].span);
                     (ty != Ty::Error).then_some(ty)
                 }
-                ExprKind::Ident(s) => {
-                    if s != "Scalar" && s != "Bytes" {
-                        self.error(
-                            codes::UNKNOWN_TYPE,
-                            format!("random() argument must be `Scalar` or `Bytes`, got `{s}`"),
-                            args[0].span,
-                        );
-                        return None;
+                ExprKind::Ident(s) if s == "Scalar" => Some(Ty::Scalar),
+                ExprKind::Ident(s) if ast::bytes_width(s).is_some() => {
+                    match self.bytes_ty(s, args[0].span)? {
+                        Ty::Bytes(n) if n > 64 => {
+                            self.error(
+                                codes::WIDE_DRAW,
+                                format!("`random({s})` draws more than 64 bytes"),
+                                args[0].span,
+                            );
+                            None
+                        }
+                        ty => Some(ty),
                     }
-                    Some(if s == "Scalar" { Ty::Scalar } else { Ty::Bytes })
+                }
+                ExprKind::Ident(s) => {
+                    self.error(
+                        codes::UNKNOWN_TYPE,
+                        format!("random() argument must be `Scalar` or `Bytes`, got `{s}`"),
+                        args[0].span,
+                    );
+                    None
                 }
                 _ => {
                     self.error(
@@ -1386,6 +1423,22 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// The type a `Bytes<N>` name denotes, or M0221 when `N` is out of range.
+    fn bytes_ty(&mut self, name: &str, span: Span) -> Option<Ty> {
+        let ty = Ty::from_name(name);
+        if ty.is_none() {
+            self.error(
+                codes::BYTES_WIDTH,
+                format!(
+                    "`{name}` is not a byte-string type: the width is 1 to {}",
+                    ast::MAX_BYTES
+                ),
+                span,
+            );
+        }
+        ty
+    }
+
     fn is_bare_random_call(&self, value: &Expr) -> bool {
         matches!(
             &value.kind,
@@ -1396,6 +1449,11 @@ impl<'a> Ctx<'a> {
     fn check_type_annotation(&mut self, flow: &mut Flow, stmt: &ast::BindingStmt) {
         if let Some(ann) = &stmt.ty {
             let ann_ty = self.ty_of_name(&ann.name);
+            if ann_ty == Ty::Error && ast::bytes_width(&ann.name).is_some() {
+                self.bytes_ty(&ann.name, ann.span);
+                *flow = Flow::poison();
+                return;
+            }
             if ann_ty == Ty::Error {
                 self.error(codes::UNKNOWN_TYPE,
                     format!(
@@ -1407,15 +1465,15 @@ impl<'a> Ctx<'a> {
                 return;
             }
             if flow.ty != Ty::Error && ann_ty != flow.ty {
-                self.error(
-                    codes::TYPE_MISMATCH,
-                    format!(
-                        "type annotation `{}` conflicts with the inferred type `{}`",
-                        ann.name,
-                        self.ty_label(flow.ty)
-                    ),
-                    ann.span,
+                let message = format!(
+                    "type annotation `{}` conflicts with the inferred type `{}`",
+                    ann.name,
+                    self.ty_label(flow.ty)
                 );
+                match ann_ty.is_bytes() && flow.ty.is_bytes() {
+                    true => self.error(codes::BYTES_MISMATCH, message, ann.span),
+                    false => self.error(codes::TYPE_MISMATCH, message, ann.span),
+                }
                 *flow = Flow::poison();
             }
         }
@@ -1475,7 +1533,9 @@ impl<'a> Ctx<'a> {
             ExprKind::Call { callee, args } => {
                 callee.name == "random" || args.iter().any(|a| self.contains_random(a))
             }
-            ExprKind::Unary { expr, .. } => self.contains_random(expr),
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
+                self.contains_random(expr)
+            }
             ExprKind::Binary { left, right, .. } => {
                 self.contains_random(left) || self.contains_random(right)
             }
@@ -1483,6 +1543,7 @@ impl<'a> Ctx<'a> {
             | ExprKind::Ident(_)
             | ExprKind::Int(_)
             | ExprKind::String(_)
+            | ExprKind::Bytes(_)
             | ExprKind::Bool(_) => false,
         }
     }
@@ -1490,7 +1551,9 @@ impl<'a> Ctx<'a> {
     fn contains_qualified(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Qualified { .. } => true,
-            ExprKind::Unary { expr, .. } => self.contains_qualified(expr),
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
+                self.contains_qualified(expr)
+            }
             ExprKind::Binary { left, right, .. } => {
                 self.contains_qualified(left) || self.contains_qualified(right)
             }
@@ -1505,6 +1568,15 @@ impl<'a> Ctx<'a> {
             ExprKind::String(_) => {
                 self.error(codes::NOT_ALLOWED_HERE, STRING_ONLY_AS_TAG, expr.span);
                 Flow::poison()
+            }
+            ExprKind::Bytes(b) => self.flow_literal(b, expr.span),
+            ExprKind::Slice {
+                expr: inner,
+                start,
+                end,
+            } => {
+                let f = self.expr_flow(inner, role_idx);
+                self.flow_slice(f, *start, *end, expr.span)
             }
             ExprKind::Bool(_) => Flow::public(Ty::Bool),
             ExprKind::Ident(name) => {
@@ -1591,6 +1663,55 @@ impl<'a> Ctx<'a> {
         }
     }
 
+    /// A byte literal: a public constant of its length.
+    fn flow_literal(&mut self, b: &[u8], span: Span) -> Flow {
+        match self.bytes_ty(&ast::bytes_type(b.len() as u64), span) {
+            Some(ty) => Flow::public(ty),
+            None => Flow::poison(),
+        }
+    }
+
+    /// `b[start..end]`: the label of `b`, with every nonce it holds in a
+    /// non-affine position.
+    fn flow_slice(&mut self, inner: Flow, start: u64, end: u64, span: Span) -> Flow {
+        if self.is_poison(&inner) {
+            return Flow::poison();
+        }
+        let Ty::Bytes(n) = inner.ty else {
+            self.error(
+                codes::BAD_SLICE,
+                format!(
+                    "only a byte string can be sliced, found `{}`",
+                    inner.ty.name()
+                ),
+                span,
+            );
+            return Flow::poison();
+        };
+        if start >= end || end > u64::from(n) {
+            self.error(
+                codes::BAD_SLICE,
+                format!("slice `[{start}..{end}]` is not within `Bytes<{n}>`: it needs `{start} < {end} <= {n}`"),
+                span,
+            );
+            return Flow::poison();
+        }
+        let mut residue = inner.residue_nonce_deps;
+        residue.extend(inner.affine.keys().copied());
+        residue.extend(inner.hash_blinding.iter().copied());
+        Flow {
+            ty: Ty::Bytes((end - start) as u32),
+            base: match inner.base {
+                BaseLabel::Nonce => BaseLabel::Secret,
+                other => other,
+            },
+            residue_nonce_deps: residue,
+            has_secret_term: inner.has_secret_term,
+            has_unblinded_secret_hash: inner.has_unblinded_secret_hash,
+            ..Flow::public(Ty::Bytes((end - start) as u32))
+        }
+    }
+
     fn flow_binary(&mut self, op: BinaryOp, lf: &Flow, rf: &Flow, expr: &Expr) -> Flow {
         // Poison propagation check — earlier operand errors already emitted
         if self.is_poison(lf) || self.is_poison(rf) {
@@ -1604,7 +1725,7 @@ impl<'a> Ctx<'a> {
                     Ty::Scalar
                 } else if lf.ty == Ty::Point && rf.ty == Ty::Point {
                     Ty::Point
-                } else if lf.ty == Ty::Bytes && rf.ty == Ty::Bytes {
+                } else if lf.ty.is_bytes() && rf.ty.is_bytes() {
                     self.error(
                         codes::TYPE_MISMATCH,
                         format!(
@@ -1646,6 +1767,50 @@ impl<'a> Ctx<'a> {
                     );
                     return Flow::poison();
                 }
+            }
+            BinaryOp::Concat => match (lf.ty, rf.ty) {
+                (Ty::Bytes(a), Ty::Bytes(b)) if u64::from(a + b) <= ast::MAX_BYTES => {
+                    Ty::Bytes(a + b)
+                }
+                (Ty::Bytes(a), Ty::Bytes(b)) => {
+                    self.error(
+                        codes::BYTES_MISMATCH,
+                        format!(
+                            "`++` makes `Bytes<{}>`, wider than the limit of {}",
+                            a + b,
+                            ast::MAX_BYTES
+                        ),
+                        expr.span,
+                    );
+                    return Flow::poison();
+                }
+                (l, r) => {
+                    self.error(
+                        codes::BYTES_MISMATCH,
+                        format!(
+                            "type mismatch: `++` joins two byte strings, found `{}` and `{}`",
+                            self.ty_label(l),
+                            self.ty_label(r)
+                        ),
+                        expr.span,
+                    );
+                    return Flow::poison();
+                }
+            },
+            BinaryOp::Eq | BinaryOp::Neq
+                if lf.ty.is_bytes() && rf.ty.is_bytes() && lf.ty != rf.ty =>
+            {
+                self.error(
+                    codes::BYTES_MISMATCH,
+                    format!(
+                        "type mismatch: `{}` compares byte strings of one width, found `{}` and `{}`",
+                        op_symbol(op),
+                        lf.ty.name(),
+                        rf.ty.name()
+                    ),
+                    expr.span,
+                );
+                return Flow::poison();
             }
             BinaryOp::Eq | BinaryOp::Neq => {
                 if lf.ty == rf.ty && lf.ty != Ty::Error {
@@ -1749,9 +1914,9 @@ impl<'a> Ctx<'a> {
                 }
                 // Hash-blinding is killed (every operator), keys already in residue
             }
-            BinaryOp::Mul => {
+            BinaryOp::Mul | BinaryOp::Concat => {
                 // Scalar×Scalar: affine killed. Every nonce (affine/residue/hash) in
-                // either operand lands in the result's residue.
+                // either operand lands in the result's residue. `++` is the same.
                 affine = BTreeMap::new();
                 residue.extend(lf.affine.keys().copied());
                 residue.extend(rf.affine.keys().copied());
@@ -1828,9 +1993,9 @@ impl<'a> Ctx<'a> {
                     }
                 }
             }
-            ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => {}
+            ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bytes(_) | ExprKind::Bool(_) => {}
             ExprKind::Qualified { .. } => {}
-            ExprKind::Unary { expr, .. } => {
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
                 self.collect_secret_binding_ids_inner(expr, role_idx, out, seen_expansion);
             }
             ExprKind::Binary {
@@ -2030,7 +2195,7 @@ impl<'a> Ctx<'a> {
         let ty = if is_scalar_hash {
             Ty::Scalar
         } else {
-            Ty::Bytes
+            Ty::BYTES
         };
 
         if args.len() < 2 {
@@ -2073,7 +2238,7 @@ impl<'a> Ctx<'a> {
             if self.is_poison(&f) {
                 return Flow::poison();
             }
-            if !matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes | Ty::Prim(..)) {
+            if !matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes(_) | Ty::Prim(..)) {
                 self.error(
                     codes::HASH_ARGS,
                     format!(
@@ -2219,6 +2384,8 @@ impl<'a> Ctx<'a> {
             let sender_binding_id = self.roles[sender_idx].scope.get(&v.name).copied();
             let receiver_had_binding = self.roles[receiver_idx].scope.contains_key(&v.name);
             self.process_send_var(sender_idx, receiver_idx, s, v);
+            let ty = sender_binding_id.map(|id| self.ensure_flow(id).ty);
+            self.wire.push(ty);
             if !receiver_had_binding && !self.roles[receiver_idx].scope.contains_key(&v.name) {
                 // The send failed before registering the receiver binding; register a
                 // poison entry so downstream uses do not cascade `unknown identifier`.
@@ -2837,6 +3004,15 @@ impl<'a> Ctx<'a> {
                 self.error(codes::NOT_ALLOWED_HERE, STRING_ONLY_AS_TAG, expr.span);
                 Flow::poison()
             }
+            ExprKind::Bytes(b) => self.flow_literal(b, expr.span),
+            ExprKind::Slice {
+                expr: inner,
+                start,
+                end,
+            } => {
+                let f = self.expr_flow_global(inner);
+                self.flow_slice(f, *start, *end, expr.span)
+            }
             ExprKind::Bool(_) => Flow::public(Ty::Bool),
             ExprKind::Ident(name) => {
                 if let Some(&gen_binding) = self.group_generator_by_name.get(name) {
@@ -3029,7 +3205,7 @@ impl<'a> Ctx<'a> {
         let ty = if is_scalar_hash {
             Ty::Scalar
         } else {
-            Ty::Bytes
+            Ty::BYTES
         };
 
         if args.len() < 2 {
@@ -3069,7 +3245,7 @@ impl<'a> Ctx<'a> {
             if self.is_poison(&f) {
                 return Flow::poison();
             }
-            if !matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes | Ty::Prim(..)) {
+            if !matches!(f.ty, Ty::Scalar | Ty::Point | Ty::Bytes(_) | Ty::Prim(..)) {
                 self.error(
                     codes::HASH_ARGS,
                     format!(
@@ -3322,6 +3498,7 @@ fn op_symbol(op: BinaryOp) -> &'static str {
         BinaryOp::Add => "+",
         BinaryOp::Sub => "-",
         BinaryOp::Mul => "*",
+        BinaryOp::Concat => "++",
         BinaryOp::Eq => "==",
         BinaryOp::Neq => "!=",
     }
@@ -3330,9 +3507,14 @@ fn op_symbol(op: BinaryOp) -> &'static str {
 fn collect_expr_idents(expr: &Expr, out: &mut Vec<(String, Span)>) {
     match &expr.kind {
         ExprKind::Ident(name) => out.push((name.clone(), expr.span)),
-        ExprKind::Qualified { .. } | ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => {
+        ExprKind::Qualified { .. }
+        | ExprKind::Int(_)
+        | ExprKind::String(_)
+        | ExprKind::Bytes(_)
+        | ExprKind::Bool(_) => {}
+        ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
+            collect_expr_idents(expr, out)
         }
-        ExprKind::Unary { expr, .. } => collect_expr_idents(expr, out),
         ExprKind::Binary { left, right, .. } => {
             collect_expr_idents(left, out);
             collect_expr_idents(right, out);

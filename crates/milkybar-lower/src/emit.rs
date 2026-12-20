@@ -7,6 +7,9 @@
 //! address (a compiler-assigned offset) on the stack. Structured control flow
 //! is lowered with `JUMPI` and static `JUMPDEST` labels inside the function
 //! region, and every path is height-balanced so the VM verifier can prove it.
+//! At `vm-isa-2`, `bytes` values live in a per-frame heap after the static
+//! layout and cross calls through the `MARGS`/`MRETS` buffers (README,
+//! "`bytes` at `vm-isa-2`").
 
 use std::collections::HashMap;
 
@@ -18,7 +21,7 @@ use milkybar_vm::opcode;
 use milkybar_vm::precompile;
 use milkybar_vm::profile::Profile;
 use milkybar_vm::u256::U256 as VmU256;
-use milkybar_vm::{Isa, asm};
+use milkybar_vm::{FuncMeta, Isa, asm};
 
 use crate::abi::{
     self, ArgLayout, EntryParamPlan, EntryPlan, EntryResultPlan, EntryShape, ceil_words,
@@ -38,6 +41,10 @@ mod field;
 const DUP2: u8 = opcode::DUP1 + 1;
 const DUP3: u8 = opcode::DUP1 + 2;
 const SWAP2: u8 = opcode::SWAP1 + 1;
+const DUP4: u8 = opcode::DUP1 + 3;
+
+/// `vm-isa-2`: the static slot holding a function's heap top, when it has a heap.
+const HEAP_TOP: u64 = 0;
 
 #[derive(Clone, Debug)]
 pub(crate) enum RetConv {
@@ -54,12 +61,15 @@ pub(crate) enum RetConv {
     Bytes {
         capacity: u64,
     },
+    /// `vm-isa-2`: a `bytes` result in the `MRETS` buffer, as its length word
+    /// and data.
+    Buffer,
 }
 
 impl RetConv {
     fn nrets(&self) -> u64 {
         match self {
-            RetConv::Unit => 0,
+            RetConv::Unit | RetConv::Buffer => 0,
             RetConv::Scalar => 1,
             RetConv::Flat { words } => *words,
             RetConv::EntryFixedBytes { packed_words, .. } => *packed_words,
@@ -103,11 +113,18 @@ pub(crate) enum ParamConv {
         ty: Type,
         capacity: u64,
     },
+    /// `vm-isa-2`: a `bytes` argument in the `MARGS` buffer, which holds each
+    /// such argument as its length word and data, in parameter order.
+    Buffer {
+        name: String,
+        ty: Type,
+    },
 }
 
 impl ParamConv {
     fn words(&self) -> u64 {
         match self {
+            ParamConv::Buffer { .. } => 0,
             ParamConv::Scalar { .. } => 1,
             ParamConv::Flat { words, .. } => *words,
             ParamConv::Bytes { capacity, .. } => capacity.saturating_add(1),
@@ -121,6 +138,8 @@ pub(crate) struct FunctionSig {
     pub nargs: u16,
     pub ret: RetConv,
     pub nrets: u16,
+    /// `FuncMeta::MARGS` and `FuncMeta::MRETS`, set for `bytes` parameters and results at isa 2.
+    pub fflags: u8,
 }
 
 impl FunctionSig {
@@ -128,6 +147,7 @@ impl FunctionSig {
         func: &ir::FuncDef,
         structs: &[StructDef],
         bytes_capacity: u64,
+        isa: Isa,
     ) -> Result<FunctionSig, LowerError> {
         let mut params = Vec::with_capacity(func.params.len());
         let mut nargs: u64 = 0;
@@ -142,6 +162,11 @@ impl FunctionSig {
                     name: name.clone(),
                     ty: ty.clone(),
                     words,
+                }
+            } else if *ty == Type::Bytes && isa == Isa::V2 {
+                ParamConv::Buffer {
+                    name: name.clone(),
+                    ty: ty.clone(),
                 }
             } else if *ty == Type::Bytes {
                 ParamConv::Bytes {
@@ -173,6 +198,8 @@ impl FunctionSig {
             RetConv::Scalar
         } else if let Some(words) = aggregate_words(&func.ret, structs) {
             RetConv::Flat { words }
+        } else if func.ret == Type::Bytes && isa == Isa::V2 {
+            RetConv::Buffer
         } else if func.ret == Type::Bytes {
             RetConv::Bytes {
                 capacity: bytes_capacity,
@@ -193,11 +220,16 @@ impl FunctionSig {
                 },
             });
         }
+        let margs = params
+            .iter()
+            .any(|param| matches!(param, ParamConv::Buffer { .. }));
+        let mrets = matches!(ret, RetConv::Buffer);
         Ok(FunctionSig {
             params,
             nargs: nargs as u16,
             ret,
             nrets: nrets as u16,
+            fflags: (u8::from(margs) * FuncMeta::MARGS) | (u8::from(mrets) * FuncMeta::MRETS),
         })
     }
 }
@@ -430,14 +462,19 @@ pub(crate) fn lower(
             abi::entry_plan(&program.funcs[source], &program.structs, shape)?,
         ));
     }
-    let bytes_capacity = targets
-        .iter()
-        .zip(entries)
-        .map(|((source, _, plan), (_, shape))| {
-            internal_bytes_capacity(program, *source, plan, shape)
-        })
-        .max()
-        .unwrap_or(0);
+    // `vm-isa-2` passes `bytes` through buffers and a per-frame heap, so it has no `K`.
+    let isa = crate::target_isa(profile);
+    let bytes_capacity = match isa {
+        Isa::V1 => targets
+            .iter()
+            .zip(entries)
+            .map(|((source, _, plan), (_, shape))| {
+                internal_bytes_capacity(program, *source, plan, shape)
+            })
+            .max()
+            .unwrap_or(0),
+        Isa::V2 => 0,
+    };
     let entry_plan = |source_index: usize| {
         targets
             .iter()
@@ -453,6 +490,7 @@ pub(crate) fn lower(
                     &program.funcs[source_index],
                     &program.structs,
                     bytes_capacity,
+                    isa,
                 )
                 .map_err(|error| vec![error])?,
             ),
@@ -464,7 +502,7 @@ pub(crate) fn lower(
         functions: &name_to_vm,
         signatures: &signatures,
         bytes_capacity,
-        isa: crate::target_isa(profile),
+        isa,
         prims,
     };
     let mut state = EmitState {
@@ -528,7 +566,11 @@ pub(crate) fn lower(
 
     let mut assembler = asm::Program::with_isa(ctx.isa);
     for (items, func) in emitted.iter().zip(&functions) {
-        replay(items, assembler.func(func.nargs, func.nrets));
+        let fflags = signatures
+            .get(func.vm_index)
+            .and_then(Option::as_ref)
+            .map_or(0, |sig| sig.fflags);
+        replay(items, assembler.func(func.nargs, func.nrets).flags(fflags));
     }
     let top_entry = (entries.len() == 1).then_some(reachable.len());
     let artifact = assembler.build(profile, top_entry).map_err(|reason| {
@@ -610,7 +652,10 @@ fn lower_function(
     emitter.ret = sig.ret;
     emitter.isa = ctx.isa;
     emitter.prims = ctx.prims;
-    emitter.function_prologue(&sig.params, func.span)?;
+    if emitter.needs_heap(&sig.params, &func.body) {
+        emitter.start_heap(sig.fflags & FuncMeta::MARGS != 0, func.span)?;
+    }
+    emitter.function_prologue(&sig.params, &func.body, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
     match flow {
@@ -631,6 +676,7 @@ fn lower_function(
     emitter.label(&epilogue);
     emitter.op(opcode::RET);
     emitter.emit_overflow_traps();
+    emitter.finish_heap();
     Ok(emitter.items)
 }
 
@@ -653,6 +699,9 @@ fn lower_entry_function(
     emitter.ret = RetConv::entry_ret(&plan.result);
     emitter.isa = ctx.isa;
     emitter.prims = ctx.prims;
+    if emitter.needs_heap(&[], &func.body) {
+        emitter.start_heap(false, func.span)?;
+    }
     emitter.entry_prologue(&plan.params, func.span)?;
     emitter.record(func.span);
     let flow = emitter.lower_block(&func.body)?;
@@ -674,6 +723,7 @@ fn lower_entry_function(
     emitter.label(&epilogue);
     emitter.op(opcode::RET);
     emitter.emit_overflow_traps();
+    emitter.finish_heap();
     Ok(emitter.items)
 }
 
@@ -819,6 +869,10 @@ enum Slot {
 struct Binding {
     base: u64,
     ty: Type,
+    /// `vm-isa-2`: a `bytes` parameter that is never reassigned and whose
+    /// block is the first in the heap, at the heap base. It has no
+    /// descriptor; a read pushes the heap base.
+    at_heap_base: bool,
 }
 
 struct FuncEmitter<'a> {
@@ -842,6 +896,14 @@ struct FuncEmitter<'a> {
     prims: Precompiles,
     /// The out-of-line `TRAP_ARITHMETIC_OVERFLOW` blocks, emitted after the body.
     overflow_traps: Vec<(String, Span)>,
+    /// `vm-isa-2`: whether the function has a heap, whose top lives in
+    /// static slot [`HEAP_TOP`].
+    heap: bool,
+    /// The item index and pc of each `PUSH` of the heap base `32 * S`,
+    /// patched once the static layout `S` is final.
+    heap_base_pushes: Vec<(usize, u32)>,
+    /// `for` bodies around the statement being lowered.
+    loops: u32,
     state: &'a mut EmitState,
 }
 
@@ -895,6 +957,9 @@ impl<'a> FuncEmitter<'a> {
             isa: Isa::V1,
             prims: Precompiles::default(),
             overflow_traps: Vec::new(),
+            heap: false,
+            heap_base_pushes: Vec::new(),
+            loops: 0,
             state,
         }
     }
@@ -903,7 +968,12 @@ impl<'a> FuncEmitter<'a> {
         self.program.expect("program is set for source functions")
     }
 
-    fn function_prologue(&mut self, params: &[ParamConv], span: Span) -> Result<(), LowerError> {
+    fn function_prologue(
+        &mut self,
+        params: &[ParamConv],
+        body: &ir::Block,
+        span: Span,
+    ) -> Result<(), LowerError> {
         enum Store {
             Scalar { base: u64 },
             Flat { base: u64, words: u64 },
@@ -911,6 +981,7 @@ impl<'a> FuncEmitter<'a> {
         }
         self.push_scope();
         let mut stores = Vec::with_capacity(params.len());
+        let mut buffers = Vec::new();
         for param in params {
             match param {
                 ParamConv::Scalar { name, ty } => {
@@ -933,6 +1004,24 @@ impl<'a> FuncEmitter<'a> {
                         header,
                         capacity: *capacity,
                     });
+                }
+                ParamConv::Buffer { name, ty } => {
+                    // The first block sits at the heap base; unless the
+                    // parameter is reassigned, it needs no descriptor.
+                    let desc = if buffers.is_empty() && !assigns_local(body, name) {
+                        self.declare(name, 0, ty.clone());
+                        if let Some(binding) =
+                            self.scopes.last_mut().and_then(|scope| scope.get_mut(name))
+                        {
+                            binding.at_heap_base = true;
+                        }
+                        None
+                    } else {
+                        let desc = self.alloc_words(2, span)?;
+                        self.declare(name, desc, ty.clone());
+                        Some(desc)
+                    };
+                    buffers.push(desc);
                 }
             }
         }
@@ -958,6 +1047,43 @@ impl<'a> FuncEmitter<'a> {
                 }
             }
         }
+        if !buffers.is_empty() {
+            // The argument buffer holds each `bytes` argument as a block, its
+            // length word then its data. Copy it to the heap base and point
+            // each descriptor at its block, with the block's length as `cap`.
+            self.op(opcode::ARGDATASIZE);
+            self.push_u64(0);
+            self.push_heap_base();
+            self.op(opcode::ARGDATACOPY);
+            if buffers.iter().any(Option::is_some) {
+                self.push_heap_base();
+                for (i, desc) in buffers.iter().enumerate() {
+                    if let Some(desc) = *desc {
+                        self.op(opcode::DUP1);
+                        self.store_slot(desc);
+                    }
+                    self.op(opcode::DUP1);
+                    self.op(opcode::MLOAD);
+                    if let Some(desc) = *desc {
+                        self.op(opcode::DUP1);
+                        self.store_slot(desc + 1);
+                    }
+                    if i + 1 < buffers.len() {
+                        self.op(opcode::ADD);
+                        self.push_u64(32);
+                        self.op(opcode::ADD);
+                    } else {
+                        self.op(opcode::POP);
+                        self.op(opcode::POP);
+                    }
+                }
+            }
+            let top = self.heap_top(span)?;
+            self.op(opcode::ARGDATASIZE);
+            self.push_heap_base();
+            self.op(opcode::ADD);
+            self.store_slot(top);
+        }
         Ok(())
     }
 
@@ -975,6 +1101,8 @@ impl<'a> FuncEmitter<'a> {
             Bytes {
                 header: u64,
                 capacity: u64,
+                /// `vm-isa-2`: the local's descriptor, pointing at `header`.
+                desc: Option<u64>,
             },
         }
         self.push_scope();
@@ -1004,9 +1132,17 @@ impl<'a> FuncEmitter<'a> {
                 }
                 ArgLayout::Bytes { message_words } => {
                     let capacity = *message_words;
+                    let desc = match self.isa {
+                        Isa::V1 => None,
+                        Isa::V2 => Some(self.alloc_words(2, span)?),
+                    };
                     let header = self.alloc_words(capacity.saturating_add(1), span)?;
-                    self.declare(&param.name, header, param.ty.clone());
-                    stores.push(Store::Bytes { header, capacity });
+                    self.declare(&param.name, desc.unwrap_or(header), param.ty.clone());
+                    stores.push(Store::Bytes {
+                        header,
+                        capacity,
+                        desc,
+                    });
                 }
             }
         }
@@ -1031,12 +1167,22 @@ impl<'a> FuncEmitter<'a> {
                         self.unpack_packed_bytes(*packed_base, *elem_base, *len, *counter);
                     }
                 }
-                Store::Bytes { header, capacity } => {
+                Store::Bytes {
+                    header,
+                    capacity,
+                    desc,
+                } => {
                     self.push_u64(self.byte_offset(*header));
                     self.op(opcode::MSTORE);
                     for j in (0..*capacity).rev() {
                         self.push_u64(self.byte_offset(*header + 1 + j));
                         self.op(opcode::MSTORE);
+                    }
+                    if let Some(desc) = *desc {
+                        self.push_u64(self.byte_offset(*header));
+                        self.store_slot(desc);
+                        self.push_u64(capacity.saturating_mul(32));
+                        self.store_slot(desc + 1);
                     }
                 }
             }
@@ -1127,6 +1273,31 @@ impl<'a> FuncEmitter<'a> {
                 span,
                 ..
             } => {
+                if *ty == Type::Bytes
+                    && self.isa == Isa::V2
+                    && self.loops == 0
+                    && self.fresh_block(value)
+                {
+                    // Outside a loop a `let` runs at most once per frame, so it
+                    // keeps the fresh heap block its value was built in.
+                    self.eval_expr(value)?;
+                    let desc = self.alloc_words(2, *span)?;
+                    self.declare(name, desc, ty.clone());
+                    self.op(opcode::DUP1);
+                    self.store_slot(desc);
+                    self.op(opcode::MLOAD);
+                    self.store_slot(desc + 1);
+                    return Ok(Flow::Falls);
+                }
+                let mark = self.mark(self.heap_temps(value), *span)?;
+                if *ty == Type::Bytes && self.isa == Isa::V2 {
+                    self.eval_expr(value)?;
+                    let desc = self.alloc_words(2, *span)?;
+                    self.declare(name, desc, ty.clone());
+                    return self
+                        .assign_bytes(desc, mark, true, *span)
+                        .map(|()| Flow::Falls);
+                }
                 if let Some(words) = self.words(ty) {
                     self.eval_expr(value)?;
                     let base = self.alloc_words(words, *span)?;
@@ -1148,22 +1319,38 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::Internal("unsupported local type reached emission"),
                     });
                 }
+                self.release(mark);
                 Ok(Flow::Falls)
             }
             Stmt::Assign { place, value, span } => {
-                if let Place::Local { name } = place
-                    && let Some(Binding {
-                        base,
-                        ty: Type::Bytes,
-                    }) = self.lookup(name)
+                let local_bytes = match place {
+                    Place::Local { name } => self
+                        .lookup(name)
+                        .filter(|binding| binding.ty == Type::Bytes)
+                        .map(|binding| (name, binding.base)),
+                    _ => None,
+                };
+                if let Some((name, base)) = local_bytes
+                    && let Some(rhs) = self.append_rhs(name, value)
                 {
+                    return self.append_bytes(base, rhs, *span).map(|()| Flow::Falls);
+                }
+                let temps = self.place_temps(place) || self.heap_temps(value);
+                let mark = self.mark(temps, *span)?;
+                if let Some((_, base)) = local_bytes {
                     self.eval_expr(value)?;
+                    if self.isa == Isa::V2 {
+                        return self
+                            .assign_bytes(base, mark, false, *span)
+                            .map(|()| Flow::Falls);
+                    }
                     self.copy_bytes_value_into(base, *span)?;
                     return Ok(Flow::Falls);
                 }
                 self.eval_expr(value)?;
                 let Slot::Value(ty) = self.place_address(place, *span)? else {
                     self.op(opcode::MSTORE8);
+                    self.release(mark);
                     return Ok(Flow::Falls);
                 };
                 match self.words(&ty) {
@@ -1176,13 +1363,16 @@ impl<'a> FuncEmitter<'a> {
                     }
                     None => self.op(opcode::MSTORE),
                 }
+                self.release(mark);
                 Ok(Flow::Falls)
             }
             Stmt::Call(expr) => {
+                let mark = self.mark(self.heap_temps(expr), expr.span())?;
                 self.eval_expr(expr)?;
                 if !ir::expr_type(expr).is_unit() {
                     self.op(opcode::POP);
                 }
+                self.release(mark);
                 Ok(Flow::Falls)
             }
             Stmt::Block(block) => self.lower_block(block),
@@ -1209,7 +1399,9 @@ impl<'a> FuncEmitter<'a> {
                 Ok(Flow::Diverges)
             }
             Stmt::Assert { cond, span } => {
+                let mark = self.mark(self.heap_temps(cond), *span)?;
                 self.eval_expr(cond)?;
+                self.release(mark);
                 let after = self.fresh();
                 self.jumpi(&after);
                 // The only normal-rejection path: REVERT with a tag, never
@@ -1253,7 +1445,9 @@ impl<'a> FuncEmitter<'a> {
         then: &ir::Block,
         els: &Option<Box<Stmt>>,
     ) -> Result<Flow, LowerError> {
+        let mark = self.mark(self.heap_temps(cond), cond.span())?;
         self.eval_expr(cond)?;
+        self.release(mark);
         let then_label = self.fresh();
         let end_label = self.fresh();
         self.jumpi(&then_label);
@@ -1286,12 +1480,14 @@ impl<'a> FuncEmitter<'a> {
     ) -> Result<Flow, LowerError> {
         let head = self.fresh();
         let done = self.fresh();
+        let mark = self.mark(self.heap_temps(start) || self.heap_temps(end), span)?;
         self.eval_expr(start)?;
         let counter = self.alloc_words(1, span)?;
         self.store_slot(counter);
         self.eval_expr(end)?;
         let bound = self.alloc_words(1, span)?;
         self.store_slot(bound);
+        self.release(mark);
 
         self.label(&head);
         // Exit when `counter >= bound`: `LT` computes `counter < bound`.
@@ -1303,7 +1499,10 @@ impl<'a> FuncEmitter<'a> {
 
         self.push_scope();
         self.declare(var, counter, ty.clone());
-        let flow = self.lower_block(body)?;
+        self.loops += 1;
+        let flow = self.lower_block(body);
+        self.loops -= 1;
+        let flow = flow?;
         self.pop_scope();
 
         if flow == Flow::Falls {
@@ -1369,7 +1568,11 @@ impl<'a> FuncEmitter<'a> {
                         kind: LowerErrorKind::Internal("read of an undeclared local"),
                     });
                 };
-                if binding.ty == Type::Bytes || self.words(&binding.ty).is_some() {
+                if binding.at_heap_base {
+                    self.push_heap_base();
+                } else if binding.ty == Type::Bytes && self.isa == Isa::V2 {
+                    self.load_slot(binding.base);
+                } else if binding.ty == Type::Bytes || self.words(&binding.ty).is_some() {
                     self.push_u64(self.byte_offset(binding.base));
                 } else if is_scalar(&binding.ty) {
                     self.load_slot(binding.base);
@@ -1457,8 +1660,10 @@ impl<'a> FuncEmitter<'a> {
                     });
                 };
                 let from = ir::expr_type(value).int_bits().unwrap_or(256);
-                // A narrowing cast traps unless the bounds prove the value fits; then it is free.
-                if from <= to.width() {
+                // A `bool` is already the word 0 or 1, which every width holds. A narrowing cast
+                // traps unless the bounds prove the value fits; then it is free.
+                if ir::expr_type(value) == Type::Bool {
+                } else if from <= to.width() {
                     self.mask(ty);
                 } else if !bound.fits {
                     self.trap_if_high(to.width(), *span);
@@ -1802,6 +2007,11 @@ impl<'a> FuncEmitter<'a> {
                 kind: LowerErrorKind::Internal("call arity mismatch reached emission"),
             });
         }
+        let is_buffer = |param: &ParamConv| matches!(param, ParamConv::Buffer { .. });
+        // A lone `bytes` argument that comes last stays on the stack.
+        let last_only = sig.params.last().is_some_and(is_buffer)
+            && sig.params.iter().filter(|p| is_buffer(p)).count() == 1;
+        let mut buffers = Vec::new();
         for (arg, param) in args.iter().zip(&sig.params) {
             match param {
                 ParamConv::Scalar { .. } => self.eval_expr(arg)?,
@@ -1813,8 +2023,23 @@ impl<'a> FuncEmitter<'a> {
                     self.eval_expr(arg)?;
                     self.push_bytes_arg_words(*capacity, arg.span())?;
                 }
+                ParamConv::Buffer { .. } => {
+                    self.eval_expr(arg)?;
+                    if !last_only {
+                        let slot = self.alloc_words(1, arg.span())?;
+                        self.store_slot(slot);
+                        buffers.push(slot);
+                    }
+                }
             }
         }
+        if last_only {
+            self.op(opcode::DUP1);
+            self.op(opcode::MLOAD);
+            self.push_u64(32);
+            self.op(opcode::ADD);
+        }
+        self.push_argument_buffer(&buffers, span)?;
         let index = u32::try_from(index).map_err(|_| LowerError {
             span,
             kind: LowerErrorKind::Internal("function table index exceeds u32"),
@@ -1843,11 +2068,65 @@ impl<'a> FuncEmitter<'a> {
                 self.push_u64(self.byte_offset(header));
                 Ok(())
             }
+            RetConv::Buffer => {
+                // Copy the result block to the heap top: a temporary.
+                let top = self.heap_top(span)?;
+                self.op(opcode::RETURNDATASIZE);
+                self.push_u64(0);
+                self.load_slot(top);
+                self.op(opcode::RETURNDATACOPY);
+                self.load_slot(top);
+                self.op(opcode::DUP1);
+                self.op(opcode::RETURNDATASIZE);
+                self.op(opcode::ADD);
+                self.store_slot(top);
+                Ok(())
+            }
             RetConv::EntryFixedBytes { .. } => Err(LowerError {
                 span,
                 kind: LowerErrorKind::Internal("entry ABI result reached an internal call"),
             }),
         }
+    }
+
+    /// `vm-isa-2`: pushes a `MARGS` call's `(offset, len)` for the `bytes`
+    /// arguments whose addresses are in `slots`. One argument is passed as
+    /// its own block, its length word then its data. Several are packed, in
+    /// order, into a heap temporary of such blocks.
+    fn push_argument_buffer(&mut self, slots: &[u64], span: Span) -> Result<(), LowerError> {
+        let block_len = |e: &mut Self, slot| {
+            e.load_slot(slot);
+            e.op(opcode::MLOAD);
+            e.push_u64(32);
+            e.op(opcode::ADD);
+        };
+        match slots {
+            [] => {}
+            [slot] => {
+                self.load_slot(*slot);
+                block_len(self, *slot);
+            }
+            slots => {
+                // `[start, cur]`, with `MCOPY(dst = cur, src, len)` per block.
+                let top = self.heap_top(span)?;
+                self.load_slot(top);
+                self.op(opcode::DUP1);
+                for &slot in slots {
+                    block_len(self, slot);
+                    self.op(opcode::DUP1);
+                    self.load_slot(slot);
+                    self.op(DUP4);
+                    self.op(opcode::MCOPY);
+                    self.op(opcode::ADD);
+                }
+                self.op(opcode::DUP1);
+                self.store_slot(top);
+                self.op(DUP2);
+                self.op(opcode::SWAP1);
+                self.op(opcode::SUB);
+            }
+        }
+        Ok(())
     }
 
     /// A `prim_*` call on `vm-isa-2`: each operand copied to its own slots in
@@ -2022,6 +2301,7 @@ impl<'a> FuncEmitter<'a> {
         Ok(())
     }
 
+    /// `vm-isa-1`: a `bytes` argument as `K` data words and its length.
     fn push_bytes_arg_words(&mut self, capacity: u64, span: Span) -> Result<(), LowerError> {
         let ptr_slot = self.alloc_words(1, span)?;
         self.push_u64(self.byte_offset(ptr_slot));
@@ -2056,6 +2336,7 @@ impl<'a> FuncEmitter<'a> {
         Ok(())
     }
 
+    /// `vm-isa-1`: copies a `bytes` value into the `1 + K`-word slot at `dst_base`.
     fn copy_bytes_value_into(&mut self, dst_base: u64, span: Span) -> Result<(), LowerError> {
         let ptr_slot = self.alloc_words(1, span)?;
         let len_slot = self.alloc_words(1, span)?;
@@ -2113,6 +2394,14 @@ impl<'a> FuncEmitter<'a> {
     fn encode_return_value(&mut self, ret: &RetConv, span: Span) -> Result<(), LowerError> {
         match ret {
             RetConv::Unit | RetConv::Scalar => Ok(()),
+            // `RET` copies `mem[ptr, ptr + 32 + len)`: the length word and the data.
+            RetConv::Buffer => {
+                self.op(opcode::DUP1);
+                self.op(opcode::MLOAD);
+                self.push_u64(32);
+                self.op(opcode::ADD);
+                Ok(())
+            }
             RetConv::Flat { words } => {
                 let ptr_slot = self.alloc_words(1, span)?;
                 self.push_u64(self.byte_offset(ptr_slot));
@@ -2313,7 +2602,13 @@ impl<'a> FuncEmitter<'a> {
                 let binding = self
                     .lookup(name)
                     .ok_or_else(|| internal("assignment to an undeclared local"))?;
-                self.push_u64(self.byte_offset(binding.base));
+                if binding.at_heap_base {
+                    self.push_heap_base();
+                } else if binding.ty == Type::Bytes && self.isa == Isa::V2 {
+                    self.load_slot(binding.base);
+                } else {
+                    self.push_u64(self.byte_offset(binding.base));
+                }
                 Ok(Slot::Value(binding.ty))
             }
             Place::Field { base, field, .. } => match self.place_address(base, span)? {
@@ -2362,11 +2657,12 @@ impl<'a> FuncEmitter<'a> {
         Ok(())
     }
 
-    /// `[a, b]` → the address of a fresh `bytes` slot holding `a ‖ b`, trapping
-    /// at `span` when the result exceeds the capacity `K`.
+    /// `[a, b]` → the address of a fresh `bytes` slot holding `a ‖ b`. In
+    /// `vm-isa-1` it traps at `span` when the result exceeds the capacity `K`.
+    /// In `vm-isa-2` the result is a heap temporary and has no capacity:
+    /// it grows until the profile's memory limit.
     fn concat_bytes(&mut self, span: Span) -> Result<(), LowerError> {
         let [a, b] = [self.alloc_words(1, span)?, self.alloc_words(1, span)?];
-        let out = self.alloc_words(1 + self.bytes_capacity, span)?;
         self.store_slot(b);
         self.store_slot(a);
         let len = |e: &mut Self, slot| {
@@ -2376,27 +2672,50 @@ impl<'a> FuncEmitter<'a> {
         len(self, a);
         len(self, b);
         self.op(opcode::ADD);
-        self.trap_unless_fits_capacity(span);
-        self.store_slot(out);
+        // `Err`: the static block of `vm-isa-1`; `Ok`: the slot holding the heap block's address.
+        let out = match self.isa {
+            Isa::V1 => {
+                let out = self.alloc_words(1 + self.bytes_capacity, span)?;
+                self.trap_unless_fits_capacity(span);
+                self.store_slot(out);
+                Err(out)
+            }
+            Isa::V2 => {
+                self.heap_alloc(span)?;
+                let out = self.alloc_words(1, span)?;
+                self.store_slot(out);
+                Ok(out)
+            }
+        };
+        let push_out = |e: &mut Self, data: bool| match out {
+            Err(out) => e.push_u64(e.byte_offset(out + u64::from(data))),
+            Ok(slot) => {
+                e.load_slot(slot);
+                if data {
+                    e.push_u64(32);
+                    e.op(opcode::ADD);
+                }
+            }
+        };
         // `MCOPY` takes `dst` on top, `src` next and `len` third.
         for (slot, dst_after_a) in [(a, false), (b, true)] {
             len(self, slot);
             self.load_slot(slot);
             self.push_u64(32);
             self.op(opcode::ADD);
-            self.push_u64(self.byte_offset(out + 1));
+            push_out(self, true);
             if dst_after_a {
                 len(self, a);
                 self.op(opcode::ADD);
             }
             self.op(opcode::MCOPY);
         }
-        self.push_u64(self.byte_offset(out));
+        push_out(self, false);
         Ok(())
     }
 
-    /// Keeps the length on top of the stack, trapping at `span` when it exceeds
-    /// `32 * K` bytes.
+    /// `vm-isa-1`: keeps the length on top of the stack, trapping at `span`
+    /// when it exceeds `32 * K` bytes.
     fn trap_unless_fits_capacity(&mut self, span: Span) {
         self.op(opcode::DUP1);
         self.push_u64(self.bytes_capacity.saturating_mul(32));
@@ -2471,7 +2790,11 @@ impl<'a> FuncEmitter<'a> {
             self.alloc_words(1, span)?,
             self.alloc_words(1, span)?,
         ];
-        let out = self.alloc_words(1 + self.bytes_capacity, span)?;
+        // `Err`: the static block of `vm-isa-1`; `Ok`: the slot holding the heap block's address.
+        let out = match self.isa {
+            Isa::V1 => Err(self.alloc_words(1 + self.bytes_capacity, span)?),
+            Isa::V2 => Ok(self.alloc_words(1, span)?),
+        };
         self.store_slot(hi);
         self.store_slot(lo);
         self.store_slot(b);
@@ -2495,15 +2818,377 @@ impl<'a> FuncEmitter<'a> {
         self.load_slot(hi);
         self.op(opcode::SUB);
         self.op(opcode::DUP1);
-        self.store_slot(out);
+        match out {
+            Err(out) => self.store_slot(out),
+            Ok(slot) => {
+                self.heap_alloc(span)?;
+                self.store_slot(slot);
+            }
+        }
         self.load_slot(b);
         self.load_slot(lo);
         self.op(opcode::ADD);
         self.push_u64(32);
         self.op(opcode::ADD);
-        self.push_u64(self.byte_offset(out + 1));
+        match out {
+            Err(out) => self.push_u64(self.byte_offset(out + 1)),
+            Ok(slot) => {
+                self.load_slot(slot);
+                self.push_u64(32);
+                self.op(opcode::ADD);
+            }
+        }
         self.op(opcode::MCOPY);
-        self.push_u64(self.byte_offset(out));
+        match out {
+            Err(out) => self.push_u64(self.byte_offset(out)),
+            Ok(slot) => self.load_slot(slot),
+        }
+        Ok(())
+    }
+
+    /// `vm-isa-2`: whether the function needs a heap: it takes a `bytes`
+    /// buffer, stores a `bytes` local or evaluates an expression that
+    /// allocates heap temporaries.
+    fn needs_heap(&self, params: &[ParamConv], body: &ir::Block) -> bool {
+        self.isa == Isa::V2
+            && (params
+                .iter()
+                .any(|param| matches!(param, ParamConv::Buffer { .. }))
+                || self.block_needs_heap(body))
+    }
+
+    fn block_needs_heap(&self, block: &ir::Block) -> bool {
+        block.stmts.iter().any(|stmt| self.stmt_needs_heap(stmt))
+    }
+
+    fn stmt_needs_heap(&self, stmt: &Stmt) -> bool {
+        match stmt {
+            Stmt::Let { ty, value, .. } => *ty == Type::Bytes || self.heap_temps(value),
+            Stmt::Assign { place, value, .. } => {
+                ir::expr_type(value) == Type::Bytes
+                    || self.place_temps(place)
+                    || self.heap_temps(value)
+            }
+            Stmt::Call(value) | Stmt::Assert { cond: value, .. } => self.heap_temps(value),
+            Stmt::Return { value, .. } => value.as_ref().is_some_and(|v| self.heap_temps(v)),
+            Stmt::Block(block) => self.block_needs_heap(block),
+            Stmt::If {
+                cond, then, els, ..
+            } => {
+                self.heap_temps(cond)
+                    || self.block_needs_heap(then)
+                    || els.as_ref().is_some_and(|els| self.stmt_needs_heap(els))
+            }
+            Stmt::For {
+                start, end, body, ..
+            } => self.heap_temps(start) || self.heap_temps(end) || self.block_needs_heap(body),
+        }
+    }
+
+    /// `vm-isa-2`: whether evaluating `expr` allocates heap temporaries: a
+    /// concatenation, a slice, a `bytes` call result or a packed argument
+    /// buffer.
+    fn heap_temps(&self, expr: &Expr) -> bool {
+        if self.isa != Isa::V2 {
+            return false;
+        }
+        let own = match expr {
+            Expr::Binary {
+                op: BinOp::Add,
+                ty: Type::Bytes,
+                ..
+            }
+            | Expr::Slice { .. } => true,
+            Expr::Call { name, .. } => self
+                .functions
+                .get(name.as_str())
+                .and_then(|&index| self.signatures.get(index)?.as_ref())
+                .is_some_and(|sig| {
+                    let buffers = sig
+                        .params
+                        .iter()
+                        .filter(|param| matches!(param, ParamConv::Buffer { .. }))
+                        .count();
+                    matches!(sig.ret, RetConv::Buffer) || buffers > 1
+                }),
+            _ => false,
+        };
+        own || expr_children(expr)
+            .into_iter()
+            .any(|sub| self.heap_temps(sub))
+    }
+
+    fn place_temps(&self, place: &Place) -> bool {
+        match place {
+            Place::Local { .. } => false,
+            Place::Index { base, index } => self.place_temps(base) || self.heap_temps(index),
+            Place::Field { base, .. } => self.place_temps(base),
+        }
+    }
+
+    /// `vm-isa-2`: reserves the heap-top slot, word 0. Unless the prologue
+    /// sets it from the argument buffer (`margs`), it starts at the heap base.
+    fn start_heap(&mut self, margs: bool, span: Span) -> Result<(), LowerError> {
+        if self.alloc_words(1, span)? != HEAP_TOP {
+            return Err(LowerError {
+                span,
+                kind: LowerErrorKind::Internal("heap top is not the first static slot"),
+            });
+        }
+        self.heap = true;
+        if !margs {
+            self.push_heap_base();
+            self.store_slot(HEAP_TOP);
+        }
+        Ok(())
+    }
+
+    /// Pushes the heap base `32 * S`, the end of the static layout, which
+    /// [`Self::finish_heap`] writes once `S` is final.
+    fn push_heap_base(&mut self) {
+        self.heap_base_pushes.push((self.items.len(), self.len));
+        self.push_bytes(&[0]);
+    }
+
+    /// Writes the final heap base into each of its `PUSH`es and moves every
+    /// later source-map entry of this function by the change in length.
+    fn finish_heap(&mut self) {
+        if self.heap_base_pushes.is_empty() {
+            return;
+        }
+        let bytes = VmU256::from_u64(self.byte_offset(self.next_slot)).to_be_bytes();
+        let first = bytes.iter().position(|byte| *byte != 0).unwrap_or(31);
+        let push = Item::Push(bytes[first..].to_vec());
+        let delta = push.encoded_len() - Item::Push(vec![0]).encoded_len();
+        let pushes = std::mem::take(&mut self.heap_base_pushes);
+        for &(at, _) in &pushes {
+            self.items[at] = Item::Push(bytes[first..].to_vec());
+        }
+        self.len += delta * pushes.len() as u32;
+        let func = self.func_index;
+        for entry in self.state.map.iter_mut().filter(|(f, ..)| *f == func) {
+            let before = pushes.iter().filter(|&&(_, pc)| pc < entry.1).count();
+            entry.1 += delta * before as u32;
+        }
+    }
+
+    /// The heap-top slot, or an internal error when the function has no heap.
+    fn heap_top(&self, span: Span) -> Result<u64, LowerError> {
+        match self.heap {
+            true => Ok(HEAP_TOP),
+            false => Err(LowerError {
+                span,
+                kind: LowerErrorKind::Internal("heap use in a function without a heap"),
+            }),
+        }
+    }
+
+    /// `vm-isa-2`: saves the heap top before a statement whose expressions
+    /// (`temps`) allocate heap temporaries; [`Self::release`] frees them.
+    fn mark(&mut self, temps: bool, span: Span) -> Result<Option<u64>, LowerError> {
+        if !temps {
+            return Ok(None);
+        }
+        let top = self.heap_top(span)?;
+        let mark = self.alloc_words(1, span)?;
+        self.load_slot(top);
+        self.store_slot(mark);
+        Ok(Some(mark))
+    }
+
+    fn release(&mut self, mark: Option<u64>) {
+        if let Some(mark) = mark {
+            self.load_slot(mark);
+            self.store_slot(HEAP_TOP);
+        }
+    }
+
+    /// `vm-isa-2`: `[len]` → `[ptr]`, a fresh heap block with `len` in its
+    /// first word and room for `len` bytes after it.
+    fn heap_alloc(&mut self, span: Span) -> Result<(), LowerError> {
+        let top = self.heap_top(span)?;
+        self.load_slot(top);
+        self.op(DUP2);
+        self.op(DUP2);
+        self.op(opcode::MSTORE);
+        self.op(opcode::DUP1);
+        self.op(SWAP2);
+        self.op(opcode::ADD);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.store_slot(top);
+        Ok(())
+    }
+
+    /// `vm-isa-2`: stores the `bytes` value whose address is on top of the
+    /// stack into the local whose descriptor `(ptr, cap)` is at word `desc`.
+    /// The heap top first drops back to `mark`, which frees the statement's
+    /// temporaries. The value is copied into the local's block when it fits,
+    /// else into a new block at the heap top of capacity `len + cap`, more
+    /// than double the old, so a value grown in a loop uses linear memory.
+    /// A `let` (`fresh`) also allocates while the descriptor has no block.
+    /// The copy is a `MCOPY`, which allows the new block to overlap the
+    /// temporary it copies from.
+    fn assign_bytes(
+        &mut self,
+        desc: u64,
+        mark: Option<u64>,
+        fresh: bool,
+        span: Span,
+    ) -> Result<(), LowerError> {
+        let top = self.heap_top(span)?;
+        let [value, len] = [self.alloc_words(1, span)?, self.alloc_words(1, span)?];
+        self.op(opcode::DUP1);
+        self.store_slot(value);
+        self.op(opcode::MLOAD);
+        self.store_slot(len);
+        self.release(mark);
+        // Copy in place unless `len > cap` (or, for a `let`, `ptr == 0`).
+        let copy = self.fresh();
+        self.load_slot(desc + 1);
+        self.load_slot(len);
+        self.op(opcode::GT);
+        if fresh {
+            self.load_slot(desc);
+            self.op(opcode::ISZERO);
+            self.op(opcode::OR);
+        }
+        self.op(opcode::ISZERO);
+        self.jumpi(&copy);
+        self.load_slot(desc + 1);
+        self.load_slot(len);
+        self.op(opcode::ADD);
+        self.op(opcode::DUP1);
+        self.store_slot(desc + 1);
+        self.load_slot(top);
+        self.op(opcode::DUP1);
+        self.store_slot(desc);
+        self.op(opcode::ADD);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.store_slot(top);
+        self.label(&copy);
+        // `MCOPY(dst = ptr + 32, src = value + 32, len)`, then the length word.
+        self.load_slot(len);
+        self.load_slot(value);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.load_slot(desc);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.op(opcode::MCOPY);
+        self.load_slot(len);
+        self.load_slot(desc);
+        self.op(opcode::MSTORE);
+        Ok(())
+    }
+
+    /// `vm-isa-2`: whether `value` leaves a heap block of its own, which no
+    /// other value refers to: a concatenation, a slice or a `bytes` call result.
+    fn fresh_block(&self, value: &Expr) -> bool {
+        match value {
+            Expr::Declassify { value, .. } => self.fresh_block(value),
+            Expr::Binary {
+                op: BinOp::Add,
+                ty: Type::Bytes,
+                ..
+            }
+            | Expr::Slice { .. } => true,
+            Expr::Call { name, .. } => self
+                .functions
+                .get(name.as_str())
+                .and_then(|&index| self.signatures.get(index)?.as_ref())
+                .is_some_and(|sig| matches!(sig.ret, RetConv::Buffer)),
+            _ => false,
+        }
+    }
+
+    /// `vm-isa-2`: `rhs` when `value` is `name + rhs`, an append to the
+    /// `bytes` local `name` itself, and `rhs` allocates no heap temporary.
+    fn append_rhs<'e>(&self, name: &str, value: &'e Expr) -> Option<&'e Expr> {
+        match value {
+            Expr::Binary {
+                op: BinOp::Add,
+                ty: Type::Bytes,
+                lhs,
+                rhs,
+                ..
+            } if self.isa == Isa::V2
+                && matches!(&**lhs, Expr::Local { name: local, .. } if local == name)
+                && !self.heap_temps(rhs) =>
+            {
+                Some(rhs)
+            }
+            _ => None,
+        }
+    }
+
+    /// `vm-isa-2`: `x = x + rhs` for the local with descriptor `desc`. The
+    /// data of `rhs` is appended in place when `len(x) + len(rhs) <= cap`.
+    /// Otherwise `x` first moves to a new block at the heap top of capacity
+    /// `len + cap`, more than double the old, so a value grown in a loop uses
+    /// linear memory. `rhs` allocates nothing, so it never lies above the
+    /// heap top.
+    fn append_bytes(&mut self, desc: u64, rhs: &Expr, span: Span) -> Result<(), LowerError> {
+        let top = self.heap_top(span)?;
+        self.eval_expr(rhs)?;
+        let [r, x_len, total] = [
+            self.alloc_words(1, span)?,
+            self.alloc_words(1, span)?,
+            self.alloc_words(1, span)?,
+        ];
+        self.store_slot(r);
+        self.load_slot(desc);
+        self.op(opcode::MLOAD);
+        self.op(opcode::DUP1);
+        self.store_slot(x_len);
+        self.load_slot(r);
+        self.op(opcode::MLOAD);
+        self.op(opcode::ADD);
+        self.store_slot(total);
+        let keep = self.fresh();
+        self.load_slot(desc + 1);
+        self.load_slot(total);
+        self.op(opcode::GT);
+        self.op(opcode::ISZERO);
+        self.jumpi(&keep);
+        // `cap = total + cap`; `MCOPY(dst = top + 32, src = ptr + 32, len(x))`.
+        self.load_slot(desc + 1);
+        self.load_slot(total);
+        self.op(opcode::ADD);
+        self.op(opcode::DUP1);
+        self.store_slot(desc + 1);
+        self.load_slot(x_len);
+        self.load_slot(desc);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.load_slot(top);
+        self.op(opcode::DUP1);
+        self.store_slot(desc);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.op(opcode::MCOPY);
+        self.load_slot(top);
+        self.op(opcode::ADD);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.store_slot(top);
+        self.label(&keep);
+        // `MCOPY(dst = ptr + 32 + len(x), src = rhs + 32, len(rhs))`, then the length word.
+        self.load_slot(r);
+        self.op(opcode::MLOAD);
+        self.load_slot(r);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.load_slot(desc);
+        self.load_slot(x_len);
+        self.op(opcode::ADD);
+        self.push_u64(32);
+        self.op(opcode::ADD);
+        self.op(opcode::MCOPY);
+        self.load_slot(total);
+        self.load_slot(desc);
+        self.op(opcode::MSTORE);
         Ok(())
     }
 
@@ -2517,7 +3202,14 @@ impl<'a> FuncEmitter<'a> {
 
     fn declare(&mut self, name: &str, base: u64, ty: Type) {
         if let Some(scope) = self.scopes.last_mut() {
-            scope.insert(name.to_string(), Binding { base, ty });
+            scope.insert(
+                name.to_string(),
+                Binding {
+                    base,
+                    ty,
+                    at_heap_base: false,
+                },
+            );
         }
     }
 
@@ -2833,6 +3525,48 @@ impl<'a> FuncEmitter<'a> {
     }
 }
 
+/// Whether `block` assigns to a local named `name`, in any scope.
+fn assigns_local(block: &ir::Block, name: &str) -> bool {
+    fn stmt(s: &Stmt, name: &str) -> bool {
+        match s {
+            Stmt::Assign {
+                place: Place::Local { name: local },
+                ..
+            } => local == name,
+            Stmt::Block(block) | Stmt::For { body: block, .. } => assigns_local(block, name),
+            Stmt::If { then, els, .. } => {
+                assigns_local(then, name) || els.as_ref().is_some_and(|els| stmt(els, name))
+            }
+            _ => false,
+        }
+    }
+    block.stmts.iter().any(|s| stmt(s, name))
+}
+
+/// The direct subexpressions of `expr`.
+fn expr_children(expr: &Expr) -> Vec<&Expr> {
+    match expr {
+        Expr::Int { .. }
+        | Expr::Bool { .. }
+        | Expr::Unit { .. }
+        | Expr::Local { .. }
+        | Expr::Bytes { .. }
+        | Expr::Const { .. } => Vec::new(),
+        Expr::Unary { operand: e, .. }
+        | Expr::Field { base: e, .. }
+        | Expr::Len { target: e, .. }
+        | Expr::Cast { value: e, .. }
+        | Expr::Declassify { value: e, .. }
+        | Expr::ArrayRepeat { element: e, .. } => vec![e],
+        Expr::Binary { lhs, rhs, .. } => vec![lhs, rhs],
+        Expr::Index { base, index, .. } => vec![base, index],
+        Expr::Slice { target, lo, hi, .. } => vec![target, lo, hi],
+        Expr::Call { args, .. } | Expr::Builtin { args, .. } => args.iter().collect(),
+        Expr::ArrayLit { elements, .. } => elements.iter().collect(),
+        Expr::StructLit { fields, .. } => fields.iter().map(|(_, _, e)| e).collect(),
+    }
+}
+
 fn unsupported(span: Span, what: &'static str) -> LowerError {
     LowerError {
         span,
@@ -2861,11 +3595,12 @@ fn entry() -> u8 { return 0u8; }
                 .find(|func| func.name == name)
                 .expect("test function")
         };
-        let ok = FunctionSig::internal(func("max_ok"), &[], 0).expect("u16::MAX words fit");
+        let ok =
+            FunctionSig::internal(func("max_ok"), &[], 0, Isa::V1).expect("u16::MAX words fit");
         assert_eq!(ok.nargs, u16::MAX);
         assert_eq!(ok.nrets, u16::MAX);
 
-        let param_error = FunctionSig::internal(func("over_param"), &[], 0)
+        let param_error = FunctionSig::internal(func("over_param"), &[], 0, Isa::V1)
             .expect_err("65536 parameter words fail");
         assert!(matches!(
             param_error.kind,
@@ -2875,8 +3610,8 @@ fn entry() -> u8 { return 0u8; }
             }
         ));
 
-        let ret_error =
-            FunctionSig::internal(func("over_ret"), &[], 0).expect_err("65536 result words fail");
+        let ret_error = FunctionSig::internal(func("over_ret"), &[], 0, Isa::V1)
+            .expect_err("65536 result words fail");
         assert!(matches!(
             ret_error.kind,
             LowerErrorKind::FunctionWordsTooLarge {

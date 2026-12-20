@@ -4,7 +4,9 @@
 use curve25519_dalek::ristretto::RistrettoPoint;
 use sha2::{Digest, Sha256, Sha512};
 
-use crate::ast::{BinaryOp, GroupDecl};
+use std::borrow::Cow;
+
+use crate::ast::{BinaryOp, GroupDecl, bytes_type};
 use crate::group::{Domain, Elem, Fq, Profile};
 use crate::span::{Diagnostic, Span};
 
@@ -25,6 +27,14 @@ impl Value {
             Value::Bytes(_) => "Bytes",
             Value::Bool(_) => "Bool",
             Value::Str(_) => "String",
+        }
+    }
+
+    /// The value's type as the protocol spells it: `Bytes<N>` by its length, `Bytes` for 32.
+    pub fn ty(&self) -> Cow<'static, str> {
+        match self {
+            Value::Bytes(b) => bytes_type(b.len() as u64).into(),
+            v => v.type_name().into(),
         }
     }
 
@@ -55,13 +65,25 @@ impl Value {
 
     /// What a receiver decodes from the value's wire encoding,
     /// `decode(encode(v))`: the value itself, or `None` when the group's
-    /// encoding cannot represent it. The identity map for Ristretto255.
-    pub fn transmit(&self) -> Option<Value> {
+    /// encoding cannot represent it, or when it is a byte string of another
+    /// length than `width`, the width of the `Bytes<N>` slot it is delivered on
+    /// (`None` for a slot of another type, or for a check of a value at rest).
+    /// The identity map for Ristretto255 values of the slot's width.
+    pub fn transmit(&self, width: Option<usize>) -> Option<Value> {
         Some(match self {
             Value::Scalar(s) => Value::Scalar(Fq::from_canonical(s.group(), &s.to_bytes())?),
             Value::Point(p) => Value::Point(Elem::decode(p.group(), &p.encode()?)?),
+            Value::Bytes(b) if width.is_some_and(|n| n != b.len()) => return None,
             other => other.clone(),
         })
+    }
+
+    /// The length of a byte string, `None` for any other value.
+    pub fn width(&self) -> Option<usize> {
+        match self {
+            Value::Bytes(b) => Some(b.len()),
+            _ => None,
+        }
     }
 
     pub(crate) fn type_tag(&self) -> u8 {
@@ -174,6 +196,7 @@ pub fn apply_binary(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Valu
         (BinaryOp::Add, Point(a), Point(b)) => Point(a + b),
         (BinaryOp::Sub, Point(a), Point(b)) => Point(a - b),
         (BinaryOp::Mul, Scalar(a), Point(b)) | (BinaryOp::Mul, Point(b), Scalar(a)) => Point(a * b),
+        (BinaryOp::Concat, Bytes(a), Bytes(b)) => Bytes([a, b].concat()),
         (BinaryOp::Eq, a, b) if a.type_name() == b.type_name() => Bool(a == b),
         (BinaryOp::Neq, a, b) if a.type_name() == b.type_name() => Bool(a != b),
         (op, a, b) => {

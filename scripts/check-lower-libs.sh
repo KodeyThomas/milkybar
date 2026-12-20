@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Lower every standalone lib/lang library, every examples/lang program and every signature bundle
 # listed in lib/lang/bundles.txt, and run its `test` blocks on the interpreter and on the VM
-# (`milkybar lower run-tests`). Exit 1 on any disagreement, lowering error or failing test.
+# (`milkybar lower run-tests`). Then run `milkybar lower ct` on every lib/lang function with a
+# `secret` parameter (WS14 M6), its secrets taken from the qualifiers. Exit 1 on any disagreement,
+# lowering error, failing test, or a leak or unknown result in a well-typed entry.
 # A bundle runs as its last file with `--bundle NAME`: the loader takes each file as a module
 # (WS17 M5), and only the last keeps its tests.
 # --gas-report also prints VM gas for one Ed25519 scalar multiplication and one 64-byte SHA-256.
@@ -72,6 +74,45 @@ while read -r name files; do
     read -ra parts <<<"$files"
     check "bundle ${name%:} (${parts[*]})" "lib/lang/${parts[${#parts[@]} - 1]}" --bundle "${name%:}"
 done <<<"$bundles"
+
+# Constant-time cross-check (WS14 M6). Struct values do not cross the entry ABI (M7), so each
+# `secret`-annotated function runs through a wrapper with the same `secret` parameters; public
+# points and keys are fixed in the wrapper. Fields: bundle | `lower ct` flags | wrapper.
+ct_entries='Curve25519||fn ct_emul_base(k: secret u256) -> u256 { return emul_base(k).x; }
+Curve25519||fn ct_emul(k: secret u256) -> u256 { return emul(k, b_generic()).x; }
+secp256k1||fn ct_pmul_base(k: secret u256) -> u256 { return pmul_base(k).x; }
+secp256k1||fn ct_pmul(k: secret u256) -> u256 { return pmul(k, pdbl(G)).x; }
+ECDSA|--bytes-arg sk=1|fn ct_ecdsa_public_key(sk: secret bytes) -> [u8; 65] { return ecdsa_public_key(sk).e.b; }
+ECDSA|--bytes-arg sk=1 --bytes-arg msg=1|fn ct_ecdsa_sign(sk: secret bytes, msg: bytes) -> [u8; 72] { return ecdsa_sign(sk, msg).b; }
+ECDH|--bytes-arg scalar=1|fn ct_ecdh_shared(scalar: secret bytes) -> [u8; 32] { return ecdh_shared(b"\x30\x36\x30\x10\x06\x07\x2a\x86\x48\xce\x3d\x02\x01\x06\x05\x2b\x81\x04\x00\x0a\x03\x22\x00\x02\xd8\x09\x6a\xf8\xa1\x1e\x0b\x80" + b"\x03\x7e\x1e\xe6\x82\x46\xb5\xdc\xbb\x0a\xeb\x1c\xf1\x24\x4f\xd7\x67\xdb\x80\xf3\xfa\x27\xda\x2b", scalar).b; }
+BIP-340|--bytes-arg sk=1|fn ct_bip340_key(sk: secret bytes) -> [u8; 32] { return bip340_key(sk).b; }
+BIP-340|--bytes-arg sk=1 --bytes-arg msg=1 --bytes-arg aux=1|fn ct_bip340_sign(sk: secret bytes, msg: bytes, aux: secret bytes) -> [u8; 64] { return bip340_sign(sk, msg, aux).b; }
+Ed25519|--bytes-arg seed=1|fn ct_ed25519_public_key(seed: secret bytes) -> [u8; 32] { return ed25519_public_key(seed).b; }
+Ed25519|--bytes-arg seed=1 --bytes-arg msg=1|fn ct_ed25519_sign(seed: secret bytes, msg: bytes) -> [u8; 64] { return ed25519_sign(seed, msg).b; }'
+secret_params() { grep -oE '[a-z_0-9]+: secret [a-z0-9]+' <<<"$1" | tr '\n' ' '; }
+# Every annotated function needs a wrapper with the same `secret` parameters.
+while IFS=: read -r file _ signature; do
+    name=$(sed -E 's/^fn ([a-z_0-9]+).*/\1/' <<<"$signature")
+    wrapper=$(grep -F "fn ct_$name(" <<<"$ct_entries" | cut -d"|" -f3 || true)
+    if [ -z "$wrapper" ] || [ "$(secret_params "$wrapper")" != "$(secret_params "$signature")" ]; then
+        echo "FAIL ct $name ($file): no wrapper with its \`secret\` parameters in check-lower-libs.sh"
+        failures=$((failures + 1))
+    fi
+done < <(grep -nE '^fn [a-z_0-9]+\(.*: secret ' lib/lang/*.mb)
+while IFS='|' read -r bundle flags wrapper; do
+    entry=$(sed -E 's/^fn ([a-z_0-9]+).*/\1/' <<<"$wrapper")
+    # A one-line root after the bundle's files (`--bundle`, WS17 M5).
+    printf '%s\n' "$wrapper" >"$work/$entry.mb"
+    read -ra extra <<<"$flags"
+    if out=$("$bin" lower ct "$work/$entry.mb" --entry "$entry" --bundle "$bundle" "${budget[@]:0:6}" ${extra[@]+"${extra[@]}"} 2>&1); then
+        classes=$(sed -nE 's/^declassified branches split the samples into ([0-9]+) classes.*/; \1 declassification classes/p' <<<"$out")
+        echo "ok ct ${entry#ct_}: $(tail -n 1 <<<"$out")$classes"
+    else
+        echo "FAIL ct ${entry#ct_} ($bundle)"
+        grep -vE '^(profile|public) ' <<<"$out" || true
+        failures=$((failures + 1))
+    fi
+done <<<"$ct_entries"
 
 if [ "$gas_report" = 1 ]; then
     # One-line roots after a bundle (`--bundle`). Lowering emits only the functions an entry

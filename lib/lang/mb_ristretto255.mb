@@ -3,24 +3,24 @@
 // sha512.mb and ristretto255.mb. Points are `EPoint`; decoding returns `ERes`.
 
 // The group order q.
-const MBG_Q: u256 = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256;
+pub const MBG_Q: u256 = 0x1000000000000000000000000000000014DEF9DEA2F79CD65812631A5CF5D3EDu256;
 // Bytes of a point's wire encoding, and of RNG output reduced to a scalar.
-const MBG_POINT_LEN: u64 = 32u64;
-const MBG_WIDE_LEN: u64 = 64u64;
+pub const MBG_POINT_LEN: u64 = 32u64;
+pub const MBG_WIDE_LEN: u64 = 64u64;
 
 // 2^256 mod L.
 const MB_R256: u256 = 0x0FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEC6EF5BF4737DCF70D6EC31748D98951Du256;
 
-fn mbg_domain() -> bytes {
+pub fn mbg_domain() -> bytes {
     return b"milkybar-v1";
 }
 
 // Scalars are 32 bytes little-endian.
-fn mbg_scalar_encode(k: u256) -> [u8; 32] {
+pub fn mbg_scalar_encode(k: u256) -> [u8; 32] {
     return to_le32(k);
 }
 
-fn mbg_scalar_from32(b: [u8; 32]) -> u256 {
+pub fn mbg_scalar_from32(b: [u8; 32]) -> u256 {
     return from_le32(b);
 }
 
@@ -33,55 +33,55 @@ fn mb_scalar_wide(lo: u256, hi: u256) -> u256 {
     return addmod(ct_reduce(lo, L, 3u64), smul(ct_reduce(hi, L, 3u64), MB_R256).v, L);
 }
 
-fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
+pub fn mbg_scalar_from_wide(b: [u8; 64]) -> u256 {
     return mb_scalar_wide(rist_le_at(b, 0u64), rist_le_at(b, 32u64));
 }
 
-fn mbg_encode(p: EPoint) -> [u8; 32] {
+pub fn mbg_encode(p: EPoint) -> [u8; 32] {
     return rist_encode(p);
 }
 
-fn mbg_decode(b: bytes) -> ERes {
+pub fn mbg_decode(b: bytes) -> ERes {
     return rist_decode(b);
 }
 
 // Every point encodes.
-fn mbg_encodable(p: EPoint) -> bool {
+pub fn mbg_encodable(p: EPoint) -> bool {
     return true;
 }
 
 // The bytes of a wire point, for `mbg_decode`.
-fn mbg_wire_bytes(b: [u8; 32]) -> bytes {
+pub fn mbg_wire_bytes(b: [u8; 32]) -> bytes {
     return mb_bytes32(b);
 }
 
-fn mbg_point_bytes(p: EPoint) -> bytes {
+pub fn mbg_point_bytes(p: EPoint) -> bytes {
     return mb_bytes32(rist_encode(p));
 }
 
-fn mbg_item_point(p: EPoint) -> bytes {
+pub fn mbg_item_point(p: EPoint) -> bytes {
     return mb_item(2u8, mbg_point_bytes(p));
 }
 
-fn mbg_add(a: EPoint, b: EPoint) -> EPoint {
+pub fn mbg_add(a: EPoint, b: EPoint) -> EPoint {
     return eadd(a, b);
 }
 
-fn mbg_neg(a: EPoint) -> EPoint {
+pub fn mbg_neg(a: EPoint) -> EPoint {
     return eneg(a);
 }
 
-fn mbg_mul(k: u256, p: EPoint) -> EPoint {
+pub fn mbg_mul(k: u256, p: EPoint) -> EPoint {
     return emul(k, p);
 }
 
-fn mbg_eq(a: EPoint, b: EPoint) -> bool {
+pub fn mbg_eq(a: EPoint, b: EPoint) -> bool {
     return rist_eq(a, b);
 }
 
 // Generator `index` (declaration order) of `group <name> = <curve>`: the basepoint first, then
 // element derivation from SHA-512("milkybar/generator/v1" || index LE64 || curve || 0 || name).
-fn mbg_generator(index: u64, curve: bytes, name: bytes) -> EPoint {
+pub fn mbg_generator(index: u64, curve: bytes, name: bytes) -> EPoint {
     if index == 0u64 {
         return B;
     }

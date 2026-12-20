@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::budget::{MAX_POLY_PAIRS, MAX_SUBST_TERMS};
+use super::bytes::{Part, atoms_of};
 use crate::group::{Coeff, Field};
 use crate::span::Span;
 use crate::term::Value;
@@ -168,7 +169,10 @@ impl<F: Coeff> Poly<F> {
 pub(super) enum Sym<F: Field> {
     Scalar(Poly<F>),
     Point(Poly<F>),
+    /// A whole byte atom.
     Bytes(usize),
+    /// Any other byte string, in the `bytes/1` normal form (`bytes.rs`).
+    Cat(Vec<Part>),
     Bool,
     Str(String),
 }
@@ -325,6 +329,7 @@ pub(super) fn atom_closure<F: Field>(atoms: &[Atom<F>], roots: Vec<usize>) -> BT
                         todo.extend(p.0.keys().flat_map(|m| m.0.iter().map(|(i, _)| *i)));
                     }
                     Sym::Bytes(id) => todo.push(*id),
+                    Sym::Cat(p) => todo.extend(atoms_of(p)),
                     _ => {}
                 }
             }

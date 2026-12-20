@@ -29,7 +29,11 @@ compile` fail on it, while L0412 stays a warning that only `lang check
 --secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
 analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
 (decision 10); until the generator emits qualifiers (M8), a generated program
-has no secret beyond the library entry annotations, which are clean. M6 onwards are design. The owner approved all 13 numbered
+has no secret beyond the library entry annotations, which are clean. Since M6,
+`milkybar lower ct` takes its secret arguments from the entry's `secret`
+parameters when no `--secret-arg` is given, and `scripts/check-lower-libs.sh`
+runs it on every `secret`-annotated `lib/lang` function at the ISA it checks
+(CI runs both). M7 onwards are design. The owner approved all 13 numbered
 decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
@@ -210,6 +214,8 @@ operands. A **sink** demands a public operand:
 is constant-time: the lowering ANDs the words together, so secrets may be compared and the resulting `bool` is
 secret. A secret `bool` can be stored, compared and returned, but it cannot be
 branched on. The libraries use masks instead (`ct_select`, `borrow_mask`).
+`b as uN` (decision 12) is the way from a `bool` to a mask: it keeps `b`'s
+label, is not a sink, and `0u256 -% (b as u256)` is all ones or zero.
 `bytes` lengths are public by definition. `len(b)` is public even for
 `secret bytes`, and concatenation and `bytes` loops have public cost.
 
@@ -508,10 +514,18 @@ is independent of the language track.
   a `lib/lang/README.md` note. Conformance unchanged.
 - **M5, enforce (done):** secrecy errors become hard errors in `lang check`,
   `lower` and `compile`; `scripts/check-lang-libs.sh` runs `--secrecy`.
-- **M6, cross-check:** `lower ct` takes its secret arguments from the
+- **M6, cross-check (done):** `lower ct` takes its secret arguments from the
   qualifiers when `--secret-arg` is absent. `scripts/check-lower-libs.sh` runs
   it on every annotated entry at both ISAs, and a leak in a well-typed entry
-  fails the script.
+  fails the script. Each annotated function runs through a wrapper in the script with the same
+  `secret` parameters; the script fails if an annotated function has none.
+  Since the guarantee covers only runs that agree on their declassified
+  values, `lower ct` compares samples within classes: two samples whose
+  traces first part at a branch on `declassify(..)` or `!declassify(..)` (an
+  invalid key's rejection, say) are in different classes, unless a memory
+  access already differed before that branch. A branch on a local that holds
+  a declassified value is not recognised and reports a leak, which errs on
+  the safe side. No `lib/lang` entry leaks at either ISA.
 - **M7, entry ABI (done):** a struct-of-byte-arrays result in
   `milkybar-lower`, flattened, with identical bytes and gas (`milkybar-lower`
   README, "Entry ABI and manifest"). Every existing entry lowers to the same
@@ -592,6 +606,15 @@ test.
     It lowers to nothing, since a `bool` is already a 0/1 word. It lets a
     secret comparison become a mask directly, where today the libraries go
     through `ct_eq_mask`. The `lib/lang` README notes the gap.
+    **Implemented:** the checker accepts a `bool` as the source of `as` to
+    any `uN`, in a `const` too; the interpreter gives 1 for `true` and 0 for
+    `false`; the lowering emits nothing, at isa 1 and isa 2 (a `bool` on the
+    stack is always the word 0 or 1: `EQ`, `LT`, `GT`, `ISZERO`, the `&&`/`||`
+    joins, a literal, and a prim's `ok` flag all produce one, and an entry's
+    `bool` argument must be 0 or 1 by the ABI, as a `uN` argument must fit);
+    and secrecy passes the label through. Its bound (§2.3 of the WS16 design)
+    is 1. `tests/differential.rs` in `milkybar-lower` checks the values and
+    that `b as u8` compiles to the bytes of `b`.
 13. **The VM's host arithmetic** (a `milkybar-vm` change, but not an ISA or
     gas change, so it needs the owner). `divrem`, `impl Ord for U256` and the
     shifts are variable-time on the host (§1), and the WS6b session host runs
@@ -798,6 +821,7 @@ Cost of one check that does not fire, from single-operation entries:
 | `checked_add(a, b)`, `checked_sub`, `checked_mul` | n/a | `Checked<uN> { ok, v }`. `v` is the wrapped result and `ok` is false on overflow, so these also serve as Rust's `overflowing_*`. Branch-free |
 | `saturating_add(a, b)`, `saturating_sub`, `saturating_mul` | n/a | clamps to `0` or `2^N - 1`. Branch-free (a mask over the `checked_*` flag) |
 | `x as uM`, M ≥ N | zero-extends | unchanged |
+| `b as uM`, `b: bool` | 0 or 1 (WS14 decision 12); no bytecode | unchanged: never traps |
 | `x as uM`, M < N | keeps the low bits | traps when `x >= 2^M`. The check is elided when the bounds prove that `x` fits. `(x & 0xFFFFFFFFu256) as u32` is the way to truncate, and it costs what today's `as` costs (one `AND`) |
 | `<<`, `>>` | #174's rules | unchanged. A left shift drops high bits, as in Rust. It is a bit operation, not arithmetic |
 | `/`, `%` | #174: trap on a zero divisor | unchanged |
@@ -839,6 +863,7 @@ operation cannot overflow:
 | `a / b`, `a % b` | `bits(a)`, `min(bits(a), bits(b))` |
 | `x as uM` | `bits(x)` |
 | `declassify(x, ..)` | `bits(x)` (M4: it is the identity, so qualifiers leave the bytecode unchanged) |
+| any `bool` expression | 1 |
 | local | the join over every `let`, every assignment and, for a loop variable, the end bound; iterated to a fixpoint per function |
 | anything else (`-`, `~`, calls, fields, indices) | the type width |
 
@@ -1383,8 +1408,8 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI) and M5
-(transitional bundles) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI), M5
+(transitional bundles), M6 (dead-code guarantees) and M7(a) (`pub` in `lib/lang`) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1444,10 +1469,32 @@ self-checking `.mb` file, and the manifest's `source_map`, the sidecars and
 the host map pcs to lines of that file; a generated root that only compiles
 inside a bundle would break all three. They move in M7(d), when the
 generator emits imports. `gen-lang-vectors.py` and `check-lang-signatures.py`
-stay on concatenation until their roots can import `pub` items (M7(a), §6).
+stay on concatenation until their roots can import `pub` items (M7(b) and
+M7(c), §6).
 The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
 analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
 concatenated AST, which is its subject.
+
+**As implemented (M6).** No lowering change: `emit` already lowers only the
+entries' call graph (§5). Flattening records what each item, and each `test`
+block of every module, names. L0450 warns about an import whose alias no path
+of its module uses; an imported module's tests count, though they are neither
+kept nor checked. L0451 warns about a private struct, constant or function of
+an imported module that no `pub` item, `test` block or root item reaches,
+transitively, so a private item that only dead code uses warns too. Root
+modules and the files of a transitional bundle never warn: a bundle's private
+items are its line's, as in the concatenation. `target_isa` and `declassify`
+count as reached. Both warnings are computed only when resolution succeeds.
+Before M7(a) marked items `pub`, importing a `lib/lang` file directly warned
+for the helpers its own tests do not reach: two each in `sha256.mb`,
+`ed25519.mb` and `secp256k1.mb`. The import-invariance test
+(`milkybar-lower/tests/modules.rs`) lowers every root function of each
+`examples/lang` program and each bundle as modules, and every test driver,
+with and without an import of every standalone `lib/lang` file the case does
+not already load (`keccak.mb`, `prims.mb`, `sha256.mb`, `sha512.mb`), half
+before the root's own imports and half after: bytes and gas are identical at
+both ISAs. A failed entry is compared by its error count, since its spans and
+struct indices move.
 
 **Field types across modules (after WS16 M9).** `pub field F = M;` exports a
 field type: `alias::F` names it, and `alias::F::member(..)` calls its
@@ -1457,6 +1504,24 @@ else). A `pub` signature that names a private field type, also inside
 order, after the constants of the modules flattened before it, not by global
 offset: an import is loaded at higher offsets than its importer but checked
 first. A single file keeps source order.
+
+**As implemented (M7(a)).** 214 of the 443 items in `lib/lang` are `pub`:
+every struct, constant, table and function whose name another file uses. The
+users are another `lib/lang` file that shares a manifest line with it, tests
+included, unless that file defines the name itself; the protocol generator's
+emitted code and its `Backend` strings; the suites of `gen-lang-vectors.py`
+and `check-lang-signatures.py`; and the `--gas-report` roots. The adapters'
+documented `MBG_POINT_LEN` and `MBG_WIDE_LEN` are `pub` too, and so is every
+struct that a `pub` signature names (L0446). The rest stay private: helpers,
+tables and self-test support used only inside their file. A script made the
+rewrite, recorded in the PR, and re-running it is a no-op. `pub` changes
+nothing in a transitional bundle or a single-file program, so every protocol
+artifact and manifest of `examples/` is byte-identical at both ISAs, and so is
+every bundle's gas. Importing `std/sha256.mb`, `std/ed25519.mb` or
+`std/secp256k1.mb` no longer warns L0451. The curve libraries are still legacy
+files that do not import `prims.mb`, so a root can import a hash library but
+not yet a curve library. That is why the vector and signature scripts wait
+for M7(b) and M7(c).
 
 ### 1. Today, measured
 

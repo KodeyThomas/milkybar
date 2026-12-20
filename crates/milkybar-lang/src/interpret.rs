@@ -688,9 +688,10 @@ impl<'p> Machine<'p> {
                 Ok(Value::Int(U256::from_u64(n as u64)))
             }
             ir::Expr::Cast { value, ty, .. } => {
-                let v = self.eval_expr(value)?;
-                let Value::Int(x) = v else {
-                    return Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span()));
+                let x = match self.eval_expr(value)? {
+                    Value::Int(x) => x,
+                    Value::Bool(b) => U256::from_u64(b.into()),
+                    _ => return Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span())),
                 };
                 let bits = ty.int_bits().unwrap_or(256);
                 if x > U256::mask(bits) {
