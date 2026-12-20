@@ -318,7 +318,7 @@ fn cselect_vectors() {
         gas_schedule_id: 2,
         ..profile()
     };
-    let mut p = milkybar_vm::asm::Program::with_isa(milkybar_vm::Isa::V2);
+    let mut p = milkybar_vm::asm::Program::new();
     return_top(p.func(3, 0).op(CSELECT));
     let art = p.build(&profile, Some(0)).unwrap();
     // `c` on top, then `a`, then `b`.

@@ -1,4 +1,4 @@
-//! `milkybar vm-run <file.mb> --profile P [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]...
+//! `milkybar vm-run <file.mb> --profile P [--gas N] [--tamper VAR]... [--drop VAR]...
 //! [--seed HEX] [--unchecked] [--trace]`: `milkybar run` on the lowered roles, one session on the VM
 //! through `milkybar-host`, printing the same lines so the two can be diffed. `milkybar run` runs
 //! [`session`] under the default profile.
@@ -43,10 +43,6 @@ pub fn vm_run_main(args: &crate::flags::Args) {
     let path = &args.operands[0];
     let name = args.value("--profile");
     let gas = args.value("--gas").map(|raw| number("--gas", raw));
-    let isa = args
-        .value("--isa")
-        .map_or(Ok(crate::isa::DEFAULT), |v| crate::isa::parse(Some(v)));
-    let isa = isa.unwrap_or_else(|e| usage(e));
     // The DRBG `run` and `attack` use, so `run --seed` with the same seed draws the same values.
     let seed = args.value("--seed").map(|raw| {
         Sha256CtrDrbg::new(parse_seed_arg(raw).unwrap_or_else(|e| usage(&format!("--seed: {e}"))))
@@ -60,7 +56,6 @@ pub fn vm_run_main(args: &crate::flags::Args) {
         (Some(other), _) => usage(&format!("unknown profile '{other}'")),
         (None, _) => usage("--profile is required"),
     };
-    let profile = crate::isa::apply(profile, isa);
     if let Err(e) = profile.validate() {
         usage(&format!("invalid profile: {e}"));
     }

@@ -33,7 +33,7 @@ fn a_trap_is_unknown_at_its_line() {
 #[test]
 fn exhaustion_is_unknown() {
     let src = "protocol T { group G = Ristretto255; role A { secret x = random(Scalar); public X = x * G; } }";
-    let (u, _) = unknown(src, Profile::researcher(1_000_000));
+    let (u, _) = unknown(src, Profile::researcher(100_000));
     assert_eq!((u.role.as_str(), u.session), ("A", None), "{u}");
     assert!(u.reason.starts_with("OutOfGas"), "{u}");
 }

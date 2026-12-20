@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Calibrate the vm-isa-2 precompile prices (crates/milkybar-vm/README.md, section 6): measure
-# the vm-isa-1 bytecode throughput k and every precompile's worst-case time t, print each case's
+# the vm-isa-2 bytecode throughput k and every precompile's worst-case time t, print each case's
 # ceil(1.5 k t) beside its price and the schedule 2 constants derived from them, and exit 1 if
 # any price is below its ceil(1.5 k t). Each run waits for the one-minute load average to fall
 # below --max-load; the worst time of each case over --runs runs counts, and over the last report

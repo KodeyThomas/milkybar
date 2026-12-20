@@ -139,8 +139,8 @@ fn passthrough(msg: bytes) -> bytes {
         let shape = EntryShape::new().with_bytes_arg("msg", words);
         let lowered = lower_ok(&program, "via", &shape);
         let inner = lowered.function("inner").expect("inner lowered");
-        assert_eq!((inner.nargs as u64, inner.nrets), (words + 2, 1));
-        assert_eq!(lowered.bytes_capacity, words);
+        // A `bytes` parameter moves through the call buffer (`MARGS`): one argument word.
+        assert_eq!((inner.nargs, inner.nrets), (1, 1));
         let message: Vec<u8> = (0..msg_len).map(|i| (i * 7 + 11) as u8).collect();
         for i in [0u64, 1, 31, 32, 33, 99, 100, 200] {
             let args = [
@@ -205,48 +205,6 @@ fn mix(i: u64) -> u64 {
 }
 
 #[test]
-fn keccak_library_keccak_256_lowers_and_matches_interpreter() {
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang/keccak.mb");
-    let source = std::fs::read_to_string(path).expect("keccak library readable");
-    let program = compile_ok(&source);
-    let mut artifacts: HashMap<u64, Lowered> = HashMap::new();
-    for len in [0usize, 1, 55, 135, 136, 255, 272] {
-        let words = len.div_ceil(32) as u64;
-        let lowered = artifacts.entry(words).or_insert_with(|| {
-            lower_ok(
-                &program,
-                "keccak_256",
-                &EntryShape::new().with_bytes_arg("msg", words),
-            )
-        });
-        if words == 8 {
-            assert_eq!(lowered.manifest.nargs, 9);
-            assert_eq!(lowered.manifest.nargs as usize, len.div_ceil(32) + 1);
-            let absorb = lowered.function("absorb").expect("absorb lowered");
-            assert_eq!((absorb.nargs, absorb.nrets), (10, 25));
-            let keccak_f = lowered
-                .function("prim_keccak_f1600")
-                .expect("keccak_f lowered");
-            assert_eq!((keccak_f.nargs, keccak_f.nrets), (25, 25));
-            let squeeze = lowered.function("squeeze32").expect("squeeze32 lowered");
-            assert_eq!((squeeze.nargs, squeeze.nrets), (25, 32));
-        }
-        let message: Vec<u8> = (0..len).map(|i| (i * 29 + 5) as u8).collect();
-        let expected = digest_of_value(
-            call_function(
-                &program,
-                "keccak_256",
-                vec![Value::Bytes(message.clone())],
-                &InterpOptions::default(),
-            )
-            .expect("interpreter call"),
-        );
-        let got = check(lowered, &program, "keccak_256", &[Value::Bytes(message)]);
-        assert_eq!(digest_of_value(got), expected, "len {len}");
-    }
-}
-
-#[test]
 fn internal_signature_over_word_limit_is_rejected() {
     let source = "fn bad(a: [u8; 65536]) -> u8 { return a[0]; }
 fn entry() -> u8 { return bad([0u8; 65536]); }";
@@ -270,15 +228,8 @@ mod isa2 {
     use super::*;
     use milkybar_vm::FuncMeta;
 
-    fn profile2() -> Profile {
-        Profile {
-            gas_schedule_id: 2,
-            ..profile()
-        }
-    }
-
     fn lower2(program: &Program, entry: &str, shape: &EntryShape) -> Lowered {
-        lower_program_with_shape(program, entry, &profile2(), shape)
+        lower_program_with_shape(program, entry, &profile(), shape)
             .unwrap_or_else(|errors| panic!("lowering failed: {errors:?}"))
     }
 
@@ -287,7 +238,7 @@ mod isa2 {
         let words = manifest.encode_args(args).expect("arguments encode");
         let output = match lowered
             .artifact
-            .execute(lowered.entry, &words, &profile2())
+            .execute(lowered.entry, &words, &profile())
             .expect("executes")
         {
             milkybar_vm::Outcome::Success { output, .. } => output,
@@ -307,7 +258,7 @@ mod isa2 {
             .iter()
             .filter(|f| !f.is_wrapper && f.name != skip)
             .map(|f| {
-                let hash = lowered.artifact.function_hash(f.vm_index).expect("hash");
+                let hash = lowered.artifact.function_hash(f.vm_index);
                 (f.name.clone(), hash)
             })
             .collect()
@@ -329,7 +280,6 @@ mod isa2 {
                     &EntryShape::new().with_bytes_arg("msg", words),
                 )
             });
-            assert_eq!(lowered.bytes_capacity, 0);
             let absorb = lowered.function("absorb").expect("absorb lowered");
             assert_eq!((absorb.nargs, absorb.nrets), (1, 25));
             let meta = lowered.artifact.funcs()[absorb.vm_index];
@@ -447,7 +397,7 @@ fn build(n: u64) -> u64 {
                 .expect("encodes");
             lowered
                 .artifact
-                .execute_observed(lowered.entry, &args, &profile2(), &mut trace)
+                .execute_observed(lowered.entry, &args, &profile(), &mut trace)
                 .expect("executes");
             trace
                 .events

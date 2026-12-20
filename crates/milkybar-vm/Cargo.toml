@@ -3,7 +3,7 @@ name = "milkybar-vm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "vm-isa-1 reference VM: 256-bit stack machine, gas-metered, resource-profile limited"
+description = "vm-isa-2 reference VM: 256-bit stack machine, gas-metered, resource-profile limited"
 
 [lints]
 workspace = true

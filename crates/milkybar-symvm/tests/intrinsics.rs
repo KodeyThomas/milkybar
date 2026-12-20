@@ -61,7 +61,7 @@ fn intrinsics(set: &LoweredSet, group: &Group) -> Vec<Intrinsic> {
             Some(Intrinsic {
                 function: f.vm_index,
                 meaning: p.meaning,
-                body_sha256: set.artifact.function_hash(f.vm_index),
+                body_sha256: Some(set.artifact.function_hash(f.vm_index)),
             })
         })
         .collect()

@@ -29,8 +29,6 @@ const MAX_POW: u64 = 16;
 /// Why a lift is `UNKNOWN`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Reason {
-    /// A `vm-isa-1` artifact: its group ops are field code.
-    Isa1,
     /// An [`Input`](crate::Input) that is not what it claims.
     BadInput,
     /// A `JUMPI` on an `Opaque` or non-Bool word.

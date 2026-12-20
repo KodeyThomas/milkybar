@@ -17,11 +17,8 @@ use milkybar_lang::{secrecy, stdlib};
 use milkybar_lower::{LowerErrorKind, Lowered, TRAP_DIVISION_BY_ZERO, lower_program};
 use milkybar_vm::{Outcome, Profile, TraceDigest, TrapKind};
 
-fn isa(isa: u32) -> Profile {
-    Profile {
-        gas_schedule_id: isa,
-        ..Profile::researcher(1_000_000_000)
-    }
+fn profile() -> Profile {
+    Profile::researcher(1_000_000_000)
 }
 
 /// `(declaration, modulus)`: the `lib/lang` fields, ML-KEM's and ML-DSA's `q`, the BLS12-381
@@ -197,7 +194,7 @@ fn agree(program: &Program, lowered: &Lowered, entry: &str, args: &[Value], prof
 
 #[test]
 fn every_field_operation_agrees_with_the_interpreter() {
-    let profile = isa(2);
+    let profile = profile();
     let mut rng = Rng(0x5EED_F1E1D);
     for (decl, hex) in FIELDS {
         let m = U256::parse(hex, 16).expect("modulus");
@@ -261,34 +258,15 @@ fn every_field_operation_agrees_with_the_interpreter() {
     }
 }
 
-/// Field types lower on `vm-isa-2` only; `vm-isa-1` waits for M8 and rejects them, while
-/// `select` on integers lowers on both.
+/// `select` on integers lowers and agrees with the interpreter.
 #[test]
-fn isa_1_rejects_fields_and_lowers_select() {
+fn select_on_integers_lowers() {
     let program = compile_ok(&source("3329", 2));
-    for entry in [
-        "add",
-        "neg",
-        "inverse",
-        "from_v",
-        "reduce",
-        "le",
-        "from_le_v",
-        "pick",
-    ] {
-        let errors = lower_program(&program, entry, &isa(1)).expect_err(entry);
-        assert!(
-            errors
-                .iter()
-                .all(|e| !matches!(e.kind, LowerErrorKind::Internal(_))),
-            "{entry}: {errors:?}"
-        );
-    }
     for entry in ["pick_int", "pick_u8"] {
-        let lowered = lower_program(&program, entry, &isa(1)).expect("select lowers");
+        let lowered = lower_program(&program, entry, &profile()).expect("select lowers");
         for (a, b) in [(1, 2), (2, 1), (5, 5)] {
             let args = [int(U256::from_u64(a)), int(U256::from_u64(b))];
-            agree(&program, &lowered, entry, &args, &isa(1));
+            agree(&program, &lowered, entry, &args, &profile());
         }
     }
 }
@@ -301,7 +279,7 @@ fn field_entry_parameters_and_results_are_rejected() {
         "field Zq = 3329;\nfn p(x: Zq) -> u256 { return to_u256(x); }\nfn q(a: u256) -> Zq { return Zq::reduce(a); }",
     );
     for entry in ["p", "q"] {
-        let errors = lower_program(&program, entry, &isa(2)).expect_err(entry);
+        let errors = lower_program(&program, entry, &profile()).expect_err(entry);
         assert!(
             errors
                 .iter()
@@ -333,7 +311,7 @@ fn secret_ops(k: secret u256) -> secret u256 {
 ";
     let program = compile_ok(src);
     assert!(secrecy::check(&program).is_empty());
-    let profile = isa(2);
+    let profile = profile();
     let lowered = lower_program(&program, "secret_ops", &profile).expect("entry lowers");
     let p = U256::parse(FIELDS[4].1, 16).expect("p");
     let runs: Vec<_> = [
@@ -383,7 +361,7 @@ fn secret_ops(k: secret u256) -> secret u256 {
 
 /// Gas of one operation, as the difference of two entries that differ only in it.
 fn op_gas(program: &Program, op: &str, base: &str, args: &[Value]) -> u64 {
-    let profile = isa(2);
+    let profile = profile();
     let gas = |entry: &str| {
         let lowered = lower_program(program, entry, &profile).expect("lowers");
         let words = lowered.manifest.encode_args(args).expect("args");

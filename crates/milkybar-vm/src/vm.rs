@@ -113,7 +113,7 @@ struct Machine<'a, O: Observer> {
     code: &'a [u8],
     funcs: &'a [FuncMeta],
     region_end: &'a [u32],
-    /// Each function's import list (empty in `vm-isa-1`).
+    /// Each function's import list.
     imports: &'a [Vec<u32>],
     isa: Isa,
     profile: &'a Profile,
@@ -437,8 +437,7 @@ impl<O: Observer> Machine<'_, O> {
                 if h < pops {
                     trap_at!(self, TrapKind::StackUnderflow, pc);
                 }
-                let status = self.isa.call_status_words();
-                let h_after = h - pops + nrets + status;
+                let h_after = h - pops + nrets;
                 if h_after > self.profile.stack_words_per_frame {
                     trap_at!(self, TrapKind::StackOverflow, pc);
                 }
@@ -494,8 +493,7 @@ impl<O: Observer> Machine<'_, O> {
                 }
                 let nrets = callee.nrets as u64;
                 let caller = fi - 1;
-                let status = self.isa.call_status_words();
-                let h_after = self.frames[caller].stack.len() as u64 + nrets + status;
+                let h_after = self.frames[caller].stack.len() as u64 + nrets;
                 if h_after > self.profile.stack_words_per_frame {
                     trap_at!(self, TrapKind::StackOverflow, pc);
                 }
@@ -512,7 +510,7 @@ impl<O: Observer> Machine<'_, O> {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
                 let callee_total = frame_total(&self.frames[fi]);
-                let live_after = self.live_mem() - callee_total + 32 * (nrets + status) + copied;
+                let live_after = self.live_mem() - callee_total + 32 * nrets + copied;
                 if live_after > self.profile.memory_bytes {
                     trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
@@ -525,9 +523,6 @@ impl<O: Observer> Machine<'_, O> {
                 self.obs.event(Event::Ret);
                 for w in rets {
                     self.push(w);
-                }
-                if status == 1 {
-                    self.push(U256::ONE);
                 }
                 self.frames[caller].returndata = returndata;
             }
@@ -563,10 +558,6 @@ impl<O: Observer> Machine<'_, O> {
                 let offset = self.pop();
                 let size = self.pop();
                 let fi = self.top();
-                // Only `vm-isa-1` returns a callee's rejection to its caller.
-                let nested = fi > 0 && self.isa == Isa::V1;
-                let nrets = self.funcs[self.frames[fi].func].nrets as u64;
-                let caller = fi.saturating_sub(1);
                 // Every limit check precedes dynamic gas.
                 let mut expansion = None;
                 let output_len = if size.is_zero() {
@@ -578,28 +569,14 @@ impl<O: Observer> Machine<'_, O> {
                     expansion = Some(plan);
                     len
                 };
-                if !nested {
-                    if self.live_mem() - self.frames[fi].mem.len() as u64
-                        + expansion
-                            .map(|(new, _)| new)
-                            .unwrap_or(self.frames[fi].mem.len() as u64)
-                        + output_len
-                        > self.profile.memory_bytes
-                    {
-                        trap_at!(self, TrapKind::MemoryLimit, pc);
-                    }
-                } else {
-                    let h_after = self.frames[caller].stack.len() as u64 + nrets + 1;
-                    if h_after > self.profile.stack_words_per_frame {
-                        trap_at!(self, TrapKind::StackOverflow, pc);
-                    }
-                    let live_after = self.live_mem() as i128
-                        - frame_total(&self.frames[fi]) as i128
-                        + output_len as i128
-                        + 32 * (nrets as i128 + 1);
-                    if live_after > self.profile.memory_bytes as i128 {
-                        trap_at!(self, TrapKind::MemoryLimit, pc);
-                    }
+                if self.live_mem() - self.frames[fi].mem.len() as u64
+                    + expansion
+                        .map(|(new, _)| new)
+                        .unwrap_or(self.frames[fi].mem.len() as u64)
+                    + output_len
+                    > self.profile.memory_bytes
+                {
+                    trap_at!(self, TrapKind::MemoryLimit, pc);
                 }
                 let output = match expansion {
                     None => Vec::new(),
@@ -611,24 +588,16 @@ impl<O: Observer> Machine<'_, O> {
                         self.read_mem(fi, off, output_len as usize)
                     }
                 };
-                if !nested {
-                    let func = self.frames[fi].func;
-                    return Err(Outcome::Revert {
-                        output,
-                        gas_used: self.gas_used(),
-                        origin: RevertOrigin {
-                            function: func as u32,
-                            offset: pc - self.funcs[func].entry_pc,
-                        },
-                    });
-                }
-                self.frames.pop();
-                self.obs.event(Event::Ret);
-                for _ in 0..nrets {
-                    self.push(U256::ZERO);
-                }
-                self.push(U256::ZERO);
-                self.frames[caller].returndata = output;
+                // Any `REVERT` ends the execution, naming the function and offset it came from.
+                let func = self.frames[fi].func;
+                return Err(Outcome::Revert {
+                    output,
+                    gas_used: self.gas_used(),
+                    origin: RevertOrigin {
+                        function: func as u32,
+                        offset: pc - self.funcs[func].entry_pc,
+                    },
+                });
             }
             opcode::RETURNDATASIZE => {
                 self.ensure_push(1, pc)?;
@@ -1080,7 +1049,7 @@ mod tests {
             funcs,
             region_end,
             imports: &[],
-            isa: Isa::V1,
+            isa: Isa::V2,
             profile,
             frames: vec![Frame::new(0, pc, Vec::new(), Vec::new())],
             remaining: profile.gas_limit,
@@ -1111,18 +1080,19 @@ mod tests {
     #[test]
     fn defensive_call_target_and_return() {
         let profile = Profile::default_profile();
-        // CALL to index 0 in a one-function table is valid; index 1 is not.
+        // CALL through import slot 0 (a self-call) is valid; slot 1 is not.
         let mut p = Program::new();
         let f = p.func(0, 0);
         f.call(0);
         f.op(opcode::STOP);
         let art = p.build(&profile, Some(0)).unwrap();
 
-        // Overwrite the CALL index with an out-of-range value.
+        // Overwrite the CALL's import slot with an out-of-range value.
         let mut code = art.code().to_vec();
         code[1..5].copy_from_slice(&1u32.to_be_bytes());
         let funcs = art.funcs().to_vec();
         let mut m = machine(&code, &funcs, art.region_ends(), &profile, 0);
+        m.imports = art.import_lists();
         match m.run() {
             Outcome::Trap { kind, .. } => assert_eq!(kind, TrapKind::InvalidCallTarget),
             other => panic!("{other}"),
