@@ -7,8 +7,8 @@ written in the language are in `lib/lang/` (see its README). The crate has no
 dependencies.
 
 ```sh
-milkybar lang check FILE.mb       # lex, parse, type-check
-milkybar lang check FILE.mb --secrecy  # also report every sink a secret reaches (warnings)
+milkybar lang check FILE.mb       # lex, parse, type-check, check secrecy
+milkybar lang check FILE.mb --secrecy  # also fail on a secrecy warning, and print the counts
 milkybar lang run FILE.mb         # run the `test` blocks in the interpreter
 milkybar lang ir FILE.mb          # print the typed IR
 milkybar lang audit A.mb B.mb --secret FN.PARAM  # list every declassify and secret flow
@@ -19,11 +19,18 @@ load its imports (see "Modules (WS17 design)").
 
 ## Secrets (WS14 design)
 
-Status: M1 (syntax), M2 (the report-only checker, `milkybar lang check
---secrecy`, in `secrecy.rs`) and M3 (`milkybar lang audit`, in `audit.rs`)
-are implemented, and M4 (the `lib/lang` cleanup) is done: no secret reaches
-a sink in any bundle (`lib/lang/README.md`, "Secrets"). M5 onwards are
-design. The owner approved all 13 numbered decisions in §9 on 2026-12-19.
+Status: M1 (syntax), M2 (the checker, in `secrecy.rs`) and M3 (`milkybar
+lang audit`, in `audit.rs`) are implemented, and M4 (the `lib/lang` cleanup)
+is done: no secret reaches a sink in any bundle (`lib/lang/README.md`,
+"Secrets"). Since M5 a secret reaching a sink is an error: `milkybar lang
+check`, every `milkybar lower` action that reads source and `milkybar
+compile` fail on it, while L0412 stays a warning that only `lang check
+--secrecy` turns into a failure. `scripts/check-lang-libs.sh` runs `lang check
+--secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
+analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
+(decision 10); until the generator emits qualifiers (M8), a generated program
+has no secret beyond the library entry annotations, which are clean. M6 onwards are design. The owner approved all 13 numbered
+decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
 `lib/lang` bundle is. Each `--secret FN.PARAM` marks a parameter `secret`, as
@@ -31,9 +38,10 @@ an annotation would. The output has no colour or timing, so it is byte-stable
 when piped. The first line repeats the files and flags, and then come:
 
 - one `declassify FILE:LINE:COL in FUNCTION: "reason"` line per `declassify`;
-- one `warning[CODE] FILE:LINE:COL in FUNCTION: message` line per secrecy
-  warning, as `lang check --secrecy` reports it, followed by a `flow:` line
-  giving the call path when the sink is in a callee;
+- one `error[CODE] FILE:LINE:COL in FUNCTION: message` line per sink a
+  secret reaches (or `warning[L0412]` for a `declassify` of a public value),
+  as `lang check` reports it, followed by a `flow:` line giving the call path
+  when the sink is in a callee;
 - a count of each.
 
 Both lists are in source order. The golden lists in `tests/audit/` hold this
@@ -498,7 +506,7 @@ is independent of the language track.
   (the dispatch and range checks), B (`ct_reduce`), D+E+F+G (the
   `declassify` sites with reasons), and the entry annotations together with
   a `lib/lang/README.md` note. Conformance unchanged.
-- **M5, enforce:** secrecy errors become hard errors in `lang check`,
+- **M5, enforce (done):** secrecy errors become hard errors in `lang check`,
   `lower` and `compile`; `scripts/check-lang-libs.sh` runs `--secrecy`.
 - **M6, cross-check:** `lower ct` takes its secret arguments from the
   qualifiers when `--secret-arg` is absent. `scripts/check-lower-libs.sh` runs
@@ -597,8 +605,9 @@ test.
 
 Status: M1 (the wrapping operators `+% -% *%`, with today's semantics of
 `+ - *` and the same bytecode), M2 (§2.3's bounds, `src/bounds.rs`, as an
-`ir::Bound` on every `Binary` and `Cast`) and M3 (the `lib/lang` migration,
-§5.1) are implemented; the others are design. The
+`ir::Bound` on every `Binary` and `Cast`), M3 (the `lib/lang` migration,
+§5.1), M4 (checked by default, §5.3) and M5 (`checked_*` and `saturating_*`,
+§5.4) are implemented; the others are design. The
 owner approved all 14 decisions in §9 on 2026-12-19, with decision 8 changed to proven primality for
 every modulus (a built-in list of standard primes, or a certificate).
 
@@ -806,6 +815,7 @@ operation cannot overflow:
 | `a * b` | `bits(a) + bits(b)` |
 | `a / b`, `a % b` | `bits(a)`, `min(bits(a), bits(b))` |
 | `x as uM` | `bits(x)` |
+| `declassify(x, ..)` | `bits(x)` (M4: it is the identity, so qualifiers leave the bytecode unchanged) |
 | local | the join over every `let`, every assignment and, for a loop variable, the end bound; iterated to a fixpoint per function |
 | anything else (`-`, `~`, calls, fields, indices) | the type width |
 
@@ -1018,7 +1028,7 @@ for byte the same at both ISAs, and `lib/lang/test-gas-isa1.txt` and
 rewrites them). Two items wait for later milestones: the six narrowing casts
 of `pf_mont` and `pf_n0` stay `as`, because `(a & MASK64) as u128` lowers to
 fewer instructions (M4 rewrites them with checked `as`), and `wnaf` uses
-`+%` with its `s < d` carry test until `checked_add` lands (M5). Wrapping operators
+`+%` with its `s < d` carry test until `checked_add` lands (M5, §5.4). Wrapping operators
 lower to today's bytecode, and the narrowing casts cost the same `AND`. The M4
 PR then changes only the compiler, and every test block passes with the gas
 of the "elided" column in §1.
@@ -1071,6 +1081,78 @@ replays as before. Sessions spend their gas on hashing, codecs and `EC_*`, not
 on scalar arithmetic. So field types are worth having for safety and for
 symvm. Their gas benefit is large at isa 1 (multiplication halves) and small
 at isa 2.
+
+#### 5.3 Checked by default (M4, as landed)
+
+`+ - *` and narrowing `as` trap as §2.1–2.2 describe; L0420, L0421 and L0428
+are reported. A check the bounds prove is not emitted, and a proven narrowing
+`as` emits no code at all (not even the mask), so `(a & MASK) as u128` costs
+one `AND`. The trap jump goes to an out-of-line `TRAP 6` per site, after the
+function's `RET`, so the success path has no `JUMPDEST`. `pf_mont` and `pf_n0`
+take their limbs as `(a & PF_MASK64) as u128`: one `pf_mont` call costs 5,632
+gas on M3, 5,440 with the rewritten casts alone, and 6,168 with the checks on
+its `u128` column sums; `pf_n0`'s bytecode is unchanged (890 gas). Every test
+block passes at both ISAs, and the gas of all 136 is pinned in
+`lib/lang/test-gas-isa{1,2}.txt`:
+
+| file or bundle | isa 1 | §1 elided | isa 2 | §1 elided |
+|---|---:|---:|---:|---:|
+| `keccak.mb` | +0.9% | +1.0% | −0.1% | +0.4% |
+| `prims.mb` | +8.9% | +10.8% | +0.0% | +0.0% |
+| `sha256.mb` | +4.4% | +4.8% | +3.3% | +3.9% |
+| `sha512.mb` | +4.2% | +4.7% | +3.5% | +4.2% |
+| `keccak_f.mb` | +0.7% | +0.8% | +0.7% | +0.8% |
+| `keccak_flat.mb` | +0.8% | +0.9% | +0.8% | +0.9% |
+| `modmul256.mb` | +10.7% | +11.2% | +10.7% | +11.2% |
+| `modmul256_ct.mb` | +0.0% | +6.1% | +0.0% | +6.1% |
+| Curve25519 | +0.2% | +0.3% | +0.0% | +0.0% |
+| secp256k1 | +0.0% | +0.0% | +0.0% | +0.0% |
+| ECDSA | +0.6% | +0.7% | +4.3% | +4.8% |
+| ECDH | +0.0% | +0.0% | +2.1% | +2.4% |
+| BIP-340 | +0.3% | +0.3% | +2.8% | +3.2% |
+| Ed25519 | +0.2% | +0.2% | +4.3% | +4.8% |
+| Ristretto255 | −0.0% | +0.0% | −0.1% | +0.1% |
+| Protocol | −1.2% | +0.0% | −1.2% | +0.0% |
+| Protocol-ristretto255 | +0.0% | +0.0% | +0.3% | +0.0% |
+| Protocol-secp256k1 | +0.2% | +0.3% | +0.4% | +0.7% |
+
+`gas emul` is unchanged at both ISAs (3,607,779 and 34,198), and `gas
+sha256-64-bytes` goes from 522,204 to 545,585 at isa 1 and from 90,424 to
+93,837 at isa 2. Every row is at or below §1's column except
+Protocol-ristretto255 at isa 2 (+0.3%, 264 gas). It is lower than §1 because
+the success path has no `JUMPDEST`, proven narrowing casts are free, and M3
+made `modmul256_ct.mb`'s five sites wrapping. The bases moved since §1 (WS14
+M4 changed `prims.mb` and the curve code), so the table compares percentages.
+
+#### 5.4 `checked_*` and `saturating_*` (M5, as landed)
+
+The six built-ins take two operands of one `uN` type; an unsuffixed literal
+takes the other operand's type, as in `select`. Their names are reserved, like
+the field built-ins'. `checked_*` returns the built-in `Checked<uN>` (M6's
+`Checker::checked_type`, one struct per `T`), and `saturating_*` returns `uN`.
+Neither traps, and neither is a secrecy sink: the result, `ok` included, has
+the operands' label. Lowering computes `[v, ok]` without a branch, with the
+flag of the M4 check for the same operator and width (§1), then stores the two
+words into a `Checked` slot, or clamps: `v & (0 - ok)` for `saturating_sub`,
+and `(v | (ok - 1))` masked for `saturating_add` and `saturating_mul`. The
+bounds are not consulted. Gas for one call that keeps its result, against 117
+for `a +% b` on `u256` (isa 1, `lower run`):
+
+| | `checked_add` | `checked_sub` | `checked_mul` | `saturating_add` | `saturating_sub` | `saturating_mul` |
+|---|---:|---:|---:|---:|---:|---:|
+| `u256`, isa 1 | 183 | 186 | 222 | 144 | 143 | 183 |
+| `u256`, isa 2 | 183 | 186 | 266 | 144 | 143 | 227 |
+| `u64`, both | 192 | 195 | 194 | 159 | 152 | 161 |
+
+`checked_*` includes the struct's two stores and the `.ok` load. `wnaf` in
+`ed25519.mb` and `secp256k1.mb` now reads `let s = checked_add(d, full - z);`
+and sets the carry on `!s.ok`. It costs 15 gas more per call and 39 more per
+negative digit (68,102 to 68,156 for an all-ones scalar), so the five bundles
+that run a NAF at isa 1 change by at most +0.004% (Ed25519, +4,782 over all
+its tests), and the pins in `lib/lang/test-gas-isa1.txt` move only for the
+vartime tests. At isa 2 the NAF is inside `EC_SMUL_VT`/`EC_MSM_VT`, and
+`test-gas-isa2.txt` is unchanged; `gas emul` and `gas sha256-64-bytes` are
+unchanged at both ISAs.
 
 ### 6. Protocol tier, symvm and WS20
 
@@ -1278,8 +1360,8 @@ Each decision has a recommendation.
 
 ## Modules (WS17 design)
 
-Status: M1 (the manifest), M2 (syntax), M3 (the loader) and M4 (the CLI) are
-implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
+Status: M1 (the manifest), M2 (syntax), M3 (the loader), M4 (the CLI) and M5
+(transitional bundles) are implemented; the rest is design. The owner approved all 16 decisions in §10 on 2026-12-19,
 with decision 14 changed: the restriction of precompile recognition to `std/`
 lands now, before M3.
 
@@ -1309,6 +1391,49 @@ program's output is byte-identical. The `lower compile` sidecar names one
 file, the root, so a pc or `assert` tag in an imported module gets line 0
 (unknown) until WS18 M2 adds a `files` table. `lang audit` still takes a list
 of files.
+
+**As implemented (M5).** `compile_bundle(line, root, resolve)` loads `root`
+after the files of a manifest line, each its own module, flattened in line
+order with the root last; `compile_root` is `compile_bundle` with an empty
+line. The root keeps offset 0 and its tests. A legacy file (one with no
+`import`) sees every item of the line's **other** files, not only the earlier
+ones: the protocol lines need it, since `mb_ristretto255.mb` calls
+`mb_protocol.mb`'s framing helpers in the `Protocol` line (§1's cycle), and
+it makes a legacy line mean exactly its concatenation. Its own items come
+first; a name that two other files define is L0448 where it is used, so an
+unused clash is no error. `milkybar lang check/run/ir` and the `lower`
+commands take `--bundle NAME`: the file comes after that bundle's files from
+the embedded `lib/lang`, except the bundle's last file when the root has its
+file name, so `lower run-tests lib/lang/ed25519_sig.mb --bundle Ed25519` runs
+the line as written. Every bundle lowers through `compile_bundle` to the same
+test-driver bytes and gas as its concatenation at both ISAs
+(`milkybar-lower/tests/modules.rs`). `check-lower-libs.sh` (bundles and
+`--gas-report` roots), `check-lang-libs.sh`'s self-tests, `isa_stability.rs`
+and `constant_time.rs` load bundles this way. Diagnostics show names as the
+module they point into wrote them: an IR name `PATH::item` reads `item` for
+the module's own items (and a legacy file's line) and `alias::item` for an
+import's, so an undefined `y` in `lib/math.mb` reads ``unknown variable or
+constant `y` ``.
+
+Not moved in M5, each for a reason: `milkybar-proto` and `milkybar-fuzz` keep
+the prelude. `milkybar compile` writes the generated program as one
+self-checking `.mb` file, and the manifest's `source_map`, the sidecars and
+the host map pcs to lines of that file; a generated root that only compiles
+inside a bundle would break all three. They move in M7(d), when the
+generator emits imports. `gen-lang-vectors.py` and `check-lang-signatures.py`
+stay on concatenation until their roots can import `pub` items (M7(a), §6).
+The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
+analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
+concatenated AST, which is its subject.
+
+**Field types across modules (after WS16 M9).** `pub field F = M;` exports a
+field type: `alias::F` names it, and `alias::F::member(..)` calls its
+associated built-ins (L0445 if `F` is private, L0444 for a member of anything
+else). A `pub` signature that names a private field type, also inside
+`Checked<..>`, is L0446. A field's modulus is checked in its own module's
+order, after the constants of the modules flattened before it, not by global
+offset: an import is loaded at higher offsets than its importer but checked
+first. A single file keeps source order.
 
 ### 1. Today, measured
 
@@ -1370,8 +1495,7 @@ fn helper(b: bytes) -> bytes { return enc::pad(b); }   // private
 
 - `import "PATH" as NAME;` is a top-level item, and every import comes before
   the first other item. The alias is mandatory.
-- `pub` may come before `fn`, `struct`, `const`, `table` and, once WS16 lands,
-  `field`. There is no `pub import` (no re-exports), no `use`, no glob import,
+- `pub` may come before `fn`, `struct`, `const`, `table` and `field`. There is no `pub import` (no re-exports), no `use`, no glob import,
   no named import list and no method syntax.
 - A path is `NAME (:: NAME)+`. It appears wherever a name does: calls,
   constants, struct literals (`ed::EPoint { .. }`, under today's rule that
@@ -1618,7 +1742,7 @@ error[L0441]: import cycle
 | L0445 | private item used from another module |
 | L0446 | a private type in a `pub` signature |
 | L0447 | `pub` on a `test` block, a local or an `import` |
-| L0448 | a legacy file in a transitional bundle (§6) sees the same name from two earlier files |
+| L0448 | a legacy file in a transitional bundle (§6) sees the same name from two other files of its line |
 | L0449 | `--entry` or a generated entry names an imported function |
 | L0450 | (warning) unused import |
 | L0451 | (warning) private item never used (§5) |

@@ -152,15 +152,44 @@ identical outcomes, outputs and `TraceDigest`, and gas that differs only by the
 header `flags` bit 0 (the position-independent format), so a version 2
 artifact from before the revision fails with `BadFlags(0)`. Header bytes
 20..24 are `import_count`, and function-table bytes 12..16 are `imports`
-(u16), `fflags` (u8) and a reserved byte; until import tables land
-`import_count` and `imports` must be zero (`NonZeroReservedHeader`,
-`NonZeroReservedEntry`), `fflags` defines no bits (`UnknownFuncFlags`) and
-the reserved byte is zero (`NonZeroReservedEntry`). `JUMP`/`JUMPI`
-immediates count from the current function's `entry_pc`: the target is
-`entry_pc + offset`, and an offset at or past the function's end is
-`JumpOutOfFunction`. Encodings, gas and `Event` pcs (still absolute) are
-unchanged, so a function without calls encodes identically wherever it sits
-(`tests/pic.rs`). Version 1 is unchanged.
+(u16), `fflags` (u8) and a reserved byte; `fflags` defines no bits
+(`UnknownFuncFlags`) and the reserved byte is zero (`NonZeroReservedEntry`).
+`JUMP`/`JUMPI` immediates count from the current function's `entry_pc`: the
+target is `entry_pc + offset`, and an offset at or past the function's end is
+`JumpOutOfFunction`.
+
+**Import tables (rework M2b).** An import section of `4 * import_count`
+bytes sits between the function table and the code: per function, in table
+order, `imports` big-endian u32 global function indices. The table's
+`imports` must sum to `import_count` (`ImportCountMismatch`), and every
+entry names a function (`ImportOutOfRange`). `CALL k` calls entry `k` of the
+caller's list (`CallIndexOutOfRange` past its end); the verifier resolves it
+once and execution reads the resolved index (`Isa::call_target`). Each list
+is canonical, so a body has exactly one encoding: no duplicates, every entry
+called, and first uses in code order in increasing `k`
+(`ImportNotCanonical`). A function may import itself, so direct recursion is
+allowed, bounded by `CallDepth`, gas and memory; a cycle through two or more
+functions is `CallCycle`. The assembler builds each list in first-use order,
+so `FuncAsm::call` still takes a global index.
+
+`VerifiedArtifact::function_hash(i)` is computed last, from verified code,
+callees first with self-imports ignored:
+
+```text
+H(f) = SHA-256("milkybar.vm.fn/1\0" || be16(2) || be32(2)
+    || be16(nargs) || be16(nrets) || u8(fflags) || be32(declared_max_stack)
+    || be16(0)                                  (labels: reserved, empty)
+    || be32(n) || code[entry_pc .. region_end]
+    || be16(imports) || per slot: 0x00 (the function itself) | 0x01 || H(callee))
+```
+
+`0x02` (a recursive group) is reserved and never written. `entry_pc`, global
+indices and everything outside the region and its callees are excluded, so a
+function hashes the same in every artifact, and a changed callee changes
+every caller's hash. The `milkybar-proto` manifest records it per function
+as `body_sha256`. Encodings, gas and `Event` pcs (still absolute; `Call`
+carries the resolved global index) are unchanged (`tests/pic.rs`). Version 1
+is unchanged and has no function hash.
 
 ### 3. Operand model
 
@@ -361,9 +390,11 @@ selection, and `ADDMOD`/`MULMOD` by a fixed-shape Knuth division with masked
 corrections. `DIV`, `SDIV`, `MOD` and `SMOD` are **variable-time on the host
 and for public operands only**: they keep the early-exit Knuth division, whose
 time depends on the operand lengths, and a secret operand leaks through host
-time. WS14 decision 3 makes both operands of `/` and `%` secret sinks once
-secret qualifiers land; until then milkybar-lang does not stop a secret
-reaching them, and `lower ct` (VM traces) does not see host time.
+time. WS14 decision 3 makes both operands of `/` and `%` secret sinks:
+since WS14 M5, `milkybar lang check`, `lower` and `compile` reject a `secret`
+value reaching them (L0404). That covers values the source marks `secret`
+(every `lib/lang` entry secret is); `lower ct` (VM traces) does not see host
+time.
 
 Tier H (`crates/milkybar-lang/README.md` §6; 10^5 samples per class, fixed
 versus random secret, |t| > 4.5 fails; `ADDMOD`/`MULMOD` as `key op key mod
@@ -741,6 +772,8 @@ In addition to every `vm-isa-1` rule, for a version 2 artifact:
   header `flags = 0x0001` (M2a, section 2).
 - Jump offsets are entry-relative and stay inside the function
   (`JumpOutOfFunction`), so `JumpCrossesFunction` is version 1 only.
+- `CALL k` indexes the caller's canonical import list; self-imports are
+  allowed and longer cycles rejected (M2b, section 2).
 - `XOP` has length 3; `(op, mode)` must be in the table and its reserved
   `mode` bits zero, else `InvalidPrecompile`.
 - The table's `(needs, pushes)` feed the existing stack-height analysis; an

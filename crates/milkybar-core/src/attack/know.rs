@@ -9,8 +9,9 @@ use super::budget::{
 };
 use super::linalg::Space;
 use super::sim::RunData;
+use super::timed::Grant;
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 /// A named row of the attacker's knowledge: its polynomial and concrete value.
 type Row<F, V> = (String, Poly<F>, V);
@@ -597,6 +598,9 @@ pub(super) struct KnowledgeSpec<'p> {
     pub(super) corrupt: &'p BTreeSet<String>,
     pub(super) leaks: &'p [(String, String)],
     pub(super) forward: bool,
+    /// Compromise placed in time (`timed.rs`): in the timed view from its
+    /// slot on, in the untimed one always.
+    pub(super) timed: &'p [Grant],
 }
 
 #[cfg(test)]
@@ -616,9 +620,10 @@ pub(super) fn build_knowledge_with_budget<'a, R: RngCore + CryptoRng, F: Field>(
 }
 
 /// The attacker's knowledge, or with `before`, only what it holds before that
-/// global slot: earlier wires, role-level public and corrupted values, and its
-/// own choices. Leaks, forward compromise and session-level values are left out
-/// of the timed view, which under-approximates it.
+/// global slot: earlier wires, role-level public and corrupted values, the
+/// long-term values of a timed grant that precedes the slot, and its own
+/// choices. Untimed leaks, forward compromise and session-level values are left
+/// out of the timed view, which under-approximates it.
 pub(super) fn build_knowledge_until<'a, R: RngCore + CryptoRng, F: Field>(
     run: &'a RunData<'_, R, F>,
     spec: &KnowledgeSpec<'_>,
@@ -642,6 +647,10 @@ pub(super) fn build_knowledge_until<'a, R: RngCore + CryptoRng, F: Field>(
                 || spec.corrupt.contains(role)
                 || (untimed
                     && (spec.forward || spec.leaks.iter().any(|(r, v)| r == role && v == n)))
+                || spec
+                    .timed
+                    .iter()
+                    .any(|g| g.longterm(role, n) && before.is_none_or(|slot| g.at < slot))
             {
                 k.add(&format!("{role}.{n}"), d);
             }
@@ -658,6 +667,7 @@ pub(super) fn build_knowledge_until<'a, R: RngCore + CryptoRng, F: Field>(
                 if public
                     || spec.corrupt.contains(role)
                     || spec.leaks.iter().any(|(r, v)| r == role && v == n)
+                    || spec.timed.iter().any(|g| g.session(s, role, n))
                 {
                     k.add(&format!("{role}.{n}#{s}"), d);
                 }

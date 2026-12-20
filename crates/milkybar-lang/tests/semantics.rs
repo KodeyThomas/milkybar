@@ -56,18 +56,46 @@ fn u(v: u64) -> U256 {
     U256::from_u64(v)
 }
 
+/// The result of `fname(args)`, or `None` if it trapped with `ArithmeticOverflow`.
+fn call_checked(src: &str, fname: &str, args: &[U256]) -> Option<U256> {
+    let program = compile(src).unwrap();
+    let args: Vec<Value> = args.iter().map(|v| Value::Int(*v)).collect();
+    match call_function(&program, fname, args, &InterpOptions::default()) {
+        Ok(Value::Int(v)) => Some(v),
+        Err(CallFailure::Exit(Outcome::Trap { kind, .. })) => {
+            assert_eq!(kind.name(), "ArithmeticOverflow");
+            None
+        }
+        other => panic!("expected an integer or an overflow trap, got {other:?}"),
+    }
+}
+
 #[test]
-fn wrapping_arithmetic_per_width() {
+fn checked_arithmetic_traps_on_overflow_per_width() {
     let src = r#"
         fn add8(a: u8, b: u8) -> u8 { return a + b; }
         fn sub8(a: u8, b: u8) -> u8 { return a - b; }
         fn mul8(a: u8, b: u8) -> u8 { return a * b; }
         fn add256(a: u256, b: u256) -> u256 { return a + b; }
+        fn sub256(a: u256, b: u256) -> u256 { return a - b; }
+        fn mul256(a: u256, b: u256) -> u256 { return a * b; }
     "#;
-    assert_eq!(call_int(src, "add8", &[u(200), u(100)]), u(44));
-    assert_eq!(call_int(src, "sub8", &[u(1), u(2)]), u(255));
-    assert_eq!(call_int(src, "mul8", &[u(20), u(20)]), u(144));
-    assert_eq!(call_int(src, "add256", &[U256::MAX, U256::ONE]), U256::ZERO);
+    let c = |f, a, b| call_checked(src, f, &[a, b]);
+    assert_eq!(c("add8", u(100), u(155)), Some(u(255)));
+    assert_eq!(c("add8", u(200), u(100)), None);
+    assert_eq!(c("sub8", u(2), u(2)), Some(u(0)));
+    assert_eq!(c("sub8", u(1), u(2)), None);
+    assert_eq!(c("mul8", u(15), u(17)), Some(u(255)));
+    assert_eq!(c("mul8", u(16), u(16)), None);
+    assert_eq!(c("add256", U256::MAX, U256::ZERO), Some(U256::MAX));
+    assert_eq!(c("add256", U256::MAX, U256::ONE), None);
+    assert_eq!(c("sub256", U256::ZERO, U256::ONE), None);
+    let half = U256::mask(128);
+    let low = half.wrapping_add(U256::ONE);
+    assert_eq!(c("mul256", half, half), Some(half.wrapping_mul(half)));
+    assert_eq!(c("mul256", low, low), None);
+    assert_eq!(c("mul256", U256::MAX, u(2)), None);
+    assert_eq!(c("mul256", U256::ZERO, U256::MAX), Some(U256::ZERO));
 }
 
 #[test]
@@ -93,18 +121,17 @@ fn wrapping_operators_match_plain_arithmetic() {
     assert_eq!(call_int(src, "lit", &[u(2)]), u(0xFFFF));
     assert_eq!(call_int(src, "k", &[]), u(44));
     assert_tests_pass(src);
-    // Every operand pair agrees with `+ - *` at every width.
+    // Every operand pair agrees with `+ - *` wherever those do not trap.
     let plain = src.replace("+%", "+").replace("-%", "-").replace("*%", "*");
+    let plain = plain.replace("const K: u8 = 200u8 + 100u8;", "const K: u8 = 44u8;");
     let vals = [0u64, 1, 2, 7, 127, 128, 200, 255, 256, 65_535, u64::MAX];
     for f in ["add8", "sub8", "mul8", "add256", "sub256", "mul256"] {
         for &a in &vals {
             for &b in &vals {
                 let args = [u(a), u(b)].map(|x| if f.ends_with('8') { x.truncate(8) } else { x });
-                assert_eq!(
-                    call_int(src, f, &args),
-                    call_int(&plain, f, &args),
-                    "{f}({a}, {b})"
-                );
+                if let Some(checked) = call_checked(&plain, f, &args) {
+                    assert_eq!(call_int(src, f, &args), checked, "{f}({a}, {b})");
+                }
             }
         }
     }
@@ -251,15 +278,19 @@ fn bitwise_ops_mask_to_width() {
 }
 
 #[test]
-fn casts_truncate_explicitly() {
+fn narrowing_casts_trap_and_masks_truncate() {
     let src = r#"
         fn to8(a: u64) -> u8 { return a as u8; }
+        fn low8(a: u64) -> u8 { return (a & 0xFFu64) as u8; }
         fn to256(a: u8) -> u256 { return a as u256; }
         fn wide(a: u256) -> u64 { return a as u64; }
     "#;
-    assert_eq!(call_int(src, "to8", &[u(0x1234)]), u(0x34));
+    assert_eq!(call_checked(src, "to8", &[u(0xFF)]), Some(u(0xFF)));
+    assert_eq!(call_checked(src, "to8", &[u(0x1234)]), None);
+    assert_eq!(call_int(src, "low8", &[u(0x1234)]), u(0x34));
     assert_eq!(call_int(src, "to256", &[u(0xFF)]), u(0xFF));
-    assert_eq!(call_int(src, "wide", &[U256::MAX]), u(u64::MAX));
+    assert_eq!(call_checked(src, "wide", &[u(u64::MAX)]), Some(u(u64::MAX)));
+    assert_eq!(call_checked(src, "wide", &[U256::MAX]), None);
 }
 
 #[test]
@@ -486,14 +517,14 @@ fn constant_width_is_checked() {
 
 #[test]
 fn constant_arithmetic_matches_runtime_wrapping() {
-    // `u64::MAX * 4` folds at 64 bits, as at runtime.
+    // `u64::MAX *% 4` folds at 64 bits, as at runtime.
     assert_tests_pass(
         r#"
-        const WRAPPED: u64 = 0xFFFFFFFFFFFFFFFFu64 * 4u64;
+        const WRAPPED: u64 = 0xFFFFFFFFFFFFFFFFu64 *% 4u64;
 
         fn runtime_wrapped() -> u64 {
             let a: u64 = 0xFFFFFFFFFFFFFFFFu64;
-            return a * 4u64;
+            return a *% 4u64;
         }
 
         test "const matches runtime" {
@@ -504,6 +535,44 @@ fn constant_arithmetic_matches_runtime_wrapping() {
     );
     let err = compile_errors("const WIDE: u8 = 1u64 + 2u64;");
     assert!(err.contains("expected `u8`, found `u64`"), "{err}");
+}
+
+#[test]
+fn constant_overflow_and_narrowing_are_compile_errors() {
+    for (src, code, text) in [
+        (
+            "const A: u8 = 255u8 + 1u8;",
+            "L0420",
+            "`255 + 1` overflows `u8`",
+        ),
+        (
+            "const B: u8 = 0u8 - 1u8;",
+            "L0420",
+            "`0 - 1` overflows `u8`",
+        ),
+        (
+            "const C: u64 = 0xFFFFFFFFFFFFFFFFu64 * 2u64;",
+            "L0420",
+            "overflows `u64`",
+        ),
+        (
+            "const D: u8 = 256u16 as u8;",
+            "L0421",
+            "`256 as u8` does not fit",
+        ),
+    ] {
+        let err = compile_errors(src);
+        assert!(err.contains(code) && err.contains(text), "{src}: {err}");
+    }
+    assert_tests_pass(
+        r#"
+        const E: u8 = 254u8 + 1u8;
+        const F: u8 = 255u16 as u8;
+        const G: u8 = (0x1FFu16 & 0xFFu16) as u8;
+        const H: u8 = 255u8 +% 1u8;
+        test "fits" { assert(E == 255u8 && F == 255u8 && G == 255u8 && H == 0u8); }
+    "#,
+    );
 }
 
 #[test]
@@ -1050,7 +1119,7 @@ fn const_operand_width_is_learned_from_the_right_operand() {
         const C: bool = 1 < 2u8;
         const D: u8 = 1 + 2u8;
         const E: u64 = 1 + 2u64;
-        const S: u8 = (1 << 7u64) * 2;
+        const S: u8 = (1 << 7u64) *% 2;
 
         fn runtime_c() -> bool { let a: u8 = 2u8; return 1 < a; }
         fn runtime_d() -> u8 { let b: u8 = 2u8; return 1 + b; }
@@ -1137,15 +1206,15 @@ fn const_arithmetic_wraps_exactly_as_runtime_does() {
     // Constant arithmetic wraps at the operand width at every step.
     assert_tests_pass(
         r#"
-        const SUM: u8 = 255u8 + 1u8;
-        const SHIFTED: u8 = (200u8 + 100u8) >> 1u64;
-        const DIVIDED: u8 = (200u8 * 2u8) / 2u8;
-        const COMPARED: bool = (200u8 + 100u8) > 255u8;
+        const SUM: u8 = 255u8 +% 1u8;
+        const SHIFTED: u8 = (200u8 +% 100u8) >> 1u64;
+        const DIVIDED: u8 = (200u8 *% 2u8) / 2u8;
+        const COMPARED: bool = (200u8 +% 100u8) > 255u8;
 
-        fn runtime_sum() -> u8 { return 255u8 + 1u8; }
-        fn runtime_shifted() -> u8 { return (200u8 + 100u8) >> 1u64; }
-        fn runtime_divided() -> u8 { return (200u8 * 2u8) / 2u8; }
-        fn runtime_compared() -> bool { return (200u8 + 100u8) > 255u8; }
+        fn runtime_sum() -> u8 { return 255u8 +% 1u8; }
+        fn runtime_shifted() -> u8 { return (200u8 +% 100u8) >> 1u64; }
+        fn runtime_divided() -> u8 { return (200u8 *% 2u8) / 2u8; }
+        fn runtime_compared() -> bool { return (200u8 +% 100u8) > 255u8; }
 
         test "constant folding is a partial evaluation" {
             assert(SUM == 0u8);
@@ -1403,5 +1472,59 @@ fn call_depth_base_matches_the_spec_on_both_entry_points() {
             assert_eq!(kind.name(), "CallDepth")
         }
         other => panic!("expected CallDepth from call_function, got {other:?}"),
+    }
+}
+
+/// `checked_*` give `Checked<uN> { ok, v }` with the wrapped `v`, `saturating_*` clamp to `0` or
+/// `2^N - 1`, and neither traps (WS16 M5).
+#[test]
+fn checked_and_saturating_builtins() {
+    assert_tests_pass(
+        r#"
+const MAX: u256 = 0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff;
+fn add(a: u256, b: u256) -> Checked<u256> { return checked_add(a, b); }
+test "u256" {
+    let r = add(MAX, 2u256);
+    assert(!r.ok && r.v == 1u256);
+    let s: Checked<u256> = checked_add(1u256, 2);
+    assert(s.ok && s.v == 3u256);
+    assert(!checked_sub(1u256, 2u256).ok && checked_sub(1u256, 2u256).v == MAX);
+    assert(checked_sub(2u256, 2u256).ok);
+    assert(!checked_mul(MAX, 2u256).ok && checked_mul(MAX, 2u256).v == MAX - 1u256);
+    assert(checked_mul(1u256 << 128u64, 1u256 << 127u64).ok);
+    assert(!checked_mul(1u256 << 128u64, 1u256 << 128u64).ok);
+    assert(saturating_add(MAX, 1u256) == MAX && saturating_sub(1u256, MAX) == 0u256);
+    assert(saturating_mul(MAX, MAX) == MAX && saturating_mul(3u256, 5u256) == 15u256);
+}
+test "u8" {
+    let a: u8 = 200u8;
+    let c = checked_add(a, 100);
+    assert(!c.ok && c.v == 44u8);
+    assert(!checked_sub(3u8, 5u8).ok && checked_sub(3u8, 5u8).v == 254u8);
+    assert(!checked_mul(16u8, 16u8).ok && checked_mul(15u8, 17u8).ok);
+    assert(saturating_add(a, a) == 255u8 && saturating_sub(a, 201u8) == 0u8);
+    assert(saturating_mul(a, 2u8) == 255u8 && saturating_add(1u64, 2) == 3u64);
+}
+"#,
+    );
+    let errors = compile_errors(
+        "fn checked_add(a: u8) -> u8 { return a; }
+fn f(a: u8, b: u16, c: bool) -> u8 {
+    let x = checked_sub(a, b);
+    let y = saturating_mul(c, c);
+    let z = checked_mul(a);
+    let w: u8 = checked_add(a, a);
+    return saturating_sub(a, 300);
+}",
+    );
+    for message in [
+        "`checked_add` is a built-in and cannot be redefined",
+        "expected `u8`, found `u16`",
+        "`saturating_mul` takes unsigned integers, found `bool`",
+        "`checked_mul` expects 2 argument(s), found 1",
+        "expected `u8`, found `Checked<u8>`",
+        "does not fit `u8`",
+    ] {
+        assert!(errors.contains(message), "{message}:\n{errors}");
     }
 }

@@ -1,0 +1,15 @@
+[package]
+name = "milkybar-oracle"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "The AST runtime as a test oracle for the VM: `run`, its `milkybar run` text and the reference generators"
+
+[dependencies]
+milkybar-core = { path = "../milkybar-core", features = ["oracle"] }
+milkybar-host = { path = "../milkybar-host" }
+
+[lints]
+workspace = true

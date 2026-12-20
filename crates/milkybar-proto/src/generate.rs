@@ -1,5 +1,5 @@
 //! Planning and emission in one pass over the macro-expanded protocol, in the runtime's
-//! evaluation order (`milkybar_core::runtime::run`): role-level resolution, then steps, then
+//! evaluation order (`milkybar_oracle::run`): role-level resolution, then steps, then
 //! `verify` blocks. Anything outside the supported slice is rejected with its span.
 
 use std::collections::{BTreeSet, HashMap};
@@ -241,6 +241,7 @@ pub(crate) fn goals(proto: &Protocol) -> Vec<Goal> {
                     owner,
                     var,
                     forward,
+                    ..
                 } => Goal {
                     forward: *forward,
                     ..goal("secrecy", &[owner], &[var])

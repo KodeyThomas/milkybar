@@ -15,7 +15,7 @@ use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
 pub fn usage() -> &'static str {
-    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --secret-arg NAME... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom); --isa 1|2 (any profile: vm-isa-N and gas schedule N, default 2)"
+    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --secret-arg NAME... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       --bundle NAME (not exec): compile <file.mb> after the files of that lib/lang/bundles.txt bundle\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom); --isa 1|2 (any profile: vm-isa-N and gas schedule N, default 2)"
 }
 
 pub(crate) struct Parsed {
@@ -39,6 +39,7 @@ pub(crate) struct Parsed {
     pub(crate) samples: Option<usize>,
     pub(crate) seed: Option<u64>,
     isa: u16,
+    bundle: Option<String>,
 }
 
 fn fail_usage(message: &str) -> ! {
@@ -103,6 +104,7 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
         samples: None,
         seed: None,
         isa: crate::isa::DEFAULT,
+        bundle: None,
     };
     for (flag, value) in args.flags() {
         let value = value.unwrap_or_default();
@@ -148,6 +150,7 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
             "--isa" => {
                 parsed.isa = crate::isa::parse(Some(value)).unwrap_or_else(|e| fail_usage(e))
             }
+            "--bundle" => parsed.bundle = Some(value.to_string()),
             _ => unreachable!("flags::parse knows every `lower` flag"),
         }
     }
@@ -159,6 +162,9 @@ fn validate_action(parsed: &Parsed) {
         !parsed.secret_args.is_empty() || parsed.samples.is_some() || parsed.seed.is_some();
     if ct_flags && parsed.action != "ct" {
         fail_usage("`--secret-arg`, `--samples` and `--seed` only apply to `lower ct`");
+    }
+    if parsed.bundle.is_some() && parsed.action == "exec" {
+        fail_usage("`--bundle` applies to a source file, not to `lower exec`");
     }
     match parsed.action.as_str() {
         "ct" => {
@@ -454,6 +460,30 @@ pub(crate) fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
     })
 }
 
+/// Print the secrecy diagnostics of `program` (WS14 M5) and exit 1 on an error, or on any
+/// diagnostic when `deny_warnings`.
+pub(crate) fn enforce_secrecy(
+    sources: &milkybar_lang::SourceMap,
+    program: &milkybar_lang::ir::Program,
+    deny_warnings: bool,
+) {
+    let diags = milkybar_lang::secrecy::check(program);
+    let errors = diags
+        .iter()
+        .filter(|d| d.severity == milkybar_lang::Severity::Error)
+        .count();
+    for d in &diags {
+        eprint!("{}", sources.render(d));
+    }
+    if errors > 0 || deny_warnings && !diags.is_empty() {
+        eprintln!(
+            "\nsecrecy: {errors} error(s), {} warning(s)",
+            diags.len() - errors
+        );
+        process::exit(1);
+    }
+}
+
 pub fn lower_main(args: &crate::flags::Args) {
     let parsed = parse_args(args);
     validate_action(&parsed);
@@ -463,7 +493,8 @@ pub fn lower_main(args: &crate::flags::Args) {
         return;
     }
 
-    let (program, sources) = crate::root::compile(&parsed.path);
+    let (program, sources) = crate::root::compile(&parsed.path, parsed.bundle.as_deref());
+    enforce_secrecy(&sources, &program, false);
 
     match parsed.action.as_str() {
         "compile" => lower_compile(&parsed, &sources, &program, &profile),
@@ -702,6 +733,10 @@ pub(crate) fn report_outcome(
     }
     println!("gas_used: {gas_used}");
     println!("gas_limit: {}", profile.gas_limit);
+    if crate::tty::stdout_is_tty() {
+        let bar = crate::tty::gas_bars(&[("gas", gas_used)], Some(profile.gas_limit));
+        println!("{}", bar[0]);
+    }
     exit_code
 }
 
@@ -826,6 +861,18 @@ fn lower_run_tests(
         report.agree_count(),
         report.disagree_count()
     );
+    let gas: Vec<_> = report
+        .tests
+        .iter()
+        .filter(|run| !matches!(run.compiled, CompiledTestOutcome::LowerRejected { .. }))
+        .map(|run| (run.name.as_str(), run.gas_used))
+        .collect();
+    if crate::tty::stdout_is_tty() && !gas.is_empty() {
+        println!("compiled gas:");
+        for bar in crate::tty::gas_bars(&gas, None) {
+            println!("  {bar}");
+        }
+    }
     if passed != total || report.disagree_count() != 0 {
         eprintln!("{} test(s) did not pass or did not agree", total - passed);
         process::exit(1);

@@ -58,7 +58,11 @@ fn spec_of(cmd: &str, args: &[String]) -> Option<Spec> {
         "lang" if args.first().is_some_and(|a| a == "audit") => {
             spec(&[], &["--secret"], (2, usize::MAX))
         }
-        "lang" => spec(&["--secrecy"], &["--fuel", "--mem", "--depth"], (2, 2)),
+        "lang" => spec(
+            &["--secrecy"],
+            &["--fuel", "--mem", "--depth", "--bundle"],
+            (2, 2),
+        ),
         "compile" => spec(
             &["--emit-source-only"],
             &["--profile", "--gas", "--isa", "--out"],
@@ -97,6 +101,7 @@ fn spec_of(cmd: &str, args: &[String]) -> Option<Spec> {
                 "--secret-arg",
                 "--samples",
                 "--seed",
+                "--bundle",
             ],
             // `lower help` prints the usage; `parse_args` asks for the file.
             (1, 2),

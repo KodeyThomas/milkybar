@@ -28,6 +28,38 @@ non-empty `NO_COLOR` turns color off. When stderr is not a terminal (a pipe, a
 file, CI), the output is the plain format, byte for byte as before, whatever
 `--color` says, so scripts that read it see no change.
 
+### Terminal graphics
+
+When stdout is a terminal, `attack` puts a badge before each goal instead of the
+verdict after it: `HOLDS`, `ATTACK`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` in
+bold black on green, red, yellow or grey, or `[HOLDS]` and so on without color
+(`--color never`, `NO_COLOR`). When stderr is a terminal (and `TERM` is not
+`dumb`), a progress line shows what `attack` is doing (the search, each VM
+replay) with a spinner and the time taken, redrawn at most ten times a second
+and cleared when the step ends; stdout never carries it. The spinner is
+Braille when the locale (`LC_ALL`, `LC_CTYPE`, `LANG`) is UTF-8, else ASCII
+`|/-\`.
+
+On a terminal, `attack` draws each `ATTACK`'s trace as a message sequence
+chart in place of the trace lines: one lane per role and one for the
+attacker, a row per session and step, an arrow per delivery and a marker on
+the attacker's lane for each of its computations (`◆`: a replay, a chosen,
+tampered or derived value; `✕`: a dropped message), ending with a `★` on the
+lane of the claim (the attacker's for secrecy, the verifier's otherwise). A
+tampered delivery is drawn as an interception to the attacker, the attacker's
+computation, and the delivery of the new value (`R'`). The derivation lines
+stay as text. Gas gets a bar per VM call or test, scaled to the largest:
+under a confirmed replay's `vm:` line (one per call, with its session when
+there are several), after `lower run-tests` (`compiled gas:`, one per test),
+and on stderr for `vm-run --trace` and `run --trace` (one per call; the total
+keeps its line). `lower run` and `lower exec` add one bar scaled to the gas
+limit. Without UTF-8 the chart uses `|`, `-`, `+`, `>`, `<`, `*`, `x` and `!`,
+and bars `#` and `.`; color is red for the attacker, bold red for the claim
+and cyan for bar fill. Piped stdout and stderr keep the plain text, byte for byte, and
+`--json` is the same on a terminal. Test-only hook: the environment variable
+`MILKYBAR_TEST_FORCE_TTY` makes both streams count as terminals; do not set it
+outside tests.
+
 ### Milestones (WS19)
 
 - **M1:** the code registry in `milkybar-core`, `milkybar explain`, and the
@@ -63,8 +95,8 @@ the AST runtime's on every honest run of `examples/`. With `--tamper` or
 `--drop` a role stops at its first failed check, so its later checks print
 `NOT RUN` where the runtime prints `FAIL`. A trap prints the protocol code it
 maps to through the manifest `source_map` and exits 1; running out of gas
-exits 3. The hidden `--engine runtime` runs the AST runtime instead, the
-oracle until WS18 M5 (`--engine vm` is the default).
+exits 3. The AST runtime is a test oracle only, in `milkybar-oracle`
+(`crates/milkybar-host/tests/differential.rs` diffs the two outputs).
 
 ## `milkybar attack` header
 

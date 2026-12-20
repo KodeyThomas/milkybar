@@ -14,8 +14,8 @@ use super::linalg::{Echelon, Space};
 use crate::ast::{Expr, ExprKind, Ident};
 use crate::group::Profile;
 use crate::group::{Coeff, Field};
-use crate::runtime::{Value, hash};
 use crate::span::Span;
+use crate::term::{Value, hash};
 
 // ---------------------------------------------------------------------------
 // Deterministic RNG (SplitMix64) standing in for `OsRng`

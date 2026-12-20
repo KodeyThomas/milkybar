@@ -16,7 +16,8 @@ use milkybar_lang::{
 };
 use milkybar_lower::{
     ArgLayout, DecodeError, EncodeError, EntryShape, LowerErrorKind, Lowered, ResultLayout,
-    TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS, lower_program, lower_program_with_shape,
+    TRAP_ARITHMETIC_OVERFLOW, TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS, lower_program,
+    lower_program_with_shape,
 };
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, OutcomeClass, Profile, TrapKind as VmTrapKind};
@@ -101,8 +102,14 @@ fn check(lowered: &Lowered, program: &Program, entry: &str, args: &[Value]) {
                 ..
             },
         ) => {
-            assert_eq!(kind, LangTrapKind::IndexOutOfBounds);
-            assert_eq!(reason, TRAP_INDEX_OUT_OF_BOUNDS);
+            assert!(
+                matches!(
+                    (kind, reason),
+                    (LangTrapKind::IndexOutOfBounds, TRAP_INDEX_OUT_OF_BOUNDS)
+                        | (LangTrapKind::ArithmeticOverflow, TRAP_ARITHMETIC_OVERFLOW)
+                ),
+                "trap kind mismatch for {entry}: {kind:?} vs {reason}"
+            );
             assert_eq!(
                 lowered.span_at(pc),
                 Some(span),

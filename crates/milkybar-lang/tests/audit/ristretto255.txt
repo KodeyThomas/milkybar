@@ -1,2 +1,2 @@
 audit: prims.mb ed25519.mb ristretto255.mb --secret rist_encode.p --secret rist_eq.a
-0 declassification(s), 0 secrecy warning(s)
+0 declassification(s), 0 secrecy error(s), 0 warning(s)

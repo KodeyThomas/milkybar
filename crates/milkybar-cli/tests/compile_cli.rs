@@ -155,6 +155,7 @@ fn lowers_each_role_to_one_artifact_with_a_manifest() {
         "\"authenticated\": true, \"decode\": \"mbg_decode\"",
         "{ \"path\": \"schnorr.mb\", \"start\": 0, \"end\": 713,",
         "\"artifact\": \"Verifier.mbvm\"",
+        "{ \"name\": \"borrow_mask\", \"index\": 0, \"body_sha256\": null }",
         "{ \"name\": \"state\", \"type\": \"[u8; 384]\", \"first_word\": 0, \"words\": 12 }",
         "{ \"tag\": 4, \"kind\": \"assert\", \"line\": 37, \"message\": null, \"secret\": false }",
         "\"source_map\": [",
@@ -235,6 +236,21 @@ fn isa_2_lowers_for_vm_isa_2_and_records_it() {
     assert!(manifest.contains("\"gas_schedule\": \"mb-vm-gas-v2\""));
     let prover = dir.join("Prover.mbvm");
     assert_eq!(std::fs::read(&prover).unwrap()[4..6], [0, 2]);
+    // Each function's `body_sha256` is the VM's function hash, and a library function's is the
+    // same in both roles.
+    let profile = milkybar_vm::Profile {
+        gas_schedule_id: 2,
+        ..milkybar_vm::Profile::default_profile()
+    };
+    let art = milkybar_vm::verify(&std::fs::read(&prover).unwrap(), &profile, None).unwrap();
+    let hash: String = art
+        .function_hash(0)
+        .unwrap()
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let row = format!("{{ \"name\": \"borrow_mask\", \"index\": 0, \"body_sha256\": \"{hash}\" }}");
+    assert_eq!(manifest.matches(&row).count(), 2, "{manifest}");
     let rand = format!("0x{}", "01".repeat(64));
     let exec = |isa: &str| {
         run(&[

@@ -136,8 +136,19 @@ pub(crate) fn session(
         .unwrap_or_else(|e| fail(&e, 1));
     print!("{}", out.stdout);
     if trace {
-        for step in &run.steps {
-            eprintln!("  gas {:>12} {}", step.gas(), step.symbol);
+        if crate::tty::stderr_is_tty() {
+            let steps: Vec<_> = run
+                .steps
+                .iter()
+                .map(|s| (s.symbol.as_str(), s.gas()))
+                .collect();
+            for bar in crate::tty::gas_bars(&steps, None) {
+                eprintln!("  {bar}");
+            }
+        } else {
+            for step in &run.steps {
+                eprintln!("  gas {:>12} {}", step.gas(), step.symbol);
+            }
         }
         eprintln!("  gas {:>12} total", run.gas());
     }

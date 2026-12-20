@@ -1,0 +1,44 @@
+// Ground truth (derived by hand):
+//   Bob holds a long-term key sb (public SB, imported by Alice through
+//   `knows`). In step `old` Alice draws x1 and sends X1 = x1*G; in step
+//   `rekey` she draws x2 and sends X2 = x2*G, then derives
+//     k_new   = H("new", x2*SB)   = H("new", x2*sb*G)
+//     k_stale = H("stale", x1*SB) = H("stale", x1*sb*G)
+//   `healing after step old` corrupts Alice once `old` has run: the attacker
+//   learns her state then (x1), and every delivery after that point is honest.
+//   secrecy Alice.k_new healing after step old: HOLDS. x2 is drawn after the
+//     corruption and sb stays Bob's, so x2*sb*G is not derivable.
+//   secrecy Alice.k_stale healing after step old: ATTACK. k_stale is bound in
+//     `rekey`, after the corruption, but only from x1, which the corruption
+//     revealed: x1*SB is computable, so Alice never recovers.
+// Expected milkybar: HOLDS, ATTACK.
+protocol Healing {
+    group G = Ristretto255;
+
+    role Alice {
+        knows Bob.SB;
+    }
+
+    role Bob {
+        secret sb = random(Scalar);
+        public SB = sb * G;
+    }
+
+    step old {
+        Alice { let x1 = random(Scalar); let X1 = x1 * G; }
+        Alice -> Bob: X1;
+    }
+
+    step rekey {
+        Alice {
+            let x2 = random(Scalar);
+            let X2 = x2 * G;
+            let k_new = hash("new", x2 * SB);
+            let k_stale = hash("stale", x1 * SB);
+        }
+        Alice -> Bob: X2;
+    }
+
+    goal secrecy Alice.k_new healing after step old;
+    goal secrecy Alice.k_stale healing after step old;
+}

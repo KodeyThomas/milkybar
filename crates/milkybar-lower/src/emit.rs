@@ -26,9 +26,9 @@ use crate::abi::{
 use crate::contract::Precompiles;
 use crate::error::{LowerError, LowerErrorKind};
 use crate::{
-    LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_DIVISION_BY_ZERO,
-    TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS, TRAP_MISSING_RETURN,
-    TRAP_SLICE_OUT_OF_BOUNDS,
+    LoweredFunction, LoweredSet, RejectTag, SourcePos, TRAP_ARITHMETIC_OVERFLOW,
+    TRAP_DIVISION_BY_ZERO, TRAP_ENTRY_BYTES_OVERFLOW, TRAP_INDEX_OUT_OF_BOUNDS,
+    TRAP_MISSING_RETURN, TRAP_SLICE_OUT_OF_BOUNDS,
 };
 use crate::{aggregate_words, field_layout, is_scalar};
 
@@ -628,6 +628,7 @@ fn lower_function(
     let epilogue = emitter.epilogue.clone();
     emitter.label(&epilogue);
     emitter.op(opcode::RET);
+    emitter.emit_overflow_traps();
     Ok(emitter.items)
 }
 
@@ -670,6 +671,7 @@ fn lower_entry_function(
     let epilogue = emitter.epilogue.clone();
     emitter.label(&epilogue);
     emitter.op(opcode::RET);
+    emitter.emit_overflow_traps();
     Ok(emitter.items)
 }
 
@@ -837,6 +839,8 @@ struct FuncEmitter<'a> {
     ret: RetConv,
     isa: Isa,
     prims: Precompiles,
+    /// The out-of-line `TRAP_ARITHMETIC_OVERFLOW` blocks, emitted after the body.
+    overflow_traps: Vec<(String, Span)>,
     state: &'a mut EmitState,
 }
 
@@ -888,6 +892,7 @@ impl<'a> FuncEmitter<'a> {
             ret: RetConv::Unit,
             isa: Isa::V1,
             prims: Precompiles::default(),
+            overflow_traps: Vec::new(),
             state,
         }
     }
@@ -1302,6 +1307,17 @@ impl<'a> FuncEmitter<'a> {
         match expr {
             // The identity: no bytecode, so annotated and unannotated programs lower alike.
             Expr::Declassify { value, .. } => self.eval_expr(value),
+            Expr::Builtin {
+                builtin: ir::Builtin::Int(f),
+                args,
+                ty,
+                span,
+            } => {
+                for arg in args {
+                    self.eval_expr(arg)?;
+                }
+                self.int_builtin(*f, ty, *span)
+            }
             // Field types lower from WS16 M7; validation rejects them first.
             Expr::Builtin { span, .. } => Err(LowerError {
                 span: *span,
@@ -1386,23 +1402,32 @@ impl<'a> FuncEmitter<'a> {
                 lhs,
                 rhs,
                 ty,
+                bound,
                 span,
-                ..
-            } => self.eval_binary(*op, lhs, rhs, ty, *span),
+            } => self.eval_binary(*op, lhs, rhs, ty, *bound, *span),
             Expr::Call {
                 name, args, span, ..
             } => self.lower_call(name, args, *span),
             Expr::Cast {
-                value, ty, span, ..
+                value,
+                ty,
+                bound,
+                span,
             } => {
                 self.eval_expr(value)?;
-                if !matches!(ty, Type::U(_)) {
+                let Type::U(to) = ty else {
                     return Err(LowerError {
                         span: *span,
                         kind: LowerErrorKind::Internal("non-integer cast target in the IR"),
                     });
+                };
+                let from = ir::expr_type(value).int_bits().unwrap_or(256);
+                // A narrowing cast traps unless the bounds prove the value fits; then it is free.
+                if from <= to.width() {
+                    self.mask(ty);
+                } else if !bound.fits {
+                    self.trap_if_high(to.width(), *span);
                 }
-                self.mask(ty);
                 Ok(())
             }
             Expr::Bytes { value, span } => self.push_bytes_value(value, *span),
@@ -1576,6 +1601,7 @@ impl<'a> FuncEmitter<'a> {
         lhs: &Expr,
         rhs: &Expr,
         ty: &Type,
+        bound: ir::Bound,
         span: Span,
     ) -> Result<(), LowerError> {
         match op {
@@ -1647,6 +1673,12 @@ impl<'a> FuncEmitter<'a> {
                     && ir::const_int(&self.program().consts, rhs).is_none_or(|k| k.is_zero())
                 {
                     self.trap_if_zero(span);
+                }
+                if let (BinOp::Add | BinOp::Sub | BinOp::Mul, Type::U(bits), false) =
+                    (op, ty, bound.fits)
+                {
+                    self.checked_arith(op, bits.width(), span);
+                    return Ok(());
                 }
                 match op {
                     BinOp::Add | BinOp::WrapAdd => self.op(opcode::ADD),
@@ -2493,6 +2525,164 @@ impl<'a> FuncEmitter<'a> {
         self.record(span);
         self.trap(TRAP_DIVISION_BY_ZERO);
         self.label(&ok);
+    }
+
+    /// Jump to an out-of-line `TRAP_ARITHMETIC_OVERFLOW` at `span` when the top word is nonzero.
+    fn trap_if_overflow(&mut self, span: Span) {
+        let trap = self.fresh();
+        self.jumpi(&trap);
+        self.overflow_traps.push((trap, span));
+    }
+
+    /// Trap at `span` unless the top word, which stays, fits `width` bits.
+    fn trap_if_high(&mut self, width: u32, span: Span) {
+        self.op(opcode::DUP1);
+        self.push_u64(width.into());
+        self.op(opcode::SHR);
+        self.trap_if_overflow(span);
+    }
+
+    /// `[a, b]` to `[a op b]` for a checked `+ - *` on `width`-bit operands, trapping at `span`
+    /// on overflow (WS16 §1 lists the sequences and their gas).
+    fn checked_arith(&mut self, op: BinOp, width: u32, span: Span) {
+        let ops = |e: &mut Self, ops: &[u8]| ops.iter().for_each(|&o| e.op(o));
+        match (op, width) {
+            (BinOp::Add, 256) => {
+                ops(self, &[DUP2, opcode::ADD, opcode::SWAP1, DUP2, opcode::LT]);
+                self.trap_if_overflow(span);
+            }
+            (BinOp::Sub, 256) => {
+                ops(self, &[DUP2, DUP2, opcode::GT]);
+                self.trap_if_overflow(span);
+                ops(self, &[opcode::SWAP1, opcode::SUB]);
+            }
+            (BinOp::Mul, 256) => {
+                // `[a, b, lo]`: the product overflows iff `a * b mod (2^256 - 1)` differs from
+                // `lo mod (2^256 - 1)`, which is exact since the high word is below `2^256 - 1`.
+                ops(self, &[DUP2, DUP2, opcode::MUL]);
+                self.push_u256(VmU256::MAX);
+                self.push_u64(0);
+                ops(self, &[DUP3, opcode::ADDMOD]);
+                self.push_u256(VmU256::MAX);
+                ops(self, &[opcode::DUP1 + 3, opcode::DUP1 + 5, opcode::MULMOD]);
+                ops(self, &[opcode::EQ, opcode::ISZERO]);
+                self.trap_if_overflow(span);
+                ops(self, &[SWAP2, opcode::POP, opcode::POP]);
+            }
+            (BinOp::Sub, _) => {
+                ops(self, &[opcode::SWAP1, opcode::SUB]);
+                self.trap_if_high(width, span);
+            }
+            _ => {
+                self.op(if op == BinOp::Add {
+                    opcode::ADD
+                } else {
+                    opcode::MUL
+                });
+                self.trap_if_high(width, span);
+            }
+        }
+    }
+
+    /// `[a, b]` to `checked_*` or `saturating_*` of them, with no branch: `ty` is `Checked<uN>`,
+    /// whose address is left, or `uN`.
+    fn int_builtin(&mut self, f: ir::IntFn, ty: &Type, span: Span) -> Result<(), LowerError> {
+        let ops = |e: &mut Self, ops: &[u8]| ops.iter().for_each(|&o| e.op(o));
+        let id = match ty {
+            Type::Struct(id) => Some(*id),
+            _ => None,
+        };
+        let structs = &self.program().structs;
+        let v_ty = match id {
+            Some(id) => field_layout(structs, id, 1).map(|(_, t)| t.clone()),
+            None => Some(ty.clone()),
+        };
+        let Some(v_ty @ Type::U(_)) = v_ty else {
+            return Err(LowerError {
+                span,
+                kind: LowerErrorKind::Internal("integer built-in on a non-integer type"),
+            });
+        };
+        self.overflowing_arith(f.op, &v_ty);
+        // `[v, ok]`, with `v` masked to `N` bits and `ok` 0 or 1.
+        match (id, f.op) {
+            (Some(id), _) => {
+                let base = self.alloc_words(self.words(ty).unwrap_or(0), span)?;
+                let structs = &self.program().structs;
+                let slots = [0, 1].map(|i| field_layout(structs, id, i).map(|(o, _)| o));
+                let [Some(ok), Some(v)] = slots else {
+                    return Err(unsupported(span, "`Checked` struct"));
+                };
+                self.store_value(base + ok, &Type::Bool);
+                self.store_value(base + v, &v_ty);
+                self.push_u64(self.byte_offset(base));
+            }
+            // `v & (0 - ok)`: 0 on underflow.
+            (None, BinOp::Sub) => {
+                self.push_u64(0);
+                ops(self, &[opcode::SUB, opcode::AND]);
+            }
+            // `v | (ok - 1)`, masked: `2^N - 1` on overflow.
+            (None, _) => {
+                self.push_u64(1);
+                ops(self, &[opcode::SWAP1, opcode::SUB, opcode::OR]);
+                self.mask(&v_ty);
+            }
+        }
+        Ok(())
+    }
+
+    /// `[a, b]` to `[v, ok]` for `+ - *` on operands of integer type `ty`, without a branch: `v`
+    /// is the result mod `2^N` and `ok` is 1 iff it is exact. The flags are those of
+    /// [`Self::checked_arith`].
+    fn overflowing_arith(&mut self, op: BinOp, ty: &Type) {
+        let ops = |e: &mut Self, ops: &[u8]| ops.iter().for_each(|&o| e.op(o));
+        let width = ty.int_bits().unwrap_or(256);
+        match (op, width) {
+            // `[s, s < a]`.
+            (BinOp::Add, 256) => {
+                ops(self, &[DUP2, opcode::ADD, opcode::SWAP1, DUP2, opcode::LT]);
+                self.op(opcode::ISZERO);
+            }
+            // `[a, b, !(b > a)]`, then `a - b` under the flag.
+            (BinOp::Sub, 256) => {
+                ops(self, &[DUP2, DUP2, opcode::GT, opcode::ISZERO]);
+                ops(self, &[SWAP2, opcode::SUB, opcode::SWAP1]);
+            }
+            // `[a, b, lo, lo mod (2^256 - 1) == a * b mod (2^256 - 1)]`.
+            (BinOp::Mul, 256) => {
+                ops(self, &[DUP2, DUP2, opcode::MUL]);
+                self.push_u256(VmU256::MAX);
+                self.push_u64(0);
+                ops(self, &[DUP3, opcode::ADDMOD]);
+                self.push_u256(VmU256::MAX);
+                ops(self, &[opcode::DUP1 + 3, opcode::DUP1 + 5, opcode::MULMOD]);
+                ops(self, &[opcode::EQ, SWAP2, opcode::POP, SWAP2, opcode::POP]);
+            }
+            // Below 256 bits the word holds the exact sum or product, and a borrow sets its top
+            // bits, so the result is exact iff no bit at `width` or above is set.
+            _ => {
+                match op {
+                    BinOp::Add => self.op(opcode::ADD),
+                    BinOp::Sub => ops(self, &[opcode::SWAP1, opcode::SUB]),
+                    _ => self.op(opcode::MUL),
+                }
+                self.op(opcode::DUP1);
+                self.push_u64(width.into());
+                ops(self, &[opcode::SHR, opcode::ISZERO, opcode::SWAP1]);
+                self.mask(ty);
+                self.op(opcode::SWAP1);
+            }
+        }
+    }
+
+    /// The blocks [`Self::trap_if_overflow`] jumps to, each recorded against its operator.
+    fn emit_overflow_traps(&mut self) {
+        for (label, span) in std::mem::take(&mut self.overflow_traps) {
+            self.label(&label);
+            self.record(span);
+            self.trap(TRAP_ARITHMETIC_OVERFLOW);
+        }
     }
 
     /// Check `index < len` for a read. The stack holds `[base, index]` and

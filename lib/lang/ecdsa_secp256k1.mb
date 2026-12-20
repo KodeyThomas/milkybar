@@ -157,7 +157,7 @@ fn ecdsa_sign(sk: secret bytes, msg: bytes) -> EcdsaSig {
                     let s0 = smul(kinv.v, sum.v);
                     if declassify(s0.v != 0u256, "s = 0 has probability < 2^-128") {
                         // Low S, selected without branching on s.
-                        let low = ct_select(borrow_mask(N / 2u256, s0.v), N - s0.v, s0.v);
+                        let low = ct_select(borrow_mask(N / 2u256, s0.v), N -% s0.v, s0.v);
                         let s = declassify(low, "s is published in the signature");
                         out = ecdsa_der_of(r, s);
                         found = true;

@@ -689,6 +689,48 @@ start. A timed corrupt makes those goals meaningful again, which is the point.
 Analyzer work: unknown step names in `after step` become errors (the WS13.2
 pattern, PR #176), and `forward after` on a value with no post-`s` draw warns.
 
+### 5.4 As landed (M15.7)
+
+`timed.rs` places each compromise at one global slot, and `know.rs` honours it.
+
+- **When.** "After step `s`" is the moment step `s` first completes: after
+  session 0's step `s` on the sequential schedule, so the attacker may use what
+  it learns for the delivery at slot `cut(s)` (the sends of steps `..=s`) and
+  later. `corrupt R, S after step s;` corrupts several roles at once.
+- **What.** A corruption reveals what the role holds then: its long-term state
+  and the session-0 values it bound or received in steps `..=s`. A name bound
+  both by `s` and later is left out (the run keeps only its final value) and
+  the corruption is marked inexact. A timed leak exposes the variable from
+  `cut(s)` on, so every instance reaches the end-of-run knowledge, as an untimed
+  leak does. `forward after step s` reveals every role's long-term state (never
+  session state) at `cut(s)`; `healing after step s` corrupts the owner at
+  `cut(s)` and keeps every later delivery honest, the honest exchange of §5.2.
+  A healing target already bound by `s`, and an unknown step, are errors in
+  `check` and `attack`.
+- **Knowledge.** `KnowledgeSpec::timed` carries the grants. The timed view
+  (`build_knowledge_until(Some(t))`) adds a grant's long-term values once its
+  slot precedes `t`, so the derivation search and the oracle use them only from
+  then on (a timed leak is no longer out of the search's time model, though any
+  leak or corruption still takes agreement out of `in_fragment`); the untimed
+  view adds everything. `timed_tests.rs` checks `knowledge(∞) ⊇ knowledge(t+1)
+  ⊇ knowledge(t)` with every grant in play over honest and attacked runs (risk
+  6), and that a corruption after the last step of one session derives exactly
+  what an untimed `corrupt` does.
+- **Verdicts.** Secrecy is judged on the end-of-run knowledge, which a later
+  corruption cannot shrink, and every delivery the menu tries is one the
+  attacker makes without the compromised values; so an explored run is a run of
+  the timed model, and every ATTACK replays on the VM as before (the corruption
+  only adds knowledge, never a delivery). What the search never tries is a
+  delivery forged *with* compromised keys, so a secrecy HOLDS becomes UNKNOWN
+  whenever an attacker-chosen delivery can follow a corruption (`corrupt ..
+  after step` or `forward after step` on an active network with a later send,
+  before any healing point), under `interleave` (times are placed on the
+  sequential schedule), or when the revealed state is inexact. A `healing` goal
+  under `interleave` is UNKNOWN outright. Agreement and soundness goals whose
+  verifier or peer is corrupted after a step are VACUOUS: every `verify` block
+  runs after the last step, so the corruption precedes acceptance. Not done
+  here: the `forward after` no-post-`s`-draw warning.
+
 ---
 
 ## 6. Probabilistic failure (15.c)
@@ -865,7 +907,7 @@ AST engine and the VM engine stay in step.
 | M15.4 | **Scheduler** (§4.1): explicit event schedule, sequential composition only. | M9 | Acceptance: byte-identical `RunData` and verdicts on all 96 files. |
 | M15.5 | **Interleaving + POR** (§4.2–4.4) behind `threat { interleave; }`, off by default. | M9–M10 | Acceptance: the cross-session relay example; unreduced-vs-POR differential on small protocols. Landed: with `interleave`, corpus `interleaving_dual_confirmation` reports the splice of §4.4 (Bob's session 0 takes Alice's session 1 answers to its own challenge), confirmed on the VM; without it every report is byte-identical. |
 | M15.6 | **Programmable-oracle mode and the `RosLinear` note** (§4.5–4.6), plus blind-Schnorr and MuSig examples. | M10 | Acceptance: both examples report `UNKNOWN` with the `RosLinear` relation printed, and no ATTACK or HOLDS; the WS13.8 UNKNOWN stands. Needs decision 7 (new examples). |
-| M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. |
+| M15.7 | **Timed corruption and FS/PCS goals** (§5): `corrupt .. after step`, `leak .. after step` honoured, `forward after`, `healing after`. | M10 | Acceptance: a forward-secrecy example decided both ways; the knowledge-monotonicity property test. Landed (§5.4): `examples/timed/` decides forward secrecy both ways (`k_eph` HOLDS, `k_static` ATTACK), healing both ways, and a timed `corrupt`; files without the new syntax report byte-identically. |
 | M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |
 | M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. |
 | M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. |

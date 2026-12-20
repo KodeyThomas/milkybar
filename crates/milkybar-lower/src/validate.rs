@@ -394,6 +394,33 @@ fn check_expr(
 ) {
     match expr {
         Expr::Declassify { value, .. } => check_expr(program, value, mode, position, calls, errors),
+        // `checked_*` and `saturating_*`: scalar operands, a `Checked` aggregate or a scalar.
+        Expr::Builtin {
+            builtin: ir::Builtin::Int(_),
+            args,
+            ty,
+            span,
+        } => {
+            if mode_of(program, ty) != Some(mode) {
+                errors.push(LowerError {
+                    span: *span,
+                    kind: LowerErrorKind::UnsupportedType {
+                        what: "built-in result type",
+                        ty: ty.clone(),
+                    },
+                });
+            }
+            for arg in args {
+                check_expr(
+                    program,
+                    arg,
+                    ValueMode::Scalar,
+                    ExprPosition::Operand,
+                    calls,
+                    errors,
+                );
+            }
+        }
         // Field types and their built-ins lower from WS16 M7.
         Expr::Builtin { span, .. } => errors.push(LowerError {
             span: *span,

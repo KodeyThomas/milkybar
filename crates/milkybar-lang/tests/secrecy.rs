@@ -3,18 +3,24 @@
 
 use milkybar_lang::{Severity, compile, secrecy};
 
-/// `(code, message)` of every secrecy warning for `src`.
-fn warnings(src: &str) -> Vec<(&'static str, String)> {
+/// `(code, message)` of every secrecy diagnostic for `src`: errors, bar the L0412 warning.
+fn diagnostics(src: &str) -> Vec<(&'static str, String)> {
     let program = compile(src).unwrap_or_else(|d| panic!("{src}: {d:?}"));
     secrecy::check(&program)
         .into_iter()
-        .inspect(|d| assert_eq!(d.severity, Severity::Warning))
+        .inspect(|d| {
+            let severity = match d.code {
+                Some("L0412") => Severity::Warning,
+                _ => Severity::Error,
+            };
+            assert_eq!(d.severity, severity, "{d:?}");
+        })
         .map(|d| (d.code.expect("code"), d.message))
         .collect()
 }
 
 fn one(src: &str) -> (&'static str, String) {
-    let w = warnings(src);
+    let w = diagnostics(src);
     assert_eq!(w.len(), 1, "{src}: {w:?}");
     w.into_iter().next().unwrap()
 }
@@ -67,7 +73,7 @@ fn every_sink_is_reported_with_its_code() {
             "L0407",
             "variable-time precompile",
         ),
-        ("let x: public u256 = k + p;", "L0409", "`public` value"),
+        ("let x: public u256 = k +% p;", "L0409", "`public` value"),
     ];
     for (body, code, message) in cases {
         let src = format!(
@@ -89,23 +95,23 @@ fn constant_time_operations_are_allowed() {
             let x = prim_fmul(p, k, k);
             let s = k >> 3u256;
             if n == 0u64 {{ return x ^ h ^ s; }}
-            return (k * p + k - p) ^ ~k ^ (k & p) | x;
+            return (k *% p +% k -% p) ^ ~k ^ (k & p) | x;
         }}"
     );
-    assert_eq!(warnings(&src), []);
+    assert_eq!(diagnostics(&src), []);
 }
 
 #[test]
 fn unannotated_programs_have_no_secrets() {
     let src = "fn f(k: u256) -> u256 { if k == 1u256 { return k / 3u256; } return k; }";
-    assert_eq!(warnings(src), []);
+    assert_eq!(diagnostics(src), []);
 }
 
 #[test]
 fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
     let src = "fn leaf(b: u256) -> u256 { if b == 0u256 { return 1u256; } return b; }
-        fn mid(a: u256, b: u256) -> u256 { return leaf(b) + a; }
-        fn top(k: secret u256) -> u256 { return mid(k, 1u256) + mid(1u256, k); }";
+        fn mid(a: u256, b: u256) -> u256 { return leaf(b) +% a; }
+        fn top(k: secret u256) -> u256 { return mid(k, 1u256) +% mid(1u256, k); }";
     let program = compile(src).unwrap();
     let diags = secrecy::check(&program);
     // One report for the one sink, although two calls reach it.
@@ -122,7 +128,7 @@ fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
         "mid(b) -> leaf(b) -> the `if` condition in `leaf`"
     );
     let rendered = d.render("f.mb", src);
-    assert!(rendered.contains("warning[L0402]"), "{rendered}");
+    assert!(rendered.contains("error[L0402]"), "{rendered}");
     assert!(rendered.contains("(f.mb:1:31)"), "{rendered}");
 }
 
@@ -203,7 +209,7 @@ fn qualified_results_fields_and_parameters() {
     ];
     for (src, code) in cases {
         let src = format!("{structs}\n{src}");
-        let codes: Vec<_> = warnings(&src).into_iter().map(|w| w.0).collect();
+        let codes: Vec<_> = diagnostics(&src).into_iter().map(|w| w.0).collect();
         assert_eq!(codes, code.iter().copied().collect::<Vec<_>>(), "{src}");
     }
 }
@@ -225,5 +231,48 @@ fn precompile_references_meet_their_contract() {
     // The `prim_*_smul` references scan all 256 bits of the scalar (decision 7).
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
     let source = std::fs::read_to_string(format!("{root}/prims.mb")).unwrap();
-    assert_eq!(warnings(&source), []);
+    assert_eq!(diagnostics(&source), []);
+}
+
+#[test]
+fn unproven_checks_on_secrets_are_l0422() {
+    // WS16 §3 (decision 6): an overflow check the bounds do not prove branches on its operands.
+    for body in [
+        "return k + p;",
+        "return p - k;",
+        "return k * p;",
+        "return (k as u8) as u64;",
+    ] {
+        let src = format!("fn f(k: secret u64, p: u64) -> u64 {{ {body} }}");
+        let (code, _) = one(&src);
+        assert_eq!(code, "L0422", "{body}");
+    }
+    // Proven, wrapping, widening and public checks are not sinks.
+    for body in [
+        "return (k & 255u64) + 1u64;",
+        "return k +% p;",
+        "return k -% p;",
+        "return k *% p;",
+        "return (k as u128) as u64 +% 0u64;",
+        "return p + p;",
+    ] {
+        let src = format!("fn f(k: secret u64, p: u64) -> u64 {{ {body} }}");
+        assert!(
+            diagnostics(&src).is_empty(),
+            "{body}: {:?}",
+            diagnostics(&src)
+        );
+    }
+}
+
+/// `checked_*` and `saturating_*` are branch-free, so a secret operand is no sink, and the
+/// result, `ok` included, is secret (WS16 M5).
+#[test]
+fn checked_and_saturating_builtins_are_not_sinks() {
+    let src = "fn f(k: secret u64, p: u64) -> secret u64 {
+        let c = checked_mul(k, p);
+        return saturating_add(c.v, k) +% saturating_sub(p, k);
+    }
+    fn g(k: secret u64) -> public bool { return checked_add(k, 1u64).ok; }";
+    assert_eq!(one(src).0, "L0409");
 }
