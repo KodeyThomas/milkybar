@@ -360,10 +360,9 @@ impl<'a> Lifter<'a> {
         (len <= self.cap).then(|| self.bytes(&self.shadow.last().expect("a frame").mem, off, len))
     }
 
-    fn call(&mut self, pc: u32) {
-        let at = pc as usize + 1;
-        let index = u32::from_be_bytes(self.code[at..at + 4].try_into().expect("immediate"));
-        let Some(f) = self.funcs.get(index as usize) else {
+    fn call(&mut self, pc: u32, frames: &[Frame]) {
+        let caller = frames.last().expect("a live frame").func;
+        let Some(f) = self.cfg.callee(caller, pc) else {
             return;
         };
         let stack = &mut self.top().stack;
@@ -401,8 +400,7 @@ impl<'a> Lifter<'a> {
             Tag::Whole(n) if matches!(self.val(n), Val::Bool(_)) => n,
             _ => return self.fail(pc, Reason::BranchOnUnmodelled),
         };
-        let at = pc as usize + 1;
-        let target = u32::from_be_bytes(self.code[at..at + 4].try_into().expect("immediate"));
+        let target = self.cfg.target(top.func, pc);
         let (next, other) = if taken {
             (target, pc + 5)
         } else {
@@ -865,7 +863,7 @@ impl Hook for Lifter<'_> {
                 s.swap(top, top - n as usize);
             }
             Op::JumpI => self.branch(pc, frames),
-            Op::Call => self.call(pc),
+            Op::Call => self.call(pc, frames),
             Op::Ret => {
                 if self.shadow.len() > 1 {
                     let rets = std::mem::take(&mut self.top().stack);

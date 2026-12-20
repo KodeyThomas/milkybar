@@ -16,6 +16,7 @@ pub(crate) struct Cfg<'a> {
     code: &'a [u8],
     funcs: &'a [FuncMeta],
     region_end: Vec<u32>,
+    imports: Vec<&'a [u32]>,
     isa: Isa,
     reject: HashMap<u32, bool>,
     cycle: HashMap<u32, bool>,
@@ -29,6 +30,9 @@ impl<'a> Cfg<'a> {
             region_end: (0..artifact.funcs().len())
                 .map(|i| artifact.region_end(i))
                 .collect(),
+            imports: (0..artifact.funcs().len())
+                .map(|i| artifact.imports(i))
+                .collect(),
             isa: artifact.isa(),
             reject: HashMap::new(),
             cycle: HashMap::new(),
@@ -41,7 +45,7 @@ impl<'a> Cfg<'a> {
         Some((Op::decode(byte)?, len))
     }
 
-    fn target(&self, pc: u32) -> u32 {
+    fn imm(&self, pc: u32) -> u32 {
         let at = pc as usize + 1;
         u32::from_be_bytes(
             self.code[at..at + 4]
@@ -50,17 +54,31 @@ impl<'a> Cfg<'a> {
         )
     }
 
+    /// The target of the `JUMP`/`JUMPI` at `pc` of function `func`: its immediate counts from
+    /// [`Isa::jump_base`].
+    pub(crate) fn target(&self, func: usize, pc: u32) -> u32 {
+        let base = self.isa.jump_base(self.funcs[func].entry_pc);
+        base.saturating_add(self.imm(pc))
+    }
+
+    /// The global function the `CALL` at `pc` of function `func` names, through its import
+    /// list ([`Isa::call_target`]).
+    pub(crate) fn callee(&self, func: usize, pc: u32) -> Option<&'a FuncMeta> {
+        let g = self.isa.call_target(self.imports[func], self.imm(pc))?;
+        self.funcs.get(g as usize)
+    }
+
     fn within(&self, func: usize, pc: u32) -> bool {
         (self.funcs[func].entry_pc..self.region_end[func]).contains(&pc)
     }
 
     /// Successors within the function; `None` for an instruction that leaves it.
-    fn next(&self, pc: u32) -> Option<Vec<u32>> {
+    fn next(&self, func: usize, pc: u32) -> Option<Vec<u32>> {
         let (op, len) = self.op(pc)?;
         Some(match op {
             Op::Stop | Op::Ret | Op::Return | Op::Revert | Op::Trap => Vec::new(),
-            Op::Jump => vec![self.target(pc)],
-            Op::JumpI => vec![pc + len, self.target(pc)],
+            Op::Jump => vec![self.target(func, pc)],
+            Op::JumpI => vec![pc + len, self.target(func, pc)],
             _ => vec![pc + len],
         })
     }
@@ -82,7 +100,7 @@ impl<'a> Cfg<'a> {
                     self.op(at),
                     None | Some((Op::Call | Op::Ret | Op::Return | Op::Stop | Op::Trap, _))
                 );
-            let next = self.next(at).unwrap_or_default();
+            let next = self.next(func, at).unwrap_or_default();
             if leaves || seen.len() > REJECT_PATH || next.iter().any(|&n| n <= at) {
                 ok = false;
                 break;
@@ -109,7 +127,7 @@ impl<'a> Cfg<'a> {
         if let Some(&c) = self.cycle.get(&pc) {
             return c;
         }
-        let (mut work, mut seen) = (self.next(pc).unwrap_or_default(), HashSet::new());
+        let (mut work, mut seen) = (self.next(func, pc).unwrap_or_default(), HashSet::new());
         let mut found = false;
         while let Some(at) = work.pop() {
             if at == pc {
@@ -117,7 +135,7 @@ impl<'a> Cfg<'a> {
                 break;
             }
             if self.within(func, at) && seen.insert(at) {
-                work.extend(self.next(at).unwrap_or_default());
+                work.extend(self.next(func, at).unwrap_or_default());
             }
         }
         self.cycle.insert(pc, found);
