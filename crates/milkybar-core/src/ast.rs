@@ -17,6 +17,9 @@ pub struct Protocol {
     pub prims: Vec<PrimDecl>,
     /// Pre-shared keys, `psk k: E.Key shared A, B;` (WS20 part a).
     pub psks: Vec<PskDecl>,
+    /// Hash declarations, `hash H = sha256;` (WS20 part a, M2). `H.hash(..)` is the protocol's
+    /// hash, the built-in `hash(..)`: [`crate::expand::expand`] rewrites it to that.
+    pub hashes: Vec<HashDecl>,
     pub fns: Vec<FnDecl>,
     pub roles: Vec<RoleDecl>,
     pub steps: Vec<StepDecl>,
@@ -86,6 +89,18 @@ pub struct PrimDecl {
     pub span: Span,
 }
 
+/// `hash NAME = SCHEME;`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HashDecl {
+    pub name: Ident,
+    pub scheme: Ident,
+    pub span: Span,
+}
+
+/// The hash schemes a `hash` declaration accepts: those the group catalog has, since a protocol
+/// has one hash (WS20 part a, decision 2).
+pub const HASH_SCHEMES: [&str; 1] = ["sha256"];
+
 /// `psk NAME: TYPE shared R1, R2..;`: a long-term secret the host draws once
 /// and every named role holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,6 +112,18 @@ pub struct PskDecl {
 }
 
 impl Protocol {
+    /// Whether the protocol has any WS20 declaration: a primitive, a `psk` or a `hash`.
+    pub fn has_ws20_decls(&self) -> bool {
+        !(self.prims.is_empty() && self.psks.is_empty() && self.hashes.is_empty())
+    }
+
+    /// No group (WS20 part a, phase W): no `group` line and a WS20 declaration. Such a protocol
+    /// has no `Scalar` or `Point` and hashes in its own domain; one with no WS20 declaration
+    /// keeps the legacy default.
+    pub fn groupless(&self) -> bool {
+        self.groups.is_empty() && self.group_spec.is_none() && self.has_ws20_decls()
+    }
+
     /// The primitive declaration called `name`.
     pub fn prim(&self, name: &str) -> Option<&PrimDecl> {
         self.prims.iter().find(|p| p.name.name == name)

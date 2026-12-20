@@ -12,6 +12,10 @@ pub struct Profile {
     pub group: GroupId,
     pub encoding: EncodingId,
     pub hash: HashId,
+    /// `false` for a protocol with no group (WS20 part a, phase W): it has no `Scalar` or
+    /// `Point`, so `group` and `encoding` only name the engine instance it runs on, and it hashes
+    /// in its own domain.
+    pub grouped: bool,
 }
 
 /// The hash domain a profile uses (decision D7).
@@ -30,6 +34,13 @@ impl Profile {
         group: GroupId::Ristretto255,
         encoding: EncodingId::Ristretto255,
         hash: HashId::Sha256,
+        grouped: true,
+    };
+
+    /// No group, hash SHA-256: a protocol with a WS20 declaration and no `group` line.
+    pub const NONE: Profile = Profile {
+        grouped: false,
+        ..Profile::LEGACY
     };
 
     /// `Secp256k1 encoding sec1_compressed hash sha256`.
@@ -37,6 +48,7 @@ impl Profile {
         group: GroupId::Secp256k1,
         encoding: EncodingId::Sec1Compressed,
         hash: HashId::Sha256,
+        grouped: true,
     };
 
     pub fn domain(self) -> Domain {
@@ -46,12 +58,26 @@ impl Profile {
             Domain::V2
         }
     }
+
+    /// The ids `milkybar-v2` binds after its name: group, encoding and hash, each `none` but the
+    /// hash for a protocol with no group (WS20 part a, §3.1). `None` in the `milkybar-v1` domain.
+    pub fn domain_ids(self) -> Option<[&'static str; 3]> {
+        let hash = self.hash.spec().name;
+        match (self.domain(), self.grouped) {
+            (Domain::V1, _) => None,
+            (Domain::V2, true) => Some([self.group.spec().name, self.encoding.spec().name, hash]),
+            (Domain::V2, false) => Some(["none", "none", hash]),
+        }
+    }
 }
 
 impl fmt::Display for Profile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (g, e, h) = (self.group.spec(), self.encoding.spec(), self.hash.spec());
-        write!(f, "{} encoding {} hash {}", g.name, e.name, h.name)
+        match self.grouped {
+            true => write!(f, "{} encoding {} hash {}", g.name, e.name, h.name),
+            false => write!(f, "no group, hash {}", h.name),
+        }
     }
 }
 
@@ -86,7 +112,11 @@ impl Protocol {
                 Some(_) => {}
             }
         }
-        Ok(first.unwrap_or(Profile::LEGACY))
+        match first {
+            Some(p) => Ok(p),
+            None if self.groupless() => Ok(Profile::NONE),
+            None => Ok(Profile::LEGACY),
+        }
     }
 
     /// The span of the first `group` declaration, if there is one.
@@ -164,6 +194,7 @@ fn resolve(curve: &Ident, clauses: Option<&GroupClauses>) -> Result<Profile, Dia
         group,
         encoding,
         hash,
+        grouped: true,
     })
 }
 
@@ -227,6 +258,7 @@ mod tests {
             group: GroupId::Secp256k1,
             encoding: EncodingId::Sec1Compressed,
             hash: HashId::Sha256,
+            grouped: true,
         };
         assert_eq!(
             profile("group G = Secp256k1 encoding sec1_compressed hash sha256;"),

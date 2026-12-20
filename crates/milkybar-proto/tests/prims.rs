@@ -115,3 +115,26 @@ fn kdf_labels_derives_both_keys_and_verifies_the_mac() {
     let info = [&[5u8, 3, 0, 0, 0][..], b"mac"].concat();
     assert_eq!(schemes.hkdf_expand(&prk, &info, 32).unwrap(), mk);
 }
+
+/// A protocol with no group hashes in its own domain, in the generated code as in
+/// `term::hash`, and that domain is neither the legacy nor the secp256k1 one (WS20 part a, M2).
+#[test]
+fn a_groupless_hash_uses_the_no_group_domain() {
+    use milkybar_core::group::Profile;
+    use milkybar_core::term::{Value, hash};
+    let g = generate("hash_commit.mb");
+    assert_eq!(g.backend.profile, Profile::NONE);
+    let s = drive::run(&g, &mut interp(&g), &draws(&g), &mut |_, b| {
+        Some(b.to_vec())
+    })
+    .unwrap();
+    assert!(s.all_accepted(&g), "{:?}", s.aborted);
+    let items = ["choice", "blind"].map(|v| Value::Bytes(var(&g, &s, "Alice", v).to_vec()));
+    let digest = |p: Profile| match hash(p, false, "commit", &items) {
+        Some(Value::Bytes(b)) => b,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(var(&g, &s, "Alice", "c"), digest(Profile::NONE).as_slice());
+    assert_ne!(digest(Profile::NONE), digest(Profile::LEGACY));
+    assert_ne!(digest(Profile::NONE), digest(Profile::SECP256K1));
+}
