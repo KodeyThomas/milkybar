@@ -380,8 +380,8 @@ impl Inputs<'_> {
         match &e.kind {
             ExprKind::Ident(n) => self.name(n),
             ExprKind::Qualified { .. } => false,
-            ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bool(_) => true,
-            ExprKind::Unary { expr, .. } => self.expr(expr),
+            ExprKind::Int(_) | ExprKind::String(_) | ExprKind::Bytes(_) | ExprKind::Bool(_) => true,
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => self.expr(expr),
             ExprKind::Binary { left, right, .. } => self.expr(left) && self.expr(right),
             ExprKind::Call { callee, .. } if callee.name == "random" => true,
             ExprKind::Call { args, .. } => args.iter().all(|a| self.expr(a)),
