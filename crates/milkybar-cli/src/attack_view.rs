@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use milkybar_core::attack::{GoalResult, Verdict};
+use milkybar_core::attack::{GoalResult, PROOF_RULE, Verdict};
 
 use crate::confirm_vm::Replay;
 use crate::engine::Disagreement;
@@ -16,6 +16,7 @@ pub struct View<'a> {
     pub elapsed: Duration,
     pub path: &'a str,
     pub rerun: &'a str,
+    pub gas_detail: bool,
 }
 
 pub type Row<'a> = (
@@ -43,6 +44,7 @@ impl View<'_> {
             self.pair(st, AMBER, "note", note);
         }
         let mut tally = [0usize; 5];
+        let mut proved = 0usize;
         for &(r, replay, differ) in rows {
             let (label, slot) = match &r.verdict {
                 Verdict::Holds(_) => ("HOLDS", 0),
@@ -54,7 +56,15 @@ impl View<'_> {
             tally[slot] += 1;
             let line = r.span.line_col(self.source).0;
             let at = st.paint(DIM, &format!("{}:{line}", self.path));
-            println!("\n  {} {}  {at}", st.badge(label), r.goal);
+            let basis = match &r.verdict {
+                Verdict::Holds(m) if m.contains(PROOF_RULE) => {
+                    proved += 1;
+                    format!("  {}", st.paint(GREEN, "proof rule"))
+                }
+                Verdict::Holds(_) => format!("  {}", st.paint(AMBER, "bounded search")),
+                _ => String::new(),
+            };
+            println!("\n  {} {}{basis}  {at}", st.badge(label), r.goal);
             let ink = Style::verdict_ink(label);
             match &r.verdict {
                 Verdict::Holds(m)
@@ -95,7 +105,7 @@ impl View<'_> {
                 }
             }
         }
-        self.summary(st, tally);
+        self.summary(st, tally, proved);
         if tally[1] > 0 {
             let g = |unicode, ascii| if st.unicode { unicode } else { ascii };
             let legend = format!(
@@ -220,13 +230,18 @@ impl View<'_> {
                 )
             )
         );
-        let steps: Vec<_> = steps.iter().map(|(s, g)| (s.as_str(), *g)).collect();
+        let grouped = by_session(steps);
+        let steps: Vec<_> = if self.gas_detail {
+            steps.iter().map(|(s, g)| (s.as_str(), *g)).collect()
+        } else {
+            grouped.iter().map(|(s, g)| (s.as_str(), *g)).collect()
+        };
         for bar in tty::gas_bars(&steps, None) {
             println!("        {bar}");
         }
     }
 
-    fn summary(&self, st: Style, tally: [usize; 5]) {
+    fn summary(&self, st: Style, tally: [usize; 5], proved: usize) {
         let labels = [
             ("holds", GREEN, true),
             ("attack", RED, true),
@@ -240,7 +255,13 @@ impl View<'_> {
             .filter(|((_, _, always), n)| *always || *n > 0)
             .map(|((name, ink, _), n)| {
                 let ink = if n > 0 { ink } else { DIM };
-                st.paint(ink, &format!("{n} {name}"))
+                let count = st.paint(ink, &format!("{n} {name}"));
+                if *name == "holds" && n > 0 {
+                    let split = format!("({proved} proof rule, {} bounded)", n - proved);
+                    format!("{count} {}", st.paint(DIM, &split))
+                } else {
+                    count
+                }
             })
             .collect();
         let sep = format!(" {} ", st.paint(DIM, st.dot()));
@@ -251,6 +272,22 @@ impl View<'_> {
 
 fn section(st: Style, title: &str) {
     println!("      {}", st.paint(DIM, title));
+}
+
+fn by_session(steps: &[(String, u64)]) -> Vec<(String, u64)> {
+    let mut groups: Vec<(String, u64)> = Vec::new();
+    for (name, gas) in steps {
+        let group = name
+            .rsplit_once(" (")
+            .and_then(|(_, s)| s.strip_suffix(')'))
+            .filter(|s| s.starts_with("session "))
+            .unwrap_or("setup");
+        match groups.iter_mut().find(|(g, _)| g == group) {
+            Some((_, total)) => *total += gas,
+            None => groups.push((group.to_string(), *gas)),
+        }
+    }
+    groups
 }
 
 fn split_top(text: &str, sep: char) -> Vec<&str> {
@@ -302,6 +339,22 @@ fn group_numbers(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_gas_groups_by_session() {
+        let steps = [
+            ("P_setup", 1),
+            ("V_setup", 2),
+            ("P_step_commit_0 (session 0)", 10),
+            ("V_verify (session 0)", 20),
+            ("P_step_commit_0 (session 1)", 100),
+        ]
+        .map(|(n, g)| (n.to_string(), g));
+        assert_eq!(
+            by_session(&steps),
+            [("setup", 3), ("session 0", 30), ("session 1", 100)].map(|(n, g)| (n.to_string(), g))
+        );
+    }
 
     #[test]
     fn split_top_ignores_nested_separators() {

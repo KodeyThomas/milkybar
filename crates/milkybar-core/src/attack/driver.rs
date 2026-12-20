@@ -1246,7 +1246,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         .map(|(r, g)| {
             r.map(|v| match (&g.kind, v) {
                 (GoalKind::Soundness { .. }, v @ Verdict::Holds(_)) => {
-                    v.within("none, as a proof rule rather than a search")
+                    v.within(super::PROOF_RULE)
                 }
                 (GoalKind::Soundness { .. }, v) => v.within(&work),
                 (_, v) => v.within(&sessions_work),

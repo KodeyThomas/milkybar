@@ -52,7 +52,7 @@ fn terminal_verdicts_get_badges() {
         verdict_lines(&out),
         [
             format!(
-                "  \x1b[1;30;42m HOLDS       \x1b[0m secrecy Signer.x  \x1b[2m{EXAMPLE}:54\x1b[0m"
+                "  \x1b[1;30;42m HOLDS       \x1b[0m secrecy Signer.x  \x1b[33mbounded search\x1b[0m  \x1b[2m{EXAMPLE}:54\x1b[0m"
             ),
             format!(
                 "  \x1b[1;30;43m UNKNOWN     \x1b[0m soundness Verifier accepts => knows Signer.x  \x1b[2m{EXAMPLE}:55\x1b[0m"
@@ -69,7 +69,7 @@ fn terminal_verdicts_get_badges() {
         assert_eq!(
             verdict_lines(&attack(env, flags)),
             [
-                format!("  [HOLDS]       secrecy Signer.x  {EXAMPLE}:54"),
+                format!("  [HOLDS]       secrecy Signer.x  bounded search  {EXAMPLE}:54"),
                 format!(
                     "  [UNKNOWN]     soundness Verifier accepts => knows Signer.x  {EXAMPLE}:55"
                 ),
@@ -232,7 +232,7 @@ fn is_bar(line: &str, indent: &str, name: &str) -> bool {
 fn terminal_replay_gets_gas_bars() {
     let confirm = |env: &[(&str, &str)]| {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_milkybar"));
-        cmd.args(["attack", EXAMPLE, "--seed", SEED])
+        cmd.args(["attack", EXAMPLE, "--seed", SEED, "--gas-detail"])
             .env_remove("NO_COLOR")
             .env("LC_ALL", "C");
         cmd.envs(env.iter().copied());
@@ -395,7 +395,7 @@ fn terminal_attack_is_laid_out_in_blocks() {
         panic!("{out}")
     };
     assert!(
-        tally.starts_with("  1 holds - 1 attack - 1 unknown  in "),
+        tally.starts_with("  1 holds (0 proof rule, 1 bounded) - 1 attack - 1 unknown  in "),
         "{tally}"
     );
     assert_eq!(
@@ -495,4 +495,34 @@ fn terminal_lang_errors_use_the_shared_renderer() {
     assert!(!piped.contains("explain"), "{piped}");
     assert!(tty.contains("`milkybar explain L0203` says more"), "{tty}");
     assert!(color.contains("\x1b["), "{color}");
+}
+
+#[test]
+fn terminal_replay_gas_is_grouped_by_session() {
+    let schnorr = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/goals/schnorr.mb"
+    );
+    let run = |extra: &[&str]| {
+        let args = [&["attack", schnorr, "--seed", SEED][..], extra].concat();
+        text(&milkybar(&args, &[TTY, ("NO_COLOR", "1")]).stdout)
+    };
+    let grouped = run(&[]);
+    let bars: Vec<&str> = grouped.lines().filter(|l| l.contains("[#")).collect();
+    assert_eq!(bars.len(), 3, "{grouped}");
+    for (bar, name) in bars.iter().zip(["setup", "session 0", "session 1"]) {
+        assert!(is_bar(bar, "        ", name), "{bar}");
+    }
+    assert!(grouped.contains("  proof rule  "), "{grouped}");
+    assert!(grouped.contains("  bounded search  "), "{grouped}");
+    assert!(
+        grouped.contains("  2 holds (1 proof rule, 1 bounded) - 1 attack"),
+        "{grouped}"
+    );
+    let detail = run(&["--gas-detail"]);
+    assert_eq!(
+        detail.lines().filter(|l| l.contains("[#")).count(),
+        16,
+        "{detail}"
+    );
 }

@@ -161,6 +161,8 @@ pub enum AttackClaim {
     },
 }
 
+pub const PROOF_RULE: &str = "none, as a proof rule rather than a search";
+
 #[derive(Debug, Clone)]
 pub struct GoalResult {
     pub goal: String,

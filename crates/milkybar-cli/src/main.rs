@@ -386,6 +386,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             elapsed: started.elapsed(),
             path,
             rerun: &rerun,
+            gas_detail: args.has("--gas-detail"),
         }
         .print(&rows);
     } else {

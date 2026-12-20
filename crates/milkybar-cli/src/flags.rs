@@ -219,6 +219,10 @@ const COMMANDS: &[Command] = &[
                 "--full-values",
                 "print points, scalars and digests in full on a terminal",
             ),
+            switch(
+                "--gas-detail",
+                "show replay gas per entry, not per session, on a terminal",
+            ),
             hidden_switch("--confirm-vm", "replay attacks on the VM (default, no-op)"),
             opt("--profile", "P", "replay VM profile: default or researcher"),
             opt(
