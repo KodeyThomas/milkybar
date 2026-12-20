@@ -9,11 +9,12 @@ pub mod gaps;
 mod generate;
 mod labels;
 pub mod manifest;
+pub mod schemes;
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
 
-use milkybar_core::group::{Domain, Profile};
+use milkybar_core::group::Profile;
 use milkybar_core::span::Span;
 use milkybar_lang::U256;
 use milkybar_lang::stdlib;
@@ -55,6 +56,8 @@ pub struct Backend {
     curve: &'static str,
     /// Code for the affine `[x, y]` of point `p`.
     affine: &'static str,
+    /// Code for the `hash` domain, when it is not the adapter's `mbg_domain()`.
+    domain: Option<&'static str>,
 }
 
 pub static RISTRETTO255: Backend = Backend {
@@ -74,6 +77,30 @@ pub static RISTRETTO255: Backend = Backend {
     shape: "twisted-edwards",
     curve: "[L, ED_DESC.p, ED_DESC.a, ED_DESC.b]",
     affine: "[fe_mul(p.x, fe_inv(p.z)), fe_mul(p.y, fe_inv(p.z))]",
+    domain: None,
+};
+
+/// A protocol with no group (WS20 part a, phase W): it has no `Scalar` or `Point`, so it runs
+/// on the Ristretto255 bundle, whose group code it never calls, and hashes in its own domain,
+/// `milkybar-v2 || id("none") || id("none") || id(hash)`.
+pub static NOGROUP: Backend = Backend {
+    profile: Profile::NONE,
+    bundle: "Protocol",
+    point: "EPoint",
+    base: "B",
+    identity: "identity()",
+    coords: &["x", "y", "z", "t"],
+    flag: None,
+    word: ("to_le32", "from_le32"),
+    point_len: 32,
+    encodes_identity: true,
+    scalar_encoding: "scalar-le32",
+    point_encoding: "point-ristretto255",
+    scalar_draw: "wide-reduce-le64",
+    shape: "twisted-edwards",
+    curve: "[L, ED_DESC.p, ED_DESC.a, ED_DESC.b]",
+    affine: "[fe_mul(p.x, fe_inv(p.z)), fe_mul(p.y, fe_inv(p.z))]",
+    domain: Some("b\"milkybar-v2\" + mb_id(b\"none\") + mb_id(b\"none\") + mb_id(b\"sha256\")"),
 };
 
 pub static SECP256K1: Backend = Backend {
@@ -93,12 +120,13 @@ pub static SECP256K1: Backend = Backend {
     shape: "short-weierstrass",
     curve: "[N, SECP_DESC.p, SECP_DESC.a, SECP_DESC.b]",
     affine: "[p.x, p.y]",
+    domain: None,
 };
 
 impl Backend {
     /// The backend of a profile, if the generator supports it.
     pub fn of(profile: Profile) -> Option<&'static Backend> {
-        [&RISTRETTO255, &SECP256K1]
+        [&RISTRETTO255, &SECP256K1, &NOGROUP]
             .into_iter()
             .find(|b| b.profile == profile)
     }
@@ -106,7 +134,7 @@ impl Backend {
     /// The library bundle as one legacy text, without tests or imports ([`stdlib::legacy_text`]).
     pub fn prelude(&'static self) -> &'static str {
         static PRELUDES: [OnceLock<String>; 2] = [OnceLock::new(), OnceLock::new()];
-        let slot = usize::from(!std::ptr::eq(self, &RISTRETTO255));
+        let slot = usize::from(self.bundle != RISTRETTO255.bundle);
         PRELUDES[slot].get_or_init(|| {
             let files =
                 stdlib::bundle(self.bundle).expect("backend bundle in lib/lang/bundles.txt");
@@ -153,16 +181,8 @@ impl Backend {
 
     /// Bytes of the `hash` domain prefix (`milkybar-v1`, or `milkybar-v2` and the three ids).
     fn domain_len(&self) -> usize {
-        let p = self.profile;
-        let ids = [
-            p.group.spec().name,
-            p.encoding.spec().name,
-            p.hash.spec().name,
-        ];
-        match p.domain() {
-            Domain::V1 => 11,
-            Domain::V2 => 11 + ids.iter().map(|id| 4 + id.len()).sum::<usize>(),
-        }
+        let ids = self.profile.domain_ids();
+        11 + ids.map_or(0, |ids| ids.iter().map(|id| 4 + id.len()).sum())
     }
 
     fn lang(&self, ty: Ty) -> Cow<'static, str> {
@@ -308,6 +328,24 @@ pub struct Draw {
     pub len: usize,
 }
 
+/// A primitive declaration (WS20 part a): `kind name = scheme;`, and the `std/` module the code
+/// imports for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Primitive {
+    pub name: String,
+    pub kind: &'static str,
+    pub scheme: String,
+    pub module: String,
+}
+
+/// A `psk`: drawn by the first of `roles` in its setup and imported by the others, off the wire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Psk {
+    pub name: String,
+    pub ty: Ty,
+    pub roles: Vec<String>,
+}
+
 /// A global `verify { ... }` block: `symbol(state of each listed role) -> ()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalVerify {
@@ -327,6 +365,10 @@ pub enum AssertKind {
     /// message (the span is the `send` or `knows` statement), or hash (`None`; the span is the
     /// hashed argument).
     Encode(Option<usize>),
+    /// A failed `E.dec`: a tag that does not verify, or a plaintext of another type than the
+    /// binding's annotation; or a `Q.key` or `Q.decaps` whose Diffie-Hellman output is all zero
+    /// (the span is the binding).
+    Decrypt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -414,7 +456,15 @@ pub struct Generated {
     pub schedule: Vec<Call>,
     pub global_verify: Option<GlobalVerify>,
     pub asserts: Vec<AssertSite>,
-    /// The generated code alone; [`Generated::program`] prepends the library prelude.
+    /// One `import` line per primitive declaration (WS20 part a), which must precede every item
+    /// of the program, then a blank line; empty without declarations.
+    pub imports: String,
+    /// `lib/lang` files the program needs that are not yet importable (a `sig` scheme's
+    /// adapter and the curve library under it, until WS17 M7(b)/(c) migrate them), tests
+    /// stripped, after the prelude; empty without any.
+    pub libraries: String,
+    /// The generated code alone; [`Generated::program`] prepends the imports and the library
+    /// prelude.
     pub source: String,
     /// The protocol span of each generated line range, in line order without overlaps.
     pub source_map: Vec<SourceRange>,
@@ -425,6 +475,8 @@ pub struct Generated {
     pub curve: Curve,
     pub threat: Option<Threat>,
     pub goals: Vec<Goal>,
+    pub primitives: Vec<Primitive>,
+    pub psks: Vec<Psk>,
 }
 
 impl Generated {
@@ -436,20 +488,33 @@ impl Generated {
             .unwrap_or(1)
     }
 
-    /// The complete, self-contained implementation-language program.
+    /// The complete implementation-language program: self-contained but for the `std/` modules
+    /// its imports name.
     pub fn program(&self) -> String {
-        format!("{}{}", self.backend.prelude(), self.source)
+        let (imports, prelude) = (&self.imports, self.backend.prelude());
+        format!("{imports}{prelude}{}{}", self.libraries, self.source)
+    }
+
+    /// Lines of [`Generated::program`] before [`Generated::source`].
+    pub fn preamble_lines(&self) -> usize {
+        let lines = |s: &str| s.lines().count();
+        lines(&self.imports) + lines(self.backend.prelude()) + lines(&self.libraries)
+    }
+
+    /// Bytes of [`Generated::program`] before [`Generated::source`].
+    pub fn preamble_len(&self) -> usize {
+        self.imports.len() + self.backend.prelude().len() + self.libraries.len()
     }
 
     /// The protocol assertion behind a rejection at `line` of [`Generated::program`].
     pub fn assert_at(&self, program_line: usize) -> Option<&AssertSite> {
-        let line = program_line.checked_sub(self.backend.prelude().lines().count())?;
+        let line = program_line.checked_sub(self.preamble_lines())?;
         self.asserts.iter().find(|a| a.line == line)
     }
 
     /// The protocol span that `line` of [`Generated::program`] implements, if any.
     pub fn span_at(&self, program_line: usize) -> Option<Span> {
-        let line = program_line.checked_sub(self.backend.prelude().lines().count())?;
+        let line = program_line.checked_sub(self.preamble_lines())?;
         let at = self.source_map.partition_point(|r| r.last < line);
         self.source_map
             .get(at)

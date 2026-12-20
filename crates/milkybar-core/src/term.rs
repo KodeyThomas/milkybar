@@ -158,7 +158,8 @@ pub fn generator(profile: Profile, index: usize, g: &GroupDecl) -> Elem {
 /// `domain || counter || LE32(len(tag)) || tag || items`, each item
 /// `type || LE32(len) || encoding`. The domain is `milkybar-v1` for the legacy
 /// profile and `milkybar-v2 || id(group) || id(encoding) || id(hash)` for every
-/// other, where `id(s)` is `LE32(len(s)) || s`. `hash` is counter 0;
+/// other (`none` for the group and encoding of a protocol with no group), where
+/// `id(s)` is `LE32(len(s)) || s`. `hash` is counter 0;
 /// `hash_scalar` reduces the first `wide_len` bytes of the digests with
 /// counters 1, 2, … . `None` when an item has no encoding.
 pub fn hash(profile: Profile, to_scalar: bool, tag: &str, payload: &[Value]) -> Option<Value> {
@@ -167,13 +168,11 @@ pub fn hash(profile: Profile, to_scalar: bool, tag: &str, payload: &[Value]) -> 
         .collect::<Option<Vec<_>>>()?;
     let digest = |counter: u8| {
         let mut h = Sha256::new();
-        match profile.domain() {
-            Domain::V1 => h.update(b"milkybar-v1"),
-            Domain::V2 => {
+        match profile.domain_ids() {
+            None => h.update(b"milkybar-v1"),
+            Some(ids) => {
                 h.update(b"milkybar-v2");
-                with_len(&mut h, profile.group.spec().name.as_bytes());
-                with_len(&mut h, profile.encoding.spec().name.as_bytes());
-                with_len(&mut h, profile.hash.spec().name.as_bytes());
+                ids.iter().for_each(|id| with_len(&mut h, id.as_bytes()));
             }
         }
         h.update([counter]);

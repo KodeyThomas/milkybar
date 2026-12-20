@@ -45,11 +45,14 @@ use rand_core::{CryptoRng, RngCore};
 
 use super::algebra::{Atom, Dual, Env, Ev, Sym};
 use super::eval::Ctx;
-use super::symmetric::{Use, calls, delivered, enc_args, owned_exprs, prf};
+use super::symmetric::{Use, calls, delivered, enc_args, frame, owned_exprs, prf};
 use super::syntax::{bindings_with_owner, expr_refs};
 use crate::ast::{Expr, GoalKind, LocalStmt, PrimDecl, PrimKind, Protocol, StepItem};
 use crate::group::Field;
 use crate::term::Value;
+
+/// How `explain` names a value read out of a signature, by the theory's `msg` rule.
+pub(super) const SIGNED_MESSAGE: &str = "read from the signed message of";
 
 /// The interned atom tag of operation `op` of declaration `decl`. It starts
 /// with a byte no source string contains, as `symmetric.rs`'s tags do.
@@ -121,7 +124,7 @@ pub(super) fn opening<F: Field>(atoms: &[Atom<F>], a: &Atom<F>) -> Option<Openin
                 .map(|(i, m)| (m.clone(), a.plain.get(i).cloned()))
                 .collect(),
             row: "msg",
-            how: ("read from the signed message of", ""),
+            how: (SIGNED_MESSAGE, ""),
         }),
         (d, "encaps", [pk, r]) => {
             let sk = secret_of(atoms, d, pk)?;
@@ -155,12 +158,34 @@ pub(super) fn chosen<R: RngCore + CryptoRng, F: Field>(
     match op {
         "pk" => {
             let sk = ctx.fresh_bytes(format!("{label}.sk"), true, b);
-            let val = ideal(ctx, &d, "pk", std::slice::from_ref(&sk.val)).ok()?;
+            let one = std::slice::from_ref(&sk.val);
+            let val = match real(ctx, &d, "pk", one) {
+                Some(v) => v.ok()?,
+                None => ideal(ctx, &d, "pk", one).ok()?,
+            };
             ctx.sym.keys.push((d.clone(), val.clone(), sk.val));
             Some(ctx.intern_op(&d, "pk", vec![sk.sym], val))
         }
         "encaps" => {
-            let c = ctx.fresh_bytes(label.to_string(), true, b);
+            // With the concrete KEM the ciphertext is the encapsulation under the attacker's
+            // coins `b` (DHKEM's is X25519(b, 9), whatever the key), which `key` maps back to.
+            let c = match real(
+                ctx,
+                &d,
+                "encaps",
+                &[Value::Bytes(b.clone()), Value::Bytes(b.clone())],
+            ) {
+                Some(c) => {
+                    let Value::Bytes(c) = c.ok()? else {
+                        return None;
+                    };
+                    ctx.sym
+                        .wild_coins
+                        .push((Value::Bytes(c.clone()), Value::Bytes(b)));
+                    ctx.fresh_bytes(label.to_string(), true, c)
+                }
+                None => ctx.fresh_bytes(label.to_string(), true, b),
+            };
             if let Sym::Bytes(c) = c.sym {
                 ctx.sym.wild.insert(c);
             }
@@ -168,6 +193,69 @@ pub(super) fn chosen<R: RngCore + CryptoRng, F: Field>(
         }
         _ => None,
     }
+}
+
+/// `decl.op` through the concrete scheme, when the caller passed the schemes
+/// and the VM runs every declared one (`ASYM_SCHEMES`): `pk(sk)`, `sign(sk, items..)` and
+/// `verify(pk, items.., sig)` with the items framed as `hash` frames them, and
+/// a KEM's `encaps(pk, r)`, `key(pk, r)` and `decaps(sk, c)`, so the values
+/// are the bytes the generated code computes. `None` without them. A value of
+/// another length than the scheme's arrives on no wire slot, and a `key` or
+/// `decaps` the scheme refuses (an all-zero DHKEM secret) aborts the role as
+/// the generated code does: the run stops there. `key` on an attacker's own
+/// ciphertext takes the coins it was made with.
+fn real<R: RngCore + CryptoRng, F: Field>(
+    ctx: &Ctx<'_, R, F>,
+    decl: &str,
+    op: &str,
+    vals: &[Value],
+) -> Option<Result<Value, Ev>> {
+    let schemes = ctx.sym.schemes.as_ref()?;
+    let scheme = ctx.sym.scheme_of.get(decl)?;
+    // Only when every declared scheme runs on the VM: otherwise no attack can replay, and the
+    // ideal stand-ins are as good and far cheaper.
+    let asym = |n: &String| matches!(ctx.sym.prims.get(n), Some(PrimKind::Sig | PrimKind::Kem));
+    if !(ctx.sym.scheme_of.iter())
+        .filter(|(n, _)| asym(n))
+        .all(|(_, s)| super::ASYM_SCHEMES.contains(&s.as_str()))
+    {
+        return None;
+    }
+    let bytes = |v: &Value, n: usize| match v {
+        Value::Bytes(b) if b.len() == n => Ok(b.clone()),
+        _ => Err(Ev::Unbound),
+    };
+    let args = (|| {
+        Ok(match op {
+            "pk" => vec![bytes(&vals[0], 32)?],
+            "sign" => vec![bytes(&vals[0], 32)?, frame(&vals[1..]).ok_or(Ev::Unbound)?],
+            "encaps" | "decaps" => vec![bytes(&vals[0], 32)?, bytes(&vals[1], 32)?],
+            "key" => {
+                let coins = (ctx.sym.wild_coins.iter())
+                    .find(|(c, _)| *c == vals[1])
+                    .map_or(&vals[1], |(_, r)| r);
+                vec![bytes(&vals[0], 32)?, bytes(coins, 32)?]
+            }
+            _ => {
+                let (t, items) = vals[1..].split_last().expect("arity checked");
+                let msg = frame(items).ok_or(Ev::Unbound)?;
+                vec![bytes(&vals[0], 32)?, msg, bytes(t, 64)?]
+            }
+        })
+    })();
+    let args: Vec<Vec<u8>> = match args {
+        Ok(a) => a,
+        Err(e) => return Some(Err(e)),
+    };
+    let refs: Vec<&[u8]> = args.iter().map(Vec::as_slice).collect();
+    let out = schemes
+        .asym(scheme, op, &refs)
+        .ok_or_else(|| Ev::fatal(format!("`{decl}.{op}` ({scheme}) failed")));
+    Some(out.and_then(|b| match op {
+        "verify" => Ok(Value::Bool(b == [1])),
+        "key" | "decaps" if b.is_empty() => Err(Ev::Unbound),
+        _ => Ok(Value::Bytes(b)),
+    }))
 }
 
 /// The ideal stand-in of `decl.op` over concrete values: a keyed random
@@ -250,14 +338,20 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         let syms: Vec<Sym<F>> = duals.into_iter().map(|d| d.sym).collect();
         match op {
             "pk" => {
-                let val = ideal(self, decl, "pk", &vals)?;
+                let val = match real(self, decl, "pk", &vals) {
+                    Some(v) => v?,
+                    None => ideal(self, decl, "pk", &vals)?,
+                };
                 self.sym
                     .keys
                     .push((decl.to_string(), val.clone(), vals[0].clone()));
                 Ok(self.intern_op(decl, "pk", syms, val))
             }
             "sign" => {
-                let val = ideal(self, decl, "sign", &vals)?;
+                let val = match real(self, decl, "sign", &vals) {
+                    Some(v) => v?,
+                    None => ideal(self, decl, "sign", &vals)?,
+                };
                 let d = self.intern_op(decl, "sign", syms, val);
                 if let Sym::Bytes(id) = d.sym {
                     self.atoms[id].plain = vals[1..].to_vec();
@@ -269,6 +363,12 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     self.sym
                         .uses
                         .push(Use::Verify(decl.to_string(), syms[0].clone()));
+                }
+                if let Some(v) = real(self, decl, "verify", &vals) {
+                    return Ok(Dual {
+                        sym: Sym::Bool,
+                        val: v?,
+                    });
                 }
                 let (t, items) = vals[1..].split_last().expect("arity checked");
                 let sks: Vec<Value> = self
@@ -289,7 +389,10 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 })
             }
             "encaps" => {
-                let val = ideal(self, decl, "encaps", &vals)?;
+                let val = match real(self, decl, "encaps", &vals) {
+                    Some(v) => v?,
+                    None => ideal(self, decl, "encaps", &vals)?,
+                };
                 self.sym.encaps.push((
                     decl.to_string(),
                     val.clone(),
@@ -299,14 +402,28 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 Ok(self.intern_op(decl, "encaps", syms, val))
             }
             "key" => {
-                let val = ideal(self, decl, "key", &vals)?;
+                let val = match real(self, decl, "key", &vals) {
+                    Some(v) => v?,
+                    None => ideal(self, decl, "key", &vals)?,
+                };
                 Ok(self.intern_op(decl, "key", syms, val))
             }
             _ => {
                 let (sk, c) = (&vals[0], &vals[1]);
-                let pk_val = ideal(self, decl, "pk", std::slice::from_ref(sk))?;
+                let pk_val = match real(self, decl, "pk", std::slice::from_ref(sk)) {
+                    Some(v) => v?,
+                    None => ideal(self, decl, "pk", std::slice::from_ref(sk))?,
+                };
                 let pk = self.intern_op(decl, "pk", vec![syms[0].clone()], pk_val.clone());
                 let rule = self.decaps_rule(decl, &pk.sym, &syms[1])?;
+                // The concrete scheme answers for itself; the theory's rule names the term.
+                if let Some(val) = real(self, decl, "decaps", &vals) {
+                    let val = val?;
+                    return Ok(match rule {
+                        Some(r) => self.intern_op(decl, "key", vec![pk.sym, r], val),
+                        None => self.intern_op(decl, "rej", syms, val),
+                    });
+                }
                 // The stand-in's own answer, from its tables.
                 let wild = matches!(&syms[1], Sym::Bytes(id) if self.sym.wild.contains(id));
                 let coins = match wild {

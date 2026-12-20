@@ -54,6 +54,9 @@ fn protocols() -> Vec<(String, Group, milkybar_proto::artifact::Artifacts)> {
                     let group = match g.backend.profile {
                         group::Profile::LEGACY => Group::Ristretto255,
                         group::Profile::SECP256K1 => Group::Secp256k1,
+                        // A protocol with no group (WS20 part a) has no pin group: symvm lifts
+                        // group protocols only (README, section 4.8).
+                        group::Profile::NONE => return None,
                         other => panic!("{name}: no pin group for {other}"),
                     };
                     let artifacts =

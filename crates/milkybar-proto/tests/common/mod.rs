@@ -83,15 +83,20 @@ pub fn secp256k1() -> Vec<(String, String, Protocol)> {
 
 /// `(path relative to the repository, source, protocol)` for every example that parses with no
 /// ill-formed error, discipline errors and failing honest runs included: what `attack` compiles.
-/// WS20 part a's primitives are left out: the generator refuses them until WS20 M3/M4.
+/// WS20 part a's ML-KEM declarations and ECDSA signatures are left out: the generator refuses them
+/// (ML-KEM stays symbolic; ECDSA has no fixed-length signature).
 pub fn checked() -> Vec<(String, String, Protocol)> {
     sources()
         .into_iter()
         .filter_map(|(name, source)| {
             let proto = milkybar_core::parser::parse_str(&source).ok()?;
             let analysis = milkybar_core::analyzer::analyze(&proto);
-            let prims = !proto.prims.is_empty() || !proto.psks.is_empty();
-            (!prims && !analysis.iter().any(|d| d.is_ill_formed())).then_some((name, source, proto))
+            let asym = proto.prims.iter().any(|d| {
+                use milkybar_core::ast::PrimKind::{Kem, Sig};
+                (d.kind == Kem && d.scheme.name.starts_with("ml_kem"))
+                    || (d.kind == Sig && d.scheme.name.starts_with("ecdsa"))
+            });
+            (!asym && !analysis.iter().any(|d| d.is_ill_formed())).then_some((name, source, proto))
         })
         .collect()
 }

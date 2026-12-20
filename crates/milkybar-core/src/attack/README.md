@@ -288,10 +288,18 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
   concrete value; `E.dec` evaluates through it (a ciphertext the run did not
   build, or one of another key, nonce, ad or plaintext sort, fails the step).
   A `psk` is drawn once per run and is long-term state of each role it names.
-- **Concrete values.** Until WS20 M3/M4 the runtime has no ChaCha20-Poly1305,
-  HMAC or HKDF, so `eval` computes ideal stand-ins over the protocol's hash
-  (a keystream and tag keyed by `(k, n)`, plaintext framed by its sort as part
-  a §3.2 says). They exist to give the closure concrete values to confirm.
+- **Concrete values.** `AttackOptions::schemes` supplies the real schemes
+  (`Schemes`: HMAC-SHA-256, HKDF-Expand, ChaCha20-Poly1305 seal and open). The
+  CLI passes `milkybar_proto::schemes::LangSchemes`, which runs the `lib/lang`
+  modules the generated code imports on the reference interpreter (part a
+  decision 5: the semantics live in `lib/lang` only, core has no crypto
+  dependency), so a trace's bytes are the VM's and the replay compares them
+  exactly. Items are framed `tag || LE32(len) || encoding` (proto README,
+  *Primitives*). A key or nonce of the wrong length fails the step, as the
+  generated code cannot hold it. Without `schemes` (the core API and its
+  tests) `eval` computes ideal stand-ins over the protocol's hash (a keystream
+  and tag keyed by `(k, n)`, plaintext framed by its sort), which only give the
+  closure values to confirm.
 - **Deduction.** From a known `E.enc(k, n, ad, m)` whose `k`, `n` and `ad` are
   derivable, the closure learns `m`: a byte string becomes known, a scalar or
   point becomes a row of the linear span. `explain` says "decrypted from".
@@ -308,19 +316,25 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
   decrypts with, or checks a MAC with inside a step, before the run ends, is
   UNKNOWN. A tag checked only in a `verify` block cannot change a run.
 - **Verdicts.** Secrecy is decided: HOLDS within the bounds above, naming the
-  theories. Every ATTACK in a protocol with these declarations becomes UNKNOWN
-  naming the attack: it holds in the ideal model, but part a decision 6 requires
-  a VM replay, and the VM has no implementation of the schemes yet. Agreement
-  and soundness HOLDS become UNKNOWN: the derivation search does not model the
-  theories (it rejects the qualified calls, so it ends NotApplicable today).
-  `milkybar run` and `compile` refuse the declarations.
+  theories. Part a decision 6: an ATTACK through these declarations stands
+  only once it replays on the VM. With the real schemes the engine reports it
+  and sets `AttackReport::replay_required`; the CLI then turns any ATTACK whose
+  replay is not `confirmed` (`--no-confirm-vm`, a skipped compile, a
+  disagreeing or inconclusive replay) into UNKNOWN naming the attack and the
+  replay's outcome. With the ideal stand-ins the engine itself reports UNKNOWN,
+  naming the attack. Agreement and soundness HOLDS become UNKNOWN: the
+  derivation search does not model the theories (it rejects the qualified
+  calls, so it ends NotApplicable today). `milkybar run` and `compile` run the
+  declarations on the VM (WS20 part a M3/M4).
 - **Tests.** `symmetric_tests.rs`, the examples in `examples/primitives/`
   (golden verdicts in `scripts/check-examples.sh`), and five false-HOLDS
   generator shapes: a known AEAD key, nonce reuse, an HKDF prefix, a steered
   HMAC key and a leaked MAC key.
 - **Not done here.** ProVerif cross-check rows (§9; ProVerif was not available
   where this landed), `senc` (part a has no unauthenticated cipher), agreement
-  with MACs, the `hash`/`sig`/`kem` declarations (M15.9), and VM replay.
+  with MACs, the `hash`/`sig`/`kem` declarations (M15.9). Since the schemes run
+  on the interpreter, a primitives attack takes seconds rather than
+  milliseconds; `LangSchemes` caches calls by their inputs.
 
 ### 2.7 As landed (M15.9): `sig`, `kem` and the probabilistic rule
 
@@ -371,9 +385,25 @@ arguments, and the destructors are rules in `know.rs`.
   at all. A goal that does not use the equation (the encapsulator's key, the
   secret key itself) is decided; failure-boosting attacks on `sk` are outside
   the symbolic model, and the HOLDS line does not claim them.
-- **Verdicts** as in §2.6: secrecy is decided; every ATTACK becomes UNKNOWN
-  naming the ideal-model attack (no VM implementation until WS20 M5), and
-  agreement and soundness HOLDS become UNKNOWN.
+- **Verdicts** as in §2.6: secrecy is decided, and agreement and soundness
+  HOLDS become UNKNOWN. With the concrete schemes (`Schemes::asym`, WS20 part
+  a M5a) Ed25519 and BIP-340 sign and verify the framed items with the VM's
+  bytes, the ideal tables are bypassed, and an ATTACK stands pending its VM
+  replay when every declared `sig` and `kem` is one the VM runs
+  (`ASYM_SCHEMES`; M5b adds DHKEM, whose attacker ciphertext is the
+  encapsulation under the attacker's coins, which `key` maps back to, and
+  whose refused decapsulation stops the role). The concrete schemes run
+  only when every declared `sig` and `kem` is replayable. Any other ATTACK
+  becomes UNKNOWN naming the ideal-model attack and the declarations the VM
+  does not run (ECDSA, ML-KEM), as does one whose derivation reads a signed
+  message: the theory allows it, but neither scheme reveals the message.
+- **Examples (M5a).** `signed_dh` and its BIP-340 twin run their scheme on the
+  VM (UNKNOWN, UNKNOWN: Client keys by multiplying a delivered point, which
+  the search does not cover); `unbound_dh` and its BIP-340 twin, whose
+  signature does not cover the share, have a secrecy ATTACK confirmed on the
+  VM. With M5b, `kem_static` (Server.k), `kem_unsigned` (Client.k) and
+  `signed_kem` (Server.k) move from UNKNOWN to their hand-derived ATTACK,
+  confirmed on the VM.
 - **Tests.** `asym_tests.rs`; five examples in `examples/primitives/`
   (`kem_static`, its ML-KEM twin, `signed_kem`, its ECDSA twin, `kem_unsigned`);
   four false-HOLDS shapes: a forgeable signature (known signing key or a

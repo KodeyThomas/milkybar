@@ -197,6 +197,10 @@ fn main() {
                 let r = n.render(path, &source);
                 eprint!("note{}", r.strip_prefix("warning").unwrap_or(&r));
             }
+            // WS20 part a, phase W: the silent default group warns (never counted either).
+            if let Some(w) = milkybar_core::analyzer::default_group_warning(&ast) {
+                eprint!("{}", w.render(path, &source));
+            }
             let diags = milkybar_core::analyzer::analyze(&ast);
             // Informational, like the alias notes: the points every run uses, as the manifest's
             // `group.generators` records them (none if the protocol does not generate).
@@ -337,6 +341,15 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     });
     let source = &read_source(path);
     let ast = parse_or_exit(path, source);
+    // WS20 primitives are computed by their `lib/lang` modules, so their attacks can replay. If
+    // the modules do not compile, the engine falls back to ideal stand-ins, whose attacks are
+    // never reported as ATTACK.
+    if !ast.prims.is_empty() || !ast.psks.is_empty() {
+        match milkybar_proto::schemes::LangSchemes::new() {
+            Ok(s) => options.schemes = Some(std::sync::Arc::new(s)),
+            Err(e) => eprintln!("warning: the lib/lang schemes do not compile ({e})"),
+        }
+    }
 
     let errors: Vec<_> = milkybar_core::analyzer::analyze(&ast)
         .into_iter()
@@ -379,7 +392,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     };
     // Under `both`, the VM engine runs with the same seed and each goal takes the more
     // conservative verdict.
-    let (report, disagreements) = match engine {
+    let (mut report, disagreements) = match engine {
         engine::Engine::Both => {
             let other = engine::vm_report(&ast, &vm_profile, &options, &mut rng());
             match other {
@@ -403,6 +416,23 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     };
     let conflicts = engine::conflicts(&disagreements);
 
+    // Each ATTACK replays once, before anything is printed: an attack through a WS20 primitive
+    // stands only if its replay confirms it (part a decision 6).
+    let replays: Vec<Option<(confirm_vm::Replay, u16)>> = report
+        .results
+        .iter()
+        .map(|r| match (&r.verdict, vm.as_mut()) {
+            (Verdict::Attack { attack_trace, .. }, Some(vm)) => {
+                Some((vm.confirm(&ast, source, attack_trace), vm.isa()))
+            }
+            _ => None,
+        })
+        .collect();
+    if report.replay_required {
+        for (r, replay) in report.results.iter_mut().zip(&replays) {
+            confirm_vm::require_replay(&mut r.verdict, replay.as_ref());
+        }
+    }
     let header = attack_header::lines(&ast, report.sessions);
     if json {
         for h in &header {
@@ -414,13 +444,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
         for n in &report.notes {
             eprintln!("note: {n}");
         }
-        for (r, d) in report.results.iter().zip(&disagreements) {
-            let replay = match (&r.verdict, vm.as_mut()) {
-                (Verdict::Attack { attack_trace, .. }, Some(vm)) => {
-                    Some((vm.confirm(&ast, source, attack_trace), vm.isa()))
-                }
-                _ => None,
-            };
+        for ((r, replay), d) in (report.results.iter().zip(&replays)).zip(&disagreements) {
             let line = r.span.line_col(source).0;
             let goal = attack_json::goal(line, r, replay.as_ref());
             println!("{}", attack_json::with_engine(goal, engine, d.as_ref()));
@@ -446,7 +470,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     for n in &report.notes {
         println!("  note: {n}");
     }
-    for (r, d) in report.results.iter().zip(&disagreements) {
+    for ((r, replay), d) in (report.results.iter().zip(&replays)).zip(&disagreements) {
         let (line, _) = r.span.line_col(source);
         let verdict = |label| tty::verdict_line(line, &r.goal, label);
         let differ = d.as_ref().map(|d| {
@@ -469,10 +493,9 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             } => {
                 println!("{}\n      {summary}{differ}", verdict("ATTACK"));
                 let tty = tty::stdout_is_tty();
-                if let Some(vm) = vm.as_mut() {
-                    let replay = vm.confirm(&ast, source, attack_trace);
-                    println!("      vm: {}", replay.line(vm.isa()));
-                    if let (true, confirm_vm::Replay::Confirmed { steps, .. }) = (tty, &replay) {
+                if let Some((replay, isa)) = replay {
+                    println!("      vm: {}", replay.line(*isa));
+                    if let (true, confirm_vm::Replay::Confirmed { steps, .. }) = (tty, replay) {
                         let steps: Vec<_> = steps.iter().map(|(s, g)| (s.as_str(), *g)).collect();
                         for bar in tty::gas_bars(&steps, None) {
                             println!("        {bar}");

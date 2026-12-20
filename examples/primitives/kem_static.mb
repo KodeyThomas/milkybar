@@ -8,8 +8,8 @@
 //   secrecy Server.k: ATTACK (in the ideal model), the KEM is unauthenticated:
 //     the attacker delivers its own c' = encaps(pk, r') and knows
 //     key(pk, r'), which Server decapsulates to.
-// Expected milkybar: HOLDS, HOLDS, UNKNOWN (the attack cannot replay on the VM
-// until WS20 M5).
+// Expected milkybar: HOLDS, HOLDS, ATTACK (DHKEM runs on the VM since WS20 part a
+// M5b, and the attack replays there).
 protocol KemStatic {
     group G = Ristretto255;
     kem Q = dhkem_x25519_hkdf_sha256;

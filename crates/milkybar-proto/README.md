@@ -44,6 +44,9 @@ then lowers every role (see "Artifacts and manifest").
 | `Bool` | `bool` | 1 byte, `0` or `1` | as wire |
 | `Counter` | `u64` | 8 bytes, big-endian | as wire |
 
+A primitive's declared types are byte strings too: a key, tag or PRK is `Bytes<32>`, an AEAD
+nonce `Bytes<12>` and a ciphertext `Bytes<1 + wire + 16>` for its plaintext's wire length.
+
 Arithmetic is `addmod`/`submod` mod `MBG_Q` and `smul(..).v`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
 equality `mbg_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
 with `mb_item_*`/`mbg_item_point` payloads, and `inv` through `mbp_inv_N`, one copy per call site. The first declared
@@ -62,7 +65,8 @@ are `u64` comparisons. `set x = e;` assigns the field `x`.
 Byte strings other than 32 bytes (WS20 part b) go through generated helpers,
 one per shape: `mbp_cat_A_B` for `++`, `mbp_slice_N_I_J` for a constant
 slice, `mbp_firstN` for `random(Bytes<N>)` and `mbp_bytesN`, which turns a
-`[u8; N]` into the `bytes` of its hash item (`mb_bytes32` for 32). Each copies
+`[u8; N]` into the `bytes` of its hash item (`mb_bytes32` for 32), and
+`mbp_arrN`, which takes a scheme's `bytes` output as `[u8; N]` (WS20 part a). Each copies
 bytes in a loop with constant bounds, so a slice of a secret has no secret
 index. A byte literal is an array literal. A `Bytes` protocol generates the
 same code as before. A helper takes its arrays as arguments, one stack word per
@@ -75,6 +79,55 @@ The secp256k1 identity has no encoding. A role that would send it, or hash it,
 (`AssertKind::Encode`), which is where the runtime's replay aborts that role.
 A `knows` import also travels in the wire encoding, so on secp256k1 importing
 the identity reverts the owner, whereas the runtime carries the identity.
+
+## Primitives
+
+WS20 part a's declarations (`mac M = hmac_sha256;`, `kdf K = hkdf_sha256;`,
+`aead E = chacha20_poly1305;`) become imports of their `lib/lang` modules, ahead of the
+prelude: `import "std/<scheme>.mb" as <kind>_<Name>;` (`Generated::imports`, which WS17 M7(d)
+will join with the adapters). Calls frame their items as the engine and `term::hash` do
+(`tag || LE32(len) || encoding`):
+
+- `M.mac(k, x..)` and `K.extract(s, x..)` are HMAC-SHA256 of the key and the framed items;
+- `K.expand(prk, info)` is HKDF-Expand of the framed `info`, 12 bytes for an `E.Nonce`
+  binding and 32 otherwise;
+- `E.enc(k, n, ad, m)` is ChaCha20-Poly1305 with the framed `ad` as associated data and
+  `sort || wire(m)` as plaintext (sort 1 `Scalar`, 2 `Point`, 3 `Bytes`); `let x: T = E.dec(..)`
+  checks the tag, the length and the sort, then decodes `m`, each an `AssertKind::Decrypt`
+  (or `Decode`) `assert`.
+
+A protocol with no group (WS20 part a, phase W: a WS20 declaration and no `group` line) uses
+the `NOGROUP` backend: the Ristretto255 bundle, whose group code it never calls (the analyzer
+leaves it no `Scalar` or `Point`), with `hash` computed as
+`sha256_msg(milkybar-v2 || id("none") || id("none") || id(hash) || item(0, tag) || payload)`.
+Its manifest names group and encoding `none`. `hash H = sha256;` adds nothing to the code:
+`H.hash(..)` is the built-in `hash(..)`.
+
+A `psk k: E.Key shared A, B;` is a 32-byte draw (label `A.k`) in the first sharing role's own
+setup entry, handed to the others as a `knows` import (`Channel::Known`, never on the
+network); with psks, they take setup pass 0. `Generated::primitives` and `Generated::psks`
+list both; the manifest has them as `primitives` and `psks` only when there are any.
+`schemes::LangSchemes` runs the same modules on the reference interpreter for the attack
+engine, so its concrete values are the bytes the VM computes (attack README §2.6).
+
+A `sig S = ed25519;` or `sig S = bip340;` (WS20 part a, M5a) calls the adapter
+`lib/lang/mbs_<scheme>.mb`: `S.pk(sk)` is a 32-byte key from a 32-byte `S.Sk` draw,
+`S.sign(sk, x..)` the 64-byte signature (`Bytes<64>`) over the framed items (BIP-340 with
+the all-zero aux, so deterministic), and `S.verify(pk, x.., t)` a `bool`. The signature and
+curve libraries are not importable modules yet (WS17 M7(b)/(c)), so the generator carries
+the files of the scheme's `Sig-<scheme>` bundle line that the backend's bundle lacks,
+tests stripped, after the prelude (`Generated::libraries`). Each brings its curve's
+`field Scalar`, so Ed25519 runs with Ristretto255 or no group and BIP-340 with
+Secp256k1; any other pairing, two `sig` schemes on different curves, and ECDSA (whose DER
+signature has no fixed length) are refused.
+
+A `kem Q = dhkem_x25519_hkdf_sha256;` (M5b) imports `std/dhkem_x25519_hkdf_sha256.mb`:
+`Q.pk(sk)` and `Q.encaps(pk, r)` are 32 bytes (the coins `r` are the ephemeral secret key, so
+`encaps` is X25519(r, 9)); `let k = Q.key(pk, r);` and `Q.decaps(sk, c)` must be a whole
+binding, and an all-zero Diffie-Hellman output is the role's `AssertKind::Decrypt` `assert`, as
+RFC 9180 aborts. ML-KEM is refused: it stays symbolic (decision 5). `LangSchemes` computes
+signatures and DHKEM on the VM, from the same `lib/lang` code lowered on `vm-isa-2`: the
+interpreter takes about a second for a signature.
 
 ## Entries
 
@@ -163,7 +216,8 @@ Every protocol `assert` is a `milkybar-lang` `assert`, so a failed check is a
 bool byte above 1) is also an `assert`, never a trap. `Generated::asserts`
 maps each generated `assert` line to its protocol span: the `assert`, or the
 `send`/`knows` statement for a decode (`AssertKind::Decode(message)`), the
-statement or hashed argument for an encode (`AssertKind::Encode`);
+statement or hashed argument for an encode (`AssertKind::Encode`), the `dec` binding for a
+failed AEAD tag, length or sort (`AssertKind::Decrypt`);
 `Generated::assert_at` resolves a line of the full program. `inv(0)`, a runtime
 error in the protocol tier, traps instead.
 
@@ -321,7 +375,9 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   offsets index `files`.
 
 Not yet in version 5: the design's per-artifact `intrinsics` (their meaning ids
-come with the symbolic VM's lifting, WS18 M8) and `primitives` (WS20).
+come with the symbolic VM's lifting, WS18 M8). WS20 part a adds `primitives` (`name`,
+`kind`, `scheme`, `module`) and `psks` (`name`, `type`, `len`, `roles`) after `draws`, present
+only when the protocol declares any.
 
 **Labels** (`labels.rs`, the one labelling function). A state variable's
 `label` is where its value comes from: `secret`, `nonce`, `public`, `let`,

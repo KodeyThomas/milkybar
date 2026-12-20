@@ -77,6 +77,37 @@ pub use declared::{TraceReplay, VmReplay};
 pub use driver::attack;
 pub use source::{Agreement, RuleOutcome, attack_with_summary, compare, compare_rules};
 
+/// The concrete symmetric schemes of WS20 part a (`hmac_sha256`, `hkdf_sha256`,
+/// `chacha20_poly1305`) on bytes, as the generated code computes them. Part a decision 5 keeps
+/// their implementations in `lib/lang` only, so `milkybar-core` holds none: a caller that runs
+/// those (the CLI, through `milkybar-proto`) passes them in [`AttackOptions::schemes`], and the
+/// engine's concrete values are then the schemes' bytes, so an attack trace replays on the VM.
+/// `None` from a method is a failure of the implementation, which stops the evaluation.
+pub trait Schemes: std::fmt::Debug + Send + Sync {
+    /// HMAC-SHA-256(key, msg).
+    fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>>;
+    /// HKDF-Expand(prk, info, len).
+    fn hkdf_expand(&self, prk: &[u8], info: &[u8], len: usize) -> Option<Vec<u8>>;
+    /// ChaCha20-Poly1305 encryption: the ciphertext and its 16-byte tag.
+    fn seal(&self, key: &[u8], nonce: &[u8], ad: &[u8], m: &[u8]) -> Option<Vec<u8>>;
+    /// ChaCha20-Poly1305 decryption: the plaintext, empty when the tag does not verify.
+    fn open(&self, key: &[u8], nonce: &[u8], ad: &[u8], c: &[u8]) -> Option<Vec<u8>>;
+    /// Operation `op` of a signature or KEM scheme of [`ASYM_SCHEMES`] on byte arguments:
+    /// `pk(sk)`, `sign(sk, msg)` and `verify(pk, msg, sig)`, which answers one byte, `1` or
+    /// `0`; a KEM's `pk(sk)`, `encaps(pk, r)`, `key(pk, r)` and `decaps(sk, c)`, where an empty
+    /// answer from `key` or `decaps` is the scheme's refusal. `None` when the implementation
+    /// has no such scheme or fails.
+    fn asym(&self, scheme: &str, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
+        let _ = (scheme, op, args);
+        None
+    }
+}
+
+/// The signature and KEM schemes the VM runs (WS20 part a, M5), whose attacks can replay.
+/// `ecdsa_secp256k1` is left out (its DER signatures have no fixed length and its theory is
+/// best-effort), and so is ML-KEM, which stays symbolic (decision 5).
+pub const ASYM_SCHEMES: &[&str] = &["ed25519", "bip340", "dhkem_x25519_hkdf_sha256"];
+
 #[derive(Debug, Clone)]
 pub enum Verdict {
     Holds(String),
@@ -181,6 +212,10 @@ pub struct AttackReport {
     pub exhaustive: bool,
     pub sessions: usize,
     pub notes: Vec<String>,
+    /// Every ATTACK goes through a WS20 primitive computed by [`AttackOptions::schemes`]: it
+    /// holds only once its trace replays on the VM (part a decision 6), and the caller reports it
+    /// UNKNOWN otherwise.
+    pub replay_required: bool,
 }
 
 impl AttackReport {
@@ -194,10 +229,18 @@ impl AttackReport {
 #[derive(Debug, Clone)]
 pub struct AttackOptions {
     pub budget: usize,
+    /// The concrete symmetric schemes. Without them a protocol with WS20 primitives is evaluated
+    /// on ideal stand-ins and none of its attacks is reported as ATTACK (it could not replay);
+    /// with them its attacks are, and [`AttackReport::replay_required`] tells the caller that
+    /// each must replay on the VM to stand.
+    pub schemes: Option<std::sync::Arc<dyn Schemes>>,
 }
 
 impl Default for AttackOptions {
     fn default() -> Self {
-        AttackOptions { budget: 20000 }
+        AttackOptions {
+            budget: 20000,
+            schemes: None,
+        }
     }
 }

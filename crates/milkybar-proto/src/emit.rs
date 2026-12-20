@@ -313,6 +313,9 @@ impl Gen<'_> {
         for a in &mut out.asserts {
             a.secret = a.kind == AssertKind::Protocol && labels.secret_check(a.span);
         }
+        let imports = crate::generate::prims::imports(&self);
+        let libraries = crate::generate::prims::libraries(&self);
+        let (primitives, psks) = crate::generate::prims::declarations(&self);
         self.unique_names(&out.text)?;
 
         let mut schedule: Vec<(_, Call)> = self
@@ -335,6 +338,8 @@ impl Gen<'_> {
             schedule: schedule.into_iter().map(|(_, c)| c).collect(),
             global_verify,
             asserts: out.asserts,
+            imports,
+            libraries,
             source: out.text,
             source_map: out.source_map,
             bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
@@ -342,6 +347,8 @@ impl Gen<'_> {
             curve,
             threat: crate::generate::threat(self.proto),
             goals: crate::generate::goals(self.proto),
+            primitives,
+            psks,
         })
     }
 
@@ -350,7 +357,11 @@ impl Gen<'_> {
     /// library's.
     fn unique_names(&self, source: &str) -> Result<(), Diagnostic> {
         let mut count = HashMap::new();
-        for line in self.backend.prelude().lines().chain(source.lines()) {
+        let libraries = crate::generate::prims::libraries(self);
+        let lines = (self.backend.prelude().lines())
+            .chain(libraries.lines())
+            .chain(source.lines());
+        for line in lines {
             if let Some(rest) = ["fn ", "struct ", "const "]
                 .iter()
                 .find_map(|k| line.strip_prefix(k))
@@ -748,6 +759,12 @@ fn emit_byte_helpers(out: &mut Out, helpers: &BTreeSet<Helper>) {
                 format!("fn {name}(x: [u8; {n}]) -> [u8; {}] {{", j - i),
                 format!("    let mut w: [u8; {0}] = [0u8; {0}];", j - i),
                 format!("    for i in 0..{}u64 {{ w[i] = x[{i}u64 + i]; }}", j - i),
+            ],
+            Helper::Arr(n) => vec![
+                format!("// A scheme's `bytes` output as `Bytes<{n}>`; it is never shorter."),
+                format!("fn {name}(b: bytes) -> [u8; {n}] {{"),
+                format!("    let mut w: [u8; {n}] = [0u8; {n}];"),
+                format!("    for i in 0..{n}u64 {{ w[i] = b[i]; }}"),
             ],
             Helper::Bytes(n) => vec![
                 format!("// A `Bytes<{n}>` hash item's bytes."),

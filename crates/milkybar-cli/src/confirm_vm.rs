@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::process;
 
 use milkybar_core::ast::Protocol;
-use milkybar_core::attack::{AttackClaim, AttackTrace};
+use milkybar_core::attack::{AttackClaim, AttackTrace, Verdict};
 use milkybar_core::term::Value;
 use milkybar_host::{Divergence, Host, Run, ScriptedNetwork, TraceDraws, wire_bytes};
 use milkybar_lang::InterpOptions;
@@ -62,6 +62,25 @@ impl Replay {
             Replay::Skipped(_) => "skipped",
         }
     }
+}
+
+/// Keep an ATTACK only if its replay confirmed it; otherwise it becomes UNKNOWN, naming why. For
+/// an attack through a WS20 primitive, whose concrete values only the VM's run of the real
+/// scheme demonstrates (part a decision 6).
+pub fn require_replay(verdict: &mut Verdict, replay: Option<&(Replay, u16)>) {
+    let Verdict::Attack { summary, .. } = &*verdict else {
+        return;
+    };
+    let why = match replay {
+        Some((Replay::Confirmed { .. }, _)) => return,
+        Some((Replay::Skipped(why), _)) => format!("the protocol does not compile ({why})"),
+        Some((r, isa)) => r.line(*isa),
+        None => "the VM replay is off (--no-confirm-vm)".into(),
+    };
+    *verdict = Verdict::Unknown(format!(
+        "found an attack through a symmetric primitive, which stands only once the VM replays it, \
+         but {why}: {summary}"
+    ));
 }
 
 /// The VM replay of one `milkybar attack` run: the profile, the protocol lowered on first use,

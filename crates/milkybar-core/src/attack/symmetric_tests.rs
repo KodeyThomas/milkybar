@@ -12,7 +12,7 @@ fn unknown(v: &Verdict, why: &str) -> bool {
     matches!(v, Verdict::Unknown(m) if m.contains(why))
 }
 
-const IDEAL: &str = "cannot replay on the VM";
+const IDEAL: &str = "to replay it on the VM";
 
 #[test]
 fn the_examples_have_their_verdicts() {
@@ -168,4 +168,152 @@ fn psks_are_long_term_and_shared() {
     let r = run_src(src);
     assert!(is_holds(verdict(&r, "secrecy A.x")));
     assert!(is_holds(verdict(&r, "secrecy B.k")));
+}
+
+/// A stand-in for the real schemes (the CLI's are `lib/lang` on the interpreter): SHA-256 keyed
+/// by concatenation, and a keystream cipher with a 16-byte tag, so the engine runs on bytes it
+/// cannot see inside.
+#[derive(Debug)]
+struct Toy;
+
+impl Toy {
+    fn h(parts: &[&[u8]]) -> Vec<u8> {
+        use sha2::Digest;
+        let mut d = sha2::Sha256::new();
+        parts.iter().for_each(|p| d.update(p));
+        d.finalize().to_vec()
+    }
+    fn stream(key: &[u8], nonce: &[u8], m: &[u8]) -> Vec<u8> {
+        let pad = Toy::h(&[b"stream", key, nonce]);
+        m.iter()
+            .zip(pad.iter().cycle())
+            .map(|(a, b)| a ^ b)
+            .collect()
+    }
+}
+
+impl super::Schemes for Toy {
+    fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>> {
+        Some(Toy::h(&[key, msg]))
+    }
+    fn hkdf_expand(&self, prk: &[u8], info: &[u8], len: usize) -> Option<Vec<u8>> {
+        Some(Toy::h(&[prk, info])[..len].to_vec())
+    }
+    fn seal(&self, key: &[u8], nonce: &[u8], ad: &[u8], m: &[u8]) -> Option<Vec<u8>> {
+        let c = Toy::stream(key, nonce, m);
+        let tag = Toy::h(&[b"tag", key, nonce, ad, &c]);
+        Some([&c[..], &tag[..16]].concat())
+    }
+    fn open(&self, key: &[u8], nonce: &[u8], ad: &[u8], c: &[u8]) -> Option<Vec<u8>> {
+        let Some(at) = c.len().checked_sub(16) else {
+            return Some(Vec::new());
+        };
+        let (body, tag) = c.split_at(at);
+        let ok = Toy::h(&[b"tag", key, nonce, ad, body])[..16] == *tag;
+        Some(if ok {
+            Toy::stream(key, nonce, body)
+        } else {
+            Vec::new()
+        })
+    }
+    /// A deterministic toy signature: `pk = H(sk)`, `sig = H(pk, msg) || H(msg)`, which
+    /// anyone can forge but which is enough to check the engine passes the bytes through.
+    fn asym(&self, scheme: &str, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
+        let sig = |pk: &[u8], msg: &[u8]| [Toy::h(&[pk, msg]), Toy::h(&[msg])].concat();
+        match (scheme, op, args) {
+            ("ed25519" | "bip340", "pk", [sk]) => Some(Toy::h(&[sk])),
+            ("ed25519" | "bip340", "sign", [sk, msg]) => Some(sig(&Toy::h(&[sk]), msg)),
+            ("ed25519" | "bip340", "verify", [pk, msg, t]) => {
+                Some(vec![u8::from(sig(pk, msg) == *t)])
+            }
+            // A toy DHKEM: enc = H(r), key = H(pk, enc), decaps = H(H(sk), c).
+            ("dhkem_x25519_hkdf_sha256", "pk", [sk]) => Some(Toy::h(&[sk])),
+            ("dhkem_x25519_hkdf_sha256", "encaps", [_, r]) => Some(Toy::h(&[r])),
+            ("dhkem_x25519_hkdf_sha256", "key", [pk, r]) => Some(Toy::h(&[pk, &Toy::h(&[r])])),
+            ("dhkem_x25519_hkdf_sha256", "decaps", [sk, c]) => Some(Toy::h(&[&Toy::h(&[sk]), c])),
+            _ => None,
+        }
+    }
+}
+
+/// With schemes the engine reports ATTACK and asks for the VM replay (part a decision 6, the
+/// CLI enforces it); its HOLDS do not move.
+#[test]
+fn with_schemes_an_attack_stands_pending_its_replay() {
+    use super::{AttackOptions, attack};
+    let run = |path: &str| {
+        let src = std::fs::read_to_string(format!(
+            "{}/../../examples/primitives/{path}.mb",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let options = AttackOptions {
+            schemes: Some(std::sync::Arc::new(Toy)),
+            ..AttackOptions::default()
+        };
+        attack(&parse_str(&src).unwrap(), &options, &mut rand_core::OsRng).unwrap()
+    };
+    let r = run("psk_corrupt");
+    assert!(r.replay_required);
+    for goal in ["secrecy Client.m", "secrecy Client.k"] {
+        assert!(
+            matches!(verdict(&r, goal), Verdict::Attack { .. }),
+            "{goal}"
+        );
+    }
+    let r = run("kdf_labels");
+    assert!(is_holds(verdict(&r, "secrecy Client.m")));
+    assert!(is_holds(verdict(&r, "secrecy Client.ek")));
+    assert!(matches!(
+        verdict(&r, "secrecy Client.mk"),
+        Verdict::Attack { .. }
+    ));
+    let r = run("psk_channel");
+    assert!(is_holds(verdict(&r, "secrecy Client.m")));
+    // Schemes the VM runs (M5): the forwarded signature's attack and the unauthenticated
+    // KEM's stand pending their replay; beside ECDSA, which the VM does not run, none can.
+    for path in ["unbound_dh", "unbound_dh_bip340"] {
+        let r = run(path);
+        assert!(r.replay_required);
+        assert!(
+            matches!(verdict(&r, "secrecy Client.k"), Verdict::Attack { .. }),
+            "{path}"
+        );
+    }
+    for (path, goal) in [
+        ("signed_kem", "secrecy Server.k"),
+        ("kem_unsigned", "secrecy Client.k"),
+    ] {
+        let r = run(path);
+        assert!(
+            matches!(verdict(&r, goal), Verdict::Attack { .. }),
+            "{path}"
+        );
+    }
+    let r = run("signed_kem_ecdsa");
+    assert!(unknown(
+        verdict(&r, "secrecy Server.k"),
+        "which has no implementation of `S` (ecdsa_secp256k1) yet"
+    ));
+}
+
+/// A no-group hash commitment attacks as its `group` twin does (WS20 part a, M2).
+#[test]
+fn a_groupless_protocol_has_its_twins_verdicts() {
+    let kinds = |path: &str| {
+        let r = run_file(path);
+        r.results
+            .iter()
+            .map(|g| (g.goal.clone(), std::mem::discriminant(&g.verdict)))
+            .collect::<Vec<_>>()
+    };
+    let (none, group) = (
+        kinds("primitives/hash_commit"),
+        kinds("primitives/hash_commit_group"),
+    );
+    assert_eq!(none, group);
+    assert!(is_holds(verdict(
+        &run_file("primitives/hash_commit"),
+        "secrecy Alice.choice"
+    )));
 }

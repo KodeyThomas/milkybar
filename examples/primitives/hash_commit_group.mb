@@ -1,0 +1,33 @@
+// Ground truth (derived by hand):
+//   A hash commitment (WS20 part a, M2): Alice commits to a
+//   secret choice with c = H.hash("commit", choice, blind), sends c, then
+//   reveals the blind only.
+//   secrecy Alice.choice: HOLDS. The attacker sees c and blind; inverting
+//     SHA-256 on the remaining 32 random bytes is the only way to choice.
+//   secrecy Alice.blind: ATTACK. It is revealed in the clear.
+// The twin of hash_commit.mb, with `group G = Ristretto255;`; the two must
+// give the same verdicts. This one hashes in the legacy `milkybar-v1`
+// domain.
+// Expected milkybar: HOLDS, ATTACK.
+protocol HashCommitGroup {
+    group G = Ristretto255;
+    hash H = sha256;
+
+    role Alice {
+        secret choice = random(Bytes);
+        nonce blind = random(Bytes);
+    }
+    role Bob {}
+
+    step commit {
+        Alice { let c = H.hash("commit", choice, blind); }
+        Alice -> Bob: c;
+    }
+    step open {
+        reveal Alice -> Bob: blind;
+    }
+
+    threat { sessions Alice = 1, Bob = 1; network active; }
+    goal secrecy Alice.choice;
+    goal secrecy Alice.blind;
+}
