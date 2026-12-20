@@ -35,6 +35,7 @@ pub struct StructDef {
 #[derive(Debug, Clone)]
 pub struct FieldDecl {
     pub name: String,
+    pub public: bool,
     pub modulus: Expr,
     pub cert: Option<Vec<CertFactor>>,
     pub span: Span,

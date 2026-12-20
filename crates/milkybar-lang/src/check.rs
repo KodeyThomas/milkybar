@@ -16,10 +16,34 @@ use crate::u256::U256;
 pub const MAX_CONST_WORDS: u64 = 1 << 16;
 
 pub fn check(ast: &ast::Program) -> Result<ir::Program, Vec<Diagnostic>> {
+    // Fields and constants in source order: a modulus sees only earlier constants.
+    let mut consts = ast
+        .consts
+        .iter()
+        .map(|c| c.span.start)
+        .enumerate()
+        .peekable();
+    let slots: Vec<usize> = ast
+        .fields
+        .iter()
+        .map(|f| {
+            while consts.next_if(|&(_, c)| c < f.span.start).is_some() {}
+            consts.peek().map_or(ast.consts.len(), |&(k, _)| k)
+        })
+        .collect();
+    check_ordered(ast, &slots)
+}
+
+/// [`check`], with field `i` checked after the first `slots[i]` constants. `slots` is
+/// non-decreasing; the loader gives each field its place in its own module.
+pub(crate) fn check_ordered(
+    ast: &ast::Program,
+    slots: &[usize],
+) -> Result<ir::Program, Vec<Diagnostic>> {
     if !ast.imports.is_empty() {
         return Err(ast.imports.iter().map(unresolved_import).collect());
     }
-    Checker::new(ast).run()
+    Checker::new(ast).run(slots)
 }
 
 fn unresolved_import(i: &ast::Import) -> Diagnostic {
@@ -152,10 +176,10 @@ impl<'a> Checker<'a> {
         }
     }
 
-    fn run(mut self) -> Result<ir::Program, Vec<Diagnostic>> {
+    fn run(mut self, slots: &[usize]) -> Result<ir::Program, Vec<Diagnostic>> {
         self.declare_items();
         self.check_struct_cycles();
-        self.eval_consts();
+        self.eval_consts(slots);
         let funcs = self.check_functions();
         self.check_recursion();
         let tests = self.check_tests();
@@ -738,13 +762,12 @@ impl<'a> Checker<'a> {
         })
     }
 
-    fn eval_consts(&mut self) {
-        // Fields and constants in source order: a modulus sees only earlier constants.
-        let mut fields: Vec<_> = self.ast.fields.iter().collect();
-        fields.reverse();
-        for c in &self.ast.consts {
-            while fields.last().is_some_and(|f| f.span.start < c.span.start) {
-                let f = fields.pop().unwrap();
+    /// Fold the constants in order, checking field `i` after the first `slots[i]` of them: a
+    /// modulus sees only earlier constants.
+    fn eval_consts(&mut self, slots: &[usize]) {
+        let mut fields = self.ast.fields.iter().zip(slots).peekable();
+        for (k, c) in self.ast.consts.iter().enumerate() {
+            while let Some((f, _)) = fields.next_if(|&(_, &s)| s <= k) {
                 self.check_field_decl(f);
             }
             let Some(ty) = self.resolve_type(&c.ty, c.span) else {
@@ -761,7 +784,7 @@ impl<'a> Checker<'a> {
                 });
             }
         }
-        while let Some(f) = fields.pop() {
+        for (f, _) in fields {
             self.check_field_decl(f);
         }
     }
