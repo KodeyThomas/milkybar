@@ -1224,7 +1224,7 @@ blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
     ciphertext would be an observation it does not see. *Soundness risk:* low,
     because the proof is unchanged and is only consulted in more places.
   - (b) Raise `MAX_PRODUCT_SINGLES`: slower, and not sufficient, as above.
-- *Recommendation:* **fixed now with (a)**, in the stacked PR. Across every
+- *Recommendation:* **fixed now with (a)**, in #292. Across every
   file in `examples/` it changes exactly this goal, from UNKNOWN to HOLDS, and
   no heldout goal. Tests: the corpus goal settles, a cut closure without the
   masked shape stays UNKNOWN, and the same protocol with a primitive declared
@@ -1281,7 +1281,7 @@ agreement, 1 goal).**
     `key_confusion_unknown_key_share` agreement is already ATTACK. It would
     turn the `a_non_equality_assert_is_out_of_fragment` test from UNKNOWN into
     the ATTACK its truth names.
-- *Recommendation:* **fixed now with (a)**, in the stacked PR. Across
+- *Recommendation:* **fixed now with (a)**, in #292. Across
   `examples/` it changes only this goal, from UNKNOWN to HOLDS. Do **(b)
   later**, as a WS8 follow-up with its own tests. It is not urgent, since no
   corpus or heldout goal waits on it.
@@ -1293,10 +1293,10 @@ agreement, 1 goal).**
 | WS8 P1: cross-wire coverage | 9 | Fix now: WS8 P1 PR2 wires `shield::certify` into `driver.rs`. 9 UNKNOWN → HOLDS | No; the lead schedules it after #282 |
 | WS8 P2: `or_proof` (truth ATTACK) | 1 | Defer; UNKNOWN is correct and must never become HOLDS | **Yes**: whether a soundness forger may use a corrupted role's secret, or whether disjunctive goals are wanted; also correct the stale comment in `or_proof.mb` |
 | WS8 P3: rational derivations | 0 | Done (#100, #107) | No |
-| Product-closure budget | 1 | Fixed: masking consulted before the cut, without primitives | No |
+| Product-closure budget | 1 | Fixed in #292: masking consulted before the cut, without primitives | No |
 | Multiple generators | 1 | Defer to a WS8 follow-up: lift `derived_terms_allowed` for the agreement search, with two-generator false-HOLDS cases | No |
-| Verify assert that is not an equality | 1 | Fixed for the corpus goal (protocol without messages); the general `!=` over-approximation deferred | No |
+| Verify assert that is not an equality | 1 | Fixed in #292 for the corpus goal (protocol without messages); the general `!=` over-approximation deferred | No |
 
-With the stacked PR, the corpus has 11 advisories. With WS8 P1 PR2 as well,
+With #292, the corpus has 11 advisories. With WS8 P1 PR2 as well,
 2 remain: `or_proof` (an owner decision) and `pedersen_opening` (the WS8
 follow-up).
