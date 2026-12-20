@@ -313,7 +313,8 @@ atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
   a VM replay, and the VM has no implementation of the schemes yet. Agreement
   and soundness HOLDS become UNKNOWN: the derivation search does not model the
   theories (it rejects the qualified calls, so it ends NotApplicable today).
-  `milkybar run` and `compile` refuse the declarations.
+  `milkybar run` and `compile` run the declarations on the VM (WS20 part a
+  M3/M4, proto README *Primitives*).
 - **Tests.** `symmetric_tests.rs`, the examples in `examples/primitives/`
   (golden verdicts in `scripts/check-examples.sh`), and five false-HOLDS
   generator shapes: a known AEAD key, nonce reuse, an HKDF prefix, a steered

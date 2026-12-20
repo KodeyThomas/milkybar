@@ -9,6 +9,7 @@ pub mod gaps;
 mod generate;
 mod labels;
 pub mod manifest;
+pub mod schemes;
 
 use std::borrow::Cow;
 use std::sync::OnceLock;
@@ -299,6 +300,24 @@ pub struct Draw {
     pub len: usize,
 }
 
+/// A primitive declaration (WS20 part a): `kind name = scheme;`, and the `std/` module the code
+/// imports for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Primitive {
+    pub name: String,
+    pub kind: &'static str,
+    pub scheme: String,
+    pub module: String,
+}
+
+/// A `psk`: drawn by the first of `roles` in its setup and imported by the others, off the wire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Psk {
+    pub name: String,
+    pub ty: Ty,
+    pub roles: Vec<String>,
+}
+
 /// A global `verify { ... }` block: `symbol(state of each listed role) -> ()`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GlobalVerify {
@@ -318,6 +337,9 @@ pub enum AssertKind {
     /// message (the span is the `send` or `knows` statement), or hash (`None`; the span is the
     /// hashed argument).
     Encode(Option<usize>),
+    /// A failed `E.dec`: a tag that does not verify, or a plaintext of another type than the
+    /// binding's annotation (the span is the binding).
+    Decrypt,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -405,7 +427,11 @@ pub struct Generated {
     pub schedule: Vec<Call>,
     pub global_verify: Option<GlobalVerify>,
     pub asserts: Vec<AssertSite>,
-    /// The generated code alone; [`Generated::program`] prepends the library prelude.
+    /// One `import` line per primitive declaration (WS20 part a), which must precede every item
+    /// of the program, then a blank line; empty without declarations.
+    pub imports: String,
+    /// The generated code alone; [`Generated::program`] prepends the imports and the library
+    /// prelude.
     pub source: String,
     /// The protocol span of each generated line range, in line order without overlaps.
     pub source_map: Vec<SourceRange>,
@@ -416,6 +442,8 @@ pub struct Generated {
     pub curve: Curve,
     pub threat: Option<Threat>,
     pub goals: Vec<Goal>,
+    pub primitives: Vec<Primitive>,
+    pub psks: Vec<Psk>,
 }
 
 impl Generated {
@@ -427,20 +455,26 @@ impl Generated {
             .unwrap_or(1)
     }
 
-    /// The complete, self-contained implementation-language program.
+    /// The complete implementation-language program: self-contained but for the `std/` modules
+    /// its imports name.
     pub fn program(&self) -> String {
-        format!("{}{}", self.backend.prelude(), self.source)
+        format!("{}{}{}", self.imports, self.backend.prelude(), self.source)
+    }
+
+    /// Lines of [`Generated::program`] before [`Generated::source`].
+    pub fn preamble_lines(&self) -> usize {
+        self.imports.lines().count() + self.backend.prelude().lines().count()
     }
 
     /// The protocol assertion behind a rejection at `line` of [`Generated::program`].
     pub fn assert_at(&self, program_line: usize) -> Option<&AssertSite> {
-        let line = program_line.checked_sub(self.backend.prelude().lines().count())?;
+        let line = program_line.checked_sub(self.preamble_lines())?;
         self.asserts.iter().find(|a| a.line == line)
     }
 
     /// The protocol span that `line` of [`Generated::program`] implements, if any.
     pub fn span_at(&self, program_line: usize) -> Option<Span> {
-        let line = program_line.checked_sub(self.backend.prelude().lines().count())?;
+        let line = program_line.checked_sub(self.preamble_lines())?;
         let at = self.source_map.partition_point(|r| r.last < line);
         self.source_map
             .get(at)

@@ -13,6 +13,9 @@ use milkybar_lang::value::Value;
 
 use crate::*;
 
+#[path = "prims.rs"]
+pub(crate) mod prims;
+
 type Res<T> = Result<T, Diagnostic>;
 
 fn reject<T>(msg: impl Into<String>, span: Span) -> Res<T> {
@@ -135,6 +138,9 @@ pub(crate) struct Gen<'p> {
     pub(crate) invs: Vec<Span>,
     /// The byte-string helpers the code calls (WS20 part b).
     pub(crate) helpers: BTreeSet<Helper>,
+    /// The annotation of the binding being generated, which fixes `K.expand`'s output type.
+    expect: Option<String>,
+    tmp: usize,
 }
 
 /// A generated helper on `[u8; N]` values, one per shape (WS20 part b).
@@ -148,6 +154,8 @@ pub(crate) enum Helper {
     Slice(usize, usize, usize),
     /// `[u8; n]` as `bytes`, for a hash item (`mb_bytes32` for 32).
     Bytes(usize),
+    /// The first `n` bytes of a scheme's `bytes` output as `[u8; n]` (WS20 part a).
+    Arr(usize),
 }
 
 impl Helper {
@@ -157,30 +165,13 @@ impl Helper {
             Helper::Cat(a, b) => format!("mbp_cat_{a}_{b}"),
             Helper::Slice(n, i, j) => format!("mbp_slice_{n}_{i}_{j}"),
             Helper::Bytes(n) => format!("mbp_bytes{n}"),
+            Helper::Arr(n) => format!("mbp_arr{n}"),
         }
     }
 }
 
 /// Generate the implementation-language source for every role of a macro-expanded protocol.
 pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
-    // WS20 part a's primitives have no VM implementation before WS20 M3/M4.
-    if let Some(d) = proto.prims.first() {
-        return reject(
-            format!(
-                "`{} {} = {};` has no VM implementation yet (WS20 M3/M4); `milkybar attack` analyses the protocol",
-                d.kind.keyword(),
-                d.name.name,
-                d.scheme.name
-            ),
-            d.span,
-        );
-    }
-    if let Some(p) = proto.psks.first() {
-        return reject(
-            "a `psk` has no VM provisioning yet (WS20 M4); `milkybar attack` analyses the protocol",
-            p.span,
-        );
-    }
     let profile = proto.group_profile()?;
     let Some(backend) = Backend::of(profile) else {
         let span = proto.group_span().unwrap_or(proto.name.span);
@@ -206,6 +197,8 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
         hashed: Vec::new(),
         invs: Vec::new(),
         helpers: BTreeSet::new(),
+        expect: None,
+        tmp: 0,
     };
     for r in &proto.roles {
         if g.role_index(&r.name).is_ok() {
@@ -218,6 +211,19 @@ pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
             bound_in: HashMap::new(),
         });
     }
+    // WS20 part a M5 brings the asymmetric schemes to the VM; until then the generator refuses.
+    if let Some(d) = (proto.prims.iter()).find(|d| matches!(d.kind, PrimKind::Sig | PrimKind::Kem))
+    {
+        return reject(
+            format!(
+                "`{} {}` has no VM implementation yet (WS20 part a M5)",
+                d.kind.keyword(),
+                d.name.name
+            ),
+            d.span,
+        );
+    }
+    g.provision_psks()?;
     g.setup()?;
     for (i, step) in proto.steps.iter().enumerate() {
         g.step(i, step)?;
@@ -597,7 +603,8 @@ impl<'p> Gen<'p> {
             .enumerate()
             .flat_map(|(i, r)| r.items.iter().map(move |item| (i, item)))
             .collect();
-        let mut pass = 0;
+        // Pass 0 belongs to the `psk` entries, when there are any.
+        let mut pass = usize::from(!self.proto.psks.is_empty());
         while !pending.is_empty() {
             let before = pending.len();
             let mut next = Vec::new();
@@ -703,9 +710,17 @@ impl<'p> Gen<'p> {
             step,
             kind: b.kind,
         };
+        if let ExprKind::Call { callee, args } = &b.value.kind
+            && let Some((d, "dec")) = self.proto.prim_item(&callee.name)
+        {
+            let (_, alias) = prims::import(d.kind, &d.name.name, &d.scheme.name);
+            return self.bind_dec(r, e, b, &alias, args);
+        }
+        self.expect = b.ty.as_ref().map(|t| t.name.clone());
         let (code, ty) = self.expr(&Scope::Role(r, Some(site)), &b.value)?;
+        self.expect = None;
         if let Some(t) = &b.ty
-            && t.name != ty.name()
+            && !self.annotated(&t.name, ty)
         {
             return reject(
                 format!("`{}` declared {} but is {}", b.name.name, t.name, ty.name()),
@@ -989,35 +1004,16 @@ impl<'p> Gen<'p> {
                 let ty = match (t.as_str(), bytes_width(t)) {
                     ("Scalar", _) => Ty::Scalar,
                     (_, Some(n @ 1..=64)) => Ty::Bytes(n as usize),
+                    (t, _) if t.contains('.') => self.random_declared(t, span)?,
                     _ => return reject("random expects `Scalar` or `Bytes<N>`, N <= 64", span),
                 };
                 let Scope::Role(r, Some(site)) = scope else {
                     return reject("`random` is only supported in a binding", span);
                 };
-                self.draws.push(Draw {
-                    role: self.roles[*r].name.clone(),
-                    var: site.var.to_string(),
-                    step: site.step.map(str::to_string),
-                    ty,
-                    len: match ty {
-                        Ty::Bytes(n) => n,
-                        _ => self.backend.profile.group.spec().wide_len,
-                    },
-                });
-                let draws = &mut self.roles[*r].entries[site.entry].entry.draws;
-                draws.push(self.draws.len() - 1);
+                let (r, entry, var, step) = (*r, site.entry, site.var, site.step);
                 // `rand` is secret; a draw a `let` binds is public, as the labels say (WS14 §5).
-                let k = draws.len() - 1;
-                let draw = match site.kind {
-                    BindingKind::Let => format!("declassify(rnd_{k}, \"label:let\")"),
-                    _ => format!("rnd_{k}"),
-                };
-                Ok(match ty {
-                    Ty::Scalar => (format!("mb_scalar_from_wide({draw})"), ty),
-                    Ty::BYTES => (format!("mbp_first32({draw})"), ty),
-                    Ty::Bytes(n) => (format!("{}({draw})", self.helper(Helper::First(n))), ty),
-                    _ => unreachable!("a draw is a scalar or bytes"),
-                })
+                let public = site.kind == BindingKind::Let;
+                Ok((self.draw((r, entry), var, step, ty, public), ty))
             }
             ("inv", [a]) => match self.expr(scope, a)? {
                 (c, Ty::Scalar) => {
@@ -1083,6 +1079,7 @@ impl<'p> Gen<'p> {
                 format!("{} needs a string literal tag first", callee.name),
                 span,
             ),
+            (name, _) if name.contains('.') => self.prim_call(scope, callee, args, span),
             (other, _) => reject(format!("unsupported call `{other}`"), span),
         }
     }
