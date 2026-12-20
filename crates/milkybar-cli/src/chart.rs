@@ -261,7 +261,7 @@ pub fn draw(trace: &AttackTrace, unicode: bool, color: bool) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use milkybar_core::attack::{AttackClaim, AttackTrace, WireAction, WireEvent};
-    use milkybar_core::runtime::Value;
+    use milkybar_core::term::Value;
 
     use super::draw;
 
