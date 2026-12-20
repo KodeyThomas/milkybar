@@ -609,7 +609,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 _ => None,
             };
             if let (Some(d), Some(Verdict::Attack { attack_trace, .. })) = (&declared, &found)
-                && d.check(proto, &g.kind, attack_trace).is_err()
+                && d.check(src, &g.kind, attack_trace).is_err()
             {
                 rejected[i] = rejected[i].take().or(found);
                 continue;
@@ -1485,7 +1485,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     }
     if let Some(d) = Declared::of(proto) {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
-            d.settle(proto, &g.kind, r, &sessions_work);
+            d.settle(src, &g.kind, r, &sessions_work);
         }
     }
     let rom = proto.threat.as_ref().is_some_and(|t| t.rom_programmable);

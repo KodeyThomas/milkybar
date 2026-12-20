@@ -2,6 +2,7 @@
 //! row, with the randomness and the network supplied by the caller. See the crate README.
 
 mod network;
+pub mod replay;
 pub mod report;
 
 use std::collections::HashMap;

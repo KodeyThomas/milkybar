@@ -23,6 +23,7 @@ use super::coverage::{
     agreement_coverage_gap, secrecy_coverage_gap, summary_agreement_coverage_gap,
     summary_secrecy_coverage_gap,
 };
+use super::declared::{Replayed, TraceReplay, ast_replay};
 use super::driver::attack_in;
 use super::fragment::{in_fragment, summary_in_fragment};
 use super::goals;
@@ -37,7 +38,7 @@ use super::soundness::{
 };
 use super::special::{special_soundness, summary_special_soundness};
 use super::summary::{Prepared, Summary, VmRun};
-use super::{AttackOptions, AttackReport, GoalResult, Verdict};
+use super::{AttackOptions, AttackReport, AttackTrace, GoalResult, Verdict};
 use crate::ast::{GoalKind, Protocol};
 use crate::group::{Field, GroupId};
 use crate::span::Diagnostic;
@@ -85,6 +86,10 @@ pub(super) trait RunSource<F: Field> {
     /// The send slots of a session and what the verifier compares each delivered value
     /// with, for the oracle search.
     fn oracle_slots(&self, verifier: &str) -> Vec<Slot<'_>>;
+
+    /// A replay of `trace`'s draws and deliveries, for the declared counts' agreement
+    /// re-check.
+    fn replay(&self, trace: &AttackTrace) -> Result<Box<dyn Replayed + '_>, String>;
 
     /// The proof structure of the soundness goal `verifier accepts => knows owner.witness`
     /// and its gate, read from this source's view of the protocol (`soundness.rs`).
@@ -169,12 +174,17 @@ impl<F: Field> RunSource<F> for Ast<'_> {
     fn oracle_slots(&self, verifier: &str) -> Vec<Slot<'_>> {
         slots(self.0, verifier)
     }
+
+    fn replay(&self, trace: &AttackTrace) -> Result<Box<dyn Replayed + '_>, String> {
+        Ok(Box::new(ast_replay(self.0, trace)?))
+    }
 }
 
 /// The symbolic VM's runs: every binding and assertion evaluated from the entry summaries.
 /// Anything a summary cannot answer is a [`RunSource::gap`].
 pub(super) struct Vm<'p> {
     proto: &'p Protocol,
+    replayer: Option<&'p dyn TraceReplay>,
     prepared: Prepared<'p>,
     gap: RefCell<Option<String>>,
 }
@@ -183,6 +193,7 @@ impl<'p> Vm<'p> {
     pub(super) fn new(proto: &'p Protocol, summary: &'p Summary) -> Vm<'p> {
         Vm {
             proto,
+            replayer: None,
             prepared: Prepared::new(proto, summary),
             gap: RefCell::new(None),
         }
@@ -259,18 +270,31 @@ impl<F: Field> RunSource<F> for Vm<'_> {
     fn oracle_slots(&self, verifier: &str) -> Vec<Slot<'_>> {
         summary_slots(self.proto, self.prepared.summary, verifier)
     }
+
+    /// The compiled protocol's replay, when the caller gave one; without it no re-check
+    /// passes.
+    fn replay(&self, trace: &AttackTrace) -> Result<Box<dyn Replayed + '_>, String> {
+        let replayer = (self.replayer).ok_or("a run the VM source cannot replay")?;
+        Ok(Box::new(replayer.replay(trace)?))
+    }
 }
 
 /// [`attack`](super::attack) over the runs of `summary` instead of the AST engine's. A run
 /// the summary cannot build where the AST engine would stop with an error (the honest run, a
-/// menu run) leaves every goal `UNKNOWN`.
+/// menu run) leaves every goal `UNKNOWN`. `replayer` replays an attack on the compiled
+/// protocol for the declared counts' agreement re-check; without one, an agreement attack
+/// that needs the re-check is `UNKNOWN`.
 pub fn attack_with_summary<R: RngCore + CryptoRng>(
     proto: &Protocol,
     summary: &Summary,
+    replayer: Option<&dyn TraceReplay>,
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
-    let vm = Vm::new(proto, summary);
+    let vm = Vm {
+        replayer,
+        ..Vm::new(proto, summary)
+    };
     let report = match proto.group_profile()?.group {
         GroupId::Ristretto255 => {
             attack_in::<R, curve25519_dalek::Scalar, _>(proto, &vm, options, rng)

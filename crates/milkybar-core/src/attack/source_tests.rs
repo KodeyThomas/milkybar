@@ -86,6 +86,13 @@ impl RunSource<Scalar> for Probe<'_> {
     fn oracle_slots(&self, verifier: &str) -> Vec<crate::attack::oracle::Slot<'_>> {
         RunSource::<Scalar>::oracle_slots(&self.ast, verifier)
     }
+
+    fn replay(
+        &self,
+        trace: &crate::attack::AttackTrace,
+    ) -> Result<Box<dyn crate::attack::declared::Replayed + '_>, String> {
+        RunSource::<Scalar>::replay(&self.ast, trace)
+    }
 }
 
 fn schnorr() -> Protocol {

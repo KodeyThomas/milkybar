@@ -177,3 +177,13 @@ heldout at both ISAs, and `scripts/check-examples.sh`, `check-heldout.sh` and
 `check-corpus.sh` fail otherwise. A role whose generated code skips the
 `assert` the trace relies on is not confirmed
 (`crates/milkybar-cli/src/confirm_vm_tests.rs`).
+
+## Replaying traces for the attack engine
+
+`replay::StateReplay` implements the attack engine's `TraceReplay` (WS18 M10): it runs a
+trace's draws and deliveries on the role artifacts, as the confirmation above does, and
+returns, per session, the roles whose `verify` accepted and every role's state variables at
+their manifest offsets (points in their wire encoding). The engine's VM source uses it to
+re-check an agreement attack under declared per-role session counts
+(`milkybar-core::attack::declared`). A run that diverges from the trace's wires, traps or
+runs out of gas replays nothing, and the attack is then `UNKNOWN`.
