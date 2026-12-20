@@ -117,6 +117,13 @@ fn eq_guard(a: u256, b: u256) -> u256 {
     return 2u256;
 }
 
+fn inv_guard(a: u256) -> u256 {
+    if a == 0u256 {
+        return 0u256;
+    }
+    return a % L;
+}
+
 fn eq_loop(a: u256, b: u256) -> u256 {
     let mut n = 0u256;
     for i in 0..3u64 {
@@ -303,6 +310,21 @@ fn branch_rules() {
     assert!(matches!(l.constraints[..], [(n, true)] if eq(&l, n)) && l.guards.is_empty());
     let l = run("eq_guard", &g, &[scalar(4), scalar(5)]).unwrap();
     assert!(matches!(l.guards[..], [(n, false)] if eq(&l, n)) && l.constraints.is_empty());
+    // A scalar against a constant word is an Eq with the constant, and a scalar reduced
+    // by the group order is itself (`inv`'s zero check and `powmod`'s `a % m`).
+    let l = run("inv_guard", &g, &[scalar(4)]).unwrap();
+    let [(n, false)] = l.guards[..] else {
+        panic!("{:?}", l.guards)
+    };
+    let Node::Eq(x, y) = l.nodes[n as usize].0 else {
+        panic!("{:?}", l.nodes[n as usize])
+    };
+    assert!(matches!(l.nodes[y as usize].0, Node::Const(c) if c == U256::ZERO));
+    assert!(
+        l.output
+            .iter()
+            .all(|b| matches!(b.word, Tag::Whole(m) | Tag::Byte(m, _) if m == x))
+    );
     // An assert that fails: the run rejects, and the constraint it broke is false here.
     let l = run("eq_assert", &g, &[scalar(4), scalar(5)]).unwrap();
     assert!(matches!(l.outcome, Outcome::Revert { .. }));
