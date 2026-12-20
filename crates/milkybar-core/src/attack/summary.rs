@@ -633,11 +633,12 @@ impl<'p, F: Field> VmRun<'p, F> {
                 acc
             }
             &Node::Inv(a) => match self.node(ctx, open, a)? {
-                // The protocol tier traps on `inv(0)`: the run is inconclusive.
+                // The compiled entry traps on `inv(0)`: the participant aborts, as in the AST
+                // engine, and the rest of the run goes on without it.
                 Dual {
                     val: Value::Scalar(s),
                     ..
-                } if s.is_zero() => return Err(self.fail("`inv(0)` traps")),
+                } if s.is_zero() => return Err(Ev::Unbound),
                 Dual {
                     sym: Sym::Scalar(p),
                     val: Value::Scalar(s),

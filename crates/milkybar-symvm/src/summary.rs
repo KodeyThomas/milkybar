@@ -310,9 +310,12 @@ impl<'a> Resolve<'a> {
                 return Err(fail(&format!("sends something other than `{}`", m.var)));
             }
         }
-        // Its constraints, one per generated `assert` of the entry, in order.
+        // Its constraints, one per generated `assert` of the entry, in order. With none, every
+        // assert was on constants and folded away: the random-input check showed the entry takes
+        // the honest path whatever it is sent, so each holds by construction.
         let sites = self.sites();
-        if sites.len() != self.lift.constraints.len() {
+        let folded = self.lift.constraints.is_empty();
+        if !folded && sites.len() != self.lift.constraints.len() {
             return Err(fail(&format!(
                 "{} constraints for {} asserts",
                 self.lift.constraints.len(),
@@ -320,7 +323,7 @@ impl<'a> Resolve<'a> {
             )));
         }
         let mut constraints = Vec::new();
-        for (&(n, want), site) in self.lift.constraints.iter().zip(sites) {
+        for (k, site) in sites.into_iter().enumerate() {
             let check = match site.kind {
                 AssertKind::Protocol => Check::Protocol(site.span),
                 AssertKind::Decode(_) => Check::Decode,
@@ -328,7 +331,14 @@ impl<'a> Resolve<'a> {
                 // A decryption check has no summary term until the AEAD rows (WS20 part a M6).
                 AssertKind::Decrypt => return Err(fail("a decryption check")),
             };
-            constraints.push((self.term(n).map_err(|w| fail(&w))?, want, check));
+            let (term, want) = match folded {
+                true => (self.intern(Term::True), true),
+                false => {
+                    let (n, want) = self.lift.constraints[k];
+                    (self.term(n).map_err(|w| fail(&w))?, want)
+                }
+            };
+            constraints.push((term, want, check));
         }
         let mut guards = Vec::new();
         for &(n, dir) in &self.lift.guards {

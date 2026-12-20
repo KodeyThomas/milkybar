@@ -293,7 +293,8 @@ fn the_vm_engine_agrees_where_it_summarizes() {
 /// confirmed `ATTACK` stands and the disagreement is printed, in text and in JSON.
 #[test]
 fn both_engines_keep_an_attack_and_print_the_disagreement() {
-    let file = "examples/heldout/r06_inv_tag.mb";
+    // A constant state scalar (`k = 0`) is a summary gap.
+    let file = "examples/corpus/nonce_fixed_zero.mb";
     let vm = attack(&[file, "--seed", SEED, "--engine", "vm"]);
     assert_eq!(code(&vm), 3);
     assert!(verdicts(&vm).iter().all(|v| v.ends_with("UNKNOWN")));
