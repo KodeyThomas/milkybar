@@ -4,16 +4,21 @@
 //! The solver consumes [`RunData`] and never asks how it was built. [`RunSource`] is the one
 //! way the engine builds it: [`Ast`] evaluates the protocol's expressions (`sim.rs`), and the
 //! [`Vm`] evaluates the entry summaries the symbolic VM lifts from the compiled artifact
-//! ([`Summary`], WS18 M9b). Everything else the engine reads from the protocol stays on the
-//! AST until WS18 M10 rebases it. `attack` uses the AST engine; [`attack_with_summary`] and
-//! [`compare`] are for the engines' differential (WS18 M11) and its tests.
+//! ([`Summary`], WS18 M9b). WS18 M10 rebases the syntactic HOLDS rules one module at a time:
+//! a source also answers the rules rebased so far ([`RunSource::tag_binding`]), and
+//! [`compare_rules`] sets both engines' answers side by side. Everything else the engine reads
+//! from the protocol stays on the AST until later M10 PRs. `attack` uses the AST engine;
+//! [`attack_with_summary`], [`compare`] and [`compare_rules`] are for the engines'
+//! differential (WS18 M11) and its tests.
 
 use std::cell::RefCell;
 
 use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256};
 
+use super::bind::{TagBinding, summary_tag_binding, tag_binding};
 use super::driver::attack_in;
+use super::goals;
 use super::report::describe;
 use super::schedule::{self, Event};
 use super::sim::{
@@ -21,7 +26,7 @@ use super::sim::{
 };
 use super::summary::{Prepared, Summary, VmRun};
 use super::{AttackOptions, AttackReport, GoalResult, Verdict};
-use crate::ast::Protocol;
+use crate::ast::{GoalKind, Protocol};
 use crate::group::{Field, GroupId};
 use crate::span::Diagnostic;
 
@@ -50,6 +55,10 @@ pub(super) trait RunSource<F: Field> {
     fn gap(&self) -> Option<String> {
         None
     }
+
+    /// A hash tag that settles the agreement `goal`, read from this source's view of the
+    /// protocol (`bind.rs`).
+    fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding>;
 
     /// [`RunSource::run_on`] over the sequential schedule.
     fn run<'a, R: RngCore + CryptoRng>(
@@ -84,6 +93,10 @@ impl<F: Field> RunSource<F> for Ast<'_> {
 
     fn sequential(&self, sessions: usize) -> Vec<Event> {
         schedule::sequential(self.0, sessions)
+    }
+
+    fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding> {
+        tag_binding(self.0, goal)
     }
 }
 
@@ -140,6 +153,10 @@ impl<F: Field> RunSource<F> for Vm<'_> {
     fn gap(&self) -> Option<String> {
         self.gap.borrow().clone()
     }
+
+    fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding> {
+        summary_tag_binding(self.prepared.summary, goal)
+    }
 }
 
 /// [`attack`](super::attack) over the runs of `summary` instead of the AST engine's. A run
@@ -183,6 +200,48 @@ fn sessions(proto: &Protocol) -> usize {
         .flat_map(|t| t.sessions.iter().map(|(_, n)| *n as usize))
         .max()
         .unwrap_or(1)
+}
+
+/// What one syntactic HOLDS rule concludes for one goal on each engine's view of the
+/// protocol: the reason it gives, or `None` where it does not apply.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleOutcome {
+    pub rule: &'static str,
+    pub goal: String,
+    pub ast: Option<String>,
+    pub vm: Option<String>,
+}
+
+/// The syntactic HOLDS rules rebased onto summaries (WS18 M10), on both engines' views of
+/// the protocol, for every goal they apply to. During the migration a rule may conclude on
+/// the VM only where it concludes on the AST (the symbolic VM's README, section 6.10).
+pub fn compare_rules(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
+    (proto.goals.iter())
+        .filter_map(|g| {
+            let GoalKind::Agreement {
+                verifier,
+                peer,
+                vars,
+                injective,
+            } = &g.kind
+            else {
+                return None;
+            };
+            let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
+            let goal = goals::Agreement {
+                verifier: &verifier.name,
+                peer: &peer.name,
+                vars: &names,
+                injective: *injective,
+            };
+            Some(RuleOutcome {
+                rule: "tag_binding",
+                goal: describe(g),
+                ast: tag_binding(proto, &goal).map(|b| b.describe()),
+                vm: summary_tag_binding(summary, &goal).map(|b| b.describe()),
+            })
+        })
+        .collect()
 }
 
 /// How the two engines' runs of one protocol compare.
