@@ -3,18 +3,24 @@
 
 use milkybar_lang::{Severity, compile, secrecy};
 
-/// `(code, message)` of every secrecy warning for `src`.
-fn warnings(src: &str) -> Vec<(&'static str, String)> {
+/// `(code, message)` of every secrecy diagnostic for `src`: errors, bar the L0412 warning.
+fn diagnostics(src: &str) -> Vec<(&'static str, String)> {
     let program = compile(src).unwrap_or_else(|d| panic!("{src}: {d:?}"));
     secrecy::check(&program)
         .into_iter()
-        .inspect(|d| assert_eq!(d.severity, Severity::Warning))
+        .inspect(|d| {
+            let severity = match d.code {
+                Some("L0412") => Severity::Warning,
+                _ => Severity::Error,
+            };
+            assert_eq!(d.severity, severity, "{d:?}");
+        })
         .map(|d| (d.code.expect("code"), d.message))
         .collect()
 }
 
 fn one(src: &str) -> (&'static str, String) {
-    let w = warnings(src);
+    let w = diagnostics(src);
     assert_eq!(w.len(), 1, "{src}: {w:?}");
     w.into_iter().next().unwrap()
 }
@@ -92,13 +98,13 @@ fn constant_time_operations_are_allowed() {
             return (k *% p +% k -% p) ^ ~k ^ (k & p) | x;
         }}"
     );
-    assert_eq!(warnings(&src), []);
+    assert_eq!(diagnostics(&src), []);
 }
 
 #[test]
 fn unannotated_programs_have_no_secrets() {
     let src = "fn f(k: u256) -> u256 { if k == 1u256 { return k / 3u256; } return k; }";
-    assert_eq!(warnings(src), []);
+    assert_eq!(diagnostics(src), []);
 }
 
 #[test]
@@ -122,7 +128,7 @@ fn a_secret_argument_reaching_a_callee_sink_is_l0402_with_the_chain() {
         "mid(b) -> leaf(b) -> the `if` condition in `leaf`"
     );
     let rendered = d.render("f.mb", src);
-    assert!(rendered.contains("warning[L0402]"), "{rendered}");
+    assert!(rendered.contains("error[L0402]"), "{rendered}");
     assert!(rendered.contains("(f.mb:1:31)"), "{rendered}");
 }
 
@@ -203,7 +209,7 @@ fn qualified_results_fields_and_parameters() {
     ];
     for (src, code) in cases {
         let src = format!("{structs}\n{src}");
-        let codes: Vec<_> = warnings(&src).into_iter().map(|w| w.0).collect();
+        let codes: Vec<_> = diagnostics(&src).into_iter().map(|w| w.0).collect();
         assert_eq!(codes, code.iter().copied().collect::<Vec<_>>(), "{src}");
     }
 }
@@ -225,7 +231,7 @@ fn precompile_references_meet_their_contract() {
     // The `prim_*_smul` references scan all 256 bits of the scalar (decision 7).
     let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../../lib/lang");
     let source = std::fs::read_to_string(format!("{root}/prims.mb")).unwrap();
-    assert_eq!(warnings(&source), []);
+    assert_eq!(diagnostics(&source), []);
 }
 
 #[test]
@@ -251,7 +257,11 @@ fn unproven_checks_on_secrets_are_l0422() {
         "return p + p;",
     ] {
         let src = format!("fn f(k: secret u64, p: u64) -> u64 {{ {body} }}");
-        assert!(warnings(&src).is_empty(), "{body}: {:?}", warnings(&src));
+        assert!(
+            diagnostics(&src).is_empty(),
+            "{body}: {:?}",
+            diagnostics(&src)
+        );
     }
 }
 

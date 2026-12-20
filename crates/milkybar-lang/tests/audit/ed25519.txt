@@ -1,2 +1,2 @@
 audit: prims.mb ed25519.mb --secret emul.k --secret emul_base.k --secret encode.p
-0 declassification(s), 0 secrecy warning(s)
+0 declassification(s), 0 secrecy error(s), 0 warning(s)

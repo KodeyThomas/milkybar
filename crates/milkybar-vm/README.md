@@ -390,9 +390,11 @@ selection, and `ADDMOD`/`MULMOD` by a fixed-shape Knuth division with masked
 corrections. `DIV`, `SDIV`, `MOD` and `SMOD` are **variable-time on the host
 and for public operands only**: they keep the early-exit Knuth division, whose
 time depends on the operand lengths, and a secret operand leaks through host
-time. WS14 decision 3 makes both operands of `/` and `%` secret sinks once
-secret qualifiers land; until then milkybar-lang does not stop a secret
-reaching them, and `lower ct` (VM traces) does not see host time.
+time. WS14 decision 3 makes both operands of `/` and `%` secret sinks:
+since WS14 M5, `milkybar lang check`, `lower` and `compile` reject a `secret`
+value reaching them (L0404). That covers values the source marks `secret`
+(every `lib/lang` entry secret is); `lower ct` (VM traces) does not see host
+time.
 
 Tier H (`crates/milkybar-lang/README.md` §6; 10^5 samples per class, fixed
 versus random secret, |t| > 4.5 fails; `ADDMOD`/`MULMOD` as `key op key mod

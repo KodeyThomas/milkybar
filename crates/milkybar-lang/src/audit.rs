@@ -3,7 +3,7 @@
 //! golden lists of `lib/lang` (`tests/audit/`) are this output.
 
 use crate::ast::{self, Type};
-use crate::span::{Diagnostic, SourceMap, Span};
+use crate::span::{Diagnostic, Severity, SourceMap, Span};
 use crate::{Label, ir, lexer, parser, secrecy};
 
 /// Files compiled as one program, in order, as the `lib/lang` bundles are.
@@ -36,7 +36,7 @@ impl Bundle {
     }
 
     /// Compile with each `(function, parameter)` of `secrets` marked `secret`, and list every
-    /// `declassify` and secrecy warning. An error is returned rendered.
+    /// `declassify` and secrecy diagnostic. A compile error is returned rendered.
     pub fn audit(&self, secrets: &[(String, String)]) -> Result<String, String> {
         let rendered = |ds: Vec<Diagnostic>| ds.iter().map(|d| self.render(d)).collect::<String>();
         let tokens = lexer::lex(&self.source).map_err(rendered)?;
@@ -66,24 +66,32 @@ impl Bundle {
                 d.reason
             );
         }
-        for w in &audit.warnings {
-            let code = w.code.map(|c| format!("[{c}]")).unwrap_or_default();
+        let mut errors = 0;
+        for d in &audit.diagnostics {
+            let severity = match d.severity {
+                Severity::Error => {
+                    errors += 1;
+                    "error"
+                }
+                Severity::Warning => "warning",
+            };
+            let code = d.code.map(|c| format!("[{c}]")).unwrap_or_default();
             out += &format!(
-                "warning{code} {} in {}: {}\n",
-                self.locate(w.span),
-                enclosing(prog, w.span),
-                w.message
+                "{severity}{code} {} in {}: {}\n",
+                self.locate(d.span),
+                enclosing(prog, d.span),
+                d.message
             );
-            for (note, at) in &w.notes {
+            for (note, at) in &d.notes {
                 if let Some(at) = at {
                     out += &format!("  flow: {note} ({})\n", self.locate(*at));
                 }
             }
         }
         out += &format!(
-            "{} declassification(s), {} secrecy warning(s)\n",
+            "{} declassification(s), {errors} secrecy error(s), {} warning(s)\n",
             audit.declassified.len(),
-            audit.warnings.len()
+            audit.diagnostics.len() - errors
         );
         out
     }
@@ -152,10 +160,10 @@ mod tests {
             "audit: a.mb b.mb --secret f.k\n\
              declassify a.mb:2:8 in `f`: \"zero is rejected\"\n\
              declassify b.mb:4:20 in test \"t\": \"why\"\n\
-             warning[L0402] a.mb:3:12 in `f`: a secret argument reaches the dividend of `/` or `%` in `g`\n  \
+             error[L0402] a.mb:3:12 in `f`: a secret argument reaches the dividend of `/` or `%` in `g`\n  \
              flow: g(x) -> the dividend of `/` or `%` in `g` (b.mb:2:12)\n\
              warning[L0412] b.mb:4:20 in test \"t\": `declassify` of a value that is already public\n\
-             2 declassification(s), 2 secrecy warning(s)\n"
+             2 declassification(s), 1 secrecy error(s), 1 warning(s)\n"
         );
     }
 
@@ -173,7 +181,7 @@ mod tests {
             bundle
                 .audit(&[])
                 .unwrap()
-                .ends_with("0 declassification(s), 0 secrecy warning(s)\n")
+                .ends_with("0 declassification(s), 0 secrecy error(s), 0 warning(s)\n")
         );
     }
 
