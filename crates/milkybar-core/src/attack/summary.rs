@@ -119,14 +119,27 @@ pub struct Message {
     pub known: bool,
 }
 
+/// Where a role's state variable gets its value, from the manifest's labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Origin {
+    Secret,
+    Nonce,
+    Public,
+    Let,
+    /// Read from a wire message.
+    Received,
+    /// Imported by a role-level `knows`.
+    Knows,
+}
+
 /// Every entry of a protocol's artifact, or why the protocol has no faithful summary.
 #[derive(Clone, Debug, Default)]
 pub struct Summary {
     pub entries: Vec<Entry>,
     /// Every message of the protocol, in the manifest's order.
     pub messages: Vec<Message>,
-    /// `(role, var)` of every `public` binding, from the manifest's labels.
-    pub publics: Vec<(String, String)>,
+    /// `(role, var, origin)` of every role's state variable, from the manifest's labels.
+    pub origins: Vec<(String, String, Origin)>,
     /// Set when some entry did not lift whole or failed validation: no run is built.
     pub gap: Option<String>,
 }
@@ -507,6 +520,25 @@ impl<'p, F: Field> VmRun<'p, F> {
         }
         self.open.insert(key, open);
         sides
+    }
+
+    /// The values both sides of the `verify` assertion at `span` already have, when it is an
+    /// equality the entry needs to hold: read back after the assertion is checked, so nothing
+    /// new is evaluated.
+    pub(super) fn side_values(
+        &self,
+        session: usize,
+        role: &str,
+        span: Span,
+    ) -> Option<(Dual<F>, Dual<F>)> {
+        let &(e, c) = self.prepared.asserts.get(&span)?;
+        let (n, want, _) = self.entry(e).constraints[c];
+        let Node::Eq(a, b) = self.entry(e).nodes[n as usize] else {
+            return None;
+        };
+        let open = self.open.get(&(Some(session), role.to_string()))?;
+        let side = |m: NodeId| open.memo.get(&m).cloned();
+        (open.entry == e && want).then(|| side(a).zip(side(b)))?
     }
 
     fn node<R: RngCore + CryptoRng>(

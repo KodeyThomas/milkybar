@@ -10,13 +10,85 @@
 //!   is no evidence, since an out-of-count peer session can supply the match;
 //! - secrecy and soundness HOLDS stand: removing role sessions only takes
 //!   knowledge and transcripts away from the attacker.
+//!
+//! The agreement re-check replays the attack's draws and deliveries: on the AST runtime for
+//! the AST engine, and on the compiled protocol for the VM source (WS18 M10, [`TraceReplay`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::goals::max_matching;
+use super::source::RunSource;
 use super::{AttackClaim, AttackTrace, GoalResult, Verdict, WireAction, WireEvent};
 use crate::ast::{GoalKind, Protocol};
-use crate::runtime::{Replay, replay};
+use crate::group::Field;
+use crate::runtime::{Replay, ReplayReport, replay};
+
+/// A replay of an attack trace's draws and deliveries, as the agreement re-check reads it.
+pub(super) trait Replayed {
+    fn sessions(&self) -> usize;
+    /// Whether `role`'s `verify` accepts in session `s`.
+    fn accepted(&self, s: usize, role: &str) -> bool;
+    /// Whether `a` in session `sa` and `b` in session `sb` hold the same value of `var`
+    /// (`false` when `a` holds none).
+    fn same(&self, var: &str, a: (usize, &str), b: (usize, &str)) -> bool;
+}
+
+impl Replayed for ReplayReport {
+    fn sessions(&self) -> usize {
+        self.sessions.len()
+    }
+
+    fn accepted(&self, s: usize, role: &str) -> bool {
+        self.accepted[s].contains(role)
+    }
+
+    fn same(&self, var: &str, (sa, a): (usize, &str), (sb, b): (usize, &str)) -> bool {
+        let get = |s: usize, r: &str| self.sessions[s].get(r).and_then(|e| e.get(var));
+        get(sa, a).is_some_and(|x| get(sb, b) == Some(x))
+    }
+}
+
+/// A replay of an attack trace on the compiled protocol: per session, the roles whose
+/// `verify` accepts and each role's state variables, wire-encoded.
+#[derive(Clone, Debug, Default)]
+pub struct VmReplay {
+    pub accepted: Vec<BTreeSet<String>>,
+    /// Per session, by role, then by variable; a role that never ran has none.
+    pub states: Vec<BTreeMap<String, BTreeMap<String, Vec<u8>>>>,
+}
+
+impl Replayed for VmReplay {
+    fn sessions(&self) -> usize {
+        self.states.len()
+    }
+
+    fn accepted(&self, s: usize, role: &str) -> bool {
+        self.accepted[s].contains(role)
+    }
+
+    fn same(&self, var: &str, (sa, a): (usize, &str), (sb, b): (usize, &str)) -> bool {
+        let get = |s: usize, r: &str| self.states[s].get(r).and_then(|e| e.get(var));
+        get(sa, a).is_some_and(|x| get(sb, b) == Some(x))
+    }
+}
+
+/// Replays an attack trace on the compiled protocol, for the VM source's agreement
+/// re-check; the host implements it.
+pub trait TraceReplay {
+    fn replay(&self, trace: &AttackTrace) -> Result<VmReplay, String>;
+}
+
+/// The AST runtime's replay of `trace`.
+pub(super) fn ast_replay(proto: &Protocol, trace: &AttackTrace) -> Result<ReplayReport, String> {
+    let plan = Replay {
+        sessions: trace.sessions,
+        draws: trace.draws.clone(),
+        deliveries: (trace.wires.iter())
+            .map(|w| (w.slot, w.delivered.clone()))
+            .collect(),
+    };
+    replay(proto, &plan).map_err(|_| "a run that does not replay".to_string())
+}
 
 pub(super) struct Declared {
     counts: BTreeMap<String, usize>,
@@ -49,16 +121,16 @@ impl Declared {
     }
 
     /// The verdict under the declared counts; `bounds` as in [`Verdict::within`].
-    pub(super) fn settle(
+    pub(super) fn settle<F: Field>(
         &self,
-        proto: &Protocol,
+        src: &impl RunSource<F>,
         kind: &GoalKind,
         r: &mut GoalResult,
         bounds: &str,
     ) {
         r.verdict = match (&r.verdict, kind) {
             (Verdict::Attack { attack_trace, .. }, _) => {
-                match self.check(proto, kind, attack_trace) {
+                match self.check(src, kind, attack_trace) {
                     Ok(()) => return,
                     Err(why) => {
                         Verdict::Unknown(format!("an attack was found, but it relies on {why}"))
@@ -80,9 +152,9 @@ impl Declared {
     }
 
     /// Why `trace` does not hold under the declared counts, if it does not.
-    pub(super) fn check(
+    pub(super) fn check<F: Field>(
         &self,
-        proto: &Protocol,
+        src: &impl RunSource<F>,
         kind: &GoalKind,
         trace: &AttackTrace,
     ) -> Result<(), String> {
@@ -154,30 +226,17 @@ impl Declared {
                 let GoalKind::Agreement { vars, .. } = kind else {
                     return Err("a claim for another goal".into());
                 };
-                let plan = Replay {
-                    sessions: trace.sessions,
-                    draws: trace.draws.clone(),
-                    deliveries: trace
-                        .wires
-                        .iter()
-                        .map(|w| (w.slot, w.delivered.clone()))
-                        .collect(),
-                };
-                let run =
-                    replay(proto, &plan).map_err(|_| "a run that does not replay".to_string())?;
-                let n = run.sessions.len();
+                let run = src.replay(trace)?;
+                let n = run.sessions();
                 let accepting: Vec<usize> = (0..n)
-                    .filter(|s| run.accepted[*s].contains(verifier) && ok(verifier, *s))
+                    .filter(|s| run.accepted(*s, verifier) && ok(verifier, *s))
                     .collect();
                 // A tainted peer session may hold anything, so it matches every one.
                 let matches = |v: usize, p: usize| {
                     !ok(peer, p)
-                        || vars.iter().all(|x| {
-                            let get = |s: usize, r: &str| {
-                                run.sessions[s].get(r).and_then(|e| e.get(&x.name))
-                            };
-                            get(v, verifier).is_some_and(|a| get(p, peer) == Some(a))
-                        })
+                        || vars
+                            .iter()
+                            .all(|x| run.same(&x.name, (v, verifier), (p, peer)))
                 };
                 let adj: Vec<Vec<usize>> = accepting
                     .iter()

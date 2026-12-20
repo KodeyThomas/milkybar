@@ -15,6 +15,7 @@ milkybar-proto = { path = "../milkybar-proto" }
 milkybar-vm = { path = "../milkybar-vm" }
 
 [dev-dependencies]
+milkybar-host = { path = "../milkybar-host" }
 milkybar-lang = { path = "../milkybar-lang" }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 

@@ -7,11 +7,9 @@ use super::budget::{
     MAX_ATTACK_WORK, MAX_INTERLEAVED_SESSIONS, MAX_ORACLE_CONFIGS, MAX_SECRECY_EXTRA, WorkBudget,
     product_bounds,
 };
-use super::coverage::agreement_coverage_gap;
 use super::declared::Declared;
 use super::delivery::delivery_facts;
 use super::deriv::{constant_deriv, secrecy_constants};
-use super::fragment::in_fragment;
 use super::goals::{Agreement, agreement_violated_target, check_agreement, check_secrecy, targets};
 use super::know::{KnowledgeSpec, build_knowledge_with_budget};
 use super::oracle::Oracle;
@@ -475,7 +473,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     let coverage_gap: Vec<Option<String>> = proto
         .goals
         .iter()
-        .map(|g| agreement_coverage_gap(proto, &g.kind))
+        .map(|g| src.agreement_coverage_gap(&g.kind))
         .collect();
     // A hash tag can settle an agreement goal in a single session, provided its
     // key stays underivable in every explored run.
@@ -627,7 +625,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 _ => None,
             };
             if let (Some(d), Some(Verdict::Attack { attack_trace, .. })) = (&declared, &found)
-                && d.check(proto, &g.kind, attack_trace).is_err()
+                && d.check(src, &g.kind, attack_trace).is_err()
             {
                 rejected[i] = rejected[i].take().or(found);
                 continue;
@@ -891,7 +889,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         ) {
             continue;
         }
-        if let Err(reason) = in_fragment(proto, &verifier.name) {
+        if let Err(reason) = src.in_fragment(&verifier.name) {
             deriv_state[i] = DerivState::NotApplicable(reason);
             continue;
         }
@@ -1074,7 +1072,6 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         }
         let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
         let oracle = Oracle {
-            proto,
             src,
             sessions: settings.sessions,
             spec: &spec,
@@ -1410,7 +1407,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                     && !settings.passive
                     && !masked[i]
                     && !shielded[i]
-                    && let Some(why) = super::coverage::secrecy_coverage_gap(proto)
+                    && let Some(why) = src.secrecy_coverage_gap()
                 {
                     return Verdict::Unknown(format!(
                         "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
@@ -1558,7 +1555,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     }
     if let Some(d) = Declared::of(proto) {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
-            d.settle(proto, &g.kind, r, &sessions_work);
+            d.settle(src, &g.kind, r, &sessions_work);
         }
     }
     let rom = proto.threat.as_ref().is_some_and(|t| t.rom_programmable);

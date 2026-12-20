@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::facts::{Facts, first_writer, node_refs, reachable};
+use super::summary::{Entry, Node, NodeId, Origin, Part, Summary};
 use super::syntax::{
     bindings_with_owner, expr_refs, public_decl, role_binding, verifier_trusts, wire_delivered_to,
     wire_sent_names,
@@ -454,4 +456,356 @@ fn hidden_in(proto: &Protocol, owner: &str, e: &Expr) -> bool {
         }
     }
     false
+}
+
+/// A summary node in its entry.
+type At<'s> = (&'s Entry, NodeId);
+
+/// The children of a summary node.
+fn children(node: &Node) -> Vec<NodeId> {
+    match node {
+        Node::Field(_)
+        | Node::Inbox(_)
+        | Node::Draw { .. }
+        | Node::Generator(_)
+        | Node::Identity
+        | Node::Const(_)
+        | Node::True => Vec::new(),
+        &Node::Add(a, b)
+        | &Node::Sub(a, b)
+        | &Node::Mul(a, b)
+        | &Node::PointAdd(a, b)
+        | &Node::Eq(a, b) => vec![a, b],
+        &Node::Neg(a)
+        | &Node::Inv(a)
+        | &Node::Pow(a, _)
+        | &Node::PointDbl(a)
+        | &Node::PointNeg(a)
+        | &Node::Not(a)
+        | &Node::NonZero(a) => vec![a],
+        Node::Msm(pairs) => pairs.iter().flat_map(|&(k, p)| [k, p]).collect(),
+        Node::Hash { items, .. } => items.iter().map(|i| i.1).collect(),
+    }
+}
+
+/// The coverage predicates over the entry summaries (WS18 M10). They over-approximate the
+/// AST's: every value a predicate cannot tell is treated as the one that reports a gap.
+struct Cover<'s> {
+    facts: Facts<'s>,
+    summary: &'s Summary,
+}
+
+impl<'s> Cover<'s> {
+    /// Every binding: a setup or step write other than a received value's own.
+    fn bindings(&self) -> Vec<(&'s str, &'s str, At<'s>)> {
+        let summary: &'s Summary = self.summary;
+        (summary.entries.iter())
+            .filter(|e| e.part != Part::Verify)
+            .flat_map(|e| e.writes.iter().map(move |(v, n)| (e, v, *n)))
+            .filter(|(e, v, n)| !matches!(&e.nodes[*n as usize], Node::Inbox(w) if w == *v))
+            .map(|(e, v, n)| (e.role.as_str(), v.as_str(), (e, n)))
+            .collect()
+    }
+
+    /// Every node `kind` accepts that `at` reaches, through `role`'s bindings of the names it
+    /// reads, each with whether arithmetic or a call lies on the way.
+    fn reach(&self, role: &str, at: At<'s>, kind: fn(&Node) -> bool) -> Vec<(At<'s>, bool)> {
+        let mut out = Vec::new();
+        let mut seen = BTreeSet::new();
+        let mut stack = vec![(at, false)];
+        while let Some(((e, n), nested)) = stack.pop() {
+            if !seen.insert((std::ptr::from_ref(e), n)) {
+                continue;
+            }
+            let node = &e.nodes[n as usize];
+            if kind(node) {
+                out.push(((e, n), nested));
+            }
+            match node {
+                Node::Field(v) | Node::Inbox(v) => {
+                    let writers = self.facts.writers(role, v);
+                    stack.extend(writers.into_iter().map(|w| (w, nested)));
+                }
+                _ => stack.extend(children(node).into_iter().map(|m| ((e, m), true))),
+            }
+        }
+        out
+    }
+
+    /// The first node `kind` accepts that `at` reaches, as the AST's `resolve_call` finds it:
+    /// a name through `role`'s first binding of it, else the parts in source order.
+    fn first(
+        &self,
+        role: &str,
+        at: At<'s>,
+        kind: fn(&Node) -> bool,
+        seen: &mut BTreeSet<String>,
+    ) -> Option<At<'s>> {
+        let (e, n) = at;
+        let node = &e.nodes[n as usize];
+        if kind(node) {
+            return Some(at);
+        }
+        match node {
+            Node::Field(v) | Node::Inbox(v) => {
+                let next = first_writer(&self.facts, role, v).filter(|_| seen.insert(v.clone()))?;
+                self.first(role, next, kind, seen)
+            }
+            _ => (children(node).into_iter()).find_map(|m| self.first(role, (e, m), kind, seen)),
+        }
+    }
+
+    /// Whether the attacker may compute node `at` of `role` from its parts: `false` only for
+    /// a draw, or a name labelled secret or nonce (or a binding built from one), that no wire
+    /// carries. A part the entry writes to a wire-sent name is known as such.
+    fn computable(&self, role: &str, (e, n): At<'s>, visiting: &mut BTreeSet<String>) -> bool {
+        match &e.nodes[n as usize] {
+            Node::Field(v) | Node::Inbox(v) => self.name_computable(role, v, visiting),
+            Node::Draw { var, .. } => self.facts.wire_sent(var),
+            node => (children(node).into_iter()).all(|m| {
+                (e.writes.iter()).any(|w| w.1 == m && self.facts.wire_sent(&w.0))
+                    || self.computable(role, (e, m), visiting)
+            }),
+        }
+    }
+
+    fn name_computable(&self, role: &str, var: &str, visiting: &mut BTreeSet<String>) -> bool {
+        if self.facts.wire_sent(var) {
+            return true;
+        }
+        if !visiting.insert(var.to_string()) {
+            return false;
+        }
+        let computed = match self.facts.origin(role, var) {
+            Some(Origin::Secret | Origin::Nonce) => false,
+            Some(Origin::Let) => {
+                let writers = self.facts.writers(role, var);
+                writers.is_empty()
+                    || (writers.into_iter()).any(|w| self.computable(role, w, visiting))
+            }
+            _ => true,
+        };
+        visiting.remove(var);
+        computed
+    }
+}
+
+/// [`agreement_coverage_gap`] over the entry summaries: the same five gaps, each reported
+/// wherever the summary cannot rule it out. A summary with a gap is a coverage gap.
+pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind) -> Option<String> {
+    let GoalKind::Agreement { verifier, vars, .. } = goal else {
+        return None;
+    };
+    if let Some(gap) = &summary.gap {
+        return Some(format!(
+            "the symbolic VM has no summary of the protocol: {gap}"
+        ));
+    }
+    let cover = Cover {
+        facts: Facts(summary),
+        summary,
+    };
+    let facts = &cover.facts;
+    let tuple: BTreeSet<&str> = vars.iter().map(|v| v.name.as_str()).collect();
+    let bindings = cover.bindings();
+    // A plain copy of a received value.
+    for &(role, var, (e, n)) in &bindings {
+        let (Node::Field(src) | Node::Inbox(src)) = &e.nodes[n as usize] else {
+            continue;
+        };
+        if tuple.contains(var) && src != var && facts.delivered(role, src) {
+            return Some(format!(
+                "`{var}` is a plain copy of the received wire value `{src}`, and delivering a captured value on a different wire is not part of the modelled menu"
+            ));
+        }
+    }
+    let is_hash = |n: &Node| matches!(n, Node::Hash { .. });
+    let is_inv = |n: &Node| matches!(n, Node::Inv(_));
+    let mut visiting = BTreeSet::new();
+    for &(role, var, at) in &bindings {
+        if !tuple.contains(var) || !facts.wire_sent(var) {
+            continue;
+        }
+        for (target, nested) in cover.reach(role, at, is_hash) {
+            let Node::Hash { tag: label, .. } = &target.0.nodes[target.1 as usize] else {
+                continue;
+            };
+            if cover.computable(role, target, &mut visiting)
+                && cover.computable(role, at, &mut visiting)
+            {
+                let what = if nested {
+                    "expression containing a"
+                } else {
+                    ""
+                };
+                return Some(format!(
+                    "`{var}` is a wire-delivered {what}{}`{label}` hash over values computable from the wire; synthesising an attacker-chosen hash on that wire is not part of the modelled menu",
+                    if nested { " " } else { "" }
+                ));
+            }
+        }
+        for (target, nested) in cover.reach(role, at, is_inv) {
+            if cover.computable(role, target, &mut visiting)
+                && cover.computable(role, at, &mut visiting)
+            {
+                let what = if nested { "expression containing " } else { "" };
+                return Some(format!(
+                    "`{var}` is a wire-delivered {what}`inv` over values computable from the wire; synthesising an attacker-chosen inverse on that wire is not part of the modelled menu"
+                ));
+            }
+        }
+    }
+    // Wire tags of two roles that share a label without a separating constant.
+    let mut tags: Vec<(&str, &str, At)> = Vec::new();
+    for &(role, var, at) in bindings.iter().filter(|b| facts.wire_sent(b.1)) {
+        // The first hash, as the AST takes it: a later one is not the wire's tag.
+        let first = cover.first(role, at, is_hash, &mut BTreeSet::new());
+        tags.extend(first.map(|t| (role, var, t)));
+    }
+    tags.sort_by_key(|t| (t.0, t.1));
+    for (i, &(role_a, name_a, (ea, na))) in tags.iter().enumerate() {
+        for &(role_b, name_b, (eb, nb)) in &tags[i + 1..] {
+            let (
+                Node::Hash {
+                    tag: la, items: ia, ..
+                },
+                Node::Hash {
+                    tag: lb, items: ib, ..
+                },
+            ) = (&ea.nodes[na as usize], &eb.nodes[nb as usize])
+            else {
+                continue;
+            };
+            if role_a == role_b || la != lb || (!tuple.contains(name_a) && !tuple.contains(name_b))
+            {
+                continue;
+            }
+            let separated = ia.len() != ib.len()
+                || ia.iter().zip(ib).any(|(x, y)| {
+                    matches!(
+                        (&ea.nodes[x.1 as usize], &eb.nodes[y.1 as usize]),
+                        (Node::Const(p), Node::Const(q)) if p != q
+                    )
+                });
+            if !separated {
+                return Some(format!(
+                    "wire tags `{name_a}` ({role_a}) and `{name_b}` ({role_b}) share the hash label `{la}`; without direction separation the modelled menu cannot copy a tag from one wire onto another (reflection)"
+                ));
+            }
+        }
+    }
+    // A public value of another role, delivered without `knows`, that acceptance reads.
+    let has_tag = (bindings.iter())
+        .any(|&(role, var, at)| tuple.contains(var) && !cover.reach(role, at, is_hash).is_empty());
+    if has_tag {
+        let verifier = verifier.name.as_str();
+        let mut operands: BTreeSet<String> = (summary.entries.iter())
+            .filter(|e| e.role == verifier && e.part == Part::Verify)
+            .flat_map(|e| e.constraints.iter().flat_map(move |c| node_refs(e, c.0)))
+            .map(String::from)
+            .collect();
+        loop {
+            let more: BTreeSet<String> = (operands.iter())
+                .flat_map(|v| facts.writers(verifier, v))
+                .flat_map(|(e, n)| node_refs(e, n))
+                .map(String::from)
+                .collect();
+            let before = operands.len();
+            operands.extend(more);
+            if operands.len() == before {
+                break;
+            }
+        }
+        for name in &operands {
+            let owners = (summary.origins.iter())
+                .filter(|(r, v, o)| v == name && *o == Origin::Public && r != verifier);
+            for (owner, _, _) in owners {
+                let known = (summary.messages.iter())
+                    .any(|m| m.known && m.from == *owner && m.to == verifier && m.var == *name);
+                if facts.delivered(verifier, name) && !known {
+                    return Some(format!(
+                        "`{verifier}`'s acceptance depends on `{name}`, a public value received from `{owner}` on the wire without `knows`; substituting that wire value and synthesising the matching tag is not part of the modelled menu"
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// [`secrecy_coverage_gap`] over the entry summaries: a product, anywhere in a role's setup
+/// or step entries, of a value that reaches a delivery with one that reaches a draw, or a
+/// name labelled secret or nonce (or not labelled at all). A summary with a gap is a
+/// coverage gap.
+pub(super) fn summary_secrecy_coverage_gap(summary: &Summary) -> Option<String> {
+    if let Some(gap) = &summary.gap {
+        return Some(format!(
+            "the symbolic VM has no summary of the protocol: {gap}"
+        ));
+    }
+    let facts = Facts(summary);
+    // Whether a node reaches a name of `role` that `bad` accepts, through `role`'s bindings.
+    let reaches =
+        |role: &str, (e, n): At, bad: &dyn Fn(&str) -> bool, stop: &dyn Fn(&str) -> bool| {
+            let mut seen = BTreeSet::new();
+            let mut stack = vec![(e, n)];
+            while let Some((e, n)) = stack.pop() {
+                let mut nodes = BTreeSet::new();
+                reachable(e, n, &mut nodes);
+                for m in nodes {
+                    if let Node::Field(v) | Node::Inbox(v) = &e.nodes[m as usize] {
+                        if bad(v) {
+                            return true;
+                        }
+                        if !stop(v) && seen.insert(v.clone()) {
+                            stack.extend(facts.writers(role, v));
+                        }
+                    }
+                }
+            }
+            false
+        };
+    for e in summary.entries.iter().filter(|e| e.part != Part::Verify) {
+        let role = e.role.as_str();
+        let delivered = |at: At| reaches(role, at, &|v| facts.delivered(role, v), &|_| false);
+        let hidden = |(e, n): At| {
+            let draws = |e: &Entry, n: NodeId| {
+                let mut nodes = BTreeSet::new();
+                reachable(e, n, &mut nodes);
+                nodes
+                    .into_iter()
+                    .any(|m| matches!(e.nodes[m as usize], Node::Draw { .. }))
+            };
+            if draws(e, n) {
+                return true;
+            }
+            let secret = |v: &str| {
+                matches!(
+                    facts.origin(role, v),
+                    Some(Origin::Secret | Origin::Nonce) | None
+                ) || facts.writers(role, v).iter().any(|&(w, k)| draws(w, k))
+            };
+            let public = |v: &str| matches!(facts.origin(role, v), Some(Origin::Public));
+            reaches(role, (e, n), &secret, &public)
+        };
+        for (m, node) in e.nodes.iter().enumerate() {
+            let pairs: Vec<(NodeId, NodeId)> = match node {
+                &Node::Mul(a, b) => vec![(a, b)],
+                Node::Msm(pairs) => pairs.clone(),
+                _ => continue,
+            };
+            for (a, b) in pairs {
+                let (a, b) = ((e, a), (e, b));
+                if (delivered(a) && hidden(b)) || (delivered(b) && hidden(a)) {
+                    let var = (e.writes.iter())
+                        .find(|w| w.1 == m as NodeId)
+                        .map_or("a value", |w| w.0.as_str());
+                    return Some(format!(
+                        "`{var}` of `{role}` multiplies a delivered value by one the attacker cannot compute, and deliveries related across wires are not searched"
+                    ));
+                }
+            }
+        }
+    }
+    None
 }

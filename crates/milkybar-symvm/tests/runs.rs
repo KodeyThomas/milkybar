@@ -14,8 +14,10 @@ use std::thread;
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::summary::Summary;
 use milkybar_core::attack::{
-    AttackOptions, AttackReport, Verdict, attack, attack_with_summary, compare_rules,
+    AttackOptions, AttackReport, RuleOutcome, Verdict, attack, attack_with_summary, compare_rules,
 };
+use milkybar_core::span::Diagnostic;
+use milkybar_host::replay::StateReplay;
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
 use rand_core::OsRng;
@@ -58,6 +60,19 @@ fn summarized(path: &Path) -> Option<(String, Protocol, Summary)> {
     let summary = summarize(&g, &artifacts, &profile(), 16);
     let name = path.strip_prefix(root()).unwrap().display().to_string();
     Some((name, proto, summary))
+}
+
+/// The attack engine over `summary`'s runs, with the compiled protocol replaying attacks for
+/// the declared counts' re-check.
+fn vm_attack(
+    proto: &Protocol,
+    summary: &Summary,
+    options: &AttackOptions,
+) -> Result<AttackReport, Diagnostic> {
+    let g = milkybar_proto::generate(proto).expect("generates");
+    let artifacts = milkybar_proto::artifact::lower(&g, &profile()).expect("lowers");
+    let replay = StateReplay::new(&g, &artifacts, profile()).expect("interprets");
+    attack_with_summary(proto, summary, Some(&replay), options, &mut OsRng)
 }
 
 /// Every protocol under `examples/` that generates, summarized, in parallel through `f`.
@@ -175,7 +190,7 @@ fn the_vm_source_fails_closed() {
     let results = corpus(|name, proto, summary| {
         let options = AttackOptions::default();
         let ast = attack(&proto, &options, &mut OsRng).ok()?;
-        let vm = attack_with_summary(&proto, &summary, &options, &mut OsRng).ok()?;
+        let vm = vm_attack(&proto, &summary, &options).ok()?;
         let (a, v) = (kinds(&ast), kinds(&vm));
         let decided = |k: &str| matches!(k, "HOLDS" | "VACUOUS");
         if summary.gap.is_some() && (vm.exhaustive || v.iter().any(|g| decided(g.1))) {
@@ -221,7 +236,7 @@ fn a_summary_off_its_path_holds_nothing() {
     let (_, proto, mut summary) = summarized(&path).unwrap();
     assert!(summary.gap.is_none(), "{:?}", summary.gap);
     let options = AttackOptions::default();
-    let honest = attack_with_summary(&proto, &summary, &options, &mut OsRng).unwrap();
+    let honest = vm_attack(&proto, &summary, &options).unwrap();
     assert!(
         honest
             .results
@@ -233,7 +248,7 @@ fn a_summary_off_its_path_holds_nothing() {
         .next()
         .expect("a guard");
     guard.1 = !guard.1;
-    let report = attack_with_summary(&proto, &summary, &options, &mut OsRng).unwrap();
+    let report = vm_attack(&proto, &summary, &options).unwrap();
     assert!(!report.exhaustive);
     for g in &report.results {
         assert!(
@@ -297,6 +312,12 @@ fn rebased_rules_conclude_only_where_the_ast_does() {
             }
         }
     }
+    // The oracle search reads the same expected value for the same wires.
+    for (name, _, rules) in results.iter().filter(|r| !r.1) {
+        for r in rules.iter().filter(|r| r.rule == "oracle_slots") {
+            assert_eq!(r.ast, r.vm, "{name}: {}", r.goal);
+        }
+    }
     for ((rule, outcome), n) in &counts {
         eprintln!("  {rule:12} {outcome:24} {n:4}");
     }
@@ -326,8 +347,14 @@ fn summarized_src(src: &str) -> (Protocol, Summary) {
     (proto, summary)
 }
 
+fn tag_rule(proto: &Protocol, summary: &Summary) -> RuleOutcome {
+    (compare_rules(proto, summary).into_iter())
+        .find(|r| r.rule == "tag_binding")
+        .expect("an agreement goal")
+}
+
 fn agreement(proto: &Protocol, summary: &Summary) -> Verdict {
-    let r = attack_with_summary(proto, summary, &AttackOptions::default(), &mut OsRng).unwrap();
+    let r = vm_attack(proto, summary, &AttackOptions::default()).unwrap();
     (r.results.into_iter())
         .find(|g| g.goal.starts_with("agreement"))
         .expect("an agreement goal")
@@ -340,7 +367,7 @@ fn agreement(proto: &Protocol, summary: &Summary) -> Verdict {
 #[test]
 fn summary_tags_that_do_not_bind_are_not_holds() {
     let (proto, summary) = summarized_src(MAC);
-    let rule = |p: &Protocol, s: &Summary| compare_rules(p, s).remove(0);
+    let rule = |p: &Protocol, s: &Summary| tag_rule(p, s);
     let r = rule(&proto, &summary);
     assert!(r.vm.is_some() && r.vm == r.ast, "{r:?}");
     assert!(matches!(agreement(&proto, &summary), Verdict::Holds(_)));
@@ -367,11 +394,11 @@ fn summary_overwritable_imports_are_not_pinned() {
     let path = root().join("examples/corpus/commit_reveal_trusted_ok.mb");
     let src = std::fs::read_to_string(path).unwrap();
     let (proto, summary) = summarized_src(&src);
-    assert!(compare_rules(&proto, &summary)[0].vm.is_some());
+    assert!(tag_rule(&proto, &summary).vm.is_some());
     let overwritten = src.replace("choice, blind;", "choice, blind, commitment;");
     assert_ne!(overwritten, src);
     let (proto, summary) = summarized_src(&overwritten);
-    let r = &compare_rules(&proto, &summary)[0];
+    let r = tag_rule(&proto, &summary);
     assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
 }
 
@@ -395,7 +422,7 @@ fn mutate(base: &str, edits: &[(&str, &str)]) -> String {
 /// the rule on its summary, or has no summary, and never gets `HOLDS` from the VM source.
 fn special_mutants_are_not_holds(base: &str, mutants: &[&[(&str, &str)]]) {
     let soundness = |p: &Protocol, s: &Summary| {
-        let r = attack_with_summary(p, s, &AttackOptions::default(), &mut OsRng).unwrap();
+        let r = vm_attack(p, s, &AttackOptions::default()).unwrap();
         let rule = compare_rules(p, s)
             .into_iter()
             .find(|r| r.rule == "special_soundness");
@@ -605,8 +632,139 @@ fn summary_soundness_gate_classifies_challenges() {
         let options = AttackOptions::default();
         let (a, v) = (
             attack(&proto, &options, &mut OsRng).unwrap(),
-            attack_with_summary(&proto, &summary, &options, &mut OsRng).unwrap(),
+            vm_attack(&proto, &summary, &options).unwrap(),
         );
         assert_eq!(kinds(&a), kinds(&v), "{gate}");
+    }
+}
+
+/// The outcome of `rule` on `src`'s summary, which must match the AST's: `Some` where the
+/// rule settles, `None` where it reports a gap or the summary has one.
+fn rule_on(src: &str, rule: &str) -> Option<String> {
+    let (proto, summary) = try_summarized(src).unwrap();
+    let r = (compare_rules(&proto, &summary).into_iter())
+        .find(|r| r.rule == rule)
+        .unwrap();
+    assert!(r.vm.is_none() || r.vm == r.ast, "{r:?}");
+    r.vm
+}
+
+/// The fragment and coverage checks on summaries: the MAC is in the fragment and covered,
+/// and an inverse (outside the fragment, and an agreed value the attacker computes from the
+/// wire), a wire hash the attacker computes, or a secret multiplied by a delivered value leaves
+/// each check unsettled on both engines.
+#[test]
+fn summary_fragment_and_coverage_gaps() {
+    let secret = MAC.replace("goal agreement", "goal secrecy B.b; goal agreement");
+    for (src, rule, settles) in [
+        (MAC.to_string(), "fragment", true),
+        (MAC.to_string(), "agreement_coverage", true),
+        (secret.clone(), "secrecy_coverage", true),
+        (
+            mutate(MAC, &[("let n = random(Scalar);", "let n = inv(m);")]),
+            "fragment",
+            false,
+        ),
+        (
+            mutate(MAC, &[(r#""mac", m, K); }"#, r#""mac", m, n); }"#)]),
+            "agreement_coverage",
+            false,
+        ),
+        (
+            mutate(
+                MAC,
+                &[
+                    ("let n = random(Scalar);", "let n = inv(m);"),
+                    ("on { m, t }", "on { m, n, t }"),
+                ],
+            ),
+            "agreement_coverage",
+            false,
+        ),
+        (
+            mutate(
+                &secret,
+                &[("verify B", "step z { B { let z = b * m; } } verify B")],
+            ),
+            "secrecy_coverage",
+            false,
+        ),
+    ] {
+        assert_eq!(rule_on(&src, rule).is_some(), settles, "{rule}: {src}");
+    }
+}
+
+/// The oracle search on summaries: held-out r07 and r08 are forged by recomputing the tag the
+/// verifier's summary compares the wire with (`oracle_tests.rs`'s `recomputed_tags_forge_
+/// agreement`), and the two engines read the same expected wires.
+#[test]
+fn summary_oracle_forges_recomputed_tags() {
+    for path in ["r07_two_step_relay", "r08_dh_mac_bound_tag"] {
+        let path = root()
+            .join("examples/heldout")
+            .join(path)
+            .with_extension("mb");
+        let (_, proto, summary) = summarized(&path).unwrap();
+        assert!(summary.gap.is_none(), "{:?}", summary.gap);
+        let slots = (compare_rules(&proto, &summary).into_iter())
+            .find(|r| r.rule == "oracle_slots")
+            .unwrap();
+        assert!(slots.vm.as_ref().is_some_and(|s| !s.is_empty()) && slots.vm == slots.ast);
+        let Verdict::Attack { derivation, .. } = agreement(&proto, &summary) else {
+            panic!("{}: expected an attack", path.display());
+        };
+        let derived = |l: &String| l.contains("derives before that slot");
+        assert!(derivation.iter().any(derived), "{derivation:?}");
+    }
+}
+
+fn verdict_of<'r>(r: &'r AttackReport, goal: &str) -> &'r Verdict {
+    let g = r.results.iter().find(|g| g.goal.starts_with(goal));
+    &g.expect("the goal").verdict
+}
+
+/// The declared counts on summaries (`tests.rs`'s cases): q11's replay attack reuses only A's
+/// first session, so it stands once the compiled protocol replays it, and is `UNKNOWN`
+/// without a replay; a peer running fewer sessions never holds agreement; and an attack that
+/// needs an out-of-count session is `UNKNOWN`.
+#[test]
+fn summary_declared_counts() {
+    let path = root().join("examples/heldout/q11_no_nonce_auth.mb");
+    let (_, proto, summary) = summarized(&path).unwrap();
+    assert!(summary.gap.is_none(), "{:?}", summary.gap);
+    let options = AttackOptions::default();
+    let replayed = vm_attack(&proto, &summary, &options).unwrap();
+    let v = verdict_of(&replayed, "agreement");
+    assert!(matches!(v, Verdict::Attack { .. }), "{v:?}");
+    let unreplayed = attack_with_summary(&proto, &summary, None, &options, &mut OsRng).unwrap();
+    let v = verdict_of(&unreplayed, "agreement");
+    assert!(matches!(v, Verdict::Unknown(_)), "{v:?}");
+
+    let det = r#"protocol Det { group G = Ristretto255;
+      role A { secret k = random(Scalar); public K = k * G; } role B { knows A.K; }
+      step s1 { A { let m = K; } A -> B: m; } verify B { assert m == K; }
+      threat { sessions A = 1, B = 2; network active; }
+      goal agreement B accepts with A on { m }; }"#;
+    let (proto, summary) = summarized_src(det);
+    let v = verdict_of(&vm_attack(&proto, &summary, &options).unwrap(), "agreement").clone();
+    assert!(!matches!(v, Verdict::Holds(_)), "{v:?}");
+
+    let reuse = "protocol Reuse { group G = Ristretto255;
+      role A { secret x = random(Scalar); public X = x * G; nonce k = random(Scalar); }
+      role B { knows A.X; }
+      step s1 { A { let c = random(Scalar); let s = k + c * x; } A -> B: c; A -> B: s; }
+      verify B { assert s == s; }
+      threat { sessions A = 1, B = 2; network active; } goal secrecy A.x; }";
+    for (src, attack) in [
+        (reuse.to_string(), false),
+        (reuse.replace("A = 1", "A = 2"), true),
+    ] {
+        let (proto, summary) = summarized_src(&src);
+        let r = vm_attack(&proto, &summary, &options).unwrap();
+        let v = verdict_of(&r, "secrecy");
+        assert_eq!(matches!(v, Verdict::Attack { .. }), attack, "{v:?}");
+        if let Verdict::Unknown(why) = v {
+            assert!(why.contains("beyond a declared count"), "{why}");
+        }
     }
 }

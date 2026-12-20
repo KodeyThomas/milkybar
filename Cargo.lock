@@ -241,6 +241,7 @@ dependencies = [
  "milkybar-oracle",
  "milkybar-proto",
  "milkybar-record",
+ "milkybar-symvm",
  "milkybar-vm",
  "rand_core",
 ]
@@ -358,6 +359,7 @@ dependencies = [
  "curve25519-dalek",
  "k256",
  "milkybar-core",
+ "milkybar-host",
  "milkybar-lang",
  "milkybar-lower",
  "milkybar-proto",

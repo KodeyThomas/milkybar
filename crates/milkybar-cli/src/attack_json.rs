@@ -5,6 +5,7 @@ use milkybar_core::attack::{AttackClaim, AttackTrace, GoalResult, Verdict, WireA
 use milkybar_core::term::Value;
 
 use crate::confirm_vm::Replay;
+use crate::engine::{self, Disagreement, Engine};
 use crate::json::Json;
 
 fn num(n: usize) -> Json {
@@ -54,6 +55,33 @@ pub(crate) fn goal(line: usize, r: &GoalResult, replay: Option<&(Replay, u16)>) 
         map.insert("vm_replay".into(), vm_replay(replay));
     }
     out
+}
+
+/// `engine` on every goal but the default engine's, and under `--engine both` the engines'
+/// own verdicts (`engines`: `ast` and `vm`, each `verdict` and `reason`, and `conflict`)
+/// where they differ.
+pub(crate) fn with_engine(mut goal: Json, engine: Engine, d: Option<&Disagreement>) -> Json {
+    let Json::Obj(map) = &mut goal else {
+        return goal;
+    };
+    if engine != Engine::Ast {
+        map.insert("engine".into(), engine.name().into());
+    }
+    if let Some(d) = d {
+        let side = |v: &Verdict| {
+            Json::obj([
+                ("verdict", engine::kind(v).into()),
+                ("reason", engine::reason(v).into()),
+            ])
+        };
+        let engines = Json::obj([
+            ("ast", side(&d.ast)),
+            ("vm", side(&d.vm)),
+            ("conflict", Json::Bool(d.conflict)),
+        ]);
+        map.insert("engines".into(), engines);
+    }
+    goal
 }
 
 /// `{"status": "confirmed" | "not_reproduced" | "unknown" | "skipped" | "disabled", ..}`, with the
