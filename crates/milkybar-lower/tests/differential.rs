@@ -422,6 +422,53 @@ fn eq_gate(a: bool, b: bool) -> bool { return a == b; }
     }
 }
 
+/// WS14 decision 12: `bool as uN` is 0 or 1 and lowers to nothing, at both isas.
+#[test]
+fn bool_casts_differential_at_both_isas() {
+    let source = r#"
+const ONE: u8 = true as u8;
+fn same(x: bool) -> bool { return x; }
+fn to8(x: bool) -> u8 { return x as u8; }
+fn to256(x: bool) -> u256 { return x as u256; }
+fn mask(a: u8, b: u8) -> u256 { return 0u256 -% ((a < b) as u256); }
+fn mix(a: u8, b: u8) -> u8 {
+    let lt = (a < b) as u8;
+    let eq = (a == b) as u8;
+    let odd = (!(a > b) && (a & ONE) == ONE) as u8;
+    return lt + eq * 2u8 + odd * 4u8 + (false as u8) * 8u8;
+}
+"#;
+    let program = compile_ok(source);
+    for isa in [1, 2] {
+        let profile = Profile {
+            gas_schedule_id: isa,
+            ..profile()
+        };
+        let lower = |entry| match lower_program(&program, entry, &profile) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("lowering failed: {errors:?}"),
+        };
+        let same = lower("same");
+        for entry in ["to8", "to256"] {
+            let lowered = lower(entry);
+            assert_eq!(lowered.bytes, same.bytes, "{entry} at isa {isa}");
+            for x in [false, true] {
+                let (args, vm) = ([Value::Bool(x)], [word(x.into())]);
+                check_at(&lowered, &program, entry, &args, &vm, &profile);
+            }
+        }
+        for entry in ["mask", "mix"] {
+            let lowered = lower(entry);
+            for a in [0u64, 1, 2, 3, 255] {
+                for b in [0u64, 1, 2, 3, 255] {
+                    let (args, vm) = ([narrow_arg(a, 8), narrow_arg(b, 8)], [word(a), word(b)]);
+                    check_at(&lowered, &program, entry, &args, &vm, &profile);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn calls_and_argument_order_differential() {
     let source = r#"
