@@ -1494,7 +1494,23 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         }
     }
     let rom = proto.threat.as_ref().is_some_and(|t| t.rom_programmable);
-    if let Some(shape) = super::concurrency::shape(proto) {
+    let shapes = super::concurrency::shapes(proto);
+    if let Some((_, shape)) = shapes.first() {
+        // The guard lifts per shape (README §4.7), here for aggregated nonces
+        // only: the interleaved menu was exhaustive, the theories are the
+        // reviewed group and hash ones, nothing is compromised, and no
+        // signer's challenge can be steered after it reveals its nonce.
+        let lifted = settings.interleave
+            && exhaustive
+            && settings.sessions <= MAX_INTERLEAVED_SESSIONS
+            && !prims
+            && settings.corrupt.is_empty()
+            && settings.leaks.is_empty()
+            && settings.grants.is_empty()
+            && shapes
+                .iter()
+                .all(|(k, _)| *k == super::concurrency::Kind::Aggregate)
+            && super::concurrency::ros_risk(proto).is_none();
         for (r, g) in results.iter_mut().zip(&proto.goals) {
             if !matches!(
                 g.kind,
@@ -1502,12 +1518,16 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             ) {
                 continue;
             }
-            if let Verdict::Holds(m) = &r.verdict {
+            if let Verdict::Holds(m) = &mut r.verdict {
+                if lifted {
+                    m.push_str(&format!("; {} ({shape})", super::concurrency::LIFTED));
+                    continue;
+                }
                 r.verdict =
                     Verdict::Unknown(format!("{m}; but {} ({shape})", super::concurrency::REASON));
             }
-            if rom && matches!(r.verdict, Verdict::Unknown(_)) {
-                notes.push(super::concurrency::ros_note(&r.goal, &shape));
+            if rom && !lifted && matches!(r.verdict, Verdict::Unknown(_)) {
+                notes.push(super::concurrency::ros_note(&r.goal, shape));
             }
         }
     }

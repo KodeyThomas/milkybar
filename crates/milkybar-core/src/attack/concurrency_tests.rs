@@ -1,6 +1,15 @@
 use super::Verdict;
-use super::concurrency::{REASON, shape};
-use super::tests::{is_holds, run_file, verdict};
+use super::concurrency::{Kind, LIFTED, REASON, ros_risk, shape, shapes};
+use super::tests::{is_holds, run_file, run_src, verdict};
+
+fn example(name: &str) -> String {
+    let path = format!("{}/../../examples/{name}.mb", env!("CARGO_MANIFEST_DIR"));
+    std::fs::read_to_string(path).unwrap()
+}
+
+fn parse(src: &str) -> crate::ast::Protocol {
+    crate::parser::parse_str(src).unwrap()
+}
 
 fn shape_of(name: &str) -> Option<String> {
     let path = format!("{}/../../examples/{name}.mb", env!("CARGO_MANIFEST_DIR"));
@@ -121,4 +130,118 @@ fn rom_programmable_never_holds() {
             "{g}: {v:?}"
         );
     }
+}
+
+/// The guard lifts for the aggregate shape (README §4.7): interleaved,
+/// exhaustive, and no signer's challenge steerable after its nonce is out.
+#[test]
+fn an_aggregate_with_no_ros_precondition_lifts_the_guard() {
+    let src = example("concurrent/nonce_fold");
+    let p = parse(&src);
+    assert_eq!(
+        shapes(&p),
+        [(
+            Kind::Aggregate,
+            "`R` in A sums nonces of A and B".to_string()
+        )]
+    );
+    assert_eq!(ros_risk(&p), None);
+    let r = run_src(&src);
+    assert!(r.exhaustive);
+    let v = verdict(&r, "soundness A");
+    assert!(
+        matches!(v, Verdict::Holds(m) if m.contains(LIFTED)),
+        "{v:?}"
+    );
+}
+
+/// Without interleaving, or with a sampled menu, the guard stays; with a leak
+/// or a corruption the goal is not HOLDS either way.
+#[test]
+fn the_guard_stays_without_each_condition() {
+    let src = example("concurrent/nonce_fold");
+    let line = "threat { sessions B = 2; interleave; }";
+    assert!(src.contains(line));
+    for (threat, sampled) in [
+        ("threat { sessions B = 2; }", false),
+        ("threat { sessions B = 3; interleave; }", true),
+    ] {
+        let r = run_src(&src.replace(line, threat));
+        assert_eq!(r.exhaustive, !sampled, "{threat}");
+        let v = verdict(&r, "soundness A");
+        assert!(guarded(v), "{threat}: {v:?}");
+    }
+    for threat in [
+        "threat { sessions B = 2; interleave; leak A.xa; }",
+        "threat { sessions B = 2; interleave; corrupt A; }",
+    ] {
+        let r = run_src(&src.replace(line, threat));
+        let v = verdict(&r, "soundness A");
+        assert!(!is_holds(v), "{threat}: {v:?}");
+    }
+}
+
+/// Two-round MuSig and blind Schnorr hand the signer its challenge after its
+/// nonce is out, which is ROS's precondition, so they keep their UNKNOWN.
+#[test]
+fn a_challenge_delivered_after_the_nonce_is_a_ros_risk() {
+    for (name, role) in [
+        ("concurrent/musig_2of2", "`sb` of B"),
+        ("concurrent/blind_schnorr", "`s` of Signer"),
+        ("goals/musig_2of2", "`sb` of B"),
+    ] {
+        let why = ros_risk(&parse(&example(name))).expect(name);
+        assert!(
+            why.contains(role) && why.contains("depends on `c`"),
+            "{name}: {why}"
+        );
+    }
+}
+
+/// Three-round MuSig: each signer commits to its nonce point before either
+/// reveals one and checks the other's reveal against that commitment.
+const MUSIG_3ROUND: &str = r#"protocol MuSig3 {
+    group G = Ristretto255 encoding ristretto255 hash sha256;
+    threat { sessions B = 2; interleave; }
+    role B { secret xb = random(Scalar); public XB = xb * G; knows A.X; }
+    role A { secret xa = random(Scalar); knows B.XB; public X = xa * G + XB; }
+    role V { knows A.X; }
+    step commit_b { B { nonce kb = random(Scalar); let RB = kb * G; let tb = hash("com", RB); } B -> A: tb; }
+    step commit_a { A { nonce ka = random(Scalar); let RA = ka * G; let ta = hash("com", RA); } A -> B: ta; }
+    step reveal_b { B -> A: RB; }
+    step reveal_a { A { assert hash("com", RB) == tb; } A -> B: RA; }
+    step cosign {
+        B { assert hash("com", RA) == ta; let RS = RA + RB; let cb = hash_scalar("musig", X, RS); let sb = kb + cb * xb; }
+        B -> A: sb;
+    }
+    step sign { A { let R = RA + RB; let c = hash_scalar("musig", X, R); let s = ka + c * xa + sb; } A -> V: R, s; }
+    verify V { assert s * G == R + hash_scalar("musig", X, R) * X; }
+    goal soundness V accepts => knows A.xa;
+}"#;
+
+/// A commitment received before the reveal and checked before the response
+/// binds the late value; without the check, or with the commitment arriving
+/// after the reveal, the late value is a ROS risk.
+#[test]
+fn a_commitment_binds_a_value_received_after_the_nonce() {
+    assert_eq!(ros_risk(&parse(MUSIG_3ROUND)), None);
+    let unchecked = MUSIG_3ROUND.replace(r#"assert hash("com", RA) == ta; "#, "");
+    let why = ros_risk(&parse(&unchecked)).expect("unchecked");
+    assert!(why.contains("`sb` of B depends on `RA`"), "{why}");
+    let late = MUSIG_3ROUND
+        .replace("} A -> B: ta; }", "} }")
+        .replace("A -> B: RA;", "A -> B: RA, ta;");
+    let why = ros_risk(&parse(&late)).expect("late");
+    assert!(why.contains("`sb` of B depends on `RA`"), "{why}");
+}
+
+/// Three-round MuSig also unblinds (A offsets B's response by its own
+/// nonce), a shape this guard does not lift yet.
+#[test]
+fn three_round_musig_keeps_the_unblinding_shape() {
+    let kinds: Vec<Kind> = shapes(&parse(MUSIG_3ROUND))
+        .into_iter()
+        .map(|(k, _)| k)
+        .collect();
+    assert!(kinds.contains(&Kind::Aggregate) && kinds.contains(&Kind::Unblinding));
 }
