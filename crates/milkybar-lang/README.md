@@ -602,8 +602,10 @@ every modulus (a built-in list of standard primes, or a certificate).
 M6 (field types in the front end, §4) is implemented: `field` declarations,
 the type rules, the operators, the built-ins and conversions, `Checked<T>`,
 the interpreter's native arithmetic (`src/field.rs`), L0423–L0426 in the
-checker and L0427 in the secrecy checker. The lowering rejects every field
-type and built-in, and `select`, until M7. A certificate is written after the
+checker and L0427 in the secrecy checker. M7 (the `vm-isa-2` lowering onto
+the `F_*` precompiles, and `select` on both ISAs) is implemented too; see
+`crates/milkybar-lower/README.md`, "Field types (WS16 M7)". `vm-isa-1` rejects
+field types until M8. A certificate is written after the
 modulus, one `q^e: a` per prime factor of `F` (`^e` defaults to 1); a factor
 above 2^64 that is not on the built-in list carries its own `by { .. }`:
 
