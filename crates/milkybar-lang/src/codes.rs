@@ -61,6 +61,11 @@ pub const PUB_MISPLACED: &str = "L0447";
 pub const LEGACY_AMBIGUOUS: &str = "L0448";
 /// An entry that names a function of an imported module.
 pub const IMPORTED_ENTRY: &str = "L0449";
+/// (warning) An import whose alias is never used.
+pub const UNUSED_IMPORT: &str = "L0450";
+/// (warning) A private item of an imported module that no `pub` item, `test` block or root item
+/// reaches.
+pub const UNUSED_ITEM: &str = "L0451";
 /// (warning) The same file text loaded as two modules through different paths.
 pub const DUPLICATE_MODULE: &str = "L0452";
 
