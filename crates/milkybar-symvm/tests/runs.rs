@@ -14,7 +14,7 @@ use std::thread;
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::summary::Summary;
 use milkybar_core::attack::{
-    AttackOptions, AttackReport, Verdict, attack, attack_with_summary, compare_rules,
+    AttackOptions, AttackReport, RuleOutcome, Verdict, attack, attack_with_summary, compare_rules,
 };
 use milkybar_symvm::summary::summarize;
 use milkybar_vm::Profile;
@@ -326,6 +326,12 @@ fn summarized_src(src: &str) -> (Protocol, Summary) {
     (proto, summary)
 }
 
+fn tag_rule(proto: &Protocol, summary: &Summary) -> RuleOutcome {
+    (compare_rules(proto, summary).into_iter())
+        .find(|r| r.rule == "tag_binding")
+        .expect("an agreement goal")
+}
+
 fn agreement(proto: &Protocol, summary: &Summary) -> Verdict {
     let r = attack_with_summary(proto, summary, &AttackOptions::default(), &mut OsRng).unwrap();
     (r.results.into_iter())
@@ -340,7 +346,7 @@ fn agreement(proto: &Protocol, summary: &Summary) -> Verdict {
 #[test]
 fn summary_tags_that_do_not_bind_are_not_holds() {
     let (proto, summary) = summarized_src(MAC);
-    let rule = |p: &Protocol, s: &Summary| compare_rules(p, s).remove(0);
+    let rule = |p: &Protocol, s: &Summary| tag_rule(p, s);
     let r = rule(&proto, &summary);
     assert!(r.vm.is_some() && r.vm == r.ast, "{r:?}");
     assert!(matches!(agreement(&proto, &summary), Verdict::Holds(_)));
@@ -367,11 +373,11 @@ fn summary_overwritable_imports_are_not_pinned() {
     let path = root().join("examples/corpus/commit_reveal_trusted_ok.mb");
     let src = std::fs::read_to_string(path).unwrap();
     let (proto, summary) = summarized_src(&src);
-    assert!(compare_rules(&proto, &summary)[0].vm.is_some());
+    assert!(tag_rule(&proto, &summary).vm.is_some());
     let overwritten = src.replace("choice, blind;", "choice, blind, commitment;");
     assert_ne!(overwritten, src);
     let (proto, summary) = summarized_src(&overwritten);
-    let r = &compare_rules(&proto, &summary)[0];
+    let r = tag_rule(&proto, &summary);
     assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
 }
 
@@ -608,5 +614,54 @@ fn summary_soundness_gate_classifies_challenges() {
             attack_with_summary(&proto, &summary, &options, &mut OsRng).unwrap(),
         );
         assert_eq!(kinds(&a), kinds(&v), "{gate}");
+    }
+}
+
+/// The outcome of `rule` on `src`'s summary, which must match the AST's: `Some` where the
+/// rule settles, `None` where it reports a gap or the summary has one.
+fn rule_on(src: &str, rule: &str) -> Option<String> {
+    let (proto, summary) = try_summarized(src).unwrap();
+    let r = (compare_rules(&proto, &summary).into_iter())
+        .find(|r| r.rule == rule)
+        .unwrap();
+    assert!(r.vm.is_none() || r.vm == r.ast, "{r:?}");
+    r.vm
+}
+
+/// The fragment and coverage checks on summaries: the MAC is in the fragment and covered,
+/// and a wire hash the attacker computes, an inverse, or a secret multiplied by a delivered
+/// value leaves each check unsettled on both engines.
+#[test]
+fn summary_fragment_and_coverage_gaps() {
+    let secret = MAC.replace("goal agreement", "goal secrecy B.b; goal agreement");
+    for (src, rule, settles) in [
+        (MAC.to_string(), "fragment", true),
+        (MAC.to_string(), "agreement_coverage", true),
+        (secret.clone(), "secrecy_coverage", true),
+        (
+            mutate(MAC, &[("let n = random(Scalar);", "let n = inv(m);")]),
+            "fragment",
+            false,
+        ),
+        (
+            mutate(MAC, &[(r#""mac", m, K); }"#, r#""mac", m, n); }"#)]),
+            "agreement_coverage",
+            false,
+        ),
+        (
+            mutate(MAC, &[("let n = random(Scalar);", "let n = inv(m);")]),
+            "agreement_coverage",
+            false,
+        ),
+        (
+            mutate(
+                &secret,
+                &[("verify B", "step z { B { let z = b * m; } } verify B")],
+            ),
+            "secrecy_coverage",
+            false,
+        ),
+    ] {
+        assert_eq!(rule_on(&src, rule).is_some(), settles, "{rule}: {src}");
     }
 }

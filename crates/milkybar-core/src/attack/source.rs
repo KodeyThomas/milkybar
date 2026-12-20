@@ -18,7 +18,12 @@ use rand_core::{CryptoRng, RngCore};
 use sha2::{Digest, Sha256};
 
 use super::bind::{TagBinding, summary_tag_binding, tag_binding};
+use super::coverage::{
+    agreement_coverage_gap, secrecy_coverage_gap, summary_agreement_coverage_gap,
+    summary_secrecy_coverage_gap,
+};
 use super::driver::attack_in;
+use super::fragment::{in_fragment, summary_in_fragment};
 use super::goals;
 use super::report::describe;
 use super::schedule::{self, Event};
@@ -64,6 +69,16 @@ pub(super) trait RunSource<F: Field> {
     /// A hash tag that settles the agreement `goal`, read from this source's view of the
     /// protocol (`bind.rs`).
     fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding>;
+
+    /// Why the derivation search does not apply to `verifier`'s goals, if it does not
+    /// (`fragment.rs`).
+    fn in_fragment(&self, verifier: &str) -> Result<(), String>;
+
+    /// What the delivery menu misses for an agreement goal, if anything (`coverage.rs`).
+    fn agreement_coverage_gap(&self, goal: &GoalKind) -> Option<String>;
+
+    /// What the secrecy search misses, if anything (`coverage.rs`).
+    fn secrecy_coverage_gap(&self) -> Option<String>;
 
     /// The proof structure of the soundness goal `verifier accepts => knows owner.witness`
     /// and its gate, read from this source's view of the protocol (`soundness.rs`).
@@ -131,6 +146,18 @@ impl<F: Field> RunSource<F> for Ast<'_> {
 
     fn analyze_soundness(&self, verifier: &str, owner: &str, witness: &str) -> SoundnessShape<F> {
         analyze_soundness(self.0, verifier, owner, witness)
+    }
+
+    fn in_fragment(&self, verifier: &str) -> Result<(), String> {
+        in_fragment(self.0, verifier)
+    }
+
+    fn agreement_coverage_gap(&self, goal: &GoalKind) -> Option<String> {
+        agreement_coverage_gap(self.0, goal)
+    }
+
+    fn secrecy_coverage_gap(&self) -> Option<String> {
+        secrecy_coverage_gap(self.0)
     }
 }
 
@@ -205,6 +232,18 @@ impl<F: Field> RunSource<F> for Vm<'_> {
 
     fn analyze_soundness(&self, verifier: &str, owner: &str, witness: &str) -> SoundnessShape<F> {
         summary_analyze_soundness(self.prepared.summary, verifier, owner, witness)
+    }
+
+    fn in_fragment(&self, verifier: &str) -> Result<(), String> {
+        summary_in_fragment(self.proto, self.prepared.summary, verifier)
+    }
+
+    fn agreement_coverage_gap(&self, goal: &GoalKind) -> Option<String> {
+        summary_agreement_coverage_gap(self.prepared.summary, goal)
+    }
+
+    fn secrecy_coverage_gap(&self) -> Option<String> {
+        summary_secrecy_coverage_gap(self.prepared.summary)
     }
 }
 
@@ -300,7 +339,24 @@ fn rules_in<F: Field>(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
                 };
                 let ast = tag_binding(proto, &goal).map(|b| b.describe());
                 let vm = summary_tag_binding(summary, &goal).map(|b| b.describe());
-                Some(vec![outcome("tag_binding", g, ast, vm)])
+                let fragment = |r: Result<(), String>| r.ok().map(|()| "in the fragment".into());
+                let v = &verifier.name;
+                let covered = |gap: Option<String>| gap.is_none().then(|| "covered".into());
+                Some(vec![
+                    outcome("tag_binding", g, ast, vm),
+                    outcome(
+                        "fragment",
+                        g,
+                        fragment(in_fragment(proto, v)),
+                        fragment(summary_in_fragment(proto, summary, v)),
+                    ),
+                    outcome(
+                        "agreement_coverage",
+                        g,
+                        covered(agreement_coverage_gap(proto, &g.kind)),
+                        covered(summary_agreement_coverage_gap(summary, &g.kind)),
+                    ),
+                ])
             }
             GoalKind::Soundness {
                 verifier,
@@ -325,6 +381,14 @@ fn rules_in<F: Field>(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
                     out.push(outcome("special_soundness", g, ast, vm));
                 }
                 Some(out)
+            }
+            GoalKind::Secrecy { .. } => {
+                let covered = |gap: Option<String>| gap.is_none().then(|| "covered".into());
+                let (ast, vm) = (
+                    covered(secrecy_coverage_gap(proto)),
+                    covered(summary_secrecy_coverage_gap(summary)),
+                );
+                Some(vec![outcome("secrecy_coverage", g, ast, vm)])
             }
             _ => None,
         })
