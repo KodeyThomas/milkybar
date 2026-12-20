@@ -83,6 +83,7 @@ fn atoms_in<F: Field>(s: &Sym<F>) -> BTreeSet<usize> {
                 .collect()
         }
         Sym::Bytes(id) => BTreeSet::from([*id]),
+        Sym::Cat(p) => super::bytes::atoms_of(p).collect(),
         Sym::Bool | Sym::Str(_) => BTreeSet::new(),
     }
 }

@@ -309,6 +309,8 @@ struct Ctx<'a> {
     /// The annotation of the binding whose right-hand side is being analysed,
     /// which `E.dec` and `K.expand` take their result type from.
     annotation: Option<Ident>,
+    /// The type of every wire slot of a session so far, in send order.
+    wire: Vec<Option<Ty>>,
 }
 
 /// Informational notes for `check`: each legacy `group G = Ristretto255;` is an
@@ -345,6 +347,18 @@ pub fn analyze(proto: &Protocol) -> Vec<Diagnostic> {
     ctx.finish()
 }
 
+/// The type of every wire slot of one session of a protocol the checker
+/// accepts, in send order (the run slot `session * len + i` is slot `i`): the
+/// sender's binding type. A delivery is decoded at this type, so a byte
+/// string of another width aborts its receiver (`Value::transmit`).
+pub fn wire_types(proto: &Protocol) -> Vec<Option<Ty>> {
+    let mut ctx = Ctx::new(proto);
+    ctx.validate_global();
+    ctx.check_role_entries();
+    ctx.process_roles_and_steps();
+    ctx.wire
+}
+
 impl<'a> Ctx<'a> {
     fn new(proto: &'a Protocol) -> Ctx<'a> {
         Ctx {
@@ -363,6 +377,7 @@ impl<'a> Ctx<'a> {
             revealed_secrets: BTreeSet::new(),
             pending_hash_blinded_warnings: Vec::new(),
             annotation: None,
+            wire: Vec::new(),
         }
     }
 
@@ -2304,6 +2319,8 @@ impl<'a> Ctx<'a> {
             let sender_binding_id = self.roles[sender_idx].scope.get(&v.name).copied();
             let receiver_had_binding = self.roles[receiver_idx].scope.contains_key(&v.name);
             self.process_send_var(sender_idx, receiver_idx, s, v);
+            let ty = sender_binding_id.map(|id| self.ensure_flow(id).ty);
+            self.wire.push(ty);
             if !receiver_had_binding && !self.roles[receiver_idx].scope.contains_key(&v.name) {
                 // The send failed before registering the receiver binding; register a
                 // poison entry so downstream uses do not cascade `unknown identifier`.

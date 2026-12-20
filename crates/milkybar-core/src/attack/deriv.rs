@@ -408,7 +408,7 @@ pub(super) fn resolve_deriv<R: RngCore + CryptoRng, F: Field>(
     };
     let typed = matches!(
         (&acc.sym, d.point),
-        (Sym::Scalar(_) | Sym::Bytes(_), false) | (Sym::Point(_), true)
+        (Sym::Scalar(_) | Sym::Bytes(_) | Sym::Cat(_), false) | (Sym::Point(_), true)
     );
     typed.then_some(acc)
 }

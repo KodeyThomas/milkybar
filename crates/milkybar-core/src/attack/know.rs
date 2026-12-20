@@ -8,6 +8,7 @@ use super::budget::{
     MAX_KNOW_CELLS, MAX_PRODUCT_SINGLES, MAX_PRODUCT_TERMS, MAX_QUOTIENT_ROWS, MAX_QUOTIENT_STEPS,
     WorkBudget,
 };
+use super::bytes::{Part, Ranges};
 use super::linalg::Space;
 use super::sim::RunData;
 use super::timed::Grant;
@@ -28,6 +29,8 @@ pub(super) struct Know<'a, F: Field> {
     pub(super) scalars: Vec<Row<F, F>>,
     pub(super) points: Vec<Row<F, F::Point>>,
     bytes: BTreeSet<usize>,
+    /// Byte ranges of atoms the attacker holds (`bytes/1`).
+    ranges: Ranges,
     pub(super) known: BTreeSet<usize>,
     pub(super) sc_space: Option<Space<F>>,
     pub(super) pt_space: std::cell::OnceCell<Space<F>>,
@@ -134,6 +137,7 @@ impl<'a, F: Field> Know<'a, F> {
             scalars: Vec::new(),
             points: Vec::new(),
             bytes: BTreeSet::new(),
+            ranges: Ranges::default(),
             known,
             sc_space: None,
             pt_space: Default::default(),
@@ -171,8 +175,27 @@ impl<'a, F: Field> Know<'a, F> {
             (Sym::Bytes(id), _) => {
                 self.bytes.insert(*id);
             }
+            (Sym::Cat(p), _) => self.ranges.add(p),
             _ => {}
         }
+    }
+
+    /// Whether the attacker holds every part of a byte string: a literal, or
+    /// a range of an atom it knows or of which it holds a covering range.
+    fn holds(&self, parts: &[Part]) -> bool {
+        parts.iter().all(|p| match *p {
+            Part::Atom { id, lo, hi } => self.known.contains(&id) || self.ranges.covers(id, lo, hi),
+            Part::Lit(_) => true,
+        })
+    }
+
+    /// Atoms every byte of which the attacker holds, now known whole.
+    /// Returns true when something was added.
+    fn assemble(&mut self) -> bool {
+        let whole: Vec<usize> = self.ranges.whole(self.atoms).collect();
+        whole
+            .into_iter()
+            .fold(false, |added, id| self.known.insert(id) | added)
     }
 
     pub(super) fn reduce(&self, p: &Poly<F>) -> Poly<F> {
@@ -366,6 +389,7 @@ impl<'a, F: Field> Know<'a, F> {
                 .is_some(),
             Sym::Point(p) => self.ensure_points().query(&self.reduce(p)).is_some(),
             Sym::Bytes(id) => self.known.contains(id),
+            Sym::Cat(p) => self.holds(p),
             Sym::Bool | Sym::Str(_) => true,
         }
     }
@@ -378,6 +402,7 @@ impl<'a, F: Field> Know<'a, F> {
         for id in self.bytes.clone() {
             self.known.insert(id);
         }
+        self.assemble();
         loop {
             self.rebuild(false);
             if stop.is_some_and(|t| self.derivable(t)) {
@@ -413,7 +438,10 @@ impl<'a, F: Field> Know<'a, F> {
                     changed = true;
                 }
             }
-            if self.open_known_constructors() || self.invert_known_inv_atoms() || self.divide_rows()
+            if self.open_known_constructors()
+                || self.assemble()
+                || self.invert_known_inv_atoms()
+                || self.divide_rows()
             {
                 changed = true;
             }
@@ -449,6 +477,7 @@ impl<'a, F: Field> Know<'a, F> {
                         self.decrypted.entry(*id).or_insert((i, o.how));
                         self.known.insert(*id);
                     }
+                    (Sym::Cat(p), _) => self.ranges.add(p),
                     (Sym::Scalar(p), Some(Value::Scalar(s)))
                         if !self.scalars.iter().any(|x| &x.1 == p) =>
                     {
@@ -642,12 +671,45 @@ impl<'a, F: Field> Know<'a, F> {
                     Some(("observed on the wire".into(), true))
                 } else if let Some((c, (pre, post))) = self.decrypted.get(id) {
                     Some((format!("{pre} {}{post}", self.atoms[*c].label), true))
+                } else if let Some(&(0, hi)) = self.ranges.of(*id).first()
+                    && hi == super::bytes::width(self.atoms, *id)
+                {
+                    Some((
+                        format!(
+                            "assembled from byte ranges of {} the attacker observes",
+                            a.label
+                        ),
+                        true,
+                    ))
                 } else {
                     Some((
                         format!("recomputable: every input of {} is derivable", a.label),
                         true,
                     ))
                 }
+            }
+            (Sym::Cat(p), Value::Bytes(tv)) => {
+                let shown: Vec<String> = p
+                    .iter()
+                    .map(|part| match part {
+                        Part::Atom { id, lo: 0, hi }
+                            if *hi == super::bytes::width(self.atoms, *id) =>
+                        {
+                            self.atoms[*id].label.clone()
+                        }
+                        Part::Atom { id, lo, hi } => {
+                            format!("{}[{lo}..{hi}]", self.atoms[*id].label)
+                        }
+                        Part::Lit(b) => format!("a {}-byte literal", b.len()),
+                    })
+                    .collect();
+                Some((
+                    format!(
+                        "concatenation of byte ranges the attacker holds: {}",
+                        shown.join(" ++ ")
+                    ),
+                    super::bytes::value(self.atoms, p).as_ref() == Some(tv),
+                ))
             }
             _ => None,
         }

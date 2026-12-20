@@ -20,7 +20,7 @@ designs share three contracts, and this document holds to all three:
 1. `RunData` stays the solver's input, so `know.rs`, `linalg.rs`, `goals.rs` and
    `budget.rs` are reused by both engines unchanged.
 2. Terms are nodes in one arena: `Sym::{Scalar(Poly), Point(Poly), Bytes(atom),
-   Bool, Str}` today, `Sym::App { theory, f, args }` from M9.
+   Cat(parts), Bool, Str}` today, `Sym::App { theory, f, args }` from M9.
 3. Interleaving and corruption change **the schedule** `simulate`/`simulate_vm`
    runs, never the summaries. Entries are pure, so any interleaving is another
    order of summary evaluations (WS18 §4.8).
@@ -196,6 +196,7 @@ produce attacks, never HOLDS. This is the generalisation of today's
 | `kdf/1` (HKDF) | Key, Bytes | `extract(salt, ikm)`, `expand(prk, info, n)` | free, length-indexed | `Complete { subterm }` |
 | `sig/<scheme>/1` | Sk, Pk, Msg, Sig | `pk(sk)`, `sign(sk, m, r)` | `verify(pk(sk), m, sign(sk, m, r)) = true`; optional `msg(sign(sk,m,r)) = m` | `Complete { subterm-convergent }` only with `strong = true` (§6.5) |
 | `kem/<scheme>/1` | Sk, Pk, Ct, Key | `pk(sk)`, `encaps(pk, r)` | `decaps(sk, encaps(pk(sk), r)) = key(pk(sk), r)` (the key binds the public key, WS20 part a §3.3 item 1); implicit rejection `decaps(sk, c) = kdf_rej(sk, c)` | `Complete { subterm-convergent }` when the rejection rule is declared, else `BestEffort` |
+| `bytes/1` (WS20 part b) | Bytes(n) | `concat`, `slice(i, j)`, literals | the four slice/concat equations | `Complete { byte-ranges }` over opaque atoms, see §2.8 |
 | `xor/1` | Bytes(n) | `xor` (AC, unit `0`, `x ⊕ x = 0`) | linear over GF(2) | `Complete { linear-f2 }` alone; `BestEffort` combined with `group` (§2.4) |
 | `weak/1` (20.d) | Guess | low-entropy atoms | offline guessing: any weak secret appearing in a verifiable term is derivable | `Complete { guessable }` |
 | `pairing/1` (20.c) | G1, G2, Gt | `e(P, Q)` bilinear | bilinear polynomial algebra, degree ≤ 2 per side | **later**: `BestEffort` at first (§2.5) |
@@ -381,6 +382,48 @@ arguments, and the destructors are rules in `know.rs`.
 - **Not done here.** `hash` declarations, agreement with signatures (the
   derivation search does not model the theories yet), ProVerif rows, and VM
   replay.
+
+### 2.8 As landed (WS20 part b, M2): `bytes/1`
+
+The byte-range theory of `crates/milkybar-core/README.md`, "Byte strings and
+state", §2.3, in `bytes.rs`.
+
+- **Terms.** A whole byte atom stays `Sym::Bytes(atom)`; every other byte
+  string is `Sym::Cat(parts)`, its normal form: maximal parts, each bytes
+  `lo..hi` of one atom or public literal bytes, adjacent ranges of one atom
+  merged. `eval.rs` builds it from literals, `++` and slices on concrete
+  values; the symbolic-only marker run does not (it has no atom widths), so
+  an assert over byte strings is not algebraic there.
+- **Deduction.** `Know` holds, besides whole atoms, the byte ranges of atoms
+  the attacker observes (`Ranges`). A part is derivable when its atom is
+  known or a held range covers it; an atom every byte of which is held is
+  known whole, so a hash over it is recomputable. A derivation prints the
+  parts and is confirmed by rebuilding the bytes from the atoms' values.
+- **Completeness** holds when every byte atom is opaque, so partial
+  knowledge of an atom says nothing of its other bytes. Draws, hash outputs
+  and delivered values are. The AEAD, signature and KEM rules match whole
+  atoms, so a protocol that builds byte strings and declares a primitive or
+  a `psk` is not analysed: every goal is UNKNOWN.
+- **Widths on delivery.** A delivered byte string of another width than its
+  slot's aborts the receiver, in the engine, `runtime::replay`
+  (`Value::transmit`, with the slot types of `analyzer::wire_types`) and the
+  host (which drops the delivery). The menu's chosen value has the slot's
+  width; a stopped sender's slot takes it from the protocol.
+- **Verdicts.** Secrecy is decided. Its HOLDS is UNKNOWN when a role that
+  receives a byte string also builds byte strings (a literal, `++` or a
+  slice in its expressions, or a `knows` import from a role that does, or a
+  global `verify`): the menu delivers byte strings whole (honest, replayed,
+  fresh, flipped) and never delivers a literal or a value built from known
+  parts, which such a role could compare with a literal or take apart at
+  offsets where other values line up. Agreement and
+  soundness HOLDS become UNKNOWN in a protocol that builds byte strings (the
+  derivation search and the tag binding do not model them), except agreement
+  on a passive network. Every ATTACK replays on the VM.
+- **Tests.** `bytes_tests.rs` (one per equation; partial, full and nested
+  cover), `tests/bytes.rs`, and `examples/bytes/` (`halves` ATTACK by
+  assembly, `half_key` HOLDS under partial knowledge, `short_nonce` ATTACK
+  with a chosen 16-byte value, `split_key` UNKNOWN by the receive-and-build
+  rule).
 
 ## 3. Deduction and search with hashes in checks
 
@@ -914,6 +957,69 @@ Same shape as WS18 §7, so one gate serves both:
   The programmable-oracle mode produces no ATTACK at all (§4.6), so nothing from
   it reaches the replay.
 
+#### As landed (M15.11): the harness, with one engine
+
+`scripts/check-engines.sh` is the harness WS18 §7 names, built ahead of the VM
+engine it is for. It runs `milkybar attack` at a fixed seed on every protocol
+of `examples/{goals,heldout,corpus,docs,timed,primitives,concurrent}`, once
+with a reference engine and once with a candidate, and classifies each goal. A
+CI job (`engines` in `ci.yml`) runs it with `--soundness-only --time` and puts
+the output in the job summary.
+
+- **The candidate, until WS18 M8–M11.** The only other engine today is the AST
+  engine with the schedule flipped: `interleave;` added to a sequential
+  multi-session threat block, or removed from an interleaved one, on the same
+  line so goal lines match. The interleaved attacker includes the sequential
+  one, so a sequential ATTACK against an interleaved HOLDS is a `CONFLICT` (a
+  P0); an ATTACK only the interleaved schedule finds, an interleaved `UNKNOWN`
+  where the sequential run decided (the §4.3 agreement rule) and the reverse
+  are classified but pass. Single-session and passive-network protocols run the
+  reference only. A flip that does not change the model line, a goal only one
+  run reports, an engine error or an ATTACK the VM does not reproduce fails the
+  job; an ATTACK with no VM confirmation fails it outside `--soundness-only`.
+  WS18 M11 adds the VM column to the same rows.
+- **Rows for theories and schedules.** Every goal is labelled with its
+  protocol's theories (`group`, plus `hash`, `mac`, `kdf`, `aead`, `psk`,
+  `sig`, `kem` from its declarations) and its written schedule; the summary
+  has one row per theory and per schedule, and a census of the reference
+  verdicts by theory. There is no `xor` row: 20.b has no surface yet (M15.10).
+- **`--time`** prints the §8.1 table (runs, total, median, p90, max) per set
+  for each schedule, and every run over the §8.2 budgets, without failing.
+
+**The gate run**, on 67af89ac's tree (ws15-m10) plus this harness:
+`check-heldout.sh` 34 goals, 34 agree, 0 open, 0 failures (both open counts
+of the 193da210 baseline fell: q10 is decided since M15.3b);
+`check-corpus.sh --soundness-only` 0 false HOLDS, 0 false ATTACK, 0
+unreproduced, 13 advisory mismatches; `check-examples.sh` clean. The harness
+reports 274 goals, 0 conflicts, 0 engine errors, 0 unconfirmed ATTACKs. Of
+the 45 goals on 18 multi-session files that ran both schedules, 43 agree and 2
+are interleaved-weaker: `goals/schnorr.mb` `secrecy Prover.x` (HOLDS → UNKNOWN,
+the scalar product closure hits its budget once relays are in the menu) and
+`corpus/replay_fs_verifier_nonce_ok.mb`'s agreement (HOLDS → UNKNOWN, the §4.3
+rule). No interleaving-only ATTACK appears in these sets.
+
+| Theory | Goals | HOLDS | ATTACK | UNKNOWN | other | both schedules: same / weaker |
+|---|---:|---:|---:|---:|---:|---:|
+| group | 274 | 116 | 101 | 49 | 8 | 43 / 2 |
+| hash | 156 | 73 | 54 | 26 | 3 | 22 / 1 |
+| mac | 8 | 2 | 0 | 6 | 0 | — |
+| kdf | 8 | 2 | 0 | 6 | 0 | — |
+| aead | 15 | 5 | 0 | 10 | 0 | 3 / 0 |
+| psk | 15 | 5 | 0 | 10 | 0 | 3 / 0 |
+| sig | 6 | 2 | 0 | 4 | 0 | 6 / 0 |
+| kem | 14 | 7 | 0 | 7 | 0 | 14 / 0 |
+
+**Wall clock is not settled here.** The run above was taken with a load
+average of 60–130 on 18 cores from other jobs, so its times are upper bounds:
+127 sequential runs in 177 s (corpus 102 s, against 51.7 s unloaded in §8.1,
+which also predates the default VM replay), and the 18 flipped runs in 156 s.
+Four runs printed `OVER-BUDGET`: the interleaved flips of
+`corpus/reflection_symmetric.mb` (38 s; 103 s in an earlier, more loaded run)
+and `corpus/replay_fs_verifier_nonce_ok.mb` (54 s), `concurrent/musig_2of2.mb`
+as written (21 s) and its sequential flip (30.5 s). None of these is a default
+configuration except `musig_2of2`; the §8.2 budget is the CI runner's to
+measure, which the `engines` job's summary now records.
+
 ### 7.3 Differential tests against ProVerif and Tamarin
 
 CI already has `.github/workflows/crosscheck.yml`: an advisory, non-required
@@ -1037,7 +1143,10 @@ done
   current runtime.
 - **A performance regression is a blocker for the milestone that caused it.**
   `scripts/check-corpus.sh` gains an optional `--time` mode printing the per-file
-  table above, so a regression is visible in the job summary.
+  table above, so a regression is visible in the job summary. As landed (M15.11),
+  the mode is `scripts/check-engines.sh --time` instead, one harness rather than
+  two (§7.2 *As landed*); it prints every run over these budgets and does not
+  fail on one.
 
 ---
 
@@ -1061,7 +1170,7 @@ AST engine and the VM engine stay in step.
 | M15.8 | **Symmetric theories** (20.a): `senc`, `aead`, `mac`, `kdf`, plus PSK bindings in `knows`. | M10 | Each with ProVerif cross-check rows. |
 | M15.9 | **Signature and KEM theories** (20.a, WS20) and the probabilistic-equation rule (§6). | M10–M11 | `kem` arrives with its implicit-rejection equation or as `BestEffort`. Landed (§2.7): both KEM families with implicit rejection; `ecdsa_secp256k1` best-effort; ML-KEM decapsulation probabilistic; files without the new declarations report byte-identically. |
 | M15.10 | **XOR theory over GF(2)** (20.b) and the Tamarin advisory job (§7.3). | M11 | Decision 4 and decision 8. Half landed: the Tamarin job is in (§7.3 *As landed*), the XOR theory is **blocked**. WS20 20.b has no design and no owner sign-off — part b (#213) excludes XOR in as many words — so the protocol language has no way to write an XOR, and a theory nothing can reach would be untestable. The GF(2) plumbing stays with it: `Coeff` (M15.1) already admits a GF(2) coefficient, proved by the `F2` of `linalg_tests.rs`, and promoting that type plus the per-`(TheoryId, Sort)` space of §2.4 belongs in the PR that gives XOR a surface. No verdict moves. |
-| M15.11 | **Differential and gate** (§7.2): `scripts/check-engines.sh` rows for theories and schedules; `--time` mode; the gate run. | **M11–M12** | Shares WS18's harness; one gate, not two. |
+| M15.11 | **Differential and gate** (§7.2): `scripts/check-engines.sh` rows for theories and schedules; `--time` mode; the gate run. | **M11–M12** | Shares WS18's harness; one gate, not two. Half landed (§7.2 *As landed*): the harness, its rows, `--time` and a CI job, with the schedule flip as the only candidate engine; the AST-against-VM column waits for the VM engine (WS18 M8–M11), and an XOR row for 20.b. No verdict moves. |
 | M15.12 | **WS13.8 guard lifted per shape** (§4.7), one PR per shape. | M12 | Any heldout verdict change is a STOP. |
 | later | Pairings (20.c), weak secrets (20.d), hash-to-curve (20.e), persistent state (20.f), n-party loops (20.g). | after M12 | Each is its own design; 20.c also waits on W1. |
 

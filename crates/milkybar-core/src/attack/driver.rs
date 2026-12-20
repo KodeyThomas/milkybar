@@ -1358,6 +1358,14 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                         "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
                     ));
                 }
+                if matches!(g.kind, GoalKind::Secrecy { .. })
+                    && !settings.passive
+                    && let Some(why) = super::bytes::structured_delivery(proto)
+                {
+                    return Verdict::Unknown(format!(
+                        "no attack found, but the search does not cover this goal: {why}: {menu_bounds}"
+                    ));
+                }
                 if secrecy_extra_cap_hit && matches!(g.kind, GoalKind::Secrecy { .. }) {
                     return Verdict::Unknown(format!(
                         "no attack found, but the secrecy constant-delivery search hit its budget ({secrecy_cap} deliveries): {menu_bounds}"
@@ -1395,6 +1403,26 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         }
         })
         .collect();
+    // The `bytes/1` theory is shown complete for the attacker's knowledge,
+    // which secrecy rests on; nothing else here models byte strings: the
+    // derivation search and the tag binding refuse or ignore them.
+    if super::bytes::builds(proto) {
+        for (r, g) in results.iter_mut().zip(&proto.goals) {
+            let Verdict::Holds(m) = &r.verdict else {
+                continue;
+            };
+            let decided = match g.kind {
+                GoalKind::Secrecy { .. } => true,
+                GoalKind::Agreement { .. } => settings.passive,
+                _ => false,
+            };
+            if !decided {
+                r.verdict = Verdict::Unknown(format!(
+                    "{m}; but the protocol builds byte strings, and only secrecy is decided over the `bytes/1` theory"
+                ));
+            }
+        }
+    }
     if settings.interleave {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
             let Verdict::Holds(m) = &r.verdict else {

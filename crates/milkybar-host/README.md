@@ -45,6 +45,9 @@ a trap, the line of the generated program (`<Protocol>.mb` from
 
 `Network::deliver(session, message, sent)` returns `Delivery::Deliver(bytes)`
 or `Delivery::Drop` for each wire message; `knows` imports never reach it.
+Delivered or injected bytes of another length than the message's wire length
+count as dropped, so the receiver stops, as a byte string of another width
+aborts its receiver in `runtime::replay` and the engine (`Value::transmit`).
 
 - `HonestNetwork` delivers as sent.
 - `FaultNetwork` is `milkybar run --tamper VAR --drop VAR`, with the

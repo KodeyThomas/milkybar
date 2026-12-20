@@ -132,6 +132,15 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
             StepItem::RoleBlock(_) => 0,
         })
         .sum();
+    // Each slot's width: a delivered byte string of another length aborts
+    // its receiver, as the generated code's fixed-size inbox does.
+    let widths: Vec<Option<usize>> = crate::analyzer::wire_types(proto)
+        .into_iter()
+        .map(|t| match t {
+            Some(crate::analyzer::Ty::Bytes(n)) => Some(n as usize),
+            _ => None,
+        })
+        .collect();
     for s in 0..plan.sessions {
         rt.envs = longterm.clone();
         rt.session = Some(s);
@@ -169,7 +178,7 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                             // A value the codec cannot encode aborts its sender, and
                             // every delivery goes through the codec.
                             let sent = match sent {
-                                Some(v) if v.transmit().is_none() => {
+                                Some(v) if v.transmit(None).is_none() => {
                                     aborted.insert(sd.from.name.clone());
                                     None
                                 }
@@ -179,8 +188,10 @@ pub fn replay(proto: &Protocol, plan: &Replay) -> Result<ReplayReport, Diagnosti
                                 Some(forced) => forced.clone(),
                                 None => sent.clone(),
                             };
-                            let delivered = attempted.as_ref().and_then(Value::transmit);
-                            // Bytes that do not decode abort the receiver.
+                            let width = widths.get(k % sends_per_session).copied().flatten();
+                            let delivered = attempted.as_ref().and_then(|v| v.transmit(width));
+                            // Bytes that do not decode abort the receiver, as
+                            // does a byte string of another width.
                             if attempted.is_some() && delivered.is_none() {
                                 aborted.insert(sd.to.name.clone());
                             }
@@ -483,7 +494,7 @@ impl<R: RngCore + CryptoRng> Runtime<'_, R> {
 
 /// Whether `owner.var` (bound) survives the group's wire codec.
 fn encodable_in(envs: &BTreeMap<String, Env>, owner: &str, var: &str) -> bool {
-    envs[owner][var].transmit().is_some()
+    envs[owner][var].transmit(None).is_some()
 }
 
 /// Role-level resolution as generated code runs it (`milkybar-proto`): a role's items of one
