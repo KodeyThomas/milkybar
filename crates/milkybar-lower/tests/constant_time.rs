@@ -2,8 +2,7 @@
 //! generic window), Ristretto255 encoding and ECDH run in constant time on the VM: for scalars
 //! such as 1, order - 1 and a random one, the whole observed trace (every executed pc and
 //! opcode with its gas, every branch direction and memory access) digests to the same value,
-//! so gas is equal too, on `vm-isa-1` and on `vm-isa-2`, where the field arithmetic is the
-//! precompiles.
+//! so gas is equal too. The field arithmetic is the `vm-isa-2` precompiles.
 
 use milkybar_lang::stdlib;
 use milkybar_lang::u256::U256;
@@ -12,16 +11,9 @@ use milkybar_lower::lower_program;
 use milkybar_vm::{Outcome, Profile, TraceDigest};
 
 /// Lowers the `lib/lang/bundles.txt` bundle `bundle` and `entry_src`, whose `secret_mul(k: u256)`
-/// multiplies a fixed point by `k`, and asserts identical traces for every scalar, on
-/// `vm-isa-1` (bytecode field arithmetic) and `vm-isa-2` (the field precompiles).
+/// multiplies a fixed point by `k`, and asserts identical traces for every scalar.
 fn assert_constant_time(bundle: &str, entry_src: &str, scalars: &[&str]) {
-    for isa in [1, 2] {
-        assert_constant_time_on(isa, bundle, entry_src, scalars);
-    }
-}
-
-fn assert_constant_time_on(isa: u32, bundle: &str, entry_src: &str, scalars: &[&str]) {
-    let lib = format!("isa {isa}: {bundle}");
+    let lib = bundle;
     let source: String = stdlib::bundle(bundle)
         .expect("bundle in lib/lang/bundles.txt")
         .into_iter()
@@ -29,10 +21,7 @@ fn assert_constant_time_on(isa: u32, bundle: &str, entry_src: &str, scalars: &[&
         .chain([entry_src])
         .collect();
     let program = milkybar_lang::compile(&source).expect("library compiles");
-    let profile = Profile {
-        gas_schedule_id: isa,
-        ..Profile::researcher(1_000_000_000)
-    };
+    let profile = Profile::researcher(1_000_000_000);
     let lowered = lower_program(&program, "secret_mul", &profile).expect("entry lowers");
     let runs: Vec<_> = scalars
         .iter()

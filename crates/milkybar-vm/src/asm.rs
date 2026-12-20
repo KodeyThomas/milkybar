@@ -144,9 +144,9 @@ impl Default for Program {
 }
 
 impl Program {
-    /// A `vm-isa-1` program.
+    /// A `vm-isa-2` program.
     pub fn new() -> Program {
-        Program::with_isa(Isa::V1)
+        Program::with_isa(Isa::V2)
     }
 
     /// A program declaring `isa` and its gas schedule.
@@ -176,21 +176,18 @@ impl Program {
         bases
     }
 
-    /// Each function's `vm-isa-2` import list: its callees' global indices in
-    /// first-use order, without duplicates, as the verifier requires. Empty in
-    /// `vm-isa-1`.
+    /// Each function's import list: its callees' global indices in first-use
+    /// order, without duplicates, as the verifier requires.
     fn import_lists(&self) -> Vec<Vec<u32>> {
         self.funcs
             .iter()
             .map(|f| {
                 let mut list: Vec<u32> = Vec::new();
-                if self.isa == Isa::V2 {
-                    for item in &f.items {
-                        if let Item::Call(g) = item
-                            && !list.contains(g)
-                        {
-                            list.push(*g);
-                        }
+                for item in &f.items {
+                    if let Item::Call(g) = item
+                        && !list.contains(g)
+                    {
+                        list.push(*g);
                     }
                 }
                 list
@@ -232,10 +229,7 @@ impl Program {
                         code.extend_from_slice(&target.to_be_bytes());
                     }
                     Item::Call(g) => {
-                        let imm = match self.isa {
-                            Isa::V1 => *g,
-                            Isa::V2 => imports[fi].iter().position(|c| c == g).unwrap() as u32,
-                        };
+                        let imm = imports[fi].iter().position(|c| c == g).unwrap() as u32;
                         code.push(opcode::CALL);
                         code.extend_from_slice(&imm.to_be_bytes());
                     }

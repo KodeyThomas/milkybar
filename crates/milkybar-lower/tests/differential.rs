@@ -223,9 +223,9 @@ fn divmix(a: u32, b: u32) -> u64 {
 }
 
 /// `+% -% *%` lower to exactly the bytecode of `+ - *` (WS16 M1) and agree
-/// with the interpreter at both ISAs.
+/// with the interpreter.
 #[test]
-fn wrapping_operators_differential_at_both_isas() {
+fn wrapping_operators_differential() {
     let source = r#"
 fn w8(a: u8, b: u8) -> u8 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
 fn w64(a: u64, b: u64) -> u64 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -% a *% b); }
@@ -239,34 +239,29 @@ fn w256(a: u256, b: u256) -> u256 { return (a +% b) ^ (a -% b) ^ (a *% b) ^ (b -
     let program = compile_ok(source);
     let plain = compile_ok(&plain);
     let limbs = [0, 1, 2, 0xFF, 0x100, u64::MAX];
-    for isa in [1, 2] {
-        let profile = Profile {
-            gas_schedule_id: isa,
-            ..profile()
+    let profile = profile();
+    for (entry, bits) in [("w8", 8), ("w64", 64), ("w128", 128), ("w256", 256)] {
+        let lower = |program| match lower_program(program, entry, &profile) {
+            Ok(lowered) => lowered,
+            Err(errors) => panic!("lowering failed: {errors:?}"),
         };
-        for (entry, bits) in [("w8", 8), ("w64", 64), ("w128", 128), ("w256", 256)] {
-            let lower = |program| match lower_program(program, entry, &profile) {
-                Ok(lowered) => lowered,
-                Err(errors) => panic!("lowering failed: {errors:?}"),
-            };
-            let lowered = lower(&program);
-            assert_eq!(lowered.bytes, lower(&plain).bytes, "{entry} at isa {isa}");
-            for a in limbs {
-                for b in limbs {
-                    let word = |x: u64| [x, x >> 3, x, x >> 7];
-                    let [a, b] = [word(a), word(b)].map(|w| {
-                        let v = LangU256 { limbs: w }.truncate(bits);
-                        (Value::Int(v), VmU256(v.limbs))
-                    });
-                    check_at(
-                        &lowered,
-                        &program,
-                        entry,
-                        &[a.0, b.0],
-                        &[a.1, b.1],
-                        &profile,
-                    );
-                }
+        let lowered = lower(&program);
+        assert_eq!(lowered.bytes, lower(&plain).bytes, "{entry}");
+        for a in limbs {
+            for b in limbs {
+                let word = |x: u64| [x, x >> 3, x, x >> 7];
+                let [a, b] = [word(a), word(b)].map(|w| {
+                    let v = LangU256 { limbs: w }.truncate(bits);
+                    (Value::Int(v), VmU256(v.limbs))
+                });
+                check_at(
+                    &lowered,
+                    &program,
+                    entry,
+                    &[a.0, b.0],
+                    &[a.1, b.1],
+                    &profile,
+                );
             }
         }
     }
@@ -451,10 +446,8 @@ fn first_rejects() -> u64 { return tag_a() + tag_b(); }
     check(&lowered, &program, "first_rejects", &[], &[]);
 }
 
-/// `vm-isa-1` numbers asserts across the artifact and re-raises a callee's
-/// rejection; `vm-isa-2` numbers them within each function, and the VM's
-/// revert origin names the function. Both resolve every rejection to its
-/// source site.
+/// Asserts are numbered within each function, and the VM's revert origin
+/// names the function, so every rejection resolves to its source site.
 #[test]
 fn assert_tags_and_propagation_differential() {
     let source = r#"
@@ -470,52 +463,44 @@ fn entry(a: u64) -> u64 {
 }
 "#;
     let program = compile_ok(source);
-    for isa in [1, 2] {
-        let profile = Profile {
-            gas_schedule_id: isa,
-            ..profile()
-        };
-        let lowered = match lower_program(&program, "entry", &profile) {
-            Ok(lowered) => lowered,
-            Err(errors) => panic!("lowering failed: {errors:?}"),
-        };
-        let index = |name| lowered.function(name).unwrap().vm_index;
-        let tags: Vec<_> = lowered
-            .rejection_tags
-            .iter()
-            .map(|t| (t.function.as_str(), t.tag, t.scope))
-            .collect();
-        let want = match isa {
-            1 => vec![("check", 1, None), ("check", 2, None), ("entry", 3, None)],
-            _ => vec![
-                ("check", 1, Some(index("check"))),
-                ("check", 2, Some(index("check"))),
-                ("entry", 1, Some(index("entry"))),
-            ],
-        };
-        assert_eq!(tags, want, "isa {isa}");
-        // `vm-isa-2` has no re-raise: no call site reads the return data.
-        let code = lowered.artifact.code();
-        let mut pc = 0;
-        let mut reads = 0;
-        while pc < code.len() {
-            reads += usize::from(code[pc] == opcode::RETURNDATASIZE);
-            pc += lowered.artifact.isa().info(code[pc]).map_or(3, |i| i.len);
-        }
-        assert_eq!(reads, if isa == 1 { 4 } else { 0 }, "isa {isa}");
+    let profile = profile();
+    let lowered = match lower_program(&program, "entry", &profile) {
+        Ok(lowered) => lowered,
+        Err(errors) => panic!("lowering failed: {errors:?}"),
+    };
+    let index = |name| lowered.function(name).unwrap().vm_index;
+    let tags: Vec<_> = lowered
+        .rejection_tags
+        .iter()
+        .map(|t| (t.function.as_str(), t.tag, t.scope))
+        .collect();
+    let want = vec![
+        ("check", 1, index("check")),
+        ("check", 2, index("check")),
+        ("entry", 1, index("entry")),
+    ];
+    assert_eq!(tags, want);
+    // There is no re-raise: no call site reads the return data.
+    let code = lowered.artifact.code();
+    let mut pc = 0;
+    let mut reads = 0;
+    while pc < code.len() {
+        reads += usize::from(code[pc] == opcode::RETURNDATASIZE);
+        pc += lowered.artifact.isa().info(code[pc]).map_or(3, |i| i.len);
+    }
+    assert_eq!(reads, 0);
 
-        let mut values: Vec<u64> = (0..=105).collect();
-        values.push(u64::MAX);
-        for value in values {
-            check_at(
-                &lowered,
-                &program,
-                "entry",
-                &[narrow_arg(value, 64)],
-                &[word(value)],
-                &profile,
-            );
-        }
+    let mut values: Vec<u64> = (0..=105).collect();
+    values.push(u64::MAX);
+    for value in values {
+        check_at(
+            &lowered,
+            &program,
+            "entry",
+            &[narrow_arg(value, 64)],
+            &[word(value)],
+            &profile,
+        );
     }
 }
 

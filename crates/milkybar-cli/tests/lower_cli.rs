@@ -218,9 +218,6 @@ fn compile_writes_a_verified_deterministic_artifact() {
         "add",
         "--profile",
         "default",
-        // The golden bytes are `vm-isa-1`'s; `vm-isa-2` is the default.
-        "--isa",
-        "1",
         "--out",
         artifact_path,
     ]);

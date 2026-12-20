@@ -1,6 +1,6 @@
 //! Modules lower as their concatenation does (milkybar-lang README, "Modules (WS17 design)", §4
 //! and M3): each `lib/lang` bundle, rewritten into one module per file by [`split`], gives every
-//! test driver the same bytes and gas as the concatenated bundle, at both ISAs. Also: an
+//! test driver the same bytes and gas as the concatenated bundle. Also: an
 //! imported function cannot be an entry (L0449).
 
 use std::collections::HashMap;
@@ -10,11 +10,8 @@ use milkybar_lang::{compile, compile_root, lexer, parser, stdlib};
 use milkybar_lower::{LowerErrorKind, lower_program, lower_test_drivers};
 use milkybar_vm::Profile;
 
-fn profile(isa: u32) -> Profile {
-    Profile {
-        gas_schedule_id: isa,
-        ..Profile::researcher(1_000_000_000_000)
-    }
+fn profile() -> Profile {
+    Profile::researcher(1_000_000_000_000)
 }
 
 /// The bundle as one source: every file but the last without its tests.
@@ -120,9 +117,9 @@ fn split(files: &[&str]) -> (HashMap<String, String>, String) {
     (out, path)
 }
 
-/// Every test driver of `program` at `isa`: its name, bytes and gas.
-fn drivers(program: &milkybar_lang::ir::Program, isa: u32) -> Vec<(String, Vec<u8>, u64)> {
-    let profile = profile(isa);
+/// Every test driver of `program`: its name, bytes and gas.
+fn drivers(program: &milkybar_lang::ir::Program) -> Vec<(String, Vec<u8>, u64)> {
+    let profile = profile();
     lower_test_drivers(program, &profile)
         .into_iter()
         .map(|t| {
@@ -152,11 +149,9 @@ fn every_bundle_lowers_as_its_concatenation() {
         });
         assert!(loaded.warnings.is_empty(), "{name}: {:?}", loaded.warnings);
         assert_eq!(split.funcs.len(), joined.funcs.len(), "{name}");
-        for isa in [1, 2] {
-            let (a, b) = (drivers(&joined, isa), drivers(&split, isa));
-            assert!(!a.is_empty(), "{name}: no tests");
-            assert_eq!(a, b, "bundle {name} at isa {isa}");
-        }
+        let (a, b) = (drivers(&joined), drivers(&split));
+        assert!(!a.is_empty(), "{name}: no tests");
+        assert_eq!(a, b, "bundle {name}");
     }
 }
 
@@ -172,8 +167,8 @@ fn an_imported_function_is_not_an_entry() {
     let program = compile_root("m.mb", |p| files.get(p).map(|t| t.to_string()))
         .program
         .expect("checks");
-    assert!(lower_program(&program, "f", &profile(1)).is_ok());
-    let err = lower_program(&program, "a.mb::g", &profile(1)).unwrap_err();
+    assert!(lower_program(&program, "f", &profile()).is_ok());
+    let err = lower_program(&program, "a.mb::g", &profile()).unwrap_err();
     assert_eq!(err[0].kind, LowerErrorKind::ImportedEntry("a.mb::g".into()));
     assert!(err[0].kind.to_string().contains("L0449"));
 }

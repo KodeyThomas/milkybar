@@ -65,8 +65,6 @@ pub enum BindError {
     Unpinned { meaning: Meaning, group: Group },
     /// The manifest names a function the artifact does not have.
     FunctionOutOfRange { function: usize },
-    /// The artifact has no function hashes (`vm-isa-1`).
-    NoFunctionHash { function: usize },
     /// The manifest gives no `body_sha256` for the function.
     NoManifestHash { function: usize },
     /// The manifest's `body_sha256` is not the VM's hash of the function.
@@ -80,9 +78,6 @@ impl fmt::Display for BindError {
         match self {
             Self::Unpinned { meaning, group } => write!(f, "no pin for {meaning} over {group:?}"),
             Self::FunctionOutOfRange { function } => write!(f, "no function {function}"),
-            Self::NoFunctionHash { function } => {
-                write!(f, "function {function} has no function hash")
-            }
             Self::NoManifestHash { function } => {
                 write!(f, "the manifest has no body hash for function {function}")
             }
@@ -124,9 +119,7 @@ pub fn bind(
     if function >= artifact.funcs().len() {
         return Err(BindError::FunctionOutOfRange { function });
     }
-    let vm = artifact
-        .function_hash(function)
-        .ok_or(BindError::NoFunctionHash { function })?;
+    let vm = artifact.function_hash(function);
     let manifest = manifest_body_sha256.ok_or(BindError::NoManifestHash { function })?;
     if manifest != vm {
         return Err(BindError::ManifestMismatch { function });

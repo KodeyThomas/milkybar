@@ -1,4 +1,4 @@
-//! 256-bit unsigned word with the exact arithmetic `vm-isa-1` needs.
+//! 256-bit unsigned word with the exact arithmetic `vm-isa-2` needs.
 //! Limbs are little-endian `u64`s. No dependencies.
 //!
 //! `ADDMOD`, `MULMOD`, `CSELECT`, comparisons and shifts run in time independent of their operand values:

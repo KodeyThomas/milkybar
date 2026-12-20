@@ -98,8 +98,6 @@ jobs:
       - run: scripts/check-lang-examples.sh
       # Every library, example and signature bundle lowered and run against the interpreter.
       - run: scripts/check-lower-libs.sh --gas-report target/release/milkybar
-      # The same on vm-isa-2, where lib/lang/prims.mb calls lower to precompiles.
-      - run: scripts/check-lower-libs.sh --isa 2 target/release/milkybar
 
   sweeps:
     name: test sweeps (${{ matrix.shard }})
@@ -114,9 +112,6 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: taiki-e/install-action@nextest
       - run: cargo nextest run --workspace --release --locked --no-fail-fast -E "${{ matrix.shard == 'A' && env.SWEEPS_A || env.SWEEPS_B }}"
-      # Ignored by default because it takes ~2 minutes; it is one of the merge gates.
-      - if: matrix.shard == 'B'
-        run: cargo nextest run --release --locked -p milkybar-proto --test isa_stability --run-ignored ignored-only
 
   lang-libs:
     name: language libraries against generated and public hash vectors

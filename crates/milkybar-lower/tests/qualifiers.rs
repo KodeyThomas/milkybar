@@ -1,5 +1,5 @@
 //! Qualifiers and `declassify` change no bytecode (WS14 M1). Every `lib/lang`
-//! library and bundle lowers to the same artifact bytes, at both ISAs, after
+//! library and bundle lowers to the same artifact bytes after
 //! every declared type is qualified and every `let`, `return`, `if` and
 //! `assert` operand is wrapped in `declassify`.
 
@@ -118,26 +118,22 @@ fn qualifiers_and_declassify_leave_library_bytecode_unchanged() {
         annotate(&mut annotated);
         let annotated_ir = check(&annotated)
             .unwrap_or_else(|diags| panic!("{label}: annotated program rejected: {diags:?}"));
-        for isa in [1, 2] {
-            let profile = Profile {
-                gas_schedule_id: isa,
-                ..Profile::researcher(1_000_000_000_000)
-            };
-            let bytes = |ir| {
-                lower_test_drivers(ir, &profile)
-                    .into_iter()
-                    .map(|d| {
-                        (
-                            d.name,
-                            d.driver.map(|l| l.bytes).map_err(|e| format!("{e:?}")),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            };
-            let expected = bytes(&plain_ir);
-            assert_eq!(bytes(&annotated_ir), expected, "{label} at isa {isa}");
-            drivers += expected.iter().filter(|(_, d)| d.is_ok()).count();
-        }
+        let profile = Profile::researcher(1_000_000_000_000);
+        let bytes = |ir| {
+            lower_test_drivers(ir, &profile)
+                .into_iter()
+                .map(|d| {
+                    (
+                        d.name,
+                        d.driver.map(|l| l.bytes).map_err(|e| format!("{e:?}")),
+                    )
+                })
+                .collect::<Vec<_>>()
+        };
+        let expected = bytes(&plain_ir);
+        assert_eq!(bytes(&annotated_ir), expected, "{label}");
+        drivers += expected.iter().filter(|(_, d)| d.is_ok()).count();
     }
-    assert!(drivers >= 200, "only {drivers} drivers lowered");
+    // 124 at isa 2 (the floor was 200 over both ISAs, 248 then).
+    assert!(drivers >= 120, "only {drivers} drivers lowered");
 }

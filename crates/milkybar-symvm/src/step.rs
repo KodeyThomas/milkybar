@@ -52,7 +52,7 @@ pub(crate) struct Machine<'a, O> {
     pub(crate) funcs: &'a [FuncMeta],
     /// Exclusive end of each function's region.
     pub(crate) region_end: Vec<u32>,
-    /// Each function's import list (empty in `vm-isa-1`).
+    /// Each function's import list.
     pub(crate) imports: Vec<&'a [u32]>,
     pub(crate) isa: Isa,
     pub(crate) profile: &'a Profile,
@@ -492,7 +492,6 @@ impl<O: Observer> Machine<'_, O> {
                 Ok(())
             }
             Op::Xop => match self.isa {
-                Isa::V1 => Err(self.trap(TrapKind::InvalidOpcode, pc)),
                 Isa::V2 => self.precompile(pc),
             },
         }
@@ -511,7 +510,7 @@ impl<O: Observer> Machine<'_, O> {
         let p = self.profile;
         let (pops, nrets) = (callee.call_pops(), u64::from(callee.nrets));
         let h = self.height();
-        let after = (h + nrets + self.isa.call_status_words()).saturating_sub(pops);
+        let after = (h + nrets).saturating_sub(pops);
         self.check(
             self.frames.len() as u64 + 1 > p.call_depth,
             TrapKind::CallDepth,
@@ -558,12 +557,10 @@ impl<O: Observer> Machine<'_, O> {
         s[s.len() - 1 - depth]
     }
 
-    /// The caller's stack height and live memory once the top frame returns `nrets` words and
-    /// the ISA's status words, with `output` bytes of return data (a `vm-isa-1` revert's
-    /// output, or an `MRETS` result buffer).
+    /// The caller's stack height and live memory once the top frame returns `nrets` words, with
+    /// `output` bytes of return data (an `MRETS` result buffer).
     fn check_return(&self, nrets: u64, output: u64, pc: u32) -> Step {
         let top = self.depth();
-        let nrets = nrets + self.isa.call_status_words();
         let after = self.frames[top - 1].stack.len() as u64 + nrets;
         self.check(
             after > self.profile.stack_words_per_frame,
@@ -580,19 +577,13 @@ impl<O: Observer> Machine<'_, O> {
         )
     }
 
-    /// Pops the top frame and pushes `rets` onto its caller, then `status` if the ISA has one.
-    fn pop_frame(&mut self, rets: Vec<U256>, status: U256, returndata: Vec<u8>) {
+    /// Pops the top frame and pushes `rets` onto its caller.
+    fn pop_frame(&mut self, rets: Vec<U256>, returndata: Vec<u8>) {
         self.frames.pop();
         self.obs.event(Event::Ret);
-        let words = self.isa.call_status_words();
         let caller = self.frame();
         caller.stack.extend(rets);
-        caller.stack.extend((words == 1).then_some(status));
         caller.returndata = returndata;
-    }
-
-    fn nrets(&self) -> u64 {
-        self.funcs[self.frames[self.depth()].func].nrets.into()
     }
 
     fn ret(&mut self, pc: u32) -> Step {
@@ -608,7 +599,7 @@ impl<O: Observer> Machine<'_, O> {
         let nrets = u64::from(callee.nrets);
         // `check_return`'s stack check comes before the buffer's, its memory check after.
         let top = self.depth();
-        let after = self.frames[top - 1].stack.len() as u64 + nrets + self.isa.call_status_words();
+        let after = self.frames[top - 1].stack.len() as u64 + nrets;
         self.check(
             after > self.profile.stack_words_per_frame,
             TrapKind::StackOverflow,
@@ -629,7 +620,7 @@ impl<O: Observer> Machine<'_, O> {
         };
         let mut rets = std::mem::take(&mut self.frame().stack);
         rets.truncate(nrets as usize);
-        self.pop_frame(rets, U256::ONE, returndata);
+        self.pop_frame(rets, returndata);
         Ok(())
     }
 
@@ -678,38 +669,26 @@ impl<O: Observer> Machine<'_, O> {
         Err(self.success(output))
     }
 
-    /// A normal rejection: it ends the execution, except in a `vm-isa-1` callee, which returns
-    /// zero results and status 0 to its caller.
+    /// A normal rejection: it ends the execution from any frame, naming its origin.
     fn revert(&mut self, pc: u32) -> Step {
         let (offset, size) = (self.pop(), self.pop());
-        let nested = self.depth() > 0 && self.isa == Isa::V1;
-        let nrets = self.nrets();
         let out = self.out_range(offset, size, pc)?;
         let len = out.as_ref().map_or(0, |o| o.len);
-        match nested {
-            true => self.check_return(nrets, len, pc)?,
-            false => {
-                let own = self.frames[self.depth()].mem.len() as u64;
-                self.check_output(out.as_ref().map_or(own, |o| o.mem), len, pc)?
-            }
-        }
+        let own = self.frames[self.depth()].mem.len() as u64;
+        self.check_output(out.as_ref().map_or(own, |o| o.mem), len, pc)?;
         let output = match &out {
             Some(out) => self.read_out(out, pc)?,
             None => Vec::new(),
         };
-        if !nested {
-            let func = self.frames[self.depth()].func;
-            return Err(Outcome::Revert {
-                output,
-                gas_used: self.gas_used(),
-                origin: RevertOrigin {
-                    function: func as u32,
-                    offset: pc - self.funcs[func].entry_pc,
-                },
-            });
-        }
-        self.pop_frame(vec![U256::ZERO; nrets as usize], U256::ZERO, output);
-        Ok(())
+        let func = self.frames[self.depth()].func;
+        Err(Outcome::Revert {
+            output,
+            gas_used: self.gas_used(),
+            origin: RevertOrigin {
+                function: func as u32,
+                offset: pc - self.funcs[func].entry_pc,
+            },
+        })
     }
 
     /// `RETURNDATACOPY`, or `ARGDATACOPY` when `args`.

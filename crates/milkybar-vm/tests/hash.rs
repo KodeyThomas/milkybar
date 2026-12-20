@@ -9,7 +9,7 @@ use milkybar_vm::gas::{G_KECCAK_F1600, G_SHA256_BLOCK, G_SHA512_BLOCK};
 use milkybar_vm::opcode::*;
 use milkybar_vm::precompile::*;
 use milkybar_vm::{
-    Event, Isa, Outcome, Profile, RejectReason, TraceDigest, TraceRecorder, U256, VerifiedArtifact,
+    Event, Outcome, Profile, RejectReason, TraceDigest, TraceRecorder, U256, VerifiedArtifact,
 };
 
 const OPS: [(u8, u64); 3] = [
@@ -30,7 +30,7 @@ fn profile() -> Profile {
 fn program(op: u8) -> VerifiedArtifact {
     let layout = operands(op, 0).expect("assigned");
     let k: usize = layout.inputs.iter().sum();
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     let f = p.func(k as u16, 0);
     for i in (0..k as u64).rev() {
         f.push_u64(32 * i).op(MSTORE);
@@ -91,7 +91,7 @@ fn the_verifier_applies_each_op_stack_effect() {
     for (op, _) in OPS {
         let k = operands(op, 0).unwrap().inputs.len() as u64;
         let build = |pushes: u64, pops: u64| {
-            let mut p = Program::with_isa(Isa::V2);
+            let mut p = Program::new();
             let f = p.func(0, 0);
             (0..pushes).for_each(|_| {
                 f.push_u64(0);

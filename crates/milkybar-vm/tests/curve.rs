@@ -9,7 +9,7 @@ use milkybar_vm::asm::Program;
 use milkybar_vm::gas::*;
 use milkybar_vm::opcode::*;
 use milkybar_vm::precompile::{self, *};
-use milkybar_vm::{Event, Isa, Outcome, Profile, RejectReason, TraceDigest, TraceRecorder, U256};
+use milkybar_vm::{Event, Outcome, Profile, RejectReason, TraceDigest, TraceRecorder, U256};
 
 fn profile() -> Profile {
     Profile {
@@ -528,7 +528,7 @@ fn msm_program(
 ) -> milkybar_vm::VerifiedArtifact {
     let layout = operands(op, mode).unwrap();
     let total = layout.input_slots(stored) as u64;
-    let mut p = Program::with_isa(Isa::V2);
+    let mut p = Program::new();
     let f = p.func(total as u16, 0);
     for i in (0..total).rev() {
         f.push_u64(32 * i).op(MSTORE);
@@ -701,7 +701,7 @@ fn the_verifier_knows_each_curve_op_and_mode() {
         for mode in [SW_256, TE_256] {
             let layout = operands(op, mode).unwrap();
             let k = layout.pops() as u64;
-            let mut p = Program::with_isa(Isa::V2);
+            let mut p = Program::new();
             let f = p.func(0, 0);
             (0..k - 1).for_each(|_| {
                 f.push_u64(0);

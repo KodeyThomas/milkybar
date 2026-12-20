@@ -1,10 +1,10 @@
-//! Typed-IR to `vm-isa-1` bytecode lowering: scalars, arrays, aggregate calls,
+//! Typed-IR to `vm-isa-2` bytecode lowering: scalars, arrays, aggregate calls,
 //! `bytes` values, and the entry aggregate ABI with a manifest.
 //!
 //! This crate connects the VM-independent front end (`milkybar-lang`) to the
 //! reference VM (`milkybar-vm`). It adds no opcode and changes neither crate:
 //! a source program is compiled to the typed structured IR, the reachable
-//! function graph is lowered to a verified `vm-isa-1` artifact, and the
+//! function graph is lowered to a verified `vm-isa-2` artifact, and the
 //! artifact is executed by the reference VM.
 //!
 //! # Supported slice
@@ -54,7 +54,7 @@
 //!
 //! # Entry convention and ABI
 //!
-//! `vm-isa-1` requires the top-level function to return zero values, while a
+//! The VM requires the top-level function to return zero values, while a
 //! source function returns its result. The compiler appends one wrapper:
 //! it consumes the entry's ABI words from its initial stack, calls the source
 //! entry, propagates a `REVERT` unchanged, and encodes the result via
@@ -72,11 +72,8 @@
 //!
 //! `assert` lowers to the only normal-rejection path, `REVERT` with a 32-byte
 //! rejection tag. [`Lowered::rejection_tags`] maps each tag back to its
-//! function and span. In `vm-isa-1` a tag is unique in the artifact, and a
-//! `REVERT` from a callee is re-raised by the caller with its returndata
-//! byte-for-byte intact. In `vm-isa-2` a tag is the assert's ordinal in its
-//! function, and any `REVERT` ends the execution with its origin, which names
-//! the function. Sticky traps are never converted.
+//! function and span. A tag is the assert's ordinal in its function, and any
+//! `REVERT` ends the execution with its origin, which names the function. Sticky traps are never converted.
 //!
 //! # Costs and props
 //!
@@ -153,8 +150,7 @@ pub const TRAP_DIVISION_BY_ZERO: u8 = 0x05;
 /// `{ ok: bool, v: u256 }`, a curve op with an output `{ ok: bool, p: <point> }`,
 /// and `EC_EQ` and `EC_ON_CURVE` their status as a `bool`. The hash prims live
 /// in `sha256.mb`, `sha512.mb` and `keccak.mb`: they take the state and the
-/// block as arrays of `u32` or `u64` words and return the new state. On
-/// `vm-isa-1` they lower as ordinary functions, and so on `vm-isa-2` does any
+/// block as arrays of `u32` or `u64` words and return the new state. Any
 /// `prim_*` that is not the `lib/lang` definition with everything it reaches,
 /// such as a program's own `prim_fadd` (WS17 decision 14).
 pub const PRIMS: [(&str, u8, u8); 31] = [
@@ -191,15 +187,6 @@ pub const PRIMS: [(&str, u8, u8); 31] = [
     ("prim_keccak_f1600", KECCAK_F1600, 0),
 ];
 
-/// The ISA lowering targets for `profile`: `vm-isa-2` on gas schedule 2,
-/// `vm-isa-1` otherwise (schedule 1 is the only other one a profile admits).
-pub fn target_isa(profile: &Profile) -> Isa {
-    match profile.gas_schedule_id {
-        2 => Isa::V2,
-        _ => Isa::V1,
-    }
-}
-
 /// Upper bound on the static per-frame word count. Every memory offset is a
 /// `u64` byte address, so the layout must fit in `u64::MAX / 32` words. Any
 /// admissible profile caps memory long before this; a program that exceeds
@@ -223,19 +210,16 @@ pub struct LoweredFunction {
 pub struct RejectTag {
     pub tag: u64,
     pub function: String,
-    /// `None` when `tag` is unique in the artifact (`vm-isa-1`); in `vm-isa-2`, the VM index
-    /// of the function whose `assert` ordinal `tag` is, which must be the revert's origin.
-    pub scope: Option<usize>,
+    /// The VM index of the function whose `assert` ordinal `tag` is, which must be the
+    /// revert's origin.
+    pub scope: usize,
     pub span: Span,
 }
 
 impl RejectTag {
     /// Whether a `REVERT` of the word `tag` at `origin` is this `assert`.
     pub fn matches(&self, origin: RevertOrigin, tag: u64) -> bool {
-        self.tag == tag
-            && self
-                .scope
-                .is_none_or(|f| u32::try_from(f) == Ok(origin.function))
+        self.tag == tag && u32::try_from(self.scope) == Ok(origin.function)
     }
 }
 
@@ -249,9 +233,8 @@ pub struct SourcePos {
     pub span: Span,
 }
 
-/// A verified `vm-isa-1` artifact with several entries, each with its own
-/// synthetic wrapper and manifest, sharing one function table and one
-/// `bytes` capacity.
+/// A verified `vm-isa-2` artifact with several entries, each with its own
+/// synthetic wrapper and manifest, sharing one function table.
 #[derive(Clone, Debug)]
 pub struct LoweredSet {
     /// The exact artifact bytes that were verified.
@@ -265,10 +248,6 @@ pub struct LoweredSet {
     /// One manifest per requested entry, in request order; each names its
     /// wrapper's function index and carries the shared artifact hash.
     pub entries: Vec<Manifest>,
-    /// The program-wide `bytes` capacity `K` in words (`emit.rs`,
-    /// `internal_bytes_capacity`), reported for measurement only; 0 at
-    /// `vm-isa-2`, which has no `K`.
-    pub bytes_capacity: u64,
 }
 
 impl From<LoweredSet> for Lowered {
@@ -283,12 +262,11 @@ impl From<LoweredSet> for Lowered {
             rejection_tags: set.rejection_tags,
             source_map: set.source_map,
             manifest,
-            bytes_capacity: set.bytes_capacity,
         }
     }
 }
 
-/// A verified `vm-isa-1` artifact plus the metadata a harness needs to invoke
+/// A verified `vm-isa-2` artifact plus the metadata a harness needs to invoke
 /// it and map its results back to source.
 #[derive(Clone, Debug)]
 pub struct Lowered {
@@ -312,8 +290,6 @@ pub struct Lowered {
     /// Entry selection, typed argument/result layout and rejection-tag
     /// reporting for this artifact.
     pub manifest: Manifest,
-    /// The program-wide `bytes` capacity `K` in words, as in [`LoweredSet`].
-    pub bytes_capacity: u64,
 }
 
 impl Lowered {
@@ -344,7 +320,7 @@ impl Lowered {
     }
 }
 
-/// Lower `entry` and its transitive call graph to verified `vm-isa-1`
+/// Lower `entry` and its transitive call graph to verified `vm-isa-2`
 /// bytecode.
 ///
 /// The whole reachable graph must be supported; unsupported constructs are
@@ -385,9 +361,9 @@ pub fn lower_entries(
     entries: &[(&str, EntryShape)],
     profile: &Profile,
 ) -> Result<LoweredSet, Vec<LowerError>> {
-    let folded = fold::resolve(program, target_isa(profile));
+    let folded = fold::resolve(program, Isa::V2);
     let program = folded.as_ref().unwrap_or(program);
-    let prims = contract::Precompiles::of(program, target_isa(profile));
+    let prims = contract::Precompiles::of(program);
     let at_start = |kind| LowerError {
         span: Span::new(0, 0),
         kind,

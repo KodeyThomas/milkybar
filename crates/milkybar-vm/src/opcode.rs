@@ -1,5 +1,5 @@
-//! The `vm-isa-1` opcode table, and `vm-isa-2` as a delta over it. Unlisted
-//! bytes (including `0x5A`, EVM `GAS`) are invalid.
+//! The `vm-isa-2` opcode table. Unlisted bytes (including `0x5A`, EVM `GAS`)
+//! are invalid.
 
 use crate::gas::*;
 
@@ -19,10 +19,12 @@ macro_rules! isa {
         $(pub const $name: u8 = $byte;)*
         $(pub const $name2: u8 = $byte2;)*
 
-        /// The `vm-isa-1` table; `None` for a byte it does not assign.
+        /// The table without `XOP`, whose gas and stack effect depend on its
+        /// `(op, mode)` ([`Isa::info`]); `None` for a byte it does not assign.
         pub fn info(op: u8) -> Option<Info> {
             let (len, gas, stack) = match op {
                 $($byte => ($len, $gas, $stack),)*
+                $($byte2 => ($len2, $gas2, $stack2),)*
                 PUSH1..=PUSH32 => ((op - PUSH1) as usize + 2, G_VERYLOW, Some((0, 1))),
                 DUP1..=DUP16 => {
                     let n = (op - DUP1) as u64 + 1;
@@ -37,16 +39,7 @@ macro_rules! isa {
             Some(Info { len, gas, stack })
         }
 
-        /// The opcodes `vm-isa-2` adds besides `XOP`.
-        fn info_v2_only(op: u8) -> Option<Info> {
-            let (len, gas, stack) = match op {
-                $($byte2 => ($len2, $gas2, $stack2),)*
-                _ => return None,
-            };
-            Some(Info { len, gas, stack })
-        }
-
-        /// Every assigned opcode byte of any ISA, from the same table as the constants and
+        /// Every assigned opcode byte, from the same table as the constants and
         /// [`info`], so a `match` on it needs no wildcard arm (`crates/milkybar-symvm`,
         /// section 4.9). API only: the interpreter still dispatches on the byte.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -64,7 +57,7 @@ macro_rules! isa {
         }
 
         impl Op {
-            /// The opcode a byte names in some ISA; whether `isa` admits it is [`Isa::info`].
+            /// The opcode a byte names; whether `isa` admits it is [`Isa::info`].
             pub fn decode(byte: u8) -> Option<Op> {
                 Some(match byte {
                     $($byte => Op::$variant,)*
@@ -107,7 +100,7 @@ isa! {
     Mod:            MOD            = 0x06, 1, G_LOW,         s(2, 1);
     SMod:           SMOD           = 0x07, 1, G_LOW,         s(2, 1);
     AddMod:         ADDMOD         = 0x08, 1, G_MID,         s(3, 1);
-    MulMod:         MULMOD         = 0x09, 1, G_MID,         s(3, 1);
+    MulMod:         MULMOD         = 0x09, 1, G_MULMOD,      s(3, 1);
     Exp:            EXP            = 0x0A, 1, G_EXP_BASE,    s(2, 1);
     MulHi:          MULHI          = 0x0B, 1, G_LOW,         s(2, 1);
     Lt:             LT             = 0x10, 1, G_VERYLOW,     s(2, 1);
@@ -151,8 +144,8 @@ isa! {
     ArgDataCopy:    ARGDATACOPY    = 0x37, 1, G_VERYLOW,     s(3, 0);
 }
 
-/// `vm-isa-2` precompile prefix `XOP op mode`; invalid in `vm-isa-1`. No
-/// precompile is assigned yet, so the verifier rejects every `(op, mode)`.
+/// `vm-isa-2` precompile prefix `XOP op mode`; the verifier rejects every
+/// unassigned `(op, mode)`.
 pub const XOP: u8 = 0xC0;
 pub const PUSH1: u8 = 0x60;
 pub const PUSH32: u8 = 0x7F;
@@ -166,20 +159,18 @@ pub fn is_terminal(op: u8) -> bool {
     matches!(op, STOP | RETURN | REVERT | TRAP | RET)
 }
 
-/// The instruction set an artifact declares, each paired with its gas schedule.
+/// The instruction set an artifact declares, paired with its gas schedule. One
+/// variant: a later ISA is an added arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Isa {
-    /// `vm-isa-1` under `mb-vm-gas-v1`.
-    V1,
-    /// `vm-isa-2` under `mb-vm-gas-v2`: version 1 plus `XOP`, `CSELECT`,
-    /// `ARGDATASIZE` and `ARGDATACOPY`, with `MULMOD` repriced.
+    /// `vm-isa-2` under `mb-vm-gas-v2`, with `XOP`, `CSELECT`, `ARGDATASIZE`
+    /// and `ARGDATACOPY`.
     V2,
 }
 
 impl Isa {
     pub fn from_version(version: u16) -> Option<Isa> {
         match version {
-            1 => Some(Isa::V1),
             2 => Some(Isa::V2),
             _ => None,
         }
@@ -187,7 +178,6 @@ impl Isa {
 
     pub fn version(self) -> u16 {
         match self {
-            Isa::V1 => 1,
             Isa::V2 => 2,
         }
     }
@@ -200,37 +190,23 @@ impl Isa {
     /// the position-independent format, so a container from before it fails.
     pub fn header_flags(self) -> u16 {
         match self {
-            Isa::V1 => 0,
             Isa::V2 => 1,
         }
     }
 
-    /// The pc a `JUMP`/`JUMPI` immediate counts from: absolute in `vm-isa-1`,
-    /// the current function's `entry_pc` in `vm-isa-2`.
+    /// The pc a `JUMP`/`JUMPI` immediate counts from: the current function's
+    /// `entry_pc`.
     pub fn jump_base(self, entry_pc: u32) -> u32 {
         match self {
-            Isa::V1 => 0,
             Isa::V2 => entry_pc,
         }
     }
 
     /// The global function a `CALL` immediate names, given the calling
-    /// function's import list: the immediate itself in `vm-isa-1`, entry
-    /// `imm` of the list in `vm-isa-2` (`None` past its end).
+    /// function's import list: entry `imm` of the list (`None` past its end).
     pub fn call_target(self, imports: &[u32], imm: u32) -> Option<u32> {
         match self {
-            Isa::V1 => Some(imm),
             Isa::V2 => imports.get(imm as usize).copied(),
-        }
-    }
-
-    /// The success words a `CALL` leaves above the callee's results: 1 in `vm-isa-1`, where a
-    /// callee's `REVERT` returns to its caller with 0; none in `vm-isa-2`, where any `REVERT`
-    /// ends the execution.
-    pub fn call_status_words(self) -> u64 {
-        match self {
-            Isa::V1 => 1,
-            Isa::V2 => 0,
         }
     }
 
@@ -243,12 +219,7 @@ impl Isa {
                 gas: G_ZERO,
                 stack: None,
             }),
-            (Isa::V2, MULMOD) => info(op).map(|i| Info {
-                gas: G_MULMOD_V2,
-                ..i
-            }),
-            (Isa::V2, _) => info(op).or_else(|| info_v2_only(op)),
-            (Isa::V1, _) => info(op),
+            (Isa::V2, _) => info(op),
         }
     }
 }

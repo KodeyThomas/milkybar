@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
-description = "Typed-IR to vm-isa-1 bytecode lowering for the scalar and local-array slice"
+description = "Typed-IR to vm-isa-2 bytecode lowering for the scalar and local-array slice"
 
 [dependencies]
 milkybar-lang = { path = "../milkybar-lang" }
