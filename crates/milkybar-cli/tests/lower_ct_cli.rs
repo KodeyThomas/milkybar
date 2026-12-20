@@ -171,12 +171,12 @@ fn a_declassified_branch_splits_the_samples_into_classes() {
 fn leaks_within_a_declassification_class_are_reported() {
     let after = "fn f(s: u64) -> u64 {\n    if declassify(s == 0u64, \"zero is rejected\") {\n        return 0u64;\n    }\n    if s == 2u64 {\n        return 1u64;\n    }\n    return 2u64;\n}\n";
     let (code, out) = ct_text("after", after, &["--secret-arg", "s"]);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 2, "{out}");
     assert!(out.contains("in f at line 5: if s == 2u64 {"), "{out}");
 
     let before = "fn f(s: u64) -> u64 {\n    let t: [u64; 8] = [1, 2, 3, 4, 5, 6, 7, 8];\n    let x = t[s & 7u64];\n    if declassify(s == 0u64, \"zero is rejected\") {\n        return x;\n    }\n    return 0u64;\n}\n";
     let (code, out) = ct_text("before", before, &["--secret-arg", "s"]);
-    assert_eq!(code, 1, "{out}");
+    assert_eq!(code, 2, "{out}");
     assert!(out.contains("LEAK (memory address)"), "{out}");
     assert!(
         out.contains("in f at line 3: let x = t[s & 7u64];"),
