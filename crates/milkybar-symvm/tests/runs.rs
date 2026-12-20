@@ -650,8 +650,9 @@ fn rule_on(src: &str, rule: &str) -> Option<String> {
 }
 
 /// The fragment and coverage checks on summaries: the MAC is in the fragment and covered,
-/// and a wire hash the attacker computes, an inverse, or a secret multiplied by a delivered
-/// value leaves each check unsettled on both engines.
+/// and an inverse (outside the fragment, and an agreed value the attacker computes from the
+/// wire), a wire hash the attacker computes, or a secret multiplied by a delivered value leaves
+/// each check unsettled on both engines.
 #[test]
 fn summary_fragment_and_coverage_gaps() {
     let secret = MAC.replace("goal agreement", "goal secrecy B.b; goal agreement");
@@ -670,7 +671,13 @@ fn summary_fragment_and_coverage_gaps() {
             false,
         ),
         (
-            mutate(MAC, &[("let n = random(Scalar);", "let n = inv(m);")]),
+            mutate(
+                MAC,
+                &[
+                    ("let n = random(Scalar);", "let n = inv(m);"),
+                    ("on { m, t }", "on { m, n, t }"),
+                ],
+            ),
             "agreement_coverage",
             false,
         ),

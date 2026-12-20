@@ -590,7 +590,7 @@ impl<'a> Lifter<'a> {
         self.push(tag);
     }
 
-    /// The `EQ`, `AND`, `ISZERO`, `ADDMOD` and `MULMOD` rules; `None` for `Opaque`.
+    /// The `EQ`, `AND`, `ISZERO`, `MOD`, `ADDMOD` and `MULMOD` rules; `None` for `Opaque`.
     fn rule(&mut self, op: Op, tags: &[Tag], args: &[U256]) -> Result<Option<Tag>, Reason> {
         let bool_node =
             |me: &Self, t: Tag| matches!(t, Tag::Whole(n) if matches!(me.val(n), Val::Bool(_)));
@@ -610,6 +610,27 @@ impl<'a> Lifter<'a> {
                     }
                     _ => None,
                 }
+            }
+            // A scalar is already reduced: `a % q` is `a` (`powmod`'s `a % m` at the group order).
+            // `MOD` pops the dividend first.
+            (Op::Mod, &[Tag::Whole(n), Tag::Clear])
+                if args[1] == self.group.order() && matches!(self.val(n), Val::Scalar(_)) =>
+            {
+                self.check = Check::Word(n);
+                Some(Tag::Whole(n))
+            }
+            // A scalar against a canonical constant word (`inv`'s `a == 0` check).
+            (Op::Eq, &[Tag::Whole(n), Tag::Clear] | &[Tag::Clear, Tag::Whole(n)])
+                if matches!(self.val(n), Val::Scalar(_)) =>
+            {
+                let right = tags[0] == Tag::Whole(n);
+                let word = args[usize::from(right)];
+                let Some(c) = self.scalar(Tag::Clear, word)? else {
+                    return Ok(None);
+                };
+                let eq = self.scalar_val(n) == word;
+                let (a, b) = if right { (c, n) } else { (n, c) };
+                checked(self, Node::Eq(a, b), Val::Bool(eq))
             }
             (Op::Eq, &[Tag::Byte(b, j), Tag::Byte(a, i)]) => {
                 let (la, lb) = (self.bytes_len(a), self.bytes_len(b));
