@@ -236,14 +236,63 @@ fn a_commitment_binds_a_value_received_after_the_nonce() {
 }
 
 /// Three-round MuSig also unblinds (A offsets B's response by its own
-/// nonce), a shape this guard does not lift yet.
+/// nonce). Its six wire slots per session give a sampled menu, so the guard
+/// stays even though no signer's challenge is steerable.
 #[test]
-fn three_round_musig_keeps_the_unblinding_shape() {
+fn three_round_musig_stays_guarded_on_a_sampled_menu() {
     let kinds: Vec<Kind> = shapes(&parse(MUSIG_3ROUND))
         .into_iter()
         .map(|(k, _)| k)
         .collect();
     assert!(kinds.contains(&Kind::Aggregate) && kinds.contains(&Kind::Unblinding));
+    let r = run_src(MUSIG_3ROUND);
+    assert!(!r.exhaustive);
+    let v = verdict(&r, "soundness V");
+    assert!(!is_holds(v), "{v:?}");
+}
+
+/// The summed-responses and unblinding shapes lift as the aggregate does
+/// (README §4.7), each on its acceptance example, and stay guarded when the
+/// interleaved menu is sampled or sessions run sequentially.
+#[test]
+fn summed_responses_and_unblinding_lift_the_guard() {
+    for (name, kind, shape, goal) in [
+        (
+            "concurrent/response_sum",
+            Kind::Responses,
+            "`s` in V sums responses of S to different nonces",
+            "soundness V",
+        ),
+        (
+            "concurrent/unblind_offset",
+            Kind::Unblinding,
+            "`s2` in U unblinds the response of S",
+            "soundness U",
+        ),
+    ] {
+        let src = example(name);
+        let p = parse(&src);
+        assert_eq!(shapes(&p), [(kind, shape.to_string())], "{name}");
+        assert_eq!(ros_risk(&p), None, "{name}");
+        let r = run_src(&src);
+        assert!(r.exhaustive, "{name}");
+        let v = verdict(&r, goal);
+        assert!(
+            matches!(v, Verdict::Holds(m) if m.contains(LIFTED)),
+            "{name}: {v:?}"
+        );
+        let line = "threat { sessions S = 2; interleave; }";
+        assert!(src.contains(line), "{name}");
+        for (threat, sampled) in [
+            ("threat { sessions S = 2; }", false),
+            ("threat { sessions S = 3; interleave; }", true),
+        ] {
+            let r = run_src(&src.replace(line, threat));
+            assert_eq!(r.exhaustive, !sampled, "{name}");
+            let v = verdict(&r, goal);
+            assert!(guarded(v), "{name}, sampled {sampled}: {v:?}");
+        }
+    }
 }
 
 /// A `public` binding reveals a nonce as a send does: published before the

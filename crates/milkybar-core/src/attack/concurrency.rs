@@ -18,9 +18,9 @@
 //! on both a secret and a fresh draw of its own; its response is such a value.
 //! Two signers that each sign separately match none of these.
 //!
-//! The guard lifts per shape (README §4.7). So far only the aggregate does,
-//! when the driver's interleaved menu was exhaustive and `ros_risk` finds no
-//! signer whose challenge the attacker can steer after seeing its nonce.
+//! The guard lifts per shape (README §4.7). Each of the three does when the
+//! driver's interleaved menu was exhaustive and `ros_risk` finds no signer
+//! whose challenge the attacker can steer after seeing its nonce.
 
 use std::collections::BTreeSet;
 
