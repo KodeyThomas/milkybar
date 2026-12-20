@@ -119,17 +119,17 @@ pub fn fixed(group: GroupId, ty: Ty, h: &[u8]) -> Vec<Candidate> {
             );
             out
         }
-        Ty::Bytes => {
+        Ty::Bytes(n) => {
             let flip = |bit: usize| {
                 let mut b = h.to_vec();
                 b[bit / 8] ^= 1 << (bit % 8);
                 (format!("flip bit {bit}"), b)
             };
             vec![
-                named("all-zero", vec![0; 32]),
-                named("all-ones", vec![0xff; 32]),
+                named("all-zero", vec![0; n]),
+                named("all-ones", vec![0xff; n]),
                 flip(0),
-                flip(255),
+                flip(8 * n - 1),
             ]
         }
         Ty::Bool => [0u8, 1, 2, 0xff]

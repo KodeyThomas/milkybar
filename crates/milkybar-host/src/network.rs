@@ -78,7 +78,7 @@ fn corrupt(group: GroupId, ty: Ty, b: &[u8]) -> Option<Vec<u8>> {
                 out = (p + Elem::generator(group)).encode()?;
             }
         }
-        Ty::Bytes => out[0] ^= 1,
+        Ty::Bytes(_) => out[0] ^= 1,
         Ty::Bool => out[0] = (b[0] == 0) as u8,
     }
     Some(out)
@@ -286,7 +286,7 @@ impl<N: Network> Network for RecordingNetwork<N> {
     }
 }
 
-/// The value of each `random(...)` draw as a 64-byte slot (a `Bytes` draw uses the first 32),
+/// The value of each `random(...)` draw as a 64-byte slot (a `Bytes<N>` draw uses the first N),
 /// for the role-level setup (`session` `None`) or a session.
 ///
 /// By default the host asks for a draw only when the entry holding it runs, in that entry's
@@ -303,7 +303,7 @@ pub trait Draws {
 }
 
 /// Draws from an RNG exactly as `milkybar run` does: every binding of a session, in the runtime's
-/// order, the draw's length (the group's wide length for a scalar, 32 for bytes), one
+/// order, the draw's length (the group's wide length for a scalar, N for `Bytes<N>`), one
 /// `fill_bytes` call each. Under the same RNG
 /// a single session sees the runtime's values, even after the host stops a role.
 pub struct RngDraws<'a>(pub &'a mut dyn RngCore);
@@ -342,10 +342,14 @@ impl Draws for TraceDraws {
             Some(s) => format!("{}.{}#{s}", d.role, d.var),
         };
         let value = self.0.get_mut(&label).and_then(VecDeque::pop_front);
+        let len = match d.ty {
+            Ty::Bytes(n) => n,
+            _ => 32,
+        };
         let bytes = value
             .as_ref()
             .and_then(wire_bytes)
-            .filter(|b| b.len() == 32)
+            .filter(|b| b.len() == len)
             .ok_or_else(|| format!("the trace has no draw {label}"))?;
         // A canonical scalar reduces to itself from the low end of the draw: the front for
         // little-endian Ristretto255, the end of the 48 bytes for big-endian secp256k1.
@@ -354,7 +358,7 @@ impl Draws for TraceDraws {
             _ => 0,
         };
         let mut slot = [0u8; 64];
-        slot[at..at + 32].copy_from_slice(&bytes);
+        slot[at..at + len].copy_from_slice(&bytes);
         Ok(slot)
     }
 }

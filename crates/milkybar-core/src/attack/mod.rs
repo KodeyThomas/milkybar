@@ -4,6 +4,7 @@ mod algebra;
 mod asym;
 mod bind;
 mod budget;
+mod bytes;
 mod concurrency;
 mod coverage;
 mod declared;

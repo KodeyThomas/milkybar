@@ -318,7 +318,9 @@ fn collect_fn_callees(expr: &Expr, fn_map: &HashMap<String, usize>, out: &mut Ve
                 collect_fn_callees(a, fn_map, out);
             }
         }
-        ExprKind::Unary { expr, .. } => collect_fn_callees(expr, fn_map, out),
+        ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
+            collect_fn_callees(expr, fn_map, out)
+        }
         ExprKind::Binary { left, right, .. } => {
             collect_fn_callees(left, fn_map, out);
             collect_fn_callees(right, fn_map, out);
@@ -327,6 +329,7 @@ fn collect_fn_callees(expr: &Expr, fn_map: &HashMap<String, usize>, out: &mut Ve
         | ExprKind::Qualified { .. }
         | ExprKind::Int(_)
         | ExprKind::String(_)
+        | ExprKind::Bytes(_)
         | ExprKind::Bool(_) => {}
     }
 }
@@ -460,6 +463,13 @@ fn check_fn_expr(
     match &expr.kind {
         ExprKind::Int(_) => Some(FnTy::Scalar),
         ExprKind::Bool(_) => Some(FnTy::Bool),
+        ExprKind::Bytes(_) | ExprKind::Slice { .. } => {
+            diags.push(Diagnostic::error(
+                "byte literals and slices are not supported in `fn` bodies yet",
+                expr.span,
+            ));
+            None
+        }
         ExprKind::String(_) => {
             diags.push(Diagnostic::error(
                 "string literals in `fn` bodies are only allowed as the first tag argument to `hash`",
@@ -512,6 +522,13 @@ fn check_fn_expr(
             let rt = check_fn_expr(right, local_tys, generators, fn_map, sigs, diags);
             let (lt, rt) = (lt?, rt?);
             match op {
+                BinaryOp::Concat => {
+                    diags.push(Diagnostic::error(
+                        "`++` is not supported in `fn` bodies yet",
+                        expr.span,
+                    ));
+                    None
+                }
                 BinaryOp::Add | BinaryOp::Sub => {
                     if lt == FnTy::Scalar && rt == FnTy::Scalar {
                         Some(FnTy::Scalar)
@@ -716,6 +733,7 @@ fn op_sym(op: BinaryOp) -> &'static str {
         BinaryOp::Add => "+",
         BinaryOp::Sub => "-",
         BinaryOp::Mul => "*",
+        BinaryOp::Concat => "++",
         BinaryOp::Eq => "==",
         BinaryOp::Neq => "!=",
     }
@@ -855,7 +873,9 @@ impl Expander {
                     self.reject_fn_calls_in(a, site);
                 }
             }
-            ExprKind::Unary { expr, .. } => self.reject_fn_calls_in(expr, site),
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
+                self.reject_fn_calls_in(expr, site)
+            }
             ExprKind::Binary { left, right, .. } => {
                 self.reject_fn_calls_in(left, site);
                 self.reject_fn_calls_in(right, site);
@@ -864,6 +884,7 @@ impl Expander {
             | ExprKind::Qualified { .. }
             | ExprKind::Int(_)
             | ExprKind::String(_)
+            | ExprKind::Bytes(_)
             | ExprKind::Bool(_) => {}
         }
     }
@@ -892,7 +913,9 @@ impl Expander {
                 }
                 bad
             }
-            ExprKind::Unary { expr, .. } => self.check_forbidden_in_fn_arg(expr, in_assert),
+            ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => {
+                self.check_forbidden_in_fn_arg(expr, in_assert)
+            }
             ExprKind::Binary { left, right, .. } => {
                 let l = self.check_forbidden_in_fn_arg(left, in_assert);
                 let r = self.check_forbidden_in_fn_arg(right, in_assert);
@@ -902,6 +925,7 @@ impl Expander {
             | ExprKind::Qualified { .. }
             | ExprKind::Int(_)
             | ExprKind::String(_)
+            | ExprKind::Bytes(_)
             | ExprKind::Bool(_) => false,
         }
     }
@@ -947,6 +971,25 @@ impl Expander {
                 kind: ExprKind::Bool(*b),
                 span: expr.span,
             }),
+            ExprKind::Bytes(b) => Ok(Expr {
+                kind: ExprKind::Bytes(b.clone()),
+                span: expr.span,
+            }),
+            ExprKind::Slice {
+                expr: inner,
+                start,
+                end,
+            } => {
+                let inner_exp = self.expand_expr(inner, env, hoisted, depth, in_assert)?;
+                Ok(Expr {
+                    kind: ExprKind::Slice {
+                        expr: Box::new(inner_exp),
+                        start: *start,
+                        end: *end,
+                    },
+                    span: expr.span,
+                })
+            }
             ExprKind::Unary { op, expr: inner } => {
                 let inner_exp = self.expand_expr(inner, env, hoisted, depth, in_assert)?;
                 Ok(Expr {
