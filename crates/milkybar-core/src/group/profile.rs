@@ -3,6 +3,7 @@
 
 use super::{EncodingId, GroupId, HashId, refusal};
 use crate::ast::{GroupClauses, Ident, Protocol};
+use crate::codes;
 use crate::span::{Diagnostic, Span};
 use std::fmt;
 
@@ -74,6 +75,7 @@ impl Protocol {
                 None => first = Some(profile),
                 Some(p) if p != profile => {
                     return Err(Diagnostic::error(
+                        codes::GROUP_CONFLICT,
                         format!("this declaration names `{profile}`, an earlier one `{p}`"),
                         span,
                     )
@@ -123,6 +125,7 @@ pub fn require_legacy(proto: &Protocol, layer: &str) -> Result<(), Diagnostic> {
         .group_span()
         .expect("a non-legacy profile is declared");
     Err(Diagnostic::error(
+        codes::GROUP_UNSUPPORTED,
         format!("group profile `{profile}` is not yet supported in {layer}"),
         span,
     ))
@@ -136,6 +139,7 @@ fn resolve(curve: &Ident, clauses: Option<&GroupClauses>) -> Result<Profile, Dia
         }
         let encoding = group.spec().encodings[0].spec().name;
         return Err(Diagnostic::error(
+            codes::GROUP_DECL,
             format!("group `{}` needs an explicit encoding and hash", curve.name),
             curve.span,
         )
@@ -147,6 +151,7 @@ fn resolve(curve: &Ident, clauses: Option<&GroupClauses>) -> Result<Profile, Dia
     let encoding = lookup(&c.encoding, "encoding", super::encoding)?;
     if encoding.spec().group != group {
         return Err(Diagnostic::error(
+            codes::GROUP_DECL,
             format!(
                 "encoding `{}` is not an encoding of group `{}`",
                 c.encoding.name, curve.name
@@ -164,7 +169,11 @@ fn resolve(curve: &Ident, clauses: Option<&GroupClauses>) -> Result<Profile, Dia
 
 fn lookup<T>(name: &Ident, what: &str, find: fn(&str) -> Option<T>) -> Result<T, Diagnostic> {
     find(&name.name).ok_or_else(|| {
-        let d = Diagnostic::error(format!("unknown {what} `{}`", name.name), name.span);
+        let d = Diagnostic::error(
+            codes::GROUP_DECL,
+            format!("unknown {what} `{}`", name.name),
+            name.span,
+        );
         match refusal(&name.name) {
             Some(why) => d.with_help(why),
             None => d.with_help(format!("the catalog has: {}", catalog_names(what))),

@@ -31,7 +31,7 @@ fn errors(src: &str) -> Vec<Diagnostic> {
 }
 
 fn codes(src: &str) -> Vec<&'static str> {
-    errors(src).iter().map(|d| d.code.unwrap_or("-")).collect()
+    errors(src).iter().map(|d| d.code).collect()
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn lexes_byte_literals_and_operators() {
         r#"b"\x+1""#,
     ] {
         let d = lex(bad).unwrap_err();
-        assert_eq!(d[0].code, Some("M0220"), "{bad}");
+        assert_eq!(d[0].code, "M0220", "{bad}");
     }
 }
 

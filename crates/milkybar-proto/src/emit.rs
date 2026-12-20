@@ -236,6 +236,7 @@ impl Gen<'_> {
             }
             if offset == 0 && !r.entries.is_empty() {
                 return Err(Diagnostic::error(
+                    milkybar_core::codes::NOT_COMPILABLE,
                     format!("role `{}` acts but holds no state", r.name),
                     self.role_span(ri),
                 ));
@@ -363,6 +364,7 @@ impl Gen<'_> {
         });
         match clash {
             Some((ri, name)) => Err(Diagnostic::error(
+                milkybar_core::codes::GENERATED_NAME_CLASH,
                 format!(
                     "role `{}` generates the name `{name}`, which another role or a library also defines; rename the role or the step",
                     self.roles[ri].name
