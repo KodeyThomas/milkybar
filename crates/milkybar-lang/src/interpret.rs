@@ -41,6 +41,7 @@ pub enum TrapKind {
     CallDepth,
     MemoryLimit,
     DivisionByZero,
+    ArithmeticOverflow,
 }
 
 impl TrapKind {
@@ -51,6 +52,7 @@ impl TrapKind {
             TrapKind::CallDepth => "CallDepth",
             TrapKind::MemoryLimit => "MemoryLimit",
             TrapKind::DivisionByZero => "DivisionByZero",
+            TrapKind::ArithmeticOverflow => "ArithmeticOverflow",
         }
     }
 }
@@ -617,6 +619,11 @@ impl<'p> Machine<'p> {
                 if matches!(op, BinOp::Div | BinOp::Rem) && r == Value::Int(U256::ZERO) {
                     return Err(Control::Trap(TrapKind::DivisionByZero, e.span()));
                 }
+                if let (Value::Int(a), Value::Int(b), Some(bits)) = (&l, &r, ty.int_bits())
+                    && op.overflows(*a, *b, bits)
+                {
+                    return Err(Control::Trap(TrapKind::ArithmeticOverflow, e.span()));
+                }
                 self.eval_binary(*op, l, r, ty)
             }
             ir::Expr::Call {
@@ -686,7 +693,10 @@ impl<'p> Machine<'p> {
                     return Err(Control::Trap(TrapKind::IndexOutOfBounds, e.span()));
                 };
                 let bits = ty.int_bits().unwrap_or(256);
-                Ok(Value::Int(x.truncate(bits)))
+                if x > U256::mask(bits) {
+                    return Err(Control::Trap(TrapKind::ArithmeticOverflow, e.span()));
+                }
+                Ok(Value::Int(x))
             }
             ir::Expr::StructLit { fields, span, .. } => {
                 // Evaluate in source order, assemble in declaration order.

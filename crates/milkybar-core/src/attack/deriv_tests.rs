@@ -1477,6 +1477,7 @@ fn r3_b5_public_shadowing_does_not_leak_secrets() {
         corrupt: &BTreeSet::new(),
         leaks: &[],
         forward: false,
+        timed: &[],
     };
     let know = build_knowledge(&run, &spec);
     let longterm_secret = run

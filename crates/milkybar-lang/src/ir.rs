@@ -1,6 +1,6 @@
 //! Structured (non-SSA) typed IR; every node carries a resolved [`Type`] and a [`Span`].
 
-use crate::span::Span;
+use crate::span::{Diagnostic, Span};
 use crate::u256::U256;
 
 pub use crate::ast::{BinOp, UnOp};
@@ -13,6 +13,8 @@ pub struct Program {
     pub consts: Vec<ConstDef>,
     pub funcs: Vec<FuncDef>,
     pub tests: Vec<TestDef>,
+    /// The checker's warnings (L0428).
+    pub warnings: Vec<Diagnostic>,
 }
 
 impl Program {

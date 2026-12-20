@@ -22,9 +22,16 @@ fn vm_run_with_a_hex_seed_matches_run() {
     let run = milkybar(&["run", file, "--seed", seed]);
     let vm = milkybar(&["vm-run", file, "--profile", "default", "--seed", seed]);
     assert_eq!((code(&run), &run.stdout), (code(&vm), &vm.stdout));
-    let runtime = milkybar(&["run", file, "--engine", "runtime", "--seed", seed]);
-    assert_eq!((code(&run), &run.stdout), (code(&runtime), &runtime.stdout));
-    assert_eq!(code(&milkybar(&["run", file, "--engine", "ast"])), 1);
+    let engine = milkybar(&["run", file, "--engine", "vm", "--seed", seed]);
+    assert_eq!((code(&run), &run.stdout), (code(&engine), &engine.stdout));
+    // The AST runtime is a test oracle only (WS18 M5); usage errors exit 1 (WS19 M3).
+    for gone in ["runtime", "ast"] {
+        assert_eq!(
+            code(&milkybar(&["run", file, "--engine", gone])),
+            1,
+            "{gone}"
+        );
+    }
     // Hex only: the decimal `SplitMix64` seed is gone (WS19 M3).
     for bad in ["5", "0x12"] {
         let out = milkybar(&["vm-run", file, "--profile", "default", "--seed", bad]);
@@ -40,10 +47,6 @@ fn run_maps_an_inv_zero_trap_to_its_protocol_line() {
     let vm_run = ["vm-run", file, "--unchecked", "--profile", "default"];
     for (engine, args) in [
         ("vm", &["run", file, "--unchecked", "--engine", "vm"][..]),
-        (
-            "runtime",
-            &["run", file, "--unchecked", "--engine", "runtime"],
-        ),
         ("vm-run", &vm_run),
     ] {
         let out = milkybar(args);

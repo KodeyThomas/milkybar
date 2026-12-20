@@ -81,7 +81,7 @@ fn ct_reduce(a: u256, m: u256, k: u64) -> u256 {
     let mut r = a;
     for i in 0..k + 1u64 {
         let s = m << (k - i);
-        r = r - (s & ~borrow_mask(r, s));
+        r = r -% (s & ~borrow_mask(r, s));
     }
     return r;
 }

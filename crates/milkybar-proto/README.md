@@ -169,7 +169,7 @@ generated entries on the interpreter:
   and bytes; every role's final state equals the runtime's environment (points
   through `mbp_point_wire`); every check passes on both sides;
 - `--tamper VAR` for every sent variable: the runtime's corruption applied to
-  the wire bytes gives the same overall accept/reject as `runtime::run` with
+  the wire bytes gives the same overall accept/reject as `milkybar_oracle::run` with
   `Fault::Tamper`, and every generated rejection is a check the runtime failed;
 - a flipped low bit of each wire message's first byte: an invalid encoding is
   rejected by the receiver's decode check; a valid one gives the same set of
@@ -222,7 +222,9 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   Randomness);
 - `roles`: `name`, `state_len`, `state` (`var`, `type`, `offset`, `len`,
   `label` and `secret`; see Labels),
-  `artifact`, `artifact_sha256` (absent for a role without entries) and
+  `artifact`, `artifact_sha256` and `functions`, each VM function's `name`,
+  `index` and `body_sha256`, its `vm-isa-2` function hash (`null` at
+  `vm-isa-1`) (all three absent for a role without entries), and
   `entries`: `symbol`, `kind` (`setup`, `step`, `verify`), `step`, `index`,
   `takes_state`, `inbox`/`outbox` with their lengths (`message`, `var`,
   `type`, `offset`, `len`; the outbox follows the state in the result),
@@ -237,7 +239,8 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   decodes it, or `null` for raw `Bytes` and inline-checked `Bool`),
   `draws`
   (`role`, `var`, `step`, `type`), `schedule` (entry symbols) and
-  `global_verify` (`symbol`, `roles`, its artifact and entry fields);
+  `global_verify` (`symbol`, `roles`, its artifact, `functions` and entry
+  fields);
 - `goals` (`kind` `secrecy`, `agreement`, `soundness`, `zero_knowledge` or
   `never`, the `roles` and `vars` it names, `injective`, `forward`, protocol
   `line`) and `threat` (`null` without a block; `sessions` per `role`,

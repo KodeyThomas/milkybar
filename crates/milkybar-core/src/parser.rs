@@ -235,6 +235,16 @@ impl<'tok> Parser<'tok> {
         Ok((owner, var))
     }
 
+    /// An optional `after step <name>`.
+    fn parse_after_step(&mut self) -> Result<Option<Ident>, Diagnostic> {
+        if !self.check_word("after") {
+            return Ok(None);
+        }
+        self.advance();
+        self.expect(&TokenKind::Step)?;
+        Ok(Some(self.expect_ident()?))
+    }
+
     fn parse_threat_decl(&mut self) -> Result<ThreatDecl, Diagnostic> {
         let start = self.expect_word("threat")?;
         self.expect(&TokenKind::LBrace)?;
@@ -242,6 +252,7 @@ impl<'tok> Parser<'tok> {
         let mut network = None;
         let mut passive = false;
         let mut corrupt = Vec::new();
+        let mut corrupt_after = Vec::new();
         let mut leaks = Vec::new();
         let mut interleave = false;
         let mut rom_programmable = false;
@@ -284,23 +295,26 @@ impl<'tok> Parser<'tok> {
                     }
                     network = Some(mode);
                 }
-                "corrupt" => loop {
-                    corrupt.push(self.expect_ident()?);
-                    if self.match_kind(&TokenKind::Comma).is_none() {
-                        break;
+                "corrupt" => {
+                    let mut roles = vec![self.expect_ident()?];
+                    while self.match_kind(&TokenKind::Comma).is_some() {
+                        roles.push(self.expect_ident()?);
                     }
-                },
+                    match self.parse_after_step()? {
+                        Some(step) => {
+                            corrupt_after.extend(roles.into_iter().map(|role| TimedCorrupt {
+                                span: kw.span.merge(step.span),
+                                role,
+                                after_step: step.clone(),
+                            }))
+                        }
+                        None => corrupt.extend(roles),
+                    }
+                }
                 "leak" => {
                     let (owner, var) = self.parse_qualified()?;
-                    let mut after_step = None;
-                    let mut end = var.span;
-                    if self.check_word("after") {
-                        self.advance();
-                        self.expect(&TokenKind::Step)?;
-                        let st = self.expect_ident()?;
-                        end = st.span;
-                        after_step = Some(st);
-                    }
+                    let after_step = self.parse_after_step()?;
+                    let end = after_step.as_ref().map_or(var.span, |s| s.span);
                     leaks.push(LeakDecl {
                         span: kw.span.merge(end),
                         owner,
@@ -337,6 +351,7 @@ impl<'tok> Parser<'tok> {
             network,
             passive,
             corrupt,
+            corrupt_after,
             leaks,
             interleave,
             rom_programmable,
@@ -350,16 +365,27 @@ impl<'tok> Parser<'tok> {
         let kind = match kind_tok.name.as_str() {
             "secrecy" => {
                 let (owner, var) = self.parse_qualified()?;
-                let forward = if self.check_word("forward") {
+                let forward = self.check_word("forward");
+                let healing = self.check_word("healing");
+                if forward || healing {
                     self.advance();
-                    true
-                } else {
-                    false
+                }
+                let at = self.peek().span;
+                let timed = match self.parse_after_step()? {
+                    Some(step) if forward || healing => Some(TimedGoal { healing, step }),
+                    None if !healing => None,
+                    _ => {
+                        return Err(Diagnostic::error(
+                            "a timed secrecy goal is `forward after step <name>` or `healing after step <name>`",
+                            at,
+                        ));
+                    }
                 };
                 GoalKind::Secrecy {
                     owner,
                     var,
                     forward,
+                    timed,
                 }
             }
             "agreement" => {

@@ -7,10 +7,11 @@
 
 use std::path::Path;
 
-use milkybar_core::runtime::{OsRng, RunOptions};
+use milkybar_core::runtime::OsRng;
 use milkybar_host::SplitMix64;
 use milkybar_lang::value::Value;
 use milkybar_lang::{InterpOptions, U256, call_function};
+use milkybar_oracle::RunOptions;
 use milkybar_vm::u256::U256 as VmU256;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 use rand_core::RngCore;
@@ -214,6 +215,6 @@ fn at_the_limit() {
         );
         let proto = milkybar_core::parser::parse_str(&src).expect("parses");
         milkybar_core::analyzer::analyze(&proto);
-        milkybar_core::runtime::run(&proto, &RunOptions::default(), &mut OsRng).expect("runs");
+        milkybar_oracle::run(&proto, &RunOptions::default(), &mut OsRng).expect("runs");
     }
 }

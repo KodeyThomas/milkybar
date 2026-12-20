@@ -4,7 +4,7 @@ use super::sim::{Opt, RunData};
 use super::{AttackClaim, AttackTrace, Verdict, WireAction, WireEvent};
 use crate::ast::{GoalDecl, GoalKind};
 use crate::group::Field;
-use crate::runtime::Value;
+use crate::term::Value;
 
 impl Verdict {
     /// Appends the bounds a HOLDS or UNKNOWN was reached under, so a verdict
@@ -25,13 +25,15 @@ pub(super) fn describe(g: &GoalDecl) -> String {
             owner,
             var,
             forward,
+            timed,
         } => {
-            format!(
-                "secrecy {}.{}{}",
-                owner.name,
-                var.name,
-                if *forward { " forward" } else { "" }
-            )
+            let mode = match timed {
+                Some(t) if t.healing => format!(" healing after step {}", t.step.name),
+                Some(t) => format!(" forward after step {}", t.step.name),
+                None if *forward => " forward".into(),
+                None => String::new(),
+            };
+            format!("secrecy {}.{}{mode}", owner.name, var.name)
         }
         GoalKind::Agreement {
             verifier,

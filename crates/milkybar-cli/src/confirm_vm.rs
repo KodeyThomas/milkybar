@@ -7,7 +7,7 @@ use std::process;
 
 use milkybar_core::ast::Protocol;
 use milkybar_core::attack::{AttackClaim, AttackTrace};
-use milkybar_core::runtime::Value;
+use milkybar_core::term::Value;
 use milkybar_host::{Divergence, Host, Run, ScriptedNetwork, TraceDraws, wire_bytes};
 use milkybar_lang::InterpOptions;
 use milkybar_proto::artifact::Artifacts;
@@ -123,6 +123,7 @@ impl ConfirmVm {
 
     /// Replay one attack of `proto` (whose text is `source`) on the VM.
     pub fn confirm(&mut self, proto: &Protocol, source: &str, trace: &AttackTrace) -> Replay {
+        let _progress = crate::tty::Progress::start("replaying the attack on the VM");
         let profile = &self.profile;
         let replay = match self
             .lowered

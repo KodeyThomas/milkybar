@@ -243,7 +243,7 @@ impl Lib {
 const TAG_TAIL: [&[u8]; 5] = [&[PUSH0], &[MSTORE], &[PUSH1, 32], &[PUSH0], &[REVERT]];
 
 /// The hash of a function body with sources a (absolute jump targets become instruction
-/// indices), b (`CALL` indices become callee names) and e (rejection-tag constants become
+/// indices), b (`CALL` immediates become callee names) and e (rejection-tag constants become
 /// function-local ordinals) removed as `flags` says. The signature words (`nargs`, `nrets`,
 /// `declared_max_stack`) are part of the body, as they are of R7's function hash.
 fn normalise(
@@ -324,6 +324,11 @@ fn bodies(
                 .enumerate()
                 .map(|(i, &(pc, _))| (pc - isa.jump_base(meta.entry_pc) as usize, i))
                 .collect();
+            // A `CALL` immediate names a global index (isa 1) or an import slot (isa 2).
+            let callees: Vec<String> = match artifact.imports(f.vm_index) {
+                [] => names.clone(),
+                imports => imports.iter().map(|&g| names[g as usize].clone()).collect(),
+            };
             let text = source.get(f.span.start..f.span.end).unwrap_or_default();
             Body {
                 name: f.name.clone(),
@@ -333,7 +338,7 @@ fn bodies(
                     .map(|(name, ..)| name.clone()),
                 source: hash(text),
                 context,
-                levels: FLAGS.map(|flags| normalise(meta, &ins, &index, &names, flags)),
+                levels: FLAGS.map(|flags| normalise(meta, &ins, &index, &callees, flags)),
             }
         })
         .collect()
