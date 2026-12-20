@@ -1414,6 +1414,15 @@ The measurement scripts (`measure-secret-taint.sh`, `measure-checked-arith.sh`)
 analyse concatenated text and are unchanged. `qualifiers.rs` rewrites the
 concatenated AST, which is its subject.
 
+**Field types across modules (after WS16 M9).** `pub field F = M;` exports a
+field type: `alias::F` names it, and `alias::F::member(..)` calls its
+associated built-ins (L0445 if `F` is private, L0444 for a member of anything
+else). A `pub` signature that names a private field type, also inside
+`Checked<..>`, is L0446. A field's modulus is checked in its own module's
+order, after the constants of the modules flattened before it, not by global
+offset: an import is loaded at higher offsets than its importer but checked
+first. A single file keeps source order.
+
 ### 1. Today, measured
 
 Everything below was measured at `a189ae9b`.
@@ -1474,8 +1483,7 @@ fn helper(b: bytes) -> bytes { return enc::pad(b); }   // private
 
 - `import "PATH" as NAME;` is a top-level item, and every import comes before
   the first other item. The alias is mandatory.
-- `pub` may come before `fn`, `struct`, `const`, `table` and, once WS16 lands,
-  `field`. There is no `pub import` (no re-exports), no `use`, no glob import,
+- `pub` may come before `fn`, `struct`, `const`, `table` and `field`. There is no `pub import` (no re-exports), no `use`, no glob import,
   no named import list and no method syntax.
 - A path is `NAME (:: NAME)+`. It appears wherever a name does: calls,
   constants, struct literals (`ed::EPoint { .. }`, under today's rule that

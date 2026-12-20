@@ -414,3 +414,77 @@ fn field_types_are_per_module() {
         );
     }
 }
+
+/// Load `files`, which must check, and run the root's tests, which must pass.
+fn passes(files: &[(&str, &str)]) {
+    let loaded = load(files);
+    let program = loaded.program.unwrap_or_else(|ds| {
+        let rendered: String = ds.iter().map(|d| loaded.sources.render(d)).collect();
+        panic!("{rendered}")
+    });
+    let run = milkybar_lang::run_tests(&program, &Default::default());
+    assert!(
+        run.iter()
+            .all(|t| matches!(t.outcome, milkybar_lang::interpret::Outcome::Ok { .. })),
+        "{run:?}"
+    );
+}
+
+#[test]
+fn a_path_names_another_modules_field_type() {
+    // `alias::F` is a type and `alias::F::member` a built-in of it, when `F` is `pub`.
+    let f = "pub field F = 13;\nfield G = 7;\npub const K: u8 = 1;";
+    passes(&[
+        (
+            "main.mb",
+            "import \"f.mb\" as f;\n\
+             fn r(x: u256) -> f::F { return f::F::reduce(x); }\n\
+             test \"t\" { let c: Checked<f::F> = f::F::from_u256(7u256); \
+             assert(c.ok); assert(r(20u256) == c.v); }",
+        ),
+        ("f.mb", f),
+    ]);
+    let root = |body: &str| format!("import \"f.mb\" as f;\nfn g() -> u256 {{ {body} }}");
+    expect(
+        "L0445",
+        &[
+            ("m.mb", &root("return to_u256(f::G::reduce(9u256));")),
+            ("f.mb", f),
+        ],
+        "`G` is private",
+    );
+    for path in ["f::K::reduce", "f::F::reduce::x"] {
+        let body = format!("return to_u256({path}(9u256));");
+        expect(
+            "L0444",
+            &[("m.mb", &root(&body)), ("f.mb", f)],
+            &format!("unresolved path `{path}`"),
+        );
+    }
+    let f = "field G = 7;\npub fn get() -> Checked<G> { return G::from_u256(1u256); }";
+    expect(
+        "L0446",
+        &[("m.mb", "import \"f.mb\" as f;"), ("f.mb", f)],
+        "private type `G` in a `pub` signature",
+    );
+}
+
+#[test]
+fn a_modulus_sees_imported_constants_in_module_order() {
+    // `m.mb` is loaded at higher offsets than `main.mb` and lower ones than `c.mb`, but checked
+    // after `c.mb` and before `main.mb`: `F`'s modulus needs `c::Q`.
+    let m = "import \"c.mb\" as c;\nconst R: u256 = 20u256;\nfield F = c::Q;\n\
+             pub fn seven() -> u64 { assert(F::reduce(R) == F::from_u256(7u256).v); return 7; }";
+    let c = ("c.mb", "pub const Q: u256 = 13u256;");
+    let main = "import \"m.mb\" as m;\ntest \"t\" { assert(m::seven() == 7u64); }";
+    passes(&[("main.mb", main), ("m.mb", m), c]);
+    // And `main.mb`'s `X` needs `m::F`.
+    let m = m.replace("field", "pub field");
+    let main = "import \"m.mb\" as m;\nconst X: m::F = 9;\n\
+                test \"t\" { assert(m::seven() == 7u64); assert(to_u256(X) == 9u256); }";
+    passes(&[("main.mb", main), ("m.mb", &m), c]);
+    // A single file keeps source order: a modulus sees only earlier constants.
+    let err = compile("field F = Q;\nconst Q: u256 = 13u256;").unwrap_err();
+    assert_eq!(err[0].code, Some("L0426"), "{err:?}");
+    assert!(compile("const Q: u256 = 13u256;\nfield F = Q;\nconst X: F = 9;").is_ok());
+}
