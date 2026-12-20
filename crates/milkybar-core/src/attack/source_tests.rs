@@ -12,6 +12,7 @@ use super::driver::attack_in;
 use super::goals::Agreement;
 use super::schedule::Event;
 use super::sim::{MarkerPlan, Opt, RunData, SimError};
+use super::soundness::SoundnessShape;
 use super::source::{Ast, RunSource};
 use super::tests::{is_holds, verdict};
 use super::{AttackOptions, AttackReport, Verdict, attack};
@@ -59,6 +60,15 @@ impl RunSource<Scalar> for Probe<'_> {
         witness: &str,
     ) -> Option<String> {
         self.ast.special_soundness(run, verifier, owner, witness)
+    }
+
+    fn analyze_soundness(
+        &self,
+        verifier: &str,
+        owner: &str,
+        witness: &str,
+    ) -> SoundnessShape<Scalar> {
+        RunSource::<Scalar>::analyze_soundness(&self.ast, verifier, owner, witness)
     }
 }
 

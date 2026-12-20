@@ -3,9 +3,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use rand_core::{CryptoRng, RngCore};
 
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath, scalar_small_int};
+use super::facts::{Facts, node_refs, reachable, var_name};
 use super::report::{attack_trace, trace_of};
 use super::sim::{Opt, RunData, derived_terms_allowed, identity_encodable, send_slots};
 use super::source::RunSource;
+use super::summary::{Check, Entry, Node, NodeId, Part, Summary, const_scalar};
 use super::syntax::{
     expr_references, expr_refs, find_binding_value, ident_name, same_expr, verifier_trusts,
 };
@@ -38,6 +40,24 @@ pub(super) enum SoundnessGate<F: Field> {
     /// The challenge is a constant, so it is known before the commitment and a
     /// forger can satisfy the verification equation.
     ConstantChallenge(F),
+    /// The symbolic VM has no faithful summary of the protocol, or one whose response or
+    /// commitment it cannot single out: never `HOLDS`.
+    NoSummary,
+}
+
+impl<F: Field> SoundnessShape<F> {
+    /// The gate and the names it read, for the engines' differential.
+    pub(super) fn describe(&self) -> String {
+        format!(
+            "{}; statement {:?}, response {:?}, nonce {:?}, commitment {:?}, challenge {:?}",
+            self.gate.reason(),
+            self.statement,
+            self.response,
+            self.nonce,
+            self.commitment,
+            self.challenge
+        )
+    }
 }
 
 impl<F: Field> SoundnessGate<F> {
@@ -60,6 +80,9 @@ impl<F: Field> SoundnessGate<F> {
             SoundnessGate::ConstantChallenge(_) => {
                 "the challenge is a constant, so it is known before the commitment"
             }
+            SoundnessGate::NoSummary => {
+                "the symbolic VM has no summary, or one that does not single out the proof's response"
+            }
         }
     }
 }
@@ -76,6 +99,8 @@ pub(super) struct SoundnessShape<F: Field> {
     commitment: Option<String>,
     /// The `let` name holding the challenge, when it is bound by name.
     challenge: Option<String>,
+    /// The nonce the response adds (`k` in `s = k + c*x`).
+    nonce: Option<String>,
     /// The challenge as a linear form over one Fiat-Shamir hash plus a constant.
     /// Used by the forger to rebuild the challenge exactly.
     challenge_form: Option<ChallengeForm<F>>,
@@ -85,9 +110,38 @@ pub(super) struct SoundnessShape<F: Field> {
 /// `hash_coef = 1, constant = 0`; a constant challenge has no hash term.
 #[derive(Debug, Clone)]
 struct ChallengeForm<F: Field> {
-    hash: Option<(String, Vec<Expr>)>,
+    hash: Option<(String, Payload<F>)>,
     hash_coef: F,
     constant: F,
+}
+
+/// A challenge hash's payload: each argument as the forger resolves it, and the names the
+/// arguments read.
+#[derive(Debug, Clone)]
+struct Payload<F: Field> {
+    args: Vec<Arg<F>>,
+    refs: BTreeSet<String>,
+}
+
+#[derive(Debug, Clone)]
+enum Arg<F: Field> {
+    Const(F),
+    Name(String),
+    Other,
+}
+
+/// The payload of a `hash_scalar` call's arguments after the tag.
+fn payload<F: Field>(args: &[Expr]) -> Payload<F> {
+    let mut refs = BTreeSet::new();
+    args.iter().for_each(|a| expr_refs(a, &mut refs));
+    let args = (args.iter())
+        .map(|a| match &a.kind {
+            ExprKind::Int(n) => Arg::Const(F::from(*n)),
+            ExprKind::Ident(n) => Arg::Name(n.clone()),
+            _ => Arg::Other,
+        })
+        .collect();
+    Payload { args, refs }
 }
 
 /// The non-witness operand of `witness * x` (or `x * witness`), i.e. the
@@ -358,7 +412,7 @@ fn linear_challenge<F: Field>(
                 return None;
             };
             Some(ChallengeForm {
-                hash: Some((tag.clone(), args[1..].to_vec())),
+                hash: Some((tag.clone(), payload(&args[1..]))),
                 hash_coef: F::ONE,
                 constant: F::ZERO,
             })
@@ -516,14 +570,14 @@ fn find_commitment(proto: &Protocol, owner: &str, nonce: &str) -> Option<String>
 /// else (wire values, hashes) is outside the forger's fragment and yields
 /// `None`, which degrades the soundness goal to `UNKNOWN`.
 fn hash_arg_atom<F: Field>(
-    e: &Expr,
+    e: &Arg<F>,
     owner: &str,
     statement: &str,
     slots: &[(usize, String, String)],
 ) -> Option<DAtom<F>> {
-    match &e.kind {
-        ExprKind::Int(n) => Some(DAtom::Const(F::from(*n))),
-        ExprKind::Ident(n) if n == statement => Some(DAtom::Item(ItemPath::Public {
+    match e {
+        Arg::Const(c) => Some(DAtom::Const(*c)),
+        Arg::Name(n) if n == statement => Some(DAtom::Item(ItemPath::Public {
             role: owner.to_string(),
             var: n.clone(),
         })),
@@ -531,10 +585,10 @@ fn hash_arg_atom<F: Field>(
         // what the verifier will hash. Anything else (a value the forger also
         // rewrites) would make the challenge unknown, and the confirmed-transcript
         // check below rejects the result rather than guessing.
-        ExprKind::Ident(n) => {
+        Arg::Name(n) => {
             slot_index(slots, owner, n).map(|slot| DAtom::Item(ItemPath::Wire { slot }))
         }
-        _ => None,
+        Arg::Other => None,
     }
 }
 
@@ -543,14 +597,12 @@ fn hash_arg_atom<F: Field>(
 /// rewind extractor would report a false `HOLDS`. Also returns the challenge's
 /// tag and payload when it is a `hash_scalar` call, so the forger can recompute
 /// it concretely.
-#[allow(clippy::too_many_arguments)]
 fn classify_challenge<F: Field>(
     proto: &Protocol,
     owner: &str,
     challenge: &Expr,
     statement_vars: &[String],
     trusted: bool,
-    _response: &str,
     commitment: Option<&str>,
 ) -> (SoundnessGate<F>, Option<ChallengeForm<F>>) {
     // Resolve the challenge through its binding chain first: `let c = c0` must not
@@ -566,24 +618,45 @@ fn classify_challenge<F: Field>(
         };
         resolved = value;
     }
+    let receives = owner_receives(proto, owner, resolved);
+    let single =
+        || single_hash_call(proto, owner, challenge, 0).map(|(tag, args)| (tag, payload(&args)));
+    let linear = || linear_challenge::<F>(proto, owner, challenge, 0);
+    challenge_gate(
+        receives,
+        linear,
+        single,
+        statement_vars,
+        trusted,
+        commitment,
+    )
+}
+
+/// The gate of a challenge read as: one the owner receives (interactive), a linear form over
+/// one hash, or else the one hash call it contains. Shared by both views of the protocol.
+fn challenge_gate<F: Field>(
+    receives: bool,
+    linear: impl FnOnce() -> Option<ChallengeForm<F>>,
+    single: impl FnOnce() -> Option<(String, Payload<F>)>,
+    statement_vars: &[String],
+    trusted: bool,
+    commitment: Option<&str>,
+) -> (SoundnessGate<F>, Option<ChallengeForm<F>>) {
     // An interactive challenge is the verifier's own random value, and the rewind
     // extractor already separates interactive from no-challenge proofs.
-    if owner_receives(proto, owner, resolved) {
+    if receives {
         return (SoundnessGate::Pass, None);
     }
-    let Some(form) = linear_challenge::<F>(proto, owner, challenge, 0) else {
+    let Some(form) = linear() else {
         // Not a form this check can read linearly. If it still contains exactly one
         // hash call, classify that hash by name: a payload that binds the commitment
         // stays with the rewind extractor (an OR-proof branch simulation, say), and
         // one that does not is immediately reported as not binding. Guessing `Pass`
         // for the rest is how a forgeable challenge reaches the extractor.
-        let Some((tag, payload)) = single_hash_call(proto, owner, challenge, 0) else {
+        let Some((tag, payload)) = single() else {
             return (SoundnessGate::ChallengeUnreadable, None);
         };
-        let mut refs = BTreeSet::new();
-        for a in &payload {
-            expr_refs(a, &mut refs);
-        }
+        let refs = &payload.refs;
         let binds_commitment = commitment.is_some_and(|c| refs.contains(c));
         let binds_statement = refs.iter().any(|n| statement_vars.contains(n));
         let form = ChallengeForm {
@@ -601,14 +674,10 @@ fn classify_challenge<F: Field>(
             (SoundnessGate::Pass, Some(form))
         };
     };
-    let Some((_tag, payload)) = form.hash.clone() else {
+    let Some((_tag, payload)) = &form.hash else {
         return (SoundnessGate::ConstantChallenge(form.constant), Some(form));
     };
-
-    let mut refs = BTreeSet::new();
-    for a in &payload {
-        expr_refs(a, &mut refs);
-    }
+    let refs = payload.refs.clone();
     if refs.is_empty() {
         return (SoundnessGate::ChallengeNotBoundToCommitment, Some(form));
     }
@@ -641,6 +710,7 @@ pub(super) fn analyze_soundness<F: Field>(
         response: None,
         commitment: None,
         challenge: None,
+        nonce: None,
         challenge_form: None,
     };
 
@@ -678,6 +748,7 @@ pub(super) fn analyze_soundness<F: Field>(
         return shape;
     };
     shape.response = Some(response_var.clone());
+    shape.nonce = nonce.clone();
     if let Some(n) = &nonce {
         shape.commitment = find_commitment(proto, owner, n);
     }
@@ -707,7 +778,6 @@ pub(super) fn analyze_soundness<F: Field>(
             challenge_expr,
             &statement_vars,
             trusted,
-            &response_var,
             shape.commitment.as_deref(),
         );
         shape.gate = gate;
@@ -716,46 +786,426 @@ pub(super) fn analyze_soundness<F: Field>(
     shape
 }
 
+/// A summary node in its entry.
+type At<'s> = (&'s Entry, NodeId);
+
+/// [`analyze_soundness`] over the entry summaries (WS18 M10): the same gate, with the
+/// response, nonce, commitment and challenge read from the owner's entries in execution
+/// order, the statement from the manifest's `public` labels, and the `verify` constraints
+/// and bindings from the verifier's entries. A summary with a gap, or a response or
+/// commitment that one entry writes twice over, is [`SoundnessGate::NoSummary`].
+pub(super) fn summary_analyze_soundness<F: Field>(
+    summary: &Summary,
+    verifier: &str,
+    owner: &str,
+    witness: &str,
+) -> SoundnessShape<F> {
+    let mut shape = SoundnessShape {
+        gate: SoundnessGate::Pass,
+        statement: None,
+        response: None,
+        commitment: None,
+        challenge: None,
+        nonce: None,
+        challenge_form: None,
+    };
+    if summary.gap.is_some() {
+        shape.gate = SoundnessGate::NoSummary;
+        return shape;
+    }
+    let facts = Facts(summary);
+    let verify: Vec<&Entry> = (summary.entries.iter())
+        .filter(|e| e.role == verifier && e.part == Part::Verify)
+        .collect();
+    let asserts: Vec<At> = (verify.iter())
+        .flat_map(|e| e.constraints.iter().map(move |c| (*e, c)))
+        .filter(|(_, c)| matches!(c.2, Check::Protocol(_)))
+        .map(|(e, c)| (e, c.0))
+        .collect();
+    if !verify.is_empty() && (asserts.is_empty() || asserts.iter().any(|&a| tautology(a))) {
+        shape.gate = SoundnessGate::VacuousVerify;
+    }
+    let reads = |(e, n): At, var: &str| {
+        let mut nodes = BTreeSet::new();
+        reachable(e, n, &mut nodes);
+        nodes.into_iter().any(|m| {
+            matches!(&e.nodes[m as usize], Node::Field(v) | Node::Inbox(v) | Node::Draw { var: v, .. } if v == var)
+        })
+    };
+    let statement_vars: Vec<String> = (summary.entries.iter())
+        .filter(|e| e.role == owner && e.part == Part::Setup)
+        .flat_map(|e| e.writes.iter().map(move |w| (e, w)))
+        .filter(|(e, (v, n))| {
+            summary.publics.iter().any(|p| p.0 == owner && p.1 == *v) && reads((e, *n), witness)
+        })
+        .map(|(_, (v, _))| v.clone())
+        .collect();
+    shape.statement = statement_vars.first().cloned();
+    let trusted = (summary.messages.iter())
+        .any(|m| m.known && m.from == owner && m.to == verifier && statement_vars.contains(&m.var));
+    let steps =
+        || (summary.entries.iter()).filter(|e| e.role == owner && matches!(e.part, Part::Step(_)));
+    // The response: the first write of the owner's steps that reads the witness.
+    let Some(entry) = steps().find(|e| e.writes.iter().any(|w| reads((e, w.1), witness))) else {
+        return shape;
+    };
+    let [(response, at)] = (entry.writes.iter())
+        .filter(|w| reads((entry, w.1), witness))
+        .map(|w| (w.0.as_str(), w.1))
+        .collect::<Vec<_>>()[..]
+    else {
+        shape.gate = SoundnessGate::NoSummary;
+        return shape;
+    };
+    shape.response = Some(response.to_string());
+    let is_witness = |n: NodeId| matches!(&entry.nodes[n as usize], Node::Field(v) if v == witness);
+    let cofactor = |n: NodeId| match entry.nodes[n as usize] {
+        Node::Mul(a, b) if is_witness(a) => Some(b),
+        Node::Mul(a, b) if is_witness(b) => Some(a),
+        _ => None,
+    };
+    let (nonce, challenge) = match (cofactor(at), &entry.nodes[at as usize]) {
+        (Some(c), _) => (None, Some(c)),
+        (None, &Node::Add(a, b)) => match (cofactor(a), cofactor(b)) {
+            (_, Some(c)) => (var_name(entry, a), Some(c)),
+            (Some(c), _) => (var_name(entry, b), Some(c)),
+            _ => (None, None),
+        },
+        _ => (None, None),
+    };
+    shape.nonce = nonce.map(String::from);
+    if let Some(k) = nonce {
+        // The first write of the owner's steps that reads the nonce and a generator.
+        let commitments = steps().flat_map(|e| e.writes.iter().map(move |w| (e, w)));
+        let generator = |(e, n): At| {
+            let mut nodes = BTreeSet::new();
+            reachable(e, n, &mut nodes);
+            (nodes.into_iter()).any(|m| matches!(e.nodes[m as usize], Node::Generator(_)))
+        };
+        shape.commitment = commitments
+            .filter(|(e, (_, n))| reads((e, *n), k) && generator((e, *n)))
+            .map(|(_, (v, _))| v.clone())
+            .next();
+    }
+    let Some(challenge) = challenge else {
+        return shape;
+    };
+    shape.challenge = var_name(entry, challenge).map(String::from);
+    if shape.gate != SoundnessGate::VacuousVerify {
+        // Every name the `verify` constraints read, through the verifier's own bindings.
+        let mut refs: BTreeSet<String> = (asserts.iter())
+            .flat_map(|&(e, n)| node_refs(e, n))
+            .map(String::from)
+            .collect();
+        for _ in 0..16 {
+            let more: BTreeSet<String> = (refs.iter())
+                .filter_map(|r| first_writer(&facts, verifier, r))
+                .flat_map(|(e, n)| node_refs(e, n))
+                .map(String::from)
+                .collect();
+            let before = refs.len();
+            refs.extend(more);
+            if refs.len() == before {
+                break;
+            }
+        }
+        let reads_both = shape.response.as_ref().is_some_and(|r| refs.contains(r))
+            && shape.commitment.as_ref().is_some_and(|c| refs.contains(c));
+        if !reads_both {
+            shape.gate = SoundnessGate::VacuousVerify;
+        }
+    }
+    if shape.gate != SoundnessGate::VacuousVerify {
+        let start = (entry, challenge);
+        let resolved = resolve(&facts, owner, start);
+        let receives = match &resolved.0.nodes[resolved.1 as usize] {
+            Node::Field(v) | Node::Inbox(v) => facts.delivered(owner, v),
+            _ => false,
+        };
+        let linear = || summary_linear::<F>(&facts, owner, start, 0);
+        let single = || summary_single::<F>(&facts, owner, start, 0);
+        let commitment = shape.commitment.as_deref();
+        let (gate, form) = challenge_gate(
+            receives,
+            linear,
+            single,
+            &statement_vars,
+            trusted,
+            commitment,
+        );
+        shape.gate = gate;
+        shape.challenge_form = form;
+    }
+    shape
+}
+
+/// A constraint `l == r` whose sides have the same integer polynomial normal form.
+fn tautology((e, n): At) -> bool {
+    let Node::Eq(l, r) = e.nodes[n as usize] else {
+        return false;
+    };
+    l == r || matches!((summary_nf(e, l), summary_nf(e, r)), (Some(a), Some(b)) if a == b)
+}
+
+/// The polynomial normal form of node `n` over its non-arithmetic nodes, with integer
+/// coefficients; `None` outside it.
+fn summary_nf(e: &Entry, n: NodeId) -> Option<BTreeMap<Vec<NodeId>, i128>> {
+    fn add(
+        mut a: BTreeMap<Vec<NodeId>, i128>,
+        b: BTreeMap<Vec<NodeId>, i128>,
+        sign: i128,
+    ) -> BTreeMap<Vec<NodeId>, i128> {
+        for (k, v) in b {
+            *a.entry(k).or_insert(0) += sign * v;
+        }
+        a.retain(|_, v| *v != 0);
+        a
+    }
+    fn mul(
+        a: &BTreeMap<Vec<NodeId>, i128>,
+        b: &BTreeMap<Vec<NodeId>, i128>,
+    ) -> Option<BTreeMap<Vec<NodeId>, i128>> {
+        let mut out = BTreeMap::new();
+        for (ka, va) in a {
+            for (kb, vb) in b {
+                let mut k: Vec<NodeId> = ka.iter().chain(kb).copied().collect();
+                k.sort_unstable();
+                *out.entry(k).or_insert(0) += va.checked_mul(*vb)?;
+            }
+        }
+        out.retain(|_, v| *v != 0);
+        Some(out)
+    }
+    let atom = || Some(BTreeMap::from([(vec![n], 1)]));
+    match &e.nodes[n as usize] {
+        Node::Const(le) if le[8..].iter().all(|b| *b == 0) => {
+            let v = i128::from(u64::from_le_bytes(le[..8].try_into().expect("8 bytes")));
+            Some(
+                BTreeMap::from([(Vec::new(), v)])
+                    .into_iter()
+                    .filter(|(_, v)| *v != 0)
+                    .collect(),
+            )
+        }
+        &Node::Add(a, b) | &Node::PointAdd(a, b) => {
+            Some(add(summary_nf(e, a)?, summary_nf(e, b)?, 1))
+        }
+        &Node::Sub(a, b) => Some(add(summary_nf(e, a)?, summary_nf(e, b)?, -1)),
+        &Node::Neg(a) | &Node::PointNeg(a) => Some(add(BTreeMap::new(), summary_nf(e, a)?, -1)),
+        &Node::Mul(a, b) => mul(&summary_nf(e, a)?, &summary_nf(e, b)?),
+        Node::Msm(pairs) => pairs.iter().try_fold(BTreeMap::new(), |acc, &(k, p)| {
+            Some(add(acc, mul(&summary_nf(e, k)?, &summary_nf(e, p)?)?, 1))
+        }),
+        _ => atom(),
+    }
+}
+
+/// The node a role binds `var` to first: its first step write, else its setup write.
+fn first_writer<'s>(facts: &Facts<'s>, role: &str, var: &str) -> Option<At<'s>> {
+    let writers = facts.writers(role, var);
+    let step = writers
+        .iter()
+        .find(|(e, _)| matches!(e.part, Part::Step(_)));
+    step.or(writers.first()).copied()
+}
+
+/// Follows a field or delivery through the owner's bindings, as `let c = c0` aliases `c0`.
+fn resolve<'s>(facts: &Facts<'s>, owner: &str, mut at: At<'s>) -> At<'s> {
+    for _ in 0..16 {
+        let (Node::Field(v) | Node::Inbox(v)) = &at.0.nodes[at.1 as usize] else {
+            break;
+        };
+        match first_writer(facts, owner, v) {
+            Some(next) => at = next,
+            None => break,
+        }
+    }
+    at
+}
+
+/// The payload of a summary hash node's items.
+fn summary_payload<F: Field>(e: &Entry, items: &[(u8, NodeId)]) -> Payload<F> {
+    // The names an item reads, as a protocol expression would name them: a variable for a
+    // node that is one, else the names of its parts.
+    fn names(e: &Entry, n: NodeId, out: &mut BTreeSet<String>) {
+        if let Some(v) = var_name(e, n) {
+            out.insert(v.to_string());
+            return;
+        }
+        match &e.nodes[n as usize] {
+            Node::Generator(g) => {
+                out.insert(g.clone());
+            }
+            Node::Field(_)
+            | Node::Inbox(_)
+            | Node::Draw { .. }
+            | Node::Const(_)
+            | Node::Identity
+            | Node::True => {}
+            Node::Add(a, b)
+            | Node::Sub(a, b)
+            | Node::Mul(a, b)
+            | Node::PointAdd(a, b)
+            | Node::Eq(a, b) => {
+                names(e, *a, out);
+                names(e, *b, out);
+            }
+            Node::Neg(a)
+            | Node::Inv(a)
+            | Node::Pow(a, _)
+            | Node::PointDbl(a)
+            | Node::PointNeg(a)
+            | Node::Not(a)
+            | Node::NonZero(a) => names(e, *a, out),
+            Node::Msm(pairs) => pairs.iter().for_each(|&(k, p)| {
+                names(e, k, out);
+                names(e, p, out);
+            }),
+            Node::Hash { items, .. } => items.iter().for_each(|&(_, x)| names(e, x, out)),
+        }
+    }
+    let mut refs = BTreeSet::new();
+    items.iter().for_each(|&(_, m)| names(e, m, &mut refs));
+    let args = (items.iter())
+        .map(|&(_, m)| match (&e.nodes[m as usize], var_name(e, m)) {
+            (Node::Const(le), _) => {
+                const_scalar(F::GROUP, le).map_or(Arg::Other, |x| Arg::Const(F::from_fq(x)))
+            }
+            (_, Some(v)) => Arg::Name(v.to_string()),
+            _ => Arg::Other,
+        })
+        .collect();
+    Payload { args, refs }
+}
+
+/// [`linear_challenge`] over a summary node.
+fn summary_linear<F: Field>(
+    facts: &Facts<'_>,
+    owner: &str,
+    (e, n): At<'_>,
+    depth: usize,
+) -> Option<ChallengeForm<F>> {
+    if depth > 16 {
+        return None;
+    }
+    let const_form = |c: F| ChallengeForm {
+        hash: None,
+        hash_coef: F::ZERO,
+        constant: c,
+    };
+    let go = |m: NodeId| summary_linear::<F>(facts, owner, (e, m), depth + 1);
+    match &e.nodes[n as usize] {
+        Node::Field(v) | Node::Inbox(v) => {
+            summary_linear::<F>(facts, owner, first_writer(facts, owner, v)?, depth + 1)
+        }
+        Node::Const(le) => Some(const_form(F::from_fq(const_scalar(F::GROUP, le)?))),
+        Node::Hash {
+            scalar: true,
+            tag,
+            items,
+        } => Some(ChallengeForm {
+            hash: Some((tag.clone(), summary_payload(e, items))),
+            hash_coef: F::ONE,
+            constant: F::ZERO,
+        }),
+        &Node::Neg(a) => {
+            let inner = go(a)?;
+            Some(ChallengeForm {
+                hash: inner.hash,
+                hash_coef: -inner.hash_coef,
+                constant: -inner.constant,
+            })
+        }
+        &Node::Sub(a, b) if a == b => Some(const_form(F::ZERO)),
+        &Node::Add(a, b) | &Node::Sub(a, b) | &Node::Mul(a, b) => {
+            let (l, r) = (go(a)?, go(b)?);
+            let scale = |f: &ChallengeForm<F>, k: F| ChallengeForm {
+                hash: f.hash.clone(),
+                hash_coef: f.hash_coef * k,
+                constant: f.constant * k,
+            };
+            let sub = matches!(e.nodes[n as usize], Node::Sub(..));
+            match &e.nodes[n as usize] {
+                Node::Add(..) | Node::Sub(..) if l.hash.is_none() || r.hash.is_none() => {
+                    let sign = if sub { -F::ONE } else { F::ONE };
+                    let (hash, hash_coef) = match r.hash.is_some() {
+                        true => (r.hash, r.hash_coef * sign),
+                        false => (l.hash, l.hash_coef),
+                    };
+                    Some(ChallengeForm {
+                        hash,
+                        hash_coef,
+                        constant: l.constant + r.constant * sign,
+                    })
+                }
+                Node::Mul(..) if l.hash.is_none() => Some(scale(&r, l.constant)),
+                Node::Mul(..) if r.hash.is_none() => Some(scale(&l, r.constant)),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// [`single_hash_call`] over a summary node.
+fn summary_single<F: Field>(
+    facts: &Facts<'_>,
+    owner: &str,
+    (e, n): At<'_>,
+    depth: usize,
+) -> Option<(String, Payload<F>)> {
+    if depth > 16 {
+        return None;
+    }
+    let go = |m: NodeId| summary_single::<F>(facts, owner, (e, m), depth + 1);
+    let one = |parts: &[NodeId]| {
+        let found: Vec<_> = parts.iter().filter_map(|&m| go(m)).collect();
+        match <[_; 1]>::try_from(found) {
+            Ok([x]) => Some(x),
+            Err(_) => None,
+        }
+    };
+    match &e.nodes[n as usize] {
+        Node::Field(v) | Node::Inbox(v) => {
+            summary_single::<F>(facts, owner, first_writer(facts, owner, v)?, depth + 1)
+        }
+        Node::Hash {
+            scalar: true,
+            tag,
+            items,
+        } => Some((tag.clone(), summary_payload(e, items))),
+        &Node::Neg(a) | &Node::PointNeg(a) | &Node::Not(a) => go(a),
+        &Node::Add(a, b)
+        | &Node::Sub(a, b)
+        | &Node::Mul(a, b)
+        | &Node::PointAdd(a, b)
+        | &Node::Eq(a, b) => one(&[a, b]),
+        Node::Msm(pairs) => one(&pairs.iter().flat_map(|&(k, p)| [k, p]).collect::<Vec<_>>()),
+        _ => None,
+    }
+}
+
 /// The facts the rewind `Attack` summary claims, checked against the run that was
 /// already produced: both sessions accept, the challenge differs, and the nonce the
 /// response uses is the one session 1 replayed. `Err` names the missing fact; the
 /// caller reports `UNKNOWN` rather than claiming an extractor that is not there.
 pub(super) fn two_session_facts<F: Field>(
-    proto: &Protocol,
+    shape: &SoundnessShape<F>,
     run: &RunData<'_, impl RngCore + CryptoRng, F>,
     verifier: &str,
     owner: &str,
-    witness: &str,
 ) -> Result<(), String> {
     if !run.accepted[1].contains(verifier) {
         return Err(format!(
             "the attacker-programmed session is not accepted by {verifier}, so there is no second accepting transcript"
         ));
     }
-    // The response names its nonce and its challenge; `analyze_soundness` uses the
-    // same split, and only a direct `random(...)` binding is replayed by the cache.
-    let mut response: Option<(String, Option<String>, Option<String>)> = None;
-    'steps: for st in &proto.steps {
-        for it in &st.items {
-            let StepItem::RoleBlock(rb) = it else {
-                continue;
-            };
-            if rb.role.name != owner {
-                continue;
-            }
-            for s in &rb.stmts {
-                let LocalStmt::Binding(b) = s else { continue };
-                if expr_references(&b.value, witness) {
-                    let (nonce, challenge) = response_parts(&b.value, witness);
-                    response = Some((b.name.name.clone(), nonce, challenge.and_then(ident_name)));
-                    break 'steps;
-                }
-            }
-        }
-    }
-    let Some((_, nonce, challenge)) = response else {
+    // The response names its nonce and its challenge (`analyze_soundness`), and only a
+    // direct `random(...)` binding is replayed by the cache.
+    if shape.response.is_none() {
         return Err("the response names no nonce or challenge to compare".into());
-    };
+    }
+    let (nonce, challenge) = (shape.nonce.clone(), shape.challenge.clone());
     let value = |session: usize, name: &str| {
         run.envs
             .get(session)
@@ -856,8 +1306,8 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
             if let Some((tag, payload)) = &form.hash
                 && form.hash_coef != F::ZERO
             {
-                let mut arg_atoms = Vec::with_capacity(payload.len());
-                for a in payload {
+                let mut arg_atoms = Vec::with_capacity(payload.args.len());
+                for a in &payload.args {
                     arg_atoms.push(hash_arg_atom(a, owner, statement, &slots)?);
                 }
                 terms.push(DerivTerm {
@@ -914,7 +1364,8 @@ pub(super) fn forge_soundness<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>
         }
         SoundnessGate::Pass
         | SoundnessGate::CommitmentUnknown
-        | SoundnessGate::ChallengeUnreadable => return None,
+        | SoundnessGate::ChallengeUnreadable
+        | SoundnessGate::NoSummary => return None,
     }
     let run = src.run(rng, 1, &config, None, None).ok()?;
     if !run.accepted[0].contains(verifier) {

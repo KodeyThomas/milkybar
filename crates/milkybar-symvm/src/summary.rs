@@ -18,7 +18,7 @@ use milkybar_core::attack::summary::{
 use milkybar_core::group::{Elem, Fq};
 use milkybar_proto::artifact::{self, Artifacts};
 use milkybar_proto::drive::{self, Executor, Stop};
-use milkybar_proto::{AssertKind, Channel, EntryKind, Generated, Role, Ty};
+use milkybar_proto::{AssertKind, Channel, EntryKind, Generated, Origin, Role, Ty};
 use milkybar_vm::{Outcome, Profile, U256};
 
 use crate::pin::PINS;
@@ -109,9 +109,15 @@ fn summarize_entries(
             known: m.channel == Channel::Known,
         })
         .collect();
+    let publics = (g.roles.iter())
+        .flat_map(|r| r.state.iter().zip(&r.labels).map(move |(v, l)| (r, v, l)))
+        .filter(|(_, _, l)| l.origin == Origin::Public)
+        .map(|(r, v, _)| (r.name.clone(), v.name.clone()))
+        .collect();
     Ok(Summary {
         entries,
         messages,
+        publics,
         gap: None,
     })
 }

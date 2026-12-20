@@ -269,9 +269,25 @@ fn rebased_rules_conclude_only_where_the_ast_does() {
                 }
             };
             *counts.entry((r.rule, outcome)).or_default() += 1;
-            if outcome == "AST only" && std::env::var("RUNS_VERBOSE").is_ok() {
-                eprintln!("  {name}: {}: {}", r.rule, r.goal);
+            let shown = matches!(outcome, "AST only" | "both, for other reasons");
+            if shown && std::env::var("RUNS_VERBOSE").is_ok() {
+                eprintln!(
+                    "  {name}: {}: {}\n    AST {:?}\n    VM  {:?}",
+                    r.rule, r.goal, r.ast, r.vm
+                );
             }
+        }
+    }
+    // The soundness gate itself agrees wherever the summary has no gap: the names it read may
+    // differ only where one value has two names (`let c = c0`).
+    for (name, _, rules) in results.iter().filter(|r| !r.1) {
+        for r in rules.iter().filter(|r| r.rule == "soundness_shape") {
+            let gate = |d: &Option<String>| {
+                d.as_deref()
+                    .and_then(|d| d.split(';').next())
+                    .map(String::from)
+            };
+            assert_eq!(gate(&r.ast), gate(&r.vm), "{name}: {}", r.goal);
         }
     }
     for ((rule, outcome), n) in &counts {
@@ -542,4 +558,48 @@ fn summary_special_soundness_fiat_shamir_mutants() {
     let (proto, summary) = summarized_src(&own);
     let rule = compare_rules(&proto, &summary).remove(0);
     assert!(rule.vm.is_some() && rule.vm == rule.ast, "{rule:?}");
+}
+
+/// The soundness gate on summaries classifies Fiat-Shamir challenges as the AST's does: one
+/// that binds the commitment and the trusted statement passes, one without the commitment
+/// does not bind it, and one without the statement the verifier does not hold does not bind
+/// the statement. The VM source forges the same `ATTACK`s.
+#[test]
+fn summary_soundness_gate_classifies_challenges() {
+    let unbound = mutate(FIAT_SHAMIR, &[(r#""t", X, R)"#, r#""t", X)"#)]);
+    let untrusted = mutate(
+        FIAT_SHAMIR,
+        &[
+            ("knows P.X; ", ""),
+            ("P -> V: R, s;", "P -> V: X, R, s;"),
+            (r#""t", X, R)"#, r#""t", R)"#),
+        ],
+    );
+    for (src, gate) in [
+        (FIAT_SHAMIR, "soundness preconditions pass"),
+        (
+            &unbound,
+            "the Fiat-Shamir challenge does not bind the commitment",
+        ),
+        (
+            &untrusted,
+            "the Fiat-Shamir challenge does not bind the statement",
+        ),
+    ] {
+        let (proto, summary) = summarized_src(src);
+        let rules = compare_rules(&proto, &summary);
+        let shape = rules.iter().find(|r| r.rule == "soundness_shape").unwrap();
+        let vm = shape.vm.as_deref().unwrap();
+        assert!(vm.starts_with(gate), "{vm}");
+        assert_eq!(
+            shape.ast.as_deref().unwrap().split(';').next(),
+            vm.split(';').next()
+        );
+        let options = AttackOptions::default();
+        let (a, v) = (
+            attack(&proto, &options, &mut OsRng).unwrap(),
+            attack_with_summary(&proto, &summary, &options, &mut OsRng).unwrap(),
+        );
+        assert_eq!(kinds(&a), kinds(&v), "{gate}");
+    }
 }

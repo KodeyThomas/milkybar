@@ -6,7 +6,7 @@
 //! [`Vm`] evaluates the entry summaries the symbolic VM lifts from the compiled artifact
 //! ([`Summary`], WS18 M9b). WS18 M10 rebases the syntactic HOLDS rules one module at a time:
 //! a source also answers the rules rebased so far ([`RunSource::tag_binding`],
-//! [`RunSource::special_soundness`]), and
+//! [`RunSource::special_soundness`], [`RunSource::analyze_soundness`]), and
 //! [`compare_rules`] sets both engines' answers side by side. Everything else the engine reads
 //! from the protocol stays on the AST until later M10 PRs. `attack` uses the AST engine;
 //! [`attack_with_summary`], [`compare`] and [`compare_rules`] are for the engines'
@@ -24,6 +24,9 @@ use super::report::describe;
 use super::schedule::{self, Event};
 use super::sim::{
     MarkerPlan, Opt, RunData, SimError, options_for, send_slots, simulate_on, simulate_with,
+};
+use super::soundness::{
+    SoundnessGate, SoundnessShape, analyze_soundness, summary_analyze_soundness,
 };
 use super::special::{special_soundness, summary_special_soundness};
 use super::summary::{Prepared, Summary, VmRun};
@@ -61,6 +64,10 @@ pub(super) trait RunSource<F: Field> {
     /// A hash tag that settles the agreement `goal`, read from this source's view of the
     /// protocol (`bind.rs`).
     fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding>;
+
+    /// The proof structure of the soundness goal `verifier accepts => knows owner.witness`
+    /// and its gate, read from this source's view of the protocol (`soundness.rs`).
+    fn analyze_soundness(&self, verifier: &str, owner: &str, witness: &str) -> SoundnessShape<F>;
 
     /// Why the verifier's acceptance implies knowledge of `owner.witness` by special
     /// soundness, read from this source's view of the protocol (`special.rs`); `run` is an
@@ -120,6 +127,10 @@ impl<F: Field> RunSource<F> for Ast<'_> {
         witness: &str,
     ) -> Option<String> {
         special_soundness(self.0, run, verifier, owner, witness)
+    }
+
+    fn analyze_soundness(&self, verifier: &str, owner: &str, witness: &str) -> SoundnessShape<F> {
+        analyze_soundness(self.0, verifier, owner, witness)
     }
 }
 
@@ -190,6 +201,10 @@ impl<F: Field> RunSource<F> for Vm<'_> {
     ) -> Option<String> {
         let summary = self.prepared.summary;
         summary_special_soundness(self.proto, summary, run, verifier, owner, witness)
+    }
+
+    fn analyze_soundness(&self, verifier: &str, owner: &str, witness: &str) -> SoundnessShape<F> {
+        summary_analyze_soundness(self.prepared.summary, verifier, owner, witness)
     }
 }
 
@@ -285,21 +300,35 @@ fn rules_in<F: Field>(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
                 };
                 let ast = tag_binding(proto, &goal).map(|b| b.describe());
                 let vm = summary_tag_binding(summary, &goal).map(|b| b.describe());
-                Some(outcome("tag_binding", g, ast, vm))
+                Some(vec![outcome("tag_binding", g, ast, vm)])
             }
             GoalKind::Soundness {
                 verifier,
                 owner,
                 var,
             } => {
-                let run = honest.as_ref().ok()?;
                 let (v, o, w) = (&verifier.name, &owner.name, &var.name);
-                let ast = special_soundness(proto, run, v, o, w);
-                let vm = summary_special_soundness(proto, summary, run, v, o, w);
-                Some(outcome("special_soundness", g, ast, vm))
+                let (a, b) = (
+                    analyze_soundness::<F>(proto, v, o, w),
+                    summary_analyze_soundness::<F>(summary, v, o, w),
+                );
+                let pass = |s: &SoundnessShape<F>| {
+                    (s.gate == SoundnessGate::Pass).then(|| s.gate.reason().to_string())
+                };
+                let mut out = vec![
+                    outcome("soundness_gate", g, pass(&a), pass(&b)),
+                    outcome("soundness_shape", g, Some(a.describe()), Some(b.describe())),
+                ];
+                if let Ok(run) = &honest {
+                    let ast = special_soundness(proto, run, v, o, w);
+                    let vm = summary_special_soundness(proto, summary, run, v, o, w);
+                    out.push(outcome("special_soundness", g, ast, vm));
+                }
+                Some(out)
             }
             _ => None,
         })
+        .flatten()
         .collect()
 }
 
