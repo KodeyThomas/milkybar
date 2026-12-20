@@ -7,8 +7,6 @@ use std::collections::{HashMap, HashSet};
 use milkybar_vm::opcode::{Isa, Op};
 use milkybar_vm::{FuncMeta, VerifiedArtifact};
 
-use crate::step::Frame;
-
 /// Instructions a reject-only path may run before the answer is "no".
 const REJECT_PATH: usize = 256;
 
@@ -111,15 +109,11 @@ impl<'a> Cfg<'a> {
         ok
     }
 
-    /// Not reaching `pc` in the top frame leaves the entry without output: `pc` only rejects,
-    /// and so does each caller once the callee returns status 0 (its `JUMPI` on the status
-    /// falls through to a reject-only path).
-    pub(crate) fn rejects(&mut self, frames: &[Frame], pc: u32) -> bool {
-        let (top, callers) = frames.split_last().expect("a live frame");
-        self.reject_only(top.func, pc)
-            && callers.iter().all(|f| {
-                matches!(self.op(f.pc), Some((Op::JumpI, len)) if self.reject_only(f.func, f.pc + len))
-            })
+    /// Not reaching `pc` of function `func` leaves the entry without output: `pc` only
+    /// rejects. A `vm-isa-2` `REVERT` ends the execution from any frame, so the callers do not
+    /// matter.
+    pub(crate) fn rejects(&mut self, func: usize, pc: u32) -> bool {
+        self.reject_only(func, pc)
     }
 
     /// `pc` of function `func` lies on a cycle of its graph.

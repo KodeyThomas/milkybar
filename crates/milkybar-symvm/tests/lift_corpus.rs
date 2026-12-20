@@ -110,10 +110,12 @@ impl Executor for Lifts<'_> {
         }
         match outcome {
             Outcome::Success { output, .. } => Ok(output),
-            Outcome::Revert { output, .. } => match manifest.rejection_tag_from_output(&output) {
-                Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
-                None => Err(Stop::Fault("REVERT without a tag".into())),
-            },
+            Outcome::Revert { origin, output, .. } => {
+                match manifest.rejection_tag_from_output(origin, &output) {
+                    Some(tag) => Err(Stop::Reject(tag.span.line_col(self.source).0)),
+                    None => Err(Stop::Fault("REVERT without a tag".into())),
+                }
+            }
             other => Err(Stop::Fault(other.to_string())),
         }
     }

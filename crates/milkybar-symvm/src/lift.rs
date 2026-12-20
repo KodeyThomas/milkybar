@@ -59,6 +59,7 @@ struct Shadow {
     stack: Vec<Tag>,
     mem: Vec<ByteTag>,
     returndata: Vec<ByteTag>,
+    argdata: Vec<ByteTag>,
 }
 
 /// What an `XOP` with tagged operands writes, checked once it has run.
@@ -332,7 +333,7 @@ impl<'a> Lifter<'a> {
         }
     }
 
-    /// `MCOPY` and `RETURNDATACOPY`: `dst`, `src`, `len` on the stack.
+    /// `MCOPY`, `RETURNDATACOPY` and `ARGDATACOPY`: `dst`, `src`, `len` on the stack.
     fn copy(&mut self, op: Op, pc: u32, words: &[U256]) {
         if self.addresses(pc, 3).is_none() {
             return;
@@ -344,9 +345,11 @@ impl<'a> Lifter<'a> {
         if len > self.cap {
             return;
         }
+        let top = self.shadow.last().expect("a frame");
         let from = match op {
-            Op::MCopy => &self.shadow.last().expect("a frame").mem,
-            _ => &self.shadow.last().expect("a frame").returndata,
+            Op::MCopy => &top.mem,
+            Op::ArgDataCopy => &top.argdata,
+            _ => &top.returndata,
         };
         let tags = self.bytes(from, src, len);
         self.write(dst, &tags);
@@ -361,9 +364,17 @@ impl<'a> Lifter<'a> {
     }
 
     fn call(&mut self, pc: u32, frames: &[Frame]) {
-        let caller = frames.last().expect("a live frame").func;
-        let Some(f) = self.cfg.callee(caller, pc) else {
+        let top = frames.last().expect("a live frame");
+        let Some(f) = self.cfg.callee(top.func, pc) else {
             return;
+        };
+        // A `MARGS` buffer's offset and length are on top of the arguments.
+        let argdata = match f.margs() {
+            true => match self.out(pc, &top.stack) {
+                Some(tags) => tags,
+                None => return,
+            },
+            false => Vec::new(),
         };
         let stack = &mut self.top().stack;
         let Some(split) = stack.len().checked_sub(f.nargs.into()) else {
@@ -376,18 +387,31 @@ impl<'a> Lifter<'a> {
         self.top().returndata.clear();
         self.shadow.push(Shadow {
             stack: args,
+            argdata,
             ..Shadow::default()
         });
     }
 
-    /// Pops the callee's shadow frame and gives its caller `rets` and a `Clear` status: on the
-    /// path the run takes, the status is a constant (section 4.5 makes any data it depends on
-    /// a constraint or a guard).
+    /// `RET` from a callee: its `nrets` result words, and under `MRETS` the result buffer
+    /// whose offset and length are on top of them.
+    fn ret(&mut self, pc: u32, frames: &[Frame]) {
+        let top = frames.last().expect("a live frame");
+        let f = self.funcs[top.func];
+        let returndata = match f.mrets() {
+            true => self.out(pc, &top.stack).unwrap_or_default(),
+            false => Vec::new(),
+        };
+        let mut rets = std::mem::take(&mut self.top().stack);
+        rets.truncate(f.nrets.into());
+        self.leave(rets, returndata);
+    }
+
+    /// Pops the callee's shadow frame and gives its caller `rets`. A `vm-isa-2` call pushes no
+    /// status word.
     fn leave(&mut self, rets: Vec<Tag>, returndata: Vec<ByteTag>) {
         self.shadow.pop();
         let caller = self.top();
         caller.stack.extend(rets);
-        caller.stack.push(Tag::Clear);
         caller.returndata = returndata;
     }
 
@@ -408,9 +432,9 @@ impl<'a> Lifter<'a> {
         };
         // An assert: the side that only rejects is the one the condition must avoid, whether
         // or not this run took it.
-        if self.cfg.rejects(frames, other) {
+        if self.cfg.rejects(top.func, other) {
             self.constraints.push((n, taken));
-        } else if self.cfg.rejects(frames, next) {
+        } else if self.cfg.rejects(top.func, next) {
             self.constraints.push((n, !taken));
         } else if self.cfg.on_cycle(top.func, pc) {
             self.fail(pc, Reason::LoopOnSymbolic);
@@ -866,8 +890,7 @@ impl Hook for Lifter<'_> {
             Op::Call => self.call(pc, frames),
             Op::Ret => {
                 if self.shadow.len() > 1 {
-                    let rets = std::mem::take(&mut self.top().stack);
-                    self.leave(rets, Vec::new());
+                    self.ret(pc, frames);
                 }
             }
             Op::Return => {
@@ -878,15 +901,19 @@ impl Hook for Lifter<'_> {
                 }
                 self.output = out;
             }
-            Op::Revert => {
-                let out = self.out(pc, words).unwrap_or_default();
-                if self.shadow.len() > 1 {
-                    let func = frames.last().expect("a live frame").func;
-                    let nrets = self.funcs[func].nrets.into();
-                    self.leave(vec![Tag::Clear; nrets], out);
-                }
+            // A `vm-isa-2` `REVERT` ends the execution from any frame.
+            Op::Revert => {}
+            Op::ArgDataSize => self.push(Tag::Clear),
+            Op::CSelect => {
+                let (c, a, b) = (self.pop(), self.pop(), self.pop());
+                let tag = match c {
+                    Tag::Clear if words[words.len() - 1].is_zero() => b,
+                    Tag::Clear => a,
+                    _ => Tag::Opaque(pc),
+                };
+                self.push(tag);
             }
-            Op::ReturnDataCopy | Op::MCopy => self.copy(op, pc, words),
+            Op::ReturnDataCopy | Op::MCopy | Op::ArgDataCopy => self.copy(op, pc, words),
             Op::MLoad | Op::MLoad8 => self.load(op, pc, words),
             Op::MStore | Op::MStore8 => self.store(op, pc, words),
             Op::MExpand => {
