@@ -506,7 +506,7 @@ fn unused_items(
         uses.keys()
             .filter(|(m, name)| {
                 let (_, public) = modules[*m].items[name];
-                public || *m == root || [TARGET_ISA, DECLASSIFY].contains(&name.as_str())
+                public || *m == root || ir::Builtin::reserved(name)
             })
             .cloned(),
     );
