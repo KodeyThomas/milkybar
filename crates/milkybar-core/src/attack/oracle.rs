@@ -156,19 +156,24 @@ pub(super) fn summary_slots<'p>(
     summary: &Summary,
     verifier: &str,
 ) -> Vec<Slot<'p>> {
+    if summary.has_branches() {
+        return Vec::new();
+    }
     let entries = summary.entries.iter();
-    let verify = entries.filter(|e| e.role == verifier && e.part == Part::Verify);
+    let verify = entries
+        .filter(|e| e.role == verifier && e.part == Part::Verify)
+        .filter_map(|e| e.single());
     let constraints: Vec<(Span, &Node, &Node)> = verify
-        .flat_map(|e| {
-            e.constraints
+        .flat_map(|l| {
+            l.constraints
                 .iter()
                 .filter_map(move |&(n, want, ref check)| {
                     let (Check::Protocol(span), Node::Eq(a, b), true) =
-                        (check, &e.nodes[n as usize], want)
+                        (check, &l.nodes[n as usize], want)
                     else {
                         return None;
                     };
-                    Some((*span, &e.nodes[*a as usize], &e.nodes[*b as usize]))
+                    Some((*span, &l.nodes[*a as usize], &l.nodes[*b as usize]))
                 })
         })
         .collect();

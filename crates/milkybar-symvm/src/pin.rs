@@ -213,4 +213,7 @@ pub const PINS: &[Pin] = &[
     row("hash.mb_bytes32", S, "mb_wire.mb", "mb_bytes32", "5e98ddd7da8c91683d4356acb278c6020583842ae121f5d3b104bfe95f721829"),
     row("draw.mb_scalar_from_wide", S, "mb_secp256k1.mb", "mb_scalar_from_wide", "c622007b8cbcf15fcc5cdf3d0d8f6dd217531292f4b0e21e015ab689b40ec916"),
     row("group.mbg_eq", S, "mb_secp256k1.mb", "mbg_eq", "dcd32db670cfac938aabc240c5faaae49a05e18d2e0dce4154e0b942c1f65618"),
+    row("group.mbg_add", S, "mb_secp256k1.mb", "mbg_add", "7df2f632a483d67595e7a185d9e1323d6783898f39b8a8467289b1ab2a2b2118"),
+    row("group.mbg_neg", S, "mb_secp256k1.mb", "mbg_neg", "0954b7dc983b646ea472f84ddec712b09859a33f3d1636950503fa0329ec139e"),
+    row("group.mbg_mul", S, "mb_secp256k1.mb", "mbg_mul", "25f42ee8ea616ff7db8dd2a48e59bcd483d355e2c3a98a782840d5c73613d061"),
 ];

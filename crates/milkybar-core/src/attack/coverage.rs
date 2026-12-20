@@ -504,9 +504,10 @@ impl<'s> Cover<'s> {
         let summary: &'s Summary = self.summary;
         (summary.entries.iter())
             .filter(|e| e.part != Part::Verify)
-            .flat_map(|e| e.writes.iter().map(move |(v, n)| (e, v, *n)))
-            .filter(|(e, v, n)| !matches!(&e.nodes[*n as usize], Node::Inbox(w) if w == *v))
-            .map(|(e, v, n)| (e.role.as_str(), v.as_str(), (e, n)))
+            .filter_map(|e| e.single().map(|l| (e, l)))
+            .flat_map(|(e, l)| l.writes.iter().map(move |(v, n)| (e, l, v, *n)))
+            .filter(|(_, l, v, n)| !matches!(&l.nodes[*n as usize], Node::Inbox(w) if w == *v))
+            .map(|(e, _, v, n)| (e.role.as_str(), v.as_str(), (e, n)))
             .collect()
     }
 
@@ -520,7 +521,7 @@ impl<'s> Cover<'s> {
             if !seen.insert((std::ptr::from_ref(e), n)) {
                 continue;
             }
-            let node = &e.nodes[n as usize];
+            let node = &e.paths[0].nodes[n as usize];
             if kind(node) {
                 out.push(((e, n), nested));
             }
@@ -545,7 +546,7 @@ impl<'s> Cover<'s> {
         seen: &mut BTreeSet<String>,
     ) -> Option<At<'s>> {
         let (e, n) = at;
-        let node = &e.nodes[n as usize];
+        let node = &e.paths[0].nodes[n as usize];
         if kind(node) {
             return Some(at);
         }
@@ -562,11 +563,11 @@ impl<'s> Cover<'s> {
     /// a draw, or a name labelled secret or nonce (or a binding built from one), that no wire
     /// carries. A part the entry writes to a wire-sent name is known as such.
     fn computable(&self, role: &str, (e, n): At<'s>, visiting: &mut BTreeSet<String>) -> bool {
-        match &e.nodes[n as usize] {
+        match &e.paths[0].nodes[n as usize] {
             Node::Field(v) | Node::Inbox(v) => self.name_computable(role, v, visiting),
             Node::Draw { var, .. } => self.facts.wire_sent(var),
             node => (children(node).into_iter()).all(|m| {
-                (e.writes.iter()).any(|w| w.1 == m && self.facts.wire_sent(&w.0))
+                (e.paths[0].writes.iter()).any(|w| w.1 == m && self.facts.wire_sent(&w.0))
                     || self.computable(role, (e, m), visiting)
             }),
         }
@@ -604,6 +605,9 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
             "the symbolic VM has no summary of the protocol: {gap}"
         ));
     }
+    if summary.has_branches() {
+        return Some("a branching summary is not yet supported by coverage analysis".into());
+    }
     let cover = Cover {
         facts: Facts(summary),
         summary,
@@ -613,7 +617,7 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
     let bindings = cover.bindings();
     // A plain copy of a received value.
     for &(role, var, (e, n)) in &bindings {
-        let (Node::Field(src) | Node::Inbox(src)) = &e.nodes[n as usize] else {
+        let (Node::Field(src) | Node::Inbox(src)) = &e.paths[0].nodes[n as usize] else {
             continue;
         };
         if tuple.contains(var) && src != var && facts.delivered(role, src) {
@@ -630,7 +634,7 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
             continue;
         }
         for (target, nested) in cover.reach(role, at, is_hash) {
-            let Node::Hash { tag: label, .. } = &target.0.nodes[target.1 as usize] else {
+            let Node::Hash { tag: label, .. } = &target.0.paths[0].nodes[target.1 as usize] else {
                 continue;
             };
             if cover.computable(role, target, &mut visiting)
@@ -675,7 +679,10 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
                 Node::Hash {
                     tag: lb, items: ib, ..
                 },
-            ) = (&ea.nodes[na as usize], &eb.nodes[nb as usize])
+            ) = (
+                &ea.paths[0].nodes[na as usize],
+                &eb.paths[0].nodes[nb as usize],
+            )
             else {
                 continue;
             };
@@ -686,7 +693,7 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
             let separated = ia.len() != ib.len()
                 || ia.iter().zip(ib).any(|(x, y)| {
                     matches!(
-                        (&ea.nodes[x.1 as usize], &eb.nodes[y.1 as usize]),
+                        (&ea.paths[0].nodes[x.1 as usize], &eb.paths[0].nodes[y.1 as usize]),
                         (Node::Const(p), Node::Const(q)) if p != q
                     )
                 });
@@ -704,7 +711,12 @@ pub(super) fn summary_agreement_coverage_gap(summary: &Summary, goal: &GoalKind)
         let verifier = verifier.name.as_str();
         let mut operands: BTreeSet<String> = (summary.entries.iter())
             .filter(|e| e.role == verifier && e.part == Part::Verify)
-            .flat_map(|e| e.constraints.iter().flat_map(move |c| node_refs(e, c.0)))
+            .flat_map(|e| {
+                e.paths[0]
+                    .constraints
+                    .iter()
+                    .flat_map(move |c| node_refs(e, c.0))
+            })
             .map(String::from)
             .collect();
         loop {
@@ -746,6 +758,9 @@ pub(super) fn summary_secrecy_coverage_gap(summary: &Summary) -> Option<String> 
             "the symbolic VM has no summary of the protocol: {gap}"
         ));
     }
+    if summary.has_branches() {
+        return Some("a branching summary is not yet supported by coverage analysis".into());
+    }
     let facts = Facts(summary);
     // Whether a node reaches a name of `role` that `bad` accepts, through `role`'s bindings.
     let reaches =
@@ -756,7 +771,7 @@ pub(super) fn summary_secrecy_coverage_gap(summary: &Summary) -> Option<String> 
                 let mut nodes = BTreeSet::new();
                 reachable(e, n, &mut nodes);
                 for m in nodes {
-                    if let Node::Field(v) | Node::Inbox(v) = &e.nodes[m as usize] {
+                    if let Node::Field(v) | Node::Inbox(v) = &e.paths[0].nodes[m as usize] {
                         if bad(v) {
                             return true;
                         }
@@ -777,7 +792,7 @@ pub(super) fn summary_secrecy_coverage_gap(summary: &Summary) -> Option<String> 
                 reachable(e, n, &mut nodes);
                 nodes
                     .into_iter()
-                    .any(|m| matches!(e.nodes[m as usize], Node::Draw { .. }))
+                    .any(|m| matches!(e.paths[0].nodes[m as usize], Node::Draw { .. }))
             };
             if draws(e, n) {
                 return true;
@@ -791,7 +806,7 @@ pub(super) fn summary_secrecy_coverage_gap(summary: &Summary) -> Option<String> 
             let public = |v: &str| matches!(facts.origin(role, v), Some(Origin::Public));
             reaches(role, (e, n), &secret, &public)
         };
-        for (m, node) in e.nodes.iter().enumerate() {
+        for (m, node) in e.paths[0].nodes.iter().enumerate() {
             let pairs: Vec<(NodeId, NodeId)> = match node {
                 &Node::Mul(a, b) => vec![(a, b)],
                 Node::Msm(pairs) => pairs.clone(),
@@ -800,7 +815,7 @@ pub(super) fn summary_secrecy_coverage_gap(summary: &Summary) -> Option<String> 
             for (a, b) in pairs {
                 let (a, b) = ((e, a), (e, b));
                 if (delivered(a) && hidden(b)) || (delivered(b) && hidden(a)) {
-                    let var = (e.writes.iter())
+                    let var = (e.paths[0].writes.iter())
                         .find(|w| w.1 == m as NodeId)
                         .map_or("a value", |w| w.0.as_str());
                     return Some(format!(

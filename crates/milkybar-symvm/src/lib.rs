@@ -179,6 +179,91 @@ pub fn lift(
     }))
 }
 
+/// Maximum number of guarded execution paths (leaves) retained per entry (`README.md` §4.5).
+pub const MAX_PATHS: usize = 16;
+
+/// Whether `other`, a lift of the same entry on other inputs, follows `honest`'s path: the same
+/// nodes, constraints, guards and output tags, or a prefix of them that ends in the rejection
+/// of one of `honest`'s constraints.
+pub fn same_path(honest: &Lift, other: &Lift) -> bool {
+    let nodes = |l: &Lift| l.nodes.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
+    let (a, b) = (nodes(honest), nodes(other));
+    match other.outcome {
+        Outcome::Success { .. } => {
+            a == b
+                && honest.constraints == other.constraints
+                && honest.guards == other.guards
+                && honest.output == other.output
+        }
+        Outcome::Revert { .. } => {
+            let Some((&(n, v), before)) = other.constraints.split_last() else {
+                return false;
+            };
+            let at = before.len();
+            a.starts_with(&b)
+                && honest.guards.starts_with(&other.guards)
+                && honest.constraints.starts_with(before)
+                && honest.constraints.get(at) == Some(&(n, !v))
+        }
+        _ => false,
+    }
+}
+
+/// Lifts `entry` on `initial` and every input set in `probes`, keeping up to `max_paths` distinct
+/// accepting guard paths (each lockstep-checked against `VerifiedArtifact::execute`). A `Revert`
+/// must match the prefix of an existing path ending in a negated constraint. Exceeding
+/// `max_paths` returns `Ok(Err(Unknown { pc: 0, reason: Reason::PathLimit }))`.
+#[allow(clippy::too_many_arguments)]
+pub fn lift_paths(
+    artifact: &VerifiedArtifact,
+    entry: usize,
+    initial: &[Input],
+    probes: &[Vec<Input>],
+    group: &Group,
+    intrinsics: &[Intrinsic],
+    profile: &Profile,
+    max_paths: usize,
+) -> Result<Result<Vec<Lift>, Unknown>, HostError> {
+    if max_paths == 0 {
+        return Ok(Err(Unknown {
+            pc: 0,
+            reason: Reason::PathLimit,
+        }));
+    }
+    let first = match lift(artifact, entry, initial, group, intrinsics, profile)? {
+        Ok(l) => l,
+        Err(u) => return Ok(Err(u)),
+    };
+    let mut leaves = vec![first];
+    for inputs in probes {
+        let other = match lift(artifact, entry, inputs, group, intrinsics, profile)? {
+            Ok(l) => l,
+            Err(u) => return Ok(Err(u)),
+        };
+        if leaves.iter().any(|l| same_path(l, &other)) {
+            continue;
+        }
+        match other.outcome {
+            Outcome::Success { .. } => {
+                if leaves.len() >= max_paths {
+                    return Ok(Err(Unknown {
+                        pc: 0,
+                        reason: Reason::PathLimit,
+                    }));
+                }
+                leaves.push(other);
+            }
+            _ => {
+                return Ok(Err(Unknown {
+                    pc: 0,
+                    reason: Reason::PathLimit,
+                }));
+            }
+        }
+    }
+    Ok(Ok(leaves))
+}
+
 /// The two step loops disagreed on one call.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Drift {

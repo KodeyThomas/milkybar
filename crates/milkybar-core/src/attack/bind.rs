@@ -232,11 +232,12 @@ pub(super) fn tag_binding(proto: &Protocol, goal: &Agreement<'_>) -> Option<TagB
 
 /// How node `n` of `e` injectively encodes `var`: as itself (`None`), or times a generator.
 fn encoding<'e>(e: &'e Entry, n: NodeId, var: &str) -> Option<Option<&'e str>> {
+    let l = e.single()?;
     let v = value(e, var)?;
-    match &e.nodes[n as usize] {
+    match &l.nodes[n as usize] {
         _ if n == v => Some(None),
         Node::Msm(terms) => match terms[..] {
-            [(k, g)] if k == v => match &e.nodes[g as usize] {
+            [(k, g)] if k == v => match &l.nodes[g as usize] {
                 Node::Generator(g) => Some(Some(g.as_str())),
                 _ => None,
             },
@@ -251,19 +252,20 @@ fn encoding<'e>(e: &'e Entry, n: NodeId, var: &str) -> Option<Option<&'e str>> {
 /// tag and as many items, and every agreed value is an item of both, encoded the same way.
 pub(super) fn summary_tag_binding(summary: &Summary, goal: &Agreement<'_>) -> Option<TagBinding> {
     let (verifier, peer) = (goal.verifier, goal.peer);
-    if verifier == peer || summary.gap.is_some() {
+    if verifier == peer || summary.gap.is_some() || summary.has_branches() {
         return None;
     }
     let facts = Facts(summary);
     // The tag of every hash a binding computes, once per entry and node.
     let mut labels = Vec::new();
     for e in summary.entries.iter().filter(|e| e.part != Part::Verify) {
+        let l = e.single()?;
         let mut nodes = BTreeSet::new();
-        e.writes.iter().for_each(|w| reachable(e, w.1, &mut nodes));
+        l.writes.iter().for_each(|w| reachable(e, w.1, &mut nodes));
         labels.extend(
             nodes
                 .into_iter()
-                .filter_map(|n| match &e.nodes[n as usize] {
+                .filter_map(|n| match &l.nodes[n as usize] {
                     Node::Hash { tag, .. } => Some(tag.as_str()),
                     _ => None,
                 }),
@@ -276,26 +278,28 @@ pub(super) fn summary_tag_binding(summary: &Summary, goal: &Agreement<'_>) -> Op
         .collect();
     let checks = (summary.entries.iter())
         .filter(|e| e.role == verifier && e.part == Part::Verify)
-        .flat_map(|e| e.constraints.iter().map(move |c| (e, c)))
-        .filter_map(|(e, &(n, want, _))| match e.nodes[n as usize] {
-            Node::Eq(a, b) if want => Some([(e, a, b), (e, b, a)]),
+        .filter_map(|e| e.single().map(|l| (e, l)))
+        .flat_map(|(e, l)| l.constraints.iter().map(move |c| (e, l, c)))
+        .filter_map(|(e, l, &(n, want, _))| match l.nodes[n as usize] {
+            Node::Eq(a, b) if want => Some([(e, l, a, b), (e, l, b, a)]),
             _ => None,
         })
         .flatten();
-    checks.into_iter().find_map(|(e, side, hash)| {
+    checks.into_iter().find_map(|(e, l, side, hash)| {
         let (Node::Field(tag), Node::Hash { scalar, tag: label, items }) =
-            (&e.nodes[side as usize], &e.nodes[hash as usize])
+            (&l.nodes[side as usize], &l.nodes[hash as usize])
         else {
             return None;
         };
         let [(p, at)] = facts.writers(peer, tag)[..] else {
             return None;
         };
+        let pl = p.single()?;
         let Node::Hash {
             scalar: peer_scalar,
             tag: peer_label,
             items: peer_items,
-        } = &p.nodes[at as usize]
+        } = &pl.nodes[at as usize]
         else {
             return None;
         };
@@ -321,7 +325,7 @@ pub(super) fn summary_tag_binding(summary: &Summary, goal: &Agreement<'_>) -> Op
                 .all(|m| m.from == peer);
         let keys: Vec<String> = items
             .iter()
-            .filter_map(|&(_, a)| match &e.nodes[a as usize] {
+            .filter_map(|&(_, a)| match &l.nodes[a as usize] {
                 Node::Field(k)
                     if !pinned
                         && !sent.contains(k.as_str())
