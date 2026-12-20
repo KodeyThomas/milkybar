@@ -1,0 +1,46 @@
+// Ground truth (derived by hand):
+//   Server holds a long-term bip340 key (ssk, vk = pk(ssk)); Client knows vk.
+//   In each session Server draws an ephemeral DH share es and sends E = es*G
+//   with a signature t over ("dh", E). Client checks t before it answers with
+//   C = ec*G and derives k = ec*E.
+//   secrecy Client.k: HOLDS. Client keys only to an E that Server signed
+//     (the scheme is unforgeable and ssk never leaves Server), whose es the
+//     attacker never holds.
+//   secrecy Server.ssk: HOLDS, ssk is on no wire.
+// Expected milkybar: UNKNOWN, UNKNOWN: Client keys by multiplying a delivered
+// point, which the search does not cover. The run exercises the scheme on the VM.
+protocol SignedDh {
+    group G = Secp256k1 encoding sec1_compressed hash sha256;
+    sig S = bip340;
+
+    role Server {
+        secret ssk = random(S.Sk);
+        public vk = S.pk(ssk);
+    }
+    role Client { knows Server.vk; }
+
+    step offer {
+        Server {
+            secret es = random(Scalar);
+            let e = es * G;
+            let t = S.sign(ssk, "dh", e);
+        }
+        Server -> Client: e;
+        Server -> Client: t;
+    }
+
+    step answer {
+        Client {
+            assert S.verify(vk, "dh", e, t);
+            secret ec = random(Scalar);
+            let c = ec * G;
+            secret k = ec * e;
+        }
+        Client -> Server: c;
+    }
+
+    threat { sessions Client = 1, Server = 1; network active; }
+
+    goal secrecy Client.k;
+    goal secrecy Server.ssk;
+}

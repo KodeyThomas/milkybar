@@ -80,6 +80,8 @@ pub(super) enum Use<F: Field> {
 pub(super) struct State<F: Field> {
     /// Each declaration's kind, by name.
     pub(super) prims: BTreeMap<String, PrimKind>,
+    /// Each declaration's scheme, by name.
+    pub(super) scheme_of: BTreeMap<String, String>,
     /// The type annotation of the binding being evaluated, which fixes the
     /// sort `E.dec` decodes and the length `K.expand` derives.
     pub(super) expect: Option<String>,
@@ -96,13 +98,14 @@ pub(super) struct State<F: Field> {
     /// to whichever key decapsulates it.
     pub(super) wild: BTreeSet<usize>,
     /// The concrete schemes, or `None` for the ideal stand-ins.
-    schemes: Option<Arc<dyn Schemes>>,
+    pub(super) schemes: Option<Arc<dyn Schemes>>,
 }
 
 impl<F: Field> Default for State<F> {
     fn default() -> Self {
         State {
             prims: BTreeMap::new(),
+            scheme_of: BTreeMap::new(),
             expect: None,
             uses: Vec::new(),
             step_checks: false,
@@ -122,6 +125,9 @@ impl<F: Field> State<F> {
                 .prims
                 .iter()
                 .map(|d| (d.name.name.clone(), d.kind))
+                .collect(),
+            scheme_of: (proto.prims.iter())
+                .map(|d| (d.name.name.clone(), d.scheme.name.clone()))
                 .collect(),
             schemes: SCHEMES.with(|s| s.borrow().clone()),
             ..State::default()
@@ -146,7 +152,7 @@ pub(super) fn with_schemes<T>(schemes: Option<Arc<dyn Schemes>>, f: impl FnOnce(
 }
 
 /// Items framed as `hash` frames its payload: each `type tag || LE32(len) || encoding`.
-fn frame(vals: &[Value]) -> Option<Vec<u8>> {
+pub(super) fn frame(vals: &[Value]) -> Option<Vec<u8>> {
     let mut out = Vec::new();
     for v in vals {
         let enc = v.encode()?;
@@ -813,9 +819,10 @@ pub(super) fn run_gap<R: RngCore + CryptoRng, F: Field>(
 /// The verdicts M15.8 and M15.9 stand behind for a protocol with primitive
 /// declarations. An ATTACK found on the concrete schemes (`real`, only when
 /// every declaration is symmetric) stays an ATTACK, which the caller keeps only
-/// once it replays on the VM. Any other ATTACK is UNKNOWN: it holds in the
-/// ideal model, whose bytes are not the schemes', so it cannot replay (the VM
-/// has no `sig` or `kem` yet, WS20 M5). A HOLDS stands for secrecy only: the
+/// once it replays on the VM, and only when the VM runs every declared scheme
+/// (`ASYM_SCHEMES`: Ed25519 and BIP-340, WS20 part a M5a). Any other ATTACK is
+/// UNKNOWN: it holds in the ideal model, whose bytes are not the schemes', so
+/// it cannot replay; so is one that reads a signed message. A HOLDS stands for secrecy only: the
 /// derivation search and the soundness rules do not model these theories, so
 /// agreement and soundness never reach HOLDS here. A best-effort signature
 /// scheme or a probabilistic decapsulation turns a HOLDS into UNKNOWN too
@@ -845,14 +852,41 @@ pub(super) fn settle(proto: &Protocol, kind: &GoalKind, v: &mut Verdict, real: b
         ),
     };
     let probabilistic = super::asym::probabilistic(proto, kind);
+    // The declarations the VM does not run; without any, an attack's trace can replay there.
+    let ideal_only: Vec<String> = (proto.prims.iter())
+        .filter(|d| matches!(d.kind, PrimKind::Sig | PrimKind::Kem))
+        .filter(|d| !super::ASYM_SCHEMES.contains(&d.scheme.name.as_str()))
+        .map(|d| format!("`{}` ({})", d.name.name, d.scheme.name))
+        .collect();
+    let replayable = ideal_only.is_empty();
     *v = match (&*v, kind) {
-        (Verdict::Attack { .. }, _) if real && !asym => return,
+        // The theory lets the attacker read a signed message (WS15 §2.2's optional rule, the
+        // attacker-favourable choice); Ed25519 and BIP-340 do not reveal it, and a replay checks
+        // the trace's bytes, not that the attacker could compute the value, so such an attack
+        // never stands.
+        (
+            Verdict::Attack {
+                summary,
+                derivation,
+                ..
+            },
+            _,
+        ) if derivation
+            .iter()
+            .any(|l| l.contains(super::asym::SIGNED_MESSAGE)) =>
+        {
+            Verdict::Unknown(format!(
+                "an attack reads a value out of a signature, which the signature theory allows but {schemes} does not reveal: {summary}"
+            ))
+        }
+        (Verdict::Attack { .. }, _) if real && replayable => return,
         (Verdict::Attack { summary, .. }, _) => {
-            let replay = match asym {
-                true => format!(
-                    "an attack holds in the ideal model of {model}, but it cannot replay on the VM, which has no implementation of {schemes} yet (WS20 {ws}): {summary}"
-                ),
+            let replay = match replayable {
                 false => format!(
+                    "an attack holds in the ideal model of {model}, but it cannot replay on the VM, which has no implementation of {} yet (WS20 {ws}): {summary}",
+                    ideal_only.join(", ")
+                ),
+                true => format!(
                     "an attack holds in the ideal model of {model}, but this run had no implementation of {schemes} to replay it on the VM: {summary}"
                 ),
             };

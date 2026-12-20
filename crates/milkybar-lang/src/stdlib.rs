@@ -42,6 +42,14 @@ pub const FILES: &[(&str, &str)] = &[
         "mb_secp256k1.mb",
         include_str!("../../../lib/lang/mb_secp256k1.mb"),
     ),
+    (
+        "mbs_bip340.mb",
+        include_str!("../../../lib/lang/mbs_bip340.mb"),
+    ),
+    (
+        "mbs_ed25519.mb",
+        include_str!("../../../lib/lang/mbs_ed25519.mb"),
+    ),
     ("prims.mb", include_str!("../../../lib/lang/prims.mb")),
     (
         "ristretto255.mb",

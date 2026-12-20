@@ -449,6 +449,10 @@ pub struct Generated {
     /// One `import` line per primitive declaration (WS20 part a), which must precede every item
     /// of the program, then a blank line; empty without declarations.
     pub imports: String,
+    /// `lib/lang` files the program needs that are not yet importable (a `sig` scheme's
+    /// adapter and the curve library under it, until WS17 M7(b)/(c) migrate them), tests
+    /// stripped, after the prelude; empty without any.
+    pub libraries: String,
     /// The generated code alone; [`Generated::program`] prepends the imports and the library
     /// prelude.
     pub source: String,
@@ -477,12 +481,19 @@ impl Generated {
     /// The complete implementation-language program: self-contained but for the `std/` modules
     /// its imports name.
     pub fn program(&self) -> String {
-        format!("{}{}{}", self.imports, self.backend.prelude(), self.source)
+        let (imports, prelude) = (&self.imports, self.backend.prelude());
+        format!("{imports}{prelude}{}{}", self.libraries, self.source)
     }
 
     /// Lines of [`Generated::program`] before [`Generated::source`].
     pub fn preamble_lines(&self) -> usize {
-        self.imports.lines().count() + self.backend.prelude().lines().count()
+        let lines = |s: &str| s.lines().count();
+        lines(&self.imports) + lines(self.backend.prelude()) + lines(&self.libraries)
+    }
+
+    /// Bytes of [`Generated::program`] before [`Generated::source`].
+    pub fn preamble_len(&self) -> usize {
+        self.imports.len() + self.backend.prelude().len() + self.libraries.len()
     }
 
     /// The protocol assertion behind a rejection at `line` of [`Generated::program`].

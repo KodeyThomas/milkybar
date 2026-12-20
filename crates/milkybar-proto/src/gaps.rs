@@ -16,7 +16,7 @@ use crate::Generated;
 /// branch that stores a secret `fn` macro temporary `Bool` in state.
 pub fn known_gap(g: &Generated, d: &Diagnostic) -> bool {
     let program = g.program();
-    if d.code != Some(SECRET_BRANCH) || d.span.start < g.backend.prelude().len() {
+    if d.code != Some(SECRET_BRANCH) || d.span.start < g.preamble_len() {
         return false;
     }
     let line = program

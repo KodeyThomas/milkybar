@@ -1,0 +1,60 @@
+// Ed25519 for WS20 part a's `sig S = ed25519;` (include ed25519.mb, sha512.mb, ed25519_sig.mb
+// first): the fixed-size API generated code and the attack engine call. The secret key is the
+// 32-byte RFC 8032 seed, the public key 32 bytes and a signature 64. Signing is deterministic.
+
+fn mbs_ed25519_bytes32(a: [u8; 32]) -> bytes {
+    let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..32u64 {
+        b[i] = a[i];
+    }
+    return b;
+}
+
+fn mbs_ed25519_bytes64(a: [u8; 64]) -> bytes {
+    let mut b = b"\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00";
+    for i in 0..64u64 {
+        b[i] = a[i];
+    }
+    return b;
+}
+
+// `S.pk(sk)`.
+pub fn mbs_ed25519_pk(sk: secret [u8; 32]) -> [u8; 32] {
+    return ed25519_public_key(mbs_ed25519_bytes32(sk)).b;
+}
+
+// `S.sign(sk, items..)` over the framed items.
+pub fn mbs_ed25519_sign(sk: secret [u8; 32], msg: bytes) -> [u8; 64] {
+    return ed25519_sign(mbs_ed25519_bytes32(sk), msg).b;
+}
+
+// `S.verify(pk, items.., sig)` over the framed items.
+pub fn mbs_ed25519_verify(pk: [u8; 32], msg: bytes, sig: [u8; 64]) -> bool {
+    return ed25519_verify(mbs_ed25519_bytes32(pk), msg, mbs_ed25519_bytes64(sig));
+}
+
+fn mbs_ed25519_arr32(b: bytes) -> [u8; 32] {
+    let mut a: [u8; 32] = [0u8; 32];
+    for i in 0..32u64 {
+        a[i] = b[i];
+    }
+    return a;
+}
+
+fn mbs_ed25519_arr64(b: bytes) -> [u8; 64] {
+    let mut a: [u8; 64] = [0u8; 64];
+    for i in 0..64u64 {
+        a[i] = b[i];
+    }
+    return a;
+}
+
+test "mbs_ed25519: RFC 8032 section 7.1 TEST 1" {
+    let seed = mbs_ed25519_arr32(b"\x9d\x61\xb1\x9d\xef\xfd\x5a\x60\xba\x84\x4a\xf4\x92\xec\x2c\xc4\x44\x49\xc5\x69\x7b\x32\x69\x19\x70\x3b\xac\x03\x1c\xae\x7f\x60");
+    let pk = mbs_ed25519_arr32(b"\xd7\x5a\x98\x01\x82\xb1\x0a\xb7\xd5\x4b\xfe\xd3\xc9\x64\x07\x3a\x0e\xe1\x72\xf3\xda\xa6\x23\x25\xaf\x02\x1a\x68\xf7\x07\x51\x1a");
+    let sig = mbs_ed25519_arr64(b"\xe5\x56\x43\x00\xc3\x60\xac\x72\x90\x86\xe2\xcc\x80\x6e\x82\x8a\x84\x87\x7f\x1e\xb8\xe5\xd9\x74\xd8\x73\xe0\x65\x22\x49\x01\x55\x5f\xb8\x82\x15\x90\xa3\x3b\xac\xc6\x1e\x39\x70\x1c\xf9\xb4\x6b\xd2\x5b\xf5\xf0\x59\x5b\xbe\x24\x65\x51\x41\x43\x8e\x7a\x10\x0b");
+    assert(mbs_ed25519_pk(seed) == pk);
+    assert(mbs_ed25519_sign(seed, b"") == sig);
+    assert(mbs_ed25519_verify(pk, b"", sig));
+    assert(mbs_ed25519_verify(pk, b"\x00", sig) == false);
+}

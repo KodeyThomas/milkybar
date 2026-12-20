@@ -1,14 +1,16 @@
-//! The concrete symmetric schemes for the attack engine ([`milkybar_core::attack::Schemes`]):
+//! The concrete schemes for the attack engine ([`milkybar_core::attack::Schemes`]):
 //! the `lib/lang` modules generated code imports, run on the reference interpreter. WS20 part a
 //! decision 5 keeps the schemes in `lib/lang` only, so the engine's concrete values and the VM's
 //! come from the same code; the VM replay of each attack checks the two agree.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use milkybar_core::attack::Schemes;
 use milkybar_lang::value::Value;
-use milkybar_lang::{InterpOptions, U256, ir};
+use milkybar_lang::{InterpOptions, U256, ir, stdlib};
+use milkybar_lower::{EntryShape, LoweredSet};
+use milkybar_vm::{Outcome, Profile};
 
 const SOURCE: &str = r#"import "std/hmac_sha256.mb" as hmac;
 import "std/hkdf_sha256.mb" as hkdf;
@@ -65,32 +67,119 @@ impl LangSchemes {
         if let Some(hit) = self.cache.lock().ok()?.get(&key) {
             return hit.clone();
         }
-        let out = self.call(name, args()?);
-        let mut cache = self.cache.lock().ok()?;
-        if cache.len() >= CACHE {
-            cache.clear();
-        }
-        cache.insert(key, out.clone());
+        let out = run(self.program, name, args()?);
+        self.remember(key, out.clone());
         out
     }
 
-    fn call(&self, name: &str, args: Vec<Value>) -> Option<Vec<u8>> {
-        let opts = InterpOptions {
-            fuel: u64::MAX / 2,
-            mem_bytes: 1 << 32,
-            ..InterpOptions::default()
-        };
-        match milkybar_lang::call_function(self.program, name, args, &opts).ok()? {
-            Value::Bytes(b) => Some(b),
-            Value::Array(items) => items
-                .into_iter()
-                .map(|v| match v {
-                    Value::Int(x) => x.to_u64().and_then(|n| u8::try_from(n).ok()),
-                    _ => None,
-                })
-                .collect(),
-            _ => None,
+    fn remember(&self, key: (&'static str, Vec<Vec<u8>>), out: Option<Vec<u8>>) {
+        if let Ok(mut cache) = self.cache.lock() {
+            if cache.len() >= CACHE {
+                cache.clear();
+            }
+            cache.insert(key, out);
         }
+    }
+}
+
+/// A signature scheme's adapter (`lib/lang/mbs_<scheme>.mb` on its `Sig-<scheme>` bundle line,
+/// tests stripped: the files generated code carries) on `vm-isa-2`. The engine's signatures
+/// come from the VM: the interpreter takes about a second for each, and the replay runs the
+/// same bytecode. An entry's `bytes` argument has a fixed word count, so the entries are lowered
+/// once for each message length in words, as the engine first needs it.
+struct SigVm {
+    scheme: &'static str,
+    program: ir::Program,
+    profile: Profile,
+    sets: Mutex<HashMap<u64, Arc<LoweredSet>>>,
+}
+
+impl SigVm {
+    fn of(scheme: &str) -> Option<&'static SigVm> {
+        static ED25519: OnceLock<Option<SigVm>> = OnceLock::new();
+        static BIP340: OnceLock<Option<SigVm>> = OnceLock::new();
+        let (slot, scheme) = match scheme {
+            "ed25519" => (&ED25519, "ed25519"),
+            "bip340" => (&BIP340, "bip340"),
+            _ => return None,
+        };
+        slot.get_or_init(|| {
+            let src: String = (stdlib::bundle(&format!("Sig-{scheme}"))?.iter())
+                .filter_map(|f| stdlib::file(f).map(stdlib::strip_tests))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Some(SigVm {
+                scheme,
+                program: milkybar_lang::compile(&src).ok()?,
+                profile: Profile {
+                    gas_schedule_id: 2,
+                    ..Profile::researcher(1 << 32)
+                },
+                sets: Mutex::default(),
+            })
+        })
+        .as_ref()
+    }
+
+    /// The entries `pk`, `sign` and `verify` for a message of `words` words.
+    fn set(&self, words: u64) -> Option<Arc<LoweredSet>> {
+        if let Some(set) = self.sets.lock().ok()?.get(&words) {
+            return Some(set.clone());
+        }
+        let msg = EntryShape::new()
+            .with_bytes_arg("msg", words)
+            .with_bytes_capacity(2 * words + 8);
+        let names = ["pk", "sign", "verify"].map(|op| format!("mbs_{}_{op}", self.scheme));
+        let entries = [
+            (names[0].as_str(), EntryShape::new()),
+            (names[1].as_str(), msg.clone()),
+            (names[2].as_str(), msg),
+        ];
+        let set =
+            Arc::new(milkybar_lower::lower_entries(&self.program, &entries, &self.profile).ok()?);
+        self.sets.lock().ok()?.insert(words, set.clone());
+        Some(set)
+    }
+
+    /// Entry `name` on `args`, with a message of `words` words: its byte-array result, or a
+    /// `bool` as one byte.
+    fn call(&self, name: &str, args: Vec<Value>, words: u64) -> Option<Vec<u8>> {
+        let set = self.set(words)?;
+        let manifest = set.entries.iter().find(|m| m.symbol == name)?;
+        let words = manifest.encode_args(&args).ok()?;
+        let out = (set.artifact)
+            .execute(manifest.function_index, &words, &self.profile)
+            .ok()?;
+        let Outcome::Success { output, .. } = out else {
+            return None;
+        };
+        bytes_of(manifest.decode_result(&output).ok()?)
+    }
+}
+
+/// `name(args)` on the reference interpreter: its byte string, byte array or `bool` (one byte).
+fn run(program: &ir::Program, name: &str, args: Vec<Value>) -> Option<Vec<u8>> {
+    let opts = InterpOptions {
+        fuel: u64::MAX / 2,
+        mem_bytes: 1 << 32,
+        ..InterpOptions::default()
+    };
+    bytes_of(milkybar_lang::call_function(program, name, args, &opts).ok()?)
+}
+
+/// A result's bytes: a byte string, a byte array, or a `bool` as one byte.
+fn bytes_of(v: Value) -> Option<Vec<u8>> {
+    match v {
+        Value::Bytes(b) => Some(b),
+        Value::Bool(b) => Some(vec![u8::from(b)]),
+        Value::Array(items) => items
+            .into_iter()
+            .map(|v| match v {
+                Value::Int(x) => x.to_u64().and_then(|n| u8::try_from(n).ok()),
+                _ => None,
+            })
+            .collect(),
+        _ => None,
     }
 }
 
@@ -141,5 +230,32 @@ impl Schemes for LangSchemes {
                 bytes(c),
             ])
         })
+    }
+
+    fn asym(&self, scheme: &str, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
+        let vm = SigVm::of(scheme)?;
+        let name = match (scheme, op) {
+            ("ed25519", "pk") => "mbs_ed25519_pk",
+            ("ed25519", "sign") => "mbs_ed25519_sign",
+            ("ed25519", "verify") => "mbs_ed25519_verify",
+            ("bip340", "pk") => "mbs_bip340_pk",
+            ("bip340", "sign") => "mbs_bip340_sign",
+            ("bip340", "verify") => "mbs_bip340_verify",
+            _ => return None,
+        };
+        let key = (name, args.iter().map(|a| a.to_vec()).collect());
+        if let Some(hit) = self.cache.lock().ok()?.get(&key) {
+            return hit.clone();
+        }
+        let values = match args {
+            [sk] => vec![array(sk, 32)?],
+            [sk, msg] => vec![array(sk, 32)?, bytes(msg)],
+            [pk, msg, sig] => vec![array(pk, 32)?, bytes(msg), array(sig, 64)?],
+            _ => return None,
+        };
+        let words = args.get(1).map_or(0, |m| m.len().div_ceil(32) as u64);
+        let out = vm.call(name, values, words);
+        self.remember(key, out.clone());
+        out
     }
 }

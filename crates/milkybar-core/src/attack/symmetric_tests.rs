@@ -216,6 +216,19 @@ impl super::Schemes for Toy {
             Vec::new()
         })
     }
+    /// A deterministic toy signature: `pk = H(sk)`, `sig = H(pk, msg) || H(msg)`, which
+    /// anyone can forge but which is enough to check the engine passes the bytes through.
+    fn asym(&self, scheme: &str, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
+        let sig = |pk: &[u8], msg: &[u8]| [Toy::h(&[pk, msg]), Toy::h(&[msg])].concat();
+        match (scheme, op, args) {
+            ("ed25519" | "bip340", "pk", [sk]) => Some(Toy::h(&[sk])),
+            ("ed25519" | "bip340", "sign", [sk, msg]) => Some(sig(&Toy::h(&[sk]), msg)),
+            ("ed25519" | "bip340", "verify", [pk, msg, t]) => {
+                Some(vec![u8::from(sig(pk, msg) == *t)])
+            }
+            _ => None,
+        }
+    }
 }
 
 /// With schemes the engine reports ATTACK and asks for the VM replay (part a decision 6, the
@@ -252,6 +265,21 @@ fn with_schemes_an_attack_stands_pending_its_replay() {
     ));
     let r = run("psk_channel");
     assert!(is_holds(verdict(&r, "secrecy Client.m")));
+    // A signature the VM runs (M5a): the forwarded signature's attack stands pending its
+    // replay; beside a KEM, which the VM does not run yet, it cannot replay.
+    for path in ["unbound_dh", "unbound_dh_bip340"] {
+        let r = run(path);
+        assert!(r.replay_required);
+        assert!(
+            matches!(verdict(&r, "secrecy Client.k"), Verdict::Attack { .. }),
+            "{path}"
+        );
+    }
+    let r = run("signed_kem");
+    assert!(unknown(
+        verdict(&r, "secrecy Server.k"),
+        "which has no implementation of `Q` (dhkem_x25519_hkdf_sha256) yet"
+    ));
 }
 
 /// A no-group hash commitment attacks as its `group` twin does (WS20 part a, M2).

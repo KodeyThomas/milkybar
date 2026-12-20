@@ -13,3 +13,5 @@ Protocol: prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto25
 Protocol-ristretto255: prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb
 Protocol-secp256k1: prims.mb secp256k1.mb sha256.mb mb_protocol.mb mb_secp256k1.mb
 Protocol-secp256k1-runtime: prims.mb secp256k1.mb sha256.mb mb_secp256k1.mb mb_protocol.mb
+Sig-ed25519: prims.mb ed25519.mb sha512.mb ed25519_sig.mb mbs_ed25519.mb
+Sig-bip340: prims.mb secp256k1.mb sha256.mb bip340.mb mbs_bip340.mb

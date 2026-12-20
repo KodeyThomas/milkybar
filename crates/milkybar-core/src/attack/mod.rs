@@ -87,7 +87,20 @@ pub trait Schemes: std::fmt::Debug + Send + Sync {
     fn seal(&self, key: &[u8], nonce: &[u8], ad: &[u8], m: &[u8]) -> Option<Vec<u8>>;
     /// ChaCha20-Poly1305 decryption: the plaintext, empty when the tag does not verify.
     fn open(&self, key: &[u8], nonce: &[u8], ad: &[u8], c: &[u8]) -> Option<Vec<u8>>;
+    /// Operation `op` of signature or KEM scheme `scheme` (`ed25519`, `bip340`) on byte
+    /// arguments, as [`ASYM_SCHEMES`] lists them: `pk(sk)`, `sign(sk, msg)` and
+    /// `verify(pk, msg, sig)`, which answers one byte, `1` or `0`. `None` when the
+    /// implementation has no such scheme or fails.
+    fn asym(&self, scheme: &str, op: &str, args: &[&[u8]]) -> Option<Vec<u8>> {
+        let _ = (scheme, op, args);
+        None
+    }
 }
+
+/// The signature and KEM schemes the VM runs (WS20 part a, M5), whose attacks can replay.
+/// `ecdsa_secp256k1` is left out (its DER signatures have no fixed length and its theory is
+/// best-effort); the KEMs come with `std/dhkem_x25519_hkdf_sha256.mb`.
+pub const ASYM_SCHEMES: &[&str] = &["ed25519", "bip340"];
 
 #[derive(Debug, Clone)]
 pub enum Verdict {

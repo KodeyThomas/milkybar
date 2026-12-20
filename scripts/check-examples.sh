@@ -3,7 +3,8 @@
 # examples/goals/expected.txt, examples/concurrent/expected.txt (which also records RosLinear notes) and
 # examples/timed/expected.txt (timed corruption, attack README §5) and examples/primitives/expected.txt
 # (symmetric theories, attack README M15.8, whose schemes run from lib/lang, WS20 part a; signatures and
-# KEMs, M15.9: a sig/kem example checks, and `run` refuses it until WS20 M5). examples/bytes/expected.txt holds
+# KEMs, M15.9: a sig/kem example checks; `run` runs Ed25519 and BIP-340 signatures, WS20 part a M5a,
+# and refuses a KEM or ECDSA, which have no VM implementation yet). examples/bytes/expected.txt holds
 # the byte-string examples (WS20 part b).
 # Every ATTACK must be confirmed by its VM replay.
 # Record intended verdict changes with UPDATE_GOLDEN=1.
@@ -39,9 +40,9 @@ for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/conc
             echo "FAIL check rejected $file"
             failures=$((failures + 1))
         fi
-        if grep -qE '^ *(sig|kem) [A-Za-z_]+ *=' "$file"; then
+        if grep -qE '^ *(kem [A-Za-z_]+|sig [A-Za-z_]+ *= *ecdsa_[a-z0-9]+) *=?' "$file"; then
             if "$bin" run "$file" >/dev/null 2>&1; then
-                echo "FAIL run accepted $file, whose sig/kem schemes have no VM implementation yet"
+                echo "FAIL run accepted $file, whose kem or ecdsa scheme has no VM implementation yet"
                 failures=$((failures + 1))
             fi
         elif ! "$bin" run "$file" >/dev/null 2>&1; then

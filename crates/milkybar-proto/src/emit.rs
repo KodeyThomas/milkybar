@@ -306,6 +306,7 @@ impl Gen<'_> {
             a.secret = a.kind == AssertKind::Protocol && labels.secret_check(a.span);
         }
         let imports = crate::generate::prims::imports(&self);
+        let libraries = crate::generate::prims::libraries(&self);
         let (primitives, psks) = crate::generate::prims::declarations(&self);
         self.unique_names(&out.text)?;
 
@@ -330,6 +331,7 @@ impl Gen<'_> {
             global_verify,
             asserts: out.asserts,
             imports,
+            libraries,
             source: out.text,
             source_map: out.source_map,
             bytes_capacity: self.hash_input.div_ceil(32).max(1) as u64,
@@ -347,7 +349,11 @@ impl Gen<'_> {
     /// library's.
     fn unique_names(&self, source: &str) -> Result<(), Diagnostic> {
         let mut count = HashMap::new();
-        for line in self.backend.prelude().lines().chain(source.lines()) {
+        let libraries = crate::generate::prims::libraries(self);
+        let lines = (self.backend.prelude().lines())
+            .chain(libraries.lines())
+            .chain(source.lines());
+        for line in lines {
             if let Some(rest) = ["fn ", "struct ", "const "]
                 .iter()
                 .find_map(|k| line.strip_prefix(k))

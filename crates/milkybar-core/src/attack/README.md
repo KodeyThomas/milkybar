@@ -385,9 +385,20 @@ arguments, and the destructors are rules in `know.rs`.
   at all. A goal that does not use the equation (the encapsulator's key, the
   secret key itself) is decided; failure-boosting attacks on `sk` are outside
   the symbolic model, and the HOLDS line does not claim them.
-- **Verdicts** as in §2.6: secrecy is decided; every ATTACK becomes UNKNOWN
-  naming the ideal-model attack (no VM implementation until WS20 M5), and
-  agreement and soundness HOLDS become UNKNOWN.
+- **Verdicts** as in §2.6: secrecy is decided, and agreement and soundness
+  HOLDS become UNKNOWN. With the concrete schemes (`Schemes::asym`, WS20 part
+  a M5a) Ed25519 and BIP-340 sign and verify the framed items with the VM's
+  bytes, the ideal tables are bypassed, and an ATTACK stands pending its VM
+  replay when every declared `sig` and `kem` is one the VM runs
+  (`ASYM_SCHEMES`). Any other ATTACK becomes UNKNOWN naming the ideal-model
+  attack and the declarations the VM does not run (ECDSA, the KEMs until
+  M5b), as does one whose derivation reads a signed message: the theory
+  allows it, but neither scheme reveals the message.
+- **Examples (M5a).** `signed_dh` and its BIP-340 twin run their scheme on the
+  VM (UNKNOWN, UNKNOWN: Client keys by multiplying a delivered point, which
+  the search does not cover); `unbound_dh` and its BIP-340 twin, whose
+  signature does not cover the share, have a secrecy ATTACK confirmed on the
+  VM.
 - **Tests.** `asym_tests.rs`; five examples in `examples/primitives/`
   (`kem_static`, its ML-KEM twin, `signed_kem`, its ECDSA twin, `kem_unsigned`);
   four false-HOLDS shapes: a forgeable signature (known signing key or a
