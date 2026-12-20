@@ -116,7 +116,9 @@ impl Out {
     ) {
         match ty {
             Ty::Scalar => self.put(arr, off, format!("mbg_scalar_encode({value})"), 32),
-            Ty::Point if let Some(secret) = state => {
+            // shortcut: an `if let` guard needs Rust 1.95; MSRV is 1.88.
+            Ty::Point if state.is_some() => {
+                let secret = state == Some(true);
                 for (i, c) in b.coords.iter().enumerate() {
                     self.put(arr, off + 32 * i, format!("{}({value}.{c})", b.word.0), 32);
                 }
