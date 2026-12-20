@@ -29,7 +29,11 @@ compile` fail on it, while L0412 stays a warning that only `lang check
 --secrecy` on every bundle of `lib/lang/bundles.txt`. The lowerings for
 analysis (`attack --confirm-vm`, `fuzz`, `vm-run`) do not run the check
 (decision 10); until the generator emits qualifiers (M8), a generated program
-has no secret beyond the library entry annotations, which are clean. M6 onwards are design. The owner approved all 13 numbered
+has no secret beyond the library entry annotations, which are clean. Since M6,
+`milkybar lower ct` takes its secret arguments from the entry's `secret`
+parameters when no `--secret-arg` is given, and `scripts/check-lower-libs.sh`
+runs it on every `secret`-annotated `lib/lang` function at the ISA it checks
+(CI runs both). M7 onwards are design. The owner approved all 13 numbered
 decisions in §9 on 2026-12-19.
 
 **`milkybar lang audit`** compiles its files as one program, in order, as a
@@ -508,10 +512,18 @@ is independent of the language track.
   a `lib/lang/README.md` note. Conformance unchanged.
 - **M5, enforce (done):** secrecy errors become hard errors in `lang check`,
   `lower` and `compile`; `scripts/check-lang-libs.sh` runs `--secrecy`.
-- **M6, cross-check:** `lower ct` takes its secret arguments from the
+- **M6, cross-check (done):** `lower ct` takes its secret arguments from the
   qualifiers when `--secret-arg` is absent. `scripts/check-lower-libs.sh` runs
   it on every annotated entry at both ISAs, and a leak in a well-typed entry
-  fails the script.
+  fails the script. Each annotated function runs through a wrapper in the script with the same
+  `secret` parameters; the script fails if an annotated function has none.
+  Since the guarantee covers only runs that agree on their declassified
+  values, `lower ct` compares samples within classes: two samples whose
+  traces first part at a branch on `declassify(..)` or `!declassify(..)` (an
+  invalid key's rejection, say) are in different classes, unless a memory
+  access already differed before that branch. A branch on a local that holds
+  a declassified value is not recognised and reports a leak, which errs on
+  the safe side. No `lib/lang` entry leaks at either ISA.
 - **M7, entry ABI (done):** a struct-of-byte-arrays result in
   `milkybar-lower`, flattened, with identical bytes and gas (`milkybar-lower`
   README, "Entry ABI and manifest"). Every existing entry lowers to the same
