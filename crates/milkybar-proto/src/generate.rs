@@ -944,7 +944,7 @@ impl<'p> Gen<'p> {
                 match (op, lt, rt) {
                     (Add, Scalar, Scalar) => (format!("addmod({l}, {r}, MBG_Q)"), Scalar),
                     (Sub, Scalar, Scalar) => (format!("submod({l}, {r}, MBG_Q)"), Scalar),
-                    (Mul, Scalar, Scalar) => (format!("mulmod({l}, {r}, MBG_Q)"), Scalar),
+                    (Mul, Scalar, Scalar) => (format!("smul({l}, {r}).v"), Scalar),
                     (Add, Point, Point) => (format!("mbg_add({l}, {r})"), Point),
                     (Sub, Point, Point) => (format!("mbg_add({l}, mbg_neg({r}))"), Point),
                     (Mul, Scalar, Point) => (format!("mbg_mul({l}, {r})"), Point),

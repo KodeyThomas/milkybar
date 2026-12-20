@@ -43,7 +43,7 @@ then lowers every role (see "Artifacts and manifest").
 | `Bytes<N>` (`Bytes` is `Bytes<32>`) | `[u8; N]` | `N` raw bytes | as wire |
 | `Bool` | `bool` | 1 byte, `0` or `1` | as wire |
 
-Arithmetic is `addmod`/`submod`/`mulmod` mod `MBG_Q`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
+Arithmetic is `addmod`/`submod` mod `MBG_Q` and `smul(..).v`, `mbg_add`/`mbg_neg`/`mbg_mul`, point
 equality `mbg_eq`, `hash`/`hash_scalar` through `mb_hash_bytes`/`mb_hash_scalar`
 with `mb_item_*`/`mbg_item_point` payloads, and `inv` through `mbp_inv_N`, one copy per call site. The first declared
 generator is the group's standard one (`B` or `G`); each further one is a point constant the
@@ -125,12 +125,14 @@ label is). `msgs` is public; `state` and `rand` are secret, and every
 
 The generator tracks which fields hold a secret at each statement as the
 checker does, so it writes no needless `declassify` (L0412). The checker
-accepts every runnable example's program except where a secret reaches a
-library function that is not yet constant-time (`mulmod`'s reference arm, which
-the summary cannot rule out for `MBG_Q`, and secp256k1's `padd`, `pdbl`,
-`pneg`, `point_eq` and `pto_prim`), or a secret `Bool` is stored in state,
-which needs a branch until a `bool` can become a byte without one (WS14
-decision 12). `tests/secrecy.rs` pins that list.
+accepts every runnable example's program except where a secret `Bool` is
+stored in state, which needs a branch until a `bool` can become a byte without
+one (WS14 decision 12). `milkybar_proto::gaps` pins that one site and
+`tests/secrecy.rs` checks it fails closed. No secret reaches a library sink:
+the scalar product is `smul(..).v`, whose `MBG_Q` is the library's own order
+(`mulmod`'s generic-modulus reference arm branches on its operand, and the
+summary cannot see it is dead), and secp256k1's affine `padd`, `pdbl`, `pneg`,
+`point_eq` and `pto_prim` are branch-free.
 
 `Generated::schedule` lists every role entry in an order that delivers each
 message before it is read: setup entries in resolution order, then each step's

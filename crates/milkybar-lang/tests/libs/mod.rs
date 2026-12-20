@@ -68,8 +68,14 @@ pub const BUNDLES: &[(&[&str], Seeds)] = &[
     (&["sha512"], &[]),
 ];
 
+/// Generated protocol code also adds, negates and compares secret points and multiplies secret
+/// scalars (WS14 M8 follow-up (b)).
 const PROTOCOL: Seeds = &[
     ("mbg_mul", &["k"]),
+    ("mbg_add", &["a", "b"]),
+    ("mbg_neg", &["a"]),
+    ("mbg_eq", &["a", "b"]),
+    ("smul", &["a", "b"]),
     ("mbg_encode", &["p"]),
     ("mb_hash_scalar", &["payload"]),
     ("mbg_scalar_encode", &["k"]),
