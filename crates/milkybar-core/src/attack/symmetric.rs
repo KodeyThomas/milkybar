@@ -51,7 +51,7 @@ use crate::ast::{
     RoleItem, StepItem,
 };
 use crate::group::{Elem, Field, Fq, Profile};
-use crate::runtime::{Value, hash};
+use crate::term::{Value, hash};
 
 /// What a run records for the completeness checks of [`run_gap`].
 #[derive(Clone, Debug)]
