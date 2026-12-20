@@ -116,6 +116,8 @@ pub fn merge(ast: AttackReport, vm: &AttackReport) -> (AttackReport, Vec<Option<
     let mut merged = ast;
     let mut disagreements = Vec::new();
     merged.exhaustive &= vm.exhaustive;
+    // An attack through a WS20 primitive stands only on a replay, whichever engine found it.
+    merged.replay_required |= vm.replay_required;
     let new: Vec<String> = (vm.notes.iter())
         .filter(|n| !merged.notes.contains(n))
         .map(|n| format!("vm engine: {n}"))
@@ -188,6 +190,7 @@ mod tests {
             exhaustive: true,
             sessions: 1,
             notes: Vec::new(),
+            replay_required: false,
         }
     }
 

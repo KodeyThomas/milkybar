@@ -381,7 +381,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             _ => milkybar_core::attack::attack(&ast, &options, &mut rng()),
         }
     };
-    let mut report = match searched {
+    let report = match searched {
         Ok(r) => r,
         // The analyzer names the root cause of a protocol the engine cannot run.
         Err(_) if static_errors > 0 => exit_with(&errors, path, source),
@@ -392,7 +392,7 @@ fn attack_cmd(path: &str, args: &flags::Args) {
     };
     // Under `both`, the VM engine runs with the same seed and each goal takes the more
     // conservative verdict.
-    let (report, disagreements) = match engine {
+    let (mut report, disagreements) = match engine {
         engine::Engine::Both => {
             let other = engine::vm_report(&ast, &vm_profile, &options, &mut rng());
             match other {
