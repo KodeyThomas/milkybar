@@ -50,6 +50,16 @@ impl RunSource<Scalar> for Probe<'_> {
     fn tag_binding(&self, goal: &Agreement<'_>) -> Option<TagBinding> {
         RunSource::<Scalar>::tag_binding(&self.ast, goal)
     }
+
+    fn special_soundness<R: RngCore + CryptoRng>(
+        &self,
+        run: &RunData<'_, R, Scalar>,
+        verifier: &str,
+        owner: &str,
+        witness: &str,
+    ) -> Option<String> {
+        self.ast.special_soundness(run, verifier, owner, witness)
+    }
 }
 
 fn schnorr() -> Protocol {

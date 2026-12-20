@@ -351,3 +351,195 @@ fn summary_overwritable_imports_are_not_pinned() {
     let r = &compare_rules(&proto, &summary)[0];
     assert!(r.vm.is_none() && r.ast.is_none(), "{r:?}");
 }
+
+/// The summary of `src`, or why it has none: it does not generate, or the summary has a gap.
+fn try_summarized(src: &str) -> Result<(Protocol, Summary), String> {
+    let proto = milkybar_core::parser::parse_str(src).map_err(|e| format!("{e:?}"))?;
+    let g = milkybar_proto::generate(&proto).map_err(|e| format!("{e:?}"))?;
+    let artifacts = milkybar_proto::artifact::lower(&g, &profile()).expect("lowers");
+    let summary = summarize(&g, &artifacts, &profile(), 16);
+    Ok((proto, summary))
+}
+
+fn mutate(base: &str, edits: &[(&str, &str)]) -> String {
+    edits.iter().fold(base.to_string(), |src, (from, to)| {
+        assert!(src.contains(from), "{from}");
+        src.replace(from, to)
+    })
+}
+
+/// Special soundness on summaries holds for `base`, and for no mutant: each either fails
+/// the rule on its summary, or has no summary, and never gets `HOLDS` from the VM source.
+fn special_mutants_are_not_holds(base: &str, mutants: &[&[(&str, &str)]]) {
+    let soundness = |p: &Protocol, s: &Summary| {
+        let r = attack_with_summary(p, s, &AttackOptions::default(), &mut OsRng).unwrap();
+        let rule = compare_rules(p, s)
+            .into_iter()
+            .find(|r| r.rule == "special_soundness");
+        let goal = r
+            .results
+            .into_iter()
+            .find(|g| g.goal.starts_with("soundness"));
+        (
+            rule.expect("a soundness goal"),
+            goal.expect("a soundness goal").verdict,
+        )
+    };
+    let (proto, summary) = summarized_src(base);
+    let (rule, verdict) = soundness(&proto, &summary);
+    assert!(rule.vm.is_some() && rule.vm == rule.ast, "{rule:?}");
+    assert!(matches!(verdict, Verdict::Holds(_)), "{verdict:?}");
+    for edits in mutants {
+        let src = mutate(base, edits);
+        let Ok((proto, summary)) = try_summarized(&src) else {
+            continue;
+        };
+        let (rule, verdict) = soundness(&proto, &summary);
+        assert!(rule.vm.is_none(), "{edits:?}: {rule:?}");
+        assert!(
+            !matches!(verdict, Verdict::Holds(_)),
+            "{edits:?}: {verdict:?}"
+        );
+    }
+}
+
+/// `special_tests.rs`'s interactive Schnorr and its mutants.
+const INTERACTIVE: &str = r#"protocol T { group G = Ristretto255; group H = Ristretto255;
+  role P { secret x = random(Scalar); secret y = random(Scalar); public X = x * G; public Z = y * H; }
+  role V { knows P.X; knows P.Z; }
+  step commit { P { nonce k = random(Scalar); let R = k * G; } P -> V: R; }
+  step challenge { V { let c = random(Scalar); } V -> P: c; }
+  step respond { P { let s = k + c * x; } P -> V: s; }
+  verify V { assert s * G == R + c * X; }
+  threat { sessions P = 1, V = 1; network active; }
+  goal soundness V accepts => knows P.x; }"#;
+
+const CHALLENGE: &str = "step challenge { V { let c = random(Scalar); } V -> P: c; }";
+
+#[test]
+fn summary_special_soundness_interactive_mutants() {
+    let early = format!("{CHALLENGE} step commit");
+    special_mutants_are_not_holds(
+        INTERACTIVE,
+        &[
+            &[(CHALLENGE, ""), ("step commit", &early)],
+            &[(
+                "V { let c = random(Scalar); } V -> P: c;",
+                "P { let c = random(Scalar); } P -> V: c;",
+            )],
+            &[
+                ("V { let c = random(Scalar); } ", ""),
+                ("role V {", "role V { let c = random(Scalar);"),
+                ("sessions P = 1, V = 1", "sessions P = 2, V = 2"),
+            ],
+            &[("knows P.X; ", ""), ("P -> V: R;", "P -> V: X, R;")],
+            &[("P -> V: R;", "P -> V: X, R;")],
+            &[
+                ("let s = k + c * x", "let s = k + x"),
+                ("R + c * X", "R + X"),
+            ],
+            &[("s * G == R", "s * G + G == G + R")],
+            &[("knows P.x; }", "knows P.y; }")],
+            &[("P -> V: s;", "P -> V: s; V { let s = random(Scalar); }")],
+            &[("network active;", "network active; corrupt P;")],
+            &[("network active;", "network active; leak V.c;")],
+        ],
+    );
+}
+
+#[test]
+fn summary_special_soundness_okamoto_mutants() {
+    let base = mutate(
+        INTERACTIVE,
+        &[
+            ("public X = x * G;", "public X = x * G + y * H;"),
+            (
+                "let R = k * G;",
+                "nonce j = random(Scalar); let R = k * G + j * H;",
+            ),
+            (
+                "let s = k + c * x; } P -> V: s;",
+                "let s = k + c * x; let t = j + c * y; } P -> V: s, t;",
+            ),
+            ("s * G == R", "s * G + t * H == R"),
+        ],
+    );
+    special_mutants_are_not_holds(
+        &base,
+        &[
+            &[("t * H", "t * G")],
+            &[
+                (
+                    "public Z = y * H;",
+                    "public Z = y * H; secret w = random(Scalar);",
+                ),
+                ("knows P.x; }", "knows P.w; }"),
+            ],
+        ],
+    );
+}
+
+/// `special_tests.rs`'s Fiat-Shamir Schnorr and its mutants.
+const FIAT_SHAMIR: &str = r#"protocol T { group G = Ristretto255;
+  role P { secret x = random(Scalar); public X = x * G; }
+  role V { knows P.X; }
+  step prove { P { nonce k = random(Scalar); let R = k * G; let c = hash_scalar("t", X, R); let s = k + c * x; } P -> V: R, s; }
+  verify V { assert s * G == R + hash_scalar("t", X, R) * X; }
+  threat { sessions P = 2, V = 2; network active; }
+  goal soundness V accepts => knows P.x; }"#;
+
+#[test]
+fn summary_special_soundness_fiat_shamir_mutants() {
+    special_mutants_are_not_holds(
+        FIAT_SHAMIR,
+        &[
+            &[(r#""t", X, R)"#, r#""t", X)"#)],
+            &[
+                (
+                    "let c = hash_scalar(\"t\", X, R);",
+                    "let r = random(Scalar); let c = hash_scalar(\"t\", X, R) + r;",
+                ),
+                ("P -> V: R, s;", "P -> V: R, s, r;"),
+                (
+                    "R + hash_scalar(\"t\", X, R) * X",
+                    "R + (hash_scalar(\"t\", X, R) + r) * X",
+                ),
+            ],
+            &[
+                ("P -> V: R, s;", "P -> V: R, c, s;"),
+                ("hash_scalar(\"t\", X, R) * X", "c * X"),
+            ],
+            &[
+                (
+                    "P -> V: R, s; }",
+                    "P -> V: R, s; } step check { V { let z = R; } }",
+                ),
+                (
+                    "let c = hash_scalar(\"t\", X, R);",
+                    "let c = hash_scalar(\"t\", X, R, R);",
+                ),
+                (r#"("t", X, R) * X"#, r#"("t", X, R, z) * X"#),
+            ],
+            &[("knows P.X; ", ""), ("P -> V: R, s;", "P -> V: X, R, s;")],
+            &[
+                ("knows P.X; ", ""),
+                ("P -> V: R, s;", "P -> V: X, R, s;"),
+                (r#""t", X, R)"#, r#""t", R)"#),
+            ],
+        ],
+    );
+    // The verifier's own step-level hash of every commitment is a challenge too.
+    let own = mutate(
+        FIAT_SHAMIR,
+        &[
+            (
+                "P -> V: R, s; }",
+                "P -> V: R, s; } step check { V { let e = hash_scalar(\"t\", X, R); } }",
+            ),
+            ("hash_scalar(\"t\", X, R) * X", "e * X"),
+        ],
+    );
+    let (proto, summary) = summarized_src(&own);
+    let rule = compare_rules(&proto, &summary).remove(0);
+    assert!(rule.vm.is_some() && rule.vm == rule.ast, "{rule:?}");
+}
