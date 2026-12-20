@@ -221,7 +221,7 @@ fn scalar_atom(atoms: &mut Vec<Atom<Scalar>>, label: &str, v: Scalar, attacker: 
         deps: None,
         attacker,
         key: None,
-        plain: None,
+        plain: Vec::new(),
     });
     atoms.len() - 1
 }
@@ -240,7 +240,7 @@ fn hash_scalar_atom(
         deps: Some(deps.clone()),
         attacker: false,
         key: Some((true, tag.to_string(), deps)),
-        plain: None,
+        plain: Vec::new(),
     });
     atoms.len() - 1
 }
@@ -258,7 +258,7 @@ fn hash_bytes_atom(
         deps: Some(deps.clone()),
         attacker: false,
         key: Some((false, tag.to_string(), deps)),
-        plain: None,
+        plain: Vec::new(),
     });
     atoms.len() - 1
 }
@@ -1408,7 +1408,7 @@ fn the_core_runs_over_either_field() {
             deps: None,
             attacker: false,
             key: None,
-            plain: None,
+            plain: Vec::new(),
         }];
         let mut know = Know::new(&atoms);
         know.add(

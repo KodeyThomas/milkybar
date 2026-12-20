@@ -42,7 +42,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
             deps: None,
             attacker,
             key: None,
-            plain: None,
+            plain: Vec::new(),
         });
         self.atoms.len() - 1
     }
@@ -218,7 +218,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     deps: Some(syms),
                     attacker: false,
                     key: Some(key),
-                    plain: None,
+                    plain: Vec::new(),
                 });
                 self.atoms.len() - 1
             }

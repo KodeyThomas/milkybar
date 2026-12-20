@@ -178,7 +178,7 @@ impl<'tok> Parser<'tok> {
                     group_spec = Some(spec);
                 }
                 TokenKind::Ident(w)
-                    if matches!(w.as_str(), "mac" | "kdf" | "aead")
+                    if matches!(w.as_str(), "mac" | "kdf" | "aead" | "sig" | "kem")
                         && matches!(self.peek_at(2).kind, TokenKind::Eq) =>
                 {
                     prims.push(self.parse_prim_decl()?)
@@ -202,7 +202,7 @@ impl<'tok> Parser<'tok> {
                         self.peek().span,
                     )
                     .with_help(
-                        "expected `group`, `mac`, `kdf`, `aead`, `psk`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`",
+                        "expected `group`, `mac`, `kdf`, `aead`, `sig`, `kem`, `psk`, `fn`, `role`, `step`, `verify`, `threat`, or `goal`",
                     ));
                 }
             }
@@ -510,12 +510,14 @@ impl<'tok> Parser<'tok> {
         Ok(GroupClauses { encoding, hash })
     }
 
-    /// `mac|kdf|aead NAME = SCHEME;` (WS20 part a, §2).
+    /// `mac|kdf|aead|sig|kem NAME = SCHEME;` (WS20 part a, §2).
     fn parse_prim_decl(&mut self) -> Result<PrimDecl, Diagnostic> {
         let kw = self.expect_ident()?;
         let kind = match kw.name.as_str() {
             "mac" => PrimKind::Mac,
             "kdf" => PrimKind::Kdf,
+            "sig" => PrimKind::Sig,
+            "kem" => PrimKind::Kem,
             _ => PrimKind::Aead,
         };
         let name = self.expect_ident()?;
@@ -976,12 +978,22 @@ impl<'tok> Parser<'tok> {
                 }
                 // `E.enc(..)`: an operation of a primitive declaration, whose
                 // callee is the qualified name.
+                // `S.verify(..)` spells its operation with the `verify` keyword.
                 let qualified_call = matches!(self.peek_kind(), TokenKind::Dot)
-                    && matches!(self.peek_at(1).kind, TokenKind::Ident(_))
+                    && matches!(
+                        self.peek_at(1).kind,
+                        TokenKind::Ident(_) | TokenKind::Verify
+                    )
                     && matches!(self.peek_at(2).kind, TokenKind::LParen);
                 let ident = if qualified_call {
                     self.advance();
-                    let op = self.expect_ident()?;
+                    let op = match self.peek_kind() {
+                        TokenKind::Verify => Ident {
+                            name: "verify".into(),
+                            span: self.advance().span,
+                        },
+                        _ => self.expect_ident()?,
+                    };
                     Ident {
                         name: format!("{name}.{}", op.name),
                         span: ident.span.merge(op.span),

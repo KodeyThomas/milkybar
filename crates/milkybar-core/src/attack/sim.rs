@@ -407,7 +407,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
             deps: None,
             attacker: false,
             key: None,
-            plain: None,
+            plain: Vec::new(),
         });
         generator_atoms.insert(g.generator.name.clone(), id);
         gen0.get_or_insert(id);
@@ -644,6 +644,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             return Ok(());
         }
         let rewinding = self.rewind == Some(role);
+        self.ctx.sym.in_verify = false;
         for stmt in &rb.stmts {
             match stmt {
                 LocalStmt::Binding(b) => {
@@ -882,6 +883,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
         let sess = &mut self.sessions[s];
         let mut roles_with_verify: BTreeSet<&str> = BTreeSet::new();
         let mut failed: BTreeSet<&str> = BTreeSet::new();
+        self.ctx.sym.in_verify = true;
         for v in &proto.verifies {
             let Some(role) = &v.role else { continue };
             if !sess.env.contains_key(&role.name) {
@@ -985,6 +987,13 @@ fn apply_opt<R: RngCore + CryptoRng, F: Field>(
     var: &str,
 ) -> Dual<F> {
     let label = format!("attacker@{step}.{var}#{session}");
+    // A public key or a KEM ciphertext the attacker chooses is its own
+    // (`asym.rs`).
+    if let Opt::Chosen = opt
+        && let Some(d) = super::asym::chosen(ctx, honest, &label)
+    {
+        return d;
+    }
     match opt {
         Opt::Honest => honest.clone(),
         Opt::Chosen => match &honest.val {

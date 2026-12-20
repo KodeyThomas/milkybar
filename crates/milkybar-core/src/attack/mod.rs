@@ -1,6 +1,7 @@
 //! Bounded active-attacker search over symbolic protocol runs.
 
 mod algebra;
+mod asym;
 mod bind;
 mod budget;
 mod concurrency;
@@ -28,6 +29,8 @@ mod syntax;
 mod theory;
 mod timed;
 
+#[cfg(test)]
+mod asym_tests;
 #[cfg(test)]
 mod bind_tests;
 #[cfg(test)]
