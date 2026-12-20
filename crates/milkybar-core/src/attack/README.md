@@ -977,7 +977,20 @@ the output in the job summary.
   reference only. A flip that does not change the model line, a goal only one
   run reports, an engine error or an ATTACK the VM does not reproduce fails the
   job; an ATTACK with no VM confirmation fails it outside `--soundness-only`.
-  WS18 M11 adds the VM column to the same rows.
+  WS18 M11 adds the VM column to the same rows (below).
+- **The VM column (WS18 M11).** When the binary has `attack --engine` (WS18
+  M11's CLI engine column; `MILKYBAR_VM_ENGINE=0` turns it off), every
+  protocol also runs with `--engine vm`, the attack engine over the symbolic
+  VM's entry summaries, at the same seed. Each goal is classified against the
+  AST reference: `VM-CONFLICT` (one engine ATTACK, the other HOLDS or VACUOUS:
+  a P0 that fails the job, as does a goal only one engine reports),
+  `VM-WEAKER` (AST decided, VM undecided: a summary gap or a rule the VM
+  source does not conclude), `VM-STRONGER`, `VM-DIFFER` or `same`, with one
+  summary row per example set. A VM ATTACK must be confirmed by its replay
+  like the reference's. Under `--time` the VM engine's total is printed beside
+  the AST reference's, against WS18 §7's 1.5x gate, which is reported and not
+  enforced until the default flips (WS18 M12). Without `--engine` the column
+  prints as blocked.
 - **Rows for theories and schedules.** Every goal is labelled with its
   protocol's theories (`group`, plus `hash`, `mac`, `kdf`, `aead`, `psk`,
   `sig`, `kem` from its declarations) and its written schedule; the summary
