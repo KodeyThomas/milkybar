@@ -2,17 +2,26 @@
 //! stack of one [`Tag`] per word and shadow memory of one [`ByteTag`] per byte, per frame. Each
 //! rule reads the concrete operands before the instruction runs; every node it makes is
 //! checked against the concrete result after. Anything unmodelled is `Opaque`, and an `Opaque`
-//! or symbolic word at a sink stops the lift with [`Unknown`]. Library calls are stepped
-//! through: the intrinsic binding (section 4.4) is M8b.
+//! or symbolic word at a sink stops the lift with [`Unknown`]. A call of a pinned library
+//! function lifts to its meaning's node (section 4.4, `intrinsic.rs`); other calls are stepped
+//! through.
+
+mod intrinsic;
+
+use std::collections::HashMap;
 
 use milkybar_vm::opcode::Op;
 use milkybar_vm::precompile::{self, FIELD_256, XopOp};
-use milkybar_vm::{FuncMeta, U256};
+use milkybar_vm::{FuncMeta, U256, VerifiedArtifact};
+
+pub use intrinsic::Intrinsic;
 
 use crate::cfg::Cfg;
 use crate::group::{Group, Point};
+use crate::pin::{self, Meaning};
 use crate::step::{Frame, Hook};
-use crate::term::{ByteTag, Chain, Node, NodeId, Tag, Val};
+use crate::term::{ByteTag, Chain, Codec, Node, NodeId, Tag, Val};
+use intrinsic::{Call, Rule};
 
 /// The largest `F_POW` exponent lifted as a power.
 const MAX_POW: u64 = 16;
@@ -45,6 +54,10 @@ pub enum Reason {
     Shadow,
     /// The step loop and `VerifiedArtifact::execute` disagreed (section 4.9, rule 3).
     Drift,
+    /// A call of a function the manifest names as an intrinsic that [`pin::bind`] refuses.
+    Unbound,
+    /// An intrinsic argument that is not a whole node of the declared kind.
+    IntrinsicArgument,
 }
 
 /// A lift that stopped: where, and why.
@@ -112,13 +125,21 @@ enum Check {
     /// The pushed word is this node's value.
     Word(NodeId),
     Xop(Xop),
+    /// A bound call returned: its results are its meaning's.
+    Intrinsic(Call),
 }
 
 /// An `XOP` operand: its slots' tags and concrete words.
 type Operand = (Vec<Tag>, Vec<U256>);
 
 pub(crate) struct Lifter<'a> {
+    artifact: &'a VerifiedArtifact,
     group: &'a Group,
+    /// The manifest's intrinsics by function, and each one's binding once called.
+    intrinsics: HashMap<usize, (Meaning, Option<[u8; 32]>)>,
+    bound: HashMap<usize, Result<Option<Rule>, pin::BindError>>,
+    /// The bound call whose body is running.
+    inside: Option<Call>,
     code: &'a [u8],
     funcs: &'a [FuncMeta],
     cap: u64,
@@ -136,12 +157,20 @@ pub(crate) struct Lifter<'a> {
 
 impl<'a> Lifter<'a> {
     pub(crate) fn new(
-        artifact: &'a milkybar_vm::VerifiedArtifact,
+        artifact: &'a VerifiedArtifact,
         group: &'a Group,
+        intrinsics: &[Intrinsic],
         cap: u64,
     ) -> Lifter<'a> {
         Lifter {
+            artifact,
             group,
+            intrinsics: intrinsics
+                .iter()
+                .map(|i| (i.function, (i.meaning, i.body_sha256)))
+                .collect(),
+            bound: HashMap::new(),
+            inside: None,
             code: artifact.code(),
             funcs: artifact.funcs(),
             cap,
@@ -363,14 +392,35 @@ impl<'a> Lifter<'a> {
         (len <= self.cap).then(|| self.bytes(&self.shadow.last().expect("a frame").mem, off, len))
     }
 
+    /// A `MARGS` or `MRETS` buffer, its length on top of its offset: the tags of its bytes.
+    fn buffer(&mut self, pc: u32, words: &[U256]) -> Option<Vec<ByteTag>> {
+        self.addresses(pc, 2)?;
+        let at = |i: usize| words[words.len() - 1 - i].as_u64();
+        let (len, off) = (at(0)?, at(1)?);
+        (len <= self.cap).then(|| self.bytes(&self.shadow.last().expect("a frame").mem, off, len))
+    }
+
+    /// The binding of a call of function `f`: `None` when the manifest names no intrinsic
+    /// there, else [`pin::bind`]'s answer and the meaning's rule, if this crate has one.
+    fn binding(&mut self, f: usize) -> Option<Result<Option<Rule>, pin::BindError>> {
+        let &(meaning, hash) = self.intrinsics.get(&f)?;
+        let group = self.group.pin_group();
+        let artifact = self.artifact;
+        let b = self.bound.entry(f).or_insert_with(|| {
+            pin::bind(artifact, f, hash, meaning, group).map(|_| Rule::of(meaning, group))
+        });
+        Some(b.clone())
+    }
+
     fn call(&mut self, pc: u32, frames: &[Frame]) {
         let top = frames.last().expect("a live frame");
-        let Some(f) = self.cfg.callee(top.func, pc) else {
+        let Some(index) = self.cfg.callee(top.func, pc) else {
             return;
         };
+        let f = self.funcs[index];
         // A `MARGS` buffer's offset and length are on top of the arguments.
         let argdata = match f.margs() {
-            true => match self.out(pc, &top.stack) {
+            true => match self.buffer(pc, &top.stack) {
                 Some(tags) => tags,
                 None => return,
             },
@@ -385,20 +435,59 @@ impl<'a> Lifter<'a> {
             self.fail(pc, Reason::OpaqueCallArgument);
         }
         self.top().returndata.clear();
-        self.shadow.push(Shadow {
-            stack: args,
-            argdata,
-            ..Shadow::default()
+        let rule = match self.binding(index) {
+            None => None,
+            Some(Err(_)) => return self.fail(pc, Reason::Unbound),
+            Some(Ok(_))
+                if args
+                    .iter()
+                    .chain(argdata.iter().map(|b| &b.word))
+                    .all(|t| *t == Tag::Clear) =>
+            {
+                Some(None)
+            }
+            Some(Ok(rule)) => rule.map(Some),
+        };
+        let Some(rule) = rule else {
+            return self.shadow.push(Shadow {
+                stack: args,
+                argdata,
+                ..Shadow::default()
+            });
+        };
+        let words = &top.stack[top.stack.len() - f.call_pops() as usize..];
+        let data = match f.margs() {
+            true => {
+                let (off, len) = (words[words.len() - 2], words[words.len() - 1]);
+                let (off, len) = (
+                    off.as_u64().unwrap_or(0) as usize,
+                    len.as_u64().unwrap_or(0) as usize,
+                );
+                (off..off + argdata.len().min(len))
+                    .map(|i| *top.mem.get(i).unwrap_or(&0))
+                    .collect()
+            }
+            false => Vec::new(),
+        };
+        self.inside = Some(Call {
+            depth: frames.len() + 1,
+            pc,
+            rule,
+            tags: args,
+            words: words[..f.nargs as usize].to_vec(),
+            data_tags: argdata,
+            data,
+            nrets: f.nrets.into(),
         });
     }
 
     /// `RET` from a callee: its `nrets` result words, and under `MRETS` the result buffer
-    /// whose offset and length are on top of them.
+    /// whose length and offset are on top of them.
     fn ret(&mut self, pc: u32, frames: &[Frame]) {
         let top = frames.last().expect("a live frame");
         let f = self.funcs[top.func];
         let returndata = match f.mrets() {
-            true => self.out(pc, &top.stack).unwrap_or_default(),
+            true => self.buffer(pc, &top.stack).unwrap_or_default(),
             false => Vec::new(),
         };
         let mut rets = std::mem::take(&mut self.top().stack);
@@ -811,8 +900,42 @@ impl<'a> Lifter<'a> {
             {
                 Ok(n)
             }
-            _ => Err(Reason::SplitPoint),
+            _ => self.stored(tags, words).ok_or(Reason::SplitPoint),
         }
+    }
+
+    /// A point whose coordinates were each decoded from the next 32 bytes of one bytes node,
+    /// as a role reads a point from its state: that point, decoded from those bytes.
+    fn stored(&mut self, tags: &[Tag], words: &[U256]) -> Option<NodeId> {
+        let mut at: Option<(Codec, NodeId, u32)> = None;
+        for (k, &t) in (0..).zip(tags) {
+            let Tag::Whole(d) = t else { return None };
+            let Node::Decode(c @ Codec::Word(_), b) = self.nodes[d as usize].0 else {
+                return None;
+            };
+            let (base, off) = match self.nodes[b as usize].0 {
+                Node::Slice(base, off, 32) => (base, off),
+                _ => (b, 0),
+            };
+            let first = *at.get_or_insert((c, base, off));
+            if (c, base, off) != (first.0, first.1, first.2 + 32 * k) {
+                return None;
+            }
+        }
+        let (Codec::Word(e), base, off) = at? else {
+            return None;
+        };
+        let p = self.group.point(words)?;
+        let len = 32 * tags.len() as u32;
+        let Val::Bytes(all) = self.val(base) else {
+            return None;
+        };
+        let bytes = all.get(off as usize..(off + len) as usize)?.to_vec();
+        let b = match (off, bytes.len() == all.len()) {
+            (0, true) => base,
+            _ => self.node(Node::Slice(base, off, len), Val::Bytes(bytes)),
+        };
+        Some(self.node(Node::Decode(Codec::Coords(e), b), Val::Point(p)))
     }
 
     /// Checks an `XOP`'s result against its plan and tags it.
@@ -867,6 +990,15 @@ impl<'a> Lifter<'a> {
 impl Hook for Lifter<'_> {
     fn before(&mut self, op: Op, pc: u32, frames: &[Frame]) {
         if self.unknown.is_some() {
+            return;
+        }
+        if let Some(call) = &self.inside {
+            if op == Op::Ret && frames.len() == call.depth {
+                let call = self.inside.take().expect("a bound call");
+                let caller = self.top();
+                caller.stack.extend(vec![Tag::Clear; call.nrets]);
+                self.check = Check::Intrinsic(call);
+            }
             return;
         }
         let words = &frames.last().expect("a live frame").stack;
@@ -950,7 +1082,7 @@ impl Hook for Lifter<'_> {
     }
 
     fn after(&mut self, _: Op, pc: u32, frames: &[Frame]) {
-        if self.unknown.is_some() {
+        if self.unknown.is_some() || self.inside.is_some() {
             return;
         }
         let top = frames.last().expect("a live frame");
@@ -962,6 +1094,18 @@ impl Hook for Lifter<'_> {
                 }
             }
             Check::Xop(plan) => self.finish_xop(plan, pc, top),
+            Check::Intrinsic(call) => {
+                let rets = &top.stack[top.stack.len() - call.nrets..];
+                match self.intrinsic(&call, rets, &top.returndata) {
+                    Ok((tags, returndata)) => {
+                        let stack = &mut self.top().stack;
+                        let at = stack.len() - call.nrets;
+                        stack[at..].copy_from_slice(&tags);
+                        self.top().returndata = returndata;
+                    }
+                    Err(reason) => self.fail(call.pc, reason),
+                }
+            }
         }
         if self.shadow.len() != frames.len() || self.top().stack.len() != top.stack.len() {
             self.fail(pc, Reason::Shadow);
@@ -989,7 +1133,7 @@ mod tests {
         prog.func(0, 0).op(STOP);
         let artifact = prog.build(&p, Some(0)).expect("verifies");
         let g = crate::group::ristretto();
-        let mut l = Lifter::new(&artifact, &g, 1 << 20);
+        let mut l = Lifter::new(&artifact, &g, &[], 1 << 20);
         let five = U256::from_u64(5);
         let n = l.node(Node::Const(five), Val::Scalar(five));
         let mut frame = Frame::new(0, 0, vec![U256::ONE]);

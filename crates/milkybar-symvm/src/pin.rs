@@ -15,9 +15,9 @@
 //! prints the table with the new hashes, and the reviewer sees the pin diff.
 //!
 //! The rows are the library functions of §1.4 that the generated code calls, less the group
-//! operations (§4.3), scalar arithmetic (§9 decision 4) and the generated `mbp_*` helpers. Until
-//! M8b gives each row its layout and reference meaning, a meaning id is the row's family and
-//! function name; M8b may rename ids and add rows, and re-pins with the command above.
+//! operations (§4.3), scalar arithmetic (§9 decision 4) and the generated `mbp_*` helpers. A
+//! meaning id is the row's family and function name; the lifter's rule for each id, with its
+//! layout and reference meaning, is in `src/lift/intrinsic.rs` (M8b).
 
 use std::fmt;
 
