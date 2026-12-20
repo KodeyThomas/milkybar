@@ -5,7 +5,8 @@
 //! way the engine builds it: [`Ast`] evaluates the protocol's expressions (`sim.rs`), and the
 //! [`Vm`] evaluates the entry summaries the symbolic VM lifts from the compiled artifact
 //! ([`Summary`], WS18 M9b). WS18 M10 rebases the syntactic HOLDS rules one module at a time:
-//! a source also answers the rules rebased so far ([`RunSource::tag_binding`]), and
+//! a source also answers the rules rebased so far ([`RunSource::tag_binding`],
+//! [`RunSource::special_soundness`]), and
 //! [`compare_rules`] sets both engines' answers side by side. Everything else the engine reads
 //! from the protocol stays on the AST until later M10 PRs. `attack` uses the AST engine;
 //! [`attack_with_summary`], [`compare`] and [`compare_rules`] are for the engines'
@@ -24,6 +25,7 @@ use super::schedule::{self, Event};
 use super::sim::{
     MarkerPlan, Opt, RunData, SimError, options_for, send_slots, simulate_on, simulate_with,
 };
+use super::special::{special_soundness, summary_special_soundness};
 use super::summary::{Prepared, Summary, VmRun};
 use super::{AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::{GoalKind, Protocol};
@@ -59,6 +61,17 @@ pub(super) trait RunSource<F: Field> {
     /// A hash tag that settles the agreement `goal`, read from this source's view of the
     /// protocol (`bind.rs`).
     fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding>;
+
+    /// Why the verifier's acceptance implies knowledge of `owner.witness` by special
+    /// soundness, read from this source's view of the protocol (`special.rs`); `run` is an
+    /// honest run.
+    fn special_soundness<R: RngCore + CryptoRng>(
+        &self,
+        run: &RunData<'_, R, F>,
+        verifier: &str,
+        owner: &str,
+        witness: &str,
+    ) -> Option<String>;
 
     /// [`RunSource::run_on`] over the sequential schedule.
     fn run<'a, R: RngCore + CryptoRng>(
@@ -97,6 +110,16 @@ impl<F: Field> RunSource<F> for Ast<'_> {
 
     fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding> {
         tag_binding(self.0, goal)
+    }
+
+    fn special_soundness<R: RngCore + CryptoRng>(
+        &self,
+        run: &RunData<'_, R, F>,
+        verifier: &str,
+        owner: &str,
+        witness: &str,
+    ) -> Option<String> {
+        special_soundness(self.0, run, verifier, owner, witness)
     }
 }
 
@@ -157,6 +180,17 @@ impl<F: Field> RunSource<F> for Vm<'_> {
     fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding> {
         summary_tag_binding(self.prepared.summary, goal)
     }
+
+    fn special_soundness<R: RngCore + CryptoRng>(
+        &self,
+        run: &RunData<'_, R, F>,
+        verifier: &str,
+        owner: &str,
+        witness: &str,
+    ) -> Option<String> {
+        let summary = self.prepared.summary;
+        summary_special_soundness(self.proto, summary, run, verifier, owner, witness)
+    }
 }
 
 /// [`attack`](super::attack) over the runs of `summary` instead of the AST engine's. A run
@@ -216,30 +250,55 @@ pub struct RuleOutcome {
 /// the protocol, for every goal they apply to. During the migration a rule may conclude on
 /// the VM only where it concludes on the AST (the symbolic VM's README, section 6.10).
 pub fn compare_rules(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
+    match proto.group_profile().map(|p| p.group) {
+        Ok(GroupId::Ristretto255) => rules_in::<curve25519_dalek::Scalar>(proto, summary),
+        Ok(GroupId::Secp256k1) => rules_in::<k256::Scalar>(proto, summary),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn rules_in<F: Field>(proto: &Protocol, summary: &Summary) -> Vec<RuleOutcome> {
+    // The honest run special soundness checks its reading against; the AST engine's for
+    // both, as the runs agree wherever the summary has no gap.
+    let mut rng = Drbg::new(7, 0);
+    let honest = RunSource::<F>::run(&Ast(proto), &mut rng, sessions(proto), &[], None, None);
+    let outcome = |rule, g, ast, vm| RuleOutcome {
+        rule,
+        goal: describe(g),
+        ast,
+        vm,
+    };
     (proto.goals.iter())
-        .filter_map(|g| {
-            let GoalKind::Agreement {
+        .filter_map(|g| match &g.kind {
+            GoalKind::Agreement {
                 verifier,
                 peer,
                 vars,
                 injective,
-            } = &g.kind
-            else {
-                return None;
-            };
-            let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
-            let goal = goals::Agreement {
-                verifier: &verifier.name,
-                peer: &peer.name,
-                vars: &names,
-                injective: *injective,
-            };
-            Some(RuleOutcome {
-                rule: "tag_binding",
-                goal: describe(g),
-                ast: tag_binding(proto, &goal).map(|b| b.describe()),
-                vm: summary_tag_binding(summary, &goal).map(|b| b.describe()),
-            })
+            } => {
+                let names: Vec<String> = vars.iter().map(|v| v.name.clone()).collect();
+                let goal = goals::Agreement {
+                    verifier: &verifier.name,
+                    peer: &peer.name,
+                    vars: &names,
+                    injective: *injective,
+                };
+                let ast = tag_binding(proto, &goal).map(|b| b.describe());
+                let vm = summary_tag_binding(summary, &goal).map(|b| b.describe());
+                Some(outcome("tag_binding", g, ast, vm))
+            }
+            GoalKind::Soundness {
+                verifier,
+                owner,
+                var,
+            } => {
+                let run = honest.as_ref().ok()?;
+                let (v, o, w) = (&verifier.name, &owner.name, &var.name);
+                let ast = special_soundness(proto, run, v, o, w);
+                let vm = summary_special_soundness(proto, summary, run, v, o, w);
+                Some(outcome("special_soundness", g, ast, vm))
+            }
+            _ => None,
         })
         .collect()
 }

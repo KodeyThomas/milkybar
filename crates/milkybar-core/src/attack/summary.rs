@@ -11,8 +11,8 @@
 //!
 //! The statement skeleton (which names a role block binds, in which order, and where it
 //! asserts) still comes from the AST, as does everything else the engine reads from the
-//! protocol that WS18 M10 has not yet rebased (the tag rule of `bind.rs` reads the summary and
-//! its [`Message`]s); every value bound and every assertion's outcome come from the summary. Anything the summary cannot answer faithfully is a gap, which ends the run and
+//! protocol that WS18 M10 has not yet rebased (the tag rule of `bind.rs` and special soundness
+//! read the summary and its [`Message`]s); every value bound and every assertion's outcome come from the summary. Anything the summary cannot answer faithfully is a gap, which ends the run and
 //! takes every `HOLDS` from the report ([`super::source::RunSource::gap`]).
 
 use std::collections::{BTreeMap, HashMap};
