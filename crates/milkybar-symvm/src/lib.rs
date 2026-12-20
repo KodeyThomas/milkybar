@@ -7,6 +7,7 @@
 mod cfg;
 mod group;
 mod lift;
+mod meaning;
 pub mod pin;
 mod step;
 mod term;
@@ -18,8 +19,8 @@ use milkybar_vm::{
 };
 
 pub use group::{Group, Point};
-pub use lift::{Reason, Unknown};
-pub use term::{ByteTag, Node, NodeId, Tag, Val};
+pub use lift::{Intrinsic, Reason, Unknown};
+pub use term::{ByteTag, Codec, Endian, Node, NodeId, Tag, Val};
 
 use lift::Lifter;
 use step::{Frame, Hook, Machine};
@@ -139,17 +140,19 @@ pub struct Lift {
 }
 
 /// Lifts `entry` on `inputs` over `group`: one tagged run of this crate's step loop, also run
-/// on [`VerifiedArtifact::execute`] and compared (section 4.9, rule 3). `Err` is the host's
+/// on [`VerifiedArtifact::execute`] and compared (section 4.9, rule 3). A call of one of the
+/// manifest's `intrinsics` is bound to its pinned meaning (section 4.4). `Err` is the host's
 /// refusal; `Ok(Err)` an `UNKNOWN` lift.
 pub fn lift(
     artifact: &VerifiedArtifact,
     entry: usize,
     inputs: &[Input],
     group: &Group,
+    intrinsics: &[Intrinsic],
     profile: &Profile,
 ) -> Result<Result<Lift, Unknown>, HostError> {
     let unknown = |reason| Ok(Err(Unknown { pc: 0, reason }));
-    let mut lifter = Lifter::new(artifact, group, profile.memory_bytes);
+    let mut lifter = Lifter::new(artifact, group, intrinsics, profile.memory_bytes);
     let mut args = Vec::new();
     for (i, input) in (0..).zip(inputs) {
         match lifter.input(i, input) {

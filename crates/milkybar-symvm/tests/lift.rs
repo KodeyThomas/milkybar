@@ -174,7 +174,7 @@ fn fixture(entry: &str) -> (VerifiedArtifact, usize) {
 
 fn run(entry: &str, group: &Group, inputs: &[Input]) -> Result<Lift, Unknown> {
     let (artifact, e) = fixture(entry);
-    lift(&artifact, e, inputs, group, &profile()).expect("runs")
+    lift(&artifact, e, inputs, group, &[], &profile()).expect("runs")
 }
 
 fn reason(entry: &str, group: &Group, inputs: &[Input]) -> Reason {
@@ -328,7 +328,7 @@ fn every_unknown_rule_has_a_fixture() {
         .op(opcode::POP)
         .op(opcode::STOP);
     let artifact = prog.build(&profile(), Some(0)).expect("verifies");
-    let r = lift(&artifact, 0, &[s(64)], &g, &profile()).expect("runs");
+    let r = lift(&artifact, 0, &[s(64)], &g, &[], &profile()).expect("runs");
     assert_eq!(r.unwrap_err().reason, Reason::SymbolicAddress);
 }
 
