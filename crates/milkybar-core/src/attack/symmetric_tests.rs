@@ -12,7 +12,7 @@ fn unknown(v: &Verdict, why: &str) -> bool {
     matches!(v, Verdict::Unknown(m) if m.contains(why))
 }
 
-const IDEAL: &str = "cannot replay on the VM";
+const IDEAL: &str = "to replay it on the VM";
 
 #[test]
 fn the_examples_have_their_verdicts() {
@@ -168,4 +168,88 @@ fn psks_are_long_term_and_shared() {
     let r = run_src(src);
     assert!(is_holds(verdict(&r, "secrecy A.x")));
     assert!(is_holds(verdict(&r, "secrecy B.k")));
+}
+
+/// A stand-in for the real schemes (the CLI's are `lib/lang` on the interpreter): SHA-256 keyed
+/// by concatenation, and a keystream cipher with a 16-byte tag, so the engine runs on bytes it
+/// cannot see inside.
+#[derive(Debug)]
+struct Toy;
+
+impl Toy {
+    fn h(parts: &[&[u8]]) -> Vec<u8> {
+        use sha2::Digest;
+        let mut d = sha2::Sha256::new();
+        parts.iter().for_each(|p| d.update(p));
+        d.finalize().to_vec()
+    }
+    fn stream(key: &[u8], nonce: &[u8], m: &[u8]) -> Vec<u8> {
+        let pad = Toy::h(&[b"stream", key, nonce]);
+        m.iter()
+            .zip(pad.iter().cycle())
+            .map(|(a, b)| a ^ b)
+            .collect()
+    }
+}
+
+impl super::Schemes for Toy {
+    fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>> {
+        Some(Toy::h(&[key, msg]))
+    }
+    fn hkdf_expand(&self, prk: &[u8], info: &[u8], len: usize) -> Option<Vec<u8>> {
+        Some(Toy::h(&[prk, info])[..len].to_vec())
+    }
+    fn seal(&self, key: &[u8], nonce: &[u8], ad: &[u8], m: &[u8]) -> Option<Vec<u8>> {
+        let c = Toy::stream(key, nonce, m);
+        let tag = Toy::h(&[b"tag", key, nonce, ad, &c]);
+        Some([&c[..], &tag[..16]].concat())
+    }
+    fn open(&self, key: &[u8], nonce: &[u8], ad: &[u8], c: &[u8]) -> Option<Vec<u8>> {
+        let Some(at) = c.len().checked_sub(16) else {
+            return Some(Vec::new());
+        };
+        let (body, tag) = c.split_at(at);
+        let ok = Toy::h(&[b"tag", key, nonce, ad, body])[..16] == *tag;
+        Some(if ok {
+            Toy::stream(key, nonce, body)
+        } else {
+            Vec::new()
+        })
+    }
+}
+
+/// With schemes the engine reports ATTACK and asks for the VM replay (part a decision 6, the
+/// CLI enforces it); its HOLDS do not move.
+#[test]
+fn with_schemes_an_attack_stands_pending_its_replay() {
+    use super::{AttackOptions, attack};
+    let run = |path: &str| {
+        let src = std::fs::read_to_string(format!(
+            "{}/../../examples/primitives/{path}.mb",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .unwrap();
+        let options = AttackOptions {
+            schemes: Some(std::sync::Arc::new(Toy)),
+            ..AttackOptions::default()
+        };
+        attack(&parse_str(&src).unwrap(), &options, &mut rand_core::OsRng).unwrap()
+    };
+    let r = run("psk_corrupt");
+    assert!(r.replay_required);
+    for goal in ["secrecy Client.m", "secrecy Client.k"] {
+        assert!(
+            matches!(verdict(&r, goal), Verdict::Attack { .. }),
+            "{goal}"
+        );
+    }
+    let r = run("kdf_labels");
+    assert!(is_holds(verdict(&r, "secrecy Client.m")));
+    assert!(is_holds(verdict(&r, "secrecy Client.ek")));
+    assert!(matches!(
+        verdict(&r, "secrecy Client.mk"),
+        Verdict::Attack { .. }
+    ));
+    let r = run("psk_channel");
+    assert!(is_holds(verdict(&r, "secrecy Client.m")));
 }

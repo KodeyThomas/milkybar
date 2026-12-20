@@ -11,10 +11,9 @@
 //   agreement Server accepts with Client on {c}: HOLDS. With mk the
 //     attacker tags anything, but Server's `E.dec` accepts only a ciphertext
 //     under ek, which stays secret, so the c Server accepts is Client's.
-// The ATTACK holds in the ideal model only (the VM has no implementation of
-// these schemes yet, so it cannot replay), and agreement is not decided for
-// symmetric primitives in this milestone.
-// Expected milkybar: HOLDS, HOLDS, UNKNOWN, UNKNOWN.
+// The ATTACK replays on the VM; agreement is not decided for symmetric
+// primitives yet.
+// Expected milkybar: HOLDS, HOLDS, ATTACK, UNKNOWN.
 protocol KdfLabels {
     group G = Ristretto255;
     mac M = hmac_sha256;

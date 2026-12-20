@@ -5,10 +5,8 @@
 //     `open`, or reads k there and
 //     decrypts c = enc(k, n, "hello", m) with n and "hello" from the wire.
 //   secrecy Client.k: ATTACK. Server holds k.
-// The attack is found in the ideal model of `E`, but the VM has no
-// chacha20_poly1305 yet (WS20 M3/M4), so it cannot replay and milkybar
-// reports it UNKNOWN, naming the attack.
-// Expected milkybar: UNKNOWN, UNKNOWN.
+// Both attacks replay on the VM, with lib/lang's ChaCha20-Poly1305.
+// Expected milkybar: ATTACK, ATTACK.
 protocol PskCorrupt {
     group G = Ristretto255;
     aead E = chacha20_poly1305;
