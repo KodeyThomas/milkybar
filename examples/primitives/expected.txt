@@ -1,3 +1,9 @@
+examples/primitives/hash_commit.mb
+secrecy Alice.choice  HOLDS
+secrecy Alice.blind  ATTACK
+examples/primitives/hash_commit_group.mb
+secrecy Alice.choice  HOLDS
+secrecy Alice.blind  ATTACK
 examples/primitives/kdf_confusion.mb
 secrecy Client.m  ATTACK
 secrecy Client.ek  ATTACK

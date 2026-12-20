@@ -363,7 +363,8 @@ pub(crate) fn goals(proto: &Protocol) -> Vec<Goal> {
 fn reference(b: &'static Backend) -> Result<&'static milkybar_lang::ir::Program, String> {
     static PROGRAMS: [OnceLock<Result<milkybar_lang::ir::Program, String>>; 2] =
         [OnceLock::new(), OnceLock::new()];
-    let slot = usize::from(!std::ptr::eq(b, &RISTRETTO255));
+    // By bundle: `NOGROUP` shares the Ristretto255 bundle and its strings.
+    let slot = usize::from(b.bundle != RISTRETTO255.bundle);
     PROGRAMS[slot]
         .get_or_init(|| {
             let src = format!(
@@ -1197,10 +1198,17 @@ impl<'p> Gen<'p> {
                 };
                 self.hash_input = self.hash_input.max(len);
                 let tag = bytes_literal(tag);
-                Ok(if callee.name == "hash" {
-                    (format!("mb_hash_bytes({tag}, {payload})"), Ty::BYTES)
-                } else {
-                    (format!("mb_hash_scalar({tag}, {payload})"), Ty::Scalar)
+                Ok(match (callee.name.as_str(), self.backend.domain) {
+                    ("hash", None) => (format!("mb_hash_bytes({tag}, {payload})"), Ty::BYTES),
+                    // `mb_hash_bytes` with the backend's own domain (counter 0).
+                    ("hash", Some(d)) => (
+                        format!("sha256_msg({d} + mb_item(0u8, {tag}) + {payload})"),
+                        Ty::BYTES,
+                    ),
+                    (_, None) => (format!("mb_hash_scalar({tag}, {payload})"), Ty::Scalar),
+                    (_, Some(_)) => {
+                        return reject("a protocol with no group has no `Scalar`", span);
+                    }
                 })
             }
             ("hash" | "hash_scalar", _) => reject(

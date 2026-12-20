@@ -129,6 +129,17 @@ pub const UNENCODABLE: &str = "M0903";
 pub const NOT_COMPILABLE: &str = "M1001";
 pub const GENERATED_NAME_CLASH: &str = "M1002";
 pub const VM_STOPPED: &str = "V0001";
+// WS20 part a (`crates/milkybar-core/README.md`, "Primitives"), `M0200`-`M0219`.
+pub const DEFAULT_GROUP: &str = "M0200";
+pub const NO_GROUP_VALUE: &str = "M0201";
+pub const UNKNOWN_SCHEME: &str = "M0202";
+pub const DECL_NAME: &str = "M0203";
+pub const ONE_HASH: &str = "M0204";
+pub const PSK_DECL: &str = "M0205";
+pub const PRIM_TYPE: &str = "M0206";
+pub const PRIM_OP: &str = "M0208";
+pub const PRIM_ARG: &str = "M0209";
+pub const PRIM_ANNOTATION: &str = "M0210";
 pub const BAD_BYTE_LITERAL: &str = "M0220";
 pub const BYTES_WIDTH: &str = "M0221";
 pub const BYTES_MISMATCH: &str = "M0222";
@@ -465,6 +476,79 @@ language, such as `@`, `$` or a lone `!`. Remove it; a lone `!` is often a misty
         code: BAD_PRIM_DECL,
         title: "invalid primitive or `psk` declaration",
         explanation: "A primitive declaration names a scheme of its own kind, and a `psk` names a declared key type, such as `E.Key`, and at least two distinct roles. The message says which part is wrong.",
+    },
+    Code {
+        code: DEFAULT_GROUP,
+        title: "no `group` line: Ristretto255 + SHA-256 by default",
+        explanation: "A protocol with no `group` line and no WS20 declaration (`hash`, `mac`, \
+`kdf`, `aead`, `sig`, `kem`, `psk`) still means Ristretto255 with SHA-256, as it always has. \
+The default is going away (WS20 part a, phase N): write `group G = Ristretto255;`, an exact \
+alias of it. Only `milkybar check` reports this warning; no verdict depends on it.",
+    },
+    Code {
+        code: NO_GROUP_VALUE,
+        title: "a protocol with no group has no `Scalar` or `Point`",
+        explanation: "A protocol with a WS20 declaration and no `group` line has no group: \
+`Scalar` and `Point` values, integer literals, `*` on points, `inv` and `hash_scalar` do not \
+exist in it, and it hashes in its own domain. Add `group G = Ristretto255;` (or another \
+profile) if it needs group arithmetic.",
+    },
+    Code {
+        code: UNKNOWN_SCHEME,
+        title: "unknown scheme for a declaration",
+        explanation: "Each declaration kind accepts a fixed set of schemes: `hash` `sha256`; \
+`mac` `hmac_sha256`; `kdf` `hkdf_sha256`; `aead` `chacha20_poly1305`; `sig` `ed25519`, \
+`bip340` or `ecdsa_secp256k1`; `kem` `dhkem_x25519_hkdf_sha256` or `ml_kem_512/768/1024`. \
+Name one of them.",
+    },
+    Code {
+        code: DECL_NAME,
+        title: "declaration name is taken",
+        explanation: "A declaration's name shares one namespace with roles, group generators, \
+`fn` helpers and the other declarations, so `S.pk` can never mean a role's variable. Rename \
+the declaration or the thing it collides with; reserved words cannot be declaration names.",
+    },
+    Code {
+        code: ONE_HASH,
+        title: "a protocol has one hash",
+        explanation: "`hash(..)`, `hash_scalar(..)` and `H.hash(..)` all use the protocol's one \
+hash function. Declare at most one `hash`, and with a `group` line name the hash its `hash` \
+clause names.",
+    },
+    Code {
+        code: PSK_DECL,
+        title: "invalid `psk` declaration",
+        explanation: "`psk NAME: TYPE shared R1, R2..;` needs a declared key type (such as \
+`E.Key`), at least two distinct existing roles, a name no other psk uses, and a name free in \
+every sharing role.",
+    },
+    Code {
+        code: PRIM_TYPE,
+        title: "unknown or undrawable declared type",
+        explanation: "A declared type is `NAME.Type` for a type of that declaration's kind. \
+`random` draws only keys, nonces, PRKs, secret keys and KEM coins, never a ciphertext, a tag, a \
+public key or a signature.",
+    },
+    Code {
+        code: PRIM_OP,
+        title: "unknown operation or wrong arity",
+        explanation: "Operations are `NAME.op(args)` from the declaration's kind: `mac`, \
+`extract`/`expand`, `enc`/`dec`, `pk`/`sign`/`verify`, `pk`/`encaps`/`key`/`decaps`, `hash`, \
+each with its own number of arguments.",
+    },
+    Code {
+        code: PRIM_ARG,
+        title: "operation argument of the wrong type",
+        explanation: "Each operation's arguments have fixed types: a key of the declaration's \
+own `Key` type, its `Nonce`, its `Ct`, and payload items (`Scalar`, `Point`, `Bytes` or a \
+declared value). A string literal is accepted only where the operation takes a label.",
+    },
+    Code {
+        code: PRIM_ANNOTATION,
+        title: "`dec` or `expand` needs a typed binding",
+        explanation: "`E.dec(..)` and `K.expand(..)` produce the type their binding declares, \
+so each must be the whole right-hand side of a binding with a type annotation, such as \
+`let m: Bytes = E.dec(k, n, \"ad\", c);`, and the type must be one the operation can produce.",
     },
     Code {
         code: BAD_BYTE_LITERAL,

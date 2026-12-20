@@ -51,8 +51,63 @@ struct FnSig {
     ret: FnTy,
 }
 
+/// `H.hash(..)` for a `hash H = ..;` declaration is the protocol's one hash (WS20 part a, §3.1),
+/// so it becomes the built-in `hash(..)`, with its span, before any other pass sees it.
+fn rewrite_hash_calls(proto: &mut Protocol) {
+    fn walk(e: &mut Expr, names: &[String]) {
+        match &mut e.kind {
+            ExprKind::Call { callee, args } => {
+                if let Some((decl, "hash")) = callee.name.split_once('.')
+                    && names.iter().any(|n| n == decl)
+                {
+                    callee.name = "hash".into();
+                }
+                args.iter_mut().for_each(|a| walk(a, names));
+            }
+            ExprKind::Unary { expr, .. } => walk(expr, names),
+            ExprKind::Binary { left, right, .. } => {
+                walk(left, names);
+                walk(right, names);
+            }
+            _ => {}
+        }
+    }
+    let names: Vec<String> = proto.hashes.iter().map(|h| h.name.name.clone()).collect();
+    if names.is_empty() {
+        return;
+    }
+    for r in &mut proto.roles {
+        for item in &mut r.items {
+            if let RoleItem::Binding(b) = item {
+                walk(&mut b.value, &names);
+            }
+        }
+    }
+    for s in &mut proto.steps {
+        for item in &mut s.items {
+            if let StepItem::RoleBlock(rb) = item {
+                for st in &mut rb.stmts {
+                    match st {
+                        LocalStmt::Binding(b) => walk(&mut b.value, &names),
+                        LocalStmt::Assert(a) => walk(&mut a.expr, &names),
+                        LocalStmt::Set(s) => walk(&mut s.value, &names),
+                    }
+                }
+            }
+        }
+    }
+    for v in &mut proto.verifies {
+        v.asserts.iter_mut().for_each(|a| walk(&mut a.expr, &names));
+    }
+    for f in &mut proto.fns {
+        f.lets.iter_mut().for_each(|l| walk(&mut l.value, &names));
+        walk(&mut f.body, &names);
+    }
+}
+
 /// Validate all `fn` declarations and expand every `fn` call in `proto`.
 pub fn expand(mut proto: Protocol) -> Result<Protocol, Vec<Diagnostic>> {
+    rewrite_hash_calls(&mut proto);
     if proto.fns.is_empty() {
         return Ok(proto);
     }

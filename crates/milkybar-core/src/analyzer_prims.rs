@@ -1,7 +1,6 @@
 //! The primitive declarations of WS20 part a (`crates/milkybar-core/README.md`, "Primitives"):
 //! `mac`, `kdf`, `aead`, `sig` and `kem` declarations, their qualified operations and types, and
-//! `psk`. Only what the attack engine's theories (WS15 M15.8 and M15.9) need is here; `hash`
-//! declarations, the optional group and the diagnostic codes are WS20 M1's.
+//! `psk`; `hash` declarations, the optional group's phase W and the `M0200` codes (WS20 M2).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,16 +35,16 @@ impl Ctx<'_> {
             } else {
                 None
             };
-            if let Some((code, why)) = clash {
+            if let Some((_, why)) = clash {
                 self.error(
-                    code,
+                    codes::DECL_NAME,
                     format!("declaration name `{name}` {why}"),
                     d.name.span,
                 );
             }
             if !d.kind.schemes().contains(&d.scheme.name.as_str()) {
                 self.error(
-                    codes::BAD_PRIM_DECL,
+                    codes::UNKNOWN_SCHEME,
                     format!(
                         "`{}` is not a scheme for `{}` (expected `{}`)",
                         d.scheme.name,
@@ -56,18 +55,73 @@ impl Ctx<'_> {
                 );
             }
         }
+        for h in &proto.hashes {
+            let name = h.name.name.as_str();
+            let clash = if RESERVED_NAMES.contains(&name) {
+                Some("is reserved")
+            } else if !names.insert(name) {
+                Some("is declared twice")
+            } else if self.roles_by_name.contains_key(name) {
+                Some("collides with a role")
+            } else if proto.fns.iter().any(|f| f.name.name == name) {
+                Some("collides with a `fn`")
+            } else {
+                None
+            };
+            if let Some(why) = clash {
+                self.error(
+                    codes::DECL_NAME,
+                    format!("declaration name `{name}` {why}"),
+                    h.name.span,
+                );
+            }
+            if !ast::HASH_SCHEMES.contains(&h.scheme.name.as_str()) {
+                let d = crate::span::Diagnostic::error(
+                    codes::UNKNOWN_SCHEME,
+                    format!("`{}` is not a scheme for `hash` (expected `{}`)", h.scheme.name, ast::HASH_SCHEMES.join("`, `")),
+                    h.scheme.span,
+                )
+                .with_help("`sha3_256` and `keccak_256` wait for the engine and the runtime to hash with them; a protocol has one hash (WS20 part a, decision 2)");
+                self.diags.push(d);
+            }
+        }
+        // One hash per protocol: the `hash` declaration's, which the group's `hash` clause, if
+        // there is a group, must name too (WS20 part a, §3.1).
+        if let Some(extra) = proto.hashes.get(1) {
+            self.error(
+                codes::ONE_HASH,
+                "a protocol has one `hash` declaration".to_string(),
+                extra.span,
+            );
+        }
+        if let (Some(h), Ok(profile)) = (proto.hashes.first(), proto.group_profile())
+            && profile.grouped
+            && h.scheme.name != profile.hash.spec().name
+            && ast::HASH_SCHEMES.contains(&h.scheme.name.as_str())
+        {
+            self.error(
+                codes::ONE_HASH,
+                format!(
+                    "`hash {}` names `{}`, but the group hashes with `{}`",
+                    h.name.name,
+                    h.scheme.name,
+                    profile.hash.spec().name
+                ),
+                h.scheme.span,
+            );
+        }
         let mut psks = BTreeSet::new();
         for p in &proto.psks {
             if !psks.insert(p.name.name.as_str()) {
                 self.error(
-                    codes::DUPLICATE_NAME,
+                    codes::PSK_DECL,
                     format!("duplicate psk `{}`", p.name.name),
                     p.name.span,
                 );
             }
             if !matches!(self.ty_of_name(&p.ty.name), Ty::Prim(_, "Key")) {
                 self.error(
-                    codes::BAD_PRIM_DECL,
+                    codes::PSK_DECL,
                     format!(
                         "a psk's type must be a declared key type, such as `E.Key`, not `{}`",
                         p.ty.name
@@ -79,13 +133,13 @@ impl Ctx<'_> {
             for r in &p.roles {
                 if !self.roles_by_name.contains_key(&r.name) {
                     self.error(
-                        codes::UNKNOWN_NAME,
+                        codes::PSK_DECL,
                         format!("unknown role `{}` in psk", r.name),
                         r.span,
                     );
                 } else if !roles.insert(r.name.as_str()) {
                     self.error(
-                        codes::BAD_PRIM_DECL,
+                        codes::PSK_DECL,
                         format!("role `{}` is named twice", r.name),
                         r.span,
                     );
@@ -93,7 +147,7 @@ impl Ctx<'_> {
             }
             if p.roles.len() < 2 {
                 self.error(
-                    codes::BAD_PRIM_DECL,
+                    codes::PSK_DECL,
                     "a psk is shared by at least two roles".to_string(),
                     p.span,
                 );
@@ -147,8 +201,7 @@ impl Ctx<'_> {
             }
         }
         for (nonce, span) in warnings {
-            self.warning(
-                codes::NONCE_REUSE,
+            self.warning(codes::NONCE_REUSE,
                 format!("the nonce `{nonce}` encrypts twice in this block; an AEAD nonce must be unique per key"),
                 span,
             );
@@ -169,7 +222,7 @@ impl Ctx<'_> {
                     || self.roles[role].scope.contains_key(name)
                 {
                     self.error(
-                        codes::NAME_CLASH,
+                        codes::PSK_DECL,
                         format!("psk name `{name}` is taken"),
                         p.name.span,
                     );
@@ -227,14 +280,14 @@ impl Ctx<'_> {
             Ty::Prim(_, t) if DRAWN.contains(&t) => ty,
             Ty::Prim(..) => {
                 self.error(
-                    codes::TYPE_MISMATCH,
+                    codes::PRIM_TYPE,
                     format!("random() cannot draw a `{name}`"),
                     span,
                 );
                 Ty::Error
             }
             _ => {
-                self.error(codes::UNKNOWN_TYPE, format!("unknown type `{name}`"), span);
+                self.error(codes::PRIM_TYPE, format!("unknown type `{name}`"), span);
                 Ty::Error
             }
         }
@@ -254,7 +307,7 @@ impl Ctx<'_> {
         };
         let Some(index) = self.proto.prims.iter().position(|d| d.name.name == decl) else {
             self.error(
-                codes::UNKNOWN_NAME,
+                codes::PRIM_OP,
                 format!("unknown primitive `{decl}`"),
                 callee.span,
             );
@@ -272,7 +325,7 @@ impl Ctx<'_> {
             (PrimKind::Kem, "encaps" | "key" | "decaps") => 2..=2,
             _ => {
                 self.error(
-                    codes::UNKNOWN_NAME,
+                    codes::PRIM_OP,
                     format!(
                         "`{decl}` is a `{}` declaration, which has no operation `{op}`",
                         kind.keyword()
@@ -284,7 +337,7 @@ impl Ctx<'_> {
         };
         if !arity.contains(&args.len()) {
             self.error(
-                codes::ARITY,
+                codes::PRIM_OP,
                 format!(
                     "`{}` takes {} arguments, got {}",
                     callee.name,
@@ -299,8 +352,7 @@ impl Ctx<'_> {
         let result = match op {
             "dec" | "expand" => {
                 let Some(ann) = annotation else {
-                    self.error(
-                        codes::NOT_ALLOWED_HERE,
+                    self.error(codes::PRIM_ANNOTATION,
                         format!("`{}` must be the whole right-hand side of a binding with a type annotation", callee.name),
                         expr.span,
                     );
@@ -313,7 +365,7 @@ impl Ctx<'_> {
                 };
                 if !allowed {
                     self.error(
-                        codes::TYPE_MISMATCH,
+                        codes::PRIM_ANNOTATION,
                         format!("`{}` cannot produce a `{}`", callee.name, ann.name),
                         ann.span,
                     );
@@ -374,7 +426,7 @@ impl Ctx<'_> {
                     None => "a `Scalar`, `Point`, `Bytes` or declared value".to_string(),
                 };
                 self.error(
-                    codes::TYPE_MISMATCH,
+                    codes::PRIM_ARG,
                     format!(
                         "argument {} of `{}` must be {want}, found `{}`",
                         i + 1,
@@ -566,5 +618,107 @@ mod tests {
         );
         let errs = errors(decls, &body);
         assert!(errs.iter().any(|m| m.contains("`c`")), "{errs:?}");
+    }
+
+    /// The codes of a protocol's diagnostics.
+    fn codes(src: &str) -> Vec<&'static str> {
+        let proto = parse_str(src).unwrap_or_else(|e| panic!("parse: {e:?}"));
+        analyze(&proto).into_iter().map(|d| d.code).collect()
+    }
+
+    #[test]
+    fn hash_declarations_and_phase_w() {
+        use crate::codes::*;
+        let p = |decls: &str, body: &str| {
+            format!("protocol P {{ {decls} role A {{}} role B {{}} {body} goal secrecy A.x; }}")
+        };
+        let commit = r#"step s { A { secret x = random(Bytes); nonce n = random(Bytes); let c = H.hash("t", x, n); } A -> B: c; }"#;
+        // A no-group hash commitment checks clean, with or without a group.
+        assert_eq!(codes(&p("hash H = sha256;", commit)), Vec::<&str>::new());
+        assert_eq!(
+            codes(&p("group G = Ristretto255; hash H = sha256;", commit)),
+            Vec::<&str>::new()
+        );
+        // One hash, from the catalog; a declaration name is taken once.
+        assert!(codes(&p("hash H = sha3_256;", commit)).contains(&UNKNOWN_SCHEME));
+        assert!(codes(&p("hash H = sha256; hash K = sha256;", commit)).contains(&ONE_HASH));
+        assert!(codes(&p("hash H = sha256; mac H = hmac_sha256;", commit)).contains(&DECL_NAME));
+        // No group, no Scalar or Point: one M0201, at the first such value.
+        let scalar = r#"step s { A { secret x = random(Scalar); let y = x * x; } }"#;
+        let got = codes(&p("hash H = sha256;", scalar));
+        assert_eq!(
+            got.iter().filter(|c| **c == NO_GROUP_VALUE).count(),
+            1,
+            "{got:?}"
+        );
+        assert!(
+            !codes(&p("group G = Ristretto255; hash H = sha256;", scalar))
+                .contains(&NO_GROUP_VALUE)
+        );
+        // Without a WS20 declaration the legacy default holds, with M0200 from `check`.
+        let legacy = parse_str(&p("", scalar)).unwrap();
+        assert!(!legacy.groupless());
+        assert_eq!(
+            crate::analyzer::default_group_warning(&legacy).map(|d| d.code),
+            Some(DEFAULT_GROUP)
+        );
+        let declared = parse_str(&p("hash H = sha256;", commit)).unwrap();
+        assert!(
+            declared.groupless() && crate::analyzer::default_group_warning(&declared).is_none()
+        );
+        assert_eq!(
+            declared.group_profile().unwrap(),
+            crate::group::Profile::NONE
+        );
+    }
+
+    #[test]
+    fn prim_diagnostics_carry_their_codes() {
+        use crate::codes::*;
+        let src = |decls: &str, body: &str| {
+            format!(
+                "protocol P {{ group G = Ristretto255; {decls} role A {{}} role B {{}} {body} goal secrecy A.x; }}"
+            )
+        };
+        let e = "aead E = chacha20_poly1305;";
+        let cases = [
+            (src("aead E = sha256;", ""), UNKNOWN_SCHEME),
+            (
+                src(&format!("{e} psk k: E.Nonce shared A, B;"), ""),
+                PSK_DECL,
+            ),
+            (
+                src(e, "step s { A { secret x = random(E.Ct); } }"),
+                PRIM_TYPE,
+            ),
+            (
+                src(
+                    e,
+                    "step s { A { secret x = random(Bytes); let y = E.seal(x); } }",
+                ),
+                PRIM_OP,
+            ),
+            (
+                src(
+                    e,
+                    r#"step s { A { secret x = random(Bytes); let c = E.enc(x, x, "ad", x); } }"#,
+                ),
+                PRIM_ARG,
+            ),
+            (
+                src(
+                    e,
+                    r#"step s { A { secret x = random(E.Key); nonce n = random(E.Nonce); let c = E.enc(x, n, "ad", x); let y = E.dec(x, n, "ad", c); } }"#,
+                ),
+                PRIM_ANNOTATION,
+            ),
+        ];
+        for (src, code) in cases {
+            assert!(
+                codes(&src).contains(&code),
+                "{code}: {:?}\n{src}",
+                codes(&src)
+            );
+        }
     }
 }
