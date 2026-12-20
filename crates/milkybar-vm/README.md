@@ -1705,7 +1705,7 @@ bits in 97.2% of the two-operand word operations, and 95.2% of the words
 ### E3. The register prototype
 
 `reg.rs` translates a verified artifact into register code and runs it. It is
-safe Rust with no dependencies, about 880 lines.
+safe Rust with no dependencies, about 1,050 lines.
 
 - **Slots are registers.** The verifier gives every instruction one exact
   stack height (R8 rule 5, which was kept for this), so stack slot `i` of a
