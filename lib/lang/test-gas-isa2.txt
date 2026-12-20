@@ -115,30 +115,18 @@ bundle secp256k1 (prims.mb secp256k1.mb): smul_mont agrees with smul_ref on a sp
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: public key and deterministic low-S sign (sk=1): 2800924
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: strict DER parser accepts minimal and rejects malformed: 13348
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: DER integers at the boundaries: 1172695
-bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: verify accepts own signature and rejects tampering: 506653
-bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: uncompressed SPKI shared secret: 107527
-bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: compressed SPKI shared secret: 105508
-bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: strict SPKI and scalar rejections: 327827
-bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: official vector 0 key, sign and verify: 1318864
-bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: public key for sk=1 and rejects bad inputs: 832449
-bundle Ed25519 (ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 1550042
-bundle Ed25519 (ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 115796
-bundle Ristretto255 (ristretto255.mb): ristretto constants: 1876
-bundle Ristretto255 (ristretto255.mb): generator and identity encodings round trip: 128270
-bundle Ristretto255 (ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
-bundle Ristretto255 (ristretto255.mb): decode rejects bad lengths: 1755
 bundle ECDSA (prims.mb secp256k1.mb sha256.mb ecdsa_secp256k1.mb): ecdsa: verify accepts own signature and rejects tampering: 506251
 bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: uncompressed SPKI shared secret: 107393
 bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: compressed SPKI shared secret: 105374
 bundle ECDH (prims.mb secp256k1.mb ecdh_secp256k1.mb): ecdh: strict SPKI and scalar rejections: 327559
 bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: official vector 0 key, sign and verify: 1318328
 bundle BIP-340 (prims.mb secp256k1.mb sha256.mb bip340.mb): bip340: public key for sk=1 and rejects bad inputs: 832047
-bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 1550042
-bundle Ed25519 (prims.mb ed25519.mb sha512.mb ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 115796
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): ristretto constants: 1876
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): generator and identity encodings round trip: 128270
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
-bundle Ristretto255 (prims.mb ed25519.mb ristretto255.mb): decode rejects bad lengths: 1755
+bundle Ed25519 (ed25519_sig.mb): ed25519: RFC 8032 section 7.1 TEST 1 key, sign and verify: 1550042
+bundle Ed25519 (ed25519_sig.mb): ed25519: strict policy rejects identity key and S >= L: 115796
+bundle Ristretto255 (ristretto255.mb): ristretto constants: 1876
+bundle Ristretto255 (ristretto255.mb): generator and identity encodings round trip: 128270
+bundle Ristretto255 (ristretto255.mb): a coset is one element: adding 4-torsion changes nothing: 49275
+bundle Ristretto255 (ristretto255.mb): decode rejects bad lengths: 1755
 bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): item layout: 37206
 bundle Protocol (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_ristretto255.mb mb_protocol.mb): scalar decode is canonical: 78573
 bundle Protocol-ristretto255 (prims.mb ed25519.mb sha256.mb sha512.mb ristretto255.mb mb_protocol.mb mb_ristretto255.mb): wide reduction: 2053
