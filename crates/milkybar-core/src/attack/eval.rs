@@ -30,6 +30,8 @@ pub(super) struct Ctx<'a, R: RngCore + CryptoRng, F: Field> {
     pub(super) marker_deps: BTreeSet<usize>,
     /// Every honest `random(...)` value, labelled as `label` was when drawn.
     pub(super) draws: Vec<(String, Value)>,
+    /// The symmetric primitives' declarations and what the run did with them.
+    pub(super) sym: super::symmetric::State<F>,
 }
 
 impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
@@ -40,6 +42,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
             deps: None,
             attacker,
             key: None,
+            plain: None,
         });
         self.atoms.len() - 1
     }
@@ -194,7 +197,13 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    fn intern(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym<F>>, val: Value) -> usize {
+    pub(super) fn intern(
+        &mut self,
+        to_scalar: bool,
+        tag: &str,
+        syms: Vec<Sym<F>>,
+        val: Value,
+    ) -> usize {
         // An atom computed from a delivered value is a function of the unknown,
         // not a constant: remember that wherever it is built, in `verify` or in
         // a step.
@@ -209,6 +218,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     deps: Some(syms),
                     attacker: false,
                     key: Some(key),
+                    plain: None,
                 });
                 self.atoms.len() - 1
             }
@@ -245,6 +255,12 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     self.draws.push((label.clone(), Value::Bytes(b.clone())));
                     Ok(self.fresh_bytes(label, false, b))
                 }
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if t.contains('.') => Ok(self.draw_declared(t)),
                 _ => Err(Ev::fatal("random expects Scalar or Bytes")),
             },
             "inv" => {
@@ -300,6 +316,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                 };
                 Ok(Dual { sym, val })
             }
+            name if name.contains('.') => self.call_prim(env, callee, args),
             other => Err(Ev::fatal(format!("unknown function `{other}`"))),
         }
     }
@@ -361,7 +378,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
         }
     }
 
-    fn intern_sym(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym<F>>) -> usize {
+    pub(super) fn intern_sym(&mut self, to_scalar: bool, tag: &str, syms: Vec<Sym<F>>) -> usize {
         let dependent = syms.iter().any(|s| self.sym_has_marker(s));
         let placeholder = if to_scalar {
             Value::Scalar(F::ZERO.into())
@@ -451,6 +468,12 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     let label = self.label.clone();
                     Ok(self.fresh_bytes(label, false, b).sym)
                 }
+                [
+                    Expr {
+                        kind: ExprKind::Ident(t),
+                        ..
+                    },
+                ] if t.contains('.') => Ok(self.draw_declared(t).sym),
                 _ => Err(Ev::fatal("random expects Scalar or Bytes")),
             },
             "inv" if args.len() != 1 => Err(Ev::fatal("inv expects exactly one argument")),
@@ -480,6 +503,7 @@ impl<R: RngCore + CryptoRng, F: Field> Ctx<'_, R, F> {
                     Sym::Bytes(id)
                 })
             }
+            name if name.contains('.') => self.call_prim_sym(env, callee, args),
             other => Err(Ev::fatal(format!("unknown function `{other}`"))),
         }
     }

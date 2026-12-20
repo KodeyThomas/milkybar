@@ -95,6 +95,24 @@ pub(crate) struct Gen<'p> {
 
 /// Generate the implementation-language source for every role of a macro-expanded protocol.
 pub fn generate(proto: &Protocol) -> Result<Generated, Diagnostic> {
+    // WS20 part a's primitives have no VM implementation before WS20 M3/M4.
+    if let Some(d) = proto.prims.first() {
+        return reject(
+            format!(
+                "`{} {} = {};` has no VM implementation yet (WS20 M3/M4); `milkybar attack` analyses the protocol",
+                d.kind.keyword(),
+                d.name.name,
+                d.scheme.name
+            ),
+            d.span,
+        );
+    }
+    if let Some(p) = proto.psks.first() {
+        return reject(
+            "a `psk` has no VM provisioning yet (WS20 M4); `milkybar attack` analyses the protocol",
+            p.span,
+        );
+    }
     let profile = proto.group_profile()?;
     let Some(backend) = Backend::of(profile) else {
         let span = proto.group_span().unwrap_or(proto.name.span);

@@ -272,6 +272,55 @@ WS20 20.c also waits on VM-side decision W1 for BN254.
 
 ---
 
+### 2.6 As landed (M15.8): `mac`, `kdf`, `aead`, `psk`
+
+`symmetric.rs` adds the three theories over WS20 part a's declarations (crate
+README, *Primitives*). The engine keeps its shape: each operation is an atom
+interned by its arguments, as a hash is, so purification (§2.3) is the existing
+atom table; only `aead` has a destructor, and it is a new rule in `know.rs`.
+
+- **Terms.** `M.mac(k, items..)` and `K.extract(salt, items..)` are one free
+  function, HMAC-SHA-256 under the key: a `mac` and an `extract` with equal
+  arguments are equal. `K.expand(prk, info)` is free and indexed by its output
+  length (`E.Nonce` 12 bytes, every other type 32), named by the binding's
+  annotation. `E.enc(k, n, ad, m)` is a constructor whose atom keeps `m`'s
+  concrete value; `E.dec` evaluates through it (a ciphertext the run did not
+  build, or one of another key, nonce, ad or plaintext sort, fails the step).
+  A `psk` is drawn once per run and is long-term state of each role it names.
+- **Concrete values.** Until WS20 M3/M4 the runtime has no ChaCha20-Poly1305,
+  HMAC or HKDF, so `eval` computes ideal stand-ins over the protocol's hash
+  (a keystream and tag keyed by `(k, n)`, plaintext framed by its sort as part
+  a §3.2 says). They exist to give the closure concrete values to confirm.
+- **Deduction.** From a known `E.enc(k, n, ad, m)` whose `k`, `n` and `ad` are
+  derivable, the closure learns `m`: a byte string becomes known, a scalar or
+  point becomes a row of the linear span. `explain` says "decrypted from".
+- **Completeness, statically** (`static_gap`, every secrecy goal of the
+  protocol): the theory assumes what part a §3.3 says the analyzer enforces, and
+  answers UNKNOWN where the text does not show it. A nonce that is not a fresh
+  `random(E.Nonce)` of the block that encrypts with it once (nonce reuse is
+  keystream reuse, which the theory does not model); one `kdf` expanding to two
+  lengths (an HKDF output is a prefix of a longer one); an HMAC key that depends
+  on a delivered value when two HMAC uses exist (the attacker may steer it onto
+  another use's key).
+- **Completeness, per run** (`run_gap`): the per-slot menu never builds a
+  ciphertext or a tag, so a run where the attacker derives a key an honest role
+  decrypts with, or checks a MAC with inside a step, before the run ends, is
+  UNKNOWN. A tag checked only in a `verify` block cannot change a run.
+- **Verdicts.** Secrecy is decided: HOLDS within the bounds above, naming the
+  theories. Every ATTACK in a protocol with these declarations becomes UNKNOWN
+  naming the attack: it holds in the ideal model, but part a decision 6 requires
+  a VM replay, and the VM has no implementation of the schemes yet. Agreement
+  and soundness HOLDS become UNKNOWN: the derivation search does not model the
+  theories (it rejects the qualified calls, so it ends NotApplicable today).
+  `milkybar run` and `compile` refuse the declarations.
+- **Tests.** `symmetric_tests.rs`, the examples in `examples/primitives/`
+  (golden verdicts in `scripts/check-examples.sh`), and five false-HOLDS
+  generator shapes: a known AEAD key, nonce reuse, an HKDF prefix, a steered
+  HMAC key and a leaked MAC key.
+- **Not done here.** ProVerif cross-check rows (§9; ProVerif was not available
+  where this landed), `senc` (part a has no unauthenticated cipher), agreement
+  with MACs, the `hash`/`sig`/`kem` declarations (M15.9), and VM replay.
+
 ## 3. Deduction and search with hashes in checks
 
 The goal is narrow and testable: **a protocol whose verify block contains a hash

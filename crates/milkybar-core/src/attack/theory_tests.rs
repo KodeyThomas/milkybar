@@ -17,6 +17,7 @@ fn atoms<F: Field>(labels: &[&str]) -> Vec<Atom<F>> {
             deps: None,
             attacker: false,
             key: None,
+            plain: None,
         })
         .collect()
 }
