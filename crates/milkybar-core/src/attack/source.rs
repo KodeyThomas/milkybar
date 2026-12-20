@@ -3,16 +3,27 @@
 //!
 //! The solver consumes [`RunData`] and never asks how it was built. [`RunSource`] is the one
 //! way the engine builds it: [`Ast`] evaluates the protocol's expressions (`sim.rs`), and the
-//! symbolic VM will evaluate the lifted entry summaries of the compiled artifact
-//! (`simulate_vm`, WS18 M9b). Everything else the engine reads from the protocol stays on the
-//! AST until WS18 M10 rebases it.
+//! [`Vm`] evaluates the entry summaries the symbolic VM lifts from the compiled artifact
+//! ([`Summary`], WS18 M9b). Everything else the engine reads from the protocol stays on the
+//! AST until WS18 M10 rebases it. `attack` uses the AST engine; [`attack_with_summary`] and
+//! [`compare`] are for the engines' differential (WS18 M11) and its tests.
+
+use std::cell::RefCell;
 
 use rand_core::{CryptoRng, RngCore};
+use sha2::{Digest, Sha256};
 
+use super::driver::attack_in;
+use super::report::describe;
 use super::schedule::{self, Event};
-use super::sim::{MarkerPlan, Opt, RunData, SimError, simulate_on};
+use super::sim::{
+    MarkerPlan, Opt, RunData, SimError, options_for, send_slots, simulate_on, simulate_with,
+};
+use super::summary::{Prepared, Summary, VmRun};
+use super::{AttackOptions, AttackReport, GoalResult, Verdict};
 use crate::ast::Protocol;
-use crate::group::Field;
+use crate::group::{Field, GroupId};
+use crate::span::Diagnostic;
 
 /// Builds one run of `sessions` sessions under the attacker's delivery `config`, with the
 /// owner of `rewind` rewound and the marker run of `markers`, if any.
@@ -75,3 +86,350 @@ impl<F: Field> RunSource<F> for Ast<'_> {
         schedule::sequential(self.0, sessions)
     }
 }
+
+/// The symbolic VM's runs: every binding and assertion evaluated from the entry summaries.
+/// Anything a summary cannot answer is a [`RunSource::gap`].
+pub(super) struct Vm<'p> {
+    proto: &'p Protocol,
+    prepared: Prepared<'p>,
+    gap: RefCell<Option<String>>,
+}
+
+impl<'p> Vm<'p> {
+    pub(super) fn new(proto: &'p Protocol, summary: &'p Summary) -> Vm<'p> {
+        Vm {
+            proto,
+            prepared: Prepared::new(proto, summary),
+            gap: RefCell::new(None),
+        }
+    }
+
+    fn record(&self, why: String) -> SimError {
+        let message = format!("the VM run is incomplete: {why}");
+        self.gap.borrow_mut().get_or_insert(why);
+        message.into()
+    }
+}
+
+impl<F: Field> RunSource<F> for Vm<'_> {
+    fn run_on<'a, R: RngCore + CryptoRng>(
+        &self,
+        rng: &'a mut R,
+        sessions: usize,
+        config: &[Opt<F>],
+        rewind: Option<&str>,
+        markers: Option<&MarkerPlan>,
+        events: &[Event],
+    ) -> Result<RunData<'a, R, F>, SimError> {
+        if let Some(why) = &self.prepared.gap {
+            return Err(self.record(why.clone()));
+        }
+        let mut vm = Some(VmRun::new(&self.prepared));
+        let (p, run) = (self.proto, &mut vm);
+        let r = simulate_with(p, rng, sessions, config, rewind, markers, events, run);
+        match vm.and_then(|v| v.gap) {
+            Some(why) => Err(self.record(why)),
+            None => r,
+        }
+    }
+
+    fn sequential(&self, sessions: usize) -> Vec<Event> {
+        schedule::sequential(self.proto, sessions)
+    }
+
+    fn gap(&self) -> Option<String> {
+        self.gap.borrow().clone()
+    }
+}
+
+/// [`attack`](super::attack) over the runs of `summary` instead of the AST engine's. A run
+/// the summary cannot build where the AST engine would stop with an error (the honest run, a
+/// menu run) leaves every goal `UNKNOWN`.
+pub fn attack_with_summary<R: RngCore + CryptoRng>(
+    proto: &Protocol,
+    summary: &Summary,
+    options: &AttackOptions,
+    rng: &mut R,
+) -> Result<AttackReport, Diagnostic> {
+    let vm = Vm::new(proto, summary);
+    let report = match proto.group_profile()?.group {
+        GroupId::Ristretto255 => {
+            attack_in::<R, curve25519_dalek::Scalar, _>(proto, &vm, options, rng)
+        }
+        GroupId::Secp256k1 => attack_in::<R, k256::Scalar, _>(proto, &vm, options, rng),
+    };
+    let gap = vm.gap.borrow().clone();
+    match (report, gap) {
+        (Err(_), Some(gap)) => Ok(AttackReport {
+            results: (proto.goals.iter())
+                .map(|g| GoalResult {
+                    goal: describe(g),
+                    span: g.span,
+                    verdict: Verdict::Unknown(format!("the VM source built no run: {gap}")),
+                })
+                .collect(),
+            configs: 0,
+            exhaustive: false,
+            sessions: sessions(proto),
+            notes: Vec::new(),
+        }),
+        (report, _) => report,
+    }
+}
+
+/// Sessions per run: the largest per-role count of the `threat` block, 1 without one.
+fn sessions(proto: &Protocol) -> usize {
+    (proto.threat.iter())
+        .flat_map(|t| t.sessions.iter().map(|(_, n)| *n as usize))
+        .max()
+        .unwrap_or(1)
+}
+
+/// How the two engines' runs of one protocol compare.
+#[derive(Clone, Debug, Default)]
+pub struct Agreement {
+    /// Runs compared: the honest one, one per delivery option of each slot, a rewinding run
+    /// per role and a marker run.
+    pub runs: usize,
+    /// Runs whose `RunData` are equal, or that both engines refuse.
+    pub agree: usize,
+    /// Why the VM source could not build some run, if it could not.
+    pub gap: Option<String>,
+    /// Runs on which the engines differ, described.
+    pub differ: Vec<String>,
+}
+
+/// Builds the same runs from the AST and from `summary`, with the same randomness, and
+/// compares their `RunData` field by field (WS18 M9b's isomorphism test).
+pub fn compare(proto: &Protocol, summary: &Summary, seed: u64) -> Result<Agreement, Diagnostic> {
+    match proto.group_profile()?.group {
+        GroupId::Ristretto255 => Ok(compare_in::<curve25519_dalek::Scalar>(proto, summary, seed)),
+        GroupId::Secp256k1 => Ok(compare_in::<k256::Scalar>(proto, summary, seed)),
+    }
+}
+
+fn compare_in<F: Field>(proto: &Protocol, summary: &Summary, seed: u64) -> Agreement {
+    let sessions = sessions(proto);
+    let slots = send_slots(proto).len();
+    let plan = |sessions, config, rewind, markers| Plan {
+        sessions,
+        config,
+        rewind,
+        markers,
+    };
+    let mut plans = vec![plan(sessions, Vec::new(), None, None)];
+    for k in 0..slots * sessions {
+        for opt in options_for::<F>(k / slots.max(1), false)
+            .into_iter()
+            .skip(1)
+        {
+            let mut config = vec![Opt::Honest; k + 1];
+            config[k] = opt;
+            plans.push(plan(sessions, config, None, None));
+        }
+    }
+    for r in &proto.roles {
+        plans.push(plan(2, Vec::new(), Some(r.name.name.clone()), None));
+    }
+    if let Some(role) = proto.verifies.iter().find_map(|v| v.role.as_ref()) {
+        let markers = MarkerPlan {
+            session: 0,
+            role: role.name.clone(),
+            generic: true,
+        };
+        plans.push(plan(sessions, Vec::new(), None, Some(markers)));
+    }
+    let (ast, vm) = (Ast(proto), Vm::new(proto, summary));
+    let mut out = Agreement::default();
+    for (i, p) in plans.iter().enumerate() {
+        let (sessions, config) = (&p.sessions, &p.config);
+        let (rewind, markers) = (&p.rewind, &p.markers);
+        let (mut a, mut b) = (Drbg::new(seed, i), Drbg::new(seed, i));
+        let (rewind, markers) = (rewind.as_deref(), markers.as_ref());
+        let x = RunSource::<F>::run(&ast, &mut a, *sessions, config, rewind, markers);
+        let y = RunSource::<F>::run(&vm, &mut b, *sessions, config, rewind, markers);
+        out.runs += 1;
+        let what = || {
+            let opts: Vec<String> = config.iter().map(Opt::label).collect();
+            format!(
+                "{sessions} sessions, {opts:?}, rewind {rewind:?}, markers {}",
+                markers.is_some()
+            )
+        };
+        match (x, y) {
+            (Ok(x), Ok(y)) => match diff(&x, &y) {
+                None => out.agree += 1,
+                Some(d) => out.differ.push(format!("{}: {d}", what())),
+            },
+            (Err(_), Err(_)) if RunSource::<F>::gap(&vm).is_none() => out.agree += 1,
+            (_, Err(_)) if RunSource::<F>::gap(&vm).is_some() => {}
+            (Err(e), Ok(_)) => out
+                .differ
+                .push(format!("{}: only the AST fails: {e}", what())),
+            (Ok(_), Err(e)) => out
+                .differ
+                .push(format!("{}: only the VM fails: {e}", what())),
+            (Err(_), Err(_)) => unreachable!("matched above"),
+        }
+    }
+    out.gap = RunSource::<F>::gap(&vm);
+    out
+}
+
+/// One run both engines build.
+struct Plan<F: Field> {
+    sessions: usize,
+    config: Vec<Opt<F>>,
+    rewind: Option<String>,
+    markers: Option<MarkerPlan>,
+}
+
+/// The first field on which two runs differ.
+fn diff<R: RngCore + CryptoRng, F: Field>(a: &RunData<R, F>, b: &RunData<R, F>) -> Option<String> {
+    let (x, y) = (&a.ctx, &b.ctx);
+    if x.atoms.len() != y.atoms.len() {
+        let labels = |c: &super::eval::Ctx<R, F>| -> Vec<String> {
+            c.atoms.iter().map(|t| t.label.clone()).collect()
+        };
+        return Some(format!("atoms {:?} against {:?}", labels(x), labels(y)));
+    }
+    for (i, (s, t)) in x.atoms.iter().zip(&y.atoms).enumerate() {
+        let same = s.label == t.label
+            && s.val == t.val
+            && s.attacker == t.attacker
+            && s.deps == t.deps
+            && s.key == t.key;
+        if !same {
+            return Some(format!("atom {i}: {} against {}", s.label, t.label));
+        }
+    }
+    fn wire<F: Field>(w: &super::sim::Wire<F>) -> impl PartialEq + '_ {
+        let head = (
+            w.session,
+            w.slot_index,
+            &w.step,
+            &w.from,
+            &w.to,
+            &w.var,
+            w.reveal,
+        );
+        (
+            head,
+            (&w.sent, &w.delivered, w.opt.label(), w.aborted_delivery),
+        )
+    }
+    let solve = |s: &super::sim::SolveTrace<F>| {
+        let slots: Vec<_> = (s.slots.iter())
+            .map(|m| (m.slot, m.is_point, m.var.clone(), m.marker, m.sent.clone()))
+            .collect();
+        (
+            s.asserts.clone(),
+            s.algebraic,
+            slots,
+            s.step_asserts,
+            s.bytes_atoms.clone(),
+        )
+    };
+    let fields: [(&str, bool); 10] = [
+        ("draws", x.draws == y.draws),
+        (
+            "markers",
+            x.markers == y.markers && x.marker_deps == y.marker_deps,
+        ),
+        ("long-term environments", a.longterm == b.longterm),
+        ("session environments", a.envs == b.envs),
+        (
+            "public names",
+            a.role_publics == b.role_publics && a.session_publics == b.session_publics,
+        ),
+        (
+            "wires",
+            a.wires.iter().map(wire).eq(b.wires.iter().map(wire)),
+        ),
+        ("accepting roles", a.accepted == b.accepted),
+        ("aborted roles", a.aborted == b.aborted),
+        (
+            "acceptance condition",
+            a.solve.as_ref().map(solve) == b.solve.as_ref().map(solve),
+        ),
+        (
+            "generators",
+            x.generators == y.generators && x.gen0 == y.gen0,
+        ),
+    ];
+    let first = fields.iter().find(|(_, same)| !same)?.0;
+    let detail = match first {
+        "session environments" => (a.envs.iter().zip(&b.envs).enumerate())
+            .flat_map(|(s, (p, q))| {
+                p.iter().flat_map(move |(role, e)| {
+                    let f = q.get(role);
+                    e.iter()
+                        .filter(move |(v, d)| f.and_then(|f| f.get(*v)) != Some(*d))
+                        .map(move |(v, _)| format!("session {s} {role}.{v}"))
+                })
+            })
+            .take(3)
+            .collect::<Vec<_>>()
+            .join(", "),
+        "aborted roles" => format!("{:?} against {:?}", a.aborted, b.aborted),
+        _ => String::new(),
+    };
+    Some(format!("{first} differ {detail}"))
+}
+
+/// SHA-256 in counter mode: the same stream for both engines' runs.
+struct Drbg {
+    key: [u8; 32],
+    counter: u64,
+    buf: Vec<u8>,
+}
+
+impl Drbg {
+    fn new(seed: u64, run: usize) -> Drbg {
+        let key = Sha256::new()
+            .chain_update(seed.to_le_bytes())
+            .chain_update((run as u64).to_le_bytes())
+            .finalize()
+            .into();
+        Drbg {
+            key,
+            counter: 0,
+            buf: Vec::new(),
+        }
+    }
+}
+
+impl RngCore for Drbg {
+    fn next_u32(&mut self) -> u32 {
+        let mut b = [0u8; 4];
+        self.fill_bytes(&mut b);
+        u32::from_le_bytes(b)
+    }
+
+    fn next_u64(&mut self) -> u64 {
+        let mut b = [0u8; 8];
+        self.fill_bytes(&mut b);
+        u64::from_le_bytes(b)
+    }
+
+    fn fill_bytes(&mut self, dest: &mut [u8]) {
+        for byte in dest {
+            if self.buf.is_empty() {
+                let block = Sha256::new()
+                    .chain_update(self.key)
+                    .chain_update(self.counter.to_le_bytes())
+                    .finalize();
+                self.counter += 1;
+                self.buf = block.into_iter().rev().collect();
+            }
+            *byte = self.buf.pop().expect("refilled");
+        }
+    }
+
+    fn try_fill_bytes(&mut self, dest: &mut [u8]) -> Result<(), rand_core::Error> {
+        self.fill_bytes(dest);
+        Ok(())
+    }
+}
+
+impl CryptoRng for Drbg {}
