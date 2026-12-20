@@ -11,8 +11,8 @@
 //!
 //! The statement skeleton (which names a role block binds, in which order, and where it
 //! asserts) still comes from the AST, as does everything else the engine reads from the
-//! protocol that WS18 M10 has not yet rebased (the tag rule of `bind.rs` and special soundness
-//! read the summary and its [`Message`]s); every value bound and every assertion's outcome come from the summary. Anything the summary cannot answer faithfully is a gap, which ends the run and
+//! protocol that WS18 M10 has not yet rebased (the tag rule of `bind.rs`, special soundness and
+//! the soundness gate read the summary and its [`Message`]s); every value bound and every assertion's outcome come from the summary. Anything the summary cannot answer faithfully is a gap, which ends the run and
 //! takes every `HOLDS` from the report ([`super::source::RunSource::gap`]).
 
 use std::collections::{BTreeMap, HashMap};
@@ -125,8 +125,19 @@ pub struct Summary {
     pub entries: Vec<Entry>,
     /// Every message of the protocol, in the manifest's order.
     pub messages: Vec<Message>,
+    /// `(role, var)` of every `public` binding, from the manifest's labels.
+    pub publics: Vec<(String, String)>,
     /// Set when some entry did not lift whole or failed validation: no run is built.
     pub gap: Option<String>,
+}
+
+/// The scalar a [`Node::Const`] holds, if it is canonical in `group`.
+pub(super) fn const_scalar(group: GroupId, le: &[u8; 32]) -> Option<Fq> {
+    let mut b = *le;
+    if group == GroupId::Secp256k1 {
+        b.reverse();
+    }
+    Fq::from_canonical(group, &b)
 }
 
 /// A binding: its role, its step (`None` at role level) and its variable.
@@ -536,11 +547,7 @@ impl<'p, F: Field> VmRun<'p, F> {
                 val: Value::Point(F::identity().into()),
             },
             Node::Const(le) => {
-                let mut b = *le;
-                if F::GROUP == GroupId::Secp256k1 {
-                    b.reverse();
-                }
-                let Some(x) = Fq::from_canonical(F::GROUP, &b) else {
+                let Some(x) = const_scalar(F::GROUP, le) else {
                     return Err(self.fail("a constant is not a canonical scalar"));
                 };
                 Dual {

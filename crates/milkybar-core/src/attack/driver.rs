@@ -20,7 +20,7 @@ use super::schedule;
 use super::search::{DerivOutcome, DerivState, derive_for_session};
 use super::shield::certify;
 use super::sim::{Opt, derived_terms_allowed, interleaved_options, options_for, send_slots};
-use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
+use super::soundness::{SoundnessGate, forge_soundness, two_session_facts};
 use super::source::{Ast, RunSource};
 use super::symmetric;
 use super::syntax::{role_exists, shadowed_generator_binding};
@@ -1114,7 +1114,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         // must bind commitment and statement. Otherwise try to forge a
         // transcript the verifier accepts without the witness, and never let
         // the extractor report HOLDS on a weak challenge.
-        let shape = analyze_soundness::<F>(proto, &verifier.name, &owner.name, &var.name);
+        let shape = src.analyze_soundness(&verifier.name, &owner.name, &var.name);
         if shape.gate != SoundnessGate::Pass {
             match forge_soundness(
                 proto,
@@ -1170,7 +1170,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             timed: &[],
         };
         let know = build_knowledge_with_budget(&run, &spec, goal_work[i].clone());
-        if let Err(why) = two_session_facts(proto, &run, &verifier.name, &owner.name, &var.name) {
+        if let Err(why) = two_session_facts(&shape, &run, &verifier.name, &owner.name) {
             results[i] = Some(Verdict::Unknown(format!("soundness declined: {why}")));
             continue;
         }
