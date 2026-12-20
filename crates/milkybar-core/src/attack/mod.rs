@@ -79,8 +79,9 @@ pub use source::{Agreement, RuleOutcome, attack_with_summary, compare, compare_r
 /// The concrete symmetric schemes of WS20 part a (`hmac_sha256`, `hkdf_sha256`,
 /// `chacha20_poly1305`) on bytes, as the generated code computes them. Part a decision 5 keeps
 /// their implementations in `lib/lang` only, so `milkybar-core` holds none: a caller that runs
-/// those (the CLI, through `milkybar-proto`) supplies them. `None` from a method is a failure of
-/// the implementation.
+/// those (the CLI, through `milkybar-proto`) passes them in [`AttackOptions::schemes`], and the
+/// engine's concrete values are then the schemes' bytes, so an attack trace replays on the VM.
+/// `None` from a method is a failure of the implementation, which stops the evaluation.
 pub trait Schemes: std::fmt::Debug + Send + Sync {
     /// HMAC-SHA-256(key, msg).
     fn hmac(&self, key: &[u8], msg: &[u8]) -> Option<Vec<u8>>;
@@ -196,6 +197,10 @@ pub struct AttackReport {
     pub exhaustive: bool,
     pub sessions: usize,
     pub notes: Vec<String>,
+    /// Every ATTACK goes through a WS20 primitive computed by [`AttackOptions::schemes`]: it
+    /// holds only once its trace replays on the VM (part a decision 6), and the caller reports it
+    /// UNKNOWN otherwise.
+    pub replay_required: bool,
 }
 
 impl AttackReport {
@@ -209,10 +214,18 @@ impl AttackReport {
 #[derive(Debug, Clone)]
 pub struct AttackOptions {
     pub budget: usize,
+    /// The concrete symmetric schemes. Without them a protocol with WS20 primitives is evaluated
+    /// on ideal stand-ins and none of its attacks is reported as ATTACK (it could not replay);
+    /// with them its attacks are, and [`AttackReport::replay_required`] tells the caller that
+    /// each must replay on the VM to stand.
+    pub schemes: Option<std::sync::Arc<dyn Schemes>>,
 }
 
 impl Default for AttackOptions {
     fn default() -> Self {
-        AttackOptions { budget: 20000 }
+        AttackOptions {
+            budget: 20000,
+            schemes: None,
+        }
     }
 }

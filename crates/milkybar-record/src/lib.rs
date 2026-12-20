@@ -379,6 +379,7 @@ pub fn record(options: &RecordOptions) -> Result<RecordOutput, RecordError> {
     }
     let attack_options = AttackOptions {
         budget: options.budget,
+        ..AttackOptions::default()
     };
 
     let mut rng_a = Sha256CtrDrbg::new(options.master);

@@ -238,6 +238,8 @@ pub fn attack_with_summary<R: RngCore + CryptoRng>(
             exhaustive: false,
             sessions: sessions(proto),
             notes: Vec::new(),
+            // Every verdict is UNKNOWN: there is no ATTACK to replay.
+            replay_required: false,
         }),
         (report, _) => report,
     }

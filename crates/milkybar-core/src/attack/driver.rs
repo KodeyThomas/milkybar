@@ -86,12 +86,13 @@ pub fn attack<R: RngCore + CryptoRng>(
     options: &AttackOptions,
     rng: &mut R,
 ) -> Result<AttackReport, Diagnostic> {
-    match proto.group_profile()?.group {
+    let group = proto.group_profile()?.group;
+    symmetric::with_schemes(options.schemes.clone(), || match group {
         GroupId::Ristretto255 => {
             attack_in::<R, curve25519_dalek::Scalar, _>(proto, &Ast(proto), options, rng)
         }
         GroupId::Secp256k1 => attack_in::<R, k256::Scalar, _>(proto, &Ast(proto), options, rng),
-    }
+    })
 }
 
 /// The search over the runs `src` builds; everything else it reads from `proto`.
@@ -285,6 +286,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
             exhaustive: false,
             sessions: settings.sessions,
             notes: Vec::new(),
+            replay_required: false,
         });
     }
     let prims = symmetric::uses_primitives(proto);
@@ -1608,7 +1610,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     }
     if prims {
         for (r, g) in results.iter_mut().zip(&proto.goals) {
-            symmetric::settle(proto, &g.kind, &mut r.verdict);
+            symmetric::settle(proto, &g.kind, &mut r.verdict, options.schemes.is_some());
         }
     }
     // A run the source could not build is no evidence: no goal holds on the rest.
@@ -1629,5 +1631,6 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         exhaustive: exhaustive && gap.is_none(),
         sessions: settings.sessions,
         notes,
+        replay_required: prims && options.schemes.is_some(),
     })
 }
