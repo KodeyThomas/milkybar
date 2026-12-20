@@ -27,7 +27,8 @@ use super::deriv::{DAtom, Deriv, DerivTerm, constant_deriv, render_deriv};
 use super::goals::targets;
 use super::know::is_inv_atom;
 use super::linalg::Space;
-use super::sim::{MarkerPlan, Opt, RunData, send_slots, simulate};
+use super::sim::{MarkerPlan, Opt, RunData, send_slots};
+use super::source::RunSource;
 use crate::ast::Protocol;
 use crate::group::Field;
 use crate::term::Value;
@@ -55,8 +56,9 @@ impl<F: Field> Default for DeliveryFacts<F> {
 /// masking certificate, which the caller only requests when the attacker
 /// learns nothing beyond the wire and public values (no corrupt role, leak or
 /// forward compromise).
-pub(super) fn delivery_facts<R: RngCore + CryptoRng, F: Field>(
+pub(super) fn delivery_facts<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
     proto: &Protocol,
+    src: &S,
     rng: &mut R,
     sessions: usize,
     goals: &[(&str, &str, bool)],
@@ -71,7 +73,7 @@ pub(super) fn delivery_facts<R: RngCore + CryptoRng, F: Field>(
         generic: true,
     };
     let config = vec![Opt::<F>::Honest; sessions * send_slots(proto).len()];
-    let Ok(run) = simulate(proto, rng, sessions, &config, None, Some(&plan)) else {
+    let Ok(run) = src.run(rng, sessions, &config, None, Some(&plan)) else {
         return goals.iter().map(|_| DeliveryFacts::default()).collect();
     };
     let complete = completed(proto, &run, sessions);

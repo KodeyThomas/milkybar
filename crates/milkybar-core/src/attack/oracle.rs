@@ -14,7 +14,8 @@ use super::budget::WorkBudget;
 use super::deriv::{DAtom, Deriv, DerivTerm, ItemPath};
 use super::goals::{Agreement, check_agreement};
 use super::know::{KnowledgeSpec, build_knowledge_until};
-use super::sim::{Opt, options_for, simulate};
+use super::sim::{Opt, options_for};
+use super::source::RunSource;
 use crate::ast::{BinaryOp, Expr, ExprKind, Protocol, StepItem};
 use crate::group::Field;
 use crate::term::Value;
@@ -104,15 +105,16 @@ fn slots<'p>(proto: &'p Protocol, verifier: &str) -> Vec<Slot<'p>> {
 }
 
 /// The oracle search for one agreement goal.
-pub(super) struct Oracle<'a> {
+pub(super) struct Oracle<'a, S> {
     pub(super) proto: &'a Protocol,
+    pub(super) src: &'a S,
     pub(super) sessions: usize,
     pub(super) spec: &'a KnowledgeSpec<'a>,
     pub(super) goal: Agreement<'a>,
     pub(super) budget: WorkBudget,
 }
 
-impl Oracle<'_> {
+impl<S> Oracle<'_, S> {
     /// Search menu configurations in which some wires to the verifier carry the
     /// value its assert expects. A run is reported only when it violates the
     /// goal and every such value is derivable from what the attacker held before
@@ -121,7 +123,10 @@ impl Oracle<'_> {
         &self,
         rng: &mut R,
         max_configs: usize,
-    ) -> Option<Verdict> {
+    ) -> Option<Verdict>
+    where
+        S: RunSource<F>,
+    {
         let slots = slots(self.proto, self.goal.verifier);
         let nslots = slots.len();
         if !slots.iter().any(|s| s.to_verifier) {
@@ -134,7 +139,10 @@ impl Oracle<'_> {
         };
         let honest = vec![Opt::<F>::Honest; self.sessions * nslots];
         let sent: Vec<Option<Value>> = {
-            let run = simulate(self.proto, &mut tape, self.sessions, &honest, None, None).ok()?;
+            let run = self
+                .src
+                .run(&mut tape, self.sessions, &honest, None, None)
+                .ok()?;
             (0..honest.len())
                 .map(|k| {
                     let w = run.wires.iter().find(|w| w.slot_index == k)?;
@@ -208,7 +216,10 @@ impl Oracle<'_> {
         tape: &mut Tape<'_, R>,
         choice: &[Option<Opt<F>>],
         oracle: &[(usize, &str, &Expr)],
-    ) -> Option<Verdict> {
+    ) -> Option<Verdict>
+    where
+        S: RunSource<F>,
+    {
         let (verifier, nslots) = (self.goal.verifier, choice.len() / self.sessions);
         let mut values: Vec<Option<Value>> = vec![None; oracle.len()];
         // The expected value can depend on the delivery itself through later
@@ -225,7 +236,10 @@ impl Oracle<'_> {
                     config[*k] = forced(var, verifier, v);
                 }
             }
-            let mut run = simulate(self.proto, tape, self.sessions, &config, None, None).ok()?;
+            let mut run = self
+                .src
+                .run(tape, self.sessions, &config, None, None)
+                .ok()?;
             let expected: Vec<Dual<F>> = oracle
                 .iter()
                 .map(|(k, _, e)| run.ctx.eval(run.envs[k / nslots].get(verifier)?, e).ok())
