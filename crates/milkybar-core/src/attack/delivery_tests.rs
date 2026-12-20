@@ -2,7 +2,7 @@ use crate::runtime::{Replay, replay};
 
 use super::AttackClaim;
 use super::Verdict;
-use super::tests::{is_attack, is_holds, is_secrecy_gap, run_file, run_src, verdict};
+use super::tests::{is_attack, is_holds, run_file, run_src, verdict};
 
 /// `src`'s secrecy goal is an attack through `delivered`: the derivation is
 /// confirmed on concrete values, and the runtime, fed the trace's draws and
@@ -344,13 +344,15 @@ fn delivered_bytes_are_not_assumed_honest() {
     assert!(!is_holds(verdict(&r, "secrecy")), "{:?}", r.results);
 }
 
-/// A scalar target behind a hash is outside the masked shape.
+/// A scalar target behind a hash is outside the masked shape; only the shield
+/// certificate (`shield.rs`) settles it.
 #[test]
-fn hashed_targets_keep_the_gap() {
+fn hashed_targets_are_outside_the_masked_shape() {
     let r = run_file("corpus/kex_static_auth_fix_ok");
     assert!(is_holds(verdict(&r, "secrecy Alice.a")), "{:?}", r.results);
     assert!(
-        is_secrecy_gap(verdict(&r, "secrecy Alice.K_a")),
+        matches!(verdict(&r, "secrecy Alice.K_a"),
+            Verdict::Holds(m) if m.contains("shield certificate") && !m.contains("fresh draw")),
         "{:?}",
         r.results
     );

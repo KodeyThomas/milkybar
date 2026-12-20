@@ -1,5 +1,6 @@
 use rand_core::OsRng;
 
+use super::Verdict;
 use super::budget::{MAX_ATTACK_WORK, WorkBudget};
 use super::shield::certify;
 use super::source::Ast;
@@ -282,4 +283,52 @@ fn shield_sweep() {
         wrong.is_empty(),
         "certified against ground truth: {wrong:#?}"
     );
+}
+
+/// WS8 P1 PR2: the driver settles the nine certified corpus goals as HOLDS.
+#[test]
+fn certified_corpus_goals_hold_end_to_end() {
+    for (file, goals) in [
+        (
+            "corpus/dh_mac_hash",
+            &["Alice.K_a", "Bob.K_b", "Alice.S_a", "Bob.S_b"][..],
+        ),
+        (
+            "corpus/kex_static_auth_fix_ok",
+            &["Alice.K_a", "Bob.K_b", "Alice.S_a", "Bob.S_b"],
+        ),
+        ("corpus/key_confusion_unknown_key_share", &["Alice.K_a"]),
+    ] {
+        let r = run_src(&example(file));
+        for g in goals {
+            let v = verdict(&r, &format!("secrecy {g}"));
+            assert!(
+                matches!(v, Verdict::Holds(m) if m.contains("shield certificate")),
+                "{file} {g}: {v:?}"
+            );
+        }
+    }
+}
+
+/// Near misses of `dh_mac_hash` that `certify` refuses keep the cross-wire gap's UNKNOWN:
+/// the revealed tag shares its label with the marker-free static-key hash (S2), or Alice
+/// also sends the delivery-dependent point `ea * EB` outside any hash (S1).
+#[test]
+fn refused_near_misses_stay_unknown() {
+    let src = example("corpus/dh_mac_hash");
+    let s2 = src.replace("\"mac-a\"", "\"static-key\"");
+    let s1 = src.replace(
+        "let S_a = hash_scalar(\"session-key\", ea * EB, K_a);\n        }",
+        "let S_a = hash_scalar(\"session-key\", ea * EB, K_a);\n            let D = ea * EB;\n        }\n        Alice -> Bob: D;",
+    );
+    for (mutant, condition) in [(s2, "S2"), (s1, "S1")] {
+        assert_ne!(mutant, src, "{condition}: the mutation did not apply");
+        refused(&mutant, "Alice", "S_a", condition);
+        let r = run_src(&mutant);
+        let v = verdict(&r, "secrecy Alice.S_a");
+        assert!(
+            matches!(v, Verdict::Unknown(m) if m.contains("deliveries related across wires")),
+            "{condition}: {v:?}"
+        );
+    }
 }
