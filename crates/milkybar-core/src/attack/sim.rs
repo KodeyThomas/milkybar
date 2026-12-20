@@ -174,6 +174,7 @@ fn expr_value_type<F: Field>(
         ExprKind::Int(_) => Some(ValueType::Scalar),
         ExprKind::String(_) => Some(ValueType::Str),
         ExprKind::Bool(_) => Some(ValueType::Bool),
+        ExprKind::Bytes(_) | ExprKind::Slice { .. } => Some(ValueType::Bytes),
         ExprKind::Ident(n) => locals
             .get(n)
             .copied()
@@ -192,6 +193,7 @@ fn expr_value_type<F: Field>(
                     | (ValueType::Point, ValueType::Scalar) => Some(ValueType::Point),
                     _ => None,
                 },
+                BinaryOp::Concat => Some(ValueType::Bytes),
                 BinaryOp::Eq | BinaryOp::Neq => Some(ValueType::Bool),
             }
         }

@@ -112,6 +112,97 @@ impl<'src> Lexer<'src> {
         }
     }
 
+    /// `0x` and an even, non-zero number of hex digits: one byte per pair.
+    fn lex_hex(&mut self, start: usize) -> Result<Token, Diagnostic> {
+        self.pos += 1;
+        let digits = self.pos;
+        while self
+            .peek()
+            .is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            self.pos += 1;
+        }
+        let span = Span::new(start, self.pos);
+        let text = &self.source[digits..self.pos];
+        let bad = || {
+            Diagnostic::error(format!("invalid hex literal `0x{text}`"), span)
+                .with_help("a hex literal is `0x` and an even, non-zero number of hex digits")
+                .with_code(codes::BAD_BYTE_LITERAL)
+        };
+        if text.is_empty()
+            || !text.len().is_multiple_of(2)
+            || !text.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(bad());
+        }
+        let bytes = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(|_| bad()))
+            .collect::<Result<Vec<u8>, _>>()?;
+        Ok(Token::new(TokenKind::Bytes(bytes), span))
+    }
+
+    /// `b"..."` after its opening `b"`: printable ASCII and the escapes `\\`, `\"`, `\n`,
+    /// `\t` and `\xNN`, at least one byte.
+    fn lex_byte_string(&mut self, start: usize) -> Result<Token, Diagnostic> {
+        let mut value = Vec::new();
+        let bad = |msg: String, span: Span| {
+            Diagnostic::error(msg, span).with_code(codes::BAD_BYTE_LITERAL)
+        };
+        loop {
+            let at = self.pos;
+            match self.advance() {
+                Some(b'"') if value.is_empty() => {
+                    return Err(bad(
+                        "a byte literal has at least one byte".into(),
+                        Span::new(start, self.pos),
+                    ));
+                }
+                Some(b'"') => {
+                    return Ok(Token::new(
+                        TokenKind::Bytes(value),
+                        Span::new(start, self.pos),
+                    ));
+                }
+                Some(b'\\') => {
+                    let byte = match self.advance() {
+                        Some(b'"') => Some(b'"'),
+                        Some(b'\\') => Some(b'\\'),
+                        Some(b'n') => Some(b'\n'),
+                        Some(b't') => Some(b'\t'),
+                        Some(b'x') => self
+                            .source
+                            .get(self.pos..self.pos + 2)
+                            .filter(|h| h.bytes().all(|b| b.is_ascii_hexdigit()))
+                            .and_then(|h| u8::from_str_radix(h, 16).ok())
+                            .inspect(|_| self.pos += 2),
+                        _ => None,
+                    };
+                    match byte {
+                        Some(b) => value.push(b),
+                        None => {
+                            return Err(bad(
+                                "unknown escape in a byte literal".into(),
+                                Span::new(at, self.pos),
+                            )
+                            .with_help(
+                                "the escapes are `\\\\`, `\\\"`, `\\n`, `\\t` and `\\xNN`",
+                            ));
+                        }
+                    }
+                }
+                Some(b) if (0x20..0x7f).contains(&b) => value.push(b),
+                _ => {
+                    return Err(bad(
+                        "unterminated byte literal, or a byte outside printable ASCII".into(),
+                        Span::new(start, self.pos),
+                    )
+                    .with_help("write other bytes as `\\xNN`"));
+                }
+            }
+        }
+    }
+
     fn lex_string(&mut self, start: usize) -> Result<Token, Diagnostic> {
         // Opening `"` already consumed.
         let mut value = String::new();
@@ -190,6 +281,14 @@ impl<'src> Lexer<'src> {
                 b':' => Some(TokenKind::Colon),
                 b',' => Some(TokenKind::Comma),
                 b'.' => Some(TokenKind::Dot),
+                b'[' => Some(TokenKind::LBracket),
+                b']' => Some(TokenKind::RBracket),
+                b'<' => Some(TokenKind::Lt),
+                b'>' => Some(TokenKind::Gt),
+                b'+' if self.peek() == Some(b'+') => {
+                    self.pos += 1;
+                    Some(TokenKind::PlusPlus)
+                }
                 b'+' => Some(TokenKind::Plus),
                 b'*' => Some(TokenKind::Star),
                 _ => None,
@@ -236,6 +335,17 @@ impl<'src> Lexer<'src> {
                     }
                 }
                 b'"' => match self.lex_string(start) {
+                    Ok(tok) => tokens.push(tok),
+                    Err(diag) => diagnostics.push(diag),
+                },
+                b'b' if self.peek() == Some(b'"') => {
+                    self.pos += 1;
+                    match self.lex_byte_string(start) {
+                        Ok(tok) => tokens.push(tok),
+                        Err(diag) => diagnostics.push(diag),
+                    }
+                }
+                b'0' if self.peek() == Some(b'x') => match self.lex_hex(start) {
                     Ok(tok) => tokens.push(tok),
                     Err(diag) => diagnostics.push(diag),
                 },

@@ -4,7 +4,9 @@
 use curve25519_dalek::ristretto::RistrettoPoint;
 use sha2::{Digest, Sha256, Sha512};
 
-use crate::ast::{BinaryOp, GroupDecl};
+use std::borrow::Cow;
+
+use crate::ast::{BinaryOp, GroupDecl, bytes_type};
 use crate::group::{Domain, Elem, Fq, Profile};
 use crate::span::{Diagnostic, Span};
 
@@ -25,6 +27,14 @@ impl Value {
             Value::Bytes(_) => "Bytes",
             Value::Bool(_) => "Bool",
             Value::Str(_) => "String",
+        }
+    }
+
+    /// The value's type as the protocol spells it: `Bytes<N>` by its length, `Bytes` for 32.
+    pub fn ty(&self) -> Cow<'static, str> {
+        match self {
+            Value::Bytes(b) => bytes_type(b.len() as u64).into(),
+            v => v.type_name().into(),
         }
     }
 
@@ -174,6 +184,7 @@ pub fn apply_binary(op: BinaryOp, l: Value, r: Value, span: Span) -> Result<Valu
         (BinaryOp::Add, Point(a), Point(b)) => Point(a + b),
         (BinaryOp::Sub, Point(a), Point(b)) => Point(a - b),
         (BinaryOp::Mul, Scalar(a), Point(b)) | (BinaryOp::Mul, Point(b), Scalar(a)) => Point(a * b),
+        (BinaryOp::Concat, Bytes(a), Bytes(b)) => Bytes([a, b].concat()),
         (BinaryOp::Eq, a, b) if a.type_name() == b.type_name() => Bool(a == b),
         (BinaryOp::Neq, a, b) if a.type_name() == b.type_name() => Bool(a != b),
         (op, a, b) => {

@@ -1,4 +1,5 @@
 use crate::ast::*;
+use crate::codes;
 use crate::lexer::lex;
 use crate::span::{Diagnostic, Span};
 use crate::token::{Token, TokenKind};
@@ -556,6 +557,9 @@ impl<'tok> Parser<'tok> {
     /// kept as one identifier spelled with its dot.
     fn parse_type(&mut self) -> Result<Ident, Diagnostic> {
         let ty = self.expect_ident()?;
+        if ty.name == "Bytes" && self.check(&TokenKind::Lt) {
+            return self.parse_width(ty);
+        }
         if !self.check(&TokenKind::Dot) {
             return Ok(ty);
         }
@@ -564,6 +568,27 @@ impl<'tok> Parser<'tok> {
         Ok(Ident {
             name: format!("{}.{}", ty.name, item.name),
             span: ty.span.merge(item.span),
+        })
+    }
+
+    /// `<N>` after `Bytes`: the type named by [`bytes_type`], so `Bytes<32>` is `Bytes`.
+    fn parse_width(&mut self, ty: Ident) -> Result<Ident, Diagnostic> {
+        self.expect(&TokenKind::Lt)?;
+        let tok = self.advance().clone();
+        let TokenKind::Int(n) = tok.kind else {
+            return Err(Diagnostic::error(
+                format!(
+                    "expected a constant width after `Bytes<`, found {}",
+                    tok.kind
+                ),
+                tok.span,
+            )
+            .with_code(codes::BYTES_WIDTH));
+        };
+        let end = self.expect(&TokenKind::Gt)?;
+        Ok(Ident {
+            name: bytes_type(n),
+            span: ty.span.merge(end),
         })
     }
 
@@ -900,6 +925,7 @@ impl<'tok> Parser<'tok> {
             let op = match self.peek_kind() {
                 TokenKind::Plus => BinaryOp::Add,
                 TokenKind::Minus => BinaryOp::Sub,
+                TokenKind::PlusPlus => BinaryOp::Concat,
                 _ => break,
             };
             self.advance();
@@ -940,7 +966,45 @@ impl<'tok> Parser<'tok> {
                 span,
             });
         }
-        self.parse_primary()
+        self.parse_postfix()
+    }
+
+    /// A primary expression and its slices, `b[i..j]`.
+    fn parse_postfix(&mut self) -> Result<Expr, Diagnostic> {
+        let mut expr = self.parse_primary()?;
+        while self.match_kind(&TokenKind::LBracket).is_some() {
+            let start = self.slice_bound()?;
+            self.expect(&TokenKind::Dot)?;
+            self.expect(&TokenKind::Dot)?;
+            let end = self.slice_bound()?;
+            let close = self.expect(&TokenKind::RBracket)?;
+            let span = expr.span.merge(close);
+            expr = Expr {
+                kind: ExprKind::Slice {
+                    expr: Box::new(expr),
+                    start,
+                    end,
+                },
+                span,
+            };
+            if self.depth + height(&expr) > MAX_DEPTH {
+                return Err(Self::depth_error(span));
+            }
+        }
+        Ok(expr)
+    }
+
+    fn slice_bound(&mut self) -> Result<u64, Diagnostic> {
+        let tok = self.advance().clone();
+        match tok.kind {
+            TokenKind::Int(n) => Ok(n),
+            other => Err(Diagnostic::error(
+                format!("expected a constant slice bound, found {other}"),
+                tok.span,
+            )
+            .with_help("slice bounds are integer literals, `b[0..16]`")
+            .with_code(codes::BAD_SLICE)),
+        }
     }
 
     fn parse_primary(&mut self) -> Result<Expr, Diagnostic> {
@@ -952,6 +1016,14 @@ impl<'tok> Parser<'tok> {
                     name: name.clone(),
                     span: tok.span,
                 };
+                // `Bytes<16>`, a type in expression position, as in `random(Bytes<16>)`.
+                if name == "Bytes" && self.check(&TokenKind::Lt) {
+                    let ty = self.parse_width(ident)?;
+                    return Ok(Expr {
+                        span: ty.span,
+                        kind: ExprKind::Ident(ty.name),
+                    });
+                }
 
                 // `random(E.Key)` names a declaration's type, kept as one
                 // identifier as `random(Scalar)` keeps its type.
@@ -1048,6 +1120,13 @@ impl<'tok> Parser<'tok> {
                     span: tok.span,
                 })
             }
+            TokenKind::Bytes(b) => {
+                self.advance();
+                Ok(Expr {
+                    kind: ExprKind::Bytes(b),
+                    span: tok.span,
+                })
+            }
             TokenKind::True => {
                 self.advance();
                 Ok(Expr {
@@ -1080,7 +1159,7 @@ impl<'tok> Parser<'tok> {
 /// Height of an expression tree; only called on trees already bounded by [`MAX_DEPTH`].
 fn height(expr: &Expr) -> usize {
     1 + match &expr.kind {
-        ExprKind::Unary { expr, .. } => height(expr),
+        ExprKind::Unary { expr, .. } | ExprKind::Slice { expr, .. } => height(expr),
         ExprKind::Binary { left, right, .. } => height(left).max(height(right)),
         ExprKind::Call { args, .. } => args.iter().map(height).max().unwrap_or(0),
         _ => 0,

@@ -66,7 +66,7 @@ fn display(ty: Ty, b: &[u8]) -> String {
     match ty {
         Ty::Scalar => format!("Scalar({})", hex(b)),
         Ty::Point => format!("Point({})", hex(b)),
-        Ty::Bytes => format!("Bytes({})", hex(b)),
+        Ty::Bytes(_) => format!("Bytes({})", hex(b)),
         Ty::Bool if b[0] <= 1 => (b[0] == 1).to_string(),
         Ty::Bool => format!("Bool({})", hex(b)),
     }

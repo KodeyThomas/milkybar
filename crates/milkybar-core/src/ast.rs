@@ -258,7 +258,15 @@ pub enum ExprKind {
     },
     Int(u64),
     String(String),
+    /// A byte literal, `b"..."` or `0x..`: a public `Bytes<N>` constant.
+    Bytes(Vec<u8>),
     Bool(bool),
+    /// `expr[start..end]` with constant bounds.
+    Slice {
+        expr: Box<Expr>,
+        start: u64,
+        end: u64,
+    },
     Unary {
         op: UnaryOp,
         expr: Box<Expr>,
@@ -284,8 +292,31 @@ pub enum BinaryOp {
     Add,
     Sub,
     Mul,
+    /// `++` on byte strings.
+    Concat,
     Eq,
     Neq,
+}
+
+/// The widest byte string, `Bytes<65536>` (WS20 part b, decision 1).
+pub const MAX_BYTES: u64 = 65536;
+
+/// The type name of `Bytes<n>`: `Bytes` for 32, its permanent alias, so every
+/// protocol that wrote `Bytes` keeps the name it had.
+pub fn bytes_type(n: u64) -> String {
+    match n {
+        32 => "Bytes".into(),
+        n => format!("Bytes<{n}>"),
+    }
+}
+
+/// The width a byte-string type name declares: 32 for `Bytes`, `n` for
+/// `Bytes<n>`, whether or not `n` is in range.
+pub fn bytes_width(name: &str) -> Option<u64> {
+    match name {
+        "Bytes" => Some(32),
+        _ => name.strip_prefix("Bytes<")?.strip_suffix('>')?.parse().ok(),
+    }
 }
 
 /// The largest per-role `sessions` count a `threat` block accepts.

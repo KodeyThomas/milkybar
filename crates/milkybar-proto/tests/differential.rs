@@ -80,7 +80,7 @@ fn decode(group: GroupId, ty: Ty, b: &[u8]) -> Option<Value> {
     match ty {
         Ty::Scalar => Fq::from_canonical(group, b).map(Value::Scalar),
         Ty::Point => Elem::decode(group, b).map(Value::Point),
-        Ty::Bytes => Some(Value::Bytes(b.to_vec())),
+        Ty::Bytes(_) => Some(Value::Bytes(b.to_vec())),
         Ty::Bool => (b[0] <= 1).then_some(Value::Bool(b[0] == 1)),
     }
 }
@@ -137,6 +137,7 @@ impl Case<'_> {
         for (i, (raw, d)) in rng.draws.iter().zip(&self.g.draws).enumerate() {
             let want = match d.ty {
                 Ty::Scalar => self.group.spec().wide_len,
+                Ty::Bytes(n) => n,
                 _ => 32,
             };
             if raw.len() != want {
@@ -318,6 +319,7 @@ impl Case<'_> {
             let wide = self.group.spec().wide_len;
             let value = match d.ty {
                 Ty::Scalar => Value::Scalar(Fq::from_wide(self.group, &raw[..wide])),
+                Ty::Bytes(n) => Value::Bytes(raw[..n].to_vec()),
                 _ => Value::Bytes(raw[..32].to_vec()),
             };
             (label, value)
