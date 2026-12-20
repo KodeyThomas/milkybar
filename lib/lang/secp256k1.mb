@@ -508,7 +508,7 @@ pub fn pneg(a: Point) -> Point {
 }
 
 // 2a for an affine point (one field inversion), the identity when y = 0.
-fn pdbl(a: Point) -> Point {
+pub fn pdbl(a: Point) -> Point {
     let keep = ~ct_eq_mask(a.y, 0u256);
     let xx = fe_mul(a.x, a.x);
     let num = fe_add(fe_add(xx, xx), xx);
