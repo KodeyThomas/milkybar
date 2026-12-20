@@ -362,6 +362,7 @@ dependencies = [
  "milkybar-lower",
  "milkybar-proto",
  "milkybar-vm",
+ "rand_core",
 ]
 
 [[package]]

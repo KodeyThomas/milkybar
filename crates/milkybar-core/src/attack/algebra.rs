@@ -177,7 +177,7 @@ pub(super) enum Sym<F: Field> {
     Str(String),
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct Dual<F: Field> {
     pub(super) sym: Sym<F>,
     pub(super) val: Value,
