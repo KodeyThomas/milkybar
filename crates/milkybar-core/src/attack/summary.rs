@@ -101,20 +101,36 @@ pub enum Part {
     Verify,
 }
 
-/// The summary of one entry: what it writes, what must hold for it to accept, and the branch
-/// directions the summary assumes.
+/// Maximum number of guarded paths (leaves) allowed per entry summary (`milkybar-symvm` README
+/// §4.5). Exceeding this cap fails closed (`UNKNOWN`).
+pub const MAX_PATHS: usize = 16;
+
+/// One guarded execution path (leaf) of an entry summary.
+#[derive(Clone, Debug)]
+pub struct Leaf {
+    pub nodes: Vec<Node>,
+    /// The state variables the path changes, each with its new value.
+    pub writes: Vec<(String, NodeId)>,
+    /// In execution order: a Bool node, the value it must have, and the assertion it is.
+    pub constraints: Vec<(NodeId, bool, Check)>,
+    /// Bool nodes and the direction this path holds along.
+    pub guards: Vec<(NodeId, bool)>,
+}
+
+/// The summary of one entry: its guarded execution paths (leaves).
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub symbol: String,
     pub role: String,
     pub part: Part,
-    pub nodes: Vec<Node>,
-    /// The state variables the entry changes, each with its new value.
-    pub writes: Vec<(String, NodeId)>,
-    /// In execution order: a Bool node, the value it must have, and the assertion it is.
-    pub constraints: Vec<(NodeId, bool, Check)>,
-    /// Bool nodes and the direction the summary holds along.
-    pub guards: Vec<(NodeId, bool)>,
+    pub paths: Vec<Leaf>,
+}
+
+impl Entry {
+    /// The sole leaf when the entry has exactly one path.
+    pub fn single(&self) -> Option<&Leaf> {
+        (self.paths.len() == 1).then(|| &self.paths[0])
+    }
 }
 
 /// A message of the protocol, from the manifest: a send, or a role-level `knows` import.
@@ -152,6 +168,13 @@ pub struct Summary {
     pub gap: Option<String>,
 }
 
+impl Summary {
+    /// Whether any entry has other than a single lifted path.
+    pub fn has_branches(&self) -> bool {
+        self.entries.iter().any(|e| e.paths.len() != 1)
+    }
+}
+
 /// The scalar a [`Node::Const`] holds, if it is canonical in `group`.
 pub(super) fn const_scalar(group: GroupId, le: &[u8; 32]) -> Option<Fq> {
     let mut b = *le;
@@ -164,15 +187,19 @@ pub(super) fn const_scalar(group: GroupId, le: &[u8; 32]) -> Option<Fq> {
 /// A binding: its role, its step (`None` at role level) and its variable.
 type Binding = (String, Option<String>, String);
 
-/// The entry and node that give a binding its value, or why none does.
-type Writer = Result<(usize, NodeId), String>;
+/// `(leaf, node)` pairs for a binding across an entry's leaves.
+type LeafNodes = Vec<(usize, NodeId)>;
+type LeafSlice<'a> = &'a [(usize, NodeId)];
+
+/// An entry binding's location: `(entry, leaves)`.
+type Writer = Result<(usize, LeafNodes), String>;
 
 /// The engine's index of a [`Summary`] against the protocol's statements, built once.
 pub(super) struct Prepared<'s> {
     pub(super) summary: &'s Summary,
     writes: HashMap<Binding, Writer>,
-    /// A protocol assertion's span: its entry and constraint.
-    asserts: HashMap<Span, (usize, usize)>,
+    /// A protocol assertion's span: its entry and `(leaf, constraint)` per leaf.
+    asserts: HashMap<Span, (usize, Vec<(usize, usize)>)>,
     /// Why no run can be built, if no run can.
     pub(super) gap: Option<String>,
 }
@@ -185,26 +212,44 @@ impl<'s> Prepared<'s> {
             asserts: HashMap::new(),
             gap: summary.gap.clone(),
         };
-        let mut by_part = BTreeMap::<_, Vec<(usize, NodeId)>>::new();
+        let mut by_part = BTreeMap::<_, Vec<(usize, usize, NodeId)>>::new();
         for (e, entry) in summary.entries.iter().enumerate() {
-            for (c, (_, _, check)) in entry.constraints.iter().enumerate() {
-                if let Check::Protocol(span) = check
-                    && p.asserts.insert(*span, (e, c)).is_some()
-                {
-                    p.gap
-                        .get_or_insert(format!("two constraints for the assert at {span:?}"));
-                }
+            if entry.paths.is_empty() {
+                p.gap
+                    .get_or_insert(format!("`{}` has no lifted path", entry.symbol));
+                continue;
             }
-            let step = match &entry.part {
-                Part::Setup => None,
-                Part::Step(s) => Some(s.as_str()),
-                Part::Verify => continue,
-            };
-            for (var, n) in &entry.writes {
-                // A received value is bound by the delivery, not by a statement.
-                if !matches!(entry.nodes[*n as usize], Node::Inbox(_)) {
-                    let key: (&str, Option<&str>, &str) = (&entry.role, step, var);
-                    by_part.entry(key).or_default().push((e, *n));
+            if entry.paths.len() > MAX_PATHS {
+                p.gap.get_or_insert(format!(
+                    "`{}` exceeds the {MAX_PATHS}-path summary limit",
+                    entry.symbol
+                ));
+                continue;
+            }
+            for (l, leaf) in entry.paths.iter().enumerate() {
+                for (c, (_, _, check)) in leaf.constraints.iter().enumerate() {
+                    if let Check::Protocol(span) = check {
+                        let slot = p.asserts.entry(*span).or_insert((e, Vec::new()));
+                        if slot.0 != e || slot.1.iter().any(|&(ll, _)| ll == l) {
+                            p.gap.get_or_insert(format!(
+                                "two constraints for the assert at {span:?}"
+                            ));
+                        } else {
+                            slot.1.push((l, c));
+                        }
+                    }
+                }
+                let step = match &entry.part {
+                    Part::Setup => None,
+                    Part::Step(s) => Some(s.as_str()),
+                    Part::Verify => continue,
+                };
+                for (var, n) in &leaf.writes {
+                    // A received value is bound by the delivery, not by a statement.
+                    if !matches!(leaf.nodes[*n as usize], Node::Inbox(_)) {
+                        let key: (&str, Option<&str>, &str) = (&entry.role, step, var);
+                        by_part.entry(key).or_default().push((e, l, *n));
+                    }
                 }
             }
         }
@@ -212,13 +257,27 @@ impl<'s> Prepared<'s> {
         let mut reached = vec![false; summary.entries.len()];
         let mut bind = |role: &str, step: Option<&str>, var: &str, twice: bool| {
             let found = match by_part.get(&(role, step, var)).map(Vec::as_slice) {
-                Some(&[(e, n)]) if !twice => {
-                    reached[e] = true;
-                    Ok((e, n))
+                Some(hits) if !hits.is_empty() => {
+                    let e = hits[0].0;
+                    let same_entry = hits.iter().all(|h| h.0 == e);
+                    let mut leaves = Vec::with_capacity(hits.len());
+                    let mut dup_leaf = false;
+                    for &(_, l, n) in hits {
+                        if leaves.iter().any(|&(ll, _)| ll == l) {
+                            dup_leaf = true;
+                        }
+                        leaves.push((l, n));
+                    }
+                    if twice || dup_leaf {
+                        Err(format!("`{role}.{var}` is bound twice in one entry"))
+                    } else if !same_entry {
+                        Err(format!("`{role}.{var}` is written by several entries"))
+                    } else {
+                        reached[e] = true;
+                        Ok((e, leaves))
+                    }
                 }
-                Some([_]) => Err(format!("`{role}.{var}` is bound twice in one entry")),
-                Some(_) => Err(format!("`{role}.{var}` is written by several entries")),
-                None => Err(format!("no entry writes `{role}.{var}`")),
+                _ => Err(format!("no entry writes `{role}.{var}`")),
             };
             let key = (role.to_string(), step.map(String::from), var.to_string());
             p.writes.insert(key, found);
@@ -251,12 +310,14 @@ impl<'s> Prepared<'s> {
         }
         // An entry no statement reaches only receives: its checks must hold by construction.
         for (entry, _) in summary.entries.iter().zip(&reached).filter(|(_, r)| !**r) {
-            let trivial = |n: NodeId| entry.nodes[n as usize] == Node::True;
-            let checks = entry.constraints.iter().map(|c| (c.0, c.1));
-            if !checks
-                .chain(entry.guards.iter().copied())
-                .all(|(n, v)| v && trivial(n))
-            {
+            let all_trivial = entry.paths.iter().all(|leaf| {
+                let trivial = |n: NodeId| leaf.nodes[n as usize] == Node::True;
+                let checks = leaf.constraints.iter().map(|c| (c.0, c.1));
+                checks
+                    .chain(leaf.guards.iter().copied())
+                    .all(|(n, v)| v && trivial(n))
+            });
+            if !all_trivial {
                 p.gap.get_or_insert(format!(
                     "`{}` checks values no statement of the protocol reads",
                     entry.symbol
@@ -268,11 +329,12 @@ impl<'s> Prepared<'s> {
 }
 
 /// An entry the run is inside, for one role instance: the role's variables as the entry
-/// received them, and each node's value so far.
+/// received them, the selected leaf (once its guards decide), and each node's value so far.
 struct Open<F: Field> {
     entry: usize,
+    leaf: Option<usize>,
     start: Env<F>,
-    memo: HashMap<NodeId, Dual<F>>,
+    memo: HashMap<(usize, NodeId), Dual<F>>,
     draws: HashMap<String, Dual<F>>,
     checked: Vec<bool>,
     aborted: bool,
@@ -327,16 +389,57 @@ impl<'p, F: Field> VmRun<'p, F> {
             return Ok(());
         }
         self.leave(ctx, key)?;
+        let entry = self.entry(e);
+        let max_constraints = entry
+            .paths
+            .iter()
+            .map(|l| l.constraints.len())
+            .max()
+            .unwrap_or(0);
         let open = Open {
             entry: e,
+            leaf: (entry.paths.len() == 1).then_some(0),
             start: env.clone(),
             memo: HashMap::new(),
             draws: HashMap::new(),
-            checked: vec![false; self.entry(e).constraints.len()],
+            checked: vec![false; max_constraints],
             aborted: false,
         };
         self.open.insert(key.clone(), open);
         Ok(())
+    }
+
+    /// Selects the unique leaf whose guards match the run's concrete values.
+    fn select_leaf<R: RngCore + CryptoRng>(
+        &mut self,
+        ctx: &mut Ctx<'_, R, F>,
+        open: &mut Open<F>,
+    ) -> Result<usize, Ev> {
+        if let Some(l) = open.leaf {
+            return Ok(l);
+        }
+        let entry = self.entry(open.entry);
+        let mut matched = Vec::new();
+        for (l, leaf) in entry.paths.iter().enumerate() {
+            let mut ok = true;
+            for &(n, dir) in &leaf.guards {
+                if self.truth(ctx, open, l, n)? != Some(dir) {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                matched.push(l);
+            }
+        }
+        match matched[..] {
+            [l] => {
+                open.leaf = Some(l);
+                Ok(l)
+            }
+            [] => Err(self.fail(format!("`{}` leaves its lifted paths", entry.symbol))),
+            _ => Err(self.fail(format!("`{}` has overlapping guards", entry.symbol))),
+        }
     }
 
     /// Leaves the entry the role instance is inside: the guards it assumed must hold, and so
@@ -354,13 +457,15 @@ impl<'p, F: Field> VmRun<'p, F> {
             return Ok(());
         }
         self.drawing = None;
-        for &(n, dir) in &entry.guards {
-            if self.truth(ctx, &mut open, n)? != Some(dir) {
+        let l = self.select_leaf(ctx, &mut open)?;
+        let leaf = &entry.paths[l];
+        for &(n, dir) in &leaf.guards {
+            if self.truth(ctx, &mut open, l, n)? != Some(dir) {
                 return Err(self.fail(format!("`{}` leaves its lifted path", entry.symbol)));
             }
         }
-        for (c, &(n, want, _)) in entry.constraints.iter().enumerate() {
-            if !open.checked[c] && self.truth(ctx, &mut open, n)? != Some(want) {
+        for (c, &(n, want, _)) in leaf.constraints.iter().enumerate() {
+            if !open.checked[c] && self.truth(ctx, &mut open, l, n)? != Some(want) {
                 return Err(self.fail(format!(
                     "`{}` rejects where the protocol does not",
                     entry.symbol
@@ -383,9 +488,10 @@ impl<'p, F: Field> VmRun<'p, F> {
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
         open: &mut Open<F>,
+        leaf: usize,
         n: NodeId,
     ) -> Result<Option<bool>, Ev> {
-        match self.node(ctx, open, n) {
+        match self.node(ctx, open, leaf, n) {
             Ok(Dual {
                 val: Value::Bool(b),
                 ..
@@ -409,13 +515,22 @@ impl<'p, F: Field> VmRun<'p, F> {
         env: &Env<F>,
         random: bool,
     ) -> Result<Dual<F>, Ev> {
-        let (e, n) = self.write(role, step, var, random)?;
+        let (e, leaves) = self.write(role, step, var, random)?;
         let key = (session, role.to_string());
         self.enter(ctx, &key, e, env)?;
         let mut open = self.open.remove(&key).expect("entered");
-        self.drawing = Some(var.to_string());
-        let r = self.node(ctx, &mut open, n);
-        self.drawing = None;
+        let r = match self.select_leaf(ctx, &mut open) {
+            Ok(l) => match leaves.iter().find(|&&(ll, _)| ll == l) {
+                Some(&(_, n)) => {
+                    self.drawing = Some(var.to_string());
+                    let r = self.node(ctx, &mut open, l, n);
+                    self.drawing = None;
+                    r
+                }
+                None => Err(self.fail(format!("`{role}.{var}` is absent on path {l}"))),
+            },
+            Err(err) => Err(err),
+        };
         open.aborted |= matches!(r, Err(Ev::Unbound));
         self.open.insert(key, open);
         r
@@ -448,19 +563,21 @@ impl<'p, F: Field> VmRun<'p, F> {
         step: Option<&str>,
         var: &str,
         random: bool,
-    ) -> Result<(usize, NodeId), Ev> {
+    ) -> Result<(usize, LeafSlice<'p>), Ev> {
         let key = (role.to_string(), step.map(String::from), var.to_string());
-        let found = match self.prepared.writes.get(&key) {
-            Some(Ok(w)) => *w,
+        let (e, leaves) = match self.prepared.writes.get(&key) {
+            Some(Ok((e, leaves))) => (*e, leaves.as_slice()),
             Some(Err(why)) => return Err(self.fail(why.clone())),
             None => return Err(self.fail(format!("`{role}.{var}` has no summary"))),
         };
-        let draw = matches!(&self.entry(found.0).nodes[found.1 as usize],
-            Node::Draw { var: v, .. } if v == var);
+        let entry = self.entry(e);
+        let draw = leaves.iter().all(|&(l, n)| {
+            matches!(&entry.paths[l].nodes[n as usize], Node::Draw { var: v, .. } if v == var)
+        });
         if random != draw {
             return Err(self.fail(format!("`{role}.{var}` draws in only one engine")));
         }
-        Ok(found)
+        Ok((e, leaves))
     }
 
     /// The outcome of the protocol assertion at `span`, as a Bool: whether its constraint has
@@ -473,25 +590,35 @@ impl<'p, F: Field> VmRun<'p, F> {
         span: Span,
         env: &Env<F>,
     ) -> Result<Dual<F>, Ev> {
-        let Some(&(e, c)) = self.prepared.asserts.get(&span) else {
+        let Some((e, cs)) = self.prepared.asserts.get(&span) else {
             return Err(self.fail(format!("no constraint for `{role}`'s assert at {span:?}")));
         };
+        let (e, cs) = (*e, cs.clone());
         if self.entry(e).role != role {
             return Err(self.fail(format!("the assert at {span:?} is another role's")));
         }
         let key = (Some(session), role.to_string());
         self.enter(ctx, &key, e, env)?;
         let mut open = self.open.remove(&key).expect("entered");
-        open.checked[c] = true;
-        let (n, want, _) = self.entry(e).constraints[c];
-        let r = self.truth(ctx, &mut open, n);
-        let r = match r {
-            Ok(Some(b)) => Ok(Dual {
-                sym: Sym::Bool,
-                val: Value::Bool(b == want),
-            }),
-            Ok(None) => Err(Ev::Unbound),
-            Err(e) => Err(e),
+        let r = match self.select_leaf(ctx, &mut open) {
+            Ok(l) => match cs.iter().find(|&&(ll, _)| ll == l) {
+                Some(&(_, c)) => {
+                    open.checked[c] = true;
+                    let (n, want, _) = self.entry(e).paths[l].constraints[c];
+                    match self.truth(ctx, &mut open, l, n) {
+                        Ok(Some(b)) => Ok(Dual {
+                            sym: Sym::Bool,
+                            val: Value::Bool(b == want),
+                        }),
+                        Ok(None) => Err(Ev::Unbound),
+                        Err(e) => Err(e),
+                    }
+                }
+                None => Err(self.fail(format!(
+                    "no constraint for `{role}`'s assert at {span:?} on path {l}"
+                ))),
+            },
+            Err(err) => Err(err),
         };
         open.aborted |= !matches!(
             r,
@@ -513,18 +640,20 @@ impl<'p, F: Field> VmRun<'p, F> {
         role: &str,
         span: Span,
     ) -> Option<(Sym<F>, Sym<F>)> {
-        let &(e, c) = self.prepared.asserts.get(&span)?;
-        let (n, want, _) = self.entry(e).constraints[c];
-        let Node::Eq(a, b) = self.entry(e).nodes[n as usize] else {
-            return None;
-        };
+        let (e, cs) = self.prepared.asserts.get(&span)?;
         let key = (Some(session), role.to_string());
         let mut open = self.open.remove(&key)?;
         let mut sides = None;
-        if open.entry == e && want {
-            let a = self.node(ctx, &mut open, a);
-            let b = self.node(ctx, &mut open, b);
-            sides = a.ok().zip(b.ok()).map(|(a, b)| (a.sym, b.sym));
+        if open.entry == *e
+            && let Some(l) = open.leaf
+            && let Some(&(_, c)) = cs.iter().find(|&&(ll, _)| ll == l)
+        {
+            let (n, want, _) = self.entry(*e).paths[l].constraints[c];
+            if want && let Node::Eq(a, b) = self.entry(*e).paths[l].nodes[n as usize] {
+                let a = self.node(ctx, &mut open, l, a);
+                let b = self.node(ctx, &mut open, l, b);
+                sides = a.ok().zip(b.ok()).map(|(a, b)| (a.sym, b.sym));
+            }
         }
         self.open.insert(key, open);
         sides
@@ -539,26 +668,29 @@ impl<'p, F: Field> VmRun<'p, F> {
         role: &str,
         span: Span,
     ) -> Option<(Dual<F>, Dual<F>)> {
-        let &(e, c) = self.prepared.asserts.get(&span)?;
-        let (n, want, _) = self.entry(e).constraints[c];
-        let Node::Eq(a, b) = self.entry(e).nodes[n as usize] else {
+        let (e, cs) = self.prepared.asserts.get(&span)?;
+        let open = self.open.get(&(Some(session), role.to_string()))?;
+        let l = open.leaf?;
+        let &(_, c) = cs.iter().find(|&&(ll, _)| ll == l)?;
+        let (n, want, _) = self.entry(*e).paths[l].constraints[c];
+        let Node::Eq(a, b) = self.entry(*e).paths[l].nodes[n as usize] else {
             return None;
         };
-        let open = self.open.get(&(Some(session), role.to_string()))?;
-        let side = |m: NodeId| open.memo.get(&m).cloned();
-        (open.entry == e && want).then(|| side(a).zip(side(b)))?
+        let side = |m: NodeId| open.memo.get(&(l, m)).cloned();
+        (open.entry == *e && want).then(|| side(a).zip(side(b)))?
     }
 
     fn node<R: RngCore + CryptoRng>(
         &mut self,
         ctx: &mut Ctx<'_, R, F>,
         open: &mut Open<F>,
+        leaf: usize,
         n: NodeId,
     ) -> Result<Dual<F>, Ev> {
-        if let Some(d) = open.memo.get(&n) {
+        if let Some(d) = open.memo.get(&(leaf, n)) {
             return Ok(d.clone());
         }
-        let node = &self.entry(open.entry).nodes[n as usize];
+        let node = &self.entry(open.entry).paths[leaf].nodes[n as usize];
         let d = match node {
             Node::Field(v) | Node::Inbox(v) => open.start.get(v).cloned().ok_or(Ev::Unbound)?,
             Node::Draw { var, bytes } => match open.draws.get(var) {
@@ -596,22 +728,31 @@ impl<'p, F: Field> VmRun<'p, F> {
                 }
             }
             &Node::Add(a, b) | &Node::PointAdd(a, b) => {
-                let (a, b) = (self.node(ctx, open, a)?, self.node(ctx, open, b)?);
+                let (a, b) = (
+                    self.node(ctx, open, leaf, a)?,
+                    self.node(ctx, open, leaf, b)?,
+                );
                 self.binary(BinaryOp::Add, a, b)?
             }
             &Node::Sub(a, b) => {
-                let (a, b) = (self.node(ctx, open, a)?, self.node(ctx, open, b)?);
+                let (a, b) = (
+                    self.node(ctx, open, leaf, a)?,
+                    self.node(ctx, open, leaf, b)?,
+                );
                 self.binary(BinaryOp::Sub, a, b)?
             }
             &Node::Mul(a, b) => {
-                let (a, b) = (self.node(ctx, open, a)?, self.node(ctx, open, b)?);
+                let (a, b) = (
+                    self.node(ctx, open, leaf, a)?,
+                    self.node(ctx, open, leaf, b)?,
+                );
                 self.binary(BinaryOp::Mul, a, b)?
             }
             &Node::PointDbl(a) => {
-                let a = self.node(ctx, open, a)?;
+                let a = self.node(ctx, open, leaf, a)?;
                 self.binary(BinaryOp::Add, a.clone(), a)?
             }
-            &Node::Neg(a) | &Node::PointNeg(a) => match self.node(ctx, open, a)? {
+            &Node::Neg(a) | &Node::PointNeg(a) => match self.node(ctx, open, leaf, a)? {
                 Dual {
                     sym: Sym::Scalar(p),
                     val: Value::Scalar(s),
@@ -629,7 +770,7 @@ impl<'p, F: Field> VmRun<'p, F> {
                 _ => return Err(self.fail("a negation of a value that is no scalar or point")),
             },
             &Node::Pow(a, k) => {
-                let a = self.node(ctx, open, a)?;
+                let a = self.node(ctx, open, leaf, a)?;
                 let one = Dual {
                     sym: Sym::Scalar(Poly::constant(F::ONE)),
                     val: Value::Scalar(F::ONE.into()),
@@ -640,7 +781,7 @@ impl<'p, F: Field> VmRun<'p, F> {
                 }
                 acc
             }
-            &Node::Inv(a) => match self.node(ctx, open, a)? {
+            &Node::Inv(a) => match self.node(ctx, open, leaf, a)? {
                 // The compiled entry traps on `inv(0)`: the participant aborts, as in the AST
                 // engine, and the rest of the run goes on without it.
                 Dual {
@@ -663,7 +804,10 @@ impl<'p, F: Field> VmRun<'p, F> {
             Node::Msm(terms) => {
                 let mut acc: Option<Dual<F>> = None;
                 for &(k, p) in terms {
-                    let (k, p) = (self.node(ctx, open, k)?, self.node(ctx, open, p)?);
+                    let (k, p) = (
+                        self.node(ctx, open, leaf, k)?,
+                        self.node(ctx, open, leaf, p)?,
+                    );
                     let term = self.binary(BinaryOp::Mul, k, p)?;
                     acc = Some(match acc {
                         None => term,
@@ -676,21 +820,24 @@ impl<'p, F: Field> VmRun<'p, F> {
                 }
             }
             &Node::Eq(a, b) => {
-                let (a, b) = (self.node(ctx, open, a)?, self.node(ctx, open, b)?);
+                let (a, b) = (
+                    self.node(ctx, open, leaf, a)?,
+                    self.node(ctx, open, leaf, b)?,
+                );
                 self.binary(BinaryOp::Eq, a, b)?
             }
-            &Node::Not(a) => match self.node(ctx, open, a)?.val {
+            &Node::Not(a) => match self.node(ctx, open, leaf, a)?.val {
                 Value::Bool(b) => bool_dual(!b),
                 _ => return Err(self.fail("a negation of a value that is no Bool")),
             },
-            &Node::NonZero(a) => match self.node(ctx, open, a)?.val {
+            &Node::NonZero(a) => match self.node(ctx, open, leaf, a)?.val {
                 Value::Scalar(s) => bool_dual(!s.is_zero()),
                 _ => return Err(self.fail("a zero test of a value that is no scalar")),
             },
             Node::Hash { scalar, tag, items } => {
                 let mut payload = Vec::with_capacity(items.len());
                 for &(kind, m) in items {
-                    let d = self.node(ctx, open, m)?;
+                    let d = self.node(ctx, open, leaf, m)?;
                     let expect = match &d.val {
                         Value::Scalar(_) => 1,
                         Value::Point(_) => 2,
@@ -713,7 +860,7 @@ impl<'p, F: Field> VmRun<'p, F> {
                 val: Value::Bytes(b.clone()),
             },
             &Node::Slice(m, i, j) => {
-                let d = self.node(ctx, open, m)?;
+                let d = self.node(ctx, open, leaf, m)?;
                 let sliced = match &d.val {
                     Value::Bytes(b) => bytes::parts(&d.sym, b.len())
                         .and_then(|p| bytes::slice(&p, i, j))
@@ -731,7 +878,7 @@ impl<'p, F: Field> VmRun<'p, F> {
             Node::Cat(xs) => {
                 let mut acc: Option<(Vec<bytes::Part>, Vec<u8>)> = None;
                 for &m in xs {
-                    let d = self.node(ctx, open, m)?;
+                    let d = self.node(ctx, open, leaf, m)?;
                     let Value::Bytes(b) = &d.val else {
                         return Err(self.fail("`++` of a value that is not a byte string"));
                     };
@@ -752,7 +899,7 @@ impl<'p, F: Field> VmRun<'p, F> {
                 }
             }
         };
-        open.memo.insert(n, d.clone());
+        open.memo.insert((leaf, n), d.clone());
         Ok(d)
     }
 

@@ -56,6 +56,8 @@ pub enum Reason {
     Unbound,
     /// An intrinsic argument that is not a whole node of the declared kind.
     IntrinsicArgument,
+    /// More distinct guarded execution paths than `max_paths` allows.
+    PathLimit,
 }
 
 /// A lift that stopped: where, and why.
@@ -1026,10 +1028,16 @@ impl<'a> Lifter<'a> {
     }
 
     /// A point whose coordinates were each decoded from the next 32 bytes of one bytes node,
-    /// as a role reads a point from its state: that point, decoded from those bytes.
+    /// as a role reads a point from its state: that point, decoded from those bytes. On
+    /// secp256k1, the third slot is the 1-byte `inf` flag at offset `+64`.
     fn stored(&mut self, tags: &[Tag], words: &[U256]) -> Option<NodeId> {
         let mut at: Option<(Codec, NodeId, u32)> = None;
-        for (k, &t) in (0..).zip(tags) {
+        let coord_count = if self.group.prime_order() && tags.len() == 3 {
+            2
+        } else {
+            tags.len()
+        };
+        for (k, &t) in (0..).zip(&tags[..coord_count]) {
             let Tag::Whole(d) = t else { return None };
             let Node::Decode(c @ Codec::Word(_), b) = self.nodes[d as usize].0 else {
                 return None;
@@ -1046,8 +1054,21 @@ impl<'a> Lifter<'a> {
         let (Codec::Word(e), base, off) = at? else {
             return None;
         };
-        let p = self.group.point(words)?;
-        let len = 32 * tags.len() as u32;
+        let (p, len) = if self.group.prime_order() && tags.len() == 3 {
+            let inf_ok = match tags[2] {
+                Tag::LitChain(id) => {
+                    let c = &self.lits[id as usize];
+                    c.a == base && c.bytes.len() == 1 && c.bytes.get(&(off + 64)) == Some(&1)
+                }
+                _ => false,
+            };
+            if !inf_ok {
+                return None;
+            }
+            (self.group.lib_point(words)?, 65u32)
+        } else {
+            (self.group.point(words)?, 32 * tags.len() as u32)
+        };
         let Val::Bytes(all) = self.val(base) else {
             return None;
         };

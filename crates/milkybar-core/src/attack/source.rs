@@ -237,6 +237,9 @@ impl<F: Field> RunSource<F> for Vm<'_> {
     }
 
     fn tag_binding(&self, goal: &goals::Agreement<'_>) -> Option<TagBinding> {
+        if self.prepared.summary.has_branches() {
+            return None;
+        }
         summary_tag_binding(self.prepared.summary, goal)
     }
 
@@ -248,6 +251,9 @@ impl<F: Field> RunSource<F> for Vm<'_> {
         witness: &str,
     ) -> Option<String> {
         let summary = self.prepared.summary;
+        if summary.has_branches() {
+            return None;
+        }
         summary_special_soundness(self.proto, summary, run, verifier, owner, witness)
     }
 
@@ -256,18 +262,30 @@ impl<F: Field> RunSource<F> for Vm<'_> {
     }
 
     fn in_fragment(&self, verifier: &str) -> Result<(), String> {
+        if self.prepared.summary.has_branches() {
+            return Err("a branching summary is not yet supported by the fragment check".into());
+        }
         summary_in_fragment(self.proto, self.prepared.summary, verifier)
     }
 
     fn agreement_coverage_gap(&self, goal: &GoalKind) -> Option<String> {
+        if self.prepared.summary.has_branches() {
+            return Some("a branching summary is not yet supported by coverage analysis".into());
+        }
         summary_agreement_coverage_gap(self.prepared.summary, goal)
     }
 
     fn secrecy_coverage_gap(&self) -> Option<String> {
+        if self.prepared.summary.has_branches() {
+            return Some("a branching summary is not yet supported by coverage analysis".into());
+        }
         summary_secrecy_coverage_gap(self.prepared.summary)
     }
 
     fn oracle_slots(&self, verifier: &str) -> Vec<Slot<'_>> {
+        if self.prepared.summary.has_branches() {
+            return Vec::new();
+        }
         summary_slots(self.proto, self.prepared.summary, verifier)
     }
 
