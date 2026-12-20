@@ -7,6 +7,7 @@ use rand_core::RngCore;
 
 mod attack_header;
 mod attack_json;
+mod chart;
 mod compile;
 mod confirm_vm;
 mod ct;
@@ -410,14 +411,23 @@ fn attack_cmd(path: &str, args: &flags::Args) {
                 attack_trace,
             } => {
                 println!("{}\n      {summary}", verdict("ATTACK"));
+                let tty = tty::stdout_is_tty();
                 if let Some(vm) = vm.as_mut() {
                     let replay = vm.confirm(&ast, source, attack_trace);
                     println!("      vm: {}", replay.line(vm.isa()));
+                    if let (true, confirm_vm::Replay::Confirmed { steps, .. }) = (tty, &replay) {
+                        let steps: Vec<_> = steps.iter().map(|(s, g)| (s.as_str(), *g)).collect();
+                        for bar in tty::gas_bars(&steps, None) {
+                            println!("        {bar}");
+                        }
+                    }
                 }
                 for d in derivation {
                     println!("        attacker derivation: {d}");
                 }
-                for t in trace {
+                let chart = || chart::draw(attack_trace, tty::unicode(), diag::use_color());
+                let lines = if tty { chart() } else { trace.clone() };
+                for t in lines {
                     println!("        {t}");
                 }
             }

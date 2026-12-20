@@ -64,7 +64,7 @@ fn vm_replay(replay: Option<&(Replay, u16)>) -> Json {
     };
     let (status, isa) = (replay.status().into(), format!("vm-isa-{isa}").into());
     match replay {
-        Replay::Confirmed { sha256, gas } => Json::obj([
+        Replay::Confirmed { sha256, gas, .. } => Json::obj([
             ("status", status),
             ("isa", isa),
             ("artifact_sha256", sha256.as_str().into()),
