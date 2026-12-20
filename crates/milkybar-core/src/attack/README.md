@@ -1336,6 +1336,13 @@ blockers leave `examples/docs/dh_mac_hash.mb` (4 goals, WS8 P1) and
   two reasons: it is a separately planned milestone with the largest verdict
   change of the close-out, and `driver.rs` has one writer at a time (#282 is
   open on it).
+- *Done (WS8 P1 PR2).* `driver.rs` now computes `shielded[i]` from `certify`
+  for each secrecy goal the cross-wire gap would leave UNKNOWN (sequential
+  runs, no primitive, no timed grant) and accepts HOLDS when it is `Ok`. All 9
+  goals move from UNKNOWN to HOLDS, as does the same shape in
+  `examples/docs/dh_mac_hash.mb`; heldout is unchanged. Near misses that
+  `certify` refuses (S1, S2) stay UNKNOWN
+  (`shield_tests.rs refused_near_misses_stay_unknown`).
 
 **WS8 P2: `or_proof` soundness (1 goal; truth ATTACK).**
 - *Correction to the plan.* §2 of the close-out plan lists this goal under

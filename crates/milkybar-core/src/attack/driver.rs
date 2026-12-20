@@ -18,6 +18,7 @@ use super::oracle::Oracle;
 use super::report::{attack_trace, describe, trace_of};
 use super::schedule;
 use super::search::{DerivOutcome, DerivState, derive_for_session};
+use super::shield::certify;
 use super::sim::{Opt, derived_terms_allowed, interleaved_options, options_for, send_slots};
 use super::soundness::{SoundnessGate, analyze_soundness, forge_soundness, two_session_facts};
 use super::source::{Ast, RunSource};
@@ -825,6 +826,34 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
         }
     }
 
+    // WS8 P1: a secrecy goal the cross-wire gap would leave UNKNOWN holds when
+    // every delivery reaches the attacker only through hashes (`shield.rs`,
+    // conditions S0-S4). Sequential runs and group and hash terms only.
+    let shielded: Vec<bool> = proto
+        .goals
+        .iter()
+        .enumerate()
+        .map(|(i, g)| match &g.kind {
+            GoalKind::Secrecy {
+                owner,
+                var,
+                forward,
+                ..
+            } if results[i].is_none()
+                && !masked[i]
+                && !settings.passive
+                && !settings.interleave
+                && !prims
+                && timing[i].grants.is_empty()
+                && super::coverage::secrecy_coverage_gap(proto).is_some() =>
+            {
+                let work = goal_work[i].clone();
+                certify(proto, src, rng, &owner.name, &var.name, *forward, work).is_ok()
+            }
+            _ => false,
+        })
+        .collect();
+
     // Best-effort derivation-based attack finder: for each agreement goal, try
     // to solve the verifier's acceptance condition for messages drawn from the
     // span of what the attacker knows, then replay each candidate concretely.
@@ -1367,6 +1396,7 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 if matches!(g.kind, GoalKind::Secrecy { .. })
                     && !settings.passive
                     && !masked[i]
+                    && !shielded[i]
                     && let Some(why) = super::coverage::secrecy_coverage_gap(proto)
                 {
                     return Verdict::Unknown(format!(
@@ -1400,6 +1430,11 @@ pub(super) fn attack_in<R: RngCore + CryptoRng, F: Field, S: RunSource<F>>(
                 if !attacker_delivers && !settings.passive {
                     bounds.push_str(
                         ", and no step sends a message, so that configuration is every attacker strategy",
+                    );
+                }
+                if shielded[i] {
+                    bounds.push_str(
+                        ", and every delivery reaches the attacker only through a hash, so no choice of deliveries reveals the target (shield certificate S0-S4)",
                     );
                 }
                 if masked[i] {
