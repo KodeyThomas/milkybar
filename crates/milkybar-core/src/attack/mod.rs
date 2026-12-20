@@ -73,6 +73,7 @@ use crate::span::Span;
 use crate::term::Value;
 
 pub use budget::{MAX_ATTACK_WORK, MAX_SECRECY_EXTRA};
+pub use declared::{TraceReplay, VmReplay};
 pub use driver::attack;
 pub use source::{Agreement, RuleOutcome, attack_with_summary, compare, compare_rules};
 
