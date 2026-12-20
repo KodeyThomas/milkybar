@@ -195,7 +195,6 @@ fn keccak_permute(f: &mut FuncAsm) {
 /// Entry: permutes and returns the state as 25 big-endian words.
 fn keccak_main(f: &mut FuncAsm) {
     f.call(0);
-    f.op(POP); // status word
     for i in (0..STATE_WORDS).rev() {
         mstore(f, off(0, i));
     }
@@ -250,7 +249,6 @@ pub fn modmul_chain_program() -> (Program, usize) {
     modmul_chain_body(f0);
     let f1 = p.func(3, 0);
     f1.call(0);
-    f1.op(POP);
     f1.push_u64(0);
     f1.op(MSTORE);
     f1.push_u64(32);

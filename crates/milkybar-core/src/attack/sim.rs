@@ -6,6 +6,7 @@ use super::algebra::{Atom, Dual, Env, Ev, Poly, Sym};
 use super::deriv::{Deriv, resolve_deriv};
 use super::eval::Ctx;
 use super::schedule::Event;
+use super::summary::VmRun;
 use crate::ast::{BinaryOp, BindingKind, Expr, ExprKind, LocalStmt, Protocol, RoleItem, StepItem};
 use crate::codes;
 use crate::group::{Field, GroupId};
@@ -333,8 +334,11 @@ pub(super) fn identity_encodable<F: Field>() -> bool {
     encodable::<F>(&Value::Point(F::identity().into()))
 }
 
-/// Derived attacker terms (symbolic derivations and constant deliveries) are
-/// only sound when the symbolic model can distinguish every declared generator.
+/// Whether one generator anchors every point. Each declared generator is its
+/// own atom with its own concrete point, but derived point terms, constant
+/// deliveries and the knowledge closure's scalar-times-point rows are built
+/// over the first generator only, so with several generators they stay off;
+/// the agreement search runs a narrower scalar-only shape (`search.rs`).
 pub(super) fn derived_terms_allowed(proto: &Protocol) -> bool {
     proto.groups.len() <= 1
 }
@@ -399,6 +403,24 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
     rewind: Option<&str>,
     markers: Option<&MarkerPlan>,
     events: &[Event],
+) -> Result<RunData<'a, R, F>, SimError> {
+    simulate_with(
+        proto, rng, sessions, config, rewind, markers, events, &mut None,
+    )
+}
+
+/// [`simulate_on`], with every binding and assertion evaluated from the entry summaries of
+/// `vm` when given (`summary.rs`); the statement skeleton stays the protocol's.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn simulate_with<'a, R: RngCore + CryptoRng, F: Field>(
+    proto: &Protocol,
+    rng: &'a mut R,
+    sessions: usize,
+    config: &[Opt<F>],
+    rewind: Option<&str>,
+    markers: Option<&MarkerPlan>,
+    events: &[Event],
+    vm: &mut Option<VmRun<'_, F>>,
 ) -> Result<RunData<'a, R, F>, SimError> {
     let profile = proto.group_profile().map_err(|d| SimError {
         message: d.message,
@@ -507,7 +529,14 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
                     ctx.label = format!("{role}.{}", b.name.name);
                     ctx.sym.expect = super::symmetric::annotation(b);
                     let env = longterm.get(role).unwrap().clone();
-                    ctx.eval(&env, &b.value).map(|d| {
+                    let value = match vm.as_mut() {
+                        None => ctx.eval(&env, &b.value),
+                        Some(vm) => {
+                            let random = is_random_call(&b.value);
+                            vm.binding(&mut ctx, None, role, None, &b.name.name, &env, random)
+                        }
+                    };
+                    value.map(|d| {
                         longterm
                             .get_mut(role)
                             .unwrap()
@@ -557,6 +586,7 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
         step_asserts: false,
         solve: None,
         widths: std::cell::OnceCell::new(),
+        vm,
     };
     for st in &proto.steps {
         for it in &st.items {
@@ -586,6 +616,12 @@ pub(super) fn simulate_on<'a, R: RngCore + CryptoRng, F: Field>(
             Event::Deliver { slot } => run.deliver(slot)?,
             Event::Verify { session } => run.verify(session)?,
         }
+    }
+    if let Some(vm) = run.vm.as_mut() {
+        vm.finish(&mut run.ctx).map_err(|e| match e {
+            Ev::Fatal(message, span) => SimError { message, span },
+            Ev::Unbound => "the VM run is incomplete".into(),
+        })?;
     }
     Ok(run.finish(role_publics))
 }
@@ -624,7 +660,7 @@ struct InFlight<F: Field> {
 }
 
 /// The state `simulate` threads through the schedule's events.
-struct Run<'a, 'p, R: RngCore + CryptoRng, F: Field> {
+struct Run<'a, 'p, 'v, 'w, R: RngCore + CryptoRng, F: Field> {
     proto: &'p Protocol,
     config: &'p [Opt<F>],
     rewind: Option<&'p str>,
@@ -644,15 +680,17 @@ struct Run<'a, 'p, R: RngCore + CryptoRng, F: Field> {
     /// Each wire slot's `Bytes<N>` width (`analyzer::wire_types`), worked out
     /// on first need: only a stopped sender's slot lacks a value to read it from.
     widths: std::cell::OnceCell<Vec<Option<usize>>>,
+    vm: &'v mut Option<VmRun<'w, F>>,
 }
 
-impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
+impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, '_, '_, R, F> {
     fn step(&mut self, s: usize, step: usize, item: usize) -> Result<(), SimError> {
         let st = &self.proto.steps[step];
         let StepItem::RoleBlock(rb) = &st.items[item] else {
             unreachable!("a step event names a role block")
         };
         let role = rb.role.name.as_str();
+        let step_name = st.name.name.as_str();
         let sess = &mut self.sessions[s];
         if sess.aborted.contains(role) {
             return Ok(());
@@ -671,13 +709,25 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                         && random
                         && let Some(d) = self.random_cache.get(&cache_key)
                     {
+                        if let Some(vm) = self.vm.as_mut() {
+                            let env = &sess.env[role];
+                            vm.replayed_draw(&mut self.ctx, s, role, step_name, name, env, d)
+                                .map_err(fatal)?;
+                        }
                         sess.bind(role, name, d.clone(), public);
                         continue;
                     }
                     self.ctx.label = format!("{role}.{name}#{s}");
                     self.ctx.program_oracle = rewinding && s > 0;
                     self.ctx.sym.expect = super::symmetric::annotation(b);
-                    let r = self.ctx.eval(&sess.env[role], &b.value);
+                    let env = &sess.env[role];
+                    let r = match self.vm.as_mut() {
+                        None => self.ctx.eval(env, &b.value),
+                        Some(vm) => {
+                            let ctx = &mut self.ctx;
+                            vm.binding(ctx, Some(s), role, Some(step_name), name, env, random)
+                        }
+                    };
                     self.ctx.program_oracle = false;
                     match r {
                         Ok(d) => {
@@ -699,7 +749,12 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                     }
                     self.ctx.sym.step_checks = true;
                     self.ctx.program_oracle = false;
-                    match self.ctx.eval(&sess.env[role], &a.expr) {
+                    let env = &sess.env[role];
+                    let r = match self.vm.as_mut() {
+                        None => self.ctx.eval(env, &a.expr),
+                        Some(vm) => vm.assertion(&mut self.ctx, s, role, a.span, env),
+                    };
+                    match r {
                         Ok(Dual {
                             val: Value::Bool(true),
                             ..
@@ -812,6 +867,7 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             _ => None,
         };
         if let Opt::Derived(d) = &opt
+            && d.point
             && !d.is_constant()
             && !derived_terms_allowed(proto)
         {
@@ -942,7 +998,12 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                 continue;
             }
             for a in &v.asserts {
-                match self.ctx.eval(&sess.env[&role.name], &a.expr) {
+                let env = &sess.env[&role.name];
+                let r = match self.vm.as_mut() {
+                    None => self.ctx.eval(env, &a.expr),
+                    Some(vm) => vm.assertion(&mut self.ctx, s, &role.name, a.span, env),
+                };
+                match r {
                     Ok(Dual {
                         val: Value::Bool(true),
                         ..
@@ -970,6 +1031,14 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
                     continue;
                 }
                 for a in &v.asserts {
+                    if let Some(vm) = self.vm.as_mut() {
+                        match vm.sides(&mut self.ctx, s, &plan.role, a.span) {
+                            Some((Sym::Scalar(l), Sym::Scalar(r)))
+                            | Some((Sym::Point(l), Sym::Point(r))) => asserts.push(l.sub(&r)),
+                            _ => algebraic = false,
+                        }
+                        continue;
+                    }
                     let ExprKind::Binary {
                         op: BinaryOp::Eq,
                         left,
@@ -1022,6 +1091,13 @@ impl<'a, R: RngCore + CryptoRng, F: Field> Run<'a, '_, R, F> {
             aborted,
             solve: self.solve,
         }
+    }
+}
+
+fn fatal(e: Ev) -> SimError {
+    match e {
+        Ev::Fatal(message, span) => SimError { message, span },
+        Ev::Unbound => "unbound value".into(),
     }
 }
 

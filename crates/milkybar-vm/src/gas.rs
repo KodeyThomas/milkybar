@@ -1,13 +1,12 @@
-//! Gas schedules `mb-vm-gas-v1` (`gas_schedule_id = 1`, for `vm-isa-1`) and
-//! `mb-vm-gas-v2` (`2`, for `vm-isa-2`), which reprices `MULMOD`
-//! ([`G_MULMOD_V2`]) and adds the precompiles (`G_F_*`, `G_EC_*`), `CSELECT`,
-//! `ARGDATA*` and the call-buffer copies at the existing tiers (`README.md`, R9).
-//! Changing any value requires a new schedule id.
+//! Gas schedule `mb-vm-gas-v2` (`gas_schedule_id = 2`, for `vm-isa-2`): the
+//! base tiers, [`G_MULMOD`], the precompiles (`G_F_*`, `G_EC_*`), and
+//! `CSELECT`, `ARGDATA*` and the call-buffer copies at the existing tiers
+//! (`README.md`, R9). Changing any value requires a new schedule id.
 
 use crate::u256::U256;
 
-/// The schedule of `vm-isa-1`, which the assembler and lowering emit.
-pub const GAS_SCHEDULE_ID: u32 = 1;
+/// The schedule of `vm-isa-2`, which the assembler and lowering emit.
+pub const GAS_SCHEDULE_ID: u32 = 2;
 
 pub const G_ZERO: u64 = 0;
 pub const G_JUMPDEST: u64 = 1;
@@ -24,15 +23,14 @@ pub const G_COPY_WORD: u64 = 3;
 pub const G_CALL: u64 = 40;
 pub const G_RETURN_BASE: u64 = 5;
 
-/// `MULMOD` under `mb-vm-gas-v2`: `ceil(1.5 * 0.32 gas/ns * 108 ns)`, its
-/// measured time at the bytecode throughput (`crates/milkybar-vm/README.md`,
-/// sections 1 and 6). `mb-vm-gas-v1` keeps `G_MID`.
-pub const G_MULMOD_V2: u64 = 52;
+/// `MULMOD`: `ceil(1.5 * 0.32 gas/ns * 108 ns)`, its measured time at the
+/// bytecode throughput (`crates/milkybar-vm/README.md`, sections 1 and 6).
+pub const G_MULMOD: u64 = 52;
 
 // The `vm-isa-2` precompile prices, calibrated at M8 (`README.md`, section 6;
 // `scripts/calibrate-precompiles.sh`): each is `ceil(1.5 k t)` for the
 // worst-case time `t` measured on an idle reference machine and the
-// `vm-isa-1` bytecode throughput `k` = 0.409 gas/ns measured with it,
+// bytecode throughput `k` = 0.409 gas/ns measured with it (at `vm-isa-1`),
 // rounded up to a multiple of 8 below 1,000 and of 100 above. `SHA512_BLOCK`
 // and `KECCAK_F1600` are raised further, to cover the x86 CI runners, where
 // bytecode is relatively faster than these ops. A group op

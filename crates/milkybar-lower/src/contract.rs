@@ -9,7 +9,7 @@
 //! name, the last segment of its IR name, so an imported `std/prims.mb::prim_fadd`
 //! is `prim_fadd`, and module prefixes are dropped from the renderings. Matching
 //! what an item is is sound: the precompile replaces exactly the body it was
-//! checked against (`tests/prims.rs`, both ISAs). If several modules define a
+//! checked against (`tests/prims.rs`). If several modules define a
 //! prim, every one must match.
 
 use std::collections::{HashMap, HashSet};
@@ -35,12 +35,9 @@ const _: () = assert!(PRIMS.len() <= 32);
 pub(crate) struct Precompiles(u32);
 
 impl Precompiles {
-    /// The prims of `program` (already resolved for `isa`) that are the
-    /// contract definitions; none below `vm-isa-2`.
-    pub(crate) fn of(program: &ir::Program, isa: Isa) -> Self {
-        if isa != Isa::V2 {
-            return Self::default();
-        }
+    /// The prims of `program` (already resolved for the ISA) that are the
+    /// contract definitions.
+    pub(crate) fn of(program: &ir::Program) -> Self {
         let mut items = Items::new(program);
         let bits = PRIMS
             .iter()

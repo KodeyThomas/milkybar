@@ -1102,6 +1102,53 @@ fn kem_coin_reuse(g: &mut Drbg) -> Case {
     }
 }
 
+/// Why: every delivery is a scalar and Bob's point equation over `G` and `H`
+/// is a function of public and delivered values only, so a changed `m` with
+/// recomputed `t` and `u` (or `t = m = 0` against `Q = q * H`) passes.
+fn two_generator_forge(g: &mut Drbg) -> Case {
+    let mut p = Proto::new(g, &["Alice", "Bob"]);
+    p.second_gen = true;
+    p.role("Alice", "secret q = random(Scalar); public Q = q * H;");
+    p.role("Bob", "knows Alice.Q;");
+    let challenge = g.chance(1, 2);
+    if challenge {
+        p.step("step s0 { Bob { let c = random(Scalar); } Bob -> Alice: c; }");
+    }
+    let vars: Vec<String> = ["m", "c"][..1 + challenge as usize]
+        .iter()
+        .map(|v| v.to_string())
+        .collect();
+    let (lg, lh) = (Lin::random(g, &vars), Lin::random(g, &vars));
+    let (lets, check, how) = match g.below(3) {
+        0 => (
+            format!("let t = {lg}; let u = {lh};"),
+            format!("t * G + u * H == ({lg}) * G + ({lh}) * H"),
+            "a changed m with recomputed t and u",
+        ),
+        1 => (
+            "let t = m * q; let u = 0 * m;".to_string(),
+            "t * H + u * G == m * Q".to_string(),
+            "m = t = u = 0",
+        ),
+        _ => (
+            format!("let t = {lg}; let u = m;"),
+            format!("t * G + u * H == ({lg}) * G + m * H"),
+            "a changed m with recomputed t, the H terms cancelling",
+        ),
+    };
+    p.step(format!(
+        "step s1 {{ Alice {{ let m = random(Scalar); {lets} }} Alice -> Bob: m, t, u; }}"
+    ));
+    p.verify.push(format!("verify Bob {{ assert {check}; }}"));
+    let inj = if g.chance(1, 2) { "" } else { " non_injective" };
+    p.goal = format!("agreement Bob accepts with Alice on {{ m }}{inj}");
+    Case {
+        shape: "two_generator_forge",
+        why: format!("Bob checks {check} over public and delivered scalars, so {how} passes"),
+        proto: p,
+    }
+}
+
 const SHAPES: &[fn(&mut Drbg) -> Case] = &[
     soundness_forge,
     leaked_key_mac,
@@ -1114,6 +1161,7 @@ const SHAPES: &[fn(&mut Drbg) -> Case] = &[
     corrupt_dh,
     hash_known,
     agreement_forge,
+    two_generator_forge,
     replay,
     multi_session_nonce,
     aead_known_key,

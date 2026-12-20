@@ -62,7 +62,6 @@ fn library() -> Vec<LibFile> {
 }
 
 fn bodies(
-    label: &str,
     artifact: &VerifiedArtifact,
     functions: &[LoweredFunction],
     source: &str,
@@ -93,9 +92,7 @@ fn bodies(
                 .filter(|m| included.iter().any(|l| l.name == **m))
                 .copied()
                 .collect();
-            let hash = artifact
-                .function_hash(f.vm_index)
-                .unwrap_or_else(|| panic!("{label}: {} has no function hash", f.name));
+            let hash = artifact.function_hash(f.vm_index);
             Some(((file, f.name.clone(), groups.join(" ")), hash))
         })
         .collect()
@@ -119,7 +116,7 @@ fn test_blocks(label: &str, files: &[String], lib: &[LibFile]) -> Vec<(String, B
             let l = t
                 .driver
                 .unwrap_or_else(|e| panic!("{label}: does not lower: {}", e[0].kind));
-            let b = bodies(&label, &l.artifact, &l.functions, &source, lib);
+            let b = bodies(&l.artifact, &l.functions, &source, lib);
             (label, b)
         })
         .collect()
@@ -140,13 +137,7 @@ fn protocol(name: &str, text: &str, lib: &[LibFile]) -> Vec<(String, Bodies)> {
         .enumerate()
         .map(|(i, set)| {
             let label = format!("{name} artifact {i}");
-            let b = bodies(
-                &label,
-                &set.artifact,
-                &set.functions,
-                &artifacts.source,
-                lib,
-            );
+            let b = bodies(&set.artifact, &set.functions, &artifacts.source, lib);
             (label, b)
         })
         .collect()

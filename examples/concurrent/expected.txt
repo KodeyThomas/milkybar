@@ -12,3 +12,7 @@ soundness A accepts => knows B.xb  UNKNOWN
 agreement Verifier accepts with A on {R, s}  ATTACK
 examples/concurrent/nonce_fold.mb
 soundness A accepts => knows B.xb  HOLDS
+examples/concurrent/response_sum.mb
+soundness V accepts => knows S.x  HOLDS
+examples/concurrent/unblind_offset.mb
+soundness U accepts => knows S.x  HOLDS

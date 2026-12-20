@@ -15,7 +15,6 @@ mod diag;
 mod exec;
 mod flags;
 mod fuzz;
-mod isa;
 mod json;
 mod lang_audit;
 mod lower;
@@ -44,14 +43,13 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "vm-run",
-        "milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--isa 1|2] [--tamper VAR]... [--drop VAR]... [--seed HEX] [--unchecked] [--trace]
+        "milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--tamper VAR]... [--drop VAR]... [--seed HEX] [--unchecked] [--trace]
   `milkybar run` on the lowered roles, one session on the VM, printing the same lines.
-  Exits as `run` does.
-  --isa 1|2      lower for vm-isa-N on gas schedule N (default 2)",
+  Exits as `run` does.",
     ),
     (
         "attack",
-        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N] [--isa 1|2]]
+        "milkybar attack <file.mb> [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N]]
   Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an
   error, 2 on any ATTACK, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), and 4 when
   the VM cannot reproduce an attack. Each ATTACK is replayed on the lowered roles; a protocol
@@ -61,8 +59,7 @@ const HELP: &[(&str, &str)] = &[
   --json         one JSON object per goal (see crates/milkybar-cli/README.md)
   --no-confirm-vm
                  skip the VM replay (--confirm-vm, the default, is a no-op)
-  --profile P    the replay's VM profile, with --gas N as for vm-run
-  --isa 1|2      the replay lowers for vm-isa-N on gas schedule N (default 2)",
+  --profile P    the replay's VM profile, with --gas N as for vm-run",
     ),
     (
         "explain",
@@ -81,16 +78,14 @@ const HELP: &[(&str, &str)] = &[
     ),
     (
         "compile",
-        "milkybar compile <file.mb> (--profile <default|researcher> [--gas N] [--isa 1|2] | --emit-source-only) --out DIR
-  Generate the implementation of every role and lower each entry to a verified artifact.
-  --isa 1|2      lower for vm-isa-N on gas schedule N (default 2)",
+        "milkybar compile <file.mb> (--profile <default|researcher> [--gas N] | --emit-source-only) --out DIR
+  Generate the implementation of every role and lower each entry to a verified artifact.",
     ),
     (
         "fuzz",
-        "milkybar fuzz <file.mb> --role R [--profile <default|researcher>] [--gas N] [--isa 1|2] [--iterations N] [--seed HEX] [--replay SCRIPT] [--unchecked]
+        "milkybar fuzz <file.mb> --role R [--profile <default|researcher>] [--gas N] [--iterations N] [--seed HEX] [--replay SCRIPT] [--unchecked]
   Fuzz one role's lowered implementation on the VM. Exits 1 on an error, 2 on a finding,
-  3 when the protocol cannot be fuzzed.
-  --isa 1|2      lower for vm-isa-N on gas schedule N (default 2)",
+  3 when the protocol cannot be fuzzed.",
     ),
 ];
 
@@ -304,7 +299,7 @@ fn run_cmd(path: &str, args: &flags::Args) {
         }
     }
 
-    let profile = isa::apply(milkybar_vm::Profile::default_profile(), isa::DEFAULT);
+    let profile = milkybar_vm::Profile::default_profile();
     let mut rng = seeded_rng(seed);
     if let Err(u) = vm_run::session(path, source, &ast, profile, faults, &mut rng, trace) {
         process::exit(if u.exhausted { 3 } else { 1 });

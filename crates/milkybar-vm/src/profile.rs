@@ -128,7 +128,7 @@ impl Profile {
             call_depth: DEFAULT_CALL_DEPTH,
             memory_bytes: DEFAULT_MEMORY_BYTES,
             gas_limit: DEFAULT_GAS_LIMIT,
-            gas_schedule_id: 1,
+            gas_schedule_id: 2,
             hard_cap_override: false,
             overridden_caps: Vec::new(),
         }
@@ -142,7 +142,7 @@ impl Profile {
             call_depth: RESEARCHER_CALL_DEPTH,
             memory_bytes: RESEARCHER_MEMORY_BYTES,
             gas_limit,
-            gas_schedule_id: 1,
+            gas_schedule_id: 2,
             hard_cap_override: false,
             overridden_caps: Vec::new(),
         }
@@ -200,7 +200,7 @@ impl Profile {
     }
 
     pub fn validate(&self) -> Result<(), ProfileError> {
-        if !matches!(self.gas_schedule_id, 1 | 2) {
+        if self.gas_schedule_id != crate::gas::GAS_SCHEDULE_ID {
             return Err(ProfileError::WrongSchedule(self.gas_schedule_id));
         }
         if self.stack_words_per_frame == 0 {

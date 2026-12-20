@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use milkybar_vm::asm::{FuncAsm, Program};
 use milkybar_vm::opcode::*;
 use milkybar_vm::{
-    Event, Isa, Outcome, Profile, RevertOrigin, TraceRecorder, TrapKind, U256, VerifiedArtifact,
+    Event, Outcome, Profile, RevertOrigin, TraceRecorder, TrapKind, U256, VerifiedArtifact,
 };
 
 const DUP2: u8 = DUP1 + 1;
@@ -20,20 +20,15 @@ const STEP_LIMIT: u64 = 100;
 /// The input `sum_to` rejects.
 const REJECTED: u64 = 13;
 
-/// The global index of every function by name, and the ISA it is assembled for.
+/// The global index of every function by name.
 struct Index {
     at: HashMap<&'static str, u32>,
-    isa: Isa,
 }
 
 impl Index {
-    /// `CALL name`, then `POP` of the success word `vm-isa-1` pushes.
+    /// `CALL name`.
     fn call<'f>(&self, f: &'f mut FuncAsm, name: &str) -> &'f mut FuncAsm {
-        f.call(self.at[name]);
-        if self.isa == Isa::V1 {
-            f.op(POP);
-        }
-        f
+        f.call(self.at[name])
     }
 }
 
@@ -144,7 +139,7 @@ struct Layout {
 }
 
 /// The subjects and `pads` padding functions in an order drawn from `seed`.
-fn layout(isa: Isa, seed: u64, pads: usize, profile: &Profile) -> Layout {
+fn layout(seed: u64, pads: usize, profile: &Profile) -> Layout {
     let pad_names = ["pad0", "pad1", "pad2", "pad3", "pad4"];
     let mut names: Vec<&'static str> = SUBJECTS.iter().map(|(n, _)| *n).collect();
     names.extend(&pad_names[..pads]);
@@ -157,8 +152,8 @@ fn layout(isa: Isa, seed: u64, pads: usize, profile: &Profile) -> Layout {
         names.swap(i, (state >> 33) as usize % (i + 1));
     }
     let at = (0u32..).zip(&names).map(|(i, n)| (*n, i)).collect();
-    let ix = Index { at, isa };
-    let mut p = Program::with_isa(isa);
+    let ix = Index { at };
+    let mut p = Program::new();
     for (k, name) in names.iter().enumerate() {
         let func = match SUBJECTS.iter().find(|(n, _)| n == name) {
             Some((_, build)) => build(&ix),
@@ -187,7 +182,7 @@ impl Layout {
     }
 
     fn hash(&self, name: &str) -> [u8; 32] {
-        self.art.function_hash(self.index(name)).unwrap()
+        self.art.function_hash(self.index(name))
     }
 
     /// The function containing `pc` and the offset from its `entry_pc`.
@@ -290,7 +285,7 @@ fn shuffled_layouts_run_identically() {
         ..profile_v2()
     };
     let layouts: Vec<Layout> = (0..12)
-        .map(|seed| layout(Isa::V2, seed, seed as usize % 6, &profile))
+        .map(|seed| layout(seed, seed as usize % 6, &profile))
         .collect();
     let starts: Vec<u32> = layouts
         .iter()
@@ -359,7 +354,7 @@ fn shuffled_layouts_run_identically() {
 fn self_recursion_runs_identically() {
     let profile = profile_v2();
     let layouts: Vec<Layout> = (0..12)
-        .map(|seed| layout(Isa::V2, seed, seed as usize % 6, &profile))
+        .map(|seed| layout(seed, seed as usize % 6, &profile))
         .collect();
     let depth = profile.call_depth;
     for n in [0, 1, 5, depth - 2, depth - 1, depth + 40] {
@@ -409,33 +404,16 @@ fn self_recursion_runs_identically() {
 #[test]
 fn hash_binds_the_callee() {
     let hashes = |leaf_value: u64| {
-        let mut p = Program::with_isa(Isa::V2);
+        let mut p = Program::new();
         p.func(0, 0).call(1).op(POP).op(STOP);
         p.func(0, 1).push_u64(leaf_value).op(RET);
         let (bytes, art) = p.build_with_bytes(&profile_v2(), Some(0)).unwrap();
         let code = bytes[bytes.len() - art.code().len()..].to_vec();
         let caller = code[..art.region_end(0) as usize].to_vec();
-        (
-            caller,
-            art.function_hash(0).unwrap(),
-            art.function_hash(1).unwrap(),
-        )
+        (caller, art.function_hash(0), art.function_hash(1))
     };
     let (a, b) = (hashes(1), hashes(2));
     assert_eq!(a.0, b.0, "caller bodies are byte-identical");
     assert_ne!(a.2, b.2);
     assert_ne!(a.1, b.1);
-}
-
-#[test]
-fn isa1_bodies_move_with_their_layout() {
-    let profile = Profile::default_profile();
-    let layouts: Vec<Layout> = (0..12)
-        .map(|seed| layout(Isa::V1, seed, seed as usize % 6, &profile))
-        .collect();
-    assert!(
-        layouts
-            .iter()
-            .any(|l| l.body("collatz_step") != layouts[0].body("collatz_step"))
-    );
 }
