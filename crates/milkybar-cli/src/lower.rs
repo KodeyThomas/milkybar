@@ -14,10 +14,6 @@ use milkybar_lower::{
 use milkybar_vm::outcome::TrapKind as VmTrapKind;
 use milkybar_vm::{Outcome as VmOutcome, Profile};
 
-pub fn usage() -> &'static str {
-    "Usage: milkybar lower compile <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] --out ARTIFACT [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower run <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--arg VALUE]... [--bytes-arg NAME=K]... [--bytes-result K]\n       milkybar lower exec <artifact.mbvm> [--entry NAME] --profile <default|researcher|custom> [profile flags] [--arg VALUE]...\n       milkybar lower ct <file.mb> --entry NAME --profile <default|researcher|custom> [profile flags] [--secret-arg NAME]... [--arg NAME=VALUE]... [--samples N] [--seed N] [--bytes-arg NAME=K]...\n       milkybar lower run-tests <file.mb> --profile <default|researcher|custom> [profile flags] [--fuel N] [--interp-mem N] [--interp-depth N]\n       --bundle NAME (not exec): compile <file.mb> after the files of that lib/lang/bundles.txt bundle\n       profile flags: --gas N (researcher, custom); --mem N, --stack N, --depth N, --allow-over-hard-cap (custom)"
-}
-
 pub(crate) struct Parsed {
     action: String,
     pub(crate) path: String,
@@ -41,46 +37,31 @@ pub(crate) struct Parsed {
     bundle: Option<String>,
 }
 
-fn fail_usage(message: &str) -> ! {
-    crate::flags::usage("lower", message)
+fn fail_usage(action: &str, message: &str) -> ! {
+    crate::flags::usage(&format!("lower {action}"), message)
 }
 
-fn parse_u64(flag: &str, raw: &str) -> u64 {
+fn parse_u64(action: &str, flag: &str, raw: &str) -> u64 {
     match raw.parse::<u64>() {
         Ok(v) => v,
-        Err(_) => fail_usage(&format!(
-            "{flag} needs a non-negative integer value, got `{raw}`"
-        )),
+        Err(_) => fail_usage(
+            action,
+            &format!("{flag} needs a non-negative integer value, got `{raw}`"),
+        ),
     }
 }
 
-fn parse_positive_u64(flag: &str, raw: &str) -> u64 {
-    let v = parse_u64(flag, raw);
+fn parse_positive_u64(action: &str, flag: &str, raw: &str) -> u64 {
+    let v = parse_u64(action, flag, raw);
     if v == 0 {
-        fail_usage(&format!("{flag} needs a positive integer value"));
+        fail_usage(action, &format!("{flag} needs a positive integer value"));
     }
     v
 }
 
 fn parse_args(args: &crate::flags::Args) -> Parsed {
-    let action = &args.operands[0];
-    if action == "help" {
-        println!("{}", usage());
-        process::exit(0);
-    }
-    if !matches!(
-        action.as_str(),
-        "compile" | "run" | "run-tests" | "exec" | "ct"
-    ) {
-        fail_usage(&format!(
-            "unknown `lower` action '{action}' (expected compile, run, run-tests, exec, or ct)"
-        ));
-    }
-    let Some(path) = args.operands.get(1) else {
-        if action == "exec" {
-            fail_usage("missing artifact file");
-        }
-        fail_usage("missing source file");
+    let [action, path] = &args.operands[..] else {
+        unreachable!("`flags` enforces one operand per `lower` action")
     };
     let mut parsed = Parsed {
         action: action.clone(),
@@ -110,138 +91,69 @@ fn parse_args(args: &crate::flags::Args) -> Parsed {
             "--entry" => parsed.entry = Some(value.to_string()),
             "--profile" => {
                 if parsed.profile.is_some() {
-                    fail_usage("--profile was given more than once");
+                    fail_usage(action, "--profile was given more than once");
                 }
                 parsed.profile = Some(value.to_string());
             }
-            "--gas" => parsed.gas = Some(parse_positive_u64(flag, value)),
-            "--mem" => parsed.mem = Some(parse_positive_u64(flag, value)),
-            "--stack" => parsed.stack = Some(parse_positive_u64(flag, value)),
-            "--depth" => parsed.depth = Some(parse_positive_u64(flag, value)),
+            "--gas" => parsed.gas = Some(parse_positive_u64(action, flag, value)),
+            "--mem" => parsed.mem = Some(parse_positive_u64(action, flag, value)),
+            "--stack" => parsed.stack = Some(parse_positive_u64(action, flag, value)),
+            "--depth" => parsed.depth = Some(parse_positive_u64(action, flag, value)),
             "--allow-over-hard-cap" => parsed.allow_over_hard_cap = true,
             "--bytes-arg" => {
                 let Some((name, words)) = value.split_once('=') else {
-                    fail_usage("--bytes-arg needs NAME=WORDS");
+                    fail_usage(action, "--bytes-arg needs NAME=WORDS");
                 };
                 if name.is_empty() {
-                    fail_usage("--bytes-arg needs a parameter name before `=`");
+                    fail_usage(action, "--bytes-arg needs a parameter name before `=`");
                 }
                 let words = words.parse::<u64>().unwrap_or_else(|_| {
-                    fail_usage(&format!(
-                        "--bytes-arg word count must be a non-negative integer, got `{words}`"
-                    ))
+                    fail_usage(
+                        action,
+                        &format!(
+                            "--bytes-arg word count must be a non-negative integer, got `{words}`"
+                        ),
+                    )
                 });
                 parsed.bytes_args.push((name.to_string(), words));
             }
-            "--bytes-result" => parsed.bytes_result = Some(parse_u64(flag, value)),
+            "--bytes-result" => parsed.bytes_result = Some(parse_u64(action, flag, value)),
             "--arg" => parsed.values.push(value.to_string()),
             "--out" => parsed.out = Some(value.to_string()),
-            "--fuel" => parsed.fuel = Some(parse_positive_u64(flag, value)),
-            "--interp-mem" => parsed.interp_mem = Some(parse_positive_u64(flag, value)),
+            "--fuel" => parsed.fuel = Some(parse_positive_u64(action, flag, value)),
+            "--interp-mem" => parsed.interp_mem = Some(parse_positive_u64(action, flag, value)),
             "--interp-depth" => {
-                let v = parse_positive_u64(flag, value);
+                let v = parse_positive_u64(action, flag, value);
                 parsed.interp_depth = Some(v.min(u32::MAX as u64) as u32);
             }
             "--secret-arg" => parsed.secret_args.push(value.to_string()),
-            "--samples" => parsed.samples = Some(parse_positive_u64(flag, value) as usize),
-            "--seed" => parsed.seed = Some(parse_u64(flag, value)),
+            "--samples" => parsed.samples = Some(parse_positive_u64(action, flag, value) as usize),
+            "--seed" => parsed.seed = Some(parse_u64(action, flag, value)),
             "--bundle" => parsed.bundle = Some(value.to_string()),
-            _ => unreachable!("flags::parse knows every `lower` flag"),
+            _ => unreachable!("`flags` enforces per-action `lower` flags"),
         }
     }
     parsed
 }
 
 fn validate_action(parsed: &Parsed) {
-    let ct_flags =
-        !parsed.secret_args.is_empty() || parsed.samples.is_some() || parsed.seed.is_some();
-    if ct_flags && parsed.action != "ct" {
-        fail_usage("`--secret-arg`, `--samples` and `--seed` only apply to `lower ct`");
+    let action = parsed.action.as_str();
+    // Per-action flag exclusions are enforced by `flags` before any file is read.
+    if matches!(action, "compile" | "run" | "ct") && parsed.entry.is_none() {
+        fail_usage(action, &format!("`lower {action}` needs --entry NAME"));
     }
-    if parsed.bundle.is_some() && parsed.action == "exec" {
-        fail_usage("`--bundle` applies to a source file, not to `lower exec`");
-    }
-    match parsed.action.as_str() {
-        "ct" => {
-            if parsed.entry.is_none() {
-                fail_usage("`lower ct` needs --entry NAME");
-            }
-            if parsed.out.is_some()
-                || parsed.fuel.is_some()
-                || parsed.interp_mem.is_some()
-                || parsed.interp_depth.is_some()
-            {
-                fail_usage("`lower ct` takes no --out, --fuel, --interp-mem or --interp-depth");
-            }
-        }
-        "compile" => {
-            if parsed.entry.is_none() {
-                fail_usage("`lower compile` needs --entry NAME");
-            }
-            if parsed.out.is_none() {
-                fail_usage("`lower compile` needs --out PATH");
-            }
-            if !parsed.values.is_empty() {
-                fail_usage("`--arg` only applies to `lower run`");
-            }
-            if parsed.fuel.is_some() || parsed.interp_mem.is_some() || parsed.interp_depth.is_some()
-            {
-                fail_usage(
-                    "`--fuel`, `--interp-mem`, and `--interp-depth` only apply to `lower run-tests`",
-                );
-            }
-        }
-        "run" => {
-            if parsed.entry.is_none() {
-                fail_usage("`lower run` needs --entry NAME");
-            }
-            if parsed.out.is_some() {
-                fail_usage("`--out` only applies to `lower compile`");
-            }
-            if parsed.fuel.is_some() || parsed.interp_mem.is_some() || parsed.interp_depth.is_some()
-            {
-                fail_usage(
-                    "`--fuel`, `--interp-mem`, and `--interp-depth` only apply to `lower run-tests`",
-                );
-            }
-        }
-        "exec" => {
-            if !parsed.bytes_args.is_empty() || parsed.bytes_result.is_some() {
-                fail_usage(
-                    "`--bytes-arg` and `--bytes-result` do not apply to `lower exec`; the manifest fixes them",
-                );
-            }
-            if parsed.out.is_some() {
-                fail_usage("`--out` only applies to `lower compile`");
-            }
-            if parsed.fuel.is_some() || parsed.interp_mem.is_some() || parsed.interp_depth.is_some()
-            {
-                fail_usage(
-                    "`--fuel`, `--interp-mem`, and `--interp-depth` only apply to `lower run-tests`",
-                );
-            }
-        }
-        "run-tests" => {
-            if parsed.entry.is_some() {
-                fail_usage("`--entry` does not apply to `lower run-tests`");
-            }
-            if !parsed.values.is_empty() {
-                fail_usage("`--arg` does not apply to `lower run-tests`");
-            }
-            if !parsed.bytes_args.is_empty() || parsed.bytes_result.is_some() {
-                fail_usage("`--bytes-arg` and `--bytes-result` do not apply to `lower run-tests`");
-            }
-            if parsed.out.is_some() {
-                fail_usage("`--out` only applies to `lower compile`");
-            }
-        }
-        _ => unreachable!(),
+    if action == "compile" && parsed.out.is_none() {
+        fail_usage(action, "`lower compile` needs --out PATH");
     }
 }
 
 fn named_profile(parsed: &Parsed) -> Profile {
+    let action = parsed.action.as_str();
     let Some(name) = parsed.profile.as_deref() else {
-        fail_usage("--profile is required (default, researcher, or custom)");
+        fail_usage(
+            action,
+            "--profile is required (default, researcher, or custom)",
+        );
     };
     let has_overrides = parsed.gas.is_some()
         || parsed.mem.is_some()
@@ -251,6 +163,7 @@ fn named_profile(parsed: &Parsed) -> Profile {
         "default" => {
             if has_overrides || parsed.allow_over_hard_cap {
                 fail_usage(
+                    action,
                     "`--profile default` uses the VM's existing default caps and takes no limit overrides",
                 );
             }
@@ -263,15 +176,16 @@ fn named_profile(parsed: &Parsed) -> Profile {
                 || parsed.allow_over_hard_cap
             {
                 fail_usage(
+                    action,
                     "`--profile researcher` takes only --gas N; its memory, stack, and depth caps are fixed",
                 );
             }
             let Some(gas) = parsed.gas else {
-                fail_usage("`--profile researcher` needs an explicit --gas N");
+                fail_usage(action, "`--profile researcher` needs an explicit --gas N");
             };
             match Profile::researcher(gas).validate() {
                 Ok(()) => Profile::researcher(gas),
-                Err(error) => fail_usage(&format!("invalid researcher profile: {error}")),
+                Err(error) => fail_usage(action, &format!("invalid researcher profile: {error}")),
             }
         }
         "custom" => {
@@ -284,12 +198,13 @@ fn named_profile(parsed: &Parsed) -> Profile {
                 parsed.allow_over_hard_cap,
             ) {
                 Ok(profile) => profile,
-                Err(error) => fail_usage(&format!("invalid custom profile: {error}")),
+                Err(error) => fail_usage(action, &format!("invalid custom profile: {error}")),
             }
         }
-        other => fail_usage(&format!(
-            "unknown profile '{other}' (expected default, researcher, or custom)"
-        )),
+        other => fail_usage(
+            action,
+            &format!("unknown profile '{other}' (expected default, researcher, or custom)"),
+        ),
     }
 }
 
@@ -449,13 +364,13 @@ pub(crate) fn function_at(lowered: &Lowered, pc: u32) -> Option<&str> {
     })
 }
 
-/// Print the secrecy diagnostics of `program` (WS14 M5) and exit 1 on an error, or on any
-/// diagnostic when `deny_warnings`.
-pub(crate) fn enforce_secrecy(
+/// Print the secrecy diagnostics of `program` (WS14 M5) and return `Err(errors)` on an error,
+/// or on any diagnostic when `deny_warnings`.
+pub(crate) fn check_secrecy(
     sources: &milkybar_lang::SourceMap,
     program: &milkybar_lang::ir::Program,
     deny_warnings: bool,
-) {
+) -> Result<(), usize> {
     let diags = milkybar_lang::secrecy::check(program);
     let errors = diags
         .iter()
@@ -469,6 +384,19 @@ pub(crate) fn enforce_secrecy(
             "\nsecrecy: {errors} error(s), {} warning(s)",
             diags.len() - errors
         );
+        return Err(errors);
+    }
+    Ok(())
+}
+
+/// Print the secrecy diagnostics of `program` (WS14 M5) and exit 1 on an error, or on any
+/// diagnostic when `deny_warnings`.
+pub(crate) fn enforce_secrecy(
+    sources: &milkybar_lang::SourceMap,
+    program: &milkybar_lang::ir::Program,
+    deny_warnings: bool,
+) {
+    if check_secrecy(sources, program, deny_warnings).is_err() {
         process::exit(1);
     }
 }

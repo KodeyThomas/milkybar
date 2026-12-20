@@ -360,15 +360,10 @@ fn the_product_closure_reports_when_it_is_cut() {
     );
 }
 
-fn report_of(src: &str) -> AttackReport {
-    let proto = crate::parser::parse_str(src).expect("parse");
-    attack(&proto, &AttackOptions::default(), &mut OsRng).expect("attack")
-}
-
 /// `s = inv(x)` on the wire: the attacker inverts it. Formerly a false HOLDS.
 #[test]
 fn an_observed_inverse_is_inverted() {
-    let r = report_of(
+    let r = run_src(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step one { A { let s = inv(x); } A -> B: s; }
           threat { network active; } goal secrecy A.x; }",
@@ -389,7 +384,7 @@ fn an_observed_inverse_is_inverted() {
 /// `s = inv(x) + c` with `c` on the wire: `inv(x) = s - c`, then invert.
 #[test]
 fn an_inverse_behind_a_public_offset_is_inverted() {
-    let r = report_of(
+    let r = run_src(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step one { A { let c = random(Scalar); let s = inv(x) + c; } A -> B: c; A -> B: s; }
           threat { network active; } goal secrecy A.x; }",
@@ -400,7 +395,7 @@ fn an_inverse_behind_a_public_offset_is_inverted() {
 /// `s = inv(x + k)` with `k` on the wire: `x = inv(s) - k`.
 #[test]
 fn an_inverse_of_a_sum_is_inverted() {
-    let r = report_of(
+    let r = run_src(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step one { A { let k = random(Scalar); let s = inv(x + k); } A -> B: k; A -> B: s; }
           threat { network active; } goal secrecy A.x; }",
@@ -412,7 +407,7 @@ fn an_inverse_of_a_sum_is_inverted() {
 /// see. The closure is not complete there, so the goal is UNKNOWN.
 #[test]
 fn an_underived_inverse_in_an_observed_row_is_not_holds() {
-    let r = report_of(
+    let r = run_src(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step one { A { let r = random(Scalar); let s = inv(x) + r; let t = x + r; } A -> B: s; A -> B: t; }
           threat { network active; } goal secrecy A.x; }",
@@ -422,7 +417,7 @@ fn an_underived_inverse_in_an_observed_row_is_not_holds() {
         other => panic!("expected UNKNOWN: {other:?}"),
     }
     // `inv(x) * (x * G)` is `G`: the target itself hides the identity.
-    let r = report_of(
+    let r = run_src(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step one { A { let T = inv(x) * (x * G); } }
           threat { network active; } goal secrecy A.T; }",
@@ -438,7 +433,7 @@ fn an_underived_inverse_in_an_observed_row_is_not_holds() {
 /// forges it. The menu cannot compute `inv(m')`, so the goal is not HOLDS.
 #[test]
 fn an_inverse_tag_agreement_is_not_holds() {
-    let r = report_of(
+    let r = run_src(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step s { A { let m = random(Scalar); let t = inv(m); } A -> B: m; A -> B: t; }
           verify B { assert t == inv(m); }
@@ -469,7 +464,7 @@ fn a_hash_tag_under_an_unauthenticated_dh_key_is_not_holds() {
           verify B { assert t == hash(\"mac\", b * Ap, Ap, Bp, m); }
           threat { network active; } goal agreement B accepts with A on { m }; }",
     ] {
-        let r = report_of(src);
+        let r = run_src(src);
         let v = verdict(&r, "agreement");
         assert!(!is_holds(v), "{v:?}");
     }
@@ -480,13 +475,13 @@ fn a_hash_tag_under_an_unauthenticated_dh_key_is_not_holds() {
 /// whole attacker even outside the derivation search's fragment.
 #[test]
 fn inv_free_and_passive_holds_are_unchanged() {
-    let r = report_of(
+    let r = run_src(
         "protocol P { group G = Ristretto255; role A { secret x = random(Scalar); } role B { }
           step one { A { let X = x * G; } A -> B: X; }
           threat { network active; } goal secrecy A.x; }",
     );
     assert!(is_holds(verdict(&r, "secrecy A.x")), "{:?}", r.results);
-    let r = report_of(
+    let r = run_src(
         "protocol P { group G = Ristretto255;
           role Prover { secret x = random(Scalar); public X = x * G; } role Verifier { knows Prover.X; }
           step prove { Prover { nonce k = random(Scalar); let R = k * G; let c = hash_scalar(\"fs\", X, R); let s = k + c * x; }
@@ -526,7 +521,7 @@ fn inv_free_corpus_secrecy_verdicts_are_unchanged() {
         if src.contains("inv(") {
             continue;
         }
-        let r = report_of(&src);
+        let r = run_src(&src);
         for (goal, want) in goals {
             let got = &r
                 .results

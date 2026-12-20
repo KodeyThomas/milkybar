@@ -17,12 +17,12 @@ use milkybar_vm::precompile::{SW_256, TE_256};
 use crate::pin;
 use crate::term::Endian;
 
-fn hex(s: &str) -> U256 {
-    let b: Vec<u8> = (0..64)
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
-        .collect();
-    U256::from_be_slice(&b)
+pub(crate) fn hex(s: &str) -> U256 {
+    let mut b = [0u8; 32];
+    for (i, slot) in b.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).expect("hex");
+    }
+    U256::from_be_bytes(&b)
 }
 
 fn sub(a: U256, b: U256, m: U256) -> U256 {

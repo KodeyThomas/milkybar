@@ -96,29 +96,18 @@ impl ConfirmVm {
     /// and `--gas N` from the `attack` flags; `None` with `--no-confirm-vm`. Exits 1 on a usage
     /// error, as `milkybar attack` does.
     pub fn from_flags(args: &crate::flags::Args) -> Option<ConfirmVm> {
-        let usage = |m: &str| -> ! { crate::flags::usage("attack", m) };
         let name = args.value("--profile");
-        let gas = args.value("--gas").map(|raw| {
-            raw.parse::<u64>().unwrap_or_else(|_| {
-                usage(&format!("--gas needs a non-negative integer, got `{raw}`"))
-            })
-        });
+        let gas = args.value("--gas");
         if args.has("--no-confirm-vm") {
             if args.has("--confirm-vm") || name.is_some() || gas.is_some() {
-                usage("--no-confirm-vm takes no --confirm-vm, --profile or --gas");
+                crate::flags::usage(
+                    "attack",
+                    "--no-confirm-vm takes no --confirm-vm, --profile or --gas",
+                );
             }
             return None;
         }
-        let profile = match (name.unwrap_or("default"), gas) {
-            ("default", None) => Profile::default_profile(),
-            ("researcher", Some(gas)) => Profile::researcher(gas),
-            ("researcher", None) => usage("`--profile researcher` needs --gas N"),
-            ("default", Some(_)) => usage("`--profile default` takes no --gas"),
-            (other, _) => usage(&format!("unknown profile '{other}'")),
-        };
-        if let Err(e) = profile.validate() {
-            usage(&format!("invalid profile: {e}"));
-        }
+        let profile = crate::vm_run::named_profile("attack", name, gas, None);
         Some(ConfirmVm {
             profile,
             lowered: None,

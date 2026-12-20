@@ -218,8 +218,8 @@ Each entry gives the file and line, what it reads today, and what it reads under
 ## 3. Concrete paths first
 
 - **C1. Every ATTACK replayed on the VM by default.**
-  - `milkybar attack` compiles at isa 2 and runs the existing `--confirm-vm` replay for each ATTACK. `--no-confirm-vm` opts out.
-  - Cost across all files: about 4.8 s of compile plus 0.6 s of replay, against 46 s for the search. At isa 1 it would be 7.5 + 11.2 s, so C1 waits for isa 2 to become the default (#171) and for the `--isa` CLI follow-up.
+  - `milkybar attack` compiles at `vm-isa-2` and runs the replay for each
+    ATTACK. `--no-confirm-vm` opts out.
   - `NoExtractor` claims stay `vm replay UNKNOWN`, because they rely on a programmed oracle.
   - Heldout, corpus and goals expectations add "confirmed".
 - **C2. `run` on the VM.**
@@ -479,7 +479,7 @@ the VM's semantics. The following rules keep the second one from drifting.
 
    symvm owns only the tag rules of §4.2–4.3.
 3. **Lockstep.** Every lifted call also runs `VerifiedArtifact::execute` on the same concrete arguments and compares output, status and gas, as §4.7 describes. A mismatch is `UNKNOWN` for the protocol. The summary validation of §4.1 compares again on random inputs. CI runs both across the corpus (M7 for the step loop, M8 for summaries).
-4. **Frozen ISAs.** `vm-isa-1` and `vm-isa-2` never change meaning. New semantics arrive only as a new ISA version, which symvm refuses (`UNKNOWN`) until its rules cover that version.
+4. **Frozen ISAs.** `vm-isa-2` does not change meaning silently. New semantics arrive only as a new ISA version, which symvm refuses (`UNKNOWN`) until its rules cover that version.
 5. **Checkpoint at M7.** Two triggers:
    - symvm's per-opcode rule code exceeds **1,200 lines**, counting the `match` arms and their helpers but not the solver, intrinsics or tag storage;
    - lockstep catches any real drift (a mismatch caused by symvm and not by a test fixture).
@@ -574,7 +574,7 @@ So the two views cannot drift, and a test asserts that they agree. For a hand-wr
 Each milestone is a small PR or PR series with its own tests. The concrete paths come first.
 
 - **M0, this PR:** the design and `scripts/measure-vm-coverage.sh`.
-- **M1, replay by default (C1):** confirm every ATTACK at isa 2; `--no-confirm-vm`; check scripts expect "confirmed". Needs #171 and the `--isa` CLI follow-up.
+- **M1, replay by default (C1):** confirm every ATTACK at `vm-isa-2`; `--no-confirm-vm`; check scripts expect "confirmed".
 - **M2, `run` on the VM (C2):** the manifest `source_map` and trap-to-span mapping; `run --engine runtime` hidden; a CLI test that the inv(0) trap names the protocol line. Landed: the source map also covers `inv`, which the generator now emits as one helper copy per call site, because a trap reports only its pc and a shared helper cannot name the call.
 - **M2b, lift-cost spike (throwaway, before M3):** a minimal tag-propagating step loop over the isa 2 corpus entries. It only propagates tags and does not search. It reports the lift time per role entry (median, p90, max) and the lift time of the whole corpus against the honest VM session. **Stop rule:** if a full-corpus lift exceeds 10% of the AST engine's time (about 5 s today), the design returns to the owner before M7.
 

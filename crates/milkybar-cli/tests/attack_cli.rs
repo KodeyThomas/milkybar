@@ -152,26 +152,50 @@ fn json_matches_the_text_report() {
 
 #[test]
 fn every_subcommand_has_help() {
-    for cmd in [
-        "lex", "parse", "check", "run", "vm-run", "attack", "explain", "lang", "compile", "fuzz",
-        "lower",
+    for path in [
+        &["lex"][..],
+        &["parse"],
+        &["check"],
+        &["run"],
+        &["vm-run"],
+        &["attack"],
+        &["explain"],
+        &["lang"],
+        &["lang", "check"],
+        &["lang", "run"],
+        &["lang", "ir"],
+        &["lang", "audit"],
+        &["compile"],
+        &["fuzz"],
+        &["lower"],
+        &["lower", "compile"],
+        &["lower", "run"],
+        &["lower", "exec"],
+        &["lower", "ct"],
+        &["lower", "run-tests"],
     ] {
+        let name = path.join(" ");
         for flag in ["--help", "-h"] {
-            let out = milkybar(&[cmd, flag]);
-            assert_eq!(code(&out), 0, "{cmd} {flag}");
+            let out = milkybar(&[path, &[flag]].concat());
+            assert_eq!(code(&out), 0, "{name} {flag}");
             let text = String::from_utf8(out.stdout).unwrap();
             assert!(
-                text.starts_with(&format!("Usage: milkybar {cmd} ")),
-                "{cmd}: {text}"
+                text.starts_with(&format!("Usage: milkybar {name} ")),
+                "{name}: {text}"
             );
         }
         assert_eq!(
-            milkybar(&["help", cmd]).stdout,
-            milkybar(&[cmd, "--help"]).stdout
+            milkybar(&[&["help"], path].concat()).stdout,
+            milkybar(&[path, &["--help"]].concat()).stdout,
+            "{name}"
         );
     }
+    let attack_help = String::from_utf8(milkybar(&["attack", "--help"]).stdout).unwrap();
+    assert!(attack_help.contains("--engine"), "{attack_help}");
+    let run_help = String::from_utf8(milkybar(&["run", "--help"]).stdout).unwrap();
+    assert!(!run_help.contains("--engine"), "{run_help}");
     let all = String::from_utf8(milkybar(&["--help"]).stdout).unwrap();
-    assert!(all.contains("milkybar attack ") && all.contains("milkybar lower ct "));
+    assert!(all.contains("attack <file.mb>") && all.contains("lower ct <file.mb>"));
     assert_eq!(code(&milkybar(&[])), 1);
 }
 

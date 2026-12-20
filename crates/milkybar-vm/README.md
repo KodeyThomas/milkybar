@@ -1,39 +1,29 @@
 # milkybar-vm
 
-The `vm-isa-1` reference VM: a deterministic, gas-metered 256-bit stack machine
-with no precompiles, under gas schedule `mb-vm-gas-v1`. Artifacts are decoded
-and statically checked by `verify`, the only way to obtain an executable
-`VerifiedArtifact`. Any trap or limit exhaustion is `UNKNOWN`; `REVERT` is the
-only normal rejection. An `Observer` sees every step, branch, memory access,
-call and dynamic gas charge without changing the outcome. The crate has no
-dependencies.
+The `vm-isa-2` stack VM: a deterministic, gas-metered 256-bit stack machine
+under gas schedule `mb-vm-gas-v2`. Artifacts are decoded and statically checked
+by `verify`, the only way to obtain an executable `VerifiedArtifact`.
+`verify` accepts `vm-isa-2` (gas schedule 2) only; `XOP` (`0xC0`) runs the
+256-bit field, curve, scalar-multiplication, MSM, and hash precompiles
+(`src/precompile/`), and any other `(op, mode)` is `InvalidPrecompile`.
+Any trap or limit exhaustion is `UNKNOWN`; `REVERT` is the only normal
+rejection. An `Observer` sees every step, branch, memory access, call,
+precompile, and dynamic gas charge without changing the outcome. The crate has
+no dependencies.
 
-`vm-isa-2` is implemented through milestone M3b below: the verifier accepts
-`(isa_version, gas_schedule_id)` pairs `(1, 1)` and `(2, 2)` only; `XOP`
-(`0xC0`) stays `InvalidOpcode` in version 1; in version 2 it runs the 256-bit
-field ops `F_ADD` to `F_SQRT` (`src/precompile/`),
-and any other `(op, mode)` is `InvalidPrecompile`. `mb-vm-gas-v2` equals
-`mb-vm-gas-v1` except `MULMOD` (52 gas instead of 8) and adds the precompile
-prices of section 6. `crates/milkybar-precompile-oracle` checks the ops
-against `crypto-bigint`. `lib/lang/prims.mb` and `milkybar lower`
+`crates/milkybar-precompile-oracle` checks the precompile ops against
+reference crates (`crypto-bigint`, `dalek`, `k256`, `sha2`, `sha3`).
+`lib/lang/prims.mb` and `milkybar lower`
 (`crates/milkybar-lower/README.md`, "Target ISA") make them callable from the
-language.
-`crates/milkybar-proto/tests/isa_stability.rs` runs every library test block
-and example session under both versions and requires identical outcomes,
-outputs and `TraceDigest`, and gas that differs only by the `MULMOD` repricing
-(a sample by default, everything with `--ignored`).
+language. `crates/milkybar-proto/tests/body_hash.rs` checks position-independent
+function hash stability across artifacts.
 
 ## Design: general cryptographic precompiles (`vm-isa-2`)
 
-Status: approved by the owner on 2026-12-18 (plan workstream WS11, decision
-D6; section 12 lists the decisions). Milestones M0 to M8 (section 11) have
-landed; only 384- and 512-bit widths and fast paths remain, by decision.
-
-The owner decided on 2026-12-18 that the VM gets precompiles for field and
-group operations, and that they must be general: parameterised by modulus and
-curve shape, never by scheme. There is no ECDSA, EdDSA, Schnorr, Ristretto or
-protocol-role instruction. Those stay in `lib/lang`, built from the primitives
-below, and `lib/lang` keeps its pure-bytecode paths for `vm-isa-1` targets.
+The VM provides general precompiles parameterised by modulus and curve shape,
+never by scheme. There is no ECDSA, EdDSA, Schnorr, Ristretto, or
+protocol-role instruction; those stay in `lib/lang`, built from the primitives
+below.
 
 ### 1. Measurements
 
@@ -891,12 +881,8 @@ Language and lowering, which own the selection by target ISA:
   runs the bodies, so it remains the semantic oracle.
 - `milkybar lower` and `milkybar compile` lower for `vm-isa-2`, where a call
   to a `prim_*` function lowers to the operand stores plus `XOP`; the
-  manifest records the ISA. (Until the vm-isa-2 rework's M6 an `--isa 1|2`
-  flag also selected `vm-isa-1`, which lowered the body; it is gone, so the
-  later milestones and decisions below that mention it are history.) A
-  front-end constant `target_isa()`, folded by the lowering and settable in
-  the interpreter's options, still guards the `vm-isa-1` fallbacks in
-  `ed25519.mb` and `secp256k1.mb`, pending owner decision M6c.
+  manifest records the ISA. A front-end constant `target_isa()` still guards
+  the pure-bytecode fallback arms in `ed25519.mb` and `secp256k1.mb`.
 - The observer events above cover `vm-isa-2` runs.
 
 ### 9. Expected gains
@@ -945,11 +931,10 @@ the roles' cost stops being cryptography.
 
 - **Unit and vector tests** per op in `milkybar-vm`: pinned vectors for each
   width implemented and each shape, including the edge cases below.
-- **Differential against `lib/lang`:** every `lib/lang` suite and both example
-  protocols compiled at `--isa 1` and `--isa 2` must agree on results, `ok`
-  flags, encodings and rejection tags, and the interpreter running the
-  `prims.mb` bodies is a third arm. Random inputs from a seeded generator
-  (10,000 per op) plus pinned ones.
+- **Differential against `lib/lang`:** `crates/milkybar-lower/tests/prims.rs`
+  checks the interpreter running the `prims.mb` reference bodies, `vm-isa-2`
+  lowering, and `precompile::run` / `run_hash` agree on results, `ok` flags,
+  encodings, and rejection tags.
 - **Differential against dalek and k256** (Ed25519, Ristretto255, secp256k1)
   at the affine and encoding level, for every group op, random and pinned.
 - **Invalid inputs**, each with the exact status and zeroed output required:
@@ -962,112 +947,31 @@ the roles' cost stops being cryptography.
   `n = 257` for MSM; aliased `dst`.
 - **Conformance:** Wycheproof, BIP-340, RFC 8032, RFC 9496 and the Keccak/SHA
   vectors (`scripts/check-conformance.sh`, `scripts/check-lang-libs.sh`) pass
-  at `--isa 2`.
-- **ISA stability:** every `lib/lang` test, example session and README
-  bundle, run under `vm-isa-1` and under `vm-isa-2`, gives identical outcomes,
-  outputs and trace digests, with gas differing only by the `MULMOD` delta of
-  schedule 2; the examples, held-out set and corpus gates pass unchanged;
-  verifier rejection tests for every new reason.
+  on `vm-isa-2`.
+- **Body stability:** `crates/milkybar-proto/tests/body_hash.rs` verifies
+  function hash stability across artifacts; verifier rejection tests cover
+  every rejection reason including `BadIsaVersion(1)`.
 - **Constant time:** section 5.
 - **Gas:** a table test pins every schedule entry; the calibration run of
   section 6.
 
-### 11. Milestones
+### 11. Decisions
 
-All landed except item 10.
+Active design decisions (384- and 512-bit widths and fast paths remain out of scope):
 
-1. **M0:** design and measurement script.
-2. **M1, versioning skeleton:** `isa_version`/`gas_schedule_id` pairs,
-   `mb-vm-gas-v2` equal to v1 except `MULMOD` (decision 6), `XOP` decoding
-   with an empty table and `InvalidPrecompile`, the `vm-isa-1`/`vm-isa-2`
-   differential stability test. No ops, and so no `Event::Precompile` yet.
-3. **M2, field ops at 256 bits:** `F_ADD` to `F_SQRT`, `Event::Precompile`,
-   unit, invalid-input and constant-time tests, calibration harness. Split
-   in three: M2a adds `F_ADD` to `F_SQR` and the machinery, M2b `F_INV` and
-   `F_POW`, M2c `F_SQRT`.
-4. **M3, language and lowering:** `prims.mb` field bodies, `--isa` in
-   `milkybar lower` and `milkybar compile`, `target_isa()`, the three-way
-   differential; a test that every field modulus `lib/lang` passes as a
-   descriptor is prime. M3b, a separate PR, switches the `ed25519.mb` and
-   `secp256k1.mb` field and scalar ops at isa 2 (`--isa 1` bytecode
-   unchanged). Measured at isa 2: the curve suites cost 5.6x (ECDSA) to 12x (ECDH)
-   less gas, one honest session 3.3x (Schnorr prover) to 6.6x (verifier) less.
-5. **M4, curve ops:** `EC_ADD` to `EC_TO_AFFINE` for both shapes, with the
-   dalek/k256 oracle crate; the primality test extends to curve descriptors.
-   M4b, a separate PR, adds the `prims.mb` curve bodies and switches the
-   projective `eadd`, `edbl`, `eneg`, `ppadd`, `ppmadd` and `ppdbl` at isa 2.
-   Measured at isa 2 against M3b: a doubling costs 593 gas (Edwards, was
-   3,007) and 575 (secp256k1, was 3,730); the ECDH suite 2.8x less, the
-   Ed25519 signature suite 1.5x, a Schnorr verifier session 1.3x. The
-   libraries keep their own equality, curve checks and affine conversions,
-   because the group ops pay the descriptor validation `V` on every call.
-6. **M5, scalar multiplication:** `EC_SMUL`, `EC_SMUL_VT` for both shapes,
-   with the oracle cross-check and a test that `EC_SMUL` gas and events do
-   not depend on its operands. M5b, a separate PR, switches `emul`,
-   `emul_base`, `pmul` and `pmul_base` to `EC_SMUL` and the public-scalar
-   multiplications to `EC_SMUL_VT` at isa 2 (Ristretto goes through
-   `emul`), and `lower ct` reads the `*_VT` digest. Measured at isa 2 against
-   M4b: an `emul` costs 26,137 gas (was 767,852) and a `pmul` 46,186 (was
-   599,907); the ECDH suite 5.0x less, the Ed25519 signature suite 2.3x, a
-   Schnorr session 1.7x to 1.8x. `lower ct` shows no leak on Ed25519, ECDSA
-   and BIP-340 signing, ECDH, `emul` and `pmul`.
-7. **M6, MSM:** `EC_MSM`, `EC_MSM_VT` for both shapes, 1 to 256 terms, with
-   the oracle cross-check against dalek's and k256's multi-scalar arithmetic
-   and the gas and event property test for `EC_MSM`. M6b, a separate PR,
-   lowers `EC_MSM*` prims (arrays of scalars and points) and makes
-   `emul_double_vartime` and `pmul_double_vartime` one two-term `EC_MSM_VT`
-   at isa 2. Measured at isa 2 against M6a: the ECDSA and BIP-340 suites
-   99,690 gas less each, the Ed25519 signature suite 40,402 less. No
-   `lib/lang` verifier batches signatures, and the protocol sessions
-   multiply through the generic `mbg_mul`, so they are unchanged.
-8. **M7, hash ops:** `SHA256_BLOCK`, `SHA512_BLOCK` and `KECCAK_F1600`,
-   checked in the oracle crate against the FIPS 180-4 and FIPS 202 known
-   answers (hashed through the ops), every message length to 300 bytes and
-   longer ones against the `sha2` and `sha3` crates, and random states and
-   blocks against their raw compressions; a property test shows gas and
-   events are the same for every input. M7b names the `lib/lang`
-   compressions as prims (`prim_sha256_block`, `prim_sha512_block`,
-   `prim_keccak_f1600`), so each is one `XOP` at isa 2 and unchanged at
-   isa 1. Measured at isa 2 against M6b: the SHA-256, SHA-512 and Keccak
-   suites 6.50M, 6.34M and 7.16M to 1.32M, 1.78M and 0.65M; ECDSA 14.86M to
-   4.28M, BIP-340 6.98M to 2.01M, the Ed25519 signature suite 3.97M to
-   2.26M, and each Diffie-Hellman role 2.02M to 1.59M (its key derivation
-   hashes with SHA-256). The Schnorr roles hash nothing and are unchanged.
-   Wire bytes are identical on both ISAs, so the v1 protocol hash holds.
-9. **M8, calibration:** final gas values from an idle reference machine
-   (section 6, `scripts/calibrate-precompiles.sh`), schedule 2 frozen, then
-   the owner decides when `--isa 2` becomes the default.
-10. **Later, by decision:** 384 and 512 bits, fast paths.
-
-### 12. Decisions (2026-12-18)
-
-The owner approved every recommendation:
-
-1. **Backend:** A, in-tree with zero dependencies. dalek and k256 are used
-   only as oracles, in a separate test crate.
-2. **No `MULMOD` stopgap:** the roles go straight to `vm-isa-2`.
-3. **Error model:** every invalid operand gives status 0 and a zeroed
-   output; no op traps on its data.
-4. **Widths:** 256 bits only. 384 and 512 stay reserved in `mode`.
-5. **Hash ops:** in scope, at M7.
-6. **`MULMOD`:** repriced in schedule 2 only; version 1 artifacts keep 8 gas.
-7. **Language binding:** `prims.mb` reference bodies, `--isa 1|2` and
-   `target_isa()`.
-8. **Default ISA:** `--isa 2` becomes the default once the full differential
-   and constant-time suites pass. Done in M8b: `milkybar lower` and
-   `milkybar compile` default to `vm-isa-2` and schedule 2, and so do
-   `milkybar vm-run`, `fuzz` and `attack` (its VM replay); all five share one
-   `--isa 1|2` parser.
-
-Later decisions, during M2:
-
-9. **Composite moduli:** the guarantees hold for prime moduli only; the
-   caller is responsible for the modulus (section 4).
-10. **`F_SQRT` non-residue:** the caller passes `z` and the VM checks it
-    (`dst a z F`, section 4).
-11. **Pricing floor:** no op ships priced below `ceil(1.5 k t)` for its own
-    measured time, even before calibration; `F_MUL` and `F_SQR` are 39
-    (section 6).
+1. **Backend:** in-tree with zero dependencies. dalek and k256 are used only
+   as oracles, in a separate test crate.
+2. **Error model:** every invalid operand gives status 0 and a zeroed output;
+   no op traps on its data.
+3. **Widths:** 256 bits only. 384 and 512 stay reserved in `mode`.
+4. **ISA:** `vm-isa-2` and `mb-vm-gas-v2` only; `vm-isa-1`, `mb-vm-gas-v1`,
+   and the `--isa` CLI flag have been removed.
+5. **Composite moduli:** the guarantees hold for prime moduli only; the caller
+   is responsible for the modulus (section 4).
+6. **`F_SQRT` non-residue:** the caller passes `z` and the VM checks it
+   (`dst a z F`, section 4).
+7. **Pricing floor:** no op ships priced below `ceil(1.5 k t)` for its own
+   measured time (`F_MUL` and `F_SQR` are 39; section 6).
 
 ## vm-isa-2 rework and isa-1 removal (design)
 
@@ -1502,11 +1406,10 @@ explained.
 - **`milkybar-proto`:** the manifest records per-function `body_sha256` and
   the format flag. `isa_stability.rs` is replaced (R11). The artifact sizes
   and costs table of its README is re-measured at isa 2.
-- **`milkybar-host`:** `vm-run --isa` goes. Rejection decoding uses
-  `Outcome::Revert.origin`, and the confirm and replay output names the
-  assert from it.
-- **`milkybar-fuzz`:** `--isa` goes. Finding files record the origin with the
-  tag, and replay compares both.
+- **`milkybar-host`:** rejection decoding uses `Outcome::Revert.origin`, and
+  the confirm and replay output names the assert from it.
+- **`milkybar-fuzz`:** finding files record the origin with the tag, and
+  replay compares both.
 - **`milkybar-symvm`:** `step.rs` follows R3 to R6: relative jumps, import
   resolution, `ARGDATA*`, MRETS `RET`, terminal `REVERT` and `CSELECT`. That
   is about 50 lines; the lockstep test catches any miss.
@@ -1518,8 +1421,7 @@ explained.
   .body_sha256` is that value. §4.9 rule 4 gains: "isa 2 was revised once, by
   owner decision on 2026-12-19, before it had users".
 - **Conformance:** `check-conformance.sh`, `check-lang-libs.sh` and
-  `check-lang-signatures.py` lose `--isa` and run at isa 2. The vectors are
-  unchanged.
+  `check-lang-signatures.py` run on `vm-isa-2`. The vectors are unchanged.
 - **`milkybar-precompile-oracle`:** the op checks are unchanged. The
   calibration harness's `k` (bytecode gas per ns) is measured on isa 2
   bytecode workloads: `lib/lang` bodies lowered as ordinary functions, for
@@ -1528,10 +1430,9 @@ explained.
   not re-derived.
 - **`milkybar-keccak-acceptance`:** moves to a schedule 2 profile. Its entry
   `nargs` contract is unchanged (decision 9).
-- **`milkybar-cli`:** `src/isa.rs` and the `--isa` flag of `lower`,
-  `compile`, `vm-run`, `fuzz` and `attack` go. `Profile` keeps its
-  `gas_schedule_id` field, validated as 2, so the profile record format
-  (`profile_version=1`) is unchanged apart from the value (decision 13).
+- **`milkybar-cli`:** no `--isa` flag is accepted; `Profile` keeps its
+  `gas_schedule_id` field, validated as `2`, so the profile record format
+  (`profile_version=1`) is unchanged.
 
 ### R11. What replaces `isa_stability`
 
@@ -1556,30 +1457,10 @@ That differential never depended on isa 1.
 
 ### R12. Removing isa 1
 
-The removal comes after the in-flight PR queue drains. Until then, R3 to R6
-apply to isa 2 artifacts only, and isa 1 stays as a differential arm for the
-rework. `isa_stability` relaxes to outcomes and outputs, because isa 2 gas
-and traces change. Inventory on `origin/main` at `fb4ed595`
-(`git grep -n "isa 1\|Isa::V1\|isa1\|--isa"`, widened to `vm-isa-1`,
-`mb-vm-gas-v1`, `GAS_SCHEDULE_ID`, `ISA_VERSION`, `gas_schedule_id: 1` and
-`isa_stability`):
-
-| Area | Files (matching lines) | Change | Rough lines |
-|---|---|---|---:|
-| VM core | `opcode.rs` (6), `gas.rs` (7), `verifier.rs` (2), `asm.rs` (2), `profile.rs` (2), `vm.rs` (1), `lib.rs`, `u256.rs`, `Cargo.toml` | `Isa::V1`, schedule 1 and `G_MULMOD_V2` folded; defaults become 2 | −60 / +20 |
-| VM tests | `isa.rs` (4), `verifier.rs`, `profiles.rs` and every test assembling with `Program::new()` (5,956 lines in all, mostly unaffected) | retarget to isa 2; `MULMOD` gas expectations 8 → 52; the version 1 vs 2 cases go | ±200 |
-| Lowering | `lib.rs` (9), `error.rs` (3), `emit.rs`, `driver.rs`, `abi.rs`, `fold.rs`, `validate.rs`, `tests/prims.rs` (7), `tests/constant_time.rs` (2) | `target_isa()` folding and the isa 1 arm go | −250 |
-| CLI | `main.rs` (9), `isa.rs` (55 lines), `lower.rs` (6), `compile.rs` (4), `vm_run.rs` (3), `fuzz.rs` (3), `confirm_vm.rs` (5) and its tests, `tests/isa_flag_cli.rs` (80 lines), `compile_cli.rs` (8), `lower_cli.rs` (2) | `--isa` goes | −250 |
-| Proto | `tests/isa_stability.rs` (275 lines) | replaced by R11 | −275 / +120 |
-| Interpreter | `milkybar-lang` `interpret.rs`, `lib.rs` (`InterpOptions::isa`, `target_isa`) | the builtin goes (decision 11) | −40 |
-| Library | `ed25519.mb` (19 guards), `secp256k1.mb` (20), `prims.mb` (3), `sha256.mb`, `sha512.mb`, `keccak.mb` (2 each) | guards and isa 1-only fallbacks go, with the fixed-base tables if nothing else reaches them (decision 11) | −1,000 to −2,000, counted in the PR |
-| Scripts | `check-lower-libs.sh` (4), `check-lang-signatures.py` (4), `measure-checked-arith.sh` (4), `profile-crypto-gas.sh` (2), `calibrate-precompiles.sh` (1) | `--isa` goes | −30 |
-| CI | `.github/workflows/ci.yml` (2) | the `--isa 2` step becomes the default step; the `isa_stability` job becomes `body_hash` | ±5 |
-| Oracle | `precompile-oracle/tests/calibration.rs` (3) | `k` on isa 2 bytecode | ±30 |
-| Docs | READMEs: `milkybar-vm` (33), `milkybar-lang` (21), `milkybar-lower` (11), `milkybar-symvm` (8), `milkybar-host` (4), `lib/lang` (3), `milkybar-proto` (2), `milkybar-fuzz` (2), root (1); `examples/lang/keccak_flat.mb` (1) | rewritten to describe isa 2 only; the measured history keeps its numbers, labelled as isa 1 | ±300 |
-
-Acceptance for the removal: the widened grep finds nothing outside the
-labelled history, and an isa 1 container is rejected with `BadIsaVersion(1)`.
+`vm-isa-1`, `mb-vm-gas-v1`, `Isa::V1`, `isa_stability.rs`, and the `--isa` CLI
+flag have been removed; `verify` rejects a version-1 container with
+`BadIsaVersion(1)`. `crates/milkybar-proto/tests/body_hash.rs` replaces
+`isa_stability.rs` (see R11).
 
 ### R13. Milestones
 

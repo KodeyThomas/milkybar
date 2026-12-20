@@ -5,20 +5,15 @@
 use std::fs;
 use std::process;
 
-use milkybar_core::span::Severity;
 use milkybar_fuzz::script::Script;
 use milkybar_fuzz::{Config, Fuzzer};
-use milkybar_vm::Profile;
+
+use crate::vm_run::{CheckPolicy, fail, load_protocol, named_profile};
 
 /// The CLI's exit codes: 1 usage or parse error, 2 a finding, 3 the protocol cannot be fuzzed.
 const ERROR: i32 = 1;
 const FINDINGS: i32 = 2;
 const CANNOT_FUZZ: i32 = 3;
-
-fn fail(message: &str, code: i32) -> ! {
-    eprintln!("error: {message}");
-    process::exit(code);
-}
 
 fn usage(message: &str) -> ! {
     crate::flags::usage("fuzz", message)
@@ -26,57 +21,44 @@ fn usage(message: &str) -> ! {
 
 pub fn fuzz_main(args: &crate::flags::Args) {
     let path = &args.operands[0];
-    let (mut role, mut name, mut gas, mut seed) = (None, "default", None, None);
-    let (mut iterations, mut replay) = (500, None);
+    let role = args.value("--role").map(str::to_string);
+    let replay = args.value("--replay");
     let unchecked = args.has("--unchecked");
-    for (flag, value) in args.flags() {
-        let Some(value) = value else { continue };
-        let number = |radix| {
-            u64::from_str_radix(value.trim_start_matches("0x"), radix)
-                .unwrap_or_else(|_| usage(&format!("bad {flag} `{value}`")))
-        };
-        match flag {
-            "--role" => role = Some(value.to_string()),
-            "--profile" => name = value,
-            "--gas" => gas = Some(number(10)),
-            "--seed" => seed = Some(number(16)),
-            "--iterations" => iterations = number(10) as usize,
-            "--replay" => replay = Some(value),
-            _ => unreachable!("flags::parse knows every `fuzz` flag"),
-        }
+    let profile = named_profile("fuzz", args.value("--profile"), args.value("--gas"), None);
+    let seed = args.value("--seed").map(|value| {
+        u64::from_str_radix(value.trim_start_matches("0x"), 16)
+            .unwrap_or_else(|_| usage(&format!("bad --seed `{value}`")))
+    });
+    let iterations = args.value("--iterations").map_or(500, |value| {
+        value
+            .parse::<u64>()
+            .unwrap_or_else(|_| usage(&format!("bad --iterations `{value}`"))) as usize
+    });
+    if replay.is_some() && role.is_some() {
+        usage("--replay takes its role from the script");
     }
-    let profile = match (name, gas) {
-        ("default", None) => Profile::default_profile(),
-        ("researcher", Some(gas)) => Profile::researcher(gas),
-        ("researcher", None) => usage("`--profile researcher` needs --gas N"),
-        ("default", Some(_)) => usage("`--profile default` takes no --gas"),
-        (other, _) => usage(&format!("unknown profile '{other}'")),
-    };
-    let read =
-        |p: &str| fs::read_to_string(p).unwrap_or_else(|e| fail(&format!("{p}: {e}"), ERROR));
-    let script = replay.map(|p| Script::parse(&read(p)).unwrap_or_else(|e| fail(&e, ERROR)));
+    if replay.is_none() && role.is_none() {
+        usage("--role is required");
+    }
+    let script = replay.map(|p| {
+        let text = fs::read_to_string(p).unwrap_or_else(|e| fail(&format!("{p}: {e}"), ERROR));
+        Script::parse(&text).unwrap_or_else(|e| fail(&e, ERROR))
+    });
     let (role, seed) = match (&script, role) {
         (Some(s), None) => (s.role.clone(), s.seed),
         (None, Some(role)) => (role, seed.unwrap_or(0)),
-        (Some(_), Some(_)) => usage("--replay takes its role from the script"),
-        (None, None) => usage("--role is required"),
+        _ => unreachable!("checked --role / --replay conflict above"),
     };
-    let source = read(path);
-    let exit = |diags: &[milkybar_core::span::Diagnostic]| -> ! {
-        diags
-            .iter()
-            .for_each(|d| eprint!("{}", crate::diag::render(d, path, &source)));
+    let check = if unchecked {
+        CheckPolicy::Skip
+    } else {
+        CheckPolicy::ErrorsOnly
+    };
+    let (source, proto) = load_protocol(path, check);
+    let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| {
+        eprint!("{}", crate::diag::render(&d, path, &source));
         process::exit(ERROR);
-    };
-    let proto = milkybar_core::parser::parse_str(&source).unwrap_or_else(|d| exit(&d));
-    let errors: Vec<_> = milkybar_core::analyzer::analyze(&proto)
-        .into_iter()
-        .filter(|d| d.severity == Severity::Error)
-        .collect();
-    if !unchecked && !errors.is_empty() {
-        exit(&errors);
-    }
-    let g = milkybar_proto::generate(&proto).unwrap_or_else(|d| exit(&[d]));
+    });
     let artifacts = milkybar_proto::artifact::lower(&g, &profile)
         .unwrap_or_else(|e| fail(&format!("lowering failed: {e}"), CANNOT_FUZZ));
     if !g.roles.iter().any(|r| r.name == role) {

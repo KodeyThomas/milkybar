@@ -626,7 +626,7 @@ fn check_fn_expr(
                         diags.push(Diagnostic::error(codes::TYPE_MISMATCH,
                             format!(
                                 "type mismatch: `{}` requires both sides to be `Scalar` or both `Point`, found `{}` and `{}`",
-                                op_sym(*op),
+                                op.symbol(),
                                 lt.as_str(),
                                 rt.as_str()
                             ),
@@ -662,7 +662,7 @@ fn check_fn_expr(
                             codes::TYPE_MISMATCH,
                             format!(
                                 "type mismatch: `{}` requires matching types, found `{}` and `{}`",
-                                op_sym(*op),
+                                op.symbol(),
                                 lt.as_str(),
                                 rt.as_str()
                             ),
@@ -824,21 +824,6 @@ fn is_zero_literal(expr: &Expr) -> bool {
             } => rest = &inner.kind,
             _ => return false,
         }
-    }
-}
-
-fn op_sym(op: BinaryOp) -> &'static str {
-    match op {
-        BinaryOp::Add => "+",
-        BinaryOp::Sub => "-",
-        BinaryOp::Mul => "*",
-        BinaryOp::Concat => "++",
-        BinaryOp::Eq => "==",
-        BinaryOp::Neq => "!=",
-        BinaryOp::Lt => "<",
-        BinaryOp::Le => "<=",
-        BinaryOp::Gt => ">",
-        BinaryOp::Ge => ">=",
     }
 }
 

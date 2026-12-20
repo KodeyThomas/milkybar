@@ -352,8 +352,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   a `state` binding, which the host keeps across sessions: present only
   there, so a manifest without state is unchanged),
   `artifact`, `artifact_sha256` and `functions`, each VM function's `name`,
-  `index` and `body_sha256`, its `vm-isa-2` function hash (`null` at
-  `vm-isa-1`) (all three absent for a role without entries), and
+  `index` and `body_sha256`, its `vm-isa-2` function hash (all three absent for a role without entries), and
   `entries`: `symbol`, `kind` (`setup`, `step`, `verify`), `step`, `index`,
   `takes_state`, `inbox`/`outbox` with their lengths (`message`, `var`,
   `type`, `offset`, `len`; the outbox follows the state in the result),
@@ -364,7 +363,7 @@ protocol manifest `DIR/<Protocol>.manifest.json`
   `line`, `message`, and `secret` for an `assert` that reads a secret of its
   role). At `vm-isa-2` a tag is the `assert`'s ordinal in `source_function`,
   and a `REVERT` names it only when the VM reports that function as its
-  origin; at `vm-isa-1` tags are unique within the artifact;
+  origin;
 - `messages` (`from`, `to`, `var`, `type`, `encoding`, `len`, `channel`
   `wire` or `knows`, `step`, `reveal`, `wire` index in the runtime's order,
   `authenticated` (true for `knows`), `decode`, the adapter function that

@@ -14,7 +14,6 @@ milkybar-vm = { path = "../milkybar-vm" }
 sha2 = "0.10.9"
 
 [dev-dependencies]
-curve25519-dalek = "4.1.3"
 milkybar-oracle = { path = "../milkybar-oracle" }
 rand_core = "0.6.4"
 

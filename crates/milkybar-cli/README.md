@@ -1,8 +1,10 @@
 # milkybar-cli
 
-The `milkybar` binary. `milkybar --help` prints the usage of every subcommand and
-`milkybar <command> --help` (or `-h`, or `milkybar help <command>`) explains one.
-`milkybar --version` prints the version.
+The `milkybar` binary. `milkybar --help` prints grouped commands, and
+`milkybar <command> [action] --help` (or `-h`, or `milkybar help <command> [action]`)
+explains one command or nested action (for example `milkybar help lower exec`).
+An unknown help topic exits `1` with an error (and a suggestion when unambiguous)
+on stderr and nothing on stdout. `milkybar --version` prints the version.
 
 Every command parses its arguments with one parser (`src/flags.rs`), before it
 reads any file. Flags and operands may come in any order, and a flag's value
@@ -12,19 +14,15 @@ value, a missing or extra operand, and every other usage error print
 
 ## Diagnostics
 
-Every diagnostic carries a code, and every code lives in one registry,
-`milkybar_core::codes`. A code is a prefix and four digits: `M` for the
-protocol language, `L` for the implementation language, `V` for the VM. The
-`M` blocks are `M00xx` lexer, `M01xx` syntax, `M03xx` names, `M04xx` types,
-`M05xx` secrets and nonces, `M06xx` sends, `M07xx` groups, `M08xx` threat
-models and goals, `M09xx` the runtime and `M10xx` compiling for the VM; the
-`L` blocks are `L00xx` lexer, `L01xx` syntax and `L02xx` the checker.
-`M0200`–`M0299` are reserved for WS20, and `L0400`–`L0459` for WS14, WS16 and
-WS17. Every `L04xx` code given out so far (WS14's secrecy codes, WS16's
-arithmetic and field codes, WS17's module codes) is registered, though
-`milkybar-lang`, which does not depend on `milkybar-core`, still defines their
-constants. `milkybar explain CODE` prints a code's entry, and exits 1 for a
-code with no entry.
+Every diagnostic carries a code registered in [`crates/milkybar-core/src/codes.rs`](../milkybar-core/src/codes.rs):
+`M` for the protocol language, `L` for the implementation language, and `V` for
+the VM (followed by four digits). Inspect any code with:
+
+```sh
+milkybar explain M0004
+```
+
+`explain` exits `1` for an unregistered code.
 
 One mistake gives one diagnostic: an unknown name is reported at its first
 use only, and the protocol parser stops at the first syntax error. In the
@@ -39,70 +37,15 @@ non-empty `NO_COLOR` turns color off. When stderr is not a terminal (a pipe, a
 file, CI), the output is the plain format whatever `--color` says:
 `error[M0004]: message`, then the location and the source line with carets.
 
-### Terminal graphics
+### Terminal output
 
-When stdout is a terminal, `attack` puts a badge before each goal instead of the
-verdict after it: `HOLDS`, `ATTACK`, `UNKNOWN`, `UNSUPPORTED` or `VACUOUS` in
-bold black on green, red, yellow or grey, or `[HOLDS]` and so on without color
-(`--color never`, `NO_COLOR`). When stderr is a terminal (and `TERM` is not
-`dumb`), a progress line shows what `attack` is doing (the search, each VM
-replay) with a spinner and the time taken, redrawn at most ten times a second
-and cleared when the step ends; stdout never carries it. The spinner is
-Braille when the locale (`LC_ALL`, `LC_CTYPE`, `LANG`) is UTF-8, else ASCII
-`|/-\`.
-
-On a terminal, `attack` draws each `ATTACK`'s trace as a message sequence
-chart in place of the trace lines: one lane per role and one for the
-attacker, a row per session and step, an arrow per delivery and a marker on
-the attacker's lane for each of its computations (`◆`: a replay, a chosen,
-tampered or derived value; `✕`: a dropped message), ending with a `★` on the
-lane of the claim (the attacker's for secrecy, the verifier's otherwise). A
-tampered delivery is drawn as an interception to the attacker, the attacker's
-computation, and the delivery of the new value (`R'`). The derivation lines
-stay as text. Gas gets a bar per VM call or test, scaled to the largest:
-under a confirmed replay's `vm:` line (one per call, with its session when
-there are several), after `lower run-tests` (`compiled gas:`, one per test),
-and on stderr for `vm-run --trace` and `run --trace` (one per call; the total
-keeps its line). `lower run` and `lower exec` add one bar scaled to the gas
-limit. Without UTF-8 the chart uses `|`, `-`, `+`, `>`, `<`, `*`, `x` and `!`,
-and bars `#` and `.`; color is red for the attacker, bold red for the claim
-and cyan for bar fill. Piped stdout and stderr keep the plain text, byte for byte, and
-`--json` is the same on a terminal. Test-only hook: the environment variable
-`MILKYBAR_TEST_FORCE_TTY` makes both streams count as terminals; do not set it
-outside tests.
-
-### ASCII fallback
-
-On a terminal whose locale is not UTF-8, everything the CLI draws is ASCII:
-badges are ASCII words, the spinner is `|/-\`, and `annotate-snippets` draws
-with its ASCII decor. A diagnostic's message and help are folded to ASCII there
-(`—` becomes `--`, `≥` becomes `>=`, anything else `?`); the quoted source line
-is shown as written. Piped output is never folded, so it stays byte-stable.
-`tests/ascii_cli.rs` checks that `check`, `attack` and `explain` print only
-ASCII on such a terminal, colored or not.
-
-Audit (M6): outside tests, the only non-ASCII strings the CLI prints are the
-analyzer's messages in `milkybar-core` (em dashes), and they reach a terminal
-through the folded snippet renderer; `explain`'s reserved-range error now uses
-`-`. The badges, spinner and snippet decor were already ASCII. The M5 sequence
-chart and gas bars must follow the same rule, using `tty::unicode()` to choose
-their glyphs.
-
-### Milestones (WS19)
-
-- **M1:** the code registry in `milkybar-core`, `milkybar explain`, and the
-  `annotate-snippets` renderer with `--color` and `NO_COLOR`. Piped output is
-  byte-identical for every example, proven by a diff. Seeded with the lexer's
-  codes, `M0001`–`M0004`.
-- **M2:** every diagnostic gets a code, with no cascades; WS14's `L04xx` codes
-  move into the registry.
-- **M3:** one shared flag parser, including 13.7: `fuzz` appears in usage;
-  unknown commands and flags are rejected before any file is read;
-  `--version`; every usage error exits 1; `vm-run --seed` takes hex only.
-- **M4:** TTY progress on stderr, and verdict badges.
-- **M5:** a sequence chart for ATTACK traces, and gas bars.
-- **M6:** a documented `--json` schema with snapshot tests, and an ASCII
-  fallback audit.
+On a terminal, `attack` renders verdict badges, a stderr progress spinner, an
+`ATTACK` message sequence chart, and per-call gas bars; color is controlled by
+`--color auto|always|never` and `NO_COLOR`. On a non-UTF-8 locale, terminal
+output and diagnostic messages fold to ASCII (`tests/ascii_cli.rs`). Piped
+stdout and stderr always emit plain, byte-stable text. Use `attack --json`
+when parsing results programmatically; its output is identical on a terminal or
+a pipe. (`MILKYBAR_TEST_FORCE_TTY` is a test-only hook.)
 
 ## Seeds
 
@@ -117,8 +60,8 @@ takes no other form of seed.
 
 ## `milkybar run`
 
-`run` lowers the protocol under the default profile (`vm-isa-2`) and runs one
-session on the VM: `vm-run --profile default`. Its stdout is byte-identical to
+`run` lowers the protocol under the default profile (`vm-isa-2`, or an explicit
+`--profile` / `--gas`) and runs one session on the VM: `vm-run --profile default`. Its stdout is byte-identical to
 the AST runtime's on every honest run of `examples/`. With `--tamper` or
 `--drop` a role stops at its first failed check, so its later checks print
 `NOT RUN` where the runtime prints `FAIL`. A trap prints the protocol code it
@@ -137,7 +80,11 @@ protocol Schnorr
   threat: sessions 2, network active, corrupt none (default), leaks none (default)
 ```
 
-The `model` line lists assumptions no `threat` setting changes yet. The
+The `model` line reflects whether `threat { interleave; }` is set: by default
+sessions run sequentially (`sessions run one after another, never interleaved`);
+with `interleave;` the header says `sessions interleave, so a delivery may copy
+what another session sent, earlier or later`. The other clauses on that line
+are fixed by the current model. The
 `threat` line gives the settings in effect and marks each one the protocol did
 not declare `(default)`. Without a `threat` block the search runs one session,
 and the line says that a `HOLDS` from the search covers only that session. Per-role session counts collapse to the largest one,
@@ -215,13 +162,13 @@ it); `verdict` and `reason` are then the merged ones.
 
 ## `milkybar attack --engine ast|vm|both`
 
-Chooses the attack engine (symvm README §7, WS18 M11). `ast`, the default, is
+Chooses the attack engine (symvm README §7). `ast`, the default, is
 the engine over the protocol's syntax. `vm` runs the same search over the
 symbolic VM's entry summaries: the protocol is generated and lowered for the
-replay profile (`--profile`, `--gas`, `--isa`; the default profile without
+replay profile (`--profile`, `--gas`; the default profile without
 `--no-confirm-vm`), every entry is lifted and validated on 16 random inputs,
 and an attack the declared session counts must re-check is replayed on the
-lowered roles. It runs at vm-isa-2 only; at another ISA, or for a protocol
+lowered roles. It targets `vm-isa-2` only (the only ISA the VM accepts); for a protocol
 that does not compile or whose summary has a gap, every goal is `UNKNOWN`.
 `both` runs the two with the same seed and reports, goal by goal, the more
 conservative verdict:
@@ -271,9 +218,26 @@ exits 3, because nothing was verified.
 A leak has its own code, as an `ATTACK` does, so a script can tell a leak from a
 file that does not compile.
 
-## `milkybar check`
+## `milkybar check` and `milkybar lang check`
 
-Prints the analyzer's errors and warnings to stderr and exits 1 on any error.
+Both accept `-` to read from standard input (use `./-` for a literal file named
+`-`), `--stdin-filename PATH` (only valid with `-`, checked before I/O; defaults
+to `<stdin>`), and `--json` for schema-v1 JSON Lines on stdout with zero ANSI
+codes. Each JSONL line is `diagnostic` (`v`, `kind`, `path`, `code`, `severity`,
+`start`, `end`, `line`, `column`, `message`, optional `help`), non-counted
+`note` (`v`, `kind`, `message`), or the final `summary` (`v`, `kind`, `ok`,
+`errors`, `warnings`). Offsets are 0-based half-open UTF-8 byte ranges within
+each named file (mapped to the imported module for `lang check`); `line` and
+`column` match plain rendering (1-based byte columns for protocols, 1-based char
+columns for implementations).
+
+On a root lex or parse failure only, if the other dialect's parser accepts the
+non-empty input, stderr replaces the cascade with a two-line recovery message on
+a terminal, appends a trailing `hint:` when piped, or emits a `note` record in
+`--json` mode (always exiting `1`). Semantic errors never trigger this hint.
+
+`milkybar check` prints the analyzer's errors and warnings to stderr and exits 1
+on any error.
 It also prints informational `note:`s, such as the one saying a legacy
 `group G = Ristretto255;` is an exact alias of
 `Ristretto255 encoding ristretto255 hash sha256`. Notes never count toward the
@@ -287,3 +251,13 @@ legacy profile (frozen) and `milkybar/generator/v2` for the others, so moving a
 No diagnostic flags it, so `run`, `attack`, `compile` and `record` are
 unaffected. Future work: a `milkybar/generator/v3` domain could derive each
 point from an explicit label instead of the index, leaving v1 and v2 frozen.
+
+## `milkybar lang test`
+
+`milkybar lang test <file.mb>... [--bundle NAME] [--fuel N] [--mem N] [--depth N]`
+compiles each explicit root once in argument order, prints warnings, applies the
+default secrecy check of `lang check`, and runs only that root's `test` blocks.
+It continues across independent roots after a failure, prints per-file results
+and an aggregate summary, and exits `1` if any root fails to load/check, has no
+tests, or fails a test (`2` on an unknown `--bundle`). `lang run` remains
+permissive on empty files.

@@ -5,6 +5,8 @@
 use curve25519_dalek::edwards::EdwardsPoint;
 use milkybar_vm::U256;
 
+use crate::group::hex;
+
 const K: [u32; 64] = [
     0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
     0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
@@ -135,14 +137,6 @@ impl Fe {
 /// `1 / sqrt(a - d)` for Ristretto255's `a = -1`, non-negative.
 const INVSQRT_A_MINUS_D: &str = "786c8905cfaffca216c27b91fe01d8409d2f16175a4172be99c8fdaa805d40ea";
 const D: &str = "52036cee2b6ffe738cc740797779e89800700a4d4141d8ab75eb4dca135978a3";
-
-fn hex(s: &str) -> U256 {
-    let b: Vec<u8> = (0..64)
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
-        .collect();
-    U256::from_be_slice(&b)
-}
 
 /// The affine coordinates of an Edwards point.
 fn affine(p: &EdwardsPoint) -> (U256, U256) {

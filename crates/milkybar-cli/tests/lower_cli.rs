@@ -1,34 +1,13 @@
 //! CLI checks for `milkybar lower compile/run/run-tests`.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
+use std::process::Output;
 
 use milkybar_vm::Profile;
 
 mod common;
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .expect("repository root")
-}
-
-fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_milkybar"))
-        .current_dir(repo_root())
-        .args(args)
-        .output()
-        .expect("run milkybar")
-}
-
-fn text(output: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    )
-}
+use common::{run_at_repo_root as run, text};
 
 fn temp_path(name: &str) -> PathBuf {
     common::temp_path("lower-cli", name)

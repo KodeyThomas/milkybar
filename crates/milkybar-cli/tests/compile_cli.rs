@@ -1,25 +1,10 @@
 //! CLI checks for `milkybar compile --emit-source-only`.
 
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::path::PathBuf;
 
 mod common;
 
-fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_milkybar"))
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .args(args)
-        .output()
-        .expect("run milkybar")
-}
-
-fn text(o: &Output) -> String {
-    format!(
-        "{}{}",
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
-    )
-}
+use common::{run_at_repo_root as run, text};
 
 fn temp_dir(name: &str) -> PathBuf {
     common::temp_path("compile", name)
@@ -206,6 +191,40 @@ fn profile_flags_are_checked() {
             "needs --gas N",
         ),
         (
+            &["--profile", "default", "--gas", "1", "--out", "unused"][..],
+            "takes no --gas",
+        ),
+        (
+            &["--profile", "bogus", "--out", "unused"][..],
+            "unknown profile 'bogus'",
+        ),
+        (
+            &["--profile", "researcher", "--gas", "0", "--out", "unused"][..],
+            "invalid profile",
+        ),
+        (
+            &[
+                "--profile",
+                "researcher",
+                "--gas",
+                "9223372036854775808",
+                "--out",
+                "unused",
+            ][..],
+            "invalid profile",
+        ),
+        (
+            &[
+                "--profile",
+                "researcher",
+                "--gas",
+                "0x10",
+                "--out",
+                "unused",
+            ][..],
+            "non-negative integer",
+        ),
+        (
             &[
                 "--emit-source-only",
                 "--profile",
@@ -216,10 +235,74 @@ fn profile_flags_are_checked() {
             "takes no --profile",
         ),
     ] {
-        let out = run(&[&["compile", "examples/schnorr.mb"][..], args].concat());
-        assert_eq!(out.status.code(), Some(1), "{}", text(&out));
-        assert!(text(&out).contains(message), "{}", text(&out));
+        // Validate profile flags before reading the protocol file.
+        let out = run(&[&["compile", "does-not-exist.mb"][..], args].concat());
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {}", text(&out));
+        assert!(
+            text(&out).contains(message),
+            "{args:?}: expected `{message}` in {}",
+            text(&out)
+        );
+        assert!(
+            !text(&out).contains("failed to read"),
+            "{args:?}: read input before validating profile: {}",
+            text(&out)
+        );
     }
+}
+
+#[test]
+fn single_prep_matches_prepare_and_lower_artifacts() {
+    let dir = temp_dir("single_prep");
+    let out = run(&[
+        "compile",
+        "examples/schnorr.mb",
+        "--profile",
+        "default",
+        "--out",
+        dir.to_str().unwrap(),
+    ]);
+    assert!(out.status.success(), "{}", text(&out));
+
+    let source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/schnorr.mb"),
+    )
+    .unwrap();
+    let proto = milkybar_core::parser::parse_str(&source).unwrap();
+    let g = milkybar_proto::generate(&proto).unwrap();
+    let profile = milkybar_vm::Profile::default_profile();
+    let prepared = milkybar_proto::artifact::prepare(&g).unwrap();
+    let expected_src = prepared.source().to_string();
+    assert!(milkybar_lang::secrecy::check(prepared.program()).is_empty());
+    let expected = prepared.lower(&profile).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Schnorr.mb")).unwrap(),
+        expected_src
+    );
+    assert_eq!(expected.source, expected_src);
+    for (role, set) in g.roles.iter().zip(&expected.roles) {
+        if let Some(set) = set {
+            let file = milkybar_proto::manifest::artifact_path(&g, Some(&role.name));
+            assert_eq!(std::fs::read(dir.join(&file)).unwrap(), set.bytes, "{file}");
+            for m in &set.entries {
+                let sidecar = format!("{file}.{}.manifest.json", m.symbol);
+                let sidecar_json = std::fs::read_to_string(dir.join(&sidecar))
+                    .unwrap_or_else(|e| panic!("missing sidecar {sidecar}: {e}"));
+                assert!(
+                    sidecar_json.contains(&format!("\"symbol\":\"{}\"", m.symbol)),
+                    "{sidecar}: {sidecar_json}"
+                );
+            }
+        }
+    }
+    let expected_manifest =
+        milkybar_proto::manifest::to_json(&g, &expected, &profile, "schnorr.mb", &source);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("Schnorr.manifest.json")).unwrap(),
+        expected_manifest
+    );
+    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -1,15 +1,10 @@
 //! CLI checks for `milkybar fuzz`.
 
-use std::path::Path;
-use std::process::{Command, Output};
+use std::process::Output;
 
-fn run(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_milkybar"))
-        .current_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."))
-        .args(args)
-        .output()
-        .expect("run milkybar")
-}
+mod common;
+
+use common::run_at_repo_root as run;
 
 fn stdout(o: &Output) -> String {
     String::from_utf8_lossy(&o.stdout).into_owned()
@@ -57,8 +52,54 @@ fn a_script_replays() {
 
 #[test]
 fn usage_errors_exit_1() {
-    let o = run(&["fuzz", "examples/schnorr.mb", "--iterations", "5"]);
+    let stderr = |o: &Output| String::from_utf8_lossy(&o.stderr).into_owned();
+    let o = run(&["fuzz", "does-not-exist.mb", "--iterations", "5"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(stderr(&o).contains("--role is required"), "{}", stderr(&o));
+
+    let o = run(&[
+        "fuzz",
+        "does-not-exist.mb",
+        "--role",
+        "A",
+        "--replay",
+        "missing.script",
+    ]);
+    assert_eq!(o.status.code(), Some(1), "{o:?}");
+    assert!(
+        stderr(&o).contains("--replay takes its role from the script"),
+        "{}",
+        stderr(&o)
+    );
+
+    for (args, expected) in [
+        (
+            &["--role", "A", "--profile", "researcher", "--gas", "0"][..],
+            "invalid profile",
+        ),
+        (
+            &["--role", "A", "--profile", "researcher", "--gas", "0x10"][..],
+            "non-negative integer",
+        ),
+        (
+            &["--role", "A", "--iterations", "0x10"][..],
+            "bad --iterations",
+        ),
+    ] {
+        let o = run(&[&["fuzz", "does-not-exist.mb"][..], args].concat());
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {o:?}");
+        assert!(
+            stderr(&o).contains(expected),
+            "{args:?}: expected `{expected}` in {}",
+            stderr(&o)
+        );
+        assert!(
+            !stderr(&o).contains("does-not-exist.mb"),
+            "{args:?}: read input before validating flags: {}",
+            stderr(&o)
+        );
+    }
+
     let o = run(&["fuzz", "examples/schnorr.mb", "--role", "Nobody"]);
     assert_eq!(o.status.code(), Some(1), "{o:?}");
 }

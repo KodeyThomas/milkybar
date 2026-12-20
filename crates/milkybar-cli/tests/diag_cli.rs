@@ -1,14 +1,9 @@
 //! Piped diagnostics stay plain whatever `--color` says, and `milkybar explain`
 //! reads the registry.
 
-use std::process::{Command, Output};
+mod common;
 
-fn milkybar(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_milkybar"))
-        .args(args)
-        .output()
-        .expect("run milkybar")
-}
+use common::milkybar;
 
 #[test]
 fn piped_diagnostics_are_plain_under_every_color_flag() {

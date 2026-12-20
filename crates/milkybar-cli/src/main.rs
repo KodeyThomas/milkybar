@@ -23,127 +23,11 @@ mod root;
 mod tty;
 mod vm_run;
 
-/// Help for each subcommand: its usage line, then what it does. `lower` has its own.
-const HELP: &[(&str, &str)] = &[
-    ("lex", "milkybar lex <file.mb>\n  Print the tokens of a protocol."),
-    ("parse", "milkybar parse <file.mb>\n  Print the syntax tree of a protocol."),
-    (
-        "check",
-        "milkybar check <file.mb>\n  Run the static analyzer. Exits 1 on any error.",
-    ),
-    (
-        "run",
-        "milkybar run <file.mb> [--tamper VAR]... [--drop VAR]... [--unchecked] [--trace] [--seed HEX]
-  Run the protocol's lowered roles on the VM, one session on concrete values, and check
-  every assert. Exits 1 if one fails or a role traps, 3 if the VM runs out of gas.
-  --tamper VAR   corrupt every message carrying VAR
-  --drop VAR     drop every message carrying VAR
-  --unchecked    run despite static errors
-  --trace        print each role's bindings
-  --seed HEX     0x plus 64 hex digits; the seed used is printed to stderr",
-    ),
-    (
-        "vm-run",
-        "milkybar vm-run <file.mb> --profile <default|researcher> [--gas N] [--tamper VAR]... [--drop VAR]... [--seed HEX] [--unchecked] [--trace]
-  `milkybar run` on the lowered roles, one session on the VM, printing the same lines.
-  Exits as `run` does.",
-    ),
-    (
-        "attack",
-        "milkybar attack <file.mb> [--engine ast|vm|both] [--budget N] [--seed HEX] [--json] [--no-confirm-vm | [--profile P] [--gas N]]
-  Search for an attack on every goal. Exits 0 if every goal HOLDS or is VACUOUS, 1 on an
-  error, 2 on any ATTACK, 3 otherwise (UNKNOWN, UNSUPPORTED or no goals), and 4 when
-  the VM cannot reproduce an attack. Each ATTACK is replayed on the lowered roles; a protocol
-  that does not compile keeps its verdict, marked unconfirmed.
-  --budget N     attacker configurations to search (default 20000)
-  --seed HEX     0x plus 64 hex digits; the seed used is printed to stderr
-  --engine E     ast (the default), vm (the attack engine over the symbolic VM's entry
-                 summaries, at vm-isa-2) or both (each goal's more conservative verdict; a
-                 goal one engine proves and the other attacks is UNKNOWN and exits 5)
-  --json         one JSON object per goal (see crates/milkybar-cli/README.md)
-  --no-confirm-vm
-                 skip the VM replay (--confirm-vm, the default, is a no-op)
-  --profile P    the replay's VM profile, with --gas N as for vm-run",
-    ),
-    (
-        "explain",
-        "milkybar explain <CODE>\n  Explain a diagnostic code, such as M0004.",
-    ),
-    (
-        "lang",
-        "milkybar lang <check|run|ir> <file.mb> [--bundle NAME] [--secrecy] [--fuel N] [--mem N] [--depth N]
-       milkybar lang audit <file.mb>... [--secret FN.PARAM]...
-  Type-check an implementation-language file, run its `test` blocks or print its IR.
-  --bundle NAME compiles the file after the files of that lib/lang/bundles.txt bundle.
-  `check` fails on a secret reaching a sink; --secrecy also fails on a secrecy warning and
-  prints the counts. The limits apply to `run`.
-  `audit` compiles the files as one program and lists every `declassify` and every sink a
-  secret reaches, one per line; --secret marks a parameter `secret`. Exits 1 on an error.",
-    ),
-    (
-        "compile",
-        "milkybar compile <file.mb> (--profile <default|researcher> [--gas N] | --emit-source-only) --out DIR
-  Generate the implementation of every role and lower each entry to a verified artifact.",
-    ),
-    (
-        "fuzz",
-        "milkybar fuzz <file.mb> --role R [--profile <default|researcher>] [--gas N] [--iterations N] [--seed HEX] [--replay SCRIPT] [--unchecked]
-  Fuzz one role's lowered implementation on the VM. Exits 1 on an error, 2 on a finding,
-  3 when the protocol cannot be fuzzed.",
-    ),
-];
-
-fn help(cmd: &str) -> Option<String> {
-    match cmd {
-        "lower" => Some(lower::usage().to_string()),
-        _ => HELP
-            .iter()
-            .find(|(name, _)| *name == cmd)
-            .map(|(_, text)| format!("Usage: {text}")),
-    }
-}
-
-fn usage() -> String {
-    let lines: Vec<&str> = HELP
-        .iter()
-        .flat_map(|(_, text)| text.lines().map(str::trim_start))
-        .filter(|line| line.starts_with("milkybar "))
-        .collect();
-    format!(
-        "Usage: {}\n{}\n       milkybar --version\nRun `milkybar <command> --help` for details.",
-        lines.join("\n       "),
-        lower::usage().replacen("Usage:", "      ", 1)
-    )
-}
-
 fn main() {
-    let mut args: Vec<String> = env::args().collect();
-    diag::take_color_flag(&mut args);
-    let cmd = args.get(1).map_or("", String::as_str);
-    if matches!(cmd, "-h" | "--help" | "help") {
-        let topic = args.get(2).map_or("", String::as_str);
-        println!("{}", help(topic).unwrap_or_else(usage));
-        return;
-    }
-    if cmd == "--version" {
-        println!("milkybar {}", env!("CARGO_PKG_VERSION"));
-        return;
-    }
-    if args
-        .iter()
-        .skip(2)
-        .any(|a| matches!(a.as_str(), "-h" | "--help"))
-        && let Some(text) = help(cmd)
-    {
-        println!("{text}");
-        return;
-    }
-    if args.len() < 2 {
-        eprintln!("{}", usage());
-        process::exit(1);
-    }
-    // Every usage error, an unknown command or flag among them, exits 1 before any file is read.
-    let args = flags::parse(cmd, &args[2..]);
+    // Every usage error, unknown command or flag, `--help`, `--version`, and `--color` is
+    // handled before any file is read.
+    let argv: Vec<String> = env::args().collect();
+    let (cmd, args) = flags::parse_cli(&argv);
     let path = &args.operands[0];
 
     if cmd == "vm-run" {
@@ -171,10 +55,13 @@ fn main() {
         return;
     }
     if cmd == "run" {
-        return run_cmd(path, &args);
+        return vm_run::run_main(path, &args);
     }
     if cmd == "attack" {
         return attack_cmd(path, &args);
+    }
+    if cmd == "check" {
+        return check_cmd(path, &args);
     }
 
     let source = read_source(path);
@@ -190,60 +77,139 @@ fn main() {
             Err(diags) => exit_with(&diags, path, &source),
         },
         "parse" => println!("{:#?}", parse_or_exit(path, &source)),
-        "check" => {
-            let ast = parse_or_exit(path, &source);
-            // Informational: never counted, never affects the exit status.
-            for n in milkybar_core::analyzer::alias_notes(&ast) {
-                let r = n.render(path, &source);
-                eprint!("note{}", r.strip_prefix("warning").unwrap_or(&r));
-            }
-            // WS20 part a, phase W: the silent default group warns (never counted either).
-            if let Some(w) = milkybar_core::analyzer::default_group_warning(&ast) {
-                eprint!("{}", w.render(path, &source));
-            }
-            let diags = milkybar_core::analyzer::analyze(&ast);
-            // Informational, like the alias notes: the points every run uses, as the manifest's
-            // `group.generators` records them (none if the protocol does not generate).
-            let points = || {
-                let Ok(g) = milkybar_proto::generate(&ast) else {
-                    return;
-                };
-                let domain = match g.backend.profile.domain() {
-                    milkybar_core::group::Domain::V1 => "milkybar/generator/v1",
-                    milkybar_core::group::Domain::V2 => "milkybar/generator/v2",
-                };
-                for p in &g.curve.generators {
-                    let how = match p.index {
-                        0 => "the group's standard generator".to_string(),
-                        i => format!(
-                            "derived under `{domain}` from index {i}, its `group` line's position"
-                        ),
-                    };
-                    let hex: String = p.encoding.iter().map(|b| format!("{b:02x}")).collect();
-                    println!("generator {} = Point({hex}) ({how})", p.name);
-                }
-            };
-            if diags.is_empty() {
-                println!("ok: `{}` passes static analysis", ast.name.name);
-                points();
-            } else {
-                points();
+        _ => unreachable!("flags::parse knows every command"),
+    }
+}
+
+fn check_cmd(path: &str, args: &flags::Args) {
+    let stdin_filename = args.value("--stdin-filename");
+    if stdin_filename.is_some() && path != "-" {
+        flags::usage("check", "--stdin-filename can only be used with `-`");
+    }
+    let json = args.has("--json");
+    let (display_path, source) = root::read_input(path, stdin_filename).unwrap_or_else(|msg| {
+        eprintln!("error: {msg}");
+        process::exit(1);
+    });
+    let ast = match milkybar_core::parser::parse_str(&source) {
+        Ok(ast) => ast,
+        Err(diags) => {
+            let wrong = diag::looks_like_lang(&source);
+            let target = diag::suggested_target(path, stdin_filename);
+            if json {
                 let mut errors = 0usize;
                 let mut warnings = 0usize;
                 for d in &diags {
-                    eprint!("{}", diag::render(d, path, &source));
+                    println!("{}", diag::json_core_diagnostic(d, &display_path, &source));
                     match d.severity {
                         milkybar_core::span::Severity::Error => errors += 1,
                         milkybar_core::span::Severity::Warning => warnings += 1,
                     }
                 }
-                eprintln!("\n{errors} error(s), {warnings} warning(s)");
-                if errors > 0 {
-                    process::exit(1);
+                if wrong {
+                    println!(
+                        "{}",
+                        diag::json_note(&diag::wrong_dialect_hint(
+                            "implementation",
+                            "lang check",
+                            &target
+                        ))
+                    );
+                }
+                println!("{}", diag::json_summary(false, errors, warnings));
+            } else if wrong && tty::stderr_is_tty() {
+                eprintln!(
+                    "{}",
+                    diag::wrong_dialect_tty("implementation", "lang check", &target)
+                );
+            } else {
+                for d in &diags {
+                    eprint!("{}", diag::render(d, &display_path, &source));
+                }
+                if wrong {
+                    eprintln!(
+                        "hint: {}",
+                        diag::wrong_dialect_hint("implementation", "lang check", &target)
+                    );
                 }
             }
+            process::exit(1);
         }
-        _ => unreachable!("flags::parse knows every command"),
+    };
+    let alias_notes = milkybar_core::analyzer::alias_notes(&ast);
+    let default_group = milkybar_core::analyzer::default_group_warning(&ast);
+    let diags = milkybar_core::analyzer::analyze(&ast);
+    if json {
+        for n in &alias_notes {
+            println!("{}", diag::json_note(&n.message));
+        }
+        if let Some(w) = &default_group {
+            println!("{}", diag::json_note(&w.message));
+        }
+        let mut errors = 0usize;
+        let mut warnings = 0usize;
+        for d in &diags {
+            println!("{}", diag::json_core_diagnostic(d, &display_path, &source));
+            match d.severity {
+                milkybar_core::span::Severity::Error => errors += 1,
+                milkybar_core::span::Severity::Warning => warnings += 1,
+            }
+        }
+        let ok = errors == 0;
+        println!("{}", diag::json_summary(ok, errors, warnings));
+        if !ok {
+            process::exit(1);
+        }
+        return;
+    }
+    // Informational: never counted, never affects the exit status.
+    for n in &alias_notes {
+        let r = n.render(&display_path, &source);
+        eprint!("note{}", r.strip_prefix("warning").unwrap_or(&r));
+    }
+    // WS20 part a, phase W: the silent default group warns (never counted either).
+    if let Some(w) = &default_group {
+        eprint!("{}", w.render(&display_path, &source));
+    }
+    // Informational, like the alias notes: the points every run uses, as the manifest's
+    // `group.generators` records them (none if the protocol does not generate).
+    let points = || {
+        let Ok(g) = milkybar_proto::generate(&ast) else {
+            return;
+        };
+        let domain = match g.backend.profile.domain() {
+            milkybar_core::group::Domain::V1 => "milkybar/generator/v1",
+            milkybar_core::group::Domain::V2 => "milkybar/generator/v2",
+        };
+        for p in &g.curve.generators {
+            let how = match p.index {
+                0 => "the group's standard generator".to_string(),
+                i => {
+                    format!("derived under `{domain}` from index {i}, its `group` line's position")
+                }
+            };
+            let hex: String = p.encoding.iter().map(|b| format!("{b:02x}")).collect();
+            println!("generator {} = Point({hex}) ({how})", p.name);
+        }
+    };
+    if diags.is_empty() {
+        println!("ok: `{}` passes static analysis", ast.name.name);
+        points();
+    } else {
+        points();
+        let mut errors = 0usize;
+        let mut warnings = 0usize;
+        for d in &diags {
+            eprint!("{}", diag::render(d, &display_path, &source));
+            match d.severity {
+                milkybar_core::span::Severity::Error => errors += 1,
+                milkybar_core::span::Severity::Warning => warnings += 1,
+            }
+        }
+        eprintln!("\n{errors} error(s), {warnings} warning(s)");
+        if errors > 0 {
+            process::exit(1);
+        }
     }
 }
 
@@ -265,14 +231,8 @@ fn parse_or_exit(path: &str, source: &str) -> milkybar_core::ast::Protocol {
     milkybar_core::parser::parse_str(source).unwrap_or_else(|d| exit_with(&d, path, source))
 }
 
-/// The RNG for `run` and `attack`: seeded by `--seed`, else from the OS. The seed
-/// goes to stderr so any run can be reproduced.
-fn seeded_rng(seed: Option<[u8; 32]>) -> Sha256CtrDrbg {
-    Sha256CtrDrbg::new(resolve_seed(seed))
-}
-
 /// `--seed`'s value, else one from the OS; printed to stderr either way.
-fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
+pub(crate) fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
     let seed = seed.unwrap_or_else(|| {
         let mut seed = [0u8; 32];
         milkybar_core::runtime::OsRng.fill_bytes(&mut seed);
@@ -281,42 +241,6 @@ fn resolve_seed(seed: Option<[u8; 32]>) -> [u8; 32] {
     let hex: String = seed.iter().map(|b| format!("{b:02x}")).collect();
     eprintln!("seed: 0x{hex}");
     seed
-}
-
-fn run_cmd(path: &str, args: &flags::Args) {
-    let usage = |m: &str| -> ! { flags::usage("run", m) };
-    let faults = vm_run::faults(args);
-    let (unchecked, trace) = (args.has("--unchecked"), args.has("--trace"));
-    let seed = args.value("--seed").map(|v| {
-        parse_seed_arg(v).unwrap_or_else(|_| usage("--seed needs 0x plus 64 lowercase hex digits"))
-    });
-    // Hidden: the AST runtime is a test oracle only (`milkybar-oracle`, WS18 M5).
-    if args.value("--engine").is_some_and(|e| e != "vm") {
-        usage("--engine needs `vm`");
-    }
-    let source = &read_source(path);
-    let ast = parse_or_exit(path, source);
-
-    if !unchecked {
-        let diags = milkybar_core::analyzer::analyze(&ast);
-        let mut errors = 0;
-        for d in &diags {
-            eprint!("{}", diag::render(d, path, source));
-            if d.severity == milkybar_core::span::Severity::Error {
-                errors += 1;
-            }
-        }
-        if errors > 0 {
-            eprintln!("\nrefusing to run: {errors} static error(s) (use --unchecked to override)");
-            process::exit(1);
-        }
-    }
-
-    let profile = milkybar_vm::Profile::default_profile();
-    let mut rng = seeded_rng(seed);
-    if let Err(u) = vm_run::session(path, source, &ast, profile, faults, &mut rng, trace) {
-        process::exit(if u.exhausted { 3 } else { 1 });
-    }
 }
 
 fn attack_cmd(path: &str, args: &flags::Args) {
@@ -449,73 +373,70 @@ fn attack_cmd(path: &str, args: &flags::Args) {
             let goal = attack_json::goal(line, r, replay.as_ref());
             println!("{}", attack_json::with_engine(goal, engine, d.as_ref()));
         }
-        if let Some(vm) = &vm {
-            vm.exit_if_not_reproduced();
+    } else {
+        println!("protocol {}", ast.name.name);
+        for h in &header {
+            println!("  {h}");
         }
-        engine_exit(conflicts);
-        attack_exit(&report);
-    }
-    println!("protocol {}", ast.name.name);
-    for h in &header {
-        println!("  {h}");
-    }
-    if engine != engine::Engine::Ast {
-        println!("  engine: {}", engine.name());
-    }
-    if static_errors > 0 {
-        println!(
-            "  note: the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
-        );
-    }
-    for n in &report.notes {
-        println!("  note: {n}");
-    }
-    for ((r, replay), d) in (report.results.iter().zip(&replays)).zip(&disagreements) {
-        let (line, _) = r.span.line_col(source);
-        let verdict = |label| tty::verdict_line(line, &r.goal, label);
-        let differ = d.as_ref().map(|d| {
-            let (a, v) = (engine::kind(&d.ast), engine::kind(&d.vm));
-            let what = if d.conflict { "CONFLICT" } else { "differ" };
-            format!(
-                "\n      engines {what}: ast {a} ({}); vm {v} ({})",
-                engine::reason(&d.ast),
-                engine::reason(&d.vm)
-            )
-        });
-        let differ = differ.unwrap_or_default();
-        match &r.verdict {
-            Verdict::Holds(m) => println!("{}\n      {m}{differ}", verdict("HOLDS")),
-            Verdict::Attack {
-                summary,
-                trace,
-                derivation,
-                attack_trace,
-            } => {
-                println!("{}\n      {summary}{differ}", verdict("ATTACK"));
-                let tty = tty::stdout_is_tty();
-                if let Some((replay, isa)) = replay {
-                    println!("      vm: {}", replay.line(*isa));
-                    if let (true, confirm_vm::Replay::Confirmed { steps, .. }) = (tty, replay) {
-                        let steps: Vec<_> = steps.iter().map(|(s, g)| (s.as_str(), *g)).collect();
-                        for bar in tty::gas_bars(&steps, None) {
-                            println!("        {bar}");
+        if engine != engine::Engine::Ast {
+            println!("  engine: {}", engine.name());
+        }
+        if static_errors > 0 {
+            println!(
+                "  note: the static analyzer reports {static_errors} error(s); run `milkybar check` for details"
+            );
+        }
+        for n in &report.notes {
+            println!("  note: {n}");
+        }
+        for ((r, replay), d) in (report.results.iter().zip(&replays)).zip(&disagreements) {
+            let (line, _) = r.span.line_col(source);
+            let verdict = |label| tty::verdict_line(line, &r.goal, label);
+            let differ = d.as_ref().map(|d| {
+                let (a, v) = (engine::kind(&d.ast), engine::kind(&d.vm));
+                let what = if d.conflict { "CONFLICT" } else { "differ" };
+                format!(
+                    "\n      engines {what}: ast {a} ({}); vm {v} ({})",
+                    engine::reason(&d.ast),
+                    engine::reason(&d.vm)
+                )
+            });
+            let differ = differ.unwrap_or_default();
+            match &r.verdict {
+                Verdict::Holds(m) => println!("{}\n      {m}{differ}", verdict("HOLDS")),
+                Verdict::Attack {
+                    summary,
+                    trace,
+                    derivation,
+                    attack_trace,
+                } => {
+                    println!("{}\n      {summary}{differ}", verdict("ATTACK"));
+                    let tty = tty::stdout_is_tty();
+                    if let Some((replay, isa)) = replay {
+                        println!("      vm: {}", replay.line(*isa));
+                        if let (true, confirm_vm::Replay::Confirmed { steps, .. }) = (tty, replay) {
+                            let steps: Vec<_> =
+                                steps.iter().map(|(s, g)| (s.as_str(), *g)).collect();
+                            for bar in tty::gas_bars(&steps, None) {
+                                println!("        {bar}");
+                            }
                         }
                     }
+                    for d in derivation {
+                        println!("        attacker derivation: {d}");
+                    }
+                    let chart = || chart::draw(attack_trace, tty::unicode(), diag::use_color());
+                    let lines = if tty { chart() } else { trace.clone() };
+                    for t in lines {
+                        println!("        {t}");
+                    }
                 }
-                for d in derivation {
-                    println!("        attacker derivation: {d}");
+                Verdict::Unknown(m) => println!("{}\n      {m}{differ}", verdict("UNKNOWN")),
+                Verdict::Unsupported(m) => {
+                    println!("{}\n      {m}{differ}", verdict("UNSUPPORTED"))
                 }
-                let chart = || chart::draw(attack_trace, tty::unicode(), diag::use_color());
-                let lines = if tty { chart() } else { trace.clone() };
-                for t in lines {
-                    println!("        {t}");
-                }
+                Verdict::Vacuous(m) => println!("{}\n      {m}{differ}", verdict("VACUOUS")),
             }
-            Verdict::Unknown(m) => println!("{}\n      {m}{differ}", verdict("UNKNOWN")),
-            Verdict::Unsupported(m) => {
-                println!("{}\n      {m}{differ}", verdict("UNSUPPORTED"))
-            }
-            Verdict::Vacuous(m) => println!("{}\n      {m}{differ}", verdict("VACUOUS")),
         }
     }
     if let Some(vm) = &vm {
@@ -554,30 +475,20 @@ fn attack_exit(report: &milkybar_core::attack::AttackReport) -> ! {
     })
 }
 
-/// `milkybar lang <check|run|ir> <file.mb> [--secrecy] [--bundle NAME] [--fuel N] [--mem N] [--depth N]`.
+/// `milkybar lang <check|run|test|ir> <file.mb> ...` (per-action flags enforced by `flags`).
 fn lang_main(args: &flags::Args) {
-    let usage = |m: &str| -> ! { flags::usage("lang", m) };
-    let [action, path] = &args.operands[..] else {
-        unreachable!("`lang` takes two operands")
-    };
-    if !matches!(action.as_str(), "check" | "run" | "ir") {
-        usage(&format!(
-            "unknown `lang` action '{action}' (expected check, run, or ir)"
-        ));
-    }
+    let action = args.operands[0].as_str();
+    let topic = format!("lang {action}");
+    let usage = |m: &str| -> ! { flags::usage(&topic, m) };
     let mut options = milkybar_lang::InterpOptions::default();
     let secrecy = args.has("--secrecy");
-    if secrecy && action != "check" {
-        usage("`--secrecy` only applies to `milkybar lang check`");
-    }
+    let json = args.has("--json");
+    let stdin_filename = args.value("--stdin-filename");
     let bundle = args.value("--bundle").map(str::to_string);
     for (flag, value) in args
         .flags()
-        .filter(|(f, _)| !matches!(*f, "--secrecy" | "--bundle"))
+        .filter(|(f, _)| !matches!(*f, "--secrecy" | "--bundle" | "--json" | "--stdin-filename"))
     {
-        if action != "run" {
-            usage(&format!("`{flag}` only applies to `milkybar lang run`"));
-        }
         let value = match value.and_then(|v| v.parse::<u64>().ok()) {
             Some(v) if v > 0 => v,
             _ => usage(&format!("`{flag}` needs a positive integer value")),
@@ -588,24 +499,165 @@ fn lang_main(args: &flags::Args) {
             _ => options.call_depth = value.min(u32::MAX as u64) as u32,
         }
     }
-    lang_cmd(action, path, bundle.as_deref(), &options, secrecy);
+    if action == "test" {
+        return lang_test(&args.operands[1..], bundle.as_deref(), &options);
+    }
+    let [_, path] = &args.operands[..] else {
+        unreachable!("`lang` action takes one file operand")
+    };
+    if action == "check" {
+        if stdin_filename.is_some() && path != "-" {
+            flags::usage("lang check", "--stdin-filename can only be used with `-`");
+        }
+        return lang_check(path, stdin_filename, bundle.as_deref(), secrecy, json);
+    }
+    lang_cmd(action, path, bundle.as_deref(), &options);
 }
 
-fn lang_cmd(
-    action: &str,
-    path: &str,
-    bundle: Option<&str>,
+fn run_program_tests(
+    program: &milkybar_lang::ir::Program,
+    sources: &milkybar_lang::SourceMap,
     options: &milkybar_lang::InterpOptions,
-    secrecy: bool,
-) {
-    let (program, sources) = root::compile(path, bundle);
-
-    match action {
-        "check" => {
-            for w in &program.warnings {
-                eprintln!("{}", sources.render(w));
+) -> (usize, usize) {
+    let results = milkybar_lang::run_tests(program, options);
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for t in &results {
+        let line = t
+            .outcome
+            .span()
+            .map_or("0".to_string(), |span| root::site(sources, span).line());
+        match &t.outcome {
+            milkybar_lang::Outcome::Ok {
+                fuel_used,
+                mem_used,
+            } => {
+                passed += 1;
+                println!("ok: {} (fuel {fuel_used}, allocated {mem_used} B)", t.name);
             }
-            lower::enforce_secrecy(&sources, &program, secrecy);
+            milkybar_lang::Outcome::Reject { .. } => {
+                failed += 1;
+                println!("FAIL {} (assert failed at line {line})", t.name);
+            }
+            milkybar_lang::Outcome::Trap { kind, .. } => {
+                failed += 1;
+                println!(
+                    "FAIL {} (sticky trap {} at line {line})",
+                    t.name,
+                    kind.name()
+                );
+            }
+            milkybar_lang::Outcome::OutOfGas { fuel_used, .. } => {
+                failed += 1;
+                println!("FAIL {} (sticky OutOfGas after fuel {fuel_used})", t.name);
+            }
+        }
+    }
+    (passed, failed)
+}
+
+fn lang_test(paths: &[String], bundle: Option<&str>, options: &milkybar_lang::InterpOptions) {
+    if root::resolve_bundle(bundle).is_err() {
+        process::exit(2);
+    }
+    let mut files_ok = 0usize;
+    let mut files_failed = 0usize;
+    let mut tests_passed = 0usize;
+    let mut tests_failed = 0usize;
+    for path in paths {
+        let (program, sources) = match root::try_compile(path, bundle) {
+            Ok(pair) => pair,
+            Err(_) => {
+                println!("FAIL {path}: compile failed");
+                files_failed += 1;
+                continue;
+            }
+        };
+        for w in &program.warnings {
+            eprintln!("{}", sources.render(w));
+        }
+        if lower::check_secrecy(&sources, &program, false).is_err() {
+            println!("FAIL {path}: secrecy check failed");
+            files_failed += 1;
+            continue;
+        }
+        if program.tests.is_empty() {
+            println!("FAIL {path}: no `test` blocks to run");
+            files_failed += 1;
+            continue;
+        }
+        println!("== {path} ==");
+        let (passed, failed) = run_program_tests(&program, &sources, options);
+        tests_passed += passed;
+        tests_failed += failed;
+        if failed > 0 {
+            files_failed += 1;
+        } else {
+            files_ok += 1;
+        }
+    }
+    println!(
+        "summary: {files_ok}/{} file(s) passed, {tests_passed} test(s) passed, {tests_failed} failed",
+        paths.len()
+    );
+    if files_failed > 0 {
+        process::exit(1);
+    }
+}
+
+fn lang_check(
+    path: &str,
+    stdin_filename: Option<&str>,
+    bundle: Option<&str>,
+    secrecy: bool,
+    json: bool,
+) {
+    let (_, source, loaded) = match root::load_source(path, stdin_filename, bundle) {
+        Ok(loaded) => loaded,
+        Err(code) => process::exit(code),
+    };
+    let count = |d: &milkybar_lang::Diagnostic, errors: &mut usize, warnings: &mut usize| match d
+        .severity
+    {
+        milkybar_lang::Severity::Error => *errors += 1,
+        milkybar_lang::Severity::Warning => *warnings += 1,
+    };
+    match loaded.program {
+        Ok(program) => {
+            let secrecy_diags = milkybar_lang::secrecy::check(&program);
+            if json {
+                let mut errors = 0usize;
+                let mut warnings = 0usize;
+                for w in &loaded.warnings {
+                    println!("{}", diag::json_lang_diagnostic(w, &loaded.sources));
+                    count(w, &mut errors, &mut warnings);
+                }
+                for w in &program.warnings {
+                    println!("{}", diag::json_lang_diagnostic(w, &loaded.sources));
+                    count(w, &mut errors, &mut warnings);
+                }
+                let mut secrecy_warnings = 0usize;
+                for d in &secrecy_diags {
+                    println!("{}", diag::json_lang_diagnostic(d, &loaded.sources));
+                    count(d, &mut errors, &mut warnings);
+                    if d.severity == milkybar_lang::Severity::Warning {
+                        secrecy_warnings += 1;
+                    }
+                }
+                let ok = errors == 0 && !(secrecy && secrecy_warnings > 0);
+                println!("{}", diag::json_summary(ok, errors, warnings));
+                if !ok {
+                    process::exit(1);
+                }
+                return;
+            }
+            for w in &loaded.warnings {
+                eprint!("{}", loaded.sources.render(w));
+            }
+            for w in &program.warnings {
+                eprintln!("{}", loaded.sources.render(w));
+            }
+            lower::enforce_secrecy(&loaded.sources, &program, secrecy);
             if secrecy {
                 eprintln!("secrecy: 0 error(s), 0 warning(s)");
             }
@@ -615,41 +667,65 @@ fn lang_cmd(
                 program.tests.len()
             );
         }
+        Err(diags) => {
+            let wrong = diag::is_lang_root_parse_failure(&loaded.sources, &diags)
+                && diag::looks_like_protocol(&source);
+            let target = diag::suggested_target(path, stdin_filename);
+            if json {
+                let mut errors = 0usize;
+                let mut warnings = 0usize;
+                for w in &loaded.warnings {
+                    println!("{}", diag::json_lang_diagnostic(w, &loaded.sources));
+                    count(w, &mut errors, &mut warnings);
+                }
+                for d in &diags {
+                    println!("{}", diag::json_lang_diagnostic(d, &loaded.sources));
+                    count(d, &mut errors, &mut warnings);
+                }
+                if wrong {
+                    println!(
+                        "{}",
+                        diag::json_note(&diag::wrong_dialect_hint("protocol", "check", &target))
+                    );
+                }
+                println!("{}", diag::json_summary(false, errors, warnings));
+            } else if wrong && tty::stderr_is_tty() {
+                eprintln!("{}", diag::wrong_dialect_tty("protocol", "check", &target));
+            } else {
+                for w in &loaded.warnings {
+                    eprint!("{}", loaded.sources.render(w));
+                }
+                for d in &diags {
+                    eprint!("{}", loaded.sources.render(d));
+                }
+                eprintln!("\n{} error(s)", diags.len());
+                if wrong {
+                    eprintln!(
+                        "hint: {}",
+                        diag::wrong_dialect_hint("protocol", "check", &target)
+                    );
+                }
+            }
+            process::exit(1);
+        }
+    }
+}
+
+fn lang_cmd(
+    action: &str,
+    path: &str,
+    bundle: Option<&str>,
+    options: &milkybar_lang::InterpOptions,
+) {
+    let (program, sources) = root::compile(path, bundle);
+
+    match action {
         "ir" => print!("{}", milkybar_lang::pretty_program(&program)),
         "run" => {
-            let results = milkybar_lang::run_tests(&program, options);
-            if results.is_empty() {
+            let (passed, failures) = run_program_tests(&program, &sources, options);
+            if passed == 0 && failures == 0 {
                 println!("ok: no `test` blocks to run");
                 return;
-            }
-            let mut failures = 0usize;
-            for t in &results {
-                let line = t
-                    .outcome
-                    .span()
-                    .map_or("0".to_string(), |span| root::site(&sources, span).line());
-                match &t.outcome {
-                    milkybar_lang::Outcome::Ok {
-                        fuel_used,
-                        mem_used,
-                    } => println!("ok: {} (fuel {fuel_used}, allocated {mem_used} B)", t.name),
-                    milkybar_lang::Outcome::Reject { .. } => {
-                        failures += 1;
-                        println!("FAIL {} (assert failed at line {line})", t.name);
-                    }
-                    milkybar_lang::Outcome::Trap { kind, .. } => {
-                        failures += 1;
-                        println!(
-                            "FAIL {} (sticky trap {} at line {line})",
-                            t.name,
-                            kind.name()
-                        );
-                    }
-                    milkybar_lang::Outcome::OutOfGas { fuel_used, .. } => {
-                        failures += 1;
-                        println!("FAIL {} (sticky OutOfGas after fuel {fuel_used})", t.name);
-                    }
-                }
             }
             if failures > 0 {
                 eprintln!("{failures} test(s) failed");
