@@ -2,9 +2,9 @@
 # check/run every example protocol (including the examples/groups twins) and diff attack verdicts against
 # examples/goals/expected.txt, examples/concurrent/expected.txt (which also records RosLinear notes) and
 # examples/timed/expected.txt (timed corruption, attack README §5) and examples/primitives/expected.txt
-# (symmetric theories, attack README M15.8; signatures and KEMs, M15.9). A primitives example checks, and `run` refuses it until
-# the VM implements its schemes (WS20 M3/M4). examples/bytes/expected.txt holds the byte-string
-# examples and examples/state/expected.txt the persistent-state ones (WS20 part b).
+# (symmetric theories, attack README M15.8, whose schemes run from lib/lang, WS20 part a; signatures and
+# KEMs, M15.9: a sig/kem example checks, and `run` refuses it until WS20 M5). examples/bytes/expected.txt holds
+# the byte-string examples and examples/state/expected.txt the persistent-state ones (WS20 part b).
 # Every ATTACK must be confirmed by its VM replay.
 # Record intended verdict changes with UPDATE_GOLDEN=1.
 set -euo pipefail
@@ -28,7 +28,7 @@ is_bad() {
     esac
 }
 
-for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/concurrent/*.mb examples/timed/*.mb examples/bytes/*.mb examples/state/*.mb; do
+for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/concurrent/*.mb examples/timed/*.mb examples/primitives/*.mb examples/bytes/*.mb examples/state/*.mb; do
     if is_bad "$file"; then
         if "$bin" check "$file" >/dev/null 2>&1; then
             echo "FAIL check accepted $file; a bad_* protocol must be rejected"
@@ -39,21 +39,15 @@ for file in examples/*.mb examples/goals/*.mb examples/groups/*.mb examples/conc
             echo "FAIL check rejected $file"
             failures=$((failures + 1))
         fi
-        if ! "$bin" run "$file" >/dev/null 2>&1; then
+        if grep -qE '^ *(sig|kem) [A-Za-z_]+ *=' "$file"; then
+            if "$bin" run "$file" >/dev/null 2>&1; then
+                echo "FAIL run accepted $file, whose sig/kem schemes have no VM implementation yet"
+                failures=$((failures + 1))
+            fi
+        elif ! "$bin" run "$file" >/dev/null 2>&1; then
             echo "FAIL run failed on $file"
             failures=$((failures + 1))
         fi
-    fi
-done
-
-for file in examples/primitives/*.mb; do
-    if ! "$bin" check "$file" >/dev/null 2>&1; then
-        echo "FAIL check rejected $file"
-        failures=$((failures + 1))
-    fi
-    if "$bin" run "$file" >/dev/null 2>&1; then
-        echo "FAIL run accepted $file, whose primitives have no VM implementation yet"
-        failures=$((failures + 1))
     fi
 done
 
